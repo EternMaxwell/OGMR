@@ -1,0 +1,1246 @@
+{
+ "about": "Delivery resolution with R10 emulation enabled (§4.1-4.2) and sensing resolution (§4.3)",
+ "formats": {
+  "magic": "ogmr/0.2",
+  "lexicon": "ogmr-lexicon/0.2",
+  "bridge": "ogmr-bridge/0.1",
+  "tensor": "ogmr-tensor/0.2",
+  "tokens": "ogmr-tokens/0.2"
+ },
+ "registry": {
+  "lexicons": [
+   "ogmr.physical",
+   "demo.frostfire",
+   "demo.voxel"
+  ],
+  "bridges": [
+   "demo.voxel-to-physical"
+  ],
+  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+ },
+ "delivery": [
+  {
+   "world": "root",
+   "grounded": [
+    "ogmr.physical:heat",
+    "ogmr.physical:kinetic",
+    "ogmr.physical:cohesion",
+    "ogmr.physical:radiance",
+    "ogmr.physical:solid",
+    "ogmr.physical:liquid",
+    "ogmr.physical:granular",
+    "ogmr.physical:gravity",
+    "ogmr.physical:drag"
+   ],
+   "gravity": [
+    0,
+    0,
+    -9.81
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "concept": "ogmr.physical:heat",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:kinetic": {
+     "concept": "ogmr.physical:kinetic",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:cohesion": {
+     "concept": "ogmr.physical:cohesion",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:radiance": {
+     "concept": "ogmr.physical:radiance",
+     "routes": [
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:solid": {
+     "concept": "ogmr.physical:solid",
+     "routes": [
+      {
+       "target": "ogmr.physical:solid",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:liquid": {
+     "concept": "ogmr.physical:liquid",
+     "routes": [
+      {
+       "target": "ogmr.physical:liquid",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:granular": {
+     "concept": "ogmr.physical:granular",
+     "routes": [
+      {
+       "target": "ogmr.physical:granular",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:gravity": {
+     "concept": "ogmr.physical:gravity",
+     "routes": [
+      {
+       "target": "ogmr.physical:gravity",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:drag": {
+     "concept": "ogmr.physical:drag",
+     "routes": [
+      {
+       "target": "ogmr.physical:drag",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.frostfire:burn": {
+     "concept": "demo.frostfire:burn",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.frostfire:frost": {
+     "concept": "demo.frostfire:frost",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.frostfire:vigor": {
+     "concept": "demo.frostfire:vigor",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "demo.frostfire:fear": {
+     "concept": "demo.frostfire:fear",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:haste": {
+     "concept": "demo.frostfire:haste",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:thermal": {
+     "concept": "demo.voxel:thermal",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.voxel:force": {
+     "concept": "demo.voxel:force",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.95,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.95
+    },
+    "demo.voxel:breakage": {
+     "concept": "demo.voxel:breakage",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 1,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.voxel:lift": {
+     "concept": "demo.voxel:lift",
+     "routes": [
+      {
+       "target": "ogmr.physical:gravity",
+       "weight": 1,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    }
+   }
+  },
+  {
+   "world": "reference",
+   "grounded": [
+    "ogmr.physical:heat",
+    "ogmr.physical:kinetic",
+    "ogmr.physical:cohesion",
+    "ogmr.physical:gravity"
+   ],
+   "gravity": [
+    0,
+    0,
+    -9.81
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "concept": "ogmr.physical:heat",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:kinetic": {
+     "concept": "ogmr.physical:kinetic",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:cohesion": {
+     "concept": "ogmr.physical:cohesion",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:radiance": {
+     "concept": "ogmr.physical:radiance",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "ogmr.physical:solid": {
+     "concept": "ogmr.physical:solid",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "ogmr.physical:liquid": {
+     "concept": "ogmr.physical:liquid",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.3,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "ogmr.physical:granular": {
+     "concept": "ogmr.physical:granular",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "ogmr.physical:gravity": {
+     "concept": "ogmr.physical:gravity",
+     "routes": [
+      {
+       "target": "ogmr.physical:gravity",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:drag": {
+     "concept": "ogmr.physical:drag",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:burn": {
+     "concept": "demo.frostfire:burn",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.frostfire:frost": {
+     "concept": "demo.frostfire:frost",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.frostfire:vigor": {
+     "concept": "demo.frostfire:vigor",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "demo.frostfire:fear": {
+     "concept": "demo.frostfire:fear",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:haste": {
+     "concept": "demo.frostfire:haste",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:thermal": {
+     "concept": "demo.voxel:thermal",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.voxel:force": {
+     "concept": "demo.voxel:force",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.95,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.95
+    },
+    "demo.voxel:breakage": {
+     "concept": "demo.voxel:breakage",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 1,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.voxel:lift": {
+     "concept": "demo.voxel:lift",
+     "routes": [
+      {
+       "target": "ogmr.physical:gravity",
+       "weight": 1,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    }
+   }
+  },
+  {
+   "world": "kinetic only",
+   "grounded": [
+    "ogmr.physical:kinetic"
+   ],
+   "gravity": [
+    0,
+    0,
+    -9.81
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "concept": "ogmr.physical:heat",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:kinetic": {
+     "concept": "ogmr.physical:kinetic",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:cohesion": {
+     "concept": "ogmr.physical:cohesion",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:radiance": {
+     "concept": "ogmr.physical:radiance",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:solid": {
+     "concept": "ogmr.physical:solid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:liquid": {
+     "concept": "ogmr.physical:liquid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:granular": {
+     "concept": "ogmr.physical:granular",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:gravity": {
+     "concept": "ogmr.physical:gravity",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.1,
+       "sign": 1,
+       "steps": [
+        "emulate",
+        "native"
+       ],
+       "dir": [
+        0,
+        0,
+        0,
+        1
+       ]
+      }
+     ],
+     "efficiency": 0.1
+    },
+    "ogmr.physical:drag": {
+     "concept": "ogmr.physical:drag",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:burn": {
+     "concept": "demo.frostfire:burn",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:frost": {
+     "concept": "demo.frostfire:frost",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:vigor": {
+     "concept": "demo.frostfire:vigor",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:fear": {
+     "concept": "demo.frostfire:fear",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:haste": {
+     "concept": "demo.frostfire:haste",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:thermal": {
+     "concept": "demo.voxel:thermal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:force": {
+     "concept": "demo.voxel:force",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.95,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.95
+    },
+    "demo.voxel:breakage": {
+     "concept": "demo.voxel:breakage",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:lift": {
+     "concept": "demo.voxel:lift",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.1,
+       "sign": -1,
+       "steps": [
+        "emulate",
+        "bridge",
+        "native"
+       ],
+       "dir": [
+        0,
+        0,
+        0,
+        1
+       ]
+      }
+     ],
+     "efficiency": 0.1
+    }
+   }
+  },
+  {
+   "world": "kinetic only, no gravity",
+   "grounded": [
+    "ogmr.physical:kinetic"
+   ],
+   "gravity": [
+    0,
+    0,
+    0
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "concept": "ogmr.physical:heat",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:kinetic": {
+     "concept": "ogmr.physical:kinetic",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:cohesion": {
+     "concept": "ogmr.physical:cohesion",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:radiance": {
+     "concept": "ogmr.physical:radiance",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:solid": {
+     "concept": "ogmr.physical:solid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:liquid": {
+     "concept": "ogmr.physical:liquid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:granular": {
+     "concept": "ogmr.physical:granular",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:gravity": {
+     "concept": "ogmr.physical:gravity",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:drag": {
+     "concept": "ogmr.physical:drag",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:burn": {
+     "concept": "demo.frostfire:burn",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:frost": {
+     "concept": "demo.frostfire:frost",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:vigor": {
+     "concept": "demo.frostfire:vigor",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:fear": {
+     "concept": "demo.frostfire:fear",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:haste": {
+     "concept": "demo.frostfire:haste",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:thermal": {
+     "concept": "demo.voxel:thermal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:force": {
+     "concept": "demo.voxel:force",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.95,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.95
+    },
+    "demo.voxel:breakage": {
+     "concept": "demo.voxel:breakage",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:lift": {
+     "concept": "demo.voxel:lift",
+     "routes": [],
+     "efficiency": 0
+    }
+   }
+  },
+  {
+   "world": "frostfire statuses",
+   "grounded": [
+    "demo.frostfire:burn",
+    "demo.frostfire:frost",
+    "demo.frostfire:vigor",
+    "demo.frostfire:fear",
+    "ogmr.physical:kinetic",
+    "ogmr.physical:cohesion",
+    "demo.frostfire:haste"
+   ],
+   "gravity": [
+    0,
+    0,
+    0
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "concept": "ogmr.physical:heat",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:kinetic": {
+     "concept": "ogmr.physical:kinetic",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:cohesion": {
+     "concept": "ogmr.physical:cohesion",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:radiance": {
+     "concept": "ogmr.physical:radiance",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "ogmr.physical:solid": {
+     "concept": "ogmr.physical:solid",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "ogmr.physical:liquid": {
+     "concept": "ogmr.physical:liquid",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.3,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "ogmr.physical:granular": {
+     "concept": "ogmr.physical:granular",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "ogmr.physical:gravity": {
+     "concept": "ogmr.physical:gravity",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:drag": {
+     "concept": "ogmr.physical:drag",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:burn": {
+     "concept": "demo.frostfire:burn",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.frostfire:frost": {
+     "concept": "demo.frostfire:frost",
+     "routes": [
+      {
+       "target": "demo.frostfire:frost",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.frostfire:vigor": {
+     "concept": "demo.frostfire:vigor",
+     "routes": [
+      {
+       "target": "demo.frostfire:vigor",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.frostfire:fear": {
+     "concept": "demo.frostfire:fear",
+     "routes": [
+      {
+       "target": "demo.frostfire:fear",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.frostfire:haste": {
+     "concept": "demo.frostfire:haste",
+     "routes": [
+      {
+       "target": "demo.frostfire:haste",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.voxel:thermal": {
+     "concept": "demo.voxel:thermal",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.voxel:force": {
+     "concept": "demo.voxel:force",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.95,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.95
+    },
+    "demo.voxel:breakage": {
+     "concept": "demo.voxel:breakage",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 1,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.voxel:lift": {
+     "concept": "demo.voxel:lift",
+     "routes": [],
+     "efficiency": 0
+    }
+   }
+  },
+  {
+   "world": "nothing",
+   "grounded": [],
+   "gravity": [
+    0,
+    0,
+    0
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "concept": "ogmr.physical:heat",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:kinetic": {
+     "concept": "ogmr.physical:kinetic",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:cohesion": {
+     "concept": "ogmr.physical:cohesion",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:radiance": {
+     "concept": "ogmr.physical:radiance",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:solid": {
+     "concept": "ogmr.physical:solid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:liquid": {
+     "concept": "ogmr.physical:liquid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:granular": {
+     "concept": "ogmr.physical:granular",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:gravity": {
+     "concept": "ogmr.physical:gravity",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:drag": {
+     "concept": "ogmr.physical:drag",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:burn": {
+     "concept": "demo.frostfire:burn",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:frost": {
+     "concept": "demo.frostfire:frost",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:vigor": {
+     "concept": "demo.frostfire:vigor",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:fear": {
+     "concept": "demo.frostfire:fear",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:haste": {
+     "concept": "demo.frostfire:haste",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:thermal": {
+     "concept": "demo.voxel:thermal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:force": {
+     "concept": "demo.voxel:force",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:breakage": {
+     "concept": "demo.voxel:breakage",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:lift": {
+     "concept": "demo.voxel:lift",
+     "routes": [],
+     "efficiency": 0
+    }
+   }
+  }
+ ],
+ "sensing": [
+  {
+   "sensed": [
+    "ogmr.physical:kinetic"
+   ],
+   "routes": {
+    "ogmr.physical:heat": null,
+    "ogmr.physical:kinetic": {
+     "target": "ogmr.physical:kinetic",
+     "factor": 1
+    },
+    "ogmr.physical:cohesion": null,
+    "ogmr.physical:radiance": null,
+    "demo.frostfire:burn": null,
+    "demo.frostfire:frost": null,
+    "demo.frostfire:vigor": null,
+    "demo.frostfire:fear": null,
+    "demo.voxel:thermal": null,
+    "demo.voxel:force": null,
+    "demo.voxel:breakage": null
+   }
+  },
+  {
+   "sensed": [
+    "ogmr.physical:heat"
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "target": "ogmr.physical:heat",
+     "factor": 1
+    },
+    "ogmr.physical:kinetic": null,
+    "ogmr.physical:cohesion": null,
+    "ogmr.physical:radiance": null,
+    "demo.frostfire:burn": {
+     "target": "ogmr.physical:heat",
+     "factor": 0.01
+    },
+    "demo.frostfire:frost": {
+     "target": "ogmr.physical:heat",
+     "factor": -0.01
+    },
+    "demo.frostfire:vigor": null,
+    "demo.frostfire:fear": null,
+    "demo.voxel:thermal": null,
+    "demo.voxel:force": null,
+    "demo.voxel:breakage": null
+   }
+  },
+  {
+   "sensed": [
+    "demo.frostfire:burn",
+    "ogmr.physical:kinetic"
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "target": "demo.frostfire:burn",
+     "factor": 100
+    },
+    "ogmr.physical:kinetic": {
+     "target": "ogmr.physical:kinetic",
+     "factor": 1
+    },
+    "ogmr.physical:cohesion": null,
+    "ogmr.physical:radiance": null,
+    "demo.frostfire:burn": {
+     "target": "demo.frostfire:burn",
+     "factor": 1
+    },
+    "demo.frostfire:frost": null,
+    "demo.frostfire:vigor": null,
+    "demo.frostfire:fear": null,
+    "demo.voxel:thermal": null,
+    "demo.voxel:force": null,
+    "demo.voxel:breakage": null
+   }
+  }
+ ]
+}

@@ -207,10 +207,12 @@ export class TensorCodec {
         if (mode === 'emit') {
           const s = Math.tanh(v);
           const sg = gate(Math.abs(s));
-          for (const pk of this.space.decode(desc, lexicon, ['quantity', 'substance'], true, !gates))
-            out.push({ concept: pk.ref, weight: ws[k]! * pk.weight * sg, value: (s >= 0 ? 1 : -1) * pk.sign });
+          // Match the channel's signed meaning: the value sign multiplies the anchor, and the pick's
+          // sign is the decoded value (-1 only for signed quantities).
+          for (const pk of this.space.decode(this.space.signed(desc, s >= 0 ? 1 : -1), lexicon, 'emit', !gates))
+            out.push({ concept: pk.ref, weight: ws[k]! * pk.weight * sg, value: pk.sign });
         } else {
-          for (const pk of this.space.decode(desc, lexicon, ['modifier'], false, !gates)) out.push({ concept: pk.ref, weight: ws[k]! * pk.weight, value: Math.tanh(v) });
+          for (const pk of this.space.decode(desc, lexicon, 'modify', !gates)) out.push({ concept: pk.ref, weight: ws[k]! * pk.weight, value: Math.tanh(v) * pk.sign });
         }
       });
       return out;
@@ -252,7 +254,7 @@ export class TensorCodec {
           g *= gate(Math.abs(pt));
           let sensor: string | null = null;
           if (trigger === 'sense') {
-            const picks = this.space.decode(x.subarray(o + f.sensor, o + f.sensor + this.space.dim), lexicon, ['quantity'], false, !gates);
+            const picks = this.space.decode(x.subarray(o + f.sensor, o + f.sensor + this.space.dim), lexicon, 'sense', !gates);
             sensor = picks[0]?.ref ?? null;
             if (picks[0]) g *= gate(picks[0].weight - (picks[1]?.weight ?? 0));
           }

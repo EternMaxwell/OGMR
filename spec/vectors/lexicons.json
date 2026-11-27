@@ -1,0 +1,1450 @@
+{
+ "about": "Lexicon normalisation and content hash (§3.6); invalid lexicons must be rejected (§3)",
+ "formats": {
+  "magic": "ogmr/0.2",
+  "lexicon": "ogmr-lexicon/0.2",
+  "bridge": "ogmr-bridge/0.1",
+  "tensor": "ogmr-tensor/0.2",
+  "tokens": "ogmr-tokens/0.2"
+ },
+ "registry": {
+  "lexicons": [
+   "ogmr.physical",
+   "demo.frostfire",
+   "demo.voxel"
+  ],
+  "bridges": [
+   "demo.voxel-to-physical"
+  ],
+  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+ },
+ "valid": [
+  {
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "ogmr.physical",
+    "version": "0.1.0",
+    "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.",
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "heat",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": true,
+      "vector": false,
+      "support": "field",
+      "cost": 0.001,
+      "doc": "Thermal energy in J; negative = cooling."
+     },
+     {
+      "kind": "quantity",
+      "name": "kinetic",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": true,
+      "support": "any",
+      "cost": 0.001,
+      "doc": "Kinetic energy in J imparted along the direction field."
+     },
+     {
+      "kind": "quantity",
+      "name": "cohesion",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": true,
+      "vector": false,
+      "support": "any",
+      "cost": 0.002,
+      "doc": "Structural binding energy in J; negative = damage, positive = repair."
+     },
+     {
+      "kind": "quantity",
+      "name": "radiance",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "field",
+      "cost": 0.0005,
+      "doc": "Light in J.",
+      "degrade": [
+       {
+        "to": "heat",
+        "weight": 0.5
+       }
+      ]
+     },
+     {
+      "kind": "substance",
+      "name": "solid",
+      "measure": "mass",
+      "phase": "solid",
+      "cost": 0.05,
+      "doc": "Rigid matter in kg.",
+      "degrade": [
+       {
+        "to": "cohesion",
+        "weight": 0.5
+       }
+      ]
+     },
+     {
+      "kind": "substance",
+      "name": "liquid",
+      "measure": "mass",
+      "phase": "liquid",
+      "cost": 0.02,
+      "doc": "Liquid matter in kg.",
+      "degrade": [
+       {
+        "to": "heat",
+        "weight": 0.3,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "substance",
+      "name": "granular",
+      "measure": "mass",
+      "phase": "granular",
+      "cost": 0.02,
+      "doc": "Loose granular matter in kg.",
+      "degrade": [
+       {
+        "to": "solid",
+        "weight": 0.8
+       }
+      ]
+     },
+     {
+      "kind": "modifier",
+      "name": "gravity",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -2,
+       2
+      ],
+      "support": "any",
+      "cost": 0.05,
+      "doc": "Offset to local gravity as a fraction of g: g_eff = g * (1 + value). Where a world cannot change gravity it is approximated by a push along gravity (against it for negative offsets).",
+      "emulate": [
+       {
+        "to": "kinetic",
+        "weight": 0.1,
+        "dir": [
+         0,
+         0,
+         0,
+         1
+        ]
+       }
+      ]
+     },
+     {
+      "kind": "modifier",
+      "name": "drag",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       5
+      ],
+      "support": "any",
+      "cost": 0.02,
+      "doc": "Extra linear damping per second."
+     },
+     {
+      "kind": "predicate",
+      "name": "scorching",
+      "of": "heat",
+      "threshold": 50000,
+      "above": true,
+      "doc": "More than 50 kJ of excess heat present."
+     }
+    ]
+   },
+   "normalized": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "ogmr.physical",
+    "version": "0.1.0",
+    "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.",
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "heat",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": true,
+      "vector": false,
+      "support": "field",
+      "cost": 0.001,
+      "doc": "Thermal energy in J; negative = cooling."
+     },
+     {
+      "kind": "quantity",
+      "name": "kinetic",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": true,
+      "support": "any",
+      "cost": 0.001,
+      "doc": "Kinetic energy in J imparted along the direction field."
+     },
+     {
+      "kind": "quantity",
+      "name": "cohesion",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": true,
+      "vector": false,
+      "support": "any",
+      "cost": 0.002,
+      "doc": "Structural binding energy in J; negative = damage, positive = repair."
+     },
+     {
+      "kind": "quantity",
+      "name": "radiance",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "field",
+      "cost": 0.0005,
+      "doc": "Light in J.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.5,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "substance",
+      "name": "solid",
+      "measure": "mass",
+      "phase": "solid",
+      "cost": 0.05,
+      "doc": "Rigid matter in kg.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.5,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "substance",
+      "name": "liquid",
+      "measure": "mass",
+      "phase": "liquid",
+      "cost": 0.02,
+      "doc": "Liquid matter in kg.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.3,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "substance",
+      "name": "granular",
+      "measure": "mass",
+      "phase": "granular",
+      "cost": 0.02,
+      "doc": "Loose granular matter in kg.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:solid",
+        "weight": 0.8,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "modifier",
+      "name": "gravity",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -2,
+       2
+      ],
+      "support": "any",
+      "cost": 0.05,
+      "doc": "Offset to local gravity as a fraction of g: g_eff = g * (1 + value). Where a world cannot change gravity it is approximated by a push along gravity (against it for negative offsets).",
+      "emulate": [
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.1,
+        "sign": 1,
+        "dir": [
+         0,
+         0,
+         0,
+         1
+        ]
+       }
+      ]
+     },
+     {
+      "kind": "modifier",
+      "name": "drag",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       5
+      ],
+      "support": "any",
+      "cost": 0.02,
+      "doc": "Extra linear damping per second."
+     },
+     {
+      "kind": "predicate",
+      "name": "scorching",
+      "of": "ogmr.physical:heat",
+      "threshold": 50000,
+      "above": true,
+      "doc": "More than 50 kJ of excess heat present."
+     }
+    ]
+   },
+   "hash": "cdfa371fa2ddb5fd5bae4df658686df5cc1ec2310fb08ccd69938ef891c2ec97"
+  },
+  {
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "demo.frostfire",
+    "version": "0.1.0",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "burn",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "saturating",
+      "bounds": [
+       0,
+       100
+      ],
+      "signed": true,
+      "vector": false,
+      "support": "entity",
+      "decay": 0.3,
+      "cost": 0.1,
+      "refines": {
+       "parent": "ogmr.physical:heat"
+      }
+     },
+     {
+      "kind": "quantity",
+      "name": "frost",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "saturating",
+      "bounds": [
+       0,
+       100
+      ],
+      "signed": true,
+      "vector": false,
+      "support": "entity",
+      "decay": 0.2,
+      "cost": 0.1,
+      "refines": {
+       "parent": "ogmr.physical:heat",
+       "sign": -1
+      }
+     },
+     {
+      "kind": "quantity",
+      "name": "vigor",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "saturating",
+      "bounds": [
+       0,
+       1000
+      ],
+      "signed": true,
+      "vector": false,
+      "support": "entity",
+      "cost": 0.05,
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.8
+       }
+      ]
+     },
+     {
+      "kind": "quantity",
+      "name": "fear",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "saturating",
+      "bounds": [
+       0,
+       1
+      ],
+      "signed": false,
+      "vector": false,
+      "support": "entity",
+      "decay": 0.5,
+      "cost": 2
+     },
+     {
+      "kind": "modifier",
+      "name": "haste",
+      "algebra": "multiplicative",
+      "neutral": 1,
+      "bounds": [
+       0.25,
+       4
+      ],
+      "support": "entity",
+      "cost": 0.5
+     },
+     {
+      "kind": "predicate",
+      "name": "burning",
+      "of": "burn",
+      "threshold": 5,
+      "above": true
+     },
+     {
+      "kind": "predicate",
+      "name": "frozen",
+      "of": "frost",
+      "threshold": 20,
+      "above": true
+     },
+     {
+      "kind": "predicate",
+      "name": "afraid",
+      "of": "fear",
+      "threshold": 0.5,
+      "above": true
+     }
+    ],
+    "macros": [
+     {
+      "name": "burst",
+      "doc": "An instant radial blast of an element plus a kinetic shove.",
+      "params": {
+       "radius": {
+        "type": "number",
+        "min": 0.5,
+        "max": 8,
+        "default": 3
+       },
+       "element": {
+        "type": "concept",
+        "kinds": [
+         "quantity",
+         "substance"
+        ],
+        "default": "ogmr.physical:heat"
+       }
+      },
+      "body": {
+       "role": "emit",
+       "duration": 0,
+       "radius": {
+        "param": "radius"
+       },
+       "coneCos": -1,
+       "falloff": 1.5,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": {
+          "param": "element"
+         },
+         "weight": 0.7,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.3,
+         "value": 1
+        }
+       ]
+      }
+     },
+     {
+      "name": "bolt",
+      "doc": "A projectile that trails its element and bursts on contact. Occupies 2 levels.",
+      "params": {
+       "speed": {
+        "type": "number",
+        "min": 5,
+        "max": 60,
+        "default": 25
+       },
+       "size": {
+        "type": "number",
+        "min": 0.5,
+        "max": 4,
+        "default": 2
+       },
+       "element": {
+        "type": "concept",
+        "kinds": [
+         "quantity",
+         "substance"
+        ],
+        "default": "ogmr.physical:heat"
+       }
+      },
+      "body": {
+       "role": "carrier",
+       "duration": 3,
+       "speed": {
+        "param": "speed"
+       },
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0.2,
+       "bodyRadius": 0.15,
+       "children": [
+        {
+         "role": "emit",
+         "share": 0.15,
+         "onset": 0,
+         "when": "start",
+         "duration": 0.6,
+         "radius": 0.8,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": {
+            "param": "element"
+           },
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "macro",
+         "macro": "burst",
+         "share": 0.8,
+         "onset": 0,
+         "when": "end",
+         "args": {
+          "radius": {
+           "param": "size",
+           "scale": 1.5,
+           "offset": 0.5
+          },
+          "element": {
+           "param": "element"
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "volley",
+      "doc": "A fan of bolts. Occupies all 3 levels, so it fits only at a spell root.",
+      "params": {
+       "count": {
+        "type": "number",
+        "min": 1,
+        "max": 8,
+        "default": 3
+       },
+       "spread": {
+        "type": "number",
+        "min": 0,
+        "max": 1.2,
+        "default": 0.5
+       },
+       "speed": {
+        "type": "number",
+        "min": 5,
+        "max": 60,
+        "default": 25
+       },
+       "element": {
+        "type": "concept",
+        "kinds": [
+         "quantity",
+         "substance"
+        ],
+        "default": "ogmr.physical:heat"
+       }
+      },
+      "body": {
+       "role": "carrier",
+       "duration": 0.05,
+       "speed": 0,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": {
+        "param": "spread"
+       },
+       "count": {
+        "param": "count"
+       },
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "macro",
+         "macro": "bolt",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "args": {
+          "speed": {
+           "param": "speed"
+          },
+          "element": {
+           "param": "element"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "normalized": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "demo.frostfire",
+    "version": "0.1.0",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "burn",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "saturating",
+      "bounds": [
+       0,
+       100
+      ],
+      "signed": true,
+      "vector": false,
+      "support": "entity",
+      "decay": 0.3,
+      "cost": 0.1,
+      "refines": {
+       "parent": "ogmr.physical:heat",
+       "sign": 1
+      }
+     },
+     {
+      "kind": "quantity",
+      "name": "frost",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "saturating",
+      "bounds": [
+       0,
+       100
+      ],
+      "signed": true,
+      "vector": false,
+      "support": "entity",
+      "decay": 0.2,
+      "cost": 0.1,
+      "refines": {
+       "parent": "ogmr.physical:heat",
+       "sign": -1
+      }
+     },
+     {
+      "kind": "quantity",
+      "name": "vigor",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "saturating",
+      "bounds": [
+       0,
+       1000
+      ],
+      "signed": true,
+      "vector": false,
+      "support": "entity",
+      "cost": 0.05,
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.8,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "quantity",
+      "name": "fear",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "saturating",
+      "bounds": [
+       0,
+       1
+      ],
+      "signed": false,
+      "vector": false,
+      "support": "entity",
+      "decay": 0.5,
+      "cost": 2
+     },
+     {
+      "kind": "modifier",
+      "name": "haste",
+      "algebra": "multiplicative",
+      "neutral": 1,
+      "bounds": [
+       0.25,
+       4
+      ],
+      "support": "entity",
+      "cost": 0.5
+     },
+     {
+      "kind": "predicate",
+      "name": "burning",
+      "of": "demo.frostfire:burn",
+      "threshold": 5,
+      "above": true
+     },
+     {
+      "kind": "predicate",
+      "name": "frozen",
+      "of": "demo.frostfire:frost",
+      "threshold": 20,
+      "above": true
+     },
+     {
+      "kind": "predicate",
+      "name": "afraid",
+      "of": "demo.frostfire:fear",
+      "threshold": 0.5,
+      "above": true
+     }
+    ],
+    "macros": [
+     {
+      "name": "burst",
+      "doc": "An instant radial blast of an element plus a kinetic shove.",
+      "params": {
+       "radius": {
+        "type": "number",
+        "min": 0.5,
+        "max": 8,
+        "default": 3
+       },
+       "element": {
+        "type": "concept",
+        "kinds": [
+         "quantity",
+         "substance"
+        ],
+        "default": "ogmr.physical:heat"
+       }
+      },
+      "body": {
+       "role": "emit",
+       "duration": 0,
+       "radius": {
+        "param": "radius"
+       },
+       "coneCos": -1,
+       "falloff": 1.5,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": {
+          "param": "element"
+         },
+         "weight": 0.7,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.3,
+         "value": 1
+        }
+       ]
+      }
+     },
+     {
+      "name": "bolt",
+      "doc": "A projectile that trails its element and bursts on contact. Occupies 2 levels.",
+      "params": {
+       "speed": {
+        "type": "number",
+        "min": 5,
+        "max": 60,
+        "default": 25
+       },
+       "size": {
+        "type": "number",
+        "min": 0.5,
+        "max": 4,
+        "default": 2
+       },
+       "element": {
+        "type": "concept",
+        "kinds": [
+         "quantity",
+         "substance"
+        ],
+        "default": "ogmr.physical:heat"
+       }
+      },
+      "body": {
+       "role": "carrier",
+       "duration": 3,
+       "speed": {
+        "param": "speed"
+       },
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0.2,
+       "bodyRadius": 0.15,
+       "children": [
+        {
+         "role": "emit",
+         "share": 0.15,
+         "onset": 0,
+         "when": "start",
+         "duration": 0.6,
+         "radius": 0.8,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": {
+            "param": "element"
+           },
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "macro",
+         "macro": "demo.frostfire:burst",
+         "share": 0.8,
+         "onset": 0,
+         "when": "end",
+         "args": {
+          "radius": {
+           "param": "size",
+           "scale": 1.5,
+           "offset": 0.5
+          },
+          "element": {
+           "param": "element"
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "volley",
+      "doc": "A fan of bolts. Occupies all 3 levels, so it fits only at a spell root.",
+      "params": {
+       "count": {
+        "type": "number",
+        "min": 1,
+        "max": 8,
+        "default": 3
+       },
+       "spread": {
+        "type": "number",
+        "min": 0,
+        "max": 1.2,
+        "default": 0.5
+       },
+       "speed": {
+        "type": "number",
+        "min": 5,
+        "max": 60,
+        "default": 25
+       },
+       "element": {
+        "type": "concept",
+        "kinds": [
+         "quantity",
+         "substance"
+        ],
+        "default": "ogmr.physical:heat"
+       }
+      },
+      "body": {
+       "role": "carrier",
+       "duration": 0.05,
+       "speed": 0,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": {
+        "param": "spread"
+       },
+       "count": {
+        "param": "count"
+       },
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "macro",
+         "macro": "demo.frostfire:bolt",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "args": {
+          "speed": {
+           "param": "speed"
+          },
+          "element": {
+           "param": "element"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "hash": "e1c7fde0c12f9f1c219279c93cae3e1185f4f4db6e1863581944533baf20915c"
+  },
+  {
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "demo.voxel",
+    "version": "0.1.0",
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "thermal",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": true,
+      "vector": false,
+      "support": "field",
+      "cost": 0.001
+     },
+     {
+      "kind": "quantity",
+      "name": "force",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": true,
+      "support": "any",
+      "cost": 0.001
+     },
+     {
+      "kind": "quantity",
+      "name": "breakage",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 0.002
+     },
+     {
+      "kind": "modifier",
+      "name": "lift",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -2,
+       2
+      ],
+      "support": "any",
+      "cost": 0.05
+     }
+    ]
+   },
+   "normalized": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "demo.voxel",
+    "version": "0.1.0",
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "thermal",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": true,
+      "vector": false,
+      "support": "field",
+      "cost": 0.001
+     },
+     {
+      "kind": "quantity",
+      "name": "force",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": true,
+      "support": "any",
+      "cost": 0.001
+     },
+     {
+      "kind": "quantity",
+      "name": "breakage",
+      "dim": {
+       "M": 1,
+       "L": 2,
+       "T": -2
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 0.002
+     },
+     {
+      "kind": "modifier",
+      "name": "lift",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -2,
+       2
+      ],
+      "support": "any",
+      "cost": 0.05
+     }
+    ]
+   },
+   "hash": "beb086e1fdccb5462edae8ebd8276fa825742770b71a5d40f7e6dbc31ceb3dbd"
+  }
+ ],
+ "invalid": [
+  {
+   "name": "a new kind",
+   "rule": "R1",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "spellword",
+      "name": "a",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 1
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "missing cost",
+   "rule": "R5",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "a",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 0
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "saturating without bounds",
+   "rule": "R3",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "a",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "saturating",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 1
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "degrade weights above 1",
+   "rule": "R6",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "a",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 1,
+      "degrade": [
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.7
+       },
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.6
+       }
+      ]
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "refines across kinds",
+   "rule": "R6",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "a",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 1,
+      "refines": {
+       "parent": "ogmr.physical:gravity"
+      }
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "relation cycle",
+   "rule": "R6",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "a",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 1,
+      "refines": {
+       "parent": "b"
+      }
+     },
+     {
+      "kind": "quantity",
+      "name": "b",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 1,
+      "degrade": [
+       {
+        "to": "a",
+        "weight": 1
+       }
+      ]
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "emulation onto an unsigned scalar",
+   "rule": "R10",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "modifier",
+      "name": "m",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "support": "any",
+      "cost": 1,
+      "emulate": [
+       {
+        "to": "ogmr.physical:radiance",
+        "weight": 0.5,
+        "dir": [
+         1,
+         0,
+         0,
+         0
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "unknown field",
+   "rule": "§3.1",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "quantity",
+      "name": "a",
+      "dim": {
+       "A": 1
+      },
+      "algebra": "additive",
+      "signed": false,
+      "vector": false,
+      "support": "any",
+      "cost": 1,
+      "colour": "red"
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "recursive macro",
+   "rule": "M2",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [],
+    "macros": [
+     {
+      "name": "loop",
+      "params": {},
+      "body": {
+       "role": "carrier",
+       "duration": 1,
+       "speed": 0,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 1,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "macro",
+         "macro": "loop"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "macro with a relay",
+   "rule": "M5",
+   "input": {
+    "format": "ogmr-lexicon/0.2",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [],
+    "macros": [
+     {
+      "name": "m",
+      "params": {},
+      "body": {
+       "role": "relay",
+       "targets": []
+      }
+     }
+    ]
+   },
+   "valid": false
+  }
+ ]
+}

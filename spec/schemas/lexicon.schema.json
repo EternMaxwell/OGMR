@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ogmr:schema:lexicon:0.2",
+  "title": "OGMR lexicon (ogmr-lexicon/0.2)",
+  "description": "Structure of a lexicon. A lexicon that matches this schema must still pass the declaration rules R1-R10 and M1-M8 of the specification (visibility, kind compatibility, budget sums, acyclicity, macro rules), which need the registry of ancestors and cannot be expressed here.",
+  "type": "object",
+  "required": ["format", "id", "version", "concepts"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "ogmr-lexicon/0.2" },
+    "id": { "$ref": "#/$defs/lexId" },
+    "version": { "type": "string", "minLength": 1 },
+    "extends": { "type": "array", "items": { "$ref": "#/$defs/lexId" }, "uniqueItems": true },
+    "doc": { "type": "string" },
+    "concepts": { "type": "array", "items": { "$ref": "#/$defs/concept" } },
+    "macros": { "type": "array", "items": { "$ref": "#/$defs/macro" } }
+  },
+  "$defs": {
+    "lexId": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+    "ref": { "description": "A bare name (this lexicon) or 'lexiconId:name'.", "type": "string", "pattern": "^([a-z][a-z0-9_.-]*:)?[a-z][a-z0-9_-]*$" },
+    "sign": { "enum": [1, -1] },
+    "weight": { "type": "number", "minimum": 0, "maximum": 1 },
+    "support": { "enum": ["field", "entity", "any"] },
+    "bounds": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+    "dim": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "L": { "type": "number" }, "T": { "type": "number" }, "M": { "type": "number" }, "A": { "type": "number" } }
+    },
+    "refines": {
+      "type": "object",
+      "required": ["parent"],
+      "additionalProperties": false,
+      "properties": { "parent": { "$ref": "#/$defs/ref" }, "sign": { "$ref": "#/$defs/sign" } }
+    },
+    "degrade": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["to", "weight"],
+        "additionalProperties": false,
+        "properties": { "to": { "$ref": "#/$defs/ref" }, "weight": { "$ref": "#/$defs/weight" }, "sign": { "$ref": "#/$defs/sign" } }
+      }
+    },
+    "emulate": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["to", "weight", "dir"],
+        "additionalProperties": false,
+        "properties": {
+          "to": { "$ref": "#/$defs/ref" },
+          "weight": { "$ref": "#/$defs/weight" },
+          "sign": { "$ref": "#/$defs/sign" },
+          "dir": { "description": "[radial, forward, vortex, down]", "type": "array", "items": { "type": "number", "minimum": -1, "maximum": 1 }, "minItems": 4, "maxItems": 4 }
+        }
+      }
+    },
+    "concept": {
+      "oneOf": [{ "$ref": "#/$defs/quantity" }, { "$ref": "#/$defs/modifier" }, { "$ref": "#/$defs/substance" }, { "$ref": "#/$defs/predicate" }]
+    },
+    "quantity": {
+      "type": "object",
+      "required": ["kind", "name", "dim", "algebra", "signed", "vector", "support", "cost"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "quantity" },
+        "name": { "$ref": "#/$defs/name" },
+        "doc": { "type": "string" },
+        "refines": { "$ref": "#/$defs/refines" },
+        "degrade": { "$ref": "#/$defs/degrade" },
+        "dim": { "$ref": "#/$defs/dim" },
+        "algebra": { "enum": ["additive", "saturating"] },
+        "bounds": { "$ref": "#/$defs/bounds" },
+        "signed": { "type": "boolean" },
+        "vector": { "type": "boolean" },
+        "support": { "$ref": "#/$defs/support" },
+        "decay": { "type": "number", "minimum": 0 },
+        "cost": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "if": { "properties": { "algebra": { "const": "saturating" } } },
+      "then": { "required": ["bounds"] }
+    },
+    "modifier": {
+      "type": "object",
+      "required": ["kind", "name", "algebra", "neutral", "bounds", "support", "cost"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "modifier" },
+        "name": { "$ref": "#/$defs/name" },
+        "doc": { "type": "string" },
+        "refines": { "$ref": "#/$defs/refines" },
+        "degrade": { "$ref": "#/$defs/degrade" },
+        "algebra": { "enum": ["multiplicative", "offset"] },
+        "neutral": { "type": "number" },
+        "bounds": { "$ref": "#/$defs/bounds" },
+        "support": { "$ref": "#/$defs/support" },
+        "cost": { "type": "number", "exclusiveMinimum": 0 },
+        "emulate": { "$ref": "#/$defs/emulate" }
+      }
+    },
+    "substance": {
+      "type": "object",
+      "required": ["kind", "name", "measure", "phase", "cost"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "substance" },
+        "name": { "$ref": "#/$defs/name" },
+        "doc": { "type": "string" },
+        "refines": { "$ref": "#/$defs/refines" },
+        "degrade": { "$ref": "#/$defs/degrade" },
+        "measure": { "enum": ["mass", "volume", "count"] },
+        "phase": { "enum": ["solid", "liquid", "gas", "granular", "plasma", "entity"] },
+        "cost": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "predicate": {
+      "type": "object",
+      "required": ["kind", "name", "of", "threshold", "above"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "predicate" },
+        "name": { "$ref": "#/$defs/name" },
+        "doc": { "type": "string" },
+        "of": { "$ref": "#/$defs/ref" },
+        "threshold": { "type": "number" },
+        "above": { "type": "boolean" }
+      }
+    },
+    "macro": {
+      "type": "object",
+      "required": ["name", "params", "body"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "doc": { "type": "string" },
+        "params": {
+          "type": "object",
+          "maxProperties": 8,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_-]*$" },
+          "additionalProperties": { "$ref": "#/$defs/param" }
+        },
+        "body": { "$ref": "#/$defs/templateRoot" }
+      }
+    },
+    "param": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "min", "max", "default"],
+          "additionalProperties": false,
+          "properties": { "type": { "const": "number" }, "min": { "type": "number" }, "max": { "type": "number" }, "default": { "type": "number" }, "doc": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "required": ["type", "kinds", "default"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "concept" },
+            "kinds": { "type": "array", "items": { "enum": ["quantity", "substance", "modifier"] }, "minItems": 1, "uniqueItems": true },
+            "default": { "$ref": "#/$defs/ref" },
+            "doc": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "binding": {
+      "type": "object",
+      "required": ["param"],
+      "additionalProperties": false,
+      "properties": { "param": { "$ref": "#/$defs/name" }, "scale": { "type": "number" }, "offset": { "type": "number" } }
+    },
+    "num": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/binding" }] },
+    "conceptSlot": { "oneOf": [{ "$ref": "#/$defs/ref" }, { "$ref": "#/$defs/binding" }] },
+    "templateRoot": {
+      "description": "A macro body. Its root takes share, onset and when from the call.",
+      "allOf": [{ "$ref": "#/$defs/template" }, { "not": { "anyOf": [{ "type": "object", "required": ["share"] }, { "type": "object", "required": ["onset"] }, { "type": "object", "required": ["when"] }] } }]
+    },
+    "template": {
+      "type": "object",
+      "required": ["role"],
+      "properties": {
+        "role": { "enum": ["emit", "modify", "carrier", "react", "macro"] },
+        "share": { "$ref": "#/$defs/num" },
+        "onset": { "$ref": "#/$defs/num" },
+        "when": { "enum": ["start", "end"] },
+        "duration": { "$ref": "#/$defs/num" },
+        "radius": { "$ref": "#/$defs/num" },
+        "coneCos": { "$ref": "#/$defs/num" },
+        "falloff": { "$ref": "#/$defs/num" },
+        "dir": { "type": "array", "items": { "$ref": "#/$defs/num" }, "minItems": 3, "maxItems": 3 },
+        "speed": { "$ref": "#/$defs/num" },
+        "yaw": { "$ref": "#/$defs/num" },
+        "pitch": { "$ref": "#/$defs/num" },
+        "spread": { "$ref": "#/$defs/num" },
+        "count": { "$ref": "#/$defs/num" },
+        "gravityScale": { "$ref": "#/$defs/num" },
+        "bodyRadius": { "$ref": "#/$defs/num" },
+        "trigger": { "enum": ["periodic", "sense"] },
+        "sensor": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/conceptSlot" }] },
+        "polarity": { "$ref": "#/$defs/num" },
+        "threshold": { "$ref": "#/$defs/num" },
+        "cooldown": { "$ref": "#/$defs/num" },
+        "perFire": { "$ref": "#/$defs/num" },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["concept", "weight", "value"],
+            "additionalProperties": false,
+            "properties": { "concept": { "$ref": "#/$defs/conceptSlot" }, "weight": { "$ref": "#/$defs/num" }, "value": { "$ref": "#/$defs/num" } }
+          }
+        },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/template" }, "maxItems": 4 },
+        "macro": { "$ref": "#/$defs/ref" },
+        "args": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/ref" }, { "$ref": "#/$defs/binding" }] } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

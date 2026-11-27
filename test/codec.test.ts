@@ -4,7 +4,7 @@ import { canonicalizeMagic } from '../src/format/canonical.ts';
 import { ConceptSpace } from '../src/format/codec/descriptor.ts';
 import { crossover, lerp, mutate, sample, slerp, superpose } from '../src/format/codec/fusion.ts';
 import { TensorCodec } from '../src/format/codec/tensor.ts';
-import { decodeTokens, encodeTokens, VOCAB_SIZE } from '../src/format/codec/tokens.ts';
+import { TokenCodec, VOCAB_SIZE } from '../src/format/codec/tokens.ts';
 import { projectMagic, validateMagic } from '../src/format/magic.ts';
 import { MAGIC_SPELLS, SLOTS } from '../src/format/spec.ts';
 import type { Magic, SpellNode } from '../src/format/types.ts';
@@ -12,12 +12,13 @@ import { canonicalJson } from '../src/util/hash.ts';
 import { Rng } from '../src/util/prng.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { converge, firebolt, frostNova, phased, physicalSet, voxelBlast, ward } from '../fixtures/spells.ts';
-import { allScenes } from '../worlds/scenes.ts';
+import { allScenes, sandScene } from '../worlds/scenes.ts';
 import { runSafely } from './helpers.ts';
 
 const reg = makeRegistry();
 const space = new ConceptSpace(reg, 'ogmr.physical');
 const codec = new TensorCodec(space);
+const toks = new TokenCodec(space);
 const fixtures: Record<string, Magic> = { firebolt, ward, phased, convergeAll: converge('all'), convergeEach: converge('each'), frostNova, voxelBlast };
 
 function approx(a: unknown, b: unknown, tol: number, path = '$'): string | null {
@@ -130,6 +131,12 @@ describe('tensor codec: canonical round trip', () => {
     const f = codec.decode(codec.encode(frostNova), 'ogmr.physical');
     const emitF = f.spells[0]!.root as Extract<SpellNode, { role: 'emit' }>;
     assert.ok(emitF.channels.some((c) => c.concept === 'ogmr.physical:heat' && c.value === -1), 'frost -> negative heat');
+    // fear has no root meaning: it fades out instead of leaking into some root concept.
+    assert.deepEqual(emitF.channels.map((c) => c.concept).sort(), ['ogmr.physical:heat', 'ogmr.physical:kinetic']);
+    // ...and the other direction: identity noise never pulls kinetic onto breakage (meaning decides).
+    const b = codec.decode(codec.encode(firebolt), 'demo.voxel');
+    const burst = (b.spells[0]!.root as Extract<SpellNode, { role: 'carrier' }>).children.find((c) => c.role === 'emit' && c.when === 'end') as Extract<SpellNode, { role: 'emit' }>;
+    assert.deepEqual(Object.fromEntries(burst.channels.map((c) => [c.concept, c.value])), { 'demo.voxel:breakage': 1, 'demo.voxel:force': 1, 'demo.voxel:thermal': 1 });
   });
 });
 
@@ -137,10 +144,10 @@ describe('token codec', () => {
   for (const [name, m] of Object.entries(fixtures)) {
     it(`${name}: tokens are a fixed point after one round trip`, () => {
       const c = canonicalizeMagic(m, reg);
-      const t1 = encodeTokens(c, reg);
-      const d = decodeTokens(t1, reg, c.lexicon);
+      const t1 = toks.encode(c);
+      const d = toks.decode(t1, c.lexicon);
       assert.equal(signature(d), signature(c));
-      assert.deepEqual(encodeTokens(d, reg), t1);
+      assert.deepEqual(toks.encode(d), t1);
       assert.ok(t1.every((t) => t >= 0 && t < VOCAB_SIZE));
     });
   }
@@ -148,13 +155,13 @@ describe('token codec', () => {
   it('decodes uniformly random token sequences to valid magic', () => {
     const rng = new Rng(11);
     for (let k = 0; k < 300; k++) {
-      const toks = Array.from({ length: 20 + rng.int(200) }, () => rng.int(VOCAB_SIZE));
-      assert.deepEqual(validateMagic(decodeTokens(toks, reg, 'ogmr.physical'), reg), []);
+      const stream = Array.from({ length: 20 + rng.int(200) }, () => rng.int(VOCAB_SIZE));
+      assert.deepEqual(validateMagic(toks.decode(stream, 'ogmr.physical'), reg), []);
     }
   });
 
   it('decodes corrupted streams (substitutions, insertions, deletions) to valid magic; light corruption mostly survives', () => {
-    const streams = Object.values(physicalSet).map((m) => encodeTokens(m, reg));
+    const streams = Object.values(physicalSet).map((m) => toks.encode(m));
     const N = 300;
     for (const rate of [0.02, 0.05, 0.1]) {
       const rng = new Rng(12);
@@ -167,11 +174,76 @@ describe('token codec', () => {
           if (r < (2 * rate) / 3) out.push(rng.int(VOCAB_SIZE)); // insert
           out.push(r < rate ? rng.int(VOCAB_SIZE) : t); // substitute or keep
         }
-        const m = decodeTokens(out, reg, 'ogmr.physical');
+        const m = toks.decode(out, 'ogmr.physical');
         assert.deepEqual(validateMagic(m, reg), [], `rate ${rate}`);
         if (m.spells.length) nonEmpty++;
       }
       if (rate === 0.02) assert.ok(nonEmpty > 0.6 * N, `${nonEmpty}/${N} streams with 2% corruption still decode to runnable magic`);
+    }
+  });
+});
+
+describe('token codec: concept tokens are portable across a root family', () => {
+  const P = (n: string) => `ogmr.physical:${n}`;
+  const F = (n: string) => `demo.frostfire:${n}`;
+  const V = (n: string) => `demo.voxel:${n}`;
+  /** Channels of every emit/modify node, as "concept:value". */
+  const channels = (m: Magic): string[] => {
+    const out: string[] = [];
+    const walk = (n: SpellNode): void => {
+      if (n.role === 'emit' || n.role === 'modify') for (const c of n.channels) out.push(`${c.concept}:${+c.value.toFixed(3)}`);
+      if (n.role === 'carrier' || n.role === 'react') n.children.forEach(walk);
+    };
+    m.spells.forEach((s) => s.root && walk(s.root));
+    return [...new Set(out)].sort();
+  };
+  const transfer = (m: Magic, to: string) => toks.decode(toks.encode(m), to);
+
+  it('every concept of every fixture lexicon is recovered from its own tokens (no identity collisions)', () => {
+    for (const lex of ['ogmr.physical', 'demo.frostfire', 'demo.voxel']) {
+      for (const ref of reg.visible(lex)) {
+        const kind = reg.kindOf(ref)!;
+        if (kind === 'predicate') continue;
+        const field = kind === 'modifier' ? 'modify' : 'emit';
+        const hit = space.match(kind, space.anchor(ref), space.bucket(ref), lex, field, 1);
+        assert.equal(hit?.ref, ref, `${ref} in ${lex}`);
+        assert.equal(hit?.sign, 1);
+      }
+    }
+  });
+
+  it('frostfire -> physical: frost becomes negative heat; fear has no root meaning and is dropped', () => {
+    assert.deepEqual(channels(transfer(frostNova, 'ogmr.physical')), [`${P('heat')}:-1`, `${P('kinetic')}:1`]);
+  });
+
+  it('voxel -> physical: thermal, force and breakage land on heat, kinetic and negative cohesion', () => {
+    assert.deepEqual(channels(transfer(voxelBlast, 'ogmr.physical')), [`${P('cohesion')}:-1`, `${P('heat')}:1`, `${P('kinetic')}:1`]);
+  });
+
+  it('physical -> voxel: cohesion damage becomes breakage, and low gravity becomes positive lift', () => {
+    assert.deepEqual(channels(transfer(firebolt, 'demo.voxel')), [`${V('breakage')}:1`, `${V('force')}:1`, `${V('thermal')}:1`]);
+    assert.deepEqual(channels(transfer(phased, 'demo.voxel')), [`${V('force')}:1`, `${V('lift')}:0.451`, `${V('thermal')}:1`]);
+  });
+
+  it('physical -> frostfire keeps root concepts as they are (the identity bucket breaks the tie with burn)', () => {
+    assert.deepEqual(channels(transfer(firebolt, 'demo.frostfire')), channels(canonicalizeMagic(firebolt, reg)));
+    assert.ok(!channels(transfer(firebolt, 'demo.frostfire')).some((c) => c.startsWith(F('burn'))));
+  });
+
+  it('a transferred magic does nearly the same thing in the same world', () => {
+    // firebolt written in the physical root vs. transferred into the voxel lexicon, both run in the
+    // sand world (voxel reaches it only through the bridge: force -> kinetic at 0.95).
+    {
+      const mk = sandScene;
+      const a = mk();
+      const b = mk();
+      const ra = runSafely(a, reg, firebolt).run;
+      const rb = runSafely(b, reg, transfer(firebolt, 'demo.voxel')).run;
+      for (const c of [P('heat'), P('kinetic'), P('cohesion')]) {
+        const da = ra.ledger.delivered.get(c) ?? 0;
+        const db = rb.ledger.delivered.get(c) ?? 0;
+        assert.ok(Math.abs(db - da) <= 0.08 * Math.max(da, 1e-9) + 0.5, `${c}: ${da.toFixed(2)} vs ${db.toFixed(2)}`);
+      }
     }
   });
 });

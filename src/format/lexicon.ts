@@ -36,6 +36,15 @@ const ID_RE = /^[a-z][a-z0-9_.-]*$/;
 const NAME_RE = /^[a-z][a-z0-9_-]*$/;
 const DIM_KEYS = new Set(['L', 'T', 'M', 'A']);
 
+const LEXICON_KEYS = new Set(['format', 'id', 'version', 'extends', 'doc', 'concepts', 'macros']);
+const BASE_KEYS = ['kind', 'name', 'doc', 'refines', 'degrade'];
+const CONCEPT_KEYS: Record<string, Set<string>> = {
+  quantity: new Set([...BASE_KEYS, 'dim', 'algebra', 'bounds', 'signed', 'vector', 'support', 'decay', 'cost']),
+  modifier: new Set([...BASE_KEYS, 'algebra', 'neutral', 'bounds', 'support', 'cost', 'emulate']),
+  substance: new Set([...BASE_KEYS, 'measure', 'phase', 'cost']),
+  predicate: new Set(['kind', 'name', 'doc', 'of', 'threshold', 'above']),
+};
+
 export const qualify = (lexId: string, ref: string): ConceptRef => (ref.includes(':') ? ref : `${lexId}:${ref}`);
 export const refLexicon = (ref: ConceptRef): string => ref.slice(0, ref.lastIndexOf(':'));
 
@@ -225,6 +234,29 @@ export function validateLexicon(input: unknown, registry: LexiconRegistry): stri
   if (!Array.isArray(lex.concepts)) return [...errs, 'concepts must be an array'];
   if (errs.length) return errs;
 
+  // Unknown fields are errors: every field takes part in the content hash, so a typo must not
+  // silently re-pin a lexicon.
+  for (const k of Object.keys(input)) if (!LEXICON_KEYS.has(k)) errs.push(`unknown lexicon field '${k}'`);
+  for (const c of lex.concepts) {
+    if (!isObj(c)) continue;
+    const allowed = CONCEPT_KEYS[String(c.kind)];
+    if (allowed) for (const k of Object.keys(c)) if (!allowed.has(k)) errs.push(`concept '${String(c.name)}': unknown field '${k}'`);
+    const rel = (x: unknown, keys: Set<string>, what: string): void => {
+      for (const r of Array.isArray(x) ? x : [x]) if (isObj(r)) for (const k of Object.keys(r)) if (!keys.has(k)) errs.push(`concept '${String(c.name)}': unknown ${what} field '${k}'`);
+    };
+    if (c.refines !== undefined) rel(c.refines, new Set(['parent', 'sign']), 'refines');
+    if (c.degrade !== undefined) rel(c.degrade, new Set(['to', 'weight', 'sign']), 'degrade');
+    if (c.emulate !== undefined) rel(c.emulate, new Set(['to', 'weight', 'sign', 'dir']), 'emulate');
+  }
+  for (const m of Array.isArray(lex.macros) ? (lex.macros as unknown[]) : []) {
+    if (!isObj(m)) continue;
+    for (const k of Object.keys(m)) if (!['name', 'doc', 'params', 'body'].includes(k)) errs.push(`macro '${String(m.name)}': unknown field '${k}'`);
+    if (isObj(m.params))
+      for (const [pn, p] of Object.entries(m.params))
+        if (isObj(p)) for (const k of Object.keys(p)) if (!(p.type === 'concept' ? ['type', 'kinds', 'default', 'doc'] : ['type', 'min', 'max', 'default', 'doc']).includes(k)) errs.push(`macro '${String(m.name)}': parameter '${pn}': unknown field '${k}'`);
+  }
+  if (errs.length) return errs;
+
   // Local view: own concepts + everything visible through ancestors.
   const own = new Map<string, ConceptDecl>();
   for (const c of lex.concepts) {
@@ -373,6 +405,13 @@ export function validateBridge(input: unknown, registry: LexiconRegistry): strin
   if (!registry.has(b.from)) errs.push(`from '${String(b.from)}' is not registered`);
   if (!registry.has(b.to)) errs.push(`to '${String(b.to)}' is not registered`);
   if (!Array.isArray(b.map)) errs.push('map must be an array');
+  if (errs.length) return errs;
+  for (const k of Object.keys(input)) if (!['format', 'id', 'from', 'to', 'map'].includes(k)) errs.push(`unknown bridge field '${k}'`);
+  for (const m of b.map) {
+    if (!isObj(m)) continue;
+    for (const k of Object.keys(m)) if (k !== 'from' && k !== 'to') errs.push(`map entry: unknown field '${k}'`);
+    for (const d of Array.isArray(m.to) ? m.to : []) if (isObj(d)) for (const k of Object.keys(d)) if (!['to', 'weight', 'sign'].includes(k)) errs.push(`map entry: unknown field '${k}'`);
+  }
   if (errs.length) return errs;
   const fromVis = new Set(registry.visible(b.from));
   const toVis = new Set(registry.visible(b.to));

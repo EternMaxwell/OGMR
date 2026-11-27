@@ -1,0 +1,9651 @@
+{
+ "about": "Performer runs against the reference adapter (§9, Appendix B): ledger, stats, the full event list and the adapter call log",
+ "formats": {
+  "magic": "ogmr/0.2",
+  "lexicon": "ogmr-lexicon/0.2",
+  "bridge": "ogmr-bridge/0.1",
+  "tensor": "ogmr-tensor/0.2",
+  "tokens": "ogmr-tokens/0.2"
+ },
+ "registry": {
+  "lexicons": [
+   "ogmr.physical",
+   "demo.frostfire",
+   "demo.voxel"
+  ],
+  "bridges": [
+   "demo.voxel-to-physical"
+  ],
+  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+ },
+ "scenarios": [
+  {
+   "name": "firebolt hits the wall at x = 10",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 3,
+       "speed": 25,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0.2,
+       "bodyRadius": 0.15,
+       "children": [
+        {
+         "role": "emit",
+         "share": 0.12,
+         "onset": 0,
+         "when": "start",
+         "duration": 0.6,
+         "radius": 0.8,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:heat",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "emit",
+         "share": 0.48,
+         "onset": 0,
+         "when": "end",
+         "duration": 0,
+         "radius": 3,
+         "coneCos": -1,
+         "falloff": 1.5,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:cohesion",
+           "weight": 0.2,
+           "value": -1
+          },
+          {
+           "concept": "ogmr.physical:heat",
+           "weight": 0.45,
+           "value": 1
+          },
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 0.35,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "carrier",
+         "share": 0.35,
+         "onset": 0,
+         "when": "end",
+         "duration": 0.6,
+         "speed": 30,
+         "yaw": 0,
+         "pitch": 0,
+         "spread": 3.14159265359,
+         "count": 12,
+         "gravityScale": 1,
+         "bodyRadius": 0.05,
+         "children": [
+          {
+           "role": "emit",
+           "share": 1,
+           "onset": 0,
+           "when": "end",
+           "duration": 0,
+           "radius": 0.6,
+           "coneCos": -1,
+           "falloff": 1,
+           "dir": [
+            0,
+            1,
+            0
+           ],
+           "channels": [
+            {
+             "concept": "ogmr.physical:cohesion",
+             "weight": 0.4,
+             "value": -1
+            },
+            {
+             "concept": "ogmr.physical:kinetic",
+             "weight": 0.6,
+             "value": 1
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 30,
+   "expected": {
+    "done": true,
+    "t": 1,
+    "delivered": {
+     "ogmr.physical:cohesion": 228.536,
+     "ogmr.physical:heat": 141.773333333,
+     "ogmr.physical:kinetic": 366.324
+    },
+    "dissipated": {
+     "host-ended": 45.7333333333,
+     "launch": 26.86,
+     "sink": 49,
+     "unabsorbed": 141.773333333
+    },
+    "stats": {
+     "activations": 16,
+     "deliveries": 38,
+     "fires": 0,
+     "carriersSpawned": 13,
+     "maxCarriersAlive": 12,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 1000,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 980,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 117.6,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.4,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 470.4,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 343,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 28.0116666667,
+      "pos": [
+       9.849,
+       0,
+       0.8346688
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.949,
+       0,
+       0.873795581642
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.949,
+       -0.0614525117464,
+       0.762884072446
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.949,
+       0.139629275594,
+       0.841877356789
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.949,
+       -0.167961603246,
+       0.957796952757
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.949,
+       0.0774398069389,
+       0.388482368872
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.949,
+       0.492558022932,
+       1.59616020524
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       9.949,
+       0,
+       0.873795581642
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       9.949,
+       -0.0614525117464,
+       0.762884072446
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       9.949,
+       0.139629275594,
+       0.841877356789
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       9.949,
+       -0.167961603246,
+       0.957796952757
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       9.949,
+       0.0774398069389,
+       0.388482368872
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       9.949,
+       0.492558022932,
+       1.59616020524
+      ]
+     },
+     {
+      "t": 0.466666666667,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.39262872009,
+       1.4860781444,
+       0.051
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.466666666667,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.20887882596,
+       -0.327036977631,
+       0.051
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.466666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       9.39262872009,
+       1.4860781444,
+       0.051
+      ]
+     },
+     {
+      "t": 0.466666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       9.20887882596,
+       -0.327036977631,
+       0.051
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.5901645754,
+       -2.72501169633,
+       0.051
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.5,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       9.5901645754,
+       -2.72501169633,
+       0.051
+      ]
+     },
+     {
+      "t": 1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       2.83495581134,
+       -5.61316450261,
+       14.5687035475
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       -3.48601887774,
+       10.7835643759,
+       4.438127475
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       -6.5753231429,
+       -6.86401554988,
+       1.64039420978
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       2.83495581134,
+       -5.61316450261,
+       14.5687035475
+      ]
+     },
+     {
+      "t": 1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       -3.48601887774,
+       10.7835643759,
+       4.438127475
+      ]
+     },
+     {
+      "t": 1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.0116666667,
+      "pos": [
+       -6.5753231429,
+       -6.86401554988,
+       1.64039420978
+      ]
+     },
+     {
+      "t": 1,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       0.833333333333,
+       0,
+       0.99782
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       1.66666666667,
+       0,
+       0.99346
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       2.5,
+       0,
+       0.98692
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       3.33333333333,
+       0,
+       0.9782
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       4.16666666667,
+       0,
+       0.9673
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       5,
+       0,
+       0.95422
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       5.83333333333,
+       0,
+       0.93896
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       6.66666666667,
+       0,
+       0.92152
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       7.5,
+       0,
+       0.9019
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       8.33333333333,
+       0,
+       0.8801
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6533.33333333,
+      "absorbed": 3266.66666667,
+      "center": [
+       9.16666666667,
+       0,
+       0.85612
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -47040,
+      "absorbed": 47040,
+      "center": [
+       9.849,
+       0,
+       0.8346688
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 211680,
+      "absorbed": 105840,
+      "center": [
+       9.849,
+       0,
+       0.8346688
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 164640,
+      "absorbed": 164640,
+      "center": [
+       9.849,
+       0,
+       0.8346688
+      ],
+      "radius": 3
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       9.949,
+       0,
+       0.873795581642
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       9.949,
+       0,
+       0.873795581642
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       9.949,
+       -0.0614525117464,
+       0.762884072446
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       9.949,
+       -0.0614525117464,
+       0.762884072446
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       9.949,
+       0.139629275594,
+       0.841877356789
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       9.949,
+       0.139629275594,
+       0.841877356789
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       9.949,
+       -0.167961603246,
+       0.957796952757
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       9.949,
+       -0.167961603246,
+       0.957796952757
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       9.949,
+       0.0774398069389,
+       0.388482368872
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       9.949,
+       0.0774398069389,
+       0.388482368872
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       9.949,
+       0.492558022932,
+       1.59616020524
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       9.949,
+       0.492558022932,
+       1.59616020524
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       9.39262872009,
+       1.4860781444,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       9.39262872009,
+       1.4860781444,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       9.20887882596,
+       -0.327036977631,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       9.20887882596,
+       -0.327036977631,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       9.5901645754,
+       -2.72501169633,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       9.5901645754,
+       -2.72501169633,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       2.83495581134,
+       -5.61316450261,
+       14.5687035475
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       2.83495581134,
+       -5.61316450261,
+       14.5687035475
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       -3.48601887774,
+       10.7835643759,
+       4.438127475
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       -3.48601887774,
+       10.7835643759,
+       4.438127475
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5602.33333333,
+      "absorbed": 5602.33333333,
+      "center": [
+       -6.5753231429,
+       -6.86401554988,
+       1.64039420978
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16807,
+      "absorbed": 16807,
+      "center": [
+       -6.5753231429,
+       -6.86401554988,
+       1.64039420978
+      ],
+      "radius": 0.6
+     }
+    ]
+   }
+  },
+  {
+   "name": "ward, sensed value far above the threshold",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "react",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 20,
+       "trigger": "sense",
+       "sensor": "ogmr.physical:kinetic",
+       "polarity": 1,
+       "threshold": 20,
+       "cooldown": 1,
+       "perFire": 0.2,
+       "radius": 4,
+       "coneCos": -1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 1,
+         "onset": 0,
+         "when": "start",
+         "duration": 0,
+         "radius": 4,
+         "coneCos": -1,
+         "falloff": 0.5,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 100,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 10
+   },
+   "dt": 0.0333333333333,
+   "ticks": 121,
+   "expected": {
+    "done": true,
+    "t": 4.03333333333,
+    "delivered": {
+     "ogmr.physical:kinetic": 10
+    },
+    "dissipated": {
+     "react-expired": 8.881784197e-15
+    },
+    "stats": {
+     "activations": 6,
+     "deliveries": 5,
+     "fires": 5,
+     "carriersSpawned": 0,
+     "maxCarriersAlive": 0,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "react",
+      "energy": 10,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0333333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0333333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 1,
+      "type": "fire",
+      "spell": 0,
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 2,
+      "type": "fire",
+      "spell": 0,
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 2,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 3,
+      "type": "fire",
+      "spell": 0,
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 3,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 4,
+      "type": "fire",
+      "spell": 0,
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 4,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 4.03333333333,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 100
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 2000,
+      "absorbed": 2000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 100
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 2000,
+      "absorbed": 2000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 100
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 2000,
+      "absorbed": 2000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 100
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 2000,
+      "absorbed": 2000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 100
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 2000,
+      "absorbed": 2000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     }
+    ]
+   }
+  },
+  {
+   "name": "ward, sensed value mid-band (strength 0.5)",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "react",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 20,
+       "trigger": "sense",
+       "sensor": "ogmr.physical:kinetic",
+       "polarity": 1,
+       "threshold": 20,
+       "cooldown": 1,
+       "perFire": 0.2,
+       "radius": 4,
+       "coneCos": -1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 1,
+         "onset": 0,
+         "when": "start",
+         "duration": 0,
+         "radius": 4,
+         "coneCos": -1,
+         "falloff": 0.5,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 22.5,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 10
+   },
+   "dt": 0.0333333333333,
+   "ticks": 287,
+   "expected": {
+    "done": true,
+    "t": 9.56666666667,
+    "delivered": {
+     "ogmr.physical:kinetic": 10
+    },
+    "dissipated": {},
+    "stats": {
+     "activations": 21,
+     "deliveries": 20,
+     "fires": 20,
+     "carriersSpawned": 0,
+     "maxCarriersAlive": 0,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "react",
+      "energy": 10,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0333333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.533333333333,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.2667"
+     },
+     {
+      "t": 0.0333333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.533333333333,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.533333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 0.533333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 1.03333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 1.03333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 1.53333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 1.53333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 2.03333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 2.03333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 2.53333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 2.53333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 3.03333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 3.03333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 3.53333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 3.53333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 4.03333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 4.03333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 4.53333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 4.53333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 5.03333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 5.03333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 5.53333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 5.53333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 6.03333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 6.03333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 6.53333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 6.53333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 7.03333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 7.03333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 7.53333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 7.53333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 8.03333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 8.03333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 8.53333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 8.53333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 9.03333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 9.03333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.5,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 9.53333333333,
+      "type": "fire",
+      "spell": 0,
+      "energy": 0.466666666667,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "partial 0.25"
+     },
+     {
+      "t": 9.53333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 0.466666666667,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 9.56666666667,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 533.333333333,
+      "absorbed": 533.333333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500,
+      "absorbed": 500,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 22.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 466.666666667,
+      "absorbed": 466.666666667,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     }
+    ]
+   }
+  },
+  {
+   "name": "ward, nothing sensed",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "react",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 20,
+       "trigger": "sense",
+       "sensor": "ogmr.physical:kinetic",
+       "polarity": 1,
+       "threshold": 20,
+       "cooldown": 1,
+       "perFire": 0.2,
+       "radius": 4,
+       "coneCos": -1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 1,
+         "onset": 0,
+         "when": "start",
+         "duration": 0,
+         "radius": 4,
+         "coneCos": -1,
+         "falloff": 0.5,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 10
+   },
+   "dt": 0.0333333333333,
+   "ticks": 600,
+   "expected": {
+    "done": true,
+    "t": 20,
+    "delivered": {},
+    "dissipated": {
+     "react-expired": 10
+    },
+    "stats": {
+     "activations": 1,
+     "deliveries": 0,
+     "fires": 0,
+     "carriersSpawned": 0,
+     "maxCarriersAlive": 0,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "react",
+      "energy": 10,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 20,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     },
+     {
+      "call": "sense",
+      "concept": "ogmr.physical:kinetic",
+      "value": 0
+     }
+    ]
+   }
+  },
+  {
+   "name": "phased: timed modifier and emissions",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 8,
+       "speed": 0,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 0.2,
+         "onset": 1,
+         "when": "start",
+         "duration": 2,
+         "radius": 3,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:heat",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "emit",
+         "share": 0.3,
+         "onset": 5,
+         "when": "start",
+         "duration": 0,
+         "radius": 4,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "modify",
+         "share": 0.5,
+         "onset": 0,
+         "when": "start",
+         "duration": 4,
+         "radius": 5,
+         "coneCos": -1,
+         "channels": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 1,
+           "value": -0.45
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 240,
+   "expected": {
+    "done": true,
+    "t": 8,
+    "delivered": {
+     "ogmr.physical:gravity": 47.1238898038,
+     "ogmr.physical:heat": 98,
+     "ogmr.physical:kinetic": 294
+    },
+    "dissipated": {
+     "launch": 20,
+     "unabsorbed": 98,
+     "unused": 442.876110196
+    },
+    "stats": {
+     "activations": 4,
+     "deliveries": 61,
+     "fires": 0,
+     "carriersSpawned": 1,
+     "maxCarriersAlive": 1,
+     "modifiersApplied": 1,
+     "modifiersRevoked": 1,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 1000,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 980,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "modify",
+      "energy": 490,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "modifier-apply",
+      "spell": 0,
+      "energy": 47.1238898038,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "ogmr.physical:gravity"
+     },
+     {
+      "t": 1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 4,
+      "type": "modifier-revoke",
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "ogmr.physical:gravity"
+     },
+     {
+      "t": 5,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 294,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 8,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 8,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "apply",
+      "concept": "ogmr.physical:gravity",
+      "value": -0.9,
+      "handle": 1
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 3266.66666667,
+      "absorbed": 1633.33333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "revoke",
+      "handle": 1
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 294000,
+      "absorbed": 294000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 4
+     }
+    ]
+   }
+  },
+  {
+   "name": "converge, 'all' join in time",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     0.5,
+     0.5,
+     0
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": -0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": 0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 3,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.3,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.7,
+         "value": 1
+        }
+       ]
+      },
+      "join": "all",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 15,
+   "expected": {
+    "done": true,
+    "t": 0.5,
+    "delivered": {
+     "ogmr.physical:heat": 147,
+     "ogmr.physical:kinetic": 686
+    },
+    "dissipated": {
+     "launch": 20,
+     "unabsorbed": 147
+    },
+    "stats": {
+     "activations": 5,
+     "deliveries": 2,
+     "fires": 0,
+     "carriersSpawned": 2,
+     "maxCarriersAlive": 2,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 500,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 490,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 1,
+      "role": "carrier",
+      "energy": 500,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 1,
+      "energy": 490,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       6.19001711182,
+       -4.23481855046,
+       1
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 0.5,
+      "type": "carrier-end",
+      "spell": 1,
+      "pos": [
+       6.19001711182,
+       4.23481855046,
+       1
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 0.5,
+      "type": "activate",
+      "spell": 0,
+      "role": "relay",
+      "energy": 490,
+      "pos": [
+       6.19001711182,
+       -4.23481855046,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "arrive",
+      "spell": 2,
+      "energy": 490,
+      "pos": [
+       6.19001711182,
+       -4.23481855046,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "activate",
+      "spell": 1,
+      "role": "relay",
+      "energy": 490,
+      "pos": [
+       6.19001711182,
+       4.23481855046,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "arrive",
+      "spell": 2,
+      "energy": 490,
+      "pos": [
+       6.19001711182,
+       4.23481855046,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "join",
+      "spell": 2,
+      "energy": 980,
+      "pos": [
+       6.19001711182,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "activate",
+      "spell": 2,
+      "role": "emit",
+      "energy": 980,
+      "pos": [
+       6.19001711182,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 294000,
+      "absorbed": 147000,
+      "center": [
+       6.19001711182,
+       0,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 686000,
+      "absorbed": 686000,
+      "center": [
+       6.19001711182,
+       0,
+       1
+      ],
+      "radius": 3
+     }
+    ]
+   }
+  },
+  {
+   "name": "converge, 'all' join with a late partner (fading pool)",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     0.5,
+     0.5,
+     0
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": 0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 1.1,
+       "speed": 15,
+       "yaw": -0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 3,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.3,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.7,
+         "value": 1
+        }
+       ]
+      },
+      "join": "all",
+      "window": 0.2
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 24,
+   "expected": {
+    "done": true,
+    "t": 0.8,
+    "delivered": {
+     "ogmr.physical:heat": 131.712,
+     "ogmr.physical:kinetic": 614.656
+    },
+    "dissipated": {
+     "join-late": 101.92,
+     "launch": 20,
+     "unabsorbed": 131.712
+    },
+    "stats": {
+     "activations": 5,
+     "deliveries": 2,
+     "fires": 0,
+     "carriersSpawned": 2,
+     "maxCarriersAlive": 2,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 500,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 490,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 1,
+      "role": "carrier",
+      "energy": 500,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 1,
+      "energy": 490,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       6.19001711182,
+       4.23481855046,
+       1
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 0.5,
+      "type": "activate",
+      "spell": 0,
+      "role": "relay",
+      "energy": 490,
+      "pos": [
+       6.19001711182,
+       4.23481855046,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "arrive",
+      "spell": 2,
+      "energy": 490,
+      "pos": [
+       6.19001711182,
+       4.23481855046,
+       1
+      ]
+     },
+     {
+      "t": 0.8,
+      "type": "carrier-end",
+      "spell": 1,
+      "pos": [
+       9.899,
+       -6.77295440258,
+       1
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.8,
+      "type": "activate",
+      "spell": 1,
+      "role": "relay",
+      "energy": 490,
+      "pos": [
+       9.899,
+       -6.77295440258,
+       1
+      ]
+     },
+     {
+      "t": 0.8,
+      "type": "arrive",
+      "spell": 2,
+      "energy": 490,
+      "pos": [
+       9.899,
+       -6.77295440258,
+       1
+      ]
+     },
+     {
+      "t": 0.8,
+      "type": "join",
+      "spell": 2,
+      "energy": 878.08,
+      "pos": [
+       8.04450855591,
+       -1.26906792606,
+       1
+      ]
+     },
+     {
+      "t": 0.8,
+      "type": "activate",
+      "spell": 2,
+      "role": "emit",
+      "energy": 878.08,
+      "pos": [
+       8.04450855591,
+       -1.26906792606,
+       1
+      ]
+     },
+     {
+      "t": 0.8,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 263424,
+      "absorbed": 131712,
+      "center": [
+       8.04450855591,
+       -1.26906792606,
+       1
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 614656,
+      "absorbed": 614656,
+      "center": [
+       8.04450855591,
+       -1.26906792606,
+       1
+      ],
+      "radius": 3
+     }
+    ]
+   }
+  },
+  {
+   "name": "frostNova (frostfire lexicon): refinement and dissipation",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "demo.frostfire",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 5,
+       "coneCos": -1,
+       "falloff": 0.5,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "demo.frostfire:fear",
+         "weight": 0.2,
+         "value": 1
+        },
+        {
+         "concept": "demo.frostfire:frost",
+         "weight": 0.6,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.2,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 0,
+   "expected": {
+    "done": true,
+    "t": 0,
+    "delivered": {
+     "ogmr.physical:heat": 300,
+     "ogmr.physical:kinetic": 200
+    },
+    "dissipated": {
+     "unabsorbed": 300,
+     "unsupported": 200
+    },
+    "stats": {
+     "activations": 1,
+     "deliveries": 2,
+     "fires": 0,
+     "carriersSpawned": 0,
+     "maxCarriersAlive": 0,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 1000,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -600000,
+      "absorbed": 300000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 200000,
+      "absorbed": 200000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 5
+     }
+    ]
+   }
+  },
+  {
+   "name": "voxelBlast: bridge routes",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "demo.voxel",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 2,
+       "speed": 20,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0.1,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "duration": 0,
+         "radius": 3,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "demo.voxel:breakage",
+           "weight": 0.1,
+           "value": 1
+          },
+          {
+           "concept": "demo.voxel:force",
+           "weight": 0.4,
+           "value": 1
+          },
+          {
+           "concept": "demo.voxel:thermal",
+           "weight": 0.5,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 15,
+   "expected": {
+    "done": true,
+    "t": 0.5,
+    "delivered": {
+     "ogmr.physical:cohesion": 98,
+     "ogmr.physical:heat": 245,
+     "ogmr.physical:kinetic": 372.4
+    },
+    "dissipated": {
+     "launch": 20,
+     "unabsorbed": 245,
+     "unsupported": 19.6
+    },
+    "stats": {
+     "activations": 2,
+     "deliveries": 3,
+     "fires": 0,
+     "carriersSpawned": 1,
+     "maxCarriersAlive": 1,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 1000,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 980,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.899,
+       0,
+       0.8716525
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.5,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 980,
+      "pos": [
+       9.899,
+       0,
+       0.8716525
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -49000,
+      "absorbed": 49000,
+      "center": [
+       9.899,
+       0,
+       0.8716525
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 372400,
+      "absorbed": 372400,
+      "center": [
+       9.899,
+       0,
+       0.8716525
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 490000,
+      "absorbed": 245000,
+      "center": [
+       9.899,
+       0,
+       0.8716525
+      ],
+      "radius": 3
+     }
+    ]
+   }
+  },
+  {
+   "name": "frostVolley: macro expansion",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "demo.frostfire",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.05,
+       "speed": 0,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0.6,
+       "count": 5,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "carrier",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "duration": 3,
+         "speed": 30,
+         "yaw": 0,
+         "pitch": 0,
+         "spread": 0,
+         "count": 1,
+         "gravityScale": 0.2,
+         "bodyRadius": 0.15,
+         "children": [
+          {
+           "role": "emit",
+           "share": 0.15,
+           "onset": 0,
+           "when": "start",
+           "duration": 0.6,
+           "radius": 0.8,
+           "coneCos": -1,
+           "falloff": 1,
+           "dir": [
+            0,
+            0,
+            0
+           ],
+           "channels": [
+            {
+             "concept": "demo.frostfire:frost",
+             "weight": 1,
+             "value": 1
+            }
+           ]
+          },
+          {
+           "role": "emit",
+           "share": 0.8,
+           "onset": 0,
+           "when": "end",
+           "duration": 0,
+           "radius": 3.5,
+           "coneCos": -1,
+           "falloff": 1.5,
+           "dir": [
+            1,
+            0,
+            0
+           ],
+           "channels": [
+            {
+             "concept": "demo.frostfire:frost",
+             "weight": 0.7,
+             "value": 1
+            },
+            {
+             "concept": "ogmr.physical:kinetic",
+             "weight": 0.3,
+             "value": 1
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 14,
+   "expected": {
+    "done": true,
+    "t": 0.466666666667,
+    "delivered": {
+     "ogmr.physical:heat": 300.925333333,
+     "ogmr.physical:kinetic": 230.496
+    },
+    "dissipated": {
+     "host-ended": 80.0333333333,
+     "launch": 39.6,
+     "sink": 48.02,
+     "unabsorbed": 300.925333333
+    },
+    "stats": {
+     "activations": 16,
+     "deliveries": 50,
+     "fires": 0,
+     "carriersSpawned": 10,
+     "maxCarriersAlive": 5,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 1000,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 192.08,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 192.08,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 192.08,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 192.08,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 192.08,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.812,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.812,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.812,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.812,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.0666666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 28.812,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.133333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       1.34408322595,
+       0.149508713139,
+       0.151
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.133333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 153.664,
+      "pos": [
+       1.34408322595,
+       0.149508713139,
+       0.151
+      ]
+     },
+     {
+      "t": 0.2,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       3.34805313096,
+       -0.762428031182,
+       0.151
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.2,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 153.664,
+      "pos": [
+       3.34805313096,
+       -0.762428031182,
+       0.151
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.849,
+       0,
+       2.74502396492
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.849,
+       4.3940436509,
+       1.24672399947
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 153.664,
+      "pos": [
+       9.849,
+       0,
+       2.74502396492
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 153.664,
+      "pos": [
+       9.849,
+       4.3940436509,
+       1.24672399947
+      ]
+     },
+     {
+      "t": 0.466666666667,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.849,
+       -4.26720258208,
+       4.12189518465
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.466666666667,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 153.664,
+      "pos": [
+       9.849,
+       -4.26720258208,
+       4.12189518465
+      ]
+     },
+     {
+      "t": 0.466666666667,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0.982533561491,
+       0,
+       1.1839054657
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0.947600684473,
+       -0.215790280485,
+       0.7622621565
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0.912667807455,
+       0.407137277637,
+       1.03355108442
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0.877734930437,
+       -0.380251041781,
+       1.28935136558
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       0.842802053419,
+       0.0937488453131,
+       0.467823912509
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -107564.8,
+      "absorbed": 53782.4,
+      "center": [
+       1.34408322595,
+       0.149508713139,
+       0.151
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 46099.2,
+      "absorbed": 46099.2,
+      "center": [
+       1.34408322595,
+       0.149508713139,
+       0.151
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       1.96506712298,
+       0,
+       1.3656309314
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       1.89520136895,
+       -0.431580560971,
+       0.522344312999
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       1.82533561491,
+       0.814274555274,
+       1.06492216884
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       1.75546986087,
+       -0.760502083562,
+       1.57652273115
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       2.94760068447,
+       0,
+       1.54517639709
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       2.84280205342,
+       -0.647370841456,
+       0.280246469499
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       2.73800342236,
+       1.22141183291,
+       1.09411325326
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       2.63320479131,
+       -1.14075312534,
+       1.86151409673
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -107564.8,
+      "absorbed": 53782.4,
+      "center": [
+       3.34805313096,
+       -0.762428031182,
+       0.151
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 46099.2,
+      "absorbed": 46099.2,
+      "center": [
+       3.34805313096,
+       -0.762428031182,
+       0.151
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       3.93013424596,
+       0,
+       1.72254186279
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       3.65067122982,
+       1.62854911055,
+       1.12112433768
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       3.51093972175,
+       -1.52100416712,
+       2.14432546231
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       4.91266780745,
+       0,
+       1.89772732849
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       4.56333903727,
+       2.03568638819,
+       1.14595542209
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       4.38867465218,
+       -1.90125520891,
+       2.42495682789
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       5.89520136895,
+       0,
+       2.07073279419
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       5.47600684473,
+       2.44282366582,
+       1.16860650651
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       5.26640958262,
+       -2.28150625069,
+       2.70340819346
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       6.87773493044,
+       0,
+       2.24155825988
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       6.38867465218,
+       2.84996094346,
+       1.18907759093
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       6.14414451306,
+       -2.66175729247,
+       2.97967955904
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       7.86026849193,
+       0,
+       2.41020372558
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       7.30134245964,
+       3.2570982211,
+       1.20736867535
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       7.02187944349,
+       -3.04200833425,
+       3.25377092462
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       8.84280205342,
+       0,
+       2.57666919128
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       8.21401026709,
+       3.66423549873,
+       1.22347975977
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       7.89961437393,
+       -3.42225937603,
+       3.5256822902
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       9.82533561491,
+       0,
+       2.74095465698
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       9.12667807455,
+       4.07137277637,
+       1.23741084419
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       8.77734930437,
+       -3.80251041781,
+       3.79541365577
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -107564.8,
+      "absorbed": 53782.4,
+      "center": [
+       9.849,
+       0,
+       2.74502396492
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 46099.2,
+      "absorbed": 46099.2,
+      "center": [
+       9.849,
+       0,
+       2.74502396492
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -107564.8,
+      "absorbed": 53782.4,
+      "center": [
+       9.849,
+       4.3940436509,
+       1.24672399947
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 46099.2,
+      "absorbed": 46099.2,
+      "center": [
+       9.849,
+       4.3940436509,
+       1.24672399947
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1600.66666667,
+      "absorbed": 800.333333333,
+      "center": [
+       9.6550842348,
+       -4.18276145959,
+       4.06296502135
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": true
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -107564.8,
+      "absorbed": 53782.4,
+      "center": [
+       9.849,
+       -4.26720258208,
+       4.12189518465
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 46099.2,
+      "absorbed": 46099.2,
+      "center": [
+       9.849,
+       -4.26720258208,
+       4.12189518465
+      ],
+      "radius": 3.5
+     }
+    ]
+   }
+  },
+  {
+   "name": "a single instant emission",
+   "magic": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 2,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        0,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.5,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.5,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    }
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 0,
+   "expected": {
+    "done": true,
+    "t": 0,
+    "delivered": {
+     "ogmr.physical:heat": 250,
+     "ogmr.physical:kinetic": 500
+    },
+    "dissipated": {
+     "unabsorbed": 250
+    },
+    "stats": {
+     "activations": 1,
+     "deliveries": 2,
+     "fires": 0,
+     "carriersSpawned": 0,
+     "maxCarriersAlive": 0,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 1000,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 500000,
+      "absorbed": 250000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 2
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 500000,
+      "absorbed": 500000,
+      "center": [
+       0,
+       0,
+       1
+      ],
+      "radius": 2
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -4,7 +4,7 @@ import { call, carrier, ch, emit, magic, param, spell } from '../src/format/buil
 import { canonicalizeMagic } from '../src/format/canonical.ts';
 import { ConceptSpace } from '../src/format/codec/descriptor.ts';
 import { TensorCodec } from '../src/format/codec/tensor.ts';
-import { decodeTokens, encodeTokens } from '../src/format/codec/tokens.ts';
+import { TokenCodec } from '../src/format/codec/tokens.ts';
 import { LexiconError, LexiconRegistry } from '../src/format/lexicon.ts';
 import { projectMagic, validateMagic } from '../src/format/magic.ts';
 import type { Lexicon, MacroDecl } from '../src/format/types.ts';
@@ -14,6 +14,7 @@ import { frostVolley } from '../fixtures/spells.ts';
 import { physical } from '../lexicons/physical.ts';
 
 const reg = makeRegistry();
+const toks = new TokenCodec(new ConceptSpace(reg, 'ogmr.physical'));
 const P = (n: string) => `ogmr.physical:${n}`;
 const F = (n: string) => `demo.frostfire:${n}`;
 const withRoot = (lexicon: string, root: unknown) => ({ format: 'ogmr/0.2', lexicon, entry: [1], spells: [{ join: 'each', window: 1, root }] });
@@ -102,8 +103,8 @@ describe('macros expand before anything else sees the magic', () => {
   it('codecs only ever see the expansion', () => {
     const c = canonicalizeMagic(frostVolley, reg);
     assert.ok(!JSON.stringify(c).includes('"macro"'));
-    const tokens = encodeTokens(c, reg);
-    assert.deepEqual(encodeTokens(decodeTokens(tokens, reg, 'demo.frostfire'), reg), tokens, 'token stream is a fixed point');
+    const tokens = toks.encode(c);
+    assert.deepEqual(toks.encode(toks.decode(tokens, 'demo.frostfire')), tokens, 'token stream is a fixed point');
     const codec = new TensorCodec(new ConceptSpace(reg, 'ogmr.physical'));
     const back = codec.decode(codec.encode(c), 'demo.frostfire');
     assert.equal(back.spells[0]!.root!.role, 'carrier');

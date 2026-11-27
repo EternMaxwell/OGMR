@@ -1,0 +1,1342 @@
+{
+ "about": "canonicalizeMagic(input) and magicHash (§6)",
+ "formats": {
+  "magic": "ogmr/0.2",
+  "lexicon": "ogmr-lexicon/0.2",
+  "bridge": "ogmr-bridge/0.1",
+  "tensor": "ogmr-tensor/0.2",
+  "tokens": "ogmr-tokens/0.2"
+ },
+ "registry": {
+  "lexicons": [
+   "ogmr.physical",
+   "demo.frostfire",
+   "demo.voxel"
+  ],
+  "bridges": [
+   "demo.voxel-to-physical"
+  ],
+  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+ },
+ "cases": [
+  {
+   "name": "firebolt",
+   "input": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 3,
+       "speed": 25,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0.2,
+       "bodyRadius": 0.15,
+       "children": [
+        {
+         "role": "emit",
+         "share": 0.12,
+         "onset": 0,
+         "when": "start",
+         "duration": 0.6,
+         "radius": 0.8,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:heat",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "emit",
+         "share": 0.48,
+         "onset": 0,
+         "when": "end",
+         "duration": 0,
+         "radius": 3,
+         "coneCos": -1,
+         "falloff": 1.5,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:heat",
+           "weight": 0.45,
+           "value": 1
+          },
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 0.35,
+           "value": 1
+          },
+          {
+           "concept": "ogmr.physical:cohesion",
+           "weight": 0.2,
+           "value": -1
+          }
+         ]
+        },
+        {
+         "role": "carrier",
+         "share": 0.35,
+         "onset": 0,
+         "when": "end",
+         "duration": 0.6,
+         "speed": 30,
+         "yaw": 0,
+         "pitch": 0,
+         "spread": 3.141592653589793,
+         "count": 12,
+         "gravityScale": 1,
+         "bodyRadius": 0.05,
+         "children": [
+          {
+           "role": "emit",
+           "share": 1,
+           "onset": 0,
+           "when": "end",
+           "duration": 0,
+           "radius": 0.6,
+           "coneCos": -1,
+           "falloff": 1,
+           "dir": [
+            0,
+            1,
+            0
+           ],
+           "channels": [
+            {
+             "concept": "ogmr.physical:kinetic",
+             "weight": 0.6,
+             "value": 1
+            },
+            {
+             "concept": "ogmr.physical:cohesion",
+             "weight": 0.4,
+             "value": -1
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 3,
+       "speed": 25,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0.2,
+       "bodyRadius": 0.15,
+       "children": [
+        {
+         "role": "emit",
+         "share": 0.12,
+         "onset": 0,
+         "when": "start",
+         "duration": 0.6,
+         "radius": 0.8,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:heat",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "emit",
+         "share": 0.48,
+         "onset": 0,
+         "when": "end",
+         "duration": 0,
+         "radius": 3,
+         "coneCos": -1,
+         "falloff": 1.5,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:cohesion",
+           "weight": 0.2,
+           "value": -1
+          },
+          {
+           "concept": "ogmr.physical:heat",
+           "weight": 0.45,
+           "value": 1
+          },
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 0.35,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "carrier",
+         "share": 0.35,
+         "onset": 0,
+         "when": "end",
+         "duration": 0.6,
+         "speed": 30,
+         "yaw": 0,
+         "pitch": 0,
+         "spread": 3.14159265359,
+         "count": 12,
+         "gravityScale": 1,
+         "bodyRadius": 0.05,
+         "children": [
+          {
+           "role": "emit",
+           "share": 1,
+           "onset": 0,
+           "when": "end",
+           "duration": 0,
+           "radius": 0.6,
+           "coneCos": -1,
+           "falloff": 1,
+           "dir": [
+            0,
+            1,
+            0
+           ],
+           "channels": [
+            {
+             "concept": "ogmr.physical:cohesion",
+             "weight": 0.4,
+             "value": -1
+            },
+            {
+             "concept": "ogmr.physical:kinetic",
+             "weight": 0.6,
+             "value": 1
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "hash": "b2c3abe0f64cf0ae562d678eaa94935c8c336ce64f68d366750843dab97299eb"
+  },
+  {
+   "name": "ward",
+   "input": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "react",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 20,
+       "trigger": "sense",
+       "sensor": "ogmr.physical:kinetic",
+       "polarity": 1,
+       "threshold": 20,
+       "cooldown": 1,
+       "perFire": 0.2,
+       "radius": 4,
+       "coneCos": -1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 1,
+         "onset": 0,
+         "when": "start",
+         "duration": 0,
+         "radius": 4,
+         "coneCos": -1,
+         "falloff": 0.5,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "react",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 20,
+       "trigger": "sense",
+       "sensor": "ogmr.physical:kinetic",
+       "polarity": 1,
+       "threshold": 20,
+       "cooldown": 1,
+       "perFire": 0.2,
+       "radius": 4,
+       "coneCos": -1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 1,
+         "onset": 0,
+         "when": "start",
+         "duration": 0,
+         "radius": 4,
+         "coneCos": -1,
+         "falloff": 0.5,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "hash": "26a962270c2bbd651abb2c18882d64553e3c683d72d9322860d97e2b2cf1d212"
+  },
+  {
+   "name": "phased",
+   "input": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 8,
+       "speed": 0,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "modify",
+         "share": 0.5,
+         "onset": 0,
+         "when": "start",
+         "duration": 4,
+         "radius": 5,
+         "coneCos": -1,
+         "channels": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 1,
+           "value": -0.45
+          }
+         ]
+        },
+        {
+         "role": "emit",
+         "share": 0.2,
+         "onset": 1,
+         "when": "start",
+         "duration": 2,
+         "radius": 3,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:heat",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "emit",
+         "share": 0.3,
+         "onset": 5,
+         "when": "start",
+         "duration": 0,
+         "radius": 4,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 8,
+       "speed": 0,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 0.2,
+         "onset": 1,
+         "when": "start",
+         "duration": 2,
+         "radius": 3,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:heat",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "emit",
+         "share": 0.3,
+         "onset": 5,
+         "when": "start",
+         "duration": 0,
+         "radius": 4,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "modify",
+         "share": 0.5,
+         "onset": 0,
+         "when": "start",
+         "duration": 4,
+         "radius": 5,
+         "coneCos": -1,
+         "channels": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 1,
+           "value": -0.45
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "hash": "4994e60fde6797f9ab21081397805c67a1cc866c169f14e307853aceb627110b"
+  },
+  {
+   "name": "converge",
+   "input": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     0.5,
+     0.5,
+     0
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": 0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": -0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 3,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.7,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.3,
+         "value": 1
+        }
+       ]
+      },
+      "join": "all",
+      "window": 1
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     0.5,
+     0.5,
+     0
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": -0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": 0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 3,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.3,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.7,
+         "value": 1
+        }
+       ]
+      },
+      "join": "all",
+      "window": 1
+     }
+    ]
+   },
+   "hash": "e660c1a2008402753cb115bf027abcb67adb4635c5ac19cf04521bf2e8e1c60b"
+  },
+  {
+   "name": "convergeEach",
+   "input": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     0.5,
+     0.5,
+     0
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": 0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": -0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 3,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.7,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.3,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.2",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     0.5,
+     0.5,
+     0
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": -0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": 0.6,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "targets": [
+          {
+           "spell": 2,
+           "weight": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 3,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.3,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.7,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "hash": "745a81018876e4c7791a021b962bbcd30de8e4c49cdba1bdd8c9d3f73e7d34d1"
+  },
+  {
+   "name": "frostNova",
+   "input": {
+    "format": "ogmr/0.2",
+    "lexicon": "demo.frostfire",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 5,
+       "coneCos": -1,
+       "falloff": 0.5,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "demo.frostfire:frost",
+         "weight": 0.6,
+         "value": 1
+        },
+        {
+         "concept": "demo.frostfire:fear",
+         "weight": 0.2,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.2,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.2",
+    "lexicon": "demo.frostfire",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 5,
+       "coneCos": -1,
+       "falloff": 0.5,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "channels": [
+        {
+         "concept": "demo.frostfire:fear",
+         "weight": 0.2,
+         "value": 1
+        },
+        {
+         "concept": "demo.frostfire:frost",
+         "weight": 0.6,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.2,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "hash": "c105379b25e57207ea11b488b7ce9164c872acbf907201645d1fc179b1f17929"
+  },
+  {
+   "name": "voxelBlast",
+   "input": {
+    "format": "ogmr/0.2",
+    "lexicon": "demo.voxel",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 2,
+       "speed": 20,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0.1,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "duration": 0,
+         "radius": 3,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "demo.voxel:thermal",
+           "weight": 0.5,
+           "value": 1
+          },
+          {
+           "concept": "demo.voxel:force",
+           "weight": 0.4,
+           "value": 1
+          },
+          {
+           "concept": "demo.voxel:breakage",
+           "weight": 0.1,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.2",
+    "lexicon": "demo.voxel",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 2,
+       "speed": 20,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "count": 1,
+       "gravityScale": 0.1,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "emit",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "duration": 0,
+         "radius": 3,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          1,
+          0,
+          0
+         ],
+         "channels": [
+          {
+           "concept": "demo.voxel:breakage",
+           "weight": 0.1,
+           "value": 1
+          },
+          {
+           "concept": "demo.voxel:force",
+           "weight": 0.4,
+           "value": 1
+          },
+          {
+           "concept": "demo.voxel:thermal",
+           "weight": 0.5,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "hash": "5bec5e5303912c4e668aaa01523c584e070e6d3991c7ec6a528c46186aa06a70"
+  },
+  {
+   "name": "frostVolley",
+   "input": {
+    "format": "ogmr/0.2",
+    "lexicon": "demo.frostfire",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "join": "each",
+      "window": 1,
+      "root": {
+       "role": "macro",
+       "macro": "demo.frostfire:volley",
+       "args": {
+        "count": 5,
+        "spread": 0.6,
+        "speed": 30,
+        "element": "demo.frostfire:frost"
+       }
+      }
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.2",
+    "lexicon": "demo.frostfire",
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.05,
+       "speed": 0,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0.6,
+       "count": 5,
+       "gravityScale": 0,
+       "bodyRadius": 0.1,
+       "children": [
+        {
+         "role": "carrier",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "duration": 3,
+         "speed": 30,
+         "yaw": 0,
+         "pitch": 0,
+         "spread": 0,
+         "count": 1,
+         "gravityScale": 0.2,
+         "bodyRadius": 0.15,
+         "children": [
+          {
+           "role": "emit",
+           "share": 0.15,
+           "onset": 0,
+           "when": "start",
+           "duration": 0.6,
+           "radius": 0.8,
+           "coneCos": -1,
+           "falloff": 1,
+           "dir": [
+            0,
+            0,
+            0
+           ],
+           "channels": [
+            {
+             "concept": "demo.frostfire:frost",
+             "weight": 1,
+             "value": 1
+            }
+           ]
+          },
+          {
+           "role": "emit",
+           "share": 0.8,
+           "onset": 0,
+           "when": "end",
+           "duration": 0,
+           "radius": 3.5,
+           "coneCos": -1,
+           "falloff": 1.5,
+           "dir": [
+            1,
+            0,
+            0
+           ],
+           "channels": [
+            {
+             "concept": "demo.frostfire:frost",
+             "weight": 0.7,
+             "value": 1
+            },
+            {
+             "concept": "ogmr.physical:kinetic",
+             "weight": 0.3,
+             "value": 1
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ]
+   },
+   "hash": "d75c62553ace2db4c6d8df81a3be9eb988067bf0fb03badb75032054c74cd488"
+  }
+ ]
+}

@@ -206,7 +206,9 @@ function of the *real* `count`, so directions move continuously as `count` cross
   Decoding finds the nearest pairs of (concept, sign) among the concepts visible in the decode
   lexicon whose kind the role allows. It takes a softmax over squared distance and applies a soft
   threshold of θ = 0.1, which is continuous. Because decoding depends only on the descriptor, a tensor
-  encoded under one lexicon decodes under another lexicon of the same root family.
+  encoded under one lexicon decodes under another lexicon of the same root family. *(This was
+  unreliable: across lexicons the identity hash could outweigh meaning. Fixed in
+  [0003](0003-phase-3.md) §3.)*
 - **Projection** is total. `decode(any real tensor)` always yields a valid magic: NaN and Inf become
   defaults, parameters are clamped by construction, and relays point forward only.
   `projectMagic(any JSON)` does the same for symbolic input.

@@ -7,6 +7,9 @@ import { clamp, finiteOr } from '../util/math.ts';
 export const FORMAT = 'ogmr/0.2' as const;
 export const LEXICON_FORMAT = 'ogmr-lexicon/0.2' as const;
 export const BRIDGE_FORMAT = 'ogmr-bridge/0.1' as const;
+/** Codec layouts. A tensor or token stream is meaningful only with its codec version and root lexicon (id + hash). */
+export const TENSOR_FORMAT = 'ogmr-tensor/0.2' as const;
+export const TOKEN_FORMAT = 'ogmr-tokens/0.2' as const;
 
 /** Spell tree shape: complete BRANCHING-ary tree with SPELL_DEPTH levels. */
 export const SPELL_DEPTH = 3;
@@ -23,6 +26,19 @@ export const GATE_MARGIN = 0.5;
 export const CONCEPT_THRESHOLD = 0.1;
 /** Softmax temperature over squared descriptor distance. */
 export const CONCEPT_TEMPERATURE = 0.04;
+/**
+ * Width (squared distance) of the meaning kernel inside soft concept decoding. Identity may move
+ * probability only between candidates closer than about this; it is far below CONCEPT_TEMPERATURE
+ * so no identity difference (at most 8 at IDENTITY_SCALE 0.5) can outweigh a difference in meaning.
+ */
+export const CONCEPT_KERNEL = 2e-4;
+/**
+ * Concept matching across lexicons. Tokens write ANCHOR_TOKENS anchor components per concept and accept
+ * a match within ACCEPT_D2 (squared kind + anchor distance); the tensor decoder fades a request from full
+ * weight at ACCEPT_D2 / 2 to none at 2 x ACCEPT_D2. Farther requests have no counterpart and are dropped.
+ */
+export const ANCHOR_TOKENS = 3;
+export const ACCEPT_D2 = 0.25;
 /** Fraction of a carrier node's energy spent on launch (dissipated). */
 export const CARRIER_OVERHEAD = 0.02;
 /** Activation quantum, relative to the cast budget. */

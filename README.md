@@ -24,6 +24,11 @@ Design records:
   behind it and the Phase 1 results.
 - [docs/design/0002-phase-2.md](docs/design/0002-phase-2.md): continuous event edges, macros,
   modifier emulation and a world built on a real physics engine.
+- [docs/design/0003-phase-3.md](docs/design/0003-phase-3.md): concept tokens that transfer across
+  lexicons, and the normative specification.
+
+The normative specification is [spec/ogmr.md](spec/ogmr.md), with JSON Schemas in `spec/schemas/`
+and conformance test vectors in `spec/vectors/`.
 
 ## Layout
 
@@ -34,15 +39,19 @@ Design records:
 | `lexicons/physical.ts` | `ogmr.physical`, the first shared root lexicon (an optional companion, not core) |
 | `worlds/` | Headless test worlds and their thin adapters: RPG grid, 2D rigid bodies, falling sand + heat, 3D kinematics, Rapier 3D (a real third-party engine), ideal |
 | `fixtures/` | Test lexicons and stress magics. `demo.frostfire` extends the root and declares macros; `demo.voxel` comes with a bridge. |
+| `spec/` | The normative specification, JSON Schemas and test vectors |
+| `scripts/vectors.ts` | Regenerates `spec/vectors/` from the reference implementation |
 | `test/`, `bench/` | `node:test` suites and the continuity benchmark |
 
 ## Running
 
 Requires Node.js 24 or later, which runs TypeScript directly. The Rapier test world needs the
-`@dimforge/rapier3d-compat` dev dependency; the deliverables themselves have no runtime dependencies.
+`@dimforge/rapier3d-compat` dev dependency and the schema tests use `ajv`; the deliverables themselves
+have no runtime dependencies.
 
 ```sh
 npm install
 npm run check   # tsc (strict) + all tests
 npm run bench   # continuity, event-edge, adapter-size and throughput report
+npm run vectors # regenerate spec/vectors (the tests check they match the code)
 ```

@@ -1,0 +1,195 @@
+{
+ "about": "canonicalJson(value) and sha256 of its UTF-8 bytes (§2.1)",
+ "formats": {
+  "magic": "ogmr/0.2",
+  "lexicon": "ogmr-lexicon/0.2",
+  "bridge": "ogmr-bridge/0.1",
+  "tensor": "ogmr-tensor/0.2",
+  "tokens": "ogmr-tokens/0.2"
+ },
+ "registry": {
+  "lexicons": [
+   "ogmr.physical",
+   "demo.frostfire",
+   "demo.voxel"
+  ],
+  "bridges": [
+   "demo.voxel-to-physical"
+  ],
+  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+ },
+ "cases": [
+  {
+   "value": 0,
+   "text": "0",
+   "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+   "value": 1,
+   "text": "1",
+   "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+   "value": -1,
+   "text": "-1",
+   "sha256": "1bad6b8cf97131fceab8543e81f7757195fbb1d36b376ee994ad1cf17699c464"
+  },
+  {
+   "value": 2.5,
+   "text": "2.5",
+   "sha256": "b8736b999909049671d0ea075a42b308a5fbe2df1854899123fe09eb0ee9de61"
+  },
+  {
+   "value": 0.30000000000000004,
+   "text": "0.3",
+   "sha256": "221764976efe04132774d96b0253cc31434c5261737469324f222621baf34b20"
+  },
+  {
+   "value": 0.3333333333333333,
+   "text": "0.333333333333",
+   "sha256": "f1fee76fca76fc029cdddb5999ff8799a1ab9eb129660d711606abe2b6730451"
+  },
+  {
+   "value": -0.3333333333333333,
+   "text": "-0.333333333333",
+   "sha256": "f1965a975ae9386499be6e7f188c4f8101733a7f212d1ffeeab8ceff9d993297"
+  },
+  {
+   "value": 123456789012345,
+   "text": "123456789012000",
+   "sha256": "8d15d076d36d296fb841ac50bfddee0f63c1b905057717230210c69b4db7c0f4"
+  },
+  {
+   "value": 9007199254740992,
+   "text": "9007199254740000",
+   "sha256": "601e8febffd59042c8abbe01a7116ea9faa30908a218032ce2ef5c79e119179d"
+  },
+  {
+   "value": 1e+21,
+   "text": "1e+21",
+   "sha256": "241c4643fa70b1dcde1205b71be4e3bebb17e9f880c8e1a33d0ead6c27271d3c"
+  },
+  {
+   "value": 1e-7,
+   "text": "1e-7",
+   "sha256": "5b33e02f2c5103a05d32f6ba9cb058294452bfbf393967f68bb30c1bdcbbab22"
+  },
+  {
+   "value": 1.5e-7,
+   "text": "1.5e-7",
+   "sha256": "bbe54b73760f9025086de0202c3caa81352dc0260869890c9dca3cda39ba767f"
+  },
+  {
+   "value": 0.00000123456789012345,
+   "text": "0.00000123456789012",
+   "sha256": "a9ea14e8ff9d7d1a0bf8cdc4a08648ae10e12d7023ccfccef94095ac002e3424"
+  },
+  {
+   "value": 6.02214076e+23,
+   "text": "6.02214076e+23",
+   "sha256": "dd3f8330929c794a1d689817b2fa82b483c629b311b2be34013ec97c3a3cc985"
+  },
+  {
+   "value": -0.000999999999999,
+   "text": "-0.000999999999999",
+   "sha256": "774c0cf2fa740b4c71dc694f2657c3c765db2642d162c352a799624c428c23b0"
+  },
+  {
+   "value": "plain",
+   "text": "\"plain\"",
+   "sha256": "945603a8f587786b463c3f94fce115c0fae88fac2728cc96ddf5981cf7f61741"
+  },
+  {
+   "value": "quote \" and \\ backslash",
+   "text": "\"quote \\\" and \\\\ backslash\"",
+   "sha256": "40b32ba5b504abdb3d4ba5fecb9eb47401f33625deee22953c39c07791606df4"
+  },
+  {
+   "value": "line\nbreak\ttab",
+   "text": "\"line\\nbreak\\ttab\"",
+   "sha256": "8f5f8c396a6ceb35e0813ffd0d921c9cd495f2f2e73d2cc8c93e0a9a7574b361"
+  },
+  {
+   "value": "\u0001 control",
+   "text": "\"\\u0001 control\"",
+   "sha256": "cf690238f8800cbdc13b68ae3ddf44d89c246c01d4a637c204cf8ec1efc86cf7"
+  },
+  {
+   "value": "é ü ß",
+   "text": "\"é ü ß\"",
+   "sha256": "02c33a8b4d3cf05915112a29218244cd6148faf5880c596f1bca99ce1e1a2387"
+  },
+  {
+   "value": "😀 non-BMP",
+   "text": "\"😀 non-BMP\"",
+   "sha256": "9d629cf65303d92c49a0404ecc4e00aa04757e1ebd2c29e7bc5193cfd6d1a1f9"
+  },
+  {
+   "value": "",
+   "text": "\"\"",
+   "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
+  },
+  {
+   "value": true,
+   "text": "true",
+   "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+  },
+  {
+   "value": false,
+   "text": "false",
+   "sha256": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+  },
+  {
+   "value": null,
+   "text": "null",
+   "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+  },
+  {
+   "value": [],
+   "text": "[]",
+   "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  {
+   "value": {},
+   "text": "{}",
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  {
+   "value": [
+    3,
+    1,
+    2
+   ],
+   "text": "[3,1,2]",
+   "sha256": "51bda7ab4e44726cde71fcb6e4b515357059bb6b6dd5146d1fc50f73f11678c6"
+  },
+  {
+   "value": {
+    "b": 1,
+    "a": 2,
+    "B": 3,
+    "é": 4,
+    "_": 5,
+    "aa": 6
+   },
+   "text": "{\"B\":3,\"_\":5,\"a\":2,\"aa\":6,\"b\":1,\"é\":4}",
+   "sha256": "37ec7445c5510a45a711d2415aa3d74cb7645fa047bdf8ffcf6bdb95f15cd729"
+  },
+  {
+   "value": {
+    "nested": {
+     "z": [
+      1,
+      {
+       "y": 2,
+       "x": 1
+      }
+     ],
+     "a": null
+    }
+   },
+   "text": "{\"nested\":{\"a\":null,\"z\":[1,{\"x\":1,\"y\":2}]}}",
+   "sha256": "db4faf6b0ae98aa63aede915f36e98fcefc37bda546814d2d662bbcde575e946"
+  }
+ ]
+}

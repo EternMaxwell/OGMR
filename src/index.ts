@@ -9,7 +9,7 @@ export { canonicalizeMagic, magicHash } from './format/canonical.ts';
 export * as build from './format/build.ts';
 export { ConceptSpace } from './format/codec/descriptor.ts';
 export { TensorCodec, type DecodeOptions } from './format/codec/tensor.ts';
-export { encodeTokens, decodeTokens, TOK, VOCAB_SIZE } from './format/codec/tokens.ts';
+export { TokenCodec, TOK, VOCAB_SIZE } from './format/codec/tokens.ts';
 export { lerp, slerp, crossover, mutate, sample, superpose } from './format/codec/fusion.ts';
 
 // Deliverable 2: the target-independent Performer and its Adapter port.
