@@ -1,0 +1,134 @@
+/**
+ * OGMR spec constants (format ogmr/0.1). Changing anything here is a spec-version change:
+ * shapes, ranges and gates are shared by the Performer, the canonicaliser and every codec.
+ */
+import { clamp, finiteOr } from '../util/math.ts';
+
+export const FORMAT = 'ogmr/0.1' as const;
+export const LEXICON_FORMAT = 'ogmr-lexicon/0.1' as const;
+export const BRIDGE_FORMAT = 'ogmr-bridge/0.1' as const;
+
+/** Spell tree shape: complete BRANCHING-ary tree with SPELL_DEPTH levels. */
+export const SPELL_DEPTH = 3;
+export const BRANCHING = 4;
+export const SLOTS = (BRANCHING ** SPELL_DEPTH - 1) / (BRANCHING - 1); // 21
+/** Maximum spells in one magic (DAG nodes). */
+export const MAGIC_SPELLS = 8;
+/** Concept channels per emit/modify node. */
+export const CHANNELS = 3;
+
+/** Probability margin (top1 - top2) at which a discrete choice carries full energy. */
+export const GATE_MARGIN = 0.5;
+/** Soft threshold applied to concept-mixture weights when decoding descriptors. */
+export const CONCEPT_THRESHOLD = 0.1;
+/** Softmax temperature over squared descriptor distance. */
+export const CONCEPT_TEMPERATURE = 0.04;
+/** Fraction of a carrier node's energy spent on launch (dissipated). */
+export const CARRIER_OVERHEAD = 0.02;
+/** Activation quantum, relative to the cast budget. */
+export const QUANTUM = 1e-6;
+/** Shares / weights below this are pruned by the canonicaliser. */
+export const PRUNE_EPS = 1e-6;
+/** Emissions shorter than this are delivered instantly. */
+export const INSTANT = 1e-3;
+
+export const ROLES = ['null', 'emit', 'modify', 'carrier', 'react', 'relay'] as const;
+export type Role = (typeof ROLES)[number];
+export const TRIGGERS = ['periodic', 'sense'] as const;
+export const JOINS = ['each', 'all'] as const;
+
+export interface Range {
+  readonly min: number;
+  readonly max: number;
+  readonly log: boolean;
+  readonly def: number;
+}
+const R = (min: number, max: number, def: number, log = false): Range => ({ min, max, def, log });
+
+export const RANGES = {
+  onset: R(0, 10, 0),
+  duration: R(0, 60, 0),
+  radius: R(0.05, 30, 1, true),
+  coneCos: R(-1, 1, -1),
+  falloff: R(0, 4, 1),
+  dir: R(-1, 1, 0),
+  speed: R(0, 300, 0),
+  yaw: R(-Math.PI, Math.PI, 0),
+  pitch: R(-Math.PI / 2, Math.PI / 2, 0),
+  spread: R(0, Math.PI, 0),
+  count: R(1, 64, 1, true),
+  gravityScale: R(0, 2, 1),
+  bodyRadius: R(0.02, 2, 0.1, true),
+  threshold: R(1e-2, 1e6, 1, true),
+  cooldown: R(0.05, 30, 1, true),
+  perFire: R(0.01, 1, 1, true),
+  window: R(0, 10, 1),
+  strength: R(-1, 1, 0),
+} as const satisfies Record<string, Range>;
+export type ParamName = keyof typeof RANGES;
+
+/** Clamp a value into a parameter range (NaN -> default). */
+export function clampParam(name: ParamName, v: unknown): number {
+  const r = RANGES[name];
+  return clamp(finiteOr(v, r.def), r.min, r.max);
+}
+
+/** Map a parameter value to [0,1] (log-scaled where the range says so). */
+export function toUnit(name: ParamName, v: number): number {
+  const r = RANGES[name];
+  const x = clamp(v, r.min, r.max);
+  if (r.log) return (Math.log(x) - Math.log(r.min)) / (Math.log(r.max) - Math.log(r.min));
+  return (x - r.min) / (r.max - r.min);
+}
+
+export function fromUnit(name: ParamName, u: number): number {
+  const r = RANGES[name];
+  const t = clamp(u, 0, 1);
+  if (r.log) return Math.exp(Math.log(r.min) + t * (Math.log(r.max) - Math.log(r.min)));
+  return r.min + t * (r.max - r.min);
+}
+
+// ---- complete-tree slot addressing --------------------------------------------------------
+
+export const childSlot = (s: number, k: number): number => s * BRANCHING + 1 + k;
+export const parentSlot = (s: number): number => Math.floor((s - 1) / BRANCHING);
+export function slotDepth(s: number): number {
+  let d = 0;
+  while (s > 0) {
+    s = parentSlot(s);
+    d++;
+  }
+  return d;
+}
+/** Can a node at this slot have children inside the fixed tree? */
+export const hasChildSlots = (s: number): boolean => childSlot(s, 0) < SLOTS;
+
+/** The slot and all of its descendants, in breadth-first order. */
+export function subtreeSlots(s: number): number[] {
+  const out: number[] = [];
+  const q = [s];
+  while (q.length) {
+    const x = q.shift()!;
+    out.push(x);
+    if (hasChildSlots(x)) for (let k = 0; k < BRANCHING; k++) q.push(childSlot(x, k));
+  }
+  return out;
+}
+
+/** Spec defaults for Performer safety limits. Hosts may tighten, never disable. */
+export interface SafetyLimits {
+  maxBudget: number;
+  maxCarriers: number;
+  maxActivationsPerTick: number;
+  maxDeliveriesPerTick: number;
+  maxProcesses: number;
+  maxDuration: number;
+}
+export const DEFAULT_LIMITS: SafetyLimits = {
+  maxBudget: 1e7,
+  maxCarriers: 256,
+  maxActivationsPerTick: 2048,
+  maxDeliveriesPerTick: 4096,
+  maxProcesses: 1024,
+  maxDuration: 120,
+};

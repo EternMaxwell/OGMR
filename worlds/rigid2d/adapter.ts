@@ -1,0 +1,107 @@
+/** Thin OGMR adapter for the 2D rigid-body world. */
+import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
+import type { Adapter, Delivery, Hit, ModifierApplication, Region, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import type { Vec3 } from '../../src/util/vec.ts';
+import { SPECIFIC_HEAT, type Body, type RigidWorld } from './world.ts';
+
+const P = (n: string): string => `ogmr.physical:${n}`;
+
+export class RigidAdapter implements Adapter {
+  private readonly world: RigidWorld;
+  private nextZone = 1;
+  constructor(world: RigidWorld) {
+    this.world = world;
+  }
+
+  capabilities(): WorldCapabilities {
+    return {
+      name: 'rigid2d', dims: 2, metersPerUnit: 1, gravity: [0, -this.world.g, 0],
+      groundings: [
+        { concept: P('kinetic'), fidelity: 'native' }, { concept: P('cohesion'), fidelity: 'native' },
+        { concept: P('heat'), fidelity: 'approx' }, { concept: P('solid'), fidelity: 'native' },
+        { concept: P('gravity'), fidelity: 'native' },
+      ],
+      senses: [P('kinetic'), P('heat')],
+    };
+  }
+
+  private targets(r: Region, falloff: number): Array<{ b: Body; w: number }> {
+    return this.world.live().flatMap((b) => {
+      const d = regionDistance(r, [b.x, b.y, 0], b.r);
+      return d < 0 || b.fixed ? [] : [{ b, w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) }];
+    });
+  }
+
+  deliver(d: Delivery): Receipt {
+    if (d.concept === P('solid')) {
+      if (d.amount <= 0 || this.world.bodies.length > 400) return { absorbed: 0 };
+      const r = Math.min(2, Math.max(0.05, Math.sqrt(d.amount / (Math.PI * 400))));
+      this.world.addBody(d.region.center[0], Math.max(r, d.region.center[1]), r, d.amount);
+      return { absorbed: d.amount };
+    }
+    const ts = this.targets(d.region, d.falloff);
+    const shares = distribute(d.amount, ts.map((t) => t.w));
+    ts.forEach(({ b }, i) => {
+      const a = shares[i]!;
+      if (d.concept === P('kinetic')) {
+        const dv = Math.sqrt((2 * Math.abs(a)) / b.m);
+        const dir = directionAt(d.region, [b.x, b.y, 0], d.dir, d.normal);
+        b.vx += dir[0] * dv;
+        b.vy += dir[1] * dv;
+      } else if (d.concept === P('cohesion')) b.integrity += a;
+      else if (d.concept === P('heat')) b.temp += a / (b.m * SPECIFIC_HEAT);
+    });
+    const known = d.concept === P('kinetic') || d.concept === P('cohesion') || d.concept === P('heat');
+    return { absorbed: known && ts.length ? Math.abs(d.amount) : 0 };
+  }
+
+  sense(q: SenseQuery): number {
+    const ts = this.targets(q.region, 0);
+    if (q.concept === P('kinetic')) return ts.reduce((s, { b }) => s + 0.5 * b.m * (b.vx * b.vx + b.vy * b.vy), 0);
+    if (q.concept === P('heat')) return ts.reduce((s, { b }) => s + b.temp * b.m * SPECIFIC_HEAT, 0);
+    return 0;
+  }
+
+  probe(from: Vec3, to: Vec3, radius: number, source?: unknown): Hit | null {
+    const dx = to[0] - from[0];
+    const dy = to[1] - from[1];
+    let best: Hit | null = null;
+    const consider = (t: number, nx: number, ny: number): void => {
+      if (t < 0 || t > 1 || (best && best.t <= t)) return;
+      best = { point: [from[0] + dx * t, from[1] + dy * t, 0], normal: [nx, ny, 0], t };
+    };
+    if (from[1] - radius >= 0 && to[1] - radius < 0) consider((from[1] - radius) / (from[1] - to[1]), 0, 1);
+    for (const b of this.world.live()) {
+      if (b.id === source) continue;
+      const R = b.r + radius;
+      const fx = from[0] - b.x;
+      const fy = from[1] - b.y;
+      const A = dx * dx + dy * dy;
+      const B = 2 * (fx * dx + fy * dy);
+      const C = fx * fx + fy * fy - R * R;
+      if (C <= 0) {
+        consider(0, fx / (Math.hypot(fx, fy) || 1), fy / (Math.hypot(fx, fy) || 1));
+        continue;
+      }
+      const disc = B * B - 4 * A * C;
+      if (A < 1e-12 || disc < 0) continue;
+      const t = (-B - Math.sqrt(disc)) / (2 * A);
+      const px = fx + dx * t;
+      const py = fy + dy * t;
+      consider(t, px / R, py / R);
+    }
+    return best;
+  }
+
+  applyModifier(m: ModifierApplication): number | null {
+    if (m.concept !== P('gravity')) return null;
+    const id = this.nextZone++;
+    this.world.zones.push({ id, x: m.region.center[0], y: m.region.center[1], r: m.region.radius, value: m.value });
+    return id;
+  }
+
+  revokeModifier(h: number): void {
+    const i = this.world.zones.findIndex((z) => z.id === h);
+    if (i >= 0) this.world.zones.splice(i, 1);
+  }
+}

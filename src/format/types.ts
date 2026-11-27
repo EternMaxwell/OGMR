@@ -1,0 +1,210 @@
+/**
+ * OGMR symbolic types. These are the canonical, human-readable forms; the tensor and token
+ * codecs are deterministic views of exactly these structures.
+ */
+import type { Vec3 } from '../util/vec.ts';
+import type { FORMAT, LEXICON_FORMAT, BRIDGE_FORMAT } from './spec.ts';
+
+// ---- Lexicons ------------------------------------------------------------------------------
+
+/** "lexiconId:conceptName". A label for storage; identity is the pinned lexicon hash. */
+export type ConceptRef = string;
+
+export const KINDS = ['quantity', 'modifier', 'substance', 'predicate'] as const;
+export type Kind = (typeof KINDS)[number];
+
+/** Exponents over OGMR base dimensions: L length, T time, M mass, A abstract amount. */
+export interface Dim {
+  L?: number;
+  T?: number;
+  M?: number;
+  A?: number;
+}
+
+/** Budget-domain relation: `weight` of the essence routed to `to`, with optional sign flip. */
+export interface Degrade {
+  to: ConceptRef;
+  weight: number;
+  sign?: 1 | -1;
+}
+export interface Refines {
+  parent: ConceptRef;
+  sign?: 1 | -1;
+}
+
+interface ConceptBase {
+  name: string;
+  doc?: string;
+  refines?: Refines;
+  degrade?: Degrade[];
+}
+
+export interface QuantityDecl extends ConceptBase {
+  kind: 'quantity';
+  dim: Dim;
+  algebra: 'additive' | 'saturating';
+  bounds?: [number, number];
+  signed: boolean;
+  vector: boolean;
+  support: 'field' | 'entity' | 'any';
+  /** Hint for worlds: fractional decay per second. */
+  decay?: number;
+  /** Essence per unit amount. */
+  cost: number;
+}
+
+export interface ModifierDecl extends ConceptBase {
+  kind: 'modifier';
+  algebra: 'multiplicative' | 'offset';
+  neutral: number;
+  bounds: [number, number];
+  support: 'field' | 'entity' | 'any';
+  /** Essence per (unit |strength| x m^3 x s). */
+  cost: number;
+}
+
+export interface SubstanceDecl extends ConceptBase {
+  kind: 'substance';
+  measure: 'mass' | 'volume' | 'count';
+  phase: 'solid' | 'liquid' | 'gas' | 'granular' | 'plasma' | 'entity';
+  /** Essence per unit measure. */
+  cost: number;
+}
+
+export interface PredicateDecl {
+  kind: 'predicate';
+  name: string;
+  doc?: string;
+  of: ConceptRef;
+  threshold: number;
+  above: boolean;
+}
+
+export type ConceptDecl = QuantityDecl | ModifierDecl | SubstanceDecl | PredicateDecl;
+/** Concepts that carry energy (everything except predicates). */
+export type EnergeticDecl = QuantityDecl | ModifierDecl | SubstanceDecl;
+
+export interface Lexicon {
+  format: typeof LEXICON_FORMAT;
+  id: string;
+  version: string;
+  extends?: string[];
+  doc?: string;
+  concepts: ConceptDecl[];
+}
+
+export interface Bridge {
+  format: typeof BRIDGE_FORMAT;
+  id: string;
+  from: string;
+  to: string;
+  map: Array<{ from: ConceptRef; to: Degrade[] }>;
+}
+
+// ---- Spells and magic ----------------------------------------------------------------------
+
+/** One concept channel. `value` is the sign (+1/-1) for emit, the strength in [-1,1] for modify. */
+export interface Channel {
+  concept: ConceptRef;
+  weight: number;
+  value: number;
+}
+
+interface NodeBase {
+  /** Share of the parent's payload (siblings sum to <= 1; the rest dissipates). */
+  share: number;
+  /** Delay in seconds between activation and effect. */
+  onset: number;
+  /** Only meaningful under a carrier: activate at spawn ('start', moving frame) or at its end. */
+  when: 'start' | 'end';
+}
+
+export interface EmitNode extends NodeBase {
+  role: 'emit';
+  duration: number;
+  radius: number;
+  coneCos: number;
+  falloff: number;
+  /** Direction mix weights: [radial, forward, vortex], each in [-1,1]. */
+  dir: [number, number, number];
+  channels: Channel[];
+}
+
+export interface ModifyNode extends NodeBase {
+  role: 'modify';
+  duration: number;
+  radius: number;
+  coneCos: number;
+  channels: Channel[];
+}
+
+export interface CarrierNode extends NodeBase {
+  role: 'carrier';
+  /** Lifetime in seconds. */
+  duration: number;
+  speed: number;
+  yaw: number;
+  pitch: number;
+  spread: number;
+  count: number;
+  gravityScale: number;
+  bodyRadius: number;
+  children: SpellNode[];
+}
+
+export interface ReactNode extends NodeBase {
+  role: 'react';
+  /** Watch window in seconds. */
+  duration: number;
+  trigger: 'periodic' | 'sense';
+  /** Quantity to sense (trigger 'sense' only). */
+  sensor: ConceptRef | null;
+  polarity: 1 | -1;
+  threshold: number;
+  cooldown: number;
+  perFire: number;
+  radius: number;
+  coneCos: number;
+  children: SpellNode[];
+}
+
+export interface RelayNode extends NodeBase {
+  role: 'relay';
+  /** Absolute indices of later spells in the magic (always > own index). */
+  targets: Array<{ spell: number; weight: number }>;
+}
+
+export type SpellNode = EmitNode | ModifyNode | CarrierNode | ReactNode | RelayNode;
+export type ParentNode = CarrierNode | ReactNode;
+
+export interface Spell {
+  root: SpellNode | null;
+  join: 'each' | 'all';
+  window: number;
+}
+
+export interface Magic {
+  format: typeof FORMAT;
+  /** Lexicon the magic is written against (concepts may come from it or its ancestors). */
+  lexicon: string;
+  /** Lexicon id -> content hash, checked by the Performer when present. */
+  pins?: Record<string, string>;
+  /** Share of the cast budget each spell receives at t = 0 (sum <= 1). */
+  entry: number[];
+  spells: Spell[];
+}
+
+// ---- Casting -------------------------------------------------------------------------------
+
+export interface Cast {
+  origin: Vec3;
+  forward: Vec3;
+  /** Yaw axis / primary-plane normal (2D worlds: plane normal; 3D worlds: up). */
+  normal: Vec3;
+  /** Essence available to the magic. */
+  budget: number;
+  /** Opaque handle the adapter uses to exclude the caster from probes. */
+  source?: unknown;
+}
+
+export const isParent = (n: SpellNode): n is ParentNode => n.role === 'carrier' || n.role === 'react';

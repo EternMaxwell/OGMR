@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { canonicalizeMagic } from '../src/format/canonical.ts';
+import { ConceptSpace } from '../src/format/codec/descriptor.ts';
+import { crossover, lerp, mutate, sample, slerp, superpose } from '../src/format/codec/fusion.ts';
+import { TensorCodec } from '../src/format/codec/tensor.ts';
+import { decodeTokens, encodeTokens, VOCAB_SIZE } from '../src/format/codec/tokens.ts';
+import { projectMagic, validateMagic } from '../src/format/magic.ts';
+import { MAGIC_SPELLS, SLOTS } from '../src/format/spec.ts';
+import type { Magic, SpellNode } from '../src/format/types.ts';
+import { canonicalJson } from '../src/util/hash.ts';
+import { Rng } from '../src/util/prng.ts';
+import { makeRegistry } from '../fixtures/lexicons.ts';
+import { converge, firebolt, frostNova, phased, physicalSet, voxelBlast, ward } from '../fixtures/spells.ts';
+import { allScenes } from '../worlds/scenes.ts';
+import { runSafely } from './helpers.ts';
+
+const reg = makeRegistry();
+const space = new ConceptSpace(reg, 'ogmr.physical');
+const codec = new TensorCodec(space);
+const fixtures: Record<string, Magic> = { firebolt, ward, phased, convergeAll: converge('all'), convergeEach: converge('each'), frostNova, voxelBlast };
+
+function approx(a: unknown, b: unknown, tol: number, path = '$'): string | null {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b)) ? null : `${path}: ${a} vs ${b}`;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return `${path}: length ${a.length} vs ${b.length}`;
+    for (let i = 0; i < a.length; i++) {
+      const e = approx(a[i], b[i], tol, `${path}[${i}]`);
+      if (e) return e;
+    }
+    return null;
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const ka = Object.keys(a).sort();
+    const kb = Object.keys(b).sort();
+    if (ka.join() !== kb.join()) return `${path}: keys ${ka} vs ${kb}`;
+    for (const k of ka) {
+      const e = approx((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], tol, `${path}.${k}`);
+      if (e) return e;
+    }
+    return null;
+  }
+  return a === b ? null : `${path}: ${String(a)} vs ${String(b)}`;
+}
+
+/** Structure only: roles, timing class, concepts and signs. */
+function signature(m: Magic): string {
+  const node = (n: SpellNode): unknown => ({
+    r: n.role, w: n.when,
+    c: 'channels' in n ? n.channels.map((c) => `${c.concept}${n.role === 'emit' && c.value < 0 ? '-' : ''}`) : undefined,
+    s: n.role === 'react' ? n.sensor : undefined,
+    t: n.role === 'relay' ? n.targets.map((t) => t.spell) : undefined,
+    k: n.role === 'carrier' || n.role === 'react' ? n.children.map(node) : undefined,
+  });
+  return canonicalJson(m.spells.map((s) => ({ j: s.join, r: s.root && node(s.root) })));
+}
+
+describe('canonical form and total projection', () => {
+  for (const [name, m] of Object.entries(fixtures)) {
+    it(`${name}: canonical, idempotent, strictly valid`, () => {
+      const c = canonicalizeMagic(m, reg);
+      assert.equal(canonicalJson(canonicalizeMagic(c, reg)), canonicalJson(c));
+      assert.deepEqual(validateMagic(c, reg), []);
+    });
+  }
+
+  it('orders spells topologically and remaps relays', () => {
+    const m = converge('all');
+    const reversed = { ...m, entry: [0, 0.5, 0.5], spells: [m.spells[2]!, m.spells[1]!, m.spells[0]!] };
+    // Relays must point forward. In this order they cannot reach the burst, every relay and
+    // carrier becomes inert, and the whole magic prunes away instead of running half-wired.
+    assert.equal(canonicalizeMagic(reversed, reg).spells.length, 0);
+    // ...but any forward-pointing order converges to the same canonical form.
+    const swapped = { ...m, entry: [0.5, 0.5, 0], spells: [m.spells[1]!, m.spells[0]!, m.spells[2]!] };
+    assert.equal(canonicalJson(canonicalizeMagic(swapped, reg)), canonicalJson(canonicalizeMagic(m, reg)));
+  });
+
+  it('projects arbitrary garbage onto valid magic', () => {
+    const rng = new Rng(3);
+    const junk: unknown[] = [null, 42, 'spell', [], { spells: 'x' }, { lexicon: 'nope', spells: [{ root: { role: 'emit' } }] },
+      { lexicon: 'ogmr.physical', entry: [NaN, Infinity], spells: [{ root: { role: 'carrier', count: 1e9, speed: -5, children: [{ role: 'emit', channels: [{ concept: 'ogmr.physical:heat', weight: 99, value: NaN }] }] } }] }];
+    for (let k = 0; k < 50; k++) junk.push(JSON.parse(JSON.stringify(canonicalizeMagic(firebolt, reg), (key, v) => (typeof v === 'number' && rng.next() < 0.3 ? rng.range(-1e6, 1e6) : v))));
+    for (const j of junk) assert.deepEqual(validateMagic(projectMagic(j, reg), reg).filter((e) => !e.includes('not registered')), []);
+  });
+});
+
+describe('tensor codec: canonical round trip', () => {
+  it(`has a fixed shape (${MAGIC_SPELLS} spells x ${SLOTS} slots)`, () => {
+    assert.equal(codec.size, MAGIC_SPELLS * codec.spellSize + 1);
+    assert.ok(codec.size > 0);
+  });
+
+  for (const [name, m] of Object.entries(fixtures)) {
+    it(`${name}: decode(encode(m)) == canonical(m)`, () => {
+      const c = canonicalizeMagic(m, reg);
+      const d = codec.decode(codec.encode(m), c.lexicon);
+      assert.equal(signature(d), signature(c));
+      assert.equal(approx(d, c, 5e-3), null);
+    });
+  }
+
+  it('decodes across lexicons by anchor: voxel and frostfire concepts land on root concepts', () => {
+    const v = codec.decode(codec.encode(voxelBlast), 'ogmr.physical');
+    const emitV = (v.spells[0]!.root as Extract<SpellNode, { role: 'carrier' }>).children[0] as Extract<SpellNode, { role: 'emit' }>;
+    const got = Object.fromEntries(emitV.channels.map((c) => [c.concept, c.value]));
+    assert.deepEqual(got, { 'ogmr.physical:heat': 1, 'ogmr.physical:kinetic': 1, 'ogmr.physical:cohesion': -1 });
+    const f = codec.decode(codec.encode(frostNova), 'ogmr.physical');
+    const emitF = f.spells[0]!.root as Extract<SpellNode, { role: 'emit' }>;
+    assert.ok(emitF.channels.some((c) => c.concept === 'ogmr.physical:heat' && c.value === -1), 'frost -> negative heat');
+  });
+});
+
+describe('token codec', () => {
+  for (const [name, m] of Object.entries(fixtures)) {
+    it(`${name}: tokens are a fixed point after one round trip`, () => {
+      const c = canonicalizeMagic(m, reg);
+      const t1 = encodeTokens(c, reg);
+      const d = decodeTokens(t1, reg, c.lexicon);
+      assert.equal(signature(d), signature(c));
+      assert.deepEqual(encodeTokens(d, reg), t1);
+      assert.ok(t1.every((t) => t >= 0 && t < VOCAB_SIZE));
+    });
+  }
+
+  it('decodes uniformly random token sequences to valid magic', () => {
+    const rng = new Rng(11);
+    for (let k = 0; k < 300; k++) {
+      const toks = Array.from({ length: 20 + rng.int(200) }, () => rng.int(VOCAB_SIZE));
+      assert.deepEqual(validateMagic(decodeTokens(toks, reg, 'ogmr.physical'), reg), []);
+    }
+  });
+
+  it('decodes corrupted streams (substitutions, insertions, deletions) to valid magic; light corruption mostly survives', () => {
+    const streams = Object.values(physicalSet).map((m) => encodeTokens(m, reg));
+    const N = 300;
+    for (const rate of [0.02, 0.05, 0.1]) {
+      const rng = new Rng(12);
+      let nonEmpty = 0;
+      for (let k = 0; k < N; k++) {
+        const out: number[] = [];
+        for (const t of streams[k % streams.length]!) {
+          const r = rng.next();
+          if (r < rate / 3) continue; // delete
+          if (r < (2 * rate) / 3) out.push(rng.int(VOCAB_SIZE)); // insert
+          out.push(r < rate ? rng.int(VOCAB_SIZE) : t); // substitute or keep
+        }
+        const m = decodeTokens(out, reg, 'ogmr.physical');
+        assert.deepEqual(validateMagic(m, reg), [], `rate ${rate}`);
+        if (m.spells.length) nonEmpty++;
+      }
+      if (rate === 0.02) assert.ok(nonEmpty > 0.6 * N, `${nonEmpty}/${N} streams with 2% corruption still decode to runnable magic`);
+    }
+  });
+});
+
+describe('generative safety: 100% of sampled / blended / fused decodings run safely on every adapter', () => {
+  const rng = new Rng(2026);
+  const enc = Object.values(physicalSet).map((m) => codec.encode(m));
+  const pairs = enc.flatMap((a, i) => enc.map((b, j) => [a, b, i, j] as const)).filter(([, , i, j]) => i !== j);
+  const cases: Array<{ kind: string; x: Float64Array }> = [];
+  for (const sigma of [0.5, 1, 2, 4]) for (let k = 0; k < 10; k++) cases.push({ kind: `gaussian σ=${sigma}`, x: sample(codec.size, sigma, rng) });
+  for (let k = 0; k < 30; k++) {
+    const [a, b] = pairs[k % pairs.length]!;
+    cases.push({ kind: 'lerp', x: lerp(a, b, rng.next()) });
+  }
+  for (let k = 0; k < 20; k++) {
+    const [a, b] = pairs[k % pairs.length]!;
+    cases.push({ kind: 'slerp', x: slerp(a, b, rng.next()) });
+  }
+  for (let k = 0; k < 30; k++) {
+    const [a, b] = pairs[k % pairs.length]!;
+    cases.push({ kind: 'crossover', x: crossover(codec, a, b, rng.int(MAGIC_SPELLS), rng.int(SLOTS)) });
+  }
+  for (let k = 0; k < 30; k++) cases.push({ kind: 'mutate', x: mutate(enc[k % enc.length]!, [0.3, 1, 3][k % 3]!, rng) });
+
+  it(`${cases.length} decodings x 4 worlds: valid, terminate, conserve energy, no errors`, () => {
+    const tally: Record<string, number> = {};
+    let nodes = 0;
+    for (const c of cases) {
+      const m = codec.decode(c.x, 'ogmr.physical');
+      assert.deepEqual(validateMagic(m, reg), [], c.kind);
+      nodes += JSON.stringify(m).split('"role"').length - 1;
+      for (const s of allScenes()) {
+        const r = runSafely(s, reg, m);
+        assert.equal(r.error, null, `${c.kind}@${s.name}: ${String(r.error)}`);
+        assert.ok(r.run.done, `${c.kind}@${s.name}: terminated`);
+        assert.ok(r.run.maxImbalance < 1e-9, `${c.kind}@${s.name}: imbalance ${r.run.maxImbalance}`);
+        assert.equal(r.run.stats.adapterErrors, 0, `${c.kind}@${s.name}`);
+      }
+      tally[c.kind] = (tally[c.kind] ?? 0) + 1;
+    }
+    assert.ok(nodes > cases.length, `decodings are non-trivial (${nodes} nodes in total)`);
+  });
+
+  it('symbolic superposition of two magics is valid and runs', () => {
+    const m = superpose(firebolt, ward, 0.6, reg);
+    assert.deepEqual(validateMagic(m, reg), []);
+    assert.equal(m.spells.length, 2);
+    for (const s of allScenes()) assert.equal(runSafely(s, reg, m).error, null);
+  });
+
+  it('interpolation endpoints reproduce the endpoint magics', () => {
+    const a = codec.encode(firebolt);
+    const b = codec.encode(ward);
+    assert.equal(approx(codec.decode(lerp(a, b, 0), 'ogmr.physical'), canonicalizeMagic(firebolt, reg), 5e-3), null);
+    assert.equal(approx(codec.decode(lerp(a, b, 1), 'ogmr.physical'), canonicalizeMagic(ward, reg), 5e-3), null);
+  });
+});

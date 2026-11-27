@@ -1,0 +1,129 @@
+/** Thin OGMR adapter for the RPG grid world. */
+import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
+import type { Adapter, Delivery, Hit, ModifierApplication, Region, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { norm, sub, type Vec3 } from '../../src/util/vec.ts';
+import { clamp } from '../../src/util/math.ts';
+import { TILE, type Entity, type RpgWorld } from './world.ts';
+
+const F = (n: string): string => `demo.frostfire:${n}`;
+const P = (n: string): string => `ogmr.physical:${n}`;
+const J_PER_HP = 100;
+
+export class RpgAdapter implements Adapter {
+  private readonly world: RpgWorld;
+  private readonly mods = new Map<number, Entity[]>();
+  private nextHandle = 1;
+  constructor(world: RpgWorld) {
+    this.world = world;
+  }
+
+  capabilities(): WorldCapabilities {
+    return {
+      name: 'rpg-grid', dims: 2, metersPerUnit: TILE, gravity: [0, 0, 0],
+      groundings: [
+        { concept: F('burn'), fidelity: 'native' }, { concept: F('frost'), fidelity: 'native' },
+        { concept: F('vigor'), fidelity: 'native' }, { concept: F('fear'), fidelity: 'native' },
+        { concept: P('kinetic'), fidelity: 'approx' }, { concept: P('cohesion'), fidelity: 'approx' },
+        { concept: F('haste'), fidelity: 'native' },
+      ],
+      senses: [P('kinetic'), F('burn'), F('vigor')],
+    };
+  }
+
+  private pos(e: Entity): Vec3 {
+    return [e.x * TILE, e.y * TILE, 0];
+  }
+
+  private targets(r: Region, falloff: number): Array<{ e: Entity; w: number }> {
+    return this.world.alive().flatMap((e) => {
+      const d = regionDistance(r, this.pos(e), e.radius * TILE);
+      return d < 0 ? [] : [{ e, w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) }];
+    });
+  }
+
+  deliver(d: Delivery): Receipt {
+    const ts = this.targets(d.region, d.falloff);
+    const shares = distribute(d.amount, ts.map((t) => t.w));
+    let absorbed = 0;
+    const field = (c: string): 'burn' | 'frost' | 'fear' | 'hp' | null =>
+      c === F('burn') ? 'burn' : c === F('frost') ? 'frost' : c === F('fear') ? 'fear' : c === F('vigor') ? 'hp' : null;
+    const f = field(d.concept);
+    ts.forEach(({ e }, i) => {
+      const a = shares[i]!;
+      if (f) {
+        const [lo, hi] = f === 'hp' ? [0, e.maxHp] : f === 'fear' ? [0, 1] : [0, 100];
+        const before = e[f];
+        e[f] = clamp(before + a, lo, hi);
+        absorbed += Math.abs(e[f] - before);
+      } else if (d.concept === P('kinetic')) {
+        const dv = Math.sqrt((2 * Math.abs(a)) / e.mass) / TILE;
+        const dir = directionAt(d.region, this.pos(e), d.dir, d.normal);
+        e.vx += dir[0] * dv;
+        e.vy += dir[1] * dv;
+        absorbed += Math.abs(a);
+      } else if (d.concept === P('cohesion')) {
+        const before = e.hp;
+        e.hp = clamp(e.hp + a / J_PER_HP, 0, e.maxHp);
+        absorbed += Math.abs(e.hp - before) * J_PER_HP;
+      }
+    });
+    if (d.concept === P('cohesion') && d.amount < 0) absorbed += this.damageWalls(d.region, -d.amount - absorbed);
+    return { absorbed: Math.min(absorbed, Math.abs(d.amount)) };
+  }
+
+  private damageWalls(r: Region, joules: number): number {
+    if (!(joules > 0)) return 0;
+    const hits: string[] = [];
+    for (const [k, hp] of this.world.walls) {
+      if (hp <= 0) continue;
+      const [x, y] = k.split(',').map(Number) as [number, number];
+      if (regionDistance(r, [(x + 0.5) * TILE, (y + 0.5) * TILE, 0], TILE * 0.5) >= 0) hits.push(k);
+    }
+    if (!hits.length) return 0;
+    const each = joules / hits.length / J_PER_HP;
+    let used = 0;
+    for (const k of hits) {
+      const hp = this.world.walls.get(k)!;
+      const dmg = Math.min(hp, each);
+      this.world.walls.set(k, hp - dmg);
+      used += dmg * J_PER_HP;
+    }
+    return used;
+  }
+
+  sense(q: SenseQuery): number {
+    const ts = this.targets(q.region, 0);
+    if (q.concept === P('kinetic')) return ts.reduce((s, { e }) => s + 0.5 * e.mass * (Math.hypot(e.vx, e.vy) * TILE) ** 2, 0);
+    if (q.concept === F('burn')) return ts.reduce((s, { e }) => s + e.burn, 0);
+    if (q.concept === F('vigor')) return ts.reduce((s, { e }) => s + e.hp, 0);
+    return 0;
+  }
+
+  probe(from: Vec3, to: Vec3, radius: number, source?: unknown): Hit | null {
+    const L = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const steps = Math.max(1, Math.ceil(L / 0.1));
+    const back = norm(sub(from, to));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const p: Vec3 = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, 0];
+      if (this.world.isWall(p[0] / TILE, p[1] / TILE)) return { point: p, normal: back, t };
+      for (const e of this.world.alive())
+        if (e.id !== source && Math.hypot(p[0] - e.x * TILE, p[1] - e.y * TILE) <= radius + e.radius * TILE) return { point: p, normal: back, t };
+    }
+    return null;
+  }
+
+  applyModifier(m: ModifierApplication): number | null {
+    if (m.concept !== F('haste')) return null;
+    const h = this.nextHandle++;
+    const affected = this.targets(m.region, 0).map((t) => t.e);
+    for (const e of affected) e.haste.set(h, m.value);
+    this.mods.set(h, affected);
+    return h;
+  }
+
+  revokeModifier(h: number): void {
+    for (const e of this.mods.get(h) ?? []) e.haste.delete(h);
+    this.mods.delete(h);
+  }
+}
