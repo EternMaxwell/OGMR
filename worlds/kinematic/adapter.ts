@@ -28,8 +28,12 @@ export class KinematicAdapter implements Adapter {
     const ts = this.inRegion(d, d.falloff);
     const shares = distribute(Math.abs(d.amount), ts.map((t) => t.w));
     ts.forEach(({ p }, i) => {
-      const dv = Math.sqrt((2 * shares[i]!) / p.m);
-      const dir = directionAt(d.region, p.pos, d.dir, d.normal);
+      // The energy adds to the (signed) kinetic energy of the motion along `dir`, so many small
+      // deliveries add up to the same speed as one large one (continuous pushes do not depend on dt).
+      const dir = directionAt(d.region, p.pos, d.dir, d.normal, d.bias);
+      const along = p.vel[0] * dir[0] + p.vel[1] * dir[1] + p.vel[2] * dir[2];
+      const q = along * Math.abs(along) + (2 * shares[i]!) / p.m;
+      const dv = Math.sign(q) * Math.sqrt(Math.abs(q)) - along;
       for (let k = 0; k < 3; k++) p.vel[k]! += dir[k]! * dv;
     });
     return { absorbed: ts.length ? Math.abs(d.amount) : 0 };

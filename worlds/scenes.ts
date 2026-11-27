@@ -1,5 +1,5 @@
 /**
- * Standard headless scenes for the four test worlds, plus a host loop.
+ * Standard headless scenes for the five test worlds, plus a host loop.
  * A scene = a world, its thin adapter, and how a caster in that world aims (the cast frame).
  */
 import type { LexiconRegistry } from '../src/format/lexicon.ts';
@@ -13,6 +13,8 @@ import { KinematicAdapter } from './kinematic/adapter.ts';
 import { KinematicWorld } from './kinematic/world.ts';
 import { RigidAdapter } from './rigid2d/adapter.ts';
 import { RigidWorld } from './rigid2d/world.ts';
+import { RapierAdapter } from './rapier/adapter.ts';
+import { RapierWorld } from './rapier/world.ts';
 import { RpgAdapter } from './rpg/adapter.ts';
 import { RpgWorld } from './rpg/world.ts';
 import { SandAdapter } from './sand/adapter.ts';
@@ -25,6 +27,8 @@ export interface Scene<W = unknown> {
   step(dt: number): void;
   cast(budget: number): Cast;
   probe: ConformanceProbe;
+  /** Release engine resources (WASM memory), for worlds that hold any. */
+  dispose?(): void;
 }
 
 const PLANE: Cast['normal'] = [0, 0, 1];
@@ -81,7 +85,19 @@ export function kinematicScene(): Scene<KinematicWorld> {
   };
 }
 
-export const allScenes = (): Scene[] => [rpgScene(), rigidScene(), sandScene(), kinematicScene()];
+/** A wall of crates and a ball in a real third-party 3D physics engine (Rapier); z is up. */
+export function rapierScene(): Scene<RapierWorld> {
+  const world = new RapierWorld();
+  for (const y of [-0.5, 0, 0.5]) for (const z of [0.25, 0.75, 1.25]) world.addBox([12, y, z], 0.25);
+  world.addBall([7, 2, 0.3], 0.3);
+  return {
+    name: 'rapier3d', world, adapter: new RapierAdapter(world), step: (dt) => world.step(dt), dispose: () => world.dispose(),
+    cast: (budget) => ({ origin: [0, 0, 0.75], forward: [1, 0, 0], normal: [0, 0, 1], budget }),
+    probe: { region: { center: [12, 0, 0.75], radius: 2, coneCos: -1, forward: [1, 0, 0] }, hitSegment: [[0, 0, 0.75], [20, 0, 0.75]], missSegment: [[0, 0, 5], [3, 0, 5]] },
+  };
+}
+
+export const allScenes = (): Scene[] => [rpgScene(), rigidScene(), sandScene(), kinematicScene(), rapierScene()];
 
 /** Contact-free reference world grounding every energetic concept of a lexicon (for codec measurements). */
 export function idealScene(reg: LexiconRegistry, lexicon = 'ogmr.physical'): Scene<null> {

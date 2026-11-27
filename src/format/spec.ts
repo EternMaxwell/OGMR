@@ -1,11 +1,11 @@
 /**
- * OGMR spec constants (format ogmr/0.1). Changing anything here is a spec-version change:
+ * OGMR spec constants (format ogmr/0.2). Changing anything here is a spec-version change:
  * shapes, ranges and gates are shared by the Performer, the canonicaliser and every codec.
  */
 import { clamp, finiteOr } from '../util/math.ts';
 
-export const FORMAT = 'ogmr/0.1' as const;
-export const LEXICON_FORMAT = 'ogmr-lexicon/0.1' as const;
+export const FORMAT = 'ogmr/0.2' as const;
+export const LEXICON_FORMAT = 'ogmr-lexicon/0.2' as const;
 export const BRIDGE_FORMAT = 'ogmr-bridge/0.1' as const;
 
 /** Spell tree shape: complete BRANCHING-ary tree with SPELL_DEPTH levels. */
@@ -31,6 +31,34 @@ export const QUANTUM = 1e-6;
 export const PRUNE_EPS = 1e-6;
 /** Emissions shorter than this are delivered instantly. */
 export const INSTANT = 1e-3;
+
+/**
+ * Soft `all` joins. Pooled energy is kept in full while the join is younger than `window`, then
+ * fades smoothly to zero over JOIN_FADE x max(window, JOIN_FADE_MIN) seconds. A late partner
+ * therefore costs energy in proportion to its lateness instead of discarding the whole pool.
+ */
+export const JOIN_FADE = 2;
+export const JOIN_FADE_MIN = 0.25;
+/** Fraction of a join's pooled energy still available `age` seconds after its first arrival. */
+export function joinFactor(age: number, window: number): number {
+  const fade = JOIN_FADE * Math.max(window, JOIN_FADE_MIN);
+  const t = clamp((age - window) / fade, 0, 1);
+  return 1 - t * t * (3 - 2 * t);
+}
+/** Age at which a join's pool has faded to zero and the join is closed. */
+export const joinLifetime = (window: number): number => window + JOIN_FADE * Math.max(window, JOIN_FADE_MIN);
+
+/**
+ * Soft sense triggers. Fire strength ramps from 0 at the threshold to 1 at threshold x (1 + SENSE_BAND)
+ * (polarity +1), or from 0 at the threshold to 1 at threshold / (1 + SENSE_BAND) (polarity -1).
+ */
+export const SENSE_BAND = 0.25;
+export function senseStrength(value: number, threshold: number, polarity: 1 | -1): number {
+  const v = finiteOr(value, 0);
+  const t = polarity > 0 ? (v - threshold) / (threshold * SENSE_BAND) : (threshold - v) / (threshold - threshold / (1 + SENSE_BAND));
+  const u = clamp(t, 0, 1);
+  return u * u * (3 - 2 * u);
+}
 
 export const ROLES = ['null', 'emit', 'modify', 'carrier', 'react', 'relay'] as const;
 export type Role = (typeof ROLES)[number];

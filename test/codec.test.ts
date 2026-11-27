@@ -82,6 +82,29 @@ describe('canonical form and total projection', () => {
     for (let k = 0; k < 50; k++) junk.push(JSON.parse(JSON.stringify(canonicalizeMagic(firebolt, reg), (key, v) => (typeof v === 'number' && rng.next() < 0.3 ? rng.range(-1e6, 1e6) : v))));
     for (const j of junk) assert.deepEqual(validateMagic(projectMagic(j, reg), reg).filter((e) => !e.includes('not registered')), []);
   });
+
+  it('caps channels at 3 continuously: a 4th concept fades the others instead of evicting one', () => {
+    const P = (n: string) => `ogmr.physical:${n}`;
+    const node = (w4: number) => {
+      const m = { format: firebolt.format, lexicon: 'ogmr.physical', entry: [1], spells: [{ join: 'each', window: 1, root: { role: 'emit', channels: [
+        { concept: P('heat'), weight: 0.4, value: 1 }, { concept: P('kinetic'), weight: 0.3, value: 1 }, { concept: P('cohesion'), weight: 0.2, value: 1 }, { concept: P('radiance'), weight: w4, value: 1 },
+      ] } }] };
+      const root = projectMagic(m, reg).spells[0]!.root!;
+      const ws = Object.fromEntries((root.role === 'emit' ? root.channels : []).map((c) => [c.concept.split(':')[1], c.weight]));
+      return ['heat', 'kinetic', 'cohesion', 'radiance'].map((k) => ws[k] ?? 0);
+    };
+    assert.deepEqual(node(0), [0.4, 0.3, 0.2, 0]);
+    // radiance (0.1) is the 4th: everything drops by 0.1 and only three survive.
+    assert.deepEqual(node(0.1).map((x) => +x.toFixed(12)), [0.3, 0.2, 0.1, 0]);
+    // Sweep radiance past cohesion: every weight moves continuously.
+    let prev = node(0.1);
+    for (let w = 0.1; w <= 0.3 + 1e-9; w += 0.01) {
+      const cur = node(w);
+      assert.ok(cur.length === 4 && cur.filter((x) => x > 0).length <= 3);
+      assert.ok(Math.max(...cur.map((x, i) => Math.abs(x - prev[i]!))) <= 0.0100001, `jump at radiance ${w.toFixed(2)}: ${prev} -> ${cur}`);
+      prev = cur;
+    }
+  });
 });
 
 describe('tensor codec: canonical round trip', () => {
@@ -173,7 +196,7 @@ describe('generative safety: 100% of sampled / blended / fused decodings run saf
   }
   for (let k = 0; k < 30; k++) cases.push({ kind: 'mutate', x: mutate(enc[k % enc.length]!, [0.3, 1, 3][k % 3]!, rng) });
 
-  it(`${cases.length} decodings x 4 worlds: valid, terminate, conserve energy, no errors`, () => {
+  it(`${cases.length} decodings x 5 worlds: valid, terminate, conserve energy, no errors`, () => {
     const tally: Record<string, number> = {};
     let nodes = 0;
     for (const c of cases) {
@@ -186,6 +209,7 @@ describe('generative safety: 100% of sampled / blended / fused decodings run saf
         assert.ok(r.run.done, `${c.kind}@${s.name}: terminated`);
         assert.ok(r.run.maxImbalance < 1e-9, `${c.kind}@${s.name}: imbalance ${r.run.maxImbalance}`);
         assert.equal(r.run.stats.adapterErrors, 0, `${c.kind}@${s.name}`);
+        s.dispose?.();
       }
       tally[c.kind] = (tally[c.kind] ?? 0) + 1;
     }
@@ -196,7 +220,10 @@ describe('generative safety: 100% of sampled / blended / fused decodings run saf
     const m = superpose(firebolt, ward, 0.6, reg);
     assert.deepEqual(validateMagic(m, reg), []);
     assert.equal(m.spells.length, 2);
-    for (const s of allScenes()) assert.equal(runSafely(s, reg, m).error, null);
+    for (const s of allScenes()) {
+      assert.equal(runSafely(s, reg, m).error, null);
+      s.dispose?.();
+    }
   });
 
   it('interpolation endpoints reproduce the endpoint magics', () => {

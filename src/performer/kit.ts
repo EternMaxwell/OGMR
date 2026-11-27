@@ -23,15 +23,19 @@ export function falloffWeight(d: number, radius: number, p: number): number {
   return p <= 0 ? 1 : x ** p;
 }
 
-/** Combined unit direction at point p for a [radial, forward, vortex] mix; falls back to forward. */
-export function directionAt(r: Region, p: Vec3, mix: readonly [number, number, number], normal: Vec3): Vec3 {
+/**
+ * Combined unit direction at point p for a [radial, forward, vortex] mix plus an optional
+ * world-space bias (Delivery.bias); falls back to radial when the mix is zero.
+ */
+export function directionAt(r: Region, p: Vec3, mix: readonly [number, number, number], normal: Vec3, bias?: Vec3): Vec3 {
   const fwd = norm(r.forward);
   const radial = norm(sub(p, r.center), fwd);
   const vortex = norm(cross(normal, radial), fwd);
+  const b = bias ?? [0, 0, 0];
   const v: Vec3 = [
-    mix[0] * radial[0] + mix[1] * fwd[0] + mix[2] * vortex[0],
-    mix[0] * radial[1] + mix[1] * fwd[1] + mix[2] * vortex[1],
-    mix[0] * radial[2] + mix[1] * fwd[2] + mix[2] * vortex[2],
+    mix[0] * radial[0] + mix[1] * fwd[0] + mix[2] * vortex[0] + b[0],
+    mix[0] * radial[1] + mix[1] * fwd[1] + mix[2] * vortex[1] + b[1],
+    mix[0] * radial[2] + mix[1] * fwd[2] + mix[2] * vortex[2] + b[2],
   ];
   return norm(v, radial);
 }

@@ -2,7 +2,8 @@
  * Stress magics. Every one of them is plain OGMR data: no engine calls, no game spell IDs.
  * The physical ones are written against the root lexicon, so every world can run them.
  */
-import { carrier, ch, emit, magic, modify, react, relay, spell } from '../src/format/build.ts';
+import { call, carrier, ch, emit, magic, modify, react, relay, spell } from '../src/format/build.ts';
+import { FORMAT } from '../src/format/spec.ts';
 import type { Magic } from '../src/format/types.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
@@ -84,3 +85,11 @@ export const voxelBlast: Magic = magic('demo.voxel', [
 
 /** The physical-root magics usable as blend endpoints. */
 export const physicalSet: Record<string, Magic> = { firebolt, ward, phased, converge: converge() };
+
+/** Macro magic (R8): the frostfire lexicon's `volley` macro, which calls `bolt`, which calls `burst`. */
+export const frostVolley = {
+  format: FORMAT,
+  lexicon: 'demo.frostfire',
+  entry: [1],
+  spells: [{ join: 'each' as const, window: 1, root: call(F('volley'), { count: 5, spread: 0.6, speed: 30, element: F('frost') }) }],
+};

@@ -61,6 +61,24 @@ export interface ModifierDecl extends ConceptBase {
   support: 'field' | 'entity' | 'any';
   /** Essence per (unit |strength| x m^3 x s). */
   cost: number;
+  /**
+   * R10: how to approximate this modifier in a world that cannot apply it (or any modifier it
+   * resolves to). Its essence is then spent at the same rate, over the same region and time, as
+   * continuous deliveries of these quantities. Σweight <= 1.
+   */
+  emulate?: Emulation[];
+}
+
+/**
+ * One emulation target. `to` must be a vector or signed quantity. The modifier's signed strength
+ * (times `sign`) flips the direction for vector quantities, or the amount for signed scalars.
+ */
+export interface Emulation {
+  to: ConceptRef;
+  weight: number;
+  sign?: 1 | -1;
+  /** Direction mix [radial, forward, vortex, down], each in [-1, 1]; `down` follows the world's gravity. */
+  dir: [number, number, number, number];
 }
 
 export interface SubstanceDecl extends ConceptBase {
@@ -91,6 +109,61 @@ export interface Lexicon {
   extends?: string[];
   doc?: string;
   concepts: ConceptDecl[];
+  /** Named, parameterised node subtrees (R8). Authoring sugar: projection expands them. */
+  macros?: MacroDecl[];
+}
+
+// ---- Macros (R8) ---------------------------------------------------------------------------
+
+export interface NumberParam {
+  type: 'number';
+  min: number;
+  max: number;
+  default: number;
+  doc?: string;
+}
+export interface ConceptParam {
+  type: 'concept';
+  /** Kinds an argument may have. Predicates are never allowed (they are realised, not delivered). */
+  kinds: Array<Exclude<Kind, 'predicate'>>;
+  default: ConceptRef;
+  doc?: string;
+}
+export type ParamDecl = NumberParam | ConceptParam;
+
+/**
+ * A parameter reference inside a macro body. For a number parameter the field becomes
+ * `scale x value + offset` (then projection clamps it to the field's range); for a concept
+ * parameter it becomes the concept itself and must not carry scale or offset.
+ */
+export interface Binding {
+  param: string;
+  scale?: number;
+  offset?: number;
+}
+
+/**
+ * A macro body: a spell-node template. Any number may be a Binding, any concept may be a concept
+ * Binding, and children may be macro calls. The root takes `share`, `onset` and `when` from the call.
+ */
+export type TemplateNode = Record<string, unknown>;
+
+export interface MacroDecl {
+  name: string;
+  doc?: string;
+  params: Record<string, ParamDecl>;
+  body: TemplateNode;
+}
+
+/** A macro call. It may appear wherever a node may appear; inside a body its args may be Bindings. */
+export interface MacroCall {
+  role: 'macro';
+  /** "lexiconId:macroName" (inside a lexicon's own bodies, a bare name means that lexicon). */
+  macro: string;
+  args?: Record<string, number | ConceptRef | Binding>;
+  share?: number | Binding;
+  onset?: number | Binding;
+  when?: 'start' | 'end';
 }
 
 export interface Bridge {

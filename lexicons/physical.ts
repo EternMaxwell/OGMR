@@ -9,7 +9,7 @@ import type { Lexicon } from '../src/format/types.ts';
 const ENERGY = { M: 1, L: 2, T: -2 };
 
 export const physical: Lexicon = {
-  format: 'ogmr-lexicon/0.1',
+  format: 'ogmr-lexicon/0.2',
   id: 'ogmr.physical',
   version: '0.1.0',
   doc: 'Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.',
@@ -24,7 +24,11 @@ export const physical: Lexicon = {
     { kind: 'substance', name: 'solid', measure: 'mass', phase: 'solid', cost: 0.05, doc: 'Rigid matter in kg.', degrade: [{ to: 'cohesion', weight: 0.5 }] },
     { kind: 'substance', name: 'liquid', measure: 'mass', phase: 'liquid', cost: 0.02, doc: 'Liquid matter in kg.', degrade: [{ to: 'heat', weight: 0.3, sign: -1 }] },
     { kind: 'substance', name: 'granular', measure: 'mass', phase: 'granular', cost: 0.02, doc: 'Loose granular matter in kg.', degrade: [{ to: 'solid', weight: 0.8 }] },
-    { kind: 'modifier', name: 'gravity', algebra: 'offset', neutral: 0, bounds: [-2, 2], support: 'any', cost: 0.05, doc: 'Offset to local gravity as a fraction of g: g_eff = g * (1 + value).' },
+    {
+      kind: 'modifier', name: 'gravity', algebra: 'offset', neutral: 0, bounds: [-2, 2], support: 'any', cost: 0.05,
+      doc: 'Offset to local gravity as a fraction of g: g_eff = g * (1 + value). Where a world cannot change gravity it is approximated by a push along gravity (against it for negative offsets).',
+      emulate: [{ to: 'kinetic', weight: 0.1, dir: [0, 0, 0, 1] }],
+    },
     { kind: 'modifier', name: 'drag', algebra: 'offset', neutral: 0, bounds: [0, 5], support: 'any', cost: 0.02, doc: 'Extra linear damping per second.' },
     { kind: 'predicate', name: 'scorching', of: 'heat', threshold: 5e4, above: true, doc: 'More than 50 kJ of excess heat present.' },
   ],

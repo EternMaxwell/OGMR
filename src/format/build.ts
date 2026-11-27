@@ -1,6 +1,6 @@
 /** Small authoring helpers that fill spec defaults. Output still goes through projection. */
 import { FORMAT } from './spec.ts';
-import type { CarrierNode, Channel, ConceptRef, EmitNode, Magic, ModifyNode, ReactNode, RelayNode, Spell, SpellNode } from './types.ts';
+import type { Binding, CarrierNode, Channel, ConceptRef, EmitNode, MacroCall, Magic, ModifyNode, ReactNode, RelayNode, Spell, SpellNode } from './types.ts';
 
 type Opt<T, K extends keyof T> = Partial<Omit<T, 'role'>> & Pick<T, K>;
 
@@ -34,3 +34,13 @@ export const magic = (lexicon: string, spells: Spell[], entry?: number[]): Magic
   entry: entry ?? spells.map((_, i) => (i === 0 ? 1 : 0)),
   spells,
 });
+
+/** A macro call (R8). Projection expands it; `args` are literals in a magic, Bindings inside a macro body. */
+export const call = (
+  macroRef: string,
+  args: MacroCall['args'] = {},
+  o: { share?: number | Binding; onset?: number | Binding; when?: 'start' | 'end' } = {},
+): MacroCall => ({ role: 'macro', macro: macroRef, args, ...o });
+
+/** A parameter binding inside a macro body: the field becomes scale x value + offset. */
+export const param = (name: string, scale = 1, offset = 0): Binding => (scale === 1 && offset === 0 ? { param: name } : { param: name, scale, offset });

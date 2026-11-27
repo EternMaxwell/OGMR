@@ -57,7 +57,7 @@ export class RpgAdapter implements Adapter {
         absorbed += Math.abs(e[f] - before);
       } else if (d.concept === P('kinetic')) {
         const dv = Math.sqrt((2 * Math.abs(a)) / e.mass) / TILE;
-        const dir = directionAt(d.region, this.pos(e), d.dir, d.normal);
+        const dir = directionAt(d.region, this.pos(e), d.dir, d.normal, d.bias);
         e.vx += dir[0] * dv;
         e.vy += dir[1] * dv;
         absorbed += Math.abs(a);

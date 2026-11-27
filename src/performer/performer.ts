@@ -5,9 +5,9 @@
  */
 import { canonicalizeMagic } from '../format/canonical.ts';
 import type { LexiconRegistry } from '../format/lexicon.ts';
-import type { SenseRoute } from '../format/resolve.ts';
-import { CARRIER_OVERHEAD, DEFAULT_LIMITS, INSTANT, QUANTUM, childSlot, type Role, type SafetyLimits } from '../format/spec.ts';
-import type { Cast, ConceptRef, EmitNode, Magic, ModifierDecl, ModifyNode, ReactNode, RelayNode, SpellNode, CarrierNode } from '../format/types.ts';
+import type { Route, SenseRoute } from '../format/resolve.ts';
+import { CARRIER_OVERHEAD, DEFAULT_LIMITS, INSTANT, QUANTUM, childSlot, joinFactor, senseStrength, type Role, type SafetyLimits } from '../format/spec.ts';
+import type { Cast, Channel, ConceptRef, EmitNode, Magic, ModifierDecl, ModifyNode, ReactNode, RelayNode, SpellNode, CarrierNode } from '../format/types.ts';
 import { clamp, finiteOr } from '../util/math.ts';
 import { add, addScaled, cross, dot, isFiniteVec, len, norm, perpendicular, rejectFrom, rotate, scale, sub, type Vec3, ZERO } from '../util/vec.ts';
 import { BindingPlan } from './binding.ts';
@@ -41,6 +41,8 @@ export interface RunStats {
   maxCarriersAlive: number;
   modifiersApplied: number;
   modifiersRevoked: number;
+  /** Modifiers approximated by deliveries (R10) because the world cannot apply them. */
+  modifiersEmulated: number;
   adapterErrors: number;
   limitHits: number;
 }
@@ -98,9 +100,18 @@ interface Part {
   sign: number;
 }
 
+/** Where and how a delivery lands: an emit node, or the region of an emulated modifier. */
+interface Shape {
+  radius: number;
+  coneCos: number;
+  falloff: number;
+  dir: readonly [number, number, number];
+  bias?: Vec3;
+}
+
 interface EmitterInst {
   spell: number;
-  node: EmitNode;
+  shape: Shape;
   src: FrameSrc;
   parts: Part[];
   remaining: number;
@@ -123,13 +134,25 @@ interface ReactInst {
   e0: number;
   remaining: number;
   endAt: number;
-  nextReady: number;
+  /**
+   * Readiness in [0, 1]. It recharges at 1/cooldown per second. When it is full (or the watch ends)
+   * and the trigger has strength s > 0, a fire spends everything above the floor 1 - s (at most 1)
+   * and delivers s x spent of perFire. A full-strength trigger therefore fires perFire once per
+   * cooldown; under any constant trigger the energy rate is exactly s x perFire / cooldown, whatever
+   * the tick rate; and the final evaluation makes fire counts continuous in duration / cooldown.
+   */
+  ready: number;
+  /** Time up to which readiness has been recharged. */
+  lastT: number;
   sense: SenseRoute | null;
 }
 
 interface JoinState {
   arrivals: Set<string>;
-  energy: number;
+  /** Energy that has arrived, before the fade. Held energy is raw x scale. */
+  raw: number;
+  /** Current joinFactor of this join (1 while young, fading to 0 at its lifetime). */
+  scale: number;
   pos: Vec3;
   vel: Vec3;
   fwd: Vec3;
@@ -166,6 +189,7 @@ class Run implements MagicRun {
     maxCarriersAlive: 0,
     modifiersApplied: 0,
     modifiersRevoked: 0,
+    modifiersEmulated: 0,
     adapterErrors: 0,
     limitHits: 0,
   };
@@ -220,7 +244,7 @@ class Run implements MagicRun {
     for (const e of this.emitters) h += e.remaining;
     for (const m of this.modifiers) h += m.energy;
     for (const r of this.reacts) h += r.remaining;
-    for (const j of this.joins.values()) h += j.energy;
+    for (const j of this.joins.values()) h += j.raw * j.scale;
     return h;
   }
 }
@@ -416,10 +440,10 @@ export class Performer {
       run.stats.limitHits++;
       return run.ledger.dissipate('limit:processes', live);
     }
-    run.emitters.push({ spell: p.spell, node, src: p.src, parts, remaining: live, rate: live / node.duration });
+    run.emitters.push({ spell: p.spell, shape: node, src: p.src, parts, remaining: live, rate: live / node.duration });
   }
 
-  private deliver(run: Run, node: EmitNode, parts: readonly Part[], essence: number, frame: Frame): void {
+  private deliver(run: Run, node: Shape, parts: readonly Part[], essence: number, frame: Frame): void {
     const region: Region = { center: frame.pos, radius: node.radius, coneCos: node.coneCos, forward: frame.forward };
     for (const part of parts) {
       const e = essence * part.frac;
@@ -433,7 +457,10 @@ export class Performer {
       const amount = (part.sign * e) / cost;
       let absorbed = 0;
       try {
-        const rc = this.adapter.deliver({ concept: part.target, amount, region, falloff: node.falloff, dir: node.dir, normal: frame.normal, source: run.source });
+        const rc = this.adapter.deliver({
+          concept: part.target, amount, region, falloff: node.falloff, dir: node.dir, normal: frame.normal, source: run.source,
+          ...(node.bias ? { bias: node.bias } : {}),
+        });
         absorbed = clamp(finiteOr(rc?.absorbed, 0), 0, Math.abs(amount));
       } catch {
         run.stats.adapterErrors++;
@@ -454,7 +481,7 @@ export class Performer {
       }
       const chunk = Math.min(em.remaining, em.rate * dt);
       em.remaining -= chunk;
-      this.deliver(run, em.node, em.parts, chunk, this.frameOf(run, em.src));
+      this.deliver(run, em.shape, em.parts, chunk, this.frameOf(run, em.src));
       if (em.remaining > run.eps * 1e-6) keep.push(em);
       else run.ledger.dissipate('quantum', em.remaining);
     }
@@ -474,6 +501,10 @@ export class Performer {
       run.ledger.dissipate('unsupported', eCh * (1 - res.efficiency));
       for (const r of res.routes) {
         const e = eCh * r.weight;
+        if (r.steps[0] === 'emulate') {
+          this.startEmulation(run, p, node, frame, ch, r, e, volume);
+          continue;
+        }
         const decl = this.reg.energetic(r.target);
         if (!decl || decl.kind !== 'modifier' || !this.adapter.applyModifier) {
           run.ledger.dissipate('unsupported', e);
@@ -505,6 +536,41 @@ export class Performer {
       }
     }
     run.ledger.dissipate('channel-sink', p.energy * (1 - wsum));
+  }
+
+  /**
+   * R10: a modifier this world cannot apply is approximated by continuous deliveries of a quantity.
+   * It spends the same essence at the same rate, over the same region and time, as the native
+   * modifier would. The signed strength flips the direction (vector quantities) or the amount.
+   */
+  private startEmulation(run: Run, p: Pending, node: ModifyNode, frame: Frame, ch: Channel, r: Route, e: number, volume: number): void {
+    const asked = this.reg.energetic(ch.concept);
+    const q = this.reg.energetic(r.target);
+    const strength = clamp(ch.value, -1, 1);
+    // The route carries r.weight of the essence, so it spends r.weight of the native rate: same duration.
+    const rate = r.weight * (asked?.kind === 'modifier' ? asked.cost : Number.NaN) * Math.abs(strength) * volume;
+    if (q?.kind !== 'quantity' || !r.dir || !(rate > 0)) return run.ledger.dissipate(rate > 0 ? 'unsupported' : 'unused', e);
+    if (this.processes(run) >= this.limits.maxProcesses) {
+      run.stats.limitHits++;
+      return run.ledger.dissipate('limit:processes', e);
+    }
+    const dur = Math.min(node.duration, e / rate);
+    const used = rate * dur;
+    run.ledger.dissipate('unused', e - used);
+    const s = (strength < 0 ? -1 : 1) * r.sign;
+    const flip = q.vector ? s : 1;
+    const down = norm(run.flatV(this.gravity), ZERO);
+    const shape: Shape = {
+      radius: node.radius, coneCos: node.coneCos, falloff: 0,
+      dir: [flip * r.dir[0], flip * r.dir[1], flip * r.dir[2]],
+      bias: scale(down, flip * r.dir[3]),
+    };
+    const parts: Part[] = [{ target: r.target, frac: 1, sign: q.vector ? 1 : s }];
+    const snap: Frame = { ...frame };
+    run.stats.modifiersEmulated++;
+    this.emit(run, { type: 'modifier-apply', spell: p.spell, pos: frame.pos, energy: used, detail: `emulated ${ch.concept} via ${r.target}` });
+    if (dur <= INSTANT) return this.deliver(run, shape, parts, used, snap);
+    run.emitters.push({ spell: p.spell, shape, src: { frame: snap }, parts, remaining: used, rate: used / dur });
   }
 
   private revoke(run: Run, m: ModifierInst): void {
@@ -660,51 +726,68 @@ export class Performer {
       return run.ledger.dissipate('limit:processes', p.energy);
     }
     const sense = node.trigger === 'sense' && node.sensor ? run.plan.senseRoute(node.sensor) : null;
-    run.reacts.push({ spell: p.spell, node, src: p.src, e0: p.energy, remaining: p.energy, endAt: run.t + node.duration, nextReady: run.t, sense });
+    run.reacts.push({ spell: p.spell, node, src: p.src, e0: p.energy, remaining: p.energy, endAt: run.t + node.duration, ready: 1, lastT: run.t, sense });
+  }
+
+  /** Trigger strength in [0, 1]: 1 for periodic, a smooth ramp over the threshold band for sense. */
+  private triggerStrength(run: Run, r: ReactInst, frame: Frame): number {
+    if (r.node.trigger === 'periodic') return 1;
+    if (!r.sense) return 0; // insensible: never fires
+    let raw = Number.NaN;
+    try {
+      raw = this.adapter.sense({
+        concept: r.sense.target,
+        region: { center: frame.pos, radius: r.node.radius, coneCos: r.node.coneCos, forward: frame.forward },
+        source: run.source,
+      });
+    } catch {
+      run.stats.adapterErrors++;
+    }
+    return senseStrength(finiteOr(raw, 0) * r.sense.factor, r.node.threshold, r.node.polarity);
   }
 
   private updateReacts(run: Run): void {
     const keep: ReactInst[] = [];
     for (const r of run.reacts) {
       const dead = this.hostDead(r.src);
-      if (dead || run.t > r.endAt + 1e-9 || r.remaining < run.eps) {
+      if (dead || r.remaining < run.eps) {
         run.ledger.dissipate(dead ? 'host-ended' : 'react-expired', r.remaining);
         continue;
       }
-      keep.push(r);
-      if (run.t + 1e-9 < r.nextReady) continue;
-      const frame = this.frameOf(run, r.src);
-      let fire = r.node.trigger === 'periodic';
-      if (r.node.trigger === 'sense') {
-        if (!r.sense) continue; // insensible: never fires
-        let raw = Number.NaN;
-        try {
-          raw = this.adapter.sense({
-            concept: r.sense.target,
-            region: { center: frame.pos, radius: r.node.radius, coneCos: r.node.coneCos, forward: frame.forward },
-            source: run.source,
-          });
-        } catch {
-          run.stats.adapterErrors++;
+      const now = Math.min(run.t, r.endAt);
+      const avail = r.ready + Math.max(0, now - r.lastT) / r.node.cooldown;
+      r.lastT = now;
+      r.ready = Math.min(1, avail); // an idle react never holds more than full readiness
+      const final = run.t >= r.endAt - 1e-9;
+      if (avail >= 1 - 1e-9 || final) {
+        const frame = this.frameOf(run, r.src);
+        const s = this.triggerStrength(run, r, frame);
+        // Spend everything above the floor 1 - s (at most one full fire), deliver s x spent.
+        const spent = Math.min(1, Math.max(0, avail - (1 - s)));
+        if (s * spent > 1e-9) {
+          r.ready = avail - spent;
+          this.fire(run, r, frame, s * spent);
         }
-        const v = finiteOr(raw, 0) * r.sense.factor;
-        fire = r.node.polarity > 0 ? v > r.node.threshold : v < r.node.threshold;
       }
-      if (!fire) continue;
-      const e = Math.min(r.remaining, r.node.perFire * r.e0);
-      r.remaining -= e;
-      r.nextReady = run.t + r.node.cooldown;
-      run.stats.fires++;
-      const snap: Frame = { ...frame };
-      let shares = 0;
-      for (const child of r.node.children) {
-        shares += child.share;
-        this.schedule(run, r.spell, child, { frame: snap }, e * child.share);
-      }
-      run.ledger.dissipate('sink', e * (1 - shares));
-      this.emit(run, { type: 'fire', spell: r.spell, pos: frame.pos, energy: e });
+      if (final) run.ledger.dissipate('react-expired', r.remaining);
+      else keep.push(r);
     }
     run.reacts = keep;
+  }
+
+  /** Fire `amount` (a fraction of perFire) into the children. */
+  private fire(run: Run, r: ReactInst, frame: Frame, amount: number): void {
+    const e = Math.min(r.remaining, amount * r.node.perFire * r.e0);
+    r.remaining -= e;
+    run.stats.fires++;
+    const snap: Frame = { ...frame };
+    let shares = 0;
+    for (const child of r.node.children) {
+      shares += child.share;
+      this.schedule(run, r.spell, child, { frame: snap }, e * child.share);
+    }
+    run.ledger.dissipate('sink', e * (1 - shares));
+    this.emit(run, { type: 'fire', spell: r.spell, pos: frame.pos, energy: e, detail: amount < 1 - 1e-9 ? `partial ${+amount.toFixed(4)}` : undefined });
   }
 
   // ---- relays and joins ------------------------------------------------------------------
@@ -724,31 +807,45 @@ export class Performer {
     if (!sp?.root) return run.ledger.dissipate('empty-spell', e);
     this.emit(run, { type: 'arrive', spell: j, pos: frame.pos, energy: e });
     if (sp.join === 'each') return this.schedule(run, j, sp.root, { frame }, e);
-    const js: JoinState = run.joins.get(j) ?? { arrivals: new Set(), energy: 0, pos: ZERO, vel: ZERO, fwd: ZERO, normal: frame.normal, firstAt: run.t };
+    let open = run.joins.get(j);
+    if (open && !this.fadeJoin(run, j, open)) open = undefined;
+    const js: JoinState = open ?? { arrivals: new Set(), raw: 0, scale: 1, pos: ZERO, vel: ZERO, fwd: ZERO, normal: frame.normal, firstAt: run.t };
     run.joins.set(j, js);
     js.arrivals.add(key);
-    js.energy += e;
+    // A late arrival joins an already-fading pool: it keeps the pool's current fraction.
+    js.raw += e;
+    run.ledger.dissipate('join-late', e * (1 - js.scale));
     js.pos = addScaled(js.pos, frame.pos, e);
     js.vel = addScaled(js.vel, frame.vel, e);
     js.fwd = addScaled(js.fwd, frame.forward, e);
     const need = run.incoming.get(j) ?? new Set<string>();
     if ([...need].every((k) => js.arrivals.has(k))) {
-      const E = js.energy;
-      const fr: Frame = E > 0 ? { pos: scale(js.pos, 1 / E), vel: scale(js.vel, 1 / E), forward: norm(js.fwd, frame.forward), normal: js.normal } : frame;
+      const R = js.raw;
+      const E = R * js.scale;
+      const fr: Frame = R > 0 ? { pos: scale(js.pos, 1 / R), vel: scale(js.vel, 1 / R), forward: norm(js.fwd, frame.forward), normal: js.normal } : frame;
       run.joins.delete(j);
       this.emit(run, { type: 'join', spell: j, pos: fr.pos, energy: E });
       this.schedule(run, j, sp.root, { frame: fr }, E);
     }
   }
 
-  private joinTimeouts(run: Run): void {
-    for (const [j, js] of [...run.joins]) {
-      if (run.t - js.firstAt > (run.magic.spells[j]?.window ?? 0) + 1e-9) {
-        run.ledger.dissipate('join-timeout', js.energy);
-        run.joins.delete(j);
-        this.emit(run, { type: 'join-timeout', spell: j, energy: js.energy });
-      }
+  /** Bring a join's fade up to the current time. Returns false (and closes it) once fully faded. */
+  private fadeJoin(run: Run, j: number, js: JoinState): boolean {
+    const s = joinFactor(run.t - js.firstAt, run.magic.spells[j]?.window ?? 0);
+    if (s < js.scale) {
+      run.ledger.dissipate('join-late', js.raw * (js.scale - s));
+      js.scale = s;
     }
+    if (js.scale > 1e-12) return true;
+    run.ledger.dissipate('join-timeout', js.raw * js.scale);
+    js.scale = 0;
+    run.joins.delete(j);
+    this.emit(run, { type: 'join-timeout', spell: j, energy: js.raw });
+    return false;
+  }
+
+  private joinTimeouts(run: Run): void {
+    for (const [j, js] of [...run.joins]) this.fadeJoin(run, j, js);
   }
 
   // ---- cancellation ----------------------------------------------------------------------
@@ -761,7 +858,7 @@ export class Performer {
     for (const e of run.emitters) run.ledger.dissipate(reason, e.remaining);
     for (const r of run.reacts) run.ledger.dissipate(reason, r.remaining);
     for (const p of run.queue) run.ledger.dissipate(reason, p.energy);
-    for (const j of run.joins.values()) run.ledger.dissipate(reason, j.energy);
+    for (const j of run.joins.values()) run.ledger.dissipate(reason, j.raw * j.scale);
     for (const c of run.carriers) if (c.alive) for (const e of c.endChildren) run.ledger.dissipate(reason, e.energy);
     run.modifiers = [];
     run.emitters = [];

@@ -5,6 +5,7 @@
 import { canonicalJson } from '../util/hash.ts';
 import { clamp, finiteOr } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
+import { expandCall, MAX_NESTING, type CallEnv } from './macro.ts';
 import { BRANCHING, CHANNELS, FORMAT, MAGIC_SPELLS, SPELL_DEPTH, clampParam } from './spec.ts';
 import type { Channel, Kind, Magic, Spell, SpellNode } from './types.ts';
 
@@ -25,6 +26,9 @@ export function capWeights(ws: number[]): number[] {
 interface Ctx {
   reg: LexiconRegistry | undefined;
   visible: ReadonlySet<string> | null;
+  /** Macros callable from the magic's lexicon (null without a registry: calls are dropped). */
+  macros: ReadonlySet<string> | null;
+  nesting: number;
   spellIndex: number;
   spellCount: number;
 }
@@ -52,13 +56,22 @@ function projectChannels(ctx: Ctx, input: unknown, kinds: readonly Kind[], mode:
     if (same) same.weight += weight;
     else out.push({ concept: c.concept, weight, value });
   }
-  // Keep the CHANNELS heaviest, but preserve input order (ordering is the canonicaliser's job).
-  const kept = out
-    .map((c, i) => ({ c, i }))
-    .sort((a, b) => b.c.weight - a.c.weight || a.i - b.i)
-    .slice(0, CHANNELS)
-    .sort((a, b) => a.i - b.i)
-    .map((x) => x.c);
+  return softCap(out, CHANNELS);
+}
+
+/**
+ * Keep at most `k` channels, continuously. Every weight is reduced by the (k+1)-th largest weight,
+ * so a channel that falls out of the top k has already faded to zero as it does, and the dropped
+ * mass dissipates through the channel sink. With k or fewer channels nothing changes. Input order
+ * is preserved (ordering is the canonicaliser's job).
+ */
+export function softCap(channels: Channel[], k: number): Channel[] {
+  let kept = channels;
+  if (channels.length > k) {
+    const cut = channels.map((c) => c.weight).sort((a, b) => b - a)[k]!;
+    // At most k weights are strictly above the (k+1)-th largest, so at most k survive.
+    kept = channels.map((c) => ({ ...c, weight: c.weight - cut })).filter((c) => c.weight > 0);
+  }
   const ws = capWeights(kept.map((c) => c.weight));
   return kept.map((c, i) => ({ ...c, weight: ws[i]! }));
 }
@@ -153,9 +166,67 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
       const ws = capWeights(targets.map((t) => t.weight));
       return { role: 'relay', ...base, targets: targets.map((t, i) => ({ spell: t.spell, weight: ws[i]! })) };
     }
+    case 'macro': {
+      // R8: macros expand before anything else sees the magic, then the expansion is projected.
+      if (!ctx.reg || !ctx.macros || ctx.nesting >= MAX_NESTING) return null;
+      const ex = expandCall(x, { reg: ctx.reg, concepts: ctx.visible ?? new Set(), macros: ctx.macros });
+      return ex ? projectNode({ ...ctx, nesting: ctx.nesting + 1 }, ex, depth) : null;
+    }
     default:
       return null;
   }
+}
+
+/** The first path at which two JSON values differ, for error messages. */
+function firstDifference(a: unknown, b: unknown, path = '$'): string | null {
+  if (canonicalJson(a) === canonicalJson(b)) return null;
+  if (isObj(a) && isObj(b)) {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const d = firstDifference(a[k], b[k], `${path}.${k}`);
+      if (d) return d;
+    }
+  } else if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+    for (let i = 0; i < a.length; i++) {
+      const d = firstDifference(a[i], b[i], `${path}[${i}]`);
+      if (d) return d;
+    }
+  }
+  return `${path} (${JSON.stringify(a) ?? 'missing'} would become ${JSON.stringify(b) ?? 'missing'})`;
+}
+
+/** Replace each macro call in a node tree by its projected expansion, reporting bad calls. */
+function inlineCalls(ctx: Ctx, env: CallEnv, n: unknown, path: string, depth: number, errs: string[]): unknown {
+  if (!isObj(n)) return n;
+  if (n.role === 'macro') {
+    const ex = expandCall(n, env, errs, path);
+    if (!ex) return null;
+    const levels = env.reg.macro(String(n.macro))?.levels ?? 0;
+    if (depth + levels > SPELL_DEPTH) errs.push(`${path}: macro '${String(n.macro)}' needs ${levels} levels but only ${SPELL_DEPTH - depth} remain here`);
+    return projectNode({ ...ctx, nesting: ctx.nesting + 1 }, ex, depth);
+  }
+  if (Array.isArray(n.children)) return { ...n, children: n.children.map((c, k) => inlineCalls(ctx, env, c, `${path}.children[${k}]`, depth + 1, errs)) };
+  return n;
+}
+
+/**
+ * Registration check for a lexicon's macros: each body, expanded with its default arguments at a
+ * spell root, must already be in projected form.
+ */
+export function checkMacroDefaults(reg: LexiconRegistry, lexId: string): string[] {
+  const errs: string[] = [];
+  const visible = new Set(reg.visible(lexId));
+  const macros = new Set(reg.visibleMacros(lexId));
+  const env: CallEnv = { reg, concepts: visible, macros };
+  const ctx: Ctx = { reg, visible, macros, nesting: 0, spellIndex: 0, spellCount: 1 };
+  for (const m of reg.get(lexId)?.macros ?? []) {
+    const at = `macro '${m.name}'`;
+    const ex = expandCall({ role: 'macro', macro: `${lexId}:${m.name}` }, env, errs, at);
+    if (!ex) continue;
+    const body = inlineCalls(ctx, env, { ...ex, share: 1, onset: 0, when: 'start' }, `${at} body`, 0, errs);
+    const diff = firstDifference(body, projectNode(ctx, body, 0));
+    if (diff) errs.push(`${at}: with default arguments the body is not in projected form at ${diff}`);
+  }
+  return errs;
 }
 
 /** Project anything onto a structurally valid Magic. Unknown concepts are dropped when a registry is given. */
@@ -163,11 +234,12 @@ export function projectMagic(input: unknown, reg?: LexiconRegistry): Magic {
   const o = isObj(input) ? input : {};
   const lexicon = typeof o.lexicon === 'string' ? o.lexicon : '';
   const visible = reg && reg.has(lexicon) ? new Set(reg.visible(lexicon)) : reg ? new Set<string>() : null;
+  const macros = reg && reg.has(lexicon) ? new Set(reg.visibleMacros(lexicon)) : null;
   const spellsIn = arr(o.spells).slice(0, MAGIC_SPELLS);
   const n = spellsIn.length;
   const spells: Spell[] = spellsIn.map((s, i) => {
     const so = isObj(s) ? s : {};
-    const ctx: Ctx = { reg, visible, spellIndex: i, spellCount: n };
+    const ctx: Ctx = { reg, visible, macros, nesting: 0, spellIndex: i, spellCount: n };
     const root = projectNode(ctx, so.root, 0);
     if (root) root.share = 1;
     return { root, join: so.join === 'all' ? 'all' : 'each', window: clampParam('window', so.window) };
@@ -190,12 +262,23 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
   const spells = arr(m.spells);
   if (spells.length > MAGIC_SPELLS) errs.push(`at most ${MAGIC_SPELLS} spells`);
   if (arr(m.entry).length !== spells.length) errs.push('entry must have one weight per spell');
-  const visible = typeof m.lexicon === 'string' && reg.has(m.lexicon) ? new Set(reg.visible(m.lexicon)) : new Set<string>();
+  const known = typeof m.lexicon === 'string' && reg.has(m.lexicon);
+  const visible = known ? new Set(reg.visible(m.lexicon as string)) : new Set<string>();
+  const macros = known ? new Set(reg.visibleMacros(m.lexicon as string)) : new Set<string>();
+  // Macro calls are checked, then replaced by their projected expansion: a call must be valid,
+  // but clamping inside an expansion is the macro's defined semantics, not an authoring error.
+  const env: CallEnv = { reg, concepts: visible, macros };
+  const inlined = spells.map((s, i) => {
+    if (!isObj(s)) return s;
+    const ctx: Ctx = { reg, visible, macros, nesting: 0, spellIndex: i, spellCount: spells.length };
+    return { ...s, root: inlineCalls(ctx, env, s.root, `spells[${i}].root`, 0, errs) };
+  });
+  const x: Obj = { ...m, spells: inlined };
   const walk = (n: unknown, path: string, depth: number, i: number): void => {
     if (!isObj(n)) return;
     if (depth >= SPELL_DEPTH) errs.push(`${path}: deeper than ${SPELL_DEPTH} levels`);
     for (const c of arr(n.channels)) {
-      if (isObj(c) && typeof c.concept === 'string' && !visible.has(c.concept)) errs.push(`${path}: concept '${c.concept}' is not visible from '${String(m.lexicon)}'`);
+      if (isObj(c) && typeof c.concept === 'string' && !visible.has(c.concept)) errs.push(`${path}: concept '${c.concept}' is not visible from '${String(x.lexicon)}'`);
     }
     if (n.role === 'relay')
       for (const t of arr(n.targets)) if (isObj(t) && !(finiteOr(t.spell, -1) > i)) errs.push(`${path}: relay targets must point to later spells`);
@@ -203,8 +286,8 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
     if (kids.length > BRANCHING) errs.push(`${path}: more than ${BRANCHING} children`);
     kids.forEach((k, j) => walk(k, `${path}.children[${j}]`, depth + 1, i));
   };
-  spells.forEach((s, i) => walk(isObj(s) ? s.root : null, `spells[${i}].root`, 0, i));
-  if (!errs.length && canonicalJson(projectMagic(m, reg)) !== canonicalJson(m))
-    errs.push('magic is not in projected form (a value is out of range, a share sum exceeds 1, or a field is missing)');
+  inlined.forEach((s, i) => walk(isObj(s) ? s.root : null, `spells[${i}].root`, 0, i));
+  const diff = errs.length ? null : firstDifference(x, projectMagic(x, reg));
+  if (diff) errs.push(`magic is not in projected form at ${diff}`);
   return errs;
 }

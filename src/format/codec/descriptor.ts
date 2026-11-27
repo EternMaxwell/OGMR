@@ -1,6 +1,6 @@
 /**
  * Name-free concept descriptors for neural codecs.
- *   [ kind one-hot x2 | anchor vector over the root basis | 8-d identity embedding x0.25 ]
+ *   [ kind one-hot x2 | anchor vector over the root basis | 8-d identity embedding x0.5 ]
  * The anchor vector is the signed, budget-weighted resolution of a concept onto the root lexicon's
  * energetic concepts (through refines/degrade/bridges), so related concepts land near each other and
  * a tensor encoded under one lexicon decodes under any lexicon of the same root family.

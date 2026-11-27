@@ -42,6 +42,11 @@ export interface Delivery {
   falloff: number;
   /** Direction mix [radial, forward, vortex] for vector quantities. */
   dir: readonly [number, number, number];
+  /**
+   * Optional world-space direction added to the mix (used when the Performer emulates a modifier
+   * along gravity). Adapters that use the kit's `directionAt` get it for free.
+   */
+  bias?: Vec3;
   /** Frame axes at the moment of delivery. */
   normal: Vec3;
   source?: unknown;

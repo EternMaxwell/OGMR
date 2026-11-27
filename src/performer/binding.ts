@@ -9,7 +9,7 @@ import type { WorldCapabilities } from './port.ts';
 
 export interface PlanEntry {
   concept: ConceptRef;
-  mode: 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines' | 'partial' | 'dissipate';
+  mode: 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines' | 'emulate' | 'partial' | 'dissipate';
   efficiency: number;
   targets: string[];
 }
@@ -20,17 +20,19 @@ export class BindingPlan {
   private readonly reg: LexiconRegistry;
   private readonly grounded: ConceptRef[];
   private readonly sensed: ConceptRef[];
+  private readonly gravity: readonly [number, number, number];
 
   constructor(reg: LexiconRegistry, caps: WorldCapabilities) {
     this.reg = reg;
     this.grounded = caps.groundings.map((g) => g.concept).filter((c) => reg.energetic(c) !== undefined);
     this.sensed = caps.senses.filter((c) => reg.kindOf(c) === 'quantity');
+    this.gravity = caps.gravity.every(Number.isFinite) ? caps.gravity : [0, 0, 0];
   }
 
   route(concept: ConceptRef): Resolution {
     let r = this.delivery.get(concept);
     if (!r) {
-      r = resolveDelivery(this.reg, concept, this.grounded);
+      r = resolveDelivery(this.reg, concept, this.grounded, { emulate: { gravity: this.gravity } });
       this.delivery.set(concept, r);
     }
     return r;

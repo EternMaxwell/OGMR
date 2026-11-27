@@ -1,7 +1,8 @@
 # 0001 — OGMR foundations
 
-- **Status:** accepted for Phase 1 prototyping (2026-11-26)
-- **Format version:** `ogmr/0.1`
+- **Status:** accepted for Phase 1 prototyping (2026-11-26). Phase 2 changes are recorded in
+  [0002](0002-phase-2.md): soft event edges, macros, modifier emulation and a Rapier world.
+- **Format version:** `ogmr/0.1` (now `ogmr/0.2`; see 0002)
 - **Scope:** the core model of the representation, the Performer and the Adapter port, plus the
   rules that make spells safe to generate, blend and decode with neural models.
 
@@ -50,7 +51,7 @@ The core is **concept-free**. It fixes the *grammar* of concepts, not a dictiona
 | R5 | Each concept declares a **cost**: essence (the universal budget unit) per unit of the concept, or per unit·m³·s for modifiers. A spell never states a magnitude directly. Magnitudes are derived from routed energy as `amount = energy / cost`. |
 | R6 | **Relations** are expressed in budget terms and must be acyclic. `refines {parent, sign}` means is-a, at efficiency 1. `degrade [{to, weight, sign}]` requires Σweight ≤ 1. Targets must be the same kind, except that a substance may degrade to a quantity. |
 | R7 | **Names are labels.** A lexicon is pinned by a content hash of its canonical JSON. Neural forms never use names (see §9). |
-| R8 | Macros must be non-recursive, with typed and bounded parameters, and they expand before canonicalization. *(Deferred to Phase 2.)* |
+| R8 | Macros must be non-recursive, with typed and bounded parameters, and they expand before canonicalization. *(Specified and built in [0002](0002-phase-2.md) §4.)* |
 | R9 | Lexicons compose through `extends`, forming a DAG. A magic pins the hash of every lexicon it uses. |
 
 **Bridges** are declared data, `{from, to, map: concept → [{to, weight, sign}]}`, with Σweight ≤ 1
@@ -264,7 +265,7 @@ function of the *real* `count`, so directions move continuously as `count` cross
 - **Continuity (step refinement 40 → 160 along latent lerps, in a contact-free reference world):**
   - Gated decoding gives refine ratios of about 3.7–3.9. About 4 means continuous.
   - Hard argmax gives about 1.0–1.15, meaning the jumps survive refinement.
-- **Discontinuities that remain.** These do not come from the representation; they come from
+- **Discontinuities that remain.** Items 1, 3 and 4 are resolved in [0002](0002-phase-2.md) §2–3. These do not come from the representation; they come from
   event semantics or physics:
   1. **Join-window expiry.** An arrival 1.05 s after its partner, with a 1 s window, discards the
      whole pooled energy. *Proposal:* soft windows, where pooled energy leaks at rate 1/window while
@@ -278,11 +279,11 @@ function of the *real* `count`, so directions move continuously as `count` cross
 
 ## 12. Deferred
 
-- Macros (R8).
+- ~~Macros (R8).~~ Done in 0002 §4.
 - Carriers moved natively by the world.
-- Emulating modifiers through repeated deliveries.
+- ~~Emulating modifiers through repeated deliveries.~~ Done in 0002 §5 (R10).
 - Magics that mix lexicon families.
-- A wrapped third-party physics engine.
+- ~~A wrapped third-party physics engine.~~ Done in 0002 §6 (Rapier 3D).
 - Fixed-point cross-platform determinism.
 - Trained encoders.
 

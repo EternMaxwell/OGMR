@@ -7,7 +7,7 @@ import { physical } from '../lexicons/physical.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 
 const base = (concepts: unknown[], extra: Partial<Lexicon> = {}): Lexicon =>
-  ({ format: 'ogmr-lexicon/0.1', id: 'test.x', version: '1', extends: ['ogmr.physical'], concepts, ...extra }) as Lexicon;
+  ({ format: 'ogmr-lexicon/0.2', id: 'test.x', version: '1', extends: ['ogmr.physical'], concepts, ...extra }) as Lexicon;
 const q = (name: string, extra: Record<string, unknown> = {}) => ({
   kind: 'quantity', name, dim: { A: 1 }, algebra: 'additive', signed: false, vector: false, support: 'any', cost: 1, ...extra,
 });
@@ -36,6 +36,33 @@ describe('lexicon declaration rules', () => {
     assert.ok(cross.some((e) => e.includes('within kind')));
     const cyc = validateLexicon(base([q('a', { refines: { parent: 'b' } }), q('b', { degrade: [{ to: 'a', weight: 1 }] })]), reg);
     assert.ok(cyc.some((e) => e.includes('cycle')));
+  });
+
+  it('modifier emulation targets vector or signed quantities, in budget terms (R10)', () => {
+    const reg = new LexiconRegistry().add(physical);
+    const mod = (emulate: unknown) => ({ kind: 'modifier', name: 'm', algebra: 'offset', neutral: 0, bounds: [-1, 1], support: 'any', cost: 1, emulate });
+    assert.deepEqual(validateLexicon(base([mod([{ to: 'ogmr.physical:kinetic', weight: 0.5, dir: [1, 0, 0, 0] }])]), reg), []);
+    const unsignedScalar = validateLexicon(base([mod([{ to: 'ogmr.physical:radiance', weight: 0.5, dir: [1, 0, 0, 0] }])]), reg);
+    assert.ok(unsignedScalar.some((e) => e.includes('vector or signed quantity')), unsignedScalar.join('\n'));
+    const over = validateLexicon(base([mod([{ to: 'ogmr.physical:kinetic', weight: 0.6, dir: [1, 0, 0, 0] }, { to: 'ogmr.physical:heat', weight: 0.6, dir: [0, 0, 0, 0] }])]), reg);
+    assert.ok(over.some((e) => e.includes('never create energy')));
+    const badDir = validateLexicon(base([mod([{ to: 'ogmr.physical:kinetic', weight: 0.5, dir: [1, 0, 0] }])]), reg);
+    assert.ok(badDir.some((e) => e.includes('[radial, forward, vortex, down]')));
+  });
+
+  it('emulation is the last resort before dissipation, and never used for codec anchors', () => {
+    const reg = makeRegistry();
+    const g = 'ogmr.physical:gravity';
+    assert.equal(resolveDelivery(reg, g, ['ogmr.physical:kinetic']).routes.length, 0, 'not without opting in');
+    const em = resolveDelivery(reg, g, ['ogmr.physical:kinetic'], { emulate: { gravity: [0, 0, -9.81] } });
+    assert.deepEqual(em.routes.map((r) => [r.target, r.weight, r.steps.join('>')]), [['ogmr.physical:kinetic', 0.1, 'emulate>native']]);
+    // demo.voxel:lift bridges to gravity with sign -1, so it emulates through gravity's declaration.
+    const lift = resolveDelivery(reg, 'demo.voxel:lift', ['ogmr.physical:kinetic'], { emulate: { gravity: [0, 0, -9.81] } });
+    assert.deepEqual(lift.routes.map((r) => [r.target, r.weight, r.sign, r.steps.join('>')]), [['ogmr.physical:kinetic', 0.1, -1, 'emulate>bridge>native']]);
+    // With no gravity, a push "along gravity" has no direction in the world: nothing to emulate with.
+    assert.equal(resolveDelivery(reg, g, ['ogmr.physical:kinetic'], { emulate: { gravity: [0, 0, 0] } }).routes.length, 0);
+    // Grounded natively, the modifier is used as is.
+    assert.deepEqual(resolveDelivery(reg, g, [g, 'ogmr.physical:kinetic'], { emulate: { gravity: [0, 0, -9.81] } }).routes.map((r) => r.steps[0]), ['native']);
   });
 
   it('pins lexicons by content hash; the hash changes when declarations change', () => {

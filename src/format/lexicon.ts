@@ -3,6 +3,8 @@
  * The core is concept-free: everything here is about the *grammar* of concepts.
  */
 import { contentHash } from '../util/hash.ts';
+import { qualifyTemplate, templateLevels, validateMacro, type MacroInfo } from './macro.ts';
+import { checkMacroDefaults } from './magic.ts';
 import { BRIDGE_FORMAT, LEXICON_FORMAT } from './spec.ts';
 import {
   KINDS,
@@ -13,6 +15,7 @@ import {
   type EnergeticDecl,
   type Kind,
   type Lexicon,
+  type MacroDecl,
 } from './types.ts';
 
 export class LexiconError extends Error {
@@ -50,6 +53,7 @@ export class LexiconRegistry {
   private readonly concepts = new Map<ConceptRef, ResolvedConcept>();
   private readonly bridgeMaps = new Map<ConceptRef, Degrade[][]>();
   private readonly bridgeList: Bridge[] = [];
+  private readonly macroMap = new Map<string, MacroInfo>();
 
   /** Validate and register a lexicon. All refs are stored fully qualified. Throws LexiconError. */
   add(input: Lexicon): this {
@@ -59,7 +63,32 @@ export class LexiconRegistry {
     this.lexicons.set(lex.id, lex);
     this.hashes.set(lex.id, contentHash(lex));
     for (const c of lex.concepts) this.concepts.set(`${lex.id}:${c.name}`, { ref: `${lex.id}:${c.name}`, lexicon: lex.id, decl: c });
+    for (const m of lex.macros ?? []) {
+      const ref = `${lex.id}:${m.name}`;
+      this.macroMap.set(ref, { ref, lexicon: lex.id, decl: m, levels: templateLevels(m.body, (r) => this.macroMap.get(r)?.levels, lex.id) });
+    }
+    // A body expanded with its default arguments must already be in projected form, so authoring
+    // mistakes surface here instead of as silent clamping at every call.
+    const late = checkMacroDefaults(this, lex.id);
+    if (late.length) {
+      this.lexicons.delete(lex.id);
+      this.hashes.delete(lex.id);
+      for (const c of lex.concepts) this.concepts.delete(`${lex.id}:${c.name}`);
+      for (const m of lex.macros ?? []) this.macroMap.delete(`${lex.id}:${m.name}`);
+      throw new LexiconError(`invalid lexicon '${lex.id}'`, late);
+    }
     return this;
+  }
+
+  macro(ref: string): MacroInfo | undefined {
+    return this.macroMap.get(ref);
+  }
+
+  /** Every macro visible from a lexicon (its lineage), in deterministic order. */
+  visibleMacros(id: string): string[] {
+    const out: string[] = [];
+    for (const l of this.lineage(id)) for (const m of this.lexicons.get(l)!.macros ?? []) out.push(`${l}:${m.name}`);
+    return out;
   }
 
   addBridge(input: Bridge): this {
@@ -166,8 +195,18 @@ function normalizeLexicon(lex: Lexicon): Lexicon {
         ...c,
         ...(c.refines ? { refines: { parent: q(c.refines.parent), sign: c.refines.sign ?? 1 } } : {}),
         ...(c.degrade ? { degrade: c.degrade.map((d) => ({ to: q(d.to), weight: d.weight, sign: d.sign ?? 1 })) } : {}),
+        ...(c.kind === 'modifier' && c.emulate ? { emulate: c.emulate.map((e) => ({ to: q(e.to), weight: e.weight, sign: e.sign ?? 1, dir: [...e.dir] })) } : {}),
       } as ConceptDecl;
     }),
+    ...(lex.macros?.length
+      ? {
+          macros: lex.macros.map((m): MacroDecl => ({
+            ...m,
+            params: Object.fromEntries(Object.entries(m.params).map(([k, p]) => [k, p.type === 'concept' ? { ...p, default: q(p.default) } : { ...p }])),
+            body: qualifyTemplate(lex.id, m.body) as MacroDecl['body'],
+          })),
+        }
+      : {}),
   };
 }
 
@@ -239,6 +278,24 @@ export function validateLexicon(input: unknown, registry: LexiconRegistry): stri
         errs.push(`${at}: modifiers need bounds [lo, hi] containing a finite neutral value`);
       else if (c.algebra === 'multiplicative' && (b[0] <= 0 || c.neutral <= 0)) errs.push(`${at}: multiplicative modifiers need positive bounds and neutral`);
       if (!['field', 'entity', 'any'].includes(c.support)) errs.push(`${at}: support must be field|entity|any`);
+      if (c.emulate !== undefined) {
+        // R10: emulation targets are vector or signed quantities, in budget terms.
+        if (!Array.isArray(c.emulate)) errs.push(`${at}: emulate must be an array`);
+        else {
+          let total = 0;
+          for (const e of c.emulate) {
+            const t = isObj(e) && typeof e.to === 'string' ? lookup(e.to) : undefined;
+            const q = t?.decl.kind === 'quantity' ? t.decl : undefined;
+            if (!q || !(q.vector || q.signed)) errs.push(`${at}: emulate target ${JSON.stringify((e as { to?: unknown })?.to)} must be a visible vector or signed quantity (R10)`);
+            if (!finite(e.weight) || e.weight < 0 || e.weight > 1) errs.push(`${at}: emulate weight must be in [0, 1]`);
+            else total += e.weight;
+            if (e.sign !== undefined && e.sign !== 1 && e.sign !== -1) errs.push(`${at}: emulate sign must be 1 or -1`);
+            if (!Array.isArray(e.dir) || e.dir.length !== 4 || e.dir.some((x) => !finite(x) || x < -1 || x > 1))
+              errs.push(`${at}: emulate dir must be [radial, forward, vortex, down], each in [-1, 1]`);
+          }
+          if (total > 1 + 1e-9) errs.push(`${at}: emulate weights sum to ${total} > 1 (relations may never create energy)`);
+        }
+      }
     } else if (c.kind === 'substance') {
       if (!['mass', 'volume', 'count'].includes(c.measure)) errs.push(`${at}: measure must be mass|volume|count`);
       if (!['solid', 'liquid', 'gas', 'granular', 'plasma', 'entity'].includes(c.phase)) errs.push(`${at}: unknown phase`);
@@ -284,6 +341,26 @@ export function validateLexicon(input: unknown, registry: LexiconRegistry): stri
     state.set(n, 2);
   };
   for (const n of own.keys()) if (!state.has(n)) dfs(n, []);
+  if (errs.length || lex.macros === undefined) return errs;
+
+  // R8: macros. Each body may call only ancestors' macros and macros declared before it here.
+  if (!Array.isArray(lex.macros)) return ['macros must be an array'];
+  const callable = new Map<string, MacroInfo>();
+  for (const p of parents) for (const r of registry.visibleMacros(p)) callable.set(r, registry.macro(r)!);
+  const kindOf = (ref: ConceptRef): Kind | undefined => lookup(ref)?.kind;
+  const names = new Set<string>();
+  for (const m of lex.macros as unknown[]) {
+    const name = isObj(m) && typeof m.name === 'string' ? m.name : '';
+    if (names.has(name)) errs.push(`duplicate macro '${name}'`);
+    if (own.has(name)) errs.push(`macro '${name}' has the same name as a concept`);
+    const found = validateMacro(m, { lexId: lex.id, kindOf, callable: (r) => callable.get(r) });
+    errs.push(...found);
+    names.add(name);
+    if (name && !found.length) {
+      const decl = m as MacroDecl;
+      callable.set(`${lex.id}:${name}`, { ref: `${lex.id}:${name}`, lexicon: lex.id, decl, levels: templateLevels(decl.body, (r) => callable.get(r)?.levels, lex.id) });
+    }
+  }
   return errs;
 }
 

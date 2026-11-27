@@ -17,8 +17,11 @@ import type { Magic } from '../src/format/types.ts';
 import { canonicalJson } from '../src/util/hash.ts';
 import { Rng } from '../src/util/prng.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
+import { ch, emit, magic, react, spell } from '../src/format/build.ts';
+import { Performer, type PerformerEvent } from '../src/performer/performer.ts';
 import { converge, firebolt, phased, ward } from '../fixtures/spells.ts';
-import { idealScene, kinematicScene, rigidScene, rpgScene, sandScene, type Scene } from '../worlds/scenes.ts';
+import { IdealAdapter } from '../worlds/ideal/adapter.ts';
+import { idealScene, kinematicScene, rapierScene, rigidScene, rpgScene, sandScene, type Scene } from '../worlds/scenes.ts';
 import { behaviour, l2, runSafely } from '../test/helpers.ts';
 
 const reg = makeRegistry();
@@ -70,6 +73,39 @@ console.log(`\nBehavioural continuity along lerp(encode(A), encode(B), α) — s
 console.log('ratio ~4 = continuous (jump shrinks with the step); ratio ~1 = a discontinuity survives refinement\n');
 console.table(rows);
 
+// ---- event edges (Phase 2): sweep the parameter that used to cause a cliff ---------------------
+const P = (n: string): string => `ogmr.physical:${n}`;
+function firedEnergy(m: unknown, seconds: number, dt: number, type: PerformerEvent['type'] | 'delivered', sensed = 0): number {
+  const events: PerformerEvent[] = [];
+  const ad = new IdealAdapter(reg, 'ogmr.physical');
+  ad.sense = () => sensed;
+  const caps = ad.capabilities();
+  ad.capabilities = () => ({ ...caps, senses: [P('kinetic')] });
+  const p = new Performer({ registry: reg, adapter: ad, onEvent: (e) => events.push(e) });
+  const run = p.perform(m, { origin: [0, 0, 0], forward: [1, 0, 0], normal: [0, 0, 1], budget: 1000 });
+  for (let t = 0; t < seconds; t += dt) p.tick(dt);
+  return type === 'delivered' ? run.ledger.totalDelivered : events.filter((e) => e.type === type).reduce((s, e) => s + (e.energy ?? 0), 0);
+}
+function sweep(f: (x: number) => number, lo: number, hi: number, steps: number): { max: number; range: number } {
+  const ys = Array.from({ length: steps + 1 }, (_, k) => f(lo + ((hi - lo) * k) / steps));
+  return { max: Math.max(...ys.slice(1).map((y, i) => Math.abs(y - ys[i]!))), range: Math.max(...ys) - Math.min(...ys) };
+}
+const edges: Array<[string, string, (x: number) => number, number, number, string]> = [
+  ["'all' join: partner lateness (window 0.5 s)", '0.3–1.8 s', (d) => firedEnergy(converge('all', 0.5, d), 4, 1 / 240, 'join'), 0.3, 1.8, 'jump of 100 % (all 980 essence) at the window edge, ratio 1'],
+  ['periodic react: duration (cooldown 1 s)', '2–4 s', (d) => firedEnergy(magic('ogmr.physical', [spell(react({ trigger: 'periodic', duration: d, cooldown: 1, perFire: 0.1, children: [emit({ channels: [ch(P('kinetic'), 1)] })] }))]), 7, 1 / 240, 'fire'), 2, 4, 'jump of 50 % (a whole fire) at each integer, ratio 1'],
+  ['sense react: sensed value (threshold 20, watch 0.5 s)', '15–30', (v) => firedEnergy(magic('ogmr.physical', [spell(react({ trigger: 'sense', sensor: P('kinetic'), threshold: 20, duration: 0.5, perFire: 0.1, children: [emit({ channels: [ch(P('kinetic'), 1)] })] }))]), 1, 1 / 30, 'fire', v), 15, 30, 'jump of 100 % (a whole fire) at the threshold, ratio 1'],
+];
+const edgeRows = edges.map(([name, span, f, lo, hi, before]) => {
+  const c = sweep(f, lo, hi, N);
+  const fine = sweep(f, lo, hi, 4 * N);
+  return {
+    edge: name, sweep: span, [`maxJump@${N} (% of range)`]: +((100 * c.max) / c.range).toFixed(2), [`maxJump@${4 * N} (% of range)`]: +((100 * fine.max) / fine.range).toFixed(2),
+    refineRatio: +(c.max / Math.max(fine.max, 1e-12)).toFixed(2), 'Phase 1 (fe13a23), same sweep': before,
+  };
+});
+console.log(`\nEvent edges — the parameter that used to cause a cliff, swept at ${N} and ${4 * N} points (ideal world)`);
+console.table(edgeRows);
+
 const lines = (p: string): number =>
   readFileSync(new URL(p, import.meta.url), 'utf8').split('\n').filter((l) => {
     const t = l.trim();
@@ -77,7 +113,7 @@ const lines = (p: string): number =>
   }).length;
 console.log('\nAdapter size (code lines) vs the shared Performer:', {
   rpg: lines('../worlds/rpg/adapter.ts'), rigid2d: lines('../worlds/rigid2d/adapter.ts'), sand: lines('../worlds/sand/adapter.ts'),
-  kinematic3d: lines('../worlds/kinematic/adapter.ts'), performer: lines('../src/performer/performer.ts'),
+  kinematic3d: lines('../worlds/kinematic/adapter.ts'), rapier3d: lines('../worlds/rapier/adapter.ts'), performer: lines('../src/performer/performer.ts'),
 });
 
 const rng = new Rng(9);
@@ -87,9 +123,10 @@ const R = 2000;
 for (let k = 0; k < R; k++) if (codec.decode(sample(codec.size, 1, rng), 'ogmr.physical').format) valid++;
 const ms = performance.now() - t0;
 console.log(`\nDecoded ${R} random latents (tensor size ${codec.size}) in ${ms.toFixed(0)} ms: ${valid}/${R} valid, ${((R / ms) * 1000).toFixed(0)} decodes/s`);
-for (const mk of [rpgScene, rigidScene, sandScene, kinematicScene]) {
+for (const mk of [rpgScene, rigidScene, sandScene, kinematicScene, rapierScene]) {
   const s = mk();
   const t = performance.now();
   const r = runSafely(s, reg, firebolt);
   console.log(`firebolt @ ${s.name}: ${(performance.now() - t).toFixed(1)} ms wall, ${r.run.stats.activations} activations, ${r.run.stats.deliveries} deliveries`);
+  s.dispose?.();
 }

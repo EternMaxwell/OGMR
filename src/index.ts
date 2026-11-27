@@ -2,8 +2,9 @@
 export * from './format/types.ts';
 export * from './format/spec.ts';
 export { LexiconRegistry, LexiconError, validateLexicon, validateBridge, qualify } from './format/lexicon.ts';
-export { resolveDelivery, resolveSensing, type Route, type Resolution } from './format/resolve.ts';
-export { projectMagic, validateMagic } from './format/magic.ts';
+export { resolveDelivery, resolveSensing, type Route, type Resolution, type ResolveOptions } from './format/resolve.ts';
+export { projectMagic, validateMagic, softCap } from './format/magic.ts';
+export { isMacroCall, isBinding, MAX_PARAMS, type MacroInfo } from './format/macro.ts';
 export { canonicalizeMagic, magicHash } from './format/canonical.ts';
 export * as build from './format/build.ts';
 export { ConceptSpace } from './format/codec/descriptor.ts';

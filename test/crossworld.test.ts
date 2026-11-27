@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { checkAdapter } from '../src/performer/conformance.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
-import { converge, firebolt, frostNova, phased, voxelBlast, ward } from '../fixtures/spells.ts';
-import { allScenes, kinematicScene, rigidScene, rpgScene, runMagic, sandScene, STONE } from '../worlds/scenes.ts';
+import { converge, firebolt, frostNova, frostVolley, phased, voxelBlast, ward } from '../fixtures/spells.ts';
+import { allScenes, kinematicScene, rapierScene, rigidScene, rpgScene, runMagic, sandScene, STONE } from '../worlds/scenes.ts';
 import { AIR, CELL } from '../worlds/sand/world.ts';
 
 const reg = makeRegistry();
@@ -14,7 +14,7 @@ describe('adapters pass the conformance checks', () => {
   for (const s of allScenes()) it(s.name, () => assert.deepEqual(checkAdapter(s.adapter, reg, s.probe), []));
 });
 
-describe('the SAME firebolt payload on the SAME Performer across four worlds', () => {
+describe('the SAME firebolt payload on the SAME Performer across five worlds', () => {
   it('every world: terminates, conserves energy, no adapter errors', () => {
     for (const s of allScenes()) {
       const { run } = runMagic(s, reg, firebolt);
@@ -23,6 +23,7 @@ describe('the SAME firebolt payload on the SAME Performer across four worlds', (
       assert.equal(run.stats.adapterErrors, 0, s.name);
       assert.equal(run.stats.carriersSpawned, 13, `${s.name}: bolt + 12 fragments`);
       assert.ok(run.ledger.totalDelivered > 0, `${s.name}: delivered something`);
+      s.dispose?.();
     }
   });
 
@@ -79,14 +80,56 @@ describe('the SAME firebolt payload on the SAME Performer across four worlds', (
   });
 });
 
+describe('a real third-party engine (Rapier 3D) behind the same thin port', () => {
+  it('rapier3d: the bolt hits the crate wall; crates shatter in the engine and are thrown; heat has nowhere to go', () => {
+    const s = rapierScene();
+    const crates = s.world.live().filter((b) => b.shape === 'box');
+    const x0 = crates.map((b) => s.world.pos(b)[0]);
+    const { run, events } = runMagic(s, reg, firebolt);
+    const plan = Object.fromEntries(run.plan.entries().map((e) => [e.concept, e.mode]));
+    assert.deepEqual(plan, { [P('heat')]: 'dissipate', [P('kinetic')]: 'native', [P('cohesion')]: 'native' });
+    const end = events.find((e) => e.type === 'carrier-end')!;
+    assert.ok(Math.abs(end.pos![0] - 11.75) < 0.3, `contact at the wall face (x=${end.pos![0].toFixed(2)})`);
+    assert.ok(s.world.shattered >= 1, `crates shattered (${s.world.shattered})`);
+    assert.ok(crates.some((b, i) => !b.alive || s.world.pos(b)[0] > x0[i]! + 0.2), 'wall knocked back');
+    assert.ok(run.done && run.maxImbalance < 1e-9 && run.stats.adapterErrors === 0);
+    s.dispose?.();
+  });
+
+  it('rapier3d: deterministic for the same inputs (32-bit engine, same platform)', () => {
+    const go = () => {
+      const s = rapierScene();
+      const { run } = runMagic(s, reg, firebolt, { seconds: 4 });
+      const state = JSON.stringify({ d: [...run.ledger.delivered], bodies: s.world.live().map((b) => [...s.world.pos(b), ...s.world.vel(b)]) });
+      s.dispose?.();
+      return state;
+    };
+    assert.equal(go(), go());
+  });
+
+  it('rapier3d: low gravity is a native engine zone, restored exactly when the phase ends', () => {
+    const s = rapierScene();
+    const ball = s.world.live().find((b) => b.shape === 'ball')!;
+    // phased is cast at the scene origin; move the ball into its 5 m zone first.
+    ball.rb.setTranslation({ x: 2, y: 0, z: 0.3 }, true);
+    let scaleAt2 = NaN;
+    runMagic(s, reg, phased, { budget: 400, seconds: 9, onTick: (t) => { if (Math.abs(t - 2) < 1 / 60) scaleAt2 = ball.rb.gravityScale(); } });
+    assert.ok(Math.abs(scaleAt2 - 0.1) < 1e-6, `gravity scale during the phase: ${scaleAt2}`);
+    assert.equal(s.world.zones.length, 0, 'zone revoked');
+    assert.equal(ball.rb.gravityScale(), 1);
+    s.dispose?.();
+  });
+});
+
 describe('other stress magics run everywhere with graceful degradation', () => {
-  for (const [name, m] of Object.entries({ ward, phased, converge: converge(), frostNova, voxelBlast })) {
+  for (const [name, m] of Object.entries({ ward, phased, converge: converge(), frostNova, voxelBlast, frostVolley })) {
     it(name, () => {
       for (const s of allScenes()) {
         const { run } = runMagic(s, reg, m);
         assert.ok(run.done, `${name}@${s.name}: done`);
         assert.ok(run.maxImbalance < 1e-9, `${name}@${s.name}: imbalance`);
         assert.equal(run.stats.adapterErrors, 0, `${name}@${s.name}`);
+        s.dispose?.();
       }
     });
   }

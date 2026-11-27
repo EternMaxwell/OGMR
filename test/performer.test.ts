@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { canonicalizeMagic } from '../src/format/canonical.ts';
-import { carrier, ch, emit, magic, spell } from '../src/format/build.ts';
+import { carrier, ch, emit, magic, react, spell } from '../src/format/build.ts';
 import { Performer, type PerformerEvent } from '../src/performer/performer.ts';
 import type { Adapter, Delivery } from '../src/performer/port.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { converge, firebolt, phased, ward } from '../fixtures/spells.ts';
-import { rigidScene, runMagic, sandScene } from '../worlds/scenes.ts';
+import { kinematicScene, rigidScene, rpgScene, runMagic, sandScene } from '../worlds/scenes.ts';
 import { contentHash } from '../src/util/hash.ts';
 
 const reg = makeRegistry();
 const P = (n: string) => `ogmr.physical:${n}`;
 
-/** A recording adapter: a wall at x = 10, absorbs half of all heat, everything of kinetic. */
-function mockAdapter(): Adapter & { log: Delivery[]; sensed: number } {
+/** A recording adapter: a wall at x = `wall` (default 10), absorbs half of all heat, everything of kinetic. */
+function mockAdapter(wall = 10): Adapter & { log: Delivery[]; sensed: number } {
   const a: Adapter & { log: Delivery[]; sensed: number } = {
     log: [],
     sensed: 0,
@@ -27,9 +27,9 @@ function mockAdapter(): Adapter & { log: Delivery[]; sensed: number } {
     },
     sense: () => a.sensed,
     probe(from, to) {
-      if (from[0] < 10 && to[0] >= 10) {
-        const t = (10 - from[0]) / (to[0] - from[0]);
-        return { point: [10, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t], normal: [-1, 0, 0], t };
+      if (from[0] < wall && to[0] >= wall) {
+        const t = (wall - from[0]) / (to[0] - from[0]);
+        return { point: [wall, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t], normal: [-1, 0, 0], t };
       }
       return null;
     },
@@ -138,10 +138,71 @@ describe('Performer: timed phases, reversible modifiers, cancellation', () => {
   });
 });
 
+describe('Performer: modifier emulation (R10) where a world cannot apply a modifier', () => {
+  it('plans gravity as native, emulated or dissipated depending on the world', () => {
+    const mode = (s: { adapter: Adapter }) => {
+      const p = new Performer({ registry: reg, adapter: s.adapter });
+      return Object.fromEntries(p.perform(phased, { ...cast, budget: 1 }).plan.entries().map((e) => [e.concept, e]))[P('gravity')]!;
+    };
+    assert.equal(mode(rigidScene()).mode, 'native');
+    const k = mode(kinematicScene());
+    assert.equal(k.mode, 'emulate');
+    assert.deepEqual(k.targets, [`${P('kinetic')}×0.1`]);
+    // A top-down RPG has no gravity, so a push "along gravity" has no direction: dissipated, and reported.
+    assert.equal(mode(rpgScene()).mode, 'dissipate');
+  });
+
+  it('kinematic3d: low gravity is approximated by an upward push that ends with the phase', () => {
+    const s = kinematicScene();
+    const events: PerformerEvent[] = [];
+    const p = new Performer({ registry: reg, adapter: s.adapter, onEvent: (e) => events.push(e) });
+    const run = p.perform(phased, { origin: [12.6, 0, 0.6], forward: [1, 0, 0], normal: [0, 0, 1], budget: 400 });
+    let lifted = 0;
+    let heightAt7 = Infinity;
+    for (let t = 0; t < 9; t += 1 / 30) {
+      p.tick(1 / 30);
+      s.step(1 / 30);
+      const top = Math.max(...s.world.points.map((q) => q.pos[2]));
+      if (run.t < 4) lifted = Math.max(lifted, top);
+      if (Math.abs(run.t - 7) < 1 / 60) heightAt7 = top;
+    }
+    assert.equal(run.stats.modifiersEmulated, 1);
+    assert.ok(lifted > 1, `points float up during the phase (max height ${lifted.toFixed(2)} m)`);
+    assert.ok(heightAt7 < 0.35, `and are back on the ground after it (${heightAt7.toFixed(2)} m)`);
+    assert.ok((run.ledger.delivered.get(P('kinetic')) ?? 0) > 0);
+    const apply = events.find((e) => e.type === 'modifier-apply')!;
+    assert.match(apply.detail!, /emulated ogmr\.physical:gravity via ogmr\.physical:kinetic/);
+    assert.ok(run.done && run.maxImbalance < 1e-9);
+  });
+
+  it('an emulated modifier lasts as long as the native one would, and cancel stops it', () => {
+    const s = kinematicScene();
+    const events: PerformerEvent[] = [];
+    const p = new Performer({ registry: reg, adapter: s.adapter, onEvent: (e) => events.push(e) });
+    const run = p.perform(phased, { origin: [12.6, 0, 0.6], forward: [1, 0, 0], normal: [0, 0, 1], budget: 400 });
+    const kinetic = () => run.ledger.delivered.get(P('kinetic')) ?? 0;
+    drive(p, 3.9, 1 / 30, (dt) => s.step(dt));
+    const at39 = kinetic();
+    drive(p, 0.2, 1 / 30, (dt) => s.step(dt));
+    assert.ok(kinetic() > at39, 'still pushing just before 4 s');
+    const at41 = kinetic();
+    drive(p, 0.5, 1 / 30, (dt) => s.step(dt));
+    assert.equal(kinetic(), at41, 'stopped at 4 s (the phase emits nothing else before 5 s)');
+    const again = p.perform(phased, { origin: [12.6, 0, 0.6], forward: [1, 0, 0], normal: [0, 0, 1], budget: 400 });
+    drive(p, 1, 1 / 30, (dt) => s.step(dt));
+    p.cancel(again);
+    const before = again.ledger.totalDelivered;
+    drive(p, 1, 1 / 30, (dt) => s.step(dt));
+    assert.equal(again.ledger.totalDelivered, before);
+    assert.ok(again.cancelled && again.ledger.imbalance(again.held()) < 1e-9);
+  });
+});
+
 describe('Performer: DAG joins', () => {
   const runConverge = (m: unknown) => {
     const events: PerformerEvent[] = [];
-    const p = new Performer({ registry: reg, adapter: mockAdapter(), onEvent: (e) => events.push(e) });
+    // No wall: arrival times are set by the carriers' lifetimes alone.
+    const p = new Performer({ registry: reg, adapter: mockAdapter(Infinity), onEvent: (e) => events.push(e) });
     const run = p.perform(m, cast);
     drive(p, 4);
     const burst = canonicalizeMagic(m, reg).spells.findIndex((s) => s.root?.role === 'emit');
@@ -162,12 +223,77 @@ describe('Performer: DAG joins', () => {
     assert.equal(bursts.length, 2);
   });
 
-  it("'all' times out and dissipates when an input arrives outside the window", () => {
+  it("'all' fades out and closes when an input arrives after the join's lifetime", () => {
+    // window 0.2 s -> the pool fades to zero by 0.2 + 2 x 0.25 = 0.7 s; the partner is 1 s late.
     const { run, events, bursts } = runConverge(converge('all', 0.2, 1));
     assert.equal(bursts.length, 0);
-    // Each lonely arrival opens a window that then expires.
+    // Each lonely arrival opens a join that then fades out.
     assert.equal(events.filter((e) => e.type === 'join-timeout').length, 2);
-    assert.ok((run.ledger.dissipated.get('join-timeout') ?? 0) > 0);
+    assert.ok((run.ledger.dissipated.get('join-late') ?? 0) > 0);
+    assert.ok(run.done && run.maxImbalance < 1e-9);
+  });
+
+  it("'all' keeps full energy inside the window and loses it continuously after it", () => {
+    const pooled = (delay: number): number => {
+      const { bursts } = runConverge(converge('all', 0.5, delay));
+      return bursts.reduce((s, b) => s + b.energy!, 0);
+    };
+    const full = 0.98 * 1000;
+    assert.ok(Math.abs(pooled(0.3) - full) < 1e-6, 'a partner inside the window costs nothing');
+    // Fade runs from 0.5 s to 0.5 + 2 x 0.5 = 1.5 s after the first arrival.
+    const curve = [0.5, 0.6, 0.8, 1, 1.2, 1.4, 1.6].map(pooled);
+    for (let i = 1; i < curve.length; i++) assert.ok(curve[i]! <= curve[i - 1]! + 1e-9, `monotone: ${curve.map((x) => x.toFixed(1))}`);
+    assert.ok(curve[3]! > 0.3 * full && curve[3]! < 0.7 * full, `half-way through the fade: ${curve[3]}`);
+    assert.equal(curve[6], 0);
+    // No cliff: a 1/30 s change in lateness moves the pooled energy by a small amount.
+    for (const d of [0.9, 1.0, 1.1]) assert.ok(Math.abs(pooled(d) - pooled(d + 1 / 30)) < 0.1 * full, `step at ${d}`);
+  });
+});
+
+describe('Performer: soft react edges', () => {
+  const fired = (node: Parameters<typeof react>[0], sensed = 0, dt = 1 / 30) => {
+    const events: PerformerEvent[] = [];
+    const ad = mockAdapter();
+    ad.sensed = sensed;
+    const p = new Performer({ registry: reg, adapter: ad, onEvent: (e) => events.push(e) });
+    const run = p.perform(magic('ogmr.physical', [spell(react(node))]), cast);
+    drive(p, (node.duration ?? 1) + 3, dt);
+    return { run, total: events.filter((e) => e.type === 'fire').reduce((s, e) => s + e.energy!, 0) };
+  };
+  const pulse = [emit({ channels: [ch(P('kinetic'), 1)] })];
+
+  it('periodic fire energy grows continuously with duration / cooldown (no whole extra fire)', () => {
+    // perFire 0.1 of 1000 essence = 100 per full fire; one full fire at the start, then one per
+    // second, then a final partial fire worth the readiness built up since the last one.
+    for (const duration of [2, 2.25, 2.5, 2.75, 3]) {
+      const { run, total } = fired({ trigger: 'periodic', duration, cooldown: 1, perFire: 0.1, children: pulse });
+      assert.ok(Math.abs(total - 100 * (duration + 1)) <= 100 * (2 / 30) + 1e-6, `duration ${duration}: fired ${total}`);
+      assert.ok(run.done && run.maxImbalance < 1e-9);
+    }
+  });
+
+  it('sense fires ramp smoothly from the threshold to threshold x 1.25', () => {
+    const at = (v: number) => fired({ trigger: 'sense', sensor: P('kinetic'), threshold: 20, duration: 0, perFire: 0.1, children: pulse }, v).total;
+    const curve = [10, 20, 21, 22.5, 24, 25, 40].map(at);
+    assert.equal(curve[0], 0);
+    assert.equal(curve[1], 0);
+    for (let i = 1; i < curve.length; i++) assert.ok(curve[i]! >= curve[i - 1]!, `monotone: ${curve}`);
+    // Strength 0.5 spends half the readiness and delivers 0.5 x 0.5 of a full fire.
+    assert.ok(Math.abs(curve[3]! - 25) < 1e-6, `mid-band fires a quarter: ${curve[3]}`);
+    assert.ok(Math.abs(curve[5]! - 100) < 1e-6 && Math.abs(curve[6]! - 100) < 1e-6);
+    const below = fired({ trigger: 'sense', sensor: P('kinetic'), threshold: 20, polarity: -1, duration: 0, perFire: 0.1, children: pulse }, 18).total;
+    assert.ok(below > 0 && below < 100, `polarity -1 ramps below the threshold too: ${below}`);
+  });
+
+  it('a weak trigger fires at a rate proportional to its strength, whatever the tick rate', () => {
+    // Constant strength s over 4 s with a 1 s cooldown: s x s at once, then s x 1 per second.
+    for (const [v, s] of [[21.25, 0.15625], [22.5, 0.5], [30, 1]] as const) {
+      const expect = 100 * s * (s + 4);
+      for (const dt of [1 / 30, 1 / 120]) {
+        const { total } = fired({ trigger: 'sense', sensor: P('kinetic'), threshold: 20, duration: 4, cooldown: 1, perFire: 0.1, children: pulse }, v, dt);
+        assert.ok(Math.abs(total - expect) <= 100 * s * 2 * dt + 1e-6, `s=${s} dt=1/${Math.round(1 / dt)}: fired ${total.toFixed(2)}, expected ${expect.toFixed(2)}`);
+      }
+    }
   });
 });
 
@@ -191,8 +317,15 @@ describe('Performer: reactive ward', () => {
 
   it('senses an approaching body, repels it, respects cooldown and its budget', () => {
     const { run, fires, minX } = wardRun(6);
-    assert.ok(fires.length >= 1 && fires.length <= 5, `fires ${fires.length}`);
-    for (let i = 1; i < fires.length; i++) assert.ok(fires[i]!.t - fires[i - 1]!.t >= 1 - 1e-6, 'cooldown');
+    assert.ok(fires.length >= 1 && fires.length <= 16, `fires ${fires.length}`);
+    // Cooldown is a readiness budget: after a full-strength fire (0.4 essence) the ward waits a whole
+    // cooldown (less the part of a tick it had already recharged), and no 1 s span spends more than
+    // two full fires plus one tick of recharge.
+    for (let i = 1; i < fires.length; i++) if (fires[i - 1]!.energy! > 0.4 - 1e-9) assert.ok(fires[i]!.t - fires[i - 1]!.t >= 1 - 1 / 30 - 1e-6, 'cooldown');
+    for (const f of fires) {
+      const spent = fires.filter((g) => g.t > f.t - 1 + 1e-9 && g.t <= f.t).reduce((s, g) => s + g.energy!, 0);
+      assert.ok(spent <= 0.4 * (2 + 1 / 30) + 1e-9, `spent ${spent} in one cooldown`);
+    }
     assert.ok(minX > 0.6, `ball was kept away from the ward centre (closest ${minX.toFixed(2)} m)`);
     assert.ok(run.done && run.maxImbalance < 1e-9);
   });

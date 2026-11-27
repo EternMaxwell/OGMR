@@ -45,7 +45,7 @@ export class RigidAdapter implements Adapter {
       const a = shares[i]!;
       if (d.concept === P('kinetic')) {
         const dv = Math.sqrt((2 * Math.abs(a)) / b.m);
-        const dir = directionAt(d.region, [b.x, b.y, 0], d.dir, d.normal);
+        const dir = directionAt(d.region, [b.x, b.y, 0], d.dir, d.normal, d.bias);
         b.vx += dir[0] * dv;
         b.vy += dir[1] * dv;
       } else if (d.concept === P('cohesion')) b.integrity += a;
