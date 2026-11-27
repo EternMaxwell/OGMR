@@ -7,7 +7,7 @@ type Opt<T, K extends keyof T> = Partial<Omit<T, 'role'>> & Pick<T, K>;
 export const ch = (concept: ConceptRef, weight: number, value = 1): Channel => ({ concept, weight, value });
 
 export const emit = (o: Opt<EmitNode, 'channels'>): EmitNode => ({
-  role: 'emit', share: 1, onset: 0, when: 'start', duration: 0, radius: 1, coneCos: -1, falloff: 1, dir: [0, 0, 0], ...o,
+  role: 'emit', share: 1, onset: 0, when: 'start', duration: 0, radius: 1, coneCos: -1, falloff: 1, dir: [0, 0, 0], growth: 1, ...o,
 });
 
 export const modify = (o: Opt<ModifyNode, 'channels'>): ModifyNode => ({
@@ -15,7 +15,8 @@ export const modify = (o: Opt<ModifyNode, 'channels'>): ModifyNode => ({
 });
 
 export const carrier = (o: Opt<CarrierNode, 'children'>): CarrierNode => ({
-  role: 'carrier', share: 1, onset: 0, when: 'start', duration: 1, speed: 0, yaw: 0, pitch: 0, spread: 0, count: 1, gravityScale: 1, bodyRadius: 0.1, ...o,
+  role: 'carrier', share: 1, onset: 0, when: 'start', duration: 1, speed: 0, yaw: 0, pitch: 0, spread: 0, count: 1, gravityScale: 1, bodyRadius: 0.1,
+  bounces: 0, restitution: 1, pierce: 0, accel: 0, steer: 0, range: 10, seek: null, modifiers: [], ...o,
 });
 
 export const react = (o: Opt<ReactNode, 'children'>): ReactNode => ({

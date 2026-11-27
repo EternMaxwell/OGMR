@@ -1,11 +1,11 @@
 {
  "about": "Delivery resolution with R10 emulation enabled (§4.1-4.2) and sensing resolution (§4.3)",
  "formats": {
-  "magic": "ogmr/0.2",
-  "lexicon": "ogmr-lexicon/0.2",
+  "magic": "ogmr/0.3",
+  "lexicon": "ogmr-lexicon/0.3",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.2",
-  "tokens": "ogmr-tokens/0.2"
+  "tensor": "ogmr-tensor/0.3",
+  "tokens": "ogmr-tokens/0.3"
  },
  "registry": {
   "lexicons": [
@@ -29,6 +29,7 @@
     "ogmr.physical:solid",
     "ogmr.physical:liquid",
     "ogmr.physical:granular",
+    "ogmr.physical:creature",
     "ogmr.physical:gravity",
     "ogmr.physical:drag"
    ],
@@ -127,6 +128,20 @@
      "routes": [
       {
        "target": "ogmr.physical:granular",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:creature": {
+     "concept": "ogmr.physical:creature",
+     "routes": [
+      {
+       "target": "ogmr.physical:creature",
        "weight": 1,
        "sign": 1,
        "steps": [
@@ -278,6 +293,109 @@
       }
      ],
      "efficiency": 1
+    },
+    "demo.wand:electricity": {
+     "concept": "demo.wand:electricity",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "demo.wand:poison": {
+     "concept": "demo.wand:poison",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "demo.wand:healing": {
+     "concept": "demo.wand:healing",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "demo.wand:oil": {
+     "concept": "demo.wand:oil",
+     "routes": [
+      {
+       "target": "ogmr.physical:liquid",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.wand:acid": {
+     "concept": "demo.wand:acid",
+     "routes": [
+      {
+       "target": "ogmr.physical:liquid",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.4,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "demo.wand:wave": {
+     "concept": "demo.wand:wave",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:orbit": {
+     "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
     }
    }
   },
@@ -397,6 +515,11 @@
       }
      ],
      "efficiency": 0.4
+    },
+    "ogmr.physical:creature": {
+     "concept": "ogmr.physical:creature",
+     "routes": [],
+     "efficiency": 0
     },
     "ogmr.physical:gravity": {
      "concept": "ogmr.physical:gravity",
@@ -531,6 +654,111 @@
       }
      ],
      "efficiency": 1
+    },
+    "demo.wand:electricity": {
+     "concept": "demo.wand:electricity",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "demo.wand:poison": {
+     "concept": "demo.wand:poison",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "demo.wand:healing": {
+     "concept": "demo.wand:healing",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "demo.wand:oil": {
+     "concept": "demo.wand:oil",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.3,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "demo.wand:acid": {
+     "concept": "demo.wand:acid",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.15,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.4,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.55
+    },
+    "demo.wand:wave": {
+     "concept": "demo.wand:wave",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:orbit": {
+     "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
     }
    }
   },
@@ -586,6 +814,11 @@
     },
     "ogmr.physical:granular": {
      "concept": "ogmr.physical:granular",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:creature": {
+     "concept": "ogmr.physical:creature",
      "routes": [],
      "efficiency": 0
     },
@@ -686,6 +919,51 @@
       }
      ],
      "efficiency": 0.1
+    },
+    "demo.wand:electricity": {
+     "concept": "demo.wand:electricity",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "demo.wand:poison": {
+     "concept": "demo.wand:poison",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:healing": {
+     "concept": "demo.wand:healing",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:oil": {
+     "concept": "demo.wand:oil",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:acid": {
+     "concept": "demo.wand:acid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:wave": {
+     "concept": "demo.wand:wave",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:orbit": {
+     "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
     }
    }
   },
@@ -741,6 +1019,11 @@
     },
     "ogmr.physical:granular": {
      "concept": "ogmr.physical:granular",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:creature": {
+     "concept": "ogmr.physical:creature",
      "routes": [],
      "efficiency": 0
     },
@@ -806,6 +1089,51 @@
     },
     "demo.voxel:lift": {
      "concept": "demo.voxel:lift",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:electricity": {
+     "concept": "demo.wand:electricity",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "demo.wand:poison": {
+     "concept": "demo.wand:poison",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:healing": {
+     "concept": "demo.wand:healing",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:oil": {
+     "concept": "demo.wand:oil",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:acid": {
+     "concept": "demo.wand:acid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:wave": {
+     "concept": "demo.wand:wave",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:orbit": {
+     "concept": "demo.wand:orbit",
      "routes": [],
      "efficiency": 0
     }
@@ -930,6 +1258,11 @@
       }
      ],
      "efficiency": 0.4
+    },
+    "ogmr.physical:creature": {
+     "concept": "ogmr.physical:creature",
+     "routes": [],
+     "efficiency": 0
     },
     "ogmr.physical:gravity": {
      "concept": "ogmr.physical:gravity",
@@ -1060,6 +1393,111 @@
      "concept": "demo.voxel:lift",
      "routes": [],
      "efficiency": 0
+    },
+    "demo.wand:electricity": {
+     "concept": "demo.wand:electricity",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "descendant"
+       ]
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "demo.wand:poison": {
+     "concept": "demo.wand:poison",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "demo.wand:healing": {
+     "concept": "demo.wand:healing",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "demo.wand:oil": {
+     "concept": "demo.wand:oil",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.3,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "demo.wand:acid": {
+     "concept": "demo.wand:acid",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.15,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "descendant"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.4,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.55
+    },
+    "demo.wand:wave": {
+     "concept": "demo.wand:wave",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:orbit": {
+     "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
     }
    }
   },
@@ -1104,6 +1542,11 @@
     },
     "ogmr.physical:granular": {
      "concept": "ogmr.physical:granular",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:creature": {
+     "concept": "ogmr.physical:creature",
      "routes": [],
      "efficiency": 0
     },
@@ -1161,6 +1604,41 @@
      "concept": "demo.voxel:lift",
      "routes": [],
      "efficiency": 0
+    },
+    "demo.wand:electricity": {
+     "concept": "demo.wand:electricity",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:poison": {
+     "concept": "demo.wand:poison",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:healing": {
+     "concept": "demo.wand:healing",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:oil": {
+     "concept": "demo.wand:oil",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:acid": {
+     "concept": "demo.wand:acid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:wave": {
+     "concept": "demo.wand:wave",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:orbit": {
+     "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
     }
    }
   }
@@ -1184,7 +1662,10 @@
     "demo.frostfire:fear": null,
     "demo.voxel:thermal": null,
     "demo.voxel:force": null,
-    "demo.voxel:breakage": null
+    "demo.voxel:breakage": null,
+    "demo.wand:electricity": null,
+    "demo.wand:poison": null,
+    "demo.wand:healing": null
    }
   },
   {
@@ -1211,7 +1692,10 @@
     "demo.frostfire:fear": null,
     "demo.voxel:thermal": null,
     "demo.voxel:force": null,
-    "demo.voxel:breakage": null
+    "demo.voxel:breakage": null,
+    "demo.wand:electricity": null,
+    "demo.wand:poison": null,
+    "demo.wand:healing": null
    }
   },
   {
@@ -1239,7 +1723,10 @@
     "demo.frostfire:fear": null,
     "demo.voxel:thermal": null,
     "demo.voxel:force": null,
-    "demo.voxel:breakage": null
+    "demo.voxel:breakage": null,
+    "demo.wand:electricity": null,
+    "demo.wand:poison": null,
+    "demo.wand:healing": null
    }
   }
  ]

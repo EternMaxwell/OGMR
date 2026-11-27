@@ -6,7 +6,7 @@ A public open source format/representation of magic for dynamic game worlds usag
 
 OGMR ships exactly two things:
 
-1. **The format** (`ogmr/0.2`). It covers:
+1. **The format** (`ogmr/0.3`). It covers:
    - the rules that constrain how each game declares its own magic concepts and macros (lexicons);
    - bounded spell trees, composed into DAG-shaped magic;
    - a canonicaliser;
@@ -26,6 +26,8 @@ Design records:
   modifier emulation and a world built on a real physics engine.
 - [docs/design/0003-phase-3.md](docs/design/0003-phase-3.md): concept tokens that transfer across
   lexicons, and the normative specification.
+- [docs/design/0004-phase-4.md](docs/design/0004-phase-4.md): carriers that bounce, pierce, steer
+  and fly natively in the world; a Noita coverage study; a voxel world; a trained codec model.
 
 The normative specification is [spec/ogmr.md](spec/ogmr.md), with JSON Schemas in `spec/schemas/`
 and conformance test vectors in `spec/vectors/`.
@@ -37,8 +39,10 @@ and conformance test vectors in `spec/vectors/`.
 | `src/format/` | Deliverable 1: types, spec constants, lexicon rules, macros, resolution, projection, canonicaliser, `codec/` |
 | `src/performer/` | Deliverable 2: the Performer, the Adapter port, binding plans, ledger, adapter kit, conformance checks |
 | `lexicons/physical.ts` | `ogmr.physical`, the first shared root lexicon (an optional companion, not core) |
-| `worlds/` | Headless test worlds and their thin adapters: RPG grid, 2D rigid bodies, falling sand + heat, 3D kinematics, Rapier 3D (a real third-party engine), ideal |
-| `fixtures/` | Test lexicons and stress magics. `demo.frostfire` extends the root and declares macros; `demo.voxel` comes with a bridge. |
+| `worlds/` | Headless test worlds and their thin adapters: RPG grid, 2D rigid bodies, falling sand + heat, 3D kinematics, Rapier 3D (a real third-party engine, with native carriers), voxel sandbox, ideal |
+| `fixtures/` | Test lexicons and stress magics. `demo.frostfire` extends the root and declares macros; `demo.voxel` comes with bridges in both directions. |
+| `examples/` | A deck-wand compiler with 28 wands (`wand/`), a gallery of 16 use cases, and a trained codec model (`learned/`) |
+| `studies/noita/` | How much of Noita's spell system OGMR can express: all 422 spells classified |
 | `spec/` | The normative specification, JSON Schemas and test vectors |
 | `scripts/vectors.ts` | Regenerates `spec/vectors/` from the reference implementation |
 | `test/`, `bench/` | `node:test` suites and the continuity benchmark |
@@ -53,5 +57,8 @@ have no runtime dependencies.
 npm install
 npm run check   # tsc (strict) + all tests
 npm run bench   # continuity, event-edge, adapter-size and throughput report
-npm run vectors # regenerate spec/vectors (the tests check they match the code)
+npm run vectors  # regenerate spec/vectors (the tests check they match the code)
+npm run coverage # the Noita coverage tables
+npm run gallery  # how each world realised each use case and wand
+npm run train    # train and measure the learned codec (about 15 s)
 ```

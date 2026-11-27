@@ -17,11 +17,11 @@ const reg = makeRegistry();
 const toks = new TokenCodec(new ConceptSpace(reg, 'ogmr.physical'));
 const P = (n: string) => `ogmr.physical:${n}`;
 const F = (n: string) => `demo.frostfire:${n}`;
-const withRoot = (lexicon: string, root: unknown) => ({ format: 'ogmr/0.2', lexicon, entry: [1], spells: [{ join: 'each', window: 1, root }] });
+const withRoot = (lexicon: string, root: unknown) => ({ format: 'ogmr/0.3', lexicon, entry: [1], spells: [{ join: 'each', window: 1, root }] });
 
 /** Register a throwaway lexicon extending frostfire with the given macros; returns the errors. */
 function register(macros: unknown[]): string[] {
-  const lex = { format: 'ogmr-lexicon/0.2', id: 'test.macros', version: '1', extends: ['demo.frostfire'], concepts: [], macros } as unknown as Lexicon;
+  const lex = { format: 'ogmr-lexicon/0.3', id: 'test.macros', version: '1', extends: ['demo.frostfire'], concepts: [], macros } as unknown as Lexicon;
   try {
     makeRegistry().add(lex);
     return [];
@@ -30,7 +30,7 @@ function register(macros: unknown[]): string[] {
     throw e;
   }
 }
-const leaf = { role: 'emit', duration: 0, radius: 1, coneCos: -1, falloff: 1, dir: [0, 0, 0], channels: [{ concept: P('heat'), weight: 1, value: 1 }] };
+const leaf = { role: 'emit', duration: 0, radius: 1, coneCos: -1, falloff: 1, dir: [0, 0, 0], growth: 1, channels: [{ concept: P('heat'), weight: 1, value: 1 }] };
 const macro = (name: string, body: unknown, params: MacroDecl['params'] = {}) => ({ name, params, body });
 /** A carrier body root (no share/onset/when: those come from the call). */
 const hub = (children: unknown[]) => {
@@ -159,7 +159,7 @@ describe('macro declaration rules (R8) are enforced at registration', () => {
     assert.ok(errs.some((e) => e.includes('not in projected form') && e.includes('radius')), errs.join('\n'));
     // A rejected lexicon leaves the registry untouched.
     const r = makeRegistry();
-    assert.throws(() => r.add({ format: 'ogmr-lexicon/0.2', id: 'test.bad', version: '1', extends: ['demo.frostfire'], concepts: [], macros: [macro('m', { ...leaf, radius: 100 })] } as unknown as Lexicon));
+    assert.throws(() => r.add({ format: 'ogmr-lexicon/0.3', id: 'test.bad', version: '1', extends: ['demo.frostfire'], concepts: [], macros: [macro('m', { ...leaf, radius: 100 })] } as unknown as Lexicon));
     assert.equal(r.has('test.bad'), false);
     assert.equal(r.macro('test.bad:m'), undefined);
   });

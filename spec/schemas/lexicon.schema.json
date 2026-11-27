@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ogmr:schema:lexicon:0.2",
-  "title": "OGMR lexicon (ogmr-lexicon/0.2)",
+  "$id": "urn:ogmr:schema:lexicon:0.3",
+  "title": "OGMR lexicon (ogmr-lexicon/0.3)",
   "description": "Structure of a lexicon. A lexicon that matches this schema must still pass the declaration rules R1-R10 and M1-M8 of the specification (visibility, kind compatibility, budget sums, acyclicity, macro rules), which need the registry of ancestors and cannot be expressed here.",
   "type": "object",
   "required": ["format", "id", "version", "concepts"],
   "additionalProperties": false,
   "properties": {
-    "format": { "const": "ogmr-lexicon/0.2" },
+    "format": { "const": "ogmr-lexicon/0.3" },
     "id": { "$ref": "#/$defs/lexId" },
     "version": { "type": "string", "minLength": 1 },
     "extends": { "type": "array", "items": { "$ref": "#/$defs/lexId" }, "uniqueItems": true },
@@ -173,6 +173,15 @@
     },
     "num": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/binding" }] },
     "conceptSlot": { "oneOf": [{ "$ref": "#/$defs/ref" }, { "$ref": "#/$defs/binding" }] },
+    "templateChannels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["concept", "weight", "value"],
+        "additionalProperties": false,
+        "properties": { "concept": { "$ref": "#/$defs/conceptSlot" }, "weight": { "$ref": "#/$defs/num" }, "value": { "$ref": "#/$defs/num" } }
+      }
+    },
     "templateRoot": {
       "description": "A macro body. Its root takes share, onset and when from the call.",
       "allOf": [{ "$ref": "#/$defs/template" }, { "not": { "anyOf": [{ "type": "object", "required": ["share"] }, { "type": "object", "required": ["onset"] }, { "type": "object", "required": ["when"] }] } }]
@@ -184,7 +193,7 @@
         "role": { "enum": ["emit", "modify", "carrier", "react", "macro"] },
         "share": { "$ref": "#/$defs/num" },
         "onset": { "$ref": "#/$defs/num" },
-        "when": { "enum": ["start", "end"] },
+        "when": { "enum": ["start", "end", "contact", "expire"] },
         "duration": { "$ref": "#/$defs/num" },
         "radius": { "$ref": "#/$defs/num" },
         "coneCos": { "$ref": "#/$defs/num" },
@@ -197,21 +206,22 @@
         "count": { "$ref": "#/$defs/num" },
         "gravityScale": { "$ref": "#/$defs/num" },
         "bodyRadius": { "$ref": "#/$defs/num" },
+        "growth": { "$ref": "#/$defs/num" },
+        "bounces": { "$ref": "#/$defs/num" },
+        "restitution": { "$ref": "#/$defs/num" },
+        "pierce": { "$ref": "#/$defs/num" },
+        "accel": { "$ref": "#/$defs/num" },
+        "steer": { "$ref": "#/$defs/num" },
+        "range": { "$ref": "#/$defs/num" },
+        "seek": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/conceptSlot" }] },
+        "modifiers": { "$ref": "#/$defs/templateChannels" },
         "trigger": { "enum": ["periodic", "sense"] },
         "sensor": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/conceptSlot" }] },
         "polarity": { "$ref": "#/$defs/num" },
         "threshold": { "$ref": "#/$defs/num" },
         "cooldown": { "$ref": "#/$defs/num" },
         "perFire": { "$ref": "#/$defs/num" },
-        "channels": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["concept", "weight", "value"],
-            "additionalProperties": false,
-            "properties": { "concept": { "$ref": "#/$defs/conceptSlot" }, "weight": { "$ref": "#/$defs/num" }, "value": { "$ref": "#/$defs/num" } }
-          }
-        },
+        "channels": { "$ref": "#/$defs/templateChannels" },
         "children": { "type": "array", "items": { "$ref": "#/$defs/template" }, "maxItems": 4 },
         "macro": { "$ref": "#/$defs/ref" },
         "args": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/ref" }, { "$ref": "#/$defs/binding" }] } }

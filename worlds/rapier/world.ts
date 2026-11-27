@@ -9,7 +9,7 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import { regionDistance } from '../../src/performer/kit.ts';
-import type { Region } from '../../src/performer/port.ts';
+import type { Hit, Region } from '../../src/performer/port.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 
 await RAPIER.init();
@@ -18,6 +18,27 @@ await RAPIER.init();
 export const INTEGRITY_PER_M3 = 2e4;
 /** Crates smaller than this (half-extent, m) crumble instead of shattering. */
 const MIN_HALF = 0.06;
+
+/** Collision groups (membership << 16 | filter): projectiles meet only the ground physically. */
+const GROUND_GROUPS = (0x0001 << 16) | 0xffff;
+const BODY_GROUPS = (0x0002 << 16) | 0xffff;
+const PROJECTILE_GROUPS = (0x0004 << 16) | 0x0001;
+const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
+
+export interface Projectile {
+  id: number;
+  rb: RAPIER.RigidBody;
+  collider: RAPIER.Collider;
+  radius: number;
+  /** Gravity scale requested for the projectile (zones multiply it). */
+  baseGravity: number;
+  prev: Vec3;
+  /** Contacts since the adapter last read them. */
+  contacts: Hit[];
+  /** Bodies already struck (each is reported once). */
+  struck: Set<number>;
+  restingFor: number;
+}
 
 export interface Body {
   id: number;
@@ -45,21 +66,26 @@ export class RapierWorld {
   private nextId = 1;
   /** Bodies were added or removed since the engine last updated its scene queries. */
   private stale = true;
+  readonly projectiles = new Map<number, Projectile>();
+  private readonly byCollider = new Map<number, Projectile>();
+  private readonly events = new RAPIER.EventQueue(true);
+  /** Length of the last step, for velocity changes the adapter applies between steps. */
+  lastDt = 1 / 30;
 
   constructor() {
     this.engine = new RAPIER.World({ x: 0, y: 0, z: -this.g });
-    this.engine.createCollider(RAPIER.ColliderDesc.cuboid(60, 60, 0.5).setTranslation(0, 0, -0.5).setFriction(0.8));
+    this.engine.createCollider(RAPIER.ColliderDesc.cuboid(60, 60, 0.5).setTranslation(0, 0, -0.5).setFriction(0.8).setCollisionGroups(GROUND_GROUPS));
   }
 
   addBox(pos: Vec3, half: number, density = 600, vel: Vec3 = [0, 0, 0]): Body {
     const rb = this.engine.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pos[0], pos[1], pos[2]).setLinvel(vel[0], vel[1], vel[2]).setCcdEnabled(true));
-    this.engine.createCollider(RAPIER.ColliderDesc.cuboid(half, half, half).setDensity(density).setFriction(0.7), rb);
+    this.engine.createCollider(RAPIER.ColliderDesc.cuboid(half, half, half).setDensity(density).setFriction(0.7).setCollisionGroups(BODY_GROUPS), rb);
     return this.track(rb, 'box', half, INTEGRITY_PER_M3 * (2 * half) ** 3);
   }
 
   addBall(pos: Vec3, radius: number, density = 900): Body {
     const rb = this.engine.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pos[0], pos[1], pos[2]).setCcdEnabled(true));
-    this.engine.createCollider(RAPIER.ColliderDesc.ball(radius).setDensity(density).setFriction(0.5).setRestitution(0.3), rb);
+    this.engine.createCollider(RAPIER.ColliderDesc.ball(radius).setDensity(density).setFriction(0.5).setRestitution(0.3).setCollisionGroups(BODY_GROUPS), rb);
     return this.track(rb, 'ball', radius, Infinity);
   }
 
@@ -83,6 +109,10 @@ export class RapierWorld {
   vel(b: Body): Vec3 {
     const v = b.rb.linvel();
     return [v.x, v.y, v.z];
+  }
+
+  isProjectile(collider: RAPIER.Collider): boolean {
+    return this.byCollider.has(collider.handle);
   }
 
   bodyOf(collider: RAPIER.Collider): Body | undefined {
@@ -115,16 +145,81 @@ export class RapierWorld {
     this.stale = true;
   }
 
+  // ---- projectiles (native carriers) ----------------------------------------------------
+
+  /**
+   * A projectile is a real Rapier ball. Its collider meets only the ground, so it bounces with its
+   * own restitution and gravity. Bodies are detected by sweeping its motion each step, so fast
+   * projectiles cannot tunnel through crates, and the Performer decides whether they pierce.
+   */
+  launch(pos: Vec3, vel: Vec3, radius: number, gravityScale: number, restitution: number, damping: number): Projectile {
+    const rb = this.engine.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(pos[0], pos[1], pos[2]).setLinvel(vel[0], vel[1], vel[2]).setCcdEnabled(true).setLinearDamping(damping).setGravityScale(gravityScale),
+    );
+    const collider = this.engine.createCollider(
+      RAPIER.ColliderDesc.ball(radius).setDensity(200).setFriction(0).setRestitution(restitution).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max)
+        .setCollisionGroups(PROJECTILE_GROUPS).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
+      rb,
+    );
+    const p: Projectile = { id: this.nextId++, rb, collider, radius, baseGravity: gravityScale, prev: [...pos], contacts: [], struck: new Set(), restingFor: 0 };
+    this.projectiles.set(p.id, p);
+    this.byCollider.set(collider.handle, p);
+    return p;
+  }
+
+  release(id: number): void {
+    const p = this.projectiles.get(id);
+    if (!p) return;
+    this.byCollider.delete(p.collider.handle);
+    this.projectiles.delete(id);
+    this.engine.removeRigidBody(p.rb);
+  }
+
   step(dt: number): void {
     if (!(dt > 0)) return;
+    const scaleAt = (at: Vec3): number => this.zones.reduce((f, z) => (regionDistance(z.region, at) >= 0 ? f * z.factor : f), 1);
     for (const b of this.live()) {
-      let f = 1;
-      for (const z of this.zones) if (regionDistance(z.region, this.pos(b)) >= 0) f *= z.factor;
+      const f = scaleAt(this.pos(b));
       if (b.rb.gravityScale() !== f) b.rb.setGravityScale(f, true);
     }
+    for (const p of this.projectiles.values()) {
+      const t = p.rb.translation();
+      p.prev = [t.x, t.y, t.z];
+      const f = p.baseGravity * scaleAt(p.prev);
+      if (p.rb.gravityScale() !== f) p.rb.setGravityScale(f, true);
+    }
+    this.lastDt = dt;
     this.engine.timestep = dt;
-    this.engine.step();
+    this.engine.step(this.events);
     this.stale = false;
+    // Ground contacts: the engine's own collision events (the bounce itself is physical).
+    this.events.drainCollisionEvents((h1, h2, started) => {
+      if (!started) return;
+      const p = this.byCollider.get(h1) ?? this.byCollider.get(h2);
+      if (!p) return;
+      const t = p.rb.translation();
+      p.contacts.push({ point: [t.x, t.y, t.z - p.radius], normal: [0, 0, 1], t: 1, kind: 'surface' });
+    });
+    // Body contacts: sweep each projectile's motion this step against crates and balls.
+    this.syncQueries();
+    for (const p of this.projectiles.values()) {
+      const t = p.rb.translation();
+      const to: Vec3 = [t.x, t.y, t.z];
+      const d = { x: to[0] - p.prev[0], y: to[1] - p.prev[1], z: to[2] - p.prev[2] };
+      if (Math.hypot(d.x, d.y, d.z) > 1e-9) {
+        const hit = this.engine.castShape({ x: p.prev[0], y: p.prev[1], z: p.prev[2] }, IDENTITY, d, new RAPIER.Ball(p.radius), 0, 1, true, undefined, undefined, undefined, p.rb, (c) => {
+          const b = this.bodyOf(c);
+          return b !== undefined && !p.struck.has(b.id);
+        });
+        const b = hit ? this.bodyOf(hit.collider) : undefined;
+        if (hit && b) {
+          p.struck.add(b.id);
+          p.contacts.push({ point: [hit.witness1.x, hit.witness1.y, hit.witness1.z], normal: [hit.normal1.x, hit.normal1.y, hit.normal1.z], t: hit.time_of_impact, kind: 'body', id: b.id });
+        }
+      }
+      const v = p.rb.linvel();
+      p.restingFor = Math.hypot(v.x, v.y, v.z) < 0.05 ? p.restingFor + dt : 0;
+    }
   }
 
   /** Rapier's scene queries see new or removed colliders only after a step; a zero-length step refreshes them without moving anything. */
@@ -147,6 +242,7 @@ export class RapierWorld {
 
   /** Release the engine's WASM memory. */
   dispose(): void {
+    this.events.free();
     this.engine.free();
   }
 }

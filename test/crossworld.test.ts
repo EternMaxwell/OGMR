@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { checkAdapter } from '../src/performer/conformance.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { converge, firebolt, frostNova, frostVolley, phased, voxelBlast, ward } from '../fixtures/spells.ts';
-import { allScenes, kinematicScene, rapierScene, rigidScene, rpgScene, runMagic, sandScene, STONE } from '../worlds/scenes.ts';
+import { allScenes, kinematicScene, rapierScene, rigidScene, rpgScene, runMagic, sandScene, STONE, voxelScene } from '../worlds/scenes.ts';
 import { AIR, CELL } from '../worlds/sand/world.ts';
 
 const reg = makeRegistry();
@@ -14,7 +14,7 @@ describe('adapters pass the conformance checks', () => {
   for (const s of allScenes()) it(s.name, () => assert.deepEqual(checkAdapter(s.adapter, reg, s.probe), []));
 });
 
-describe('the SAME firebolt payload on the SAME Performer across five worlds', () => {
+describe('the SAME firebolt payload on the SAME Performer across six worlds', () => {
   it('every world: terminates, conserves energy, no adapter errors', () => {
     for (const s of allScenes()) {
       const { run } = runMagic(s, reg, firebolt);
@@ -77,6 +77,26 @@ describe('the SAME firebolt payload on the SAME Performer across five worlds', (
     assert.deepEqual(plan, { [P('heat')]: 'dissipate', [P('kinetic')]: 'native', [P('cohesion')]: 'dissipate' });
     assert.ok((run.ledger.dissipated.get('unsupported') ?? 0) > 0);
     assert.ok(s.world.points.some((p) => Math.hypot(...p.vel) > 0.5 || p.pos[0] > 13.5), 'points shoved');
+  });
+});
+
+describe('a world grounded in another lexicon family (voxel), reached through a bridge', () => {
+  const V = (n: string) => `demo.voxel:${n}`;
+  it('voxel3d: physical magic arrives only through the physical -> voxel bridge and breaks blocks', () => {
+    const s = voxelScene();
+    const { run } = runMagic(s, reg, firebolt);
+    const modes = Object.fromEntries(run.plan.entries().map((e) => [e.concept, e.mode]));
+    assert.deepEqual(modes, { [P('heat')]: 'bridge', [P('cohesion')]: 'bridge', [P('kinetic')]: 'bridge' });
+    assert.ok(s.world.broken > 0, `blocks broken (${s.world.broken})`);
+    assert.ok(s.world.alive().some((m) => m.hp < 200), 'mobs hurt');
+    assert.ok((run.ledger.delivered.get(V('breakage')) ?? 0) > 0);
+    assert.ok(run.done && run.maxImbalance < 1e-9 && run.stats.adapterErrors === 0);
+  });
+
+  it('voxel3d: low gravity becomes the native lift modifier through the bridge (sign flipped)', () => {
+    const { run } = runMagic(voxelScene(), reg, phased);
+    assert.equal(Object.fromEntries(run.plan.entries().map((e) => [e.concept, e.mode]))[P('gravity')], 'bridge');
+    assert.ok((run.ledger.delivered.get(V('lift')) ?? 0) > 0);
   });
 });
 

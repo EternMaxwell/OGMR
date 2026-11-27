@@ -1,11 +1,11 @@
 {
  "about": "Lexicon normalisation and content hash (§3.6); invalid lexicons must be rejected (§3)",
  "formats": {
-  "magic": "ogmr/0.2",
-  "lexicon": "ogmr-lexicon/0.2",
+  "magic": "ogmr/0.3",
+  "lexicon": "ogmr-lexicon/0.3",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.2",
-  "tokens": "ogmr-tokens/0.2"
+  "tensor": "ogmr-tensor/0.3",
+  "tokens": "ogmr-tokens/0.3"
  },
  "registry": {
   "lexicons": [
@@ -21,7 +21,7 @@
  "valid": [
   {
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "ogmr.physical",
     "version": "0.1.0",
     "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.",
@@ -136,6 +136,14 @@
       ]
      },
      {
+      "kind": "substance",
+      "name": "creature",
+      "measure": "count",
+      "phase": "entity",
+      "cost": 50,
+      "doc": "Living beings, counted. Delivering it summons creatures where a world can; worlds locate and sense it to find creatures."
+     },
+     {
       "kind": "modifier",
       "name": "gravity",
       "algebra": "offset",
@@ -184,7 +192,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "ogmr.physical",
     "version": "0.1.0",
     "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.",
@@ -302,6 +310,14 @@
       ]
      },
      {
+      "kind": "substance",
+      "name": "creature",
+      "measure": "count",
+      "phase": "entity",
+      "cost": 50,
+      "doc": "Living beings, counted. Delivering it summons creatures where a world can; worlds locate and sense it to find creatures."
+     },
+     {
       "kind": "modifier",
       "name": "gravity",
       "algebra": "offset",
@@ -350,11 +366,11 @@
      }
     ]
    },
-   "hash": "cdfa371fa2ddb5fd5bae4df658686df5cc1ec2310fb08ccd69938ef891c2ec97"
+   "hash": "f6525a2a0716953f38b286a9785479074252cd16c0ec5248735f14d317329582"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "demo.frostfire",
     "version": "0.1.0",
     "extends": [
@@ -508,6 +524,7 @@
         0,
         0
        ],
+       "growth": 1,
        "channels": [
         {
          "concept": {
@@ -561,6 +578,14 @@
        "count": 1,
        "gravityScale": 0.2,
        "bodyRadius": 0.15,
+       "bounces": 0,
+       "restitution": 1,
+       "pierce": 0,
+       "accel": 0,
+       "steer": 0,
+       "range": 10,
+       "seek": null,
+       "modifiers": [],
        "children": [
         {
          "role": "emit",
@@ -576,6 +601,7 @@
           0,
           0
          ],
+         "growth": 1,
          "channels": [
           {
            "concept": {
@@ -651,6 +677,14 @@
        },
        "gravityScale": 0,
        "bodyRadius": 0.1,
+       "bounces": 0,
+       "restitution": 1,
+       "pierce": 0,
+       "accel": 0,
+       "steer": 0,
+       "range": 10,
+       "seek": null,
+       "modifiers": [],
        "children": [
         {
          "role": "macro",
@@ -673,7 +707,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "demo.frostfire",
     "version": "0.1.0",
     "extends": [
@@ -829,6 +863,7 @@
         0,
         0
        ],
+       "growth": 1,
        "channels": [
         {
          "concept": {
@@ -882,6 +917,14 @@
        "count": 1,
        "gravityScale": 0.2,
        "bodyRadius": 0.15,
+       "bounces": 0,
+       "restitution": 1,
+       "pierce": 0,
+       "accel": 0,
+       "steer": 0,
+       "range": 10,
+       "seek": null,
+       "modifiers": [],
        "children": [
         {
          "role": "emit",
@@ -897,6 +940,7 @@
           0,
           0
          ],
+         "growth": 1,
          "channels": [
           {
            "concept": {
@@ -972,6 +1016,14 @@
        },
        "gravityScale": 0,
        "bodyRadius": 0.1,
+       "bounces": 0,
+       "restitution": 1,
+       "pierce": 0,
+       "accel": 0,
+       "steer": 0,
+       "range": 10,
+       "seek": null,
+       "modifiers": [],
        "children": [
         {
          "role": "macro",
@@ -993,11 +1045,11 @@
      }
     ]
    },
-   "hash": "e1c7fde0c12f9f1c219279c93cae3e1185f4f4db6e1863581944533baf20915c"
+   "hash": "ef62b09c33aaaa57b2cae6bf7ffa0c7da84a0bb0b61e331386e965e39dc368c3"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "demo.voxel",
     "version": "0.1.0",
     "concepts": [
@@ -1058,7 +1110,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "demo.voxel",
     "version": "0.1.0",
     "concepts": [
@@ -1118,7 +1170,7 @@
      }
     ]
    },
-   "hash": "beb086e1fdccb5462edae8ebd8276fa825742770b71a5d40f7e6dbc31ceb3dbd"
+   "hash": "e2358a2cc7238aa77d96ddc469c8dcb02dae12943a5411533dfa4829559b249c"
   }
  ],
  "invalid": [
@@ -1126,7 +1178,7 @@
    "name": "a new kind",
    "rule": "R1",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1153,7 +1205,7 @@
    "name": "missing cost",
    "rule": "R5",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1180,7 +1232,7 @@
    "name": "saturating without bounds",
    "rule": "R3",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1207,7 +1259,7 @@
    "name": "degrade weights above 1",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1244,7 +1296,7 @@
    "name": "refines across kinds",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1274,7 +1326,7 @@
    "name": "relation cycle",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1322,7 +1374,7 @@
    "name": "emulation onto an unsigned scalar",
    "rule": "R10",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1361,7 +1413,7 @@
    "name": "unknown field",
    "rule": "§3.1",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1389,7 +1441,7 @@
    "name": "recursive macro",
    "rule": "M2",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1426,7 +1478,7 @@
    "name": "macro with a relay",
    "rule": "M5",
    "input": {
-    "format": "ogmr-lexicon/0.2",
+    "format": "ogmr-lexicon/0.3",
     "id": "test.bad",
     "version": "1",
     "extends": [

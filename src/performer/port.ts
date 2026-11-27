@@ -22,6 +22,8 @@ export interface WorldCapabilities {
   groundings: Grounding[];
   /** Quantities the world can sense. */
   senses: ConceptRef[];
+  /** Modifier concepts this world can apply to native carriers (carrier modifiers). */
+  carrierModifiers?: ConceptRef[];
 }
 
 export interface Region {
@@ -61,6 +63,8 @@ export interface SenseQuery {
   concept: ConceptRef;
   region: Region;
   source?: unknown;
+  /** When set, sense only this body (the target a carrier struck), not the whole region. */
+  subject?: unknown;
 }
 
 export interface Hit {
@@ -68,6 +72,10 @@ export interface Hit {
   normal: Vec3;
   /** Fraction along the probe segment in [0, 1]. */
   t: number;
+  /** A surface (terrain, walls: carriers may bounce) or a body (an entity: carriers may pierce). Default surface. */
+  kind?: 'surface' | 'body';
+  /** Identity of the struck body, so it can be ignored while piercing and sensed as a subject. */
+  id?: unknown;
 }
 
 export interface ModifierApplication {
@@ -82,11 +90,57 @@ export interface ModifierApplication {
 
 export type ModifierHandle = number;
 
+/** What a world is asked to locate: the nearest instance of a concept in a region, or (concept null) the caster. */
+export interface LocateQuery {
+  concept: ConceptRef | null;
+  region: Region;
+  source?: unknown;
+  /** Bodies to skip (already struck or pierced by this carrier). */
+  ignore?: readonly unknown[];
+}
+
+/** A carrier handed to a world that moves carriers itself (native carriers). */
+export interface CarrierLaunch {
+  pos: Vec3;
+  vel: Vec3;
+  normal: Vec3;
+  bodyRadius: number;
+  /** Requested motion; the world SHOULD honour these with its own physics. */
+  gravityScale: number;
+  accel: number;
+  bounces: number;
+  restitution: number;
+  pierce: number;
+  steer: number;
+  range: number;
+  seek: ConceptRef | null;
+  /** Carrier modifiers the world grounds (resolved concepts), with their strengths. */
+  modifiers: ModifierApplication[];
+  source?: unknown;
+}
+
+export interface CarrierState {
+  pos: Vec3;
+  vel: Vec3;
+  /** Contacts since the last track() call, in order. */
+  contacts: Hit[];
+  /** The world has stopped the carrier (it was absorbed or destroyed). */
+  stopped: boolean;
+}
+
+export type CarrierHandle = number;
+
 export interface Adapter {
   capabilities(): WorldCapabilities;
   deliver(d: Delivery): Receipt;
   sense(q: SenseQuery): number;
-  probe(from: Vec3, to: Vec3, radius: number, source?: unknown): Hit | null;
+  probe(from: Vec3, to: Vec3, radius: number, source?: unknown, ignore?: readonly unknown[]): Hit | null;
   applyModifier?(m: ModifierApplication): ModifierHandle | null;
   revokeModifier?(h: ModifierHandle): void;
+  /** Optional: where the nearest instance of a concept is (for steering), or null. */
+  locate?(q: LocateQuery): Vec3 | null;
+  /** Optional native carriers: the world moves the carrier; the Performer keeps energy and timing. */
+  launchCarrier?(l: CarrierLaunch): CarrierHandle | null;
+  trackCarrier?(h: CarrierHandle): CarrierState | null;
+  releaseCarrier?(h: CarrierHandle): void;
 }

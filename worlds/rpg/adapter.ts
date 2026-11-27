@@ -1,6 +1,6 @@
 /** Thin OGMR adapter for the RPG grid world. */
 import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
-import type { Adapter, Delivery, Hit, ModifierApplication, Region, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import type { Adapter, Delivery, Hit, LocateQuery, ModifierApplication, Region, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
 import { norm, sub, type Vec3 } from '../../src/util/vec.ts';
 import { clamp } from '../../src/util/math.ts';
 import { TILE, type Entity, type RpgWorld } from './world.ts';
@@ -24,9 +24,9 @@ export class RpgAdapter implements Adapter {
         { concept: F('burn'), fidelity: 'native' }, { concept: F('frost'), fidelity: 'native' },
         { concept: F('vigor'), fidelity: 'native' }, { concept: F('fear'), fidelity: 'native' },
         { concept: P('kinetic'), fidelity: 'approx' }, { concept: P('cohesion'), fidelity: 'approx' },
-        { concept: F('haste'), fidelity: 'native' },
+        { concept: F('haste'), fidelity: 'native' }, { concept: P('creature'), fidelity: 'native' },
       ],
-      senses: [P('kinetic'), F('burn'), F('vigor')],
+      senses: [P('kinetic'), F('burn'), F('vigor'), P('creature')],
     };
   }
 
@@ -41,8 +41,7 @@ export class RpgAdapter implements Adapter {
     });
   }
 
-  deliver(d: Delivery): Receipt {
-    const ts = this.targets(d.region, d.falloff);
+deliver(d: Delivery): Receipt {    if (d.concept === P('creature')) return this.summon(d);    const ts = this.targets(d.region, d.falloff);
     const shares = distribute(d.amount, ts.map((t) => t.w));
     let absorbed = 0;
     const field = (c: string): 'burn' | 'frost' | 'fear' | 'hp' | null =>
@@ -71,6 +70,14 @@ export class RpgAdapter implements Adapter {
     return { absorbed: Math.min(absorbed, Math.abs(d.amount)) };
   }
 
+
+  /** Creatures: each whole creature delivered appears as an ally at the region centre. */
+  private summon(d: Delivery): Receipt {
+    const n = Math.floor(Math.abs(d.amount) + 1e-9);
+    if (d.amount <= 0 || n < 1) return { absorbed: 0 };
+    for (let k = 0; k < n; k++) this.world.addEntity('ally', d.region.center[0] / TILE + 0.3 * k, d.region.center[1] / TILE, 80);
+    return { absorbed: n };
+  }
   private damageWalls(r: Region, joules: number): number {
     if (!(joules > 0)) return 0;
     const hits: string[] = [];
@@ -92,25 +99,56 @@ export class RpgAdapter implements Adapter {
   }
 
   sense(q: SenseQuery): number {
-    const ts = this.targets(q.region, 0);
+    // A subject (the entity a carrier struck) is sensed alone, wherever the region is.
+    const ts = q.subject !== undefined ? this.world.alive().filter((e) => e.id === q.subject).map((e) => ({ e, w: 1 })) : this.targets(q.region, 0);
+    if (q.concept === P('creature')) return ts.length;
     if (q.concept === P('kinetic')) return ts.reduce((s, { e }) => s + 0.5 * e.mass * (Math.hypot(e.vx, e.vy) * TILE) ** 2, 0);
     if (q.concept === F('burn')) return ts.reduce((s, { e }) => s + e.burn, 0);
     if (q.concept === F('vigor')) return ts.reduce((s, { e }) => s + e.hp, 0);
     return 0;
   }
 
-  probe(from: Vec3, to: Vec3, radius: number, source?: unknown): Hit | null {
+  probe(from: Vec3, to: Vec3, radius: number, source?: unknown, ignore: readonly unknown[] = []): Hit | null {
     const L = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const steps = Math.max(1, Math.ceil(L / 0.1));
     const back = norm(sub(from, to));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
       const p: Vec3 = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, 0];
-      if (this.world.isWall(p[0] / TILE, p[1] / TILE)) return { point: p, normal: back, t };
+      if (this.world.isWall(p[0] / TILE, p[1] / TILE)) return { point: p, normal: this.wallNormal(p, back), t, kind: 'surface' };
       for (const e of this.world.alive())
-        if (e.id !== source && Math.hypot(p[0] - e.x * TILE, p[1] - e.y * TILE) <= radius + e.radius * TILE) return { point: p, normal: back, t };
+        if (e.id !== source && !ignore.includes(e.id) && Math.hypot(p[0] - e.x * TILE, p[1] - e.y * TILE) <= radius + e.radius * TILE)
+          return { point: p, normal: back, t, kind: 'body', id: e.id };
     }
     return null;
+  }
+
+  /** Normal of the wall tile face that the point entered (so bouncing carriers reflect off the face). */
+  private wallNormal(p: Vec3, back: Vec3): Vec3 {
+    const fx = p[0] / TILE - Math.floor(p[0] / TILE);
+    const fy = p[1] / TILE - Math.floor(p[1] / TILE);
+    const dx = Math.min(fx, 1 - fx);
+    const dy = Math.min(fy, 1 - fy);
+    return dx < dy ? [fx < 0.5 ? -1 : 1, 0, 0] : dy < dx ? [0, fy < 0.5 ? -1 : 1, 0] : back;
+  }
+
+  /** Nearest creature (any entity) or burning entity in the region; with concept null, the caster. */
+  locate(q: LocateQuery): Vec3 | null {
+    const ignore = q.ignore ?? [];
+    if (q.concept === null) {
+      const self = this.world.alive().find((e) => e.id === q.source);
+      return self ? this.pos(self) : null;
+    }
+    const want = q.concept === P('creature') ? (): boolean => true : q.concept === F('burn') ? (e: Entity): boolean => e.burn > 0 : null;
+    if (!want) return null;
+    let best: { d: number; p: Vec3 } | null = null;
+    for (const e of this.world.alive()) {
+      if (e.id === q.source || ignore.includes(e.id) || !want(e)) continue;
+      const p = this.pos(e);
+      const d = regionDistance(q.region, p, e.radius * TILE);
+      if (d >= 0 && (!best || d < best.d)) best = { d, p };
+    }
+    return best?.p ?? null;
   }
 
   applyModifier(m: ModifierApplication): number | null {

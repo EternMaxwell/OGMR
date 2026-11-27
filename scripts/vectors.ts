@@ -8,7 +8,7 @@
  * strings, booleans and structure, and within a relative 1e-9 for numbers (spec §1.3).
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { call, ch, emit, magic, spell } from '../src/format/build.ts';
+import { call, carrier, ch, emit, magic, react, spell } from '../src/format/build.ts';
 import { canonicalizeMagic, magicHash } from '../src/format/canonical.ts';
 import { ConceptSpace } from '../src/format/codec/descriptor.ts';
 import { TensorCodec } from '../src/format/codec/tensor.ts';
@@ -146,6 +146,7 @@ export function buildVectors(): Record<string, unknown> {
   };
 
   // ---- Performer --------------------------------------------------------------------------
+  const burst = (when: 'contact' | 'expire' | 'end') => emit({ when, share: 0.4, radius: 1, channels: [ch(P('kinetic'), 1)] });
   const scenario = (name: string, m: unknown, opts: ReferenceOptions = {}, budget = 1000) => {
     const ad = new ReferenceAdapter(opts);
     const events: PerformerEvent[] = [];
@@ -159,7 +160,7 @@ export function buildVectors(): Record<string, unknown> {
       ticks++;
     }
     return round({
-      name, magic: canonicalizeMagic(m, reg), adapter: { wallX: ad.wallX, sensed: ad.sensed, absorb: ad.absorb }, cast, dt, ticks,
+      name, magic: canonicalizeMagic(m, reg), adapter: { wallX: ad.wallX, sensed: ad.sensed, absorb: ad.absorb, bodies: ad.bodies, subjectSensed: ad.subjectSensed, sourcePos: ad.sourcePos }, cast, dt, ticks,
       expected: {
         done: run.done, t: run.t,
         delivered: Object.fromEntries([...run.ledger.delivered].sort()), dissipated: Object.fromEntries([...run.ledger.dissipated].sort()),
@@ -183,6 +184,15 @@ export function buildVectors(): Record<string, unknown> {
       scenario('voxelBlast: bridge routes', voxelBlast),
       scenario('frostVolley: macro expansion', frostVolley),
       scenario('a single instant emission', magic('ogmr.physical', [spell(emit({ radius: 2, channels: [ch(P('heat'), 0.5), ch(P('kinetic'), 0.5)] }))])),
+      // Format 0.3 carrier features, against the reference world's planes and bodies.
+      scenario('bounce off the ground, end on the wall, contact payload at both', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, gravityScale: 0, pitch: -Math.PI / 6, bounces: 1, children: [burst('contact'), burst('expire')] }))])),
+      scenario('pierce one body, end on the next', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, gravityScale: 0, pierce: 1, children: [burst('contact')] }))]), { bodies: [{ id: 1, center: [4, 0, 1], radius: 0.5 }, { id: 2, center: [7, 0, 1], radius: 0.5 }] }),
+      scenario('home on a creature off the line of flight', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, gravityScale: 0, steer: 3, seek: P('creature'), range: 20, children: [burst('contact')] }))]), { bodies: [{ id: 9, center: [8, 4, 1], radius: 0.6 }] }),
+      scenario('boomerang back toward the caster', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 3, gravityScale: 0, steer: 4, seek: null, range: 100, children: [burst('end')] }))]), { sourcePos: [0, 0, 1] }),
+      scenario('accelerate under negative gravity, payload on expiry only', magic('ogmr.physical', [spell(carrier({ speed: 10, duration: 0.5, gravityScale: -1, accel: 1.5, children: [burst('expire'), burst('contact')] }))])),
+      scenario('a growing emission', magic('ogmr.physical', [spell(emit({ duration: 1, radius: 2, growth: 4, channels: [ch(P('kinetic'), 1)] }))])),
+      scenario('crit on a wet struck body (the subject is sensed)', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, gravityScale: 0, children: [burst('contact'), react({ when: 'contact', share: 0.4, trigger: 'sense', sensor: P('liquid'), threshold: 0.5, duration: 0, children: [emit({ radius: 1.25, channels: [ch(P('cohesion'), 1, -1)] })] })] }))]), { bodies: [{ id: 1, center: [5, 0, 1], radius: 0.5 }], subjectSensed: { 1: 5 } }),
+      scenario('carrier modifiers on a simulated carrier are unsupported', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, gravityScale: 0, modifiers: [ch(P('drag'), 0.2, 0.5)], children: [burst('contact')] }))])),
     ],
   };
 

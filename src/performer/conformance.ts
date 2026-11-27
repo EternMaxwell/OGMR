@@ -26,7 +26,7 @@ export function checkAdapter(adapter: Adapter, reg: LexiconRegistry, probe: Conf
     else if (k === 'predicate') errs.push(`grounding '${g.concept}' is a predicate (predicates are realised, not delivered)`);
     if (k === 'modifier' && (!adapter.applyModifier || !adapter.revokeModifier)) errs.push(`modifier '${g.concept}' grounded without applyModifier/revokeModifier`);
   }
-  for (const s of caps.senses) if (reg.kindOf(s) !== 'quantity') errs.push(`sensed '${s}' must be a quantity`);
+  for (const s of caps.senses) if (reg.kindOf(s) !== 'quantity' && reg.kindOf(s) !== 'substance') errs.push(`sensed '${s}' must be a quantity or a substance`);
 
   for (const g of caps.groundings) {
     const k = reg.kindOf(g.concept);
@@ -49,6 +49,22 @@ export function checkAdapter(adapter: Adapter, reg: LexiconRegistry, probe: Conf
   const hit = adapter.probe(probe.hitSegment[0], probe.hitSegment[1], 0.1);
   if (!hit) errs.push('probe along hitSegment found nothing');
   else if (!isFiniteVec(hit.point) || !isFiniteVec(hit.normal) || !(hit.t >= 0 && hit.t <= 1)) errs.push('probe returned a malformed hit');
+  else if (hit.kind !== undefined && hit.kind !== 'surface' && hit.kind !== 'body') errs.push(`probe returned an unknown hit kind '${String(hit.kind)}'`);
+  else if (hit.kind === 'body' && hit.id !== undefined) {
+    // Ignoring the struck body must let the same probe pass it (piercing relies on this).
+    const again = adapter.probe(probe.hitSegment[0], probe.hitSegment[1], 0.1, undefined, [hit.id]);
+    if (again && again.id === hit.id) errs.push('probe reported a body it was asked to ignore');
+  }
   if (adapter.probe(probe.missSegment[0], probe.missSegment[1], 0.1)) errs.push('probe along missSegment reported a hit');
+  if (adapter.locate) {
+    for (const concept of [null, ...caps.senses]) {
+      const at = adapter.locate({ concept, region: probe.region });
+      if (at !== null && !isFiniteVec(at)) errs.push(`locate(${String(concept)}) returned a non-finite point`);
+    }
+  }
+  for (const m of caps.carrierModifiers ?? []) if (reg.kindOf(m) !== 'modifier') errs.push(`carrier modifier '${m}' must be a modifier concept`);
+  const native = [adapter.launchCarrier, adapter.trackCarrier, adapter.releaseCarrier].filter(Boolean).length;
+  if (native !== 0 && native !== 3) errs.push('native carriers need launchCarrier, trackCarrier and releaseCarrier together');
+  if ((caps.carrierModifiers ?? []).length && native !== 3) errs.push('carrier modifiers are realised only by native carriers');
   return errs;
 }

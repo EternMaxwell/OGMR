@@ -1,5 +1,5 @@
 /**
- * Standard headless scenes for the five test worlds, plus a host loop.
+ * Standard headless scenes for the six test worlds, plus a host loop.
  * A scene = a world, its thin adapter, and how a caster in that world aims (the cast frame).
  */
 import type { LexiconRegistry } from '../src/format/lexicon.ts';
@@ -16,6 +16,8 @@ import { RigidWorld } from './rigid2d/world.ts';
 import { RapierAdapter } from './rapier/adapter.ts';
 import { RapierWorld } from './rapier/world.ts';
 import { RpgAdapter } from './rpg/adapter.ts';
+import { VoxelAdapter } from './voxel/adapter.ts';
+import { AIR as VOXEL_AIR, DIRT as VOXEL_DIRT, STONE as VOXEL_STONE, VoxelWorld, WATER as VOXEL_WATER, WOOD as VOXEL_WOOD } from './voxel/world.ts';
 import { RpgWorld } from './rpg/world.ts';
 import { SandAdapter } from './sand/adapter.ts';
 import { SandWorld, STONE, SAND, WATER } from './sand/world.ts';
@@ -97,7 +99,23 @@ export function rapierScene(): Scene<RapierWorld> {
   };
 }
 
-export const allScenes = (): Scene[] => [rpgScene(), rigidScene(), sandScene(), kinematicScene(), rapierScene()];
+/** A voxel sandbox grounded in the demo.voxel family: stone floor, a dirt mound, a wooden hut, a pool and three mobs. */
+export function voxelScene(): Scene<VoxelWorld> {
+  const world = new VoxelWorld(30, 12, 8);
+  world.fill(0, 0, 0, 29, 11, 1, VOXEL_STONE);
+  world.fill(10, 3, 2, 14, 8, 3, VOXEL_DIRT);
+  world.fill(18, 4, 2, 21, 7, 4, VOXEL_WOOD);
+  world.fill(19, 5, 2, 20, 6, 3, VOXEL_AIR);
+  world.fill(5, 4, 2, 7, 7, 2, VOXEL_WATER);
+  for (const p of [[12, 6, 4.5], [13, 5, 4.5], [16, 7, 2.5]] as const) world.addMob(p);
+  return {
+    name: 'voxel3d', world, adapter: new VoxelAdapter(world), step: (dt) => world.step(dt),
+    cast: (budget) => ({ origin: [1, 6, 4.5], forward: [1, 0, 0], normal: [0, 0, 1], budget }),
+    probe: { region: { center: [12, 6, 3], radius: 3, coneCos: -1, forward: [1, 0, 0] }, hitSegment: [[1, 6, 3], [25, 6, 3]], missSegment: [[1, 6, 7.5], [4, 6, 7.5]] },
+  };
+}
+
+export const allScenes = (): Scene[] => [rpgScene(), rigidScene(), sandScene(), kinematicScene(), rapierScene(), voxelScene()];
 
 /** Contact-free reference world grounding every energetic concept of a lexicon (for codec measurements). */
 export function idealScene(reg: LexiconRegistry, lexicon = 'ogmr.physical'): Scene<null> {

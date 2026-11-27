@@ -1,5 +1,5 @@
 /**
- * Token codec `ogmr-tokens/0.2`: a fixed-vocabulary, pre-order token stream for sequence models.
+ * Token codec `ogmr-tokens/0.3`: a fixed-vocabulary, pre-order token stream for sequence models.
  *
  * Concepts are written by MEANING, not by position in a lexicon:
  *
@@ -16,7 +16,7 @@
  */
 import { clamp } from '../../util/math.ts';
 import { canonicalizeMagic } from '../canonical.ts';
-import { ANCHOR_TOKENS, BRANCHING, FORMAT, MAGIC_SPELLS, SPELL_DEPTH, fromUnit, toUnit, type ParamName } from '../spec.ts';
+import { ANCHOR_TOKENS, BRANCHING, FORMAT, MAGIC_SPELLS, SPELL_DEPTH, fromUnit, toUnit, type ParamName, type When } from '../spec.ts';
 import type { Channel, ConceptRef, Kind, Magic, SpellNode } from '../types.ts';
 import { FIELD_KINDS, type ConceptSpace, type Field } from './descriptor.ts';
 
@@ -32,7 +32,7 @@ export const TOK = {
   EMIT: 5, MODIFY: 6, CARRIER: 7, REACT: 8, RELAY: 9, END: 10,
   WHEN_START: 11, WHEN_END: 12, PERIODIC: 13, SENSE: 14, ABOVE: 15, BELOW: 16,
   EACH: 17, ALL: 18, CHAN: 19, POS: 20, NEG: 21, TARGET: 22, NO_SENSOR: 23,
-  CONCEPT: 24, KIND_QUANTITY: 25, KIND_MODIFIER: 26, KIND_SUBSTANCE: 27,
+  CONCEPT: 24, KIND_QUANTITY: 25, KIND_MODIFIER: 26, KIND_SUBSTANCE: 27, WHEN_CONTACT: 28, WHEN_EXPIRE: 29,
 } as const;
 export const Q_BASE = 32;
 export const Q_BINS = 256;
@@ -47,6 +47,8 @@ const ROLE_TOK = { emit: TOK.EMIT, modify: TOK.MODIFY, carrier: TOK.CARRIER, rea
 const TOK_ROLE = new Map<number, SpellNode['role']>(Object.entries(ROLE_TOK).map(([r, t]): [number, SpellNode['role']] => [t, r as SpellNode['role']]));
 const KIND_TOK: Partial<Record<Kind, number>> = { quantity: TOK.KIND_QUANTITY, modifier: TOK.KIND_MODIFIER, substance: TOK.KIND_SUBSTANCE };
 const TOK_KIND = new Map<number, Kind>([[TOK.KIND_QUANTITY, 'quantity'], [TOK.KIND_MODIFIER, 'modifier'], [TOK.KIND_SUBSTANCE, 'substance']]);
+const WHEN_TOK: Record<When, number> = { start: TOK.WHEN_START, end: TOK.WHEN_END, contact: TOK.WHEN_CONTACT, expire: TOK.WHEN_EXPIRE };
+const TOK_WHEN = new Map<number, When>(Object.entries(WHEN_TOK).map(([w, t]): [number, When] => [t, w as When]));
 
 /** Parameters quantise to the nearest bin. */
 const qp = (name: ParamName, v: number): number => Q_BASE + Math.round(clamp(toUnit(name, v), 0, 1) * (Q_BINS - 1));
@@ -84,10 +86,10 @@ export class TokenCodec {
     const m = canonicalizeMagic(input, reg);
     const out: number[] = [TOK.BOS];
     const node = (n: SpellNode, i: number): void => {
-      out.push(ROLE_TOK[n.role], n.when === 'end' ? TOK.WHEN_END : TOK.WHEN_START, q(n.share), qp('onset', n.onset));
+      out.push(ROLE_TOK[n.role], WHEN_TOK[n.when], q(n.share), qp('onset', n.onset));
       switch (n.role) {
         case 'emit':
-          out.push(qp('duration', n.duration), qp('radius', n.radius), qp('coneCos', n.coneCos), qp('falloff', n.falloff), ...n.dir.map((d) => qp('dir', d)));
+          out.push(qp('duration', n.duration), qp('radius', n.radius), qp('coneCos', n.coneCos), qp('falloff', n.falloff), ...n.dir.map((d) => qp('dir', d)), qp('growth', n.growth));
           for (const c of n.channels) out.push(TOK.CHAN, ...this.concept(c.concept), c.value < 0 ? TOK.NEG : TOK.POS, q(c.weight));
           break;
         case 'modify':
@@ -95,7 +97,10 @@ export class TokenCodec {
           for (const c of n.channels) out.push(TOK.CHAN, ...this.concept(c.concept), qp('strength', c.value), q(c.weight));
           break;
         case 'carrier':
-          out.push(qp('duration', n.duration), qp('speed', n.speed), qp('yaw', n.yaw), qp('pitch', n.pitch), qp('spread', n.spread), qp('count', n.count), qp('gravityScale', n.gravityScale), qp('bodyRadius', n.bodyRadius));
+          out.push(qp('duration', n.duration), qp('speed', n.speed), qp('yaw', n.yaw), qp('pitch', n.pitch), qp('spread', n.spread), qp('count', n.count), qp('gravityScale', n.gravityScale), qp('bodyRadius', n.bodyRadius),
+            qp('bounces', n.bounces), qp('restitution', n.restitution), qp('pierce', n.pierce), qp('accel', n.accel), qp('steer', n.steer), qp('range', n.range),
+            ...(n.seek ? this.concept(n.seek) : [TOK.NO_SENSOR]));
+          for (const c of n.modifiers) out.push(TOK.CHAN, ...this.concept(c.concept), qp('strength', c.value), q(c.weight));
           n.children.forEach((c) => node(c, i));
           break;
         case 'react':
@@ -157,8 +162,9 @@ export class TokenCodec {
 
     const parseNode = (depth: number, i: number): Record<string, unknown> | null => {
       const role = TOK_ROLE.get(take()!)!;
-      let when = 'start';
-      if (peek() === TOK.WHEN_END || peek() === TOK.WHEN_START) when = take() === TOK.WHEN_END ? 'end' : 'start';
+      let when: When = 'start';
+      const wt = peek();
+      if (wt !== undefined && TOK_WHEN.has(wt)) when = TOK_WHEN.get(take()!)!;
       const n: Record<string, unknown> = { role, when, share: readQ(1), onset: readP('onset', 0) };
       const kids = (): unknown[] => {
         const out: unknown[] = [];
@@ -192,6 +198,7 @@ export class TokenCodec {
         case 'emit':
           Object.assign(n, { duration: readP('duration', 0), radius: readP('radius', 1), coneCos: readP('coneCos', -1), falloff: readP('falloff', 1) });
           n.dir = [readP('dir', 0), readP('dir', 0), readP('dir', 0)];
+          n.growth = readP('growth', 1);
           n.channels = channels('emit');
           break;
         case 'modify':
@@ -202,7 +209,11 @@ export class TokenCodec {
           Object.assign(n, {
             duration: readP('duration', 1), speed: readP('speed', 0), yaw: readP('yaw', 0), pitch: readP('pitch', 0), spread: readP('spread', 0),
             count: readP('count', 1), gravityScale: readP('gravityScale', 1), bodyRadius: readP('bodyRadius', 0.1),
+            bounces: readP('bounces', 0), restitution: readP('restitution', 1), pierce: readP('pierce', 0), accel: readP('accel', 0), steer: readP('steer', 0), range: readP('range', 10),
           });
+          if (peek() === TOK.NO_SENSOR) pos++;
+          else n.seek = resolve(readConcept(), 'seek', 1)?.ref ?? null;
+          n.modifiers = channels('modify');
           n.children = kids();
           break;
         case 'react': {

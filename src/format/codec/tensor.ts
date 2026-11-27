@@ -8,7 +8,7 @@
 import { clamp, logit, sigmoid, smoothstep, softmax, topMargin } from '../../util/math.ts';
 import { canonicalizeMagic } from '../canonical.ts';
 import {
-  CHANNELS, FORMAT, GATE_MARGIN, MAGIC_SPELLS, ROLES, SLOTS, childSlot, fromUnit, hasChildSlots, toUnit, BRANCHING, type ParamName, type Role,
+  CHANNELS, FORMAT, GATE_MARGIN, MAGIC_SPELLS, ROLES, SLOTS, WHENS, childSlot, fromUnit, hasChildSlots, toUnit, BRANCHING, type ParamName, type Role, type When,
 } from '../spec.ts';
 import type { Channel, Magic, SpellNode } from '../types.ts';
 import type { ConceptSpace } from './descriptor.ts';
@@ -48,12 +48,15 @@ export class TensorCodec {
     const D = space.dim;
     const L = new Layout();
     this.f = {
-      role: L.take(ROLES.length), share: L.take(), sink: L.take(), onset: L.take(), when: L.take(), duration: L.take(),
+      role: L.take(ROLES.length), share: L.take(), sink: L.take(), onset: L.take(), when: L.take(WHENS.length), duration: L.take(),
       radius: L.take(), coneCos: L.take(), falloff: L.take(), dir: L.take(3), speed: L.take(), yaw: L.take(), pitch: L.take(),
       spread: L.take(), count: L.take(), gravityScale: L.take(), bodyRadius: L.take(), trigger: L.take(2), polarity: L.take(),
       threshold: L.take(), cooldown: L.take(), perFire: L.take(), sensor: L.take(D),
       ch: Array.from({ length: CHANNELS }, () => ({ desc: L.take(D), weight: L.take(), value: L.take() })),
       chSink: L.take(), relay: L.take(MAGIC_SPELLS - 1), relaySink: L.take(),
+      growth: L.take(), bounces: L.take(), restitution: L.take(), pierce: L.take(), accel: L.take(), steer: L.take(), range: L.take(),
+      seek: L.take(D), seekOn: L.take(),
+      mods: Array.from({ length: CHANNELS }, () => ({ desc: L.take(D), weight: L.take(), value: L.take() })), modSink: L.take(),
     };
     this.slotSize = L.size;
     const S = new Layout();
@@ -97,7 +100,7 @@ export class TensorCodec {
   private setNull(x: Float64Array, o: number): void {
     ROLES.forEach((_, r) => (x[o + this.f.role + r] = r === 0 ? CONF : -CONF));
     x[o + this.f.share] = NEG;
-    for (const c of this.f.ch) x[o + c.weight] = NEG;
+    for (const c of [...this.f.ch, ...this.f.mods]) x[o + c.weight] = NEG;
     for (let k = 0; k < MAGIC_SPELLS - 1; k++) x[o + this.f.relay + k] = NEG;
   }
 
@@ -107,21 +110,27 @@ export class TensorCodec {
     ROLES.forEach((r, k) => (x[o + f.role + k] = r === n.role ? CONF : -CONF));
     x[o + f.share] = slot === 0 ? 0 : lg(n.share);
     x[o + f.onset] = enc('onset', n.onset);
-    x[o + f.when] = n.when === 'end' ? CONF : -CONF;
+    WHENS.forEach((w, k) => (x[o + f.when + k] = w === n.when ? CONF : -CONF));
     const p = (name: ParamName, field: number, v: number): void => void (x[o + field] = enc(name, v));
     switch (n.role) {
       case 'emit':
         p('duration', f.duration, n.duration); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos); p('falloff', f.falloff, n.falloff);
         n.dir.forEach((d, k) => p('dir', f.dir + k, d));
-        this.encChannels(x, o, n.channels, 'emit');
+        p('growth', f.growth, n.growth);
+        this.encChannels(x, o, n.channels, 'emit', this.f.ch, this.f.chSink);
         break;
       case 'modify':
         p('duration', f.duration, n.duration); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos);
-        this.encChannels(x, o, n.channels, 'modify');
+        this.encChannels(x, o, n.channels, 'modify', this.f.ch, this.f.chSink);
         break;
       case 'carrier':
         p('duration', f.duration, n.duration); p('speed', f.speed, n.speed); p('yaw', f.yaw, n.yaw); p('pitch', f.pitch, n.pitch);
         p('spread', f.spread, n.spread); p('count', f.count, n.count); p('gravityScale', f.gravityScale, n.gravityScale); p('bodyRadius', f.bodyRadius, n.bodyRadius);
+        p('bounces', f.bounces, n.bounces); p('restitution', f.restitution, n.restitution); p('pierce', f.pierce, n.pierce);
+        p('accel', f.accel, n.accel); p('steer', f.steer, n.steer); p('range', f.range, n.range);
+        x[o + f.seekOn] = n.seek ? CONF : -CONF;
+        if (n.seek) x.set(this.space.descriptor(n.seek), o + f.seek);
+        this.encChannels(x, o, n.modifiers, 'modify', this.f.mods, this.f.modSink);
         this.encChildren(x, i, slot, n.children);
         break;
       case 'react':
@@ -148,9 +157,9 @@ export class TensorCodec {
     }
   }
 
-  private encChannels(x: Float64Array, o: number, chans: Channel[], mode: 'emit' | 'modify'): void {
+  private encChannels(x: Float64Array, o: number, chans: Channel[], mode: 'emit' | 'modify', fields: Array<{ desc: number; weight: number; value: number }>, sink: number): void {
     let used = 0;
-    this.f.ch.forEach((c, k) => {
+    fields.forEach((c, k) => {
       const ch = chans[k];
       if (!ch) return;
       x.set(this.space.descriptor(ch.concept), o + c.desc);
@@ -158,7 +167,7 @@ export class TensorCodec {
       x[o + c.value] = mode === 'emit' ? (ch.value < 0 ? -SIGN : SIGN) : Math.atanh(clamp(ch.value, -0.999999, 0.999999));
       used += ch.weight;
     });
-    x[o + this.f.chSink] = lg(1 - used);
+    x[o + sink] = lg(1 - used);
   }
 
   private encChildren(x: Float64Array, i: number, slot: number, children: SpellNode[]): void {
@@ -198,10 +207,10 @@ export class TensorCodec {
     }
     const entryP = softmax([...Array.from({ length: MAGIC_SPELLS }, (_, i) => x[i * this.spellSize + this.g.entry]!), x[this.size - 1]!]);
 
-    const decChannels = (o: number, mode: 'emit' | 'modify'): Channel[] => {
-      const ws = softmax([...this.f.ch.map((c) => x[o + c.weight]!), x[o + this.f.chSink]!]);
+    const decChannels = (o: number, mode: 'emit' | 'modify', fields = this.f.ch, sink = this.f.chSink): Channel[] => {
+      const ws = softmax([...fields.map((c) => x[o + c.weight]!), x[o + sink]!]);
       const out: Channel[] = [];
-      this.f.ch.forEach((c, k) => {
+      fields.forEach((c, k) => {
         const desc = x.subarray(o + c.desc, o + c.desc + this.space.dim);
         const v = x[o + c.value]!;
         if (mode === 'emit') {
@@ -224,11 +233,11 @@ export class TensorCodec {
       const { role, margin } = roleOf(o);
       if (role === 'null') return null;
       let g = slot === 0 ? 1 : gate(margin);
-      let when: 'start' | 'end' = 'start';
+      let when: When = 'start';
       if (parent === 'carrier') {
-        const pw = sigmoid(x[o + f.when]!);
-        when = pw >= 0.5 ? 'end' : 'start';
-        g *= gate(Math.abs(2 * pw - 1));
+        const w = topMargin(softmax(WHENS.map((_, k) => x[o + f.when + k]!)));
+        when = WHENS[w.index]!;
+        g *= gate(w.margin);
       }
       const d = (name: ParamName, field: number): number => dec(name, x[o + field]!);
       const children = (): SpellNode[] => {
@@ -240,12 +249,25 @@ export class TensorCodec {
       switch (role) {
         case 'emit':
           return { role, share: share * g, ...base, duration: d('duration', f.duration), radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos),
-            falloff: d('falloff', f.falloff), dir: [d('dir', f.dir), d('dir', f.dir + 1), d('dir', f.dir + 2)], channels: decChannels(o, 'emit') };
+            falloff: d('falloff', f.falloff), dir: [d('dir', f.dir), d('dir', f.dir + 1), d('dir', f.dir + 2)], growth: d('growth', f.growth), channels: decChannels(o, 'emit') };
         case 'modify':
           return { role, share: share * g, ...base, duration: d('duration', f.duration), radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos), channels: decChannels(o, 'modify') };
-        case 'carrier':
+        case 'carrier': {
+          // Seek target: a located concept, or the caster. Steering is gated by both confidences, so
+          // switching target passes through zero steering.
+          const so = sigmoid(x[o + f.seekOn]!);
+          let steerGate = gate(Math.abs(2 * so - 1));
+          let seek: string | null = null;
+          if (so >= 0.5) {
+            const picks = this.space.decode(x.subarray(o + f.seek, o + f.seek + this.space.dim), lexicon, 'seek', !gates);
+            seek = picks[0]?.ref ?? null;
+            steerGate *= picks[0] ? gate(picks[0].weight - (picks[1]?.weight ?? 0)) : 0;
+          }
           return { role, share: share * g, ...base, duration: d('duration', f.duration), speed: d('speed', f.speed), yaw: d('yaw', f.yaw), pitch: d('pitch', f.pitch),
-            spread: d('spread', f.spread), count: d('count', f.count), gravityScale: d('gravityScale', f.gravityScale), bodyRadius: d('bodyRadius', f.bodyRadius), children: children() };
+            spread: d('spread', f.spread), count: d('count', f.count), gravityScale: d('gravityScale', f.gravityScale), bodyRadius: d('bodyRadius', f.bodyRadius),
+            bounces: d('bounces', f.bounces), restitution: d('restitution', f.restitution), pierce: d('pierce', f.pierce), accel: d('accel', f.accel),
+            steer: d('steer', f.steer) * steerGate, range: d('range', f.range), seek, modifiers: decChannels(o, 'modify', f.mods, f.modSink), children: children() };
+        }
         case 'react': {
           const tp = softmax([x[o + f.trigger]!, x[o + f.trigger + 1]!]);
           const trigger = tp[1]! > tp[0]! ? 'sense' : 'periodic';

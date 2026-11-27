@@ -6,7 +6,7 @@ import { canonicalJson } from '../util/hash.ts';
 import { clamp, finiteOr } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
 import { expandCall, MAX_NESTING, type CallEnv } from './macro.ts';
-import { BRANCHING, CHANNELS, FORMAT, MAGIC_SPELLS, SPELL_DEPTH, clampParam } from './spec.ts';
+import { BRANCHING, CHANNELS, FORMAT, MAGIC_SPELLS, SPELL_DEPTH, WHENS, clampParam, type When } from './spec.ts';
 import type { Channel, Kind, Magic, Spell, SpellNode } from './types.ts';
 
 type Obj = Record<string, unknown>;
@@ -97,7 +97,7 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
   const base = {
     share: unit(x.share, 1),
     onset: clampParam('onset', x.onset),
-    when: x.when === 'end' ? ('end' as const) : ('start' as const),
+    when: (WHENS as readonly unknown[]).includes(x.when) ? (x.when as When) : ('start' as const),
   };
   const region = { radius: clampParam('radius', x.radius), coneCos: clampParam('coneCos', x.coneCos) };
   switch (x.role) {
@@ -110,6 +110,7 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
         ...region,
         falloff: clampParam('falloff', x.falloff),
         dir: [clampParam('dir', d[0]), clampParam('dir', d[1]), clampParam('dir', d[2])],
+        growth: clampParam('growth', x.growth),
         channels: projectChannels(ctx, x.channels, ['quantity', 'substance'], 'sign'),
       };
     }
@@ -133,6 +134,14 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
         count: clampParam('count', x.count),
         gravityScale: clampParam('gravityScale', x.gravityScale),
         bodyRadius: clampParam('bodyRadius', x.bodyRadius),
+        bounces: clampParam('bounces', x.bounces),
+        restitution: clampParam('restitution', x.restitution),
+        pierce: clampParam('pierce', x.pierce),
+        accel: clampParam('accel', x.accel),
+        steer: clampParam('steer', x.steer),
+        range: clampParam('range', x.range),
+        seek: conceptOk(ctx, x.seek, ['quantity', 'substance']) ? x.seek : null,
+        modifiers: projectChannels(ctx, x.modifiers, ['modifier'], 'strength'),
         children: projectChildren(ctx, x.children, depth + 1),
       };
     case 'react': {
@@ -142,7 +151,7 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
         ...base,
         duration: clampParam('duration', x.duration),
         trigger,
-        sensor: trigger === 'sense' && conceptOk(ctx, x.sensor, ['quantity']) ? x.sensor : null,
+        sensor: trigger === 'sense' && conceptOk(ctx, x.sensor, ['quantity', 'substance']) ? x.sensor : null,
         polarity: finiteOr(x.polarity, 1) < 0 ? -1 : 1,
         threshold: clampParam('threshold', x.threshold),
         cooldown: clampParam('cooldown', x.cooldown),
@@ -277,7 +286,8 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
   const walk = (n: unknown, path: string, depth: number, i: number): void => {
     if (!isObj(n)) return;
     if (depth >= SPELL_DEPTH) errs.push(`${path}: deeper than ${SPELL_DEPTH} levels`);
-    for (const c of arr(n.channels)) {
+    if (typeof n.seek === 'string' && !visible.has(n.seek)) errs.push(`${path}: seek concept '${n.seek}' is not visible from '${String(x.lexicon)}'`);
+    for (const c of [...arr(n.channels), ...arr(n.modifiers)]) {
       if (isObj(c) && typeof c.concept === 'string' && !visible.has(c.concept)) errs.push(`${path}: concept '${c.concept}' is not visible from '${String(x.lexicon)}'`);
     }
     if (n.role === 'relay')

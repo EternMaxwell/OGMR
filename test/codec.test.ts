@@ -12,6 +12,7 @@ import { canonicalJson } from '../src/util/hash.ts';
 import { Rng } from '../src/util/prng.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { converge, firebolt, frostNova, phased, physicalSet, voxelBlast, ward } from '../fixtures/spells.ts';
+import { carrier, ch, emit, magic, spell } from '../src/format/build.ts';
 import { allScenes, sandScene } from '../worlds/scenes.ts';
 import { runSafely } from './helpers.ts';
 
@@ -183,6 +184,38 @@ describe('token codec', () => {
   });
 });
 
+describe('codecs carry every 0.3 carrier feature', () => {
+  const P = (n: string) => `ogmr.physical:${n}`;
+  const rich = magic('ogmr.physical', [
+    spell(
+      carrier({
+        speed: 25, duration: 2.5, gravityScale: -0.5, bounces: 2, restitution: 0.7, pierce: 1, accel: 0.8, steer: 2, range: 15, seek: P('creature'),
+        modifiers: [ch(P('drag'), 0.2, 0.4)],
+        children: [
+          emit({ when: 'contact', share: 0.3, radius: 1.5, channels: [ch(P('kinetic'), 1)] }),
+          emit({ when: 'expire', share: 0.3, duration: 1, radius: 1, growth: 3, channels: [ch(P('heat'), 1)] }),
+          carrier({ when: 'end', share: 0.3, speed: 10, duration: 1, steer: -1, seek: null, children: [emit({ when: 'start', channels: [ch(P('heat'), 1)] })] }),
+        ],
+      }),
+    ),
+  ]);
+
+  it('tensor round trip reproduces contact/expire timing, bounce, pierce, steering, modifiers and growth', () => {
+    const c = canonicalizeMagic(rich, reg);
+    assert.equal(approx(codec.decode(codec.encode(c), 'ogmr.physical'), c, 5e-3), null);
+  });
+
+  it('token round trip is a fixed point and keeps the same structure', () => {
+    const c = canonicalizeMagic(rich, reg);
+    const t = toks.encode(c);
+    const d = toks.decode(t, 'ogmr.physical');
+    assert.deepEqual(toks.encode(d), t);
+    assert.equal(signature(d), signature(c));
+    const root = d.spells[0]!.root as Extract<SpellNode, { role: 'carrier' }>;
+    assert.deepEqual([root.seek, root.modifiers.map((m) => m.concept), root.children.map((k) => k.when)], [P('creature'), [P('drag')], ['contact', 'expire', 'end']]); // emits sort before the carrier
+  });
+});
+
 describe('token codec: concept tokens are portable across a root family', () => {
   const P = (n: string) => `ogmr.physical:${n}`;
   const F = (n: string) => `demo.frostfire:${n}`;
@@ -268,7 +301,7 @@ describe('generative safety: 100% of sampled / blended / fused decodings run saf
   }
   for (let k = 0; k < 30; k++) cases.push({ kind: 'mutate', x: mutate(enc[k % enc.length]!, [0.3, 1, 3][k % 3]!, rng) });
 
-  it(`${cases.length} decodings x 5 worlds: valid, terminate, conserve energy, no errors`, () => {
+  it(`${cases.length} decodings x 6 worlds: valid, terminate, conserve energy, no errors`, () => {
     const tally: Record<string, number> = {};
     let nodes = 0;
     for (const c of cases) {

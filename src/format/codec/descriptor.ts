@@ -17,9 +17,9 @@ const IDENTITY_SCALE = 0.5;
 const KIND_SCALE = 2;
 
 /** The field a concept is decoded into: an emit channel, a modify channel, or a react sensor. */
-export type Field = 'emit' | 'modify' | 'sense';
+export type Field = 'emit' | 'modify' | 'sense' | 'seek';
 /** Kinds each field accepts. */
-export const FIELD_KINDS: Record<Field, readonly Kind[]> = { emit: ['quantity', 'substance'], modify: ['modifier'], sense: ['quantity'] };
+export const FIELD_KINDS: Record<Field, readonly Kind[]> = { emit: ['quantity', 'substance'], modify: ['modifier'], sense: ['quantity', 'substance'], seek: ['quantity', 'substance'] };
 
 export interface Pick {
   ref: ConceptRef;

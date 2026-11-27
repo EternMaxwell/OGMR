@@ -1,11 +1,11 @@
 {
  "about": "projectMagic(input) (§5); the output is always a valid magic",
  "formats": {
-  "magic": "ogmr/0.2",
-  "lexicon": "ogmr-lexicon/0.2",
+  "magic": "ogmr/0.3",
+  "lexicon": "ogmr-lexicon/0.3",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.2",
-  "tokens": "ogmr-tokens/0.2"
+  "tensor": "ogmr-tensor/0.3",
+  "tokens": "ogmr-tokens/0.3"
  },
  "registry": {
   "lexicons": [
@@ -23,7 +23,7 @@
    "name": "not an object",
    "input": 42,
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "",
     "entry": [],
     "spells": []
@@ -42,7 +42,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "nope",
     "entry": [
      0
@@ -63,6 +63,7 @@
         0,
         0
        ],
+       "growth": 1,
        "channels": []
       },
       "join": "each",
@@ -103,7 +104,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "ogmr.physical",
     "entry": [
      0
@@ -123,6 +124,14 @@
        "count": 64,
        "gravityScale": 1,
        "bodyRadius": 0.1,
+       "bounces": 0,
+       "restitution": 1,
+       "pierce": 0,
+       "accel": 0,
+       "steer": 0,
+       "range": 10,
+       "seek": null,
+       "modifiers": [],
        "children": [
         {
          "role": "emit",
@@ -138,6 +147,7 @@
           0,
           0
          ],
+         "growth": 1,
          "channels": [
           {
            "concept": "ogmr.physical:heat",
@@ -186,7 +196,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -207,6 +217,7 @@
         0,
         0
        ],
+       "growth": 1,
        "channels": [
         {
          "concept": "ogmr.physical:kinetic",
@@ -264,7 +275,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -285,6 +296,7 @@
         0,
         0
        ],
+       "growth": 1,
        "channels": [
         {
          "concept": "ogmr.physical:heat",
@@ -396,7 +408,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -416,6 +428,14 @@
        "count": 1,
        "gravityScale": 1,
        "bodyRadius": 0.1,
+       "bounces": 0,
+       "restitution": 1,
+       "pierce": 0,
+       "accel": 0,
+       "steer": 0,
+       "range": 10,
+       "seek": null,
+       "modifiers": [],
        "children": [
         {
          "role": "carrier",
@@ -430,6 +450,14 @@
          "count": 1,
          "gravityScale": 1,
          "bodyRadius": 0.1,
+         "bounces": 0,
+         "restitution": 1,
+         "pierce": 0,
+         "accel": 0,
+         "steer": 0,
+         "range": 10,
+         "seek": null,
+         "modifiers": [],
          "children": [
           {
            "role": "carrier",
@@ -444,6 +472,14 @@
            "count": 1,
            "gravityScale": 1,
            "bodyRadius": 0.1,
+           "bounces": 0,
+           "restitution": 1,
+           "pierce": 0,
+           "accel": 0,
+           "steer": 0,
+           "range": 10,
+           "seek": null,
+           "modifiers": [],
            "children": []
           }
          ]
@@ -462,6 +498,7 @@
           0,
           0
          ],
+         "growth": 1,
          "channels": [
           {
            "concept": "ogmr.physical:heat",
@@ -484,6 +521,7 @@
           0,
           0
          ],
+         "growth": 1,
          "channels": [
           {
            "concept": "ogmr.physical:heat",
@@ -506,6 +544,7 @@
           0,
           0
          ],
+         "growth": 1,
          "channels": [
           {
            "concept": "ogmr.physical:heat",
@@ -568,7 +607,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "ogmr.physical",
     "entry": [
      1,
@@ -606,6 +645,7 @@
         0,
         0
        ],
+       "growth": 1,
        "channels": [
         {
          "concept": "ogmr.physical:heat",
@@ -642,7 +682,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -662,6 +702,14 @@
        "count": 1,
        "gravityScale": 0.2,
        "bodyRadius": 0.15,
+       "bounces": 0,
+       "restitution": 1,
+       "pierce": 0,
+       "accel": 0,
+       "steer": 0,
+       "range": 10,
+       "seek": null,
+       "modifiers": [],
        "children": [
         {
          "role": "emit",
@@ -677,6 +725,7 @@
           0,
           0
          ],
+         "growth": 1,
          "channels": [
           {
            "concept": "ogmr.physical:heat",
@@ -699,6 +748,7 @@
           0,
           0
          ],
+         "growth": 1,
          "channels": [
           {
            "concept": "ogmr.physical:heat",
@@ -744,7 +794,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -764,6 +814,14 @@
        "count": 1,
        "gravityScale": 1,
        "bodyRadius": 0.1,
+       "bounces": 0,
+       "restitution": 1,
+       "pierce": 0,
+       "accel": 0,
+       "steer": 0,
+       "range": 10,
+       "seek": null,
+       "modifiers": [],
        "children": [
         {
          "role": "carrier",
@@ -778,6 +836,14 @@
          "count": 3,
          "gravityScale": 0,
          "bodyRadius": 0.1,
+         "bounces": 0,
+         "restitution": 1,
+         "pierce": 0,
+         "accel": 0,
+         "steer": 0,
+         "range": 10,
+         "seek": null,
+         "modifiers": [],
          "children": [
           {
            "role": "carrier",
@@ -792,6 +858,14 @@
            "count": 1,
            "gravityScale": 0.2,
            "bodyRadius": 0.15,
+           "bounces": 0,
+           "restitution": 1,
+           "pierce": 0,
+           "accel": 0,
+           "steer": 0,
+           "range": 10,
+           "seek": null,
+           "modifiers": [],
            "children": []
           }
          ]
@@ -822,7 +896,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.2",
+    "format": "ogmr/0.3",
     "lexicon": "ogmr.physical",
     "entry": [
      1

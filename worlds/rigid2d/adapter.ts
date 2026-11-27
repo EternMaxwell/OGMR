@@ -1,6 +1,6 @@
 /** Thin OGMR adapter for the 2D rigid-body world. */
 import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
-import type { Adapter, Delivery, Hit, ModifierApplication, Region, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import type { Adapter, Delivery, Hit, LocateQuery, ModifierApplication, Region, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 import { SPECIFIC_HEAT, type Body, type RigidWorld } from './world.ts';
 
@@ -21,7 +21,7 @@ export class RigidAdapter implements Adapter {
         { concept: P('heat'), fidelity: 'approx' }, { concept: P('solid'), fidelity: 'native' },
         { concept: P('gravity'), fidelity: 'native' },
       ],
-      senses: [P('kinetic'), P('heat')],
+      senses: [P('kinetic'), P('heat'), P('solid')],
     };
   }
 
@@ -56,23 +56,38 @@ export class RigidAdapter implements Adapter {
   }
 
   sense(q: SenseQuery): number {
-    const ts = this.targets(q.region, 0);
+    const ts = q.subject !== undefined ? this.world.live().filter((b) => b.id === q.subject).map((b) => ({ b, w: 1 })) : this.targets(q.region, 0);
     if (q.concept === P('kinetic')) return ts.reduce((s, { b }) => s + 0.5 * b.m * (b.vx * b.vx + b.vy * b.vy), 0);
     if (q.concept === P('heat')) return ts.reduce((s, { b }) => s + b.temp * b.m * SPECIFIC_HEAT, 0);
+    if (q.concept === P('solid')) return ts.reduce((s, { b }) => s + b.m, 0);
     return 0;
   }
 
-  probe(from: Vec3, to: Vec3, radius: number, source?: unknown): Hit | null {
+
+  /** Nearest body (solid matter) in the region. There is no caster body, so concept null finds nothing. */
+  locate(q: LocateQuery): Vec3 | null {
+    if (q.concept !== P('solid')) return null;
+    const ignore = q.ignore ?? [];
+    let best: { d: number; p: Vec3 } | null = null;
+    for (const b of this.world.live()) {
+      if (ignore.includes(b.id)) continue;
+      const p: Vec3 = [b.x, b.y, 0];
+      const d = regionDistance(q.region, p, b.r);
+      if (d >= 0 && (!best || d < best.d)) best = { d, p };
+    }
+    return best?.p ?? null;
+  }
+  probe(from: Vec3, to: Vec3, radius: number, source?: unknown, ignore: readonly unknown[] = []): Hit | null {
     const dx = to[0] - from[0];
     const dy = to[1] - from[1];
     let best: Hit | null = null;
-    const consider = (t: number, nx: number, ny: number): void => {
+    const consider = (t: number, nx: number, ny: number, id?: number): void => {
       if (t < 0 || t > 1 || (best && best.t <= t)) return;
-      best = { point: [from[0] + dx * t, from[1] + dy * t, 0], normal: [nx, ny, 0], t };
+      best = { point: [from[0] + dx * t, from[1] + dy * t, 0], normal: [nx, ny, 0], t, ...(id === undefined ? { kind: 'surface' as const } : { kind: 'body' as const, id }) };
     };
     if (from[1] - radius >= 0 && to[1] - radius < 0) consider((from[1] - radius) / (from[1] - to[1]), 0, 1);
     for (const b of this.world.live()) {
-      if (b.id === source) continue;
+      if (b.id === source || ignore.includes(b.id)) continue;
       const R = b.r + radius;
       const fx = from[0] - b.x;
       const fy = from[1] - b.y;
@@ -80,7 +95,7 @@ export class RigidAdapter implements Adapter {
       const B = 2 * (fx * dx + fy * dy);
       const C = fx * fx + fy * fy - R * R;
       if (C <= 0) {
-        consider(0, fx / (Math.hypot(fx, fy) || 1), fy / (Math.hypot(fx, fy) || 1));
+        consider(0, fx / (Math.hypot(fx, fy) || 1), fy / (Math.hypot(fx, fy) || 1), b.id);
         continue;
       }
       const disc = B * B - 4 * A * C;
@@ -88,7 +103,7 @@ export class RigidAdapter implements Adapter {
       const t = (-B - Math.sqrt(disc)) / (2 * A);
       const px = fx + dx * t;
       const py = fy + dy * t;
-      consider(t, px / R, py / R);
+      consider(t, px / R, py / R, b.id);
     }
     return best;
   }

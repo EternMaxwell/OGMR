@@ -12,11 +12,15 @@ export interface PlanEntry {
   mode: 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines' | 'emulate' | 'partial' | 'dissipate';
   efficiency: number;
   targets: string[];
+  /** Present for carrier modifiers, which resolve against the world's carrier-modifier groundings. */
+  use?: 'carrier';
 }
 
 export class BindingPlan {
   readonly delivery = new Map<ConceptRef, Resolution>();
   readonly sensing = new Map<ConceptRef, SenseRoute | null>();
+  readonly carrier = new Map<ConceptRef, Resolution>();
+  private readonly carrierGrounded: ConceptRef[];
   private readonly reg: LexiconRegistry;
   private readonly grounded: ConceptRef[];
   private readonly sensed: ConceptRef[];
@@ -25,8 +29,19 @@ export class BindingPlan {
   constructor(reg: LexiconRegistry, caps: WorldCapabilities) {
     this.reg = reg;
     this.grounded = caps.groundings.map((g) => g.concept).filter((c) => reg.energetic(c) !== undefined);
-    this.sensed = caps.senses.filter((c) => reg.kindOf(c) === 'quantity');
+    this.sensed = caps.senses.filter((c) => reg.kindOf(c) === 'quantity' || reg.kindOf(c) === 'substance');
     this.gravity = caps.gravity.every(Number.isFinite) ? caps.gravity : [0, 0, 0];
+    this.carrierGrounded = (caps.carrierModifiers ?? []).filter((c) => reg.kindOf(c) === 'modifier');
+  }
+
+  /** Carrier modifiers resolve against the world's carrier-modifier groundings (no emulation). */
+  carrierRoute(concept: ConceptRef): Resolution {
+    let r = this.carrier.get(concept);
+    if (!r) {
+      r = resolveDelivery(this.reg, concept, this.carrierGrounded);
+      this.carrier.set(concept, r);
+    }
+    return r;
   }
 
   route(concept: ConceptRef): Resolution {
@@ -48,6 +63,7 @@ export class BindingPlan {
     const visit = (n: SpellNode): void => {
       if (n.role === 'emit' || n.role === 'modify') n.channels.forEach((c) => this.route(c.concept));
       if (n.role === 'react' && n.sensor) this.senseRoute(n.sensor);
+      if (n.role === 'carrier') n.modifiers.forEach((c) => this.carrierRoute(c.concept));
       if (n.role === 'carrier' || n.role === 'react') n.children.forEach(visit);
     };
     m.spells.forEach((s) => s.root && visit(s.root));
@@ -55,12 +71,13 @@ export class BindingPlan {
   }
 
   entries(): PlanEntry[] {
-    return [...this.delivery.values()].map((r) => {
+    const entry = (r: Resolution, use?: 'carrier'): PlanEntry => {
       const first = r.routes[0]?.steps[0];
       const mode: PlanEntry['mode'] =
         r.routes.length === 0 ? 'dissipate' : r.efficiency < 1 - 1e-9 && r.routes.every((x) => x.steps[0] === 'native') ? 'partial' : (first ?? 'dissipate');
-      return { concept: r.concept, mode, efficiency: r.efficiency, targets: r.routes.map((x) => `${x.sign < 0 ? '-' : ''}${x.target}×${+x.weight.toFixed(4)}`) };
-    });
+      return { concept: r.concept, mode, efficiency: r.efficiency, targets: r.routes.map((x) => `${x.sign < 0 ? '-' : ''}${x.target}×${+x.weight.toFixed(4)}`), ...(use ? { use } : {}) };
+    };
+    return [...[...this.delivery.values()].map((r) => entry(r)), ...[...this.carrier.values()].map((r) => entry(r, 'carrier'))];
   }
 
   /** Human-readable degradation report. */

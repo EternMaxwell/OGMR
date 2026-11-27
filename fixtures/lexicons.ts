@@ -7,9 +7,13 @@ import { param } from '../src/format/build.ts';
 import { LexiconRegistry } from '../src/format/lexicon.ts';
 import type { Bridge, Lexicon } from '../src/format/types.ts';
 import { physical } from '../lexicons/physical.ts';
+import { wandLexicon } from '../examples/wand/lexicon.ts';
+
+/** Carrier fields a plain ballistic carrier takes (no bounce, pierce, acceleration, steering or modifiers). */
+const STILL = { bounces: 0, restitution: 1, pierce: 0, accel: 0, steer: 0, range: 10, seek: null, modifiers: [] };
 
 export const frostfire: Lexicon = {
-  format: 'ogmr-lexicon/0.2',
+  format: 'ogmr-lexicon/0.3',
   id: 'demo.frostfire',
   version: '0.1.0',
   extends: ['ogmr.physical'],
@@ -33,7 +37,7 @@ export const frostfire: Lexicon = {
         element: { type: 'concept', kinds: ['quantity', 'substance'], default: 'ogmr.physical:heat' },
       },
       body: {
-        role: 'emit', duration: 0, radius: param('radius'), coneCos: -1, falloff: 1.5, dir: [1, 0, 0],
+        role: 'emit', duration: 0, radius: param('radius'), coneCos: -1, falloff: 1.5, dir: [1, 0, 0], growth: 1,
         channels: [{ concept: param('element'), weight: 0.7, value: 1 }, { concept: 'ogmr.physical:kinetic', weight: 0.3, value: 1 }],
       },
     },
@@ -46,9 +50,9 @@ export const frostfire: Lexicon = {
         element: { type: 'concept', kinds: ['quantity', 'substance'], default: 'ogmr.physical:heat' },
       },
       body: {
-        role: 'carrier', duration: 3, speed: param('speed'), yaw: 0, pitch: 0, spread: 0, count: 1, gravityScale: 0.2, bodyRadius: 0.15,
+        role: 'carrier', duration: 3, speed: param('speed'), yaw: 0, pitch: 0, spread: 0, count: 1, gravityScale: 0.2, bodyRadius: 0.15, ...STILL,
         children: [
-          { role: 'emit', share: 0.15, onset: 0, when: 'start', duration: 0.6, radius: 0.8, coneCos: -1, falloff: 1, dir: [0, 0, 0], channels: [{ concept: param('element'), weight: 1, value: 1 }] },
+          { role: 'emit', share: 0.15, onset: 0, when: 'start', duration: 0.6, radius: 0.8, coneCos: -1, falloff: 1, dir: [0, 0, 0], growth: 1, channels: [{ concept: param('element'), weight: 1, value: 1 }] },
           { role: 'macro', macro: 'burst', share: 0.8, onset: 0, when: 'end', args: { radius: param('size', 1.5, 0.5), element: param('element') } },
         ],
       },
@@ -63,7 +67,7 @@ export const frostfire: Lexicon = {
         element: { type: 'concept', kinds: ['quantity', 'substance'], default: 'ogmr.physical:heat' },
       },
       body: {
-        role: 'carrier', duration: 0.05, speed: 0, yaw: 0, pitch: 0, spread: param('spread'), count: param('count'), gravityScale: 0, bodyRadius: 0.1,
+        role: 'carrier', duration: 0.05, speed: 0, yaw: 0, pitch: 0, spread: param('spread'), count: param('count'), gravityScale: 0, bodyRadius: 0.1, ...STILL,
         children: [{ role: 'macro', macro: 'bolt', share: 1, onset: 0, when: 'end', args: { speed: param('speed'), element: param('element') } }],
       },
     },
@@ -71,7 +75,7 @@ export const frostfire: Lexicon = {
 };
 
 export const voxel: Lexicon = {
-  format: 'ogmr-lexicon/0.2',
+  format: 'ogmr-lexicon/0.3',
   id: 'demo.voxel',
   version: '0.1.0',
   concepts: [
@@ -95,7 +99,21 @@ export const voxelToPhysical: Bridge = {
   ],
 };
 
-/** A registry with the root, both fixture lexicons and the bridge. */
+
+/** The reverse bridge, so physical magic reaches worlds grounded only in the voxel family. */
+export const physicalToVoxel: Bridge = {
+  format: 'ogmr-bridge/0.1',
+  id: 'demo.physical-to-voxel',
+  from: 'ogmr.physical',
+  to: 'demo.voxel',
+  map: [
+    { from: 'heat', to: [{ to: 'thermal', weight: 1 }] },
+    { from: 'kinetic', to: [{ to: 'force', weight: 0.95 }] },
+    { from: 'cohesion', to: [{ to: 'breakage', weight: 1, sign: -1 }] },
+    { from: 'gravity', to: [{ to: 'lift', weight: 1, sign: -1 }] },
+  ],
+};
+/** A registry with the root, the fixture lexicons and both bridges. */
 export function makeRegistry(): LexiconRegistry {
-  return new LexiconRegistry().add(physical).add(frostfire).add(voxel).addBridge(voxelToPhysical);
+  return new LexiconRegistry().add(physical).add(frostfire).add(voxel).addBridge(voxelToPhysical).addBridge(physicalToVoxel).add(wandLexicon);
 }

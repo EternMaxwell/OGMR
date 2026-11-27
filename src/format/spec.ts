@@ -1,15 +1,15 @@
 /**
- * OGMR spec constants (format ogmr/0.2). Changing anything here is a spec-version change:
+ * OGMR spec constants (format ogmr/0.3). Changing anything here is a spec-version change:
  * shapes, ranges and gates are shared by the Performer, the canonicaliser and every codec.
  */
 import { clamp, finiteOr } from '../util/math.ts';
 
-export const FORMAT = 'ogmr/0.2' as const;
-export const LEXICON_FORMAT = 'ogmr-lexicon/0.2' as const;
+export const FORMAT = 'ogmr/0.3' as const;
+export const LEXICON_FORMAT = 'ogmr-lexicon/0.3' as const;
 export const BRIDGE_FORMAT = 'ogmr-bridge/0.1' as const;
 /** Codec layouts. A tensor or token stream is meaningful only with its codec version and root lexicon (id + hash). */
-export const TENSOR_FORMAT = 'ogmr-tensor/0.2' as const;
-export const TOKEN_FORMAT = 'ogmr-tokens/0.2' as const;
+export const TENSOR_FORMAT = 'ogmr-tensor/0.3' as const;
+export const TOKEN_FORMAT = 'ogmr-tokens/0.3' as const;
 
 /** Spell tree shape: complete BRANCHING-ary tree with SPELL_DEPTH levels. */
 export const SPELL_DEPTH = 3;
@@ -80,6 +80,12 @@ export const ROLES = ['null', 'emit', 'modify', 'carrier', 'react', 'relay'] as 
 export type Role = (typeof ROLES)[number];
 export const TRIGGERS = ['periodic', 'sense'] as const;
 export const JOINS = ['each', 'all'] as const;
+/**
+ * When a child of a carrier activates: at spawn in the moving frame (start), at the carrier's end
+ * however it ends (end), at every contact (contact), or only if the carrier expires (expire).
+ */
+export const WHENS = ['start', 'end', 'contact', 'expire'] as const;
+export type When = (typeof WHENS)[number];
 
 export interface Range {
   readonly min: number;
@@ -101,7 +107,14 @@ export const RANGES = {
   pitch: R(-Math.PI / 2, Math.PI / 2, 0),
   spread: R(0, Math.PI, 0),
   count: R(1, 64, 1, true),
-  gravityScale: R(0, 2, 1),
+  gravityScale: R(-2, 2, 1),
+  bounces: R(0, 16, 0),
+  restitution: R(0, 1, 1),
+  pierce: R(0, 16, 0),
+  accel: R(-5, 5, 0),
+  steer: R(-6, 6, 0),
+  range: R(0.5, 100, 10, true),
+  growth: R(0.1, 10, 1, true),
   bodyRadius: R(0.02, 2, 0.1, true),
   threshold: R(1e-2, 1e6, 1, true),
   cooldown: R(0.05, 30, 1, true),

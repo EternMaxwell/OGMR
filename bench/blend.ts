@@ -21,7 +21,7 @@ import { ch, emit, magic, react, spell } from '../src/format/build.ts';
 import { Performer, type PerformerEvent } from '../src/performer/performer.ts';
 import { converge, firebolt, phased, ward } from '../fixtures/spells.ts';
 import { IdealAdapter } from '../worlds/ideal/adapter.ts';
-import { idealScene, kinematicScene, rapierScene, rigidScene, rpgScene, sandScene, type Scene } from '../worlds/scenes.ts';
+import { idealScene, kinematicScene, rapierScene, rigidScene, rpgScene, sandScene, voxelScene, type Scene } from '../worlds/scenes.ts';
 import { behaviour, l2, runSafely } from '../test/helpers.ts';
 
 const reg = makeRegistry();
@@ -113,7 +113,7 @@ const lines = (p: string): number =>
   }).length;
 console.log('\nAdapter size (code lines) vs the shared Performer:', {
   rpg: lines('../worlds/rpg/adapter.ts'), rigid2d: lines('../worlds/rigid2d/adapter.ts'), sand: lines('../worlds/sand/adapter.ts'),
-  kinematic3d: lines('../worlds/kinematic/adapter.ts'), rapier3d: lines('../worlds/rapier/adapter.ts'), performer: lines('../src/performer/performer.ts'),
+  kinematic3d: lines('../worlds/kinematic/adapter.ts'), rapier3d: lines('../worlds/rapier/adapter.ts'), voxel3d: lines('../worlds/voxel/adapter.ts'), performer: lines('../src/performer/performer.ts'),
 });
 
 const rng = new Rng(9);
@@ -123,7 +123,7 @@ const R = 2000;
 for (let k = 0; k < R; k++) if (codec.decode(sample(codec.size, 1, rng), 'ogmr.physical').format) valid++;
 const ms = performance.now() - t0;
 console.log(`\nDecoded ${R} random latents (tensor size ${codec.size}) in ${ms.toFixed(0)} ms: ${valid}/${R} valid, ${((R / ms) * 1000).toFixed(0)} decodes/s`);
-for (const mk of [rpgScene, rigidScene, sandScene, kinematicScene, rapierScene]) {
+for (const mk of [rpgScene, rigidScene, sandScene, kinematicScene, rapierScene, voxelScene]) {
   const s = mk();
   const t = performance.now();
   const r = runSafely(s, reg, firebolt);

@@ -12,7 +12,7 @@
  */
 import { clamp, finiteOr } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
-import { BRANCHING, SPELL_DEPTH } from './spec.ts';
+import { BRANCHING, SPELL_DEPTH, WHENS } from './spec.ts';
 import type { Binding, ConceptRef, Kind, MacroCall, MacroDecl } from './types.ts';
 
 type Obj = Record<string, unknown>;
@@ -129,7 +129,7 @@ export interface MacroScope {
 const ENERGETIC = ['quantity', 'substance', 'modifier'] as const;
 const CHANNEL_KINDS: Record<string, readonly Kind[]> = { emit: ['quantity', 'substance'], modify: ['modifier'] };
 const NODE_ROLES = new Set(['emit', 'modify', 'carrier', 'react']);
-const NON_NUMERIC = new Set(['role', 'children', 'channels', 'sensor', 'trigger', 'when', 'dir']);
+const NON_NUMERIC = new Set(['role', 'children', 'channels', 'modifiers', 'sensor', 'seek', 'trigger', 'when', 'dir']);
 
 /** Check one macro declaration (R8). `scope.callable` must not include the macro itself or later ones. */
 export function validateMacro(m: unknown, scope: MacroScope): string[] {
@@ -203,7 +203,7 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
       else concept(v, cp.kinds, `${where}.args.${k}`);
     }
     for (const k of ['share', 'onset'] as const) if (n[k] !== undefined) numeric(n[k], `${where}.${k}`);
-    if (n.when !== undefined && n.when !== 'start' && n.when !== 'end') errs.push(`${where}.when: must be 'start' or 'end'`);
+    if (n.when !== undefined && !(WHENS as readonly unknown[]).includes(n.when)) errs.push(`${where}.when: must be one of ${WHENS.join(', ')}`);
   };
 
   const node = (n: unknown, where: string, isRoot: boolean): void => {
@@ -223,16 +223,19 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
     }
     for (const [k, v] of Object.entries(n)) if (!NON_NUMERIC.has(k)) numeric(v, `${where}.${k}`);
     if (Array.isArray(n.dir)) n.dir.forEach((v, i) => numeric(v, `${where}.dir[${i}]`));
-    const ck = CHANNEL_KINDS[n.role];
-    if (ck)
-      (Array.isArray(n.channels) ? n.channels : []).forEach((c, i) => {
-        const w = `${where}.channels[${i}]`;
+    const chans = (list: unknown, kinds: readonly Kind[], key: string): void =>
+      (Array.isArray(list) ? list : []).forEach((c, i) => {
+        const w = `${where}.${key}[${i}]`;
         if (!isObj(c)) return errs.push(`${w}: must be an object`);
-        concept(c.concept, ck, `${w}.concept`);
+        concept(c.concept, kinds, `${w}.concept`);
         numeric(c.weight, `${w}.weight`);
         numeric(c.value, `${w}.value`);
       });
-    if (n.role === 'react' && n.sensor !== null && n.sensor !== undefined) concept(n.sensor, ['quantity'], `${where}.sensor`);
+    const ck = CHANNEL_KINDS[n.role];
+    if (ck) chans(n.channels, ck, 'channels');
+    if (n.role === 'carrier') chans(n.modifiers, ['modifier'], 'modifiers');
+    if (n.role === 'carrier' && n.seek !== null && n.seek !== undefined) concept(n.seek, ['quantity', 'substance'], `${where}.seek`);
+    if (n.role === 'react' && n.sensor !== null && n.sensor !== undefined) concept(n.sensor, ['quantity', 'substance'], `${where}.sensor`);
     const kids = n.role === 'carrier' || n.role === 'react' ? (Array.isArray(n.children) ? n.children : []) : [];
     if (kids.length > BRANCHING) errs.push(`${where}: more than ${BRANCHING} children`);
     kids.forEach((c, i) => node(c, `${where}.children[${i}]`, false));
@@ -248,7 +251,7 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
 
 /** Qualify every concept and macro reference inside a template (for storage and hashing). */
 export function qualifyTemplate(lexId: string, t: unknown, key = ''): unknown {
-  if (typeof t === 'string') return key === 'macro' || key === 'concept' || key === 'sensor' || key === 'arg' ? qualify(lexId, t) : t;
+  if (typeof t === 'string') return key === 'macro' || key === 'concept' || key === 'sensor' || key === 'seek' || key === 'arg' ? qualify(lexId, t) : t;
   if (Array.isArray(t)) return t.map((x) => qualifyTemplate(lexId, x, key === 'dir' ? 'dir' : ''));
   if (isObj(t)) {
     const o: Obj = {};

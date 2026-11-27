@@ -5,15 +5,33 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
-import type { Adapter, Delivery, Hit, ModifierApplication, ModifierHandle, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
-import type { Vec3 } from '../../src/util/vec.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, ModifierHandle, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { addScaled, cross, dot, norm, perpendicular, rotate, scale, sub, type Vec3 } from '../../src/util/vec.ts';
 import { INTEGRITY_PER_M3, type Body, type RapierWorld } from './world.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
+const W = (n: string): string => `demo.wand:${n}`;
+
+/** Requested motion of a native carrier that the engine does not do by itself. */
+interface Flight {
+  accel: number;
+  steer: number;
+  seek: string | null;
+  range: number;
+  source: unknown;
+  ignore: unknown[];
+  age: number;
+  wave: number;
+  orbit: number;
+  centre: Vec3;
+  speed: number;
+}
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
 export class RapierAdapter implements Adapter {
   private readonly world: RapierWorld;
+
+  private readonly flights = new Map<number, Flight>();
   constructor(world: RapierWorld) {
     this.world = world;
   }
@@ -22,7 +40,9 @@ export class RapierAdapter implements Adapter {
     return {
       name: 'rapier3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g],
       groundings: [{ concept: P('kinetic'), fidelity: 'native' }, { concept: P('cohesion'), fidelity: 'native' }, { concept: P('gravity'), fidelity: 'native' }],
-      senses: [P('kinetic'), P('cohesion')],
+      senses: [P('kinetic'), P('cohesion'), P('solid')],
+      // Carrier modifiers this world realises on its native projectiles.
+      carrierModifiers: [P('gravity'), P('drag'), W('wave'), W('orbit')],
     };
   }
 
@@ -73,24 +93,112 @@ export class RapierAdapter implements Adapter {
   }
 
   sense(q: SenseQuery): number {
+    // A subject (the body a carrier struck) is sensed alone.
+    const pick = (boxesOnly: boolean): Body[] =>
+      q.subject !== undefined ? this.world.live().filter((b) => b.id === q.subject && (!boxesOnly || b.shape === 'box')) : this.inRegion(q.region, 0, boxesOnly).map((t) => t.b);
     if (q.concept === P('kinetic'))
-      return this.inRegion(q.region, 0).reduce((s, { b }) => {
+      return pick(false).reduce((s, b) => {
         const v = this.world.vel(b);
         return s + 0.5 * b.rb.mass() * (v[0] ** 2 + v[1] ** 2 + v[2] ** 2);
       }, 0);
-    if (q.concept === P('cohesion')) return this.inRegion(q.region, 0, true).reduce((s, { b }) => s + Math.max(0, b.integrity), 0);
+    if (q.concept === P('cohesion')) return pick(true).reduce((s, b) => s + Math.max(0, b.integrity), 0);
+    if (q.concept === P('solid')) return pick(false).reduce((s, b) => s + b.rb.mass(), 0);
     return 0;
   }
 
-  probe(from: Vec3, to: Vec3, radius: number): Hit | null {
+  probe(from: Vec3, to: Vec3, radius: number, _source?: unknown, ignore: readonly unknown[] = []): Hit | null {
     const vel = { x: to[0] - from[0], y: to[1] - from[1], z: to[2] - from[2] };
     if (Math.hypot(vel.x, vel.y, vel.z) < 1e-12) return null;
     this.world.syncQueries();
-    const hit = this.world.engine.castShape({ x: from[0], y: from[1], z: from[2] }, IDENTITY, vel, new RAPIER.Ball(radius), 0, 1, true);
+    const skip = (c: RAPIER.Collider): boolean => {
+      const b = this.world.bodyOf(c);
+      return !(b && ignore.includes(b.id)) && !this.world.isProjectile(c);
+    };
+    const hit = this.world.engine.castShape({ x: from[0], y: from[1], z: from[2] }, IDENTITY, vel, new RAPIER.Ball(radius), 0, 1, true, undefined, undefined, undefined, undefined, skip);
     if (!hit) return null;
     const w = hit.witness1;
     const n = hit.normal1;
-    return { point: [w.x, w.y, w.z], normal: [n.x, n.y, n.z], t: Math.min(1, Math.max(0, hit.time_of_impact)) };
+    const b = this.world.bodyOf(hit.collider);
+    return { point: [w.x, w.y, w.z], normal: [n.x, n.y, n.z], t: Math.min(1, Math.max(0, hit.time_of_impact)), ...(b ? { kind: 'body' as const, id: b.id } : { kind: 'surface' as const }) };
+  }
+
+  /** Nearest crate or ball (solid matter) in the region; there is no caster body. */
+  locate(q: LocateQuery): Vec3 | null {
+    if (q.concept !== P('solid')) return null;
+    const ignore = q.ignore ?? [];
+    let best: { d: number; p: Vec3 } | null = null;
+    for (const b of this.world.live()) {
+      if (ignore.includes(b.id)) continue;
+      const p = this.world.pos(b);
+      const d = regionDistance(q.region, p, b.size);
+      if (d >= 0 && (!best || d < best.d)) best = { d, p };
+    }
+    return best?.p ?? null;
+  }
+
+  // ---- native carriers ----------------------------------------------------------------------
+
+  launchCarrier(l: CarrierLaunch): CarrierHandle | null {
+    let gravityScale = l.gravityScale;
+    let damping = 0;
+    for (const m of l.modifiers) {
+      if (m.concept === P('gravity')) gravityScale *= 1 + m.value;
+      if (m.concept === P('drag')) damping += m.value;
+    }
+    const p = this.world.launch(l.pos, l.vel, l.bodyRadius, gravityScale, l.bounces >= 1 ? l.restitution : 0, damping);
+    const wave = l.modifiers.find((m) => m.concept === W('wave'))?.value ?? 0;
+    const orbit = l.modifiers.find((m) => m.concept === W('orbit'))?.value ?? 0;
+    const speed = Math.hypot(...l.vel);
+    this.flights.set(p.id, { accel: l.accel, steer: l.steer, seek: l.seek, range: l.range, source: l.source, ignore: [], age: 0, wave, orbit: orbit * 4, centre: [...l.pos], speed });
+    return p.id;
+  }
+
+  trackCarrier(h: CarrierHandle): CarrierState | null {
+    const p = this.world.projectiles.get(h);
+    const f = this.flights.get(h);
+    if (!p || !f) return null;
+    const t = p.rb.translation();
+    const pos: Vec3 = [t.x, t.y, t.z];
+    const contacts = p.contacts.splice(0);
+    for (const c of contacts) if (c.id !== undefined) f.ignore.push(c.id);
+    // Requested motion the engine does not do by itself: acceleration and steering.
+    const lv = p.rb.linvel();
+    let vel: Vec3 = [lv.x, lv.y, lv.z];
+    const dt = this.world.lastDt;
+    if (f.accel !== 0) vel = scale(vel, Math.exp(f.accel * dt));
+    const speed = Math.hypot(...vel);
+    if (f.steer !== 0 && speed > 1e-9) {
+      const target = this.locate({ concept: f.seek, region: { center: pos, radius: f.range, coneCos: -1, forward: vel }, source: f.source, ignore: f.ignore });
+      if (target) {
+        const cur = scale(vel, 1 / speed);
+        const want = norm(sub(target, pos), cur);
+        const axis = norm(cross(cur, want), perpendicular(cur));
+        const angle = Math.acos(Math.max(-1, Math.min(1, dot(cur, want))));
+        const turn = f.steer > 0 ? Math.min(angle, f.steer * dt) : -Math.min(Math.PI - angle, -f.steer * dt);
+        vel = scale(norm(rotate(cur, axis, turn), cur), speed);
+      }
+    }
+    // Path carrier modifiers. Orbit: circle the launch point at the launch speed (radius orbit x 4 m).
+    // Wave: add a sideways oscillation (amplitude wave m, 2 Hz) across the direction of flight.
+    f.age += dt;
+    if (f.orbit > 0) {
+      const r = sub(pos, f.centre);
+      const out = norm([r[0], r[1], 0], [1, 0, 0]);
+      const tangent: Vec3 = [-out[1], out[0], 0];
+      const pull = (f.orbit - Math.hypot(r[0], r[1])) * 4;
+      vel = [tangent[0] * f.speed + out[0] * pull, tangent[1] * f.speed + out[1] * pull, vel[2]];
+    } else if (f.wave > 0 && speed > 1e-9) {
+      const side = norm(cross(vel, [0, 0, 1]), [0, 1, 0]);
+      const w = 2 * Math.PI * 2;
+      vel = addScaled(vel, side, f.wave * w * (Math.cos(w * f.age) - Math.cos(w * (f.age - dt))));
+    }
+    p.rb.setLinvel({ x: vel[0], y: vel[1], z: vel[2] }, true);
+    return { pos, vel, contacts, stopped: p.restingFor > 0.5 };
+  }
+
+  releaseCarrier(h: CarrierHandle): void {
+    this.flights.delete(h);
+    this.world.release(h);
   }
 
   applyModifier(m: ModifierApplication): ModifierHandle | null {

@@ -7,7 +7,7 @@ import { physical } from '../lexicons/physical.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 
 const base = (concepts: unknown[], extra: Partial<Lexicon> = {}): Lexicon =>
-  ({ format: 'ogmr-lexicon/0.2', id: 'test.x', version: '1', extends: ['ogmr.physical'], concepts, ...extra }) as Lexicon;
+  ({ format: 'ogmr-lexicon/0.3', id: 'test.x', version: '1', extends: ['ogmr.physical'], concepts, ...extra }) as Lexicon;
 const q = (name: string, extra: Record<string, unknown> = {}) => ({
   kind: 'quantity', name, dim: { A: 1 }, algebra: 'additive', signed: false, vector: false, support: 'any', cost: 1, ...extra,
 });
@@ -16,7 +16,7 @@ describe('lexicon declaration rules', () => {
   it('accepts the root and the fixture lexicons', () => {
     const reg = makeRegistry();
     assert.ok(reg.has('ogmr.physical') && reg.has('demo.frostfire') && reg.has('demo.voxel'));
-    assert.equal(reg.bridges.length, 1);
+    assert.equal(reg.bridges.length, 2, 'voxel -> physical and its reverse');
   });
 
   it('rejects new kinds, bad algebras, missing costs and bounds (R1, R3, R5)', () => {

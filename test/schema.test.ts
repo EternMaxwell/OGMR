@@ -64,8 +64,8 @@ describe('JSON Schemas (spec/schemas) agree with the reference validators', () =
     assert.equal(magicOk({ ...c, extra: 1 }), false);
     const root = c.spells[0]!.root as { speed: number };
     assert.equal(magicOk({ ...c, spells: [{ ...c.spells[0]!, root: { ...root, speed: 301 } }] }), false);
-    const leaf = { role: 'emit', share: 1, onset: 0, when: 'start', duration: 0, radius: 1, coneCos: -1, falloff: 1, dir: [0, 0, 0], channels: [] };
-    const hub = (children: unknown[]) => ({ role: 'carrier', share: 1, onset: 0, when: 'start', duration: 1, speed: 0, yaw: 0, pitch: 0, spread: 0, count: 1, gravityScale: 1, bodyRadius: 0.1, children });
+    const leaf = { role: 'emit', share: 1, onset: 0, when: 'start', duration: 0, radius: 1, coneCos: -1, falloff: 1, dir: [0, 0, 0], growth: 1, channels: [] };
+    const hub = (children: unknown[]) => ({ role: 'carrier', share: 1, onset: 0, when: 'start', duration: 1, speed: 0, yaw: 0, pitch: 0, spread: 0, count: 1, gravityScale: 1, bodyRadius: 0.1, bounces: 0, restitution: 1, pierce: 0, accel: 0, steer: 0, range: 10, seek: null, modifiers: [], children });
     const three = { ...c, spells: [{ root: hub([hub([leaf])]), join: 'each', window: 1 }] };
     const four = { ...c, spells: [{ root: hub([hub([hub([leaf])])]), join: 'each', window: 1 }] };
     assert.ok(magicOk(three), why(magicOk));

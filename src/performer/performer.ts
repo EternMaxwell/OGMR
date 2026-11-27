@@ -13,12 +13,12 @@ import { add, addScaled, cross, dot, isFiniteVec, len, norm, perpendicular, reje
 import { BindingPlan } from './binding.ts';
 import { regionVolume } from './kit.ts';
 import { Ledger } from './ledger.ts';
-import type { Adapter, Hit, ModifierHandle, Region, WorldCapabilities } from './port.ts';
+import type { Adapter, CarrierHandle, CarrierState, Hit, ModifierApplication, ModifierHandle, Region, WorldCapabilities } from './port.ts';
 
 export interface PerformerEvent {
   run: number;
   t: number;
-  type: 'activate' | 'fire' | 'carrier-spawn' | 'carrier-end' | 'modifier-apply' | 'modifier-revoke' | 'arrive' | 'join' | 'join-timeout' | 'done' | 'cancel';
+  type: 'activate' | 'fire' | 'carrier-spawn' | 'carrier-contact' | 'carrier-end' | 'modifier-apply' | 'modifier-revoke' | 'arrive' | 'join' | 'join-timeout' | 'done' | 'cancel';
   spell?: number;
   role?: Role;
   pos?: Vec3;
@@ -67,6 +67,15 @@ interface Frame {
   vel: Vec3;
   forward: Vec3;
   normal: Vec3;
+  /** The body a carrier struck, for frames born at a contact: senses can target it alone. */
+  subject?: unknown;
+}
+
+/** A child held by a carrier until its moment comes. `per` is what one contact fires. */
+interface HeldChild {
+  node: SpellNode;
+  energy: number;
+  per: number;
 }
 
 interface CarrierInst {
@@ -75,12 +84,27 @@ interface CarrierInst {
   vel: Vec3;
   radius: number;
   gravityScale: number;
+  accel: number;
+  steer: number;
+  range: number;
+  seek: ConceptRef | null;
+  restitution: number;
+  bouncesLeft: number;
+  piercesLeft: number;
   endAt: number;
   alive: boolean;
   lastForward: Vec3;
   normal: Vec3;
   endFrame: Frame | null;
-  endChildren: Array<{ node: SpellNode; energy: number }>;
+  endChildren: HeldChild[];
+  expireChildren: HeldChild[];
+  contactChildren: HeldChild[];
+  /** Realised carrier modifiers (native carriers only): energy spent over the carrier's life. */
+  mods: Array<{ target: ConceptRef; energy: number; rate: number }>;
+  /** Bodies this carrier will not strike again (pierced, or the one it was launched from). */
+  ignore: unknown[];
+  /** Handle of a native carrier, or null when the Performer simulates it. */
+  native: CarrierHandle | null;
 }
 
 type FrameSrc = { frame: Frame } | { carrier: CarrierInst };
@@ -116,6 +140,9 @@ interface EmitterInst {
   parts: Part[];
   remaining: number;
   rate: number;
+  born: number;
+  duration: number;
+  growth: number;
 }
 
 interface ModifierInst {
@@ -240,7 +267,7 @@ class Run implements MagicRun {
   held(): number {
     let h = 0;
     for (const p of this.queue) h += p.energy;
-    for (const c of this.carriers) if (c.alive) for (const e of c.endChildren) h += e.energy;
+    for (const c of this.carriers) if (c.alive) for (const e of [...c.endChildren, ...c.expireChildren, ...c.contactChildren, ...c.mods]) h += e.energy;
     for (const e of this.emitters) h += e.remaining;
     for (const m of this.modifiers) h += m.energy;
     for (const r of this.reacts) h += r.remaining;
@@ -440,7 +467,7 @@ export class Performer {
       run.stats.limitHits++;
       return run.ledger.dissipate('limit:processes', live);
     }
-    run.emitters.push({ spell: p.spell, shape: node, src: p.src, parts, remaining: live, rate: live / node.duration });
+    run.emitters.push({ spell: p.spell, shape: node, src: p.src, parts, remaining: live, rate: live / node.duration, born: run.t, duration: node.duration, growth: node.growth });
   }
 
   private deliver(run: Run, node: Shape, parts: readonly Part[], essence: number, frame: Frame): void {
@@ -481,7 +508,9 @@ export class Performer {
       }
       const chunk = Math.min(em.remaining, em.rate * dt);
       em.remaining -= chunk;
-      this.deliver(run, em.shape, em.parts, chunk, this.frameOf(run, em.src));
+      // Growth: the radius moves geometrically from radius to radius x growth over the emission.
+      const grown = em.growth === 1 ? em.shape : { ...em.shape, radius: em.shape.radius * em.growth ** clamp((run.t - em.born) / em.duration, 0, 1) };
+      this.deliver(run, grown, em.parts, chunk, this.frameOf(run, em.src));
       if (em.remaining > run.eps * 1e-6) keep.push(em);
       else run.ledger.dissipate('quantum', em.remaining);
     }
@@ -570,7 +599,7 @@ export class Performer {
     run.stats.modifiersEmulated++;
     this.emit(run, { type: 'modifier-apply', spell: p.spell, pos: frame.pos, energy: used, detail: `emulated ${ch.concept} via ${r.target}` });
     if (dur <= INSTANT) return this.deliver(run, shape, parts, used, snap);
-    run.emitters.push({ spell: p.spell, shape, src: { frame: snap }, parts, remaining: used, rate: used / dur });
+    run.emitters.push({ spell: p.spell, shape, src: { frame: snap }, parts, remaining: used, rate: used / dur, born: run.t, duration: dur, growth: 1 });
   }
 
   private revoke(run: Run, m: ModifierInst): void {
@@ -644,6 +673,9 @@ export class Performer {
     const wsum = weights.reduce((a, b) => a + b, 0);
     const dirs = this.directions(run, frame, node, weights.length);
     const shareSum = node.children.reduce((a, c) => a + c.share, 0);
+    const modShare = node.modifiers.reduce((a, c) => a + c.weight, 0);
+    // Contact children share their energy evenly over every contact the carrier may make.
+    const contactDen = 1 + node.bounces + node.pierce;
     weights.forEach((w, i) => {
       const e = (payload * w) / wsum;
       if (run.carriers.filter((c) => c.alive).length >= this.limits.maxCarriers) {
@@ -657,65 +689,248 @@ export class Performer {
         vel: run.flatV(scale(dir, node.speed)),
         radius: node.bodyRadius,
         gravityScale: node.gravityScale,
+        accel: node.accel,
+        steer: node.steer,
+        range: node.range,
+        seek: node.seek,
+        restitution: node.restitution,
+        bouncesLeft: Math.floor(node.bounces + 1e-9),
+        piercesLeft: Math.floor(node.pierce + 1e-9),
         endAt: run.t + node.duration,
         alive: true,
         lastForward: dir,
         normal: frame.normal,
         endFrame: null,
         endChildren: [],
+        expireChildren: [],
+        contactChildren: [],
+        mods: [],
+        // A carrier launched from a contact does not strike the body it was launched from again.
+        ignore: frame.subject === undefined ? [] : [frame.subject],
+        native: null,
       };
+      this.launchCarrier(run, c, node, e * modShare);
+      const kids = e * (1 - modShare);
+      for (const child of node.children) {
+        const ec = kids * child.share;
+        if (child.when === 'start') this.schedule(run, p.spell, child, { carrier: c }, ec);
+        else if (child.when === 'end') c.endChildren.push({ node: child, energy: ec, per: ec });
+        else if (child.when === 'expire') c.expireChildren.push({ node: child, energy: ec, per: ec });
+        else c.contactChildren.push({ node: child, energy: ec, per: ec / contactDen });
+      }
       run.carriers.push(c);
       run.stats.carriersSpawned++;
-      for (const child of node.children) {
-        const ec = e * child.share;
-        if (child.when === 'start') this.schedule(run, p.spell, child, { carrier: c }, ec);
-        else c.endChildren.push({ node: child, energy: ec });
-      }
-      run.ledger.dissipate('sink', e * (1 - shareSum));
-      this.emit(run, { type: 'carrier-spawn', spell: p.spell, pos: c.pos, energy: e });
+      run.ledger.dissipate('sink', kids * (1 - shareSum));
+      this.emit(run, { type: 'carrier-spawn', spell: p.spell, pos: c.pos, energy: e, detail: c.native !== null ? 'native' : undefined });
     });
     run.stats.maxCarriersAlive = Math.max(run.stats.maxCarriersAlive, run.carriers.filter((c) => c.alive).length);
   }
 
-  private endCarrier(run: Run, c: CarrierInst, why: string): void {
+  /**
+   * Hand the carrier to the world when it moves carriers natively, and book its carrier modifiers.
+   * Carrier modifiers are realised only by native carriers, and only for concepts the world grounds
+   * as carrier modifiers; everything else dissipates as 'unsupported'.
+   */
+  private launchCarrier(run: Run, c: CarrierInst, node: CarrierNode, eMods: number): void {
+    const mods: Array<{ target: ConceptRef; energy: number; app: ModifierApplication }> = [];
+    const wsum = node.modifiers.reduce((a, x) => a + x.weight, 0);
+    let unsupported = 0;
+    for (const ch of node.modifiers) {
+      const em = wsum > 0 ? (eMods * ch.weight) / wsum : 0;
+      const res = run.plan.carrierRoute(ch.concept);
+      unsupported += em * (1 - res.efficiency);
+      for (const r of res.routes) {
+        const decl = this.reg.energetic(r.target);
+        if (decl?.kind !== 'modifier') {
+          unsupported += em * r.weight;
+          continue;
+        }
+        const strength = clamp(ch.value * r.sign, -1, 1);
+        const region: Region = { center: c.pos, radius: c.radius, coneCos: -1, forward: c.lastForward };
+        mods.push({ target: r.target, energy: em * r.weight, app: { concept: r.target, value: modifierValue(decl, strength), strength, region, source: run.source } });
+      }
+    }
+    if (this.adapter.launchCarrier) {
+      try {
+        c.native =
+          this.adapter.launchCarrier({
+            pos: c.pos, vel: c.vel, normal: c.normal, bodyRadius: c.radius, gravityScale: c.gravityScale, accel: c.accel, bounces: node.bounces,
+            restitution: c.restitution, pierce: node.pierce, steer: c.steer, range: c.range, seek: c.seek, modifiers: mods.map((m) => m.app), source: run.source,
+          }) ?? null;
+      } catch {
+        run.stats.adapterErrors++;
+        c.native = null;
+      }
+    }
+    const life = Math.max(c.endAt - run.t, INSTANT);
+    for (const m of mods) {
+      if (c.native === null) unsupported += m.energy;
+      else c.mods.push({ target: m.target, energy: m.energy, rate: m.energy / life });
+    }
+    run.ledger.dissipate('unsupported', unsupported);
+  }
+
+  /** Fire every contact child's per-contact share in the contact frame. */
+  private fireContact(run: Run, c: CarrierInst, frame: Frame): void {
+    for (const h of c.contactChildren) {
+      const e = Math.min(h.energy, h.per);
+      h.energy -= e;
+      this.schedule(run, c.spell, h.node, { frame }, e);
+    }
+  }
+
+  /**
+   * What a contact means: a body is pierced while pierces remain, a surface is bounced off while
+   * bounces remain, and anything else ends the carrier.
+   */
+  private contactKind(c: CarrierInst, hit: Hit): 'pierce' | 'bounce' | 'end' {
+    if (hit.kind === 'body' && c.piercesLeft >= 1) return 'pierce';
+    if (hit.kind !== 'body' && c.bouncesLeft >= 1) return 'bounce';
+    return 'end';
+  }
+
+  private endCarrier(run: Run, c: CarrierInst, why: 'contact' | 'expire', subject?: unknown): void {
     c.alive = false;
-    c.endFrame = { pos: c.pos, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal };
+    c.endFrame = { pos: c.pos, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal, ...(subject !== undefined ? { subject } : {}) };
     for (const ec of c.endChildren) this.schedule(run, c.spell, ec.node, { frame: c.endFrame }, ec.energy);
+    for (const ec of c.expireChildren) {
+      if (why === 'expire') this.schedule(run, c.spell, ec.node, { frame: c.endFrame }, ec.energy);
+      else run.ledger.dissipate('expire-missed', ec.energy);
+    }
+    for (const h of c.contactChildren) run.ledger.dissipate('contact-unused', h.energy);
+    for (const m of c.mods) run.ledger.dissipate('unused', m.energy);
     c.endChildren = [];
+    c.expireChildren = [];
+    c.contactChildren = [];
+    c.mods = [];
+    this.release(run, c);
     this.emit(run, { type: 'carrier-end', spell: c.spell, pos: c.pos, detail: why });
   }
 
+  private release(run: Run, c: CarrierInst): void {
+    if (c.native === null) return;
+    try {
+      this.adapter.releaseCarrier?.(c.native);
+    } catch {
+      run.stats.adapterErrors++;
+    }
+    c.native = null;
+  }
+
   private validHit(h: Hit | null | undefined): h is Hit {
-    return !!h && isFiniteVec(h.point) && isFiniteVec(h.normal) && Number.isFinite(h.t);
+    return !!h && isFiniteVec(h.point) && isFiniteVec(h.normal) && Number.isFinite(h.t) && (h.kind === undefined || h.kind === 'surface' || h.kind === 'body');
+  }
+
+  /** Turn a simulated carrier toward (steer > 0) or away from (steer < 0) the located target. */
+  private steerCarrier(run: Run, c: CarrierInst, dt: number): void {
+    if (c.steer === 0 || !this.adapter.locate) return;
+    const speed = len(c.vel);
+    if (speed < 1e-9) return;
+    let target: Vec3 | null = null;
+    try {
+      const t = this.adapter.locate({ concept: c.seek, region: { center: c.pos, radius: c.range, coneCos: -1, forward: norm(c.vel, c.lastForward) }, source: run.source, ignore: c.ignore });
+      target = t && isFiniteVec(t) ? t : null;
+    } catch {
+      run.stats.adapterErrors++;
+    }
+    if (!target) return;
+    const cur = scale(c.vel, 1 / speed);
+    const want = norm(run.flatV(sub(target, c.pos)), cur);
+    const angle = Math.acos(clamp(dot(cur, want), -1, 1));
+    const axisRaw = cross(cur, want);
+    const axis = len(axisRaw) > 1e-9 ? norm(axisRaw) : (run.planeNormal ?? perpendicular(cur));
+    // Toward: close the angle, never overshoot. Away: open it, up to pointing straight away.
+    const turn = c.steer > 0 ? Math.min(angle, c.steer * dt) : -Math.min(Math.PI - angle, -c.steer * dt);
+    c.vel = run.flatV(scale(norm(rotate(cur, axis, turn), cur), speed));
   }
 
   private updateCarriers(run: Run, dt: number): void {
     const g = run.flatV(this.gravity);
     for (const c of run.carriers) {
       if (!c.alive) continue;
-      const v1 = run.flatV(addScaled(c.vel, g, c.gravityScale * dt));
-      const p1 = run.flatP(addScaled(c.pos, v1, dt));
-      let hit: Hit | null = null;
-      if (len(sub(p1, c.pos)) > 1e-12) {
-        try {
-          const h = this.adapter.probe(c.pos, p1, c.radius, run.source);
-          hit = this.validHit(h) ? h : null;
-        } catch {
-          run.stats.adapterErrors++;
+      if (c.native !== null) this.trackNative(run, c);
+      else this.simulateCarrier(run, c, dt, g);
+      // Carrier modifiers spend their energy over the carrier's life (native carriers only).
+      if (c.alive)
+        for (const m of c.mods) {
+          const spend = Math.min(m.energy, m.rate * dt);
+          m.energy -= spend;
+          run.ledger.deliver(m.target, spend, c.pos, run.t);
         }
-      }
-      if (len(v1) > 1e-9) c.lastForward = norm(v1);
-      c.vel = v1;
-      if (hit) {
-        const back = norm(hit.normal, scale(c.lastForward, -1));
-        c.pos = run.flatP(addScaled(hit.point, back, c.radius + 1e-3));
-        this.endCarrier(run, c, 'contact');
-      } else {
-        c.pos = p1;
-        if (run.t >= c.endAt - 1e-9) this.endCarrier(run, c, 'expire');
+    }
+    run.carriers = run.carriers.filter((c) => c.alive);
+  }
+
+  private simulateCarrier(run: Run, c: CarrierInst, dt: number, g: Vec3): void {
+    this.steerCarrier(run, c, dt);
+    const v0 = c.accel !== 0 ? scale(c.vel, Math.exp(c.accel * dt)) : c.vel;
+    const v1 = run.flatV(addScaled(v0, g, c.gravityScale * dt));
+    const p1 = run.flatP(addScaled(c.pos, v1, dt));
+    let hit: Hit | null = null;
+    if (len(sub(p1, c.pos)) > 1e-12) {
+      try {
+        const h = this.adapter.probe(c.pos, p1, c.radius, run.source, c.ignore);
+        hit = this.validHit(h) ? h : null;
+      } catch {
+        run.stats.adapterErrors++;
       }
     }
-    run.carriers = run.carriers.filter((c) => c.alive || c.endChildren.length > 0);
+    if (len(v1) > 1e-9) c.lastForward = norm(v1);
+    c.vel = v1;
+    if (!hit) {
+      c.pos = p1;
+    } else {
+      const back = norm(hit.normal, scale(c.lastForward, -1));
+      const at = run.flatP(addScaled(hit.point, back, c.radius + 1e-3));
+      const kind = this.contactKind(c, hit);
+      this.fireContact(run, c, { pos: at, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal, ...(hit.id !== undefined ? { subject: hit.id } : {}) });
+      if (kind === 'pierce') {
+        c.piercesLeft--;
+        if (hit.id !== undefined) c.ignore.push(hit.id);
+        c.pos = p1;
+      } else if (kind === 'bounce') {
+        c.bouncesLeft--;
+        c.vel = run.flatV(scale(addScaled(c.vel, back, -2 * dot(c.vel, back)), c.restitution));
+        if (len(c.vel) > 1e-9) c.lastForward = norm(c.vel);
+        c.pos = at;
+      } else {
+        c.pos = at;
+        return this.endCarrier(run, c, 'contact', hit.id);
+      }
+      this.emit(run, { type: 'carrier-contact', spell: c.spell, pos: at, detail: kind });
+    }
+    if (run.t >= c.endAt - 1e-9) this.endCarrier(run, c, 'expire');
+  }
+
+  /** Native carriers: the world reports where the carrier went and what it struck; the Performer decides what each contact means. */
+  private trackNative(run: Run, c: CarrierInst): void {
+    let state: CarrierState | null = null;
+    try {
+      state = this.adapter.trackCarrier?.(c.native!) ?? null;
+    } catch {
+      run.stats.adapterErrors++;
+    }
+    if (!state || !isFiniteVec(state.pos) || !isFiniteVec(state.vel)) return this.endCarrier(run, c, 'contact');
+    c.pos = run.flatP(state.pos);
+    c.vel = run.flatV(state.vel);
+    if (len(c.vel) > 1e-9) c.lastForward = norm(c.vel);
+    for (const hit of Array.isArray(state.contacts) ? state.contacts : []) {
+      if (!this.validHit(hit)) continue;
+      const kind = this.contactKind(c, hit);
+      const at = run.flatP(hit.point);
+      this.fireContact(run, c, { pos: at, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal, ...(hit.id !== undefined ? { subject: hit.id } : {}) });
+      if (kind === 'end') {
+        c.pos = at;
+        return this.endCarrier(run, c, 'contact', hit.id);
+      }
+      if (kind === 'pierce') {
+        c.piercesLeft--;
+        if (hit.id !== undefined) c.ignore.push(hit.id);
+      } else c.bouncesLeft--;
+      this.emit(run, { type: 'carrier-contact', spell: c.spell, pos: at, detail: kind });
+    }
+    if (state.stopped) return this.endCarrier(run, c, 'contact');
+    if (run.t >= c.endAt - 1e-9) this.endCarrier(run, c, 'expire');
   }
 
   // ---- react -----------------------------------------------------------------------------
@@ -739,6 +954,7 @@ export class Performer {
         concept: r.sense.target,
         region: { center: frame.pos, radius: r.node.radius, coneCos: r.node.coneCos, forward: frame.forward },
         source: run.source,
+        ...(frame.subject !== undefined ? { subject: frame.subject } : {}),
       });
     } catch {
       run.stats.adapterErrors++;
@@ -859,7 +1075,7 @@ export class Performer {
     for (const r of run.reacts) run.ledger.dissipate(reason, r.remaining);
     for (const p of run.queue) run.ledger.dissipate(reason, p.energy);
     for (const j of run.joins.values()) run.ledger.dissipate(reason, j.raw * j.scale);
-    for (const c of run.carriers) if (c.alive) for (const e of c.endChildren) run.ledger.dissipate(reason, e.energy);
+    for (const c of run.carriers) if (c.alive) for (const e of [...c.endChildren, ...c.expireChildren, ...c.contactChildren, ...c.mods]) run.ledger.dissipate(reason, e.energy);
     run.modifiers = [];
     run.emitters = [];
     run.reacts = [];
@@ -868,6 +1084,10 @@ export class Performer {
     for (const c of run.carriers) {
       c.alive = false;
       c.endChildren = [];
+      c.expireChildren = [];
+      c.contactChildren = [];
+      c.mods = [];
+      this.release(run, c);
     }
     run.carriers = [];
     run.cancelled = true;

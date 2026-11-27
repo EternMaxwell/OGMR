@@ -1,11 +1,11 @@
 {
  "about": "canonicalJson(value) and sha256 of its UTF-8 bytes (§2.1)",
  "formats": {
-  "magic": "ogmr/0.2",
-  "lexicon": "ogmr-lexicon/0.2",
+  "magic": "ogmr/0.3",
+  "lexicon": "ogmr-lexicon/0.3",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.2",
-  "tokens": "ogmr-tokens/0.2"
+  "tensor": "ogmr-tensor/0.3",
+  "tokens": "ogmr-tokens/0.3"
  },
  "registry": {
   "lexicons": [

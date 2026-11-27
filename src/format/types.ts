@@ -3,7 +3,7 @@
  * codecs are deterministic views of exactly these structures.
  */
 import type { Vec3 } from '../util/vec.ts';
-import type { FORMAT, LEXICON_FORMAT, BRIDGE_FORMAT } from './spec.ts';
+import type { FORMAT, LEXICON_FORMAT, BRIDGE_FORMAT, When } from './spec.ts';
 
 // ---- Lexicons ------------------------------------------------------------------------------
 
@@ -163,7 +163,7 @@ export interface MacroCall {
   args?: Record<string, number | ConceptRef | Binding>;
   share?: number | Binding;
   onset?: number | Binding;
-  when?: 'start' | 'end';
+  when?: When;
 }
 
 export interface Bridge {
@@ -188,8 +188,12 @@ interface NodeBase {
   share: number;
   /** Delay in seconds between activation and effect. */
   onset: number;
-  /** Only meaningful under a carrier: activate at spawn ('start', moving frame) or at its end. */
-  when: 'start' | 'end';
+  /**
+   * Only meaningful under a carrier: activate at spawn in the moving frame ('start'), when the
+   * carrier ends however it ends ('end'), at every contact ('contact'), or only if the carrier
+   * expires without ending on a contact ('expire').
+   */
+  when: When;
 }
 
 export interface EmitNode extends NodeBase {
@@ -200,6 +204,8 @@ export interface EmitNode extends NodeBase {
   falloff: number;
   /** Direction mix weights: [radial, forward, vortex], each in [-1,1]. */
   dir: [number, number, number];
+  /** Ratio of the final to the initial radius over a continuous emission (1 = constant). */
+  growth: number;
   channels: Channel[];
 }
 
@@ -222,6 +228,22 @@ export interface CarrierNode extends NodeBase {
   count: number;
   gravityScale: number;
   bodyRadius: number;
+  /** Reflections off surfaces before a surface contact ends the carrier. */
+  bounces: number;
+  /** Fraction of speed kept by a reflection. */
+  restitution: number;
+  /** Bodies passed through before a body contact ends the carrier. */
+  pierce: number;
+  /** Speed growth rate per second: speed x exp(accel x dt). */
+  accel: number;
+  /** Turn rate in rad/s toward (positive) or away from (negative) the located `seek` target. */
+  steer: number;
+  /** Search radius for the steering target, in metres. */
+  range: number;
+  /** Concept the world locates for steering; null means the caster (the cast source). */
+  seek: ConceptRef | null;
+  /** Carrier modifiers: modifier concepts applied to the carrier itself (realised by native-carrier worlds). */
+  modifiers: Channel[];
   children: SpellNode[];
 }
 

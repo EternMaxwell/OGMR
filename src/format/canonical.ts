@@ -6,8 +6,8 @@ import { canonicalJson, contentHash } from '../util/hash.ts';
 import { r12 } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
 import { capWeights, projectMagic } from './magic.ts';
-import { INSTANT, PRUNE_EPS, ROLES } from './spec.ts';
-import type { Magic, Spell, SpellNode } from './types.ts';
+import { INSTANT, PRUNE_EPS, ROLES, WHENS } from './spec.ts';
+import type { Channel, Magic, Spell, SpellNode } from './types.ts';
 
 function pruneNode(n: SpellNode, alive: (j: number) => boolean): SpellNode | null {
   if (n.share < PRUNE_EPS) return null;
@@ -20,11 +20,16 @@ function pruneNode(n: SpellNode, alive: (j: number) => boolean): SpellNode | nul
       const channels = n.channels.filter((c) => c.weight >= PRUNE_EPS && Math.abs(c.value) >= PRUNE_EPS);
       return channels.length && n.duration >= INSTANT ? { ...n, channels } : null;
     }
-    case 'carrier':
-    case 'react': {
-      if (n.role === 'react' && n.trigger === 'sense' && n.sensor === null) return null;
+    case 'carrier': {
+      // A carrier lives on through its children or its carrier modifiers.
       const children = n.children.map((c) => pruneNode(c, alive)).filter((c): c is SpellNode => c !== null);
-      return children.length ? ({ ...n, children } as SpellNode) : null;
+      const modifiers = n.modifiers.filter((c) => c.weight >= PRUNE_EPS && Math.abs(c.value) >= PRUNE_EPS);
+      return children.length || modifiers.length ? { ...n, children, modifiers } : null;
+    }
+    case 'react': {
+      if (n.trigger === 'sense' && n.sensor === null) return null;
+      const children = n.children.map((c) => pruneNode(c, alive)).filter((c): c is SpellNode => c !== null);
+      return children.length ? { ...n, children } : null;
     }
     case 'relay': {
       const targets = n.targets.filter((t) => t.weight >= PRUNE_EPS && alive(t.spell));
@@ -38,24 +43,21 @@ const roleIndex = (n: SpellNode): number => ROLES.indexOf(n.role);
 function compareNodes(a: SpellNode, b: SpellNode): number {
   return (
     roleIndex(a) - roleIndex(b) ||
-    (a.when === b.when ? 0 : a.when === 'start' ? -1 : 1) ||
+    WHENS.indexOf(a.when) - WHENS.indexOf(b.when) ||
     a.onset - b.onset ||
     b.share - a.share ||
     (canonicalJson(a) < canonicalJson(b) ? -1 : canonicalJson(a) > canonicalJson(b) ? 1 : 0)
   );
 }
 
+/** Channels are a set: order by concept identity (not weight) so slots align concept-to-concept
+ * across spells and the order never flips on numeric noise. */
+const byConcept = (cs: Channel[]): Channel[] => [...cs].sort((a, b) => (a.concept < b.concept ? -1 : a.concept > b.concept ? 1 : a.value - b.value));
+
 function sortNode(n: SpellNode): SpellNode {
-  if (n.role === 'carrier' || n.role === 'react') {
-    const children = n.children.map(sortNode).sort(compareNodes);
-    return { ...n, children } as SpellNode;
-  }
-  if (n.role === 'emit' || n.role === 'modify') {
-    // Channels are a set: order by concept identity (not weight) so slots align concept-to-concept
-    // across spells and the order never flips on numeric noise.
-    const channels = [...n.channels].sort((a, b) => (a.concept < b.concept ? -1 : a.concept > b.concept ? 1 : a.value - b.value));
-    return { ...n, channels } as SpellNode;
-  }
+  if (n.role === 'carrier') return { ...n, modifiers: byConcept(n.modifiers), children: n.children.map(sortNode).sort(compareNodes) };
+  if (n.role === 'react') return { ...n, children: n.children.map(sortNode).sort(compareNodes) };
+  if (n.role === 'emit' || n.role === 'modify') return { ...n, channels: byConcept(n.channels) } as SpellNode;
   return n;
 }
 
