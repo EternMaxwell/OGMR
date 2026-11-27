@@ -18,14 +18,15 @@ A mechanics-coverage study: every spell of Noita (422 spells in 8 types) mapped 
 - a multicast draws several spells that fire together;
 - a trigger makes the following spells its payload, fired where it hits.
 
-**OGMR.** OGMR has no deck. Magic is a bounded **tree** per spell, composed into a **DAG** of up to
-8 spells. One cast of a Noita wand therefore maps to an OGMR magic in one of three ways:
+**OGMR.** OGMR has no deck. A spell is a bounded **tree**, and a magic wires spells into a **DAG**
+with no limit of its own (since `ogmr/0.5`; before that it held at most 8 spells). One cast of a
+Noita wand therefore maps to an OGMR magic in one of three ways:
 
 | One Noita spell | OGMR | Example |
 |---|---|---|
 | a projectile | a carrier node with burst and trail children | Spark Bolt |
 | a modifier | carrier parameters, or extra children | Bounce, Fire Trail |
-| a trigger and its payload | a carrier plus a *separate spell* fed by a relay on contact | Spark Bolt With Trigger |
+| a trigger and its payload | a carrier plus a *separate spell*, linked from a relay port that fires on contact | Spark Bolt With Trigger |
 | a multicast | sibling spells cast together | Double Spell |
 | Divide By N | carrier count (the energy splits by itself) | Divide By 4 |
 | a copy spell (Alpha, Tau, …) | nothing: the wand compiler resolves it | Alpha |
@@ -53,13 +54,17 @@ and copy and random cards are resolved at compile time.
 | OGMR 0.3, any world | 167 | 99 | 46 | 52 | 30 | 24 | 4 | **266 (63.0 %)** | 81.0 % |
 | + worlds that locate targets and report struck bodies | 191 | 100 | 35 | 38 | 30 | 24 | 4 | **291 (69.0 %)** | 84.4 % |
 | + native-carrier worlds realising carrier modifiers | 231 | 100 | 33 | 0 | 30 | 24 | 4 | **331 (78.4 %)** | 93.4 % |
+| OGMR 0.5: magic without structural limits | 232 | 100 | 32 | 0 | 30 | 24 | 4 | **332 (78.7 %)** | 93.4 % |
 
-At the last level **no spell is inexpressible**. The 33 that remain approximate are the
-deliberate design choices:
+At the last level **no spell is inexpressible**. The 32 that remain approximate are deliberate
+design choices:
 - **Randomness.** The Performer is deterministic, so random spreads, crit chances and chaotic paths
   become fixed spreads or expected values. Hosts can still randomise at compile time.
 - **Non-spherical areas.** Beams, barriers and rings are built from narrow cones or spheres.
-- **The 8-spell cap** of one magic (Myriad Spell).
+
+Until `ogmr/0.5` a third reason applied: one magic held at most 8 spells, so Myriad Spell (cast
+everything at once) was approximate. A magic now has no structural limit, and a multicast of any size
+is sibling spells.
 
 **Faithful coverage by type**, from OGMR 0.2 to the last level:
 

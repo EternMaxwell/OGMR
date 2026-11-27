@@ -1,11 +1,11 @@
 {
  "about": "canonicalizeMagic(input) and magicHash (§6)",
  "formats": {
-  "magic": "ogmr/0.4",
+  "magic": "ogmr/0.5",
   "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.4",
-  "tokens": "ogmr-tokens/0.4"
+  "tensor": "ogmr-tensor/0.5",
+  "tokens": "ogmr-tokens/0.5"
  },
  "registry": {
   "lexicons": [
@@ -22,7 +22,7 @@
   {
    "name": "firebolt",
    "input": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -166,10 +166,11 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
    "canonical": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -313,14 +314,15 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
-   "hash": "f6a0d0f4c515a9fff76d0f2e2b7ef6f14bbac7535c331083d931900f9d1e95ae"
+   "hash": "6993eb4fa952641fc1790c899c3f58103fa6a4b0c2ed87cf75de2258050c1bbc"
   },
   {
    "name": "ward",
    "input": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -371,10 +373,11 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
    "canonical": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -425,14 +428,15 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
-   "hash": "2484680d112a08739386b4a8b02c4d6b4faae67e14c0527b5bbebb73b777c802"
+   "hash": "806f017199f6a8a1a6da3a06b44ee2e07165feff1434eef2dfb566390eab14af"
   },
   {
    "name": "phased",
    "input": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -529,10 +533,11 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
    "canonical": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -629,14 +634,15 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
-   "hash": "4abe7651b5a0fcf8a01f17916f201b8078d1b501ac82815a4a356bc2d11af311"
+   "hash": "9a0c6b31a7c45a0916bbb173279e5100b650c3807e60d92ec72606ea6667835d"
   },
   {
    "name": "converge",
    "input": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -673,12 +679,7 @@
          "share": 1,
          "onset": 0,
          "when": "end",
-         "targets": [
-          {
-           "spell": 2,
-           "weight": 1
-          }
-         ]
+         "port": 0
         }
        ]
       },
@@ -714,12 +715,7 @@
          "share": 1,
          "onset": 0,
          "when": "end",
-         "targets": [
-          {
-           "spell": 2,
-           "weight": 1
-          }
-         ]
+         "port": 0
         }
        ]
       },
@@ -757,11 +753,29 @@
       },
       "join": "all",
       "window": 1
+     }
+    ],
+    "links": [
+     {
+      "from": {
+       "spell": 0,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
+     },
+     {
+      "from": {
+       "spell": 1,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
      }
     ]
    },
    "canonical": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -798,12 +812,7 @@
          "share": 1,
          "onset": 0,
          "when": "end",
-         "targets": [
-          {
-           "spell": 2,
-           "weight": 1
-          }
-         ]
+         "port": 0
         }
        ]
       },
@@ -839,12 +848,7 @@
          "share": 1,
          "onset": 0,
          "when": "end",
-         "targets": [
-          {
-           "spell": 2,
-           "weight": 1
-          }
-         ]
+         "port": 0
         }
        ]
       },
@@ -883,14 +887,32 @@
       "join": "all",
       "window": 1
      }
+    ],
+    "links": [
+     {
+      "from": {
+       "spell": 0,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
+     },
+     {
+      "from": {
+       "spell": 1,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
+     }
     ]
    },
-   "hash": "7c4983113340e8b951d6da67910d3a14f20bd67c3ce6d6688e7ecba6b4badde2"
+   "hash": "842d5fec4f705a15cae0d335ffcff48d938b3f79f2dbf8e6b9c0ecf9af85cad1"
   },
   {
    "name": "convergeEach",
    "input": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -927,12 +949,7 @@
          "share": 1,
          "onset": 0,
          "when": "end",
-         "targets": [
-          {
-           "spell": 2,
-           "weight": 1
-          }
-         ]
+         "port": 0
         }
        ]
       },
@@ -968,12 +985,7 @@
          "share": 1,
          "onset": 0,
          "when": "end",
-         "targets": [
-          {
-           "spell": 2,
-           "weight": 1
-          }
-         ]
+         "port": 0
         }
        ]
       },
@@ -1011,11 +1023,29 @@
       },
       "join": "each",
       "window": 1
+     }
+    ],
+    "links": [
+     {
+      "from": {
+       "spell": 0,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
+     },
+     {
+      "from": {
+       "spell": 1,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
      }
     ]
    },
    "canonical": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -1052,12 +1082,7 @@
          "share": 1,
          "onset": 0,
          "when": "end",
-         "targets": [
-          {
-           "spell": 2,
-           "weight": 1
-          }
-         ]
+         "port": 0
         }
        ]
       },
@@ -1093,12 +1118,7 @@
          "share": 1,
          "onset": 0,
          "when": "end",
-         "targets": [
-          {
-           "spell": 2,
-           "weight": 1
-          }
-         ]
+         "port": 0
         }
        ]
       },
@@ -1137,14 +1157,32 @@
       "join": "each",
       "window": 1
      }
+    ],
+    "links": [
+     {
+      "from": {
+       "spell": 0,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
+     },
+     {
+      "from": {
+       "spell": 1,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
+     }
     ]
    },
-   "hash": "4c4837fbdd39413dc2252c666002729cd10596bdaa7bbb4ff0197ad980d191ca"
+   "hash": "590cd11557ca923a3c07d9a13cf13f40678437d4172f3ff3aa9282e56cc26a9f"
   },
   {
    "name": "frostNova",
    "input": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1187,10 +1225,11 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
    "canonical": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1233,14 +1272,15 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
-   "hash": "93df898866c356afabd305c998f43317b76a92f1e0654d259c7136d5340db290"
+   "hash": "a02bb9421ef0e6a63970f92188d3f9abc0040f972f01d108c0680e3052f95c10"
   },
   {
    "name": "voxelBlast",
    "input": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "demo.voxel",
     "entry": [
      1
@@ -1308,10 +1348,11 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
    "canonical": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "demo.voxel",
     "entry": [
      1
@@ -1379,14 +1420,15 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
-   "hash": "00f2f5cf0cb624a3e1818537dc433149319a1f119195f20c499a1a13851e0c0f"
+   "hash": "f5bb89594c1cee6732a186ef90a4b9e54352670cd7a1ccf050de827e4c426f70"
   },
   {
    "name": "frostVolley",
    "input": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1406,10 +1448,11 @@
        }
       }
      }
-    ]
+    ],
+    "links": []
    },
    "canonical": {
-    "format": "ogmr/0.4",
+    "format": "ogmr/0.5",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1520,9 +1563,10 @@
       "join": "each",
       "window": 1
      }
-    ]
+    ],
+    "links": []
    },
-   "hash": "23d57b01bc0472c2c1aa2a1549c51ea3c7ee5eb3eb198b20b742050e66e188f8"
+   "hash": "d530872a233050b08f73cd4b851c6071492c10eb0c45cc203a5b8fefb3cef3ec"
   }
  ]
 }

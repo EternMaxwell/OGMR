@@ -38,6 +38,10 @@ Lexicon   (declared per use)  concepts that are instances of a closed set of kin
        └─ Magic (bounded)       a DAG of at most 8 spells, connected by Relay slots
 ```
 
+> **Corrected in [0006](0006-unbounded-magic.md):** only the spell is bounded. A magic is a graph of
+> spells with no structural limits, wired by links between relay ports, and the codecs encode one
+> spell, not a magic.
+
 The core is **concept-free**. It fixes the *grammar* of concepts, not a dictionary of them.
 
 ## 3. Lexicon rules
@@ -188,7 +192,7 @@ step function at practical sampling rates (§11). The Performer also spreads car
 function of the *real* `count`, so directions move continuously as `count` crosses an integer.
 
 - **Tensor layout.** Each spell is 21 slots × F features plus 4 per-spell features. A magic is 8 spells
-  plus 1 global. Each slot holds:
+  plus 1 global. (Since [0006](0006-unbounded-magic.md) a tensor is one spell.) Each slot holds:
   - role logits;
   - share and sink logits;
   - every parameter, as a real number mapped through sigmoid or tanh onto its range (log-scaled where

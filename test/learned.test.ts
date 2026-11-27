@@ -4,7 +4,7 @@ import { validateMagic } from '../src/format/magic.ts';
 import { Rng } from '../src/util/prng.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { encode, fit } from '../examples/learned/model.ts';
-import { randomWands, tensor, toMagic, trainAndMeasure } from '../examples/learned/train.ts';
+import { randomSpells, tensor, toMagic, trainAndMeasure } from '../examples/learned/train.ts';
 import { allScenes } from '../worlds/scenes.ts';
 import { runSafely } from './helpers.ts';
 
@@ -18,7 +18,7 @@ describe('a trained codec (PCA + autoencoder) on top of the tensor codec', () =>
     assert.ok(report.structurePreserved > 0.3, `structure preserved ${report.structurePreserved}`);
   });
 
-  it('every latent decodes to valid magic, inside the training box and far outside it', () => {
+  it('every latent decodes to a valid spell, inside the training box and far outside it', () => {
     const rng = new Rng(21);
     for (const r of [1, 5, 1e6]) {
       for (let k = 0; k < 100; k++) {
@@ -30,8 +30,8 @@ describe('a trained codec (PCA + autoencoder) on top of the tensor codec', () =>
   });
 
   it('decoded latents and latent blends run safely on all six worlds', () => {
-    const held = randomWands(6, 31);
-    const [za, zb] = [held[0]!, held[1]!].map((m) => Array.from(encode(model, tensor.encode(m))));
+    const held = randomSpells(6, 31);
+    const [za, zb] = [held[0]!, held[1]!].map((s) => Array.from(encode(model, tensor.encode(s, 'demo.wand'))));
     for (const t of [0, 0.25, 0.5, 0.75, 1]) {
       const m = toMagic(model, za!.map((v, i) => v + (zb![i]! - v) * t));
       for (const s of allScenes()) {
@@ -43,7 +43,7 @@ describe('a trained codec (PCA + autoencoder) on top of the tensor codec', () =>
   });
 
   it('training is deterministic for a seed', () => {
-    const xs = randomWands(80, 41).map((m) => tensor.encode(m));
+    const xs = randomSpells(80, 41).map((s) => tensor.encode(s, 'demo.wand'));
     const a = fit(xs, { components: 8, epochs: 5, seed: 3 }).loss;
     const b = fit(xs, { components: 8, epochs: 5, seed: 3 }).loss;
     assert.deepEqual(a, b);

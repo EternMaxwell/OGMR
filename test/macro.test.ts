@@ -17,7 +17,7 @@ const reg = makeRegistry();
 const toks = new TokenCodec(new ConceptSpace(reg, 'ogmr.physical'));
 const P = (n: string) => `ogmr.physical:${n}`;
 const F = (n: string) => `demo.frostfire:${n}`;
-const withRoot = (lexicon: string, root: unknown) => ({ format: 'ogmr/0.4', lexicon, entry: [1], spells: [{ join: 'each', window: 1, root }] });
+const withRoot = (lexicon: string, root: unknown) => ({ format: 'ogmr/0.5', lexicon, entry: [1], spells: [{ join: 'each', window: 1, root }], links: [] });
 
 /** Register a throwaway lexicon extending frostfire with the given macros; returns the errors. */
 function register(macros: unknown[]): string[] {
@@ -103,11 +103,11 @@ describe('macros expand before anything else sees the magic', () => {
   it('codecs only ever see the expansion', () => {
     const c = canonicalizeMagic(frostVolley, reg);
     assert.ok(!JSON.stringify(c).includes('"macro"'));
-    const tokens = toks.encode(c);
-    assert.deepEqual(toks.encode(toks.decode(tokens, 'demo.frostfire')), tokens, 'token stream is a fixed point');
+    const tokens = toks.encode(c.spells[0]!, c.lexicon);
+    assert.deepEqual(toks.encode(toks.decode(tokens, 'demo.frostfire'), 'demo.frostfire'), tokens, 'token stream is a fixed point');
     const codec = new TensorCodec(new ConceptSpace(reg, 'ogmr.physical'));
-    const back = codec.decode(codec.encode(c), 'demo.frostfire');
-    assert.equal(back.spells[0]!.root!.role, 'carrier');
+    const back = codec.decode(codec.encode(c.spells[0]!, c.lexicon), 'demo.frostfire');
+    assert.equal(back.root!.role, 'carrier');
   });
 
   it('a macro is part of its lexicon: changing a body changes the pinned hash', () => {

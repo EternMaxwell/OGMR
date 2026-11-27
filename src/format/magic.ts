@@ -6,8 +6,8 @@ import { canonicalJson } from '../util/hash.ts';
 import { clamp, finiteOr } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
 import { expandCall, MAX_NESTING, type CallEnv } from './macro.ts';
-import { BRANCHING, CHANNELS, FORMAT, MAGIC_SPELLS, SPELL_DEPTH, WHENS, clampParam, parentSlot, type When } from './spec.ts';
-import type { Channel, Kind, Magic, Spell, SpellNode } from './types.ts';
+import { BRANCHING, CHANNELS, FORMAT, SPELL_DEPTH, WHENS, clampParam, parentSlot, type When } from './spec.ts';
+import type { Channel, Kind, Link, Magic, RelayNode, Spell, SpellNode } from './types.ts';
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -29,8 +29,6 @@ interface Ctx {
   /** Macros callable from the magic's lexicon (null without a registry: calls are dropped). */
   macros: ReadonlySet<string> | null;
   nesting: number;
-  spellIndex: number;
-  spellCount: number;
 }
 
 function conceptOk(ctx: Ctx, ref: unknown, kinds: readonly Kind[]): ref is string {
@@ -163,19 +161,11 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
       };
     }
     case 'relay': {
-      const targets: Array<{ spell: number; weight: number }> = [];
-      for (const t of arr(x.targets)) {
-        if (!isObj(t)) continue;
-        const j = finiteOr(t.spell, -1);
-        if (!Number.isInteger(j) || j <= ctx.spellIndex || j >= ctx.spellCount) continue;
-        const w = Math.max(0, finiteOr(t.weight, 0));
-        const same = targets.find((y) => y.spell === j);
-        if (same) same.weight += w;
-        else targets.push({ spell: j, weight: w });
-      }
-      targets.sort((a, b) => a.spell - b.spell);
-      const ws = capWeights(targets.map((t) => t.weight));
-      return { role: 'relay', ...base, targets: targets.map((t, i) => ({ spell: t.spell, weight: ws[i]! })) };
+      const port = finiteOr(x.port, -1);
+      const r: RelayNode & { targets?: unknown[] } = { role: 'relay', ...base, port: Number.isInteger(port) && port >= 0 ? port : -1 };
+      // Inline targets are authoring shorthand; projectMagic turns them into links and removes them.
+      if (Array.isArray(x.targets)) r.targets = x.targets;
+      return r;
     }
     case 'macro': {
       // R8: macros expand before anything else sees the magic, then the expansion is projected.
@@ -228,7 +218,7 @@ export function checkMacroDefaults(reg: LexiconRegistry, lexId: string): string[
   const visible = new Set(reg.visible(lexId));
   const macros = new Set(reg.visibleMacros(lexId));
   const env: CallEnv = { reg, concepts: visible, macros };
-  const ctx: Ctx = { reg, visible, macros, nesting: 0, spellIndex: 0, spellCount: 1 };
+  const ctx: Ctx = { reg, visible, macros, nesting: 0 };
   for (const m of reg.get(lexId)?.macros ?? []) {
     const at = `macro '${m.name}'`;
     const ex = expandCall({ role: 'macro', macro: `${lexId}:${m.name}` }, env, errs, at);
@@ -240,26 +230,105 @@ export function checkMacroDefaults(reg: LexiconRegistry, lexId: string): string[
   return errs;
 }
 
-/** Project anything onto a structurally valid Magic. Unknown concepts are dropped when a registry is given. */
+function ctxFor(reg: LexiconRegistry | undefined, lexicon: string): Ctx {
+  const visible = reg && reg.has(lexicon) ? new Set(reg.visible(lexicon)) : reg ? new Set<string>() : null;
+  const macros = reg && reg.has(lexicon) ? new Set(reg.visibleMacros(lexicon)) : null;
+  return { reg, visible, macros, nesting: 0 };
+}
+
+/** The relay nodes of a tree in pre-order. */
+export function relaysOf(n: SpellNode | null, out: RelayNode[] = []): RelayNode[] {
+  if (!n) return out;
+  if (n.role === 'relay') out.push(n);
+  if (n.role === 'carrier' || n.role === 'react') for (const c of n.children) relaysOf(c, out);
+  return out;
+}
+
+/**
+ * Project one spell. Its relays get distinct ports: a valid port is kept the first time it appears,
+ * and every other relay takes the smallest unused number, in pre-order. Returns the inline relay
+ * targets (authoring shorthand) by port, for the magic to turn into links.
+ */
+function projectSpellIn(ctx: Ctx, input: unknown): { spell: Spell; inline: Map<number, unknown[]> } {
+  const so = isObj(input) ? input : {};
+  const root = projectNode(ctx, so.root, 0);
+  if (root) root.share = 1;
+  const relays = relaysOf(root) as Array<RelayNode & { targets?: unknown[] }>;
+  const used = new Set<number>();
+  const fresh: Array<RelayNode & { targets?: unknown[] }> = [];
+  for (const r of relays) {
+    if (r.port >= 0 && !used.has(r.port)) used.add(r.port);
+    else fresh.push(r);
+  }
+  let next = 0;
+  for (const r of fresh) {
+    while (used.has(next)) next++;
+    r.port = next;
+    used.add(next);
+  }
+  const inline = new Map<number, unknown[]>();
+  for (const r of relays) {
+    if (r.targets) inline.set(r.port, r.targets);
+    delete r.targets;
+  }
+  return { spell: { root, join: so.join === 'all' ? 'all' : 'each', window: clampParam('window', so.window) }, inline };
+}
+
+/** Project one spell on its own (the unit the codecs work on): its relays are open ports. */
+export function projectSpell(input: unknown, reg: LexiconRegistry | undefined, lexicon: string): Spell {
+  return projectSpellIn(ctxFor(reg, lexicon), input).spell;
+}
+
+/**
+ * Merge links that share a source port and a target, cap each port's weights at a total of 1, and
+ * order them by source spell, source port, target.
+ */
+export function mergeLinks(links: readonly Link[]): Link[] {
+  const byPort = new Map<string, Map<number, number>>();
+  for (const l of links) {
+    const k = `${l.from.spell}:${l.from.port}`;
+    const m = byPort.get(k) ?? new Map<number, number>();
+    m.set(l.to, (m.get(l.to) ?? 0) + l.weight);
+    byPort.set(k, m);
+  }
+  const out: Link[] = [];
+  for (const [k, m] of byPort) {
+    const [spell, port] = k.split(':').map(Number) as [number, number];
+    const tos = [...m.keys()].sort((a, b) => a - b);
+    const ws = capWeights(tos.map((t) => m.get(t)!));
+    tos.forEach((to, i) => out.push({ from: { spell, port }, to, weight: ws[i]! }));
+  }
+  return out.sort((a, b) => a.from.spell - b.from.spell || a.from.port - b.from.port || a.to - b.to);
+}
+
+/**
+ * Project anything onto a structurally valid Magic. Unknown concepts are dropped when a registry is
+ * given. There is no limit on spells or links: a link is kept when it leaves an existing port and
+ * points to a later spell.
+ */
 export function projectMagic(input: unknown, reg?: LexiconRegistry): Magic {
   const o = isObj(input) ? input : {};
   const lexicon = typeof o.lexicon === 'string' ? o.lexicon : '';
-  const visible = reg && reg.has(lexicon) ? new Set(reg.visible(lexicon)) : reg ? new Set<string>() : null;
-  const macros = reg && reg.has(lexicon) ? new Set(reg.visibleMacros(lexicon)) : null;
-  const spellsIn = arr(o.spells).slice(0, MAGIC_SPELLS);
-  const n = spellsIn.length;
-  const spells: Spell[] = spellsIn.map((s, i) => {
-    const so = isObj(s) ? s : {};
-    const ctx: Ctx = { reg, visible, macros, nesting: 0, spellIndex: i, spellCount: n };
-    const root = projectNode(ctx, so.root, 0);
-    if (root) root.share = 1;
-    return { root, join: so.join === 'all' ? 'all' : 'each', window: clampParam('window', so.window) };
-  });
+  const ctx = ctxFor(reg, lexicon);
+  const projected = arr(o.spells).map((s) => projectSpellIn(ctx, s));
+  const spells = projected.map((x) => x.spell);
+  const n = spells.length;
+  const ports = spells.map((s) => new Set(relaysOf(s.root).map((r) => r.port)));
+  const raw: Link[] = [];
+  const add = (spell: unknown, port: unknown, to: unknown, weight: unknown): void => {
+    const i = finiteOr(spell, -1);
+    const k = finiteOr(port, -1);
+    const j = finiteOr(to, -1);
+    if (!Number.isInteger(i) || i < 0 || i >= n || !ports[i]!.has(k) || !Number.isInteger(j) || j <= i || j >= n) return;
+    raw.push({ from: { spell: i, port: k }, to: j, weight: Math.max(0, finiteOr(weight, 0)) });
+  };
+  projected.forEach(({ inline }, i) => inline.forEach((ts, port) => ts.forEach((t) => isObj(t) && add(i, port, t.spell, t.weight))));
+  for (const l of arr(o.links)) if (isObj(l) && isObj(l.from)) add(l.from.spell, l.from.port, l.to, l.weight);
   const entryIn = arr(o.entry);
   const entry = capWeights(spells.map((_, i) => Math.max(0, finiteOr(entryIn[i], 0))));
   const pins: Record<string, string> = {};
   if (isObj(o.pins)) for (const [k, v] of Object.entries(o.pins)) if (typeof v === 'string') pins[k] = v;
-  return { format: FORMAT, lexicon, ...(Object.keys(pins).length ? { pins } : {}), entry, spells };
+  return { format: FORMAT, lexicon, ...(Object.keys(pins).length ? { pins } : {}), entry, spells, links: mergeLinks(raw) };
 }
 
 /** Strict authoring validation. Anything `projectMagic` would change is reported. */
@@ -271,8 +340,12 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
   if (isObj(m.pins))
     for (const [id, h] of Object.entries(m.pins)) if (reg.hash(id) !== h) errs.push(`pin mismatch for lexicon '${id}'`);
   const spells = arr(m.spells);
-  if (spells.length > MAGIC_SPELLS) errs.push(`at most ${MAGIC_SPELLS} spells`);
   if (arr(m.entry).length !== spells.length) errs.push('entry must have one weight per spell');
+  if (!Array.isArray(m.links)) errs.push('links must be an array (it may be empty)');
+  arr(m.links).forEach((l, k) => {
+    if (!isObj(l) || !isObj(l.from)) return errs.push(`links[${k}]: must be {from: {spell, port}, to, weight}`);
+    if (!(finiteOr(l.to, -1) > finiteOr(l.from.spell, Infinity))) errs.push(`links[${k}]: must point to a later spell`);
+  });
   const known = typeof m.lexicon === 'string' && reg.has(m.lexicon);
   const visible = known ? new Set(reg.visible(m.lexicon as string)) : new Set<string>();
   const macros = known ? new Set(reg.visibleMacros(m.lexicon as string)) : new Set<string>();
@@ -281,7 +354,7 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
   const env: CallEnv = { reg, concepts: visible, macros };
   const inlined = spells.map((s, i) => {
     if (!isObj(s)) return s;
-    const ctx: Ctx = { reg, visible, macros, nesting: 0, spellIndex: i, spellCount: spells.length };
+    const ctx: Ctx = { reg, visible, macros, nesting: 0 };
     return { ...s, root: inlineCalls(ctx, env, s.root, `spells[${i}].root`, 0, errs) };
   });
   const x: Obj = { ...m, spells: inlined };
@@ -292,8 +365,7 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
     for (const c of [...arr(n.channels), ...arr(n.modifiers)]) {
       if (isObj(c) && typeof c.concept === 'string' && !visible.has(c.concept)) errs.push(`${path}: concept '${c.concept}' is not visible from '${String(x.lexicon)}'`);
     }
-    if (n.role === 'relay')
-      for (const t of arr(n.targets)) if (isObj(t) && !(finiteOr(t.spell, -1) > i)) errs.push(`${path}: relay targets must point to later spells`);
+    if (n.role === 'relay' && n.targets !== undefined) errs.push(`${path}: relay targets are authoring shorthand; a strictly valid magic wires ports with links`);
     const kids = arr(n.children);
     if (kids.length > BRANCHING) errs.push(`${path}: more than ${BRANCHING} children`);
     kids.forEach((k, j) => walk(k, `${path}.children[${j}]`, depth + 1, i));

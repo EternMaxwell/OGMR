@@ -9,16 +9,16 @@
  *   runs out, or when it expires;
  * - copy cards (echo, mirror) are resolved by the compiler, not by OGMR.
  *
- * OGMR has no deck. The compiler turns one cast into a bounded DAG of spells. A projectile is a
- * carrier, its modifiers are carrier parameters and children, multicasts are sibling spells, and a
- * payload is a separate spell fed by a relay child of the trigger. One card in the wand may
+ * OGMR has no deck. The compiler turns one cast into a DAG of spells (a magic, which has no size
+ * limit). A projectile is a carrier (a bounded spell), its modifiers are carrier parameters and
+ * children, multicasts are sibling spells, and a payload is a separate spell linked from a relay
+ * port of the trigger. One card in the wand may
  * therefore become a node, a subtree or a whole sub-graph of spells: this is the point of the
  * comparison. Mana becomes the budget share.
  */
-import { carrier, ch, emit, magic, react, relay, spell } from '../../src/format/build.ts';
-import { MAGIC_SPELLS } from '../../src/format/spec.ts';
+import { carrier, ch, emit, link, magic, react, relay, spell } from '../../src/format/build.ts';
 import type { When } from '../../src/format/spec.ts';
-import type { CarrierNode, Channel, Magic, RelayNode, SpellNode } from '../../src/format/types.ts';
+import type { CarrierNode, Channel, Link, Magic, RelayNode, SpellNode } from '../../src/format/types.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
 const W = (n: string): string => `demo.wand:${n}`;
@@ -147,7 +147,7 @@ interface Unit {
 
 export interface CompileResult {
   magic: Magic;
-  /** Cards the compiler could not place (for example beyond OGMR's 8 spells or 4 children). */
+  /** Cards the compiler could not place: unknown cards, or children beyond a spell's 4 (a spell is bounded; the magic is not). */
   dropped: string[];
   /** Total mana of the cast, the budget hint. */
   mana: number;
@@ -247,9 +247,9 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
         children.push(carrier({ ...card.base, ...shot.carrier, when: 'expire', share: 0.2, speed: node.speed, duration: Math.max(0.05, node.duration - timer), children: [emit({ when: 'end', radius: card.radius ?? 1, channels: card.burst })] }));
         node.duration = timer;
       }
-      // One relay feeds every payload spell of this trigger (a relay may have several targets).
+      // One relay port feeds every payload spell of this trigger (the magic links it to each of them).
       if (inner.length) {
-        const r = relay([], { when, share: 0 });
+        const r = relay([], { when, share: 0, port: 0 });
         children.push(r);
         for (const u of inner) payloads.push({ unit: u, relay: r });
       }
@@ -262,22 +262,23 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
   const roots: Unit[] = [];
   for (let k = 0; k < spellsPerCast; k++) roots.push(...unit(freshShot()));
 
-  // Lay the units out as spells: roots first, then payloads breadth-first; relays point forward.
+  // Lay the units out as spells: roots first, then payloads breadth-first, so links point forward.
+  // A magic has no limit on spells or links: every payload of every trigger gets its own spell.
   const order: Array<{ unit: Unit; entry: number }> = roots.map((u) => ({ unit: u, entry: u.mana }));
   for (let i = 0; i < order.length; i++) for (const p of order[i]!.unit.payloads) order.push({ unit: p.unit, entry: 0 });
-  const kept = order.slice(0, MAGIC_SPELLS);
-  if (order.length > MAGIC_SPELLS) dropped.push(...order.slice(MAGIC_SPELLS).map(() => 'spell beyond 8'));
+  const kept = order;
   const index = new Map(kept.map((o, i) => [o.unit, i]));
   // Payload energy: the relay carries the payloads' share of the trigger's mana, split by their mana.
-  for (const o of kept) {
+  const links: Link[] = [];
+  kept.forEach((o, i) => {
     const relays = new Set(o.unit.payloads.map((p) => p.relay));
     for (const r of relays) {
-      const ps = o.unit.payloads.filter((p) => p.relay === r && index.has(p.unit));
+      const ps = o.unit.payloads.filter((p) => p.relay === r);
       const sum = ps.reduce((a, p) => a + p.unit.mana, 0);
-      r.targets = ps.map((p) => ({ spell: index.get(p.unit)!, weight: sum > 0 ? p.unit.mana / sum : 1 / ps.length }));
+      for (const p of ps) links.push(link(i, r.port, index.get(p.unit)!, sum > 0 ? p.unit.mana / sum : 1 / ps.length));
       r.share = Math.min(0.9, sum / (o.unit.mana + sum));
     }
-  }
+  });
   // Keep sibling shares within 1: scale the non-relay children down to make room for payloads.
   for (const o of kept) {
     const n = o.unit.node;
@@ -289,7 +290,7 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
     if (restShare > room) for (const c of rest) c.share *= room / restShare;
   }
   const total = kept.filter((o) => o.entry > 0).reduce((a, o) => a + o.entry, 0) || 1;
-  const m = magic('demo.wand', kept.map((o) => spell(o.unit.node)), kept.map((o) => o.entry / total));
+  const m = magic('demo.wand', kept.map((o) => spell(o.unit.node)), kept.map((o) => o.entry / total), links);
   return { magic: m, dropped, mana: total };
 }
 

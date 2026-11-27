@@ -2,7 +2,7 @@
  * Stress magics. Every one of them is plain OGMR data: no engine calls, no game spell IDs.
  * The physical ones are written against the root lexicon, so every world can run them.
  */
-import { call, carrier, ch, emit, magic, modify, react, relay, spell } from '../src/format/build.ts';
+import { call, carrier, ch, emit, link, magic, modify, react, relay, spell } from '../src/format/build.ts';
 import { FORMAT } from '../src/format/spec.ts';
 import type { Magic } from '../src/format/types.ts';
 
@@ -55,16 +55,20 @@ export const phased: Magic = magic('ogmr.physical', [
   ),
 ]);
 
-/** DAG: two bolts relay into one burst spell. With join 'all' it fires once, pooled, at the mean frame. */
+/**
+ * DAG: two bolts, each with a relay port at its end, linked into one burst spell. With join 'all'
+ * it fires once, pooled, at the mean frame.
+ */
 export function converge(join: 'each' | 'all' = 'all', window = 1, delayB = 0): Magic {
   return magic(
     'ogmr.physical',
     [
-      spell(carrier({ speed: 15, yaw: 0.6, duration: 0.5, gravityScale: 0, children: [relay([{ spell: 2, weight: 1 }], { when: 'end' })] })),
-      spell(carrier({ speed: 15, yaw: -0.6, duration: 0.5 + delayB, gravityScale: 0, children: [relay([{ spell: 2, weight: 1 }], { when: 'end' })] })),
+      spell(carrier({ speed: 15, yaw: 0.6, duration: 0.5, gravityScale: 0, children: [relay([], { when: 'end', port: 0 })] })),
+      spell(carrier({ speed: 15, yaw: -0.6, duration: 0.5 + delayB, gravityScale: 0, children: [relay([], { when: 'end', port: 0 })] })),
       spell(emit({ radius: 3, dir: [1, 0, 0], channels: [ch(P('kinetic'), 0.7), ch(P('heat'), 0.3)] }), { join, window }),
     ],
     [0.5, 0.5, 0],
+    [link(0, 0, 2), link(1, 0, 2)],
   );
 }
 
@@ -92,4 +96,5 @@ export const frostVolley = {
   lexicon: 'demo.frostfire',
   entry: [1],
   spells: [{ join: 'each' as const, window: 1, root: call(F('volley'), { count: 5, spread: 0.6, speed: 30, element: F('frost') }) }],
+  links: [],
 };

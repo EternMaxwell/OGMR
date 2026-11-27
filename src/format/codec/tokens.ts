@@ -15,9 +15,9 @@
  * and a concept with no counterpart is dropped. decode() is TOTAL: it parses any integer sequence.
  */
 import { clamp } from '../../util/math.ts';
-import { canonicalizeMagic } from '../canonical.ts';
-import { ANCHOR_TOKENS, BRANCHING, FORMAT, MAGIC_SPELLS, RANGES, SPELL_DEPTH, fromUnit, toUnit, type ParamName, type When } from '../spec.ts';
-import type { Channel, ConceptRef, Kind, Magic, SpellNode } from '../types.ts';
+import { canonicalizeSpell } from '../canonical.ts';
+import { ANCHOR_TOKENS, BRANCHING, RANGES, SPELL_DEPTH, fromUnit, toUnit, type ParamName, type When } from '../spec.ts';
+import type { Channel, ConceptRef, Kind, Spell, SpellNode } from '../types.ts';
 import { FIELD_KINDS, type ConceptSpace, type Field } from './descriptor.ts';
 
 /** A concept reference as written in the stream, before it is matched in the decoding lexicon. */
@@ -27,11 +27,12 @@ interface RawConcept {
   anchor: Float64Array;
 }
 
+/** Token ids. 3, 4 and 22 (once SPELL, END_SPELL and TARGET) are reserved: a stream is one spell, and wiring is the magic's. */
 export const TOK = {
-  PAD: 0, BOS: 1, EOS: 2, SPELL: 3, END_SPELL: 4,
+  PAD: 0, BOS: 1, EOS: 2,
   EMIT: 5, MODIFY: 6, CARRIER: 7, REACT: 8, RELAY: 9, END: 10,
   WHEN_START: 11, WHEN_END: 12, PERIODIC: 13, SENSE: 14, ABOVE: 15, BELOW: 16,
-  EACH: 17, ALL: 18, CHAN: 19, POS: 20, NEG: 21, TARGET: 22, NO_SENSOR: 23,
+  EACH: 17, ALL: 18, CHAN: 19, POS: 20, NEG: 21, NO_SENSOR: 23,
   CONCEPT: 24, KIND_QUANTITY: 25, KIND_MODIFIER: 26, KIND_SUBSTANCE: 27, WHEN_CONTACT: 28, WHEN_EXPIRE: 29,
 } as const;
 export const Q_BASE = 32;
@@ -39,9 +40,7 @@ export const Q_BINS = 256;
 /** Root-basis index tokens: a root lexicon may have at most MAX_ROOT energetic concepts. */
 export const R_BASE = Q_BASE + Q_BINS;
 export const MAX_ROOT = 64;
-/** Relay offsets 1..MAGIC_SPELLS-1. */
-export const T_BASE = R_BASE + MAX_ROOT;
-export const VOCAB_SIZE = T_BASE + MAGIC_SPELLS - 1;
+export const VOCAB_SIZE = R_BASE + MAX_ROOT;
 
 const ROLE_TOK = { emit: TOK.EMIT, modify: TOK.MODIFY, carrier: TOK.CARRIER, react: TOK.REACT, relay: TOK.RELAY } as const;
 const TOK_ROLE = new Map<number, SpellNode['role']>(Object.entries(ROLE_TOK).map(([r, t]): [number, SpellNode['role']] => [t, r as SpellNode['role']]));
@@ -99,11 +98,11 @@ export class TokenCodec {
     return out;
   }
 
-  encode(input: Magic): number[] {
-    const reg = this.space.reg;
-    const m = canonicalizeMagic(input, reg);
-    const out: number[] = [TOK.BOS];
-    const node = (n: SpellNode, i: number): void => {
+  /** Encode one spell, written against `lexicon`. Its relays are written as open ports. */
+  encode(input: Spell, lexicon: string): number[] {
+    const sp = canonicalizeSpell(input, this.space.reg, lexicon);
+    const out: number[] = [TOK.BOS, sp.join === 'all' ? TOK.ALL : TOK.EACH, qp('window', sp.window)];
+    const node = (n: SpellNode): void => {
       out.push(ROLE_TOK[n.role], WHEN_TOK[n.when], q(n.share), qp('onset', n.onset));
       switch (n.role) {
         case 'emit':
@@ -119,30 +118,25 @@ export class TokenCodec {
             qp('bounces', n.bounces), qp('restitution', n.restitution), qp('pierce', n.pierce), qp('accel', n.accel), qp('steer', n.steer), qp('range', n.range), qp('fan', n.fan),
             ...(n.seek ? this.concept(n.seek) : [TOK.NO_SENSOR]));
           for (const c of n.modifiers) out.push(TOK.CHAN, ...this.concept(c.concept), qp('strength', c.value), q(c.weight));
-          n.children.forEach((c) => node(c, i));
+          n.children.forEach((c) => node(c));
           break;
         case 'react':
           out.push(qp('duration', n.duration), n.trigger === 'sense' ? TOK.SENSE : TOK.PERIODIC, ...(n.sensor ? this.concept(n.sensor) : [TOK.NO_SENSOR]), n.polarity > 0 ? TOK.ABOVE : TOK.BELOW,
             qp('threshold', n.threshold), qp('cooldown', n.cooldown), qp('perFire', n.perFire), qp('radius', n.radius), qp('coneCos', n.coneCos), qp('sweep', n.sweep));
-          n.children.forEach((c) => node(c, i));
+          n.children.forEach((c) => node(c));
           break;
         case 'relay':
-          for (const t of n.targets) out.push(TOK.TARGET, T_BASE + (t.spell - i - 1), q(t.weight));
-          break;
+          break; // a port
       }
       out.push(TOK.END);
     };
-    m.spells.forEach((s, i) => {
-      out.push(TOK.SPELL, q(m.entry[i] ?? 0), s.join === 'all' ? TOK.ALL : TOK.EACH, qp('window', s.window));
-      if (s.root) node(s.root, i);
-      out.push(TOK.END_SPELL);
-    });
+    if (sp.root) node(sp.root);
     out.push(TOK.EOS);
     return out;
   }
 
-  /** Decode any integer sequence into valid magic written against `lexicon` (any lexicon of the root family). */
-  decode(tokens: readonly number[], lexicon: string): Magic {
+  /** Decode any integer sequence into a valid spell written against `lexicon` (any lexicon of the root family). */
+  decode(tokens: readonly number[], lexicon: string): Spell {
     const space = this.space;
     let pos = 0;
     const peek = (): number | undefined => tokens[pos];
@@ -178,7 +172,7 @@ export class TokenCodec {
     };
     const isRole = (t: number | undefined): boolean => t !== undefined && TOK_ROLE.has(t);
 
-    const parseNode = (depth: number, i: number): Record<string, unknown> | null => {
+    const parseNode = (depth: number): Record<string, unknown> | null => {
       const role = TOK_ROLE.get(take()!)!;
       let when: When = 'start';
       const wt = peek();
@@ -187,7 +181,7 @@ export class TokenCodec {
       const kids = (): unknown[] => {
         const out: unknown[] = [];
         while (isRole(peek())) {
-          const c = parseNode(depth + 1, i);
+          const c = parseNode(depth + 1);
           if (c && depth + 1 < SPELL_DEPTH && out.length < BRANCHING) out.push(c);
         }
         return out;
@@ -244,42 +238,22 @@ export class TokenCodec {
           n.children = kids();
           break;
         }
-        case 'relay': {
-          const targets: Array<{ spell: number; weight: number }> = [];
-          while (peek() === TOK.TARGET) {
-            pos++;
-            const t = peek();
-            if (t !== undefined && t >= T_BASE && t < VOCAB_SIZE) {
-              pos++;
-              targets.push({ spell: i + 1 + (t - T_BASE), weight: readQ(0) });
-            }
-          }
-          n.targets = targets;
-          break;
-        }
+        case 'relay':
+          break; // a port; the canonicaliser numbers it
       }
       // Skip anything unexpected up to this node's END (or a token that clearly belongs elsewhere).
-      while (pos < tokens.length && peek() !== TOK.END && peek() !== TOK.END_SPELL && peek() !== TOK.SPELL && peek() !== TOK.EOS && !isRole(peek())) pos++;
+      while (pos < tokens.length && peek() !== TOK.END && peek() !== TOK.EOS && !isRole(peek())) pos++;
       if (peek() === TOK.END) pos++;
       return n;
     };
 
-    const spells: unknown[] = [];
-    const entry: number[] = [];
-    while (pos < tokens.length && spells.length < MAGIC_SPELLS) {
-      const t = take();
-      if (t === TOK.EOS) break;
-      if (t !== TOK.SPELL) continue;
-      const i = spells.length;
-      entry.push(readQ(0));
-      let join = 'each';
-      if (peek() === TOK.ALL || peek() === TOK.EACH) join = take() === TOK.ALL ? 'all' : 'each';
-      const window = readP('window', 1);
-      const root = isRole(peek()) ? parseNode(0, i) : null;
-      while (pos < tokens.length && peek() !== TOK.END_SPELL && peek() !== TOK.SPELL && peek() !== TOK.EOS) pos++;
-      if (peek() === TOK.END_SPELL) pos++;
-      spells.push({ root, join, window });
-    }
-    return canonicalizeMagic({ format: FORMAT, lexicon, entry, spells }, space.reg);
+    // A spell: optional BOS, join, window, then the first node found is the root. The rest is ignored.
+    if (peek() === TOK.BOS) pos++;
+    let join = 'each';
+    if (peek() === TOK.ALL || peek() === TOK.EACH) join = take() === TOK.ALL ? 'all' : 'each';
+    const window = readP('window', 1);
+    while (pos < tokens.length && !isRole(peek()) && peek() !== TOK.EOS) pos++;
+    const root = isRole(peek()) ? parseNode(0) : null;
+    return canonicalizeSpell({ root, join, window }, space.reg, lexicon);
   }
 }

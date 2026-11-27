@@ -28,10 +28,11 @@
  *   interact  an effect on OTHER projectiles in flight (fields, conversions, shields, arcs)
  *   motion    a payload that triggers on the carrier's own motion (moving down, slowing)
  *   target    a payload that depends on the struck target's state (crits on wet, explodes on slimy)
+ *   cap       more simultaneous spells than one magic held before ogmr/0.5 (8). Since 0.5 a magic
+ *             has no structural limit, so this gap is closed.
  * Permanent approximations (by design):
  *   random    randomness. The Performer is deterministic, so it uses fixed spreads or expected values.
  *   shape     a non-spherical area (beam, barrier, ring), built from spheres or narrow cones
- *   cap       exceeds OGMR's bounds (for example more than 8 simultaneous spells)
  *
  * A trailing "~" on a gap tag means a recognisable approximation exists without the feature.
  * For example, a trigger that would also fire on expiry, or a black hole that drills by destroying

@@ -1,11 +1,11 @@
 {
  "about": "Delivery resolution with R10 emulation enabled (§4.1-4.2) and sensing resolution (§4.3)",
  "formats": {
-  "magic": "ogmr/0.4",
+  "magic": "ogmr/0.5",
   "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.4",
-  "tokens": "ogmr-tokens/0.4"
+  "tensor": "ogmr-tensor/0.5",
+  "tokens": "ogmr-tokens/0.5"
  },
  "registry": {
   "lexicons": [

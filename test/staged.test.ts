@@ -171,8 +171,8 @@ describe('fixes found by watching', () => {
   it('token quantisation keeps every default exactly (a zero yaw stays zero)', () => {
     const toks = new TokenCodec(new ConceptSpace(reg, 'ogmr.physical'));
     const m = canonicalizeMagic(magic('ogmr.physical', [spell(carrier({ speed: 10, children: [emit({ when: 'end', channels: [ch(P('kinetic'), 1)] })] }))]), reg);
-    const back = toks.decode(toks.encode(m), 'ogmr.physical');
-    const c = back.spells[0]!.root as unknown as Record<string, number>;
+    const back = toks.decode(toks.encode(m.spells[0]!, 'ogmr.physical'), 'ogmr.physical');
+    const c = back.root as unknown as Record<string, number>;
     for (const k of ['yaw', 'pitch', 'spread', 'fan', 'gravityScale', 'accel', 'steer', 'bounces', 'pierce', 'restitution']) assert.equal(c[k], (m.spells[0]!.root as unknown as Record<string, number>)[k], k);
   });
 });

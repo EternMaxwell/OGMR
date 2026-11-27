@@ -267,10 +267,14 @@ export interface ReactNode extends NodeBase {
   children: SpellNode[];
 }
 
+/**
+ * A relay is a port: where energy leaves its spell. Wiring belongs to the magic (`Magic.links`), so a
+ * spell on its own (the unit the codecs generate) has open ports. In canonical form a spell's relays
+ * are numbered 0, 1, ... in slot order.
+ */
 export interface RelayNode extends NodeBase {
   role: 'relay';
-  /** Absolute indices of later spells in the magic (always > own index). */
-  targets: Array<{ spell: number; weight: number }>;
+  port: number;
 }
 
 export type SpellNode = EmitNode | ModifyNode | CarrierNode | ReactNode | RelayNode;
@@ -282,6 +286,19 @@ export interface Spell {
   window: number;
 }
 
+/** A wire of the magic graph: `weight` of what leaves port `from.port` of spell `from.spell` goes to spell `to`. */
+export interface Link {
+  from: { spell: number; port: number };
+  /** Always a later spell (> from.spell): the magic is acyclic by construction. */
+  to: number;
+  weight: number;
+}
+
+/**
+ * The performable magic: a graph of bounded spells. It has no structural limits of its own (any
+ * number of spells, any chain depth, any fan-in or fan-out); bounds belong to the spell, the unit the
+ * codecs generate. Runs stay finite through acyclicity, the energy quantum and runtime limits.
+ */
 export interface Magic {
   format: typeof FORMAT;
   /** Lexicon the magic is written against (concepts may come from it or its ancestors). */
@@ -291,6 +308,7 @@ export interface Magic {
   /** Share of the cast budget each spell receives at t = 0 (sum <= 1). */
   entry: number[];
   spells: Spell[];
+  links: Link[];
 }
 
 // ---- Casting -------------------------------------------------------------------------------

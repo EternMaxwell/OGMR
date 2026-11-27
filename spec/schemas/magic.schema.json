@@ -1,24 +1,40 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ogmr:schema:magic:0.3",
-  "title": "OGMR magic (ogmr/0.4)",
-  "description": "Structure of a strictly valid magic, as authored (macro calls allowed wherever a node may appear) and as canonical (never contains a macro call). Spell trees are at most 3 levels deep: node0 is a spell root, node2 cannot have children. Constraints that need a registry or sums (concept visibility and kinds, sibling share sums, channel and entry sums, relays pointing to later spells, macro argument types) are in the specification.",
+  "$id": "urn:ogmr:schema:magic:0.5",
+  "title": "OGMR magic (ogmr/0.5)",
+  "description": "Structure of a strictly valid magic, as authored (macro calls allowed wherever a node may appear) and as canonical (never contains a macro call). A magic is a graph of spells with no limits of its own: any number of spells and links. Each spell is bounded: its tree is at most 3 levels deep (node0 is a spell root, node2 cannot have children). Relays are ports; links wire a port to a later spell. Constraints that need a registry or sums (concept visibility and kinds, sibling share sums, channel, entry and per-port link sums, links leaving existing ports and pointing to later spells, macro argument types) are in the specification.",
   "type": "object",
-  "required": ["format", "lexicon", "entry", "spells"],
+  "required": ["format", "lexicon", "entry", "spells", "links"],
   "additionalProperties": false,
   "properties": {
-    "format": { "const": "ogmr/0.4" },
+    "format": { "const": "ogmr/0.5" },
     "lexicon": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
     "pins": {
       "type": "object",
       "propertyNames": { "pattern": "^[a-z][a-z0-9_.-]*$" },
       "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
     },
-    "entry": { "type": "array", "items": { "$ref": "#/$defs/unit" }, "maxItems": 8 },
-    "spells": { "type": "array", "items": { "$ref": "#/$defs/spell" }, "maxItems": 8 }
+    "entry": { "type": "array", "items": { "$ref": "#/$defs/unit" } },
+    "spells": { "type": "array", "items": { "$ref": "#/$defs/spell" } },
+    "links": { "type": "array", "items": { "$ref": "#/$defs/link" } }
   },
   "$defs": {
     "unit": { "type": "number", "minimum": 0, "maximum": 1 },
+    "link": {
+      "type": "object",
+      "required": ["from", "to", "weight"],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "object",
+          "required": ["spell", "port"],
+          "additionalProperties": false,
+          "properties": { "spell": { "type": "integer", "minimum": 0 }, "port": { "type": "integer", "minimum": 0 } }
+        },
+        "to": { "type": "integer", "minimum": 1 },
+        "weight": { "$ref": "#/$defs/unit" }
+      }
+    },
     "concept": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_-]*$" },
     "onset": { "type": "number", "minimum": 0, "maximum": 10 },
     "duration": { "type": "number", "minimum": 0, "maximum": 60 },
@@ -98,18 +114,10 @@
     "relay": {
       "type": "object",
       "allOf": [{ "$ref": "#/$defs/base" }],
-      "required": ["targets"],
+      "required": ["port"],
       "properties": {
         "role": { "const": "relay" }, "share": true, "onset": true, "when": true,
-        "targets": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["spell", "weight"],
-            "additionalProperties": false,
-            "properties": { "spell": { "type": "integer", "minimum": 1, "maximum": 7 }, "weight": { "$ref": "#/$defs/unit" } }
-          }
-        }
+        "port": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false
     },

@@ -8,19 +8,20 @@ import { firebolt, phased, ward } from '../fixtures/spells.ts';
 import { idealScene } from '../worlds/scenes.ts';
 import { behaviour, l2, runSafely } from './helpers.ts';
 import type { Magic } from '../src/format/types.ts';
+import { single } from '../src/format/compose.ts';
 
 const reg = makeRegistry();
 const codec = new TensorCodec(new ConceptSpace(reg, 'ogmr.physical'));
 
 /** Largest behavioural jump along lerp(encode(a), encode(b)) sampled at `steps` intervals, in the contact-free world. */
 function maxJump(a: Magic, b: Magic, steps: number, gates: boolean): number {
-  const xa = codec.encode(a);
-  const xb = codec.encode(b);
+  const xa = codec.encode(a.spells[0]!, a.lexicon);
+  const xb = codec.encode(b.spells[0]!, b.lexicon);
   let prev: number[] | null = null;
   let max = 0;
   for (let k = 0; k <= steps; k++) {
     const scene = idealScene(reg);
-    const d = behaviour(runSafely(scene, reg, codec.decode(lerp(xa, xb, k / steps), 'ogmr.physical', { gates })).run, scene, 100);
+    const d = behaviour(runSafely(scene, reg, single('ogmr.physical', codec.decode(lerp(xa, xb, k / steps), 'ogmr.physical', { gates }))).run, scene, 100);
     if (prev) max = Math.max(max, l2(d, prev));
     prev = d;
   }

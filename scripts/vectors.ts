@@ -103,7 +103,17 @@ export function buildVectors(): Record<string, unknown> {
     'duplicate channels merge; unsigned values become +1': { lexicon: 'ogmr.physical', entry: [1], spells: [{ root: { role: 'emit', channels: [{ concept: P('kinetic'), weight: 0.2, value: -1 }, { concept: P('kinetic'), weight: 0.3 }, { concept: P('heat'), weight: 0.2, value: -1 }] } }] },
     'soft channel cap': { lexicon: 'ogmr.physical', entry: [1], spells: [{ root: { role: 'emit', channels: [P('heat'), P('kinetic'), P('cohesion'), P('radiance')].map((concept, i) => ({ concept, weight: [0.4, 0.3, 0.2, 0.1][i], value: 1 })) } }] },
     'children beyond depth 3 and branching 4 are dropped': { lexicon: 'ogmr.physical', entry: [1], spells: [{ root: { role: 'carrier', children: [{ role: 'carrier', children: [{ role: 'carrier', children: [{ role: 'emit', channels: [{ concept: P('heat'), weight: 1 }] }] }] }, ...Array.from({ length: 5 }, (_, k) => ({ role: 'emit', share: 0.1 * (k + 1), channels: [{ concept: P('heat'), weight: 1 }] }))] } }] },
-    'relays must point forward': { lexicon: 'ogmr.physical', entry: [1, 0], spells: [{ root: { role: 'relay', targets: [{ spell: 0, weight: 1 }, { spell: 1, weight: 0.5 }, { spell: 1, weight: 0.25 }, { spell: 9, weight: 1 }] } }, { root: { role: 'emit', channels: [{ concept: P('heat'), weight: 1 }] } }] },
+    'inline relay targets become links; links must point forward': { lexicon: 'ogmr.physical', entry: [1, 0], spells: [{ root: { role: 'relay', targets: [{ spell: 0, weight: 1 }, { spell: 1, weight: 0.5 }, { spell: 1, weight: 0.25 }, { spell: 9, weight: 1 }] } }, { root: { role: 'emit', channels: [{ concept: P('heat'), weight: 1 }] } }] },
+    'explicit links: ports, duplicates merged, sums capped, bad links dropped': {
+      lexicon: 'ogmr.physical', entry: [1, 0, 0],
+      spells: [{ root: { role: 'carrier', children: [{ role: 'relay', port: 7 }, { role: 'relay', port: 7 }] } }, { root: { role: 'emit', channels: [{ concept: P('heat'), weight: 1 }] } }, { root: { role: 'emit', channels: [{ concept: P('kinetic'), weight: 1 }] } }],
+      links: [{ from: { spell: 0, port: 7 }, to: 1, weight: 0.6 }, { from: { spell: 0, port: 7 }, to: 1, weight: 0.3 }, { from: { spell: 0, port: 7 }, to: 2, weight: 0.4 }, { from: { spell: 0, port: 0 }, to: 2, weight: 1 }, { from: { spell: 0, port: 3 }, to: 1, weight: 1 }, { from: { spell: 1, port: 0 }, to: 0, weight: 1 }],
+    },
+    'no structural limit: a chain of 12 spells and a fan-out to 10': {
+      lexicon: 'ogmr.physical', entry: [1, ...Array.from({ length: 21 }, () => 0)],
+      spells: Array.from({ length: 22 }, (_, i) => ({ root: i < 11 ? { role: 'carrier', speed: 5, duration: 0.1, children: [{ role: 'relay', when: 'end' }] } : { role: 'emit', channels: [{ concept: P('heat'), weight: 1 }] } })),
+      links: [...Array.from({ length: 11 }, (_, i) => ({ from: { spell: i, port: 0 }, to: i + 1, weight: i < 10 ? 1 : 0.1 })), ...Array.from({ length: 10 }, (_, k) => ({ from: { spell: 10, port: 0 }, to: 12 + k, weight: 0.09 }))],
+    },
     'macro call with bad arguments': { lexicon: 'demo.frostfire', entry: [1], spells: [{ root: call(F('bolt'), { speed: 500, element: P('gravity'), colour: 3 } as never) }] },
     'macro called where it does not fit': { lexicon: 'demo.frostfire', entry: [1], spells: [{ root: { role: 'carrier', children: [call(F('volley'), {}, { when: 'end' })] } }] },
     'macro not visible from the lexicon': { lexicon: 'ogmr.physical', entry: [1], spells: [{ root: call(F('bolt')) }] },
@@ -119,15 +129,20 @@ export function buildVectors(): Record<string, unknown> {
 
   // ---- codecs -----------------------------------------------------------------------------
   const lexicons = ['ogmr.physical', 'demo.frostfire', 'demo.voxel'];
+  // The codecs' unit is the spell: one case per spell of each fixture's canonical magic.
+  const fixtureSpells = Object.entries(fixtures).flatMap(([name, input]) => {
+    const c = canonicalizeMagic(input, reg);
+    return c.spells.map((spell, i) => ({ name: c.spells.length > 1 ? `${name} (spell ${i})` : name, lexicon: c.lexicon, spell }));
+  });
   const tokenVectors = {
-    ...head('TokenCodec with root ogmr.physical (§8): encode(canonical) and decode(tokens, lexicon) under each lexicon of the family'),
+    ...head('TokenCodec with root ogmr.physical (§8): encode(spell, lexicon) and decode(tokens, lexicon) under each lexicon of the family'),
     root: 'ogmr.physical', rootHash: reg.hash('ogmr.physical'), vocabSize: VOCAB_SIZE,
-    cases: Object.entries(fixtures).map(([name, input]) => {
-      const t = tokens.encode(input as Magic);
-      return { name, lexicon: canonicalizeMagic(input, reg).lexicon, tokens: t, decoded: Object.fromEntries(lexicons.map((l) => [l, tokens.decode(t, l)])) };
+    cases: fixtureSpells.map(({ name, lexicon, spell }) => {
+      const t = tokens.encode(spell, lexicon);
+      return { name, lexicon, spell, tokens: t, decoded: Object.fromEntries(lexicons.map((l) => [l, tokens.decode(t, l)])) };
     }),
   };
-  const empty = tensor.encode(magic('ogmr.physical', []));
+  const empty = tensor.encode({ root: null, join: 'each', window: 1 }, 'ogmr.physical');
   const sparse = (x: Float64Array, from: Float64Array | null): Array<[number, number]> => {
     const out: Array<[number, number]> = [];
     x.forEach((v, i) => {
@@ -136,12 +151,12 @@ export function buildVectors(): Record<string, unknown> {
     return out;
   };
   const tensorVectors = {
-    ...head('TensorCodec with root ogmr.physical (§7): sizes, the empty magic (as [index, value] pairs that differ from 0), each fixture (pairs that differ from the empty magic), and decode(encode(m)) under each lexicon'),
-    root: 'ogmr.physical', rootHash: reg.hash('ogmr.physical'), size: tensor.size, slotSize: tensor.slotSize, spellSize: tensor.spellSize, descriptorSize: space.dim,
+    ...head('TensorCodec with root ogmr.physical (§7): sizes, the empty spell (as [index, value] pairs that differ from 0), each fixture spell (pairs that differ from the empty spell), and decode(encode(s)) under each lexicon'),
+    root: 'ogmr.physical', rootHash: reg.hash('ogmr.physical'), size: tensor.size, slotSize: tensor.slotSize, descriptorSize: space.dim,
     empty: sparse(empty, null),
-    cases: Object.entries(fixtures).map(([name, input]) => {
-      const x = tensor.encode(input as Magic);
-      return { name, encoded: sparse(x, empty), decoded: Object.fromEntries(lexicons.map((l) => [l, round(tensor.decode(x, l))])) };
+    cases: fixtureSpells.map(({ name, lexicon, spell }) => {
+      const x = tensor.encode(spell, lexicon);
+      return { name, lexicon, encoded: sparse(x, empty), decoded: Object.fromEntries(lexicons.map((l) => [l, round(tensor.decode(x, l))])) };
     }),
   };
 

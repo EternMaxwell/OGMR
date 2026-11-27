@@ -257,6 +257,7 @@ class Run implements MagicRun {
   readonly eps: number;
   readonly slotOf = new Map<SpellNode, number>();
   readonly incoming = new Map<number, Set<string>>();
+  readonly out = new Map<string, Array<{ to: number; weight: number }>>();
   readonly stats: RunStats = {
     activations: 0,
     deliveries: 0,
@@ -292,19 +293,23 @@ class Run implements MagicRun {
     this.origin = cast.origin;
     this.planeNormal = dims === 2 ? normal : null;
     this.eps = Math.max(budget * QUANTUM, 1e-12);
-    magic.spells.forEach((s, i) => {
+    magic.spells.forEach((s) => {
       const walk = (n: SpellNode, slot: number): void => {
         this.slotOf.set(n, slot);
-        if (n.role === 'relay')
-          for (const t of n.targets) {
-            const set = this.incoming.get(t.spell) ?? new Set<string>();
-            set.add(`${i}:${slot}`);
-            this.incoming.set(t.spell, set);
-          }
         if (n.role === 'carrier' || n.role === 'react') n.children.forEach((c, k) => walk(c, childSlot(slot, k)));
       };
       if (s.root) walk(s.root, 0);
     });
+    // The magic's wiring: what leaves each port, and the edges into each spell (for 'all' joins).
+    for (const l of magic.links) {
+      const key = `${l.from.spell}:${l.from.port}`;
+      const out = this.out.get(key) ?? [];
+      out.push({ to: l.to, weight: l.weight });
+      this.out.set(key, out);
+      const set = this.incoming.get(l.to) ?? new Set<string>();
+      set.add(key);
+      this.incoming.set(l.to, set);
+    }
   }
 
   flatV(v: Vec3): Vec3 {
@@ -1110,12 +1115,13 @@ export class Performer {
 
   // ---- relays and joins ------------------------------------------------------------------
 
+  /** A relay sends its energy along the magic's links from its port; what no link takes dissipates. */
   private relay(run: Run, p: Pending, node: RelayNode, frame: Frame): void {
-    const key = `${p.spell}:${run.slotOf.get(node) ?? -1}`;
+    const key = `${p.spell}:${node.port}`;
     let used = 0;
-    for (const t of node.targets) {
+    for (const t of run.out.get(key) ?? []) {
       used += t.weight;
-      this.arrive(run, t.spell, key, frame, p.energy * t.weight);
+      this.arrive(run, t.to, key, frame, p.energy * t.weight);
     }
     run.ledger.dissipate('relay-sink', p.energy * (1 - used));
   }

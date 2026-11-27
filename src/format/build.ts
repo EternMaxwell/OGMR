@@ -1,6 +1,6 @@
 /** Small authoring helpers that fill spec defaults. Output still goes through projection. */
 import { FORMAT } from './spec.ts';
-import type { Binding, CarrierNode, Channel, ConceptRef, EmitNode, MacroCall, Magic, ModifyNode, ReactNode, RelayNode, Spell, SpellNode } from './types.ts';
+import type { Binding, CarrierNode, Channel, ConceptRef, EmitNode, Link, MacroCall, Magic, ModifyNode, ReactNode, RelayNode, Spell, SpellNode } from './types.ts';
 
 type Opt<T, K extends keyof T> = Partial<Omit<T, 'role'>> & Pick<T, K>;
 
@@ -23,17 +23,24 @@ export const react = (o: Opt<ReactNode, 'children'>): ReactNode => ({
   role: 'react', share: 1, onset: 0, when: 'start', duration: 1, trigger: 'periodic', sensor: null, polarity: 1, threshold: 1, cooldown: 1, perFire: 1, sweep: 0, radius: 1, coneCos: -1, ...o,
 });
 
-export const relay = (targets: RelayNode['targets'], o: Partial<Omit<RelayNode, 'role' | 'targets'>> = {}): RelayNode => ({
-  role: 'relay', share: 1, onset: 0, when: 'start', targets, ...o,
-});
+/**
+ * A relay port. `targets` is authoring shorthand: projection turns it into magic links from this port
+ * (to later spells, any number of them). A port without targets stays open for the magic to wire.
+ */
+export const relay = (targets: Array<{ spell: number; weight: number }> = [], o: Partial<Omit<RelayNode, 'role'>> = {}): RelayNode =>
+  ({ role: 'relay', share: 1, onset: 0, when: 'start', port: -1, ...o, ...(targets.length ? { targets } : {}) }) as RelayNode;
+
+/** A link of the magic graph (see `Magic.links`). */
+export const link = (from: number, port: number, to: number, weight = 1): Link => ({ from: { spell: from, port }, to, weight });
 
 export const spell = (root: SpellNode | null, o: Partial<Omit<Spell, 'root'>> = {}): Spell => ({ root, join: 'each', window: 1, ...o });
 
-export const magic = (lexicon: string, spells: Spell[], entry?: number[]): Magic => ({
+export const magic = (lexicon: string, spells: Spell[], entry?: number[], links: Link[] = []): Magic => ({
   format: FORMAT,
   lexicon,
   entry: entry ?? spells.map((_, i) => (i === 0 ? 1 : 0)),
   spells,
+  links,
 });
 
 /** A macro call (R8). Projection expands it; `args` are literals in a magic, Bindings inside a macro body. */

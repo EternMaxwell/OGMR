@@ -1,15 +1,16 @@
 # OGMR — Open Game Magic Representation
 
-**Specification, edition 3** · covers `ogmr/0.4` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
-`ogmr-tensor/0.4` and `ogmr-tokens/0.4` · status: draft for review (2026-11-27)
+**Specification, edition 4** · covers `ogmr/0.5` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
+`ogmr-tensor/0.5` and `ogmr-tokens/0.5` · status: draft for review (2026-11-27)
 
 OGMR defines two things:
 
 1. **The format.** It is made of:
    - lexicons, in which each use declares its concepts and macros under fixed rules;
-   - magic: bounded spell trees composed into a bounded DAG;
+   - spells: bounded trees of nodes, the unit generative models work on;
+   - magic: spells wired into a graph that has no structural limits of its own;
    - a projection and a canonical form;
-   - two codecs for generative models, one tensor and one token.
+   - two codecs for generative models, one tensor and one token, each encoding one spell.
 2. **The Performer.** One engine-independent runtime that performs any valid magic against any
    world through a small Adapter port.
 
@@ -321,15 +322,31 @@ Each concept reports a mode:
 
 ### 5.1 Structure
 
+There are two layers, and only the lower one is bounded.
+
+- **A spell** is a bounded tree of nodes: at most 3 levels, at most 4 children per node, 21 slots,
+  3 channels per node. The spell is the unit the codecs encode and generative models produce (§7, §8).
+- **A magic** is the performable whole: spells wired into a directed acyclic graph. It has no
+  structural limits: any number of spells, chains of any depth, any number of links into or out of
+  a spell. It is composed (by authors, hosts, compilers or the operators of §5.5), never generated
+  by a codec. A run stays finite through acyclicity, the energy quantum and the runtime limits
+  (§9.11), never through limits on structure.
+
 A magic is a JSON object matching `schemas/magic.schema.json`:
 
 ```
-{ format: "ogmr/0.4", lexicon, pins?: {lexiconId: hash}, entry: [w], spells: [spell] }   at most 8 spells
+{ format: "ogmr/0.5", lexicon, pins?: {lexiconId: hash}, entry: [w], spells: [spell], links: [link] }
 spell = { root: node | null, join: "each" | "all", window }
+link  = { from: { spell, port }, to, weight }      to > from.spell
 ```
 
-**Spells and entry.** `entry[i]` is spell *i*'s share of the cast budget; the remainder of the
-budget dissipates.
+**Entry.** `entry[i]` is spell *i*'s share of the cast budget; the remainder of the budget
+dissipates.
+
+**Ports and links.** A relay node is a **port**, numbered within its spell. A link sends `weight` of
+what leaves port `from.port` of spell `from.spell` to spell `to`, which is always a later spell, so
+the graph is acyclic by construction. A port's link weights sum to at most 1; the remainder
+dissipates (`relay-sink`). A spell on its own has open ports: wiring belongs to the magic.
 
 **Nodes.** Every node has `share`, `onset` and `when`, plus fields that depend on its role. `when`
 is one of `start`, `end`, `contact` and `expire`; it matters only under a carrier (§9.7).
@@ -340,10 +357,10 @@ is one of `start`, `end`, `contact` and `expire`; it matters only under a carrie
 | `modify` | `duration`, `radius`, `coneCos`, `channels` (up to 3 `{concept, weight, value ∈ [−1,1]}`; modifier) | — |
 | `carrier` | `duration`, `speed`, `yaw`, `pitch`, `spread`, `fan`, `count`, `gravityScale`, `bodyRadius`, `bounces`, `restitution`, `pierce`, `accel`, `steer`, `range`, `seek` (a quantity or substance, or null for the caster), `modifiers` (up to 3 carrier-modifier channels `{concept, weight, value ∈ [−1,1]}`; modifier) | up to 4 |
 | `react` | `duration`, `trigger` (`periodic`\|`sense`), `sensor` (a quantity or substance, or null), `polarity ±1`, `threshold`, `cooldown`, `perFire`, `sweep`, `radius`, `coneCos` | up to 4 |
-| `relay` | `targets [{spell, weight}]` | — |
+| `relay` | `port` (an integer ≥ 0, distinct within the spell) | — |
 
 **Depth.** A spell is a tree at most 3 levels deep. Child *k* of slot *s* occupies slot
-`4s + 1 + k`, so a spell has 21 slots.
+`4s + 1 + k`, so a spell has 21 slots. (These bounds are the spell's; the magic has none.)
 
 **Parameter ranges.** Each parameter maps onto [0, 1] through `toUnit`. The mapping is linear, or
 logarithmic for the rows marked log:
@@ -375,12 +392,18 @@ logarithmic for the rows marked log:
 `projectMagic(x, registry)` is total: every input yields a magic. It MUST compute the following.
 
 **Magic level:**
-- `format` is `ogmr/0.4`.
+- `format` is `ogmr/0.5`.
 - `lexicon` is `x.lexicon` if it is a string, otherwise `""`. With an unknown lexicon, nothing is
   visible.
 - `pins` keeps the members whose value is a string, and is omitted if there are none.
-- `spells` keeps the first 8 entries.
+- `spells` keeps every entry, however many there are.
 - `entry[i]` is `max(0, finiteOr(x.entry[i], 0))`, passed through `capWeights`.
+- `links` is built from two sources: every `x.links` entry, and the authoring shorthand of inline
+  relay `targets [{spell, weight}]` (a link from that relay's port). A link is kept when `from.spell`
+  is an index, `from.port` is a port of that spell, and `to` is an integer with
+  `from.spell < to < spellCount`; its weight is `max(0, finiteOr(weight, 0))`. Links with the same
+  source port and target are merged by adding their weights, each port's weights pass through
+  `capWeights`, and links are ordered by source spell, source port and target.
 
 **Spell:**
 - `root` is the projected root node, with `share` forced to 1.
@@ -419,9 +442,10 @@ logarithmic for the rows marked log:
   null.
 - `polarity` is −1 if `finiteOr(p, 1) < 0`, otherwise 1.
 
-**Relay:**
-- A target is kept only if `spell` is an integer with `ownIndex < spell < spellCount`.
-- Duplicate targets are merged, then sorted by spell, then passed through `capWeights`.
+**Relay (ports):**
+- `port` is kept if it is an integer ≥ 0 not already used in the spell (in pre-order); every other
+  relay takes the smallest unused number, in pre-order.
+- Inline `targets` are removed from the node once turned into links.
 
 **Macro call (§5.3):** expanded and projected at the same depth. Without a registry, or if the
 macro is not visible, the call is dropped. Nesting is limited to 8.
@@ -453,11 +477,11 @@ A call is expanded as follows.
 A magic is strictly valid against a registry when all of the following hold:
 
 - **Header:**
-  - `format` is `ogmr/0.4`;
+  - `format` is `ogmr/0.5`;
   - `lexicon` is registered;
   - every pin equals the current lexicon hash;
-  - there are at most 8 spells;
-  - `entry` has exactly one weight per spell.
+  - `entry` has exactly one weight per spell;
+  - `links` is an array, and every link points to a later spell.
 - **Calls.** Every macro call is valid:
   - the macro is visible;
   - every argument is a known parameter, of the right type and in range;
@@ -465,9 +489,22 @@ A magic is strictly valid against a registry when all of the following hold:
 - **The rest.** After each call is replaced by its projected expansion:
   - every node is at depth below 3, with at most 4 children;
   - every channel concept is visible;
-  - every relay target is a later spell;
+  - no relay carries inline `targets` (they are authoring shorthand: a strictly valid magic wires
+    ports with links);
   - the result equals its own projection under `canonicalJson`. So clamping *inside* an expansion
     is permitted, but nothing else may change.
+
+### 5.5 Composition
+
+Magic is composed, not generated. Two operators are defined; both return projected magic (which
+keeps open ports, so composition can continue) and neither has a limit:
+- `superpose(a, b, α)`: both magics side by side, b's spells after a's (its links shifted), with
+  entries scaled by α and 1 − α.
+- `attach(a, from, b, weight = 1)`: b's spells after a's, b's entry set to 0, and links from port
+  `from` of a to each of b's entry spells with weight `weight × entry_b`. Repeating it grows a
+  graph as deep or as wide as wanted, for example by wiring generated spells onto a trigger's port.
+
+A single spell is performed as the magic `{entry: [1], spells: [spell], links: []}`.
 
 ---
 
@@ -476,9 +513,9 @@ A magic is strictly valid against a registry when all of the following hold:
 `canonicalizeMagic(x)` MUST compute the following.
 
 1. **Project:** `p = projectMagic(x)`.
-2. **Prune** to a fixpoint, at most 16 rounds.
-   - **Live spells.** A spell is alive if it has a root and either `entry ≥ 1e-6`, or an earlier
-     live spell relays to it with weight ≥ 1e-6.
+2. **Prune** to a fixpoint. Links below 1e-6 are dropped first. Removal is monotone, so this ends.
+   - **Live spells.** In spell order, a spell is alive if it has a root and either `entry ≥ 1e-6`,
+     or a link from an earlier live spell reaches it. Links from or to dead spells are dropped.
    - **Pruning a node.** A node is removed if:
      - its `share` is below 1e-6;
      - it is an emit with no channel of weight ≥ 1e-6;
@@ -487,10 +524,10 @@ A magic is strictly valid against a registry when all of the following hold:
      - it is a carrier with no remaining children and no carrier modifier of weight and |value| ≥ 1e-6;
      - it is a react with no remaining children;
      - it is a sense react with no sensor;
-     - it is a relay with no target of weight ≥ 1e-6 that points to a live spell.
+     - it is a relay whose port has no remaining link.
 
-     Channels and targets below those thresholds are removed.
-   - **Removing spells.** Dead spells are removed, and relay targets are renumbered.
+     Channels below those thresholds are removed.
+   - **Removing spells.** Spells left without a root are removed, and links are renumbered.
 3. **Sort siblings.** Children are sorted by:
    1. role, in the order null, emit, modify, carrier, react, relay;
    2. `when`, in the order start, end, contact, expire;
@@ -498,19 +535,28 @@ A magic is strictly valid against a registry when all of the following hold:
    4. `share`, descending;
    5. `canonicalJson`, compared as strings.
 
+   (Port numbers are left out of the `canonicalJson` comparison: they are labels, not meaning.)
    Channels and carrier modifiers are sorted by concept as a string, then by value.
-4. **Order spells topologically.** Repeatedly place the unplaced spell whose predecessors are all
-   placed and whose key is smallest (ties go to the earlier spell). The key is the `canonicalJson` of the spell with every relay
-   target replaced by −1. Then renumber relay targets, and pass `entry` through `capWeights`.
+
+   Then each spell's ports are **renumbered** 0, 1, ... in slot order, and links follow their ports.
+4. **Order spells topologically.** Repeatedly place the unplaced spell whose link sources are all
+   placed and whose key is smallest (ties go to the earlier spell). The key is the spell's
+   `canonicalJson`. Then renumber links, merge and order them as in §5.2, and pass `entry` through
+   `capWeights`.
 5. **Round** every number with `r12`.
+
+**A spell on its own.** `canonicalizeSpell(x, lexicon)` projects the spell (§5.2), prunes it as
+above except that relays are always kept (its ports are open), sorts siblings, numbers ports in slot
+order and rounds with `r12`. The codecs encode and decode this form.
 
 **Hashing and idempotence.** `magicHash(m)` is `contentHash(canonical m)`. Canonicalisation is
 idempotent.
 
 ---
 
-## 7. Tensor codec (`ogmr-tensor/0.4`)
+## 7. Tensor codec (`ogmr-tensor/0.5`)
 
+A tensor encodes **one spell** (§5.1); composing spells into a magic is not the codec's business.
 A tensor codec is parameterised by a **root lexicon** R. A tensor is meaningful only together with
 `(ogmr-tensor/0.2, R's id and hash)`.
 
@@ -557,7 +603,7 @@ Each slot is laid out as below; the number of entries in each field is in parent
 ```
 role(6) share sink onset when(4) duration radius coneCos falloff dir(3) speed yaw pitch spread count
 gravityScale bodyRadius trigger(2) polarity threshold cooldown perFire sensor(D)
-[ch.desc(D) ch.weight ch.value] × 3  chSink  relay(7)  relaySink
+[ch.desc(D) ch.weight ch.value] × 3  chSink
 growth bounces restitution pierce accel steer range seek(D) seekOn
 [mod.desc(D) mod.weight mod.value] × 3  modSink
 fan sweep
@@ -565,28 +611,24 @@ fan sweep
 
 Here `D = 12 + B`.
 
-- **Spells.** Each spell is its 21 slots, followed by `entry`, `join(2)` and `window`.
-- **The tensor** is 8 spells followed by one global sink. With R = `ogmr.physical` (10 energetic
-  concepts, so D = 22) a slot has 241 values and the tensor 40521
-  values (see `tensor.json` for the sizes).
+- **The tensor** is one spell: its 21 slots, followed by `join(2)` and `window`. With R =
+  `ogmr.physical` (10 energetic concepts, so D = 22) a slot has 233 values and the tensor 4896
+  values (see `tensor.json` for the sizes). A relay slot holds only its role, share, onset and timing.
 
 ### 7.3 Encoding
 
-Encode the canonical form, using `CONF = 3`, `SIGN = 4` and `NEG = −30`.
+Encode the spell's canonical form (§6, a spell on its own), using `CONF = 3`, `SIGN = 4` and `NEG = −30`.
 
 **Helpers:**
 - `lg(w)` is `ln w` if `w > 1e-13`, else `NEG`.
 - `enc(p, x)` is `logit(clamp(toUnit(p, x), 1e-6, 1 − 1e-6))`.
 
 **Defaults.** Start from all zeros.
-- In every slot of every spell, the role logits are `[CONF, −CONF × 5]`; `share`, each channel
-  `weight` and each `relay` entry are `NEG`.
-- In every spell, `entry` is `NEG`, `join` is `[CONF, −CONF]`, and `window` is `enc(window, 1)`.
+- In every slot, the role logits are `[CONF, −CONF × 5]`; `share` and each channel `weight` are `NEG`.
 
-**Each spell *i*:**
-- `entry` is `lg(entry_i)`.
+**The spell:**
 - `join` is `[CONF, −CONF]` for `each`, and `[−CONF, CONF]` for `all`.
-- `window` is `enc(window, window_i)`.
+- `window` is `enc(window, window)`.
 
 **Each node, at its slot:**
 - **Common fields:**
@@ -605,9 +647,7 @@ Encode the canonical form, using `CONF = 3`, `SIGN = 4` and `NEG = −30`.
   - `trigger` is `[CONF, −CONF]` for periodic, and the reverse for sense;
   - `polarity` is `polarity × SIGN`;
   - `sensor` is the sensor's descriptor.
-- **Relay.** `relay[k − 1]` is `lg(weight)` for a target `i + k`, and `relaySink` is `lg(1 − Σw)`.
-
-**The global sink** is `lg(1 − Σentry)`.
+- **Relay** writes nothing more: it is a port.
 
 ### 7.4 Decoding (total)
 
@@ -647,50 +687,47 @@ Encode the canonical form, using `CONF = 3`, `SIGN = 4` and `NEG = −30`.
      is the sign of `pt`.
    - **Sensor** (sense triggers only). It is the top pick of `decode(sensor, lexicon, sense)`, and
      the gate is multiplied by `gate(w₁ − w₂)`.
-8. **Relay.** `ws = softmax(7 relay logits, relaySink)`. For each `k = 1..7` with `j = i + k < 8`,
-   there is a target `j` with weight `ws[k−1] × rootGate_j × joinGate_j`.
+8. **Relay.** A port (numbered by the canonicaliser).
 
-**Each spell:**
-- `rootGate` is 0 when the root is null, and `gate(root margin)` otherwise.
-- `join` is `all` if `p₁ > p₀`, and `joinGate` is `gate(|p₁ − p₀|)`.
-- `entry_i` is `softmax(8 entry logits, global sink)_i × rootGate_i`.
+**The spell:** `join` is `all` if `p₁ > p₀` in `softmax(join)`; `window` decodes like any parameter.
 
-**Result.** The decoded magic is canonicalised.
+**Result.** The decoded spell is canonicalised as a spell on its own (§6).
 
 ---
 
-## 8. Token codec (`ogmr-tokens/0.4`)
+## 8. Token codec (`ogmr-tokens/0.5`)
 
-A token codec is parameterised by a root lexicon R, as in §7. A root may have at most 64 energetic
-concepts.
+A token stream encodes **one spell**, like a tensor (§7). A token codec is parameterised by a root
+lexicon R, as in §7. A root may have at most 64 energetic concepts.
 
 ### 8.1 Vocabulary
 
-There are 359 tokens:
+There are 352 tokens:
 
 | Tokens | Meaning |
 |---|---|
-| 0–27 | `PAD BOS EOS SPELL END_SPELL EMIT MODIFY CARRIER REACT RELAY END WHEN_START WHEN_END PERIODIC SENSE ABOVE BELOW EACH ALL CHAN POS NEG TARGET NO_SENSOR CONCEPT KIND_QUANTITY KIND_MODIFIER KIND_SUBSTANCE` |
+| 0–27 | `PAD BOS EOS` · 3–4 reserved · `EMIT MODIFY CARRIER REACT RELAY END WHEN_START WHEN_END PERIODIC SENSE ABOVE BELOW EACH ALL CHAN POS NEG` · 22 reserved · `NO_SENSOR CONCEPT KIND_QUANTITY KIND_MODIFIER KIND_SUBSTANCE` |
 | 28–29 | `WHEN_CONTACT WHEN_EXPIRE` |
 | 30–31 | reserved |
 | 32–287 | quantisation bins Q₀..Q₂₅₅ |
 | 288–351 | root-basis indices R₀..R₆₃ |
-| 352–358 | relay offsets +1..+7 |
+
+(Ids 3, 4 and 22 were SPELL, END_SPELL and TARGET, and the relay offsets followed 351, while a
+stream held a whole magic. A stream holds one spell; wiring is the magic's.)
 
 ### 8.2 Grammar (encoding)
 
-The magic is canonicalised first.
+The spell is canonicalised first (§6, a spell on its own).
 
 ```
-stream   := BOS spell* EOS
-spell    := SPELL q(entry) (EACH|ALL) qp(window) node? END_SPELL
+stream   := BOS (EACH|ALL) qp(window) node? EOS
 node     := role (WHEN_START|WHEN_END|WHEN_CONTACT|WHEN_EXPIRE) q(share) qp(onset) fields END
 emit     := qp(duration radius coneCos falloff dir dir dir growth) (CHAN concept (POS|NEG) q(weight))*
 modify   := qp(duration radius coneCos) (CHAN concept qp(strength) q(weight))*
 carrier  := qp(duration speed yaw pitch spread count gravityScale bodyRadius bounces restitution pierce accel steer range fan)
             (concept|NO_SENSOR) (CHAN concept qp(strength) q(weight))* node*      seek, then carrier modifiers
 react    := qp(duration) (PERIODIC|SENSE) (concept|NO_SENSOR) (ABOVE|BELOW) qp(threshold cooldown perFire radius coneCos sweep) node*
-relay    := (TARGET offset(spell − own − 1) q(weight))*
+relay    := (nothing: a port)
 concept  := CONCEPT kind Q(bucket) (R_i (POS|NEG) qa(|anchor_i|))*
 ```
 
@@ -720,7 +757,8 @@ lexicon of R's family.
 - uses parameter defaults for missing Q tokens;
 - discards children beyond depth 3 or beyond 4 per node;
 - skips unexpected tokens up to the node's END;
-- reads at most 8 spells.
+- skips a leading `BOS`, reads the join and window, takes the first node found as the root, and
+  ignores the rest.
 
 A Q token `Qk` reads as `k/255` for weights, shares and anchors. A parameter reads as its default
 when `k = D`, as `fromUnit(p, (k/D) d)` when `k < D`, and as `fromUnit(p, d + ((k − D)/(255 − D))(1 − d))`
@@ -745,7 +783,8 @@ channel's sign:
 sensors in `sense` and a carrier's seek concept in `seek` (§7.1). An unmatched seek becomes null
 (the caster).
 
-**Result.** The decoded magic is canonicalised. One decode-and-encode round trip is a fixed point.
+**Result.** The decoded spell is canonicalised as a spell on its own. One decode-and-encode round
+trip is a fixed point.
 
 ---
 
@@ -1009,8 +1048,9 @@ as `sink`.
 
 ### 9.9 Relay and joins
 
-**Relay.** A relay in spell *i* at slot *s* sends `E × weight` to each target. The edge key is
-`"i:s"`. `E × (1 − Σweight)` dissipates as `relay-sink`.
+**Relay.** A relay in spell *i* with port *k* sends `E × weight` along each link from `(i, k)`. The
+edge key is `"i:k"`, and the incoming edges of a spell are the keys of the links into it, however
+many. `E × (1 − Σweight)` dissipates as `relay-sink`.
 
 **Arrival.** When energy arrives at spell *j*:
 - if *j* has no root, it dissipates as `empty-spell`;
@@ -1167,7 +1207,8 @@ releaseCarrier?(handle)
 
 | Constant | Value |
 |---|---|
-| Spell levels / branching / slots / spells per magic / channels | 3 / 4 / 21 / 8 / 3 |
+| Spell levels / branching / slots / channels | 3 / 4 / 21 / 3 |
+| Magic: spells, links, chain depth, fan-in, fan-out | no limit |
 | Gate margin; encoder CONF, SIGN, NEG | 0.5; 3, 4, −30 |
 | Concept temperature / kernel / threshold | 0.04 / 2e-4 / 0.1 |
 | Accept radius (squared) `ACCEPT_D2`; anchor tokens | 0.25; 3 |

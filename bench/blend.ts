@@ -20,6 +20,7 @@ import { makeRegistry } from '../fixtures/lexicons.ts';
 import { ch, emit, magic, react, spell } from '../src/format/build.ts';
 import { Performer, type PerformerEvent } from '../src/performer/performer.ts';
 import { converge, firebolt, phased, ward } from '../fixtures/spells.ts';
+import { single } from '../src/format/compose.ts';
 import { IdealAdapter } from '../worlds/ideal/adapter.ts';
 import { idealScene, kinematicScene, rapierScene, rigidScene, rpgScene, sandScene, voxelScene, type Scene } from '../worlds/scenes.ts';
 import { behaviour, l2, runSafely } from '../test/helpers.ts';
@@ -28,11 +29,13 @@ const reg = makeRegistry();
 const codec = new TensorCodec(new ConceptSpace(reg, 'ogmr.physical'));
 const N = Number(process.env.OGMR_BENCH_STEPS ?? 40);
 
+// The codec's unit is a spell: blend the spells, and perform each decoded spell as a one-spell magic.
 const pairs: Array<[string, Magic, string, Magic]> = [
   ['firebolt', firebolt, 'phased', phased],
   ['firebolt', firebolt, 'ward', ward],
-  ['phased', phased, 'converge', converge('all')],
+  ['phased', phased, 'ward', ward],
 ];
+const enc = (m: Magic): Float64Array => codec.encode(m.spells[0]!, m.lexicon);
 const worlds: Array<[string, () => Scene, number]> = [
   ['ideal', () => idealScene(reg), 100],
   ['rigid2d', rigidScene, 10],
@@ -42,7 +45,7 @@ function path(xa: Float64Array, xb: Float64Array, steps: number, mk: () => Scene
   const desc: number[][] = [];
   const sigs: string[] = [];
   for (let k = 0; k <= steps; k++) {
-    const m = codec.decode(lerp(xa, xb, k / steps), 'ogmr.physical', { gates });
+    const m = single('ogmr.physical', codec.decode(lerp(xa, xb, k / steps), 'ogmr.physical', { gates }));
     const scene = mk();
     const r = runSafely(scene, reg, m);
     if (r.error) throw r.error;
@@ -55,8 +58,8 @@ function path(xa: Float64Array, xb: Float64Array, steps: number, mk: () => Scene
 
 const rows: Array<Record<string, string | number>> = [];
 for (const [an, a, bn, b] of pairs) {
-  const xa = codec.encode(a);
-  const xb = codec.encode(b);
+  const xa = enc(a);
+  const xb = enc(b);
   for (const [wn, mk, metres] of worlds) {
     for (const gates of [true, false]) {
       const coarse = path(xa, xb, N, mk, metres, gates);
@@ -120,9 +123,9 @@ const rng = new Rng(9);
 const t0 = performance.now();
 let valid = 0;
 const R = 2000;
-for (let k = 0; k < R; k++) if (codec.decode(sample(codec.size, 1, rng), 'ogmr.physical').format) valid++;
+for (let k = 0; k < R; k++) if (codec.decode(sample(codec.size, 1, rng), 'ogmr.physical').join) valid++;
 const ms = performance.now() - t0;
-console.log(`\nDecoded ${R} random latents (tensor size ${codec.size}) in ${ms.toFixed(0)} ms: ${valid}/${R} valid, ${((R / ms) * 1000).toFixed(0)} decodes/s`);
+console.log(`\nDecoded ${R} random spell latents (tensor size ${codec.size}) in ${ms.toFixed(0)} ms: ${valid}/${R} valid, ${((R / ms) * 1000).toFixed(0)} decodes/s`);
 for (const mk of [rpgScene, rigidScene, sandScene, kinematicScene, rapierScene, voxelScene]) {
   const s = mk();
   const t = performance.now();

@@ -4,19 +4,20 @@
  */
 import { clamp, finiteOr } from '../util/math.ts';
 
-export const FORMAT = 'ogmr/0.4' as const;
+export const FORMAT = 'ogmr/0.5' as const;
 export const LEXICON_FORMAT = 'ogmr-lexicon/0.4' as const;
 export const BRIDGE_FORMAT = 'ogmr-bridge/0.1' as const;
 /** Codec layouts. A tensor or token stream is meaningful only with its codec version and root lexicon (id + hash). */
-export const TENSOR_FORMAT = 'ogmr-tensor/0.4' as const;
-export const TOKEN_FORMAT = 'ogmr-tokens/0.4' as const;
+export const TENSOR_FORMAT = 'ogmr-tensor/0.5' as const;
+export const TOKEN_FORMAT = 'ogmr-tokens/0.5' as const;
 
-/** Spell tree shape: complete BRANCHING-ary tree with SPELL_DEPTH levels. */
+/**
+ * Spell tree shape: complete BRANCHING-ary tree with SPELL_DEPTH levels. These bounds are the SPELL's:
+ * a spell is the unit codecs generate. A magic composes spells into a graph with no limits of its own.
+ */
 export const SPELL_DEPTH = 3;
 export const BRANCHING = 4;
 export const SLOTS = (BRANCHING ** SPELL_DEPTH - 1) / (BRANCHING - 1); // 21
-/** Maximum spells in one magic (DAG nodes). */
-export const MAGIC_SPELLS = 8;
 /** Concept channels per emit/modify node. */
 export const CHANNELS = 3;
 

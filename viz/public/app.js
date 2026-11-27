@@ -255,12 +255,16 @@ const chans = (cs) => cs.map((c) => `${shortName(c.concept)}${c.value < 0 ? '−
 
 function treeText(m) {
   const out = [];
+  let at = 0; // the spell being printed
   const node = (n, d) => {
     const pad = '  '.repeat(d);
     const head = `${pad}${n.when !== 'start' || d ? `[${n.when}${n.onset ? ` +${f2(n.onset)}s` : ''}${d ? ` share ${f2(n.share)}` : ''}] ` : ''}`;
     if (n.role === 'emit') out.push(`${head}EMIT ${chans(n.channels)}  r ${f2(n.radius)} m${n.coneCos > -1 ? ` cone ${f2((Math.acos(n.coneCos) * 180) / Math.PI)}°` : ''}${n.duration > 0.001 ? ` over ${f2(n.duration)} s` : ''}${n.growth !== 1 ? ` grow ×${f2(n.growth)}` : ''}`);
     else if (n.role === 'modify') out.push(`${head}MODIFY ${n.channels.map((c) => `${shortName(c.concept)} ${c.value > 0 ? '+' : ''}${f2(c.value)}`).join(', ')}  r ${f2(n.radius)} m for ${f2(n.duration)} s`);
-    else if (n.role === 'relay') out.push(`${head}RELAY → ${n.targets.map((t) => `spell ${t.spell}`).join(', ')}`);
+    else if (n.role === 'relay') {
+      const wires = (m.links ?? []).filter((l) => l.from.spell === at && l.from.port === n.port).map((l) => `spell ${l.to}${l.weight < 1 ? ` ×${f2(l.weight)}` : ''}`);
+      out.push(`${head}RELAY port ${n.port} → ${wires.join(', ') || 'open'}`);
+    }
     else if (n.role === 'carrier') {
       const extra = [
         n.bounces ? `bounce ${f2(n.bounces)}` : '', n.pierce ? `pierce ${f2(n.pierce)}` : '', n.steer ? `steer ${f2(n.steer)} → ${n.seek ? shortName(n.seek) : 'caster'}` : '',
@@ -274,6 +278,7 @@ function treeText(m) {
     }
   };
   m.spells.forEach((s, i) => {
+    at = i;
     out.push(`spell ${i}  entry ${f2(m.entry[i] ?? 0)}${s.join ? `  join ${s.join}` : ''}`);
     if (s.root) node(s.root, 1);
     else out.push('  (empty)');

@@ -13,9 +13,9 @@
  */
 import { CATALOGUE, SPELL_TYPES, STATED_COUNTS, type SpellType } from './catalogue.ts';
 
-export const GAPS = ['contact', 'bounce', 'pierce', 'steer', 'accel', 'grow', 'path', 'caster', 'interact', 'motion', 'target'] as const;
+export const GAPS = ['contact', 'bounce', 'pierce', 'steer', 'accel', 'grow', 'path', 'caster', 'interact', 'motion', 'target', 'cap'] as const;
 export type Gap = (typeof GAPS)[number];
-const PERMANENT = ['random', 'shape', 'cap'];
+const PERMANENT = ['random', 'shape'];
 export type Cls = 'Er' | 'Ed' | 'A' | 'G' | 'H' | 'P' | 'U';
 
 export interface Spell {
@@ -52,6 +52,7 @@ export const SCENARIOS: Array<{ name: string; adds: Gap[] }> = [
   { name: 'OGMR 0.3, any world', adds: ['contact', 'bounce', 'pierce', 'accel', 'grow'] },
   { name: '+ worlds that locate and report struck bodies', adds: ['steer', 'target'] },
   { name: '+ native-carrier worlds (carrier modifiers)', adds: ['path', 'caster', 'interact', 'motion'] },
+  { name: 'OGMR 0.5: magic without structural limits', adds: ['cap'] },
 ];
 
 export function coverage(): { total: number; rows: Array<{ scenario: string; counts: Record<Cls, number> }>; perType: Record<string, Record<Cls, number>>; marginal: Record<Gap, number> } {
