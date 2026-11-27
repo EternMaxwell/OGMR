@@ -6,7 +6,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
 import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, ModifierHandle, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
-import { addScaled, cross, dot, norm, perpendicular, rotate, scale, sub, type Vec3 } from '../../src/util/vec.ts';
+import { addScaled, cross, dot, norm, perpendicular, rotate, scale, sub, type Vec3, rejectFrom } from '../../src/util/vec.ts';
 import { INTEGRITY_PER_M3, type Body, type RapierWorld } from './world.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
@@ -17,6 +17,7 @@ interface Flight {
   accel: number;
   steer: number;
   seek: string | null;
+  home: Vec3;
   range: number;
   source: unknown;
   ignore: unknown[];
@@ -25,6 +26,8 @@ interface Flight {
   orbit: number;
   centre: Vec3;
   speed: number;
+  /** The sideways wave velocity currently added on top of the flight (taken off before the next step). */
+  lateral: Vec3;
 }
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
@@ -149,7 +152,7 @@ export class RapierAdapter implements Adapter {
     const wave = l.modifiers.find((m) => m.concept === W('wave'))?.value ?? 0;
     const orbit = l.modifiers.find((m) => m.concept === W('orbit'))?.value ?? 0;
     const speed = Math.hypot(...l.vel);
-    this.flights.set(p.id, { accel: l.accel, steer: l.steer, seek: l.seek, range: l.range, source: l.source, ignore: [], age: 0, wave, orbit: orbit * 4, centre: [...l.pos], speed });
+    this.flights.set(p.id, { accel: l.accel, steer: l.steer, seek: l.seek, home: [...l.home], range: l.range, source: l.source, ignore: [], age: 0, wave, orbit: orbit * 4, centre: [...l.pos], speed, lateral: [0, 0, 0] });
     return p.id;
   }
 
@@ -168,11 +171,13 @@ export class RapierAdapter implements Adapter {
     if (f.accel !== 0) vel = scale(vel, Math.exp(f.accel * dt));
     const speed = Math.hypot(...vel);
     if (f.steer !== 0 && speed > 1e-9) {
-      const target = this.locate({ concept: f.seek, region: { center: pos, radius: f.range, coneCos: -1, forward: vel }, source: f.source, ignore: f.ignore });
+      // The caster: this world has no caster body, so it steers home to where the cast began.
+      const target = this.locate({ concept: f.seek, region: { center: pos, radius: f.range, coneCos: -1, forward: vel }, source: f.source, ignore: f.ignore }) ?? (f.seek === null ? f.home : null);
       if (target) {
         const cur = scale(vel, 1 / speed);
         const want = norm(sub(target, pos), cur);
-        const axis = norm(cross(cur, want), perpendicular(cur));
+        // Dead ahead or behind: a level turn, about the vertical.
+        const axis = norm(cross(cur, want), norm(rejectFrom([0, 0, 1], cur), perpendicular(cur)));
         const angle = Math.acos(Math.max(-1, Math.min(1, dot(cur, want))));
         const turn = f.steer > 0 ? Math.min(angle, f.steer * dt) : -Math.min(Math.PI - angle, -f.steer * dt);
         vel = scale(norm(rotate(cur, axis, turn), cur), speed);
@@ -188,12 +193,17 @@ export class RapierAdapter implements Adapter {
       const pull = (f.orbit - Math.hypot(r[0], r[1])) * 4;
       vel = [tangent[0] * f.speed + out[0] * pull, tangent[1] * f.speed + out[1] * pull, vel[2]];
     } else if (f.wave > 0 && speed > 1e-9) {
-      const side = norm(cross(vel, [0, 0, 1]), [0, 1, 0]);
+      // Sideways offset A sin(wt): add the velocity A w cos(wt) across the heading, where the heading
+      // is the flight without the wave (so the wave neither drifts nor turns the flight).
+      const base = sub(vel, f.lateral);
+      const side = norm(cross(base, [0, 0, 1]), [0, 1, 0]);
       const w = 2 * Math.PI * 2;
-      vel = addScaled(vel, side, f.wave * w * (Math.cos(w * f.age) - Math.cos(w * (f.age - dt))));
+      f.lateral = scale(side, f.wave * w * Math.cos(w * f.age));
+      vel = addScaled(base, f.lateral, 1);
     }
     p.rb.setLinvel({ x: vel[0], y: vel[1], z: vel[2] }, true);
-    return { pos, vel, contacts, stopped: p.restingFor > 0.5 };
+    // A carrier at rest is not stopped: it waits for its lifetime like any other (stopped means absorbed or destroyed).
+    return { pos, vel, contacts, stopped: false };
   }
 
   releaseCarrier(h: CarrierHandle): void {

@@ -85,7 +85,7 @@ export const CARDS: Record<string, Card> = {
   'explosive-bounce': { kind: 'modifier', mana: 25, apply: (s) => s.extra.push(emit({ when: 'contact', share: 0.3, radius: 2, channels: [harm(0.6), kin(0.4)] })) },
   pierce: { kind: 'modifier', mana: 75, apply: (s) => (s.carrier.pierce = (s.carrier.pierce ?? 0) + 5) },
   homing: { kind: 'modifier', mana: 70, apply: (s) => Object.assign(s.carrier, { steer: 3, seek: P('creature'), range: 15 }) },
-  boomerang: { kind: 'modifier', mana: 10, apply: (s) => Object.assign(s.carrier, { steer: 2.5, seek: null, range: 100 }) },
+  boomerang: { kind: 'modifier', mana: 10, apply: (s) => Object.assign(s.carrier, { steer: 5, seek: null, range: 100 }) },
   'speed-up': { kind: 'modifier', mana: 3, apply: (s) => (s.speed *= 1.75) },
   'heavy-shot': { kind: 'modifier', mana: 7, apply: (s) => ((s.speed *= 0.5), (s.damage *= 1.6)) },
   'light-shot': { kind: 'modifier', mana: 5, apply: (s) => ((s.speed *= 1.6), (s.damage *= 0.6)) },

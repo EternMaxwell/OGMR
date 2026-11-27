@@ -37,7 +37,6 @@ export interface Projectile {
   contacts: Hit[];
   /** Bodies already struck (each is reported once). */
   struck: Set<number>;
-  restingFor: number;
 }
 
 export interface Body {
@@ -161,7 +160,7 @@ export class RapierWorld {
         .setCollisionGroups(PROJECTILE_GROUPS).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       rb,
     );
-    const p: Projectile = { id: this.nextId++, rb, collider, radius, baseGravity: gravityScale, prev: [...pos], contacts: [], struck: new Set(), restingFor: 0 };
+    const p: Projectile = { id: this.nextId++, rb, collider, radius, baseGravity: gravityScale, prev: [...pos], contacts: [], struck: new Set() };
     this.projectiles.set(p.id, p);
     this.byCollider.set(collider.handle, p);
     return p;
@@ -217,8 +216,6 @@ export class RapierWorld {
           p.contacts.push({ point: [hit.witness1.x, hit.witness1.y, hit.witness1.z], normal: [hit.normal1.x, hit.normal1.y, hit.normal1.z], t: hit.time_of_impact, kind: 'body', id: b.id });
         }
       }
-      const v = p.rb.linvel();
-      p.restingFor = Math.hypot(v.x, v.y, v.z) < 0.05 ? p.restingFor + dt : 0;
     }
   }
 

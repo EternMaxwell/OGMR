@@ -14,10 +14,17 @@ export interface Entity {
   y: number;
   vx: number;
   vy: number;
+  /** Walking velocity (tiles/s) from the last step: the creature's own motion, apart from knock-back. */
+  walkX: number;
+  walkY: number;
   radius: number;
   mass: number;
   hp: number;
   maxHp: number;
+  /** Allegiance: the caster and allies are team 1, goblins team 2. */
+  team: number;
+  /** Water soaked up, kg (standing in a puddle, or liquid delivered). Dries slowly. */
+  wet: number;
   burn: number;
   frost: number;
   fear: number;
@@ -32,6 +39,8 @@ export class RpgWorld {
   readonly w: number;
   readonly h: number;
   readonly walls = new Map<string, number>();
+  /** Puddle tiles. */
+  readonly water = new Set<string>();
   readonly entities: Entity[] = [];
   readonly predicates: Array<PredicateDecl & { field: StatField }>;
   t = 0;
@@ -48,13 +57,21 @@ export class RpgWorld {
   }
 
   addEntity(name: string, x: number, y: number, hp = 100, goal: { x: number; y: number } | null = null): Entity {
-    const e: Entity = { id: this.nextId++, name, x, y, vx: 0, vy: 0, radius: 0.4, mass: 80, hp, maxHp: hp, burn: 0, frost: 0, fear: 0, haste: new Map(), statuses: new Set(), goal };
+    const e: Entity = { id: this.nextId++, name, x, y, vx: 0, vy: 0, walkX: 0, walkY: 0, radius: 0.4, mass: 80, hp, maxHp: hp, team: name === 'goblin' ? 2 : 1, wet: 0, burn: 0, frost: 0, fear: 0, haste: new Map(), statuses: new Set(), goal };
     this.entities.push(e);
     return e;
   }
 
   addWall(x: number, y: number, hp = 200): void {
     this.walls.set(`${x},${y}`, hp);
+  }
+
+  addWater(x: number, y: number): void {
+    this.water.add(`${x},${y}`);
+  }
+
+  isWater(x: number, y: number): boolean {
+    return this.water.has(`${Math.floor(x)},${Math.floor(y)}`);
   }
 
   isWall(x: number, y: number): boolean {
@@ -78,6 +95,7 @@ export class RpgWorld {
       e.burn *= Math.exp(-0.3 * dt);
       e.frost *= Math.exp(-0.2 * dt);
       e.fear *= Math.exp(-0.5 * dt);
+      e.wet = this.isWater(e.x, e.y) ? Math.min(10, e.wet + 5 * dt) : e.wet * Math.exp(-0.05 * dt);
       for (const p of this.predicates) {
         const v = e[p.field];
         if (p.above ? v > p.threshold : v < p.threshold) e.statuses.add(p.name);
@@ -98,10 +116,12 @@ export class RpgWorld {
       const f = this.speedFactor(e);
       const nx = e.x + (e.vx + wx * f) * dt;
       const ny = e.y + (e.vy + wy * f) * dt;
+      e.walkX = wx * f;
+      e.walkY = wy * f;
       if (!this.isWall(nx, e.y)) e.x = nx;
-      else e.vx = 0;
+      else (e.vx = 0), (e.walkX = 0);
       if (!this.isWall(e.x, ny)) e.y = ny;
-      else e.vy = 0;
+      else (e.vy = 0), (e.walkY = 0);
       const damp = Math.exp(-4 * dt);
       e.vx *= damp;
       e.vy *= damp;

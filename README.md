@@ -6,7 +6,7 @@ A public open source format/representation of magic for dynamic game worlds usag
 
 OGMR ships exactly two things:
 
-1. **The format** (`ogmr/0.3`). It covers:
+1. **The format** (`ogmr/0.4`). It covers:
    - the rules that constrain how each game declares its own magic concepts and macros (lexicons);
    - bounded spell trees, composed into DAG-shaped magic;
    - a canonicaliser;
@@ -28,6 +28,9 @@ Design records:
   lexicons, and the normative specification.
 - [docs/design/0004-phase-4.md](docs/design/0004-phase-4.md): carriers that bounce, pierce, steer
   and fly natively in the world; a Noita coverage study; a voxel world; a trained codec model.
+- [docs/design/0005-visual-validation.md](docs/design/0005-visual-validation.md): a viewer that
+  shows every example in every world, what watching them found and fixed, and format 0.4 (`fan`,
+  `sweep`).
 
 The normative specification is [spec/ogmr.md](spec/ogmr.md), with JSON Schemas in `spec/schemas/`
 and conformance test vectors in `spec/vectors/`.
@@ -43,6 +46,7 @@ and conformance test vectors in `spec/vectors/`.
 | `fixtures/` | Test lexicons and stress magics. `demo.frostfire` extends the root and declares macros; `demo.voxel` comes with bridges in both directions. |
 | `examples/` | A deck-wand compiler with 28 wands (`wand/`), a gallery of 16 use cases, and a trained codec model (`learned/`) |
 | `studies/noita/` | How much of Noita's spell system OGMR can express: all 422 spells classified |
+| `viz/` | The viewer: records runs (world state plus `run.view()`) and replays them in a browser page |
 | `spec/` | The normative specification, JSON Schemas and test vectors |
 | `scripts/vectors.ts` | Regenerates `spec/vectors/` from the reference implementation |
 | `test/`, `bench/` | `node:test` suites and the continuity benchmark |
@@ -60,5 +64,6 @@ npm run bench   # continuity, event-edge, adapter-size and throughput report
 npm run vectors  # regenerate spec/vectors (the tests check they match the code)
 npm run coverage # the Noita coverage tables
 npm run gallery  # how each world realised each use case and wand
+npm run viz      # the viewer: http://localhost:5178 (overview of every example: /overview)
 npm run train    # train and measure the learned codec (about 15 s)
 ```

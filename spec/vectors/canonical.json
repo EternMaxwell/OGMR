@@ -1,11 +1,11 @@
 {
  "about": "canonicalizeMagic(input) and magicHash (§6)",
  "formats": {
-  "magic": "ogmr/0.3",
-  "lexicon": "ogmr-lexicon/0.3",
+  "magic": "ogmr/0.4",
+  "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.3",
-  "tokens": "ogmr-tokens/0.3"
+  "tensor": "ogmr-tensor/0.4",
+  "tokens": "ogmr-tokens/0.4"
  },
  "registry": {
   "lexicons": [
@@ -22,7 +22,7 @@
   {
    "name": "firebolt",
    "input": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -42,6 +42,7 @@
        "count": 1,
        "gravityScale": 0.2,
        "bodyRadius": 0.15,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -120,6 +121,7 @@
          "count": 12,
          "gravityScale": 1,
          "bodyRadius": 0.05,
+         "fan": 0,
          "bounces": 0,
          "restitution": 1,
          "pierce": 0,
@@ -167,7 +169,7 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -184,6 +186,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0.2,
        "bodyRadius": 0.15,
@@ -262,6 +265,7 @@
          "yaw": 0,
          "pitch": 0,
          "spread": 3.14159265359,
+         "fan": 0,
          "count": 12,
          "gravityScale": 1,
          "bodyRadius": 0.05,
@@ -311,12 +315,12 @@
      }
     ]
    },
-   "hash": "f9589cc88613d2ced4f4dbb29fe3091a9c43be948d0add272d9f8efd2573067b"
+   "hash": "f6a0d0f4c515a9fff76d0f2e2b7ef6f14bbac7535c331083d931900f9d1e95ae"
   },
   {
    "name": "ward",
    "input": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -335,6 +339,7 @@
        "threshold": 20,
        "cooldown": 1,
        "perFire": 0.2,
+       "sweep": 0,
        "radius": 4,
        "coneCos": -1,
        "children": [
@@ -369,7 +374,7 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -388,6 +393,7 @@
        "threshold": 20,
        "cooldown": 1,
        "perFire": 0.2,
+       "sweep": 0,
        "radius": 4,
        "coneCos": -1,
        "children": [
@@ -421,12 +427,12 @@
      }
     ]
    },
-   "hash": "788246eb43aec7e691694bd025baba08e6d828fae585d7d08a644950fb070d3c"
+   "hash": "2484680d112a08739386b4a8b02c4d6b4faae67e14c0527b5bbebb73b777c802"
   },
   {
    "name": "phased",
    "input": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -446,6 +452,7 @@
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -525,7 +532,7 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -542,6 +549,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -623,12 +631,12 @@
      }
     ]
    },
-   "hash": "67911b44c3c49977cb9ee8e779ef20dcf92e9272b87f8333ca558baf4ec9ee31"
+   "hash": "4abe7651b5a0fcf8a01f17916f201b8078d1b501ac82815a4a356bc2d11af311"
   },
   {
    "name": "converge",
    "input": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -650,6 +658,7 @@
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -690,6 +699,7 @@
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -751,7 +761,7 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -770,6 +780,7 @@
        "yaw": -0.6,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -810,6 +821,7 @@
        "yaw": 0.6,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -873,12 +885,12 @@
      }
     ]
    },
-   "hash": "2b0563fc05ffaf449f83c3499a02a312d2ef07f3b4917b810ebad5bc014c0c8d"
+   "hash": "7c4983113340e8b951d6da67910d3a14f20bd67c3ce6d6688e7ecba6b4badde2"
   },
   {
    "name": "convergeEach",
    "input": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -900,6 +912,7 @@
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -940,6 +953,7 @@
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -1001,7 +1015,7 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -1020,6 +1034,7 @@
        "yaw": -0.6,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -1060,6 +1075,7 @@
        "yaw": 0.6,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -1123,12 +1139,12 @@
      }
     ]
    },
-   "hash": "e42033c6d1ef0de8b96d5e016aa32483521391384d54fd8859f62846f584d5b3"
+   "hash": "4c4837fbdd39413dc2252c666002729cd10596bdaa7bbb4ff0197ad980d191ca"
   },
   {
    "name": "frostNova",
    "input": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1174,7 +1190,7 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1219,12 +1235,12 @@
      }
     ]
    },
-   "hash": "5bcd6bf69b155c3005b096536230234e10a5f08a8980fba8184f2a1eef27d6b9"
+   "hash": "93df898866c356afabd305c998f43317b76a92f1e0654d259c7136d5340db290"
   },
   {
    "name": "voxelBlast",
    "input": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "demo.voxel",
     "entry": [
      1
@@ -1244,6 +1260,7 @@
        "count": 1,
        "gravityScale": 0.1,
        "bodyRadius": 0.1,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -1294,7 +1311,7 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "demo.voxel",
     "entry": [
      1
@@ -1311,6 +1328,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0.1,
        "bodyRadius": 0.1,
@@ -1363,12 +1381,12 @@
      }
     ]
    },
-   "hash": "03741d1f40020905e539ac5e379829cab4487beb185e5e90532e1cfaff63e528"
+   "hash": "00f2f5cf0cb624a3e1818537dc433149319a1f119195f20c499a1a13851e0c0f"
   },
   {
    "name": "frostVolley",
    "input": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1391,7 +1409,7 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1408,6 +1426,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0.6,
+       "fan": 0,
        "count": 5,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -1430,6 +1449,7 @@
          "yaw": 0,
          "pitch": 0,
          "spread": 0,
+         "fan": 0,
          "count": 1,
          "gravityScale": 0.2,
          "bodyRadius": 0.15,
@@ -1502,7 +1522,7 @@
      }
     ]
    },
-   "hash": "16324efbec850fab855fb18befb5b060cca4b68dbd14ca65e0f6d3b2eb86b929"
+   "hash": "23d57b01bc0472c2c1aa2a1549c51ea3c7ee5eb3eb198b20b742050e66e188f8"
   }
  ]
 }

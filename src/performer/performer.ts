@@ -20,10 +20,31 @@ export interface PerformerEvent {
   t: number;
   type: 'activate' | 'fire' | 'carrier-spawn' | 'carrier-contact' | 'carrier-end' | 'modifier-apply' | 'modifier-revoke' | 'arrive' | 'join' | 'join-timeout' | 'done' | 'cancel';
   spell?: number;
+  /** Complete-tree slot of the node in its spell, so a host can look the node up for presentation. */
+  slot?: number;
+  /** The instance (carrier, emitter, modifier or react) the event concerns, as in `MagicRun.view()`. */
+  id?: number;
   role?: Role;
   pos?: Vec3;
+  /** The frame's forward direction, on activations (where a cone points). */
+  forward?: Vec3;
   energy?: number;
   detail?: string;
+}
+
+/**
+ * What a run has in flight right now: a read-only snapshot for hosts to present the magic (draw a
+ * projectile, an area, a ward). Positions are world positions; ids are stable for an instance's life,
+ * so a host can match visuals from frame to frame. `spell` and `slot` locate the node in `run.magic`.
+ */
+export interface RunView {
+  t: number;
+  carriers: Array<{ id: number; spell: number; slot: number; pos: Vec3; vel: Vec3; radius: number; native: boolean; held: number }>;
+  /** `parts`: the world concepts it delivers, each with its sign (-1: a negative amount, such as cooling) and share. */
+  emitters: Array<{ id: number; spell: number; slot: number; pos: Vec3; forward: Vec3; radius: number; coneCos: number; parts: Array<{ concept: ConceptRef; sign: number; share: number }>; rate: number; remaining: number; emulated: boolean }>;
+  modifiers: Array<{ id: number; spell: number; slot: number; pos: Vec3; forward: Vec3; radius: number; coneCos: number; concept: ConceptRef; strength: number; remaining: number; endsAt: number }>;
+  reacts: Array<{ id: number; spell: number; slot: number; pos: Vec3; forward: Vec3; radius: number; coneCos: number; trigger: ReactNode['trigger']; ready: number; remaining: number; endsAt: number }>;
+  joins: Array<{ spell: number; pos: Vec3; held: number; arrivals: number }>;
 }
 
 export interface PerformerOptions {
@@ -60,6 +81,8 @@ export interface MagicRun {
   /** Largest relative ledger imbalance observed at any tick (should be ~1e-12). */
   readonly maxImbalance: number;
   held(): number;
+  /** What is in flight now, for presentation. */
+  view(): RunView;
 }
 
 interface Frame {
@@ -79,7 +102,9 @@ interface HeldChild {
 }
 
 interface CarrierInst {
+  id: number;
   spell: number;
+  slot: number;
   pos: Vec3;
   vel: Vec3;
   radius: number;
@@ -100,7 +125,7 @@ interface CarrierInst {
   expireChildren: HeldChild[];
   contactChildren: HeldChild[];
   /** Realised carrier modifiers (native carriers only): energy spent over the carrier's life. */
-  mods: Array<{ target: ConceptRef; energy: number; rate: number }>;
+  mods: Array<{ target: ConceptRef; energy: number; rate: number; sign: number }>;
   /** Bodies this carrier will not strike again (pierced, or the one it was launched from). */
   ignore: unknown[];
   /** Handle of a native carrier, or null when the Performer simulates it. */
@@ -134,7 +159,11 @@ interface Shape {
 }
 
 interface EmitterInst {
+  id: number;
   spell: number;
+  slot: number;
+  /** An emulated modifier (R10) rather than an emit node. */
+  emulated: boolean;
   shape: Shape;
   src: FrameSrc;
   parts: Part[];
@@ -146,16 +175,23 @@ interface EmitterInst {
 }
 
 interface ModifierInst {
+  id: number;
+  spell: number;
+  slot: number;
   handle: ModifierHandle;
   target: ConceptRef;
+  strength: number;
   energy: number;
   rate: number;
   endAt: number;
   pos: Vec3;
+  region: Region;
 }
 
 interface ReactInst {
+  id: number;
   spell: number;
+  slot: number;
   node: ReactNode;
   src: FrameSrc;
   e0: number;
@@ -188,6 +224,19 @@ interface JoinState {
 }
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
+/** Where a frame source is now: a fixed frame, a live carrier, or where a carrier ended. */
+function frameAt(src: FrameSrc): Frame {
+  if ('frame' in src) return src.frame;
+  const c = src.carrier;
+  if (!c.alive && c.endFrame) return c.endFrame;
+  return { pos: c.pos, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal };
+}
+
+/** An emitter's region radius now: growth moves it geometrically from radius to radius x growth. */
+function grownRadius(em: EmitterInst, t: number): number {
+  return em.growth === 1 ? em.shape.radius : em.shape.radius * em.growth ** clamp((t - em.born) / em.duration, 0, 1);
+}
 
 /** Map a normalised strength in [-1,1] onto a modifier's algebra. */
 export function modifierValue(d: ModifierDecl, s: number): number {
@@ -232,6 +281,7 @@ class Run implements MagicRun {
   joins = new Map<number, JoinState>();
   tickActivations = 0;
   tickDeliveries = 0;
+  nextInstance = 1;
 
   constructor(id: number, magic: Magic, plan: BindingPlan, budget: number, cast: Cast, dims: 2 | 3, normal: Vec3) {
     this.id = id;
@@ -273,6 +323,30 @@ class Run implements MagicRun {
     for (const r of this.reacts) h += r.remaining;
     for (const j of this.joins.values()) h += j.raw * j.scale;
     return h;
+  }
+
+  view(): RunView {
+    const held = (c: CarrierInst): number => [...c.endChildren, ...c.expireChildren, ...c.contactChildren, ...c.mods].reduce((s, e) => s + e.energy, 0);
+    return {
+      t: this.t,
+      carriers: this.carriers.filter((c) => c.alive).map((c) => ({ id: c.id, spell: c.spell, slot: c.slot, pos: c.pos, vel: c.vel, radius: c.radius, native: c.native !== null, held: held(c) })),
+      emitters: this.emitters.map((em) => {
+        const f = frameAt(em.src);
+        return {
+          id: em.id, spell: em.spell, slot: em.slot, pos: f.pos, forward: f.forward, radius: grownRadius(em, this.t), coneCos: em.shape.coneCos,
+          parts: em.parts.map((p) => ({ concept: p.target, sign: p.sign < 0 ? -1 : 1, share: p.frac })), rate: em.rate, remaining: em.remaining, emulated: em.emulated,
+        };
+      }),
+      modifiers: this.modifiers.map((m) => ({
+        id: m.id, spell: m.spell, slot: m.slot, pos: m.region.center, forward: m.region.forward, radius: m.region.radius, coneCos: m.region.coneCos,
+        concept: m.target, strength: m.strength, remaining: m.energy, endsAt: m.endAt,
+      })),
+      reacts: this.reacts.map((r) => {
+        const f = frameAt(r.src);
+        return { id: r.id, spell: r.spell, slot: r.slot, pos: f.pos, forward: f.forward, radius: r.node.radius, coneCos: r.node.coneCos, trigger: r.node.trigger, ready: r.ready, remaining: r.remaining, endsAt: r.endAt };
+      }),
+      joins: [...this.joins].map(([spell, j]) => ({ spell, pos: j.pos, held: j.raw * j.scale, arrivals: j.arrivals.size })),
+    };
   }
 }
 
@@ -363,11 +437,8 @@ export class Performer {
     run.queue.splice(lo, 0, p);
   }
 
-  private frameOf(run: Run, src: FrameSrc): Frame {
-    if ('frame' in src) return src.frame;
-    const c = src.carrier;
-    if (!c.alive && c.endFrame) return c.endFrame;
-    return { pos: c.pos, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal };
+  private frameOf(_run: Run, src: FrameSrc): Frame {
+    return frameAt(src);
   }
 
   private hostDead(src: FrameSrc): boolean {
@@ -430,7 +501,7 @@ export class Performer {
     }
     run.stats.activations++;
     const frame = this.frameOf(run, p.src);
-    this.emit(run, { type: 'activate', spell: p.spell, role: p.node.role, pos: frame.pos, energy: p.energy });
+    this.emit(run, { type: 'activate', spell: p.spell, slot: run.slotOf.get(p.node), role: p.node.role, pos: frame.pos, forward: frame.forward, energy: p.energy });
     switch (p.node.role) {
       case 'emit':
         return this.startEmit(run, p, p.node, frame);
@@ -467,7 +538,10 @@ export class Performer {
       run.stats.limitHits++;
       return run.ledger.dissipate('limit:processes', live);
     }
-    run.emitters.push({ spell: p.spell, shape: node, src: p.src, parts, remaining: live, rate: live / node.duration, born: run.t, duration: node.duration, growth: node.growth });
+    run.emitters.push({
+      id: run.nextInstance++, spell: p.spell, slot: run.slotOf.get(node) ?? 0, emulated: false,
+      shape: node, src: p.src, parts, remaining: live, rate: live / node.duration, born: run.t, duration: node.duration, growth: node.growth,
+    });
   }
 
   private deliver(run: Run, node: Shape, parts: readonly Part[], essence: number, frame: Frame): void {
@@ -494,7 +568,7 @@ export class Performer {
       }
       run.stats.deliveries++;
       const ea = Math.min(e, absorbed * cost);
-      run.ledger.deliver(part.target, ea, frame.pos, run.t);
+      run.ledger.deliver(part.target, ea, frame.pos, run.t, part.sign);
       run.ledger.dissipate('unabsorbed', e - ea);
     }
   }
@@ -509,7 +583,7 @@ export class Performer {
       const chunk = Math.min(em.remaining, em.rate * dt);
       em.remaining -= chunk;
       // Growth: the radius moves geometrically from radius to radius x growth over the emission.
-      const grown = em.growth === 1 ? em.shape : { ...em.shape, radius: em.shape.radius * em.growth ** clamp((run.t - em.born) / em.duration, 0, 1) };
+      const grown = em.growth === 1 ? em.shape : { ...em.shape, radius: grownRadius(em, run.t) };
       this.deliver(run, grown, em.parts, chunk, this.frameOf(run, em.src));
       if (em.remaining > run.eps * 1e-6) keep.push(em);
       else run.ledger.dissipate('quantum', em.remaining);
@@ -560,8 +634,10 @@ export class Performer {
           continue;
         }
         run.stats.modifiersApplied++;
-        run.modifiers.push({ handle, target: r.target, energy: used, rate, endAt: run.t + dur, pos: frame.pos });
-        this.emit(run, { type: 'modifier-apply', spell: p.spell, pos: frame.pos, energy: used, detail: r.target });
+        const id = run.nextInstance++;
+        const slot = run.slotOf.get(node) ?? 0;
+        run.modifiers.push({ id, spell: p.spell, slot, handle, target: r.target, strength, energy: used, rate, endAt: run.t + dur, pos: frame.pos, region });
+        this.emit(run, { type: 'modifier-apply', spell: p.spell, slot, id, pos: frame.pos, energy: used, detail: r.target });
       }
     }
     run.ledger.dissipate('channel-sink', p.energy * (1 - wsum));
@@ -597,9 +673,11 @@ export class Performer {
     const parts: Part[] = [{ target: r.target, frac: 1, sign: q.vector ? 1 : s }];
     const snap: Frame = { ...frame };
     run.stats.modifiersEmulated++;
-    this.emit(run, { type: 'modifier-apply', spell: p.spell, pos: frame.pos, energy: used, detail: `emulated ${ch.concept} via ${r.target}` });
+    const id = run.nextInstance++;
+    const slot = run.slotOf.get(node) ?? 0;
+    this.emit(run, { type: 'modifier-apply', spell: p.spell, slot, id, pos: frame.pos, energy: used, detail: `emulated ${ch.concept} via ${r.target}` });
     if (dur <= INSTANT) return this.deliver(run, shape, parts, used, snap);
-    run.emitters.push({ spell: p.spell, shape, src: { frame: snap }, parts, remaining: used, rate: used / dur, born: run.t, duration: dur, growth: 1 });
+    run.emitters.push({ id, spell: p.spell, slot, emulated: true, shape, src: { frame: snap }, parts, remaining: used, rate: used / dur, born: run.t, duration: dur, growth: 1 });
   }
 
   private revoke(run: Run, m: ModifierInst): void {
@@ -609,7 +687,7 @@ export class Performer {
       run.stats.adapterErrors++;
     }
     run.stats.modifiersRevoked++;
-    this.emit(run, { type: 'modifier-revoke', pos: m.pos, detail: m.target });
+    this.emit(run, { type: 'modifier-revoke', spell: m.spell, slot: m.slot, id: m.id, pos: m.pos, detail: m.target });
   }
 
   private updateModifiers(run: Run, dt: number): void {
@@ -617,9 +695,9 @@ export class Performer {
     for (const m of run.modifiers) {
       const spend = Math.min(m.energy, m.rate * dt);
       m.energy -= spend;
-      run.ledger.deliver(m.target, spend, m.pos, run.t);
+      run.ledger.deliver(m.target, spend, m.pos, run.t, m.strength);
       if (run.t >= m.endAt - 1e-9 || m.energy <= run.eps * 1e-6) {
-        run.ledger.deliver(m.target, m.energy, m.pos, run.t);
+        run.ledger.deliver(m.target, m.energy, m.pos, run.t, m.strength);
         m.energy = 0;
         this.revoke(run, m);
       } else keep.push(m);
@@ -637,9 +715,19 @@ export class Performer {
     const n = frame.normal;
     const c = node.count;
     let f = rotate(norm(frame.forward), n, node.yaw);
-    if (this.caps.dims === 3 && node.pitch !== 0) {
-      const up = norm(rejectFrom(n, f), perpendicular(f));
-      f = norm(add(scale(f, Math.cos(node.pitch)), scale(up, Math.sin(node.pitch))));
+    if (node.pitch !== 0) {
+      // Pitch turns toward "up": the frame normal in 3D; in 2D, against the world's in-plane gravity
+      // (a side view). A 2D world without in-plane gravity (a top-down map) has no up.
+      let up: Vec3 | null = null;
+      if (this.caps.dims === 3) up = norm(rejectFrom(n, f), perpendicular(f));
+      else {
+        const g = run.flatV(this.gravity);
+        if (len(g) > 1e-9) {
+          const side = cross(n, f);
+          up = norm(rejectFrom(scale(g, -1), f), dot(side, g) <= 0 ? side : scale(side, -1));
+        }
+      }
+      if (up) f = norm(add(scale(f, Math.cos(node.pitch)), scale(up, Math.sin(node.pitch))));
     }
     f = norm(run.flatV(f), frame.forward);
     if (node.spread < 1e-9) return Array.from({ length: k }, () => f);
@@ -655,11 +743,16 @@ export class Performer {
     const u = norm(rejectFrom(n, f), perpendicular(f));
     const v = cross(f, u);
     const cosS = Math.cos(node.spread);
+    const t = node.spread / Math.PI;
     return Array.from({ length: k }, (_, i) => {
       const z = 1 - ((i + 0.5) / c) * (1 - cosS);
       const r = Math.sqrt(Math.max(0, 1 - z * z));
       const phi = i * GOLDEN;
-      return norm(add(scale(f, z), add(scale(u, r * Math.cos(phi)), scale(v, r * Math.sin(phi)))));
+      const cone = norm(add(scale(f, z), add(scale(u, r * Math.cos(phi)), scale(v, r * Math.sin(phi)))));
+      if (node.fan <= 0) return cone;
+      // The same fan as in 2D, turned about the frame normal (a horizontal volley, a wall of rock).
+      const flat = rotate(f, n, (1 - t) * node.spread * ((2 * i + 1) / c - 1) + t * ((2 * Math.PI * i) / c));
+      return norm(add(scale(cone, 1 - node.fan), scale(flat, node.fan)), flat);
     });
   }
 
@@ -684,7 +777,9 @@ export class Performer {
       }
       const dir = dirs[i]!;
       const c: CarrierInst = {
+        id: run.nextInstance++,
         spell: p.spell,
+        slot: run.slotOf.get(node) ?? 0,
         pos: run.flatP(frame.pos),
         vel: run.flatV(scale(dir, node.speed)),
         radius: node.bodyRadius,
@@ -721,7 +816,7 @@ export class Performer {
       run.carriers.push(c);
       run.stats.carriersSpawned++;
       run.ledger.dissipate('sink', kids * (1 - shareSum));
-      this.emit(run, { type: 'carrier-spawn', spell: p.spell, pos: c.pos, energy: e, detail: c.native !== null ? 'native' : undefined });
+      this.emit(run, { type: 'carrier-spawn', spell: p.spell, slot: c.slot, id: c.id, pos: c.pos, energy: e, detail: c.native !== null ? 'native' : undefined });
     });
     run.stats.maxCarriersAlive = Math.max(run.stats.maxCarriersAlive, run.carriers.filter((c) => c.alive).length);
   }
@@ -732,7 +827,7 @@ export class Performer {
    * as carrier modifiers; everything else dissipates as 'unsupported'.
    */
   private launchCarrier(run: Run, c: CarrierInst, node: CarrierNode, eMods: number): void {
-    const mods: Array<{ target: ConceptRef; energy: number; app: ModifierApplication }> = [];
+    const mods: Array<{ target: ConceptRef; energy: number; app: ModifierApplication }> = []; // app.strength carries the sign
     const wsum = node.modifiers.reduce((a, x) => a + x.weight, 0);
     let unsupported = 0;
     for (const ch of node.modifiers) {
@@ -755,7 +850,7 @@ export class Performer {
         c.native =
           this.adapter.launchCarrier({
             pos: c.pos, vel: c.vel, normal: c.normal, bodyRadius: c.radius, gravityScale: c.gravityScale, accel: c.accel, bounces: node.bounces,
-            restitution: c.restitution, pierce: node.pierce, steer: c.steer, range: c.range, seek: c.seek, modifiers: mods.map((m) => m.app), source: run.source,
+            restitution: c.restitution, pierce: node.pierce, steer: c.steer, range: c.range, seek: c.seek, home: run.origin, modifiers: mods.map((m) => m.app), source: run.source,
           }) ?? null;
       } catch {
         run.stats.adapterErrors++;
@@ -765,7 +860,7 @@ export class Performer {
     const life = Math.max(c.endAt - run.t, INSTANT);
     for (const m of mods) {
       if (c.native === null) unsupported += m.energy;
-      else c.mods.push({ target: m.target, energy: m.energy, rate: m.energy / life });
+      else c.mods.push({ target: m.target, energy: m.energy, rate: m.energy / life, sign: m.app.strength });
     }
     run.ledger.dissipate('unsupported', unsupported);
   }
@@ -804,7 +899,7 @@ export class Performer {
     c.contactChildren = [];
     c.mods = [];
     this.release(run, c);
-    this.emit(run, { type: 'carrier-end', spell: c.spell, pos: c.pos, detail: why });
+    this.emit(run, { type: 'carrier-end', spell: c.spell, slot: c.slot, id: c.id, pos: c.pos, detail: why });
   }
 
   private release(run: Run, c: CarrierInst): void {
@@ -823,22 +918,28 @@ export class Performer {
 
   /** Turn a simulated carrier toward (steer > 0) or away from (steer < 0) the located target. */
   private steerCarrier(run: Run, c: CarrierInst, dt: number): void {
-    if (c.steer === 0 || !this.adapter.locate) return;
+    if (c.steer === 0) return;
     const speed = len(c.vel);
     if (speed < 1e-9) return;
     let target: Vec3 | null = null;
-    try {
-      const t = this.adapter.locate({ concept: c.seek, region: { center: c.pos, radius: c.range, coneCos: -1, forward: norm(c.vel, c.lastForward) }, source: run.source, ignore: c.ignore });
-      target = t && isFiniteVec(t) ? t : null;
-    } catch {
-      run.stats.adapterErrors++;
+    if (this.adapter.locate) {
+      try {
+        const t = this.adapter.locate({ concept: c.seek, region: { center: c.pos, radius: c.range, coneCos: -1, forward: norm(c.vel, c.lastForward) }, source: run.source, ignore: c.ignore });
+        target = t && isFiniteVec(t) ? t : null;
+      } catch {
+        run.stats.adapterErrors++;
+      }
     }
+    // The caster (seek null) is wherever the world says; a world that cannot say has it where the cast began.
+    if (!target && c.seek === null) target = run.origin;
     if (!target) return;
     const cur = scale(c.vel, 1 / speed);
     const want = norm(run.flatV(sub(target, c.pos)), cur);
     const angle = Math.acos(clamp(dot(cur, want), -1, 1));
     const axisRaw = cross(cur, want);
-    const axis = len(axisRaw) > 1e-9 ? norm(axisRaw) : (run.planeNormal ?? perpendicular(cur));
+    // A target dead ahead or behind gives no turn axis: turn about the frame normal (a level turn in 3D).
+    const level = norm(rejectFrom(c.normal, cur), perpendicular(cur));
+    const axis = len(axisRaw) > 1e-9 ? norm(axisRaw) : (run.planeNormal ?? level);
     // Toward: close the angle, never overshoot. Away: open it, up to pointing straight away.
     const turn = c.steer > 0 ? Math.min(angle, c.steer * dt) : -Math.min(Math.PI - angle, -c.steer * dt);
     c.vel = run.flatV(scale(norm(rotate(cur, axis, turn), cur), speed));
@@ -855,7 +956,7 @@ export class Performer {
         for (const m of c.mods) {
           const spend = Math.min(m.energy, m.rate * dt);
           m.energy -= spend;
-          run.ledger.deliver(m.target, spend, c.pos, run.t);
+          run.ledger.deliver(m.target, spend, c.pos, run.t, m.sign);
         }
     }
     run.carriers = run.carriers.filter((c) => c.alive);
@@ -897,7 +998,7 @@ export class Performer {
         c.pos = at;
         return this.endCarrier(run, c, 'contact', hit.id);
       }
-      this.emit(run, { type: 'carrier-contact', spell: c.spell, pos: at, detail: kind });
+      this.emit(run, { type: 'carrier-contact', spell: c.spell, slot: c.slot, id: c.id, pos: at, detail: kind });
     }
     if (run.t >= c.endAt - 1e-9) this.endCarrier(run, c, 'expire');
   }
@@ -927,7 +1028,7 @@ export class Performer {
         c.piercesLeft--;
         if (hit.id !== undefined) c.ignore.push(hit.id);
       } else c.bouncesLeft--;
-      this.emit(run, { type: 'carrier-contact', spell: c.spell, pos: at, detail: kind });
+      this.emit(run, { type: 'carrier-contact', spell: c.spell, slot: c.slot, id: c.id, pos: at, detail: kind });
     }
     if (state.stopped) return this.endCarrier(run, c, 'contact');
     if (run.t >= c.endAt - 1e-9) this.endCarrier(run, c, 'expire');
@@ -941,7 +1042,7 @@ export class Performer {
       return run.ledger.dissipate('limit:processes', p.energy);
     }
     const sense = node.trigger === 'sense' && node.sensor ? run.plan.senseRoute(node.sensor) : null;
-    run.reacts.push({ spell: p.spell, node, src: p.src, e0: p.energy, remaining: p.energy, endAt: run.t + node.duration, ready: 1, lastT: run.t, sense });
+    run.reacts.push({ id: run.nextInstance++, spell: p.spell, slot: run.slotOf.get(node) ?? 0, node, src: p.src, e0: p.energy, remaining: p.energy, endAt: run.t + node.duration, ready: 1, lastT: run.t, sense });
   }
 
   /** Trigger strength in [0, 1]: 1 for periodic, a smooth ramp over the threshold band for sense. */
@@ -996,14 +1097,15 @@ export class Performer {
     const e = Math.min(r.remaining, amount * r.node.perFire * r.e0);
     r.remaining -= e;
     run.stats.fires++;
-    const snap: Frame = { ...frame };
+    const turn = r.node.sweep * (run.t - (r.endAt - r.node.duration));
+    const snap: Frame = turn === 0 ? { ...frame } : { ...frame, forward: norm(run.flatV(rotate(frame.forward, frame.normal, turn)), frame.forward) };
     let shares = 0;
     for (const child of r.node.children) {
       shares += child.share;
       this.schedule(run, r.spell, child, { frame: snap }, e * child.share);
     }
     run.ledger.dissipate('sink', e * (1 - shares));
-    this.emit(run, { type: 'fire', spell: r.spell, pos: frame.pos, energy: e, detail: amount < 1 - 1e-9 ? `partial ${+amount.toFixed(4)}` : undefined });
+    this.emit(run, { type: 'fire', spell: r.spell, slot: r.slot, id: r.id, pos: frame.pos, energy: e, detail: amount < 1 - 1e-9 ? `partial ${+amount.toFixed(4)}` : undefined });
   }
 
   // ---- relays and joins ------------------------------------------------------------------

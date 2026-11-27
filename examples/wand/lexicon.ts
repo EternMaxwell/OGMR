@@ -7,7 +7,7 @@
 import type { Lexicon } from '../../src/format/types.ts';
 
 export const wandLexicon: Lexicon = {
-  format: 'ogmr-lexicon/0.3',
+  format: 'ogmr-lexicon/0.4',
   id: 'demo.wand',
   version: '0.1.0',
   extends: ['ogmr.physical'],

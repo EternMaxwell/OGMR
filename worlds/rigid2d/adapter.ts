@@ -41,6 +41,8 @@ export class RigidAdapter implements Adapter {
     }
     const ts = this.targets(d.region, d.falloff);
     const shares = distribute(d.amount, ts.map((t) => t.w));
+    const known = d.concept === P('kinetic') || d.concept === P('cohesion') || d.concept === P('heat');
+    let absorbed = 0;
     ts.forEach(({ b }, i) => {
       const a = shares[i]!;
       if (d.concept === P('kinetic')) {
@@ -48,11 +50,16 @@ export class RigidAdapter implements Adapter {
         const dir = directionAt(d.region, [b.x, b.y, 0], d.dir, d.normal, d.bias);
         b.vx += dir[0] * dv;
         b.vy += dir[1] * dv;
-      } else if (d.concept === P('cohesion')) b.integrity += a;
-      else if (d.concept === P('heat')) b.temp += a / (b.m * SPECIFIC_HEAT);
+      } else if (d.concept === P('cohesion')) {
+        // Damage is taken in full; repair mends only what is missing (a body never exceeds its integrity).
+        const mend = a > 0 ? Math.min(a, Math.max(0, b.maxIntegrity - b.integrity)) : a;
+        b.integrity += mend;
+        absorbed += Math.abs(mend);
+        return;
+      } else if (d.concept === P('heat')) b.temp += a / (b.m * SPECIFIC_HEAT);
+      if (known) absorbed += Math.abs(a);
     });
-    const known = d.concept === P('kinetic') || d.concept === P('cohesion') || d.concept === P('heat');
-    return { absorbed: known && ts.length ? Math.abs(d.amount) : 0 };
+    return { absorbed: Math.min(absorbed, Math.abs(d.amount)) };
   }
 
   sense(q: SenseQuery): number {

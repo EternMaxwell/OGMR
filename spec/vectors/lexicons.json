@@ -1,11 +1,11 @@
 {
  "about": "Lexicon normalisation and content hash (§3.6); invalid lexicons must be rejected (§3)",
  "formats": {
-  "magic": "ogmr/0.3",
-  "lexicon": "ogmr-lexicon/0.3",
+  "magic": "ogmr/0.4",
+  "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.3",
-  "tokens": "ogmr-tokens/0.3"
+  "tensor": "ogmr-tensor/0.4",
+  "tokens": "ogmr-tokens/0.4"
  },
  "registry": {
   "lexicons": [
@@ -21,7 +21,7 @@
  "valid": [
   {
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "ogmr.physical",
     "version": "0.1.0",
     "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.",
@@ -192,7 +192,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "ogmr.physical",
     "version": "0.1.0",
     "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.",
@@ -366,11 +366,11 @@
      }
     ]
    },
-   "hash": "f6525a2a0716953f38b286a9785479074252cd16c0ec5248735f14d317329582"
+   "hash": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "demo.frostfire",
     "version": "0.1.0",
     "extends": [
@@ -578,6 +578,7 @@
        "count": 1,
        "gravityScale": 0.2,
        "bodyRadius": 0.15,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -677,6 +678,7 @@
        },
        "gravityScale": 0,
        "bodyRadius": 0.1,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -707,7 +709,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "demo.frostfire",
     "version": "0.1.0",
     "extends": [
@@ -917,6 +919,7 @@
        "count": 1,
        "gravityScale": 0.2,
        "bodyRadius": 0.15,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -1016,6 +1019,7 @@
        },
        "gravityScale": 0,
        "bodyRadius": 0.1,
+       "fan": 0,
        "bounces": 0,
        "restitution": 1,
        "pierce": 0,
@@ -1045,11 +1049,11 @@
      }
     ]
    },
-   "hash": "ef62b09c33aaaa57b2cae6bf7ffa0c7da84a0bb0b61e331386e965e39dc368c3"
+   "hash": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "demo.voxel",
     "version": "0.1.0",
     "concepts": [
@@ -1110,7 +1114,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "demo.voxel",
     "version": "0.1.0",
     "concepts": [
@@ -1170,7 +1174,7 @@
      }
     ]
    },
-   "hash": "e2358a2cc7238aa77d96ddc469c8dcb02dae12943a5411533dfa4829559b249c"
+   "hash": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051"
   }
  ],
  "invalid": [
@@ -1178,7 +1182,7 @@
    "name": "a new kind",
    "rule": "R1",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1205,7 +1209,7 @@
    "name": "missing cost",
    "rule": "R5",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1232,7 +1236,7 @@
    "name": "saturating without bounds",
    "rule": "R3",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1259,7 +1263,7 @@
    "name": "degrade weights above 1",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1296,7 +1300,7 @@
    "name": "refines across kinds",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1326,7 +1330,7 @@
    "name": "relation cycle",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1374,7 +1378,7 @@
    "name": "emulation onto an unsigned scalar",
    "rule": "R10",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1413,7 +1417,7 @@
    "name": "unknown field",
    "rule": "§3.1",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1441,7 +1445,7 @@
    "name": "recursive macro",
    "rule": "M2",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1478,7 +1482,7 @@
    "name": "macro with a relay",
    "rule": "M5",
    "input": {
-    "format": "ogmr-lexicon/0.3",
+    "format": "ogmr-lexicon/0.4",
     "id": "test.bad",
     "version": "1",
     "extends": [

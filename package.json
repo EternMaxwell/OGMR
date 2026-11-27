@@ -16,7 +16,8 @@
     "coverage": "node studies/noita/coverage.ts",
     "gallery": "node examples/gallery-report.ts",
     "train": "node examples/learned/train.ts",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "viz": "node viz/server.ts"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",

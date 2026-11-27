@@ -15,5 +15,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["src", "lexicons", "fixtures", "worlds", "test", "bench", "scripts", "studies", "examples"]
+  "include": ["src", "lexicons", "fixtures", "worlds", "test", "bench", "scripts", "studies", "examples", "viz"]
 }

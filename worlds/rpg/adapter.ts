@@ -25,8 +25,9 @@ export class RpgAdapter implements Adapter {
         { concept: F('vigor'), fidelity: 'native' }, { concept: F('fear'), fidelity: 'native' },
         { concept: P('kinetic'), fidelity: 'approx' }, { concept: P('cohesion'), fidelity: 'approx' },
         { concept: F('haste'), fidelity: 'native' }, { concept: P('creature'), fidelity: 'native' },
+        { concept: P('liquid'), fidelity: 'approx' },
       ],
-      senses: [P('kinetic'), F('burn'), F('vigor'), P('creature')],
+      senses: [P('kinetic'), F('burn'), F('vigor'), P('creature'), P('liquid')],
     };
   }
 
@@ -60,6 +61,11 @@ deliver(d: Delivery): Receipt {    if (d.concept === P('creature')) return this.
         e.vx += dir[0] * dv;
         e.vy += dir[1] * dv;
         absorbed += Math.abs(a);
+      } else if (d.concept === P('liquid')) {
+        // Liquid soaks whoever it reaches, up to 10 kg each.
+        const before = e.wet;
+        e.wet = clamp(e.wet + a, 0, 10);
+        absorbed += Math.abs(e.wet - before);
       } else if (d.concept === P('cohesion')) {
         const before = e.hp;
         e.hp = clamp(e.hp + a / J_PER_HP, 0, e.maxHp);
@@ -102,13 +108,17 @@ deliver(d: Delivery): Receipt {    if (d.concept === P('creature')) return this.
     // A subject (the entity a carrier struck) is sensed alone, wherever the region is.
     const ts = q.subject !== undefined ? this.world.alive().filter((e) => e.id === q.subject).map((e) => ({ e, w: 1 })) : this.targets(q.region, 0);
     if (q.concept === P('creature')) return ts.length;
-    if (q.concept === P('kinetic')) return ts.reduce((s, { e }) => s + 0.5 * e.mass * (Math.hypot(e.vx, e.vy) * TILE) ** 2, 0);
+    // Kinetic energy of everything in the region: knock-back plus the creatures' own walking.
+    if (q.concept === P('kinetic')) return ts.reduce((s, { e }) => s + 0.5 * e.mass * (Math.hypot(e.vx + e.walkX, e.vy + e.walkY) * TILE) ** 2, 0);
     if (q.concept === F('burn')) return ts.reduce((s, { e }) => s + e.burn, 0);
     if (q.concept === F('vigor')) return ts.reduce((s, { e }) => s + e.hp, 0);
+    if (q.concept === P('liquid')) return ts.reduce((s, { e }) => s + e.wet, 0);
     return 0;
   }
 
   probe(from: Vec3, to: Vec3, radius: number, source?: unknown, ignore: readonly unknown[] = []): Hit | null {
+    // The caster's own magic passes through the caster and the caster's allies (this world's allegiance).
+    const team = this.world.alive().find((e) => e.id === source)?.team;
     const L = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const steps = Math.max(1, Math.ceil(L / 0.1));
     const back = norm(sub(from, to));
@@ -117,7 +127,7 @@ deliver(d: Delivery): Receipt {    if (d.concept === P('creature')) return this.
       const p: Vec3 = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, 0];
       if (this.world.isWall(p[0] / TILE, p[1] / TILE)) return { point: p, normal: this.wallNormal(p, back), t, kind: 'surface' };
       for (const e of this.world.alive())
-        if (e.id !== source && !ignore.includes(e.id) && Math.hypot(p[0] - e.x * TILE, p[1] - e.y * TILE) <= radius + e.radius * TILE)
+        if (e.id !== source && e.team !== team && !ignore.includes(e.id) && Math.hypot(p[0] - e.x * TILE, p[1] - e.y * TILE) <= radius + e.radius * TILE)
           return { point: p, normal: back, t, kind: 'body', id: e.id };
     }
     return null;
@@ -132,18 +142,19 @@ deliver(d: Delivery): Receipt {    if (d.concept === P('creature')) return this.
     return dx < dy ? [fx < 0.5 ? -1 : 1, 0, 0] : dy < dx ? [0, fy < 0.5 ? -1 : 1, 0] : back;
   }
 
-  /** Nearest creature (any entity) or burning entity in the region; with concept null, the caster. */
+  /**
+   * Nearest creature or burning entity in the region; with concept null, the caster. Allegiance is
+   * this world's knowledge: a caster's magic never seeks the caster's own team.
+   */
   locate(q: LocateQuery): Vec3 | null {
     const ignore = q.ignore ?? [];
-    if (q.concept === null) {
-      const self = this.world.alive().find((e) => e.id === q.source);
-      return self ? this.pos(self) : null;
-    }
+    const self = this.world.alive().find((e) => e.id === q.source);
+    if (q.concept === null) return self ? this.pos(self) : null;
     const want = q.concept === P('creature') ? (): boolean => true : q.concept === F('burn') ? (e: Entity): boolean => e.burn > 0 : null;
     if (!want) return null;
     let best: { d: number; p: Vec3 } | null = null;
     for (const e of this.world.alive()) {
-      if (e.id === q.source || ignore.includes(e.id) || !want(e)) continue;
+      if (e.id === q.source || (self && e.team === self.team) || ignore.includes(e.id) || !want(e)) continue;
       const p = this.pos(e);
       const d = regionDistance(q.region, p, e.radius * TILE);
       if (d >= 0 && (!best || d < best.d)) best = { d, p };

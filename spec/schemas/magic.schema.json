@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ogmr:schema:magic:0.3",
-  "title": "OGMR magic (ogmr/0.3)",
+  "title": "OGMR magic (ogmr/0.4)",
   "description": "Structure of a strictly valid magic, as authored (macro calls allowed wherever a node may appear) and as canonical (never contains a macro call). Spell trees are at most 3 levels deep: node0 is a spell root, node2 cannot have children. Constraints that need a registry or sums (concept visibility and kinds, sibling share sums, channel and entry sums, relays pointing to later spells, macro argument types) are in the specification.",
   "type": "object",
   "required": ["format", "lexicon", "entry", "spells"],
   "additionalProperties": false,
   "properties": {
-    "format": { "const": "ogmr/0.3" },
+    "format": { "const": "ogmr/0.4" },
     "lexicon": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
     "pins": {
       "type": "object",
@@ -130,7 +130,7 @@
     "carrierFields": {
       "type": "object",
       "allOf": [{ "$ref": "#/$defs/base" }],
-      "required": ["duration", "speed", "yaw", "pitch", "spread", "count", "gravityScale", "bodyRadius", "bounces", "restitution", "pierce", "accel", "steer", "range", "seek", "modifiers", "children"],
+      "required": ["duration", "speed", "yaw", "pitch", "spread", "fan", "count", "gravityScale", "bodyRadius", "bounces", "restitution", "pierce", "accel", "steer", "range", "seek", "modifiers", "children"],
       "properties": {
         "role": { "const": "carrier" },
         "duration": { "$ref": "#/$defs/duration" },
@@ -138,6 +138,7 @@
         "yaw": { "type": "number", "minimum": -3.141592653590, "maximum": 3.141592653590 },
         "pitch": { "type": "number", "minimum": -1.570796326795, "maximum": 1.570796326795 },
         "spread": { "type": "number", "minimum": 0, "maximum": 3.141592653590 },
+        "fan": { "type": "number", "minimum": 0, "maximum": 1 },
         "count": { "type": "number", "minimum": 1, "maximum": 64 },
         "gravityScale": { "type": "number", "minimum": -2, "maximum": 2 },
         "bodyRadius": { "type": "number", "minimum": 0.02, "maximum": 2 },
@@ -150,12 +151,12 @@
         "seek": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/concept" }] },
         "modifiers": { "$ref": "#/$defs/modChannels" }
       },
-      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "speed", "yaw", "pitch", "spread", "count", "gravityScale", "bodyRadius", "bounces", "restitution", "pierce", "accel", "steer", "range", "seek", "modifiers", "children"] }
+      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "speed", "yaw", "pitch", "spread", "fan", "count", "gravityScale", "bodyRadius", "bounces", "restitution", "pierce", "accel", "steer", "range", "seek", "modifiers", "children"] }
     },
     "reactFields": {
       "type": "object",
       "allOf": [{ "$ref": "#/$defs/base" }],
-      "required": ["duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "radius", "coneCos", "children"],
+      "required": ["duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "sweep", "radius", "coneCos", "children"],
       "properties": {
         "role": { "const": "react" },
         "duration": { "$ref": "#/$defs/duration" },
@@ -165,10 +166,11 @@
         "threshold": { "type": "number", "minimum": 0.01, "maximum": 1000000 },
         "cooldown": { "type": "number", "minimum": 0.05, "maximum": 30 },
         "perFire": { "type": "number", "minimum": 0.01, "maximum": 1 },
+        "sweep": { "type": "number", "minimum": -6, "maximum": 6 },
         "radius": { "$ref": "#/$defs/radius" },
         "coneCos": { "$ref": "#/$defs/coneCos" }
       },
-      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "radius", "coneCos", "children"] }
+      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "sweep", "radius", "coneCos", "children"] }
     },
     "carrier0": { "type": "object", "allOf": [{ "$ref": "#/$defs/carrierFields" }], "properties": { "children": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/node1" } } } },
     "carrier1": { "type": "object", "allOf": [{ "$ref": "#/$defs/carrierFields" }], "properties": { "children": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/node2" } } } },

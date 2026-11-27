@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>OGMR viewer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <strong>OGMR viewer</strong>
+    <label>Example <select id="entry"></select></label>
+    <label>World <select id="world"></select></label>
+    <label>Aim <select id="aim"><option value="">as the example says</option></select></label>
+    <form id="cardsForm"><input id="cards" list="cardList" placeholder="or type cards: spark-trigger bomb" size="34"><button>Cast cards</button></form>
+    <datalist id="cardList"></datalist>
+    <a href="/overview">Overview of every example ▸</a>
+  </header>
+  <main>
+    <section class="stage">
+      <canvas id="view" width="960" height="560"></canvas>
+      <div class="timeline">
+        <button id="play" title="Play / pause (space)">▶</button>
+        <input id="scrub" type="range" min="0" max="0" value="0" step="1">
+        <span id="clock">0.00 s</span>
+        <select id="speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+        <button id="stripBtn" title="Six moments side by side">Film strip</button>
+      </div>
+      <canvas id="strip" width="960" height="0"></canvas>
+      <div id="legend" class="legend"></div>
+    </section>
+    <aside>
+      <h2 id="title">…</h2>
+      <p id="what" class="muted"></p>
+      <p id="cardsLine"></p>
+      <div id="badges" class="badges"></div>
+      <h3>Where the energy is <span class="muted" id="energyAt"></span></h3>
+      <canvas id="energy" width="360" height="34"></canvas>
+      <table id="energyTable" class="num"></table>
+      <h3>Events</h3>
+      <ol id="events" class="events"></ol>
+      <h3>The magic (canonical)</h3>
+      <pre id="tree" class="tree"></pre>
+    </aside>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

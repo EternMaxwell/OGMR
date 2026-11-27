@@ -1,11 +1,11 @@
 {
  "about": "Performer runs against the reference adapter (§9, Appendix B): ledger, stats, the full event list and the adapter call log",
  "formats": {
-  "magic": "ogmr/0.3",
-  "lexicon": "ogmr-lexicon/0.3",
+  "magic": "ogmr/0.4",
+  "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.3",
-  "tokens": "ogmr-tokens/0.3"
+  "tensor": "ogmr-tensor/0.4",
+  "tokens": "ogmr-tokens/0.4"
  },
  "registry": {
   "lexicons": [
@@ -22,7 +22,7 @@
   {
    "name": "firebolt hits the wall at x = 10",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -39,6 +39,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0.2,
        "bodyRadius": 0.15,
@@ -117,6 +118,7 @@
          "yaw": 0,
          "pitch": 0,
          "spread": 3.14159265359,
+         "fan": 0,
          "count": 12,
          "gravityScale": 1,
          "bodyRadius": 0.05,
@@ -1495,7 +1497,7 @@
   {
    "name": "ward, sensed value far above the threshold",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -1514,6 +1516,7 @@
        "threshold": 20,
        "cooldown": 1,
        "perFire": 0.2,
+       "sweep": 0,
        "radius": 4,
        "coneCos": -1,
        "children": [
@@ -1823,7 +1826,7 @@
   {
    "name": "ward, sensed value mid-band (strength 0.5)",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -1842,6 +1845,7 @@
        "threshold": 20,
        "cooldown": 1,
        "perFire": 0.2,
+       "sweep": 0,
        "radius": 4,
        "coneCos": -1,
        "children": [
@@ -2769,7 +2773,7 @@
   {
    "name": "ward, nothing sensed",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -2788,6 +2792,7 @@
        "threshold": 20,
        "cooldown": 1,
        "perFire": 0.2,
+       "sweep": 0,
        "radius": 4,
        "coneCos": -1,
        "children": [
@@ -5895,7 +5900,7 @@
   {
    "name": "phased: timed modifier and emissions",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -5912,6 +5917,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -6111,6 +6117,7 @@
      {
       "t": 4,
       "type": "modifier-revoke",
+      "spell": 0,
       "pos": [
        0,
        0,
@@ -6895,7 +6902,7 @@
   {
    "name": "converge, 'all' join in time",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -6914,6 +6921,7 @@
        "yaw": -0.6,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -6954,6 +6962,7 @@
        "yaw": 0.6,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -7364,7 +7373,7 @@
   {
    "name": "converge, 'all' join with a late partner (fading pool)",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -7383,6 +7392,7 @@
        "yaw": 0.6,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -7423,6 +7433,7 @@
        "yaw": -0.6,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -7871,7 +7882,7 @@
   {
    "name": "frostNova (frostfire lexicon): refinement and dissipation",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -8018,7 +8029,7 @@
   {
    "name": "voxelBlast: bridge routes",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "demo.voxel",
     "entry": [
      1
@@ -8035,6 +8046,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0.1,
        "bodyRadius": 0.1,
@@ -8298,7 +8310,7 @@
   {
    "name": "frostVolley: macro expansion",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -8315,6 +8327,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0.6,
+       "fan": 0,
        "count": 5,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -8337,6 +8350,7 @@
          "yaw": 0,
          "pitch": 0,
          "spread": 0,
+         "fan": 0,
          "count": 1,
          "gravityScale": 0.2,
          "bodyRadius": 0.15,
@@ -9654,7 +9668,7 @@
   {
    "name": "a single instant emission",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -9795,7 +9809,7 @@
   {
    "name": "bounce off the ground, end on the wall, contact payload at both",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -9812,6 +9826,7 @@
        "yaw": 0,
        "pitch": -0.523598775598,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -10110,7 +10125,7 @@
   {
    "name": "pierce one body, end on the next",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -10127,6 +10142,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -10390,7 +10406,7 @@
   {
    "name": "home on a creature off the line of flight",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -10407,6 +10423,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -10540,8 +10557,8 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       7.40528829182,
-       3.62889491495,
+       7.40528829792,
+       3.62889490517,
        1
       ],
       "detail": "contact"
@@ -10553,8 +10570,8 @@
       "role": "emit",
       "energy": 392,
       "pos": [
-       7.40528829182,
-       3.62889491495,
+       7.40528829792,
+       3.62889490517,
        1
       ]
      },
@@ -10689,8 +10706,8 @@
       "amount": 392000,
       "absorbed": 392000,
       "center": [
-       7.40528829182,
-       3.62889491495,
+       7.40528829792,
+       3.62889490517,
        1
       ],
       "radius": 1
@@ -10701,7 +10718,7 @@
   {
    "name": "boomerang back toward the caster",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -10718,6 +10735,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -11697,7 +11715,7 @@
   {
    "name": "accelerate under negative gravity, payload on expiry only",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -11714,6 +11732,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": -1,
        "bodyRadius": 0.1,
@@ -11963,7 +11982,7 @@
   {
    "name": "a growing emission",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -12432,7 +12451,7 @@
   {
    "name": "crit on a wet struck body (the subject is sensed)",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -12449,6 +12468,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,
@@ -12496,6 +12516,7 @@
          "threshold": 0.5,
          "cooldown": 1,
          "perFire": 1,
+         "sweep": 0,
          "radius": 1,
          "coneCos": -1,
          "children": [
@@ -12749,7 +12770,7 @@
   {
    "name": "carrier modifiers on a simulated carrier are unsupported",
    "magic": {
-    "format": "ogmr/0.3",
+    "format": "ogmr/0.4",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -12766,6 +12787,7 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
        "gravityScale": 0,
        "bodyRadius": 0.1,

@@ -255,7 +255,7 @@ describe('token codec: concept tokens are portable across a root family', () => 
 
   it('physical -> voxel: cohesion damage becomes breakage, and low gravity becomes positive lift', () => {
     assert.deepEqual(channels(transfer(firebolt, 'demo.voxel')), [`${V('breakage')}:1`, `${V('force')}:1`, `${V('thermal')}:1`]);
-    assert.deepEqual(channels(transfer(phased, 'demo.voxel')), [`${V('force')}:1`, `${V('lift')}:0.451`, `${V('thermal')}:1`]);
+    assert.deepEqual(channels(transfer(phased, 'demo.voxel')), [`${V('force')}:1`, `${V('lift')}:0.453`, `${V('thermal')}:1`]);
   });
 
   it('physical -> frostfire keeps root concepts as they are (the identity bucket breaks the tie with burn)', () => {

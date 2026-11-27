@@ -6,7 +6,7 @@ import { canonicalJson } from '../util/hash.ts';
 import { clamp, finiteOr } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
 import { expandCall, MAX_NESTING, type CallEnv } from './macro.ts';
-import { BRANCHING, CHANNELS, FORMAT, MAGIC_SPELLS, SPELL_DEPTH, WHENS, clampParam, type When } from './spec.ts';
+import { BRANCHING, CHANNELS, FORMAT, MAGIC_SPELLS, SPELL_DEPTH, WHENS, clampParam, parentSlot, type When } from './spec.ts';
 import type { Channel, Kind, Magic, Spell, SpellNode } from './types.ts';
 
 type Obj = Record<string, unknown>;
@@ -131,6 +131,7 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
         yaw: clampParam('yaw', x.yaw),
         pitch: clampParam('pitch', x.pitch),
         spread: clampParam('spread', x.spread),
+        fan: clampParam('fan', x.fan),
         count: clampParam('count', x.count),
         gravityScale: clampParam('gravityScale', x.gravityScale),
         bodyRadius: clampParam('bodyRadius', x.bodyRadius),
@@ -156,6 +157,7 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
         threshold: clampParam('threshold', x.threshold),
         cooldown: clampParam('cooldown', x.cooldown),
         perFire: clampParam('perFire', x.perFire),
+        sweep: clampParam('sweep', x.sweep),
         ...region,
         children: projectChildren(ctx, x.children, depth + 1),
       };
@@ -300,4 +302,16 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
   const diff = errs.length ? null : firstDifference(x, projectMagic(x, reg));
   if (diff) errs.push(`magic is not in projected form at ${diff}`);
   return errs;
+}
+
+/**
+ * The node at a complete-tree slot of one spell, as Performer events and run views name it, or null.
+ * Slots refer to the canonical magic a run performs (`run.magic`), not to the input.
+ */
+export function nodeAt(m: Magic, spell: number, slot: number): SpellNode | null {
+  const path: number[] = [];
+  for (let s = slot; s > 0; s = parentSlot(s)) path.unshift((s - 1) % BRANCHING);
+  let n: SpellNode | null = m.spells[spell]?.root ?? null;
+  for (const k of path) n = n && (n.role === 'carrier' || n.role === 'react') ? (n.children[k] ?? null) : null;
+  return n;
 }

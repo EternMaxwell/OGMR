@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>OGMR overview</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="ov-head">
+    <header>
+      <strong>OGMR overview</strong>
+      <label>Show <select id="kind"><option value="use case">Use cases</option><option value="wand">Wands</option><option value="fixture">Fixture magics</option></select></label>
+      <label>Rows <select id="page"></select></label>
+      <span class="muted" id="status"></span>
+      <a href="/">Open the viewer ▸</a>
+    </header>
+    <div class="legend" style="padding: 4px 14px 6px">
+      <span>faint: the world at the start · solid: the world after the magic</span><span>lines: carrier paths</span><span>filled discs: bursts (instant emits)</span><span>outlined: lasting areas, dashed: modifiers</span><span>◯ bounce ◇ pierce ✕ end ○ expired ★ react fired</span>
+    </div>
+  </div>
+  <div id="grid" class="ov"></div>
+  <script type="module" src="overview.js"></script>
+</body>
+</html>

@@ -114,6 +114,8 @@ export interface CarrierLaunch {
   steer: number;
   range: number;
   seek: ConceptRef | null;
+  /** Where the cast began: the target for `seek: null` (the caster) when the world cannot locate the caster. */
+  home: Vec3;
   /** Carrier modifiers the world grounds (resolved concepts), with their strengths. */
   modifiers: ModifierApplication[];
   source?: unknown;

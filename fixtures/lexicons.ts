@@ -10,10 +10,10 @@ import { physical } from '../lexicons/physical.ts';
 import { wandLexicon } from '../examples/wand/lexicon.ts';
 
 /** Carrier fields a plain ballistic carrier takes (no bounce, pierce, acceleration, steering or modifiers). */
-const STILL = { bounces: 0, restitution: 1, pierce: 0, accel: 0, steer: 0, range: 10, seek: null, modifiers: [] };
+const STILL = { fan: 0, bounces: 0, restitution: 1, pierce: 0, accel: 0, steer: 0, range: 10, seek: null, modifiers: [] };
 
 export const frostfire: Lexicon = {
-  format: 'ogmr-lexicon/0.3',
+  format: 'ogmr-lexicon/0.4',
   id: 'demo.frostfire',
   version: '0.1.0',
   extends: ['ogmr.physical'],
@@ -75,7 +75,7 @@ export const frostfire: Lexicon = {
 };
 
 export const voxel: Lexicon = {
-  format: 'ogmr-lexicon/0.3',
+  format: 'ogmr-lexicon/0.4',
   id: 'demo.voxel',
   version: '0.1.0',
   concepts: [

@@ -9,7 +9,7 @@ import type { Lexicon } from '../src/format/types.ts';
 const ENERGY = { M: 1, L: 2, T: -2 };
 
 export const physical: Lexicon = {
-  format: 'ogmr-lexicon/0.3',
+  format: 'ogmr-lexicon/0.4',
   id: 'ogmr.physical',
   version: '0.1.0',
   doc: 'Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.',

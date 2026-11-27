@@ -16,7 +16,7 @@
  */
 import { clamp } from '../../util/math.ts';
 import { canonicalizeMagic } from '../canonical.ts';
-import { ANCHOR_TOKENS, BRANCHING, FORMAT, MAGIC_SPELLS, SPELL_DEPTH, fromUnit, toUnit, type ParamName, type When } from '../spec.ts';
+import { ANCHOR_TOKENS, BRANCHING, FORMAT, MAGIC_SPELLS, RANGES, SPELL_DEPTH, fromUnit, toUnit, type ParamName, type When } from '../spec.ts';
 import type { Channel, ConceptRef, Kind, Magic, SpellNode } from '../types.ts';
 import { FIELD_KINDS, type ConceptSpace, type Field } from './descriptor.ts';
 
@@ -50,8 +50,26 @@ const TOK_KIND = new Map<number, Kind>([[TOK.KIND_QUANTITY, 'quantity'], [TOK.KI
 const WHEN_TOK: Record<When, number> = { start: TOK.WHEN_START, end: TOK.WHEN_END, contact: TOK.WHEN_CONTACT, expire: TOK.WHEN_EXPIRE };
 const TOK_WHEN = new Map<number, When>(Object.entries(WHEN_TOK).map(([w, t]): [number, When] => [t, w as When]));
 
-/** Parameters quantise to the nearest bin. */
-const qp = (name: ParamName, v: number): number => Q_BASE + Math.round(clamp(toUnit(name, v), 0, 1) * (Q_BINS - 1));
+/**
+ * Parameters quantise piecewise-linearly around their default: the default's unit position is pinned
+ * to the nearest bin D, [0, d] maps onto bins 0..D and [d, 1] onto D..255. So the default (a zero yaw,
+ * a neutral gravity scale) and both ends of every range survive a round trip exactly.
+ */
+function pin(name: ParamName): { d: number; D: number } {
+  const d = toUnit(name, RANGES[name].def);
+  return { d, D: Math.round(d * (Q_BINS - 1)) };
+}
+export function paramBin(name: ParamName, v: number): number {
+  const u = clamp(toUnit(name, v), 0, 1);
+  const { d, D } = pin(name);
+  return Math.round(u <= d ? (d > 0 ? (u / d) * D : 0) : D + ((u - d) / (1 - d)) * (Q_BINS - 1 - D));
+}
+export function binParam(name: ParamName, k: number): number {
+  const { d, D } = pin(name);
+  if (k === D) return RANGES[name].def;
+  return fromUnit(name, k < D ? (k / D) * d : d + ((k - D) / (Q_BINS - 1 - D)) * (1 - d));
+}
+const qp = (name: ParamName, v: number): number => Q_BASE + paramBin(name, v);
 /** Weights and shares quantise DOWN, so quantised siblings never sum past 1 (keeps decode->encode a fixed point). */
 const q = (w: number): number => Q_BASE + Math.floor(clamp(w, 0, 1) * (Q_BINS - 1) + 1e-9);
 /** Anchor weights quantise to the nearest bin. */
@@ -98,14 +116,14 @@ export class TokenCodec {
           break;
         case 'carrier':
           out.push(qp('duration', n.duration), qp('speed', n.speed), qp('yaw', n.yaw), qp('pitch', n.pitch), qp('spread', n.spread), qp('count', n.count), qp('gravityScale', n.gravityScale), qp('bodyRadius', n.bodyRadius),
-            qp('bounces', n.bounces), qp('restitution', n.restitution), qp('pierce', n.pierce), qp('accel', n.accel), qp('steer', n.steer), qp('range', n.range),
+            qp('bounces', n.bounces), qp('restitution', n.restitution), qp('pierce', n.pierce), qp('accel', n.accel), qp('steer', n.steer), qp('range', n.range), qp('fan', n.fan),
             ...(n.seek ? this.concept(n.seek) : [TOK.NO_SENSOR]));
           for (const c of n.modifiers) out.push(TOK.CHAN, ...this.concept(c.concept), qp('strength', c.value), q(c.weight));
           n.children.forEach((c) => node(c, i));
           break;
         case 'react':
           out.push(qp('duration', n.duration), n.trigger === 'sense' ? TOK.SENSE : TOK.PERIODIC, ...(n.sensor ? this.concept(n.sensor) : [TOK.NO_SENSOR]), n.polarity > 0 ? TOK.ABOVE : TOK.BELOW,
-            qp('threshold', n.threshold), qp('cooldown', n.cooldown), qp('perFire', n.perFire), qp('radius', n.radius), qp('coneCos', n.coneCos));
+            qp('threshold', n.threshold), qp('cooldown', n.cooldown), qp('perFire', n.perFire), qp('radius', n.radius), qp('coneCos', n.coneCos), qp('sweep', n.sweep));
           n.children.forEach((c) => node(c, i));
           break;
         case 'relay':
@@ -130,7 +148,7 @@ export class TokenCodec {
     const peek = (): number | undefined => tokens[pos];
     const take = (): number | undefined => tokens[pos++];
     const readQ = (d: number): number => (isQ(peek()) ? (take()! - Q_BASE) / (Q_BINS - 1) : d);
-    const readP = (name: ParamName, d: number): number => fromUnit(name, readQ(toUnit(name, d)));
+    const readP = (name: ParamName, d: number): number => (isQ(peek()) ? binParam(name, take()! - Q_BASE) : d);
     /** Parse a concept reference (kind, identity bucket, anchor). Null when there is none here. */
     const readConcept = (): RawConcept | null => {
       if (peek() !== TOK.CONCEPT) return null;
@@ -209,7 +227,7 @@ export class TokenCodec {
           Object.assign(n, {
             duration: readP('duration', 1), speed: readP('speed', 0), yaw: readP('yaw', 0), pitch: readP('pitch', 0), spread: readP('spread', 0),
             count: readP('count', 1), gravityScale: readP('gravityScale', 1), bodyRadius: readP('bodyRadius', 0.1),
-            bounces: readP('bounces', 0), restitution: readP('restitution', 1), pierce: readP('pierce', 0), accel: readP('accel', 0), steer: readP('steer', 0), range: readP('range', 10),
+            bounces: readP('bounces', 0), restitution: readP('restitution', 1), pierce: readP('pierce', 0), accel: readP('accel', 0), steer: readP('steer', 0), range: readP('range', 10), fan: readP('fan', 0),
           });
           if (peek() === TOK.NO_SENSOR) pos++;
           else n.seek = resolve(readConcept(), 'seek', 1)?.ref ?? null;
@@ -222,7 +240,7 @@ export class TokenCodec {
           if (peek() === TOK.NO_SENSOR) pos++;
           else n.sensor = resolve(readConcept(), 'sense', 1)?.ref ?? null;
           if (peek() === TOK.ABOVE || peek() === TOK.BELOW) n.polarity = take() === TOK.BELOW ? -1 : 1;
-          Object.assign(n, { threshold: readP('threshold', 1), cooldown: readP('cooldown', 1), perFire: readP('perFire', 1), radius: readP('radius', 1), coneCos: readP('coneCos', -1) });
+          Object.assign(n, { threshold: readP('threshold', 1), cooldown: readP('cooldown', 1), perFire: readP('perFire', 1), radius: readP('radius', 1), coneCos: readP('coneCos', -1), sweep: readP('sweep', 0) });
           n.children = kids();
           break;
         }

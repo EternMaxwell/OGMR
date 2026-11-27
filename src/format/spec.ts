@@ -4,12 +4,12 @@
  */
 import { clamp, finiteOr } from '../util/math.ts';
 
-export const FORMAT = 'ogmr/0.3' as const;
-export const LEXICON_FORMAT = 'ogmr-lexicon/0.3' as const;
+export const FORMAT = 'ogmr/0.4' as const;
+export const LEXICON_FORMAT = 'ogmr-lexicon/0.4' as const;
 export const BRIDGE_FORMAT = 'ogmr-bridge/0.1' as const;
 /** Codec layouts. A tensor or token stream is meaningful only with its codec version and root lexicon (id + hash). */
-export const TENSOR_FORMAT = 'ogmr-tensor/0.3' as const;
-export const TOKEN_FORMAT = 'ogmr-tokens/0.3' as const;
+export const TENSOR_FORMAT = 'ogmr-tensor/0.4' as const;
+export const TOKEN_FORMAT = 'ogmr-tokens/0.4' as const;
 
 /** Spell tree shape: complete BRANCHING-ary tree with SPELL_DEPTH levels. */
 export const SPELL_DEPTH = 3;
@@ -115,6 +115,10 @@ export const RANGES = {
   steer: R(-6, 6, 0),
   range: R(0.5, 100, 10, true),
   growth: R(0.1, 10, 1, true),
+  /** 3D spread shape: 0 = a cone around the aim, 1 = a flat fan about the frame normal. */
+  fan: R(0, 1, 0),
+  /** How fast a react's aim turns about the frame normal, rad/s (each fire aims where it points then). */
+  sweep: R(-6, 6, 0),
   bodyRadius: R(0.02, 2, 0.1, true),
   threshold: R(1e-2, 1e6, 1, true),
   cooldown: R(0.05, 30, 1, true),

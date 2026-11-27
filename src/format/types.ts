@@ -225,6 +225,8 @@ export interface CarrierNode extends NodeBase {
   yaw: number;
   pitch: number;
   spread: number;
+  /** In 3D, the spread's shape: 0 a cone around the aim, 1 a flat fan about the frame normal (2D: no effect). */
+  fan: number;
   count: number;
   gravityScale: number;
   bodyRadius: number;
@@ -258,6 +260,8 @@ export interface ReactNode extends NodeBase {
   threshold: number;
   cooldown: number;
   perFire: number;
+  /** Rad/s: each fire aims its children turned by sweep x (time since the react started) about the frame normal. */
+  sweep: number;
   radius: number;
   coneCos: number;
   children: SpellNode[];

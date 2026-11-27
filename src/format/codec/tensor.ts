@@ -57,6 +57,7 @@ export class TensorCodec {
       growth: L.take(), bounces: L.take(), restitution: L.take(), pierce: L.take(), accel: L.take(), steer: L.take(), range: L.take(),
       seek: L.take(D), seekOn: L.take(),
       mods: Array.from({ length: CHANNELS }, () => ({ desc: L.take(D), weight: L.take(), value: L.take() })), modSink: L.take(),
+      fan: L.take(), sweep: L.take(),
     };
     this.slotSize = L.size;
     const S = new Layout();
@@ -127,7 +128,7 @@ export class TensorCodec {
         p('duration', f.duration, n.duration); p('speed', f.speed, n.speed); p('yaw', f.yaw, n.yaw); p('pitch', f.pitch, n.pitch);
         p('spread', f.spread, n.spread); p('count', f.count, n.count); p('gravityScale', f.gravityScale, n.gravityScale); p('bodyRadius', f.bodyRadius, n.bodyRadius);
         p('bounces', f.bounces, n.bounces); p('restitution', f.restitution, n.restitution); p('pierce', f.pierce, n.pierce);
-        p('accel', f.accel, n.accel); p('steer', f.steer, n.steer); p('range', f.range, n.range);
+        p('accel', f.accel, n.accel); p('steer', f.steer, n.steer); p('range', f.range, n.range); p('fan', f.fan, n.fan);
         x[o + f.seekOn] = n.seek ? CONF : -CONF;
         if (n.seek) x.set(this.space.descriptor(n.seek), o + f.seek);
         this.encChannels(x, o, n.modifiers, 'modify', this.f.mods, this.f.modSink);
@@ -135,7 +136,7 @@ export class TensorCodec {
         break;
       case 'react':
         p('duration', f.duration, n.duration); p('threshold', f.threshold, n.threshold); p('cooldown', f.cooldown, n.cooldown);
-        p('perFire', f.perFire, n.perFire); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos);
+        p('perFire', f.perFire, n.perFire); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos); p('sweep', f.sweep, n.sweep);
         x[o + f.trigger] = n.trigger === 'periodic' ? CONF : -CONF;
         x[o + f.trigger + 1] = -x[o + f.trigger]!;
         x[o + f.polarity] = n.polarity * SIGN;
@@ -264,7 +265,7 @@ export class TensorCodec {
             steerGate *= picks[0] ? gate(picks[0].weight - (picks[1]?.weight ?? 0)) : 0;
           }
           return { role, share: share * g, ...base, duration: d('duration', f.duration), speed: d('speed', f.speed), yaw: d('yaw', f.yaw), pitch: d('pitch', f.pitch),
-            spread: d('spread', f.spread), count: d('count', f.count), gravityScale: d('gravityScale', f.gravityScale), bodyRadius: d('bodyRadius', f.bodyRadius),
+            spread: d('spread', f.spread), fan: d('fan', f.fan), count: d('count', f.count), gravityScale: d('gravityScale', f.gravityScale), bodyRadius: d('bodyRadius', f.bodyRadius),
             bounces: d('bounces', f.bounces), restitution: d('restitution', f.restitution), pierce: d('pierce', f.pierce), accel: d('accel', f.accel),
             steer: d('steer', f.steer) * steerGate, range: d('range', f.range), seek, modifiers: decChannels(o, 'modify', f.mods, f.modSink), children: children() };
         }
@@ -281,7 +282,7 @@ export class TensorCodec {
             if (picks[0]) g *= gate(picks[0].weight - (picks[1]?.weight ?? 0));
           }
           return { role, share: share * g, ...base, duration: d('duration', f.duration), trigger, sensor, polarity: pt >= 0 ? 1 : -1,
-            threshold: d('threshold', f.threshold), cooldown: d('cooldown', f.cooldown), perFire: d('perFire', f.perFire),
+            threshold: d('threshold', f.threshold), cooldown: d('cooldown', f.cooldown), perFire: d('perFire', f.perFire), sweep: d('sweep', f.sweep),
             radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos), children: children() };
         }
         case 'relay': {

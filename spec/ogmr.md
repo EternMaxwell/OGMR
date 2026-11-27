@@ -1,7 +1,7 @@
 # OGMR — Open Game Magic Representation
 
-**Specification, edition 2** · covers `ogmr/0.3` (magic), `ogmr-lexicon/0.3`, `ogmr-bridge/0.1`,
-`ogmr-tensor/0.3` and `ogmr-tokens/0.3` · status: draft for review (2026-11-27)
+**Specification, edition 3** · covers `ogmr/0.4` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
+`ogmr-tensor/0.4` and `ogmr-tokens/0.4` · status: draft for review (2026-11-27)
 
 OGMR defines two things:
 
@@ -117,7 +117,7 @@ The vectors use the registry described in their `registry` field: the root lexic
 A lexicon is a JSON object matching `schemas/lexicon.schema.json`:
 
 ```
-{ format: "ogmr-lexicon/0.3", id, version, extends?: [id], doc?, concepts: [concept], macros?: [macro] }
+{ format: "ogmr-lexicon/0.4", id, version, extends?: [id], doc?, concepts: [concept], macros?: [macro] }
 ```
 
 Unknown fields anywhere in a lexicon or bridge MUST be rejected. Every field takes part in the
@@ -324,7 +324,7 @@ Each concept reports a mode:
 A magic is a JSON object matching `schemas/magic.schema.json`:
 
 ```
-{ format: "ogmr/0.3", lexicon, pins?: {lexiconId: hash}, entry: [w], spells: [spell] }   at most 8 spells
+{ format: "ogmr/0.4", lexicon, pins?: {lexiconId: hash}, entry: [w], spells: [spell] }   at most 8 spells
 spell = { root: node | null, join: "each" | "all", window }
 ```
 
@@ -338,8 +338,8 @@ is one of `start`, `end`, `contact` and `expire`; it matters only under a carrie
 |---|---|---|
 | `emit` | `duration`, `radius`, `coneCos`, `falloff`, `dir [radial, forward, vortex]`, `growth`, `channels` (up to 3 `{concept, weight, value ±1}`; quantity or substance) | — |
 | `modify` | `duration`, `radius`, `coneCos`, `channels` (up to 3 `{concept, weight, value ∈ [−1,1]}`; modifier) | — |
-| `carrier` | `duration`, `speed`, `yaw`, `pitch`, `spread`, `count`, `gravityScale`, `bodyRadius`, `bounces`, `restitution`, `pierce`, `accel`, `steer`, `range`, `seek` (a quantity or substance, or null for the caster), `modifiers` (up to 3 carrier-modifier channels `{concept, weight, value ∈ [−1,1]}`; modifier) | up to 4 |
-| `react` | `duration`, `trigger` (`periodic`\|`sense`), `sensor` (a quantity or substance, or null), `polarity ±1`, `threshold`, `cooldown`, `perFire`, `radius`, `coneCos` | up to 4 |
+| `carrier` | `duration`, `speed`, `yaw`, `pitch`, `spread`, `fan`, `count`, `gravityScale`, `bodyRadius`, `bounces`, `restitution`, `pierce`, `accel`, `steer`, `range`, `seek` (a quantity or substance, or null for the caster), `modifiers` (up to 3 carrier-modifier channels `{concept, weight, value ∈ [−1,1]}`; modifier) | up to 4 |
+| `react` | `duration`, `trigger` (`periodic`\|`sense`), `sensor` (a quantity or substance, or null), `polarity ±1`, `threshold`, `cooldown`, `perFire`, `sweep`, `radius`, `coneCos` | up to 4 |
 | `relay` | `targets [{spell, weight}]` | — |
 
 **Depth.** A spell is a tree at most 3 levels deep. Child *k* of slot *s* occupies slot
@@ -362,7 +362,8 @@ logarithmic for the rows marked log:
 | bounces | 0–16 | 0 | restitution | 0–1 | 1 |
 | pierce | 0–16 | 0 | accel | −5–5 /s | 0 |
 | steer | −6–6 rad/s | 0 | range | 0.5–100 m (log) | 10 |
-| growth | 0.1–10 (log) | 1 | | | |
+| growth | 0.1–10 (log) | 1 | fan | 0–1 | 0 |
+| sweep | −6–6 rad/s | 0 | | | |
 
 `clampParam(p, x)` is `clamp(finiteOr(x, default), min, max)`.
 
@@ -374,7 +375,7 @@ logarithmic for the rows marked log:
 `projectMagic(x, registry)` is total: every input yields a magic. It MUST compute the following.
 
 **Magic level:**
-- `format` is `ogmr/0.3`.
+- `format` is `ogmr/0.4`.
 - `lexicon` is `x.lexicon` if it is a string, otherwise `""`. With an unknown lexicon, nothing is
   visible.
 - `pins` keeps the members whose value is a string, and is omitted if there are none.
@@ -452,7 +453,7 @@ A call is expanded as follows.
 A magic is strictly valid against a registry when all of the following hold:
 
 - **Header:**
-  - `format` is `ogmr/0.3`;
+  - `format` is `ogmr/0.4`;
   - `lexicon` is registered;
   - every pin equals the current lexicon hash;
   - there are at most 8 spells;
@@ -508,7 +509,7 @@ idempotent.
 
 ---
 
-## 7. Tensor codec (`ogmr-tensor/0.3`)
+## 7. Tensor codec (`ogmr-tensor/0.4`)
 
 A tensor codec is parameterised by a **root lexicon** R. A tensor is meaningful only together with
 `(ogmr-tensor/0.2, R's id and hash)`.
@@ -559,13 +560,14 @@ gravityScale bodyRadius trigger(2) polarity threshold cooldown perFire sensor(D)
 [ch.desc(D) ch.weight ch.value] × 3  chSink  relay(7)  relaySink
 growth bounces restitution pierce accel steer range seek(D) seekOn
 [mod.desc(D) mod.weight mod.value] × 3  modSink
+fan sweep
 ```
 
 Here `D = 12 + B`.
 
 - **Spells.** Each spell is its 21 slots, followed by `entry`, `join(2)` and `window`.
 - **The tensor** is 8 spells followed by one global sink. With R = `ogmr.physical` (10 energetic
-  concepts, so D = 22) a slot has 239 values and the tensor 40185
+  concepts, so D = 22) a slot has 241 values and the tensor 40521
   values (see `tensor.json` for the sizes).
 
 ### 7.3 Encoding
@@ -657,7 +659,7 @@ Encode the canonical form, using `CONF = 3`, `SIGN = 4` and `NEG = −30`.
 
 ---
 
-## 8. Token codec (`ogmr-tokens/0.3`)
+## 8. Token codec (`ogmr-tokens/0.4`)
 
 A token codec is parameterised by a root lexicon R, as in §7. A root may have at most 64 energetic
 concepts.
@@ -685,15 +687,19 @@ spell    := SPELL q(entry) (EACH|ALL) qp(window) node? END_SPELL
 node     := role (WHEN_START|WHEN_END|WHEN_CONTACT|WHEN_EXPIRE) q(share) qp(onset) fields END
 emit     := qp(duration radius coneCos falloff dir dir dir growth) (CHAN concept (POS|NEG) q(weight))*
 modify   := qp(duration radius coneCos) (CHAN concept qp(strength) q(weight))*
-carrier  := qp(duration speed yaw pitch spread count gravityScale bodyRadius bounces restitution pierce accel steer range)
+carrier  := qp(duration speed yaw pitch spread count gravityScale bodyRadius bounces restitution pierce accel steer range fan)
             (concept|NO_SENSOR) (CHAN concept qp(strength) q(weight))* node*      seek, then carrier modifiers
-react    := qp(duration) (PERIODIC|SENSE) (concept|NO_SENSOR) (ABOVE|BELOW) qp(threshold cooldown perFire radius coneCos) node*
+react    := qp(duration) (PERIODIC|SENSE) (concept|NO_SENSOR) (ABOVE|BELOW) qp(threshold cooldown perFire radius coneCos sweep) node*
 relay    := (TARGET offset(spell − own − 1) q(weight))*
 concept  := CONCEPT kind Q(bucket) (R_i (POS|NEG) qa(|anchor_i|))*
 ```
 
 **Quantisation:**
-- `qp(p, x)` is `Q[round(clamp(toUnit(p, x), 0, 1) × 255)]`, rounding halves up.
+- `qp(p, x)` is piecewise linear around the parameter's default. With `u = clamp(toUnit(p, x), 0, 1)`,
+  `d = toUnit(p, default)` and `D = round(d × 255)`, it is `Q[round(k)]` where `k = (u/d) D` for
+  `u ≤ d` (0 when `d = 0`) and `k = D + ((u − d)/(1 − d)) (255 − D)` otherwise. Rounding halves up.
+  The default (zero yaw, a gravity scale of 1) and both ends of every range survive a round trip
+  exactly.
 - `q(w)` is `Q[floor(clamp(w, 0, 1) × 255 + 1e-9)]`. Rounding down keeps quantised siblings from
   summing above 1.
 - `qa(w)` is `Q[round(clamp(w, 0, 1) × 255)]`.
@@ -716,7 +722,9 @@ lexicon of R's family.
 - skips unexpected tokens up to the node's END;
 - reads at most 8 spells.
 
-A Q token `Qk` reads as `k/255`, and a parameter reads as `fromUnit(p, k/255)`.
+A Q token `Qk` reads as `k/255` for weights, shares and anchors. A parameter reads as its default
+when `k = D`, as `fromUnit(p, (k/D) d)` when `k < D`, and as `fromUnit(p, d + ((k − D)/(255 − D))(1 − d))`
+otherwise (`d` and `D` as in `qp`).
 
 **Concepts.** A concept `CONCEPT kind Q(b) (R_i sign w)*` builds an anchor `a`, with
 `a_i = sign × w`. It is then **matched** in the requested lexicon, given the field and the
@@ -895,16 +903,23 @@ the same as native. Durations and `unused` are as above.
 **Directions.** They depend on the *real* `count c`, so they move continuously:
 
 1. `f = rotate(norm(frame.forward), n, yaw)`.
-2. In 3D with `pitch ≠ 0`: `up = norm(reject(n, f), perpendicular(f))`, then
-   `f = norm(f cos pitch + up sin pitch)`.
+2. With `pitch ≠ 0`, turn toward *up*: `f = norm(f cos pitch + up sin pitch)`, where
+   - in 3D, `up = norm(reject(n, f), perpendicular(f))`;
+   - in 2D, with `g` the flattened world gravity and `|g| > 1e-9` (a side view), `up = norm(reject(−g, f), s)`
+     where `s = n × f` if `s·g ≤ 0` and `−(n × f)` otherwise;
+   - in 2D without in-plane gravity (a top-down map) there is no up, and pitch has no effect.
 3. `f = norm(flatV(f), frame.forward)`.
 4. If `spread < 1e-9`, every instance flies along `f`. Otherwise:
    - **2D:** with `τ = spread/π`, instance *i* flies along `rotate(f, n, (1 − τ) spread ((2i+1)/c − 1) + τ (2π i / c))`.
-   - **3D:** with `u = norm(reject(n, f), perpendicular(f))` and `v = f × u`, instance *i* flies
-     along `norm(z f + r cos φ u + r sin φ v)`, where:
+   - **3D:** with `u = norm(reject(n, f), perpendicular(f))` and `v = f × u`, the cone direction is
+     `k_i = norm(z f + r cos φ u + r sin φ v)`, where:
      - `z = 1 − ((i + 0.5)/c)(1 − cos spread)`;
      - `r = √max(0, 1 − z²)`;
      - `φ = i × π(3 − √5)`.
+
+     With `fan = 0` instance *i* flies along `k_i`. Otherwise, with `ℓ_i` the 2D direction above (the
+     fan about the frame normal `n`), it flies along `norm((1 − fan) k_i + fan ℓ_i, ℓ_i)`: a cone at 0,
+     a level fan (a volley, a wall of rock) at 1, moving continuously between them.
 
 **What a contact means.** A hit is a `surface` unless it says `body`. In order:
 - a **body** while pierces remain: **pierce**. One pierce is used; the body's id joins the carrier's
@@ -917,11 +932,14 @@ Every contact, including one that ends the carrier, first fires the contact chil
 frame at `flatP(hit.point + n × (bodyRadius + 0.001))`, whose subject is the hit's id.
 
 **Each tick (simulated carriers).**
-1. **Steer.** If `steer ≠ 0` and the adapter has `locate`, locate `seek` (or, for null, the caster)
-   in a sphere of radius `range` around the carrier, passing the source and the ignore list. With
-   a target, turn the velocity about `norm(cur × want)` (or the plane normal, or
-   `perpendicular(cur)` when parallel) by at most `|steer| × dt`: toward the target for steer > 0
-   (never past it), away from it for steer < 0 (at most to pointing straight away). Speed is kept.
+1. **Steer.** If `steer ≠ 0`, locate `seek` (or, for null, the caster) with the adapter's `locate`
+   in a sphere of radius `range` around the carrier, passing the source and the ignore list. For
+   `seek: null`, when the adapter has no `locate` or it finds no caster, the target is the cast
+   origin (a world without a caster body still has a place the cast began). With a target, turn the
+   velocity about `norm(cur × want)` by at most `|steer| × dt`: toward the target for steer > 0 (never
+   past it), away from it for steer < 0 (at most to pointing straight away). Speed is kept. When
+   `cur` and `want` are parallel the axis is the plane normal in 2D and, in 3D, the frame normal
+   rejected from `cur` (`norm(reject(n, cur), perpendicular(cur))`): a level turn.
 2. **Move.** `v₀ = v × exp(accel × dt)`, `v₁ = flatV(v₀ + g × gravityScale × dt)`, where `g` is the
    flattened world gravity, and `p₁ = flatP(p + v₁ dt)`.
 3. **Probe.** If `|p₁ − p| > 1e-12`, call `probe(p, p₁, bodyRadius, source, ignore)`. A hit with a
@@ -934,7 +952,8 @@ frame at `flatP(hit.point + n × (bodyRadius + 0.001))`, whose subject is the hi
 
 **Native carriers.** If the adapter has `launchCarrier`, the Performer offers it every instance:
 the position, velocity, frame normal, radius, the requested motion (`gravityScale`, `accel`,
-`bounces`, `restitution`, `pierce`, `steer`, `range`, `seek`) and the carrier modifiers it grounds.
+`bounces`, `restitution`, `pierce`, `steer`, `range`, `seek`, and `home`, the cast origin, which a
+world steers to for `seek: null` when it cannot locate the caster) and the carrier modifiers it grounds.
 A null handle means the Performer simulates that instance. For a native instance, each tick:
 1. `trackCarrier` reports the position, velocity, the contacts since the last call and whether the
    world stopped it. A null or non-finite report ends the carrier by `contact`.
@@ -942,6 +961,8 @@ A null handle means the Performer simulates that instance. For a native instance
    carrier; the Performer decides what the contact means and owns the energy). An end stops the
    processing.
 3. A carrier the world stopped ends by `contact`; one that reaches its lifetime ends by `expire`.
+   *Stopped* means absorbed or destroyed. A carrier that comes to rest is not stopped: it waits for
+   its lifetime like a simulated carrier does, so its `expire` children still fire.
 4. When a native carrier ends, `releaseCarrier` is called.
 
 **Carrier modifiers.** Each carrier-modifier channel `(c, w, v)` takes `e × w / Σw × Σmodifier
@@ -981,7 +1002,10 @@ A react holds `e₀` (its activation energy), its remaining energy, and a readin
   - polarity −1: `s = smoothstep(0, 1, (θ − x)/(θ − θ/1.25))`.
 
 **A fire** spends `min(remaining, amount × perFire × e₀)` and schedules each child with its share
-in a snapshot of the current frame. Energy not passed to children dissipates as `sink`.
+in a snapshot of the current frame. With `sweep ≠ 0`, the snapshot's forward is turned about its
+normal by `sweep × (t − start)`, where `start` is when the react began (then flattened in 2D), so
+repeated fires spray across an area instead of stacking. Energy not passed to children dissipates
+as `sink`.
 
 ### 9.9 Relay and joins
 
@@ -1015,6 +1039,9 @@ Its fraction at age `a` is `joinFactor(a) = 1 − smoothstep(window, window + 2 
 
 **The invariant.** At every tick, `budget = delivered + dissipated + held`.
 - *Delivered* is kept per grounded concept, and *dissipated* per reason.
+- *Net* is kept per grounded concept too: delivered essence counted negative where the delivered
+  amount was negative (cooling is negative heat, repair negative breakage). Delivered holds the
+  magnitudes. Modifier essence takes the sign of its strength.
 - *Held* is the energy in queued activations, the end children of live carriers, emitters,
   modifiers, reacts, and joins (`raw × scale`).
 
@@ -1066,6 +1093,23 @@ the full sequences:
 `bounce` or `pierce`), `carrier-end` (with detail `contact` or `expire`),
 `modifier-apply`, `modifier-revoke`, `arrive`, `join`, `join-timeout`, `done` and `cancel`.
 
+An event about a node carries its `spell` and `slot` (the complete-tree slot in the canonical magic,
+§7.2), so a host can look the node up. An event about an instance carries its `id`, as in the run
+view. Activations carry the frame's `forward` (where a cone points).
+
+### 9.14 Run view (presentation)
+
+A host has to draw what is in flight: projectiles the Performer moves, areas, wards. `view()` on a
+run returns a read-only snapshot:
+- `carriers`: `{id, spell, slot, pos, vel, radius, native, held}` for each live carrier;
+- `emitters`: `{id, spell, slot, pos, forward, radius, coneCos, parts: [{concept, sign, share}], rate,
+  remaining, emulated}`, with the radius as grown so far (§9.5) and each world concept's sign;
+- `modifiers`: `{id, spell, slot, pos, forward, radius, coneCos, concept, strength, remaining, endsAt}`;
+- `reacts`: `{id, spell, slot, pos, forward, radius, coneCos, trigger, ready, remaining, endsAt}`;
+- `joins`: `{spell, pos, held, arrivals}`.
+
+Ids are unique within a run and stable for an instance's life. The view changes nothing.
+
 ---
 
 ## 10. Adapter port
@@ -1094,8 +1138,11 @@ releaseCarrier?(handle)
 - A SenseQuery with a `subject` asks about that body only (a body a carrier struck).
 - A LocateQuery asks for the nearest instance of a concept (for example the root concept `creature`)
   within its region, skipping ignored bodies; with concept null, it asks where the caster is.
+  Allegiance is the world's knowledge: a world MAY leave the caster's allies out of `locate` and
+  `probe` for the caster's magic, as it leaves out the caster.
 - A native carrier is the world's to move. It SHOULD honour the requested motion in the launch, and
-  it MUST report every contact once, in order, with the same hit semantics as `probe`.
+  it MUST report every contact once, in order, with the same hit semantics as `probe`. It reports
+  `stopped` only when absorbed or destroyed, never for coming to rest.
 
 **Adapters:**
 - MUST be synchronous.
