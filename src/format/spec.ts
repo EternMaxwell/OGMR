@@ -8,7 +8,7 @@ export const FORMAT = 'ogmr/0.5' as const;
 export const LEXICON_FORMAT = 'ogmr-lexicon/0.4' as const;
 export const BRIDGE_FORMAT = 'ogmr-bridge/0.1' as const;
 /** Codec layouts. A tensor or token stream is meaningful only with its codec version and root lexicon (id + hash). */
-export const TENSOR_FORMAT = 'ogmr-tensor/0.5' as const;
+export const TENSOR_FORMAT = 'ogmr-tensor/0.6' as const;
 export const TOKEN_FORMAT = 'ogmr-tokens/0.5' as const;
 
 /**
@@ -23,9 +23,15 @@ export const CHANNELS = 3;
 
 /** Probability margin (top1 - top2) at which a discrete choice carries full energy. */
 export const GATE_MARGIN = 0.5;
-/** Soft threshold applied to concept-mixture weights when decoding descriptors. */
-export const CONCEPT_THRESHOLD = 0.1;
-/** Softmax temperature over squared descriptor distance. */
+/**
+ * Soft concept decoding reads a descriptor as a non-negative mixture of concepts: MIX_RIDGE makes the
+ * fit strictly convex (one continuous answer), a relative residual between MIX_FADE[0] and MIX_FADE[1]
+ * fades what no mixture explains, and weights fade out below MIX_THRESHOLD.
+ */
+export const MIX_RIDGE = 1e-4;
+export const MIX_FADE = [0.05, 0.25] as const;
+export const MIX_THRESHOLD = 0.05;
+/** Temperature of the identity term when identity splits a meaning among candidates. */
 export const CONCEPT_TEMPERATURE = 0.04;
 /**
  * Width (squared distance) of the meaning kernel inside soft concept decoding. Identity may move

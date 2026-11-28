@@ -31,8 +31,10 @@ function maxJump(a: Magic, b: Magic, steps: number, gates: boolean): number {
 describe('continuity principle (confidence gates on energy)', () => {
   for (const [name, a, b] of [['firebolt -> phased', firebolt, phased], ['firebolt -> ward', firebolt, ward]] as const) {
     it(`${name}: gated behaviour is continuous (jumps shrink with the step); hard argmax is not`, () => {
-      const gatedRatio = maxJump(a, b, 40, true) / maxJump(a, b, 160, true);
-      const hardRatio = maxJump(a, b, 40, false) / maxJump(a, b, 160, false);
+      // 160 vs 640 steps: blends now stay alive until a discrete choice is in doubt, so the change
+      // happens over a shorter stretch and needs a fine step to resolve (a jump never shrinks).
+      const gatedRatio = maxJump(a, b, 160, true) / maxJump(a, b, 640, true);
+      const hardRatio = maxJump(a, b, 160, false) / maxJump(a, b, 640, false);
       assert.ok(gatedRatio > 3, `gated refine ratio ${gatedRatio.toFixed(2)} (continuous ~4)`);
       assert.ok(hardRatio < 1.5, `hard-argmax refine ratio ${hardRatio.toFixed(2)} (discontinuous ~1)`);
     });

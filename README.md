@@ -42,6 +42,9 @@ Design records:
 - [docs/design/0007-magic-graphs.md](docs/design/0007-magic-graphs.md): the magic layer made sound
   at any size: a canonical form independent of numbering and composition order, linear cost, the
   `wire` operator, and the magic graph in the viewer.
+- [docs/design/0008-living-blends.md](docs/design/0008-living-blends.md): blends between spells
+  stay alive: descriptors decode as amounts of concepts, every gate takes effect, and empty fields
+  hold defaults (`ogmr-tensor/0.6`). It ends with everything that is still open.
 
 The normative specification is [spec/ogmr.md](spec/ogmr.md), with JSON Schemas in `spec/schemas/`
 and conformance test vectors in `spec/vectors/`.
@@ -73,6 +76,7 @@ npm install
 npm run check   # tsc (strict) + all tests
 npm run bench   # continuity, event-edge, adapter-size and throughput report
 npm run scale   # time per spell of projection, validation, canonical form and performance, up to 100,000 spells
+npm run fusion  # do blends between spells stay alive and continuous?
 npm run vectors  # regenerate spec/vectors (the tests check they match the code)
 npm run coverage # the Noita coverage tables
 npm run gallery  # how each world realised each use case and wand

@@ -1,7 +1,7 @@
 # OGMR — Open Game Magic Representation
 
-**Specification, edition 5** · covers `ogmr/0.5` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
-`ogmr-tensor/0.5` and `ogmr-tokens/0.5` · status: draft for review (2026-11-28)
+**Specification, edition 6** · covers `ogmr/0.5` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
+`ogmr-tensor/0.6` and `ogmr-tokens/0.5` · status: draft for review (2026-11-28)
 
 OGMR defines two things:
 
@@ -612,7 +612,7 @@ implementation MUST NOT add a structural limit to keep within budget: the magic 
 
 ---
 
-## 7. Tensor codec (`ogmr-tensor/0.5`)
+## 7. Tensor codec (`ogmr-tensor/0.6`)
 
 A tensor encodes **one spell** (§5.1); composing spells into a magic is not the codec's business.
 A tensor codec is parameterised by a **root lexicon** R. A tensor is meaningful only together with
@@ -639,18 +639,35 @@ only as follows:
 | `sense` | quantity, substance | never |
 | `seek` | quantity, substance | never |
 
-**Soft decoding.** `decode(v, lexicon, field)` returns concept mixtures. The candidates are the
-visible concepts of the field's kinds, each with each allowed sign. For a candidate with sign `s`,
-its **meaning** is its kind and anchor parts, with the anchor multiplied by `s`. Then:
+**Soft decoding.** `decode(v, lexicon, field)` reads a descriptor as an *amount* of concepts and
+returns concept mixtures. Every step is continuous in `v`, so a blend between spells crosses from one
+concept to another without passing through nothing.
 
-1. **Distances.** Let `da` be the squared distance from `v`'s kind and anchor parts to the meaning,
-   and `di` the squared distance over the identity part.
-2. **Anchor weights:** `pa = softmax(−da / 0.04)`.
-3. **Redistribute by identity.** Each candidate *j* hands its mass `pa_j` to each candidate *c* in
-   proportion to `exp(−|meaning_j − meaning_c|² / 2e-4 − di_c / 0.04)`, computed in log space.
-4. **Fade far requests.** Multiply every weight by `1 − smoothstep(0.125, 0.5, min da)`.
-5. **Threshold.** The weight is `max(0, p − 0.1) / 0.9`. Picks with zero weight are dropped, and
-   the rest are sorted by weight, descending.
+0. **What the field holds.** The field keeps only the kind components of its kinds and the anchor
+   components of basis concepts of its kinds; the rest of `v` is not read. The *kind presence* of
+   kind `j` is `max(0, v_j) / 2`.
+1. **Candidates.** Each visible concept of the field's kinds, with each sign it may take, is a
+   candidate. Its *signed anchor* is its anchor (restricted as in step 0) times the sign. Candidates
+   whose signed anchors are equal form one *meaning*; those with a zero anchor have *no meaning*.
+2. **Meaning fit.** `α` is the unique minimiser of `|a − Σ α_g u_g|² + μ Σ α_g²` subject to
+   `α ≥ 0`, where `a` is `v`'s restricted anchor, the `u_g` are the meanings, and `μ = 1e-4`. The
+   objective is strictly convex, so any exact solver gives the same `α` within the vector tolerance;
+   the reference uses the Lawson–Hanson active-set method. Using both signs of one concept never
+   lowers this objective, so no mixture cancels itself out.
+3. **Presence.** Meaning *g* carries `α_g (1 + μ / |u_g|²)`, which undoes the ridge's shrinkage for
+   an exact match. That presence goes to the candidates whose signed anchors lie within squared
+   distance 2e-4 of `u_g`, split in proportion to `(kind presence of the candidate's kind + 1e-6) ×
+   exp(−(di_c − min di) / 0.04)`, where `di_c` is the squared identity distance from `v`. Identity
+   can therefore only choose between candidates of (nearly) the same meaning.
+4. **No-meaning concepts.** For each kind, the kind presence not yet carried (if positive, at most 1)
+   goes to that kind's candidates with no meaning, split as in step 3.
+5. **Fade.** Let `ρ_a` be the relative residual of the anchor, `|a − Σ α_g u_g|² / (|a|² + |Σ α_g
+   u_g|²)`, and `ρ_k` that of the kind presences against the presences carried. Both are 0 when
+   their denominator is below 1e-12. Every weight is multiplied by `1 − smoothstep(0.05, 0.25,
+   max(ρ_a, ρ_k))`. A concept with no counterpart in the decoding lexicon is dropped this way, not
+   guessed.
+6. **Threshold.** A weight `w` (clamped to at most 1) becomes `w × smoothstep(0.025, 0.05, w)`.
+   Picks with zero weight are dropped, and the rest are sorted by weight, descending.
 
 **Hard decoding** (the ablation baseline) returns the single candidate with the smallest `da + di`.
 
@@ -679,10 +696,17 @@ Encode the spell's canonical form (§6.1, a spell on its own), using `CONF = 3`,
 
 **Helpers:**
 - `lg(w)` is `ln w` if `w > 1e-13`, else `NEG`.
-- `enc(p, x)` is `logit(clamp(toUnit(p, x), 1e-6, 1 − 1e-6))`.
+- `enc(p, x)` is `logit(0.01 + 0.98 × toUnit(p, x))`: a stretched logit, so the ends of a range
+  (where most defaults are) sit at about ±4.6 instead of an extreme, and blends move away from them
+  evenly.
 
-**Defaults.** Start from all zeros.
-- In every slot, the role logits are `[CONF, −CONF × 5]`; `share` and each channel `weight` are `NEG`.
+**Defaults.** Start from all zeros. Every slot then holds an empty node whose fields hold their
+defaults, so that a blend between spells of different roles moves from the default toward the
+other spell's value (a burst reads as a carrier that does not fly):
+- the role logits are `[CONF, −CONF × 5]`; `share` and each channel `weight` are `NEG`;
+- every parameter field holds `enc(p, default of p)`, with the defaults of the parameter ranges (§5.1);
+- the `when` logits are `+CONF` for start; `trigger` is `[CONF, −CONF]` (periodic); `polarity` is
+  `SIGN`; `seekOn` is `−CONF`.
 
 **The spell:**
 - `join` is `[CONF, −CONF]` for `each`, and `[−CONF, CONF]` for `all`.
@@ -716,14 +740,17 @@ Encode the spell's canonical form (§6.1, a spell on its own), using `CONF = 3`,
 
 **Each slot:**
 1. **Role:** `topMargin(softmax(role logits))`. A null role yields no node.
-2. **Node gate.** The gate is 1 at a root and `gate(margin)` elsewhere. Under a carrier:
+2. **Node gate.** The gate is `gate(margin)`, at the root too. Under a carrier:
    - `w = topMargin(softmax(4 when logits))`;
    - `when` is the timing at `w.index` (start, end, contact, expire);
    - the gate is multiplied by `gate(w.margin)`.
    Elsewhere `when` is start.
 3. **Share.** A child's share comes from `softmax(4 child share logits, parent sink)`. The node's
-   share is that value × its gate; a root has share 1.
-4. **Parameters** decode as `fromUnit(p, sigmoid(x))`.
+   share is that value × its gate. A root's share is always 1 (§5.2), so the root's gate (every
+   factor of steps 2 and 7) scales what the root passes on instead: an emit's or modify's channel
+   weights, or a carrier's or react's child shares and carrier-modifier weights. A relay root has
+   nothing to scale.
+4. **Parameters** decode as `fromUnit(p, clamp((sigmoid(x) − 0.01) / 0.98, 0, 1))`.
 5. **Emit channels.** The channel weights are `softmax(3 weights, chSink)`. For channel *k*:
    - `σ = tanh(value)`;
    - for each pick of `decode(descriptor with its anchor multiplied by sign(σ), lexicon, emit)`,
@@ -1270,8 +1297,10 @@ releaseCarrier?(handle)
 | Spell levels / branching / slots / channels | 3 / 4 / 21 / 3 |
 | Magic: spells, links, chain depth, fan-in, fan-out | no limit |
 | Gate margin; encoder CONF, SIGN, NEG | 0.5; 3, 4, −30 |
-| Concept temperature / kernel / threshold | 0.04 / 2e-4 / 0.1 |
-| Accept radius (squared) `ACCEPT_D2`; anchor tokens | 0.25; 3 |
+| Concept identity temperature / meaning kernel | 0.04 / 2e-4 |
+| Concept mixture ridge μ / fade (relative residual) / threshold | 1e-4 / 0.05–0.25 / 0.025–0.05 |
+| Parameter encoding edge | 0.01 (stretched logit) |
+| Accept radius (squared) `ACCEPT_D2` (token matching); anchor tokens | 0.25; 3 |
 | Carrier launch overhead | 0.02 |
 | Quantum (relative to the budget); prune epsilon; instant | 1e-6; 1e-6; 0.001 s |
 | Join fade factor / minimum window | 2 / 0.25 s |

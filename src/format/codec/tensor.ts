@@ -10,7 +10,7 @@
 import { clamp, logit, sigmoid, smoothstep, softmax, topMargin } from '../../util/math.ts';
 import { canonicalizeSpell } from '../canonical.ts';
 import {
-  CHANNELS, GATE_MARGIN, ROLES, SLOTS, WHENS, childSlot, fromUnit, hasChildSlots, toUnit, BRANCHING, type ParamName, type Role, type When,
+  CHANNELS, GATE_MARGIN, RANGES, ROLES, SLOTS, WHENS, childSlot, fromUnit, hasChildSlots, toUnit, BRANCHING, type ParamName, type Role, type When,
 } from '../spec.ts';
 import type { Channel, Spell, SpellNode } from '../types.ts';
 import type { ConceptSpace } from './descriptor.ts';
@@ -34,8 +34,15 @@ export interface DecodeOptions {
 }
 
 const lg = (w: number): number => (w > 1e-13 ? Math.log(w) : NEG);
-const enc = (name: ParamName, v: number): number => logit(clamp(toUnit(name, v), 1e-6, 1 - 1e-6));
-const dec = (name: ParamName, x: number): number => fromUnit(name, sigmoid(x));
+/**
+ * Parameters live in a stretched logit space: the unit interval maps onto [EDGE, 1 - EDGE] before the
+ * logit, and decoding clamps back. The ends of a range (speed 0, onset 0, no bounces: most defaults)
+ * then sit at about +-4.6 rather than at an extreme, so a blend away from them moves roughly evenly
+ * in value instead of staying pinned at the end, and they still decode exactly.
+ */
+const EDGE = 0.01;
+const enc = (name: ParamName, v: number): number => logit(EDGE + (1 - 2 * EDGE) * toUnit(name, v));
+const dec = (name: ParamName, x: number): number => fromUnit(name, clamp((sigmoid(x) - EDGE) / (1 - 2 * EDGE), 0, 1));
 
 export class TensorCodec {
   readonly space: ConceptSpace;
@@ -85,10 +92,29 @@ export class TensorCodec {
     return x;
   }
 
+  /**
+   * An empty slot. Every field holds a value: the fields a node does not use hold the parameter's
+   * default (and the default timing, trigger, polarity and no seek), so a blend between spells of
+   * different roles moves from the default towards the other spell's value (a burst is a carrier that
+   * does not fly), never from the middle of a range.
+   */
   private setNull(x: Float64Array, o: number): void {
-    ROLES.forEach((_, r) => (x[o + this.f.role + r] = r === 0 ? CONF : -CONF));
-    x[o + this.f.share] = NEG;
-    for (const c of [...this.f.ch, ...this.f.mods]) x[o + c.weight] = NEG;
+    const f = this.f;
+    ROLES.forEach((_, r) => (x[o + f.role + r] = r === 0 ? CONF : -CONF));
+    x[o + f.share] = NEG;
+    for (const c of [...f.ch, ...f.mods]) x[o + c.weight] = NEG;
+    const d = (name: ParamName, field: number): void => void (x[o + field] = enc(name, RANGES[name].def));
+    d('onset', f.onset); d('duration', f.duration); d('radius', f.radius); d('coneCos', f.coneCos); d('falloff', f.falloff);
+    for (let k = 0; k < 3; k++) d('dir', f.dir + k);
+    d('speed', f.speed); d('yaw', f.yaw); d('pitch', f.pitch); d('spread', f.spread); d('count', f.count); d('gravityScale', f.gravityScale);
+    d('bodyRadius', f.bodyRadius); d('threshold', f.threshold); d('cooldown', f.cooldown); d('perFire', f.perFire); d('growth', f.growth);
+    d('bounces', f.bounces); d('restitution', f.restitution); d('pierce', f.pierce); d('accel', f.accel); d('steer', f.steer); d('range', f.range);
+    d('fan', f.fan); d('sweep', f.sweep);
+    WHENS.forEach((w, k) => (x[o + f.when + k] = w === 'start' ? CONF : -CONF));
+    x[o + f.trigger] = CONF;
+    x[o + f.trigger + 1] = -CONF;
+    x[o + f.polarity] = SIGN;
+    x[o + f.seekOn] = -CONF;
   }
 
   private encNode(x: Float64Array, slot: number, n: SpellNode): void {
@@ -197,7 +223,9 @@ export class TensorCodec {
       const f = this.f;
       const { role, margin } = roleOf(o);
       if (role === 'null') return null;
-      let g = slot === 0 ? 1 : gate(margin);
+      // Every slot's role is gated, the root's too: a change of role passes through zero energy, but
+      // only where the role itself is in doubt.
+      let g = gate(margin);
       let when: When = 'start';
       if (parent === 'carrier') {
         const w = topMargin(softmax(WHENS.map((_, k) => x[o + f.when + k]!)));
@@ -254,8 +282,25 @@ export class TensorCodec {
       }
     };
 
+    // The root's share is always 1 (§5.2), so the root's own role gate scales what it passes on: an
+    // emit's or modify's channels, a carrier's or react's children (and carrier modifiers).
+    const fade = (n: SpellNode | null, g: number): SpellNode | null => {
+      if (!n || g >= 1) return n;
+      switch (n.role) {
+        case 'emit':
+        case 'modify':
+          return { ...n, channels: n.channels.map((c) => ({ ...c, weight: c.weight * g })) } as SpellNode;
+        case 'carrier':
+          return { ...n, modifiers: n.modifiers.map((c) => ({ ...c, weight: c.weight * g })), children: n.children.map((c) => ({ ...c, share: c.share * g })) };
+        case 'react':
+          return { ...n, children: n.children.map((c) => ({ ...c, share: c.share * g })) };
+        case 'relay':
+          return n;
+      }
+    };
+    const root = decNode(0, null, 1);
     const jp = softmax([x[this.g.join]!, x[this.g.join + 1]!]);
-    const raw: Spell = { root: decNode(0, null, 1), join: jp[1]! > jp[0]! ? 'all' : 'each', window: dec('window', x[this.g.window]!) };
+    const raw: Spell = { root: fade(root, root ? root.share : 1), join: jp[1]! > jp[0]! ? 'all' : 'each', window: dec('window', x[this.g.window]!) };
     return canonicalizeSpell(raw, this.space.reg, lexicon);
   }
 }

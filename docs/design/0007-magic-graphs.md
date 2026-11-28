@@ -166,9 +166,8 @@ What watching found:
 ## 7. Still open
 
 - **Exact canonical labelling** for regular structures, if a use ever needs it.
-- **Blends across concepts fade to nothing mid-way.** This is by design for transfer, but a
-  generative model blending a fire spell into a water spell passes through an empty spell. A codec
-  that crossfades the two channels instead would serve generation better.
+- ~~**Blends across concepts fade to nothing mid-way.**~~ Resolved in
+  [0008](0008-living-blends.md): descriptors now decode as amounts of concepts, so blends crossfade.
 - **The graph panel** lays out by simple layering. That is readable to about a hundred spells, not to
   thousands.
 - **Carried over:** worlds without creatures, mixed-family magic, fixed-point determinism, and a

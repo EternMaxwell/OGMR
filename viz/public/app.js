@@ -16,7 +16,7 @@ async function init() {
   for (const e of catalogue.entries) (groups[e.kind] ??= []).push(e);
   for (const [kind, list] of Object.entries(groups)) {
     const og = document.createElement('optgroup');
-    og.label = kind === 'use case' ? 'Use cases' : kind === 'wand' ? 'Wands (deck compiler)' : kind === 'composed' ? 'Composed magic (graphs of spells)' : 'Fixture magics';
+    og.label = kind === 'use case' ? 'Use cases' : kind === 'wand' ? 'Wands (deck compiler)' : kind === 'composed' ? 'Composed magic (graphs of spells)' : kind === 'blend' ? 'Blends in tensor space (codec)' : 'Fixture magics';
     for (const e of list) og.append(new Option(e.title, e.id));
     $('entry').append(og);
   }
@@ -263,7 +263,11 @@ function events() {
   if (lastPast) { lastPast.className = 'past now'; if (playing) lastPast.scrollIntoView({ block: 'nearest' }); }
 }
 
-const f2 = (x) => (Math.abs(x) >= 100 ? x.toFixed(0) : Math.abs(x) >= 10 ? x.toFixed(1) : x.toFixed(2)).replace(/\.?0+$/, '') || '0';
+/** A short number: up to 2 decimals, trailing decimal zeros dropped (never the zeros of a whole number). */
+const f2 = (x) => {
+  const s = Math.abs(x) >= 100 ? x.toFixed(0) : Math.abs(x) >= 10 ? x.toFixed(1) : x.toFixed(2);
+  return s.includes('.') ? s.replace(/\.?0+$/, '') : s;
+};
 const chans = (cs) => cs.map((c) => `${shortName(c.concept)}${c.value < 0 ? '−' : ''}×${f2(c.weight)}`).join(' + ');
 
 function treeText(m) {
@@ -272,7 +276,7 @@ function treeText(m) {
   const node = (n, d) => {
     const pad = '  '.repeat(d);
     const head = `${pad}${n.when !== 'start' || d ? `[${n.when}${n.onset ? ` +${f2(n.onset)}s` : ''}${d ? ` share ${f2(n.share)}` : ''}] ` : ''}`;
-    if (n.role === 'emit') out.push(`${head}EMIT ${chans(n.channels)}  r ${f2(n.radius)} m${n.coneCos > -1 ? ` cone ${f2((Math.acos(n.coneCos) * 180) / Math.PI)}°` : ''}${n.duration > 0.001 ? ` over ${f2(n.duration)} s` : ''}${n.growth !== 1 ? ` grow ×${f2(n.growth)}` : ''}`);
+    if (n.role === 'emit') out.push(`${head}EMIT ${chans(n.channels)}  r ${f2(n.radius)} m${n.coneCos > -0.9999 ? ` cone ${f2((Math.acos(n.coneCos) * 180) / Math.PI)}°` : ''}${n.duration > 0.001 ? ` over ${f2(n.duration)} s` : ''}${n.growth !== 1 ? ` grow ×${f2(n.growth)}` : ''}`);
     else if (n.role === 'modify') out.push(`${head}MODIFY ${n.channels.map((c) => `${shortName(c.concept)} ${c.value > 0 ? '+' : ''}${f2(c.value)}`).join(', ')}  r ${f2(n.radius)} m for ${f2(n.duration)} s`);
     else if (n.role === 'relay') {
       const wires = (m.links ?? []).filter((l) => l.from.spell === at && l.from.port === n.port).map((l) => `spell ${l.to}${l.weight < 1 ? ` ×${f2(l.weight)}` : ''}`);

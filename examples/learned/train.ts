@@ -45,9 +45,11 @@ const enc = (s: Spell): Float64Array => tensor.encode(s, LEX);
 export const toSpell = (model: LearnedCodec, z: ArrayLike<number>): Spell => tensor.decode(decode(model, z), LEX);
 export const toMagic = (model: LearnedCodec, z: ArrayLike<number>): Magic => single(LEX, toSpell(model, z));
 
+/** Behaviour in the ideal world. Runs get 30 s: a shorter limit cuts long flights off, and that cut is
+ * a jump of the run's time limit, not of the codec being measured. */
 function behaviourOf(m: Magic): number[] {
   const s = idealScene(reg, LEX);
-  return behaviour(runSafely(s, reg, m).run, s, 100);
+  return behaviour(runSafely(s, reg, m, 30).run, s, 100);
 }
 
 /** Largest behavioural jump along a lerp sampled at `steps` intervals. */

@@ -4,7 +4,7 @@
   "magic": "ogmr/0.5",
   "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.5",
+  "tensor": "ogmr-tensor/0.6",
   "tokens": "ogmr-tokens/0.5"
  },
  "registry": {

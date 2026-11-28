@@ -13,6 +13,7 @@
     "test": "node --test --test-reporter=spec \"test/*.test.ts\"",
     "bench": "node bench/blend.ts",
     "scale": "node --max-old-space-size=6000 bench/scale.ts",
+    "fusion": "node bench/fusion.ts",
     "vectors": "node scripts/vectors.ts",
     "coverage": "node studies/noita/coverage.ts",
     "gallery": "node examples/gallery-report.ts",
