@@ -1,6 +1,7 @@
 /** Everything the viewer can show: gallery use cases, example wands, the fixture magics, and custom card lists. */
 import type { Magic } from '../src/format/types.ts';
 import { converge, firebolt, frostNova, phased, voxelBlast, ward } from '../fixtures/spells.ts';
+import { COMPOSED, composedMagic } from '../examples/composed.ts';
 import { GALLERY } from '../examples/gallery.ts';
 import { CARDS, compileWand } from '../examples/wand/compiler.ts';
 import { WANDS } from '../examples/wand/wands.ts';
@@ -8,7 +9,7 @@ import { kinematicScene, rapierScene, rigidScene, rpgScene, sandScene, voxelScen
 
 export interface Entry {
   id: string;
-  kind: 'use case' | 'wand' | 'fixture';
+  kind: 'use case' | 'wand' | 'composed' | 'fixture';
   title: string;
   what: string;
   cards?: string[];
@@ -20,6 +21,7 @@ export interface Entry {
 export const ENTRIES: Entry[] = [
   ...GALLERY.map((g): Entry => ({ id: g.id, kind: 'use case', title: g.id, what: g.what, ...(g.aim ? { aim: g.aim } : {}), magic: () => g.magic })),
   ...WANDS.map((w): Entry => ({ id: `wand:${w.id}`, kind: 'wand', title: w.id, what: w.shows, cards: w.cards, noita: w.noita, ...(w.aim ? { aim: w.aim } : {}), magic: () => compileWand(w.cards, w.spellsPerCast).magic })),
+  ...COMPOSED.map((c): Entry => ({ id: `composed:${c.id}`, kind: 'composed', title: c.id, what: `${c.what}. Shows ${c.shows}.`, ...(c.aim ? { aim: c.aim } : {}), magic: () => composedMagic(c.id) })),
   { id: 'fixture:firebolt', kind: 'fixture', title: 'firebolt', what: 'hot bolt: heat trail, explosion on contact, 12 fragments', magic: () => firebolt },
   { id: 'fixture:ward', kind: 'fixture', title: 'ward', what: 'a sense-triggered ward around the caster', magic: () => ward },
   { id: 'fixture:phased', kind: 'fixture', title: 'phased', what: 'staged magic: low gravity, then a delayed blast', magic: () => phased },

@@ -119,12 +119,40 @@ export function buildVectors(): Record<string, unknown> {
     'macro not visible from the lexicon': { lexicon: 'ogmr.physical', entry: [1], spells: [{ root: call(F('bolt')) }] },
   };
   const projectionVectors = { ...head('projectMagic(input) (§5); the output is always a valid magic'), cases: Object.entries(projectionInputs).map(([name, input]) => ({ name, input, projected: round(projectMagic(input, reg)) })) };
+  // Graph cases: pruning, and pairs of inputs that number the same graph differently (`sameAs`):
+  // each pair must canonicalise to the same magic and hash.
+  const emitOf = (c: string, o: Record<string, unknown> = {}) => ({ root: { role: 'emit', channels: [{ concept: P(c), weight: 1 }] }, ...o });
+  const hopOf = (ports: number[]) => ({ root: { role: 'carrier', speed: 5, duration: 0.1, children: ports.map((port) => ({ role: 'relay', when: 'end', port, share: 1 / ports.length })) } });
+  const twinsOf = (ports: [number, number]) => ({ root: { role: 'carrier', speed: 5, duration: 0.1, children: ports.map((port) => ({ role: 'carrier', speed: 2, duration: 0.1, children: [{ role: 'relay', when: 'end', port }] })) } });
+  const L = (spell: number, port: number, to: number, weight = 1) => ({ from: { spell, port }, to, weight });
+  const graphInputs: Array<[string, unknown, string?]> = [
+    ['graph: a fork into heat and kinetic (numbering A)', { lexicon: 'ogmr.physical', entry: [1, 0, 0], spells: [hopOf([0, 1]), emitOf('heat'), emitOf('kinetic')], links: [L(0, 0, 1), L(0, 1, 2)] }],
+    ['graph: a fork into heat and kinetic (numbering B)', { lexicon: 'ogmr.physical', entry: [1, 0, 0], spells: [hopOf([1, 0]), emitOf('kinetic'), emitOf('heat')], links: [L(0, 0, 2), L(0, 1, 1)] }, 'graph: a fork into heat and kinetic (numbering A)'],
+    ['graph: identical relays wired differently (numbering A)', {
+      lexicon: 'ogmr.physical', entry: [0.5, 0.5, 0, 0, 0],
+      spells: [emitOf('kinetic', { join: 'all' }), twinsOf([0, 1]), emitOf('kinetic', { join: 'all' }), emitOf('kinetic'), emitOf('kinetic')],
+      links: [L(1, 0, 4, 0.25), L(1, 1, 2, 0.25), L(1, 1, 3, 0.25)],
+    }],
+    ['graph: identical relays wired differently (numbering B)', {
+      lexicon: 'ogmr.physical', entry: [0.5, 0.5, 0, 0, 0],
+      spells: [twinsOf([1, 0]), emitOf('kinetic', { join: 'all' }), emitOf('kinetic'), emitOf('kinetic'), emitOf('kinetic', { join: 'all' })],
+      links: [L(0, 1, 2, 0.25), L(0, 0, 3, 0.25), L(0, 0, 4, 0.25)],
+    }, 'graph: identical relays wired differently (numbering A)'],
+    ['graph: a dead tail prunes the whole chain back', { lexicon: 'ogmr.physical', entry: [1, 0, 0, 0, 0, 0], spells: [hopOf([0]), hopOf([0]), hopOf([0]), hopOf([0]), hopOf([0]), { root: null }], links: [0, 1, 2, 3, 4].map((i) => L(i, 0, i + 1)) }],
+    ['graph: an unfed spell feeds nothing', { lexicon: 'ogmr.physical', entry: [1, 0, 0, 0], spells: [emitOf('heat'), hopOf([0]), emitOf('kinetic'), emitOf('cohesion')], links: [L(1, 0, 2)] }],
+  ];
   const canonicalVectors = {
-    ...head('canonicalizeMagic(input) and magicHash (§6)'),
-    cases: Object.entries(fixtures).map(([name, input]) => {
-      const c = canonicalizeMagic(input, reg);
-      return { name, input, canonical: c, hash: magicHash(c) };
-    }),
+    ...head('canonicalizeMagic(input) and magicHash (§6); a case with `sameAs` numbers the same graph as that case and has the same canonical form'),
+    cases: [
+      ...Object.entries(fixtures).map(([name, input]) => {
+        const c = canonicalizeMagic(input, reg);
+        return { name, input, canonical: c, hash: magicHash(c) };
+      }),
+      ...graphInputs.map(([name, input, sameAs]) => {
+        const c = canonicalizeMagic(input, reg);
+        return { name, ...(sameAs ? { sameAs } : {}), input, canonical: c, hash: magicHash(c) };
+      }),
+    ],
   };
 
   // ---- codecs -----------------------------------------------------------------------------
@@ -180,7 +208,7 @@ export function buildVectors(): Record<string, unknown> {
         done: run.done, t: run.t,
         delivered: Object.fromEntries([...run.ledger.delivered].sort()), dissipated: Object.fromEntries([...run.ledger.dissipated].sort()),
         stats: run.stats,
-        events: events.map((e) => ({ t: e.t, type: e.type, spell: e.spell, role: e.role, energy: e.energy, pos: e.pos, detail: e.detail })),
+        events: events.map((e) => ({ t: e.t, type: e.type, spell: e.spell, role: e.role, energy: e.energy, pos: e.pos, detail: e.detail, ...(e.from ? { from: e.from } : {}) })),
         calls: ad.log,
       },
     });

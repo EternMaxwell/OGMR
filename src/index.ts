@@ -7,7 +7,7 @@ export { resolveDelivery, resolveSensing, type Route, type Resolution, type Reso
 export { projectMagic, projectSpell, validateMagic, softCap, mergeLinks } from './format/magic.ts';
 export { isMacroCall, isBinding, MAX_PARAMS, type MacroInfo } from './format/macro.ts';
 export { canonicalizeMagic, canonicalizeSpell, magicHash, portCount } from './format/canonical.ts';
-export { single, superpose, attach } from './format/compose.ts';
+export { single, superpose, attach, wire } from './format/compose.ts';
 export * as build from './format/build.ts';
 export { ConceptSpace } from './format/codec/descriptor.ts';
 export { TensorCodec, type DecodeOptions } from './format/codec/tensor.ts';

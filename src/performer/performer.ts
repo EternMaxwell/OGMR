@@ -4,6 +4,7 @@
  * spell structure and talks to the world only through the Adapter port.
  */
 import { canonicalizeMagic } from '../format/canonical.ts';
+import { MinHeap } from '../util/heap.ts';
 import type { LexiconRegistry } from '../format/lexicon.ts';
 import type { Route, SenseRoute } from '../format/resolve.ts';
 import { CARRIER_OVERHEAD, DEFAULT_LIMITS, INSTANT, QUANTUM, childSlot, joinFactor, senseStrength, type Role, type SafetyLimits } from '../format/spec.ts';
@@ -29,6 +30,8 @@ export interface PerformerEvent {
   /** The frame's forward direction, on activations (where a cone points). */
   forward?: Vec3;
   energy?: number;
+  /** On `arrive`: the port the energy left (a link's source), so hosts can show the wiring at work. */
+  from?: { spell: number; port: number };
   detail?: string;
 }
 
@@ -274,7 +277,9 @@ class Run implements MagicRun {
   done = false;
   cancelled = false;
   maxImbalance = 0;
-  queue: Pending[] = [];
+  /** Scheduled activations, by (time, insertion order); `queued` is the energy they hold. */
+  readonly queue = new MinHeap<Pending>((a, b) => a.at < b.at || (a.at === b.at && a.seq < b.seq));
+  queued = 0;
   carriers: CarrierInst[] = [];
   emitters: EmitterInst[] = [];
   modifiers: ModifierInst[] = [];
@@ -320,8 +325,7 @@ class Run implements MagicRun {
   }
 
   held(): number {
-    let h = 0;
-    for (const p of this.queue) h += p.energy;
+    let h = this.queued;
     for (const c of this.carriers) if (c.alive) for (const e of [...c.endChildren, ...c.expireChildren, ...c.contactChildren, ...c.mods]) h += e.energy;
     for (const e of this.emitters) h += e.remaining;
     for (const m of this.modifiers) h += m.energy;
@@ -430,16 +434,8 @@ export class Performer {
 
   private schedule(run: Run, spell: number, node: SpellNode, src: FrameSrc, energy: number): void {
     if (!(energy > 0)) return;
-    const p: Pending = { at: run.t + node.onset, seq: this.seq++, spell, node, src, energy };
-    let lo = 0;
-    let hi = run.queue.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      const q = run.queue[mid]!;
-      if (q.at < p.at || (q.at === p.at && q.seq < p.seq)) lo = mid + 1;
-      else hi = mid;
-    }
-    run.queue.splice(lo, 0, p);
+    run.queue.push({ at: run.t + node.onset, seq: this.seq++, spell, node, src, energy });
+    run.queued += energy;
   }
 
   private frameOf(_run: Run, src: FrameSrc): Frame {
@@ -471,7 +467,7 @@ export class Performer {
     if (imb > run.maxImbalance) run.maxImbalance = imb;
     if (
       !run.done &&
-      run.queue.length === 0 &&
+      run.queue.size === 0 &&
       run.emitters.length === 0 &&
       run.modifiers.length === 0 &&
       run.reacts.length === 0 &&
@@ -484,8 +480,9 @@ export class Performer {
   }
 
   private drain(run: Run): void {
-    while (run.queue.length && run.queue[0]!.at <= run.t + 1e-9) {
-      const p = run.queue.shift()!;
+    while (run.queue.size && run.queue.peek()!.at <= run.t + 1e-9) {
+      const p = run.queue.pop()!;
+      run.queued = run.queue.size ? run.queued - p.energy : 0;
       if (++run.tickActivations > this.limits.maxActivationsPerTick) {
         run.stats.limitHits++;
         run.ledger.dissipate('limit:activations', p.energy);
@@ -1119,17 +1116,18 @@ export class Performer {
   private relay(run: Run, p: Pending, node: RelayNode, frame: Frame): void {
     const key = `${p.spell}:${node.port}`;
     let used = 0;
+    const from = { spell: p.spell, port: node.port };
     for (const t of run.out.get(key) ?? []) {
       used += t.weight;
-      this.arrive(run, t.to, key, frame, p.energy * t.weight);
+      this.arrive(run, t.to, key, from, frame, p.energy * t.weight);
     }
     run.ledger.dissipate('relay-sink', p.energy * (1 - used));
   }
 
-  private arrive(run: Run, j: number, key: string, frame: Frame, e: number): void {
+  private arrive(run: Run, j: number, key: string, from: { spell: number; port: number }, frame: Frame, e: number): void {
     const sp = run.magic.spells[j];
     if (!sp?.root) return run.ledger.dissipate('empty-spell', e);
-    this.emit(run, { type: 'arrive', spell: j, pos: frame.pos, energy: e });
+    this.emit(run, { type: 'arrive', spell: j, from, pos: frame.pos, energy: e });
     if (sp.join === 'each') return this.schedule(run, j, sp.root, { frame }, e);
     let open = run.joins.get(j);
     if (open && !this.fadeJoin(run, j, open)) open = undefined;
@@ -1142,8 +1140,8 @@ export class Performer {
     js.pos = addScaled(js.pos, frame.pos, e);
     js.vel = addScaled(js.vel, frame.vel, e);
     js.fwd = addScaled(js.fwd, frame.forward, e);
-    const need = run.incoming.get(j) ?? new Set<string>();
-    if ([...need].every((k) => js.arrivals.has(k))) {
+    // Arrivals only come along links into j, so the join is complete when every incoming port has arrived.
+    if (js.arrivals.size >= (run.incoming.get(j)?.size ?? 0)) {
       const R = js.raw;
       const E = R * js.scale;
       const fr: Frame = R > 0 ? { pos: scale(js.pos, 1 / R), vel: scale(js.vel, 1 / R), forward: norm(js.fwd, frame.forward), normal: js.normal } : frame;
@@ -1181,13 +1179,14 @@ export class Performer {
     }
     for (const e of run.emitters) run.ledger.dissipate(reason, e.remaining);
     for (const r of run.reacts) run.ledger.dissipate(reason, r.remaining);
-    for (const p of run.queue) run.ledger.dissipate(reason, p.energy);
+    for (const p of run.queue.values()) run.ledger.dissipate(reason, p.energy);
     for (const j of run.joins.values()) run.ledger.dissipate(reason, j.raw * j.scale);
     for (const c of run.carriers) if (c.alive) for (const e of [...c.endChildren, ...c.expireChildren, ...c.contactChildren, ...c.mods]) run.ledger.dissipate(reason, e.energy);
     run.modifiers = [];
     run.emitters = [];
     run.reacts = [];
-    run.queue = [];
+    run.queue.clear();
+    run.queued = 0;
     run.joins.clear();
     for (const c of run.carriers) {
       c.alive = false;

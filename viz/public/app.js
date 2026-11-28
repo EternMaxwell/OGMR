@@ -1,4 +1,5 @@
 import { SURFACE, INK, MUTED, alpha, conceptColor, drawCaster, drawFrame, drawMagic, drawWorld, geom, shortName, signedName } from './render.js';
+import { drawGraph, layoutGraph } from './graph.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -15,7 +16,7 @@ async function init() {
   for (const e of catalogue.entries) (groups[e.kind] ??= []).push(e);
   for (const [kind, list] of Object.entries(groups)) {
     const og = document.createElement('optgroup');
-    og.label = kind === 'use case' ? 'Use cases' : kind === 'wand' ? 'Wands (deck compiler)' : 'Fixture magics';
+    og.label = kind === 'use case' ? 'Use cases' : kind === 'wand' ? 'Wands (deck compiler)' : kind === 'composed' ? 'Composed magic (graphs of spells)' : 'Fixture magics';
     for (const e of list) og.append(new Option(e.title, e.id));
     $('entry').append(og);
   }
@@ -56,6 +57,7 @@ async function load(atT = null) {
   trace = await r.json();
   if (trace.error) { $('title').textContent = trace.error; return; }
   layout();
+  trace.graph = layoutGraph(trace.magic);
   info();
   $('scrub').max = String(trace.frames.length - 1);
   const k = atT === null ? trace.frames.length - 1 : nearest(atT);
@@ -142,6 +144,15 @@ function draw() {
   $('clock').textContent = `${trace.frames[idx].t.toFixed(2)} s`;
   energy();
   events();
+  drawGraph($('graph'), trace, trace.graph, trace.frames[idx], trace.frames[idx].t, pickSpell);
+}
+
+/** Scroll the tree to a spell picked in the graph. */
+function pickSpell(i) {
+  const pre = $('tree');
+  const lines = pre.textContent.split('\n');
+  const at = lines.findIndex((l) => l.startsWith(`spell ${i} `));
+  if (at >= 0) pre.scrollTop = (at / lines.length) * pre.scrollHeight;
 }
 
 /** Six moments, side by side per panel, for comparing a run at a glance. */
@@ -180,7 +191,9 @@ function info() {
   $('cardsLine').innerHTML = e.cards ? `Cards: <code>${e.cards.join(' → ')}</code>${e.dropped?.length ? ` <span class="badge bad">dropped: ${e.dropped.join(', ')}</span>` : ''}` : '';
   const r = trace.result;
   const b = trace.cast.budget;
+  const m = trace.magic;
   const badges = [
+    [`${m.spells.length} spell${m.spells.length === 1 ? '' : 's'}, ${m.links.length} link${m.links.length === 1 ? '' : 's'}`, ''],
     [`delivered ${(100 * r.delivered / b).toFixed(0)}% of ${b}`, ''],
     [r.done ? `finished at ${r.t.toFixed(2)} s` : 'did not finish', r.done ? 'good' : 'bad'],
     [`ledger off by ${r.imbalance.toExponential(1)}`, r.imbalance < 1e-9 ? 'good' : 'bad'],

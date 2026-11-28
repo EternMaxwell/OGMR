@@ -40,6 +40,13 @@ describe('published test vectors (spec/vectors) match the reference implementati
     });
   }
 
+  it('canonical cases that number the same graph differently have the same canonical form', () => {
+    const cases = (built['canonical.json'] as { cases: Array<{ name: string; sameAs?: string; hash: string }> }).cases;
+    const pairs = cases.filter((c) => c.sameAs);
+    assert.ok(pairs.length >= 2);
+    for (const c of pairs) assert.equal(c.hash, cases.find((x) => x.name === c.sameAs)!.hash, c.name);
+  });
+
   it('every invalid lexicon vector is rejected', () => {
     const lex = built['lexicons.json'] as { invalid: Array<{ name: string; valid: boolean }> };
     for (const c of lex.invalid) assert.equal(c.valid, false, c.name);

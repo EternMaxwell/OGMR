@@ -1,7 +1,8 @@
 # 0006 — Correction: spells are bounded, the magic is not
 
 - **Status:** accepted (2026-11-27). Corrects a structural mistake carried through
-  [0001](0001-foundations.md) to [0005](0005-visual-validation.md).
+  [0001](0001-foundations.md) to [0005](0005-visual-validation.md). The canonical form of the graph
+  is revised in [0007](0007-magic-graphs.md).
 - **Versions:** `ogmr/0.5`, `ogmr-tensor/0.5` and `ogmr-tokens/0.5`. `ogmr-lexicon/0.4` and
   `ogmr-bridge/0.1` are unchanged. The spec is now edition 4.
 

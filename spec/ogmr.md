@@ -1,7 +1,7 @@
 # OGMR — Open Game Magic Representation
 
-**Specification, edition 4** · covers `ogmr/0.5` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
-`ogmr-tensor/0.5` and `ogmr-tokens/0.5` · status: draft for review (2026-11-27)
+**Specification, edition 5** · covers `ogmr/0.5` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
+`ogmr-tensor/0.5` and `ogmr-tokens/0.5` · status: draft for review (2026-11-28)
 
 OGMR defines two things:
 
@@ -496,26 +496,47 @@ A magic is strictly valid against a registry when all of the following hold:
 
 ### 5.5 Composition
 
-Magic is composed, not generated. Two operators are defined; both return projected magic (which
-keeps open ports, so composition can continue) and neither has a limit:
+Magic is composed, not generated. Four operators are defined. Each returns projected magic (which
+keeps open ports, so composition can continue), none has a limit, and each keeps the indices of its
+first argument's spells, so an author can go on referring to them:
+- `single(lexicon, spell)`: the magic `{entry: [1], spells: [spell], links: []}`. A single spell is
+  performed as this magic.
 - `superpose(a, b, α)`: both magics side by side, b's spells after a's (its links shifted), with
-  entries scaled by α and 1 − α.
+  entries scaled by α and 1 − α. With α = 1, b's spells arrive without entry, to be wired.
 - `attach(a, from, b, weight = 1)`: b's spells after a's, b's entry set to 0, and links from port
   `from` of a to each of b's entry spells with weight `weight × entry_b`. Repeating it grows a
   graph as deep or as wide as wanted, for example by wiring generated spells onto a trigger's port.
+- `wire(m, from, to, weight = 1)`: one more link, from port `from` to spell `to`. `to` MUST come
+  after `from.spell`, and `from` MUST be a port of that spell; otherwise the operator refuses.
 
-A single spell is performed as the magic `{entry: [1], spells: [spell], links: []}`.
+`single`, `superpose` and `wire` build every magic: place its spells in any order in which its links
+point forward, then wire them. Under the canonical form (§6) the operators obey these laws, which
+the reference tests check on random magics:
+- `superpose(a, b, α) ≡ superpose(b, a, 1 − α)`, and superpose associates (with matching weights);
+- `attach` to two different ports commutes, and `attach(attach(a, p, b), q, c) ≡ attach(a, p,
+  attach(b, q', c))` where `q` is `q'` shifted past a's spells.
 
 ---
 
 ## 6. Canonical form
 
-`canonicalizeMagic(x)` MUST compute the following.
+`canonicalizeMagic(x)` MUST compute the following. The result depends on the graph a magic
+describes, not on how its input numbers spells and ports (§6.2), and every step is near-linear in
+the size of the magic (§6.3), which has no structural limit.
 
-1. **Project:** `p = projectMagic(x)`.
-2. **Prune** to a fixpoint. Links below 1e-6 are dropped first. Removal is monotone, so this ends.
-   - **Live spells.** In spell order, a spell is alive if it has a root and either `entry ≥ 1e-6`,
-     or a link from an earlier live spell reaches it. Links from or to dead spells are dropped.
+**Sequences and ranks.** Sequences of numbers compare lexicographically, numerically, with a proper
+prefix first. A *multiset* of number tuples is written as one sequence: the tuples sorted
+lexicographically, each preceded by its length, all preceded by their count. To *rank* keys is to
+give them dense ranks 0, 1, … in ascending order, equal keys sharing a rank.
+
+1. **Project:** `p = projectMagic(x)`. Links below 1e-6 are dropped.
+2. **Prune** in two passes. Links point forward, so each pass visits every spell once.
+   - **Backward**, from the last spell to the first: a port of spell *i* is *live* if a link from it
+     reaches a spell whose pruned root is not null. The root of *i* is pruned with those live ports.
+   - **Forward**, from the first spell: spell *i* is *kept* if its pruned root is not null and either
+     `entry_i ≥ 1e-6`, or a link reaches it from a kept spell through a port that survived pruning.
+   - Spells that are not kept are removed. The links kept are those from surviving ports of kept
+     spells; they reach kept spells. This is the fixpoint of pruning: an unfed spell feeds nothing.
    - **Pruning a node.** A node is removed if:
      - its `share` is below 1e-6;
      - it is an emit with no channel of weight ≥ 1e-6;
@@ -524,33 +545,70 @@ A single spell is performed as the magic `{entry: [1], spells: [spell], links: [
      - it is a carrier with no remaining children and no carrier modifier of weight and |value| ≥ 1e-6;
      - it is a react with no remaining children;
      - it is a sense react with no sensor;
-     - it is a relay whose port has no remaining link.
+     - it is a relay whose port is not live.
 
      Channels below those thresholds are removed.
-   - **Removing spells.** Spells left without a root are removed, and links are renumbered.
 3. **Sort siblings.** Children are sorted by:
    1. role, in the order null, emit, modify, carrier, react, relay;
    2. `when`, in the order start, end, contact, expire;
    3. `onset`, ascending;
    4. `share`, descending;
-   5. `canonicalJson`, compared as strings.
+   5. *portless JSON*: `canonicalJson` of the node with every `port` key left out, compared as
+      strings. Port numbers are labels, not meaning.
 
-   (Port numbers are left out of the `canonicalJson` comparison: they are labels, not meaning.)
-   Channels and carrier modifiers are sorted by concept as a string, then by value.
+   Channels and carrier modifiers are sorted by concept as a string, then by value. Siblings that are
+   equal under this order are *identical*; step 7 orders them.
+4. **Places.** Each relay's *place* is its slot in its spell (§7.2), computed with every node standing
+   for the first of its identical siblings. Relays in identical sibling subtrees share a place.
+5. **Colours.** Each port with links is a vertex beside the spells. All weights below are
+   `r12(weight)`, and `c0(i)` ranks `(portless JSON of spell i, as a string; r12(entry_i))`.
+   - `height(i)` is the longest chain of links leaving *i*, `depth(i)` the longest arriving.
+   - `down(i)` ranks the keys `(height(i), [c0(i), multiset over i's ports of [place,
+     multiset over the port's links of (weight, down(to))]])`, computed in ascending height.
+   - `up(i)` ranks `(depth(i), [c0(i), multiset over links into i of (up(from spell), place of the
+     source port, weight)])`, in ascending depth.
+   - `colour(i)` ranks `(down(i), up(i))`.
+   - **Refinement.** Repeat: rank each port `q` of spell *s* by `[colour(s), place(q), multiset
+     over q's links of (weight, colour(to))]` as `pc(q)`; then re-rank each spell by `[colour(i),
+     multiset over i's ports of (pc(q)), multiset over links into i of (pc(source port), weight)]`.
+     Stop after a round in which neither the number of spell colours nor the number of port
+     colours changed.
+6. **Order spells topologically.** Repeatedly place, among the spells whose link sources are all
+   placed, the one with the lowest colour; ties go to the spell that comes first after step 2.
+7. **Number ports.** Within each spell, bottom up, identical siblings are ordered by their *wiring*:
+   the sequence, over the relays of the subtree in pre-order, of each relay's multiset of
+   `(weight, position of the target from step 6)`. Ties keep their order. Then the ports are
+   numbered 0, 1, … in slot order, and links follow their ports.
+8. **Finish.** Renumber the links, merge and order them as in §5.2, pass `entry` through
+   `capWeights`, and round every number with `r12`.
 
-   Then each spell's ports are **renumbered** 0, 1, ... in slot order, and links follow their ports.
-4. **Order spells topologically.** Repeatedly place the unplaced spell whose link sources are all
-   placed and whose key is smallest (ties go to the earlier spell). The key is the spell's
-   `canonicalJson`. Then renumber links, merge and order them as in §5.2, and pass `entry` through
-   `capWeights`.
-5. **Round** every number with `r12`.
+### 6.1 A spell on its own
 
-**A spell on its own.** `canonicalizeSpell(x, lexicon)` projects the spell (§5.2), prunes it as
-above except that relays are always kept (its ports are open), sorts siblings, numbers ports in slot
-order and rounds with `r12`. The codecs encode and decode this form.
+`canonicalizeSpell(x, lexicon)` projects the spell (§5.2), prunes it as above except that
+relays are always kept (its ports are open), sorts siblings (step 3), numbers ports in slot order
+and rounds with `r12`. The codecs encode and decode this form. Identical relays of a lone spell are
+interchangeable, so no wiring decides their order.
 
-**Hashing and idempotence.** `magicHash(m)` is `contentHash(canonical m)`. Canonicalisation is
-idempotent.
+### 6.2 Hashing, idempotence and invariance
+
+`magicHash(m)` is `contentHash(canonical m)`. Canonicalisation is idempotent.
+
+**Invariance.** Inputs that differ only in the order of their spells, the order of identical-meaning
+siblings and their port numbers describe the same graph. They canonicalise to the same magic, so
+composing in a different order never changes a hash, except in one case. Colour refinement may
+leave two spells with the same colour while they are not interchangeable, and both are ready in
+step 6. This happens only in regular structures of identical spells, such as an 8-cycle beside two
+4-cycles of identical spells, which colour refinement cannot tell apart. There the result is still
+deterministic, valid and idempotent, and it describes the same graph. However, two numberings of the
+input can serialise it differently. Telling those structures apart in every case would need a full
+canonical-labelling search, which is exponential in the worst case, so the spec does not require it.
+The vectors include pairs of numberings that MUST agree (`sameAs`).
+
+### 6.3 Cost
+
+Steps 1 to 4 and 6 to 8 take time O((S + L) log(S + L)) for S spells and L links. Each refinement
+round in step 5 takes the same, and the downstream and upstream ranks make further rounds rare. An
+implementation MUST NOT add a structural limit to keep within budget: the magic has none.
 
 ---
 
@@ -617,7 +675,7 @@ Here `D = 12 + B`.
 
 ### 7.3 Encoding
 
-Encode the spell's canonical form (§6, a spell on its own), using `CONF = 3`, `SIGN = 4` and `NEG = −30`.
+Encode the spell's canonical form (§6.1, a spell on its own), using `CONF = 3`, `SIGN = 4` and `NEG = −30`.
 
 **Helpers:**
 - `lg(w)` is `ln w` if `w > 1e-13`, else `NEG`.
@@ -691,7 +749,7 @@ Encode the spell's canonical form (§6, a spell on its own), using `CONF = 3`, `
 
 **The spell:** `join` is `all` if `p₁ > p₀` in `softmax(join)`; `window` decodes like any parameter.
 
-**Result.** The decoded spell is canonicalised as a spell on its own (§6).
+**Result.** The decoded spell is canonicalised as a spell on its own (§6.1).
 
 ---
 
@@ -717,7 +775,7 @@ stream held a whole magic. A stream holds one spell; wiring is the magic's.)
 
 ### 8.2 Grammar (encoding)
 
-The spell is canonicalised first (§6, a spell on its own).
+The spell is canonicalised first (§6.1, a spell on its own).
 
 ```
 stream   := BOS (EACH|ALL) qp(window) node? EOS
@@ -1070,7 +1128,8 @@ Its fraction at age `a` is `joinFactor(a) = 1 − smoothstep(window, window + 2 
 - **Closing.** At a fraction of zero, the join closes (`join-timeout`). A later arrival opens a
   new join.
 - **Late arrivals.** An arrival adds to `raw`, and `e × (1 − scale)` dissipates as `join-late`.
-- **Firing.** When an arrival has come from every incoming edge, the join fires `raw × scale` once
+- **Firing.** When an arrival has come from every incoming edge (arrivals only come along incoming
+  edges, so counting the distinct edges that have arrived suffices), the join fires `raw × scale` once
   and is removed. It fires in the mean frame: the position and velocity are the weighted means,
   the forward is `norm(weighted forward sum, the last arrival's forward)`, and the normal is the
   first arrival's.
@@ -1135,7 +1194,8 @@ the full sequences:
 
 An event about a node carries its `spell` and `slot` (the complete-tree slot in the canonical magic,
 §7.2), so a host can look the node up. An event about an instance carries its `id`, as in the run
-view. Activations carry the frame's `forward` (where a cone points).
+view. Activations carry the frame's `forward` (where a cone points). An `arrive` carries `from`,
+the `{spell, port}` the energy left, so a host can show the wiring at work.
 
 ### 9.14 Run view (presentation)
 
