@@ -17,6 +17,8 @@
  * comparison. Mana becomes the budget share.
  */
 import { carrier, ch, emit, link, magic, react, relay, spell } from '../../src/format/build.ts';
+import { pin } from '../../src/format/compose.ts';
+import { makeRegistry } from '../../fixtures/lexicons.ts';
 import type { When } from '../../src/format/spec.ts';
 import type { CarrierNode, Channel, Link, Magic, RelayNode, SpellNode } from '../../src/format/types.ts';
 
@@ -154,6 +156,9 @@ export interface CompileResult {
 }
 
 /** Compile one cast of a wand (its first `spellsPerCast` draws) into an OGMR magic. */
+let reg: ReturnType<typeof makeRegistry> | undefined;
+const registry = (): ReturnType<typeof makeRegistry> => (reg ??= makeRegistry());
+
 export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
   const deck = cards.filter((c) => CARDS[c]);
   const dropped = cards.filter((c) => !CARDS[c]);
@@ -290,7 +295,8 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
     if (restShare > room) for (const c of rest) c.share *= room / restShare;
   }
   const total = kept.filter((o) => o.entry > 0).reduce((a, o) => a + o.entry, 0) || 1;
-  const m = magic('demo.wand', kept.map((o) => spell(o.unit.node)), kept.map((o) => o.entry / total), links);
+  // A compiler emits strictly valid magic, so it pins the lexicons it compiled against.
+  const m = pin(magic('demo.wand', kept.map((o) => spell(o.unit.node)), kept.map((o) => o.entry / total), links), registry());
   return { magic: m, dropped, mana: total };
 }
 

@@ -8,7 +8,7 @@ import { lerp, mutate, sample } from '../src/format/codec/fusion.ts';
 import { TensorCodec } from '../src/format/codec/tensor.ts';
 import { TokenCodec, VOCAB_SIZE } from '../src/format/codec/tokens.ts';
 import { projectMagic, validateMagic } from '../src/format/magic.ts';
-import { single } from '../src/format/compose.ts';
+import { pin, single } from '../src/format/compose.ts';
 import { Rng } from '../src/util/prng.ts';
 import { frostfire, makeRegistry, voxel, voxelToPhysical } from '../fixtures/lexicons.ts';
 import { converge, firebolt, frostNova, frostVolley, phased, voxelBlast, ward } from '../fixtures/spells.ts';
@@ -47,11 +47,11 @@ describe('JSON Schemas (spec/schemas) agree with the reference validators', () =
     // The codecs produce spells; a spell is performed as a magic of one spell.
     const enc = Object.values(fixtures).flatMap((m) => canonicalizeMagic(m, reg).spells.map((s) => codec.encode(s, m.lexicon)));
     const outputs = [
-      ...Array.from({ length: 20 }, () => single('ogmr.physical', codec.decode(sample(codec.size, 2, rng), 'ogmr.physical'))),
-      ...Array.from({ length: 20 }, (_, k) => single('ogmr.physical', codec.decode(lerp(enc[k % enc.length]!, enc[(k + 1) % enc.length]!, rng.next()), 'ogmr.physical'))),
-      ...Array.from({ length: 20 }, (_, k) => single('demo.voxel', codec.decode(mutate(enc[k % enc.length]!, 1, rng), 'demo.voxel'))),
-      ...Array.from({ length: 40 }, () => single('demo.frostfire', toks.decode(Array.from({ length: 200 }, () => rng.int(VOCAB_SIZE)), 'demo.frostfire'))),
-      ...[{ spells: 'x' }, { entry: [NaN], spells: [{ root: { role: 'carrier', count: 1e9, speed: -4, children: [{ role: 'emit', channels: [{ concept: 'ogmr.physical:heat', weight: 9 }] }] } }] }].map((j) => projectMagic({ ...j, lexicon: 'ogmr.physical' }, reg)),
+      ...Array.from({ length: 20 }, () => single('ogmr.physical', codec.decode(sample(codec.size, 2, rng), 'ogmr.physical'), reg)),
+      ...Array.from({ length: 20 }, (_, k) => single('ogmr.physical', codec.decode(lerp(enc[k % enc.length]!, enc[(k + 1) % enc.length]!, rng.next()), 'ogmr.physical'), reg)),
+      ...Array.from({ length: 20 }, (_, k) => single('demo.voxel', codec.decode(mutate(enc[k % enc.length]!, 1, rng), 'demo.voxel'), reg)),
+      ...Array.from({ length: 40 }, () => single('demo.frostfire', toks.decode(Array.from({ length: 200 }, () => rng.int(VOCAB_SIZE)), 'demo.frostfire'), reg)),
+      ...[{ spells: 'x' }, { entry: [NaN], spells: [{ root: { role: 'carrier', count: 1e9, speed: -4, children: [{ role: 'emit', channels: [{ concept: 'ogmr.physical:heat', weight: 9 }] }] } }] }].map((j) => pin(projectMagic({ ...j, lexicon: 'ogmr.physical' }, reg), reg)),
     ];
     for (const m of outputs) {
       assert.deepEqual(validateMagic(m, reg), []);

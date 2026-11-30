@@ -789,7 +789,9 @@ export class Performer {
         accel: node.accel,
         steer: node.steer,
         range: node.range,
-        seek: node.seek,
+        // A seek concept is looked for as what the world senses it by (its sense route, which may cross
+        // a bridge into the world's family); a concept with no route is passed on as written.
+        seek: node.seek === null ? null : (run.plan.senseRoute(node.seek)?.target ?? node.seek),
         restitution: node.restitution,
         bouncesLeft: Math.floor(node.bounces + 1e-9),
         piercesLeft: Math.floor(node.pierce + 1e-9),

@@ -274,10 +274,43 @@ function projectSpellIn(ctx: Ctx, input: unknown): { spell: Spell; inline: Map<n
   return { spell: { root, join: so.join === 'all' ? 'all' : 'each', window: clampParam('window', so.window) }, inline };
 }
 
-/** Project one spell on its own (the unit the codecs work on): its relays are open ports. */
+/**
+ * Project one spell on its own (the unit the codecs work on): its relays are open ports. Its lexicon
+ * is the argument; a `lexicon` field on the input belongs to a magic and is ignored and dropped.
+ */
 export function projectSpell(input: unknown, reg: LexiconRegistry | undefined, lexicon: string): Spell {
   return projectSpellIn(ctxFor(reg, lexicon), input).spell;
 }
+
+/** The lexicon a spell of a magic is written against: its own, or else the magic's. */
+/** What lexicon bookkeeping needs of a magic, authored (with macro calls) or projected. */
+export interface LexiconView {
+  lexicon: string;
+  spells: readonly object[];
+}
+
+export const spellLexicon = (m: LexiconView, i: number): string => {
+  const own = (m.spells[i] as { lexicon?: unknown } | undefined)?.lexicon;
+  return typeof own === 'string' ? own : m.lexicon;
+};
+
+/**
+ * Every lexicon a magic depends on, sorted: its own, each spell's, and all their ancestors (an
+ * ancestor's declarations are part of what a descendant's concepts mean). A strictly valid magic
+ * pins exactly these.
+ */
+export function usedLexicons(m: LexiconView, reg: LexiconRegistry): string[] {
+  const out = new Set<string>();
+  const ids = new Set([m.lexicon, ...m.spells.map((_, i) => spellLexicon(m, i))]);
+  for (const id of ids) {
+    const line = reg.lineage(id);
+    for (const l of line.length ? line : [id]) out.add(l);
+  }
+  return [...out].sort();
+}
+
+/** The lexicon an input spell names, if it names one (a string); otherwise the magic's. */
+const lexiconOfInput = (s: unknown, fallback: string): string => (isObj(s) && typeof s.lexicon === 'string' ? s.lexicon : fallback);
 
 /**
  * Merge links that share a source port and a target, cap each port's weights at a total of 1, and
@@ -309,8 +342,15 @@ export function mergeLinks(links: readonly Link[]): Link[] {
 export function projectMagic(input: unknown, reg?: LexiconRegistry): Magic {
   const o = isObj(input) ? input : {};
   const lexicon = typeof o.lexicon === 'string' ? o.lexicon : '';
-  const ctx = ctxFor(reg, lexicon);
-  const projected = arr(o.spells).map((s) => projectSpellIn(ctx, s));
+  // Each spell sees its own lexicon's lineage; a spell names a lexicon only where it differs.
+  const ctxs = new Map<string, Ctx>();
+  const ctxOf = (lex: string): Ctx => ctxs.get(lex) ?? ctxs.set(lex, ctxFor(reg, lex)).get(lex)!;
+  const projected = arr(o.spells).map((s) => {
+    const lex = lexiconOfInput(s, lexicon);
+    const x = projectSpellIn(ctxOf(lex), s);
+    if (lex !== lexicon) x.spell = { lexicon: lex, ...x.spell };
+    return x;
+  });
   const spells = projected.map((x) => x.spell);
   const n = spells.length;
   const ports = spells.map((s) => new Set(relaysOf(s.root).map((r) => r.port)));
@@ -337,8 +377,16 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
   if (!isObj(m)) return ['magic must be an object'];
   if (m.format !== FORMAT) errs.push(`format must be '${FORMAT}'`);
   if (typeof m.lexicon !== 'string' || !reg.has(m.lexicon)) errs.push(`lexicon '${String(m.lexicon)}' is not registered`);
-  if (isObj(m.pins))
-    for (const [id, h] of Object.entries(m.pins)) if (reg.hash(id) !== h) errs.push(`pin mismatch for lexicon '${id}'`);
+  if (m.pins !== undefined && !isObj(m.pins)) errs.push('pins must be an object');
+  const pinned = isObj(m.pins) ? m.pins : {};
+  for (const [id, h] of Object.entries(pinned)) if (reg.hash(id) !== h) errs.push(`pin mismatch for lexicon '${id}'`);
+  // Pins are strict: exactly the lexicons the magic depends on, so a performed magic always says
+  // which versions it means (a mixed magic pins every family it uses).
+  if (Array.isArray(m.spells)) {
+    const used = usedLexicons({ lexicon: typeof m.lexicon === 'string' ? m.lexicon : '', spells: (m.spells as unknown[]).map((s) => (isObj(s) && typeof s.lexicon === 'string' ? { lexicon: s.lexicon } : {})) }, reg);
+    for (const id of used) if (reg.has(id) && !(id in pinned)) errs.push(`lexicon '${id}' is used but not pinned`);
+    for (const id of Object.keys(pinned)) if (!used.includes(id)) errs.push(`pin for lexicon '${id}', which the magic does not use`);
+  }
   const spells = arr(m.spells);
   if (arr(m.entry).length !== spells.length) errs.push('entry must have one weight per spell');
   if (!Array.isArray(m.links)) errs.push('links must be an array (it may be empty)');
@@ -346,31 +394,46 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
     if (!isObj(l) || !isObj(l.from)) return errs.push(`links[${k}]: must be {from: {spell, port}, to, weight}`);
     if (!(finiteOr(l.to, -1) > finiteOr(l.from.spell, Infinity))) errs.push(`links[${k}]: must point to a later spell`);
   });
-  const known = typeof m.lexicon === 'string' && reg.has(m.lexicon);
-  const visible = known ? new Set(reg.visible(m.lexicon as string)) : new Set<string>();
-  const macros = known ? new Set(reg.visibleMacros(m.lexicon as string)) : new Set<string>();
+  const magicLex = typeof m.lexicon === 'string' ? m.lexicon : '';
+  // Each spell is checked against its own lexicon (the magic's unless it names another).
+  const views = new Map<string, { visible: Set<string>; macros: Set<string> }>();
+  const viewOf = (lex: string): { visible: Set<string>; macros: Set<string> } => {
+    let v = views.get(lex);
+    if (!v) {
+      const known = reg.has(lex);
+      v = { visible: new Set(known ? reg.visible(lex) : []), macros: new Set(known ? reg.visibleMacros(lex) : []) };
+      views.set(lex, v);
+    }
+    return v;
+  };
+  spells.forEach((s, i) => {
+    if (!isObj(s) || s.lexicon === undefined) return;
+    if (typeof s.lexicon !== 'string' || !reg.has(s.lexicon)) errs.push(`spells[${i}]: lexicon '${String(s.lexicon)}' is not registered`);
+  });
   // Macro calls are checked, then replaced by their projected expansion: a call must be valid,
   // but clamping inside an expansion is the macro's defined semantics, not an authoring error.
-  const env: CallEnv = { reg, concepts: visible, macros };
   const inlined = spells.map((s, i) => {
     if (!isObj(s)) return s;
+    const { visible, macros } = viewOf(lexiconOfInput(s, magicLex));
+    const env: CallEnv = { reg, concepts: visible, macros };
     const ctx: Ctx = { reg, visible, macros, nesting: 0 };
     return { ...s, root: inlineCalls(ctx, env, s.root, `spells[${i}].root`, 0, errs) };
   });
   const x: Obj = { ...m, spells: inlined };
-  const walk = (n: unknown, path: string, depth: number, i: number): void => {
+  const walk = (n: unknown, path: string, depth: number, lex: string): void => {
     if (!isObj(n)) return;
+    const { visible } = viewOf(lex);
     if (depth >= SPELL_DEPTH) errs.push(`${path}: deeper than ${SPELL_DEPTH} levels`);
-    if (typeof n.seek === 'string' && !visible.has(n.seek)) errs.push(`${path}: seek concept '${n.seek}' is not visible from '${String(x.lexicon)}'`);
+    if (typeof n.seek === 'string' && !visible.has(n.seek)) errs.push(`${path}: seek concept '${n.seek}' is not visible from '${lex}'`);
     for (const c of [...arr(n.channels), ...arr(n.modifiers)]) {
-      if (isObj(c) && typeof c.concept === 'string' && !visible.has(c.concept)) errs.push(`${path}: concept '${c.concept}' is not visible from '${String(x.lexicon)}'`);
+      if (isObj(c) && typeof c.concept === 'string' && !visible.has(c.concept)) errs.push(`${path}: concept '${c.concept}' is not visible from '${lex}'`);
     }
     if (n.role === 'relay' && n.targets !== undefined) errs.push(`${path}: relay targets are authoring shorthand; a strictly valid magic wires ports with links`);
     const kids = arr(n.children);
     if (kids.length > BRANCHING) errs.push(`${path}: more than ${BRANCHING} children`);
-    kids.forEach((k, j) => walk(k, `${path}.children[${j}]`, depth + 1, i));
+    kids.forEach((k, j) => walk(k, `${path}.children[${j}]`, depth + 1, lex));
   };
-  inlined.forEach((s, i) => walk(isObj(s) ? s.root : null, `spells[${i}].root`, 0, i));
+  inlined.forEach((s, i) => walk(isObj(s) ? s.root : null, `spells[${i}].root`, 0, lexiconOfInput(s, magicLex)));
   const diff = errs.length ? null : firstDifference(x, projectMagic(x, reg));
   if (diff) errs.push(`magic is not in projected form at ${diff}`);
   return errs;

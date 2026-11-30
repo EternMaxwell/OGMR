@@ -14,7 +14,7 @@ import { ConceptSpace } from '../src/format/codec/descriptor.ts';
 import { TensorCodec } from '../src/format/codec/tensor.ts';
 import { TokenCodec, VOCAB_SIZE } from '../src/format/codec/tokens.ts';
 import { validateLexicon } from '../src/format/lexicon.ts';
-import { projectMagic } from '../src/format/magic.ts';
+import { projectMagic, spellLexicon } from '../src/format/magic.ts';
 import { resolveDelivery, resolveSensing } from '../src/format/resolve.ts';
 import { BRIDGE_FORMAT, FORMAT, LEXICON_FORMAT, TENSOR_FORMAT, TOKEN_FORMAT } from '../src/format/spec.ts';
 import type { Lexicon, Magic } from '../src/format/types.ts';
@@ -28,6 +28,7 @@ import { physical } from '../lexicons/physical.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
 const F = (n: string): string => `demo.frostfire:${n}`;
+const V = (n: string): string => `demo.voxel:${n}`;
 
 /** Round every number to 12 significant digits (the canonical precision). */
 function round<T>(x: T): T {
@@ -89,7 +90,7 @@ export function buildVectors(): Record<string, unknown> {
   const resolutionVectors = {
     ...head('Delivery resolution with R10 emulation enabled (§4.1-4.2) and sensing resolution (§4.3)'),
     delivery: worlds.map((w) => ({ world: w.name, grounded: w.grounded, gravity: w.gravity, routes: Object.fromEntries(concepts.map((c) => [c, round(resolveDelivery(reg, c, w.grounded, { emulate: { gravity: w.gravity } }))])) })),
-    sensing: [[P('kinetic')], [P('heat')], [F('burn'), P('kinetic')]].map((sensed) => ({
+    sensing: [[P('kinetic')], [P('heat')], [F('burn'), P('kinetic')], [V('thermal'), V('force')], [P('cohesion')]].map((sensed) => ({
       sensed,
       routes: Object.fromEntries(concepts.filter((c) => reg.kindOf(c) === 'quantity').map((c) => [c, round(resolveSensing(reg, c, sensed))])),
     })),
@@ -116,6 +117,13 @@ export function buildVectors(): Record<string, unknown> {
     },
     'macro call with bad arguments': { lexicon: 'demo.frostfire', entry: [1], spells: [{ root: call(F('bolt'), { speed: 500, element: P('gravity'), colour: 3 } as never) }] },
     'macro called where it does not fit': { lexicon: 'demo.frostfire', entry: [1], spells: [{ root: { role: 'carrier', children: [call(F('volley'), {}, { when: 'end' })] } }] },
+    'a spell in another lexicon family sees only the concepts of its own lexicon': {
+      lexicon: 'ogmr.physical', entry: [0.5, 0.5],
+      spells: [
+        { lexicon: 'demo.voxel', root: { role: 'emit', channels: [{ concept: V('breakage'), weight: 0.6 }, { concept: P('heat'), weight: 0.4 }] } },
+        { lexicon: 'ogmr.physical', root: { role: 'emit', channels: [{ concept: V('thermal'), weight: 0.5 }, { concept: P('heat'), weight: 0.5 }] } },
+      ],
+    },
     'macro not visible from the lexicon': { lexicon: 'ogmr.physical', entry: [1], spells: [{ root: call(F('bolt')) }] },
   };
   const projectionVectors = { ...head('projectMagic(input) (§5); the output is always a valid magic'), cases: Object.entries(projectionInputs).map(([name, input]) => ({ name, input, projected: round(projectMagic(input, reg)) })) };
@@ -138,6 +146,8 @@ export function buildVectors(): Record<string, unknown> {
       spells: [twinsOf([1, 0]), emitOf('kinetic', { join: 'all' }), emitOf('kinetic'), emitOf('kinetic'), emitOf('kinetic', { join: 'all' })],
       links: [L(0, 1, 2, 0.25), L(0, 0, 3, 0.25), L(0, 0, 4, 0.25)],
     }, 'graph: identical relays wired differently (numbering A)'],
+    ['graph: two families, physical first', { lexicon: 'ogmr.physical', entry: [0.3, 0.7], spells: [emitOf('heat'), { lexicon: 'demo.voxel', root: { role: 'emit', channels: [{ concept: V('breakage'), weight: 1 }] } }] }],
+    ['graph: two families, voxel first', { lexicon: 'demo.voxel', entry: [0.7, 0.3], spells: [{ root: { role: 'emit', channels: [{ concept: V('breakage'), weight: 1 }] } }, { ...emitOf('heat'), lexicon: 'ogmr.physical' }] }, 'graph: two families, physical first'],
     ['graph: a dead tail prunes the whole chain back', { lexicon: 'ogmr.physical', entry: [1, 0, 0, 0, 0, 0], spells: [hopOf([0]), hopOf([0]), hopOf([0]), hopOf([0]), hopOf([0]), { root: null }], links: [0, 1, 2, 3, 4].map((i) => L(i, 0, i + 1)) }],
     ['graph: an unfed spell feeds nothing', { lexicon: 'ogmr.physical', entry: [1, 0, 0, 0], spells: [emitOf('heat'), hopOf([0]), emitOf('kinetic'), emitOf('cohesion')], links: [L(1, 0, 2)] }],
   ];
@@ -160,7 +170,7 @@ export function buildVectors(): Record<string, unknown> {
   // The codecs' unit is the spell: one case per spell of each fixture's canonical magic.
   const fixtureSpells = Object.entries(fixtures).flatMap(([name, input]) => {
     const c = canonicalizeMagic(input, reg);
-    return c.spells.map((spell, i) => ({ name: c.spells.length > 1 ? `${name} (spell ${i})` : name, lexicon: c.lexicon, spell }));
+    return c.spells.map((spell, i) => ({ name: c.spells.length > 1 ? `${name} (spell ${i})` : name, lexicon: spellLexicon(c, i), spell }));
   });
   const tokenVectors = {
     ...head('TokenCodec with root ogmr.physical (§8): encode(spell, lexicon) and decode(tokens, lexicon) under each lexicon of the family'),

@@ -4,6 +4,8 @@
  * degrades each one.
  */
 import { carrier, ch, emit, magic, modify, react, spell } from '../src/format/build.ts';
+import { pin } from '../src/format/compose.ts';
+import { makeRegistry } from '../fixtures/lexicons.ts';
 import type { Magic } from '../src/format/types.ts';
 import type { Aim } from '../worlds/scenes.ts';
 
@@ -22,7 +24,7 @@ export interface UseCase {
   aim?: Aim;
 }
 
-export const GALLERY: UseCase[] = [
+const unpinned: UseCase[] = [
   { id: 'heal-over-time', what: 'healing around the caster for 5 s', magic: magic('demo.wand', [spell(emit({ duration: 5, radius: 3, falloff: 0, channels: [ch(W('healing'), 1)] }))]) },
   { id: 'haste-aura', what: 'allies nearby act faster for 6 s', magic: magic('demo.frostfire', [spell(modify({ duration: 6, radius: 4, channels: [ch(F('haste'), 1, 0.6)] }))]) },
   { id: 'slow-field', what: 'a field ahead that slows whatever is in it', magic: magic('demo.frostfire', [spell(lob([modify({ duration: 6, radius: 3, channels: [ch(F('haste'), 1, -0.6)] })]))]) },
@@ -65,3 +67,7 @@ export const GALLERY: UseCase[] = [
   { id: 'fear-shout', what: 'a frightening shout in a cone ahead', magic: magic('demo.frostfire', [spell(emit({ radius: 6, coneCos: 0.5, channels: [ch(F('fear'), 1)] }))]) },
   { id: 'poison-cloud', what: 'a lingering toxic cloud thrown ahead', magic: magic('demo.wand', [spell(lob([emit({ duration: 4, radius: 3, falloff: 0, channels: [ch(W('poison'), 1)] })]))]) },
 ];
+
+/** The use cases, pinned to the fixture lexicons as strict validity requires. */
+const galleryReg = makeRegistry();
+export const GALLERY: UseCase[] = unpinned.map((g) => ({ ...g, magic: pin(g.magic, galleryReg) }));

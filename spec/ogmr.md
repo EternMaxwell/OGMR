@@ -1,7 +1,7 @@
 # OGMR — Open Game Magic Representation
 
-**Specification, edition 6** · covers `ogmr/0.5` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
-`ogmr-tensor/0.6` and `ogmr-tokens/0.5` · status: draft for review (2026-11-28)
+**Specification, edition 7** · covers `ogmr/0.6` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
+`ogmr-tensor/0.6` and `ogmr-tokens/0.5` · status: draft for review (2026-11-30)
 
 OGMR defines two things:
 
@@ -301,12 +301,24 @@ wins:
    `sign × cost(sensed) / cost(ref)`.
 3. The nearest refines ancestor of `ref` that is sensed: the factor is
    `sign × cost(ancestor) / cost(ref)`.
-4. Otherwise null: the react is insensible and never fires.
+4. **Bridges.** For each bridge map from `ref`, in registration order, its targets with weight > 0
+   are tried by descending weight (ties: declaration order). The first target `t` that resolves,
+   recursively, to `{target, f}` gives `{target, sign × cost(t) × f / cost(ref)}`.
+5. **Refines parent.** The parent `p`, resolved recursively, to `{target, f}` gives
+   `{target, sign × cost(p) × f / cost(ref)}` (this reaches bridges from ancestors).
+6. Otherwise null: the react is insensible and never fires.
+
+A concept already on the current path yields null, and the recursion depth is limited to 16.
+Weights never scale a reading: a bridge or a refines relation says how energy is *delivered*, and
+read the other way an amount of the target is worth `cost(target) / cost(ref)` of the concept,
+whatever the delivery loss. Rules 4 and 5 let a spell of one lexicon family read a world grounded in
+another.
 
 ### 4.4 Binding plan
 
 A Performer resolves every concept of a magic against `capabilities().groundings`, in their
-order, with emulation enabled and the world's gravity.
+order, with emulation enabled and the world's gravity, whatever lexicon each spell is written
+against. Sensors and seek concepts resolve against `capabilities().senses` by §4.3.
 
 Each concept reports a mode:
 
@@ -326,7 +338,8 @@ There are two layers, and only the lower one is bounded.
 
 - **A spell** is a bounded tree of nodes: at most 3 levels, at most 4 children per node, 21 slots,
   3 channels per node. The spell is the unit the codecs encode and generative models produce (§7, §8).
-- **A magic** is the performable whole: spells wired into a directed acyclic graph. It has no
+- **A magic** is the performable whole: spells wired into a directed acyclic graph. Its spells may
+  be written against different lexicons, from unrelated families. It has no
   structural limits: any number of spells, chains of any depth, any number of links into or out of
   a spell. It is composed (by authors, hosts, compilers or the operators of §5.5), never generated
   by a codec. A run stays finite through acyclicity, the energy quantum and the runtime limits
@@ -335,10 +348,24 @@ There are two layers, and only the lower one is bounded.
 A magic is a JSON object matching `schemas/magic.schema.json`:
 
 ```
-{ format: "ogmr/0.5", lexicon, pins?: {lexiconId: hash}, entry: [w], spells: [spell], links: [link] }
-spell = { root: node | null, join: "each" | "all", window }
+{ format: "ogmr/0.6", lexicon, pins?: {lexiconId: hash}, entry: [w], spells: [spell], links: [link] }
+spell = { lexicon?, root: node | null, join: "each" | "all", window }
 link  = { from: { spell, port }, to, weight }      to > from.spell
 ```
+
+**Lexicons.** A spell is written against its *lexicon*: its own `lexicon` if present, otherwise the
+magic's. Its concepts and macro calls are read from that lexicon's lineage (§3.2). A spell names a
+lexicon only where it differs from the magic's. Concept references are fully qualified, so the
+Performer needs nothing more: it resolves every concept through the registry (§4), across bridges
+where a world grounds another family. A spell on its own carries no `lexicon`; its lexicon travels
+beside it (§6.1, §7, §8).
+
+**Pins.** A magic *depends on* its own lexicon, every spell's lexicon, and the whole lineage of each
+(an ancestor's declarations are part of what a descendant's concepts mean). `pins` maps each of
+these lexicon ids to the content hash of the version the magic means (§3.6). A strictly valid magic
+pins exactly the lexicons it depends on (§5.4), so a mixed magic pins every family it uses. The
+operator `pin(m)` sets the missing pins to the registry's current hashes, keeps the ones `m` has,
+and drops the rest; the composition operators (§5.5) return pinned magic.
 
 **Entry.** `entry[i]` is spell *i*'s share of the cast budget; the remainder of the budget
 dissipates.
@@ -392,9 +419,8 @@ logarithmic for the rows marked log:
 `projectMagic(x, registry)` is total: every input yields a magic. It MUST compute the following.
 
 **Magic level:**
-- `format` is `ogmr/0.5`.
-- `lexicon` is `x.lexicon` if it is a string, otherwise `""`. With an unknown lexicon, nothing is
-  visible.
+- `format` is `ogmr/0.6`.
+- `lexicon` is `x.lexicon` if it is a string, otherwise `""`.
 - `pins` keeps the members whose value is a string, and is omitted if there are none.
 - `spells` keeps every entry, however many there are.
 - `entry[i]` is `max(0, finiteOr(x.entry[i], 0))`, passed through `capWeights`.
@@ -406,6 +432,9 @@ logarithmic for the rows marked log:
   `capWeights`, and links are ordered by source spell, source port and target.
 
 **Spell:**
+- Its lexicon is `x.lexicon` if that is a string, otherwise the magic's. The spell is projected
+  with what is visible from its lexicon; with an unknown lexicon, nothing is visible. `lexicon` is
+  kept only if it differs from the magic's.
 - `root` is the projected root node, with `share` forced to 1.
 - `join` is `"all"` only if `x.join === "all"`, otherwise `"each"`.
 - `window` is clamped with `clampParam`.
@@ -423,7 +452,7 @@ logarithmic for the rows marked log:
   input order, and their shares are passed through `capWeights`.
 
 **Channels:**
-- The concept must be visible and of an allowed kind. Without a registry, any string containing
+- The concept must be visible from the spell's lexicon and of an allowed kind. Without a registry, any string containing
   `:` is accepted.
 - `weight` is `max(0, finiteOr(weight, 0))`.
 - For emit, `value` is −1 only if `finiteOr(value, 1) < 0` and the concept is a signed quantity;
@@ -463,7 +492,7 @@ A call is expanded as follows.
 1. **Bind the arguments.** For each parameter:
    - A number parameter takes the argument clamped to `[min, max]` if the argument is a finite
      number, and its default otherwise.
-   - A concept parameter takes the argument if it is a concept visible from the *magic's* lexicon
+   - A concept parameter takes the argument if it is a concept visible from the calling *spell's* lexicon
      with one of the allowed kinds, and its default otherwise.
 2. **Instantiate.** Replace every binding in the body: a number binding becomes
    `scale × value + offset`, and a concept binding becomes the concept.
@@ -477,18 +506,19 @@ A call is expanded as follows.
 A magic is strictly valid against a registry when all of the following hold:
 
 - **Header:**
-  - `format` is `ogmr/0.5`;
-  - `lexicon` is registered;
-  - every pin equals the current lexicon hash;
+  - `format` is `ogmr/0.6`;
+  - `lexicon` is registered, and so is every spell's `lexicon`;
+  - `pins` names exactly the registered lexicons the magic depends on (§5.1), and every pin equals
+    the current lexicon hash;
   - `entry` has exactly one weight per spell;
   - `links` is an array, and every link points to a later spell.
 - **Calls.** Every macro call is valid:
-  - the macro is visible;
+  - the macro is visible from the spell's lexicon;
   - every argument is a known parameter, of the right type and in range;
   - the macro fits: its depth plus its levels is at most 3.
 - **The rest.** After each call is replaced by its projected expansion:
   - every node is at depth below 3, with at most 4 children;
-  - every channel concept is visible;
+  - every channel and seek concept is visible from the spell's lexicon;
   - no relay carries inline `targets` (they are authoring shorthand: a strictly valid magic wires
     ports with links);
   - the result equals its own projection under `canonicalJson`. So clamping *inside* an expansion
@@ -496,14 +526,17 @@ A magic is strictly valid against a registry when all of the following hold:
 
 ### 5.5 Composition
 
-Magic is composed, not generated. Four operators are defined. Each returns projected magic (which
-keeps open ports, so composition can continue), none has a limit, and each keeps the indices of its
+Magic is composed, not generated. Four operators are defined. Each returns projected, pinned magic
+(which keeps open ports, so composition can continue; the pins of both inputs are kept, the first’s
+winning), none has a limit, and each keeps the indices of its
 first argument's spells, so an author can go on referring to them:
-- `single(lexicon, spell)`: the magic `{entry: [1], spells: [spell], links: []}`. A single spell is
-  performed as this magic.
+- `single(lexicon, spell)`: the magic `{entry: [1], spells: [spell], links: []}`, pinned when a
+  registry is given. A single spell is performed as this magic.
 - `superpose(a, b, α)`: both magics side by side, b's spells after a's (its links shifted), with
   entries scaled by α and 1 − α. With α = 1, b's spells arrive without entry, to be wired.
-- `attach(a, from, b, weight = 1)`: b's spells after a's, b's entry set to 0, and links from port
+  Every spell keeps its lexicon, so a and b may come from different lexicon families; the result
+  takes a's lexicon as its default.
+- `attach(a, from, b, weight = 1)`: b's spells after a's, each keeping its lexicon, b's entry set to 0, and links from port
   `from` of a to each of b's entry spells with weight `weight × entry_b`. Repeating it grows a
   graph as deep or as wide as wanted, for example by wiring generated spells onto a trigger's port.
 - `wire(m, from, to, weight = 1)`: one more link, from port `from` to spell `to`. `to` MUST come
@@ -561,7 +594,9 @@ give them dense ranks 0, 1, … in ascending order, equal keys sharing a rank.
 4. **Places.** Each relay's *place* is its slot in its spell (§7.2), computed with every node standing
    for the first of its identical siblings. Relays in identical sibling subtrees share a place.
 5. **Colours.** Each port with links is a vertex beside the spells. All weights below are
-   `r12(weight)`, and `c0(i)` ranks `(portless JSON of spell i, as a string; r12(entry_i))`.
+   `r12(weight)`, and `c0(i)` ranks `(portless JSON of spell i, as a string; r12(entry_i))`, where
+   spell *i* carries its lexicon as `lexicon` even where it equals the magic's: the same tree read
+   against two lexicons is two different spells.
    - `height(i)` is the longest chain of links leaving *i*, `depth(i)` the longest arriving.
    - `down(i)` ranks the keys `(height(i), [c0(i), multiset over i's ports of [place,
      multiset over the port's links of (weight, down(to))]])`, computed in ascending height.
@@ -580,11 +615,18 @@ give them dense ranks 0, 1, … in ascending order, equal keys sharing a rank.
    `(weight, position of the target from step 6)`. Ties keep their order. Then the ports are
    numbered 0, 1, … in slot order, and links follow their ports.
 8. **Finish.** Renumber the links, merge and order them as in §5.2, pass `entry` through
-   `capWeights`, and round every number with `r12`.
+   `capWeights`, and round every number with `r12`. The magic's `lexicon` becomes the least
+   (as a string) of its spells' lexicons, and each spell keeps `lexicon` only where it differs; with
+   no spells left, the projected `lexicon` is kept. So the default lexicon depends on the graph, not
+   on which magic came first in a composition, and a magic written against one lexicon throughout
+   names none on its spells. With a registry, `pins` becomes exactly the lexicons the magic depends
+   on (§5.1): a pin the input gave is kept, so a stale one is still refused (§9.1), and a missing one
+   takes the current hash, the version the magic was just read against.
 
 ### 6.1 A spell on its own
 
-`canonicalizeSpell(x, lexicon)` projects the spell (§5.2), prunes it as above except that
+`canonicalizeSpell(x, lexicon)` projects the spell (§5.2) against `lexicon`, ignoring and dropping
+any `lexicon` field of `x`, prunes it as above except that
 relays are always kept (its ports are open), sorts siblings (step 3), numbers ports in slot order
 and rounds with `r12`. The codecs encode and decode this form. Identical relays of a lone spell are
 interchangeable, so no wiring decides their order.
@@ -1013,6 +1055,9 @@ the same as native. Durations and `unused` are as above.
   - ends at `t + duration`;
   - may make `floor(bounces + 1e-9)` reflections and `floor(pierce + 1e-9)` pierces;
   - ignores the body it was launched from, if its frame has a subject (§9.2);
+  - has a *seek target*: null for `seek: null`, otherwise the target of `seek`'s sense route
+    (§4.3), or `seek` itself when it has none. A world is asked to locate what it can sense, so a
+    seek concept from another lexicon family is looked for as the concept its bridge reaches;
   - reserves `e × Σ modifier weights` for its carrier modifiers (below);
   - passes each child its share of the rest, `kids = e × (1 − Σ modifier weights)`:
     - `when: start` children are scheduled now, in the live frame;
@@ -1056,7 +1101,7 @@ Every contact, including one that ends the carrier, first fires the contact chil
 frame at `flatP(hit.point + n × (bodyRadius + 0.001))`, whose subject is the hit's id.
 
 **Each tick (simulated carriers).**
-1. **Steer.** If `steer ≠ 0`, locate `seek` (or, for null, the caster) with the adapter's `locate`
+1. **Steer.** If `steer ≠ 0`, locate the carrier's *seek target* (or, for null, the caster) with the adapter's `locate`
    in a sphere of radius `range` around the carrier, passing the source and the ignore list. For
    `seek: null`, when the adapter has no `locate` or it finds no caster, the target is the cast
    origin (a world without a caster body still has a place the cast began). With a target, turn the
@@ -1076,7 +1121,7 @@ frame at `flatP(hit.point + n × (bodyRadius + 0.001))`, whose subject is the hi
 
 **Native carriers.** If the adapter has `launchCarrier`, the Performer offers it every instance:
 the position, velocity, frame normal, radius, the requested motion (`gravityScale`, `accel`,
-`bounces`, `restitution`, `pierce`, `steer`, `range`, `seek`, and `home`, the cast origin, which a
+`bounces`, `restitution`, `pierce`, `steer`, `range`, `seek` (the seek target), and `home`, the cast origin, which a
 world steers to for `seek: null` when it cannot locate the caster) and the carrier modifiers it grounds.
 A null handle means the Performer simulates that instance. For a native instance, each tick:
 1. `trackCarrier` reports the position, velocity, the contacts since the last call and whether the

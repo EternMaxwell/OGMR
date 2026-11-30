@@ -281,6 +281,12 @@ export type SpellNode = EmitNode | ModifyNode | CarrierNode | ReactNode | RelayN
 export type ParentNode = CarrierNode | ReactNode;
 
 export interface Spell {
+  /**
+   * The lexicon this spell is written against, when it differs from its magic's (absent otherwise,
+   * and always absent on a spell on its own, whose lexicon travels beside it). Spells of different
+   * lexicon families compose into one magic; the Performer resolves each concept through the registry.
+   */
+  lexicon?: string;
   root: SpellNode | null;
   join: 'each' | 'all';
   window: number;
@@ -301,7 +307,7 @@ export interface Link {
  */
 export interface Magic {
   format: typeof FORMAT;
-  /** Lexicon the magic is written against (concepts may come from it or its ancestors). */
+  /** The default lexicon of its spells (a spell may name another). Concepts come from a spell's lexicon or its ancestors. */
   lexicon: string;
   /** Lexicon id -> content hash, checked by the Performer when present. */
   pins?: Record<string, string>;

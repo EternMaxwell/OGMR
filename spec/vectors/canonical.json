@@ -1,7 +1,7 @@
 {
  "about": "canonicalizeMagic(input) and magicHash (§6); a case with `sameAs` numbers the same graph as that case and has the same canonical form",
  "formats": {
-  "magic": "ogmr/0.5",
+  "magic": "ogmr/0.6",
   "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
   "tensor": "ogmr-tensor/0.6",
@@ -22,7 +22,7 @@
   {
    "name": "firebolt",
    "input": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -170,8 +170,11 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -317,12 +320,12 @@
     ],
     "links": []
    },
-   "hash": "6993eb4fa952641fc1790c899c3f58103fa6a4b0c2ed87cf75de2258050c1bbc"
+   "hash": "7f802bcdc79c3fbaa95c9d8e143c23fbe9820f27e6c9c4565e2ed6f10feff70c"
   },
   {
    "name": "ward",
    "input": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -377,8 +380,11 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -431,12 +437,12 @@
     ],
     "links": []
    },
-   "hash": "806f017199f6a8a1a6da3a06b44ee2e07165feff1434eef2dfb566390eab14af"
+   "hash": "1b22e40eddb8c4567a5e454974ea67ba7802a7005a42569e48da45311ccc551d"
   },
   {
    "name": "phased",
    "input": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -537,8 +543,11 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -637,12 +646,12 @@
     ],
     "links": []
    },
-   "hash": "9a0c6b31a7c45a0916bbb173279e5100b650c3807e60d92ec72606ea6667835d"
+   "hash": "1d2f3fee9b5d5c94cf2f5a94ec767a55940d58d57439d3eb88d4cc4f91fdf6e9"
   },
   {
    "name": "converge",
    "input": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -775,8 +784,11 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      0.5,
      0.5,
@@ -907,12 +919,12 @@
      }
     ]
    },
-   "hash": "842d5fec4f705a15cae0d335ffcff48d938b3f79f2dbf8e6b9c0ecf9af85cad1"
+   "hash": "5bac72e71f7ba8ce0d60be745d668377edf6238a0956c5ee8b23ed3b31e89b32"
   },
   {
    "name": "convergeEach",
    "input": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -1045,8 +1057,11 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      0.5,
      0.5,
@@ -1177,12 +1192,12 @@
      }
     ]
    },
-   "hash": "590cd11557ca923a3c07d9a13cf13f40678437d4172f3ff3aa9282e56cc26a9f"
+   "hash": "09c7d5ad4bc35983e62fddad5297730f1cb9d591e21a4c8522a70cc29284dfd1"
   },
   {
    "name": "frostNova",
    "input": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1229,8 +1244,12 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.frostfire",
+    "pins": {
+     "demo.frostfire": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0",
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -1275,12 +1294,12 @@
     ],
     "links": []
    },
-   "hash": "a02bb9421ef0e6a63970f92188d3f9abc0040f972f01d108c0680e3052f95c10"
+   "hash": "2d7b440bd099d5df9f87e83b8e9d9182d3b5dd37df5942ff353b33989178dd77"
   },
   {
    "name": "voxelBlast",
    "input": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.voxel",
     "entry": [
      1
@@ -1352,8 +1371,11 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.voxel",
+    "pins": {
+     "demo.voxel": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051"
+    },
     "entry": [
      1
     ],
@@ -1423,12 +1445,12 @@
     ],
     "links": []
    },
-   "hash": "f5bb89594c1cee6732a186ef90a4b9e54352670cd7a1ccf050de827e4c426f70"
+   "hash": "9081813b5912a527bca1764c6fe0c377639477b33a163d00c997dd9419040b2d"
   },
   {
    "name": "frostVolley",
    "input": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1452,8 +1474,12 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.frostfire",
+    "pins": {
+     "demo.frostfire": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0",
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -1566,7 +1592,7 @@
     ],
     "links": []
    },
-   "hash": "d530872a233050b08f73cd4b851c6071492c10eb0c45cc203a5b8fefb3cef3ec"
+   "hash": "f7d138edccd3ca7638d28e7fae65a1d34972be5b98c2efc6350ddec4417b48a3"
   },
   {
    "name": "graph: a fork into heat and kinetic (numbering A)",
@@ -1642,8 +1668,11 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1,
      0,
@@ -1767,7 +1796,7 @@
      }
     ]
    },
-   "hash": "23ae2aa2bbbce26ce4f8c60056763b3a03e1c580c861efc27769b2f1afa4cf4c"
+   "hash": "156966bb684cd04b40b3c1eba7d1ede304176e59c1975ff84c1f17003edadf4d"
   },
   {
    "name": "graph: a fork into heat and kinetic (numbering B)",
@@ -1844,8 +1873,11 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1,
      0,
@@ -1969,7 +2001,7 @@
      }
     ]
    },
-   "hash": "23ae2aa2bbbce26ce4f8c60056763b3a03e1c580c861efc27769b2f1afa4cf4c"
+   "hash": "156966bb684cd04b40b3c1eba7d1ede304176e59c1975ff84c1f17003edadf4d"
   },
   {
    "name": "graph: identical relays wired differently (numbering A)",
@@ -2091,8 +2123,11 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      0.5,
      0.5,
@@ -2330,7 +2365,7 @@
      }
     ]
    },
-   "hash": "706ae067482018af27ba64815e83ba423faa768e950ae424c31f38330adffcff"
+   "hash": "55cfb7f9d8ddb43f666e0e8f04a866231e3235c2d17e75391e11257ad8ba265b"
   },
   {
    "name": "graph: identical relays wired differently (numbering B)",
@@ -2453,8 +2488,11 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      0.5,
      0.5,
@@ -2692,7 +2730,220 @@
      }
     ]
    },
-   "hash": "706ae067482018af27ba64815e83ba423faa768e950ae424c31f38330adffcff"
+   "hash": "55cfb7f9d8ddb43f666e0e8f04a866231e3235c2d17e75391e11257ad8ba265b"
+  },
+  {
+   "name": "graph: two families, physical first",
+   "input": {
+    "lexicon": "ogmr.physical",
+    "entry": [
+     0.3,
+     0.7
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "emit",
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 1
+        }
+       ]
+      }
+     },
+     {
+      "lexicon": "demo.voxel",
+      "root": {
+       "role": "emit",
+       "channels": [
+        {
+         "concept": "demo.voxel:breakage",
+         "weight": 1
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.6",
+    "lexicon": "demo.voxel",
+    "pins": {
+     "demo.voxel": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051",
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
+    "entry": [
+     0.7,
+     0.3
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 1,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        0,
+        0,
+        0
+       ],
+       "growth": 1,
+       "channels": [
+        {
+         "concept": "demo.voxel:breakage",
+         "weight": 1,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 1,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        0,
+        0,
+        0
+       ],
+       "growth": 1,
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 1,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1,
+      "lexicon": "ogmr.physical"
+     }
+    ],
+    "links": []
+   },
+   "hash": "ee305e52505db62faab4a262336f8f3620bffdd2f32a1a9a0667bd30df56db54"
+  },
+  {
+   "name": "graph: two families, voxel first",
+   "sameAs": "graph: two families, physical first",
+   "input": {
+    "lexicon": "demo.voxel",
+    "entry": [
+     0.7,
+     0.3
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "emit",
+       "channels": [
+        {
+         "concept": "demo.voxel:breakage",
+         "weight": 1
+        }
+       ]
+      }
+     },
+     {
+      "root": {
+       "role": "emit",
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 1
+        }
+       ]
+      },
+      "lexicon": "ogmr.physical"
+     }
+    ]
+   },
+   "canonical": {
+    "format": "ogmr/0.6",
+    "lexicon": "demo.voxel",
+    "pins": {
+     "demo.voxel": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051",
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
+    "entry": [
+     0.7,
+     0.3
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 1,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        0,
+        0,
+        0
+       ],
+       "growth": 1,
+       "channels": [
+        {
+         "concept": "demo.voxel:breakage",
+         "weight": 1,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "lexicon": "ogmr.physical",
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 1,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        0,
+        0,
+        0
+       ],
+       "growth": 1,
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 1,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "links": []
+   },
+   "hash": "ee305e52505db62faab4a262336f8f3620bffdd2f32a1a9a0667bd30df56db54"
   },
   {
    "name": "graph: a dead tail prunes the whole chain back",
@@ -2830,13 +3081,16 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [],
     "spells": [],
     "links": []
    },
-   "hash": "3c61f18460e71cfc5009e603a9162741322d72bd356f69a20aaa4e5249a83599"
+   "hash": "4c373434056960e04ee9148b2788d5b723ccb9d349738cac5aed7b2750e8a09c"
   },
   {
    "name": "graph: an unfed spell feeds nothing",
@@ -2910,8 +3164,11 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -2946,7 +3203,7 @@
     ],
     "links": []
    },
-   "hash": "5299bf3c5f6bca1fc3c681b7c415030144e9acd6e0840ee2306284613d918b61"
+   "hash": "b6d89616efb39a4c6021760d691528b3658355bd6d574fae0d5d207704b81980"
   }
  ]
 }

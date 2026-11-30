@@ -44,9 +44,9 @@ const qualify = (lexId: string, ref: string): string => (ref.includes(':') ? ref
 
 export interface CallEnv {
   reg: LexiconRegistry;
-  /** Concepts visible from the magic's lexicon. */
+  /** Concepts visible from the calling spell's lexicon. */
   concepts: ReadonlySet<ConceptRef>;
-  /** Macros visible from the magic's lexicon. */
+  /** Macros visible from the calling spell's lexicon. */
   macros: ReadonlySet<string>;
 }
 
@@ -95,13 +95,13 @@ export function instantiate(t: unknown, args: ReadonlyMap<string, number | Conce
 /**
  * Expand one call into the macro body with its arguments bound, positioned by the call's share,
  * onset and when. Nested calls inside the body are left for projection to expand in turn.
- * Returns null when the macro is not visible from the magic's lexicon.
+ * Returns null when the macro is not visible from the calling spell's lexicon.
  */
 export function expandCall(call: Obj, env: CallEnv, errors?: string[], at = ''): Obj | null {
   const ref = call.macro;
   const m = typeof ref === 'string' && env.macros.has(ref) ? env.reg.macro(ref) : undefined;
   if (!m) {
-    errors?.push(`${at}: macro '${String(ref)}' is not visible from this magic's lexicon`);
+    errors?.push(`${at}: macro '${String(ref)}' is not visible from this spell's lexicon`);
     return null;
   }
   const body = instantiate(m.decl.body, bindArgs(m.decl, call.args, env, errors, at)) as Obj;

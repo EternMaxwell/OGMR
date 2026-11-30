@@ -6,7 +6,7 @@ A public open source format/representation of magic for dynamic game worlds usag
 
 OGMR ships exactly two things:
 
-1. **The format** (`ogmr/0.5`). It covers:
+1. **The format** (`ogmr/0.6`). It covers:
    - the rules that constrain how each game declares its own magic concepts and macros (lexicons);
    - **spells**: bounded trees of nodes (3 levels, 4 children each), the unit generative models
      work on;
@@ -44,7 +44,10 @@ Design records:
   `wire` operator, and the magic graph in the viewer.
 - [docs/design/0008-living-blends.md](docs/design/0008-living-blends.md): blends between spells
   stay alive: descriptors decode as amounts of concepts, every gate takes effect, and empty fields
-  hold defaults (`ogmr-tensor/0.6`). It ends with everything that is still open.
+  hold defaults (`ogmr-tensor/0.6`).
+- [docs/design/0009-mixed-families.md](docs/design/0009-mixed-families.md): one magic may combine
+  spells from unrelated lexicon families (a lexicon per spell, `ogmr/0.6`), and sensing and seeking
+  cross bridges as delivery does. It ends with everything that is still open.
 
 The normative specification is [spec/ogmr.md](spec/ogmr.md), with JSON Schemas in `spec/schemas/`
 and conformance test vectors in `spec/vectors/`.
@@ -57,7 +60,7 @@ and conformance test vectors in `spec/vectors/`.
 | `src/performer/` | Deliverable 2: the Performer, the Adapter port, binding plans, ledger, adapter kit, conformance checks |
 | `lexicons/physical.ts` | `ogmr.physical`, the first shared root lexicon (an optional companion, not core) |
 | `worlds/` | Headless test worlds and their thin adapters: RPG grid, 2D rigid bodies, falling sand + heat, 3D kinematics, Rapier 3D (a real third-party engine, with native carriers), voxel sandbox, ideal |
-| `fixtures/` | Test lexicons and stress magics. `demo.frostfire` extends the root and declares macros; `demo.voxel` comes with bridges in both directions. |
+| `fixtures/` | Test lexicons and stress magics. `demo.frostfire` extends the root and declares macros; `demo.voxel` comes with bridges in both directions, and the `two-families` composed example mixes it with the root. |
 | `examples/` | A deck-wand compiler with 28 wands (`wand/`), a gallery of 16 use cases, four composed magics (`composed.ts`) and a trained codec model (`learned/`) |
 | `studies/noita/` | How much of Noita's spell system OGMR can express: all 422 spells classified |
 | `viz/` | The viewer: records runs (world state plus `run.view()`) and replays them in a browser page, with the magic drawn as a graph of spells |

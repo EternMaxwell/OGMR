@@ -138,8 +138,19 @@ export interface SenseRoute {
 
 /** How to sense `ref` using the concepts a world can sense. Null = insensible (never triggers). */
 export function resolveSensing(reg: LexiconRegistry, ref: ConceptRef, sensed: readonly ConceptRef[]): SenseRoute | null {
+  return senseVia(reg, ref, sensed, new Set(), 0);
+}
+
+/**
+ * Sensing rules 1-3 stay within a lexicon family; rule 4 crosses bridges, so a spell of one family
+ * can read a world grounded in another. A bridge says how a concept is *delivered* there; read the
+ * other way, an amount of the target is worth `cost(target) / cost(ref)` of the concept (weights are
+ * delivery losses, not exchange rates, exactly as for refines). Of a map entry, the target with the
+ * largest weight that can be sensed is read (ties: the first declared).
+ */
+function senseVia(reg: LexiconRegistry, ref: ConceptRef, sensed: readonly ConceptRef[], visited: ReadonlySet<ConceptRef>, depth: number): SenseRoute | null {
   const cost = reg.costOf(ref);
-  if (!(cost > 0)) return null;
+  if (!(cost > 0) || depth > MAX_DEPTH || visited.has(ref)) return null;
   if (sensed.includes(ref)) return { target: ref, factor: 1 };
   for (const g of sensed) {
     const hit = reg.refinesChain(g).find((x) => x.ref === ref);
@@ -147,6 +158,22 @@ export function resolveSensing(reg: LexiconRegistry, ref: ConceptRef, sensed: re
   }
   for (const a of reg.refinesChain(ref)) {
     if (sensed.includes(a.ref)) return { target: a.ref, factor: (a.sign * reg.costOf(a.ref)) / cost };
+  }
+  const seen = new Set(visited).add(ref);
+  for (const map of reg.bridgeTargets(ref)) {
+    const order = map.map((d, k) => ({ d, k })).sort((a, b) => b.d.weight - a.d.weight || a.k - b.k);
+    for (const { d } of order) {
+      if (!(d.weight > 0)) continue;
+      const r = senseVia(reg, d.to, sensed, seen, depth + 1);
+      if (r) return { target: r.target, factor: ((d.sign ?? 1) * reg.costOf(d.to) * r.factor) / cost };
+    }
+  }
+  // 5. the refines parent, read across its own bridges in turn (as delivery falls back to it)
+  const decl = reg.energetic(ref);
+  if (decl?.refines) {
+    const p = decl.refines.parent;
+    const r = senseVia(reg, p, sensed, seen, depth + 1);
+    if (r) return { target: r.target, factor: ((decl.refines.sign ?? 1) * reg.costOf(p) * r.factor) / cost };
   }
   return null;
 }

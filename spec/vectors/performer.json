@@ -1,7 +1,7 @@
 {
  "about": "Performer runs against the reference adapter (§9, Appendix B): ledger, stats, the full event list and the adapter call log",
  "formats": {
-  "magic": "ogmr/0.5",
+  "magic": "ogmr/0.6",
   "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
   "tensor": "ogmr-tensor/0.6",
@@ -22,8 +22,11 @@
   {
    "name": "firebolt hits the wall at x = 10",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -1498,8 +1501,11 @@
   {
    "name": "ward, sensed value far above the threshold",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -1828,8 +1834,11 @@
   {
    "name": "ward, sensed value mid-band (strength 0.5)",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -2776,8 +2785,11 @@
   {
    "name": "ward, nothing sensed",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -5904,8 +5916,11 @@
   {
    "name": "phased: timed modifier and emissions",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -6907,8 +6922,11 @@
   {
    "name": "converge, 'all' join in time",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      0.5,
      0.5,
@@ -7394,8 +7412,11 @@
   {
    "name": "converge, 'all' join with a late partner (fading pool)",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      0.5,
      0.5,
@@ -7919,8 +7940,12 @@
   {
    "name": "frostNova (frostfire lexicon): refinement and dissipation",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.frostfire",
+    "pins": {
+     "demo.frostfire": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0",
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -8067,8 +8092,11 @@
   {
    "name": "voxelBlast: bridge routes",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.voxel",
+    "pins": {
+     "demo.voxel": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051"
+    },
     "entry": [
      1
     ],
@@ -8349,8 +8377,12 @@
   {
    "name": "frostVolley: macro expansion",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.frostfire",
+    "pins": {
+     "demo.frostfire": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0",
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -9708,8 +9740,11 @@
   {
    "name": "a single instant emission",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -9850,8 +9885,11 @@
   {
    "name": "bounce off the ground, end on the wall, contact payload at both",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -10167,8 +10205,11 @@
   {
    "name": "pierce one body, end on the next",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -10449,8 +10490,11 @@
   {
    "name": "home on a creature off the line of flight",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -10762,8 +10806,11 @@
   {
    "name": "boomerang back toward the caster",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -11760,8 +11807,11 @@
   {
    "name": "accelerate under negative gravity, payload on expiry only",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -12028,8 +12078,11 @@
   {
    "name": "a growing emission",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -12498,8 +12551,11 @@
   {
    "name": "crit on a wet struck body (the subject is sensed)",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],
@@ -12818,8 +12874,11 @@
   {
    "name": "carrier modifiers on a simulated carrier are unsupported",
    "magic": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+    },
     "entry": [
      1
     ],

@@ -5,7 +5,7 @@ import { ConceptSpace } from '../src/format/codec/descriptor.ts';
 import { crossover, lerp, mutate, sample, slerp } from '../src/format/codec/fusion.ts';
 import { TensorCodec } from '../src/format/codec/tensor.ts';
 import { TokenCodec, VOCAB_SIZE } from '../src/format/codec/tokens.ts';
-import { single } from '../src/format/compose.ts';
+import { pin, single } from '../src/format/compose.ts';
 import { projectMagic, validateMagic } from '../src/format/magic.ts';
 import { SLOTS } from '../src/format/spec.ts';
 import type { Magic, Spell, SpellNode } from '../src/format/types.ts';
@@ -64,7 +64,7 @@ function signature(s: Spell): string {
   return canonicalJson({ j: s.join, r: s.root && node(s.root) });
 }
 /** A spell is performed as a magic of one spell (its relay ports open). */
-const valid = (s: Spell, lexicon = 'ogmr.physical'): string[] => validateMagic(single(lexicon, s), reg);
+const valid = (s: Spell, lexicon = 'ogmr.physical'): string[] => validateMagic(single(lexicon, s, reg), reg);
 
 describe('canonical form and total projection', () => {
   for (const [name, m] of Object.entries(fixtures)) {
@@ -91,7 +91,7 @@ describe('canonical form and total projection', () => {
     const junk: unknown[] = [null, 42, 'spell', [], { spells: 'x' }, { lexicon: 'nope', spells: [{ root: { role: 'emit' } }] },
       { lexicon: 'ogmr.physical', entry: [NaN, Infinity], spells: [{ root: { role: 'carrier', count: 1e9, speed: -5, children: [{ role: 'emit', channels: [{ concept: 'ogmr.physical:heat', weight: 99, value: NaN }] }] } }] }];
     for (let k = 0; k < 50; k++) junk.push(JSON.parse(JSON.stringify(canonicalizeMagic(converge('all'), reg), (key, v) => (typeof v === 'number' && rng.next() < 0.3 ? rng.range(-1e6, 1e6) : v))));
-    for (const j of junk) assert.deepEqual(validateMagic(projectMagic(j, reg), reg).filter((e) => !e.includes('not registered')), []);
+    for (const j of junk) assert.deepEqual(validateMagic(pin(projectMagic(j, reg), reg), reg).filter((e) => !e.includes('not registered')), []);
   });
 
   it('caps channels at 3 continuously: a 4th concept fades the others instead of evicting one', () => {

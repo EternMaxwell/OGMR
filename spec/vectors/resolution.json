@@ -1,7 +1,7 @@
 {
  "about": "Delivery resolution with R10 emulation enabled (§4.1-4.2) and sensing resolution (§4.3)",
  "formats": {
-  "magic": "ogmr/0.5",
+  "magic": "ogmr/0.6",
   "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
   "tensor": "ogmr-tensor/0.6",
@@ -1661,7 +1661,10 @@
     "demo.frostfire:vigor": null,
     "demo.frostfire:fear": null,
     "demo.voxel:thermal": null,
-    "demo.voxel:force": null,
+    "demo.voxel:force": {
+     "target": "ogmr.physical:kinetic",
+     "factor": 1
+    },
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
     "demo.wand:poison": null,
@@ -1690,7 +1693,10 @@
     },
     "demo.frostfire:vigor": null,
     "demo.frostfire:fear": null,
-    "demo.voxel:thermal": null,
+    "demo.voxel:thermal": {
+     "target": "ogmr.physical:heat",
+     "factor": 1
+    },
     "demo.voxel:force": null,
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
@@ -1718,12 +1724,88 @@
      "target": "demo.frostfire:burn",
      "factor": 1
     },
+    "demo.frostfire:frost": {
+     "target": "demo.frostfire:burn",
+     "factor": -1
+    },
+    "demo.frostfire:vigor": null,
+    "demo.frostfire:fear": null,
+    "demo.voxel:thermal": {
+     "target": "demo.frostfire:burn",
+     "factor": 100
+    },
+    "demo.voxel:force": {
+     "target": "ogmr.physical:kinetic",
+     "factor": 1
+    },
+    "demo.voxel:breakage": null,
+    "demo.wand:electricity": null,
+    "demo.wand:poison": null,
+    "demo.wand:healing": null
+   }
+  },
+  {
+   "sensed": [
+    "demo.voxel:thermal",
+    "demo.voxel:force"
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "target": "demo.voxel:thermal",
+     "factor": 1
+    },
+    "ogmr.physical:kinetic": {
+     "target": "demo.voxel:force",
+     "factor": 1
+    },
+    "ogmr.physical:cohesion": null,
+    "ogmr.physical:radiance": null,
+    "demo.frostfire:burn": {
+     "target": "demo.voxel:thermal",
+     "factor": 0.01
+    },
+    "demo.frostfire:frost": {
+     "target": "demo.voxel:thermal",
+     "factor": -0.01
+    },
+    "demo.frostfire:vigor": null,
+    "demo.frostfire:fear": null,
+    "demo.voxel:thermal": {
+     "target": "demo.voxel:thermal",
+     "factor": 1
+    },
+    "demo.voxel:force": {
+     "target": "demo.voxel:force",
+     "factor": 1
+    },
+    "demo.voxel:breakage": null,
+    "demo.wand:electricity": null,
+    "demo.wand:poison": null,
+    "demo.wand:healing": null
+   }
+  },
+  {
+   "sensed": [
+    "ogmr.physical:cohesion"
+   ],
+   "routes": {
+    "ogmr.physical:heat": null,
+    "ogmr.physical:kinetic": null,
+    "ogmr.physical:cohesion": {
+     "target": "ogmr.physical:cohesion",
+     "factor": 1
+    },
+    "ogmr.physical:radiance": null,
+    "demo.frostfire:burn": null,
     "demo.frostfire:frost": null,
     "demo.frostfire:vigor": null,
     "demo.frostfire:fear": null,
     "demo.voxel:thermal": null,
     "demo.voxel:force": null,
-    "demo.voxel:breakage": null,
+    "demo.voxel:breakage": {
+     "target": "ogmr.physical:cohesion",
+     "factor": -1
+    },
     "demo.wand:electricity": null,
     "demo.wand:poison": null,
     "demo.wand:healing": null

@@ -43,7 +43,7 @@ export function structure(s: Spell): string {
 
 const enc = (s: Spell): Float64Array => tensor.encode(s, LEX);
 export const toSpell = (model: LearnedCodec, z: ArrayLike<number>): Spell => tensor.decode(decode(model, z), LEX);
-export const toMagic = (model: LearnedCodec, z: ArrayLike<number>): Magic => single(LEX, toSpell(model, z));
+export const toMagic = (model: LearnedCodec, z: ArrayLike<number>): Magic => single(LEX, toSpell(model, z), reg);
 
 /** Behaviour in the ideal world. Runs get 30 s: a shorter limit cuts long flights off, and that cut is
  * a jump of the run's time limit, not of the codec being measured. */

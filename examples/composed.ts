@@ -78,6 +78,17 @@ export const COMPOSED: Composed[] = [
     },
   },
   {
+    id: 'two-families',
+    what: 'a heat bolt from the physical family whose impact throws a ring of rubble-breaking shards from the voxel family',
+    shows: 'mixed families: spells written against unrelated lexicons in one magic; every world gets the family it does not ground through a bridge',
+    build: (reg) => {
+      const V = (n: string): string => `demo.voxel:${n}`;
+      const bolt = spell(carrier({ speed: 10, duration: 2, gravityScale: 0, children: [emit({ ...END, share: 0.3, radius: 1.5, channels: [ch(P('heat'), 1)] }), relay([], { ...END, share: 0.7, port: 0 })] }));
+      const shards = spell(carrier({ speed: 6, count: 6, spread: 3.1, fan: 1, duration: 0.3, gravityScale: 0, children: [emit({ ...END, radius: 1.5, channels: [ch(V('breakage'), 0.7), ch(V('force'), 0.3)] })] }));
+      return attach(single(LEX, bolt), { spell: 0, port: 0 }, single('demo.voxel', shards), reg);
+    },
+  },
+  {
     id: 'generated-payloads',
     what: 'a lobbed canister that releases four spells generated in tensor space',
     shows: 'codecs make spells, composition makes magic: blended, mutated, decoded spells wired onto a hand-written trigger',

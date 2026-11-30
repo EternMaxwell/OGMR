@@ -10,7 +10,7 @@ import { canonicalJson, contentHash } from '../util/hash.ts';
 import { MinHeap } from '../util/heap.ts';
 import { r12 } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
-import { capWeights, mergeLinks, projectMagic, projectSpell, relaysOf } from './magic.ts';
+import { capWeights, mergeLinks, projectMagic, projectSpell, relaysOf, spellLexicon, usedLexicons } from './magic.ts';
 import { INSTANT, PRUNE_EPS, ROLES, WHENS, childSlot } from './spec.ts';
 import type { Channel, Link, Magic, RelayNode, Spell, SpellNode } from './types.ts';
 
@@ -288,7 +288,10 @@ export function canonicalizeMagic(input: unknown, reg?: LexiconRegistry): Magic 
   const idx = new Map(keep.map((old, neu) => [old, neu]));
   const n = keep.length;
   const roots = keep.map((i) => sortNode(pruned[i]!));
-  const spells: Spell[] = keep.map((i, k) => ({ ...p.spells[i]!, root: roots[k]! }));
+  // While colouring, every spell carries its effective lexicon: what a spell means includes the
+  // lexicon its concepts and macros were read against. (With one lexicon throughout, this adds the
+  // same field to every key and changes no rank.)
+  const spells: Spell[] = keep.map((i, k) => ({ ...p.spells[i]!, lexicon: spellLexicon(p, i), root: roots[k]! }));
   const entry = keep.map((i) => r12(p.entry[i] ?? 0));
   const links: Link[] = keep.flatMap((i) => liveOut[i]!.map((l) => ({ from: { spell: idx.get(i)!, port: l.from.port }, to: idx.get(l.to)!, weight: r12(l.weight) })));
 
@@ -345,10 +348,28 @@ export function canonicalizeMagic(input: unknown, reg?: LexiconRegistry): Magic 
     return numberPorts(root);
   });
 
+  // The magic's lexicon is the least of its spells' (so it depends on the graph, not on which magic
+  // came first in a composition), and a spell names its own only where it differs.
+  const lexicon = spells.length ? spells.map((s) => s.lexicon!).reduce((a, b) => (b < a ? b : a)) : p.lexicon;
+  for (const s of spells) if (s.lexicon === lexicon) delete s.lexicon;
+
+  // Pins: exactly the lexicons the magic depends on. With a registry, a missing pin is filled with
+  // the current hash, since that is the version the magic was just read against; a pin the input
+  // gave is kept, so a stale one is still refused. Pins of lexicons nothing uses are dropped.
+  let pins = p.pins;
+  if (reg) {
+    const out: Record<string, string> = {};
+    for (const id of usedLexicons({ lexicon, spells }, reg)) {
+      const h = p.pins?.[id] ?? reg.hash(id);
+      if (h !== undefined) out[id] = h;
+    }
+    pins = Object.keys(out).length ? out : undefined;
+  }
+
   return roundDeep({
     format: p.format,
-    lexicon: p.lexicon,
-    ...(p.pins ? { pins: p.pins } : {}),
+    lexicon,
+    ...(pins ? { pins } : {}),
     entry: capWeights(order.map((i) => entry[i]!)),
     spells: order.map((i) => spells[i]!),
     links: mergeLinks(links.map((l) => ({ from: { spell: pos.get(l.from.spell)!, port: portMaps[l.from.spell]!.get(l.from.port)! }, to: pos.get(l.to)!, weight: l.weight }))),

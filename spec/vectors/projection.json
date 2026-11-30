@@ -1,7 +1,7 @@
 {
  "about": "projectMagic(input) (§5); the output is always a valid magic",
  "formats": {
-  "magic": "ogmr/0.5",
+  "magic": "ogmr/0.6",
   "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
   "tensor": "ogmr-tensor/0.6",
@@ -23,7 +23,7 @@
    "name": "not an object",
    "input": 42,
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "",
     "entry": [],
     "spells": [],
@@ -43,7 +43,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "nope",
     "entry": [
      0
@@ -106,7 +106,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      0
@@ -200,7 +200,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -280,7 +280,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -414,7 +414,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -617,7 +617,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1,
@@ -775,7 +775,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1,
@@ -1375,7 +1375,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1,
@@ -2290,7 +2290,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -2404,7 +2404,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -2493,6 +2493,116 @@
    }
   },
   {
+   "name": "a spell in another lexicon family sees only the concepts of its own lexicon",
+   "input": {
+    "lexicon": "ogmr.physical",
+    "entry": [
+     0.5,
+     0.5
+    ],
+    "spells": [
+     {
+      "lexicon": "demo.voxel",
+      "root": {
+       "role": "emit",
+       "channels": [
+        {
+         "concept": "demo.voxel:breakage",
+         "weight": 0.6
+        },
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.4
+        }
+       ]
+      }
+     },
+     {
+      "lexicon": "ogmr.physical",
+      "root": {
+       "role": "emit",
+       "channels": [
+        {
+         "concept": "demo.voxel:thermal",
+         "weight": 0.5
+        },
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.5
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "projected": {
+    "format": "ogmr/0.6",
+    "lexicon": "ogmr.physical",
+    "entry": [
+     0.5,
+     0.5
+    ],
+    "spells": [
+     {
+      "lexicon": "demo.voxel",
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 1,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        0,
+        0,
+        0
+       ],
+       "growth": 1,
+       "channels": [
+        {
+         "concept": "demo.voxel:breakage",
+         "weight": 0.6,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 1,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        0,
+        0,
+        0
+       ],
+       "growth": 1,
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.5,
+         "value": 1
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "links": []
+   }
+  },
+  {
    "name": "macro not visible from the lexicon",
    "input": {
     "lexicon": "ogmr.physical",
@@ -2510,7 +2620,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.5",
+    "format": "ogmr/0.6",
     "lexicon": "ogmr.physical",
     "entry": [
      1

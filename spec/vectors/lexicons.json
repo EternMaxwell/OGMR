@@ -1,7 +1,7 @@
 {
  "about": "Lexicon normalisation and content hash (§3.6); invalid lexicons must be rejected (§3)",
  "formats": {
-  "magic": "ogmr/0.5",
+  "magic": "ogmr/0.6",
   "lexicon": "ogmr-lexicon/0.4",
   "bridge": "ogmr-bridge/0.1",
   "tensor": "ogmr-tensor/0.6",

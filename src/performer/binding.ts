@@ -63,7 +63,10 @@ export class BindingPlan {
     const visit = (n: SpellNode): void => {
       if (n.role === 'emit' || n.role === 'modify') n.channels.forEach((c) => this.route(c.concept));
       if (n.role === 'react' && n.sensor) this.senseRoute(n.sensor);
-      if (n.role === 'carrier') n.modifiers.forEach((c) => this.carrierRoute(c.concept));
+      if (n.role === 'carrier') {
+        n.modifiers.forEach((c) => this.carrierRoute(c.concept));
+        if (n.seek) this.senseRoute(n.seek);
+      }
       if (n.role === 'carrier' || n.role === 'react') n.children.forEach(visit);
     };
     m.spells.forEach((s) => s.root && visit(s.root));
