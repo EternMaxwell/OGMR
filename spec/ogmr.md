@@ -293,26 +293,32 @@ concept is a modifier, and §4.1 yielded nothing:
 
 ### 4.3 Sensing
 
-`resolveSensing(ref, sensed)` returns `{target, factor}`, or null. The first rule that applies
-wins:
+`resolveSensing(ref, sensed)` returns a *sense route*, or null. A route is a non-empty list of
+terms `{target, factor}`, and it reads `ref` as `Σ factor × sensed(target)`. Scaling a route by `k`
+multiplies every factor by `k`. Combining routes concatenates their terms in order, adding the
+factors of terms with the same target at the first one's place. The first rule that applies wins:
 
-1. `ref` is sensed: the factor is 1.
-2. The first sensed concept whose refines chain reaches `ref`: the factor is
+1. `ref` is sensed: one term, factor 1.
+2. The first sensed concept whose refines chain reaches `ref`: one term, factor
    `sign × cost(sensed) / cost(ref)`.
-3. The nearest refines ancestor of `ref` that is sensed: the factor is
+3. The nearest refines ancestor of `ref` that is sensed: one term, factor
    `sign × cost(ancestor) / cost(ref)`.
-4. **Bridges.** For each bridge map from `ref`, in registration order, its targets with weight > 0
-   are tried by descending weight (ties: declaration order). The first target `t` that resolves,
-   recursively, to `{target, f}` gives `{target, sign × cost(t) × f / cost(ref)}`.
-5. **Refines parent.** The parent `p`, resolved recursively, to `{target, f}` gives
-   `{target, sign × cost(p) × f / cost(ref)}` (this reaches bridges from ancestors).
+4. **Bridges.** Take the bridge maps from `ref` in registration order. In each, order the
+   targets with weight > 0 by descending weight (ties: declaration order) and resolve each target `t`
+   recursively. Let `S` be the targets that resolve and `W` the sum of their weights. The first map
+   where `S` is not empty gives the combination, over `t ∈ S`, of `t`'s route scaled by
+   `(w_t / W) × sign_t × cost(t) / cost(ref)`.
+5. **Refines parent.** The parent `p`, resolved recursively, scaled by
+   `sign × cost(p) / cost(ref)` (this reaches bridges from ancestors).
 6. Otherwise null: the react is insensible and never fires.
 
 A concept already on the current path yields null, and the recursion depth is limited to 16.
 Weights never scale a reading: a bridge or a refines relation says how energy is *delivered*, and
 read the other way an amount of the target is worth `cost(target) / cost(ref)` of the concept,
-whatever the delivery loss. Rules 4 and 5 let a spell of one lexicon family read a world grounded in
-another.
+whatever the delivery loss. Where a bridge *splits* a concept over several targets, the reading is
+the mean of every part the world can sense, weighted by the bridge weights renormalised over those
+parts. One sensible part therefore reads as itself, and a world that senses only some parts still
+reads the concept. Rules 4 and 5 let a spell of one lexicon family read a world grounded in another.
 
 ### 4.4 Binding plan
 
@@ -1055,8 +1061,8 @@ the same as native. Durations and `unused` are as above.
   - ends at `t + duration`;
   - may make `floor(bounces + 1e-9)` reflections and `floor(pierce + 1e-9)` pierces;
   - ignores the body it was launched from, if its frame has a subject (§9.2);
-  - has a *seek target*: null for `seek: null`, otherwise the target of `seek`'s sense route
-    (§4.3), or `seek` itself when it has none. A world is asked to locate what it can sense, so a
+  - has a *seek target*: null for `seek: null`, otherwise the target of the first (dominant) term
+    of `seek`'s sense route (§4.3), or `seek` itself when it has none. A world is asked to locate what it can sense, so a
     seek concept from another lexicon family is looked for as the concept its bridge reaches;
   - reserves `e × Σ modifier weights` for its carrier modifiers (below);
   - passes each child its share of the rest, `kids = e × (1 − Σ modifier weights)`:
@@ -1164,9 +1170,10 @@ A react holds `e₀` (its activation energy), its remaining energy, and a readin
 
 **Trigger strength.**
 - **Periodic:** `s = 1`.
-- **Sense:** `s = 0` if the react is insensible. Otherwise sense the route's target in the react's
-  region (or, when the react's frame has a subject, only that body: `SenseQuery.subject`), multiply
-  by the sensing factor to get `x`, and with `θ` the threshold:
+- **Sense:** `s = 0` if the react is insensible. Otherwise sense each term's target of the route in
+  the react's region (or, when the react's frame has a subject, only that body: `SenseQuery.subject`),
+  in term order. A non-finite or failed reading counts as 0. `x` is the sum of each reading × its
+  term's factor. With `θ` the threshold:
   - polarity +1: `s = smoothstep(θ, 1.25 θ, x)`;
   - polarity −1: `s = smoothstep(0, 1, (θ − x)/(θ − θ/1.25))`.
 

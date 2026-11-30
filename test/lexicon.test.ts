@@ -16,7 +16,7 @@ describe('lexicon declaration rules', () => {
   it('accepts the root and the fixture lexicons', () => {
     const reg = makeRegistry();
     assert.ok(reg.has('ogmr.physical') && reg.has('demo.frostfire') && reg.has('demo.voxel'));
-    assert.equal(reg.bridges.length, 2, 'voxel -> physical and its reverse');
+    assert.equal(reg.bridges.length, 3, 'voxel -> physical, its reverse, and mixture -> physical');
   });
 
   it('rejects new kinds, bad algebras, missing costs and bounds (R1, R3, R5)', () => {
@@ -108,8 +108,9 @@ describe('resolution routes (deterministic, budget-domain)', () => {
   it('senses through refinement with cost conversion', () => {
     const s = resolveSensing(reg, F('frost'), [P('heat')]);
     assert.ok(s);
-    assert.equal(s.target, P('heat'));
-    assert.ok(Math.abs(s.factor - (-1 * 1e-3) / 0.1) < 1e-12);
+    assert.equal(s.terms.length, 1);
+    assert.equal(s.terms[0]!.target, P('heat'));
+    assert.ok(Math.abs(s.terms[0]!.factor - (-1 * 1e-3) / 0.1) < 1e-12);
     assert.equal(resolveSensing(reg, F('fear'), [P('heat')]), null);
   });
 });

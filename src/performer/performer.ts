@@ -791,7 +791,7 @@ export class Performer {
         range: node.range,
         // A seek concept is looked for as what the world senses it by (its sense route, which may cross
         // a bridge into the world's family); a concept with no route is passed on as written.
-        seek: node.seek === null ? null : (run.plan.senseRoute(node.seek)?.target ?? node.seek),
+        seek: node.seek === null ? null : (run.plan.senseRoute(node.seek)?.terms[0]!.target ?? node.seek),
         restitution: node.restitution,
         bouncesLeft: Math.floor(node.bounces + 1e-9),
         piercesLeft: Math.floor(node.pierce + 1e-9),
@@ -1053,18 +1053,23 @@ export class Performer {
   private triggerStrength(run: Run, r: ReactInst, frame: Frame): number {
     if (r.node.trigger === 'periodic') return 1;
     if (!r.sense) return 0; // insensible: never fires
-    let raw = Number.NaN;
-    try {
-      raw = this.adapter.sense({
-        concept: r.sense.target,
-        region: { center: frame.pos, radius: r.node.radius, coneCos: r.node.coneCos, forward: frame.forward },
-        source: run.source,
-        ...(frame.subject !== undefined ? { subject: frame.subject } : {}),
-      });
-    } catch {
-      run.stats.adapterErrors++;
+    // A split bridge reads several targets (§4.3): the reading is their factor-weighted sum.
+    let raw = 0;
+    for (const term of r.sense.terms) {
+      let v = Number.NaN;
+      try {
+        v = this.adapter.sense({
+          concept: term.target,
+          region: { center: frame.pos, radius: r.node.radius, coneCos: r.node.coneCos, forward: frame.forward },
+          source: run.source,
+          ...(frame.subject !== undefined ? { subject: frame.subject } : {}),
+        });
+      } catch {
+        run.stats.adapterErrors++;
+      }
+      raw += finiteOr(v, 0) * term.factor;
     }
-    return senseStrength(finiteOr(raw, 0) * r.sense.factor, r.node.threshold, r.node.polarity);
+    return senseStrength(raw, r.node.threshold, r.node.polarity);
   }
 
   private updateReacts(run: Run): void {

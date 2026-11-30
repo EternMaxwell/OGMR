@@ -396,6 +396,54 @@
      "concept": "demo.wand:orbit",
      "routes": [],
      "efficiency": 0
+    },
+    "demo.mixture:blast": {
+     "concept": "demo.mixture:blast",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.mixture:scald": {
+     "concept": "demo.mixture:scald",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
     }
    }
   },
@@ -759,6 +807,54 @@
      "concept": "demo.wand:orbit",
      "routes": [],
      "efficiency": 0
+    },
+    "demo.mixture:blast": {
+     "concept": "demo.mixture:blast",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.mixture:scald": {
+     "concept": "demo.mixture:scald",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
     }
    }
   },
@@ -964,6 +1060,26 @@
      "concept": "demo.wand:orbit",
      "routes": [],
      "efficiency": 0
+    },
+    "demo.mixture:blast": {
+     "concept": "demo.mixture:blast",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "demo.mixture:scald": {
+     "concept": "demo.mixture:scald",
+     "routes": [],
+     "efficiency": 0
     }
    }
   },
@@ -1134,6 +1250,26 @@
     },
     "demo.wand:orbit": {
      "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.mixture:blast": {
+     "concept": "demo.mixture:blast",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "demo.mixture:scald": {
+     "concept": "demo.mixture:scald",
      "routes": [],
      "efficiency": 0
     }
@@ -1498,6 +1634,54 @@
      "concept": "demo.wand:orbit",
      "routes": [],
      "efficiency": 0
+    },
+    "demo.mixture:blast": {
+     "concept": "demo.mixture:blast",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "descendant"
+       ]
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.mixture:scald": {
+     "concept": "demo.mixture:scald",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 1
     }
    }
   },
@@ -1639,6 +1823,16 @@
      "concept": "demo.wand:orbit",
      "routes": [],
      "efficiency": 0
+    },
+    "demo.mixture:blast": {
+     "concept": "demo.mixture:blast",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.mixture:scald": {
+     "concept": "demo.mixture:scald",
+     "routes": [],
+     "efficiency": 0
     }
    }
   }
@@ -1651,8 +1845,12 @@
    "routes": {
     "ogmr.physical:heat": null,
     "ogmr.physical:kinetic": {
-     "target": "ogmr.physical:kinetic",
-     "factor": 1
+     "terms": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "factor": 1
+      }
+     ]
     },
     "ogmr.physical:cohesion": null,
     "ogmr.physical:radiance": null,
@@ -1662,13 +1860,26 @@
     "demo.frostfire:fear": null,
     "demo.voxel:thermal": null,
     "demo.voxel:force": {
-     "target": "ogmr.physical:kinetic",
-     "factor": 1
+     "terms": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "factor": 1
+      }
+     ]
     },
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
     "demo.wand:poison": null,
-    "demo.wand:healing": null
+    "demo.wand:healing": null,
+    "demo.mixture:blast": {
+     "terms": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "factor": 1
+      }
+     ]
+    },
+    "demo.mixture:scald": null
    }
   },
   {
@@ -1677,31 +1888,63 @@
    ],
    "routes": {
     "ogmr.physical:heat": {
-     "target": "ogmr.physical:heat",
-     "factor": 1
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 1
+      }
+     ]
     },
     "ogmr.physical:kinetic": null,
     "ogmr.physical:cohesion": null,
     "ogmr.physical:radiance": null,
     "demo.frostfire:burn": {
-     "target": "ogmr.physical:heat",
-     "factor": 0.01
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 0.01
+      }
+     ]
     },
     "demo.frostfire:frost": {
-     "target": "ogmr.physical:heat",
-     "factor": -0.01
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": -0.01
+      }
+     ]
     },
     "demo.frostfire:vigor": null,
     "demo.frostfire:fear": null,
     "demo.voxel:thermal": {
-     "target": "ogmr.physical:heat",
-     "factor": 1
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 1
+      }
+     ]
     },
     "demo.voxel:force": null,
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
     "demo.wand:poison": null,
-    "demo.wand:healing": null
+    "demo.wand:healing": null,
+    "demo.mixture:blast": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 1
+      }
+     ]
+    },
+    "demo.mixture:scald": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 1
+      }
+     ]
+    }
    }
   },
   {
@@ -1711,37 +1954,81 @@
    ],
    "routes": {
     "ogmr.physical:heat": {
-     "target": "demo.frostfire:burn",
-     "factor": 100
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": 100
+      }
+     ]
     },
     "ogmr.physical:kinetic": {
-     "target": "ogmr.physical:kinetic",
-     "factor": 1
+     "terms": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "factor": 1
+      }
+     ]
     },
     "ogmr.physical:cohesion": null,
     "ogmr.physical:radiance": null,
     "demo.frostfire:burn": {
-     "target": "demo.frostfire:burn",
-     "factor": 1
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": 1
+      }
+     ]
     },
     "demo.frostfire:frost": {
-     "target": "demo.frostfire:burn",
-     "factor": -1
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": -1
+      }
+     ]
     },
     "demo.frostfire:vigor": null,
     "demo.frostfire:fear": null,
     "demo.voxel:thermal": {
-     "target": "demo.frostfire:burn",
-     "factor": 100
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": 100
+      }
+     ]
     },
     "demo.voxel:force": {
-     "target": "ogmr.physical:kinetic",
-     "factor": 1
+     "terms": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "factor": 1
+      }
+     ]
     },
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
     "demo.wand:poison": null,
-    "demo.wand:healing": null
+    "demo.wand:healing": null,
+    "demo.mixture:blast": {
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": 60
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "factor": 0.4
+      }
+     ]
+    },
+    "demo.mixture:scald": {
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": 100
+      }
+     ]
+    }
    }
   },
   {
@@ -1751,37 +2038,81 @@
    ],
    "routes": {
     "ogmr.physical:heat": {
-     "target": "demo.voxel:thermal",
-     "factor": 1
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": 1
+      }
+     ]
     },
     "ogmr.physical:kinetic": {
-     "target": "demo.voxel:force",
-     "factor": 1
+     "terms": [
+      {
+       "target": "demo.voxel:force",
+       "factor": 1
+      }
+     ]
     },
     "ogmr.physical:cohesion": null,
     "ogmr.physical:radiance": null,
     "demo.frostfire:burn": {
-     "target": "demo.voxel:thermal",
-     "factor": 0.01
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": 0.01
+      }
+     ]
     },
     "demo.frostfire:frost": {
-     "target": "demo.voxel:thermal",
-     "factor": -0.01
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": -0.01
+      }
+     ]
     },
     "demo.frostfire:vigor": null,
     "demo.frostfire:fear": null,
     "demo.voxel:thermal": {
-     "target": "demo.voxel:thermal",
-     "factor": 1
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": 1
+      }
+     ]
     },
     "demo.voxel:force": {
-     "target": "demo.voxel:force",
-     "factor": 1
+     "terms": [
+      {
+       "target": "demo.voxel:force",
+       "factor": 1
+      }
+     ]
     },
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
     "demo.wand:poison": null,
-    "demo.wand:healing": null
+    "demo.wand:healing": null,
+    "demo.mixture:blast": {
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": 0.6
+      },
+      {
+       "target": "demo.voxel:force",
+       "factor": 0.4
+      }
+     ]
+    },
+    "demo.mixture:scald": {
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": 1
+      }
+     ]
+    }
    }
   },
   {
@@ -1792,8 +2123,12 @@
     "ogmr.physical:heat": null,
     "ogmr.physical:kinetic": null,
     "ogmr.physical:cohesion": {
-     "target": "ogmr.physical:cohesion",
-     "factor": 1
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": 1
+      }
+     ]
     },
     "ogmr.physical:radiance": null,
     "demo.frostfire:burn": null,
@@ -1803,12 +2138,128 @@
     "demo.voxel:thermal": null,
     "demo.voxel:force": null,
     "demo.voxel:breakage": {
-     "target": "ogmr.physical:cohesion",
-     "factor": -1
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": -1
+      }
+     ]
     },
     "demo.wand:electricity": null,
     "demo.wand:poison": null,
-    "demo.wand:healing": null
+    "demo.wand:healing": null,
+    "demo.mixture:blast": null,
+    "demo.mixture:scald": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": -2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "sensed": [
+    "ogmr.physical:heat",
+    "ogmr.physical:kinetic",
+    "ogmr.physical:cohesion"
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 1
+      }
+     ]
+    },
+    "ogmr.physical:kinetic": {
+     "terms": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "factor": 1
+      }
+     ]
+    },
+    "ogmr.physical:cohesion": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": 1
+      }
+     ]
+    },
+    "ogmr.physical:radiance": null,
+    "demo.frostfire:burn": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 0.01
+      }
+     ]
+    },
+    "demo.frostfire:frost": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": -0.01
+      }
+     ]
+    },
+    "demo.frostfire:vigor": null,
+    "demo.frostfire:fear": null,
+    "demo.voxel:thermal": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 1
+      }
+     ]
+    },
+    "demo.voxel:force": {
+     "terms": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "factor": 1
+      }
+     ]
+    },
+    "demo.voxel:breakage": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": -1
+      }
+     ]
+    },
+    "demo.wand:electricity": null,
+    "demo.wand:poison": null,
+    "demo.wand:healing": null,
+    "demo.mixture:blast": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 0.6
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "factor": 0.4
+      }
+     ]
+    },
+    "demo.mixture:scald": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": -1
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 0.5
+      }
+     ]
+    }
    }
   }
  ]

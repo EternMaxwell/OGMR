@@ -130,10 +130,18 @@ function merge(routes: Route[]): Route[] {
   return out;
 }
 
-export interface SenseRoute {
+export interface SenseTerm {
   target: ConceptRef;
-  /** sensed(ref) = factor x sensed(target). */
   factor: number;
+}
+
+/**
+ * sensed(ref) = the sum of factor × sensed(target) over the terms, which are never empty. They are
+ * ordered by descending bridge weight (ties: declaration order). The first is the *dominant* term:
+ * the one a carrier seeks (§9.7).
+ */
+export interface SenseRoute {
+  terms: SenseTerm[];
 }
 
 /** How to sense `ref` using the concepts a world can sense. Null = insensible (never triggers). */
@@ -141,39 +149,59 @@ export function resolveSensing(reg: LexiconRegistry, ref: ConceptRef, sensed: re
   return senseVia(reg, ref, sensed, new Set(), 0);
 }
 
+const one = (target: ConceptRef, factor: number): SenseRoute => ({ terms: [{ target, factor }] });
+
+/** Scale and concatenate routes, merging the terms that read the same target. */
+function combine(parts: ReadonlyArray<{ k: number; r: SenseRoute }>): SenseRoute {
+  const terms: SenseTerm[] = [];
+  for (const { k, r } of parts) {
+    for (const t of r.terms) {
+      const m = terms.find((x) => x.target === t.target);
+      if (m) m.factor += k * t.factor;
+      else terms.push({ target: t.target, factor: k * t.factor });
+    }
+  }
+  return { terms };
+}
+
 /**
  * Sensing rules 1-3 stay within a lexicon family; rule 4 crosses bridges, so a spell of one family
- * can read a world grounded in another. A bridge says how a concept is *delivered* there; read the
- * other way, an amount of the target is worth `cost(target) / cost(ref)` of the concept (weights are
- * delivery losses, not exchange rates, exactly as for refines). Of a map entry, the target with the
- * largest weight that can be sensed is read (ties: the first declared).
+ * can read a world grounded in another. A bridge says how a concept is *delivered* there. Read the
+ * other way, an amount of a target is worth `cost(target) / cost(ref)` of the concept: weights are
+ * delivery losses, not exchange rates, exactly as for refines. A map entry that splits the concept
+ * over several targets reads as the weighted mean of every target that can be sensed. The weights are
+ * the bridge weights renormalised over those targets, so a single sensible target reads as itself.
  */
 function senseVia(reg: LexiconRegistry, ref: ConceptRef, sensed: readonly ConceptRef[], visited: ReadonlySet<ConceptRef>, depth: number): SenseRoute | null {
   const cost = reg.costOf(ref);
   if (!(cost > 0) || depth > MAX_DEPTH || visited.has(ref)) return null;
-  if (sensed.includes(ref)) return { target: ref, factor: 1 };
+  if (sensed.includes(ref)) return one(ref, 1);
   for (const g of sensed) {
     const hit = reg.refinesChain(g).find((x) => x.ref === ref);
-    if (hit) return { target: g, factor: (hit.sign * reg.costOf(g)) / cost };
+    if (hit) return one(g, (hit.sign * reg.costOf(g)) / cost);
   }
   for (const a of reg.refinesChain(ref)) {
-    if (sensed.includes(a.ref)) return { target: a.ref, factor: (a.sign * reg.costOf(a.ref)) / cost };
+    if (sensed.includes(a.ref)) return one(a.ref, (a.sign * reg.costOf(a.ref)) / cost);
   }
   const seen = new Set(visited).add(ref);
+  // 4. bridges: the weighted mean of every sensible target, in the first map that has one
   for (const map of reg.bridgeTargets(ref)) {
     const order = map.map((d, k) => ({ d, k })).sort((a, b) => b.d.weight - a.d.weight || a.k - b.k);
+    const parts: Array<{ w: number; k: number; r: SenseRoute }> = [];
     for (const { d } of order) {
       if (!(d.weight > 0)) continue;
       const r = senseVia(reg, d.to, sensed, seen, depth + 1);
-      if (r) return { target: r.target, factor: ((d.sign ?? 1) * reg.costOf(d.to) * r.factor) / cost };
+      if (r) parts.push({ w: d.weight, k: ((d.sign ?? 1) * reg.costOf(d.to)) / cost, r });
     }
+    const total = parts.reduce((a, p) => a + p.w, 0);
+    if (parts.length) return combine(parts.map((p) => ({ k: (p.w / total) * p.k, r: p.r })));
   }
   // 5. the refines parent, read across its own bridges in turn (as delivery falls back to it)
   const decl = reg.energetic(ref);
   if (decl?.refines) {
     const p = decl.refines.parent;
     const r = senseVia(reg, p, sensed, seen, depth + 1);
-    if (r) return { target: r.target, factor: ((decl.refines.sign ?? 1) * reg.costOf(p) * r.factor) / cost };
+    if (r) return combine([{ k: ((decl.refines.sign ?? 1) * reg.costOf(p)) / cost, r }]);
   }
   return null;
 }

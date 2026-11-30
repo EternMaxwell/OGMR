@@ -3,7 +3,7 @@
 export * from './format/types.ts';
 export * from './format/spec.ts';
 export { LexiconRegistry, LexiconError, validateLexicon, validateBridge, qualify } from './format/lexicon.ts';
-export { resolveDelivery, resolveSensing, type Route, type Resolution, type ResolveOptions } from './format/resolve.ts';
+export { resolveDelivery, resolveSensing, type Route, type Resolution, type ResolveOptions, type SenseRoute, type SenseTerm } from './format/resolve.ts';
 export { projectMagic, projectSpell, validateMagic, softCap, mergeLinks } from './format/magic.ts';
 export { isMacroCall, isBinding, MAX_PARAMS, type MacroInfo } from './format/macro.ts';
 export { canonicalizeMagic, canonicalizeSpell, magicHash, portCount } from './format/canonical.ts';

@@ -90,7 +90,7 @@ export function buildVectors(): Record<string, unknown> {
   const resolutionVectors = {
     ...head('Delivery resolution with R10 emulation enabled (§4.1-4.2) and sensing resolution (§4.3)'),
     delivery: worlds.map((w) => ({ world: w.name, grounded: w.grounded, gravity: w.gravity, routes: Object.fromEntries(concepts.map((c) => [c, round(resolveDelivery(reg, c, w.grounded, { emulate: { gravity: w.gravity } }))])) })),
-    sensing: [[P('kinetic')], [P('heat')], [F('burn'), P('kinetic')], [V('thermal'), V('force')], [P('cohesion')]].map((sensed) => ({
+    sensing: [[P('kinetic')], [P('heat')], [F('burn'), P('kinetic')], [V('thermal'), V('force')], [P('cohesion')], [P('heat'), P('kinetic'), P('cohesion')]].map((sensed) => ({
       sensed,
       routes: Object.fromEntries(concepts.filter((c) => reg.kindOf(c) === 'quantity').map((c) => [c, round(resolveSensing(reg, c, sensed))])),
     })),

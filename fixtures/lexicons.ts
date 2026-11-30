@@ -113,7 +113,37 @@ export const physicalToVoxel: Bridge = {
     { from: 'gravity', to: [{ to: 'lift', weight: 1, sign: -1 }] },
   ],
 };
-/** A registry with the root, the fixture lexicons and both bridges. */
+/** A family whose concepts the bridge to the root *splits* over several targets (sensing, §4.3 rule 4). */
+export const mixture: Lexicon = {
+  format: 'ogmr-lexicon/0.4',
+  id: 'demo.mixture',
+  version: '0.1.0',
+  concepts: [
+    { kind: 'quantity', name: 'blast', dim: { M: 1, L: 2, T: -2 }, algebra: 'additive', signed: false, vector: false, support: 'any', cost: 1e-3, doc: 'Heat and impact at once.' },
+    { kind: 'quantity', name: 'scald', dim: { M: 1, L: 2, T: -2 }, algebra: 'additive', signed: false, vector: false, support: 'any', cost: 1e-3, doc: 'Heat that also breaks things.' },
+  ],
+};
+
+export const mixtureToPhysical: Bridge = {
+  format: 'ogmr-bridge/0.1',
+  id: 'demo.mixture-to-physical',
+  from: 'demo.mixture',
+  to: 'ogmr.physical',
+  map: [
+    { from: 'blast', to: [{ to: 'heat', weight: 0.6 }, { to: 'kinetic', weight: 0.4 }] },
+    { from: 'scald', to: [{ to: 'cohesion', weight: 0.5, sign: -1 }, { to: 'heat', weight: 0.5 }] },
+  ],
+};
+
+/** A registry with the root, the fixture lexicons and their bridges. */
 export function makeRegistry(): LexiconRegistry {
-  return new LexiconRegistry().add(physical).add(frostfire).add(voxel).addBridge(voxelToPhysical).addBridge(physicalToVoxel).add(wandLexicon);
+  return new LexiconRegistry()
+    .add(physical)
+    .add(frostfire)
+    .add(voxel)
+    .addBridge(voxelToPhysical)
+    .addBridge(physicalToVoxel)
+    .add(wandLexicon)
+    .add(mixture)
+    .addBridge(mixtureToPhysical);
 }

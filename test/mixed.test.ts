@@ -106,13 +106,48 @@ describe('composition and the canonical form across families', () => {
 
 describe('probes cross bridges', () => {
   it('sensing: a voxel concept reads a physical sensor, and the reverse; a frostfire concept reaches voxel through its parent', () => {
-    assert.deepEqual(resolveSensing(reg, V('thermal'), [P('heat')]), { target: P('heat'), factor: 1 });
-    assert.deepEqual(resolveSensing(reg, P('heat'), [V('thermal')]), { target: V('thermal'), factor: 1 });
+    const t = (target: string, factor: number) => ({ terms: [{ target, factor }] });
+    assert.deepEqual(resolveSensing(reg, V('thermal'), [P('heat')]), t(P('heat'), 1));
+    assert.deepEqual(resolveSensing(reg, P('heat'), [V('thermal')]), t(V('thermal'), 1));
     // breakage -> cohesion with sign -1; costs equal (2e-3)
-    assert.deepEqual(resolveSensing(reg, V('breakage'), [P('cohesion')]), { target: P('cohesion'), factor: -1 });
+    assert.deepEqual(resolveSensing(reg, V('breakage'), [P('cohesion')]), t(P('cohesion'), -1));
     const frost = resolveSensing(reg, F('frost'), [V('thermal')]);
-    assert.ok(frost && frost.target === V('thermal') && frost.factor < 0, `frost is negative heat: ${JSON.stringify(frost)}`);
+    assert.ok(frost && frost.terms.length === 1 && frost.terms[0]!.target === V('thermal') && frost.terms[0]!.factor < 0, `frost is negative heat: ${JSON.stringify(frost)}`);
     assert.equal(resolveSensing(reg, V('thermal'), [P('kinetic')]), null, 'no bridge, no reading');
+  });
+
+  it('a split bridge reads as the weighted mean of every part the world can sense', () => {
+    const M = (n: string): string => `demo.mixture:${n}`;
+    const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-12;
+    // blast = 0.6 heat + 0.4 kinetic, equal costs: both sensed -> both read, by weight
+    const both = resolveSensing(reg, M('blast'), [P('heat'), P('kinetic')])!;
+    assert.deepEqual(both.terms.map((x) => x.target), [P('heat'), P('kinetic')], 'the heaviest part comes first (the seek target)');
+    assert.ok(near(both.terms[0]!.factor, 0.6) && near(both.terms[1]!.factor, 0.4), JSON.stringify(both));
+    // only one part sensed -> the weights renormalise and it reads as itself
+    assert.deepEqual(resolveSensing(reg, M('blast'), [P('kinetic')]), { terms: [{ target: P('kinetic'), factor: 1 }] });
+    // scald = -0.5 cohesion (cost 2e-3) + 0.5 heat: cost conversion and sign apply per part
+    const scald = resolveSensing(reg, M('scald'), [P('heat'), P('cohesion')])!;
+    const f = Object.fromEntries(scald.terms.map((x) => [x.target, x.factor]));
+    assert.ok(near(f[P('cohesion')]!, -0.5 * 2) && near(f[P('heat')]!, 0.5), JSON.stringify(scald));
+    assert.equal(scald.terms[0]!.target, P('cohesion'), 'ties keep declaration order');
+    assert.equal(resolveSensing(reg, M('blast'), [P('cohesion')]), null);
+  });
+
+  it('a ward reads a split bridge across all its parts', () => {
+    const M = (n: string): string => `demo.mixture:${n}`;
+    // The sand world senses heat and kinetic, so a ward sensing blast asks the world for both.
+    const s = sandScene();
+    const asked = new Set<string>();
+    const sense = s.adapter.sense.bind(s.adapter);
+    s.adapter.sense = (q) => (asked.add(q.concept), sense(q));
+    const ward = single('demo.mixture', spell(react({ trigger: 'sense', sensor: M('blast'), threshold: 0.01, duration: 1, radius: 3, children: [emit({ radius: 1, channels: [ch(M('blast'), 1)] })] })), reg);
+    const r = runSafely(s, reg, superpose(single('ogmr.physical', spell(emit({ duration: 1, radius: 3, channels: [ch(P('heat'), 1)] }))), ward, 0.5, reg), 3);
+    assert.equal(r.error, null);
+    assert.ok(r.run.done && r.run.maxImbalance < 1e-9 && r.run.stats.adapterErrors === 0);
+    assert.deepEqual([...asked].sort(), [P('heat'), P('kinetic')]);
+    assert.ok(r.run.plan.report().includes(`sense ${M('blast')} -> ${P('heat')} ×0.6 + ${P('kinetic')} ×0.4`), r.run.plan.report().join('\n'));
+    assert.ok(r.events.some((e) => e.type === 'fire'), 'the heat alone clears a low threshold');
+    s.dispose?.();
   });
 
   it('a ward from the other family fires exactly as one from the world\'s own family', () => {

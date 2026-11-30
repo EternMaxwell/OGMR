@@ -86,7 +86,7 @@ export class BindingPlan {
   /** Human-readable degradation report. */
   report(): string[] {
     const lines = this.entries().map((e) => `${e.concept} -> ${e.mode}${e.targets.length ? ` [${e.targets.join(', ')}]` : ''} (eff ${e.efficiency.toFixed(3)})`);
-    for (const [c, s] of this.sensing) lines.push(`sense ${c} -> ${s ? `${s.target} ×${+s.factor.toFixed(4)}` : 'insensible'}`);
+    for (const [c, s] of this.sensing) lines.push(`sense ${c} -> ${s ? s.terms.map((t) => `${t.target} ×${+t.factor.toFixed(4)}`).join(' + ') : 'insensible'}`);
     return lines;
   }
 }

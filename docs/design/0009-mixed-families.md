@@ -129,13 +129,44 @@ From 0008 §4, with item 1 now done:
    scale; unused emit channels have no default sign.
 7. **Exact canonical labelling** for regular structures.
 
-New here:
-- **Sensing picks one route.** For a bridge entry with several targets, sensing reads only the
-  heaviest that can be sensed. A reading that sums all targets would be more faithful for split
-  bridges, but no fixture has one yet.
+New here, and settled since (§6): split bridges are read across all their parts.
 
 **The design and its validation:** items 8–11 of 0008 §4 are unchanged:
 - no second implementation;
 - worlds without creatures and unrealised effects;
 - the learned codec's smoothness;
 - the graph panel's size limit.
+
+## 6. Reading a split bridge
+
+Decided by the user (2026-11-30), after the first version of this record. A bridge entry may split
+one concept over several targets, such as `blast → 0.6 heat + 0.4 kinetic`. Sensing used to read
+only the heaviest target the world could sense.
+
+**The rule** (§4.3 rule 4):
+- **A sense route is a list of terms** `{target, factor}`, read as the sum of `factor × reading`.
+- **A split entry reads every part the world can sense,** each converted by cost as before.
+- **The parts are combined by their bridge weights, renormalised over the sensed parts.** A world
+  that senses one part reads it alone, exactly as the old rule did. Every single-target route,
+  including every existing fixture route, is unchanged.
+- **The Performer asks the world for each term** and sums the readings (§9.8). A failed reading
+  counts as 0.
+- **A carrier seeks the dominant term,** the heaviest part (§9.7), since `locate` takes one concept.
+
+**The alternatives:**
+- **The heaviest part only** (the old rule) ignores the rest of the concept. Heat alone read as a
+  full blast, and impact alone read as none.
+- **The scarcest part limits the reading:** the most literal reading of a compound, but a world
+  that cannot sense one part would never fire the ward.
+- **The weighted mean** is the reverse of how delivery splits the energy, and it changes smoothly
+  with each part. Its cost is that one part alone reads as a fraction of the whole: heat alone is
+  60% of a blast.
+
+**Validation:**
+- **A fixture family, `demo.mixture`,** has two split concepts. `blast` is 0.6 heat + 0.4 kinetic.
+  `scald` is −0.5 cohesion + 0.5 heat, which tests the cost conversion and the sign per part.
+- **Tests:** two tests in `test/mixed.test.ts`. One checks the route terms and their factors,
+  renormalisation, the tie order, and an insensible case. The other runs a ward in the sand world,
+  which asks the world for both heat and kinetic.
+- **A new sensing vector set,** `[heat, kinetic, cohesion]`.
+- **No regressions.** The gallery and coverage reports are byte-identical, and all 226 tests pass.
