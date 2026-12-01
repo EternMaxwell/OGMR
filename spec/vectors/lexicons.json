@@ -2,7 +2,7 @@
  "about": "Lexicon normalisation and content hash (§3.6); invalid lexicons must be rejected (§3)",
  "formats": {
   "magic": "ogmr/0.7",
-  "lexicon": "ogmr-lexicon/0.5",
+  "lexicon": "ogmr-lexicon/0.6",
   "bridge": "ogmr-bridge/0.1",
   "tensor": "ogmr-tensor/0.7",
   "tokens": "ogmr-tokens/0.6"
@@ -21,9 +21,9 @@
  "valid": [
   {
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "ogmr.physical",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, field and carrier modifiers, and region shapes.",
     "concepts": [
      {
@@ -154,19 +154,7 @@
       ],
       "support": "any",
       "cost": 0.05,
-      "doc": "Offset to local gravity as a fraction of g: g_eff = g * (1 + value). Where a world cannot change gravity it is approximated by a push along gravity (against it for negative offsets).",
-      "emulate": [
-       {
-        "to": "kinetic",
-        "weight": 0.1,
-        "dir": [
-         0,
-         0,
-         0,
-         1
-        ]
-       }
-      ]
+      "doc": "Offset to local gravity as a fraction of g: g_eff = g * (1 + value)."
      },
      {
       "kind": "modifier",
@@ -322,9 +310,9 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "ogmr.physical",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, field and carrier modifiers, and region shapes.",
     "concepts": [
      {
@@ -458,20 +446,7 @@
       ],
       "support": "any",
       "cost": 0.05,
-      "doc": "Offset to local gravity as a fraction of g: g_eff = g * (1 + value). Where a world cannot change gravity it is approximated by a push along gravity (against it for negative offsets).",
-      "emulate": [
-       {
-        "to": "ogmr.physical:kinetic",
-        "weight": 0.1,
-        "sign": 1,
-        "dir": [
-         0,
-         0,
-         0,
-         1
-        ]
-       }
-      ]
+      "doc": "Offset to local gravity as a fraction of g: g_eff = g * (1 + value)."
      },
      {
       "kind": "modifier",
@@ -626,11 +601,11 @@
      }
     ]
    },
-   "hash": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+   "hash": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "demo.frostfire",
     "version": "0.1.0",
     "extends": [
@@ -967,7 +942,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "demo.frostfire",
     "version": "0.1.0",
     "extends": [
@@ -1305,11 +1280,11 @@
      }
     ]
    },
-   "hash": "e53f73ddd1aedea00a1c022270c4f80248ab5ea32c6adc1f4bae658d796dd82e"
+   "hash": "5d0ac30479a5f7d8e5cbd96ebf23dfc0d1033ee621c9d631412c9c2c6ad30581"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "demo.voxel",
     "version": "0.1.0",
     "concepts": [
@@ -1370,7 +1345,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "demo.voxel",
     "version": "0.1.0",
     "concepts": [
@@ -1430,7 +1405,7 @@
      }
     ]
    },
-   "hash": "2141b952e9113ac65e3ea1a20178d137301dd0645296e7f2e1fae22a7bab14eb"
+   "hash": "112b6288cdb62104b8c924f03e4b32daa0c606b55cd93c87adcd7a5e35d0b7df"
   }
  ],
  "invalid": [
@@ -1438,7 +1413,7 @@
    "name": "a new kind",
    "rule": "R1",
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1465,7 +1440,7 @@
    "name": "missing cost",
    "rule": "R5",
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1492,7 +1467,7 @@
    "name": "saturating without bounds",
    "rule": "R3",
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1519,7 +1494,7 @@
    "name": "degrade weights above 1",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1556,7 +1531,7 @@
    "name": "refines across kinds",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1586,7 +1561,7 @@
    "name": "relation cycle",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1631,49 +1606,10 @@
    "valid": false
   },
   {
-   "name": "emulation onto an unsigned scalar",
-   "rule": "R10",
-   "input": {
-    "format": "ogmr-lexicon/0.5",
-    "id": "test.bad",
-    "version": "1",
-    "extends": [
-     "ogmr.physical"
-    ],
-    "concepts": [
-     {
-      "kind": "modifier",
-      "name": "m",
-      "algebra": "offset",
-      "neutral": 0,
-      "bounds": [
-       -1,
-       1
-      ],
-      "support": "any",
-      "cost": 1,
-      "emulate": [
-       {
-        "to": "ogmr.physical:radiance",
-        "weight": 0.5,
-        "dir": [
-         1,
-         0,
-         0,
-         0
-        ]
-       }
-      ]
-     }
-    ]
-   },
-   "valid": false
-  },
-  {
    "name": "unknown field",
    "rule": "§3.1",
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1701,7 +1637,7 @@
    "name": "recursive macro",
    "rule": "M2",
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1719,9 +1655,11 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
+       "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
+       "perContact": 1,
+       "modifiers": [],
        "children": [
         {
          "role": "macro",
@@ -1738,7 +1676,7 @@
    "name": "macro with a relay",
    "rule": "M5",
    "input": {
-    "format": "ogmr-lexicon/0.5",
+    "format": "ogmr-lexicon/0.6",
     "id": "test.bad",
     "version": "1",
     "extends": [

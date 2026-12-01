@@ -1,12 +1,16 @@
 # OGMR — Open Game Magic Representation
 
-**Specification, edition 8** · covers `ogmr/0.7` (magic), `ogmr-lexicon/0.5`, `ogmr-bridge/0.1`,
+**Specification, edition 9** · covers `ogmr/0.7` (magic), `ogmr-lexicon/0.6`, `ogmr-bridge/0.1`,
 `ogmr-tensor/0.7` and `ogmr-tokens/0.6` · status: draft for review (2026-11-30)
 
 OGMR defines two things, and keeps both thin. The format fixes the *grammar* of magic: how energy
 flows through spells and wiring, when things happen, and how a use declares its concepts. Everything
 about what happens in a world (what is delivered, how a carrier moves, the shape of a region, chance)
 is a concept a lexicon declares and a world realises, with degradation where a world cannot.
+
+The format organises, structures and limits how spells and magic are formed, so that they share one
+view. It does not promise that a spell behaves the same in every world: how closely a world realises
+what a spell asks for is its adapter's choice.
 
 OGMR defines two things:
 
@@ -124,7 +128,7 @@ The vectors use the registry described in their `registry` field: the root lexic
 A lexicon is a JSON object matching `schemas/lexicon.schema.json`:
 
 ```
-{ format: "ogmr-lexicon/0.5", id, version, extends?: [id], doc?, concepts: [concept], macros?: [macro] }
+{ format: "ogmr-lexicon/0.6", id, version, extends?: [id], doc?, concepts: [concept], macros?: [macro] }
 ```
 
 Unknown fields anywhere in a lexicon or bridge MUST be rejected. Every field takes part in the
@@ -150,7 +154,7 @@ never kinds (R1).
 | Kind | Required fields | Optional fields |
 |---|---|---|
 | `quantity` | `dim`, `algebra` (`additive`\|`saturating`), `signed`, `vector`, `support` (`field`\|`entity`\|`any`), `cost > 0` | `bounds` (required if saturating), `decay ≥ 0`, `refines`, `degrade`, `doc` |
-| `modifier` | `algebra` (`multiplicative`\|`offset`), `neutral`, `bounds [lo, hi]` with `lo ≤ neutral ≤ hi`, `support`, `cost > 0` | `refines`, `degrade`, `emulate`, `doc` |
+| `modifier` | `algebra` (`multiplicative`\|`offset`), `neutral`, `bounds [lo, hi]` with `lo ≤ neutral ≤ hi`, `support`, `cost > 0` | `refines`, `degrade`, `doc` |
 | `substance` | `measure` (`mass`\|`volume`\|`count`), `phase` (a label matching the name pattern, such as `solid`, `liquid` or `plasma`: worlds read it, the lexicon chooses it), `cost > 0` | `refines`, `degrade`, `doc` |
 | `predicate` | `of` (a visible quantity), `threshold`, `above` | `doc` |
 | `shape` | — | `params` (at most 3 names, each `{min, max, default, doc?}` with finite `min < max` and `min ≤ default ≤ max`), `doc` |
@@ -190,10 +194,7 @@ A lexicon MUST satisfy all of the following:
 - **R8. Macros** follow §3.5.
 - **R9. Ancestry.** `extends` lists already-registered lexicons, never the lexicon itself. A magic
   pins the lexicons it uses (§5.1).
-- **R10. Emulation.** A modifier may declare `emulate [{to, weight, sign?, dir}]`:
-  - `to` is a visible quantity that is `vector` or `signed`;
-  - weights are in [0, 1] and sum to at most 1;
-  - `dir` is `[radial, forward, vortex, down]`, each in [−1, 1].
+- **R10.** Retired in edition 9 (emulation, §4.2). The number is not reused.
 - **Ids.** The id is not already registered. The version is a non-empty string.
 
 ### 3.5 Macros
@@ -243,7 +244,7 @@ Registration normalises the lexicon:
 
 1. Omit `extends` if it is empty, and `doc` if it is empty.
 2. Qualify every reference with the lexicon id. This covers:
-   - concept relations: `refines.parent`, and the `to` of `degrade` and `emulate` entries;
+   - concept relations: `refines.parent`, and the `to` of `degrade` entries;
    - `of`;
    - concept parameter defaults;
    - inside macro bodies: every `concept`, `sensor`, `macro` and string argument.
@@ -270,7 +271,7 @@ It is checked as follows:
 
 ### 4.1 Delivery
 
-`resolveDelivery(ref, grounded, {emulate?})` takes an ordered list of grounded concepts and
+`resolveDelivery(ref, grounded)` takes an ordered list of grounded concepts and
 returns routes `{target, weight, sign, steps, dir?}` and their total, `efficiency`. For an
 energetic `ref`, the first rule that yields any route wins:
 
@@ -290,20 +291,13 @@ energetic `ref`, the first rule that yields any route wins:
 - A concept already on the current path yields nothing, and the recursion depth is limited to 16.
 - Routes with equal `target`, `sign` and `dir` are merged by adding their weights.
 
-### 4.2 Emulation (R10)
+### 4.2 What resolution does not do
 
-Emulation applies only when `emulate` is requested (the Performer does this; codecs never do), the
-concept is a modifier, and §4.1 yielded nothing:
-
-1. **Emulable modifiers.** A modifier is emulable if it has an `emulate` entry whose direction is
-   non-zero in this world: `|radial| + |forward| + |vortex| > 1e-12`, or the world has gravity and
-   `|down| > 1e-12`.
-2. **Route to emulable modifiers.** Run §4.1 for `ref` with the emulable modifiers, in registry
-   order, as the grounded list.
-3. **Expand their emulations.** For each route found and each usable `emulate` entry of its
-   target, resolve the entry's `to` against the world by §4.1. The weights multiply. The sign is
-   the route's sign × the entry's sign × the inner route's sign. The steps are `[emulate,
-   ...route steps without a final native, ...inner steps]`, and `dir` is the entry's `dir`.
+Resolution reroutes energy only along relations that a lexicon or a bridge declares. It never makes
+up a behaviour: it does not imitate a concept that no route reaches with deliveries of another, and a
+concept no route reaches dissipates (§4.4). How closely a world realises a grounded concept is its
+adapter's choice. A world that wants to approximate a concept grounds it and approximates it itself,
+and its grounding's `fidelity` (§10) says so.
 
 ### 4.3 Sensing
 
@@ -337,9 +331,9 @@ reads the concept. Rules 4 and 5 let a spell of one lexicon family read a world 
 ### 4.4 Binding plan
 
 A Performer resolves every concept of a magic against `capabilities().groundings`, in their
-order, with emulation enabled and the world's gravity, whatever lexicon each spell is written
-against. Sensors resolve against `capabilities().senses` by §4.3, and carrier modifiers against
-`capabilities().carrierModifiers` (§9.7). A shape is *laid out* when the world lists it in
+order, whatever lexicon each spell is written against. Sensors resolve against
+`capabilities().senses` by §4.3, and carrier modifiers against `capabilities().carrierModifiers`
+(§9.7). A shape is *laid out* when the world lists it in
 `capabilities().shapes`; otherwise the region's sphere/cone stands in for it. Shapes are never
 resolved through relations, and the plan reports each as `native` or `sphere`.
 
@@ -347,9 +341,12 @@ Each concept reports a mode:
 
 | Mode | When |
 |---|---|
-| `native`, `descendant`, `degrade`, `bridge`, `refines` or `emulate` | the first step of its first route |
+| `native`, `descendant`, `degrade`, `bridge` or `refines` | the first step of its first route |
 | `partial` | every route is native, but the efficiency is below 1 |
 | `dissipate` | there are no routes |
+
+An entry also lists, as `approx`, those of its targets that the world grounds with `fidelity:
+"approx"`.
 
 ---
 
@@ -704,7 +701,7 @@ A tensor codec is parameterised by a **root lexicon** R. A tensor is meaningful 
 - **The basis** is the energetic concepts visible from R, in visibility order. Let its size be `B`.
 - **The descriptor** of a concept has `5 + B + 8` components. In order:
   1. **Kind:** a one-hot over the kinds (quantity, modifier, substance, predicate, shape), scaled by 2.
-  2. **Anchor:** for each route of `resolveDelivery(ref, basis)` (without emulation), add
+  2. **Anchor:** for each route of `resolveDelivery(ref, basis)`, add
      `weight × sign` at the route target's index.
   3. **Identity:** component *k*, for k = 0..7, is
      `((fnv1a(ref, (0x9e3779b9 + k·0x85ebca6b) mod 2³²) / (2³² − 1)) × 2 − 1) × 0.5`.
@@ -904,7 +901,7 @@ concept  := CONCEPT kind Q(bucket) (R_i (POS|NEG) qa(|anchor_i|))*      a shape 
 - `qp(p, x)` is piecewise linear around the parameter's default. With `u = clamp(toUnit(p, x), 0, 1)`,
   `d = toUnit(p, default)` and `D = round(d × 255)`, it is `Q[round(k)]` where `k = (u/d) D` for
   `u ≤ d` (0 when `d = 0`) and `k = D + ((u − d)/(1 − d)) (255 − D)` otherwise. Rounding halves up.
-  The default (zero yaw, a gravity scale of 1) and both ends of every range survive a round trip
+  The default (zero yaw, a `perContact` of 1) and both ends of every range survive a round trip
   exactly.
 - `q(w)` is `Q[floor(clamp(w, 0, 1) × 255 + 1e-9)]`. Rounding down keeps quantised siblings from
   summing above 1.
@@ -1049,7 +1046,7 @@ part fractions are renormalised to sum to 1.
   - The region is `{center: frame.pos, radius, coneCos, forward: frame.forward}`, plus the node's
     `shape` if the world lays it out (§4.4).
   - `adapter.deliver` receives `{concept, amount, region, falloff, dir, normal: frame.normal,
-    source, bias?}`.
+    source}`.
   - The absorbed amount is clamped to `[0, |amount|]`. A non-finite result, or an exception,
     counts as 0, and an exception also counts as an adapter error.
 - **Accounting.** `min(e, absorbed × cost)` is delivered to the target, and the rest dissipates as
@@ -1063,7 +1060,6 @@ The region is fixed at activation, with its shape as in §9.5. Its canonical vol
 **For each channel `(c, w, v)`:** route `c`; `E × w × (1 − efficiency)` dissipates as
 `unsupported`. Then, for each route, with `e = E × w × route weight`:
 
-**Native modifier routes.**
 - **Strength and rate.**
   - `s = clamp(v × route sign, −1, 1)`;
   - `rate = cost(target) × |s| × volume`;
@@ -1076,16 +1072,6 @@ The region is fixed at activation, with its shape as in §9.5. Its canonical vol
 - **While active.** Each tick delivers `min(energy, rate × dt)` to the target. At
   `t ≥ start + dur − 1e-9`, or when the remaining energy is at most `ε × 1e-6`, the remainder is
   delivered and the modifier is revoked.
-
-**Emulation routes (R10).** Here `s = clamp(v, −1, 1)`, and the rate is
-`route weight × cost(c) × |s| × volume`: the route's share of the native rate, so the duration is
-the same as native. Durations and `unused` are as above.
-- **Signs.**
-  - `σ = sign(s) × route sign`.
-  - For a vector target, the delivered direction is `σ × [radial, forward, vortex]` plus a
-    `bias = σ × down × norm(flatV(gravity))`, and the amount is positive.
-  - For a signed scalar target, the amount carries the sign `σ`.
-- **Delivery.** It is delivered like an emitter with falloff 0, in a frame fixed at activation.
 
 `E × (1 − Σw)` dissipates as `channel-sink`.
 
@@ -1173,8 +1159,7 @@ instance, each tick:
 4. When a native carrier ends, `releaseCarrier` is called.
 
 **Carrier modifiers.** Each carrier-modifier channel `(c, w, v)` takes `e × w / Σw × Σmodifier
-weights` of the instance energy and routes `c` against `capabilities().carrierModifiers` (§4.1, no
-emulation). For each route to a modifier concept, `strength = clamp(v × route sign, −1, 1)` and
+weights` of the instance energy and routes `c` against `capabilities().carrierModifiers` (§4.1). For each route to a modifier concept, `strength = clamp(v × route sign, −1, 1)` and
 `value = modifierValue(decl, strength)` go to `launchCarrier`. If the instance is native, each route's
 energy is delivered to its target over the carrier's lifetime (at energy / lifetime per second) and
 the rest of it dissipates as `unused` at the end. Everything not realised (no route, no native
@@ -1314,7 +1299,7 @@ A host has to draw what is in flight: projectiles the Performer moves, areas, wa
 run returns a read-only snapshot:
 - `carriers`: `{id, spell, slot, pos, vel, radius, native, held}` for each live carrier;
 - `emitters`: `{id, spell, slot, pos, forward, radius, coneCos, parts: [{concept, sign, share}], rate,
-  remaining, emulated}`, with the radius as grown so far (§9.5) and each world concept's sign;
+  remaining}`, with the radius as grown so far (§9.5) and each world concept's sign;
 - `modifiers`: `{id, spell, slot, pos, forward, radius, coneCos, concept, strength, remaining, endsAt}`;
 - `reacts`: `{id, spell, slot, pos, forward, radius, coneCos, trigger, ready, remaining, endsAt}`;
 - `joins`: `{spell, pos, held, arrivals}`.
@@ -1341,8 +1326,10 @@ releaseCarrier?(handle)
 **Values crossing the port:**
 - All values are canonical SI.
 - A Delivery carries a grounded concept, its signed amount in the concept's units, the region, the
-  falloff exponent (weight `(1 − d/R)^p`), the direction mix, the frame normal, the source, and
-  optionally `bias`, a world-space direction added to the mix.
+  falloff exponent (weight `(1 − d/R)^p`), the direction mix, the frame normal and the source.
+- A grounding's `fidelity` is `native` or `approx`: the adapter's own statement of how closely the
+  world realises the concept. The binding plan reports `approx` targets and nothing in a spell
+  requires more.
 - A modifier application carries the value in the modifier's algebra and the normalised strength.
 - A region (in a Delivery, a SenseQuery or a modifier application) may carry a `shape` the world
   declared in `capabilities().shapes`; the world lays it out within the region's sphere/cone.

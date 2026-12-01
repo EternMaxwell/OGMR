@@ -40,7 +40,7 @@ export const WANDS: ExampleWand[] = [
   { id: 'echo', cards: ['bolt', 'echo'], spellsPerCast: 2, noita: ['Alpha'], shows: 'a copy card is resolved by the compiler; OGMR sees two bolts' },
   { id: 'black-hole', cards: ['black-hole'], noita: ['Black Hole'], shows: 'a slow carrier whose trail destroys what is ahead of it' },
   { id: 'expanding', cards: ['expanding-sphere'], noita: ['Expanding Sphere', 'Giga Black Hole'], shows: 'a growing area' },
-  { id: 'field', cards: ['low-gravity-field'], noita: ['Circle of Buoyancy'], shows: 'a static field modifier, emulated where gravity cannot be changed' },
+  { id: 'field', cards: ['low-gravity-field'], noita: ['Circle of Buoyancy'], shows: 'a static field modifier, realised where a world can change gravity' },
   { id: 'materials', cards: ['triple', 'water', 'oil', 'acid'], noita: ['Water', 'Oil', 'Acid'], shows: 'materials are substance deliveries; worlds without them degrade' },
   { id: 'healing', cards: ['healing-circle'], noita: ['Circle of Vigour'], shows: 'healing degrades to repair where there is no health' },
   { id: 'summon', cards: ['summon-creature'], noita: ['Summon Egg', 'Summon Rock Spirit'], shows: 'summoning delivers the root concept creature' },

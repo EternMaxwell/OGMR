@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ogmr:schema:lexicon:0.5",
-  "title": "OGMR lexicon (ogmr-lexicon/0.5)",
+  "$id": "urn:ogmr:schema:lexicon:0.6",
+  "title": "OGMR lexicon (ogmr-lexicon/0.6)",
   "description": "Structure of a lexicon. A lexicon that matches this schema must still pass the declaration rules R1-R10 and M1-M8 of the specification (visibility, kind compatibility, budget sums, acyclicity, macro rules), which need the registry of ancestors and cannot be expressed here.",
   "type": "object",
   "required": ["format", "id", "version", "concepts"],
   "additionalProperties": false,
   "properties": {
-    "format": { "const": "ogmr-lexicon/0.5" },
+    "format": { "const": "ogmr-lexicon/0.6" },
     "id": { "$ref": "#/$defs/lexId" },
     "version": { "type": "string", "minLength": 1 },
     "extends": { "type": "array", "items": { "$ref": "#/$defs/lexId" }, "uniqueItems": true },
@@ -41,20 +41,6 @@
         "required": ["to", "weight"],
         "additionalProperties": false,
         "properties": { "to": { "$ref": "#/$defs/ref" }, "weight": { "$ref": "#/$defs/weight" }, "sign": { "$ref": "#/$defs/sign" } }
-      }
-    },
-    "emulate": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["to", "weight", "dir"],
-        "additionalProperties": false,
-        "properties": {
-          "to": { "$ref": "#/$defs/ref" },
-          "weight": { "$ref": "#/$defs/weight" },
-          "sign": { "$ref": "#/$defs/sign" },
-          "dir": { "description": "[radial, forward, vortex, down]", "type": "array", "items": { "type": "number", "minimum": -1, "maximum": 1 }, "minItems": 4, "maxItems": 4 }
-        }
       }
     },
     "concept": {
@@ -96,8 +82,7 @@
         "neutral": { "type": "number" },
         "bounds": { "$ref": "#/$defs/bounds" },
         "support": { "$ref": "#/$defs/support" },
-        "cost": { "type": "number", "exclusiveMinimum": 0 },
-        "emulate": { "$ref": "#/$defs/emulate" }
+        "cost": { "type": "number", "exclusiveMinimum": 0 }
       }
     },
     "substance": {

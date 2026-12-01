@@ -5,7 +5,7 @@
 import { clamp, finiteOr } from '../util/math.ts';
 
 export const FORMAT = 'ogmr/0.7' as const;
-export const LEXICON_FORMAT = 'ogmr-lexicon/0.5' as const;
+export const LEXICON_FORMAT = 'ogmr-lexicon/0.6' as const;
 export const BRIDGE_FORMAT = 'ogmr-bridge/0.1' as const;
 /** Codec layouts. A tensor or token stream is meaningful only with its codec version and root lexicon (id + hash). */
 export const TENSOR_FORMAT = 'ogmr-tensor/0.7' as const;

@@ -15,7 +15,7 @@ const STILL = { fan: 0, perContact: 1 };
 const gravity = (s: number) => ({ concept: 'ogmr.physical:gravity', weight: 0.01, value: (s - 1) / 2 });
 
 export const frostfire: Lexicon = {
-  format: 'ogmr-lexicon/0.5',
+  format: 'ogmr-lexicon/0.6',
   id: 'demo.frostfire',
   version: '0.1.0',
   extends: ['ogmr.physical'],
@@ -77,7 +77,7 @@ export const frostfire: Lexicon = {
 };
 
 export const voxel: Lexicon = {
-  format: 'ogmr-lexicon/0.5',
+  format: 'ogmr-lexicon/0.6',
   id: 'demo.voxel',
   version: '0.1.0',
   concepts: [
@@ -117,7 +117,7 @@ export const physicalToVoxel: Bridge = {
 };
 /** A family whose concepts the bridge to the root *splits* over several targets (sensing, §4.3 rule 4). */
 export const mixture: Lexicon = {
-  format: 'ogmr-lexicon/0.5',
+  format: 'ogmr-lexicon/0.6',
   id: 'demo.mixture',
   version: '0.1.0',
   concepts: [

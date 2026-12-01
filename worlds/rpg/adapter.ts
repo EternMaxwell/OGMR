@@ -64,7 +64,7 @@ deliver(d: Delivery): Receipt {    if (d.concept === P('creature')) return this.
         absorbed += Math.abs(e[f] - before);
       } else if (d.concept === P('kinetic')) {
         const dv = Math.sqrt((2 * Math.abs(a)) / e.mass) / TILE;
-        const dir = directionAt(d.region, this.pos(e), d.dir, d.normal, d.bias);
+        const dir = directionAt(d.region, this.pos(e), d.dir, d.normal);
         e.vx += dir[0] * dv;
         e.vy += dir[1] * dv;
         absorbed += Math.abs(a);

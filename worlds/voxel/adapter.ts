@@ -65,7 +65,7 @@ export class VoxelAdapter implements Adapter {
       const ts = this.mobsIn(d.region, d.falloff);
       const shares = distribute(E, ts.map((t) => t.w));
       ts.forEach(({ m }, k) => {
-        const dir = directionAt(d.region, m.pos, d.dir, d.normal, d.bias);
+        const dir = directionAt(d.region, m.pos, d.dir, d.normal);
         const along = m.vel[0] * dir[0] + m.vel[1] * dir[1] + m.vel[2] * dir[2];
         const q = along * Math.abs(along) + (2 * shares[k]!) / m.mass;
         const dv = Math.sign(q) * Math.sqrt(Math.abs(q)) - along;

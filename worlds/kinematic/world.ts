@@ -13,6 +13,8 @@ export class KinematicWorld {
   readonly g = 9.81;
   readonly points: Point[] = [];
   t = 0;
+  /** Gravity at a point, as a multiple of g. The adapter changes it to realise gravity modifiers. */
+  gravityAt: (p: Point) => number = () => 1;
   private nextId = 1;
 
   add(pos: Vec3, m = 50, r = 0.3): Point {
@@ -23,7 +25,7 @@ export class KinematicWorld {
 
   step(dt: number): void {
     for (const p of this.points) {
-      p.vel[2] -= this.g * dt;
+      p.vel[2] -= this.g * this.gravityAt(p) * dt;
       for (let k = 0; k < 3; k++) p.pos[k]! += p.vel[k]! * dt;
       if (p.pos[2] < p.r) {
         p.pos[2] = p.r;

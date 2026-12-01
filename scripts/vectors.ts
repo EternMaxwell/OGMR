@@ -71,26 +71,24 @@ export function buildVectors(): Record<string, unknown> {
       bad('degrade weights above 1', 'R6', base([q('a', { degrade: [{ to: P('heat'), weight: 0.7 }, { to: P('kinetic'), weight: 0.6 }] })])),
       bad('refines across kinds', 'R6', base([q('a', { refines: { parent: P('gravity') } })])),
       bad('relation cycle', 'R6', base([q('a', { refines: { parent: 'b' } }), q('b', { degrade: [{ to: 'a', weight: 1 }] })])),
-      bad('emulation onto an unsigned scalar', 'R10', base([{ kind: 'modifier', name: 'm', algebra: 'offset', neutral: 0, bounds: [-1, 1], support: 'any', cost: 1, emulate: [{ to: P('radiance'), weight: 0.5, dir: [1, 0, 0, 0] }] }])),
       bad('unknown field', '§3.1', base([q('a', { colour: 'red' })])),
-      bad('recursive macro', 'M2', base([], { macros: [{ name: 'loop', params: {}, body: { role: 'carrier', duration: 1, speed: 0, yaw: 0, pitch: 0, spread: 0, count: 1, gravityScale: 1, bodyRadius: 0.1, children: [{ role: 'macro', macro: 'loop' }] } }] })),
+      bad('recursive macro', 'M2', base([], { macros: [{ name: 'loop', params: {}, body: { role: 'carrier', duration: 1, speed: 0, yaw: 0, pitch: 0, spread: 0, fan: 0, count: 1, bodyRadius: 0.1, perContact: 1, modifiers: [], children: [{ role: 'macro', macro: 'loop' }] } }] })),
       bad('macro with a relay', 'M5', base([], { macros: [{ name: 'm', params: {}, body: { role: 'relay', targets: [] } }] })),
     ],
   };
 
   // ---- resolution -------------------------------------------------------------------------
-  const worlds: Array<{ name: string; grounded: string[]; gravity: [number, number, number] }> = [
-    { name: 'root', grounded: reg.visible('ogmr.physical').filter((r) => reg.energetic(r)), gravity: [0, 0, -9.81] },
-    { name: 'reference', grounded: [P('heat'), P('kinetic'), P('cohesion'), P('gravity')], gravity: [0, 0, -9.81] },
-    { name: 'kinetic only', grounded: [P('kinetic')], gravity: [0, 0, -9.81] },
-    { name: 'kinetic only, no gravity', grounded: [P('kinetic')], gravity: [0, 0, 0] },
-    { name: 'frostfire statuses', grounded: [F('burn'), F('frost'), F('vigor'), F('fear'), P('kinetic'), P('cohesion'), F('haste')], gravity: [0, 0, 0] },
-    { name: 'nothing', grounded: [], gravity: [0, 0, 0] },
+  const worlds: Array<{ name: string; grounded: string[] }> = [
+    { name: 'root', grounded: reg.visible('ogmr.physical').filter((r) => reg.energetic(r)) },
+    { name: 'reference', grounded: [P('heat'), P('kinetic'), P('cohesion'), P('gravity')] },
+    { name: 'kinetic only', grounded: [P('kinetic')] },
+    { name: 'frostfire statuses', grounded: [F('burn'), F('frost'), F('vigor'), F('fear'), P('kinetic'), P('cohesion'), F('haste')] },
+    { name: 'nothing', grounded: [] },
   ];
   const concepts = reg.allConcepts().filter((c) => c.decl.kind !== 'predicate').map((c) => c.ref);
   const resolutionVectors = {
-    ...head('Delivery resolution with R10 emulation enabled (§4.1-4.2) and sensing resolution (§4.3)'),
-    delivery: worlds.map((w) => ({ world: w.name, grounded: w.grounded, gravity: w.gravity, routes: Object.fromEntries(concepts.map((c) => [c, round(resolveDelivery(reg, c, w.grounded, { emulate: { gravity: w.gravity } }))])) })),
+    ...head('Delivery resolution (§4.1) and sensing resolution (§4.3)'),
+    delivery: worlds.map((w) => ({ world: w.name, grounded: w.grounded, routes: Object.fromEntries(concepts.map((c) => [c, round(resolveDelivery(reg, c, w.grounded))])) })),
     sensing: [[P('kinetic')], [P('heat')], [F('burn'), P('kinetic')], [V('thermal'), V('force')], [P('cohesion')], [P('heat'), P('kinetic'), P('cohesion')]].map((sensed) => ({
       sensed,
       routes: Object.fromEntries(concepts.filter((c) => reg.kindOf(c) === 'quantity').map((c) => [c, round(resolveSensing(reg, c, sensed))])),

@@ -91,7 +91,7 @@ export class SandAdapter implements Adapter {
           absorbed += e;
         } else if (W.particles.length < MAX_PARTICLES) {
           const v = Math.sqrt((2 * e) / MASS[m]!) / CELL;
-          const dir = directionAt(d.region, [(c.x + 0.5) * CELL, (c.y + 0.5) * CELL, 0], d.dir, d.normal, d.bias);
+          const dir = directionAt(d.region, [(c.x + 0.5) * CELL, (c.y + 0.5) * CELL, 0], d.dir, d.normal);
           W.particles.push({ x: c.x + 0.5, y: c.y + 0.5, vx: dir[0] * v, vy: dir[1] * v, mat: m, temp: W.temp[c.i]! });
           W.mat[c.i] = AIR;
           absorbed += e;

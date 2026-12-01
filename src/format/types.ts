@@ -61,24 +61,6 @@ export interface ModifierDecl extends ConceptBase {
   support: 'field' | 'entity' | 'any';
   /** Essence per (unit |strength| x m^3 x s). */
   cost: number;
-  /**
-   * R10: how to approximate this modifier in a world that cannot apply it (or any modifier it
-   * resolves to). Its essence is then spent at the same rate, over the same region and time, as
-   * continuous deliveries of these quantities. Σweight <= 1.
-   */
-  emulate?: Emulation[];
-}
-
-/**
- * One emulation target. `to` must be a vector or signed quantity. The modifier's signed strength
- * (times `sign`) flips the direction for vector quantities, or the amount for signed scalars.
- */
-export interface Emulation {
-  to: ConceptRef;
-  weight: number;
-  sign?: 1 | -1;
-  /** Direction mix [radial, forward, vortex, down], each in [-1, 1]; `down` follows the world's gravity. */
-  dir: [number, number, number, number];
 }
 
 export interface SubstanceDecl extends ConceptBase {

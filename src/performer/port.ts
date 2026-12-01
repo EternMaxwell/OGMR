@@ -5,6 +5,10 @@
 import type { ConceptRef, ShapeUse } from '../format/types.ts';
 import type { Vec3 } from '../util/vec.ts';
 
+/**
+ * A concept the world realises. How closely is the adapter's choice: `approx` says the world realises
+ * it only roughly (the binding plan reports it), and nothing in a spell requires more.
+ */
 export interface Grounding {
   concept: ConceptRef;
   fidelity: 'native' | 'approx';
@@ -16,7 +20,7 @@ export interface WorldCapabilities {
   dims: 2 | 3;
   /** Size of one world unit in metres (informational; adapters do their own conversion). */
   metersPerUnit: number;
-  /** Gravity acceleration in canonical m/s^2 (used for Performer-simulated carriers). */
+  /** Gravity acceleration in canonical m/s^2 (Performer-simulated carriers fall under it; in 2D it also says which way is up). */
   gravity: Vec3;
   /** Grounded energetic concepts, in preference order (order matters for descendant routing). */
   groundings: Grounding[];
@@ -51,11 +55,6 @@ export interface Delivery {
   falloff: number;
   /** Direction mix [radial, forward, vortex] for vector quantities. */
   dir: readonly [number, number, number];
-  /**
-   * Optional world-space direction added to the mix (used when the Performer emulates a modifier
-   * along gravity). Adapters that use the kit's `directionAt` get it for free.
-   */
-  bias?: Vec3;
   /** Frame axes at the moment of delivery. */
   normal: Vec3;
   source?: unknown;

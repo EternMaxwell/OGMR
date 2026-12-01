@@ -327,7 +327,7 @@ export function drawMagic(ctx, g, trace, frame, t, opts = {}) {
     for (const em of v.emitters) {
       const col = conceptColor(em.parts[0]?.concept, em.parts[0]?.sign);
       const c = col.startsWith('#') ? col : '#ffffff';
-      region(ctx, g, em.pos, em.forward, em.radius, em.coneCos, alpha(c, 0.22), alpha(c, 0.9), em.emulated ? [6, 3] : null);
+      region(ctx, g, em.pos, em.forward, em.radius, em.coneCos, alpha(c, 0.22), alpha(c, 0.9), null);
     }
     for (const m of v.modifiers) {
       const col = conceptColor(m.concept);

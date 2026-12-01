@@ -2,14 +2,15 @@
  * Concept resolution: how a concept is realised in terms of a set of *grounded* concepts.
  * Used by the Performer (grounded = what an Adapter supports) and by the codec
  * (grounded = the root basis, to compute anchor vectors). Everything is in the budget domain.
+ *
+ * Resolution only reroutes energy between concepts along relations a lexicon or bridge declares. It
+ * never makes up a behaviour: a concept no route reaches dissipates, and a world that wants to
+ * approximate it grounds it and does so itself.
  */
 import type { LexiconRegistry } from './lexicon.ts';
 import type { ConceptRef, Degrade } from './types.ts';
 
-export type RouteStep = 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines' | 'emulate';
-
-/** Direction mix [radial, forward, vortex, down] of an emulated modifier route. */
-export type EmulationDir = readonly [number, number, number, number];
+export type RouteStep = 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines';
 
 export interface Route {
   target: ConceptRef;
@@ -17,8 +18,6 @@ export interface Route {
   weight: number;
   sign: 1 | -1;
   steps: RouteStep[];
-  /** Present on emulation routes only: the target quantity is delivered continuously along this mix. */
-  dir?: EmulationDir;
 }
 
 export interface Resolution {
@@ -28,20 +27,10 @@ export interface Resolution {
   efficiency: number;
 }
 
-export interface ResolveOptions {
-  /**
-   * Allow R10 emulation for modifiers that resolve to nothing. `gravity` is the world's gravity;
-   * an emulation whose direction would be zero in this world (only `down`, no gravity) is skipped.
-   */
-  emulate?: { gravity: readonly [number, number, number] };
-}
-
 const MAX_DEPTH = 16;
 
-export function resolveDelivery(reg: LexiconRegistry, ref: ConceptRef, grounded: readonly ConceptRef[], opts: ResolveOptions = {}): Resolution {
-  const set = new Set(grounded);
-  let routes = merge(resolve(reg, ref, set, grounded, new Set(), 0));
-  if (!routes.length && opts.emulate && reg.kindOf(ref) === 'modifier') routes = merge(emulate(reg, ref, set, grounded, opts.emulate.gravity));
+export function resolveDelivery(reg: LexiconRegistry, ref: ConceptRef, grounded: readonly ConceptRef[]): Resolution {
+  const routes = merge(resolve(reg, ref, new Set(grounded), grounded, new Set(), 0));
   return { concept: ref, routes, efficiency: routes.reduce((a, r) => a + r.weight, 0) };
 }
 
@@ -92,36 +81,9 @@ function resolve(
   return [];
 }
 
-/**
- * R10, tried only after every modifier route has failed. The concept is resolved again, by the same
- * ordered rules, as if every *emulable* modifier were grounded (one with an emulation that has a
- * direction in this world). Each modifier reached that way then contributes its emulation targets,
- * resolved against the world as ordinary quantities. Weights and signs multiply along the way.
- */
-function emulate(reg: LexiconRegistry, ref: ConceptRef, set: ReadonlySet<ConceptRef>, order: readonly ConceptRef[], gravity: readonly [number, number, number]): Route[] {
-  const hasGravity = Math.hypot(...gravity) > 1e-12;
-  const usable = (e: { dir: readonly number[] }): boolean =>
-    Math.abs(e.dir[0]!) + Math.abs(e.dir[1]!) + Math.abs(e.dir[2]!) > 1e-12 || (hasGravity && Math.abs(e.dir[3]!) > 1e-12);
-  const emulable = reg
-    .allConcepts()
-    .filter((c) => c.decl.kind === 'modifier' && (c.decl.emulate ?? []).some(usable))
-    .map((c) => c.ref);
-  const out: Route[] = [];
-  for (const via of resolve(reg, ref, new Set(emulable), emulable, new Set(), 0)) {
-    const m = reg.energetic(via.target);
-    const path = via.steps.filter((s, i) => !(s === 'native' && i === via.steps.length - 1));
-    for (const e of m?.kind === 'modifier' ? (m.emulate ?? []) : []) {
-      if (!usable(e)) continue;
-      for (const r of resolve(reg, e.to, set, order, new Set(), 0))
-        out.push({ target: r.target, weight: via.weight * e.weight * r.weight, sign: (via.sign * (e.sign ?? 1) * r.sign) as 1 | -1, steps: ['emulate', ...path, ...r.steps], dir: e.dir });
-    }
-  }
-  return out;
-}
-
 function merge(routes: Route[]): Route[] {
   const out: Route[] = [];
-  const key = (r: Route): string => `${r.target}|${r.sign}|${r.dir?.join(',') ?? ''}`;
+  const key = (r: Route): string => `${r.target}|${r.sign}`;
   for (const r of routes) {
     const m = out.find((x) => key(x) === key(r));
     if (m) m.weight += r.weight;

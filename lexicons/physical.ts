@@ -9,9 +9,9 @@ import type { Lexicon } from '../src/format/types.ts';
 const ENERGY = { M: 1, L: 2, T: -2 };
 
 export const physical: Lexicon = {
-  format: 'ogmr-lexicon/0.5',
+  format: 'ogmr-lexicon/0.6',
   id: 'ogmr.physical',
-  version: '0.2.0',
+  version: '0.3.0',
   doc: 'Root lexicon of physical concepts: energy forms, bulk matter phases, field and carrier modifiers, and region shapes.',
   concepts: [
     { kind: 'quantity', name: 'heat', dim: ENERGY, algebra: 'additive', signed: true, vector: false, support: 'field', cost: 1e-3, doc: 'Thermal energy in J; negative = cooling.' },
@@ -27,8 +27,7 @@ export const physical: Lexicon = {
     { kind: 'substance', name: 'creature', measure: 'count', phase: 'entity', cost: 50, doc: 'Living beings, counted. Delivering it summons creatures where a world can; worlds locate and sense it to find creatures.' },
     {
       kind: 'modifier', name: 'gravity', algebra: 'offset', neutral: 0, bounds: [-2, 2], support: 'any', cost: 0.05,
-      doc: 'Offset to local gravity as a fraction of g: g_eff = g * (1 + value). Where a world cannot change gravity it is approximated by a push along gravity (against it for negative offsets).',
-      emulate: [{ to: 'kinetic', weight: 0.1, dir: [0, 0, 0, 1] }],
+      doc: 'Offset to local gravity as a fraction of g: g_eff = g * (1 + value).',
     },
     { kind: 'modifier', name: 'drag', algebra: 'offset', neutral: 0, bounds: [0, 5], support: 'any', cost: 0.02, doc: 'Extra linear damping per second.' },
     // Carrier modifiers: how a carrier moves and what a contact does to it. They are physics, so worlds

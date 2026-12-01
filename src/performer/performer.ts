@@ -44,7 +44,7 @@ export interface RunView {
   t: number;
   carriers: Array<{ id: number; spell: number; slot: number; pos: Vec3; vel: Vec3; radius: number; native: boolean; held: number }>;
   /** `parts`: the world concepts it delivers, each with its sign (-1: a negative amount, such as cooling) and share. */
-  emitters: Array<{ id: number; spell: number; slot: number; pos: Vec3; forward: Vec3; radius: number; coneCos: number; parts: Array<{ concept: ConceptRef; sign: number; share: number }>; rate: number; remaining: number; emulated: boolean }>;
+  emitters: Array<{ id: number; spell: number; slot: number; pos: Vec3; forward: Vec3; radius: number; coneCos: number; parts: Array<{ concept: ConceptRef; sign: number; share: number }>; rate: number; remaining: number }>;
   modifiers: Array<{ id: number; spell: number; slot: number; pos: Vec3; forward: Vec3; radius: number; coneCos: number; concept: ConceptRef; strength: number; remaining: number; endsAt: number }>;
   reacts: Array<{ id: number; spell: number; slot: number; pos: Vec3; forward: Vec3; radius: number; coneCos: number; trigger: ReactNode['trigger']; ready: number; remaining: number; endsAt: number }>;
   joins: Array<{ spell: number; pos: Vec3; held: number; arrivals: number }>;
@@ -65,8 +65,6 @@ export interface RunStats {
   maxCarriersAlive: number;
   modifiersApplied: number;
   modifiersRevoked: number;
-  /** Modifiers approximated by deliveries (R10) because the world cannot apply them. */
-  modifiersEmulated: number;
   adapterErrors: number;
   limitHits: number;
 }
@@ -144,13 +142,12 @@ interface Part {
   sign: number;
 }
 
-/** Where and how a delivery lands: an emit node, or the region of an emulated modifier. */
+/** Where and how an emit node's delivery lands. */
 interface Placement {
   radius: number;
   coneCos: number;
   falloff: number;
   dir: readonly [number, number, number];
-  bias?: Vec3;
   shape?: ShapeUse;
 }
 
@@ -158,8 +155,6 @@ interface EmitterInst {
   id: number;
   spell: number;
   slot: number;
-  /** An emulated modifier (R10) rather than an emit node. */
-  emulated: boolean;
   shape: Placement;
   src: FrameSrc;
   parts: Part[];
@@ -262,7 +257,6 @@ class Run implements MagicRun {
     maxCarriersAlive: 0,
     modifiersApplied: 0,
     modifiersRevoked: 0,
-    modifiersEmulated: 0,
     adapterErrors: 0,
     limitHits: 0,
   };
@@ -336,7 +330,7 @@ class Run implements MagicRun {
         const f = frameAt(em.src);
         return {
           id: em.id, spell: em.spell, slot: em.slot, pos: f.pos, forward: f.forward, radius: grownRadius(em, this.t), coneCos: em.shape.coneCos,
-          parts: em.parts.map((p) => ({ concept: p.target, sign: p.sign < 0 ? -1 : 1, share: p.frac })), rate: em.rate, remaining: em.remaining, emulated: em.emulated,
+          parts: em.parts.map((p) => ({ concept: p.target, sign: p.sign < 0 ? -1 : 1, share: p.frac })), rate: em.rate, remaining: em.remaining,
         };
       }),
       modifiers: this.modifiers.map((m) => ({
@@ -534,7 +528,7 @@ export class Performer {
       return run.ledger.dissipate('limit:processes', live);
     }
     run.emitters.push({
-      id: run.nextInstance++, spell: p.spell, slot: run.slotOf.get(node) ?? 0, emulated: false,
+      id: run.nextInstance++, spell: p.spell, slot: run.slotOf.get(node) ?? 0,
       shape: node, src: p.src, parts, remaining: live, rate: live / node.duration, born: run.t, duration: node.duration, growth: node.growth,
     });
   }
@@ -564,7 +558,6 @@ export class Performer {
       try {
         const rc = this.adapter.deliver({
           concept: part.target, amount, region, falloff: node.falloff, dir: node.dir, normal: frame.normal, source: run.source,
-          ...(node.bias ? { bias: node.bias } : {}),
         });
         absorbed = clamp(finiteOr(rc?.absorbed, 0), 0, Math.abs(amount));
       } catch {
@@ -608,10 +601,6 @@ export class Performer {
       run.ledger.dissipate('unsupported', eCh * (1 - res.efficiency));
       for (const r of res.routes) {
         const e = eCh * r.weight;
-        if (r.steps[0] === 'emulate') {
-          this.startEmulation(run, p, node, frame, ch, r, e, volume);
-          continue;
-        }
         const decl = this.reg.energetic(r.target);
         if (!decl || decl.kind !== 'modifier' || !this.adapter.applyModifier) {
           run.ledger.dissipate('unsupported', e);
@@ -645,43 +634,6 @@ export class Performer {
       }
     }
     run.ledger.dissipate('channel-sink', p.energy * (1 - wsum));
-  }
-
-  /**
-   * R10: a modifier this world cannot apply is approximated by continuous deliveries of a quantity.
-   * It spends the same essence at the same rate, over the same region and time, as the native
-   * modifier would. The signed strength flips the direction (vector quantities) or the amount.
-   */
-  private startEmulation(run: Run, p: Pending, node: ModifyNode, frame: Frame, ch: Channel, r: Route, e: number, volume: number): void {
-    const asked = this.reg.energetic(ch.concept);
-    const q = this.reg.energetic(r.target);
-    const strength = clamp(ch.value, -1, 1);
-    // The route carries r.weight of the essence, so it spends r.weight of the native rate: same duration.
-    const rate = r.weight * (asked?.kind === 'modifier' ? asked.cost : Number.NaN) * Math.abs(strength) * volume;
-    if (q?.kind !== 'quantity' || !r.dir || !(rate > 0)) return run.ledger.dissipate(rate > 0 ? 'unsupported' : 'unused', e);
-    if (this.processes(run) >= this.limits.maxProcesses) {
-      run.stats.limitHits++;
-      return run.ledger.dissipate('limit:processes', e);
-    }
-    const dur = Math.min(node.duration, e / rate);
-    const used = rate * dur;
-    run.ledger.dissipate('unused', e - used);
-    const s = (strength < 0 ? -1 : 1) * r.sign;
-    const flip = q.vector ? s : 1;
-    const down = norm(run.flatV(this.gravity), ZERO);
-    const shape: Placement = {
-      radius: node.radius, coneCos: node.coneCos, falloff: 0, ...(node.shape ? { shape: node.shape } : {}),
-      dir: [flip * r.dir[0], flip * r.dir[1], flip * r.dir[2]],
-      bias: scale(down, flip * r.dir[3]),
-    };
-    const parts: Part[] = [{ target: r.target, frac: 1, sign: q.vector ? 1 : s }];
-    const snap: Frame = { ...frame };
-    run.stats.modifiersEmulated++;
-    const id = run.nextInstance++;
-    const slot = run.slotOf.get(node) ?? 0;
-    this.emit(run, { type: 'modifier-apply', spell: p.spell, slot, id, pos: frame.pos, energy: used, detail: `emulated ${ch.concept} via ${r.target}` });
-    if (dur <= INSTANT) return this.deliver(run, shape, parts, used, snap);
-    run.emitters.push({ id, spell: p.spell, slot, emulated: true, shape, src: { frame: snap }, parts, remaining: used, rate: used / dur, born: run.t, duration: dur, growth: 1 });
   }
 
   private revoke(run: Run, m: ModifierInst): void {

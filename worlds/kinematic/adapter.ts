@@ -1,24 +1,33 @@
-/** Thin OGMR adapter for the kinematic 3D scene. It grounds kinetic energy only; everything else degrades. */
+/** Thin OGMR adapter for the kinematic 3D scene. It grounds kinetic energy and changes gravity locally; everything else degrades. */
 import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
-import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
 import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
 import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 import type { KinematicWorld, Point } from './world.ts';
 
 const KINETIC = 'ogmr.physical:kinetic';
+const GRAVITY = 'ogmr.physical:gravity';
 
 export class KinematicAdapter implements Adapter {
   readonly carriers: PhysicalCarriers;
   private readonly world: KinematicWorld;
+  /** Gravity fields: within each region, gravity is g * (1 + value), the offsets adding up. */
+  private readonly fields = new Map<number, { region: Region; value: number }>();
+  private nextField = 1;
   constructor(world: KinematicWorld) {
     this.world = world;
+    world.gravityAt = (p) => {
+      let s = 1;
+      for (const f of this.fields.values()) if (shapeDistance(f.region, p.pos, p.r) >= 0) s += f.value;
+      return s;
+    };
     // Carriers move with the root lexicon's kit (gravity, thrust, bounce, pierce, homing, ...).
     this.carriers = new PhysicalCarriers({ dims: 3, gravity: [0, 0, -world.g], probe: (a, b, r, src, ig) => this.probe(a, b, r, src, ig), locate: (q) => this.locate(q) });
   }
 
   capabilities(): WorldCapabilities {
-    return { name: 'kinematic3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g], groundings: [{ concept: KINETIC, fidelity: 'native' }], senses: [KINETIC], carrierModifiers: this.carriers.concepts, shapes: PHYSICAL_SHAPES };
+    return { name: 'kinematic3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g], groundings: [{ concept: KINETIC, fidelity: 'native' }, { concept: GRAVITY, fidelity: 'native' }], senses: [KINETIC], carrierModifiers: this.carriers.concepts, shapes: PHYSICAL_SHAPES };
   }
 
   private inRegion(d: { region: Delivery['region'] }, falloff: number): Array<{ p: Point; w: number }> {
@@ -35,13 +44,24 @@ export class KinematicAdapter implements Adapter {
     ts.forEach(({ p }, i) => {
       // The energy adds to the (signed) kinetic energy of the motion along `dir`, so many small
       // deliveries add up to the same speed as one large one (continuous pushes do not depend on dt).
-      const dir = directionAt(d.region, p.pos, d.dir, d.normal, d.bias);
+      const dir = directionAt(d.region, p.pos, d.dir, d.normal);
       const along = p.vel[0] * dir[0] + p.vel[1] * dir[1] + p.vel[2] * dir[2];
       const q = along * Math.abs(along) + (2 * shares[i]!) / p.m;
       const dv = Math.sign(q) * Math.sqrt(Math.abs(q)) - along;
       for (let k = 0; k < 3; k++) p.vel[k]! += dir[k]! * dv;
     });
     return { absorbed: ts.length ? Math.abs(d.amount) : 0 };
+  }
+
+  applyModifier(m: ModifierApplication): number | null {
+    if (m.concept !== GRAVITY) return null;
+    const id = this.nextField++;
+    this.fields.set(id, { region: m.region, value: m.value });
+    return id;
+  }
+
+  revokeModifier(h: number): void {
+    this.fields.delete(h);
   }
 
   sense(q: SenseQuery): number {

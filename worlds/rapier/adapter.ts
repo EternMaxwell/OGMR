@@ -69,7 +69,7 @@ export class RapierAdapter implements Adapter {
       const shares = distribute(E, ts.map((t) => t.w));
       ts.forEach(({ b, p }, i) => {
         // Add the energy to the kinetic energy of the motion along the direction field.
-        const dir = directionAt(d.region, p, d.dir, d.normal, d.bias);
+        const dir = directionAt(d.region, p, d.dir, d.normal);
         const m = b.rb.mass();
         const v = this.world.vel(b);
         const along = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];

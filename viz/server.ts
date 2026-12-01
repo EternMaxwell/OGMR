@@ -55,7 +55,7 @@ function summary(t: Trace): unknown {
   for (const f of t.frames) {
     for (const em of f.view.emitters) {
       let a = areas.get(`e${em.id}`);
-      if (!a) areas.set(`e${em.id}`, (a = { kind: em.emulated ? 'emulated' : 'emitter', pos: em.pos, forward: em.forward, radius: em.radius, coneCos: em.coneCos, concept: em.parts[0]?.concept, sign: em.parts[0]?.sign ?? 1, path: [] }));
+      if (!a) areas.set(`e${em.id}`, (a = { kind: 'emitter', pos: em.pos, forward: em.forward, radius: em.radius, coneCos: em.coneCos, concept: em.parts[0]?.concept, sign: em.parts[0]?.sign ?? 1, path: [] }));
       // An area that follows a carrier sweeps a path: keep where it was, at its largest radius.
       a.radius = Math.max(a.radius as number, em.radius);
       a.pos = em.pos;

@@ -2,7 +2,7 @@
  "about": "Performer runs against the reference adapter (§9, Appendix B): ledger, stats, the full event list and the adapter call log",
  "formats": {
   "magic": "ogmr/0.7",
-  "lexicon": "ogmr-lexicon/0.5",
+  "lexicon": "ogmr-lexicon/0.6",
   "bridge": "ogmr-bridge/0.1",
   "tensor": "ogmr-tensor/0.7",
   "tokens": "ogmr-tokens/0.6"
@@ -25,7 +25,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -217,7 +217,6 @@
      "maxCarriersAlive": 12,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -1591,7 +1590,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -1692,7 +1691,6 @@
      "maxCarriersAlive": 0,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -1924,7 +1922,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -2023,7 +2021,6 @@
      "maxCarriersAlive": 0,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -2875,7 +2872,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -2974,7 +2971,6 @@
      "maxCarriersAlive": 0,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -6006,7 +6002,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -6156,7 +6152,6 @@
      "maxCarriersAlive": 1,
      "modifiersApplied": 1,
      "modifiersRevoked": 1,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -6355,7 +6350,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      0.5,
@@ -6522,7 +6517,6 @@
      "maxCarriersAlive": 2,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -6839,7 +6833,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      0.5,
@@ -7006,7 +7000,6 @@
      "maxCarriersAlive": 2,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -7323,8 +7316,8 @@
     "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "pins": {
-     "demo.frostfire": "e53f73ddd1aedea00a1c022270c4f80248ab5ea32c6adc1f4bae658d796dd82e",
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "demo.frostfire": "5d0ac30479a5f7d8e5cbd96ebf23dfc0d1033ee621c9d631412c9c2c6ad30581",
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -7419,7 +7412,6 @@
      "maxCarriersAlive": 0,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -7475,7 +7467,7 @@
     "format": "ogmr/0.7",
     "lexicon": "demo.voxel",
     "pins": {
-     "demo.voxel": "2141b952e9113ac65e3ea1a20178d137301dd0645296e7f2e1fae22a7bab14eb"
+     "demo.voxel": "112b6288cdb62104b8c924f03e4b32daa0c606b55cd93c87adcd7a5e35d0b7df"
     },
     "entry": [
      1
@@ -7596,7 +7588,6 @@
      "maxCarriersAlive": 1,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -7762,8 +7753,8 @@
     "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "pins": {
-     "demo.frostfire": "e53f73ddd1aedea00a1c022270c4f80248ab5ea32c6adc1f4bae658d796dd82e",
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "demo.frostfire": "5d0ac30479a5f7d8e5cbd96ebf23dfc0d1033ee621c9d631412c9c2c6ad30581",
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -7927,7 +7918,6 @@
      "maxCarriersAlive": 5,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -8659,7 +8649,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -8748,7 +8738,6 @@
      "maxCarriersAlive": 0,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -8804,7 +8793,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -8943,7 +8932,6 @@
      "maxCarriersAlive": 1,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -9045,7 +9033,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -9179,7 +9167,6 @@
      "maxCarriersAlive": 1,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -9294,7 +9281,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -9418,7 +9405,6 @@
      "maxCarriersAlive": 1,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -9560,7 +9546,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -9678,7 +9664,6 @@
      "maxCarriersAlive": 1,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -9820,7 +9805,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -9958,7 +9943,6 @@
      "maxCarriersAlive": 1,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -10100,7 +10084,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -10181,7 +10165,6 @@
      "maxCarriersAlive": 0,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -10573,7 +10556,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -10736,7 +10719,6 @@
      "maxCarriersAlive": 1,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },
@@ -10907,7 +10889,7 @@
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
     },
     "entry": [
      1
@@ -11021,7 +11003,6 @@
      "maxCarriersAlive": 1,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
      "adapterErrors": 0,
      "limitHits": 0
     },

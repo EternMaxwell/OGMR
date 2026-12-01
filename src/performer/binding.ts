@@ -1,6 +1,7 @@
 /**
  * Capability negotiation: resolve every concept a magic uses against what the Adapter grounds.
- * The result is an inspectable, deterministic binding plan.
+ * The result is an inspectable, deterministic binding plan. How closely a world realises what it
+ * grounds is the adapter's choice; the plan only repeats what the adapter says about it.
  */
 import type { LexiconRegistry } from '../format/lexicon.ts';
 import { resolveDelivery, resolveSensing, type Resolution, type SenseRoute } from '../format/resolve.ts';
@@ -9,9 +10,11 @@ import type { WorldCapabilities } from './port.ts';
 
 export interface PlanEntry {
   concept: ConceptRef;
-  mode: 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines' | 'emulate' | 'partial' | 'dissipate';
+  mode: 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines' | 'partial' | 'dissipate';
   efficiency: number;
   targets: string[];
+  /** Targets the adapter says it only approximates (its grounding's `fidelity: 'approx'`). */
+  approx?: ConceptRef[];
   /** Present for carrier modifiers, which resolve against the world's carrier-modifier groundings. */
   use?: 'carrier';
 }
@@ -27,13 +30,13 @@ export class BindingPlan {
   private readonly reg: LexiconRegistry;
   private readonly grounded: ConceptRef[];
   private readonly sensed: ConceptRef[];
-  private readonly gravity: readonly [number, number, number];
+  private readonly approx: ReadonlySet<ConceptRef>;
 
   constructor(reg: LexiconRegistry, caps: WorldCapabilities) {
     this.reg = reg;
     this.grounded = caps.groundings.map((g) => g.concept).filter((c) => reg.energetic(c) !== undefined);
     this.sensed = caps.senses.filter((c) => reg.kindOf(c) === 'quantity' || reg.kindOf(c) === 'substance');
-    this.gravity = caps.gravity.every(Number.isFinite) ? caps.gravity : [0, 0, 0];
+    this.approx = new Set(caps.groundings.filter((g) => g.fidelity === 'approx').map((g) => g.concept));
     this.carrierGrounded = (caps.carrierModifiers ?? []).filter((c) => reg.kindOf(c) === 'modifier');
     this.shaped = new Set((caps.shapes ?? []).filter((c) => reg.kindOf(c) === 'shape'));
   }
@@ -45,7 +48,7 @@ export class BindingPlan {
     return k;
   }
 
-  /** Carrier modifiers resolve against the world's carrier-modifier groundings (no emulation). */
+  /** Carrier modifiers resolve against the world's carrier-modifier groundings. */
   carrierRoute(concept: ConceptRef): Resolution {
     let r = this.carrier.get(concept);
     if (!r) {
@@ -58,7 +61,7 @@ export class BindingPlan {
   route(concept: ConceptRef): Resolution {
     let r = this.delivery.get(concept);
     if (!r) {
-      r = resolveDelivery(this.reg, concept, this.grounded, { emulate: { gravity: this.gravity } });
+      r = resolveDelivery(this.reg, concept, this.grounded);
       this.delivery.set(concept, r);
     }
     return r;
@@ -87,14 +90,18 @@ export class BindingPlan {
       const first = r.routes[0]?.steps[0];
       const mode: PlanEntry['mode'] =
         r.routes.length === 0 ? 'dissipate' : r.efficiency < 1 - 1e-9 && r.routes.every((x) => x.steps[0] === 'native') ? 'partial' : (first ?? 'dissipate');
-      return { concept: r.concept, mode, efficiency: r.efficiency, targets: r.routes.map((x) => `${x.sign < 0 ? '-' : ''}${x.target}×${+x.weight.toFixed(4)}`), ...(use ? { use } : {}) };
+      const approx = use ? [] : r.routes.map((x) => x.target).filter((t) => this.approx.has(t));
+      return {
+        concept: r.concept, mode, efficiency: r.efficiency, targets: r.routes.map((x) => `${x.sign < 0 ? '-' : ''}${x.target}×${+x.weight.toFixed(4)}`),
+        ...(approx.length ? { approx } : {}), ...(use ? { use } : {}),
+      };
     };
     return [...[...this.delivery.values()].map((r) => entry(r)), ...[...this.carrier.values()].map((r) => entry(r, 'carrier'))];
   }
 
   /** Human-readable degradation report. */
   report(): string[] {
-    const lines = this.entries().map((e) => `${e.concept} -> ${e.mode}${e.targets.length ? ` [${e.targets.join(', ')}]` : ''} (eff ${e.efficiency.toFixed(3)})`);
+    const lines = this.entries().map((e) => `${e.concept} -> ${e.mode}${e.targets.length ? ` [${e.targets.join(', ')}]` : ''} (eff ${e.efficiency.toFixed(3)})${e.approx ? `, approximated by the world: ${e.approx.join(', ')}` : ''}`);
     for (const [c, k] of this.shapes) lines.push(`shape ${c} -> ${k ? 'native' : 'sphere'}`);
     for (const [c, s] of this.sensing) lines.push(`sense ${c} -> ${s ? s.terms.map((t) => `${t.target} ×${+t.factor.toFixed(4)}`).join(' + ') : 'insensible'}`);
     return lines;

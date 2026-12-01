@@ -24,7 +24,7 @@ const cast = { origin: [0, 0, 0.3] as [number, number, number], forward: [1, 0, 
 
 describe('shapes are concepts a lexicon declares', () => {
   it('a lexicon declares a shape with bounded parameters, and nothing more', () => {
-    const lex = (shape: Record<string, unknown>): Lexicon => ({ format: 'ogmr-lexicon/0.5', id: 'demo.shapes', version: '1', extends: ['ogmr.physical'], concepts: [shape as never] });
+    const lex = (shape: Record<string, unknown>): Lexicon => ({ format: 'ogmr-lexicon/0.6', id: 'demo.shapes', version: '1', extends: ['ogmr.physical'], concepts: [shape as never] });
     const fresh = () => new LexiconRegistry().add(physical);
     assert.doesNotThrow(() => fresh().add(lex({ kind: 'shape', name: 'spiral', params: { turns: { min: 0.5, max: 8, default: 2 } } })));
     assert.throws(() => fresh().add(lex({ kind: 'shape', name: 'spiral', cost: 1 })), /unknown field 'cost'/, 'a shape carries no energy');

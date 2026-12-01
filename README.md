@@ -21,7 +21,9 @@ OGMR ships exactly two things:
 2. **One target-independent `Performer`.** It runs any magic against any world through a small
    `Adapter` port.
 
-A host game or simulation writes only an Adapter.
+A host game or simulation writes only an Adapter. The format organises, structures and limits how
+spells and magic are formed, so they share one view; it does not promise that a spell behaves the same
+in every world. How closely a world realises a spell is its adapter's choice.
 
 The core is concept-free: it fixes the grammar of concepts, not a dictionary of them. It stays thin:
 the format fixes how energy flows through spells and wiring and when things happen, and everything
@@ -33,7 +35,7 @@ Design records:
 - [docs/design/0001-foundations.md](docs/design/0001-foundations.md): the core design, the decisions
   behind it and the Phase 1 results.
 - [docs/design/0002-phase-2.md](docs/design/0002-phase-2.md): continuous event edges, macros,
-  modifier emulation and a world built on a real physics engine.
+  modifier emulation (retired in 0011) and a world built on a real physics engine.
 - [docs/design/0003-phase-3.md](docs/design/0003-phase-3.md): concept tokens that transfer across
   lexicons, and the normative specification.
 - [docs/design/0004-phase-4.md](docs/design/0004-phase-4.md): carriers that bounce, pierce, steer
@@ -56,6 +58,10 @@ Design records:
   goals. Carrier physics became concepts that worlds realise, and shapes became concepts that
   lexicons declare. Randomness is a concept too, and the format keeps only grammar (`ogmr/0.7`). It
   ends with everything that is still open.
+- [docs/design/0011-adapters-decide.md](docs/design/0011-adapters-decide.md): the cross-world
+  machinery reviewed the same way. Resolution only reroutes energy along declared relations; modifier
+  emulation is gone, and how closely a world realises a concept is its adapter's choice
+  (`ogmr-lexicon/0.6`).
 
 The normative specification is [spec/ogmr.md](spec/ogmr.md), with JSON Schemas in `spec/schemas/`
 and conformance test vectors in `spec/vectors/`.

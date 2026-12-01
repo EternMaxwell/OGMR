@@ -40,7 +40,7 @@ const LEXICON_KEYS = new Set(['format', 'id', 'version', 'extends', 'doc', 'conc
 const BASE_KEYS = ['kind', 'name', 'doc', 'refines', 'degrade'];
 const CONCEPT_KEYS: Record<string, Set<string>> = {
   quantity: new Set([...BASE_KEYS, 'dim', 'algebra', 'bounds', 'signed', 'vector', 'support', 'decay', 'cost']),
-  modifier: new Set([...BASE_KEYS, 'algebra', 'neutral', 'bounds', 'support', 'cost', 'emulate']),
+  modifier: new Set([...BASE_KEYS, 'algebra', 'neutral', 'bounds', 'support', 'cost']),
   substance: new Set([...BASE_KEYS, 'measure', 'phase', 'cost']),
   predicate: new Set(['kind', 'name', 'doc', 'of', 'threshold', 'above']),
   shape: new Set(['kind', 'name', 'doc', 'params']),
@@ -206,7 +206,6 @@ function normalizeLexicon(lex: Lexicon): Lexicon {
         ...c,
         ...(c.refines ? { refines: { parent: q(c.refines.parent), sign: c.refines.sign ?? 1 } } : {}),
         ...(c.degrade ? { degrade: c.degrade.map((d) => ({ to: q(d.to), weight: d.weight, sign: d.sign ?? 1 })) } : {}),
-        ...(c.kind === 'modifier' && c.emulate ? { emulate: c.emulate.map((e) => ({ to: q(e.to), weight: e.weight, sign: e.sign ?? 1, dir: [...e.dir] })) } : {}),
       } as ConceptDecl;
     }),
     ...(lex.macros?.length
@@ -249,7 +248,6 @@ export function validateLexicon(input: unknown, registry: LexiconRegistry): stri
     if (c.kind === 'shape' && isObj(c.params)) rel(Object.values(c.params), new Set(['min', 'max', 'default', 'doc']), 'parameter');
     if (c.refines !== undefined) rel(c.refines, new Set(['parent', 'sign']), 'refines');
     if (c.degrade !== undefined) rel(c.degrade, new Set(['to', 'weight', 'sign']), 'degrade');
-    if (c.emulate !== undefined) rel(c.emulate, new Set(['to', 'weight', 'sign', 'dir']), 'emulate');
   }
   for (const m of Array.isArray(lex.macros) ? (lex.macros as unknown[]) : []) {
     if (!isObj(m)) continue;
@@ -328,24 +326,6 @@ export function validateLexicon(input: unknown, registry: LexiconRegistry): stri
         errs.push(`${at}: modifiers need bounds [lo, hi] containing a finite neutral value`);
       else if (c.algebra === 'multiplicative' && (b[0] <= 0 || c.neutral <= 0)) errs.push(`${at}: multiplicative modifiers need positive bounds and neutral`);
       if (!['field', 'entity', 'any'].includes(c.support)) errs.push(`${at}: support must be field|entity|any`);
-      if (c.emulate !== undefined) {
-        // R10: emulation targets are vector or signed quantities, in budget terms.
-        if (!Array.isArray(c.emulate)) errs.push(`${at}: emulate must be an array`);
-        else {
-          let total = 0;
-          for (const e of c.emulate) {
-            const t = isObj(e) && typeof e.to === 'string' ? lookup(e.to) : undefined;
-            const q = t?.decl.kind === 'quantity' ? t.decl : undefined;
-            if (!q || !(q.vector || q.signed)) errs.push(`${at}: emulate target ${JSON.stringify((e as { to?: unknown })?.to)} must be a visible vector or signed quantity (R10)`);
-            if (!finite(e.weight) || e.weight < 0 || e.weight > 1) errs.push(`${at}: emulate weight must be in [0, 1]`);
-            else total += e.weight;
-            if (e.sign !== undefined && e.sign !== 1 && e.sign !== -1) errs.push(`${at}: emulate sign must be 1 or -1`);
-            if (!Array.isArray(e.dir) || e.dir.length !== 4 || e.dir.some((x) => !finite(x) || x < -1 || x > 1))
-              errs.push(`${at}: emulate dir must be [radial, forward, vortex, down], each in [-1, 1]`);
-          }
-          if (total > 1 + 1e-9) errs.push(`${at}: emulate weights sum to ${total} > 1 (relations may never create energy)`);
-        }
-      }
     } else if (c.kind === 'substance') {
       if (!['mass', 'volume', 'count'].includes(c.measure)) errs.push(`${at}: measure must be mass|volume|count`);
       if (typeof c.phase !== 'string' || !NAME_RE.test(c.phase)) errs.push(`${at}: phase must be a label matching ${NAME_RE}`);

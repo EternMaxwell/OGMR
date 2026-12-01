@@ -141,63 +141,44 @@ describe('Performer: timed phases, reversible modifiers, cancellation', () => {
   });
 });
 
-describe('Performer: modifier emulation (R10) where a world cannot apply a modifier', () => {
-  it('plans gravity as native, emulated or dissipated depending on the world', () => {
-    const mode = (s: { adapter: Adapter }) => {
-      const p = new Performer({ registry: reg, adapter: s.adapter });
-      return Object.fromEntries(p.perform(phased, { ...cast, budget: 1 }).plan.entries().filter((e) => !e.use).map((e) => [e.concept, e]))[P('gravity')]!;
-    };
-    assert.equal(mode(rigidScene()).mode, 'native');
-    const k = mode(kinematicScene());
-    assert.equal(k.mode, 'emulate');
-    assert.deepEqual(k.targets, [`${P('kinetic')}×0.1`]);
-    // A top-down RPG has no gravity, so a push "along gravity" has no direction: dissipated, and reported.
-    assert.equal(mode(rpgScene()).mode, 'dissipate');
+describe("Performer: how closely a world realises a concept is the adapter's choice", () => {
+  const plan = (s: { adapter: Adapter }) => {
+    const p = new Performer({ registry: reg, adapter: s.adapter });
+    const run = p.perform(phased, { ...cast, budget: 1 });
+    return { entries: Object.fromEntries(run.plan.entries().filter((e) => !e.use).map((e) => [e.concept, e])), report: run.plan.report() };
+  };
+
+  it('a world realises gravity, or it does not; the Performer never imitates it', () => {
+    assert.equal(plan(rigidScene()).entries[P('gravity')]!.mode, 'native');
+    assert.equal(plan(kinematicScene()).entries[P('gravity')]!.mode, 'native', 'the kinematic adapter chose to change gravity locally');
+    // A top-down RPG has no gravity to change. Its energy dissipates, and the plan says so.
+    const rpg = plan(rpgScene());
+    assert.equal(rpg.entries[P('gravity')]!.mode, 'dissipate');
+    // The plan repeats what an adapter says about its own fidelity, and nothing more.
+    assert.deepEqual(rpg.entries[P('kinetic')]!.approx, [P('kinetic')]);
+    assert.ok(rpg.report.some((l) => l.startsWith(`${P('kinetic')} -> native`) && l.endsWith(`approximated by the world: ${P('kinetic')}`)), rpg.report.join('\n'));
+    assert.equal(plan(rigidScene()).entries[P('kinetic')]?.approx, undefined);
   });
 
-  it('kinematic3d: low gravity is approximated by an upward push that ends with the phase', () => {
+  it('kinematic3d: low gravity is a gravity field, applied and revoked like any modifier', () => {
     const s = kinematicScene();
-    const events: PerformerEvent[] = [];
-    const p = new Performer({ registry: reg, adapter: s.adapter, onEvent: (e) => events.push(e) });
+    const inside = s.world.add([12.6, 0, 5]);
+    const outside = s.world.add([30, 0, 5]);
+    const p = new Performer({ registry: reg, adapter: s.adapter });
     const run = p.perform(phased, { origin: [12.6, 0, 0.6], forward: [1, 0, 0], normal: [0, 0, 1], budget: 400 });
-    let lifted = 0;
-    let heightAt7 = Infinity;
+    let at = { inside: 0, outside: 0, g2: 0, g6: 0 };
     for (let t = 0; t < 9; t += 1 / 30) {
       p.tick(1 / 30);
       s.step(1 / 30);
-      const top = Math.max(...s.world.points.map((q) => q.pos[2]));
-      if (run.t < 4) lifted = Math.max(lifted, top);
-      if (Math.abs(run.t - 7) < 1 / 60) heightAt7 = top;
+      if (Math.abs(run.t - 0.8) < 1 / 60) at = { ...at, inside: inside.pos[2], outside: outside.pos[2] };
+      if (Math.abs(run.t - 2) < 1 / 60) at.g2 = s.world.gravityAt(s.world.points[0]!);
+      if (Math.abs(run.t - 6) < 1 / 60) at.g6 = s.world.gravityAt(s.world.points[0]!);
     }
-    assert.equal(run.stats.modifiersEmulated, 1);
-    assert.ok(lifted > 1, `points float up during the phase (max height ${lifted.toFixed(2)} m)`);
-    assert.ok(heightAt7 < 0.35, `and are back on the ground after it (${heightAt7.toFixed(2)} m)`);
-    assert.ok((run.ledger.delivered.get(P('kinetic')) ?? 0) > 0);
-    const apply = events.find((e) => e.type === 'modifier-apply')!;
-    assert.match(apply.detail!, /emulated ogmr\.physical:gravity via ogmr\.physical:kinetic/);
+    assert.ok(at.inside > 4.5 && at.outside < 2.5, `after 0.8 s: ${at.inside.toFixed(2)} m inside the field, ${at.outside.toFixed(2)} m outside`);
+    assert.ok(Math.abs(at.g2 - 0.1) < 1e-9 && at.g6 === 1, `gravity ${at.g2} during the phase, ${at.g6} after`);
+    assert.equal(run.stats.modifiersApplied, 1);
+    assert.equal(run.stats.modifiersRevoked, 1);
     assert.ok(run.done && run.maxImbalance < 1e-9);
-  });
-
-  it('an emulated modifier lasts as long as the native one would, and cancel stops it', () => {
-    const s = kinematicScene();
-    const events: PerformerEvent[] = [];
-    const p = new Performer({ registry: reg, adapter: s.adapter, onEvent: (e) => events.push(e) });
-    const run = p.perform(phased, { origin: [12.6, 0, 0.6], forward: [1, 0, 0], normal: [0, 0, 1], budget: 400 });
-    const kinetic = () => run.ledger.delivered.get(P('kinetic')) ?? 0;
-    drive(p, 3.9, 1 / 30, (dt) => s.step(dt));
-    const at39 = kinetic();
-    drive(p, 0.2, 1 / 30, (dt) => s.step(dt));
-    assert.ok(kinetic() > at39, 'still pushing just before 4 s');
-    const at41 = kinetic();
-    drive(p, 0.5, 1 / 30, (dt) => s.step(dt));
-    assert.equal(kinetic(), at41, 'stopped at 4 s (the phase emits nothing else before 5 s)');
-    const again = p.perform(phased, { origin: [12.6, 0, 0.6], forward: [1, 0, 0], normal: [0, 0, 1], budget: 400 });
-    drive(p, 1, 1 / 30, (dt) => s.step(dt));
-    p.cancel(again);
-    const before = again.ledger.totalDelivered;
-    drive(p, 1, 1 / 30, (dt) => s.step(dt));
-    assert.equal(again.ledger.totalDelivered, before);
-    assert.ok(again.cancelled && again.ledger.imbalance(again.held()) < 1e-9);
   });
 });
 

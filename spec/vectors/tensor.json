@@ -2,7 +2,7 @@
  "about": "TensorCodec with root ogmr.physical (§7): sizes, the empty spell (as [index, value] pairs that differ from 0), each fixture spell (pairs that differ from the empty spell), and decode(encode(s)) under each lexicon",
  "formats": {
   "magic": "ogmr/0.7",
-  "lexicon": "ogmr-lexicon/0.5",
+  "lexicon": "ogmr-lexicon/0.6",
   "bridge": "ogmr-bridge/0.1",
   "tensor": "ogmr-tensor/0.7",
   "tokens": "ogmr-tokens/0.6"
@@ -19,7 +19,7 @@
   "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
  },
  "root": "ogmr.physical",
- "rootHash": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09",
+ "rootHash": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e",
  "size": 8193,
  "slotSize": 390,
  "descriptorSize": 30,

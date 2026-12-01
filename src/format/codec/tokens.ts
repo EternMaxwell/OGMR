@@ -53,7 +53,7 @@ const TOK_WHEN = new Map<number, When>(Object.entries(WHEN_TOK).map(([w, t]): [n
 /**
  * Parameters quantise piecewise-linearly around their default: the default's unit position is pinned
  * to the nearest bin D, [0, d] maps onto bins 0..D and [d, 1] onto D..255. So the default (a zero yaw,
- * a neutral gravity scale) and both ends of every range survive a round trip exactly.
+ * a perContact of 1) and both ends of every range survive a round trip exactly.
  */
 function pin(name: ParamName): { d: number; D: number } {
   const d = toUnit(name, RANGES[name].def);
