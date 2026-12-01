@@ -1,8 +1,9 @@
 /**
  * Carriers. The Performer owns a carrier's energy and timing: its instances, its children, and what
  * each contact fires. How it moves and what a contact does to it is physics, so it is the world's:
- * carrier modifiers, concepts a lexicon declares, ask for it. Without native carriers a carrier
- * falls under the world's gravity and ends at its first contact. The root lexicon's motion (gravity,
+ * carrier modifiers, concepts a lexicon declares, ask for it. The Performer never moves a carrier:
+ * the reference world's own carriers fall under its gravity and end at their first contact, and a
+ * world that moves none lets carriers dissipate. The root lexicon's motion (gravity,
  * thrust, bounce, restitution, pierce, homing, recall, jitter) is realised here by the root's carrier
  * kit on the reference world, and by the Rapier world with its own physics.
  */
@@ -23,17 +24,15 @@ const P = (n: string) => `ogmr.physical:${n}`;
 const cast = { origin: [0, 0, 1] as [number, number, number], forward: [1, 0, 0] as [number, number, number], normal: [0, 0, 1] as [number, number, number], budget: 1000 };
 const burst = (when: SpellNode['when'], share = 0.5) => emit({ when, share, radius: 1, channels: [ch(P('kinetic'), 1)] });
 
-/** The reference world, optionally moving carriers with the root lexicon's kit. */
+/** The reference world, with its own carriers or moving them with the root lexicon's kit. */
 function world(opts: ReferenceOptions, kit?: CarrierKitOptions): { ad: ReferenceAdapter; adapter: Adapter; step: (dt: number) => void } {
   const ad = new ReferenceAdapter(opts);
-  if (!kit) return { ad, adapter: ad, step: () => {} };
-  const carriers = new PhysicalCarriers({ dims: 3, gravity: ad.capabilities().gravity, probe: (a, b, r, s, i) => ad.probe(a, b, r, s, i), locate: (q) => ad.locate(q) }, kit);
+  if (!kit) return { ad, adapter: ad, step: (dt) => ad.step(dt) };
+  const carriers = new PhysicalCarriers({ dims: 3, gravity: ad.gravity, probe: (a, b, r, s, i) => ad.probe(a, b, r, s, i), locate: (q) => ad.locate(q) }, kit);
   const adapter: Adapter = {
     capabilities: () => ({ ...ad.capabilities(), carrierModifiers: carriers.concepts }),
     deliver: (d) => ad.deliver(d),
     sense: (q) => ad.sense(q),
-    probe: (a, b, r, s, i) => ad.probe(a, b, r, s, i),
-    locate: (q) => ad.locate(q),
     applyModifier: (m) => ad.applyModifier(m),
     revokeModifier: (h) => ad.revokeModifier(h),
     launchCarrier: (l) => carriers.launch(l),
@@ -59,7 +58,26 @@ function fly(node: Partial<CarrierNode> & Pick<CarrierNode, 'children'>, opts: R
 const KIT: CarrierKitOptions = {};
 const level = motion.gravity(0);
 
-describe('a carrier the Performer moves (no native carriers)', () => {
+describe('the Performer never moves a carrier; the reference world moves its own', () => {
+  it('a world that moves no carriers: the carrier and all it carries dissipate, and the plan says so', () => {
+    const r = fly({ modifiers: [level], children: [burst('contact', 0.5), burst('end', 0.5)] }, { carriers: false });
+    assert.equal(r.run.stats.carriersSpawned, 0);
+    assert.equal(r.run.ledger.totalDelivered, 0);
+    assert.ok(Math.abs((r.run.ledger.dissipated.get('unsupported') ?? 0) - 1000) < 1e-9, 'everything the carrier held dissipates as unsupported');
+    assert.ok(r.run.plan.report().includes('carriers -> dissipate (the world moves none)'), r.run.plan.report().join('\n'));
+    assert.ok(!r.ad.log.some((c) => c.call === 'probe' || c.call === 'launch'), "nothing moves or probes on the carrier's behalf");
+    assert.ok(r.run.done && r.run.maxImbalance < 1e-9);
+  });
+
+  it('a world may refuse a carrier: its energy is unabsorbed', () => {
+    const ad = new ReferenceAdapter();
+    ad.launchCarrier = () => null;
+    const p = new Performer({ registry: reg, adapter: ad });
+    const run = p.perform(magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, children: [burst('end', 1)] }))]), cast);
+    p.tick(1 / 30);
+    assert.ok(Math.abs((run.ledger.dissipated.get('unabsorbed') ?? 0) - 0.98 * 1000) < 1e-9 && run.done);
+  });
+
   it('a contact child fires only on contact; an expire child only on expiry; end on either', () => {
     const hits = fly({ children: [burst('contact', 0.3), burst('expire', 0.3), burst('end', 0.3)] });
     assert.equal(hits.end?.detail, 'contact');
@@ -198,7 +216,6 @@ describe('the root lexicon\'s motion, realised by a world with its own physics (
       p.tick(1 / 30);
       s.step(1 / 30);
     }
-    assert.equal(events.find((e) => e.type === 'carrier-spawn')!.detail, 'native');
     assert.ok(events.filter((e) => e.type === 'carrier-contact' && e.detail === 'surface').length >= 2, 'bounced physically off the ground');
     assert.ok((run.ledger.delivered.get(P('drag')) ?? 0) > 0, 'drag realised on the projectile');
     assert.equal(s.world.projectiles.size, 0, 'released when it ended');
@@ -208,7 +225,7 @@ describe('the root lexicon\'s motion, realised by a world with its own physics (
     s.dispose?.();
   });
 
-  it('native carriers pierce crates and stop at the next one', () => {
+  it('Rapier carriers pierce crates and stop at the next one', () => {
     const s = rapierScene();
     const events: PerformerEvent[] = [];
     const p = new Performer({ registry: reg, adapter: s.adapter, onEvent: (e) => events.push(e) });

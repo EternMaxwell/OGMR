@@ -137,7 +137,7 @@ describe('staged scenes: the examples act on something', () => {
 });
 
 describe('fixes found by watching', () => {
-  it('a native carrier at rest waits for its lifetime: the delayed blast explodes in Rapier', () => {
+  it('a carrier at rest waits for its lifetime: the delayed blast explodes in Rapier', () => {
     const r = play(rapierScene(staged), use('delayed-blast'));
     assert.ok(r.events.some((e) => e.type === 'carrier-end' && e.detail === 'expire'));
     assert.ok(!r.run.ledger.dissipated.has('expire-missed'));

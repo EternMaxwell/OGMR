@@ -1,7 +1,7 @@
 /** Thin OGMR adapter for the 2D rigid-body world. */
 import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
-import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
-import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { PhysicalCarriers, type LocateQuery } from '../../lexicons/physical-carriers.ts';
 import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 import { SPECIFIC_HEAT, type Body, type RigidWorld } from './world.ts';
@@ -20,7 +20,7 @@ export class RigidAdapter implements Adapter {
 
   capabilities(): WorldCapabilities {
     return {
-      name: 'rigid2d', dims: 2, metersPerUnit: 1, gravity: [0, -this.world.g, 0],
+      name: 'rigid2d', dims: 2, metersPerUnit: 1, up: [0, 1, 0],
       groundings: [
         { concept: P('kinetic'), fidelity: 'native' }, { concept: P('cohesion'), fidelity: 'native' },
         { concept: P('heat'), fidelity: 'approx' }, { concept: P('solid'), fidelity: 'native' },

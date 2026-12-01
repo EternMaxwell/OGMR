@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { checkAdapter } from '../src/performer/conformance.ts';
+import { checkCarrierWorld, type CarrierWorld } from '../lexicons/physical-carriers.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { converge, firebolt, frostNova, frostVolley, phased, voxelBlast, ward } from '../fixtures/spells.ts';
 import { allScenes, kinematicScene, rapierScene, rigidScene, rpgScene, runMagic, sandScene, STONE, voxelScene } from '../worlds/scenes.ts';
@@ -12,6 +13,13 @@ const F = (n: string) => `demo.frostfire:${n}`;
 
 describe('adapters pass the conformance checks', () => {
   for (const s of allScenes()) it(s.name, () => assert.deepEqual(checkAdapter(s.adapter, reg, s.probe), []));
+});
+
+describe('worlds give the carrier kit what it needs (its own checks, outside the port)', () => {
+  for (const s of allScenes()) {
+    const w = s.adapter as Partial<CarrierWorld>;
+    if (w.probe) it(s.name, () => assert.deepEqual(checkCarrierWorld(w as CarrierWorld, s.probe, s.adapter.capabilities().senses), []));
+  }
 });
 
 describe('the SAME firebolt payload on the SAME Performer across six worlds', () => {

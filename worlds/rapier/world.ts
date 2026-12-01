@@ -144,7 +144,7 @@ export class RapierWorld {
     this.stale = true;
   }
 
-  // ---- projectiles (native carriers) ----------------------------------------------------
+  // ---- projectiles (carriers) -----------------------------------------------------------
 
   /**
    * A projectile is a real Rapier ball. Its collider meets only the ground, so it bounces with its

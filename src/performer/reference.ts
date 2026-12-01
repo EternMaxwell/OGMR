@@ -8,18 +8,76 @@
  *   order; senses kinetic and liquid.
  * - deliver() absorbs `absorb[concept]` (default 1) of |amount|, for any region; it never fails.
  * - sense() returns the constant `sensed`, or `subjectSensed[id]` when it targets one struck body.
+ * - Its carriers fly under its gravity and stop at their first contact (`ReferenceCarriers`). It
+ *   realises no carrier modifiers. With `carriers: false` it moves no carriers at all.
  * - probe() hits the wall plane x = `wallX` (from the low-x side) and the ground plane z = 0 (from
  *   above), when the probe sphere touches it; the earliest hit wins, and the reported point is on
  *   the plane (the contact point), with the plane's normal.
  * - Optional spherical `bodies`: probes report them as bodies (kind body, with id) and skip ignored
  *   ones; locate() finds the nearest for ogmr.physical:creature, and returns `sourcePos` for null.
+ *   probe() and locate() are the world's own: its carriers use probe(), and a carrier kit may use both.
  * - applyModifier() returns handles 1, 2, 3, ... and revokeModifier() accepts any handle.
- * Every call is recorded in `log`, so the call sequence itself can be compared.
+ * Every port call, and every probe, is recorded in `log`, so the call sequence itself can be compared.
  */
-import type { Adapter, Delivery, Hit, LocateQuery, ModifierApplication, ModifierHandle, Receipt, SenseQuery, WorldCapabilities } from './port.ts';
-import type { Vec3 } from '../util/vec.ts';
+import type { ConceptRef } from '../format/types.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, ModifierApplication, ModifierHandle, Receipt, Region, SenseQuery, WorldCapabilities } from './port.ts';
+import { len, sub, type Vec3 } from '../util/vec.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
+
+type Probe = (from: Vec3, to: Vec3, radius: number, source?: unknown, ignore?: readonly unknown[]) => Hit | null;
+
+/**
+ * The simplest carriers a world can have: each flies under a constant gravity and stops at its first
+ * contact. Each `step(dt)`: v += g dt, then the world probes from p to p + v dt; a hit stops the
+ * carrier at the hit's point and is reported once. The reference world uses them; so do test worlds
+ * that need carriers and nothing more.
+ */
+export class ReferenceCarriers {
+  private readonly live = new Map<CarrierHandle, { pos: Vec3; vel: Vec3; radius: number; ignore: readonly unknown[]; source: unknown; contacts: Hit[]; stopped: boolean }>();
+  private next = 1;
+  private readonly gravity: Vec3;
+  private readonly probe: Probe | null;
+
+  constructor(gravity: Vec3, probe: Probe | null) {
+    this.gravity = gravity;
+    this.probe = probe;
+  }
+
+  launch(l: CarrierLaunch): CarrierHandle {
+    const h = this.next++;
+    this.live.set(h, { pos: [...l.pos], vel: [...l.vel], radius: l.bodyRadius, ignore: [...l.ignore], source: l.source, contacts: [], stopped: false });
+    return h;
+  }
+
+  track(h: CarrierHandle): CarrierState | null {
+    const c = this.live.get(h);
+    if (!c) return null;
+    const contacts = c.contacts;
+    c.contacts = [];
+    return { pos: [...c.pos], vel: [...c.vel], contacts, stopped: c.stopped };
+  }
+
+  release(h: CarrierHandle): void {
+    this.live.delete(h);
+  }
+
+  step(dt: number): void {
+    const g = this.gravity;
+    for (const c of this.live.values()) {
+      if (c.stopped) continue;
+      const v1: Vec3 = [c.vel[0] + g[0] * dt, c.vel[1] + g[1] * dt, c.vel[2] + g[2] * dt];
+      const p1: Vec3 = [c.pos[0] + v1[0] * dt, c.pos[1] + v1[1] * dt, c.pos[2] + v1[2] * dt];
+      const hit = this.probe && len(sub(p1, c.pos)) > 1e-12 ? this.probe(c.pos, p1, c.radius, c.source, c.ignore) : null;
+      c.vel = v1;
+      if (hit) {
+        c.pos = [...hit.point];
+        c.contacts.push(hit);
+        c.stopped = true;
+      } else c.pos = p1;
+    }
+  }
+}
 
 export interface ReferenceOptions {
   wallX?: number;
@@ -31,6 +89,8 @@ export interface ReferenceOptions {
   subjectSensed?: Record<number, number>;
   /** Where the caster is (what locate returns for concept null). */
   sourcePos?: Vec3;
+  /** false: the world moves no carriers (it has no launchCarrier). Default true. */
+  carriers?: boolean;
 }
 
 export type ReferenceCall =
@@ -39,16 +99,23 @@ export type ReferenceCall =
   | { call: 'probe'; hit: boolean; kind?: string; id?: unknown }
   | { call: 'locate'; concept: string | null; found: boolean }
   | { call: 'apply'; concept: string; value: number; handle: number }
-  | { call: 'revoke'; handle: number };
+  | { call: 'revoke'; handle: number }
+  | { call: 'launch'; handle: number; pos: Vec3; vel: Vec3 }
+  | { call: 'release'; handle: number };
 
 export class ReferenceAdapter implements Adapter {
+  readonly gravity: Vec3 = [0, 0, -9.81];
   readonly wallX: number;
   readonly sensed: number;
   readonly absorb: Record<string, number>;
   readonly bodies: Array<{ id: number; center: Vec3; radius: number }>;
   readonly subjectSensed: Record<number, number>;
   readonly sourcePos: Vec3 | null;
+  readonly carriers: ReferenceCarriers | null;
   readonly log: ReferenceCall[] = [];
+  launchCarrier?: (l: CarrierLaunch) => CarrierHandle | null;
+  trackCarrier?: (h: CarrierHandle) => CarrierState | null;
+  releaseCarrier?: (h: CarrierHandle) => void;
   private nextHandle = 1;
 
   constructor(opts: ReferenceOptions = {}) {
@@ -58,11 +125,30 @@ export class ReferenceAdapter implements Adapter {
     this.bodies = opts.bodies ?? [];
     this.subjectSensed = opts.subjectSensed ?? {};
     this.sourcePos = opts.sourcePos ?? null;
+    const carriers = opts.carriers === false ? null : new ReferenceCarriers(this.gravity, (a, b, r, s, i) => this.probe(a, b, r, s, i));
+    this.carriers = carriers;
+    if (carriers) {
+      this.launchCarrier = (l) => {
+        const handle = carriers.launch(l);
+        this.log.push({ call: 'launch', handle, pos: [...l.pos], vel: [...l.vel] });
+        return handle;
+      };
+      this.trackCarrier = (h) => carriers.track(h);
+      this.releaseCarrier = (h) => {
+        carriers.release(h);
+        this.log.push({ call: 'release', handle: h });
+      };
+    }
+  }
+
+  /** Advance the world: move its carriers. */
+  step(dt: number): void {
+    this.carriers?.step(dt);
   }
 
   capabilities(): WorldCapabilities {
     return {
-      name: 'reference', dims: 3, metersPerUnit: 1, gravity: [0, 0, -9.81],
+      name: 'reference', dims: 3, metersPerUnit: 1,
       groundings: [P('heat'), P('kinetic'), P('cohesion'), P('gravity')].map((concept) => ({ concept, fidelity: 'native' as const })),
       senses: [P('kinetic'), P('liquid')],
     };
@@ -116,7 +202,7 @@ export class ReferenceAdapter implements Adapter {
   }
 
   /** Concept null: the caster (`sourcePos`). Creatures: the nearest body whose sphere reaches into the region. */
-  locate(q: LocateQuery): Vec3 | null {
+  locate(q: { concept: ConceptRef | null; region: Region; ignore?: readonly unknown[] }): Vec3 | null {
     let found: Vec3 | null = null;
     if (q.concept === null) found = this.sourcePos ? [...this.sourcePos] : null;
     else if (q.concept === P('creature')) {

@@ -5,8 +5,8 @@
  * physical -> voxel bridge. Probes report blocks as surfaces and mobs as bodies.
  */
 import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
-import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
-import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { PhysicalCarriers, type LocateQuery } from '../../lexicons/physical-carriers.ts';
 import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 import { AIR, WATER, type Mob, type VoxelWorld } from './world.ts';
@@ -27,7 +27,7 @@ export class VoxelAdapter implements Adapter {
 
   capabilities(): WorldCapabilities {
     return {
-      name: 'voxel3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g],
+      name: 'voxel3d', dims: 3, metersPerUnit: 1,
       groundings: [V('thermal'), V('force'), V('breakage'), V('lift')].map((concept) => ({ concept, fidelity: 'native' as const })),
       senses: [V('force'), V('thermal')],
       carrierModifiers: this.carriers.concepts,

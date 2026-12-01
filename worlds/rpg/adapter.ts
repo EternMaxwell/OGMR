@@ -1,7 +1,7 @@
 /** Thin OGMR adapter for the RPG grid world. */
 import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
-import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
-import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { PhysicalCarriers, type LocateQuery } from '../../lexicons/physical-carriers.ts';
 import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import { norm, sub, type Vec3 } from '../../src/util/vec.ts';
 import { clamp } from '../../src/util/math.ts';
@@ -24,7 +24,7 @@ export class RpgAdapter implements Adapter {
 
   capabilities(): WorldCapabilities {
     return {
-      name: 'rpg-grid', dims: 2, metersPerUnit: TILE, gravity: [0, 0, 0],
+      name: 'rpg-grid', dims: 2, metersPerUnit: TILE,
       groundings: [
         { concept: F('burn'), fidelity: 'native' }, { concept: F('frost'), fidelity: 'native' },
         { concept: F('vigor'), fidelity: 'native' }, { concept: F('fear'), fidelity: 'native' },

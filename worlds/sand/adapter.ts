@@ -22,7 +22,7 @@ export class SandAdapter implements Adapter {
 
   capabilities(): WorldCapabilities {
     return {
-      name: 'falling-sand', dims: 2, metersPerUnit: CELL, gravity: [0, -9.81, 0],
+      name: 'falling-sand', dims: 2, metersPerUnit: CELL, up: [0, 1, 0],
       groundings: [
         { concept: P('heat'), fidelity: 'native' }, { concept: P('kinetic'), fidelity: 'native' },
         { concept: P('cohesion'), fidelity: 'native' }, { concept: P('solid'), fidelity: 'native' },

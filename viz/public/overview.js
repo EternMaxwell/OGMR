@@ -130,9 +130,7 @@ function paintCell(cv, cell, s, W = 340) {
       tr.pts.forEach((q, k) => { const [x, yy] = g.px(q); k ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); });
       ctx.strokeStyle = alpha(hex(conceptColor(tr.payload)), 0.85);
       ctx.lineWidth = 1.3;
-      if (tr.native) ctx.setLineDash([4, 2]);
       ctx.stroke();
-      ctx.setLineDash([]);
     }
     for (const e of s.events) {
       if (!e.pos) continue;

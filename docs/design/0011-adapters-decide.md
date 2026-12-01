@@ -74,6 +74,6 @@ gravity its resting bodies now stay down and falling ones fall slowly.
 - **Open:**
   - **The simulated carrier still falls under the world's gravity.** Flying straight would assume
     even less about a world. It would also change how every Performer-moved carrier in the tests
-    behaves.
+    behaves. *Answered by the user: the Performer moves no carriers at all (0012).*
   - **`fidelity` has only two values.** A finer statement, if a host needs one, would come from the
     adapter, not from the format.

@@ -88,7 +88,7 @@ function layout() {
   });
   $('legend').innerHTML = [
     ...trace.key.map(([c, n]) => `<span><i class="sw" style="background:${c}"></i>${n}</span>`),
-    '<span>◯ bounce</span><span>◇ pierce</span><span>✕ end on contact</span><span>○ expired</span><span>★ react fired</span><span>dashed trail: native carrier</span>',
+    '<span>◯ bounce</span><span>◇ pierce</span><span>✕ end on contact</span><span>○ expired</span><span>★ react fired</span>',
   ].join('');
 }
 
@@ -200,7 +200,7 @@ function info() {
     ...(r.adapterErrors ? [[`${r.adapterErrors} adapter errors`, 'bad']] : []),
     ...(r.limitHits ? [[`${r.limitHits} limit hits`, 'bad']] : []),
     ...(r.error ? [[r.error, 'bad']] : []),
-    [trace.nativeCarriers ? 'world moves carriers natively' : 'Performer moves carriers', ''],
+    ...(trace.carriers ? [] : [['the world moves no carriers', 'bad']]),
   ];
   $('badges').innerHTML = badges.map(([t, c]) => `<span class="badge ${c}">${t}</span>`).join('');
   $('tree').textContent = treeText(trace.magic);

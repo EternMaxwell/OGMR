@@ -1,7 +1,7 @@
 /** Thin OGMR adapter for the kinematic 3D scene. It grounds kinetic energy and changes gravity locally; everything else degrades. */
 import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
-import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
-import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { PhysicalCarriers, type LocateQuery } from '../../lexicons/physical-carriers.ts';
 import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 import type { KinematicWorld, Point } from './world.ts';
@@ -27,7 +27,7 @@ export class KinematicAdapter implements Adapter {
   }
 
   capabilities(): WorldCapabilities {
-    return { name: 'kinematic3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g], groundings: [{ concept: KINETIC, fidelity: 'native' }, { concept: GRAVITY, fidelity: 'native' }], senses: [KINETIC], carrierModifiers: this.carriers.concepts, shapes: PHYSICAL_SHAPES };
+    return { name: 'kinematic3d', dims: 3, metersPerUnit: 1, groundings: [{ concept: KINETIC, fidelity: 'native' }, { concept: GRAVITY, fidelity: 'native' }], senses: [KINETIC], carrierModifiers: this.carriers.concepts, shapes: PHYSICAL_SHAPES };
   }
 
   private inRegion(d: { region: Delivery['region'] }, falloff: number): Array<{ p: Point; w: number }> {

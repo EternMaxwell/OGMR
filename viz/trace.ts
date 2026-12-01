@@ -56,7 +56,8 @@ export interface Trace {
   cast: { origin: Vec3; forward: Vec3; budget: number };
   groundings: Array<{ concept: string; fidelity: string }>;
   carrierModifiers: string[];
-  nativeCarriers: boolean;
+  /** Does the world move carriers? Without, carriers dissipate. */
+  carriers: boolean;
   magic: Magic;
   /** Per-node presentation info for every spell slot that holds a node, keyed `spell:slot`. */
   nodes: Record<string, NodeInfo>;
@@ -146,7 +147,7 @@ export function record(scene: Scene, reg: LexiconRegistry, magic: unknown, opts:
     world: scene.name, dims: caps.dims, panels: look.panels, key: look.key,
     cast: { origin: cast.origin, forward: cast.forward, budget: cast.budget },
     groundings: caps.groundings.map((g) => ({ concept: g.concept, fidelity: g.fidelity })),
-    carrierModifiers: caps.carrierModifiers ?? [], nativeCarriers: typeof scene.adapter.launchCarrier === 'function',
+    carrierModifiers: caps.carrierModifiers ?? [], carriers: typeof scene.adapter.launchCarrier === 'function',
     magic: m, nodes: allNodes(m), frames, events,
     result: {
       done: run.done, cancelled: run.cancelled, t: run.t, imbalance: run.maxImbalance, delivered: run.ledger.totalDelivered,

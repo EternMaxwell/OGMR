@@ -1,7 +1,8 @@
 /**
  * The OGMR Performer: one target-independent runtime for every world.
- * It knows nothing about any engine or about what concepts *mean*; it routes energy through the
- * spell structure and talks to the world only through the Adapter port.
+ * It knows nothing about any engine or about what concepts *mean*. It is the adapter's caller: it
+ * routes energy through the spell structure and decides when and how to call the Adapter port.
+ * Everything that happens in the world, a carrier's motion included, is the adapter's.
  */
 import { canonicalizeMagic } from '../format/canonical.ts';
 import { MinHeap } from '../util/heap.ts';
@@ -42,7 +43,7 @@ export interface PerformerEvent {
  */
 export interface RunView {
   t: number;
-  carriers: Array<{ id: number; spell: number; slot: number; pos: Vec3; vel: Vec3; radius: number; native: boolean; held: number }>;
+  carriers: Array<{ id: number; spell: number; slot: number; pos: Vec3; vel: Vec3; radius: number; held: number }>;
   /** `parts`: the world concepts it delivers, each with its sign (-1: a negative amount, such as cooling) and share. */
   emitters: Array<{ id: number; spell: number; slot: number; pos: Vec3; forward: Vec3; radius: number; coneCos: number; parts: Array<{ concept: ConceptRef; sign: number; share: number }>; rate: number; remaining: number }>;
   modifiers: Array<{ id: number; spell: number; slot: number; pos: Vec3; forward: Vec3; radius: number; coneCos: number; concept: ConceptRef; strength: number; remaining: number; endsAt: number }>;
@@ -117,12 +118,10 @@ interface CarrierInst {
   endChildren: HeldChild[];
   expireChildren: HeldChild[];
   contactChildren: HeldChild[];
-  /** Realised carrier modifiers (native carriers only): energy spent over the carrier's life. */
+  /** Realised carrier modifiers: energy spent over the carrier's life. */
   mods: Array<{ target: ConceptRef; energy: number; rate: number; sign: number }>;
-  /** Bodies this carrier will not strike: the one it was launched from, if any. */
-  ignore: unknown[];
-  /** Handle of a native carrier, or null when the Performer simulates it. */
-  native: CarrierHandle | null;
+  /** The world's handle for the carrier, or null once released. */
+  handle: CarrierHandle | null;
 }
 
 type FrameSrc = { frame: Frame } | { carrier: CarrierInst };
@@ -325,7 +324,7 @@ class Run implements MagicRun {
     const held = (c: CarrierInst): number => [...c.endChildren, ...c.expireChildren, ...c.contactChildren, ...c.mods].reduce((s, e) => s + e.energy, 0);
     return {
       t: this.t,
-      carriers: this.carriers.filter((c) => c.alive).map((c) => ({ id: c.id, spell: c.spell, slot: c.slot, pos: c.pos, vel: c.vel, radius: c.radius, native: c.native !== null, held: held(c) })),
+      carriers: this.carriers.filter((c) => c.alive).map((c) => ({ id: c.id, spell: c.spell, slot: c.slot, pos: c.pos, vel: c.vel, radius: c.radius, held: held(c) })),
       emitters: this.emitters.map((em) => {
         const f = frameAt(em.src);
         return {
@@ -355,7 +354,6 @@ export class Performer {
   private readonly runs: Run[] = [];
   private nextId = 1;
   private seq = 0;
-  private readonly gravity: Vec3;
 
   constructor(opts: PerformerOptions) {
     this.reg = opts.registry;
@@ -367,7 +365,6 @@ export class Performer {
       if (Number.isFinite(v) && v >= 0) l[k] = Math.min(v, DEFAULT_LIMITS[k]);
     this.limits = l;
     this.caps = this.adapter.capabilities();
-    this.gravity = isFiniteVec(this.caps.gravity) ? this.caps.gravity : ZERO;
   }
 
   get busy(): boolean {
@@ -385,7 +382,7 @@ export class Performer {
     let normal = norm(isFiniteVec(cast.normal) ? cast.normal : [0, 0, 1], perpendicular(forward));
     normal = norm(rejectFrom(normal, forward), perpendicular(forward));
     if (this.caps.dims === 2) forward = norm(rejectFrom(forward, normal), perpendicular(normal));
-    const plan = new BindingPlan(this.reg, this.caps).prepare(magic);
+    const plan = new BindingPlan(this.reg, this.caps, typeof this.adapter.launchCarrier === 'function').prepare(magic);
     const run = new Run(this.nextId++, magic, plan, budget, { ...cast, origin }, this.caps.dims, normal);
     const frame: Frame = { pos: origin, vel: ZERO, forward, normal };
     let used = 0;
@@ -672,15 +669,16 @@ export class Performer {
     const c = node.count;
     let f = rotate(norm(frame.forward), n, node.yaw);
     if (node.pitch !== 0) {
-      // Pitch turns toward "up": the frame normal in 3D; in 2D, against the world's in-plane gravity
-      // (a side view). A 2D world without in-plane gravity (a top-down map) has no up.
+      // Pitch turns toward "up": the frame normal in 3D; in 2D, the world's declared up (a side
+      // view). A 2D world that declares none (a top-down map) has no up.
       let up: Vec3 | null = null;
       if (this.caps.dims === 3) up = norm(rejectFrom(n, f), perpendicular(f));
       else {
-        const g = run.flatV(this.gravity);
-        if (len(g) > 1e-9) {
+        const declared = this.caps.up;
+        const u = run.flatV(declared && isFiniteVec(declared) ? declared : ZERO);
+        if (len(u) > 1e-9) {
           const side = cross(n, f);
-          up = norm(rejectFrom(scale(g, -1), f), dot(side, g) <= 0 ? side : scale(side, -1));
+          up = norm(rejectFrom(u, f), dot(side, u) >= 0 ? side : scale(side, -1));
         }
       }
       if (up) f = norm(add(scale(f, Math.cos(node.pitch)), scale(up, Math.sin(node.pitch))));
@@ -713,6 +711,9 @@ export class Performer {
   }
 
   private spawnCarriers(run: Run, p: Pending, node: CarrierNode, frame: Frame): void {
+    // Carriers move only in a world that moves them. Without one, nothing is carried: the carrier
+    // and everything it would carry dissipate, and the binding plan says so.
+    if (typeof this.adapter.launchCarrier !== 'function') return run.ledger.dissipate('unsupported', p.energy);
     const overhead = p.energy * CARRIER_OVERHEAD;
     run.ledger.dissipate('launch', overhead);
     const payload = p.energy - overhead;
@@ -730,12 +731,20 @@ export class Performer {
         return run.ledger.dissipate('limit:carriers', e);
       }
       const dir = dirs[i]!;
+      const pos = run.flatP(frame.pos);
+      const vel = run.flatV(scale(dir, node.speed));
+      // A carrier launched from a contact does not strike the body it was launched from again.
+      const ignore = frame.subject === undefined ? [] : [frame.subject];
+      const launched = this.launch(run, node, { pos, vel, forward: dir, normal: frame.normal, ignore }, e * modShare);
+      // A world may refuse a carrier, as it may absorb nothing of a delivery.
+      if (launched.handle === null) return run.ledger.dissipate('unabsorbed', e);
+      run.ledger.dissipate('unsupported', launched.unsupported);
       const c: CarrierInst = {
         id: run.nextInstance++,
         spell: p.spell,
         slot: run.slotOf.get(node) ?? 0,
-        pos: run.flatP(frame.pos),
-        vel: run.flatV(scale(dir, node.speed)),
+        pos,
+        vel,
         radius: node.bodyRadius,
         endAt: run.t + node.duration,
         alive: true,
@@ -745,12 +754,9 @@ export class Performer {
         endChildren: [],
         expireChildren: [],
         contactChildren: [],
-        mods: [],
-        // A carrier launched from a contact does not strike the body it was launched from again.
-        ignore: frame.subject === undefined ? [] : [frame.subject],
-        native: null,
+        mods: launched.mods,
+        handle: launched.handle,
       };
-      this.launchCarrier(run, c, node, e * modShare);
       const kids = e * (1 - modShare);
       for (const child of node.children) {
         const ec = kids * child.share;
@@ -763,18 +769,23 @@ export class Performer {
       run.carriers.push(c);
       run.stats.carriersSpawned++;
       run.ledger.dissipate('sink', kids * (1 - shareSum));
-      this.emit(run, { type: 'carrier-spawn', spell: p.spell, slot: c.slot, id: c.id, pos: c.pos, energy: e, detail: c.native !== null ? 'native' : undefined });
+      this.emit(run, { type: 'carrier-spawn', spell: p.spell, slot: c.slot, id: c.id, pos: c.pos, energy: e });
     });
     run.stats.maxCarriersAlive = Math.max(run.stats.maxCarriersAlive, run.carriers.filter((c) => c.alive).length);
   }
 
   /**
-   * Hand the carrier to the world when it moves carriers natively, and book its carrier modifiers.
-   * Carrier modifiers are realised only by native carriers, and only for concepts the world grounds
-   * as carrier modifiers; everything else dissipates as 'unsupported'.
+   * Hand one instance to the world, with the carrier modifiers it grounds. Returns the world's handle
+   * (null: refused), the modifiers the world realises with their energy, and the modifier energy
+   * nothing realises (no route to a carrier modifier the world grounds).
    */
-  private launchCarrier(run: Run, c: CarrierInst, node: CarrierNode, eMods: number): void {
-    const mods: Array<{ target: ConceptRef; energy: number; app: ModifierApplication }> = []; // app.strength carries the sign
+  private launch(
+    run: Run,
+    node: CarrierNode,
+    at: { pos: Vec3; vel: Vec3; forward: Vec3; normal: Vec3; ignore: unknown[] },
+    eMods: number,
+  ): { handle: CarrierHandle | null; mods: CarrierInst['mods']; unsupported: number } {
+    const routed: Array<{ target: ConceptRef; energy: number; app: ModifierApplication }> = []; // app.strength carries the sign
     const wsum = node.modifiers.reduce((a, x) => a + x.weight, 0);
     let unsupported = 0;
     for (const ch of node.modifiers) {
@@ -788,27 +799,21 @@ export class Performer {
           continue;
         }
         const strength = clamp(ch.value * r.sign, -1, 1);
-        const region: Region = { center: c.pos, radius: c.radius, coneCos: -1, forward: c.lastForward };
-        mods.push({ target: r.target, energy: em * r.weight, app: { concept: r.target, value: modifierValue(decl, strength), strength, region, source: run.source } });
+        const region: Region = { center: at.pos, radius: node.bodyRadius, coneCos: -1, forward: at.forward };
+        routed.push({ target: r.target, energy: em * r.weight, app: { concept: r.target, value: modifierValue(decl, strength), strength, region, source: run.source } });
       }
     }
-    if (this.adapter.launchCarrier) {
-      try {
-        c.native =
-          this.adapter.launchCarrier({
-            pos: c.pos, vel: c.vel, normal: c.normal, bodyRadius: c.radius, home: run.origin, ignore: [...c.ignore], modifiers: mods.map((m) => m.app), source: run.source,
-          }) ?? null;
-      } catch {
-        run.stats.adapterErrors++;
-        c.native = null;
-      }
+    let handle: CarrierHandle | null = null;
+    try {
+      handle =
+        this.adapter.launchCarrier!({
+          pos: at.pos, vel: at.vel, normal: at.normal, bodyRadius: node.bodyRadius, home: run.origin, ignore: [...at.ignore], modifiers: routed.map((m) => m.app), source: run.source,
+        }) ?? null;
+    } catch {
+      run.stats.adapterErrors++;
     }
-    const life = Math.max(c.endAt - run.t, INSTANT);
-    for (const m of mods) {
-      if (c.native === null) unsupported += m.energy;
-      else c.mods.push({ target: m.target, energy: m.energy, rate: m.energy / life, sign: m.app.strength });
-    }
-    run.ledger.dissipate('unsupported', unsupported);
+    const life = Math.max(node.duration, INSTANT);
+    return { handle, unsupported, mods: routed.map((m) => ({ target: m.target, energy: m.energy, rate: m.energy / life, sign: m.app.strength })) };
   }
 
   /** Fire every contact child's per-contact share in the contact frame. */
@@ -839,13 +844,13 @@ export class Performer {
   }
 
   private release(run: Run, c: CarrierInst): void {
-    if (c.native === null) return;
+    if (c.handle === null) return;
     try {
-      this.adapter.releaseCarrier?.(c.native);
+      this.adapter.releaseCarrier?.(c.handle);
     } catch {
       run.stats.adapterErrors++;
     }
-    c.native = null;
+    c.handle = null;
   }
 
   private validHit(h: Hit | null | undefined): h is Hit {
@@ -853,12 +858,10 @@ export class Performer {
   }
 
   private updateCarriers(run: Run, dt: number): void {
-    const g = run.flatV(this.gravity);
     for (const c of run.carriers) {
       if (!c.alive) continue;
-      if (c.native !== null) this.trackNative(run, c);
-      else this.simulateCarrier(run, c, dt, g);
-      // Carrier modifiers spend their energy over the carrier's life (native carriers only).
+      this.track(run, c);
+      // Carrier modifiers spend their energy over the carrier's life.
       if (c.alive)
         for (const m of c.mods) {
           const spend = Math.min(m.energy, m.rate * dt);
@@ -870,45 +873,14 @@ export class Performer {
   }
 
   /**
-   * A carrier the Performer moves itself, in a world without native carriers: it flies under the
-   * world's gravity and ends at its first contact. Everything else about motion (gravity scales,
-   * thrust, bounces, piercing, homing, ...) is physics: carrier modifiers ask a world for it, and only
-   * a world that moves carriers can give it.
+   * The world moves the carrier and decides what each contact does to it (it may bounce, pass
+   * through, or stop). Every reported contact fires the contact children; a carrier the world stopped
+   * ends by contact, at its last contact. When it expires is the Performer's: at its lifetime.
    */
-  private simulateCarrier(run: Run, c: CarrierInst, dt: number, g: Vec3): void {
-    const v1 = run.flatV(addScaled(c.vel, g, dt));
-    const p1 = run.flatP(addScaled(c.pos, v1, dt));
-    let hit: Hit | null = null;
-    if (len(sub(p1, c.pos)) > 1e-12) {
-      try {
-        const h = this.adapter.probe(c.pos, p1, c.radius, run.source, c.ignore);
-        hit = this.validHit(h) ? h : null;
-      } catch {
-        run.stats.adapterErrors++;
-      }
-    }
-    if (len(v1) > 1e-9) c.lastForward = norm(v1);
-    c.vel = v1;
-    if (!hit) c.pos = p1;
-    else {
-      const back = norm(hit.normal, scale(c.lastForward, -1));
-      c.pos = run.flatP(addScaled(hit.point, back, c.radius + 1e-3));
-      this.fireContact(run, c, { pos: c.pos, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal, ...(hit.id !== undefined ? { subject: hit.id } : {}) });
-      this.emit(run, { type: 'carrier-contact', spell: c.spell, slot: c.slot, id: c.id, pos: c.pos, detail: hit.kind ?? 'surface' });
-      return this.endCarrier(run, c, 'contact', hit.id);
-    }
-    if (run.t >= c.endAt - 1e-9) this.endCarrier(run, c, 'expire');
-  }
-
-  /**
-   * Native carriers: the world moves the carrier and decides what each contact does to it (it may
-   * bounce, pass through, or stop). Every reported contact fires the contact children; a carrier the
-   * world stopped ends by contact, at its last contact.
-   */
-  private trackNative(run: Run, c: CarrierInst): void {
+  private track(run: Run, c: CarrierInst): void {
     let state: CarrierState | null = null;
     try {
-      state = this.adapter.trackCarrier?.(c.native!) ?? null;
+      state = this.adapter.trackCarrier?.(c.handle!) ?? null;
     } catch {
       run.stats.adapterErrors++;
     }

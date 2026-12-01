@@ -36,7 +36,7 @@ export const WANDS: ExampleWand[] = [
   { id: 'accelerate', cards: ['accelerate', 'anti-gravity', 'arrow'], noita: ['Accelerating Shot', 'Anti-Gravity'], shows: 'speed growth and negative gravity in flight' },
   { id: 'trail', cards: ['fire-trail', 'speed-up', 'bubble'], noita: ['Fire Trail', 'Speed Up'], shows: 'a trail is a start child in the moving frame' },
   { id: 'crit-on-wet', cards: ['crit-on-wet', 'bolt'], noita: ['Critical On Wet (Water) Enemies'], shows: 'a contact react senses the struck target itself' },
-  { id: 'carrier-modifiers', cards: ['drag', 'wave', 'orb'], noita: ['Slithering Path', 'Decelerating Shot'], shows: 'carrier modifiers: realised by native-carrier worlds, reported elsewhere' },
+  { id: 'carrier-modifiers', cards: ['drag', 'wave', 'orb'], noita: ['Slithering Path', 'Decelerating Shot'], shows: 'carrier modifiers: realised where a world grounds them, reported elsewhere' },
   { id: 'echo', cards: ['bolt', 'echo'], spellsPerCast: 2, noita: ['Alpha'], shows: 'a copy card is resolved by the compiler; OGMR sees two bolts' },
   { id: 'black-hole', cards: ['black-hole'], noita: ['Black Hole'], shows: 'a slow carrier whose trail destroys what is ahead of it' },
   { id: 'expanding', cards: ['expanding-sphere'], noita: ['Expanding Sphere', 'Giga Black Hole'], shows: 'a growing area' },

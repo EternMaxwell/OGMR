@@ -1,10 +1,11 @@
 /**
- * Carrier kit for the `ogmr.physical` root lexicon: native carriers for any adapter, realising the
+ * Carrier kit for the `ogmr.physical` root lexicon: carriers for any adapter, realising the
  * root's carrier modifiers (gravity, drag, thrust, bounce, restitution, pierce, homing, recall,
  * jitter). Like the root lexicon it is a companion, not part of the OGMR core: the format and the
  * Performer know nothing about how carriers move. A world that has its own physics realises these
  * concepts itself (the Rapier world does); a world without any uses this kit, which moves carriers
- * with the world's own `probe` and `locate`.
+ * with the world's own `probe` and `locate`. These two are the kit's requirements on a world, not
+ * part of the Adapter port: `checkCarrierWorld` checks them.
  *
  * Usage, inside an adapter:
  *   readonly carriers = new PhysicalCarriers({ dims, gravity, probe: (...a) => this.probe(...a), locate: (q) => this.locate(q) });
@@ -13,7 +14,7 @@
  * and step the kit with the world: `carriers.step(dt)`.
  */
 import type { ConceptRef } from '../src/format/types.ts';
-import type { CarrierHandle, CarrierLaunch, CarrierState, Hit, LocateQuery, ModifierApplication } from '../src/performer/port.ts';
+import type { CarrierHandle, CarrierLaunch, CarrierState, Hit, ModifierApplication, Region } from '../src/performer/port.ts';
 import { clamp } from '../src/util/math.ts';
 import { Rng } from '../src/util/prng.ts';
 import { addScaled, cross, dot, isFiniteVec, len, norm, perpendicular, rejectFrom, rotate, scale, sub, type Vec3 } from '../src/util/vec.ts';
@@ -87,6 +88,16 @@ export function turnToward(vel: Vec3, pos: Vec3, target: Vec3, rate: number, dt:
   return flat(scale(norm(rotate(cur, axis, turn), cur), speed));
 }
 
+/** What the kit asks a world to locate: the nearest instance of a concept in a region, or (concept null) the caster. */
+export interface LocateQuery {
+  concept: ConceptRef | null;
+  region: Region;
+  source?: unknown;
+  /** Bodies to skip (already struck or pierced by this carrier). */
+  ignore?: readonly unknown[];
+}
+
+/** What the kit needs from a world: its gravity, a swept-sphere probe and, for homing, locate. */
 export interface CarrierWorld {
   dims: 2 | 3;
   /** World gravity, m/s^2. */
@@ -246,3 +257,35 @@ export const motion = {
   recall: (radPerSecond: number, weight = 0.01) => ({ concept: MOTION.recall, weight, value: clamp(radPerSecond / 6, -1, 1) }),
   jitter: (radPerSecond: number, weight = 0.01) => ({ concept: MOTION.jitter, weight, value: clamp(radPerSecond / 6, 0, 1) }),
 };
+
+/** Probe segments for `checkCarrierWorld`: one that should hit something, one that should not. */
+export interface CarrierWorldProbe {
+  region: Region;
+  hitSegment: [Vec3, Vec3];
+  missSegment: [Vec3, Vec3];
+}
+
+/**
+ * Check what the kit relies on in a world: a probe hits along the hit segment and misses along the
+ * miss segment; a hit has a known kind; a struck body passed back as ignored is not reported again
+ * (piercing relies on this); locate, when present, returns a finite point or null.
+ */
+export function checkCarrierWorld(world: Pick<CarrierWorld, 'probe' | 'locate'>, probe: CarrierWorldProbe, concepts: readonly ConceptRef[] = []): string[] {
+  const errs: string[] = [];
+  const hit = world.probe(probe.hitSegment[0], probe.hitSegment[1], 0.1);
+  if (!hit) errs.push('probe along hitSegment found nothing');
+  else if (!isFiniteVec(hit.point) || !isFiniteVec(hit.normal) || !(hit.t >= 0 && hit.t <= 1)) errs.push('probe returned a malformed hit');
+  else if (hit.kind !== undefined && hit.kind !== 'surface' && hit.kind !== 'body') errs.push(`probe returned an unknown hit kind '${String(hit.kind)}'`);
+  else if (hit.kind === 'body' && hit.id !== undefined) {
+    const again = world.probe(probe.hitSegment[0], probe.hitSegment[1], 0.1, undefined, [hit.id]);
+    if (again && again.id === hit.id) errs.push('probe reported a body it was asked to ignore');
+  }
+  if (world.probe(probe.missSegment[0], probe.missSegment[1], 0.1)) errs.push('probe along missSegment reported a hit');
+  if (world.locate) {
+    for (const concept of [null, ...concepts]) {
+      const at = world.locate({ concept, region: probe.region });
+      if (at !== null && !isFiniteVec(at)) errs.push(`locate(${String(concept)}) returned a non-finite point`);
+    }
+  }
+  return errs;
+}

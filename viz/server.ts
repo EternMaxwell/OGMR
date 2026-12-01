@@ -40,16 +40,16 @@ function trace(entry: Entry, world: string, aim: Aim | undefined): Trace {
 /** The overview needs only the start and end of the world, carrier paths and markers. */
 function summary(t: Trace): unknown {
   // Carrier paths in time order: recorded positions plus the spawn / contact / end points between frames.
-  const paths = new Map<number, { payload: string | null; native: boolean; at: Array<[number, readonly number[]]> }>();
-  const path = (id: number, spell: number, slot: number, native: boolean) => {
+  const paths = new Map<number, { payload: string | null; at: Array<[number, readonly number[]]> }>();
+  const path = (id: number, spell: number, slot: number) => {
     let p = paths.get(id);
-    if (!p) paths.set(id, (p = { payload: t.nodes[`${spell}:${slot}`]?.payload ?? null, native, at: [] }));
+    if (!p) paths.set(id, (p = { payload: t.nodes[`${spell}:${slot}`]?.payload ?? null, at: [] }));
     return p;
   };
-  for (const f of t.frames) for (const c of f.view.carriers) path(c.id, c.spell, c.slot, c.native).at.push([f.t, c.pos]);
+  for (const f of t.frames) for (const c of f.view.carriers) path(c.id, c.spell, c.slot).at.push([f.t, c.pos]);
   for (const e of t.events)
     if ((e.type === 'carrier-spawn' || e.type === 'carrier-contact' || e.type === 'carrier-end') && e.id !== undefined && e.pos)
-      path(e.id, e.spell!, e.slot!, e.detail === 'native').at.push([e.t - 1e-6, e.pos]);
+      path(e.id, e.spell!, e.slot!).at.push([e.t - 1e-6, e.pos]);
   // Lasting areas: each emitter / modifier / react once, at its largest extent.
   const areas = new Map<string, Record<string, unknown>>();
   for (const f of t.frames) {
@@ -68,7 +68,7 @@ function summary(t: Trace): unknown {
   return {
     world: t.world, panels: t.panels, cast: t.cast, result: t.result,
     first: t.frames[0]!.draw, last: t.frames.at(-1)!.draw,
-    paths: [...paths.values()].map((p) => ({ payload: p.payload, native: p.native, pts: p.at.sort((a, b) => a[0] - b[0]).map((x) => x[1]) })),
+    paths: [...paths.values()].map((p) => ({ payload: p.payload, pts: p.at.sort((a, b) => a[0] - b[0]).map((x) => x[1]) })),
     areas: [...areas.values()],
     events: t.events.filter((e) => keep.has(e.type) && !(e.type === 'activate' && e.role !== 'emit')).map((e) => ({ t: e.t, type: e.type, detail: e.detail, pos: e.pos, forward: e.forward, node: e.node, role: e.role })),
     delivered: t.frames.at(-1)!.delivered,

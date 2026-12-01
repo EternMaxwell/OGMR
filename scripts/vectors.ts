@@ -207,12 +207,14 @@ export function buildVectors(): Record<string, unknown> {
     const run = p.perform(m, cast);
     const dt = 1 / 30;
     let ticks = 0;
+    // The host steps the world (which moves its carriers), then ticks the Performer.
     while (!run.done && ticks < 30 * 25) {
+      ad.step(dt);
       p.tick(dt);
       ticks++;
     }
     return round({
-      name, magic: canonicalizeMagic(m, reg), adapter: { wallX: ad.wallX, sensed: ad.sensed, absorb: ad.absorb, bodies: ad.bodies, subjectSensed: ad.subjectSensed, sourcePos: ad.sourcePos }, cast, dt, ticks,
+      name, magic: canonicalizeMagic(m, reg), adapter: { wallX: ad.wallX, sensed: ad.sensed, absorb: ad.absorb, bodies: ad.bodies, subjectSensed: ad.subjectSensed, sourcePos: ad.sourcePos, carriers: ad.carriers !== null }, cast, dt, ticks,
       expected: {
         done: run.done, t: run.t,
         delivered: Object.fromEntries([...run.ledger.delivered].sort()), dissipated: Object.fromEntries([...run.ledger.dissipated].sort()),
@@ -236,15 +238,14 @@ export function buildVectors(): Record<string, unknown> {
       scenario('voxelBlast: bridge routes', voxelBlast),
       scenario('frostVolley: macro expansion', frostVolley),
       scenario('a single instant emission', magic('ogmr.physical', [spell(emit({ radius: 2, channels: [ch(P('heat'), 0.5), ch(P('kinetic'), 0.5)] }))])),
-      // Format 0.3 carrier features, against the reference world's planes and bodies.
-      scenario('bounce off the ground, end on the wall, contact payload at both', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, pitch: -Math.PI / 6, children: [burst('contact'), burst('expire')], modifiers: [motion.gravity(0), motion.bounce(1)], perContact: 1 / (1 + 1) }))])),
-      scenario('pierce one body, end on the next', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, children: [burst('contact')], modifiers: [motion.gravity(0), motion.pierce(1)], perContact: 1 / (1 + 1) }))]), { bodies: [{ id: 1, center: [4, 0, 1], radius: 0.5 }, { id: 2, center: [7, 0, 1], radius: 0.5 }] }),
-      scenario('home on a creature off the line of flight', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, children: [burst('contact')], modifiers: [motion.gravity(0), motion.homing(3)] }))]), { bodies: [{ id: 9, center: [8, 4, 1], radius: 0.6 }] }),
-      scenario('boomerang back toward the caster', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 3, children: [burst('end')], modifiers: [motion.gravity(0), motion.recall(4)] }))]), { sourcePos: [0, 0, 1] }),
-      scenario('accelerate under negative gravity, payload on expiry only', magic('ogmr.physical', [spell(carrier({ speed: 10, duration: 0.5, children: [burst('expire'), burst('contact')], modifiers: [motion.gravity(-1), motion.thrust(1.5)] }))])),
+      // Carriers, moved by the reference world itself: under its gravity, to their first contact.
+      scenario('a carrier pitched at the ground ends on it: contact payload fires, expiry payload is missed', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, pitch: -Math.PI / 6, children: [burst('contact'), burst('expire')] }))])),
+      scenario('a carrier ends on the first body it strikes', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, children: [burst('contact')] }))]), { bodies: [{ id: 1, center: [4, 0, 1], radius: 0.5 }, { id: 2, center: [7, 0, 1], radius: 0.5 }] }),
+      scenario('a short carrier expires in flight: expiry payload fires, contact payload is unused', magic('ogmr.physical', [spell(carrier({ speed: 10, duration: 0.3, children: [burst('expire'), burst('contact')] }))])),
       scenario('a growing emission', magic('ogmr.physical', [spell(emit({ duration: 1, radius: 2, growth: 4, channels: [ch(P('kinetic'), 1)] }))])),
       scenario('crit on a wet struck body (the subject is sensed)', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, children: [burst('contact'), react({ when: 'contact', share: 0.4, trigger: 'sense', sensor: P('liquid'), threshold: 0.5, duration: 0, children: [emit({ radius: 1.25, channels: [ch(P('cohesion'), 1, -1)] })] })], modifiers: [motion.gravity(0)] }))]), { bodies: [{ id: 1, center: [5, 0, 1], radius: 0.5 }], subjectSensed: { 1: 5 } }),
-      scenario('carrier modifiers on a simulated carrier are unsupported', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, modifiers: [motion.gravity(0), ch(P('drag'), 0.2, 0.5)], children: [burst('contact')] }))])),
+      scenario('carrier modifiers the reference world does not realise are unsupported', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, modifiers: [motion.gravity(0), ch(P('drag'), 0.2, 0.5)], children: [burst('contact')] }))])),
+      scenario('a world that moves no carriers: the carrier dissipates', magic('ogmr.physical', [spell(carrier({ speed: 20, duration: 2, children: [burst('contact'), burst('end')] }))]), { carriers: false }),
     ],
   };
 

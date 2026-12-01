@@ -98,9 +98,13 @@ function relabel(m: Magic, rng: Rng): Magic {
 
 function perform(m: unknown): { delivered: Record<string, number>; events: Record<string, number>; done: boolean; imbalance: number } {
   const events: PerformerEvent[] = [];
-  const p = new Performer({ registry: reg, adapter: new ReferenceAdapter(), onEvent: (e) => events.push(e) });
+  const ad = new ReferenceAdapter();
+  const p = new Performer({ registry: reg, adapter: ad, onEvent: (e) => events.push(e) });
   const run = p.perform(m, { origin: [0, 0, 1], forward: [1, 0, 0], normal: [0, 0, 1], budget: 1000 });
-  for (let t = 0; t < 30 && !run.done; t += 1 / 30) p.tick(1 / 30);
+  for (let t = 0; t < 30 && !run.done; t += 1 / 30) {
+    p.tick(1 / 30);
+    ad.step(1 / 30);
+  }
   const count: Record<string, number> = {};
   for (const e of events) count[e.type] = (count[e.type] ?? 0) + 1;
   const delivered = Object.fromEntries([...run.ledger.delivered].map(([k, v]) => [k, Number(v.toPrecision(9))]));

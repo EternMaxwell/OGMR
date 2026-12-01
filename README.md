@@ -19,11 +19,13 @@ OGMR ships exactly two things:
    - total tensor and token codecs for generative models, each encoding one spell (composing
      spells into magic is a separate layer, not codec generation).
 2. **One target-independent `Performer`.** It runs any magic against any world through a small
-   `Adapter` port.
+   `Adapter` port. It is the adapter's caller: it decides when and how a magic calls its world, and
+   keeps the energy, but never acts in the world itself.
 
 A host game or simulation writes only an Adapter. The format organises, structures and limits how
 spells and magic are formed, so they share one view; it does not promise that a spell behaves the same
-in every world. How closely a world realises a spell is its adapter's choice.
+in every world. How closely a world realises a spell is its adapter's choice: only the adapter says how
+a magic meets its world, down to how a carrier moves.
 
 The core is concept-free: it fixes the grammar of concepts, not a dictionary of them. It stays thin:
 the format fixes how energy flows through spells and wiring and when things happen, and everything
@@ -62,6 +64,9 @@ Design records:
   machinery reviewed the same way. Resolution only reroutes energy along declared relations; modifier
   emulation is gone, and how closely a world realises a concept is its adapter's choice
   (`ogmr-lexicon/0.6`).
+- [docs/design/0012-performer-calls-adapters.md](docs/design/0012-performer-calls-adapters.md): the
+  Performer is the adapter's caller. It no longer moves carriers in worlds that have none, and the
+  port loses the calls only that needed (`probe`, `locate`, `gravity`); spec edition 10.
 
 The normative specification is [spec/ogmr.md](spec/ogmr.md), with JSON Schemas in `spec/schemas/`
 and conformance test vectors in `spec/vectors/`.

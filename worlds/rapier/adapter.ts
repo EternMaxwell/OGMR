@@ -5,16 +5,16 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
-import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, ModifierHandle, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, ModifierApplication, ModifierHandle, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
 import { addScaled, cross, norm, perpendicular, scale, sub, type Vec3, rejectFrom } from '../../src/util/vec.ts';
-import { MOTION, readMotion, turnToward } from '../../lexicons/physical-carriers.ts';
+import { MOTION, readMotion, turnToward, type LocateQuery } from '../../lexicons/physical-carriers.ts';
 import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import { INTEGRITY_PER_M3, type Body, type RapierWorld } from './world.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
 const W = (n: string): string => `demo.wand:${n}`;
 
-/** Requested motion of a native carrier that the engine does not do by itself, and what is left of its contacts. */
+/** Requested motion of a carrier that the engine does not do by itself, and what is left of its contacts. */
 interface Flight {
   thrust: number;
   seeks: Array<{ concept: string | null; rate: number }>;
@@ -43,7 +43,7 @@ export class RapierAdapter implements Adapter {
 
   capabilities(): WorldCapabilities {
     return {
-      name: 'rapier3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g],
+      name: 'rapier3d', dims: 3, metersPerUnit: 1,
       groundings: [{ concept: P('kinetic'), fidelity: 'native' }, { concept: P('cohesion'), fidelity: 'native' }, { concept: P('gravity'), fidelity: 'native' }],
       senses: [P('kinetic'), P('cohesion'), P('solid')],
       // Carrier modifiers this world realises on its native projectiles: the root's motion (but not its
@@ -143,7 +143,7 @@ export class RapierAdapter implements Adapter {
     return best?.p ?? null;
   }
 
-  // ---- native carriers ----------------------------------------------------------------------
+  // ---- carriers -----------------------------------------------------------------------------
 
   launchCarrier(l: CarrierLaunch): CarrierHandle | null {
     const m = readMotion(l.modifiers);

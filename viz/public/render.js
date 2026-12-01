@@ -248,24 +248,24 @@ const INSTANT = 1e-3;
 /** Carrier trails up to time t, keyed by carrier id, coloured by the carrier node's payload. */
 export function trails(trace, t) {
   const out = new Map();
-  const get = (id, spell, slot, native) => {
+  const get = (id, spell, slot) => {
     let tr = out.get(id);
     if (!tr) {
       const info = trace.nodes[`${spell}:${slot}`];
-      tr = { at: [], color: info && info.payload ? conceptColor(info.payload) : INK, native };
+      tr = { at: [], color: info && info.payload ? conceptColor(info.payload) : INK };
       out.set(id, tr);
     }
     return tr;
   };
   for (const f of trace.frames) {
     if (f.t > t + 1e-9) break;
-    for (const c of f.view.carriers) get(c.id, c.spell, c.slot, c.native).at.push([f.t, c.pos]);
+    for (const c of f.view.carriers) get(c.id, c.spell, c.slot).at.push([f.t, c.pos]);
   }
   // Spawns, contacts and ends fall between recorded frames: put them on the trail in time order.
   for (const e of trace.events) {
     if (e.t > t + 1e-9) break;
     if ((e.type === 'carrier-spawn' || e.type === 'carrier-end' || e.type === 'carrier-contact') && e.pos && e.id !== undefined)
-      get(e.id, e.spell, e.slot, e.detail === 'native').at.push([e.t - 1e-6, e.pos]); // during the tick, before its frame
+      get(e.id, e.spell, e.slot).at.push([e.t - 1e-6, e.pos]); // during the tick, before its frame
   }
   for (const tr of out.values()) tr.pts = tr.at.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
   return out;
@@ -285,9 +285,7 @@ export function drawMagic(ctx, g, trace, frame, t, opts = {}) {
     });
     ctx.strokeStyle = alpha(tr.color.startsWith('#') ? tr.color : '#e6edf3', 0.75);
     ctx.lineWidth = small ? 1.2 : 2;
-    if (tr.native) ctx.setLineDash([5, 3]);
     ctx.stroke();
-    ctx.setLineDash([]);
   }
   // Flashes of instant emits and markers of events so far.
   for (const e of trace.events) {

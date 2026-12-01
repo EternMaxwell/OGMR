@@ -172,7 +172,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -261,7 +262,7 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ],
@@ -272,7 +273,7 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ],
@@ -285,7 +286,7 @@
       "role": "emit",
       "energy": 465.696,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -297,7 +298,7 @@
       "role": "carrier",
       "energy": 339.57,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -308,7 +309,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -319,7 +320,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -330,7 +331,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -341,7 +342,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -352,7 +353,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -363,7 +364,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -374,7 +375,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -385,7 +386,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -396,7 +397,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -407,7 +408,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -418,7 +419,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -429,7 +430,7 @@
       "spell": 0,
       "energy": 27.73155,
       "pos": [
-       9.849,
+       10,
        0,
        0.173344
       ]
@@ -439,9 +440,9 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       9.949,
-       0,
-       0.198582670665
+       10.1347424434,
+       -0.0904886493455,
+       -1.38777878078e-17
       ],
       "detail": "surface"
      },
@@ -450,9 +451,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.949,
-       0,
-       0.198582670665
+       10.1347424434,
+       -0.0904886493455,
+       -1.38777878078e-17
       ],
       "detail": "contact"
      },
@@ -461,75 +462,9 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       9.949,
-       -0.0678283200942,
-       0.080888024867
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.949,
-       -0.0678283200942,
-       0.080888024867
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       9.949,
-       0.139150308204,
-       0.167978085419
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.949,
-       0.139150308204,
-       0.167978085419
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       9.949,
-       -0.146492816923,
-       0.268966084635
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.949,
-       -0.146492816923,
-       0.268966084635
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       9.86133138883,
+       10.0123313888,
        0.0209787652062,
-       0.051
+       0
       ],
       "detail": "surface"
      },
@@ -538,9 +473,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.86133138883,
+       10.0123313888,
        0.0209787652062,
-       0.051
+       0
       ],
       "detail": "contact"
      },
@@ -549,31 +484,9 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       9.949,
-       0.253972170821,
-       0.55645662203
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.949,
-       0.253972170821,
-       0.55645662203
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       9.7894369422,
+       9.9404369422,
        -0.46815465862,
-       0.051
+       0
       ],
       "detail": "surface"
      },
@@ -582,9 +495,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.7894369422,
+       9.9404369422,
        -0.46815465862,
-       0.051
+       0
       ],
       "detail": "contact"
      },
@@ -593,9 +506,9 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       9.75457480686,
+       9.90557480686,
        0.256618599231,
-       0.051
+       1.38777878078e-17
       ],
       "detail": "surface"
      },
@@ -604,9 +517,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.75457480686,
+       9.90557480686,
        0.256618599231,
-       0.051
+       1.38777878078e-17
       ],
       "detail": "contact"
      },
@@ -615,9 +528,9 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       9.71996612152,
+       9.87096612152,
        -0.0577298847951,
-       0.051
+       -1.38777878078e-17
       ],
       "detail": "surface"
      },
@@ -626,9 +539,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.71996612152,
+       9.87096612152,
        -0.0577298847951,
-       0.051
+       -1.38777878078e-17
       ],
       "detail": "contact"
      },
@@ -639,9 +552,9 @@
       "role": "emit",
       "energy": 27.73155,
       "pos": [
-       9.949,
-       0,
-       0.198582670665
+       10.1347424434,
+       -0.0904886493455,
+       -1.38777878078e-17
       ]
      },
      {
@@ -651,45 +564,9 @@
       "role": "emit",
       "energy": 27.73155,
       "pos": [
-       9.949,
-       -0.0678283200942,
-       0.080888024867
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 27.73155,
-      "pos": [
-       9.949,
-       0.139150308204,
-       0.167978085419
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 27.73155,
-      "pos": [
-       9.949,
-       -0.146492816923,
-       0.268966084635
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 27.73155,
-      "pos": [
-       9.86133138883,
+       10.0123313888,
        0.0209787652062,
-       0.051
+       0
       ]
      },
      {
@@ -699,21 +576,9 @@
       "role": "emit",
       "energy": 27.73155,
       "pos": [
-       9.949,
-       0.253972170821,
-       0.55645662203
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 27.73155,
-      "pos": [
-       9.7894369422,
+       9.9404369422,
        -0.46815465862,
-       0.051
+       0
       ]
      },
      {
@@ -723,9 +588,9 @@
       "role": "emit",
       "energy": 27.73155,
       "pos": [
-       9.75457480686,
+       9.90557480686,
        0.256618599231,
-       0.051
+       1.38777878078e-17
       ]
      },
      {
@@ -735,9 +600,43 @@
       "role": "emit",
       "energy": 27.73155,
       "pos": [
-       9.71996612152,
+       9.87096612152,
        -0.0577298847951,
-       0.051
+       -1.38777878078e-17
+      ]
+     },
+     {
+      "t": 0.5,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       11.729065402,
+       2.38217805533,
+       0
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.5,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       11.729065402,
+       2.38217805533,
+       0
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.5,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       11.729065402,
+       2.38217805533,
+       0
       ]
      },
      {
@@ -745,7 +644,40 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       4.82303742932,
+       27.415902938,
+       0,
+       2.85766616414
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       18.9530673941,
+       -12.9857431947,
+       6.98199021884
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       13.8286777566,
+       9.62750100216,
+       13.0285625568
+      ],
+      "detail": "expire"
+     },
+     {
+      "t": 1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       4.97403742932,
        -5.61316450261,
        14.6566787663
       ],
@@ -756,7 +688,7 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       -2.70523413768,
+       -2.55423413768,
        10.7835643759,
        5.38799925986
       ],
@@ -767,7 +699,7 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       -6.11758618172,
+       -5.96658618172,
        -6.86401554988,
        2.99489128202
       ],
@@ -780,7 +712,43 @@
       "role": "emit",
       "energy": 27.73155,
       "pos": [
-       4.82303742932,
+       27.415902938,
+       0,
+       2.85766616414
+      ]
+     },
+     {
+      "t": 1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       18.9530673941,
+       -12.9857431947,
+       6.98199021884
+      ]
+     },
+     {
+      "t": 1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       13.8286777566,
+       9.62750100216,
+       13.0285625568
+      ]
+     },
+     {
+      "t": 1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       4.97403742932,
        -5.61316450261,
        14.6566787663
       ]
@@ -792,7 +760,7 @@
       "role": "emit",
       "energy": 27.73155,
       "pos": [
-       -2.70523413768,
+       -2.55423413768,
        10.7835643759,
        5.38799925986
       ]
@@ -804,7 +772,7 @@
       "role": "emit",
       "energy": 27.73155,
       "pos": [
-       -6.11758618172,
+       -5.96658618172,
        -6.86401554988,
        2.99489128202
       ]
@@ -815,6 +783,20 @@
      }
     ],
     "calls": [
+     {
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       25,
+       0,
+       0
+      ]
+     },
      {
       "call": "probe",
       "hit": false
@@ -997,12 +979,16 @@
       "kind": "surface"
      },
      {
+      "call": "release",
+      "handle": 1
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
       "amount": -46569.6,
       "absorbed": 46569.6,
       "center": [
-       9.849,
+       10,
        0,
        0.173344
       ],
@@ -1014,7 +1000,7 @@
       "amount": 209563.2,
       "absorbed": 104781.6,
       "center": [
-       9.849,
+       10,
        0,
        0.173344
       ],
@@ -1026,92 +1012,252 @@
       "amount": 162993.6,
       "absorbed": 162993.6,
       "center": [
-       9.849,
+       10,
        0,
        0.173344
       ],
       "radius": 3
      },
      {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
-      "center": [
-       9.949,
+      "call": "launch",
+      "handle": 2,
+      "pos": [
+       10,
        0,
-       0.198582670665
+       0.173344
       ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
-      "center": [
-       9.949,
+      "vel": [
+       29.0265048967,
        0,
-       0.198582670665
+       7.58037027357
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 3,
+      "pos": [
+       10,
+       0,
+       0.173344
       ],
-      "radius": 0.6
+      "vel": [
+       19.9590427987,
+       -13.4038449874,
+       -17.9436214325
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 4,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       17.6186620368,
+       24.2736856689,
+       -0.609041935798
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 5,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       14.9217789902,
+       -21.6429053245,
+       14.4542436981
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 6,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       2.97400785733,
+       5.05952844772,
+       -29.4203407382
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 7,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       6.38112959433,
+       16.0458350036,
+       24.5318642614
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 8,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       -3.6732008292,
+       -28.8706816573,
+       -7.27951484028
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 9,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       -9.48527157441,
+       25.7780474031,
+       -12.0632456346
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 10,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       -8.37660428446,
+       -9.35527417101,
+       27.2453912772
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 11,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       -20.7808651465,
+       -9.29737961087,
+       -19.5375120252
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 12,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       -20.9237235628,
+       17.9726072932,
+       11.7975920998
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 13,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "vel": [
+       -26.6109769695,
+       -11.4400259165,
+       7.80907880337
+      ]
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "release",
+      "handle": 3
+     },
+     {
+      "call": "release",
+      "handle": 6
+     },
+     {
+      "call": "release",
+      "handle": 8
+     },
+     {
+      "call": "release",
+      "handle": 9
+     },
+     {
+      "call": "release",
+      "handle": 11
      },
      {
       "call": "deliver",
@@ -1119,9 +1265,9 @@
       "amount": -5546.31,
       "absorbed": 5546.31,
       "center": [
-       9.949,
-       -0.0678283200942,
-       0.080888024867
+       10.1347424434,
+       -0.0904886493455,
+       -1.38777878078e-17
       ],
       "radius": 0.6
      },
@@ -1131,9 +1277,9 @@
       "amount": 16638.93,
       "absorbed": 16638.93,
       "center": [
-       9.949,
-       -0.0678283200942,
-       0.080888024867
+       10.1347424434,
+       -0.0904886493455,
+       -1.38777878078e-17
       ],
       "radius": 0.6
      },
@@ -1143,57 +1289,9 @@
       "amount": -5546.31,
       "absorbed": 5546.31,
       "center": [
-       9.949,
-       0.139150308204,
-       0.167978085419
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
-      "center": [
-       9.949,
-       0.139150308204,
-       0.167978085419
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
-      "center": [
-       9.949,
-       -0.146492816923,
-       0.268966084635
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
-      "center": [
-       9.949,
-       -0.146492816923,
-       0.268966084635
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
-      "center": [
-       9.86133138883,
+       10.0123313888,
        0.0209787652062,
-       0.051
+       0
       ],
       "radius": 0.6
      },
@@ -1203,9 +1301,9 @@
       "amount": 16638.93,
       "absorbed": 16638.93,
       "center": [
-       9.86133138883,
+       10.0123313888,
        0.0209787652062,
-       0.051
+       0
       ],
       "radius": 0.6
      },
@@ -1215,33 +1313,9 @@
       "amount": -5546.31,
       "absorbed": 5546.31,
       "center": [
-       9.949,
-       0.253972170821,
-       0.55645662203
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
-      "center": [
-       9.949,
-       0.253972170821,
-       0.55645662203
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
-      "center": [
-       9.7894369422,
+       9.9404369422,
        -0.46815465862,
-       0.051
+       0
       ],
       "radius": 0.6
      },
@@ -1251,9 +1325,9 @@
       "amount": 16638.93,
       "absorbed": 16638.93,
       "center": [
-       9.7894369422,
+       9.9404369422,
        -0.46815465862,
-       0.051
+       0
       ],
       "radius": 0.6
      },
@@ -1263,9 +1337,9 @@
       "amount": -5546.31,
       "absorbed": 5546.31,
       "center": [
-       9.75457480686,
+       9.90557480686,
        0.256618599231,
-       0.051
+       1.38777878078e-17
       ],
       "radius": 0.6
      },
@@ -1275,9 +1349,9 @@
       "amount": 16638.93,
       "absorbed": 16638.93,
       "center": [
-       9.75457480686,
+       9.90557480686,
        0.256618599231,
-       0.051
+       1.38777878078e-17
       ],
       "radius": 0.6
      },
@@ -1287,9 +1361,9 @@
       "amount": -5546.31,
       "absorbed": 5546.31,
       "center": [
-       9.71996612152,
+       9.87096612152,
        -0.0577298847951,
-       0.051
+       -1.38777878078e-17
       ],
       "radius": 0.6
      },
@@ -1299,9 +1373,94 @@
       "amount": 16638.93,
       "absorbed": 16638.93,
       "center": [
-       9.71996612152,
+       9.87096612152,
        -0.0577298847951,
-       0.051
+       -1.38777878078e-17
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "release",
+      "handle": 4
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5546.31,
+      "absorbed": 5546.31,
+      "center": [
+       11.729065402,
+       2.38217805533,
+       0
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16638.93,
+      "absorbed": 16638.93,
+      "center": [
+       11.729065402,
+       2.38217805533,
+       0
       ],
       "radius": 0.6
      },
@@ -1510,12 +1669,264 @@
       "hit": false
      },
      {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "release",
+      "handle": 2
+     },
+     {
+      "call": "release",
+      "handle": 5
+     },
+     {
+      "call": "release",
+      "handle": 7
+     },
+     {
+      "call": "release",
+      "handle": 10
+     },
+     {
+      "call": "release",
+      "handle": 12
+     },
+     {
+      "call": "release",
+      "handle": 13
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
       "amount": -5546.31,
       "absorbed": 5546.31,
       "center": [
-       4.82303742932,
+       27.415902938,
+       0,
+       2.85766616414
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16638.93,
+      "absorbed": 16638.93,
+      "center": [
+       27.415902938,
+       0,
+       2.85766616414
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5546.31,
+      "absorbed": 5546.31,
+      "center": [
+       18.9530673941,
+       -12.9857431947,
+       6.98199021884
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16638.93,
+      "absorbed": 16638.93,
+      "center": [
+       18.9530673941,
+       -12.9857431947,
+       6.98199021884
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5546.31,
+      "absorbed": 5546.31,
+      "center": [
+       13.8286777566,
+       9.62750100216,
+       13.0285625568
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16638.93,
+      "absorbed": 16638.93,
+      "center": [
+       13.8286777566,
+       9.62750100216,
+       13.0285625568
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5546.31,
+      "absorbed": 5546.31,
+      "center": [
+       4.97403742932,
        -5.61316450261,
        14.6566787663
       ],
@@ -1527,7 +1938,7 @@
       "amount": 16638.93,
       "absorbed": 16638.93,
       "center": [
-       4.82303742932,
+       4.97403742932,
        -5.61316450261,
        14.6566787663
       ],
@@ -1539,7 +1950,7 @@
       "amount": -5546.31,
       "absorbed": 5546.31,
       "center": [
-       -2.70523413768,
+       -2.55423413768,
        10.7835643759,
        5.38799925986
       ],
@@ -1551,7 +1962,7 @@
       "amount": 16638.93,
       "absorbed": 16638.93,
       "center": [
-       -2.70523413768,
+       -2.55423413768,
        10.7835643759,
        5.38799925986
       ],
@@ -1563,7 +1974,7 @@
       "amount": -5546.31,
       "absorbed": 5546.31,
       "center": [
-       -6.11758618172,
+       -5.96658618172,
        -6.86401554988,
        2.99489128202
       ],
@@ -1575,7 +1986,7 @@
       "amount": 16638.93,
       "absorbed": 16638.93,
       "center": [
-       -6.11758618172,
+       -5.96658618172,
        -6.86401554988,
        2.99489128202
       ],
@@ -1652,7 +2063,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -1984,7 +2396,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -2934,7 +3347,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -6109,7 +6523,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -6210,7 +6625,7 @@
       "pos": [
        0,
        0,
-       0.101
+       0
       ],
       "detail": "surface"
      },
@@ -6221,7 +6636,7 @@
       "pos": [
        0,
        0,
-       0.101
+       0
       ],
       "detail": "contact"
      },
@@ -6234,7 +6649,7 @@
       "pos": [
        0,
        0,
-       0.101
+       0
       ]
      },
      {
@@ -6257,7 +6672,7 @@
       "pos": [
        0,
        0,
-       0.101
+       0
       ]
      },
      {
@@ -6266,6 +6681,20 @@
      }
     ],
     "calls": [
+     {
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       0,
+       0,
+       0
+      ]
+     },
      {
       "call": "apply",
       "concept": "ogmr.physical:gravity",
@@ -6326,6 +6755,10 @@
       "kind": "surface"
      },
      {
+      "call": "release",
+      "handle": 1
+     },
+     {
       "call": "revoke",
       "handle": 1
      },
@@ -6337,7 +6770,7 @@
       "center": [
        0,
        0,
-       0.101
+       0
       ],
       "radius": 4
      }
@@ -6476,7 +6909,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -6574,7 +7008,7 @@
       "pos": [
        5.09704443619,
        -3.48707571255,
-       0.101
+       0
       ],
       "detail": "surface"
      },
@@ -6585,7 +7019,7 @@
       "pos": [
        5.09704443619,
        -3.48707571255,
-       0.101
+       0
       ],
       "detail": "contact"
      },
@@ -6596,7 +7030,7 @@
       "pos": [
        5.09704443619,
        3.48707571255,
-       0.101
+       0
       ],
       "detail": "surface"
      },
@@ -6607,7 +7041,7 @@
       "pos": [
        5.09704443619,
        3.48707571255,
-       0.101
+       0
       ],
       "detail": "contact"
      },
@@ -6620,7 +7054,7 @@
       "pos": [
        5.09704443619,
        -3.48707571255,
-       0.101
+       0
       ]
      },
      {
@@ -6631,7 +7065,7 @@
       "pos": [
        5.09704443619,
        -3.48707571255,
-       0.101
+       0
       ],
       "from": {
        "spell": 0,
@@ -6647,7 +7081,7 @@
       "pos": [
        5.09704443619,
        3.48707571255,
-       0.101
+       0
       ]
      },
      {
@@ -6658,7 +7092,7 @@
       "pos": [
        5.09704443619,
        3.48707571255,
-       0.101
+       0
       ],
       "from": {
        "spell": 1,
@@ -6673,7 +7107,7 @@
       "pos": [
        5.09704443619,
        0,
-       0.101
+       0
       ]
      },
      {
@@ -6685,7 +7119,7 @@
       "pos": [
        5.09704443619,
        0,
-       0.101
+       0
       ]
      },
      {
@@ -6695,6 +7129,34 @@
     ],
     "calls": [
      {
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       12.3800342236,
+       -8.46963710093,
+       0
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       12.3800342236,
+       8.46963710093,
+       0
+      ]
+     },
+     {
       "call": "probe",
       "hit": false
      },
@@ -6799,6 +7261,14 @@
       "call": "probe",
       "hit": true,
       "kind": "surface"
+     },
+     {
+      "call": "release",
+      "handle": 1
+     },
+     {
+      "call": "release",
+      "handle": 2
      },
      {
       "call": "deliver",
@@ -6808,7 +7278,7 @@
       "center": [
        5.09704443619,
        0,
-       0.101
+       0
       ],
       "radius": 3
      },
@@ -6820,7 +7290,7 @@
       "center": [
        5.09704443619,
        0,
-       0.101
+       0
       ],
       "radius": 3
      }
@@ -6959,7 +7429,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -7057,7 +7528,7 @@
       "pos": [
        5.09704443619,
        3.48707571255,
-       0.101
+       0
       ],
       "detail": "surface"
      },
@@ -7068,7 +7539,7 @@
       "pos": [
        5.09704443619,
        3.48707571255,
-       0.101
+       0
       ],
       "detail": "contact"
      },
@@ -7079,7 +7550,7 @@
       "pos": [
        5.09704443619,
        -3.48707571255,
-       0.101
+       0
       ],
       "detail": "surface"
      },
@@ -7090,7 +7561,7 @@
       "pos": [
        5.09704443619,
        -3.48707571255,
-       0.101
+       0
       ],
       "detail": "contact"
      },
@@ -7103,7 +7574,7 @@
       "pos": [
        5.09704443619,
        3.48707571255,
-       0.101
+       0
       ]
      },
      {
@@ -7114,7 +7585,7 @@
       "pos": [
        5.09704443619,
        3.48707571255,
-       0.101
+       0
       ],
       "from": {
        "spell": 0,
@@ -7130,7 +7601,7 @@
       "pos": [
        5.09704443619,
        -3.48707571255,
-       0.101
+       0
       ]
      },
      {
@@ -7141,7 +7612,7 @@
       "pos": [
        5.09704443619,
        -3.48707571255,
-       0.101
+       0
       ],
       "from": {
        "spell": 1,
@@ -7156,7 +7627,7 @@
       "pos": [
        5.09704443619,
        0,
-       0.101
+       0
       ]
      },
      {
@@ -7168,7 +7639,7 @@
       "pos": [
        5.09704443619,
        0,
-       0.101
+       0
       ]
      },
      {
@@ -7178,6 +7649,34 @@
     ],
     "calls": [
      {
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       12.3800342236,
+       8.46963710093,
+       0
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       12.3800342236,
+       -8.46963710093,
+       0
+      ]
+     },
+     {
       "call": "probe",
       "hit": false
      },
@@ -7282,6 +7781,14 @@
       "call": "probe",
       "hit": true,
       "kind": "surface"
+     },
+     {
+      "call": "release",
+      "handle": 1
+     },
+     {
+      "call": "release",
+      "handle": 2
      },
      {
       "call": "deliver",
@@ -7291,7 +7798,7 @@
       "center": [
        5.09704443619,
        0,
-       0.101
+       0
       ],
       "radius": 3
      },
@@ -7303,7 +7810,7 @@
       "center": [
        5.09704443619,
        0,
-       0.101
+       0
       ],
       "radius": 3
      }
@@ -7371,7 +7878,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -7545,7 +8053,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -7622,7 +8131,7 @@
       "pos": [
        8.23429781228,
        0,
-       0.101
+       0
       ],
       "detail": "surface"
      },
@@ -7633,7 +8142,7 @@
       "pos": [
        8.23429781228,
        0,
-       0.101
+       0
       ],
       "detail": "contact"
      },
@@ -7646,7 +8155,7 @@
       "pos": [
        8.23429781228,
        0,
-       0.101
+       0
       ]
      },
      {
@@ -7655,6 +8164,20 @@
      }
     ],
     "calls": [
+     {
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       20,
+       0,
+       0
+      ]
+     },
      {
       "call": "probe",
       "hit": false
@@ -7709,6 +8232,10 @@
       "kind": "surface"
      },
      {
+      "call": "release",
+      "handle": 1
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
       "amount": -48510,
@@ -7716,7 +8243,7 @@
       "center": [
        8.23429781228,
        0,
-       0.101
+       0
       ],
       "radius": 3
      },
@@ -7728,7 +8255,7 @@
       "center": [
        8.23429781228,
        0,
-       0.101
+       0
       ],
       "radius": 3
      },
@@ -7740,7 +8267,7 @@
       "center": [
        8.23429781228,
        0,
-       0.101
+       0
       ],
       "radius": 3
      }
@@ -7874,7 +8401,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -8226,7 +8754,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "surface"
      },
@@ -8237,7 +8765,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "contact"
      },
@@ -8248,7 +8776,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "surface"
      },
@@ -8259,7 +8787,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "contact"
      },
@@ -8270,7 +8798,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "surface"
      },
@@ -8281,7 +8809,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "contact"
      },
@@ -8292,7 +8820,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "surface"
      },
@@ -8303,7 +8831,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "contact"
      },
@@ -8314,7 +8842,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "surface"
      },
@@ -8325,7 +8853,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "detail": "contact"
      },
@@ -8338,7 +8866,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ]
      },
      {
@@ -8350,7 +8878,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ]
      },
      {
@@ -8362,7 +8890,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ]
      },
      {
@@ -8374,7 +8902,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ]
      },
      {
@@ -8386,7 +8914,7 @@
       "pos": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ]
      },
      {
@@ -8396,8 +8924,74 @@
     ],
     "calls": [
      {
-      "call": "probe",
-      "hit": false
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 2,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 3,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 4,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 5,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       0,
+       0,
+       0
+      ]
      },
      {
       "call": "probe",
@@ -8434,6 +9028,100 @@
      {
       "call": "probe",
       "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "release",
+      "handle": 1
+     },
+     {
+      "call": "release",
+      "handle": 2
+     },
+     {
+      "call": "release",
+      "handle": 3
+     },
+     {
+      "call": "release",
+      "handle": 4
+     },
+     {
+      "call": "release",
+      "handle": 5
+     },
+     {
+      "call": "launch",
+      "handle": 6,
+      "pos": [
+       0,
+       0,
+       0.9673
+      ],
+      "vel": [
+       0,
+       0,
+       -30
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 7,
+      "pos": [
+       0,
+       0,
+       0.9673
+      ],
+      "vel": [
+       0,
+       0,
+       -30
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 8,
+      "pos": [
+       0,
+       0,
+       0.9673
+      ],
+      "vel": [
+       0,
+       0,
+       -30
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 9,
+      "pos": [
+       0,
+       0,
+       0.9673
+      ],
+      "vel": [
+       0,
+       0,
+       -30
+      ]
+     },
+     {
+      "call": "launch",
+      "handle": 10,
+      "pos": [
+       0,
+       0,
+       0.9673
+      ],
+      "vel": [
+       0,
+       0,
+       -30
+      ]
      },
      {
       "call": "deliver",
@@ -8521,6 +9209,26 @@
       "kind": "surface"
      },
      {
+      "call": "release",
+      "handle": 6
+     },
+     {
+      "call": "release",
+      "handle": 7
+     },
+     {
+      "call": "release",
+      "handle": 8
+     },
+     {
+      "call": "release",
+      "handle": 9
+     },
+     {
+      "call": "release",
+      "handle": 10
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
       "amount": -105424.26048,
@@ -8528,7 +9236,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      },
@@ -8540,7 +9248,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      },
@@ -8552,7 +9260,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      },
@@ -8564,7 +9272,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      },
@@ -8576,7 +9284,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      },
@@ -8588,7 +9296,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      },
@@ -8600,7 +9308,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      },
@@ -8612,7 +9320,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      },
@@ -8624,7 +9332,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      },
@@ -8636,7 +9344,7 @@
       "center": [
        0,
        0,
-       0.151
+       2.77555756156e-17
       ],
       "radius": 3.5
      }
@@ -8698,7 +9406,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -8788,7 +9497,7 @@
    }
   },
   {
-   "name": "bounce off the ground, end on the wall, contact payload at both",
+   "name": "a carrier pitched at the ground ends on it: contact payload fires, expiry payload is missed",
    "magic": {
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
@@ -8813,19 +9522,8 @@
        "fan": 0,
        "count": 1,
        "bodyRadius": 0.1,
-       "perContact": 0.5,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:bounce",
-         "weight": 0.01,
-         "value": 0.0625
-        },
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        }
-       ],
+       "perContact": 1,
+       "modifiers": [],
        "children": [
         {
          "role": "emit",
@@ -8889,7 +9587,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -8915,14 +9614,12 @@
     "done": true,
     "t": 0.1,
     "delivered": {
-     "ogmr.physical:kinetic": 192.08
+     "ogmr.physical:kinetic": 392
     },
     "dissipated": {
-     "contact-unused": 192.08,
-     "expire-missed": 384.16,
+     "expire-missed": 392,
      "launch": 20,
-     "sink": 192.08,
-     "unsupported": 19.6
+     "sink": 196
     },
     "stats": {
      "activations": 2,
@@ -8966,7 +9663,7 @@
       "pos": [
        1.47116272491,
        0,
-       0.101
+       0
       ],
       "detail": "surface"
      },
@@ -8977,7 +9674,7 @@
       "pos": [
        1.47116272491,
        0,
-       0.101
+       0
       ],
       "detail": "contact"
      },
@@ -8986,11 +9683,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 192.08,
+      "energy": 392,
       "pos": [
        1.47116272491,
        0,
-       0.101
+       0
       ]
      },
      {
@@ -8999,6 +9696,20 @@
      }
     ],
     "calls": [
+     {
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       17.3205080757,
+       0,
+       -9.99999999999
+      ]
+     },
      {
       "call": "probe",
       "hit": false
@@ -9013,14 +9724,18 @@
       "kind": "surface"
      },
      {
+      "call": "release",
+      "handle": 1
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 192080,
-      "absorbed": 192080,
+      "amount": 392000,
+      "absorbed": 392000,
       "center": [
        1.47116272491,
        0,
-       0.101
+       0
       ],
       "radius": 1
      }
@@ -9028,7 +9743,7 @@
    }
   },
   {
-   "name": "pierce one body, end on the next",
+   "name": "a carrier ends on the first body it strikes",
    "magic": {
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
@@ -9053,19 +9768,8 @@
        "fan": 0,
        "count": 1,
        "bodyRadius": 0.1,
-       "perContact": 0.5,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        },
-        {
-         "concept": "ogmr.physical:pierce",
-         "weight": 0.01,
-         "value": 0.0625
-        }
-       ],
+       "perContact": 1,
+       "modifiers": [],
        "children": [
         {
          "role": "emit",
@@ -9125,7 +9829,8 @@
      }
     ],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -9151,13 +9856,11 @@
     "done": true,
     "t": 0.2,
     "delivered": {
-     "ogmr.physical:kinetic": 192.08
+     "ogmr.physical:kinetic": 392
     },
     "dissipated": {
-     "contact-unused": 192.08,
      "launch": 20,
-     "sink": 576.24,
-     "unsupported": 19.6
+     "sink": 588
     },
     "stats": {
      "activations": 2,
@@ -9199,9 +9902,9 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       3.42438159209,
+       3.52111613318,
        0,
-       0.827186665816
+       0.856228507335
       ],
       "detail": "body"
      },
@@ -9210,9 +9913,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       3.42438159209,
+       3.52111613318,
        0,
-       0.827186665816
+       0.856228507335
       ],
       "detail": "contact"
      },
@@ -9221,11 +9924,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 192.08,
+      "energy": 392,
       "pos": [
-       3.42438159209,
+       3.52111613318,
        0,
-       0.827186665816
+       0.856228507335
       ]
      },
      {
@@ -9234,6 +9937,20 @@
      }
     ],
     "calls": [
+     {
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       20,
+       0,
+       0
+      ]
+     },
      {
       "call": "probe",
       "hit": false
@@ -9261,14 +9978,18 @@
       "id": 1
      },
      {
+      "call": "release",
+      "handle": 1
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 192080,
-      "absorbed": 192080,
+      "amount": 392000,
+      "absorbed": 392000,
       "center": [
-       3.42438159209,
+       3.52111613318,
        0,
-       0.827186665816
+       0.856228507335
       ],
       "radius": 1
      }
@@ -9276,7 +9997,7 @@
    }
   },
   {
-   "name": "home on a creature off the line of flight",
+   "name": "a short carrier expires in flight: expiry payload fires, contact payload is unused",
    "magic": {
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
@@ -9293,531 +10014,7 @@
        "share": 1,
        "onset": 0,
        "when": "start",
-       "duration": 2,
-       "speed": 20,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        },
-        {
-         "concept": "ogmr.physical:homing",
-         "weight": 0.01,
-         "value": 0.5
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "contact",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     }
-    ],
-    "links": []
-   },
-   "adapter": {
-    "wallX": 10,
-    "sensed": 0,
-    "absorb": {
-     "ogmr.physical:heat": 0.5
-    },
-    "bodies": [
-     {
-      "id": 9,
-      "center": [
-       8,
-       4,
-       1
-      ],
-      "radius": 0.6
-     }
-    ],
-    "subjectSensed": {},
-    "sourcePos": null
-   },
-   "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
-    "budget": 1000
-   },
-   "dt": 0.0333333333333,
-   "ticks": 13,
-   "expected": {
-    "done": true,
-    "t": 0.433333333333,
-    "delivered": {
-     "ogmr.physical:kinetic": 384.16
-    },
-    "dissipated": {
-     "launch": 20,
-     "sink": 576.24,
-     "unsupported": 19.6
-    },
-    "stats": {
-     "activations": 2,
-     "deliveries": 1,
-     "fires": 0,
-     "carriersSpawned": 1,
-     "maxCarriersAlive": 1,
-     "modifiersApplied": 0,
-     "modifiersRevoked": 0,
-     "adapterErrors": 0,
-     "limitHits": 0
-    },
-    "events": [
-     {
-      "t": 0,
-      "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
-      "pos": [
-       0,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0,
-      "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
-      "pos": [
-       0,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       8.23429781228,
-       0,
-       0.101
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       8.23429781228,
-       0,
-       0.101
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 384.16,
-      "pos": [
-       8.23429781228,
-       0,
-       0.101
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "done"
-     }
-    ],
-    "calls": [
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 384160,
-      "absorbed": 384160,
-      "center": [
-       8.23429781228,
-       0,
-       0.101
-      ],
-      "radius": 1
-     }
-    ]
-   }
-  },
-  {
-   "name": "boomerang back toward the caster",
-   "magic": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
-    },
-    "entry": [
-     1
-    ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 3,
-       "speed": 20,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        },
-        {
-         "concept": "ogmr.physical:recall",
-         "weight": 0.01,
-         "value": 0.666666666667
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "end",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     }
-    ],
-    "links": []
-   },
-   "adapter": {
-    "wallX": 10,
-    "sensed": 0,
-    "absorb": {
-     "ogmr.physical:heat": 0.5
-    },
-    "bodies": [],
-    "subjectSensed": {},
-    "sourcePos": [
-     0,
-     0,
-     1
-    ]
-   },
-   "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
-    "budget": 1000
-   },
-   "dt": 0.0333333333333,
-   "ticks": 13,
-   "expected": {
-    "done": true,
-    "t": 0.433333333333,
-    "delivered": {
-     "ogmr.physical:kinetic": 384.16
-    },
-    "dissipated": {
-     "launch": 20,
-     "sink": 576.24,
-     "unsupported": 19.6
-    },
-    "stats": {
-     "activations": 2,
-     "deliveries": 1,
-     "fires": 0,
-     "carriersSpawned": 1,
-     "maxCarriersAlive": 1,
-     "modifiersApplied": 0,
-     "modifiersRevoked": 0,
-     "adapterErrors": 0,
-     "limitHits": 0
-    },
-    "events": [
-     {
-      "t": 0,
-      "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
-      "pos": [
-       0,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0,
-      "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
-      "pos": [
-       0,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       8.23429781228,
-       0,
-       0.101
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       8.23429781228,
-       0,
-       0.101
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 384.16,
-      "pos": [
-       8.23429781228,
-       0,
-       0.101
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "done"
-     }
-    ],
-    "calls": [
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 384160,
-      "absorbed": 384160,
-      "center": [
-       8.23429781228,
-       0,
-       0.101
-      ],
-      "radius": 1
-     }
-    ]
-   }
-  },
-  {
-   "name": "accelerate under negative gravity, payload on expiry only",
-   "magic": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
-    },
-    "entry": [
-     1
-    ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.5,
+       "duration": 0.3,
        "speed": 10,
        "yaw": 0,
        "pitch": 0,
@@ -9826,18 +10023,7 @@
        "count": 1,
        "bodyRadius": 0.1,
        "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -1
-        },
-        {
-         "concept": "ogmr.physical:thrust",
-         "weight": 0.01,
-         "value": 0.3
-        }
-       ],
+       "modifiers": [],
        "children": [
         {
          "role": "emit",
@@ -9901,7 +10087,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -9922,18 +10109,17 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 13,
+   "ticks": 9,
    "expected": {
     "done": true,
-    "t": 0.433333333333,
+    "t": 0.3,
     "delivered": {
-     "ogmr.physical:kinetic": 384.16
+     "ogmr.physical:kinetic": 392
     },
     "dissipated": {
-     "expire-missed": 384.16,
+     "contact-unused": 392,
      "launch": 20,
-     "sink": 192.08,
-     "unsupported": 19.6
+     "sink": 196
     },
     "stats": {
      "activations": 2,
@@ -9971,48 +10157,47 @@
       ]
      },
      {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       4.11714890614,
-       0,
-       0.101
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
+      "t": 0.3,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       4.11714890614,
+       3,
        0,
-       0.101
+       0.5095
       ],
-      "detail": "contact"
+      "detail": "expire"
      },
      {
-      "t": 0.433333333333,
+      "t": 0.3,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 384.16,
+      "energy": 392,
       "pos": [
-       4.11714890614,
+       3,
        0,
-       0.101
+       0.5095
       ]
      },
      {
-      "t": 0.433333333333,
+      "t": 0.3,
       "type": "done"
      }
     ],
     "calls": [
      {
-      "call": "probe",
-      "hit": false
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       10,
+       0,
+       0
+      ]
      },
      {
       "call": "probe",
@@ -10051,27 +10236,18 @@
       "hit": false
      },
      {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
+      "call": "release",
+      "handle": 1
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 384160,
-      "absorbed": 384160,
+      "amount": 392000,
+      "absorbed": 392000,
       "center": [
-       4.11714890614,
+       3,
        0,
-       0.101
+       0.5095
       ],
       "radius": 1
      }
@@ -10128,7 +10304,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -10677,7 +10854,8 @@
     "subjectSensed": {
      "1": 5
     },
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -10751,9 +10929,9 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       4.46993705147,
+       4.55901584981,
        0,
-       0.71674345446
+       0.76434563599
       ],
       "detail": "body"
      },
@@ -10762,9 +10940,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       4.46993705147,
+       4.55901584981,
        0,
-       0.71674345446
+       0.76434563599
       ],
       "detail": "contact"
      },
@@ -10775,9 +10953,9 @@
       "role": "emit",
       "energy": 388.08,
       "pos": [
-       4.46993705147,
+       4.55901584981,
        0,
-       0.71674345446
+       0.76434563599
       ]
      },
      {
@@ -10787,9 +10965,9 @@
       "role": "react",
       "energy": 388.08,
       "pos": [
-       4.46993705147,
+       4.55901584981,
        0,
-       0.71674345446
+       0.76434563599
       ]
      },
      {
@@ -10798,9 +10976,9 @@
       "spell": 0,
       "energy": 388.08,
       "pos": [
-       4.46993705147,
+       4.55901584981,
        0,
-       0.71674345446
+       0.76434563599
       ]
      },
      {
@@ -10810,9 +10988,9 @@
       "role": "emit",
       "energy": 388.08,
       "pos": [
-       4.46993705147,
+       4.55901584981,
        0,
-       0.71674345446
+       0.76434563599
       ]
      },
      {
@@ -10821,6 +10999,20 @@
      }
     ],
     "calls": [
+     {
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       20,
+       0,
+       0
+      ]
+     },
      {
       "call": "probe",
       "hit": false
@@ -10852,14 +11044,18 @@
       "id": 1
      },
      {
+      "call": "release",
+      "handle": 1
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
       "amount": 388080,
       "absorbed": 388080,
       "center": [
-       4.46993705147,
+       4.55901584981,
        0,
-       0.71674345446
+       0.76434563599
       ],
       "radius": 1
      },
@@ -10874,9 +11070,9 @@
       "amount": -194040,
       "absorbed": 194040,
       "center": [
-       4.46993705147,
+       4.55901584981,
        0,
-       0.71674345446
+       0.76434563599
       ],
       "radius": 1.25
      }
@@ -10884,7 +11080,7 @@
    }
   },
   {
-   "name": "carrier modifiers on a simulated carrier are unsupported",
+   "name": "carrier modifiers the reference world does not realise are unsupported",
    "magic": {
     "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
@@ -10962,7 +11158,8 @@
     },
     "bodies": [],
     "subjectSensed": {},
-    "sourcePos": null
+    "sourcePos": null,
+    "carriers": true
    },
    "cast": {
     "origin": [
@@ -11037,7 +11234,7 @@
       "pos": [
        8.23429781228,
        0,
-       0.101
+       0
       ],
       "detail": "surface"
      },
@@ -11048,7 +11245,7 @@
       "pos": [
        8.23429781228,
        0,
-       0.101
+       0
       ],
       "detail": "contact"
      },
@@ -11061,7 +11258,7 @@
       "pos": [
        8.23429781228,
        0,
-       0.101
+       0
       ]
      },
      {
@@ -11070,6 +11267,20 @@
      }
     ],
     "calls": [
+     {
+      "call": "launch",
+      "handle": 1,
+      "pos": [
+       0,
+       0,
+       1
+      ],
+      "vel": [
+       20,
+       0,
+       0
+      ]
+     },
      {
       "call": "probe",
       "hit": false
@@ -11124,6 +11335,10 @@
       "kind": "surface"
      },
      {
+      "call": "release",
+      "handle": 1
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
       "amount": 309680,
@@ -11131,11 +11346,164 @@
       "center": [
        8.23429781228,
        0,
-       0.101
+       0
       ],
       "radius": 1
      }
     ]
+   }
+  },
+  {
+   "name": "a world that moves no carriers: the carrier dissipates",
+   "magic": {
+    "format": "ogmr/0.7",
+    "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+    },
+    "entry": [
+     1
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 2,
+       "speed": 20,
+       "yaw": 0,
+       "pitch": 0,
+       "spread": 0,
+       "fan": 0,
+       "count": 1,
+       "bodyRadius": 0.1,
+       "perContact": 1,
+       "modifiers": [],
+       "children": [
+        {
+         "role": "emit",
+         "share": 0.4,
+         "onset": 0,
+         "when": "end",
+         "duration": 0,
+         "radius": 1,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "growth": 1,
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        },
+        {
+         "role": "emit",
+         "share": 0.4,
+         "onset": 0,
+         "when": "contact",
+         "duration": 0,
+         "radius": 1,
+         "coneCos": -1,
+         "falloff": 1,
+         "dir": [
+          0,
+          0,
+          0
+         ],
+         "growth": 1,
+         "channels": [
+          {
+           "concept": "ogmr.physical:kinetic",
+           "weight": 1,
+           "value": 1
+          }
+         ]
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "links": []
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    },
+    "bodies": [],
+    "subjectSensed": {},
+    "sourcePos": null,
+    "carriers": false
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 0,
+   "expected": {
+    "done": true,
+    "t": 0,
+    "delivered": {},
+    "dissipated": {
+     "unsupported": 1000
+    },
+    "stats": {
+     "activations": 1,
+     "deliveries": 0,
+     "fires": 0,
+     "carriersSpawned": 0,
+     "maxCarriersAlive": 0,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 1000,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "done"
+     }
+    ],
+    "calls": []
    }
   }
  ]

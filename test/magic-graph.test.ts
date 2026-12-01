@@ -30,9 +30,13 @@ const burst = (concept = 'kinetic') => spell(emit({ radius: 1, channels: [ch(P(c
 
 function perform(m: unknown, seconds = 30, budget = 1000) {
   const events: PerformerEvent[] = [];
-  const p = new Performer({ registry: reg, adapter: new ReferenceAdapter(), onEvent: (e) => events.push(e) });
+  const ad = new ReferenceAdapter();
+  const p = new Performer({ registry: reg, adapter: ad, onEvent: (e) => events.push(e) });
   const run = p.perform(m, { origin: [0, 0, 1], forward: [1, 0, 0], normal: [0, 0, 1], budget });
-  for (let t = 0; t < seconds && !run.done; t += 1 / 30) p.tick(1 / 30);
+  for (let t = 0; t < seconds && !run.done; t += 1 / 30) {
+    p.tick(1 / 30);
+    ad.step(1 / 30);
+  }
   return { run, events };
 }
 
@@ -79,9 +83,13 @@ describe('the magic has no structural limits', () => {
   it('runtime limits still bound a run, by dissipating, never by refusing the structure', () => {
     const n = 300;
     const m = magic('ogmr.physical', [hop(), ...Array.from({ length: n }, () => burst())], [1, ...Array.from({ length: n }, () => 0)], Array.from({ length: n }, (_, k) => link(0, 0, k + 1, 1 / n)));
-    const p = new Performer({ registry: reg, adapter: new ReferenceAdapter(), limits: { maxActivationsPerTick: 100 } });
+    const ad = new ReferenceAdapter();
+    const p = new Performer({ registry: reg, adapter: ad, limits: { maxActivationsPerTick: 100 } });
     const run = p.perform(m, { origin: [0, 0, 1], forward: [1, 0, 0], normal: [0, 0, 1], budget: 1000 });
-    for (let t = 0; t < 5 && !run.done; t += 1 / 30) p.tick(1 / 30);
+    for (let t = 0; t < 5 && !run.done; t += 1 / 30) {
+      p.tick(1 / 30);
+      ad.step(1 / 30);
+    }
     assert.ok(run.done && run.maxImbalance < 1e-9);
     assert.ok(run.stats.limitHits > 0 && (run.ledger.dissipated.get('limit:activations') ?? 0) > 0);
   });

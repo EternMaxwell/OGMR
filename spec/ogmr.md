@@ -1,6 +1,6 @@
 # OGMR — Open Game Magic Representation
 
-**Specification, edition 9** · covers `ogmr/0.7` (magic), `ogmr-lexicon/0.6`, `ogmr-bridge/0.1`,
+**Specification, edition 10** · covers `ogmr/0.7` (magic), `ogmr-lexicon/0.6`, `ogmr-bridge/0.1`,
 `ogmr-tensor/0.7` and `ogmr-tokens/0.6` · status: draft for review (2026-11-30)
 
 OGMR defines two things, and keeps both thin. The format fixes the *grammar* of magic: how energy
@@ -12,6 +12,10 @@ The format organises, structures and limits how spells and magic are formed, so 
 view. It does not promise that a spell behaves the same in every world: how closely a world realises
 what a spell asks for is its adapter's choice.
 
+The Performer is the adapter's caller. It decides when and how a magic calls its world, and keeps the
+energy; it never acts in the world itself. Only an adapter says how a magic meets its world: what a
+delivery does, how a carrier moves, what a contact does.
+
 OGMR defines two things:
 
 1. **The format.** It is made of:
@@ -22,7 +26,7 @@ OGMR defines two things:
    - a projection and a canonical form;
    - two codecs for generative models, one tensor and one token, each encoding one spell.
 2. **The Performer.** One engine-independent runtime that performs any valid magic against any
-   world through a small Adapter port.
+   world through a small Adapter port, which holds only the calls the Performer makes.
 
 The rationale for every rule is in the design records,
 [docs/design/0001](../docs/design/0001-foundations.md) and
@@ -346,7 +350,8 @@ Each concept reports a mode:
 | `dissipate` | there are no routes |
 
 An entry also lists, as `approx`, those of its targets that the world grounds with `fidelity:
-"approx"`.
+"approx"`. A magic with carriers, in a world that moves none (§9.7), is reported as
+`carriers -> dissipate`.
 
 ---
 
@@ -414,9 +419,10 @@ never interprets a shape: modifier costs use the sphere/cone's volume.
 
 **Carriers and physics.** A carrier is a moving frame: it launches `count` instances and carries its
 children until it ends. Its energy and timing are the Performer's (§9.7). How it moves and what a
-contact does to it are physics, and so are the world's: a carrier asks for gravity, thrust, bounces,
-piercing, homing, randomness or any other motion through carrier modifiers, modifier concepts its
-lexicon declares, and a world that moves carriers realises them. `perContact` is the share of the
+contact does to it are physics, and so are the world's: the Performer never moves a carrier. A
+carrier asks for gravity, thrust, bounces, piercing, homing, randomness or any other motion through
+carrier modifiers, modifier concepts its lexicon declares, and a world that moves carriers realises
+them. `perContact` is the share of the
 contact children's energy each contact fires.
 
 **Depth.** A spell is a tree at most 3 levels deep. Child *k* of slot *s* occupies slot
@@ -986,8 +992,8 @@ trip is a fixed point.
 the struck body's id as its `subject`; activations in it pass the subject on (to child carriers as
 a body to ignore, and to react senses as the one body to sense).
 - A static frame is fixed.
-- A carrier's frame is live while it flies: its position, its velocity, `norm(vel, last forward)`
-  and its normal. After the carrier ends, its frame is the end frame.
+- A carrier's frame is live while it flies: its position and velocity as the world last reported
+  them, `norm(vel, last forward)` and its normal. After the carrier ends, its frame is the end frame.
 
 **2D worlds** (`dims = 2`) live in the plane through `origin` orthogonal to the cast normal `n`:
 - `flatV(v) = reject(v, n)`;
@@ -1010,6 +1016,9 @@ a body to ignore, and to react senses as the one body to sense).
 
 A run is **done** when no activation is queued and no emitter, modifier, react or join remains,
 and no carrier is alive.
+
+The host steps its world as it likes: the Performer only calls the port. (The vectors step the
+reference world before each tick, Appendix B.)
 
 ### 9.4 Activations
 
@@ -1078,8 +1087,12 @@ The region is fixed at activation, with its shape as in §9.5. Its canonical vol
 ### 9.7 Carrier
 
 A carrier is a moving frame that carries its children. Its energy and timing are the Performer's.
-How it moves, and what a contact does to it, is physics, and physics is the world's: the carrier asks
-for it through its carrier modifiers (§5.1), and a world that moves carriers realises them.
+How it moves, and what a contact does to it, is physics, and physics is the world's: the Performer
+never moves a carrier. The carrier asks for physics through its carrier modifiers (§5.1), and a world
+that moves carriers realises them.
+
+**A world without carriers.** If the adapter has no `launchCarrier`, the activation's whole energy
+`E` dissipates as `unsupported`: nothing is carried, and the binding plan says so (§4.4).
 
 **Launch.** `E × 0.02` dissipates as `launch`. The payload is the rest.
 
@@ -1088,9 +1101,10 @@ for it through its carrier modifiers (§5.1), and a world that moves carriers re
   `frac` if `frac > 1e-6`.
 - Instance *i* receives `e = payload × w_i / Σw`.
 - An instance beyond `maxCarriers` live carriers dissipates its energy as `limit:carriers`.
-- Each instance:
+- Each instance is offered to the world (*Launch and tracking*, below). If the world refuses it (a
+  null handle or an exception), `e` dissipates as `unabsorbed`. Otherwise the instance:
   - starts at `flatP(frame.pos)` with velocity `flatV(dir_i × speed)`;
-  - ends at `t + duration`;
+  - ends at `t + duration` at the latest;
   - ignores the body it was launched from, if its frame has a subject (§9.2);
   - reserves `e × Σ modifier weights` for its carrier modifiers (below);
   - passes each child its share of the rest, `kids = e × (1 − Σ modifier weights)`:
@@ -1107,9 +1121,9 @@ for it through its carrier modifiers (§5.1), and a world that moves carriers re
 1. `f = rotate(norm(frame.forward), n, yaw)`.
 2. With `pitch ≠ 0`, turn toward *up*: `f = norm(f cos pitch + up sin pitch)`, where
    - in 3D, `up = norm(reject(n, f), perpendicular(f))`;
-   - in 2D, with `g` the flattened world gravity and `|g| > 1e-9` (a side view), `up = norm(reject(−g, f), s)`
-     where `s = n × f` if `s·g ≤ 0` and `−(n × f)` otherwise;
-   - in 2D without in-plane gravity (a top-down map) there is no up, and pitch has no effect.
+   - in 2D, with `u` the flattened `capabilities().up` and `|u| > 1e-9` (a side view),
+     `up = norm(reject(u, f), s)` where `s = n × f` if `s·u ≥ 0` and `−(n × f)` otherwise;
+   - in 2D without a declared up (a top-down map) there is no up, and pitch has no effect.
 3. `f = norm(flatV(f), frame.forward)`.
 4. If `spread < 1e-9`, every instance flies along `f`. Otherwise:
    - **2D:** with `τ = spread/π`, instance *i* flies along `rotate(f, n, (1 − τ) spread ((2i+1)/c − 1) + τ (2π i / c))`.
@@ -1127,43 +1141,25 @@ for it through its carrier modifiers (§5.1), and a world that moves carriers re
 a contact frame whose subject is the hit's id, and is reported as a `carrier-contact` event whose
 detail is the hit's kind.
 
-**Simulated carriers.** In a world without native carriers, the Performer moves each instance
-itself, each tick:
-1. **Move.** `v₁ = flatV(v + g × dt)`, where `g` is the flattened world gravity, and
-   `p₁ = flatP(p + v₁ dt)`.
-2. **Probe.** If `|p₁ − p| > 1e-12`, call `probe(p, p₁, bodyRadius, source, ignore)`. A hit with a
-   non-finite field or an unknown kind, or an exception, counts as no hit.
-3. **Update.** If `|v₁| > 1e-9`, the last forward becomes `norm(v₁)`. The velocity becomes `v₁`.
-4. **Contact or continue.** On a hit, the carrier moves to `flatP(hit.point + n × (bodyRadius +
-   0.001))` with `n = norm(hit.normal, −last forward)`, fires its contact there, and ends by
-   `contact`. Without a hit the position becomes `p₁`, and a carrier still alive ends by `expire`
-   once `t ≥ end − 1e-9`.
-
-A simulated carrier realises none of its carrier modifiers: it falls under the world's gravity and
-stops at its first contact.
-
-**Native carriers.** If the adapter has `launchCarrier`, the Performer offers it every instance:
-the position, velocity, frame normal, body radius, `home` (the cast origin, a place to return to
-where the world cannot locate the caster), `ignore` (the body it was launched from, if any) and the
-carrier modifiers it grounds. A null handle means the Performer simulates that instance. For a native
-instance, each tick:
+**Launch and tracking.** The Performer offers each instance to `launchCarrier`: the position,
+velocity, frame normal, body radius, `home` (the cast origin, a place to return to where the world
+cannot locate the caster), `ignore` (the body it was launched from, if any) and the carrier
+modifiers it grounds. Then, each tick:
 1. `trackCarrier` reports the position, velocity, the contacts since the last call and whether the
    world stopped it. A null or non-finite report ends the carrier by `contact`.
 2. Each reported contact, in order, fires as in *Contacts*. What it does to the carrier (a bounce, a
    pass-through, a stop) is the world's.
 3. A carrier the world stopped ends by `contact`, at its last reported contact (whose id is the
-   subject), or where it is if it reported none. One that reaches its lifetime ends by `expire`.
-   *Stopped* means stopped at a contact, absorbed or destroyed. A carrier that comes to rest is not
-   stopped: it waits for its lifetime like a simulated carrier does, so its `expire` children still
-   fire.
-4. When a native carrier ends, `releaseCarrier` is called.
+   subject), or where it is if it reported none. One that reaches its lifetime (`t ≥ end − 1e-9`)
+   ends by `expire`. *Stopped* means stopped at a contact, absorbed or destroyed. A carrier that
+   comes to rest is not stopped: it waits for its lifetime, so its `expire` children still fire.
+4. When a carrier ends, `releaseCarrier` is called.
 
 **Carrier modifiers.** Each carrier-modifier channel `(c, w, v)` takes `e × w / Σw × Σmodifier
 weights` of the instance energy and routes `c` against `capabilities().carrierModifiers` (§4.1). For each route to a modifier concept, `strength = clamp(v × route sign, −1, 1)` and
-`value = modifierValue(decl, strength)` go to `launchCarrier`. If the instance is native, each route's
-energy is delivered to its target over the carrier's lifetime (at energy / lifetime per second) and
-the rest of it dissipates as `unused` at the end. Everything not realised (no route, no native
-carrier) dissipates as `unsupported`.
+`value = modifierValue(decl, strength)` go to `launchCarrier`. Each route's energy is delivered to
+its target over the carrier's lifetime (at energy / lifetime per second), and the rest of it
+dissipates as `unused` at the end. Energy with no route dissipates as `unsupported`.
 
 **Ending.** The end frame is `{pos, vel, norm(vel, last forward), normal, subject?}`: the subject is
 the struck body's id for a contact end. The held `end` children, and on an expiry the `expire`
@@ -1284,7 +1280,7 @@ terminates. `maxDuration` bounds it absolutely.
 The Performer MAY report these events, in the order the steps above produce them. The vectors list
 the full sequences:
 
-`activate`, `fire`, `carrier-spawn` (detail `native` for native carriers), `carrier-contact` (detail
+`activate`, `fire`, `carrier-spawn`, `carrier-contact` (detail
 `surface` or `body`, the hit's kind), `carrier-end` (with detail `contact` or `expire`),
 `modifier-apply`, `modifier-revoke`, `arrive`, `join`, `join-timeout`, `done` and `cancel`.
 
@@ -1295,9 +1291,10 @@ the `{spell, port}` the energy left, so a host can show the wiring at work.
 
 ### 9.14 Run view (presentation)
 
-A host has to draw what is in flight: projectiles the Performer moves, areas, wards. `view()` on a
+A host has to draw what is in flight: projectiles, areas, wards. `view()` on a
 run returns a read-only snapshot:
-- `carriers`: `{id, spell, slot, pos, vel, radius, native, held}` for each live carrier;
+- `carriers`: `{id, spell, slot, pos, vel, radius, held}` for each live carrier, where the world last
+  reported it;
 - `emitters`: `{id, spell, slot, pos, forward, radius, coneCos, parts: [{concept, sign, share}], rate,
   remaining}`, with the radius as grown so far (§9.5) and each world concept's sign;
 - `modifiers`: `{id, spell, slot, pos, forward, radius, coneCos, concept, strength, remaining, endsAt}`;
@@ -1310,45 +1307,48 @@ Ids are unique within a run and stable for an instance's life. The view changes 
 
 ## 10. Adapter port
 
+The port holds only the calls the Performer makes. What a world needs for its own work (a probe, a
+way to locate things, its gravity) is not part of it: a carrier kit, for example, states its own
+requirements on a world.
+
 ```
-capabilities(): { name, dims: 2|3, metersPerUnit, gravity, groundings: [{concept, fidelity}], senses: [concept], carrierModifiers?: [concept], shapes?: [concept] }
+capabilities(): { name, dims: 2|3, metersPerUnit, up?, groundings: [{concept, fidelity}], senses: [concept], carrierModifiers?: [concept], shapes?: [concept] }
 deliver(d): { absorbed }                       0 ≤ absorbed ≤ |amount|
 sense(q): number                               total amount of a quantity or substance in a region (or in q.subject alone)
-probe(from, to, radius, source?, ignore?): { point, normal, t ∈ [0,1], kind?: 'surface'|'body', id? } | null
 applyModifier?(m): handle | null               required when a modifier is grounded
 revokeModifier?(handle)
-locate?(q): point | null                       optional: nearest instance of q.concept in q.region (null concept: the caster)
-launchCarrier?(l): handle | null               optional native carriers (all three or none)
+launchCarrier?(l): handle | null               optional carriers (all three or none); without, carriers dissipate
 trackCarrier?(handle): { pos, vel, contacts: [hit], stopped } | null
 releaseCarrier?(handle)
+hit = { point, normal, t ∈ [0,1], kind?: 'surface'|'body', id? }
 ```
 
 **Values crossing the port:**
 - All values are canonical SI.
 - A Delivery carries a grounded concept, its signed amount in the concept's units, the region, the
   falloff exponent (weight `(1 − d/R)^p`), the direction mix, the frame normal and the source.
+- `up` (2D only) is the in-plane direction a carrier's pitch turns toward (a side view). A 2D world
+  without it has no up (a top-down map). In 3D the cast normal is up.
 - A grounding's `fidelity` is `native` or `approx`: the adapter's own statement of how closely the
   world realises the concept. The binding plan reports `approx` targets and nothing in a spell
   requires more.
 - A modifier application carries the value in the modifier's algebra and the normalised strength.
 - A region (in a Delivery, a SenseQuery or a modifier application) may carry a `shape` the world
   declared in `capabilities().shapes`; the world lays it out within the region's sphere/cone.
-- A hit's `kind` says whether it struck a surface (terrain, walls: the default) or a body (an
-  entity); a body SHOULD carry an `id`. A probe MUST skip bodies whose id is in `ignore`.
+- A hit's `kind` says whether a carrier struck a surface (terrain, walls: the default) or a body (an
+  entity); a body SHOULD carry an `id`.
 - A SenseQuery with a `subject` asks about that body only (a body a carrier struck).
-- A LocateQuery asks for the nearest instance of a concept (for example the root concept `creature`)
-  within its region, skipping ignored bodies; with concept null, it asks where the caster is.
-  Allegiance is the world's knowledge: a world MAY leave the caster's allies out of `locate` and
-  `probe` for the caster's magic, as it leaves out the caster.
-- A native carrier is the world's to move, and what each contact does to it is the world's. It
-  SHOULD realise the carrier modifiers in the launch. It MUST report every contact once, in order,
-  with the same hit semantics as `probe`, and report `stopped` when it stops the carrier at its last
-  reported contact or the carrier is absorbed or destroyed, never for coming to rest.
+- A carrier is the world's to move, and what each contact does to it is the world's. The world
+  SHOULD realise the carrier modifiers in the launch, and SHOULD NOT strike the bodies in `ignore`.
+  It MUST report every contact once, in order, and report `stopped` when it stops the carrier at its
+  last reported contact or the carrier is absorbed or destroyed, never for coming to rest.
+  Allegiance is the world's knowledge: a world MAY let its carriers pass the caster's allies, as they
+  pass the caster.
 
 **Adapters:**
 - MUST be synchronous.
 - MUST NOT call back into the Performer.
-- SHOULD exclude the cast source from probes.
+- SHOULD keep a carrier from striking the cast source.
 
 **Conformance checks** (`checkAdapter`):
 - every grounding is a registered energetic concept;
@@ -1357,11 +1357,11 @@ releaseCarrier?(handle)
 - every sensed concept is a quantity or a substance;
 - deliveries of 0, ±1 and 1000 return a valid receipt;
 - sensed values are finite;
-- the conformance probe hits along its hit segment and misses along its miss segment; a hit has a
-  known kind, and a struck body passed back as ignored is not reported again;
-- `locate`, when present, returns a finite point or null for the caster and for every sensed concept;
-- native carriers come as all three calls or none; carrier modifiers are modifier concepts, and only
-  native-carrier worlds may declare them.
+- `up`, when declared, is a finite non-zero vector;
+- carriers come as all three calls or none; carrier modifiers are modifier concepts, and only worlds
+  that move carriers may declare them;
+- a carrier launched at the conformance region is tracked as a well-formed state (or null) and
+  released.
 
 ---
 
@@ -1390,12 +1390,18 @@ description; its reference implementation is in `src/performer/reference.ts`.
 
 - **World.** 3D, z up, gravity `(0, 0, −9.81)`, metres.
 - **Groundings,** in this order: `ogmr.physical:` heat, kinetic, cohesion (quantities) and gravity
-  (modifier). It senses kinetic and liquid. It has no native carriers and no carrier modifiers.
+  (modifier). It senses kinetic and liquid. It realises no carrier modifiers and declares no shapes.
 - **`deliver`** absorbs `|amount| × absorb[concept]` and never fails. `absorb[concept]` defaults
   to 1, and is 0.5 for heat.
 - **`sense`** returns the scenario's `subjectSensed[id]` when the query has a subject with an entry
   there, and otherwise the constant `sensed`.
-- **`probe`** checks two planes:
+- **Carriers.** `launchCarrier` returns handles 1, 2, 3, …. Each `step(dt)` of the world moves every
+  carrier that has not stopped: `v = v + g dt`, then it probes from `p` to `p₁ = p + v dt` (when
+  `|p₁ − p| > 1e-12`) with the carrier's body radius and `ignore`. A hit stops the carrier at the
+  hit's point and is reported once; otherwise `p = p₁`. `trackCarrier` reports the position, the
+  velocity, the contacts since the last call and whether it stopped; `releaseCarrier` forgets it. A
+  scenario with `carriers: false` has no carrier calls at all.
+- **`probe`**, the world's own (its carriers use it; it is not a port call), checks two planes:
   - the wall `x = wallX`, approached from below in x, touched when the probe sphere's centre
     reaches `wallX − radius`;
   - the ground `z = 0`, approached from above, touched at `z = radius`.
@@ -1406,14 +1412,15 @@ description; its reference implementation is in `src/performer/reference.ts`.
   The earliest hit wins. Planes are `surface` hits whose point is on the plane and whose normal is
   the plane's; bodies are `body` hits with their id, the normal pointing out of the body, and the
   point on the body's surface.
-- **`locate`** returns `sourcePos` for concept null, and for `ogmr.physical:creature` the centre of
-  the non-ignored body whose surface is nearest the region centre, if that surface is within the
-  region radius; otherwise null.
+- **`locate`** (also the world's own, for carrier kits) returns `sourcePos` for concept null. For
+  `ogmr.physical:creature` it returns the centre of the non-ignored body whose surface is nearest the
+  region centre, if that surface is within the region radius; otherwise null.
 - **`applyModifier`** returns 1, 2, 3, …, and `revokeModifier` accepts anything.
 - **Scenarios** use the cast `origin (0,0,1)`, `forward (1,0,0)`, `normal (0,0,1)` with the
-  scenario's budget, and `tick(1/30)` until the run is done (at most 750 ticks).
-- **Recording.** The adapter records every call. The vectors compare the ledger, the stats, every
-  event and the adapter call log.
+  scenario's budget. Each tick the host steps the world by 1/30 s, then calls `tick(1/30)`, until
+  the run is done (at most 750 ticks).
+- **Recording.** The adapter records every port call except `trackCarrier`, and every probe its
+  carriers make. The vectors compare the ledger, the stats, every event and this log.
 
 ## Appendix C — Files
 

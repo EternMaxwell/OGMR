@@ -1,5 +1,7 @@
 /**
- * The OGMR Adapter port. This is the ONLY surface a host world implements.
+ * The OGMR Adapter port. This is the ONLY surface a host world implements, and it holds only what
+ * the Performer calls. The Performer decides when and how a magic calls its world; what happens in
+ * the world (what a delivery does, how a carrier moves, what a contact does) is the adapter's.
  * All values cross the port in canonical SI units; adapters convert with their own scale.
  */
 import type { ConceptRef, ShapeUse } from '../format/types.ts';
@@ -20,13 +22,17 @@ export interface WorldCapabilities {
   dims: 2 | 3;
   /** Size of one world unit in metres (informational; adapters do their own conversion). */
   metersPerUnit: number;
-  /** Gravity acceleration in canonical m/s^2 (Performer-simulated carriers fall under it; in 2D it also says which way is up). */
-  gravity: Vec3;
+  /**
+   * 2D only: which way is up in the world's plane (a side view), so a carrier's pitch has a direction
+   * to turn toward. Absent, a 2D world has no up (a top-down map) and pitch does nothing. In 3D the
+   * cast normal is up.
+   */
+  up?: Vec3;
   /** Grounded energetic concepts, in preference order (order matters for descendant routing). */
   groundings: Grounding[];
   /** Quantities the world can sense. */
   senses: ConceptRef[];
-  /** Modifier concepts this world can apply to native carriers (carrier modifiers). */
+  /** Modifier concepts this world applies to the carriers it moves (carrier modifiers). */
   carrierModifiers?: ConceptRef[];
   /** Shape concepts this world lays out. A region names only these; any other shape falls back to the sphere/cone. */
   shapes?: ConceptRef[];
@@ -73,14 +79,15 @@ export interface SenseQuery {
   subject?: unknown;
 }
 
+/** A contact a world reports for one of its carriers. */
 export interface Hit {
   point: Vec3;
   normal: Vec3;
-  /** Fraction along the probe segment in [0, 1]. */
+  /** Where along the carrier's step the contact happened, in [0, 1]. */
   t: number;
-  /** A surface (terrain, walls: carriers may bounce) or a body (an entity: carriers may pierce). Default surface. */
+  /** A surface (terrain, walls) or a body (an entity). Default surface. */
   kind?: 'surface' | 'body';
-  /** Identity of the struck body, so it can be ignored while piercing and sensed as a subject. */
+  /** Identity of the struck body, so a sense can target it alone and a child carrier can avoid it. */
   id?: unknown;
 }
 
@@ -96,19 +103,10 @@ export interface ModifierApplication {
 
 export type ModifierHandle = number;
 
-/** What a world is asked to locate: the nearest instance of a concept in a region, or (concept null) the caster. */
-export interface LocateQuery {
-  concept: ConceptRef | null;
-  region: Region;
-  source?: unknown;
-  /** Bodies to skip (already struck or pierced by this carrier). */
-  ignore?: readonly unknown[];
-}
-
 /**
- * A carrier handed to a world that moves carriers itself (native carriers). How it moves and what
- * each contact does to it is the world's physics: the carrier modifiers the world grounds ask for
- * more (gravity, thrust, bounce, pierce, homing, ... as the lexicon declares them).
+ * A carrier handed to the world. How it moves and what each contact does to it is the world's: the
+ * carrier modifiers the world grounds ask for more (gravity, thrust, bounce, pierce, homing, ... as
+ * the lexicon declares them).
  */
 export interface CarrierLaunch {
   pos: Vec3;
@@ -139,12 +137,12 @@ export interface Adapter {
   capabilities(): WorldCapabilities;
   deliver(d: Delivery): Receipt;
   sense(q: SenseQuery): number;
-  probe(from: Vec3, to: Vec3, radius: number, source?: unknown, ignore?: readonly unknown[]): Hit | null;
   applyModifier?(m: ModifierApplication): ModifierHandle | null;
   revokeModifier?(h: ModifierHandle): void;
-  /** Optional: where the nearest instance of a concept is (for steering), or null. */
-  locate?(q: LocateQuery): Vec3 | null;
-  /** Optional native carriers: the world moves the carrier; the Performer keeps energy and timing. */
+  /**
+   * Optional carriers, all three or none. The world moves every carrier; the Performer keeps its
+   * energy and timing. In a world without them, carriers dissipate.
+   */
   launchCarrier?(l: CarrierLaunch): CarrierHandle | null;
   trackCarrier?(h: CarrierHandle): CarrierState | null;
   releaseCarrier?(h: CarrierHandle): void;

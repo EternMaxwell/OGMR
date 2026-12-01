@@ -1,7 +1,8 @@
 /**
  * Capability negotiation: resolve every concept a magic uses against what the Adapter grounds.
  * The result is an inspectable, deterministic binding plan. How closely a world realises what it
- * grounds is the adapter's choice; the plan only repeats what the adapter says about it.
+ * grounds is the adapter's choice; the plan only repeats what the adapter says about it, and says
+ * when the magic has carriers that the world cannot move.
  */
 import type { LexiconRegistry } from '../format/lexicon.ts';
 import { resolveDelivery, resolveSensing, type Resolution, type SenseRoute } from '../format/resolve.ts';
@@ -25,6 +26,10 @@ export class BindingPlan {
   readonly carrier = new Map<ConceptRef, Resolution>();
   /** Region shapes the magic names, and whether the world lays them out (otherwise the sphere/cone stands in). */
   readonly shapes = new Map<ConceptRef, boolean>();
+  /** Does the world move carriers? Without, every carrier dissipates. */
+  readonly carriers: boolean;
+  /** Does the prepared magic have carriers? */
+  hasCarriers = false;
   private readonly carrierGrounded: ConceptRef[];
   private readonly shaped: ReadonlySet<ConceptRef>;
   private readonly reg: LexiconRegistry;
@@ -32,8 +37,9 @@ export class BindingPlan {
   private readonly sensed: ConceptRef[];
   private readonly approx: ReadonlySet<ConceptRef>;
 
-  constructor(reg: LexiconRegistry, caps: WorldCapabilities) {
+  constructor(reg: LexiconRegistry, caps: WorldCapabilities, carriers = true) {
     this.reg = reg;
+    this.carriers = carriers;
     this.grounded = caps.groundings.map((g) => g.concept).filter((c) => reg.energetic(c) !== undefined);
     this.sensed = caps.senses.filter((c) => reg.kindOf(c) === 'quantity' || reg.kindOf(c) === 'substance');
     this.approx = new Set(caps.groundings.filter((g) => g.fidelity === 'approx').map((g) => g.concept));
@@ -78,7 +84,10 @@ export class BindingPlan {
       if (n.role === 'emit' || n.role === 'modify') n.channels.forEach((c) => this.route(c.concept));
       if (n.role === 'react' && n.sensor) this.senseRoute(n.sensor);
       if (n.role !== 'carrier' && n.role !== 'relay' && n.shape) this.shapeKnown(n.shape.concept);
-      if (n.role === 'carrier') n.modifiers.forEach((c) => this.carrierRoute(c.concept));
+      if (n.role === 'carrier') {
+        this.hasCarriers = true;
+        n.modifiers.forEach((c) => this.carrierRoute(c.concept));
+      }
       if (n.role === 'carrier' || n.role === 'react') n.children.forEach(visit);
     };
     m.spells.forEach((s) => s.root && visit(s.root));
@@ -102,6 +111,7 @@ export class BindingPlan {
   /** Human-readable degradation report. */
   report(): string[] {
     const lines = this.entries().map((e) => `${e.concept} -> ${e.mode}${e.targets.length ? ` [${e.targets.join(', ')}]` : ''} (eff ${e.efficiency.toFixed(3)})${e.approx ? `, approximated by the world: ${e.approx.join(', ')}` : ''}`);
+    if (this.hasCarriers && !this.carriers) lines.push(`carriers -> dissipate (the world moves none)`);
     for (const [c, k] of this.shapes) lines.push(`shape ${c} -> ${k ? 'native' : 'sphere'}`);
     for (const [c, s] of this.sensing) lines.push(`sense ${c} -> ${s ? s.terms.map((t) => `${t.target} ×${+t.factor.toFixed(4)}`).join(' + ') : 'insensible'}`);
     return lines;

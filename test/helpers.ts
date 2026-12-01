@@ -1,8 +1,8 @@
 import { Performer, type MagicRun, type PerformerEvent } from '../src/performer/performer.ts';
 import type { LexiconRegistry } from '../src/format/lexicon.ts';
 import type { Scene } from '../worlds/scenes.ts';
-import type { Adapter, LocateQuery, ModifierApplication } from '../src/performer/port.ts';
-import { PhysicalCarriers, type CarrierKitOptions } from '../lexicons/physical-carriers.ts';
+import type { Adapter, ModifierApplication } from '../src/performer/port.ts';
+import { PhysicalCarriers, type CarrierKitOptions, type CarrierWorld, type LocateQuery } from '../lexicons/physical-carriers.ts';
 
 /**
  * Behavioural descriptor: delivered essence per grounded concept (fraction of budget), plus the
@@ -44,17 +44,15 @@ export function runSafely(scene: Scene, reg: LexiconRegistry, magic: unknown, ma
 
 /**
  * An adapter whose carriers move with the root lexicon's carrier kit (as the plain test worlds'
- * do), for adapters without native carriers such as the reference adapter. Step it after each tick.
+ * do) in place of its own, such as the reference adapter's. Step it after each tick.
  */
-export function withCarrierKit(ad: Adapter & { locate?: Adapter['locate'] }, kit: CarrierKitOptions = {}): { adapter: Adapter; step: (dt: number) => void } {
+export function withCarrierKit(ad: Adapter & Omit<CarrierWorld, 'dims'>, kit: CarrierKitOptions = {}): { adapter: Adapter; step: (dt: number) => void } {
   const caps = ad.capabilities();
-  const carriers = new PhysicalCarriers({ dims: caps.dims, gravity: caps.gravity, probe: (a, b, r, s, i) => ad.probe(a, b, r, s, i), ...(ad.locate ? { locate: (q: LocateQuery) => ad.locate!(q) } : {}) }, kit);
+  const carriers = new PhysicalCarriers({ dims: caps.dims, gravity: ad.gravity, probe: (a, b, r, s, i) => ad.probe(a, b, r, s, i), ...(ad.locate ? { locate: (q: LocateQuery) => ad.locate!(q) } : {}) }, kit);
   const adapter: Adapter = {
     capabilities: () => ({ ...ad.capabilities(), carrierModifiers: carriers.concepts }),
     deliver: (d) => ad.deliver(d),
     sense: (q) => ad.sense(q),
-    probe: (a, b, r, s, i) => ad.probe(a, b, r, s, i),
-    ...(ad.locate ? { locate: (q: LocateQuery) => ad.locate!(q) } : {}),
     ...(ad.applyModifier ? { applyModifier: (m: ModifierApplication) => ad.applyModifier!(m), revokeModifier: (h: number) => ad.revokeModifier?.(h) } : {}),
     launchCarrier: (l) => carriers.launch(l),
     trackCarrier: (h) => carriers.track(h),

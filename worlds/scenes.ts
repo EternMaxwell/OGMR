@@ -9,7 +9,7 @@ import { Performer, type MagicRun, type PerformerEvent } from '../src/performer/
 import type { Adapter } from '../src/performer/port.ts';
 import { add, norm, rejectFrom, rotate, scale, type Vec3 } from '../src/util/vec.ts';
 import { frostfire } from '../fixtures/lexicons.ts';
-import type { PhysicalCarriers } from '../lexicons/physical-carriers.ts';
+import type { CarrierWorldProbe, PhysicalCarriers } from '../lexicons/physical-carriers.ts';
 import { IdealAdapter } from './ideal/adapter.ts';
 import { KinematicAdapter } from './kinematic/adapter.ts';
 import { KinematicWorld } from './kinematic/world.ts';
@@ -60,7 +60,8 @@ export interface Scene<W = unknown> {
   adapter: Adapter;
   step(dt: number): void;
   cast(budget: number, aim?: Aim): Cast;
-  probe: ConformanceProbe;
+  /** Where the conformance checks act, and the probe segments the carrier kit's checks use. */
+  probe: ConformanceProbe & CarrierWorldProbe;
   /** Release engine resources (WASM memory), for worlds that hold any. */
   dispose?(): void;
 }
@@ -177,8 +178,9 @@ export const allScenes = (opts: SceneOptions = {}): Scene[] => [rpgScene(opts), 
 
 /** Contact-free reference world grounding every energetic concept of a lexicon (for codec measurements). */
 export function idealScene(reg: LexiconRegistry, lexicon = 'ogmr.physical'): Scene<null> {
+  const adapter = new IdealAdapter(reg, lexicon);
   return {
-    name: 'ideal', world: null, adapter: new IdealAdapter(reg, lexicon), step: () => {},
+    name: 'ideal', world: null, adapter, step: (dt) => adapter.step(dt),
     cast: (budget) => ({ origin: [0, 0, 0], forward: [1, 0, 0], normal: [0, 0, 1], budget }),
     probe: { region: { center: [0, 0, 0], radius: 1, coneCos: -1, forward: [1, 0, 0] }, hitSegment: [[0, 0, 0], [1, 0, 0]], missSegment: [[0, 0, 0], [1, 0, 0]] },
   };

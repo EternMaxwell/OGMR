@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 import { canonicalizeMagic } from '../src/format/canonical.ts';
 import { carrier, ch, emit, magic, react, spell } from '../src/format/build.ts';
 import { Performer, type PerformerEvent } from '../src/performer/performer.ts';
-import type { Adapter, Delivery } from '../src/performer/port.ts';
+import type { Adapter, Delivery, Hit } from '../src/performer/port.ts';
+import { ReferenceCarriers } from '../src/performer/reference.ts';
+import type { Vec3 } from '../src/util/vec.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { converge, firebolt, phased, ward } from '../fixtures/spells.ts';
 import { kinematicScene, rigidScene, rpgScene, runMagic, sandScene } from '../worlds/scenes.ts';
@@ -13,13 +15,24 @@ import { motion } from '../lexicons/physical-carriers.ts';
 const reg = makeRegistry();
 const P = (n: string) => `ogmr.physical:${n}`;
 
-/** A recording adapter: a wall at x = `wall` (default 10), absorbs half of all heat, everything of kinetic. */
-function mockAdapter(wall = 10): Adapter & { log: Delivery[]; sensed: number } {
-  const a: Adapter & { log: Delivery[]; sensed: number } = {
+/**
+ * A recording adapter: a wall at x = `wall` (default 10), absorbs half of all heat, everything of
+ * kinetic. Its carriers fly straight and stop at the wall; step it after each tick.
+ */
+function mockAdapter(wall = 10): Adapter & { log: Delivery[]; sensed: number; step: (dt: number) => void } {
+  const probe = (from: Vec3, to: Vec3): Hit | null => {
+    if (from[0] < wall && to[0] >= wall) {
+      const t = (wall - from[0]) / (to[0] - from[0]);
+      return { point: [wall, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t], normal: [-1, 0, 0], t };
+    }
+    return null;
+  };
+  const carriers = new ReferenceCarriers([0, 0, 0], probe);
+  const a: Adapter & { log: Delivery[]; sensed: number; step: (dt: number) => void } = {
     log: [],
     sensed: 0,
     capabilities: () => ({
-      name: 'mock', dims: 3, metersPerUnit: 1, gravity: [0, 0, 0],
+      name: 'mock', dims: 3, metersPerUnit: 1,
       groundings: [{ concept: P('heat'), fidelity: 'native' }, { concept: P('kinetic'), fidelity: 'native' }], senses: [P('kinetic')],
     }),
     deliver(d) {
@@ -27,13 +40,10 @@ function mockAdapter(wall = 10): Adapter & { log: Delivery[]; sensed: number } {
       return { absorbed: d.concept === P('heat') ? Math.abs(d.amount) / 2 : Math.abs(d.amount) };
     },
     sense: () => a.sensed,
-    probe(from, to) {
-      if (from[0] < wall && to[0] >= wall) {
-        const t = (wall - from[0]) / (to[0] - from[0]);
-        return { point: [wall, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t], normal: [-1, 0, 0], t };
-      }
-      return null;
-    },
+    launchCarrier: (l) => carriers.launch(l),
+    trackCarrier: (h) => carriers.track(h),
+    releaseCarrier: (h) => carriers.release(h),
+    step: (dt) => carriers.step(dt),
   };
   return a;
 }
@@ -52,7 +62,7 @@ describe('Performer: energy ledger and lifecycle', () => {
     const ad = mockAdapter();
     const p = new Performer({ registry: reg, adapter: ad });
     const run = p.perform(firebolt, cast);
-    drive(p, 5);
+    drive(p, 5, 1 / 30, ad.step);
     assert.ok(run.done, 'magic terminates');
     assert.ok(run.maxImbalance < 1e-9, `imbalance ${run.maxImbalance}`);
     const total = run.ledger.totalDelivered + run.ledger.totalDissipated;
@@ -91,9 +101,10 @@ describe('Performer: energy ledger and lifecycle', () => {
       modifiers: [motion.gravity(0)],
     })),
     ]);
-    const p = new Performer({ registry: reg, adapter: mockAdapter() });
+    const ad = mockAdapter();
+    const p = new Performer({ registry: reg, adapter: ad });
     const run = p.perform(bomb, cast);
-    drive(p, 3);
+    drive(p, 3, 1 / 30, ad.step);
     assert.ok(run.done);
     assert.ok(run.stats.limitHits > 0);
     assert.ok(run.stats.maxCarriersAlive <= 256);
@@ -186,9 +197,10 @@ describe('Performer: DAG joins', () => {
   const runConverge = (m: unknown) => {
     const events: PerformerEvent[] = [];
     // No wall: arrival times are set by the carriers' lifetimes alone.
-    const p = new Performer({ registry: reg, adapter: mockAdapter(Infinity), onEvent: (e) => events.push(e) });
+    const ad = mockAdapter(Infinity);
+    const p = new Performer({ registry: reg, adapter: ad, onEvent: (e) => events.push(e) });
     const run = p.perform(m, cast);
-    drive(p, 4);
+    drive(p, 4, 1 / 30, ad.step);
     const burst = canonicalizeMagic(m, reg).spells.findIndex((s) => s.root?.role === 'emit');
     return { run, events, bursts: events.filter((e) => e.type === 'activate' && e.spell === burst) };
   };
@@ -241,7 +253,7 @@ describe('Performer: soft react edges', () => {
     ad.sensed = sensed;
     const p = new Performer({ registry: reg, adapter: ad, onEvent: (e) => events.push(e) });
     const run = p.perform(magic('ogmr.physical', [spell(react(node))]), cast);
-    drive(p, (node.duration ?? 1) + 3, dt);
+    drive(p, (node.duration ?? 1) + 3, dt, ad.step);
     return { run, total: events.filter((e) => e.type === 'fire').reduce((s, e) => s + e.energy!, 0) };
   };
   const pulse = [emit({ channels: [ch(P('kinetic'), 1)] })];
