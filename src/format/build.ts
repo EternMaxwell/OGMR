@@ -15,8 +15,8 @@ export const modify = (o: Opt<ModifyNode, 'channels'>): ModifyNode => ({
 });
 
 export const carrier = (o: Opt<CarrierNode, 'children'>): CarrierNode => ({
-  role: 'carrier', share: 1, onset: 0, when: 'start', duration: 1, speed: 0, yaw: 0, pitch: 0, spread: 0, count: 1, gravityScale: 1, bodyRadius: 0.1,
-  fan: 0, bounces: 0, restitution: 1, pierce: 0, accel: 0, steer: 0, range: 10, seek: null, modifiers: [], ...o,
+  role: 'carrier', share: 1, onset: 0, when: 'start', duration: 1, speed: 0, yaw: 0, pitch: 0, spread: 0, fan: 0, count: 1, bodyRadius: 0.1,
+  perContact: 1, modifiers: [], ...o,
 });
 
 export const react = (o: Opt<ReactNode, 'children'>): ReactNode => ({

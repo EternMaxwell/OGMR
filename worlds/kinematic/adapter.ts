@@ -1,24 +1,29 @@
 /** Thin OGMR adapter for the kinematic 3D scene. It grounds kinetic energy only; everything else degrades. */
-import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
-import type { Adapter, Delivery, Hit, LocateQuery, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
+import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 import type { KinematicWorld, Point } from './world.ts';
 
 const KINETIC = 'ogmr.physical:kinetic';
 
 export class KinematicAdapter implements Adapter {
+  readonly carriers: PhysicalCarriers;
   private readonly world: KinematicWorld;
   constructor(world: KinematicWorld) {
     this.world = world;
+    // Carriers move with the root lexicon's kit (gravity, thrust, bounce, pierce, homing, ...).
+    this.carriers = new PhysicalCarriers({ dims: 3, gravity: [0, 0, -world.g], probe: (a, b, r, src, ig) => this.probe(a, b, r, src, ig), locate: (q) => this.locate(q) });
   }
 
   capabilities(): WorldCapabilities {
-    return { name: 'kinematic3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g], groundings: [{ concept: KINETIC, fidelity: 'native' }], senses: [KINETIC] };
+    return { name: 'kinematic3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g], groundings: [{ concept: KINETIC, fidelity: 'native' }], senses: [KINETIC], carrierModifiers: this.carriers.concepts, shapes: PHYSICAL_SHAPES };
   }
 
   private inRegion(d: { region: Delivery['region'] }, falloff: number): Array<{ p: Point; w: number }> {
     return this.world.points.flatMap((p) => {
-      const dd = regionDistance(d.region, p.pos, p.r);
+      const dd = shapeDistance(d.region, p.pos, p.r);
       return dd < 0 ? [] : [{ p, w: Math.max(falloffWeight(Math.min(dd, d.region.radius), d.region.radius, falloff), 1e-3) }];
     });
   }
@@ -51,7 +56,7 @@ export class KinematicAdapter implements Adapter {
     let best: { d: number; p: Vec3 } | null = null;
     for (const p of this.world.points) {
       if (ignore.includes(p.id)) continue;
-      const d = regionDistance(q.region, p.pos, p.r);
+      const d = shapeDistance(q.region, p.pos, p.r);
       if (d >= 0 && (!best || d < best.d)) best = { d, p: [...p.pos] };
     }
     return best?.p ?? null;
@@ -79,5 +84,17 @@ export class KinematicAdapter implements Adapter {
       best = { point: [from[0] + d[0] * t, from[1] + d[1] * t, from[2] + d[2] * t], normal: [q[0] / R, q[1] / R, q[2] / R], t, kind: 'body', id: p.id };
     }
     return best;
+  }
+
+  launchCarrier(l: CarrierLaunch): CarrierHandle | null {
+    return this.carriers.launch(l);
+  }
+
+  trackCarrier(h: CarrierHandle): CarrierState | null {
+    return this.carriers.track(h);
+  }
+
+  releaseCarrier(h: CarrierHandle): void {
+    this.carriers.release(h);
   }
 }

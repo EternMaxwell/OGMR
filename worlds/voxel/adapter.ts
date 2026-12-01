@@ -4,8 +4,10 @@
  * hurts mobs) and lift (a modifier on mobs' gravity). Physical magic arrives through the
  * physical -> voxel bridge. Probes report blocks as surfaces and mobs as bodies.
  */
-import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
-import type { Adapter, Delivery, Hit, LocateQuery, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
+import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 import { AIR, WATER, type Mob, type VoxelWorld } from './world.ts';
 
@@ -13,11 +15,14 @@ const V = (n: string): string => `demo.voxel:${n}`;
 const J_PER_HP = 100;
 
 export class VoxelAdapter implements Adapter {
+  readonly carriers: PhysicalCarriers;
   private readonly world: VoxelWorld;
   private readonly zones = new Map<number, { mobs: Mob[]; value: number }>();
   private nextHandle = 1;
   constructor(world: VoxelWorld) {
     this.world = world;
+    // Carriers move with the root lexicon's kit (gravity, thrust, bounce, pierce, homing, ...).
+    this.carriers = new PhysicalCarriers({ dims: 3, gravity: [0, 0, -world.g], probe: (a, b, r, src, ig) => this.probe(a, b, r, src, ig), locate: (q) => this.locate(q) });
   }
 
   capabilities(): WorldCapabilities {
@@ -25,6 +30,8 @@ export class VoxelAdapter implements Adapter {
       name: 'voxel3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g],
       groundings: [V('thermal'), V('force'), V('breakage'), V('lift')].map((concept) => ({ concept, fidelity: 'native' as const })),
       senses: [V('force'), V('thermal')],
+      carrierModifiers: this.carriers.concepts,
+      shapes: PHYSICAL_SHAPES,
     };
   }
 
@@ -39,7 +46,7 @@ export class VoxelAdapter implements Adapter {
           if (!w.inside(x, y, z)) continue;
           const c = w.cells[w.idx(x, y, z)]!;
           if (c === AIR || (solidOnly && c === WATER)) continue;
-          const d = regionDistance(r, [x + 0.5, y + 0.5, z + 0.5], 0.5);
+          const d = shapeDistance(r, [x + 0.5, y + 0.5, z + 0.5], 0.5);
           if (d >= 0) out.push({ i: w.idx(x, y, z), w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) });
         }
     return out;
@@ -47,7 +54,7 @@ export class VoxelAdapter implements Adapter {
 
   private mobsIn(r: Region, falloff: number): Array<{ m: Mob; w: number }> {
     return this.world.alive().flatMap((m) => {
-      const d = regionDistance(r, m.pos, 0.4);
+      const d = shapeDistance(r, m.pos, 0.4);
       return d < 0 ? [] : [{ m, w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) }];
     });
   }
@@ -130,7 +137,7 @@ export class VoxelAdapter implements Adapter {
     let best: { d: number; p: Vec3 } | null = null;
     for (const m of this.world.alive()) {
       if ((q.ignore ?? []).includes(m.id)) continue;
-      const d = regionDistance(q.region, m.pos, 0.4);
+      const d = shapeDistance(q.region, m.pos, 0.4);
       if (d >= 0 && (!best || d < best.d)) best = { d, p: [...m.pos] };
     }
     return best?.p ?? null;
@@ -150,6 +157,18 @@ export class VoxelAdapter implements Adapter {
     const z = this.zones.get(h);
     for (const mob of z?.mobs ?? []) mob.lift += z!.value;
     this.zones.delete(h);
+  }
+
+  launchCarrier(l: CarrierLaunch): CarrierHandle | null {
+    return this.carriers.launch(l);
+  }
+
+  trackCarrier(h: CarrierHandle): CarrierState | null {
+    return this.carriers.track(h);
+  }
+
+  releaseCarrier(h: CarrierHandle): void {
+    this.carriers.release(h);
   }
 }
 

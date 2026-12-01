@@ -6,19 +6,21 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
 import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, ModifierHandle, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
-import { addScaled, cross, dot, norm, perpendicular, rotate, scale, sub, type Vec3, rejectFrom } from '../../src/util/vec.ts';
+import { addScaled, cross, norm, perpendicular, scale, sub, type Vec3, rejectFrom } from '../../src/util/vec.ts';
+import { MOTION, readMotion, turnToward } from '../../lexicons/physical-carriers.ts';
+import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import { INTEGRITY_PER_M3, type Body, type RapierWorld } from './world.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
 const W = (n: string): string => `demo.wand:${n}`;
 
-/** Requested motion of a native carrier that the engine does not do by itself. */
+/** Requested motion of a native carrier that the engine does not do by itself, and what is left of its contacts. */
 interface Flight {
-  accel: number;
-  steer: number;
-  seek: string | null;
+  thrust: number;
+  seeks: Array<{ concept: string | null; rate: number }>;
+  bouncesLeft: number;
+  piercesLeft: number;
   home: Vec3;
-  range: number;
   source: unknown;
   ignore: unknown[];
   age: number;
@@ -44,8 +46,10 @@ export class RapierAdapter implements Adapter {
       name: 'rapier3d', dims: 3, metersPerUnit: 1, gravity: [0, 0, -this.world.g],
       groundings: [{ concept: P('kinetic'), fidelity: 'native' }, { concept: P('cohesion'), fidelity: 'native' }, { concept: P('gravity'), fidelity: 'native' }],
       senses: [P('kinetic'), P('cohesion'), P('solid')],
-      // Carrier modifiers this world realises on its native projectiles.
-      carrierModifiers: [P('gravity'), P('drag'), W('wave'), W('orbit')],
+      // Carrier modifiers this world realises on its native projectiles: the root's motion (but not its
+      // jitter) with the engine's own physics, and the wand lexicon's paths.
+      carrierModifiers: [MOTION.gravity, MOTION.drag, MOTION.thrust, MOTION.bounce, MOTION.restitution, MOTION.pierce, MOTION.homing, MOTION.recall, W('wave'), W('orbit')],
+      shapes: PHYSICAL_SHAPES,
     };
   }
 
@@ -53,7 +57,7 @@ export class RapierAdapter implements Adapter {
     return this.world.live().flatMap((b) => {
       if (boxesOnly && b.shape !== 'box') return [];
       const p = this.world.pos(b);
-      const d = regionDistance(region, p, b.size);
+      const d = shapeDistance(region, p, b.size);
       return d < 0 ? [] : [{ b, p, w: Math.max(falloffWeight(Math.min(d, region.radius), region.radius, falloff), 1e-3) }];
     });
   }
@@ -142,17 +146,18 @@ export class RapierAdapter implements Adapter {
   // ---- native carriers ----------------------------------------------------------------------
 
   launchCarrier(l: CarrierLaunch): CarrierHandle | null {
-    let gravityScale = l.gravityScale;
-    let damping = 0;
-    for (const m of l.modifiers) {
-      if (m.concept === P('gravity')) gravityScale *= 1 + m.value;
-      if (m.concept === P('drag')) damping += m.value;
-    }
-    const p = this.world.launch(l.pos, l.vel, l.bodyRadius, gravityScale, l.bounces >= 1 ? l.restitution : 0, damping);
-    const wave = l.modifiers.find((m) => m.concept === W('wave'))?.value ?? 0;
-    const orbit = l.modifiers.find((m) => m.concept === W('orbit'))?.value ?? 0;
+    const m = readMotion(l.modifiers);
+    // The engine does gravity, damping and the bounce itself; a projectile with no bounces does not bounce.
+    const p = this.world.launch(l.pos, l.vel, l.bodyRadius, m.gravityScale, m.bounces >= 1 ? m.restitution : 0, m.drag);
+    for (const id of l.ignore) if (typeof id === 'number') p.struck.add(id);
+    const wave = l.modifiers.find((x) => x.concept === W('wave'))?.value ?? 0;
+    const orbit = l.modifiers.find((x) => x.concept === W('orbit'))?.value ?? 0;
+    const seeks = [{ concept: P('creature') as string | null, rate: m.homing }, { concept: null, rate: m.recall }].filter((s) => s.rate !== 0);
     const speed = Math.hypot(...l.vel);
-    this.flights.set(p.id, { accel: l.accel, steer: l.steer, seek: l.seek, home: [...l.home], range: l.range, source: l.source, ignore: [], age: 0, wave, orbit: orbit * 4, centre: [...l.pos], speed, lateral: [0, 0, 0] });
+    this.flights.set(p.id, {
+      thrust: m.thrust, seeks, bouncesLeft: m.bounces, piercesLeft: m.pierces, home: [...l.home], source: l.source, ignore: [...l.ignore],
+      age: 0, wave, orbit: orbit * 4, centre: [...l.pos], speed, lateral: [0, 0, 0],
+    });
     return p.id;
   }
 
@@ -162,27 +167,34 @@ export class RapierAdapter implements Adapter {
     if (!p || !f) return null;
     const t = p.rb.translation();
     const pos: Vec3 = [t.x, t.y, t.z];
-    const contacts = p.contacts.splice(0);
-    for (const c of contacts) if (c.id !== undefined) f.ignore.push(c.id);
-    // Requested motion the engine does not do by itself: acceleration and steering.
+    // What each contact does: a body is passed through while pierces remain, the ground is bounced off
+    // while bounces remain (the engine bounces it), and anything else stops the projectile there.
+    const contacts: Hit[] = [];
+    let stopped = false;
+    for (const c of p.contacts.splice(0)) {
+      contacts.push(c);
+      if (c.kind === 'body' && f.piercesLeft >= 1) {
+        f.piercesLeft--;
+        if (c.id !== undefined) f.ignore.push(c.id);
+      } else if (c.kind !== 'body' && f.bouncesLeft >= 1) f.bouncesLeft--;
+      else {
+        stopped = true;
+        break;
+      }
+    }
+    if (stopped) return { pos, vel: [0, 0, 0], contacts, stopped };
+    // Requested motion the engine does not do by itself: thrust and steering.
     const lv = p.rb.linvel();
     let vel: Vec3 = [lv.x, lv.y, lv.z];
     const dt = this.world.lastDt;
-    if (f.accel !== 0) vel = scale(vel, Math.exp(f.accel * dt));
-    const speed = Math.hypot(...vel);
-    if (f.steer !== 0 && speed > 1e-9) {
+    if (f.thrust !== 0) vel = scale(vel, Math.exp(f.thrust * dt));
+    for (const s of f.seeks) {
       // The caster: this world has no caster body, so it steers home to where the cast began.
-      const target = this.locate({ concept: f.seek, region: { center: pos, radius: f.range, coneCos: -1, forward: vel }, source: f.source, ignore: f.ignore }) ?? (f.seek === null ? f.home : null);
-      if (target) {
-        const cur = scale(vel, 1 / speed);
-        const want = norm(sub(target, pos), cur);
-        // Dead ahead or behind: a level turn, about the vertical.
-        const axis = norm(cross(cur, want), norm(rejectFrom([0, 0, 1], cur), perpendicular(cur)));
-        const angle = Math.acos(Math.max(-1, Math.min(1, dot(cur, want))));
-        const turn = f.steer > 0 ? Math.min(angle, f.steer * dt) : -Math.min(Math.PI - angle, -f.steer * dt);
-        vel = scale(norm(rotate(cur, axis, turn), cur), speed);
-      }
+      const target = this.locate({ concept: s.concept, region: { center: pos, radius: 15, coneCos: -1, forward: vel }, source: f.source, ignore: f.ignore }) ?? (s.concept === null ? f.home : null);
+      // Dead ahead or behind: a level turn, about the vertical.
+      if (target) vel = turnToward(vel, pos, target, s.rate, dt, norm(rejectFrom([0, 0, 1], norm(vel, [1, 0, 0])), perpendicular(norm(vel, [1, 0, 0]))));
     }
+    const speed = Math.hypot(...vel);
     // Path carrier modifiers. Orbit: circle the launch point at the launch speed (radius orbit x 4 m).
     // Wave: add a sideways oscillation (amplitude wave m, 2 Hz) across the direction of flight.
     f.age += dt;

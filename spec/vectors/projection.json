@@ -1,11 +1,11 @@
 {
  "about": "projectMagic(input) (§5); the output is always a valid magic",
  "formats": {
-  "magic": "ogmr/0.6",
-  "lexicon": "ogmr-lexicon/0.4",
+  "magic": "ogmr/0.7",
+  "lexicon": "ogmr-lexicon/0.5",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.6",
-  "tokens": "ogmr-tokens/0.5"
+  "tensor": "ogmr-tensor/0.7",
+  "tokens": "ogmr-tokens/0.6"
  },
  "registry": {
   "lexicons": [
@@ -23,7 +23,7 @@
    "name": "not an object",
    "input": 42,
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "",
     "entry": [],
     "spells": [],
@@ -43,7 +43,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "nope",
     "entry": [
      0
@@ -106,7 +106,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      0
@@ -125,15 +125,8 @@
        "spread": 0,
        "fan": 0,
        "count": 64,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -200,7 +193,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -280,7 +273,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -414,7 +407,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -433,15 +426,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -456,15 +442,8 @@
          "spread": 0,
          "fan": 0,
          "count": 1,
-         "gravityScale": 1,
          "bodyRadius": 0.1,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
+         "perContact": 1,
          "modifiers": [],
          "children": [
           {
@@ -479,15 +458,8 @@
            "spread": 0,
            "fan": 0,
            "count": 1,
-           "gravityScale": 1,
            "bodyRadius": 0.1,
-           "bounces": 0,
-           "restitution": 1,
-           "pierce": 0,
-           "accel": 0,
-           "steer": 0,
-           "range": 10,
-           "seek": null,
+           "perContact": 1,
            "modifiers": [],
            "children": []
           }
@@ -617,7 +589,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1,
@@ -775,7 +747,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1,
@@ -796,15 +768,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1375,7 +1340,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1,
@@ -1415,15 +1380,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1451,15 +1409,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1487,15 +1438,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1523,15 +1467,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1559,15 +1496,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1595,15 +1525,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1631,15 +1554,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1667,15 +1583,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1703,15 +1612,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1739,15 +1641,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1775,15 +1670,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -2290,7 +2178,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -2309,16 +2197,15 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0.2,
        "bodyRadius": 0.15,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.4
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -2404,7 +2291,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -2423,15 +2310,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -2446,16 +2326,15 @@
          "spread": 0.5,
          "fan": 0,
          "count": 3,
-         "gravityScale": 0,
          "bodyRadius": 0.1,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
-         "modifiers": [],
+         "perContact": 1,
+         "modifiers": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 0.01,
+           "value": -0.5
+          }
+         ],
          "children": [
           {
            "role": "carrier",
@@ -2469,16 +2348,15 @@
            "spread": 0,
            "fan": 0,
            "count": 1,
-           "gravityScale": 0.2,
            "bodyRadius": 0.15,
-           "bounces": 0,
-           "restitution": 1,
-           "pierce": 0,
-           "accel": 0,
-           "steer": 0,
-           "range": 10,
-           "seek": null,
-           "modifiers": [],
+           "perContact": 1,
+           "modifiers": [
+            {
+             "concept": "ogmr.physical:gravity",
+             "weight": 0.01,
+             "value": -0.4
+            }
+           ],
            "children": []
           }
          ]
@@ -2536,7 +2414,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -2620,7 +2498,7 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1

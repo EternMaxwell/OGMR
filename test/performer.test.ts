@@ -8,6 +8,7 @@ import { makeRegistry } from '../fixtures/lexicons.ts';
 import { converge, firebolt, phased, ward } from '../fixtures/spells.ts';
 import { kinematicScene, rigidScene, rpgScene, runMagic, sandScene } from '../worlds/scenes.ts';
 import { contentHash } from '../src/util/hash.ts';
+import { motion } from '../lexicons/physical-carriers.ts';
 
 const reg = makeRegistry();
 const P = (n: string) => `ogmr.physical:${n}`;
@@ -84,9 +85,11 @@ describe('Performer: energy ledger and lifecycle', () => {
 
   it('enforces safety limits without throwing (carrier explosion is capped and reported)', () => {
     const bomb = magic('ogmr.physical', [
-      spell(carrier({ count: 64, spread: Math.PI, speed: 5, duration: 0.2, gravityScale: 0, children: [
-        carrier({ when: 'end', count: 64, spread: Math.PI, speed: 5, duration: 0.2, gravityScale: 0, children: [emit({ when: 'end', channels: [ch(P('kinetic'), 1)] })] }),
-      ] })),
+      spell(carrier({ count: 64, spread: Math.PI, speed: 5, duration: 0.2, children: [
+        carrier({ when: 'end', count: 64, spread: Math.PI, speed: 5, duration: 0.2, children: [emit({ when: 'end', channels: [ch(P('kinetic'), 1)] })], modifiers: [motion.gravity(0)] }),
+      ],
+      modifiers: [motion.gravity(0)],
+    })),
     ]);
     const p = new Performer({ registry: reg, adapter: mockAdapter() });
     const run = p.perform(bomb, cast);
@@ -142,7 +145,7 @@ describe('Performer: modifier emulation (R10) where a world cannot apply a modif
   it('plans gravity as native, emulated or dissipated depending on the world', () => {
     const mode = (s: { adapter: Adapter }) => {
       const p = new Performer({ registry: reg, adapter: s.adapter });
-      return Object.fromEntries(p.perform(phased, { ...cast, budget: 1 }).plan.entries().map((e) => [e.concept, e]))[P('gravity')]!;
+      return Object.fromEntries(p.perform(phased, { ...cast, budget: 1 }).plan.entries().filter((e) => !e.use).map((e) => [e.concept, e]))[P('gravity')]!;
     };
     assert.equal(mode(rigidScene()).mode, 'native');
     const k = mode(kinematicScene());

@@ -129,7 +129,7 @@ export interface MacroScope {
 const ENERGETIC = ['quantity', 'substance', 'modifier'] as const;
 const CHANNEL_KINDS: Record<string, readonly Kind[]> = { emit: ['quantity', 'substance'], modify: ['modifier'] };
 const NODE_ROLES = new Set(['emit', 'modify', 'carrier', 'react']);
-const NON_NUMERIC = new Set(['role', 'children', 'channels', 'modifiers', 'sensor', 'seek', 'trigger', 'when', 'dir']);
+const NON_NUMERIC = new Set(['role', 'children', 'channels', 'modifiers', 'sensor', 'shape', 'trigger', 'when', 'dir']);
 
 /** Check one macro declaration (R8). `scope.callable` must not include the macro itself or later ones. */
 export function validateMacro(m: unknown, scope: MacroScope): string[] {
@@ -234,7 +234,15 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
     const ck = CHANNEL_KINDS[n.role];
     if (ck) chans(n.channels, ck, 'channels');
     if (n.role === 'carrier') chans(n.modifiers, ['modifier'], 'modifiers');
-    if (n.role === 'carrier' && n.seek !== null && n.seek !== undefined) concept(n.seek, ['quantity', 'substance'], `${where}.seek`);
+    if (n.shape !== undefined && n.role !== 'carrier') {
+      // A region shape: a visible shape concept (never bound: concept parameters are energetic), numeric args.
+      const sh = n.shape;
+      if (!isObj(sh)) errs.push(`${where}.shape: must be {concept, args}`);
+      else {
+        concept(sh.concept, ['shape'], `${where}.shape.concept`);
+        for (const [k, v] of Object.entries(isObj(sh.args) ? sh.args : {})) numeric(v, `${where}.shape.args.${k}`);
+      }
+    }
     if (n.role === 'react' && n.sensor !== null && n.sensor !== undefined) concept(n.sensor, ['quantity', 'substance'], `${where}.sensor`);
     const kids = n.role === 'carrier' || n.role === 'react' ? (Array.isArray(n.children) ? n.children : []) : [];
     if (kids.length > BRANCHING) errs.push(`${where}: more than ${BRANCHING} children`);
@@ -251,7 +259,7 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
 
 /** Qualify every concept and macro reference inside a template (for storage and hashing). */
 export function qualifyTemplate(lexId: string, t: unknown, key = ''): unknown {
-  if (typeof t === 'string') return key === 'macro' || key === 'concept' || key === 'sensor' || key === 'seek' || key === 'arg' ? qualify(lexId, t) : t;
+  if (typeof t === 'string') return key === 'macro' || key === 'concept' || key === 'sensor' || key === 'arg' ? qualify(lexId, t) : t;
   if (Array.isArray(t)) return t.map((x) => qualifyTemplate(lexId, x, key === 'dir' ? 'dir' : ''));
   if (isObj(t)) {
     const o: Obj = {};

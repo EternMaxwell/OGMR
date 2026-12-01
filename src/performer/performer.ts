@@ -8,7 +8,7 @@ import { MinHeap } from '../util/heap.ts';
 import type { LexiconRegistry } from '../format/lexicon.ts';
 import type { Route, SenseRoute } from '../format/resolve.ts';
 import { CARRIER_OVERHEAD, DEFAULT_LIMITS, INSTANT, QUANTUM, childSlot, joinFactor, senseStrength, type Role, type SafetyLimits } from '../format/spec.ts';
-import type { Cast, Channel, ConceptRef, EmitNode, Magic, ModifierDecl, ModifyNode, ReactNode, RelayNode, SpellNode, CarrierNode } from '../format/types.ts';
+import type { Cast, Channel, ConceptRef, EmitNode, Magic, ModifierDecl, ModifyNode, ReactNode, RelayNode, ShapeUse, SpellNode, CarrierNode } from '../format/types.ts';
 import { clamp, finiteOr } from '../util/math.ts';
 import { add, addScaled, cross, dot, isFiniteVec, len, norm, perpendicular, rejectFrom, rotate, scale, sub, type Vec3, ZERO } from '../util/vec.ts';
 import { BindingPlan } from './binding.ts';
@@ -111,14 +111,6 @@ interface CarrierInst {
   pos: Vec3;
   vel: Vec3;
   radius: number;
-  gravityScale: number;
-  accel: number;
-  steer: number;
-  range: number;
-  seek: ConceptRef | null;
-  restitution: number;
-  bouncesLeft: number;
-  piercesLeft: number;
   endAt: number;
   alive: boolean;
   lastForward: Vec3;
@@ -129,7 +121,7 @@ interface CarrierInst {
   contactChildren: HeldChild[];
   /** Realised carrier modifiers (native carriers only): energy spent over the carrier's life. */
   mods: Array<{ target: ConceptRef; energy: number; rate: number; sign: number }>;
-  /** Bodies this carrier will not strike again (pierced, or the one it was launched from). */
+  /** Bodies this carrier will not strike: the one it was launched from, if any. */
   ignore: unknown[];
   /** Handle of a native carrier, or null when the Performer simulates it. */
   native: CarrierHandle | null;
@@ -153,12 +145,13 @@ interface Part {
 }
 
 /** Where and how a delivery lands: an emit node, or the region of an emulated modifier. */
-interface Shape {
+interface Placement {
   radius: number;
   coneCos: number;
   falloff: number;
   dir: readonly [number, number, number];
   bias?: Vec3;
+  shape?: ShapeUse;
 }
 
 interface EmitterInst {
@@ -167,7 +160,7 @@ interface EmitterInst {
   slot: number;
   /** An emulated modifier (R10) rather than an emit node. */
   emulated: boolean;
-  shape: Shape;
+  shape: Placement;
   src: FrameSrc;
   parts: Part[];
   remaining: number;
@@ -546,8 +539,17 @@ export class Performer {
     });
   }
 
-  private deliver(run: Run, node: Shape, parts: readonly Part[], essence: number, frame: Frame): void {
-    const region: Region = { center: frame.pos, radius: node.radius, coneCos: node.coneCos, forward: frame.forward };
+  /**
+   * A node's region in a frame. A shape goes to the world only if the world lays it out; otherwise
+   * the sphere/cone is the region (the shape's bounds and fallback).
+   */
+  private regionOf(run: Run, n: { radius: number; coneCos: number; shape?: ShapeUse }, frame: Frame): Region {
+    const shape = n.shape && run.plan.shapeKnown(n.shape.concept) ? { shape: n.shape } : {};
+    return { center: frame.pos, radius: n.radius, coneCos: n.coneCos, forward: frame.forward, ...shape };
+  }
+
+  private deliver(run: Run, node: Placement, parts: readonly Part[], essence: number, frame: Frame): void {
+    const region = this.regionOf(run, node, frame);
     for (const part of parts) {
       const e = essence * part.frac;
       if (!(e > 0)) continue;
@@ -596,7 +598,7 @@ export class Performer {
   // ---- modify ----------------------------------------------------------------------------
 
   private startModify(run: Run, p: Pending, node: ModifyNode, frame: Frame): void {
-    const region: Region = { center: frame.pos, radius: node.radius, coneCos: node.coneCos, forward: frame.forward };
+    const region = this.regionOf(run, node, frame);
     const volume = regionVolume(node.radius, node.coneCos);
     let wsum = 0;
     for (const ch of node.channels) {
@@ -667,8 +669,8 @@ export class Performer {
     const s = (strength < 0 ? -1 : 1) * r.sign;
     const flip = q.vector ? s : 1;
     const down = norm(run.flatV(this.gravity), ZERO);
-    const shape: Shape = {
-      radius: node.radius, coneCos: node.coneCos, falloff: 0,
+    const shape: Placement = {
+      radius: node.radius, coneCos: node.coneCos, falloff: 0, ...(node.shape ? { shape: node.shape } : {}),
       dir: [flip * r.dir[0], flip * r.dir[1], flip * r.dir[2]],
       bias: scale(down, flip * r.dir[3]),
     };
@@ -769,8 +771,6 @@ export class Performer {
     const dirs = this.directions(run, frame, node, weights.length);
     const shareSum = node.children.reduce((a, c) => a + c.share, 0);
     const modShare = node.modifiers.reduce((a, c) => a + c.weight, 0);
-    // Contact children share their energy evenly over every contact the carrier may make.
-    const contactDen = 1 + node.bounces + node.pierce;
     weights.forEach((w, i) => {
       const e = (payload * w) / wsum;
       if (run.carriers.filter((c) => c.alive).length >= this.limits.maxCarriers) {
@@ -785,16 +785,6 @@ export class Performer {
         pos: run.flatP(frame.pos),
         vel: run.flatV(scale(dir, node.speed)),
         radius: node.bodyRadius,
-        gravityScale: node.gravityScale,
-        accel: node.accel,
-        steer: node.steer,
-        range: node.range,
-        // A seek concept is looked for as what the world senses it by (its sense route, which may cross
-        // a bridge into the world's family); a concept with no route is passed on as written.
-        seek: node.seek === null ? null : (run.plan.senseRoute(node.seek)?.terms[0]!.target ?? node.seek),
-        restitution: node.restitution,
-        bouncesLeft: Math.floor(node.bounces + 1e-9),
-        piercesLeft: Math.floor(node.pierce + 1e-9),
         endAt: run.t + node.duration,
         alive: true,
         lastForward: dir,
@@ -815,7 +805,8 @@ export class Performer {
         if (child.when === 'start') this.schedule(run, p.spell, child, { carrier: c }, ec);
         else if (child.when === 'end') c.endChildren.push({ node: child, energy: ec, per: ec });
         else if (child.when === 'expire') c.expireChildren.push({ node: child, energy: ec, per: ec });
-        else c.contactChildren.push({ node: child, energy: ec, per: ec / contactDen });
+        // Each contact the world reports fires perContact of the contact children's energy.
+        else c.contactChildren.push({ node: child, energy: ec, per: ec * node.perContact });
       }
       run.carriers.push(c);
       run.stats.carriersSpawned++;
@@ -853,8 +844,7 @@ export class Performer {
       try {
         c.native =
           this.adapter.launchCarrier({
-            pos: c.pos, vel: c.vel, normal: c.normal, bodyRadius: c.radius, gravityScale: c.gravityScale, accel: c.accel, bounces: node.bounces,
-            restitution: c.restitution, pierce: node.pierce, steer: c.steer, range: c.range, seek: c.seek, home: run.origin, modifiers: mods.map((m) => m.app), source: run.source,
+            pos: c.pos, vel: c.vel, normal: c.normal, bodyRadius: c.radius, home: run.origin, ignore: [...c.ignore], modifiers: mods.map((m) => m.app), source: run.source,
           }) ?? null;
       } catch {
         run.stats.adapterErrors++;
@@ -876,16 +866,6 @@ export class Performer {
       h.energy -= e;
       this.schedule(run, c.spell, h.node, { frame }, e);
     }
-  }
-
-  /**
-   * What a contact means: a body is pierced while pierces remain, a surface is bounced off while
-   * bounces remain, and anything else ends the carrier.
-   */
-  private contactKind(c: CarrierInst, hit: Hit): 'pierce' | 'bounce' | 'end' {
-    if (hit.kind === 'body' && c.piercesLeft >= 1) return 'pierce';
-    if (hit.kind !== 'body' && c.bouncesLeft >= 1) return 'bounce';
-    return 'end';
   }
 
   private endCarrier(run: Run, c: CarrierInst, why: 'contact' | 'expire', subject?: unknown): void {
@@ -920,35 +900,6 @@ export class Performer {
     return !!h && isFiniteVec(h.point) && isFiniteVec(h.normal) && Number.isFinite(h.t) && (h.kind === undefined || h.kind === 'surface' || h.kind === 'body');
   }
 
-  /** Turn a simulated carrier toward (steer > 0) or away from (steer < 0) the located target. */
-  private steerCarrier(run: Run, c: CarrierInst, dt: number): void {
-    if (c.steer === 0) return;
-    const speed = len(c.vel);
-    if (speed < 1e-9) return;
-    let target: Vec3 | null = null;
-    if (this.adapter.locate) {
-      try {
-        const t = this.adapter.locate({ concept: c.seek, region: { center: c.pos, radius: c.range, coneCos: -1, forward: norm(c.vel, c.lastForward) }, source: run.source, ignore: c.ignore });
-        target = t && isFiniteVec(t) ? t : null;
-      } catch {
-        run.stats.adapterErrors++;
-      }
-    }
-    // The caster (seek null) is wherever the world says; a world that cannot say has it where the cast began.
-    if (!target && c.seek === null) target = run.origin;
-    if (!target) return;
-    const cur = scale(c.vel, 1 / speed);
-    const want = norm(run.flatV(sub(target, c.pos)), cur);
-    const angle = Math.acos(clamp(dot(cur, want), -1, 1));
-    const axisRaw = cross(cur, want);
-    // A target dead ahead or behind gives no turn axis: turn about the frame normal (a level turn in 3D).
-    const level = norm(rejectFrom(c.normal, cur), perpendicular(cur));
-    const axis = len(axisRaw) > 1e-9 ? norm(axisRaw) : (run.planeNormal ?? level);
-    // Toward: close the angle, never overshoot. Away: open it, up to pointing straight away.
-    const turn = c.steer > 0 ? Math.min(angle, c.steer * dt) : -Math.min(Math.PI - angle, -c.steer * dt);
-    c.vel = run.flatV(scale(norm(rotate(cur, axis, turn), cur), speed));
-  }
-
   private updateCarriers(run: Run, dt: number): void {
     const g = run.flatV(this.gravity);
     for (const c of run.carriers) {
@@ -966,10 +917,14 @@ export class Performer {
     run.carriers = run.carriers.filter((c) => c.alive);
   }
 
+  /**
+   * A carrier the Performer moves itself, in a world without native carriers: it flies under the
+   * world's gravity and ends at its first contact. Everything else about motion (gravity scales,
+   * thrust, bounces, piercing, homing, ...) is physics: carrier modifiers ask a world for it, and only
+   * a world that moves carriers can give it.
+   */
   private simulateCarrier(run: Run, c: CarrierInst, dt: number, g: Vec3): void {
-    this.steerCarrier(run, c, dt);
-    const v0 = c.accel !== 0 ? scale(c.vel, Math.exp(c.accel * dt)) : c.vel;
-    const v1 = run.flatV(addScaled(v0, g, c.gravityScale * dt));
+    const v1 = run.flatV(addScaled(c.vel, g, dt));
     const p1 = run.flatP(addScaled(c.pos, v1, dt));
     let hit: Hit | null = null;
     if (len(sub(p1, c.pos)) > 1e-12) {
@@ -982,32 +937,22 @@ export class Performer {
     }
     if (len(v1) > 1e-9) c.lastForward = norm(v1);
     c.vel = v1;
-    if (!hit) {
-      c.pos = p1;
-    } else {
+    if (!hit) c.pos = p1;
+    else {
       const back = norm(hit.normal, scale(c.lastForward, -1));
-      const at = run.flatP(addScaled(hit.point, back, c.radius + 1e-3));
-      const kind = this.contactKind(c, hit);
-      this.fireContact(run, c, { pos: at, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal, ...(hit.id !== undefined ? { subject: hit.id } : {}) });
-      if (kind === 'pierce') {
-        c.piercesLeft--;
-        if (hit.id !== undefined) c.ignore.push(hit.id);
-        c.pos = p1;
-      } else if (kind === 'bounce') {
-        c.bouncesLeft--;
-        c.vel = run.flatV(scale(addScaled(c.vel, back, -2 * dot(c.vel, back)), c.restitution));
-        if (len(c.vel) > 1e-9) c.lastForward = norm(c.vel);
-        c.pos = at;
-      } else {
-        c.pos = at;
-        return this.endCarrier(run, c, 'contact', hit.id);
-      }
-      this.emit(run, { type: 'carrier-contact', spell: c.spell, slot: c.slot, id: c.id, pos: at, detail: kind });
+      c.pos = run.flatP(addScaled(hit.point, back, c.radius + 1e-3));
+      this.fireContact(run, c, { pos: c.pos, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal, ...(hit.id !== undefined ? { subject: hit.id } : {}) });
+      this.emit(run, { type: 'carrier-contact', spell: c.spell, slot: c.slot, id: c.id, pos: c.pos, detail: hit.kind ?? 'surface' });
+      return this.endCarrier(run, c, 'contact', hit.id);
     }
     if (run.t >= c.endAt - 1e-9) this.endCarrier(run, c, 'expire');
   }
 
-  /** Native carriers: the world reports where the carrier went and what it struck; the Performer decides what each contact means. */
+  /**
+   * Native carriers: the world moves the carrier and decides what each contact does to it (it may
+   * bounce, pass through, or stop). Every reported contact fires the contact children; a carrier the
+   * world stopped ends by contact, at its last contact.
+   */
   private trackNative(run: Run, c: CarrierInst): void {
     let state: CarrierState | null = null;
     try {
@@ -1019,22 +964,18 @@ export class Performer {
     c.pos = run.flatP(state.pos);
     c.vel = run.flatV(state.vel);
     if (len(c.vel) > 1e-9) c.lastForward = norm(c.vel);
+    let last: Hit | null = null;
     for (const hit of Array.isArray(state.contacts) ? state.contacts : []) {
       if (!this.validHit(hit)) continue;
-      const kind = this.contactKind(c, hit);
       const at = run.flatP(hit.point);
       this.fireContact(run, c, { pos: at, vel: c.vel, forward: norm(c.vel, c.lastForward), normal: c.normal, ...(hit.id !== undefined ? { subject: hit.id } : {}) });
-      if (kind === 'end') {
-        c.pos = at;
-        return this.endCarrier(run, c, 'contact', hit.id);
-      }
-      if (kind === 'pierce') {
-        c.piercesLeft--;
-        if (hit.id !== undefined) c.ignore.push(hit.id);
-      } else c.bouncesLeft--;
-      this.emit(run, { type: 'carrier-contact', spell: c.spell, slot: c.slot, id: c.id, pos: at, detail: kind });
+      this.emit(run, { type: 'carrier-contact', spell: c.spell, slot: c.slot, id: c.id, pos: at, detail: hit.kind ?? 'surface' });
+      last = hit;
     }
-    if (state.stopped) return this.endCarrier(run, c, 'contact');
+    if (state.stopped) {
+      if (last) c.pos = run.flatP(last.point);
+      return this.endCarrier(run, c, 'contact', last?.id);
+    }
     if (run.t >= c.endAt - 1e-9) this.endCarrier(run, c, 'expire');
   }
 
@@ -1060,7 +1001,7 @@ export class Performer {
       try {
         v = this.adapter.sense({
           concept: term.target,
-          region: { center: frame.pos, radius: r.node.radius, coneCos: r.node.coneCos, forward: frame.forward },
+          region: this.regionOf(run, r.node, frame),
           source: run.source,
           ...(frame.subject !== undefined ? { subject: frame.subject } : {}),
         });

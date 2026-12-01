@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ogmr:schema:magic:0.6",
-  "title": "OGMR magic (ogmr/0.6)",
+  "$id": "urn:ogmr:schema:magic:0.7",
+  "title": "OGMR magic (ogmr/0.7)",
   "description": "Structure of a strictly valid magic, as authored (macro calls allowed wherever a node may appear) and as canonical (never contains a macro call). A magic is a graph of spells with no limits of its own: any number of spells and links. Each spell is bounded: its tree is at most 3 levels deep (node0 is a spell root, node2 cannot have children). Relays are ports; links wire a port to a later spell. A spell may name its own lexicon where it differs from the magic's, so spells of different lexicon families compose into one magic. Constraints that need a registry or sums (concept visibility and kinds, sibling share sums, channel, entry and per-port link sums, links leaving existing ports and pointing to later spells, macro argument types) are in the specification.",
   "type": "object",
   "required": ["format", "lexicon", "entry", "spells", "links"],
   "additionalProperties": false,
   "properties": {
-    "format": { "const": "ogmr/0.6" },
+    "format": { "const": "ogmr/0.7" },
     "lexicon": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
     "pins": {
       "type": "object",
@@ -74,6 +74,7 @@
         "coneCos": { "$ref": "#/$defs/coneCos" },
         "falloff": { "type": "number", "minimum": 0, "maximum": 4 },
         "growth": { "type": "number", "minimum": 0.1, "maximum": 10 },
+        "shape": { "$ref": "#/$defs/shape" },
         "dir": { "description": "[radial, forward, vortex]", "type": "array", "items": { "type": "number", "minimum": -1, "maximum": 1 }, "minItems": 3, "maxItems": 3 },
         "channels": {
           "type": "array",
@@ -97,20 +98,38 @@
         "duration": { "$ref": "#/$defs/duration" },
         "radius": { "$ref": "#/$defs/radius" },
         "coneCos": { "$ref": "#/$defs/coneCos" },
+        "shape": { "$ref": "#/$defs/shape" },
         "channels": { "$ref": "#/$defs/modChannels" }
       },
       "additionalProperties": false
     },
+    "shape": {
+      "description": "A region shape: a shape concept the spell's lexicon declares, with a value for each of its parameters. Worlds that do not lay it out use the sphere/cone.",
+      "type": "object",
+      "required": ["concept", "args"],
+      "additionalProperties": false,
+      "properties": {
+        "concept": { "$ref": "#/$defs/concept" },
+        "args": { "type": "object", "maxProperties": 3, "propertyNames": { "pattern": "^[a-z][a-z0-9_-]*$" }, "additionalProperties": { "type": "number" } }
+      }
+    },
     "modChannels": {
-      "description": "Up to 3 modifier channels: a modify node's, or a carrier's carrier modifiers.",
+      "description": "Up to 3 modifier channels of a modify node.",
       "type": "array",
       "maxItems": 3,
-      "items": {
-        "type": "object",
-        "required": ["concept", "weight", "value"],
-        "additionalProperties": false,
-        "properties": { "concept": { "$ref": "#/$defs/concept" }, "weight": { "$ref": "#/$defs/unit" }, "value": { "type": "number", "minimum": -1, "maximum": 1 } }
-      }
+      "items": { "$ref": "#/$defs/modChannel" }
+    },
+    "carrierModifiers": {
+      "description": "Up to 6 carrier modifiers: modifier concepts asking the world how the carrier moves and what a contact does to it.",
+      "type": "array",
+      "maxItems": 6,
+      "items": { "$ref": "#/$defs/modChannel" }
+    },
+    "modChannel": {
+      "type": "object",
+      "required": ["concept", "weight", "value"],
+      "additionalProperties": false,
+      "properties": { "concept": { "$ref": "#/$defs/concept" }, "weight": { "$ref": "#/$defs/unit" }, "value": { "type": "number", "minimum": -1, "maximum": 1 } }
     },
     "relay": {
       "type": "object",
@@ -139,7 +158,7 @@
     "carrierFields": {
       "type": "object",
       "allOf": [{ "$ref": "#/$defs/base" }],
-      "required": ["duration", "speed", "yaw", "pitch", "spread", "fan", "count", "gravityScale", "bodyRadius", "bounces", "restitution", "pierce", "accel", "steer", "range", "seek", "modifiers", "children"],
+      "required": ["duration", "speed", "yaw", "pitch", "spread", "fan", "count", "bodyRadius", "perContact", "modifiers", "children"],
       "properties": {
         "role": { "const": "carrier" },
         "duration": { "$ref": "#/$defs/duration" },
@@ -149,18 +168,11 @@
         "spread": { "type": "number", "minimum": 0, "maximum": 3.141592653590 },
         "fan": { "type": "number", "minimum": 0, "maximum": 1 },
         "count": { "type": "number", "minimum": 1, "maximum": 64 },
-        "gravityScale": { "type": "number", "minimum": -2, "maximum": 2 },
         "bodyRadius": { "type": "number", "minimum": 0.02, "maximum": 2 },
-        "bounces": { "type": "number", "minimum": 0, "maximum": 16 },
-        "restitution": { "$ref": "#/$defs/unit" },
-        "pierce": { "type": "number", "minimum": 0, "maximum": 16 },
-        "accel": { "type": "number", "minimum": -5, "maximum": 5 },
-        "steer": { "type": "number", "minimum": -6, "maximum": 6 },
-        "range": { "type": "number", "minimum": 0.5, "maximum": 100 },
-        "seek": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/concept" }] },
-        "modifiers": { "$ref": "#/$defs/modChannels" }
+        "perContact": { "type": "number", "minimum": 0.01, "maximum": 1 },
+        "modifiers": { "$ref": "#/$defs/carrierModifiers" }
       },
-      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "speed", "yaw", "pitch", "spread", "fan", "count", "gravityScale", "bodyRadius", "bounces", "restitution", "pierce", "accel", "steer", "range", "seek", "modifiers", "children"] }
+      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "speed", "yaw", "pitch", "spread", "fan", "count", "bodyRadius", "perContact", "modifiers", "children"] }
     },
     "reactFields": {
       "type": "object",
@@ -177,9 +189,10 @@
         "perFire": { "type": "number", "minimum": 0.01, "maximum": 1 },
         "sweep": { "type": "number", "minimum": -6, "maximum": 6 },
         "radius": { "$ref": "#/$defs/radius" },
-        "coneCos": { "$ref": "#/$defs/coneCos" }
+        "coneCos": { "$ref": "#/$defs/coneCos" },
+        "shape": { "$ref": "#/$defs/shape" }
       },
-      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "sweep", "radius", "coneCos", "children"] }
+      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "sweep", "radius", "coneCos", "shape", "children"] }
     },
     "carrier0": { "type": "object", "allOf": [{ "$ref": "#/$defs/carrierFields" }], "properties": { "children": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/node1" } } } },
     "carrier1": { "type": "object", "allOf": [{ "$ref": "#/$defs/carrierFields" }], "properties": { "children": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/node2" } } } },

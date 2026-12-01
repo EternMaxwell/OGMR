@@ -21,6 +21,8 @@ import { kinematicScene, rapierScene, rigidScene, rpgScene, voxelScene, type Aim
 import type { RpgWorld } from '../worlds/rpg/world.ts';
 import type { RapierWorld } from '../worlds/rapier/world.ts';
 import type { VoxelWorld } from '../worlds/voxel/world.ts';
+import { carriedOn } from './helpers.ts';
+import { motion } from '../lexicons/physical-carriers.ts';
 
 const reg = makeRegistry();
 const P = (n: string) => `ogmr.physical:${n}`;
@@ -121,7 +123,7 @@ describe('staged scenes: the examples act on something', () => {
   it('the bounce wand aimed at the floor bounces, with a burst at every contact', () => {
     for (const s of [rpgScene(staged), rigidScene(staged), voxelScene(staged)]) {
       const r = play(s, wand('bounce'), 'floor');
-      assert.ok(r.events.some((e) => e.type === 'carrier-contact' && e.detail === 'bounce'), `${s.name}: bounced`);
+      assert.ok(carriedOn(r.events), `${s.name}: bounced`);
     }
   });
 
@@ -143,7 +145,7 @@ describe('fixes found by watching', () => {
   });
 
   it('the wave path oscillates about its aim instead of drifting sideways', () => {
-    const wave = magic('demo.wand', [spell(carrier({ speed: 10, duration: 1.5, gravityScale: 0, modifiers: [ch('demo.wand:wave', 1, 0.8)], children: [emit({ when: 'end', radius: 0.5, channels: [ch(P('kinetic'), 1)] })] }))]);
+    const wave = magic('demo.wand', [spell(carrier({ speed: 10, duration: 1.5, modifiers: [motion.gravity(0), ch('demo.wand:wave', 1, 0.8)], children: [emit({ when: 'end', radius: 0.5, channels: [ch(P('kinetic'), 1)] })] }))]);
     const s = rapierScene();
     const r = play(s, wave, 'open', 2);
     const path = [...r.paths.values()][0]!;
@@ -153,7 +155,7 @@ describe('fixes found by watching', () => {
   });
 
   it('pitch aims up in a 2D side view (against its gravity); a top-down map has no up', () => {
-    const lob = magic('ogmr.physical', [spell(carrier({ speed: 10, pitch: 0.8, duration: 1, gravityScale: 0, children: [emit({ when: 'end', radius: 0.5, channels: [ch(P('kinetic'), 1)] })] }))]);
+    const lob = magic('ogmr.physical', [spell(carrier({ speed: 10, pitch: 0.8, duration: 1, children: [emit({ when: 'end', radius: 0.5, channels: [ch(P('kinetic'), 1)] })], modifiers: [motion.gravity(0)] }))]);
     const side = [...play(rigidScene(), lob, 'ahead', 1.2).paths.values()][0]!;
     assert.ok(Math.max(...side.map((p) => p[1])) > 1 + 5, 'rises in the side view');
     const top = [...play(rpgScene(), lob, 'ahead', 1.2).paths.values()][0]!;
@@ -179,7 +181,7 @@ describe('fixes found by watching', () => {
 
 describe('format 0.4: fan and sweep', () => {
   it('fan turns a 3D cone into a level fan (a wall of rock across the path)', () => {
-    const wall = (fan: number) => magic('ogmr.physical', [spell(carrier({ speed: 6, count: 5, spread: 0.5, fan, duration: 0.5, gravityScale: 0, children: [emit({ when: 'end', radius: 0.6, channels: [ch(P('kinetic'), 1)] })] }))]);
+    const wall = (fan: number) => magic('ogmr.physical', [spell(carrier({ speed: 6, count: 5, spread: 0.5, fan, duration: 0.5, children: [emit({ when: 'end', radius: 0.6, channels: [ch(P('kinetic'), 1)] })], modifiers: [motion.gravity(0)] }))]);
     const ends = (fan: number) => play(kinematicScene(), wall(fan), 'ahead', 1).events.filter((e) => e.type === 'carrier-end').map((e) => e.pos!);
     const level = ends(1);
     assert.equal(level.length, 5);
@@ -189,7 +191,7 @@ describe('format 0.4: fan and sweep', () => {
   });
 
   it('fan is continuous: a small fan moves the directions a little', () => {
-    const wall = (fan: number) => magic('ogmr.physical', [spell(carrier({ speed: 6, count: 3, spread: 0.5, fan, duration: 0.5, gravityScale: 0, children: [emit({ when: 'end', radius: 0.6, channels: [ch(P('kinetic'), 1)] })] }))]);
+    const wall = (fan: number) => magic('ogmr.physical', [spell(carrier({ speed: 6, count: 3, spread: 0.5, fan, duration: 0.5, children: [emit({ when: 'end', radius: 0.6, channels: [ch(P('kinetic'), 1)] })], modifiers: [motion.gravity(0)] }))]);
     const ends = (fan: number) => play(kinematicScene(), wall(fan), 'ahead', 1).events.filter((e) => e.type === 'carrier-end').map((e) => e.pos!);
     const a = ends(0.3);
     const b = ends(0.31);
@@ -198,7 +200,7 @@ describe('format 0.4: fan and sweep', () => {
   });
 
   it('sweep turns each fire of a react, so repeated fires spread instead of stacking', () => {
-    const storm = (sweep: number) => magic('ogmr.physical', [spell(react({ duration: 3, cooldown: 0.5, perFire: 0.15, sweep, children: [carrier({ speed: 10, yaw: -0.6 * Math.sign(sweep || 1) * (sweep ? 1 : 0), duration: 1, gravityScale: 0, children: [emit({ when: 'end', radius: 1, channels: [ch(P('kinetic'), 1)] })] })] }))]);
+    const storm = (sweep: number) => magic('ogmr.physical', [spell(react({ duration: 3, cooldown: 0.5, perFire: 0.15, sweep, children: [carrier({ speed: 10, yaw: -0.6 * Math.sign(sweep || 1) * (sweep ? 1 : 0), duration: 1, children: [emit({ when: 'end', radius: 1, channels: [ch(P('kinetic'), 1)] })], modifiers: [motion.gravity(0)] })] }))]);
     const ys = (sweep: number) => play(kinematicScene(), storm(sweep), 'ahead', 5).events.filter((e) => e.type === 'carrier-end').map((e) => e.pos![1]);
     const still = ys(0);
     const swept = ys(0.4);

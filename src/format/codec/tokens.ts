@@ -16,8 +16,8 @@
  */
 import { clamp } from '../../util/math.ts';
 import { canonicalizeSpell } from '../canonical.ts';
-import { ANCHOR_TOKENS, BRANCHING, RANGES, SPELL_DEPTH, fromUnit, toUnit, type ParamName, type When } from '../spec.ts';
-import type { Channel, ConceptRef, Kind, Spell, SpellNode } from '../types.ts';
+import { ANCHOR_TOKENS, BRANCHING, RANGES, SHAPE_PARAMS, SPELL_DEPTH, fromUnit, toUnit, type ParamName, type When } from '../spec.ts';
+import type { Channel, ConceptRef, Kind, ShapeUse, Spell, SpellNode } from '../types.ts';
 import { FIELD_KINDS, type ConceptSpace, type Field } from './descriptor.ts';
 
 /** A concept reference as written in the stream, before it is matched in the decoding lexicon. */
@@ -34,6 +34,7 @@ export const TOK = {
   WHEN_START: 11, WHEN_END: 12, PERIODIC: 13, SENSE: 14, ABOVE: 15, BELOW: 16,
   EACH: 17, ALL: 18, CHAN: 19, POS: 20, NEG: 21, NO_SENSOR: 23,
   CONCEPT: 24, KIND_QUANTITY: 25, KIND_MODIFIER: 26, KIND_SUBSTANCE: 27, WHEN_CONTACT: 28, WHEN_EXPIRE: 29,
+  SHAPE: 30, KIND_SHAPE: 31,
 } as const;
 export const Q_BASE = 32;
 export const Q_BINS = 256;
@@ -44,8 +45,8 @@ export const VOCAB_SIZE = R_BASE + MAX_ROOT;
 
 const ROLE_TOK = { emit: TOK.EMIT, modify: TOK.MODIFY, carrier: TOK.CARRIER, react: TOK.REACT, relay: TOK.RELAY } as const;
 const TOK_ROLE = new Map<number, SpellNode['role']>(Object.entries(ROLE_TOK).map(([r, t]): [number, SpellNode['role']] => [t, r as SpellNode['role']]));
-const KIND_TOK: Partial<Record<Kind, number>> = { quantity: TOK.KIND_QUANTITY, modifier: TOK.KIND_MODIFIER, substance: TOK.KIND_SUBSTANCE };
-const TOK_KIND = new Map<number, Kind>([[TOK.KIND_QUANTITY, 'quantity'], [TOK.KIND_MODIFIER, 'modifier'], [TOK.KIND_SUBSTANCE, 'substance']]);
+const KIND_TOK: Partial<Record<Kind, number>> = { quantity: TOK.KIND_QUANTITY, modifier: TOK.KIND_MODIFIER, substance: TOK.KIND_SUBSTANCE, shape: TOK.KIND_SHAPE };
+const TOK_KIND = new Map<number, Kind>([[TOK.KIND_QUANTITY, 'quantity'], [TOK.KIND_MODIFIER, 'modifier'], [TOK.KIND_SUBSTANCE, 'substance'], [TOK.KIND_SHAPE, 'shape']]);
 const WHEN_TOK: Record<When, number> = { start: TOK.WHEN_START, end: TOK.WHEN_END, contact: TOK.WHEN_CONTACT, expire: TOK.WHEN_EXPIRE };
 const TOK_WHEN = new Map<number, When>(Object.entries(WHEN_TOK).map(([w, t]): [number, When] => [t, w as When]));
 
@@ -98,6 +99,14 @@ export class TokenCodec {
     return out;
   }
 
+  /** A region's shape: SHAPE, the shape concept, then its arguments in unit space (declaration order). */
+  private shape(s: ShapeUse | undefined): number[] {
+    if (!s) return [];
+    const decl = this.space.reg.concept(s.concept)?.decl;
+    const ps = decl?.kind === 'shape' ? Object.entries(decl.params ?? {}).slice(0, SHAPE_PARAMS) : [];
+    return [TOK.SHAPE, ...this.concept(s.concept), ...ps.map(([k, p]) => qa(((s.args[k] ?? p.default) - p.min) / (p.max - p.min)))];
+  }
+
   /** Encode one spell, written against `lexicon`. Its relays are written as open ports. */
   encode(input: Spell, lexicon: string): number[] {
     const sp = canonicalizeSpell(input, this.space.reg, lexicon);
@@ -106,23 +115,22 @@ export class TokenCodec {
       out.push(ROLE_TOK[n.role], WHEN_TOK[n.when], q(n.share), qp('onset', n.onset));
       switch (n.role) {
         case 'emit':
-          out.push(qp('duration', n.duration), qp('radius', n.radius), qp('coneCos', n.coneCos), qp('falloff', n.falloff), ...n.dir.map((d) => qp('dir', d)), qp('growth', n.growth));
+          out.push(qp('duration', n.duration), qp('radius', n.radius), qp('coneCos', n.coneCos), qp('falloff', n.falloff), ...n.dir.map((d) => qp('dir', d)), qp('growth', n.growth), ...this.shape(n.shape));
           for (const c of n.channels) out.push(TOK.CHAN, ...this.concept(c.concept), c.value < 0 ? TOK.NEG : TOK.POS, q(c.weight));
           break;
         case 'modify':
-          out.push(qp('duration', n.duration), qp('radius', n.radius), qp('coneCos', n.coneCos));
+          out.push(qp('duration', n.duration), qp('radius', n.radius), qp('coneCos', n.coneCos), ...this.shape(n.shape));
           for (const c of n.channels) out.push(TOK.CHAN, ...this.concept(c.concept), qp('strength', c.value), q(c.weight));
           break;
         case 'carrier':
-          out.push(qp('duration', n.duration), qp('speed', n.speed), qp('yaw', n.yaw), qp('pitch', n.pitch), qp('spread', n.spread), qp('count', n.count), qp('gravityScale', n.gravityScale), qp('bodyRadius', n.bodyRadius),
-            qp('bounces', n.bounces), qp('restitution', n.restitution), qp('pierce', n.pierce), qp('accel', n.accel), qp('steer', n.steer), qp('range', n.range), qp('fan', n.fan),
-            ...(n.seek ? this.concept(n.seek) : [TOK.NO_SENSOR]));
+          out.push(qp('duration', n.duration), qp('speed', n.speed), qp('yaw', n.yaw), qp('pitch', n.pitch), qp('spread', n.spread), qp('count', n.count), qp('bodyRadius', n.bodyRadius),
+            qp('perContact', n.perContact), qp('fan', n.fan));
           for (const c of n.modifiers) out.push(TOK.CHAN, ...this.concept(c.concept), qp('strength', c.value), q(c.weight));
           n.children.forEach((c) => node(c));
           break;
         case 'react':
           out.push(qp('duration', n.duration), n.trigger === 'sense' ? TOK.SENSE : TOK.PERIODIC, ...(n.sensor ? this.concept(n.sensor) : [TOK.NO_SENSOR]), n.polarity > 0 ? TOK.ABOVE : TOK.BELOW,
-            qp('threshold', n.threshold), qp('cooldown', n.cooldown), qp('perFire', n.perFire), qp('radius', n.radius), qp('coneCos', n.coneCos), qp('sweep', n.sweep));
+            qp('threshold', n.threshold), qp('cooldown', n.cooldown), qp('perFire', n.perFire), qp('radius', n.radius), qp('coneCos', n.coneCos), qp('sweep', n.sweep), ...this.shape(n.shape));
           n.children.forEach((c) => node(c));
           break;
         case 'relay':
@@ -171,6 +179,24 @@ export class TokenCodec {
       return hit ? { ref: hit.ref, sign: hit.sign } : null;
     };
     const isRole = (t: number | undefined): boolean => t !== undefined && TOK_ROLE.has(t);
+    /**
+     * A region's shape, if one is written here. A shape has no meaning on the root basis, so it is
+     * found by its identity bucket among the decoding lexicon's shapes, and dropped when none matches.
+     */
+    const readShape = (): ShapeUse | null => {
+      if (peek() !== TOK.SHAPE) return null;
+      pos++;
+      const raw = readConcept();
+      const units: number[] = [];
+      while (units.length < SHAPE_PARAMS && isQ(peek())) units.push(readQ(0));
+      if (raw?.kind !== 'shape') return null;
+      const ref = space.reg.visible(lexicon).find((r) => space.reg.kindOf(r) === 'shape' && space.bucket(r) === raw.bucket);
+      const decl = ref ? space.reg.concept(ref)?.decl : undefined;
+      if (!ref || decl?.kind !== 'shape') return null;
+      const args: Record<string, number> = {};
+      Object.entries(decl.params ?? {}).slice(0, SHAPE_PARAMS).forEach(([k, p], i) => (args[k] = units[i] === undefined ? p.default : p.min + units[i]! * (p.max - p.min)));
+      return { concept: ref, args };
+    };
 
     const parseNode = (depth: number): Record<string, unknown> | null => {
       const role = TOK_ROLE.get(take()!)!;
@@ -211,20 +237,19 @@ export class TokenCodec {
           Object.assign(n, { duration: readP('duration', 0), radius: readP('radius', 1), coneCos: readP('coneCos', -1), falloff: readP('falloff', 1) });
           n.dir = [readP('dir', 0), readP('dir', 0), readP('dir', 0)];
           n.growth = readP('growth', 1);
+          n.shape = readShape();
           n.channels = channels('emit');
           break;
         case 'modify':
           Object.assign(n, { duration: readP('duration', 1), radius: readP('radius', 1), coneCos: readP('coneCos', -1) });
+          n.shape = readShape();
           n.channels = channels('modify');
           break;
         case 'carrier':
           Object.assign(n, {
             duration: readP('duration', 1), speed: readP('speed', 0), yaw: readP('yaw', 0), pitch: readP('pitch', 0), spread: readP('spread', 0),
-            count: readP('count', 1), gravityScale: readP('gravityScale', 1), bodyRadius: readP('bodyRadius', 0.1),
-            bounces: readP('bounces', 0), restitution: readP('restitution', 1), pierce: readP('pierce', 0), accel: readP('accel', 0), steer: readP('steer', 0), range: readP('range', 10), fan: readP('fan', 0),
+            count: readP('count', 1), bodyRadius: readP('bodyRadius', 0.1), perContact: readP('perContact', 1), fan: readP('fan', 0),
           });
-          if (peek() === TOK.NO_SENSOR) pos++;
-          else n.seek = resolve(readConcept(), 'seek', 1)?.ref ?? null;
           n.modifiers = channels('modify');
           n.children = kids();
           break;
@@ -235,6 +260,7 @@ export class TokenCodec {
           else n.sensor = resolve(readConcept(), 'sense', 1)?.ref ?? null;
           if (peek() === TOK.ABOVE || peek() === TOK.BELOW) n.polarity = take() === TOK.BELOW ? -1 : 1;
           Object.assign(n, { threshold: readP('threshold', 1), cooldown: readP('cooldown', 1), perFire: readP('perFire', 1), radius: readP('radius', 1), coneCos: readP('coneCos', -1), sweep: readP('sweep', 0) });
+          n.shape = readShape();
           n.children = kids();
           break;
         }

@@ -300,10 +300,10 @@ export function drawMagic(ctx, g, trace, frame, t, opts = {}) {
       const fresh = Math.max(0, 1 - age / 0.5);
       region(ctx, g, e.pos, e.forward, e.node.radius, e.node.coneCos, alpha(col.startsWith('#') ? col : '#ffffff', 0.08 + 0.35 * fresh), alpha(col.startsWith('#') ? col : '#ffffff', 0.35 + 0.5 * fresh), fresh > 0 ? null : [2, 3]);
     } else if (e.type === 'carrier-contact') {
-      ctx.strokeStyle = e.detail === 'pierce' ? '#22d3ee' : '#facc15';
+      ctx.strokeStyle = e.detail === 'body' ? '#22d3ee' : '#facc15';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      if (e.detail === 'pierce') {
+      if (e.detail === 'body') {
         ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath();
       } else ctx.arc(x, y, 5, 0, Math.PI * 2);
       ctx.stroke();

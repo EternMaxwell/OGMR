@@ -1,12 +1,18 @@
 # OGMR — Open Game Magic Representation
 
-**Specification, edition 7** · covers `ogmr/0.6` (magic), `ogmr-lexicon/0.4`, `ogmr-bridge/0.1`,
-`ogmr-tensor/0.6` and `ogmr-tokens/0.5` · status: draft for review (2026-11-30)
+**Specification, edition 8** · covers `ogmr/0.7` (magic), `ogmr-lexicon/0.5`, `ogmr-bridge/0.1`,
+`ogmr-tensor/0.7` and `ogmr-tokens/0.6` · status: draft for review (2026-11-30)
+
+OGMR defines two things, and keeps both thin. The format fixes the *grammar* of magic: how energy
+flows through spells and wiring, when things happen, and how a use declares its concepts. Everything
+about what happens in a world (what is delivered, how a carrier moves, the shape of a region, chance)
+is a concept a lexicon declares and a world realises, with degradation where a world cannot.
 
 OGMR defines two things:
 
 1. **The format.** It is made of:
-   - lexicons, in which each use declares its concepts and macros under fixed rules;
+   - lexicons, in which each use declares its concepts and macros under fixed rules: what its
+     magic delivers and senses, how its carriers move, and the shapes its regions take;
    - spells: bounded trees of nodes, the unit generative models work on;
    - magic: spells wired into a graph that has no structural limits of its own;
    - a projection and a canonical form;
@@ -118,7 +124,7 @@ The vectors use the registry described in their `registry` field: the root lexic
 A lexicon is a JSON object matching `schemas/lexicon.schema.json`:
 
 ```
-{ format: "ogmr-lexicon/0.4", id, version, extends?: [id], doc?, concepts: [concept], macros?: [macro] }
+{ format: "ogmr-lexicon/0.5", id, version, extends?: [id], doc?, concepts: [concept], macros?: [macro] }
 ```
 
 Unknown fields anywhere in a lexicon or bridge MUST be rejected. Every field takes part in the
@@ -138,17 +144,23 @@ content hash, so a typo would silently re-pin the lexicon.
 
 ### 3.3 Kinds
 
-Every concept has exactly one of four kinds. The kind set is closed: a lexicon may add concepts,
+Every concept has exactly one of five kinds. The kind set is closed: a lexicon may add concepts,
 never kinds (R1).
 
 | Kind | Required fields | Optional fields |
 |---|---|---|
 | `quantity` | `dim`, `algebra` (`additive`\|`saturating`), `signed`, `vector`, `support` (`field`\|`entity`\|`any`), `cost > 0` | `bounds` (required if saturating), `decay ≥ 0`, `refines`, `degrade`, `doc` |
 | `modifier` | `algebra` (`multiplicative`\|`offset`), `neutral`, `bounds [lo, hi]` with `lo ≤ neutral ≤ hi`, `support`, `cost > 0` | `refines`, `degrade`, `emulate`, `doc` |
-| `substance` | `measure` (`mass`\|`volume`\|`count`), `phase` (`solid`\|`liquid`\|`gas`\|`granular`\|`plasma`\|`entity`), `cost > 0` | `refines`, `degrade`, `doc` |
+| `substance` | `measure` (`mass`\|`volume`\|`count`), `phase` (a label matching the name pattern, such as `solid`, `liquid` or `plasma`: worlds read it, the lexicon chooses it), `cost > 0` | `refines`, `degrade`, `doc` |
 | `predicate` | `of` (a visible quantity), `threshold`, `above` | `doc` |
+| `shape` | — | `params` (at most 3 names, each `{min, max, default, doc?}` with finite `min < max` and `min ≤ default ≤ max`), `doc` |
 
-Predicates are realised by worlds and are never delivered or sensed.
+Predicates and shapes are realised by worlds and are never delivered or sensed.
+
+- **Shapes.** A shape says how a region is laid out inside its sphere/cone: a line, a wall, a ring,
+  or whatever a use needs. Its parameters are numbers in the units its doc gives. A shape carries no
+  energy, so it has no cost and no relations, and it is never resolved through other concepts: a
+  world lays it out or the sphere/cone stands in (§4.4).
 
 - **Energetic concepts.** Quantities, modifiers and substances are *energetic*.
 - **Cost.** `cost` is essence per unit: per unit amount for quantities and substances, and per
@@ -163,7 +175,7 @@ Predicates are realised by worlds and are never delivered or sensed.
 
 A lexicon MUST satisfy all of the following:
 
-- **R1.** `kind` is one of the four kinds.
+- **R1.** `kind` is one of the five kinds.
 - **R3.** Algebras are as listed in §3.3. Saturating quantities have bounds `lo < hi`.
   Multiplicative modifiers have positive bounds and a positive neutral.
 - **R4.** `dim` maps only the keys L, T, M and A to finite exponents.
@@ -199,12 +211,14 @@ A macro is `{name, doc?, params, body}`.
 
 - **Number fields.** Any number field of a body may be a binding of a number parameter. It then
   takes the value `scale × value + offset`; `scale` defaults to 1 and `offset` to 0.
-- **Concept fields.** A channel's `concept` (including a carrier modifier's), a react's `sensor` or a carrier's `seek` may be a binding `{param}` of a
-  concept parameter, with no `scale` or `offset`.
+- **Concept fields.** A channel's `concept` (including a carrier modifier's) or a react's `sensor` may be
+  a binding `{param}` of a concept parameter, with no `scale` or `offset`. A region's `shape` is
+  `{concept, args?}`: its concept is a visible shape, never a binding, and its args are numbers or
+  number bindings.
 - **Kind check.** The parameter's `kinds` MUST all be acceptable to the field:
   - emit channels take quantity and substance;
   - modify channels take modifier;
-  - sensors and a carrier's `seek` take quantity and substance;
+  - sensors take quantity and substance;
   - carrier modifiers take modifier.
 
 **Body.** The body is a node template (§5.1) with these roles: emit, modify, carrier, react, or
@@ -324,7 +338,10 @@ reads the concept. Rules 4 and 5 let a spell of one lexicon family read a world 
 
 A Performer resolves every concept of a magic against `capabilities().groundings`, in their
 order, with emulation enabled and the world's gravity, whatever lexicon each spell is written
-against. Sensors and seek concepts resolve against `capabilities().senses` by §4.3.
+against. Sensors resolve against `capabilities().senses` by §4.3, and carrier modifiers against
+`capabilities().carrierModifiers` (§9.7). A shape is *laid out* when the world lists it in
+`capabilities().shapes`; otherwise the region's sphere/cone stands in for it. Shapes are never
+resolved through relations, and the plan reports each as `native` or `sphere`.
 
 Each concept reports a mode:
 
@@ -343,7 +360,7 @@ Each concept reports a mode:
 There are two layers, and only the lower one is bounded.
 
 - **A spell** is a bounded tree of nodes: at most 3 levels, at most 4 children per node, 21 slots,
-  3 channels per node. The spell is the unit the codecs encode and generative models produce (§7, §8).
+  3 channels per node and 6 carrier modifiers per carrier. The spell is the unit the codecs encode and generative models produce (§7, §8).
 - **A magic** is the performable whole: spells wired into a directed acyclic graph. Its spells may
   be written against different lexicons, from unrelated families. It has no
   structural limits: any number of spells, chains of any depth, any number of links into or out of
@@ -354,7 +371,7 @@ There are two layers, and only the lower one is bounded.
 A magic is a JSON object matching `schemas/magic.schema.json`:
 
 ```
-{ format: "ogmr/0.6", lexicon, pins?: {lexiconId: hash}, entry: [w], spells: [spell], links: [link] }
+{ format: "ogmr/0.7", lexicon, pins?: {lexiconId: hash}, entry: [w], spells: [spell], links: [link] }
 spell = { lexicon?, root: node | null, join: "each" | "all", window }
 link  = { from: { spell, port }, to, weight }      to > from.spell
 ```
@@ -386,11 +403,24 @@ is one of `start`, `end`, `contact` and `expire`; it matters only under a carrie
 
 | Role | Fields | Children |
 |---|---|---|
-| `emit` | `duration`, `radius`, `coneCos`, `falloff`, `dir [radial, forward, vortex]`, `growth`, `channels` (up to 3 `{concept, weight, value ±1}`; quantity or substance) | — |
-| `modify` | `duration`, `radius`, `coneCos`, `channels` (up to 3 `{concept, weight, value ∈ [−1,1]}`; modifier) | — |
-| `carrier` | `duration`, `speed`, `yaw`, `pitch`, `spread`, `fan`, `count`, `gravityScale`, `bodyRadius`, `bounces`, `restitution`, `pierce`, `accel`, `steer`, `range`, `seek` (a quantity or substance, or null for the caster), `modifiers` (up to 3 carrier-modifier channels `{concept, weight, value ∈ [−1,1]}`; modifier) | up to 4 |
-| `react` | `duration`, `trigger` (`periodic`\|`sense`), `sensor` (a quantity or substance, or null), `polarity ±1`, `threshold`, `cooldown`, `perFire`, `sweep`, `radius`, `coneCos` | up to 4 |
+| `emit` | `duration`, `radius`, `coneCos`, `shape?`, `falloff`, `dir [radial, forward, vortex]`, `growth`, `channels` (up to 3 `{concept, weight, value ±1}`; quantity or substance) | — |
+| `modify` | `duration`, `radius`, `coneCos`, `shape?`, `channels` (up to 3 `{concept, weight, value ∈ [−1,1]}`; modifier) | — |
+| `carrier` | `duration`, `speed`, `yaw`, `pitch`, `spread`, `fan`, `count`, `bodyRadius`, `perContact`, `modifiers` (up to 6 carrier-modifier channels `{concept, weight, value ∈ [−1,1]}`; modifier) | up to 4 |
+| `react` | `duration`, `trigger` (`periodic`\|`sense`), `sensor` (a quantity or substance, or null), `polarity ±1`, `threshold`, `cooldown`, `perFire`, `sweep`, `radius`, `coneCos`, `shape?` | up to 4 |
 | `relay` | `port` (an integer ≥ 0, distinct within the spell) | — |
+
+**Regions and shapes.** An emit, modify or react node acts in a *region*: a sphere of `radius`, cut
+to a cone by `coneCos`, in its frame. It may name a shape, `shape: {concept, args}`: a shape concept
+visible from the spell's lexicon, with a value for each declared parameter. The world lays the shape
+out within the sphere/cone; a world that does not know it uses the sphere/cone (§4.4). The Performer
+never interprets a shape: modifier costs use the sphere/cone's volume.
+
+**Carriers and physics.** A carrier is a moving frame: it launches `count` instances and carries its
+children until it ends. Its energy and timing are the Performer's (§9.7). How it moves and what a
+contact does to it are physics, and so are the world's: a carrier asks for gravity, thrust, bounces,
+piercing, homing, randomness or any other motion through carrier modifiers, modifier concepts its
+lexicon declares, and a world that moves carriers realises them. `perContact` is the share of the
+contact children's energy each contact fires.
 
 **Depth.** A spell is a tree at most 3 levels deep. Child *k* of slot *s* occupies slot
 `4s + 1 + k`, so a spell has 21 slots. (These bounds are the spell's; the magic has none.)
@@ -401,7 +431,7 @@ logarithmic for the rows marked log:
 | Parameter | Range | Default | Parameter | Range | Default |
 |---|---|---|---|---|---|
 | onset | 0–10 s | 0 | count | 1–64 (log) | 1 |
-| duration | 0–60 s | 0 | gravityScale | −2–2 | 1 |
+| duration | 0–60 s | 0 | perContact | 0.01–1 (log) | 1 |
 | radius | 0.05–30 m (log) | 1 | bodyRadius | 0.02–2 m (log) | 0.1 |
 | coneCos | −1–1 | −1 | threshold | 1e-2–1e6 (log) | 1 |
 | falloff | 0–4 | 1 | cooldown | 0.05–30 s (log) | 1 |
@@ -409,9 +439,6 @@ logarithmic for the rows marked log:
 | speed | 0–300 m/s | 0 | window | 0–10 s | 1 |
 | yaw | ±π | 0 | strength | −1–1 | 0 |
 | pitch | ±π/2 | 0 | spread | 0–π | 0 |
-| bounces | 0–16 | 0 | restitution | 0–1 | 1 |
-| pierce | 0–16 | 0 | accel | −5–5 /s | 0 |
-| steer | −6–6 rad/s | 0 | range | 0.5–100 m (log) | 10 |
 | growth | 0.1–10 (log) | 1 | fan | 0–1 | 0 |
 | sweep | −6–6 rad/s | 0 | | | |
 
@@ -425,7 +452,7 @@ logarithmic for the rows marked log:
 `projectMagic(x, registry)` is total: every input yields a magic. It MUST compute the following.
 
 **Magic level:**
-- `format` is `ogmr/0.6`.
+- `format` is `ogmr/0.7`.
 - `lexicon` is `x.lexicon` if it is a string, otherwise `""`.
 - `pins` keeps the members whose value is a string, and is omitted if there are none.
 - `spells` keeps every entry, however many there are.
@@ -467,9 +494,13 @@ logarithmic for the rows marked log:
   the same value. For modify, it is the same concept, and the first value is kept.
 - The result goes through `softCap(·, 3)`, then `capWeights`.
 
+**Region shape** (emit, modify, react):
+- `shape` is kept only if its `concept` is a visible shape. Its `args` then hold every declared
+  parameter: the given value clamped to the parameter's range if it is a finite number, and the
+  default otherwise. Anything else is dropped. Without a registry, the finite args are kept as given.
+
 **Carrier:**
-- `seek` is kept only if it is a visible quantity or substance; otherwise it is null (the caster).
-- `modifiers` are projected like modify channels (modifier concepts only), then `softCap` and `capWeights`.
+- `modifiers` are projected like modify channels (modifier concepts only), then `softCap(·, 6)` and `capWeights`.
 
 **React:**
 - `trigger` is `sense` only if it says so, otherwise `periodic`.
@@ -512,7 +543,7 @@ A call is expanded as follows.
 A magic is strictly valid against a registry when all of the following hold:
 
 - **Header:**
-  - `format` is `ogmr/0.6`;
+  - `format` is `ogmr/0.7`;
   - `lexicon` is registered, and so is every spell's `lexicon`;
   - `pins` names exactly the registered lexicons the magic depends on (§5.1), and every pin equals
     the current lexicon hash;
@@ -524,7 +555,7 @@ A magic is strictly valid against a registry when all of the following hold:
   - the macro fits: its depth plus its levels is at most 3.
 - **The rest.** After each call is replaced by its projected expansion:
   - every node is at depth below 3, with at most 4 children;
-  - every channel and seek concept is visible from the spell's lexicon;
+  - every channel concept and shape is visible from the spell's lexicon;
   - no relay carries inline `targets` (they are authoring shorthand: a strictly valid magic wires
     ports with links);
   - the result equals its own projection under `canonicalJson`. So clamping *inside* an expansion
@@ -581,12 +612,14 @@ give them dense ranks 0, 1, … in ascending order, equal keys sharing a rank.
      - it is an emit with no channel of weight ≥ 1e-6;
      - it is a modify with no channel of weight and |value| ≥ 1e-6, or with a duration below
        0.001;
-     - it is a carrier with no remaining children and no carrier modifier of weight and |value| ≥ 1e-6;
+     - it is a carrier with no remaining children (its carrier modifiers ask only how it carries
+       them);
      - it is a react with no remaining children;
      - it is a sense react with no sensor;
      - it is a relay whose port is not live.
 
-     Channels below those thresholds are removed.
+     Channels and carrier modifiers below those thresholds (weight or |value| below 1e-6) are
+     removed.
 3. **Sort siblings.** Children are sorted by:
    1. role, in the order null, emit, modify, carrier, react, relay;
    2. `when`, in the order start, end, contact, expire;
@@ -660,17 +693,17 @@ implementation MUST NOT add a structural limit to keep within budget: the magic 
 
 ---
 
-## 7. Tensor codec (`ogmr-tensor/0.6`)
+## 7. Tensor codec (`ogmr-tensor/0.7`)
 
 A tensor encodes **one spell** (§5.1); composing spells into a magic is not the codec's business.
 A tensor codec is parameterised by a **root lexicon** R. A tensor is meaningful only together with
-`(ogmr-tensor/0.2, R's id and hash)`.
+`(ogmr-tensor/0.7, R's id and hash)`.
 
 ### 7.1 Concept space
 
 - **The basis** is the energetic concepts visible from R, in visibility order. Let its size be `B`.
-- **The descriptor** of a concept has `4 + B + 8` components. In order:
-  1. **Kind:** a one-hot over the kinds (quantity, modifier, substance, predicate), scaled by 2.
+- **The descriptor** of a concept has `5 + B + 8` components. In order:
+  1. **Kind:** a one-hot over the kinds (quantity, modifier, substance, predicate, shape), scaled by 2.
   2. **Anchor:** for each route of `resolveDelivery(ref, basis)` (without emulation), add
      `weight × sign` at the route target's index.
   3. **Identity:** component *k*, for k = 0..7, is
@@ -685,7 +718,7 @@ only as follows:
 | `emit` | quantity, substance | signed quantities |
 | `modify` | modifier | always |
 | `sense` | quantity, substance | never |
-| `seek` | quantity, substance | never |
+| `shape` | shape | never |
 
 **Soft decoding.** `decode(v, lexicon, field)` reads a descriptor as an *amount* of concepts and
 returns concept mixtures. Every step is continuous in `v`, so a blend between spells crosses from one
@@ -725,17 +758,17 @@ Each slot is laid out as below; the number of entries in each field is in parent
 
 ```
 role(6) share sink onset when(4) duration radius coneCos falloff dir(3) speed yaw pitch spread count
-gravityScale bodyRadius trigger(2) polarity threshold cooldown perFire sensor(D)
+bodyRadius trigger(2) polarity threshold cooldown perFire sensor(D)
 [ch.desc(D) ch.weight ch.value] × 3  chSink
-growth bounces restitution pierce accel steer range seek(D) seekOn
-[mod.desc(D) mod.weight mod.value] × 3  modSink
+growth perContact shape(D) shapeOn shapeArgs(3)
+[mod.desc(D) mod.weight mod.value] × 6  modSink
 fan sweep
 ```
 
-Here `D = 12 + B`.
+Here `D = 13 + B`.
 
 - **The tensor** is one spell: its 21 slots, followed by `join(2)` and `window`. With R =
-  `ogmr.physical` (10 energetic concepts, so D = 22) a slot has 233 values and the tensor 4896
+  `ogmr.physical` (17 energetic concepts, so D = 30) a slot has 390 values and the tensor 8193
   values (see `tensor.json` for the sizes). A relay slot holds only its role, share, onset and timing.
 
 ### 7.3 Encoding
@@ -744,6 +777,7 @@ Encode the spell's canonical form (§6.1, a spell on its own), using `CONF = 3`,
 
 **Helpers:**
 - `lg(w)` is `ln w` if `w > 1e-13`, else `NEG`.
+- `encU(u)` is `logit(0.01 + 0.98 × clamp(u, 0, 1))`, and `decU(x)` is `clamp((sigmoid(x) − 0.01) / 0.98, 0, 1)`.
 - `enc(p, x)` is `logit(0.01 + 0.98 × toUnit(p, x))`: a stretched logit, so the ends of a range
   (where most defaults are) sit at about ±4.6 instead of an extreme, and blends move away from them
   evenly.
@@ -754,7 +788,7 @@ other spell's value (a burst reads as a carrier that does not fly):
 - the role logits are `[CONF, −CONF × 5]`; `share` and each channel `weight` are `NEG`;
 - every parameter field holds `enc(p, default of p)`, with the defaults of the parameter ranges (§5.1);
 - the `when` logits are `+CONF` for start; `trigger` is `[CONF, −CONF]` (periodic); `polarity` is
-  `SIGN`; `seekOn` is `−CONF`.
+  `SIGN`; `shapeOn` is `−CONF` and the `shapeArgs` are 0.
 
 **The spell:**
 - `join` is `[CONF, −CONF]` for `each`, and `[−CONF, CONF]` for `all`.
@@ -770,9 +804,11 @@ other spell's value (a burst reads as a carrier that does not fly):
   `±SIGN` for emit or `atanh(clamp(value, ±0.999999))` for modify. `chSink` is `lg(1 − Σw)`.
 - **Children** go to their slots, and `sink` is `lg(1 − Σshare)`.
 - **Emit** also writes `growth` (`enc`).
-- **Carrier** also writes `bounces`, `restitution`, `pierce`, `accel`, `steer` and `range` (`enc`);
-  `seekOn` is `+CONF` with `seek` the descriptor of the seek concept, or `−CONF` for the caster; and
-  its carrier modifiers fill the `mod` channels and `modSink` exactly like modify channels.
+- **A region's shape** (emit, modify, react): `shapeOn` is `+CONF`, `shape` is the descriptor of the
+  shape concept, and `shapeArgs[i]` is `encU((arg − min)/(max − min))` for its declared parameters
+  in declaration order. Without a shape, `shapeOn` is `−CONF`.
+- **Carrier** also writes `perContact` and `fan` (`enc`); its carrier modifiers fill the 6 `mod`
+  channels and `modSink` exactly like modify channels.
 - **React:**
   - `trigger` is `[CONF, −CONF]` for periodic, and the reverse for sense;
   - `polarity` is `polarity × SIGN`;
@@ -807,12 +843,12 @@ other spell's value (a burst reads as a carrier that does not fly):
 6. **Modify channels.** For each pick of `decode(descriptor, lexicon, modify)`: a channel with
    weight `w_k × pick weight` and value `tanh(value) × pick sign`.
 6b. **Emit growth** decodes like any parameter.
-6c. **Carrier.** The new parameters decode like any parameter. Then:
-   - `so = sigmoid(seekOn)`. If `so ≥ 0.5`, `seek` is the top pick of `decode(seek, lexicon, seek)`
-     (field `seek`: quantity or substance, never flipped), otherwise null (the caster).
-   - The decoded `steer` is multiplied by `gate(|2so − 1|)` and, for a concept, by
-     `gate(w₁ − w₂)` of its picks, so changing the steering target passes through zero steering.
-   - Carrier modifiers decode exactly like modify channels from the `mod` fields and `modSink`.
+6c. **Carrier.** `perContact` and `fan` decode like any parameter. Carrier modifiers decode exactly
+   like modify channels from the 6 `mod` fields and `modSink`.
+6d. **Shape** (emit, modify, react). If `sigmoid(shapeOn) ≥ 0.5`, the shape is the top pick of
+   `decode(shape, lexicon, shape)`, and argument *i* of its declared parameters is
+   `min + decU(shapeArgs_i) × (max − min)`. Otherwise there is none. A shape carries no energy, so it
+   is not gated.
 7. **React:**
    - **Trigger.** It is `sense` if `p₁ > p₀` in `softmax(trigger)`; the gate is multiplied by
      `gate(|p₁ − p₀|)`.
@@ -828,7 +864,7 @@ other spell's value (a burst reads as a carrier that does not fly):
 
 ---
 
-## 8. Token codec (`ogmr-tokens/0.5`)
+## 8. Token codec (`ogmr-tokens/0.6`)
 
 A token stream encodes **one spell**, like a tensor (§7). A token codec is parameterised by a root
 lexicon R, as in §7. A root may have at most 64 energetic concepts.
@@ -841,7 +877,7 @@ There are 352 tokens:
 |---|---|
 | 0–27 | `PAD BOS EOS` · 3–4 reserved · `EMIT MODIFY CARRIER REACT RELAY END WHEN_START WHEN_END PERIODIC SENSE ABOVE BELOW EACH ALL CHAN POS NEG` · 22 reserved · `NO_SENSOR CONCEPT KIND_QUANTITY KIND_MODIFIER KIND_SUBSTANCE` |
 | 28–29 | `WHEN_CONTACT WHEN_EXPIRE` |
-| 30–31 | reserved |
+| 30–31 | `SHAPE KIND_SHAPE` |
 | 32–287 | quantisation bins Q₀..Q₂₅₅ |
 | 288–351 | root-basis indices R₀..R₆₃ |
 
@@ -855,13 +891,13 @@ The spell is canonicalised first (§6.1, a spell on its own).
 ```
 stream   := BOS (EACH|ALL) qp(window) node? EOS
 node     := role (WHEN_START|WHEN_END|WHEN_CONTACT|WHEN_EXPIRE) q(share) qp(onset) fields END
-emit     := qp(duration radius coneCos falloff dir dir dir growth) (CHAN concept (POS|NEG) q(weight))*
-modify   := qp(duration radius coneCos) (CHAN concept qp(strength) q(weight))*
-carrier  := qp(duration speed yaw pitch spread count gravityScale bodyRadius bounces restitution pierce accel steer range fan)
-            (concept|NO_SENSOR) (CHAN concept qp(strength) q(weight))* node*      seek, then carrier modifiers
-react    := qp(duration) (PERIODIC|SENSE) (concept|NO_SENSOR) (ABOVE|BELOW) qp(threshold cooldown perFire radius coneCos sweep) node*
+emit     := qp(duration radius coneCos falloff dir dir dir growth) shape? (CHAN concept (POS|NEG) q(weight))*
+modify   := qp(duration radius coneCos) shape? (CHAN concept qp(strength) q(weight))*
+carrier  := qp(duration speed yaw pitch spread count bodyRadius perContact fan) (CHAN concept qp(strength) q(weight))* node*
+react    := qp(duration) (PERIODIC|SENSE) (concept|NO_SENSOR) (ABOVE|BELOW) qp(threshold cooldown perFire radius coneCos sweep) shape? node*
+shape    := SHAPE concept qa((arg − min)/(max − min))*      one per declared parameter, in declaration order
 relay    := (nothing: a port)
-concept  := CONCEPT kind Q(bucket) (R_i (POS|NEG) qa(|anchor_i|))*
+concept  := CONCEPT kind Q(bucket) (R_i (POS|NEG) qa(|anchor_i|))*      a shape writes no anchor
 ```
 
 **Quantisation:**
@@ -913,8 +949,12 @@ channel's sign:
 `strength × chosen sign`.
 
 **Fields.** Emit channels match in field `emit`, modify channels and carrier modifiers in `modify`,
-sensors in `sense` and a carrier's seek concept in `seek` (§7.1). An unmatched seek becomes null
-(the caster).
+and sensors in `sense` (§7.1).
+
+**Shapes.** A shape has no meaning on the root basis, so it is matched by its identity bucket: the
+first shape, in visible order, whose bucket equals `b`. With none, the shape is dropped. Its
+arguments read the following Q tokens (at most 3) as unit values mapped onto that shape's parameter
+ranges in declaration order; missing ones take their defaults.
 
 **Result.** The decoded spell is canonicalised as a spell on its own. One decode-and-encode round
 trip is a fixed point.
@@ -1006,7 +1046,8 @@ part fractions are renormalised to sum to 1.
   `limit:deliveries`.
 - **The call.**
   - The amount is `sign × e / cost(target)`.
-  - The region is `{center: frame.pos, radius, coneCos, forward: frame.forward}`.
+  - The region is `{center: frame.pos, radius, coneCos, forward: frame.forward}`, plus the node's
+    `shape` if the world lays it out (§4.4).
   - `adapter.deliver` receives `{concept, amount, region, falloff, dir, normal: frame.normal,
     source, bias?}`.
   - The absorbed amount is clamped to `[0, |amount|]`. A non-finite result, or an exception,
@@ -1016,7 +1057,8 @@ part fractions are renormalised to sum to 1.
 
 ### 9.6 Modify
 
-The region is fixed at activation. Its canonical volume is `(4/3)π r³ (1 − coneCos) / 2`.
+The region is fixed at activation, with its shape as in §9.5. Its canonical volume is
+`(4/3)π r³ (1 − coneCos) / 2`, that of the sphere/cone, whatever the shape.
 
 **For each channel `(c, w, v)`:** route `c`; `E × w × (1 − efficiency)` dissipates as
 `unsupported`. Then, for each route, with `e = E × w × route weight`:
@@ -1049,6 +1091,10 @@ the same as native. Durations and `unused` are as above.
 
 ### 9.7 Carrier
 
+A carrier is a moving frame that carries its children. Its energy and timing are the Performer's.
+How it moves, and what a contact does to it, is physics, and physics is the world's: the carrier asks
+for it through its carrier modifiers (§5.1), and a world that moves carriers realises them.
+
 **Launch.** `E × 0.02` dissipates as `launch`. The payload is the rest.
 
 **Instances.**
@@ -1059,20 +1105,15 @@ the same as native. Durations and `unused` are as above.
 - Each instance:
   - starts at `flatP(frame.pos)` with velocity `flatV(dir_i × speed)`;
   - ends at `t + duration`;
-  - may make `floor(bounces + 1e-9)` reflections and `floor(pierce + 1e-9)` pierces;
   - ignores the body it was launched from, if its frame has a subject (§9.2);
-  - has a *seek target*: null for `seek: null`, otherwise the target of the first (dominant) term
-    of `seek`'s sense route (§4.3), or `seek` itself when it has none. A world is asked to locate what it can sense, so a
-    seek concept from another lexicon family is looked for as the concept its bridge reaches;
   - reserves `e × Σ modifier weights` for its carrier modifiers (below);
   - passes each child its share of the rest, `kids = e × (1 − Σ modifier weights)`:
     - `when: start` children are scheduled now, in the live frame;
     - `when: end` children are held until the end, however it ends;
     - `when: expire` children are held, and fire only if the carrier expires; on a contact end
       their energy dissipates as `expire-missed`;
-    - `when: contact` children are held as a reserve, and each contact fires
-      `reserve / (1 + bounces + pierce)` of it (the real values, so the split is continuous);
-      what remains at the end dissipates as `contact-unused`.
+    - `when: contact` children are held as a reserve `R`, and each contact fires
+      `min(left, perContact × R)` of it; what remains at the end dissipates as `contact-unused`.
   - Energy not passed to children dissipates as `sink`.
 
 **Directions.** They depend on the *real* `count c`, so they move continuously:
@@ -1096,48 +1137,39 @@ the same as native. Durations and `unused` are as above.
      fan about the frame normal `n`), it flies along `norm((1 − fan) k_i + fan ℓ_i, ℓ_i)`: a cone at 0,
      a level fan (a volley, a wall of rock) at 1, moving continuously between them.
 
-**What a contact means.** A hit is a `surface` unless it says `body`. In order:
-- a **body** while pierces remain: **pierce**. One pierce is used; the body's id joins the carrier's
-  ignore list; the carrier carries on.
-- a **surface** while bounces remain: **bounce**. One bounce is used; the velocity is reflected,
-  `v' = restitution × (v − 2 (v·n) n)` with `n = norm(hit.normal, −last forward)`.
-- otherwise the carrier **ends** by `contact`.
+**Contacts.** A hit is a `surface` unless it says `body`. Every contact fires the contact children in
+a contact frame whose subject is the hit's id, and is reported as a `carrier-contact` event whose
+detail is the hit's kind.
 
-Every contact, including one that ends the carrier, first fires the contact children in a contact
-frame at `flatP(hit.point + n × (bodyRadius + 0.001))`, whose subject is the hit's id.
-
-**Each tick (simulated carriers).**
-1. **Steer.** If `steer ≠ 0`, locate the carrier's *seek target* (or, for null, the caster) with the adapter's `locate`
-   in a sphere of radius `range` around the carrier, passing the source and the ignore list. For
-   `seek: null`, when the adapter has no `locate` or it finds no caster, the target is the cast
-   origin (a world without a caster body still has a place the cast began). With a target, turn the
-   velocity about `norm(cur × want)` by at most `|steer| × dt`: toward the target for steer > 0 (never
-   past it), away from it for steer < 0 (at most to pointing straight away). Speed is kept. When
-   `cur` and `want` are parallel the axis is the plane normal in 2D and, in 3D, the frame normal
-   rejected from `cur` (`norm(reject(n, cur), perpendicular(cur))`): a level turn.
-2. **Move.** `v₀ = v × exp(accel × dt)`, `v₁ = flatV(v₀ + g × gravityScale × dt)`, where `g` is the
-   flattened world gravity, and `p₁ = flatP(p + v₁ dt)`.
-3. **Probe.** If `|p₁ − p| > 1e-12`, call `probe(p, p₁, bodyRadius, source, ignore)`. A hit with a
+**Simulated carriers.** In a world without native carriers, the Performer moves each instance
+itself, each tick:
+1. **Move.** `v₁ = flatV(v + g × dt)`, where `g` is the flattened world gravity, and
+   `p₁ = flatP(p + v₁ dt)`.
+2. **Probe.** If `|p₁ − p| > 1e-12`, call `probe(p, p₁, bodyRadius, source, ignore)`. A hit with a
    non-finite field or an unknown kind, or an exception, counts as no hit.
-4. **Update.** If `|v₁| > 1e-9`, the last forward becomes `norm(v₁)`. The velocity becomes `v₁`.
-5. **Contact or continue.** On a hit, apply *what a contact means*: a pierce moves the carrier to
-   `p₁`, a bounce places it at the contact frame's position, an end places it there and ends it.
-   Without a hit the position becomes `p₁`. A carrier still alive ends by `expire` once
-   `t ≥ end − 1e-9`.
+3. **Update.** If `|v₁| > 1e-9`, the last forward becomes `norm(v₁)`. The velocity becomes `v₁`.
+4. **Contact or continue.** On a hit, the carrier moves to `flatP(hit.point + n × (bodyRadius +
+   0.001))` with `n = norm(hit.normal, −last forward)`, fires its contact there, and ends by
+   `contact`. Without a hit the position becomes `p₁`, and a carrier still alive ends by `expire`
+   once `t ≥ end − 1e-9`.
+
+A simulated carrier realises none of its carrier modifiers: it falls under the world's gravity and
+stops at its first contact.
 
 **Native carriers.** If the adapter has `launchCarrier`, the Performer offers it every instance:
-the position, velocity, frame normal, radius, the requested motion (`gravityScale`, `accel`,
-`bounces`, `restitution`, `pierce`, `steer`, `range`, `seek` (the seek target), and `home`, the cast origin, which a
-world steers to for `seek: null` when it cannot locate the caster) and the carrier modifiers it grounds.
-A null handle means the Performer simulates that instance. For a native instance, each tick:
+the position, velocity, frame normal, body radius, `home` (the cast origin, a place to return to
+where the world cannot locate the caster), `ignore` (the body it was launched from, if any) and the
+carrier modifiers it grounds. A null handle means the Performer simulates that instance. For a native
+instance, each tick:
 1. `trackCarrier` reports the position, velocity, the contacts since the last call and whether the
    world stopped it. A null or non-finite report ends the carrier by `contact`.
-2. Each reported contact, in order, is applied as in *what a contact means* (the world moves the
-   carrier; the Performer decides what the contact means and owns the energy). An end stops the
-   processing.
-3. A carrier the world stopped ends by `contact`; one that reaches its lifetime ends by `expire`.
-   *Stopped* means absorbed or destroyed. A carrier that comes to rest is not stopped: it waits for
-   its lifetime like a simulated carrier does, so its `expire` children still fire.
+2. Each reported contact, in order, fires as in *Contacts*. What it does to the carrier (a bounce, a
+   pass-through, a stop) is the world's.
+3. A carrier the world stopped ends by `contact`, at its last reported contact (whose id is the
+   subject), or where it is if it reported none. One that reaches its lifetime ends by `expire`.
+   *Stopped* means stopped at a contact, absorbed or destroyed. A carrier that comes to rest is not
+   stopped: it waits for its lifetime like a simulated carrier does, so its `expire` children still
+   fire.
 4. When a native carrier ends, `releaseCarrier` is called.
 
 **Carrier modifiers.** Each carrier-modifier channel `(c, w, v)` takes `e × w / Σw × Σmodifier
@@ -1268,7 +1300,7 @@ The Performer MAY report these events, in the order the steps above produce them
 the full sequences:
 
 `activate`, `fire`, `carrier-spawn` (detail `native` for native carriers), `carrier-contact` (detail
-`bounce` or `pierce`), `carrier-end` (with detail `contact` or `expire`),
+`surface` or `body`, the hit's kind), `carrier-end` (with detail `contact` or `expire`),
 `modifier-apply`, `modifier-revoke`, `arrive`, `join`, `join-timeout`, `done` and `cancel`.
 
 An event about a node carries its `spell` and `slot` (the complete-tree slot in the canonical magic,
@@ -1294,7 +1326,7 @@ Ids are unique within a run and stable for an instance's life. The view changes 
 ## 10. Adapter port
 
 ```
-capabilities(): { name, dims: 2|3, metersPerUnit, gravity, groundings: [{concept, fidelity}], senses: [concept], carrierModifiers?: [concept] }
+capabilities(): { name, dims: 2|3, metersPerUnit, gravity, groundings: [{concept, fidelity}], senses: [concept], carrierModifiers?: [concept], shapes?: [concept] }
 deliver(d): { absorbed }                       0 ≤ absorbed ≤ |amount|
 sense(q): number                               total amount of a quantity or substance in a region (or in q.subject alone)
 probe(from, to, radius, source?, ignore?): { point, normal, t ∈ [0,1], kind?: 'surface'|'body', id? } | null
@@ -1312,16 +1344,19 @@ releaseCarrier?(handle)
   falloff exponent (weight `(1 − d/R)^p`), the direction mix, the frame normal, the source, and
   optionally `bias`, a world-space direction added to the mix.
 - A modifier application carries the value in the modifier's algebra and the normalised strength.
-- A hit's `kind` says whether a carrier may bounce off it (`surface`, the default) or pierce it
-  (`body`); a body SHOULD carry an `id`. A probe MUST skip bodies whose id is in `ignore`.
+- A region (in a Delivery, a SenseQuery or a modifier application) may carry a `shape` the world
+  declared in `capabilities().shapes`; the world lays it out within the region's sphere/cone.
+- A hit's `kind` says whether it struck a surface (terrain, walls: the default) or a body (an
+  entity); a body SHOULD carry an `id`. A probe MUST skip bodies whose id is in `ignore`.
 - A SenseQuery with a `subject` asks about that body only (a body a carrier struck).
 - A LocateQuery asks for the nearest instance of a concept (for example the root concept `creature`)
   within its region, skipping ignored bodies; with concept null, it asks where the caster is.
   Allegiance is the world's knowledge: a world MAY leave the caster's allies out of `locate` and
   `probe` for the caster's magic, as it leaves out the caster.
-- A native carrier is the world's to move. It SHOULD honour the requested motion in the launch, and
-  it MUST report every contact once, in order, with the same hit semantics as `probe`. It reports
-  `stopped` only when absorbed or destroyed, never for coming to rest.
+- A native carrier is the world's to move, and what each contact does to it is the world's. It
+  SHOULD realise the carrier modifiers in the launch. It MUST report every contact once, in order,
+  with the same hit semantics as `probe`, and report `stopped` when it stops the carrier at its last
+  reported contact or the carrier is absorbed or destroyed, never for coming to rest.
 
 **Adapters:**
 - MUST be synchronous.
@@ -1330,6 +1365,7 @@ releaseCarrier?(handle)
 
 **Conformance checks** (`checkAdapter`):
 - every grounding is a registered energetic concept;
+- every declared shape is a registered shape concept;
 - every grounded modifier has `applyModifier` and `revokeModifier`;
 - every sensed concept is a quantity or a substance;
 - deliveries of 0, ±1 and 1000 return a valid receipt;
@@ -1346,7 +1382,7 @@ releaseCarrier?(handle)
 
 | Constant | Value |
 |---|---|
-| Spell levels / branching / slots / channels | 3 / 4 / 21 / 3 |
+| Spell levels / branching / slots / channels / carrier modifiers / shape parameters | 3 / 4 / 21 / 3 / 6 / 3 |
 | Magic: spells, links, chain depth, fan-in, fan-out | no limit |
 | Gate margin; encoder CONF, SIGN, NEG | 0.5; 3, 4, −30 |
 | Concept identity temperature / meaning kernel | 0.04 / 2e-4 |
@@ -1358,8 +1394,7 @@ releaseCarrier?(handle)
 | Join fade factor / minimum window | 2 / 0.25 s |
 | Sense band | 0.25 (×1.25) |
 | Macro parameters / nesting | 8 / 8 |
-| Contact split | each contact fires reserve / (1 + bounces + pierce) |
-| Pierce and bounce counts | floor(value + 1e-9) |
+| Contact share | each contact fires perContact × the contact reserve |
 
 ## Appendix B — The reference adapter
 

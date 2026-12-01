@@ -11,6 +11,17 @@ A mechanics-coverage study: every spell of Noita (422 spells in 8 types) mapped 
 - **The examples are not a recreation of Noita.** The example wands use generic card names in
   their own lexicon (`demo.wand`); Noita's names appear only in this comparison.
 
+**What the study is for.** It checks whether OGMR's design can represent complex magic. Full
+coverage is not a goal:
+- **Rules come first.** Some Noita mechanics break OGMR's rules, energy above all: in OGMR every
+  effect is paid from the cast's energy. Where a Noita spell breaks a rule, the mapping adjusts the
+  spell; the format does not bend to fit it.
+- **Expressing is not performing.** A spell that maps faithfully is one the format can say. It is
+  not a promise that every world performs it as Noita does.
+- **The format stays small.** It organises, structures and limits how spells and magic are formed,
+  so that they share one view. A gap is a reason to ask whether a lexicon could declare the missing
+  concept, not a reason to add format features (design record 0010).
+
 ## 1. The structural difference
 
 **Noita.** A wand is a **linear** list of spells, and casting draws from it in order:
@@ -152,3 +163,12 @@ that it runs on every world, terminates and conserves energy. They also check th
   concepts. The gallery report shows that degradation honestly, world by world.
 - The study compares *representational* coverage. It makes no claim about matching Noita's balance
   or feel.
+
+## Since 0.7
+
+Format 0.7 (design record 0010) made shapes and randomness concepts that lexicons declare and worlds
+realise, so the `shape` and `random` tags are no longer permanent approximations. The coverage table
+gains a row "OGMR 0.7". Like every row after the first, it counts what the format can say; a world
+still has to realise it. Carrier physics (bounce, pierce, steering, acceleration) also moved out of the
+format into the root lexicon's carrier modifiers. The rows that adopted those gaps still hold wherever
+a world realises the modifiers.

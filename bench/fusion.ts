@@ -21,6 +21,7 @@ import { firebolt, phased, ward } from '../fixtures/spells.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { idealScene } from '../worlds/scenes.ts';
 import { behaviour, l2, runSafely } from '../test/helpers.ts';
+import { motion } from '../lexicons/physical-carriers.ts';
 
 const reg = makeRegistry();
 const LEX = 'ogmr.physical';
@@ -28,7 +29,7 @@ const P = (n: string): string => `${LEX}:${n}`;
 const codec = new TensorCodec(new ConceptSpace(reg, LEX));
 
 const burst = (c: string, value = 1): Spell => spell(emit({ radius: 2, channels: [ch(P(c), 1, value)] }));
-const bolt = (c: string): Spell => spell(carrier({ speed: 8, duration: 0.4, gravityScale: 0, children: [emit({ when: 'end', radius: 1.5, channels: [ch(P(c), 1)] })] }));
+const bolt = (c: string): Spell => spell(carrier({ speed: 8, duration: 0.4, children: [emit({ when: 'end', radius: 1.5, channels: [ch(P(c), 1)] })], modifiers: [motion.gravity(0)] }));
 
 /** Pairs to blend: what changes between the endpoints. */
 export const PAIRS: Array<{ name: string; changes: string; a: Spell; b: Spell }> = [

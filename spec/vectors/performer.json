@@ -1,11 +1,11 @@
 {
  "about": "Performer runs against the reference adapter (§9, Appendix B): ledger, stats, the full event list and the adapter call log",
  "formats": {
-  "magic": "ogmr/0.6",
-  "lexicon": "ogmr-lexicon/0.4",
+  "magic": "ogmr/0.7",
+  "lexicon": "ogmr-lexicon/0.5",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.6",
-  "tokens": "ogmr-tokens/0.5"
+  "tensor": "ogmr-tensor/0.7",
+  "tokens": "ogmr-tokens/0.6"
  },
  "registry": {
   "lexicons": [
@@ -22,10 +22,10 @@
   {
    "name": "firebolt hits the wall at x = 10",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -44,16 +44,15 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0.2,
        "bodyRadius": 0.15,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.4
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -123,15 +122,8 @@
          "spread": 3.14159265359,
          "fan": 0,
          "count": 12,
-         "gravityScale": 1,
          "bodyRadius": 0.05,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
+         "perContact": 1,
          "modifiers": [],
          "children": [
           {
@@ -206,15 +198,16 @@
     "done": true,
     "t": 1,
     "delivered": {
-     "ogmr.physical:cohesion": 228.536,
-     "ogmr.physical:heat": 141.773333333,
-     "ogmr.physical:kinetic": 366.324
+     "ogmr.physical:cohesion": 226.25064,
+     "ogmr.physical:heat": 140.3556,
+     "ogmr.physical:kinetic": 362.66076
     },
     "dissipated": {
-     "host-ended": 45.7333333333,
-     "launch": 26.86,
-     "sink": 49,
-     "unabsorbed": 141.773333333
+     "host-ended": 45.276,
+     "launch": 26.7914,
+     "sink": 48.51,
+     "unabsorbed": 140.3556,
+     "unsupported": 9.8
     },
     "stats": {
      "activations": 16,
@@ -257,7 +250,7 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 117.6,
+      "energy": 116.424,
       "pos": [
        0,
        0,
@@ -266,12 +259,23 @@
      },
      {
       "t": 0.4,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       9.849,
+       0,
+       0.173344
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.4,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ],
       "detail": "contact"
      },
@@ -280,11 +284,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 470.4,
+      "energy": 465.696,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
@@ -292,144 +296,155 @@
       "type": "activate",
       "spell": 0,
       "role": "carrier",
-      "energy": 343,
+      "energy": 339.57,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
      },
      {
       "t": 0.4,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       9.949,
+       0,
+       0.198582670665
+      ],
+      "detail": "surface"
      },
      {
       "t": 0.433333333333,
@@ -438,203 +453,291 @@
       "pos": [
        9.949,
        0,
-       0.873795581642
+       0.198582670665
       ],
       "detail": "contact"
      },
      {
       "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       9.949,
+       -0.0678283200942,
+       0.080888024867
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
        9.949,
-       -0.0614525117464,
-       0.762884072446
+       -0.0678283200942,
+       0.080888024867
       ],
       "detail": "contact"
      },
      {
       "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       9.949,
+       0.139150308204,
+       0.167978085419
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
        9.949,
-       0.139629275594,
-       0.841877356789
+       0.139150308204,
+       0.167978085419
       ],
       "detail": "contact"
      },
      {
       "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       9.949,
+       -0.146492816923,
+       0.268966084635
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
        9.949,
-       -0.167961603246,
-       0.957796952757
+       -0.146492816923,
+       0.268966084635
       ],
       "detail": "contact"
      },
      {
       "t": 0.433333333333,
-      "type": "carrier-end",
+      "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       9.949,
-       0.0774398069389,
-       0.388482368872
+       9.86133138883,
+       0.0209787652062,
+       0.051
       ],
-      "detail": "contact"
+      "detail": "surface"
      },
      {
       "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.949,
-       0.492558022932,
-       1.59616020524
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.0116666667,
-      "pos": [
-       9.949,
-       0,
-       0.873795581642
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.0116666667,
-      "pos": [
-       9.949,
-       -0.0614525117464,
-       0.762884072446
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.0116666667,
-      "pos": [
-       9.949,
-       0.139629275594,
-       0.841877356789
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.0116666667,
-      "pos": [
-       9.949,
-       -0.167961603246,
-       0.957796952757
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.0116666667,
-      "pos": [
-       9.949,
-       0.0774398069389,
-       0.388482368872
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.0116666667,
-      "pos": [
-       9.949,
-       0.492558022932,
-       1.59616020524
-      ]
-     },
-     {
-      "t": 0.466666666667,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.39262872009,
-       1.4860781444,
+       9.86133138883,
+       0.0209787652062,
        0.051
       ],
       "detail": "contact"
      },
      {
-      "t": 0.466666666667,
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       9.949,
+       0.253972170821,
+       0.55645662203
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.20887882596,
-       -0.327036977631,
+       9.949,
+       0.253972170821,
+       0.55645662203
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       9.7894369422,
+       -0.46815465862,
+       0.051
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.7894369422,
+       -0.46815465862,
        0.051
       ],
       "detail": "contact"
      },
      {
-      "t": 0.466666666667,
-      "type": "activate",
+      "t": 0.433333333333,
+      "type": "carrier-contact",
       "spell": 0,
-      "role": "emit",
-      "energy": 28.0116666667,
       "pos": [
-       9.39262872009,
-       1.4860781444,
+       9.75457480686,
+       0.256618599231,
        0.051
-      ]
+      ],
+      "detail": "surface"
      },
      {
-      "t": 0.466666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.0116666667,
-      "pos": [
-       9.20887882596,
-       -0.327036977631,
-       0.051
-      ]
-     },
-     {
-      "t": 0.5,
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.5901645754,
-       -2.72501169633,
+       9.75457480686,
+       0.256618599231,
        0.051
       ],
       "detail": "contact"
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       9.71996612152,
+       -0.0577298847951,
+       0.051
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       9.71996612152,
+       -0.0577298847951,
+       0.051
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
-       9.5901645754,
-       -2.72501169633,
+       9.949,
+       0,
+       0.198582670665
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       9.949,
+       -0.0678283200942,
+       0.080888024867
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       9.949,
+       0.139150308204,
+       0.167978085419
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       9.949,
+       -0.146492816923,
+       0.268966084635
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       9.86133138883,
+       0.0209787652062,
+       0.051
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       9.949,
+       0.253972170821,
+       0.55645662203
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       9.7894369422,
+       -0.46815465862,
+       0.051
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       9.75457480686,
+       0.256618599231,
+       0.051
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 27.73155,
+      "pos": [
+       9.71996612152,
+       -0.0577298847951,
        0.051
       ]
      },
@@ -643,9 +746,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       2.83495581134,
+       4.82303742932,
        -5.61316450261,
-       14.5687035475
+       14.6566787663
       ],
       "detail": "expire"
      },
@@ -654,9 +757,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       -3.48601887774,
+       -2.70523413768,
        10.7835643759,
-       4.438127475
+       5.38799925986
       ],
       "detail": "expire"
      },
@@ -665,9 +768,9 @@
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       -6.5753231429,
+       -6.11758618172,
        -6.86401554988,
-       1.64039420978
+       2.99489128202
       ],
       "detail": "expire"
      },
@@ -676,11 +779,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
-       2.83495581134,
+       4.82303742932,
        -5.61316450261,
-       14.5687035475
+       14.6566787663
       ]
      },
      {
@@ -688,11 +791,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
-       -3.48601887774,
+       -2.70523413768,
        10.7835643759,
-       4.438127475
+       5.38799925986
       ]
      },
      {
@@ -700,11 +803,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 28.0116666667,
+      "energy": 27.73155,
       "pos": [
-       -6.5753231429,
+       -6.11758618172,
        -6.86401554988,
-       1.64039420978
+       2.99489128202
       ]
      },
      {
@@ -720,12 +823,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
+      "amount": 6468,
+      "absorbed": 3234,
       "center": [
        0.833333333333,
        0,
-       0.99782
+       0.9891
       ],
       "radius": 0.8
      },
@@ -736,58 +839,10 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
+      "amount": 6468,
+      "absorbed": 3234,
       "center": [
        1.66666666667,
-       0,
-       0.99346
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
-      "center": [
-       2.5,
-       0,
-       0.98692
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
-      "center": [
-       3.33333333333,
-       0,
-       0.9782
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
-      "center": [
-       4.16666666667,
        0,
        0.9673
       ],
@@ -800,12 +855,60 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
+      "amount": 6468,
+      "absorbed": 3234,
+      "center": [
+       2.5,
+       0,
+       0.9346
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6468,
+      "absorbed": 3234,
+      "center": [
+       3.33333333333,
+       0,
+       0.891
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6468,
+      "absorbed": 3234,
+      "center": [
+       4.16666666667,
+       0,
+       0.8365
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 6468,
+      "absorbed": 3234,
       "center": [
        5,
        0,
-       0.95422
+       0.7711
       ],
       "radius": 0.8
      },
@@ -816,12 +919,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
+      "amount": 6468,
+      "absorbed": 3234,
       "center": [
        5.83333333333,
        0,
-       0.93896
+       0.6948
       ],
       "radius": 0.8
      },
@@ -832,12 +935,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
+      "amount": 6468,
+      "absorbed": 3234,
       "center": [
        6.66666666667,
        0,
-       0.92152
+       0.6076
       ],
       "radius": 0.8
      },
@@ -848,12 +951,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
+      "amount": 6468,
+      "absorbed": 3234,
       "center": [
        7.5,
        0,
-       0.9019
+       0.5095
       ],
       "radius": 0.8
      },
@@ -864,12 +967,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
+      "amount": 6468,
+      "absorbed": 3234,
       "center": [
        8.33333333333,
        0,
-       0.8801
+       0.4005
       ],
       "radius": 0.8
      },
@@ -880,12 +983,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 6533.33333333,
-      "absorbed": 3266.66666667,
+      "amount": 6468,
+      "absorbed": 3234,
       "center": [
        9.16666666667,
        0,
-       0.85612
+       0.2806
       ],
       "radius": 0.8
      },
@@ -897,36 +1000,36 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -47040,
-      "absorbed": 47040,
+      "amount": -46569.6,
+      "absorbed": 46569.6,
       "center": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ],
       "radius": 3
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 211680,
-      "absorbed": 105840,
+      "amount": 209563.2,
+      "absorbed": 104781.6,
       "center": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ],
       "radius": 3
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 164640,
-      "absorbed": 164640,
+      "amount": 162993.6,
+      "absorbed": 162993.6,
       "center": [
        9.849,
        0,
-       0.8346688
+       0.173344
       ],
       "radius": 3
      },
@@ -962,7 +1065,13 @@
      },
      {
       "call": "probe",
-      "hit": false
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "probe",
@@ -970,11 +1079,8 @@
      },
      {
       "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "probe",
@@ -987,181 +1093,107 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
        9.949,
        0,
-       0.873795581642
+       0.198582670665
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
        9.949,
        0,
-       0.873795581642
+       0.198582670665
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
        9.949,
-       -0.0614525117464,
-       0.762884072446
+       -0.0678283200942,
+       0.080888024867
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
        9.949,
-       -0.0614525117464,
-       0.762884072446
+       -0.0678283200942,
+       0.080888024867
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
        9.949,
-       0.139629275594,
-       0.841877356789
+       0.139150308204,
+       0.167978085419
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
        9.949,
-       0.139629275594,
-       0.841877356789
+       0.139150308204,
+       0.167978085419
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
        9.949,
-       -0.167961603246,
-       0.957796952757
+       -0.146492816923,
+       0.268966084635
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
        9.949,
-       -0.167961603246,
-       0.957796952757
+       -0.146492816923,
+       0.268966084635
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
-       9.949,
-       0.0774398069389,
-       0.388482368872
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
-      "center": [
-       9.949,
-       0.0774398069389,
-       0.388482368872
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
-      "center": [
-       9.949,
-       0.492558022932,
-       1.59616020524
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
-      "center": [
-       9.949,
-       0.492558022932,
-       1.59616020524
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
-      "center": [
-       9.39262872009,
-       1.4860781444,
+       9.86133138883,
+       0.0209787652062,
        0.051
       ],
       "radius": 0.6
@@ -1169,11 +1201,11 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
-       9.39262872009,
-       1.4860781444,
+       9.86133138883,
+       0.0209787652062,
        0.051
       ],
       "radius": 0.6
@@ -1181,52 +1213,35 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
-       9.20887882596,
-       -0.327036977631,
-       0.051
+       9.949,
+       0.253972170821,
+       0.55645662203
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
-       9.20887882596,
-       -0.327036977631,
-       0.051
+       9.949,
+       0.253972170821,
+       0.55645662203
       ],
       "radius": 0.6
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
-       9.5901645754,
-       -2.72501169633,
+       9.7894369422,
+       -0.46815465862,
        0.051
       ],
       "radius": 0.6
@@ -1234,11 +1249,59 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
-       9.5901645754,
-       -2.72501169633,
+       9.7894369422,
+       -0.46815465862,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5546.31,
+      "absorbed": 5546.31,
+      "center": [
+       9.75457480686,
+       0.256618599231,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16638.93,
+      "absorbed": 16638.93,
+      "center": [
+       9.75457480686,
+       0.256618599231,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5546.31,
+      "absorbed": 5546.31,
+      "center": [
+       9.71996612152,
+       -0.0577298847951,
+       0.051
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16638.93,
+      "absorbed": 16638.93,
+      "center": [
+       9.71996612152,
+       -0.0577298847951,
        0.051
       ],
       "radius": 0.6
@@ -1424,74 +1487,98 @@
       "hit": false
      },
      {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
-       2.83495581134,
+       4.82303742932,
        -5.61316450261,
-       14.5687035475
+       14.6566787663
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
-       2.83495581134,
+       4.82303742932,
        -5.61316450261,
-       14.5687035475
+       14.6566787663
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
-       -3.48601887774,
+       -2.70523413768,
        10.7835643759,
-       4.438127475
+       5.38799925986
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
-       -3.48601887774,
+       -2.70523413768,
        10.7835643759,
-       4.438127475
+       5.38799925986
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5602.33333333,
-      "absorbed": 5602.33333333,
+      "amount": -5546.31,
+      "absorbed": 5546.31,
       "center": [
-       -6.5753231429,
+       -6.11758618172,
        -6.86401554988,
-       1.64039420978
+       2.99489128202
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16807,
-      "absorbed": 16807,
+      "amount": 16638.93,
+      "absorbed": 16638.93,
       "center": [
-       -6.5753231429,
+       -6.11758618172,
        -6.86401554988,
-       1.64039420978
+       2.99489128202
       ],
       "radius": 0.6
      }
@@ -1501,10 +1588,10 @@
   {
    "name": "ward, sensed value far above the threshold",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -1834,10 +1921,10 @@
   {
    "name": "ward, sensed value mid-band (strength 0.5)",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -2785,10 +2872,10 @@
   {
    "name": "ward, nothing sensed",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -5916,10 +6003,10 @@
   {
    "name": "phased: timed modifier and emissions",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -5938,16 +6025,15 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -6048,23 +6134,23 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 240,
+   "ticks": 150,
    "expected": {
     "done": true,
-    "t": 8,
+    "t": 5,
     "delivered": {
      "ogmr.physical:gravity": 47.1238898038,
-     "ogmr.physical:heat": 98,
-     "ogmr.physical:kinetic": 294
+     "ogmr.physical:kinetic": 291.06
     },
     "dissipated": {
+     "host-ended": 194.04,
      "launch": 20,
-     "unabsorbed": 98,
-     "unused": 442.876110196
+     "unsupported": 9.8,
+     "unused": 437.976110196
     },
     "stats": {
      "activations": 4,
-     "deliveries": 61,
+     "deliveries": 1,
      "fires": 0,
      "carriersSpawned": 1,
      "maxCarriersAlive": 1,
@@ -6103,7 +6189,7 @@
       "type": "activate",
       "spell": 0,
       "role": "modify",
-      "energy": 490,
+      "energy": 485.1,
       "pos": [
        0,
        0,
@@ -6123,15 +6209,37 @@
       "detail": "ogmr.physical:gravity"
      },
      {
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       0.101
+      ],
+      "detail": "contact"
+     },
+     {
       "t": 1,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 196,
+      "energy": 194.04,
       "pos": [
        0,
        0,
-       1
+       0.101
       ]
      },
      {
@@ -6150,26 +6258,15 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 294,
+      "energy": 291.06,
       "pos": [
        0,
        0,
-       1
+       0.101
       ]
      },
      {
-      "t": 8,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       0,
-       0,
-       1
-      ],
-      "detail": "expire"
-     },
-     {
-      "t": 8,
+      "t": 5,
       "type": "done"
      }
     ],
@@ -6181,724 +6278,57 @@
       "handle": 1
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 3266.66666667,
-      "absorbed": 1633.33333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 3
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "revoke",
@@ -6907,12 +6337,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 294000,
-      "absorbed": 294000,
+      "amount": 291060,
+      "absorbed": 291060,
       "center": [
        0,
        0,
-       1
+       0.101
       ],
       "radius": 4
      }
@@ -6922,10 +6352,10 @@
   {
    "name": "converge, 'all' join in time",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      0.5,
@@ -6946,15 +6376,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -6982,15 +6405,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -7086,10 +6502,10 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 15,
+   "ticks": 13,
    "expected": {
     "done": true,
-    "t": 0.5,
+    "t": 0.433333333333,
     "delivered": {
      "ogmr.physical:heat": 147,
      "ogmr.physical:kinetic": 686
@@ -7158,566 +6574,97 @@
       ]
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       5.09704443619,
+       -3.48707571255,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       6.19001711182,
-       -4.23481855046,
-       1
-      ],
-      "detail": "expire"
-     },
-     {
-      "t": 0.5,
-      "type": "carrier-end",
-      "spell": 1,
-      "pos": [
-       6.19001711182,
-       4.23481855046,
-       1
-      ],
-      "detail": "expire"
-     },
-     {
-      "t": 0.5,
-      "type": "activate",
-      "spell": 0,
-      "role": "relay",
-      "energy": 490,
-      "pos": [
-       6.19001711182,
-       -4.23481855046,
-       1
-      ]
-     },
-     {
-      "t": 0.5,
-      "type": "arrive",
-      "spell": 2,
-      "energy": 490,
-      "pos": [
-       6.19001711182,
-       -4.23481855046,
-       1
-      ],
-      "from": {
-       "spell": 0,
-       "port": 0
-      }
-     },
-     {
-      "t": 0.5,
-      "type": "activate",
-      "spell": 1,
-      "role": "relay",
-      "energy": 490,
-      "pos": [
-       6.19001711182,
-       4.23481855046,
-       1
-      ]
-     },
-     {
-      "t": 0.5,
-      "type": "arrive",
-      "spell": 2,
-      "energy": 490,
-      "pos": [
-       6.19001711182,
-       4.23481855046,
-       1
-      ],
-      "from": {
-       "spell": 1,
-       "port": 0
-      }
-     },
-     {
-      "t": 0.5,
-      "type": "join",
-      "spell": 2,
-      "energy": 980,
-      "pos": [
-       6.19001711182,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0.5,
-      "type": "activate",
-      "spell": 2,
-      "role": "emit",
-      "energy": 980,
-      "pos": [
-       6.19001711182,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0.5,
-      "type": "done"
-     }
-    ],
-    "calls": [
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": 294000,
-      "absorbed": 147000,
-      "center": [
-       6.19001711182,
-       0,
-       1
-      ],
-      "radius": 3
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 686000,
-      "absorbed": 686000,
-      "center": [
-       6.19001711182,
-       0,
-       1
-      ],
-      "radius": 3
-     }
-    ]
-   }
-  },
-  {
-   "name": "converge, 'all' join with a late partner (fading pool)",
-   "magic": {
-    "format": "ogmr/0.6",
-    "lexicon": "ogmr.physical",
-    "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
-    },
-    "entry": [
-     0.5,
-     0.5,
-     0
-    ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.5,
-       "speed": 15,
-       "yaw": 0.6,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "gravityScale": 0,
-       "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 1.1,
-       "speed": 15,
-       "yaw": -0.6,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "gravityScale": 0,
-       "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 3,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        1,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.3,
-         "value": 1
-        },
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.7,
-         "value": 1
-        }
-       ]
-      },
-      "join": "all",
-      "window": 0.2
-     }
-    ],
-    "links": [
-     {
-      "from": {
-       "spell": 0,
-       "port": 0
-      },
-      "to": 2,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 1,
-       "port": 0
-      },
-      "to": 2,
-      "weight": 1
-     }
-    ]
-   },
-   "adapter": {
-    "wallX": 10,
-    "sensed": 0,
-    "absorb": {
-     "ogmr.physical:heat": 0.5
-    },
-    "bodies": [],
-    "subjectSensed": {},
-    "sourcePos": null
-   },
-   "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
-    "budget": 1000
-   },
-   "dt": 0.0333333333333,
-   "ticks": 24,
-   "expected": {
-    "done": true,
-    "t": 0.8,
-    "delivered": {
-     "ogmr.physical:heat": 131.712,
-     "ogmr.physical:kinetic": 614.656
-    },
-    "dissipated": {
-     "join-late": 101.92,
-     "launch": 20,
-     "unabsorbed": 131.712
-    },
-    "stats": {
-     "activations": 5,
-     "deliveries": 2,
-     "fires": 0,
-     "carriersSpawned": 2,
-     "maxCarriersAlive": 2,
-     "modifiersApplied": 0,
-     "modifiersRevoked": 0,
-     "modifiersEmulated": 0,
-     "adapterErrors": 0,
-     "limitHits": 0
-    },
-    "events": [
-     {
-      "t": 0,
-      "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 500,
-      "pos": [
-       0,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0,
-      "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 490,
-      "pos": [
-       0,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0,
-      "type": "activate",
-      "spell": 1,
-      "role": "carrier",
-      "energy": 500,
-      "pos": [
-       0,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0,
-      "type": "carrier-spawn",
-      "spell": 1,
-      "energy": 490,
-      "pos": [
-       0,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0.5,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       6.19001711182,
-       4.23481855046,
-       1
-      ],
-      "detail": "expire"
-     },
-     {
-      "t": 0.5,
-      "type": "activate",
-      "spell": 0,
-      "role": "relay",
-      "energy": 490,
-      "pos": [
-       6.19001711182,
-       4.23481855046,
-       1
-      ]
-     },
-     {
-      "t": 0.5,
-      "type": "arrive",
-      "spell": 2,
-      "energy": 490,
-      "pos": [
-       6.19001711182,
-       4.23481855046,
-       1
-      ],
-      "from": {
-       "spell": 0,
-       "port": 0
-      }
-     },
-     {
-      "t": 0.8,
-      "type": "carrier-end",
-      "spell": 1,
-      "pos": [
-       9.899,
-       -6.77295440258,
-       1
+       5.09704443619,
+       -3.48707571255,
+       0.101
       ],
       "detail": "contact"
      },
      {
-      "t": 0.8,
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 1,
+      "pos": [
+       5.09704443619,
+       3.48707571255,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 1,
+      "pos": [
+       5.09704443619,
+       3.48707571255,
+       0.101
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "relay",
+      "energy": 490,
+      "pos": [
+       5.09704443619,
+       -3.48707571255,
+       0.101
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "arrive",
+      "spell": 2,
+      "energy": 490,
+      "pos": [
+       5.09704443619,
+       -3.48707571255,
+       0.101
+      ],
+      "from": {
+       "spell": 0,
+       "port": 0
+      }
+     },
+     {
+      "t": 0.433333333333,
       "type": "activate",
       "spell": 1,
       "role": "relay",
       "energy": 490,
       "pos": [
-       9.899,
-       -6.77295440258,
-       1
+       5.09704443619,
+       3.48707571255,
+       0.101
       ]
      },
      {
-      "t": 0.8,
+      "t": 0.433333333333,
       "type": "arrive",
       "spell": 2,
       "energy": 490,
       "pos": [
-       9.899,
-       -6.77295440258,
-       1
+       5.09704443619,
+       3.48707571255,
+       0.101
       ],
       "from": {
        "spell": 1,
@@ -7725,90 +6672,34 @@
       }
      },
      {
-      "t": 0.8,
+      "t": 0.433333333333,
       "type": "join",
       "spell": 2,
-      "energy": 878.08,
+      "energy": 980,
       "pos": [
-       8.04450855591,
-       -1.26906792606,
-       1
+       5.09704443619,
+       0,
+       0.101
       ]
      },
      {
-      "t": 0.8,
+      "t": 0.433333333333,
       "type": "activate",
       "spell": 2,
       "role": "emit",
-      "energy": 878.08,
+      "energy": 980,
       "pos": [
-       8.04450855591,
-       -1.26906792606,
-       1
+       5.09704443619,
+       0,
+       0.101
       ]
      },
      {
-      "t": 0.8,
+      "t": 0.433333333333,
       "type": "done"
      }
     ],
     "calls": [
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
      {
       "call": "probe",
       "hit": false
@@ -7911,26 +6802,515 @@
       "kind": "surface"
      },
      {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 263424,
-      "absorbed": 131712,
+      "amount": 294000,
+      "absorbed": 147000,
       "center": [
-       8.04450855591,
-       -1.26906792606,
-       1
+       5.09704443619,
+       0,
+       0.101
       ],
       "radius": 3
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 614656,
-      "absorbed": 614656,
+      "amount": 686000,
+      "absorbed": 686000,
       "center": [
-       8.04450855591,
-       -1.26906792606,
+       5.09704443619,
+       0,
+       0.101
+      ],
+      "radius": 3
+     }
+    ]
+   }
+  },
+  {
+   "name": "converge, 'all' join with a late partner (fading pool)",
+   "magic": {
+    "format": "ogmr/0.7",
+    "lexicon": "ogmr.physical",
+    "pins": {
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
+    },
+    "entry": [
+     0.5,
+     0.5,
+     0
+    ],
+    "spells": [
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0.5,
+       "speed": 15,
+       "yaw": 0.6,
+       "pitch": 0,
+       "spread": 0,
+       "fan": 0,
+       "count": 1,
+       "bodyRadius": 0.1,
+       "perContact": 1,
+       "modifiers": [],
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "port": 0
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "carrier",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 1.1,
+       "speed": 15,
+       "yaw": -0.6,
+       "pitch": 0,
+       "spread": 0,
+       "fan": 0,
+       "count": 1,
+       "bodyRadius": 0.1,
+       "perContact": 1,
+       "modifiers": [],
+       "children": [
+        {
+         "role": "relay",
+         "share": 1,
+         "onset": 0,
+         "when": "end",
+         "port": 0
+        }
+       ]
+      },
+      "join": "each",
+      "window": 1
+     },
+     {
+      "root": {
+       "role": "emit",
+       "share": 1,
+       "onset": 0,
+       "when": "start",
+       "duration": 0,
+       "radius": 3,
+       "coneCos": -1,
+       "falloff": 1,
+       "dir": [
+        1,
+        0,
+        0
+       ],
+       "growth": 1,
+       "channels": [
+        {
+         "concept": "ogmr.physical:heat",
+         "weight": 0.3,
+         "value": 1
+        },
+        {
+         "concept": "ogmr.physical:kinetic",
+         "weight": 0.7,
+         "value": 1
+        }
+       ]
+      },
+      "join": "all",
+      "window": 0.2
+     }
+    ],
+    "links": [
+     {
+      "from": {
+       "spell": 0,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
+     },
+     {
+      "from": {
+       "spell": 1,
+       "port": 0
+      },
+      "to": 2,
+      "weight": 1
+     }
+    ]
+   },
+   "adapter": {
+    "wallX": 10,
+    "sensed": 0,
+    "absorb": {
+     "ogmr.physical:heat": 0.5
+    },
+    "bodies": [],
+    "subjectSensed": {},
+    "sourcePos": null
+   },
+   "cast": {
+    "origin": [
+     0,
+     0,
+     1
+    ],
+    "forward": [
+     1,
+     0,
+     0
+    ],
+    "normal": [
+     0,
+     0,
+     1
+    ],
+    "budget": 1000
+   },
+   "dt": 0.0333333333333,
+   "ticks": 13,
+   "expected": {
+    "done": true,
+    "t": 0.433333333333,
+    "delivered": {
+     "ogmr.physical:heat": 147,
+     "ogmr.physical:kinetic": 686
+    },
+    "dissipated": {
+     "launch": 20,
+     "unabsorbed": 147
+    },
+    "stats": {
+     "activations": 5,
+     "deliveries": 2,
+     "fires": 0,
+     "carriersSpawned": 2,
+     "maxCarriersAlive": 2,
+     "modifiersApplied": 0,
+     "modifiersRevoked": 0,
+     "modifiersEmulated": 0,
+     "adapterErrors": 0,
+     "limitHits": 0
+    },
+    "events": [
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 0,
+      "role": "carrier",
+      "energy": 500,
+      "pos": [
+       0,
+       0,
        1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 0,
+      "energy": 490,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "spell": 1,
+      "role": "carrier",
+      "energy": 500,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "carrier-spawn",
+      "spell": 1,
+      "energy": 490,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       5.09704443619,
+       3.48707571255,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       5.09704443619,
+       3.48707571255,
+       0.101
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 1,
+      "pos": [
+       5.09704443619,
+       -3.48707571255,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "spell": 1,
+      "pos": [
+       5.09704443619,
+       -3.48707571255,
+       0.101
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 0,
+      "role": "relay",
+      "energy": 490,
+      "pos": [
+       5.09704443619,
+       3.48707571255,
+       0.101
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "arrive",
+      "spell": 2,
+      "energy": 490,
+      "pos": [
+       5.09704443619,
+       3.48707571255,
+       0.101
+      ],
+      "from": {
+       "spell": 0,
+       "port": 0
+      }
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 1,
+      "role": "relay",
+      "energy": 490,
+      "pos": [
+       5.09704443619,
+       -3.48707571255,
+       0.101
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "arrive",
+      "spell": 2,
+      "energy": 490,
+      "pos": [
+       5.09704443619,
+       -3.48707571255,
+       0.101
+      ],
+      "from": {
+       "spell": 1,
+       "port": 0
+      }
+     },
+     {
+      "t": 0.433333333333,
+      "type": "join",
+      "spell": 2,
+      "energy": 980,
+      "pos": [
+       5.09704443619,
+       0,
+       0.101
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "spell": 2,
+      "role": "emit",
+      "energy": 980,
+      "pos": [
+       5.09704443619,
+       0,
+       0.101
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "done"
+     }
+    ],
+    "calls": [
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": 294000,
+      "absorbed": 147000,
+      "center": [
+       5.09704443619,
+       0,
+       0.101
+      ],
+      "radius": 3
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 686000,
+      "absorbed": 686000,
+      "center": [
+       5.09704443619,
+       0,
+       0.101
       ],
       "radius": 3
      }
@@ -7940,11 +7320,11 @@
   {
    "name": "frostNova (frostfire lexicon): refinement and dissipation",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "pins": {
-     "demo.frostfire": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0",
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "demo.frostfire": "e53f73ddd1aedea00a1c022270c4f80248ab5ea32c6adc1f4bae658d796dd82e",
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -8092,10 +7472,10 @@
   {
    "name": "voxelBlast: bridge routes",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.voxel",
     "pins": {
-     "demo.voxel": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051"
+     "demo.voxel": "2141b952e9113ac65e3ea1a20178d137301dd0645296e7f2e1fae22a7bab14eb"
     },
     "entry": [
      1
@@ -8114,16 +7494,15 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0.1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "demo.voxel:lift",
+         "weight": 0.01,
+         "value": 0.45
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -8195,19 +7574,19 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 15,
+   "ticks": 13,
    "expected": {
     "done": true,
-    "t": 0.5,
+    "t": 0.433333333333,
     "delivered": {
-     "ogmr.physical:cohesion": 98,
-     "ogmr.physical:heat": 245,
-     "ogmr.physical:kinetic": 372.4
+     "ogmr.physical:cohesion": 97.02,
+     "ogmr.physical:heat": 242.55,
+     "ogmr.physical:kinetic": 368.676
     },
     "dissipated": {
      "launch": 20,
-     "unabsorbed": 245,
-     "unsupported": 19.6
+     "unabsorbed": 242.55,
+     "unsupported": 29.204
     },
     "stats": {
      "activations": 2,
@@ -8246,42 +7625,45 @@
       ]
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       8.23429781228,
+       0,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.899,
+       8.23429781228,
        0,
-       0.8716525
+       0.101
       ],
       "detail": "contact"
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 980,
+      "energy": 970.2,
       "pos": [
-       9.899,
+       8.23429781228,
        0,
-       0.8716525
+       0.101
       ]
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
       "type": "done"
      }
     ],
     "calls": [
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
      {
       "call": "probe",
       "hit": false
@@ -8338,36 +7720,36 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -49000,
-      "absorbed": 49000,
+      "amount": -48510,
+      "absorbed": 48510,
       "center": [
-       9.899,
+       8.23429781228,
        0,
-       0.8716525
+       0.101
       ],
       "radius": 3
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 372400,
-      "absorbed": 372400,
+      "amount": 368676,
+      "absorbed": 368676,
       "center": [
-       9.899,
+       8.23429781228,
        0,
-       0.8716525
+       0.101
       ],
       "radius": 3
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 490000,
-      "absorbed": 245000,
+      "amount": 485100,
+      "absorbed": 242550,
       "center": [
-       9.899,
+       8.23429781228,
        0,
-       0.8716525
+       0.101
       ],
       "radius": 3
      }
@@ -8377,11 +7759,11 @@
   {
    "name": "frostVolley: macro expansion",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "pins": {
-     "demo.frostfire": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0",
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "demo.frostfire": "e53f73ddd1aedea00a1c022270c4f80248ab5ea32c6adc1f4bae658d796dd82e",
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -8400,16 +7782,15 @@
        "spread": 0.6,
        "fan": 0,
        "count": 5,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        }
+       ],
        "children": [
         {
          "role": "carrier",
@@ -8423,16 +7804,15 @@
          "spread": 0,
          "fan": 0,
          "count": 1,
-         "gravityScale": 0.2,
          "bodyRadius": 0.15,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
-         "modifiers": [],
+         "perContact": 1,
+         "modifiers": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 0.01,
+           "value": -0.4
+          }
+         ],
          "children": [
           {
            "role": "emit",
@@ -8524,23 +7904,24 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 14,
+   "ticks": 3,
    "expected": {
     "done": true,
-    "t": 0.466666666667,
+    "t": 0.1,
     "delivered": {
-     "ogmr.physical:heat": 300.925333333,
-     "ogmr.physical:kinetic": 230.496
+     "ogmr.physical:heat": 267.4826847,
+     "ogmr.physical:kinetic": 225.9091296
     },
     "dissipated": {
-     "host-ended": 80.0333333333,
-     "launch": 39.6,
-     "sink": 48.02,
-     "unabsorbed": 300.925333333
+     "host-ended": 133.349139,
+     "launch": 39.404,
+     "sink": 47.064402,
+     "unabsorbed": 267.4826847,
+     "unsupported": 19.30796
     },
     "stats": {
      "activations": 16,
-     "deliveries": 50,
+     "deliveries": 15,
      "fires": 0,
      "carriersSpawned": 10,
      "maxCarriersAlive": 5,
@@ -8625,7 +8006,7 @@
       "pos": [
        0,
        0,
-       1
+       0.9673
       ],
       "detail": "expire"
      },
@@ -8636,7 +8017,7 @@
       "pos": [
        0,
        0,
-       1
+       0.9673
       ],
       "detail": "expire"
      },
@@ -8647,7 +8028,7 @@
       "pos": [
        0,
        0,
-       1
+       0.9673
       ],
       "detail": "expire"
      },
@@ -8658,7 +8039,7 @@
       "pos": [
        0,
        0,
-       1
+       0.9673
       ],
       "detail": "expire"
      },
@@ -8669,7 +8050,7 @@
       "pos": [
        0,
        0,
-       1
+       0.9673
       ],
       "detail": "expire"
      },
@@ -8678,22 +8059,22 @@
       "type": "activate",
       "spell": 0,
       "role": "carrier",
-      "energy": 196,
+      "energy": 194.04,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
       "t": 0.0666666666667,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 192.08,
+      "energy": 190.1592,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
@@ -8701,22 +8082,22 @@
       "type": "activate",
       "spell": 0,
       "role": "carrier",
-      "energy": 196,
+      "energy": 194.04,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
       "t": 0.0666666666667,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 192.08,
+      "energy": 190.1592,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
@@ -8724,22 +8105,22 @@
       "type": "activate",
       "spell": 0,
       "role": "carrier",
-      "energy": 196,
+      "energy": 194.04,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
       "t": 0.0666666666667,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 192.08,
+      "energy": 190.1592,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
@@ -8747,22 +8128,22 @@
       "type": "activate",
       "spell": 0,
       "role": "carrier",
-      "energy": 196,
+      "energy": 194.04,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
       "t": 0.0666666666667,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 192.08,
+      "energy": 190.1592,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
@@ -8770,22 +8151,22 @@
       "type": "activate",
       "spell": 0,
       "role": "carrier",
-      "energy": 196,
+      "energy": 194.04,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
       "t": 0.0666666666667,
       "type": "carrier-spawn",
       "spell": 0,
-      "energy": 192.08,
+      "energy": 190.1592,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
@@ -8793,11 +8174,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 28.812,
+      "energy": 28.2386412,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
@@ -8805,11 +8186,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 28.812,
+      "energy": 28.2386412,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
@@ -8817,11 +8198,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 28.812,
+      "energy": 28.2386412,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
@@ -8829,11 +8210,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 28.812,
+      "energy": 28.2386412,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
@@ -8841,193 +8222,208 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 28.812,
+      "energy": 28.2386412,
       "pos": [
        0,
        0,
-       1
+       0.9673
       ]
      },
      {
-      "t": 0.133333333333,
+      "t": 0.1,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       0.151
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.1,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       1.34408322595,
-       0.149508713139,
+       0,
+       0,
        0.151
       ],
       "detail": "contact"
      },
      {
-      "t": 0.133333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 153.664,
-      "pos": [
-       1.34408322595,
-       0.149508713139,
-       0.151
-      ]
-     },
-     {
-      "t": 0.2,
-      "type": "carrier-end",
+      "t": 0.1,
+      "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       3.34805313096,
-       -0.762428031182,
-       0.151
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.2,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 153.664,
-      "pos": [
-       3.34805313096,
-       -0.762428031182,
-       0.151
-      ]
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.849,
        0,
-       2.74502396492
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.849,
-       4.3940436509,
-       1.24672399947
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 153.664,
-      "pos": [
-       9.849,
        0,
-       2.74502396492
-      ]
+       0.151
+      ],
+      "detail": "surface"
      },
      {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 153.664,
-      "pos": [
-       9.849,
-       4.3940436509,
-       1.24672399947
-      ]
-     },
-     {
-      "t": 0.466666666667,
+      "t": 0.1,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.849,
-       -4.26720258208,
-       4.12189518465
+       0,
+       0,
+       0.151
       ],
       "detail": "contact"
      },
      {
-      "t": 0.466666666667,
+      "t": 0.1,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       0.151
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       0.151
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.1,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       0.151
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       0.151
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.1,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       0.151
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       0,
+       0,
+       0.151
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.1,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 153.664,
+      "energy": 150.6060864,
       "pos": [
-       9.849,
-       -4.26720258208,
-       4.12189518465
+       0,
+       0,
+       0.151
       ]
      },
      {
-      "t": 0.466666666667,
+      "t": 0.1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 150.6060864,
+      "pos": [
+       0,
+       0,
+       0.151
+      ]
+     },
+     {
+      "t": 0.1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 150.6060864,
+      "pos": [
+       0,
+       0,
+       0.151
+      ]
+     },
+     {
+      "t": 0.1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 150.6060864,
+      "pos": [
+       0,
+       0,
+       0.151
+      ]
+     },
+     {
+      "t": 0.1,
+      "type": "activate",
+      "spell": 0,
+      "role": "emit",
+      "energy": 150.6060864,
+      "pos": [
+       0,
+       0,
+       0.151
+      ]
+     },
+     {
+      "t": 0.1,
       "type": "done"
      }
     ],
     "calls": [
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 0.8
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 0.8
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 0.8
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 0.8
+      "call": "probe",
+      "hit": false
      },
      {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       0,
-       0,
-       1
-      ],
-      "radius": 0.8
+      "call": "probe",
+      "hit": false
      },
      {
       "call": "probe",
@@ -9052,78 +8448,82 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
+      "amount": -1568.8134,
+      "absorbed": 784.4067,
       "center": [
-       0.982533561491,
        0,
-       1.1839054657
+       0,
+       0.9673
       ],
       "radius": 0.8
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
+      "amount": -1568.8134,
+      "absorbed": 784.4067,
       "center": [
-       0.947600684473,
-       -0.215790280485,
-       0.7622621565
+       0,
+       0,
+       0.9673
       ],
       "radius": 0.8
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
+      "amount": -1568.8134,
+      "absorbed": 784.4067,
       "center": [
-       0.912667807455,
-       0.407137277637,
-       1.03355108442
+       0,
+       0,
+       0.9673
       ],
       "radius": 0.8
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
+      "amount": -1568.8134,
+      "absorbed": 784.4067,
       "center": [
-       0.877734930437,
-       -0.380251041781,
-       1.28935136558
+       0,
+       0,
+       0.9673
       ],
       "radius": 0.8
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
+      "amount": -1568.8134,
+      "absorbed": 784.4067,
       "center": [
-       0.842802053419,
-       0.0937488453131,
-       0.467823912509
+       0,
+       0,
+       0.9673
       ],
       "radius": 0.8
      },
      {
       "call": "probe",
-      "hit": false
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "probe",
-      "hit": false
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "probe",
-      "hit": false
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "probe",
-      "hit": false
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "probe",
@@ -9133,11 +8533,11 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -107564.8,
-      "absorbed": 53782.4,
+      "amount": -105424.26048,
+      "absorbed": 52712.13024,
       "center": [
-       1.34408322595,
-       0.149508713139,
+       0,
+       0,
        0.151
       ],
       "radius": 3.5
@@ -9145,11 +8545,11 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 46099.2,
-      "absorbed": 46099.2,
+      "amount": 45181.82592,
+      "absorbed": 45181.82592,
       "center": [
-       1.34408322595,
-       0.149508713139,
+       0,
+       0,
        0.151
       ],
       "radius": 3.5
@@ -9157,140 +8557,11 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
+      "amount": -105424.26048,
+      "absorbed": 52712.13024,
       "center": [
-       1.96506712298,
        0,
-       1.3656309314
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       1.89520136895,
-       -0.431580560971,
-       0.522344312999
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       1.82533561491,
-       0.814274555274,
-       1.06492216884
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       1.75546986087,
-       -0.760502083562,
-       1.57652273115
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       2.94760068447,
        0,
-       1.54517639709
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       2.84280205342,
-       -0.647370841456,
-       0.280246469499
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       2.73800342236,
-       1.22141183291,
-       1.09411325326
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       2.63320479131,
-       -1.14075312534,
-       1.86151409673
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -107564.8,
-      "absorbed": 53782.4,
-      "center": [
-       3.34805313096,
-       -0.762428031182,
        0.151
       ],
       "radius": 3.5
@@ -9298,11 +8569,11 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 46099.2,
-      "absorbed": 46099.2,
+      "amount": 45181.82592,
+      "absorbed": 45181.82592,
       "center": [
-       3.34805313096,
-       -0.762428031182,
+       0,
+       0,
        0.151
       ],
       "radius": 3.5
@@ -9310,427 +8581,72 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
+      "amount": -105424.26048,
+      "absorbed": 52712.13024,
       "center": [
-       3.93013424596,
        0,
-       1.72254186279
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       3.65067122982,
-       1.62854911055,
-       1.12112433768
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       3.51093972175,
-       -1.52100416712,
-       2.14432546231
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       4.91266780745,
        0,
-       1.89772732849
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       4.56333903727,
-       2.03568638819,
-       1.14595542209
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       4.38867465218,
-       -1.90125520891,
-       2.42495682789
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       5.89520136895,
-       0,
-       2.07073279419
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       5.47600684473,
-       2.44282366582,
-       1.16860650651
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       5.26640958262,
-       -2.28150625069,
-       2.70340819346
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       6.87773493044,
-       0,
-       2.24155825988
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       6.38867465218,
-       2.84996094346,
-       1.18907759093
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       6.14414451306,
-       -2.66175729247,
-       2.97967955904
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       7.86026849193,
-       0,
-       2.41020372558
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       7.30134245964,
-       3.2570982211,
-       1.20736867535
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       7.02187944349,
-       -3.04200833425,
-       3.25377092462
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       8.84280205342,
-       0,
-       2.57666919128
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       8.21401026709,
-       3.66423549873,
-       1.22347975977
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       7.89961437393,
-       -3.42225937603,
-       3.5256822902
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       9.82533561491,
-       0,
-       2.74095465698
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       9.12667807455,
-       4.07137277637,
-       1.23741084419
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
-      "center": [
-       8.77734930437,
-       -3.80251041781,
-       3.79541365577
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -107564.8,
-      "absorbed": 53782.4,
-      "center": [
-       9.849,
-       0,
-       2.74502396492
+       0.151
       ],
       "radius": 3.5
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 46099.2,
-      "absorbed": 46099.2,
+      "amount": 45181.82592,
+      "absorbed": 45181.82592,
       "center": [
-       9.849,
        0,
-       2.74502396492
+       0,
+       0.151
       ],
       "radius": 3.5
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -107564.8,
-      "absorbed": 53782.4,
+      "amount": -105424.26048,
+      "absorbed": 52712.13024,
       "center": [
-       9.849,
-       4.3940436509,
-       1.24672399947
+       0,
+       0,
+       0.151
       ],
       "radius": 3.5
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 46099.2,
-      "absorbed": 46099.2,
+      "amount": 45181.82592,
+      "absorbed": 45181.82592,
       "center": [
-       9.849,
-       4.3940436509,
-       1.24672399947
+       0,
+       0,
+       0.151
       ],
       "radius": 3.5
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -1600.66666667,
-      "absorbed": 800.333333333,
+      "amount": -105424.26048,
+      "absorbed": 52712.13024,
       "center": [
-       9.6550842348,
-       -4.18276145959,
-       4.06296502135
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -107564.8,
-      "absorbed": 53782.4,
-      "center": [
-       9.849,
-       -4.26720258208,
-       4.12189518465
+       0,
+       0,
+       0.151
       ],
       "radius": 3.5
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 46099.2,
-      "absorbed": 46099.2,
+      "amount": 45181.82592,
+      "absorbed": 45181.82592,
       "center": [
-       9.849,
-       -4.26720258208,
-       4.12189518465
+       0,
+       0,
+       0.151
       ],
       "radius": 3.5
      }
@@ -9740,10 +8656,10 @@
   {
    "name": "a single instant emission",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -9885,10 +8801,10 @@
   {
    "name": "bounce off the ground, end on the wall, contact payload at both",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -9907,16 +8823,20 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 1,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 0.5,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:bounce",
+         "weight": 0.01,
+         "value": 0.0625
+        },
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -10001,21 +8921,23 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 18,
+   "ticks": 3,
    "expected": {
     "done": true,
-    "t": 0.6,
+    "t": 0.1,
     "delivered": {
-     "ogmr.physical:kinetic": 392
+     "ogmr.physical:kinetic": 192.08
     },
     "dissipated": {
-     "expire-missed": 392,
+     "contact-unused": 192.08,
+     "expire-missed": 384.16,
      "launch": 20,
-     "sink": 196
+     "sink": 192.08,
+     "unsupported": 19.6
     },
     "stats": {
-     "activations": 3,
-     "deliveries": 2,
+     "activations": 2,
+     "deliveries": 1,
      "fires": 0,
      "carriersSpawned": 1,
      "maxCarriersAlive": 1,
@@ -10054,49 +8976,37 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       1.55884572681,
+       1.47116272491,
        0,
        0.101
       ],
-      "detail": "bounce"
+      "detail": "surface"
+     },
+     {
+      "t": 0.1,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       1.47116272491,
+       0,
+       0.101
+      ],
+      "detail": "contact"
      },
      {
       "t": 0.1,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 196,
+      "energy": 192.08,
       "pos": [
-       1.55884572681,
+       1.47116272491,
        0,
        0.101
       ]
      },
      {
-      "t": 0.6,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.899,
-       0,
-       4.91676766497
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.6,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 196,
-      "pos": [
-       9.899,
-       0,
-       4.91676766497
-      ]
-     },
-     {
-      "t": 0.6,
+      "t": 0.1,
       "type": "done"
      }
     ],
@@ -10117,85 +9027,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 196000,
-      "absorbed": 196000,
+      "amount": 192080,
+      "absorbed": 192080,
       "center": [
-       1.55884572681,
+       1.47116272491,
        0,
        0.101
-      ],
-      "radius": 1
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 196000,
-      "absorbed": 196000,
-      "center": [
-       9.899,
-       0,
-       4.91676766497
       ],
       "radius": 1
      }
@@ -10205,10 +9042,10 @@
   {
    "name": "pierce one body, end on the next",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -10227,16 +9064,20 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 1,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 0.5,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        },
+        {
+         "concept": "ogmr.physical:pierce",
+         "weight": 0.01,
+         "value": 0.0625
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -10317,20 +9158,22 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 10,
+   "ticks": 6,
    "expected": {
     "done": true,
-    "t": 0.333333333333,
+    "t": 0.2,
     "delivered": {
-     "ogmr.physical:kinetic": 392
+     "ogmr.physical:kinetic": 192.08
     },
     "dissipated": {
+     "contact-unused": 192.08,
      "launch": 20,
-     "sink": 588
+     "sink": 576.24,
+     "unsupported": 19.6
     },
     "stats": {
-     "activations": 3,
-     "deliveries": 2,
+     "activations": 2,
+     "deliveries": 1,
      "fires": 0,
      "carriersSpawned": 1,
      "maxCarriersAlive": 1,
@@ -10369,49 +9212,37 @@
       "type": "carrier-contact",
       "spell": 0,
       "pos": [
-       3.399,
+       3.42438159209,
        0,
-       1
+       0.827186665816
       ],
-      "detail": "pierce"
+      "detail": "body"
+     },
+     {
+      "t": 0.2,
+      "type": "carrier-end",
+      "spell": 0,
+      "pos": [
+       3.42438159209,
+       0,
+       0.827186665816
+      ],
+      "detail": "contact"
      },
      {
       "t": 0.2,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 196,
+      "energy": 192.08,
       "pos": [
-       3.399,
+       3.42438159209,
        0,
-       1
+       0.827186665816
       ]
      },
      {
-      "t": 0.333333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       6.399,
-       0,
-       1
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.333333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 196,
-      "pos": [
-       6.399,
-       0,
-       1
-      ]
-     },
-     {
-      "t": 0.333333333333,
+      "t": 0.2,
       "type": "done"
      }
     ],
@@ -10445,42 +9276,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 196000,
-      "absorbed": 196000,
+      "amount": 192080,
+      "absorbed": 192080,
       "center": [
-       3.399,
+       3.42438159209,
        0,
-       1
-      ],
-      "radius": 1
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "body",
-      "id": 2
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 196000,
-      "absorbed": 196000,
-      "center": [
-       6.399,
-       0,
-       1
+       0.827186665816
       ],
       "radius": 1
      }
@@ -10490,10 +9291,10 @@
   {
    "name": "home on a creature off the line of flight",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -10512,16 +9313,20 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 3,
-       "range": 20,
-       "seek": "ogmr.physical:creature",
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        },
+        {
+         "concept": "ogmr.physical:homing",
+         "weight": 0.01,
+         "value": 0.5
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -10598,11 +9403,12 @@
     "done": true,
     "t": 0.433333333333,
     "delivered": {
-     "ogmr.physical:kinetic": 392
+     "ogmr.physical:kinetic": 384.16
     },
     "dissipated": {
      "launch": 20,
-     "sink": 588
+     "sink": 576.24,
+     "unsupported": 19.6
     },
     "stats": {
      "activations": 2,
@@ -10642,12 +9448,23 @@
      },
      {
       "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       8.23429781228,
+       0,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       7.40528829792,
-       3.62889490517,
-       1
+       8.23429781228,
+       0,
+       0.101
       ],
       "detail": "contact"
      },
@@ -10656,11 +9473,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 392,
+      "energy": 384.16,
       "pos": [
-       7.40528829792,
-       3.62889490517,
-       1
+       8.23429781228,
+       0,
+       0.101
       ]
      },
      {
@@ -10670,133 +9487,67 @@
     ],
     "calls": [
      {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
+      "call": "probe",
+      "hit": false
      },
      {
       "call": "probe",
       "hit": false
      },
      {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
+      "call": "probe",
+      "hit": false
      },
      {
       "call": "probe",
       "hit": false
      },
      {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
+      "call": "probe",
+      "hit": false
      },
      {
       "call": "probe",
       "hit": false
      },
      {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
+      "call": "probe",
+      "hit": false
      },
      {
       "call": "probe",
       "hit": false
      },
      {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
+      "call": "probe",
+      "hit": false
      },
      {
       "call": "probe",
       "hit": false
      },
      {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
-     },
-     {
       "call": "probe",
       "hit": false
      },
      {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
-     },
-     {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": "ogmr.physical:creature",
-      "found": true
      },
      {
       "call": "probe",
       "hit": true,
-      "kind": "body",
-      "id": 9
+      "kind": "surface"
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 392000,
-      "absorbed": 392000,
+      "amount": 384160,
+      "absorbed": 384160,
       "center": [
-       7.40528829792,
-       3.62889490517,
-       1
+       8.23429781228,
+       0,
+       0.101
       ],
       "radius": 1
      }
@@ -10806,10 +9557,10 @@
   {
    "name": "boomerang back toward the caster",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -10828,16 +9579,20 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 4,
-       "range": 100,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        },
+        {
+         "concept": "ogmr.physical:recall",
+         "weight": 0.01,
+         "value": 0.666666666667
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -10903,16 +9658,17 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 90,
+   "ticks": 13,
    "expected": {
     "done": true,
-    "t": 3,
+    "t": 0.433333333333,
     "delivered": {
-     "ogmr.physical:kinetic": 392
+     "ogmr.physical:kinetic": 384.16
     },
     "dissipated": {
      "launch": 20,
-     "sink": 588
+     "sink": 576.24,
+     "unsupported": 19.6
     },
     "stats": {
      "activations": 2,
@@ -10951,853 +9707,107 @@
       ]
      },
      {
-      "t": 3,
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       8.23429781228,
+       0,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       -2.56691489901,
-       1.10533532905,
-       1
+       8.23429781228,
+       0,
+       0.101
       ],
-      "detail": "expire"
+      "detail": "contact"
      },
      {
-      "t": 3,
+      "t": 0.433333333333,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 392,
+      "energy": 384.16,
       "pos": [
-       -2.56691489901,
-       1.10533532905,
-       1
+       8.23429781228,
+       0,
+       0.101
       ]
      },
      {
-      "t": 3,
+      "t": 0.433333333333,
       "type": "done"
      }
     ],
     "calls": [
      {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
       "call": "probe",
       "hit": false
      },
      {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
-     },
-     {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
       "hit": false
-     },
-     {
-      "call": "locate",
-      "concept": null,
-      "found": true
      },
      {
       "call": "probe",
-      "hit": false
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 392000,
-      "absorbed": 392000,
+      "amount": 384160,
+      "absorbed": 384160,
       "center": [
-       -2.56691489901,
-       1.10533532905,
-       1
+       8.23429781228,
+       0,
+       0.101
       ],
       "radius": 1
      }
@@ -11807,10 +9817,10 @@
   {
    "name": "accelerate under negative gravity, payload on expiry only",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -11829,16 +9839,20 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": -1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 1.5,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -1
+        },
+        {
+         "concept": "ogmr.physical:thrust",
+         "weight": 0.01,
+         "value": 0.3
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -11923,17 +9937,18 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 15,
+   "ticks": 13,
    "expected": {
     "done": true,
-    "t": 0.5,
+    "t": 0.433333333333,
     "delivered": {
-     "ogmr.physical:kinetic": 392
+     "ogmr.physical:kinetic": 384.16
     },
     "dissipated": {
-     "contact-unused": 392,
+     "expire-missed": 384.16,
      "launch": 20,
-     "sink": 196
+     "sink": 192.08,
+     "unsupported": 19.6
     },
     "stats": {
      "activations": 2,
@@ -11972,30 +9987,41 @@
       ]
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       4.11714890614,
+       0,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       7.63438477113,
+       4.11714890614,
        0,
-       2.68017436928
+       0.101
       ],
-      "detail": "expire"
+      "detail": "contact"
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 392,
+      "energy": 384.16,
       "pos": [
-       7.63438477113,
+       4.11714890614,
        0,
-       2.68017436928
+       0.101
       ]
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
       "type": "done"
      }
     ],
@@ -12050,25 +10076,18 @@
      },
      {
       "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 392000,
-      "absorbed": 392000,
+      "amount": 384160,
+      "absorbed": 384160,
       "center": [
-       7.63438477113,
+       4.11714890614,
        0,
-       2.68017436928
+       0.101
       ],
       "radius": 1
      }
@@ -12078,10 +10097,10 @@
   {
    "name": "a growing emission",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -12551,10 +10570,10 @@
   {
    "name": "crit on a wet struck body (the subject is sensed)",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -12573,16 +10592,15 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -12702,12 +10720,13 @@
     "done": true,
     "t": 0.233333333333,
     "delivered": {
-     "ogmr.physical:cohesion": 392,
-     "ogmr.physical:kinetic": 392
+     "ogmr.physical:cohesion": 388.08,
+     "ogmr.physical:kinetic": 388.08
     },
     "dissipated": {
      "launch": 20,
-     "sink": 196
+     "sink": 194.04,
+     "unsupported": 9.8
     },
     "stats": {
      "activations": 4,
@@ -12747,12 +10766,23 @@
      },
      {
       "t": 0.233333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       4.46993705147,
+       0,
+       0.71674345446
+      ],
+      "detail": "body"
+     },
+     {
+      "t": 0.233333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       4.399,
+       4.46993705147,
        0,
-       1
+       0.71674345446
       ],
       "detail": "contact"
      },
@@ -12761,11 +10791,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 392,
+      "energy": 388.08,
       "pos": [
-       4.399,
+       4.46993705147,
        0,
-       1
+       0.71674345446
       ]
      },
      {
@@ -12773,22 +10803,22 @@
       "type": "activate",
       "spell": 0,
       "role": "react",
-      "energy": 392,
+      "energy": 388.08,
       "pos": [
-       4.399,
+       4.46993705147,
        0,
-       1
+       0.71674345446
       ]
      },
      {
       "t": 0.233333333333,
       "type": "fire",
       "spell": 0,
-      "energy": 392,
+      "energy": 388.08,
       "pos": [
-       4.399,
+       4.46993705147,
        0,
-       1
+       0.71674345446
       ]
      },
      {
@@ -12796,11 +10826,11 @@
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 392,
+      "energy": 388.08,
       "pos": [
-       4.399,
+       4.46993705147,
        0,
-       1
+       0.71674345446
       ]
      },
      {
@@ -12842,12 +10872,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 392000,
-      "absorbed": 392000,
+      "amount": 388080,
+      "absorbed": 388080,
       "center": [
-       4.399,
+       4.46993705147,
        0,
-       1
+       0.71674345446
       ],
       "radius": 1
      },
@@ -12859,12 +10889,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -196000,
-      "absorbed": 196000,
+      "amount": -194040,
+      "absorbed": 194040,
       "center": [
-       4.399,
+       4.46993705147,
        0,
-       1
+       0.71674345446
       ],
       "radius": 1.25
      }
@@ -12874,10 +10904,10 @@
   {
    "name": "carrier modifiers on a simulated carrier are unsupported",
    "magic": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -12896,20 +10926,18 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [
         {
          "concept": "ogmr.physical:drag",
          "weight": 0.2,
          "value": 0.5
+        },
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
         }
        ],
        "children": [
@@ -12973,17 +11001,17 @@
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 15,
+   "ticks": 13,
    "expected": {
     "done": true,
-    "t": 0.5,
+    "t": 0.433333333333,
     "delivered": {
-     "ogmr.physical:kinetic": 313.6
+     "ogmr.physical:kinetic": 309.68
     },
     "dissipated": {
      "launch": 20,
-     "sink": 470.4,
-     "unsupported": 196
+     "sink": 464.52,
+     "unsupported": 205.8
     },
     "stats": {
      "activations": 2,
@@ -13022,42 +11050,45 @@
       ]
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "spell": 0,
+      "pos": [
+       8.23429781228,
+       0,
+       0.101
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
       "spell": 0,
       "pos": [
-       9.899,
+       8.23429781228,
        0,
-       1
+       0.101
       ],
       "detail": "contact"
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
       "type": "activate",
       "spell": 0,
       "role": "emit",
-      "energy": 313.6,
+      "energy": 309.68,
       "pos": [
-       9.899,
+       8.23429781228,
        0,
-       1
+       0.101
       ]
      },
      {
-      "t": 0.5,
+      "t": 0.433333333333,
       "type": "done"
      }
     ],
     "calls": [
-     {
-      "call": "probe",
-      "hit": false
-     },
-     {
-      "call": "probe",
-      "hit": false
-     },
      {
       "call": "probe",
       "hit": false
@@ -13114,12 +11145,12 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 313600,
-      "absorbed": 313600,
+      "amount": 309680,
+      "absorbed": 309680,
       "center": [
-       9.899,
+       8.23429781228,
        0,
-       1
+       0.101
       ],
       "radius": 1
      }

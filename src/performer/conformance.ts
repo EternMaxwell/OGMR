@@ -23,7 +23,7 @@ export function checkAdapter(adapter: Adapter, reg: LexiconRegistry, probe: Conf
   for (const g of caps.groundings) {
     const k = reg.kindOf(g.concept);
     if (!k) errs.push(`grounding '${g.concept}' is not a registered concept`);
-    else if (k === 'predicate') errs.push(`grounding '${g.concept}' is a predicate (predicates are realised, not delivered)`);
+    else if (k === 'predicate' || k === 'shape') errs.push(`grounding '${g.concept}' is a ${k} (${k}s are realised, not delivered)`);
     if (k === 'modifier' && (!adapter.applyModifier || !adapter.revokeModifier)) errs.push(`modifier '${g.concept}' grounded without applyModifier/revokeModifier`);
   }
   for (const s of caps.senses) if (reg.kindOf(s) !== 'quantity' && reg.kindOf(s) !== 'substance') errs.push(`sensed '${s}' must be a quantity or a substance`);
@@ -63,6 +63,7 @@ export function checkAdapter(adapter: Adapter, reg: LexiconRegistry, probe: Conf
     }
   }
   for (const m of caps.carrierModifiers ?? []) if (reg.kindOf(m) !== 'modifier') errs.push(`carrier modifier '${m}' must be a modifier concept`);
+  for (const s of caps.shapes ?? []) if (reg.kindOf(s) !== 'shape') errs.push(`shape '${s}' must be a registered shape concept`);
   const native = [adapter.launchCarrier, adapter.trackCarrier, adapter.releaseCarrier].filter(Boolean).length;
   if (native !== 0 && native !== 3) errs.push('native carriers need launchCarrier, trackCarrier and releaseCarrier together');
   if ((caps.carrierModifiers ?? []).length && native !== 3) errs.push('carrier modifiers are realised only by native carriers');

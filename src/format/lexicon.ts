@@ -5,7 +5,7 @@
 import { contentHash } from '../util/hash.ts';
 import { qualifyTemplate, templateLevels, validateMacro, type MacroInfo } from './macro.ts';
 import { checkMacroDefaults } from './magic.ts';
-import { BRIDGE_FORMAT, LEXICON_FORMAT } from './spec.ts';
+import { BRIDGE_FORMAT, LEXICON_FORMAT, SHAPE_PARAMS } from './spec.ts';
 import {
   KINDS,
   type Bridge,
@@ -43,6 +43,7 @@ const CONCEPT_KEYS: Record<string, Set<string>> = {
   modifier: new Set([...BASE_KEYS, 'algebra', 'neutral', 'bounds', 'support', 'cost', 'emulate']),
   substance: new Set([...BASE_KEYS, 'measure', 'phase', 'cost']),
   predicate: new Set(['kind', 'name', 'doc', 'of', 'threshold', 'above']),
+  shape: new Set(['kind', 'name', 'doc', 'params']),
 };
 
 export const qualify = (lexId: string, ref: string): ConceptRef => (ref.includes(':') ? ref : `${lexId}:${ref}`);
@@ -136,7 +137,7 @@ export class LexiconRegistry {
   }
   energetic(ref: ConceptRef): EnergeticDecl | undefined {
     const d = this.concepts.get(ref)?.decl;
-    return d && d.kind !== 'predicate' ? d : undefined;
+    return d && d.kind !== 'predicate' && d.kind !== 'shape' ? d : undefined;
   }
   kindOf(ref: ConceptRef): Kind | undefined {
     return this.concepts.get(ref)?.decl.kind;
@@ -178,7 +179,7 @@ export class LexiconRegistry {
     let sign: 1 | -1 = 1;
     let cur = this.concepts.get(ref)?.decl;
     const seen = new Set<string>([ref]);
-    while (cur && cur.kind !== 'predicate' && cur.refines) {
+    while (cur && cur.kind !== 'predicate' && cur.kind !== 'shape' && cur.refines) {
       const p = cur.refines.parent;
       if (seen.has(p)) break;
       seen.add(p);
@@ -200,6 +201,7 @@ function normalizeLexicon(lex: Lexicon): Lexicon {
     ...(lex.doc ? { doc: lex.doc } : {}),
     concepts: lex.concepts.map((c): ConceptDecl => {
       if (c.kind === 'predicate') return { ...c, of: q(c.of) };
+      if (c.kind === 'shape') return { ...c, ...(c.params ? { params: Object.fromEntries(Object.entries(c.params).map(([k, p]) => [k, { ...p }])) } : {}) };
       return {
         ...c,
         ...(c.refines ? { refines: { parent: q(c.refines.parent), sign: c.refines.sign ?? 1 } } : {}),
@@ -244,6 +246,7 @@ export function validateLexicon(input: unknown, registry: LexiconRegistry): stri
     const rel = (x: unknown, keys: Set<string>, what: string): void => {
       for (const r of Array.isArray(x) ? x : [x]) if (isObj(r)) for (const k of Object.keys(r)) if (!keys.has(k)) errs.push(`concept '${String(c.name)}': unknown ${what} field '${k}'`);
     };
+    if (c.kind === 'shape' && isObj(c.params)) rel(Object.values(c.params), new Set(['min', 'max', 'default', 'doc']), 'parameter');
     if (c.refines !== undefined) rel(c.refines, new Set(['parent', 'sign']), 'refines');
     if (c.degrade !== undefined) rel(c.degrade, new Set(['to', 'weight', 'sign']), 'degrade');
     if (c.emulate !== undefined) rel(c.emulate, new Set(['to', 'weight', 'sign', 'dir']), 'emulate');
@@ -293,6 +296,21 @@ export function validateLexicon(input: unknown, registry: LexiconRegistry): stri
       if ('refines' in c || 'degrade' in c) errs.push(`${at}: predicates cannot declare relations`);
       continue;
     }
+    if (c.kind === 'shape') {
+      // A shape is realised by worlds; it carries no energy, so it has no cost and no relations.
+      const ps = c.params === undefined ? {} : c.params;
+      if (!isObj(ps)) errs.push(`${at}: params must be an object`);
+      else {
+        const names = Object.keys(ps);
+        if (names.length > SHAPE_PARAMS) errs.push(`${at}: at most ${SHAPE_PARAMS} parameters`);
+        for (const [pn, p] of Object.entries(ps)) {
+          if (!NAME_RE.test(pn)) errs.push(`${at}: parameter name must match ${NAME_RE}: ${JSON.stringify(pn)}`);
+          if (!isObj(p) || !finite(p.min) || !finite(p.max) || !finite(p.default) || !(p.min <= p.default && p.default <= p.max && p.min < p.max))
+            errs.push(`${at}: parameter '${pn}' needs finite min < max with min <= default <= max`);
+        }
+      }
+      continue;
+    }
     if (!finite(c.cost) || c.cost <= 0) errs.push(`${at}: cost must be a positive finite number (R5)`);
     if (c.kind === 'quantity') {
       if (!isObj(c.dim) || Object.entries(c.dim).some(([k, v]) => !DIM_KEYS.has(k) || !finite(v)))
@@ -330,7 +348,7 @@ export function validateLexicon(input: unknown, registry: LexiconRegistry): stri
       }
     } else if (c.kind === 'substance') {
       if (!['mass', 'volume', 'count'].includes(c.measure)) errs.push(`${at}: measure must be mass|volume|count`);
-      if (!['solid', 'liquid', 'gas', 'granular', 'plasma', 'entity'].includes(c.phase)) errs.push(`${at}: unknown phase`);
+      if (typeof c.phase !== 'string' || !NAME_RE.test(c.phase)) errs.push(`${at}: phase must be a label matching ${NAME_RE}`);
     }
     if (c.refines !== undefined) {
       const p = isObj(c.refines) && typeof c.refines.parent === 'string' ? lookup(c.refines.parent) : undefined;
@@ -359,7 +377,7 @@ export function validateLexicon(input: unknown, registry: LexiconRegistry): stri
   // R6: relations must be acyclic. Only own concepts can close a cycle.
   const edges = (name: string): string[] => {
     const c = own.get(name);
-    if (!c || c.kind === 'predicate') return [];
+    if (!c || c.kind === 'predicate' || c.kind === 'shape') return [];
     const out = [...(c.refines ? [c.refines.parent] : []), ...(c.degrade ?? []).map((d) => d.to)];
     return out.map((r) => qualify(lex.id, r)).filter((r) => r.startsWith(`${lex.id}:`)).map((r) => r.slice(lex.id.length + 1));
   };

@@ -1,11 +1,11 @@
 {
  "about": "Lexicon normalisation and content hash (§3.6); invalid lexicons must be rejected (§3)",
  "formats": {
-  "magic": "ogmr/0.6",
-  "lexicon": "ogmr-lexicon/0.4",
+  "magic": "ogmr/0.7",
+  "lexicon": "ogmr-lexicon/0.5",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.6",
-  "tokens": "ogmr-tokens/0.5"
+  "tensor": "ogmr-tensor/0.7",
+  "tokens": "ogmr-tokens/0.6"
  },
  "registry": {
   "lexicons": [
@@ -21,10 +21,10 @@
  "valid": [
   {
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "ogmr.physical",
-    "version": "0.1.0",
-    "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.",
+    "version": "0.2.0",
+    "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, field and carrier modifiers, and region shapes.",
     "concepts": [
      {
       "kind": "quantity",
@@ -182,6 +182,136 @@
       "doc": "Extra linear damping per second."
      },
      {
+      "kind": "modifier",
+      "name": "thrust",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -5,
+       5
+      ],
+      "support": "entity",
+      "cost": 0.02,
+      "doc": "Speed growth rate of a carrier per second: speed x exp(value x dt); negative slows it."
+     },
+     {
+      "kind": "modifier",
+      "name": "bounce",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       16
+      ],
+      "support": "entity",
+      "cost": 0.02,
+      "doc": "Surface contacts a carrier reflects off (the whole part of the value) before a surface contact stops it."
+     },
+     {
+      "kind": "modifier",
+      "name": "restitution",
+      "algebra": "offset",
+      "neutral": 1,
+      "bounds": [
+       0,
+       1
+      ],
+      "support": "entity",
+      "cost": 0.01,
+      "doc": "Fraction of its speed a carrier keeps at each reflection."
+     },
+     {
+      "kind": "modifier",
+      "name": "pierce",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       16
+      ],
+      "support": "entity",
+      "cost": 0.05,
+      "doc": "Bodies a carrier passes through (the whole part of the value) before a body contact stops it. A pierced body is not struck again."
+     },
+     {
+      "kind": "modifier",
+      "name": "homing",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -6,
+       6
+      ],
+      "support": "entity",
+      "cost": 0.05,
+      "doc": "Turn rate in rad/s toward the nearest creature the world locates (negative: away), never past it."
+     },
+     {
+      "kind": "modifier",
+      "name": "recall",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -6,
+       6
+      ],
+      "support": "entity",
+      "cost": 0.05,
+      "doc": "Turn rate in rad/s toward the caster, or where the cast began when the world cannot locate the caster."
+     },
+     {
+      "kind": "modifier",
+      "name": "jitter",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       6
+      ],
+      "support": "entity",
+      "cost": 0.02,
+      "doc": "Random turning: each step turns the heading by a random angle of at most value x dt rad. The world draws the randomness (from its own seed, if it wants runs to repeat)."
+     },
+     {
+      "kind": "shape",
+      "name": "line",
+      "doc": "A segment from the region centre along its forward direction, radius long and width thick.",
+      "params": {
+       "width": {
+        "min": 0.05,
+        "max": 10,
+        "default": 0.5,
+        "doc": "Thickness in metres."
+       }
+      }
+     },
+     {
+      "kind": "shape",
+      "name": "wall",
+      "doc": "A slab through the centre, across the forward direction: within radius of the centre and thickness/2 of the plane.",
+      "params": {
+       "thickness": {
+        "min": 0.05,
+        "max": 5,
+        "default": 0.5,
+        "doc": "Thickness in metres."
+       }
+      }
+     },
+     {
+      "kind": "shape",
+      "name": "shell",
+      "doc": "A hollow sphere (a ring in 2D): within width/2 of the region radius from the centre.",
+      "params": {
+       "width": {
+        "min": 0.05,
+        "max": 10,
+        "default": 1,
+        "doc": "Thickness in metres."
+       }
+      }
+     },
+     {
       "kind": "predicate",
       "name": "scorching",
       "of": "heat",
@@ -192,10 +322,10 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "ogmr.physical",
-    "version": "0.1.0",
-    "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, and field modifiers.",
+    "version": "0.2.0",
+    "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, field and carrier modifiers, and region shapes.",
     "concepts": [
      {
       "kind": "quantity",
@@ -357,6 +487,136 @@
       "doc": "Extra linear damping per second."
      },
      {
+      "kind": "modifier",
+      "name": "thrust",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -5,
+       5
+      ],
+      "support": "entity",
+      "cost": 0.02,
+      "doc": "Speed growth rate of a carrier per second: speed x exp(value x dt); negative slows it."
+     },
+     {
+      "kind": "modifier",
+      "name": "bounce",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       16
+      ],
+      "support": "entity",
+      "cost": 0.02,
+      "doc": "Surface contacts a carrier reflects off (the whole part of the value) before a surface contact stops it."
+     },
+     {
+      "kind": "modifier",
+      "name": "restitution",
+      "algebra": "offset",
+      "neutral": 1,
+      "bounds": [
+       0,
+       1
+      ],
+      "support": "entity",
+      "cost": 0.01,
+      "doc": "Fraction of its speed a carrier keeps at each reflection."
+     },
+     {
+      "kind": "modifier",
+      "name": "pierce",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       16
+      ],
+      "support": "entity",
+      "cost": 0.05,
+      "doc": "Bodies a carrier passes through (the whole part of the value) before a body contact stops it. A pierced body is not struck again."
+     },
+     {
+      "kind": "modifier",
+      "name": "homing",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -6,
+       6
+      ],
+      "support": "entity",
+      "cost": 0.05,
+      "doc": "Turn rate in rad/s toward the nearest creature the world locates (negative: away), never past it."
+     },
+     {
+      "kind": "modifier",
+      "name": "recall",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -6,
+       6
+      ],
+      "support": "entity",
+      "cost": 0.05,
+      "doc": "Turn rate in rad/s toward the caster, or where the cast began when the world cannot locate the caster."
+     },
+     {
+      "kind": "modifier",
+      "name": "jitter",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       6
+      ],
+      "support": "entity",
+      "cost": 0.02,
+      "doc": "Random turning: each step turns the heading by a random angle of at most value x dt rad. The world draws the randomness (from its own seed, if it wants runs to repeat)."
+     },
+     {
+      "kind": "shape",
+      "name": "line",
+      "doc": "A segment from the region centre along its forward direction, radius long and width thick.",
+      "params": {
+       "width": {
+        "min": 0.05,
+        "max": 10,
+        "default": 0.5,
+        "doc": "Thickness in metres."
+       }
+      }
+     },
+     {
+      "kind": "shape",
+      "name": "wall",
+      "doc": "A slab through the centre, across the forward direction: within radius of the centre and thickness/2 of the plane.",
+      "params": {
+       "thickness": {
+        "min": 0.05,
+        "max": 5,
+        "default": 0.5,
+        "doc": "Thickness in metres."
+       }
+      }
+     },
+     {
+      "kind": "shape",
+      "name": "shell",
+      "doc": "A hollow sphere (a ring in 2D): within width/2 of the region radius from the centre.",
+      "params": {
+       "width": {
+        "min": 0.05,
+        "max": 10,
+        "default": 1,
+        "doc": "Thickness in metres."
+       }
+      }
+     },
+     {
       "kind": "predicate",
       "name": "scorching",
       "of": "ogmr.physical:heat",
@@ -366,11 +626,11 @@
      }
     ]
    },
-   "hash": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+   "hash": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "demo.frostfire",
     "version": "0.1.0",
     "extends": [
@@ -576,17 +836,16 @@
        "pitch": 0,
        "spread": 0,
        "count": 1,
-       "gravityScale": 0.2,
        "bodyRadius": 0.15,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.4
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -676,17 +935,16 @@
        "count": {
         "param": "count"
        },
-       "gravityScale": 0,
        "bodyRadius": 0.1,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        }
+       ],
        "children": [
         {
          "role": "macro",
@@ -709,7 +967,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "demo.frostfire",
     "version": "0.1.0",
     "extends": [
@@ -917,17 +1175,16 @@
        "pitch": 0,
        "spread": 0,
        "count": 1,
-       "gravityScale": 0.2,
        "bodyRadius": 0.15,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.4
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -1017,17 +1274,16 @@
        "count": {
         "param": "count"
        },
-       "gravityScale": 0,
        "bodyRadius": 0.1,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        }
+       ],
        "children": [
         {
          "role": "macro",
@@ -1049,11 +1305,11 @@
      }
     ]
    },
-   "hash": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0"
+   "hash": "e53f73ddd1aedea00a1c022270c4f80248ab5ea32c6adc1f4bae658d796dd82e"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "demo.voxel",
     "version": "0.1.0",
     "concepts": [
@@ -1114,7 +1370,7 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "demo.voxel",
     "version": "0.1.0",
     "concepts": [
@@ -1174,7 +1430,7 @@
      }
     ]
    },
-   "hash": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051"
+   "hash": "2141b952e9113ac65e3ea1a20178d137301dd0645296e7f2e1fae22a7bab14eb"
   }
  ],
  "invalid": [
@@ -1182,7 +1438,7 @@
    "name": "a new kind",
    "rule": "R1",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1209,7 +1465,7 @@
    "name": "missing cost",
    "rule": "R5",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1236,7 +1492,7 @@
    "name": "saturating without bounds",
    "rule": "R3",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1263,7 +1519,7 @@
    "name": "degrade weights above 1",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1300,7 +1556,7 @@
    "name": "refines across kinds",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1330,7 +1586,7 @@
    "name": "relation cycle",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1378,7 +1634,7 @@
    "name": "emulation onto an unsigned scalar",
    "rule": "R10",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1417,7 +1673,7 @@
    "name": "unknown field",
    "rule": "§3.1",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1445,7 +1701,7 @@
    "name": "recursive macro",
    "rule": "M2",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1482,7 +1738,7 @@
    "name": "macro with a relay",
    "rule": "M5",
    "input": {
-    "format": "ogmr-lexicon/0.4",
+    "format": "ogmr-lexicon/0.5",
     "id": "test.bad",
     "version": "1",
     "extends": [

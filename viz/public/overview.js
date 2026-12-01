@@ -139,9 +139,9 @@ function paintCell(cv, cell, s, W = 340) {
       const [x, yy] = g.px(e.pos);
       ctx.lineWidth = 1.5;
       if (e.type === 'carrier-contact') {
-        ctx.strokeStyle = e.detail === 'pierce' ? '#22d3ee' : '#facc15';
+        ctx.strokeStyle = e.detail === 'body' ? '#22d3ee' : '#facc15';
         ctx.beginPath();
-        if (e.detail === 'pierce') { ctx.moveTo(x, yy - 4); ctx.lineTo(x + 4, yy); ctx.lineTo(x, yy + 4); ctx.lineTo(x - 4, yy); ctx.closePath(); } else ctx.arc(x, yy, 4, 0, Math.PI * 2);
+        if (e.detail === 'body') { ctx.moveTo(x, yy - 4); ctx.lineTo(x + 4, yy); ctx.lineTo(x, yy + 4); ctx.lineTo(x - 4, yy); ctx.closePath(); } else ctx.arc(x, yy, 4, 0, Math.PI * 2);
         ctx.stroke();
       } else if (e.type === 'carrier-end') {
         ctx.strokeStyle = e.detail === 'expire' ? MUTED : '#ffffff';

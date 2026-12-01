@@ -14,6 +14,7 @@ import type { Magic, Spell } from '../src/format/types.ts';
 import { Rng } from '../src/util/prng.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import type { Aim } from '../worlds/scenes.ts';
+import { motion } from '../lexicons/physical-carriers.ts';
 
 const LEX = 'ogmr.physical';
 const P = (n: string): string => `${LEX}:${n}`;
@@ -21,14 +22,14 @@ const END = { when: 'end' as const };
 
 /** A short flight that turns by `yaw`, sparks where it ends, and passes the rest on through port 0. */
 const hop = (yaw: number, spark = 0.25): Spell =>
-  spell(carrier({ speed: 12, duration: 0.18, gravityScale: 0, yaw, children: [emit({ ...END, share: spark, radius: 0.8, channels: [ch(P('kinetic'), 0.6), ch(P('heat'), 0.4)] }), relay([], { ...END, share: 1 - spark, port: 0 })] }));
+  spell(carrier({ speed: 12, duration: 0.18, yaw, children: [emit({ ...END, share: spark, radius: 0.8, channels: [ch(P('kinetic'), 0.6), ch(P('heat'), 0.4)] }), relay([], { ...END, share: 1 - spark, port: 0 })], modifiers: [motion.gravity(0)] }));
 
 /** A flight that bursts where it ends. */
 const shell = (yaw: number, speed = 7, duration = 0.35): Spell =>
-  spell(carrier({ speed, duration, gravityScale: 0.2, yaw, children: [emit({ ...END, radius: 1.2, channels: [ch(P('heat'), 1)] })] }));
+  spell(carrier({ speed, duration, yaw, children: [emit({ ...END, radius: 1.2, channels: [ch(P('heat'), 1)] })], modifiers: [motion.gravity(0.2)] }));
 
 /** A flight that turns, then passes everything on at its end. */
-const branch = (yaw: number): Spell => spell(carrier({ speed: 8, duration: 0.3, gravityScale: 0, yaw, children: [relay([], { ...END, port: 0 })] }));
+const branch = (yaw: number): Spell => spell(carrier({ speed: 8, duration: 0.3, yaw, children: [relay([], { ...END, port: 0 })], modifiers: [motion.gravity(0)] }));
 
 export interface Composed {
   id: string;
@@ -69,7 +70,7 @@ export const COMPOSED: Composed[] = [
     what: 'two bolts swing out wide and home in on a creature; where both arrive, one blast',
     shows: "fan-in: wire joins two spells' ports into one spell that waits for both ('all' join)",
     build: (reg) => {
-      const wing = (yaw: number): Spell => spell(carrier({ speed: 9, duration: 1.15, gravityScale: 0, yaw, steer: 3, seek: P('creature'), range: 14, children: [relay([], { ...END, port: 0 })] }));
+      const wing = (yaw: number): Spell => spell(carrier({ speed: 9, duration: 1.15, yaw, children: [relay([], { ...END, port: 0 })], modifiers: [motion.gravity(0), motion.homing(3)] }));
       const blast = spell(emit({ radius: 2.5, channels: [ch(P('kinetic'), 0.5), ch(P('heat'), 0.5)] }), { join: 'all', window: 1.5 });
       let m = superpose(single(LEX, wing(0.8)), single(LEX, wing(-0.8)), 0.5, reg);
       m = superpose(m, single(LEX, blast), 1, reg); // alpha 1: the blast takes no cast of its own
@@ -83,8 +84,8 @@ export const COMPOSED: Composed[] = [
     shows: 'mixed families: spells written against unrelated lexicons in one magic; every world gets the family it does not ground through a bridge',
     build: (reg) => {
       const V = (n: string): string => `demo.voxel:${n}`;
-      const bolt = spell(carrier({ speed: 10, duration: 2, gravityScale: 0, children: [emit({ ...END, share: 0.3, radius: 1.5, channels: [ch(P('heat'), 1)] }), relay([], { ...END, share: 0.7, port: 0 })] }));
-      const shards = spell(carrier({ speed: 6, count: 6, spread: 3.1, fan: 1, duration: 0.3, gravityScale: 0, children: [emit({ ...END, radius: 1.5, channels: [ch(V('breakage'), 0.7), ch(V('force'), 0.3)] })] }));
+      const bolt = spell(carrier({ speed: 10, duration: 2, children: [emit({ ...END, share: 0.3, radius: 1.5, channels: [ch(P('heat'), 1)] }), relay([], { ...END, share: 0.7, port: 0 })], modifiers: [motion.gravity(0)] }));
+      const shards = spell(carrier({ speed: 6, count: 6, spread: 3.1, fan: 1, duration: 0.3, children: [emit({ ...END, radius: 1.5, channels: [ch(V('breakage'), 0.7), ch(V('force'), 0.3)] })], modifiers: [ch(V('lift'), 0.01, 0.5)] }));
       return attach(single(LEX, bolt), { spell: 0, port: 0 }, single('demo.voxel', shards), reg);
     },
   },
@@ -98,14 +99,14 @@ export const COMPOSED: Composed[] = [
       // Pairs of known spells to generate from, each pair within one concept (a blend across concepts
       // fades towards nothing: far concept requests decode to zero energy by design).
       const ring = (concept: string, count: number, spread: number, speed: number): Spell =>
-        spell(carrier({ speed, count, spread, fan: 1, duration: 0.35, gravityScale: 0, children: [emit({ ...END, radius: 0.6, channels: [ch(P(concept), 1)] })] }));
+        spell(carrier({ speed, count, spread, fan: 1, duration: 0.35, children: [emit({ ...END, radius: 0.6, channels: [ch(P(concept), 1)] })], modifiers: [motion.gravity(0)] }));
       const pairs: Array<[Spell, Spell]> = [
         [spell(emit({ radius: 2, channels: [ch(P('heat'), 1)] })), spell(emit({ duration: 1.5, radius: 1.2, channels: [ch(P('heat'), 1)] }))],
         [ring('kinetic', 8, 3.1, 7), ring('kinetic', 3, 1.2, 10)],
         [spell(emit({ duration: 2, radius: 2, channels: [ch(P('liquid'), 1)] })), spell(emit({ duration: 0.5, radius: 3, channels: [ch(P('liquid'), 1)] }))],
         [ring('solid', 6, 3.1, 4), ring('solid', 4, 1.6, 5)],
       ];
-      const canister = spell(carrier({ speed: 8, duration: 0.6, gravityScale: 0.3, bodyRadius: 0.2, children: [relay([], { ...END, port: 0 })] }));
+      const canister = spell(carrier({ speed: 8, duration: 0.6, bodyRadius: 0.2, children: [relay([], { ...END, port: 0 })], modifiers: [motion.gravity(0.3)] }));
       let m = single(LEX, canister);
       for (const [p, q] of pairs) {
         const x = mutate(slerp(codec.encode(p, LEX), codec.encode(q, LEX), rng.next()), 0.05, rng);

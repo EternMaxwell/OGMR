@@ -1,11 +1,11 @@
 {
  "about": "Delivery resolution with R10 emulation enabled (§4.1-4.2) and sensing resolution (§4.3)",
  "formats": {
-  "magic": "ogmr/0.6",
-  "lexicon": "ogmr-lexicon/0.4",
+  "magic": "ogmr/0.7",
+  "lexicon": "ogmr-lexicon/0.5",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.6",
-  "tokens": "ogmr-tokens/0.5"
+  "tensor": "ogmr-tensor/0.7",
+  "tokens": "ogmr-tokens/0.6"
  },
  "registry": {
   "lexicons": [
@@ -31,7 +31,14 @@
     "ogmr.physical:granular",
     "ogmr.physical:creature",
     "ogmr.physical:gravity",
-    "ogmr.physical:drag"
+    "ogmr.physical:drag",
+    "ogmr.physical:thrust",
+    "ogmr.physical:bounce",
+    "ogmr.physical:restitution",
+    "ogmr.physical:pierce",
+    "ogmr.physical:homing",
+    "ogmr.physical:recall",
+    "ogmr.physical:jitter"
    ],
    "gravity": [
     0,
@@ -178,6 +185,119 @@
       }
      ],
      "efficiency": 1
+    },
+    "ogmr.physical:thrust": {
+     "concept": "ogmr.physical:thrust",
+     "routes": [
+      {
+       "target": "ogmr.physical:thrust",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:bounce": {
+     "concept": "ogmr.physical:bounce",
+     "routes": [
+      {
+       "target": "ogmr.physical:bounce",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:restitution": {
+     "concept": "ogmr.physical:restitution",
+     "routes": [
+      {
+       "target": "ogmr.physical:restitution",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:pierce": {
+     "concept": "ogmr.physical:pierce",
+     "routes": [
+      {
+       "target": "ogmr.physical:pierce",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:homing": {
+     "concept": "ogmr.physical:homing",
+     "routes": [
+      {
+       "target": "ogmr.physical:homing",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:recall": {
+     "concept": "ogmr.physical:recall",
+     "routes": [
+      {
+       "target": "ogmr.physical:recall",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:jitter": {
+     "concept": "ogmr.physical:jitter",
+     "routes": [
+      {
+       "target": "ogmr.physical:jitter",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
+     "routes": [],
+     "efficiency": 0
     },
     "demo.frostfire:burn": {
      "concept": "demo.frostfire:burn",
@@ -588,6 +708,56 @@
      "routes": [],
      "efficiency": 0
     },
+    "ogmr.physical:thrust": {
+     "concept": "ogmr.physical:thrust",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:bounce": {
+     "concept": "ogmr.physical:bounce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:restitution": {
+     "concept": "ogmr.physical:restitution",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:pierce": {
+     "concept": "ogmr.physical:pierce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:homing": {
+     "concept": "ogmr.physical:homing",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:recall": {
+     "concept": "ogmr.physical:recall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:jitter": {
+     "concept": "ogmr.physical:jitter",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
+     "routes": [],
+     "efficiency": 0
+    },
     "demo.frostfire:burn": {
      "concept": "demo.frostfire:burn",
      "routes": [
@@ -944,6 +1114,56 @@
      "routes": [],
      "efficiency": 0
     },
+    "ogmr.physical:thrust": {
+     "concept": "ogmr.physical:thrust",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:bounce": {
+     "concept": "ogmr.physical:bounce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:restitution": {
+     "concept": "ogmr.physical:restitution",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:pierce": {
+     "concept": "ogmr.physical:pierce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:homing": {
+     "concept": "ogmr.physical:homing",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:recall": {
+     "concept": "ogmr.physical:recall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:jitter": {
+     "concept": "ogmr.physical:jitter",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
+     "routes": [],
+     "efficiency": 0
+    },
     "demo.frostfire:burn": {
      "concept": "demo.frostfire:burn",
      "routes": [],
@@ -1150,6 +1370,56 @@
     },
     "ogmr.physical:drag": {
      "concept": "ogmr.physical:drag",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:thrust": {
+     "concept": "ogmr.physical:thrust",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:bounce": {
+     "concept": "ogmr.physical:bounce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:restitution": {
+     "concept": "ogmr.physical:restitution",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:pierce": {
+     "concept": "ogmr.physical:pierce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:homing": {
+     "concept": "ogmr.physical:homing",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:recall": {
+     "concept": "ogmr.physical:recall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:jitter": {
+     "concept": "ogmr.physical:jitter",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
      "routes": [],
      "efficiency": 0
     },
@@ -1407,6 +1677,56 @@
     },
     "ogmr.physical:drag": {
      "concept": "ogmr.physical:drag",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:thrust": {
+     "concept": "ogmr.physical:thrust",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:bounce": {
+     "concept": "ogmr.physical:bounce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:restitution": {
+     "concept": "ogmr.physical:restitution",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:pierce": {
+     "concept": "ogmr.physical:pierce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:homing": {
+     "concept": "ogmr.physical:homing",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:recall": {
+     "concept": "ogmr.physical:recall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:jitter": {
+     "concept": "ogmr.physical:jitter",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
      "routes": [],
      "efficiency": 0
     },
@@ -1741,6 +2061,56 @@
     },
     "ogmr.physical:drag": {
      "concept": "ogmr.physical:drag",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:thrust": {
+     "concept": "ogmr.physical:thrust",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:bounce": {
+     "concept": "ogmr.physical:bounce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:restitution": {
+     "concept": "ogmr.physical:restitution",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:pierce": {
+     "concept": "ogmr.physical:pierce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:homing": {
+     "concept": "ogmr.physical:homing",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:recall": {
+     "concept": "ogmr.physical:recall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:jitter": {
+     "concept": "ogmr.physical:jitter",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
      "routes": [],
      "efficiency": 0
     },

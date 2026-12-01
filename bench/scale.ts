@@ -13,11 +13,12 @@ import { Performer } from '../src/performer/performer.ts';
 import { ReferenceAdapter } from '../src/performer/reference.ts';
 import { Rng } from '../src/util/prng.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
+import { motion } from '../lexicons/physical-carriers.ts';
 
 const reg = makeRegistry();
 const LEX = 'ogmr.physical';
 const P = (n: string) => `${LEX}:${n}`;
-const hop = (ports = 1): Spell => spell(carrier({ speed: 4, duration: 0.05, gravityScale: 0, children: Array.from({ length: ports }, (_, k) => relay([], { when: 'end', port: k, share: 1 / ports })) }));
+const hop = (ports = 1): Spell => spell(carrier({ speed: 4, duration: 0.05, children: Array.from({ length: ports }, (_, k) => relay([], { when: 'end', port: k, share: 1 / ports })), modifiers: [motion.gravity(0)] }));
 const burst = (c = 'kinetic'): Spell => spell(emit({ radius: 1, channels: [ch(P(c), 1)] }));
 const zeros = (n: number): number[] => Array.from({ length: n }, () => 0);
 

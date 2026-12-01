@@ -6,8 +6,9 @@ A public open source format/representation of magic for dynamic game worlds usag
 
 OGMR ships exactly two things:
 
-1. **The format** (`ogmr/0.6`). It covers:
-   - the rules that constrain how each game declares its own magic concepts and macros (lexicons);
+1. **The format** (`ogmr/0.7`). It covers:
+   - the rules that constrain how each game declares its own magic concepts and macros (lexicons):
+     what its magic delivers and senses, how its carriers move, and the shapes its regions take;
    - **spells**: bounded trees of nodes (3 levels, 4 children each), the unit generative models
      work on;
    - **magic**: spells wired into a graph with no structural limits of its own (any number of
@@ -22,7 +23,10 @@ OGMR ships exactly two things:
 
 A host game or simulation writes only an Adapter.
 
-The core is concept-free: it fixes the grammar of concepts, not a dictionary of them.
+The core is concept-free: it fixes the grammar of concepts, not a dictionary of them. It stays thin:
+the format fixes how energy flows through spells and wiring and when things happen, and everything
+about what happens in a world (delivery, motion, shapes, chance) is a concept a lexicon declares and a
+world realises.
 
 Design records:
 
@@ -47,7 +51,11 @@ Design records:
   hold defaults (`ogmr-tensor/0.6`).
 - [docs/design/0009-mixed-families.md](docs/design/0009-mixed-families.md): one magic may combine
   spells from unrelated lexicon families (a lexicon per spell, `ogmr/0.6`), and sensing and seeking
-  cross bridges as delivery does. It ends with everything that is still open.
+  cross bridges as delivery does.
+- [docs/design/0010-thin-format.md](docs/design/0010-thin-format.md): the design reviewed against its
+  goals. Carrier physics became concepts that worlds realise, and shapes became concepts that
+  lexicons declare. Randomness is a concept too, and the format keeps only grammar (`ogmr/0.7`). It
+  ends with everything that is still open.
 
 The normative specification is [spec/ogmr.md](spec/ogmr.md), with JSON Schemas in `spec/schemas/`
 and conformance test vectors in `spec/vectors/`.
@@ -58,8 +66,8 @@ and conformance test vectors in `spec/vectors/`.
 |---|---|
 | `src/format/` | Deliverable 1: types, spec constants, lexicon rules, macros, resolution, projection, canonicaliser, `codec/` |
 | `src/performer/` | Deliverable 2: the Performer, the Adapter port, binding plans, ledger, adapter kit, conformance checks |
-| `lexicons/physical.ts` | `ogmr.physical`, the first shared root lexicon (an optional companion, not core) |
-| `worlds/` | Headless test worlds and their thin adapters: RPG grid, 2D rigid bodies, falling sand + heat, 3D kinematics, Rapier 3D (a real third-party engine, with native carriers), voxel sandbox, ideal |
+| `lexicons/` | Optional companions, not core: `ogmr.physical`, the first shared root lexicon (`physical.ts`); a carrier kit that realises its carrier modifiers for any adapter (`physical-carriers.ts`); and the geometry of its shapes (`physical-shapes.ts`) |
+| `worlds/` | Headless test worlds and their thin adapters: RPG grid, 2D rigid bodies, falling sand + heat, 3D kinematics, Rapier 3D (a real third-party engine, realising carrier physics itself), voxel sandbox, ideal |
 | `fixtures/` | Test lexicons and stress magics. `demo.frostfire` extends the root and declares macros; `demo.voxel` comes with bridges in both directions, and the `two-families` composed example mixes it with the root. |
 | `examples/` | A deck-wand compiler with 28 wands (`wand/`), a gallery of 16 use cases, four composed magics (`composed.ts`) and a trained codec model (`learned/`) |
 | `studies/noita/` | How much of Noita's spell system OGMR can express: all 422 spells classified |

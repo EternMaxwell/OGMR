@@ -186,7 +186,7 @@ describe('the two-families example runs everywhere', () => {
       const r = runSafely(s, reg, m, 6);
       assert.equal(r.error, null, s.name);
       assert.ok(r.run.done && r.run.maxImbalance < 1e-9 && r.run.stats.adapterErrors === 0, s.name);
-      const plan = Object.fromEntries(r.run.plan.entries().map((e) => [e.concept, e.mode]));
+      const plan = Object.fromEntries(r.run.plan.entries().filter((e) => !e.use).map((e) => [e.concept, e.mode]));
       if (s.name === 'voxel3d') {
         assert.equal(plan[V('breakage')], 'native', s.name);
         assert.equal(plan[P('heat')], 'bridge', s.name);

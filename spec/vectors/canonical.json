@@ -1,11 +1,11 @@
 {
  "about": "canonicalizeMagic(input) and magicHash (§6); a case with `sameAs` numbers the same graph as that case and has the same canonical form",
  "formats": {
-  "magic": "ogmr/0.6",
-  "lexicon": "ogmr-lexicon/0.4",
+  "magic": "ogmr/0.7",
+  "lexicon": "ogmr-lexicon/0.5",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.6",
-  "tokens": "ogmr-tokens/0.5"
+  "tensor": "ogmr-tensor/0.7",
+  "tokens": "ogmr-tokens/0.6"
  },
  "registry": {
   "lexicons": [
@@ -22,7 +22,7 @@
   {
    "name": "firebolt",
    "input": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -39,18 +39,17 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
-       "count": 1,
-       "gravityScale": 0.2,
-       "bodyRadius": 0.15,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "count": 1,
+       "bodyRadius": 0.15,
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.4
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -118,17 +117,10 @@
          "yaw": 0,
          "pitch": 0,
          "spread": 3.141592653589793,
-         "count": 12,
-         "gravityScale": 1,
-         "bodyRadius": 0.05,
          "fan": 0,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
+         "count": 12,
+         "bodyRadius": 0.05,
+         "perContact": 1,
          "modifiers": [],
          "children": [
           {
@@ -170,10 +162,10 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -192,16 +184,15 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0.2,
        "bodyRadius": 0.15,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.4
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -271,15 +262,8 @@
          "spread": 3.14159265359,
          "fan": 0,
          "count": 12,
-         "gravityScale": 1,
          "bodyRadius": 0.05,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
+         "perContact": 1,
          "modifiers": [],
          "children": [
           {
@@ -320,12 +304,12 @@
     ],
     "links": []
    },
-   "hash": "7f802bcdc79c3fbaa95c9d8e143c23fbe9820f27e6c9c4565e2ed6f10feff70c"
+   "hash": "894782a23d8892d6a728df7c519a68e0d639a099da3e9fc459cdec578a475a94"
   },
   {
    "name": "ward",
    "input": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -380,10 +364,10 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -437,12 +421,12 @@
     ],
     "links": []
    },
-   "hash": "1b22e40eddb8c4567a5e454974ea67ba7802a7005a42569e48da45311ccc551d"
+   "hash": "2f6553e23bad69620fc389b3dd392b104540ace1ccff810d1769944fc6092edb"
   },
   {
    "name": "phased",
    "input": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      1
@@ -459,18 +443,17 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
-       "count": 1,
-       "gravityScale": 0,
-       "bodyRadius": 0.1,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "count": 1,
+       "bodyRadius": 0.1,
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        }
+       ],
        "children": [
         {
          "role": "modify",
@@ -543,10 +526,10 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -565,16 +548,15 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -646,12 +628,12 @@
     ],
     "links": []
    },
-   "hash": "1d2f3fee9b5d5c94cf2f5a94ec767a55940d58d57439d3eb88d4cc4f91fdf6e9"
+   "hash": "9399ee53787accdf4b60b7bb7643cd664434e5561faeb53cb77ee05ef15f9847"
   },
   {
    "name": "converge",
    "input": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -670,17 +652,10 @@
        "yaw": 0.6,
        "pitch": 0,
        "spread": 0,
-       "count": 1,
-       "gravityScale": 0,
-       "bodyRadius": 0.1,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "count": 1,
+       "bodyRadius": 0.1,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -706,17 +681,10 @@
        "yaw": -0.6,
        "pitch": 0,
        "spread": 0,
-       "count": 1,
-       "gravityScale": 0,
-       "bodyRadius": 0.1,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "count": 1,
+       "bodyRadius": 0.1,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -784,10 +752,10 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      0.5,
@@ -808,15 +776,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -844,15 +805,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -919,12 +873,12 @@
      }
     ]
    },
-   "hash": "5bac72e71f7ba8ce0d60be745d668377edf6238a0956c5ee8b23ed3b31e89b32"
+   "hash": "6ac45f8bc7c597795aff5dc8cde30e23789ebfb6a380a155779af7bc8456d648"
   },
   {
    "name": "convergeEach",
    "input": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "entry": [
      0.5,
@@ -943,17 +897,10 @@
        "yaw": 0.6,
        "pitch": 0,
        "spread": 0,
-       "count": 1,
-       "gravityScale": 0,
-       "bodyRadius": 0.1,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "count": 1,
+       "bodyRadius": 0.1,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -979,17 +926,10 @@
        "yaw": -0.6,
        "pitch": 0,
        "spread": 0,
-       "count": 1,
-       "gravityScale": 0,
-       "bodyRadius": 0.1,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "count": 1,
+       "bodyRadius": 0.1,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1057,10 +997,10 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      0.5,
@@ -1081,15 +1021,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1117,15 +1050,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1192,12 +1118,12 @@
      }
     ]
    },
-   "hash": "09c7d5ad4bc35983e62fddad5297730f1cb9d591e21a4c8522a70cc29284dfd1"
+   "hash": "940e610376727ce21a4e32f23c78e348d32812745488f8edd6e5c683c7fa11f8"
   },
   {
    "name": "frostNova",
    "input": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1244,11 +1170,11 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "pins": {
-     "demo.frostfire": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0",
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "demo.frostfire": "e53f73ddd1aedea00a1c022270c4f80248ab5ea32c6adc1f4bae658d796dd82e",
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -1294,12 +1220,12 @@
     ],
     "links": []
    },
-   "hash": "2d7b440bd099d5df9f87e83b8e9d9182d3b5dd37df5942ff353b33989178dd77"
+   "hash": "76bbe108d2c73d0d85d8776e4265fb7c54dff4805142bc124d1db6435d2644e6"
   },
   {
    "name": "voxelBlast",
    "input": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.voxel",
     "entry": [
      1
@@ -1316,18 +1242,17 @@
        "yaw": 0,
        "pitch": 0,
        "spread": 0,
-       "count": 1,
-       "gravityScale": 0.1,
-       "bodyRadius": 0.1,
        "fan": 0,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "count": 1,
+       "bodyRadius": 0.1,
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "demo.voxel:lift",
+         "weight": 0.01,
+         "value": 0.45
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -1371,10 +1296,10 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.voxel",
     "pins": {
-     "demo.voxel": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051"
+     "demo.voxel": "2141b952e9113ac65e3ea1a20178d137301dd0645296e7f2e1fae22a7bab14eb"
     },
     "entry": [
      1
@@ -1393,16 +1318,15 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 0.1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "demo.voxel:lift",
+         "weight": 0.01,
+         "value": 0.45
+        }
+       ],
        "children": [
         {
          "role": "emit",
@@ -1445,12 +1369,12 @@
     ],
     "links": []
    },
-   "hash": "9081813b5912a527bca1764c6fe0c377639477b33a163d00c997dd9419040b2d"
+   "hash": "e44092636836f9d7ac7e4d5bf8999d781320e0a5df0d44a8eb799a5243e4dee8"
   },
   {
    "name": "frostVolley",
    "input": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "entry": [
      1
@@ -1474,11 +1398,11 @@
     "links": []
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.frostfire",
     "pins": {
-     "demo.frostfire": "b3764398ef75075bd177e2d3e757fbef3a148a48dc43afcd9ba41b0b69980cd0",
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "demo.frostfire": "e53f73ddd1aedea00a1c022270c4f80248ab5ea32c6adc1f4bae658d796dd82e",
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -1497,16 +1421,15 @@
        "spread": 0.6,
        "fan": 0,
        "count": 5,
-       "gravityScale": 0,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
-       "modifiers": [],
+       "perContact": 1,
+       "modifiers": [
+        {
+         "concept": "ogmr.physical:gravity",
+         "weight": 0.01,
+         "value": -0.5
+        }
+       ],
        "children": [
         {
          "role": "carrier",
@@ -1520,16 +1443,15 @@
          "spread": 0,
          "fan": 0,
          "count": 1,
-         "gravityScale": 0.2,
          "bodyRadius": 0.15,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
-         "modifiers": [],
+         "perContact": 1,
+         "modifiers": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 0.01,
+           "value": -0.4
+          }
+         ],
          "children": [
           {
            "role": "emit",
@@ -1592,7 +1514,7 @@
     ],
     "links": []
    },
-   "hash": "f7d138edccd3ca7638d28e7fae65a1d34972be5b98c2efc6350ddec4417b48a3"
+   "hash": "5c3847d74f8ca3330d25c84b7e760de8f418dd990a9a03a262281bdc1dc0015d"
   },
   {
    "name": "graph: a fork into heat and kinetic (numbering A)",
@@ -1668,10 +1590,10 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1,
@@ -1692,15 +1614,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -1796,7 +1711,7 @@
      }
     ]
    },
-   "hash": "156966bb684cd04b40b3c1eba7d1ede304176e59c1975ff84c1f17003edadf4d"
+   "hash": "b98550a84ea39d8ef395ffcfc126bc8474113c6a1bf60f43946f512287e597d1"
   },
   {
    "name": "graph: a fork into heat and kinetic (numbering B)",
@@ -1873,10 +1788,10 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1,
@@ -1897,15 +1812,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -2001,7 +1909,7 @@
      }
     ]
    },
-   "hash": "156966bb684cd04b40b3c1eba7d1ede304176e59c1975ff84c1f17003edadf4d"
+   "hash": "b98550a84ea39d8ef395ffcfc126bc8474113c6a1bf60f43946f512287e597d1"
   },
   {
    "name": "graph: identical relays wired differently (numbering A)",
@@ -2123,10 +2031,10 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      0.5,
@@ -2176,15 +2084,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -2199,15 +2100,8 @@
          "spread": 0,
          "fan": 0,
          "count": 1,
-         "gravityScale": 1,
          "bodyRadius": 0.1,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
+         "perContact": 1,
          "modifiers": [],
          "children": [
           {
@@ -2231,15 +2125,8 @@
          "spread": 0,
          "fan": 0,
          "count": 1,
-         "gravityScale": 1,
          "bodyRadius": 0.1,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
+         "perContact": 1,
          "modifiers": [],
          "children": [
           {
@@ -2365,7 +2252,7 @@
      }
     ]
    },
-   "hash": "55cfb7f9d8ddb43f666e0e8f04a866231e3235c2d17e75391e11257ad8ba265b"
+   "hash": "e69170592728eefc9fc3b59a70f8a361a2279486cdb3f593000d15f7161dd1c5"
   },
   {
    "name": "graph: identical relays wired differently (numbering B)",
@@ -2488,10 +2375,10 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      0.5,
@@ -2541,15 +2428,8 @@
        "spread": 0,
        "fan": 0,
        "count": 1,
-       "gravityScale": 1,
        "bodyRadius": 0.1,
-       "bounces": 0,
-       "restitution": 1,
-       "pierce": 0,
-       "accel": 0,
-       "steer": 0,
-       "range": 10,
-       "seek": null,
+       "perContact": 1,
        "modifiers": [],
        "children": [
         {
@@ -2564,15 +2444,8 @@
          "spread": 0,
          "fan": 0,
          "count": 1,
-         "gravityScale": 1,
          "bodyRadius": 0.1,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
+         "perContact": 1,
          "modifiers": [],
          "children": [
           {
@@ -2596,15 +2469,8 @@
          "spread": 0,
          "fan": 0,
          "count": 1,
-         "gravityScale": 1,
          "bodyRadius": 0.1,
-         "bounces": 0,
-         "restitution": 1,
-         "pierce": 0,
-         "accel": 0,
-         "steer": 0,
-         "range": 10,
-         "seek": null,
+         "perContact": 1,
          "modifiers": [],
          "children": [
           {
@@ -2730,7 +2596,7 @@
      }
     ]
    },
-   "hash": "55cfb7f9d8ddb43f666e0e8f04a866231e3235c2d17e75391e11257ad8ba265b"
+   "hash": "e69170592728eefc9fc3b59a70f8a361a2279486cdb3f593000d15f7161dd1c5"
   },
   {
    "name": "graph: two families, physical first",
@@ -2767,11 +2633,11 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.voxel",
     "pins": {
-     "demo.voxel": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051",
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "demo.voxel": "2141b952e9113ac65e3ea1a20178d137301dd0645296e7f2e1fae22a7bab14eb",
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      0.7,
@@ -2836,7 +2702,7 @@
     ],
     "links": []
    },
-   "hash": "ee305e52505db62faab4a262336f8f3620bffdd2f32a1a9a0667bd30df56db54"
+   "hash": "4c3de46e01e5c33f159cbfa29d051a8ebc22acd098e93687f6411e3447f067cd"
   },
   {
    "name": "graph: two families, voxel first",
@@ -2874,11 +2740,11 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "demo.voxel",
     "pins": {
-     "demo.voxel": "a68f06fe3760e2ac8e79421418d3fe91f3cdc8029d55cadcfd77f53fa1467051",
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "demo.voxel": "2141b952e9113ac65e3ea1a20178d137301dd0645296e7f2e1fae22a7bab14eb",
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      0.7,
@@ -2943,7 +2809,7 @@
     ],
     "links": []
    },
-   "hash": "ee305e52505db62faab4a262336f8f3620bffdd2f32a1a9a0667bd30df56db54"
+   "hash": "4c3de46e01e5c33f159cbfa29d051a8ebc22acd098e93687f6411e3447f067cd"
   },
   {
    "name": "graph: a dead tail prunes the whole chain back",
@@ -3081,16 +2947,16 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [],
     "spells": [],
     "links": []
    },
-   "hash": "4c373434056960e04ee9148b2788d5b723ccb9d349738cac5aed7b2750e8a09c"
+   "hash": "c5c245103817e3f9ff748442d7ba62767738f11b7ab8330bb5e4367727222cec"
   },
   {
    "name": "graph: an unfed spell feeds nothing",
@@ -3164,10 +3030,10 @@
     ]
    },
    "canonical": {
-    "format": "ogmr/0.6",
+    "format": "ogmr/0.7",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "8449b8f537d2fbf7777cb6229de11d3a15896621b48ea2bd797fe4cf1b223495"
+     "ogmr.physical": "38c8fbdcb69d7eb647867b91fbaf6f1269da4953620cd48aec248ac7f2104d09"
     },
     "entry": [
      1
@@ -3203,7 +3069,7 @@
     ],
     "links": []
    },
-   "hash": "b6d89616efb39a4c6021760d691528b3658355bd6d574fae0d5d207704b81980"
+   "hash": "e668eea8ae0aad6279e37c1d7a964bd37c4f4b18cce0d5847da19dcd68780d97"
   }
  ]
 }

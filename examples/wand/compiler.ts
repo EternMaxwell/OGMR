@@ -10,8 +10,8 @@
  * - copy cards (echo, mirror) are resolved by the compiler, not by OGMR.
  *
  * OGMR has no deck. The compiler turns one cast into a DAG of spells (a magic, which has no size
- * limit). A projectile is a carrier (a bounded spell), its modifiers are carrier parameters and
- * children, multicasts are sibling spells, and a payload is a separate spell linked from a relay
+ * limit). A projectile is a carrier (a bounded spell); its physics (gravity, bounce, pierce, homing,
+ * ...) are carrier modifiers the world realises, and its other modifiers are children, multicasts are sibling spells, and a payload is a separate spell linked from a relay
  * port of the trigger. One card in the wand may
  * therefore become a node, a subtree or a whole sub-graph of spells: this is the point of the
  * comparison. Mana becomes the budget share.
@@ -21,16 +21,31 @@ import { pin } from '../../src/format/compose.ts';
 import { makeRegistry } from '../../fixtures/lexicons.ts';
 import type { When } from '../../src/format/spec.ts';
 import type { CarrierNode, Channel, Link, Magic, RelayNode, SpellNode } from '../../src/format/types.ts';
+import { motion } from '../../lexicons/physical-carriers.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
 const W = (n: string): string => `demo.wand:${n}`;
+
+/** How a projectile moves and what a contact does to it: asked of the world through the root's carrier modifiers. */
+interface Physics {
+  /** Gravity scale. */
+  gravity?: number;
+  thrust?: number;
+  bounces?: number;
+  restitution?: number;
+  pierce?: number;
+  /** Turn rates toward the nearest creature, and back to the caster. */
+  homing?: number;
+  recall?: number;
+}
 
 /** Accumulated modifiers for the next projectile (a Noita-style "shot state"). */
 interface Shot {
   speed: number;
   duration: number;
   damage: number;
-  carrier: Partial<CarrierNode>;
+  /** Physics asked of the projectile: the root lexicon's carrier modifiers. */
+  physics: Physics;
   modifiers: Channel[];
   extra: SpellNode[];
   /** A trigger added by a card (Add Trigger / Timer / Expiration Trigger). */
@@ -42,6 +57,7 @@ type ProjectileCard = {
   kind: 'projectile';
   mana: number;
   base: Partial<CarrierNode>;
+  physics?: Physics;
   /** Payload channels of the burst, and where it fires. */
   burst: Channel[];
   burstWhen?: When;
@@ -66,37 +82,37 @@ const harm = (w = 1): Channel => ch(P('cohesion'), w, -1);
 /** The card table. Values are illustrative, not taken from any game. */
 export const CARDS: Record<string, Card> = {
   // projectiles
-  spark: { kind: 'projectile', mana: 5, base: { speed: 40, duration: 1.2, gravityScale: 0.05, bodyRadius: 0.05 }, burst: [kin(0.7), harm(0.3)], radius: 0.6 },
-  bolt: { kind: 'projectile', mana: 15, base: { speed: 28, duration: 1.5, gravityScale: 0.1, bodyRadius: 0.1 }, burst: [kin(0.6), harm(0.4)], radius: 1 },
-  fireball: { kind: 'projectile', mana: 40, base: { speed: 18, duration: 2, gravityScale: 0.3, bodyRadius: 0.2 }, burst: [heat(0.5), kin(0.3), harm(0.2)], radius: 3, trail: [heat()] },
-  bomb: { kind: 'projectile', mana: 25, base: { speed: 8, duration: 3, gravityScale: 1, bodyRadius: 0.25 }, burst: [harm(0.7), kin(0.3)], radius: 4 },
-  orb: { kind: 'projectile', mana: 30, base: { speed: 6, duration: 4, gravityScale: 0, bodyRadius: 0.4 }, burst: [kin(0.5), ch(W('electricity'), 0.5)], radius: 2 },
-  arrow: { kind: 'projectile', mana: 10, base: { speed: 30, duration: 2, gravityScale: 1, bodyRadius: 0.05 }, burst: [kin(0.8), harm(0.2)], radius: 0.4 },
-  bubble: { kind: 'projectile', mana: 6, base: { speed: 15, duration: 3, gravityScale: 0.2, bodyRadius: 0.1, bounces: 6, restitution: 0.85 }, burst: [kin()], burstWhen: 'contact', radius: 0.5 },
-  lance: { kind: 'projectile', mana: 30, base: { speed: 60, duration: 1, gravityScale: 0, bodyRadius: 0.05, pierce: 3 }, burst: [harm(0.6), kin(0.4)], burstWhen: 'contact', radius: 0.5 },
-  disc: { kind: 'projectile', mana: 12, base: { speed: 20, duration: 2.5, gravityScale: 0, bodyRadius: 0.15 }, burst: [harm(0.7), kin(0.3)], burstWhen: 'contact', radius: 0.5 },
-  pollen: { kind: 'projectile', mana: 8, base: { speed: 6, duration: 5, gravityScale: 0, bodyRadius: 0.05, steer: 2, seek: P('creature'), range: 12 }, burst: [ch(W('poison'), 1)], radius: 0.5 },
-  'black-hole': { kind: 'projectile', mana: 180, base: { speed: 3, duration: 4, gravityScale: 0, bodyRadius: 0.5 }, burst: [harm()], radius: 2, trail: [harm(0.6), ch(P('kinetic'), 0.4)] },
-  'spark-trigger': { kind: 'projectile', mana: 10, base: { speed: 40, duration: 1.2, gravityScale: 0.05, bodyRadius: 0.05 }, burst: [kin(0.7), harm(0.3)], radius: 0.6, trigger: 'contact' },
-  'spark-double-trigger': { kind: 'projectile', mana: 15, base: { speed: 40, duration: 1.2, gravityScale: 0.05, bodyRadius: 0.05 }, burst: [kin()], radius: 0.6, trigger: 'contact', payloadDraws: 2 },
-  'spark-timer': { kind: 'projectile', mana: 10, base: { speed: 40, duration: 1.2, gravityScale: 0.05, bodyRadius: 0.05 }, burst: [kin(0.7), harm(0.3)], radius: 0.6, trigger: 'timer' },
-  'spark-expiry': { kind: 'projectile', mana: 10, base: { speed: 40, duration: 0.6, gravityScale: 0.05, bodyRadius: 0.05 }, burst: [kin(0.7), harm(0.3)], radius: 0.6, trigger: 'expire' },
+  spark: { kind: 'projectile', mana: 5, base: { speed: 40, duration: 1.2, bodyRadius: 0.05 }, physics: { gravity: 0.05 }, burst: [kin(0.7), harm(0.3)], radius: 0.6 },
+  bolt: { kind: 'projectile', mana: 15, base: { speed: 28, duration: 1.5, bodyRadius: 0.1 }, physics: { gravity: 0.1 }, burst: [kin(0.6), harm(0.4)], radius: 1 },
+  fireball: { kind: 'projectile', mana: 40, base: { speed: 18, duration: 2, bodyRadius: 0.2 }, physics: { gravity: 0.3 }, burst: [heat(0.5), kin(0.3), harm(0.2)], radius: 3, trail: [heat()] },
+  bomb: { kind: 'projectile', mana: 25, base: { speed: 8, duration: 3, bodyRadius: 0.25 }, burst: [harm(0.7), kin(0.3)], radius: 4 },
+  orb: { kind: 'projectile', mana: 30, base: { speed: 6, duration: 4, bodyRadius: 0.4 }, physics: { gravity: 0 }, burst: [kin(0.5), ch(W('electricity'), 0.5)], radius: 2 },
+  arrow: { kind: 'projectile', mana: 10, base: { speed: 30, duration: 2, bodyRadius: 0.05 }, burst: [kin(0.8), harm(0.2)], radius: 0.4 },
+  bubble: { kind: 'projectile', mana: 6, base: { speed: 15, duration: 3, bodyRadius: 0.1 }, physics: { gravity: 0.2, bounces: 6, restitution: 0.85 }, burst: [kin()], burstWhen: 'contact', radius: 0.5 },
+  lance: { kind: 'projectile', mana: 30, base: { speed: 60, duration: 1, bodyRadius: 0.05 }, physics: { gravity: 0, pierce: 3 }, burst: [harm(0.6), kin(0.4)], burstWhen: 'contact', radius: 0.5 },
+  disc: { kind: 'projectile', mana: 12, base: { speed: 20, duration: 2.5, bodyRadius: 0.15 }, physics: { gravity: 0 }, burst: [harm(0.7), kin(0.3)], burstWhen: 'contact', radius: 0.5 },
+  pollen: { kind: 'projectile', mana: 8, base: { speed: 6, duration: 5, bodyRadius: 0.05 }, physics: { gravity: 0, homing: 2 }, burst: [ch(W('poison'), 1)], radius: 0.5 },
+  'black-hole': { kind: 'projectile', mana: 180, base: { speed: 3, duration: 4, bodyRadius: 0.5 }, physics: { gravity: 0 }, burst: [harm()], radius: 2, trail: [harm(0.6), ch(P('kinetic'), 0.4)] },
+  'spark-trigger': { kind: 'projectile', mana: 10, base: { speed: 40, duration: 1.2, bodyRadius: 0.05 }, physics: { gravity: 0.05 }, burst: [kin(0.7), harm(0.3)], radius: 0.6, trigger: 'contact' },
+  'spark-double-trigger': { kind: 'projectile', mana: 15, base: { speed: 40, duration: 1.2, bodyRadius: 0.05 }, physics: { gravity: 0.05 }, burst: [kin()], radius: 0.6, trigger: 'contact', payloadDraws: 2 },
+  'spark-timer': { kind: 'projectile', mana: 10, base: { speed: 40, duration: 1.2, bodyRadius: 0.05 }, physics: { gravity: 0.05 }, burst: [kin(0.7), harm(0.3)], radius: 0.6, trigger: 'timer' },
+  'spark-expiry': { kind: 'projectile', mana: 10, base: { speed: 40, duration: 0.6, bodyRadius: 0.05 }, physics: { gravity: 0.05 }, burst: [kin(0.7), harm(0.3)], radius: 0.6, trigger: 'expire' },
   // modifiers
-  bounce: { kind: 'modifier', mana: 0, apply: (s) => ((s.carrier.bounces = (s.carrier.bounces ?? 0) + 10), (s.carrier.restitution = 0.9)) },
-  'remove-bounce': { kind: 'modifier', mana: 0, apply: (s) => (s.carrier.bounces = 0) },
+  bounce: { kind: 'modifier', mana: 0, apply: (s) => ((s.physics.bounces = (s.physics.bounces ?? 0) + 10), (s.physics.restitution = 0.9)) },
+  'remove-bounce': { kind: 'modifier', mana: 0, apply: (s) => (s.physics.bounces = 0) },
   'explosive-bounce': { kind: 'modifier', mana: 25, apply: (s) => s.extra.push(emit({ when: 'contact', share: 0.3, radius: 2, channels: [harm(0.6), kin(0.4)] })) },
-  pierce: { kind: 'modifier', mana: 75, apply: (s) => (s.carrier.pierce = (s.carrier.pierce ?? 0) + 5) },
-  homing: { kind: 'modifier', mana: 70, apply: (s) => Object.assign(s.carrier, { steer: 3, seek: P('creature'), range: 15 }) },
-  boomerang: { kind: 'modifier', mana: 10, apply: (s) => Object.assign(s.carrier, { steer: 5, seek: null, range: 100 }) },
+  pierce: { kind: 'modifier', mana: 75, apply: (s) => (s.physics.pierce = (s.physics.pierce ?? 0) + 5) },
+  homing: { kind: 'modifier', mana: 70, apply: (s) => (s.physics.homing = 3) },
+  boomerang: { kind: 'modifier', mana: 10, apply: (s) => (s.physics.recall = 5) },
   'speed-up': { kind: 'modifier', mana: 3, apply: (s) => (s.speed *= 1.75) },
   'heavy-shot': { kind: 'modifier', mana: 7, apply: (s) => ((s.speed *= 0.5), (s.damage *= 1.6)) },
   'light-shot': { kind: 'modifier', mana: 5, apply: (s) => ((s.speed *= 1.6), (s.damage *= 0.6)) },
   'increase-lifetime': { kind: 'modifier', mana: 40, apply: (s) => (s.duration *= 2) },
   'reduce-lifetime': { kind: 'modifier', mana: 10, apply: (s) => (s.duration *= 0.5) },
-  accelerate: { kind: 'modifier', mana: 20, apply: (s) => (s.carrier.accel = (s.carrier.accel ?? 0) + 1.5) },
-  decelerate: { kind: 'modifier', mana: 10, apply: (s) => (s.carrier.accel = (s.carrier.accel ?? 0) - 1.5) },
-  'anti-gravity': { kind: 'modifier', mana: 15, apply: (s) => (s.carrier.gravityScale = -0.6) },
-  gravity: { kind: 'modifier', mana: 15, apply: (s) => (s.carrier.gravityScale = 2) },
+  accelerate: { kind: 'modifier', mana: 20, apply: (s) => (s.physics.thrust = (s.physics.thrust ?? 0) + 1.5) },
+  decelerate: { kind: 'modifier', mana: 10, apply: (s) => (s.physics.thrust = (s.physics.thrust ?? 0) - 1.5) },
+  'anti-gravity': { kind: 'modifier', mana: 15, apply: (s) => (s.physics.gravity = -0.6) },
+  gravity: { kind: 'modifier', mana: 15, apply: (s) => (s.physics.gravity = 2) },
   'fire-trail': { kind: 'modifier', mana: 10, apply: (s) => s.extra.push(emit({ when: 'start', share: 0.1, duration: 1, radius: 0.5, channels: [heat()] })) },
   'water-trail': { kind: 'modifier', mana: 10, apply: (s) => s.extra.push(emit({ when: 'start', share: 0.1, duration: 1, radius: 0.5, channels: [ch(P('liquid'), 1)] })) },
   'poison-trail': { kind: 'modifier', mana: 10, apply: (s) => s.extra.push(emit({ when: 'start', share: 0.1, duration: 1, radius: 0.5, channels: [ch(W('poison'), 1)] })) },
@@ -165,7 +181,7 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
   let pos = 0;
   const draw = (): string | null => (pos < deck.length ? deck[pos++]! : null);
 
-  const freshShot = (): Shot => ({ speed: 1, duration: 1, damage: 1, carrier: {}, modifiers: [], extra: [], addTrigger: null, mana: 0 });
+  const freshShot = (): Shot => ({ speed: 1, duration: 1, damage: 1, physics: {}, modifiers: [], extra: [], addTrigger: null, mana: 0 });
 
   /** Draw one unit: modifiers accumulate until a projectile or static card resolves them. */
   const unit = (shot: Shot, depth = 0): Unit[] => {
@@ -197,7 +213,7 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
         const out: Unit[] = [];
         const yaws = card.yaws ?? [];
         const draws = card.yaws && card.draws === 1 ? 1 : card.draws;
-        for (let k = 0; k < draws; k++) out.push(...unit({ ...shot, carrier: { ...shot.carrier }, modifiers: [...shot.modifiers], extra: [...shot.extra] }, depth + 1));
+        for (let k = 0; k < draws; k++) out.push(...unit({ ...shot, physics: { ...shot.physics }, modifiers: [...shot.modifiers], extra: [...shot.extra] }, depth + 1));
         // Formations repeat what was drawn at fixed yaws; scatter casts aim each draw differently.
         if (card.yaws && card.draws === 1 && out[0]) {
           const first = out[0];
@@ -230,12 +246,13 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
     if (card.trail) children.push(emit({ when: 'start', share: 0.1, duration: (card.base.duration ?? 1) * shot.duration, radius: 0.6, channels: card.trail }));
     children.push(emit({ when: card.burstWhen ?? 'end', share: 0.5, radius: card.radius ?? 1, falloff: 1, dir: [1, 0, 0], channels: card.burst }));
     children.push(...shot.extra);
+    const physics = { ...card.physics, ...shot.physics };
+    const moves = { modifiers: [...physicsChannels(physics), ...shot.modifiers], perContact: 1 / (1 + (physics.bounces ?? 0) + (physics.pierce ?? 0)) };
     const node = carrier({
       ...card.base,
-      ...shot.carrier,
+      ...moves,
       speed: Math.min(300, (card.base.speed ?? 10) * shot.speed),
       duration: Math.min(60, (card.base.duration ?? 1) * shot.duration),
-      modifiers: shot.modifiers.slice(0, 3),
       children: [],
     });
     const trigger = card.trigger ?? shot.addTrigger;
@@ -249,7 +266,7 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
       const when: When = trigger === 'contact' ? 'contact' : trigger === 'expire' ? 'expire' : 'end';
       if (trigger === 'timer') {
         const timer = Math.min(node.duration, 0.5);
-        children.push(carrier({ ...card.base, ...shot.carrier, when: 'expire', share: 0.2, speed: node.speed, duration: Math.max(0.05, node.duration - timer), children: [emit({ when: 'end', radius: card.radius ?? 1, channels: card.burst })] }));
+        children.push(carrier({ ...card.base, ...moves, when: 'expire', share: 0.2, speed: node.speed, duration: Math.max(0.05, node.duration - timer), children: [emit({ when: 'end', radius: card.radius ?? 1, channels: card.burst })] }));
         node.duration = timer;
       }
       // One relay port feeds every payload spell of this trigger (the magic links it to each of them).
@@ -298,6 +315,22 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
   // A compiler emits strictly valid magic, so it pins the lexicons it compiled against.
   const m = pin(magic('demo.wand', kept.map((o) => spell(o.unit.node)), kept.map((o) => o.entry / total), links), registry());
   return { magic: m, dropped, mana: total };
+}
+
+/**
+ * A shot's physics as carrier-modifier channels (at most a carrier's six, by projection), in a fixed
+ * order. Defaults ask for nothing.
+ */
+function physicsChannels(p: Physics): Channel[] {
+  const out: Channel[] = [];
+  if (p.gravity !== undefined && p.gravity !== 1) out.push(motion.gravity(p.gravity));
+  if (p.thrust) out.push(motion.thrust(p.thrust));
+  if (p.bounces) out.push(motion.bounce(p.bounces));
+  if (p.bounces && p.restitution !== undefined && p.restitution !== 1) out.push(motion.restitution(p.restitution));
+  if (p.pierce) out.push(motion.pierce(p.pierce));
+  if (p.homing) out.push(motion.homing(p.homing));
+  if (p.recall) out.push(motion.recall(p.recall));
+  return out;
 }
 
 function withYaw(u: Unit, yaw: number): Unit {

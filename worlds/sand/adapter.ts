@@ -1,6 +1,8 @@
 /** Thin OGMR adapter for the falling-sand + heat-field world. */
-import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
-import type { Adapter, Delivery, Hit, ModifierApplication, Region, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
+import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import { norm, sub, type Vec3 } from '../../src/util/vec.ts';
 import { AIR, CAPACITY, CELL, MASS, SAND, STEAM, STONE, WATER, type SandWorld } from './world.ts';
 
@@ -9,10 +11,13 @@ const MATTER: Record<string, number> = { [P('solid')]: STONE, [P('liquid')]: WAT
 const MAX_PARTICLES = 4000;
 
 export class SandAdapter implements Adapter {
+  readonly carriers: PhysicalCarriers;
   private readonly world: SandWorld;
   private nextZone = 1;
   constructor(world: SandWorld) {
     this.world = world;
+    // Carriers move with the root lexicon's kit (gravity, thrust, bounce, pierce, homing, ...).
+    this.carriers = new PhysicalCarriers({ dims: 2, gravity: [0, -9.81, 0], probe: (a, b, r) => this.probe(a, b, r) });
   }
 
   capabilities(): WorldCapabilities {
@@ -25,6 +30,8 @@ export class SandAdapter implements Adapter {
         { concept: P('gravity'), fidelity: 'native' },
       ],
       senses: [P('heat'), P('kinetic')],
+      carrierModifiers: this.carriers.concepts,
+      shapes: PHYSICAL_SHAPES,
     };
   }
 
@@ -40,7 +47,7 @@ export class SandAdapter implements Adapter {
       for (let x = x0; x <= x1; x++) {
         const i = this.world.idx(x, y);
         if (!accept(this.world.mat[i]!)) continue;
-        const d = regionDistance(r, [(x + 0.5) * CELL, (y + 0.5) * CELL, 0], CELL * 0.5);
+        const d = shapeDistance(r, [(x + 0.5) * CELL, (y + 0.5) * CELL, 0], CELL * 0.5);
         if (d >= 0) out.push({ i, x, y, w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) });
       }
     return out;
@@ -116,7 +123,7 @@ export class SandAdapter implements Adapter {
     if (q.concept === P('heat')) return this.cells(q.region, 0, () => true).reduce((s, c) => s + W.temp[c.i]! * CAPACITY[W.mat[c.i]!]!, 0);
     if (q.concept === P('kinetic'))
       return W.particles.reduce((s, p) => {
-        const inside = regionDistance(q.region, [p.x * CELL, p.y * CELL, 0]) >= 0;
+        const inside = shapeDistance(q.region, [p.x * CELL, p.y * CELL, 0]) >= 0;
         return inside ? s + 0.5 * MASS[p.mat]! * ((p.vx * CELL) ** 2 + (p.vy * CELL) ** 2) : s;
       }, 0);
     return 0;
@@ -152,5 +159,17 @@ export class SandAdapter implements Adapter {
   revokeModifier(h: number): void {
     const i = this.world.zones.findIndex((z) => z.id === h);
     if (i >= 0) this.world.zones.splice(i, 1);
+  }
+
+  launchCarrier(l: CarrierLaunch): CarrierHandle | null {
+    return this.carriers.launch(l);
+  }
+
+  trackCarrier(h: CarrierHandle): CarrierState | null {
+    return this.carriers.track(h);
+  }
+
+  releaseCarrier(h: CarrierHandle): void {
+    this.carriers.release(h);
   }
 }

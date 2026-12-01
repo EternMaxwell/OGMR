@@ -16,6 +16,7 @@ import { converge, firebolt, frostNova, phased, physicalSet, voxelBlast, ward } 
 import { carrier, ch, emit, relay, spell } from '../src/format/build.ts';
 import { allScenes, sandScene } from '../worlds/scenes.ts';
 import { runSafely } from './helpers.ts';
+import { motion } from '../lexicons/physical-carriers.ts';
 
 const reg = makeRegistry();
 const space = new ConceptSpace(reg, 'ogmr.physical');
@@ -199,22 +200,24 @@ describe('token codec: one spell', () => {
   });
 });
 
-describe('codecs carry every carrier feature', () => {
+describe('codecs carry every carrier feature, carrier modifiers and region shapes', () => {
   const P = (n: string) => `ogmr.physical:${n}`;
+  // Motion is carrier modifiers (at most CARRIER_MODIFIERS of them); a region may name a shape.
   const rich = spell(
     carrier({
-      speed: 25, duration: 2.5, gravityScale: -0.5, bounces: 2, restitution: 0.7, pierce: 1, accel: 0.8, steer: 2, range: 15, seek: P('creature'), fan: 0.5,
-      modifiers: [ch(P('drag'), 0.2, 0.4)],
+      speed: 25, duration: 2.5, fan: 0.5, perContact: 1 / (1 + 2 + 1),
+      modifiers: [motion.gravity(-0.5), motion.thrust(0.8), motion.bounce(2), motion.restitution(0.7), motion.pierce(1), ch(P('drag'), 0.2, 0.4)],
       children: [
-        emit({ when: 'contact', share: 0.3, radius: 1.5, channels: [ch(P('kinetic'), 1)] }),
+        emit({ when: 'contact', share: 0.3, radius: 1.5, shape: { concept: P('wall'), args: { thickness: 1.2 } }, channels: [ch(P('kinetic'), 1)] }),
         emit({ when: 'expire', share: 0.3, duration: 1, radius: 1, growth: 3, channels: [ch(P('heat'), 1)] }),
-        carrier({ when: 'end', share: 0.3, speed: 10, duration: 1, steer: -1, seek: null, children: [emit({ when: 'start', channels: [ch(P('heat'), 1)] })] }),
+        carrier({ when: 'end', share: 0.3, speed: 10, duration: 1, modifiers: [motion.recall(-1)], children: [emit({ when: 'start', shape: { concept: P('shell'), args: { width: 0.5 } }, channels: [ch(P('heat'), 1)] })] }),
       ],
     }),
   );
 
-  it('tensor round trip reproduces contact/expire timing, bounce, pierce, steering, fan, modifiers and growth', () => {
+  it('tensor round trip reproduces contact/expire timing, perContact, fan, modifiers, shapes and growth', () => {
     const c = canonicalizeSpell(rich, reg, 'ogmr.physical');
+    assert.equal((c.root as Extract<SpellNode, { role: 'carrier' }>).modifiers.length, 6, 'six carrier modifiers fit');
     assert.equal(approx(codec.decode(codec.encode(c, 'ogmr.physical'), 'ogmr.physical'), c, 5e-3), null);
   });
 
@@ -225,7 +228,11 @@ describe('codecs carry every carrier feature', () => {
     assert.deepEqual(toks.encode(d, 'ogmr.physical'), t);
     assert.equal(signature(d), signature(c));
     const root = d.root as Extract<SpellNode, { role: 'carrier' }>;
-    assert.deepEqual([root.seek, root.modifiers.map((m) => m.concept), root.children.map((k) => k.when)], [P('creature'), [P('drag')], ['contact', 'expire', 'end']]); // emits sort before the carrier
+    assert.deepEqual(root.modifiers.map((m) => m.concept), ['bounce', 'drag', 'gravity', 'pierce', 'restitution', 'thrust'].map(P));
+    assert.deepEqual(root.children.map((k) => k.when), ['contact', 'expire', 'end']); // emits sort before the carrier
+    const wall = root.children[0] as Extract<SpellNode, { role: 'emit' }>;
+    assert.equal(wall.shape?.concept, P('wall'));
+    assert.ok(Math.abs(wall.shape!.args.thickness! - 1.2) < 0.03, 'shape arguments survive quantisation');
   });
 });
 

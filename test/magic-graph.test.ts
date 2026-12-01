@@ -20,11 +20,12 @@ import { makeRegistry } from '../fixtures/lexicons.ts';
 import { firebolt, ward } from '../fixtures/spells.ts';
 import { allScenes } from '../worlds/scenes.ts';
 import { runSafely } from './helpers.ts';
+import { motion } from '../lexicons/physical-carriers.ts';
 
 const reg = makeRegistry();
 const P = (n: string) => `ogmr.physical:${n}`;
 /** A short hop that passes everything on at its end, through port 0. */
-const hop = () => spell(carrier({ speed: 4, duration: 0.05, gravityScale: 0, children: [relay([], { when: 'end', port: 0 })] }));
+const hop = () => spell(carrier({ speed: 4, duration: 0.05, children: [relay([], { when: 'end', port: 0 })], modifiers: [motion.gravity(0)] }));
 const burst = (concept = 'kinetic') => spell(emit({ radius: 1, channels: [ch(P(concept), 1)] }));
 
 function perform(m: unknown, seconds = 30, budget = 1000) {

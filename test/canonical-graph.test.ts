@@ -16,11 +16,12 @@ import { canonicalJson } from '../src/util/hash.ts';
 import { Rng } from '../src/util/prng.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { SHAPES } from '../bench/scale.ts';
+import { motion } from '../lexicons/physical-carriers.ts';
 
 const reg = makeRegistry();
 const LEX = 'ogmr.physical';
 const P = (n: string) => `${LEX}:${n}`;
-const hop = (ports = 1, when: 'start' | 'end' = 'end'): Spell => spell(carrier({ speed: 4, duration: 0.05, gravityScale: 0, children: Array.from({ length: ports }, () => relay([], { when, share: 1 / ports })) }));
+const hop = (ports = 1, when: 'start' | 'end' = 'end'): Spell => spell(carrier({ speed: 4, duration: 0.05, children: Array.from({ length: ports }, () => relay([], { when, share: 1 / ports })), modifiers: [motion.gravity(0)] }));
 const burst = (concept = 'kinetic', join: 'each' | 'all' = 'each'): Spell => spell(emit({ radius: 1, channels: [ch(P(concept), 1)] }), { join, window: 1 });
 const twins = (): Spell => spell(carrier({ speed: 4, duration: 0.05, children: [carrier({ speed: 2, duration: 0.05, children: [relay([], { when: 'end' })] }), carrier({ speed: 2, duration: 0.05, children: [relay([], { when: 'end' })] })] }));
 /** Few kinds of spell, so random graphs are full of identical spells and identical relays. */

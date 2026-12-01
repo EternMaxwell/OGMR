@@ -18,7 +18,7 @@ export interface NodeInfo {
   radius?: number;
   coneCos?: number;
   duration?: number;
-  /** Channel concepts with signed weights (emit, modify), or the sensor / seek concept. */
+  /** Channel concepts with signed weights (emit, modify), the sensor (react), or the carrier modifiers with their strengths. */
   concepts?: Array<[string, number]>;
   trigger?: string;
   /** Carriers and reacts: the concept their descendants deliver most of (for colouring a trail). */
@@ -75,7 +75,7 @@ export function nodeInfo(n: SpellNode): NodeInfo {
     case 'react':
       return { ...base, radius: n.radius, coneCos: n.coneCos, duration: n.duration, trigger: n.trigger, concepts: n.sensor ? [[n.sensor, 1]] : [], payload: top(n) };
     case 'carrier':
-      return { ...base, radius: n.bodyRadius, duration: n.duration, concepts: n.seek ? [[n.seek, n.steer]] : [], payload: top(n) };
+      return { ...base, radius: n.bodyRadius, duration: n.duration, concepts: n.modifiers.map((c) => [c.concept, c.value]), payload: top(n) };
     default:
       return base;
   }

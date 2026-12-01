@@ -1,6 +1,8 @@
 /** Thin OGMR adapter for the RPG grid world. */
-import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
-import type { Adapter, Delivery, Hit, LocateQuery, ModifierApplication, Region, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
+import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import { norm, sub, type Vec3 } from '../../src/util/vec.ts';
 import { clamp } from '../../src/util/math.ts';
 import { TILE, type Entity, type RpgWorld } from './world.ts';
@@ -10,11 +12,14 @@ const P = (n: string): string => `ogmr.physical:${n}`;
 const J_PER_HP = 100;
 
 export class RpgAdapter implements Adapter {
+  readonly carriers: PhysicalCarriers;
   private readonly world: RpgWorld;
   private readonly mods = new Map<number, Entity[]>();
   private nextHandle = 1;
   constructor(world: RpgWorld) {
     this.world = world;
+    // Carriers move with the root lexicon's kit (gravity, thrust, bounce, pierce, homing, ...).
+    this.carriers = new PhysicalCarriers({ dims: 2, gravity: [0, 0, 0], probe: (a, b, r, src, ig) => this.probe(a, b, r, src, ig), locate: (q) => this.locate(q) });
   }
 
   capabilities(): WorldCapabilities {
@@ -28,6 +33,8 @@ export class RpgAdapter implements Adapter {
         { concept: P('liquid'), fidelity: 'approx' },
       ],
       senses: [P('kinetic'), F('burn'), F('vigor'), P('creature'), P('liquid')],
+      carrierModifiers: this.carriers.concepts,
+      shapes: PHYSICAL_SHAPES,
     };
   }
 
@@ -37,7 +44,7 @@ export class RpgAdapter implements Adapter {
 
   private targets(r: Region, falloff: number): Array<{ e: Entity; w: number }> {
     return this.world.alive().flatMap((e) => {
-      const d = regionDistance(r, this.pos(e), e.radius * TILE);
+      const d = shapeDistance(r, this.pos(e), e.radius * TILE);
       return d < 0 ? [] : [{ e, w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) }];
     });
   }
@@ -90,7 +97,7 @@ deliver(d: Delivery): Receipt {    if (d.concept === P('creature')) return this.
     for (const [k, hp] of this.world.walls) {
       if (hp <= 0) continue;
       const [x, y] = k.split(',').map(Number) as [number, number];
-      if (regionDistance(r, [(x + 0.5) * TILE, (y + 0.5) * TILE, 0], TILE * 0.5) >= 0) hits.push(k);
+      if (shapeDistance(r, [(x + 0.5) * TILE, (y + 0.5) * TILE, 0], TILE * 0.5) >= 0) hits.push(k);
     }
     if (!hits.length) return 0;
     const each = joules / hits.length / J_PER_HP;
@@ -156,7 +163,7 @@ deliver(d: Delivery): Receipt {    if (d.concept === P('creature')) return this.
     for (const e of this.world.alive()) {
       if (e.id === q.source || (self && e.team === self.team) || ignore.includes(e.id) || !want(e)) continue;
       const p = this.pos(e);
-      const d = regionDistance(q.region, p, e.radius * TILE);
+      const d = shapeDistance(q.region, p, e.radius * TILE);
       if (d >= 0 && (!best || d < best.d)) best = { d, p };
     }
     return best?.p ?? null;
@@ -174,5 +181,17 @@ deliver(d: Delivery): Receipt {    if (d.concept === P('creature')) return this.
   revokeModifier(h: number): void {
     for (const e of this.mods.get(h) ?? []) e.haste.delete(h);
     this.mods.delete(h);
+  }
+
+  launchCarrier(l: CarrierLaunch): CarrierHandle | null {
+    return this.carriers.launch(l);
+  }
+
+  trackCarrier(h: CarrierHandle): CarrierState | null {
+    return this.carriers.track(h);
+  }
+
+  releaseCarrier(h: CarrierHandle): void {
+    this.carriers.release(h);
   }
 }

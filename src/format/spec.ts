@@ -1,15 +1,15 @@
 /**
- * OGMR spec constants (format ogmr/0.3). Changing anything here is a spec-version change:
- * shapes, ranges and gates are shared by the Performer, the canonicaliser and every codec.
+ * OGMR spec constants. Changing anything here is a spec-version change: tree shapes, ranges and
+ * gates are shared by the Performer, the canonicaliser and every codec.
  */
 import { clamp, finiteOr } from '../util/math.ts';
 
-export const FORMAT = 'ogmr/0.6' as const;
-export const LEXICON_FORMAT = 'ogmr-lexicon/0.4' as const;
+export const FORMAT = 'ogmr/0.7' as const;
+export const LEXICON_FORMAT = 'ogmr-lexicon/0.5' as const;
 export const BRIDGE_FORMAT = 'ogmr-bridge/0.1' as const;
 /** Codec layouts. A tensor or token stream is meaningful only with its codec version and root lexicon (id + hash). */
-export const TENSOR_FORMAT = 'ogmr-tensor/0.6' as const;
-export const TOKEN_FORMAT = 'ogmr-tokens/0.5' as const;
+export const TENSOR_FORMAT = 'ogmr-tensor/0.7' as const;
+export const TOKEN_FORMAT = 'ogmr-tokens/0.6' as const;
 
 /**
  * Spell tree shape: complete BRANCHING-ary tree with SPELL_DEPTH levels. These bounds are the SPELL's:
@@ -20,6 +20,14 @@ export const BRANCHING = 4;
 export const SLOTS = (BRANCHING ** SPELL_DEPTH - 1) / (BRANCHING - 1); // 21
 /** Concept channels per emit/modify node. */
 export const CHANNELS = 3;
+/**
+ * Carrier modifiers per carrier node. Motion is physics a carrier asks of the world through modifier
+ * concepts (gravity, thrust, bounce, pierce, homing, ...), so a carrier has more of them than a
+ * node has channels.
+ */
+export const CARRIER_MODIFIERS = 6;
+/** Parameters a shape concept may declare (the codecs give every region this many argument slots). */
+export const SHAPE_PARAMS = 3;
 
 /** Probability margin (top1 - top2) at which a discrete choice carries full energy. */
 export const GATE_MARGIN = 0.5;
@@ -114,13 +122,8 @@ export const RANGES = {
   pitch: R(-Math.PI / 2, Math.PI / 2, 0),
   spread: R(0, Math.PI, 0),
   count: R(1, 64, 1, true),
-  gravityScale: R(-2, 2, 1),
-  bounces: R(0, 16, 0),
-  restitution: R(0, 1, 1),
-  pierce: R(0, 16, 0),
-  accel: R(-5, 5, 0),
-  steer: R(-6, 6, 0),
-  range: R(0.5, 100, 10, true),
+  /** Fraction of a carrier's contact children fired at each contact the world reports. */
+  perContact: R(0.01, 1, 1, true),
   growth: R(0.1, 10, 1, true),
   /** 3D spread shape: 0 = a cone around the aim, 1 = a flat fan about the frame normal. */
   fan: R(0, 1, 0),

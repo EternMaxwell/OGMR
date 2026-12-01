@@ -27,10 +27,11 @@ function pruneNode(n: SpellNode, livePort: (port: number) => boolean): SpellNode
       return channels.length && n.duration >= INSTANT ? { ...n, channels } : null;
     }
     case 'carrier': {
-      // A carrier lives on through its children or its carrier modifiers.
+      // A carrier lives on through its children. Its carrier modifiers ask for how it travels, which
+      // matters only for what it carries.
       const children = n.children.map((c) => pruneNode(c, livePort)).filter((c): c is SpellNode => c !== null);
       const modifiers = n.modifiers.filter((c) => c.weight >= PRUNE_EPS && Math.abs(c.value) >= PRUNE_EPS);
-      return children.length || modifiers.length ? { ...n, children, modifiers } : null;
+      return children.length ? { ...n, children, modifiers } : null;
     }
     case 'react': {
       if (n.trigger === 'sense' && n.sensor === null) return null;

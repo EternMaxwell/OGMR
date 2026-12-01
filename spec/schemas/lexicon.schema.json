@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ogmr:schema:lexicon:0.3",
-  "title": "OGMR lexicon (ogmr-lexicon/0.4)",
+  "$id": "urn:ogmr:schema:lexicon:0.5",
+  "title": "OGMR lexicon (ogmr-lexicon/0.5)",
   "description": "Structure of a lexicon. A lexicon that matches this schema must still pass the declaration rules R1-R10 and M1-M8 of the specification (visibility, kind compatibility, budget sums, acyclicity, macro rules), which need the registry of ancestors and cannot be expressed here.",
   "type": "object",
   "required": ["format", "id", "version", "concepts"],
   "additionalProperties": false,
   "properties": {
-    "format": { "const": "ogmr-lexicon/0.4" },
+    "format": { "const": "ogmr-lexicon/0.5" },
     "id": { "$ref": "#/$defs/lexId" },
     "version": { "type": "string", "minLength": 1 },
     "extends": { "type": "array", "items": { "$ref": "#/$defs/lexId" }, "uniqueItems": true },
@@ -58,7 +58,7 @@
       }
     },
     "concept": {
-      "oneOf": [{ "$ref": "#/$defs/quantity" }, { "$ref": "#/$defs/modifier" }, { "$ref": "#/$defs/substance" }, { "$ref": "#/$defs/predicate" }]
+      "oneOf": [{ "$ref": "#/$defs/quantity" }, { "$ref": "#/$defs/modifier" }, { "$ref": "#/$defs/substance" }, { "$ref": "#/$defs/predicate" }, { "$ref": "#/$defs/shape" }]
     },
     "quantity": {
       "type": "object",
@@ -111,7 +111,7 @@
         "refines": { "$ref": "#/$defs/refines" },
         "degrade": { "$ref": "#/$defs/degrade" },
         "measure": { "enum": ["mass", "volume", "count"] },
-        "phase": { "enum": ["solid", "liquid", "gas", "granular", "plasma", "entity"] },
+        "phase": { "description": "A label for worlds; the lexicon chooses it.", "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
         "cost": { "type": "number", "exclusiveMinimum": 0 }
       }
     },
@@ -126,6 +126,28 @@
         "of": { "$ref": "#/$defs/ref" },
         "threshold": { "type": "number" },
         "above": { "type": "boolean" }
+      }
+    },
+    "shape": {
+      "description": "A region shape, realised by worlds. It carries no energy: no cost, no relations.",
+      "type": "object",
+      "required": ["kind", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "shape" },
+        "name": { "$ref": "#/$defs/name" },
+        "doc": { "type": "string" },
+        "params": {
+          "type": "object",
+          "maxProperties": 3,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_-]*$" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["min", "max", "default"],
+            "additionalProperties": false,
+            "properties": { "min": { "type": "number" }, "max": { "type": "number" }, "default": { "type": "number" }, "doc": { "type": "string" } }
+          }
+        }
       }
     },
     "macro": {
@@ -205,16 +227,15 @@
         "spread": { "$ref": "#/$defs/num" },
         "fan": { "$ref": "#/$defs/num" },
         "count": { "$ref": "#/$defs/num" },
-        "gravityScale": { "$ref": "#/$defs/num" },
         "bodyRadius": { "$ref": "#/$defs/num" },
+        "perContact": { "$ref": "#/$defs/num" },
         "growth": { "$ref": "#/$defs/num" },
-        "bounces": { "$ref": "#/$defs/num" },
-        "restitution": { "$ref": "#/$defs/num" },
-        "pierce": { "$ref": "#/$defs/num" },
-        "accel": { "$ref": "#/$defs/num" },
-        "steer": { "$ref": "#/$defs/num" },
-        "range": { "$ref": "#/$defs/num" },
-        "seek": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/conceptSlot" }] },
+        "shape": {
+          "type": "object",
+          "required": ["concept"],
+          "additionalProperties": false,
+          "properties": { "concept": { "$ref": "#/$defs/ref" }, "args": { "type": "object", "additionalProperties": { "$ref": "#/$defs/num" } } }
+        },
         "modifiers": { "$ref": "#/$defs/templateChannels" },
         "trigger": { "enum": ["periodic", "sense"] },
         "sensor": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/conceptSlot" }] },

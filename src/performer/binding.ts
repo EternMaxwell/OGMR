@@ -20,7 +20,10 @@ export class BindingPlan {
   readonly delivery = new Map<ConceptRef, Resolution>();
   readonly sensing = new Map<ConceptRef, SenseRoute | null>();
   readonly carrier = new Map<ConceptRef, Resolution>();
+  /** Region shapes the magic names, and whether the world lays them out (otherwise the sphere/cone stands in). */
+  readonly shapes = new Map<ConceptRef, boolean>();
   private readonly carrierGrounded: ConceptRef[];
+  private readonly shaped: ReadonlySet<ConceptRef>;
   private readonly reg: LexiconRegistry;
   private readonly grounded: ConceptRef[];
   private readonly sensed: ConceptRef[];
@@ -32,6 +35,14 @@ export class BindingPlan {
     this.sensed = caps.senses.filter((c) => reg.kindOf(c) === 'quantity' || reg.kindOf(c) === 'substance');
     this.gravity = caps.gravity.every(Number.isFinite) ? caps.gravity : [0, 0, 0];
     this.carrierGrounded = (caps.carrierModifiers ?? []).filter((c) => reg.kindOf(c) === 'modifier');
+    this.shaped = new Set((caps.shapes ?? []).filter((c) => reg.kindOf(c) === 'shape'));
+  }
+
+  /** Does the world lay this shape out? A shape is passed on exactly as named, or not at all. */
+  shapeKnown(concept: ConceptRef): boolean {
+    let k = this.shapes.get(concept);
+    if (k === undefined) this.shapes.set(concept, (k = this.shaped.has(concept)));
+    return k;
   }
 
   /** Carrier modifiers resolve against the world's carrier-modifier groundings (no emulation). */
@@ -63,10 +74,8 @@ export class BindingPlan {
     const visit = (n: SpellNode): void => {
       if (n.role === 'emit' || n.role === 'modify') n.channels.forEach((c) => this.route(c.concept));
       if (n.role === 'react' && n.sensor) this.senseRoute(n.sensor);
-      if (n.role === 'carrier') {
-        n.modifiers.forEach((c) => this.carrierRoute(c.concept));
-        if (n.seek) this.senseRoute(n.seek);
-      }
+      if (n.role !== 'carrier' && n.role !== 'relay' && n.shape) this.shapeKnown(n.shape.concept);
+      if (n.role === 'carrier') n.modifiers.forEach((c) => this.carrierRoute(c.concept));
       if (n.role === 'carrier' || n.role === 'react') n.children.forEach(visit);
     };
     m.spells.forEach((s) => s.root && visit(s.root));
@@ -86,6 +95,7 @@ export class BindingPlan {
   /** Human-readable degradation report. */
   report(): string[] {
     const lines = this.entries().map((e) => `${e.concept} -> ${e.mode}${e.targets.length ? ` [${e.targets.join(', ')}]` : ''} (eff ${e.efficiency.toFixed(3)})`);
+    for (const [c, k] of this.shapes) lines.push(`shape ${c} -> ${k ? 'native' : 'sphere'}`);
     for (const [c, s] of this.sensing) lines.push(`sense ${c} -> ${s ? s.terms.map((t) => `${t.target} ×${+t.factor.toFixed(4)}`).join(' + ') : 'insensible'}`);
     return lines;
   }

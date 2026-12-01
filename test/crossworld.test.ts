@@ -32,7 +32,7 @@ describe('the SAME firebolt payload on the SAME Performer across six worlds', ()
     const before = s.world.entities.filter((e) => e.name === 'goblin').map((e) => ({ x: e.x, hp: e.hp }));
     let maxBurn = 0;
     const { run } = runMagic(s, reg, firebolt, { onTick: () => (maxBurn = Math.max(maxBurn, ...s.world.entities.map((e) => e.burn))) });
-    const plan = Object.fromEntries(run.plan.entries().map((e) => [e.concept, e]));
+    const plan = Object.fromEntries(run.plan.entries().filter((e) => !e.use).map((e) => [e.concept, e]));
     assert.equal(plan[P('heat')]!.mode, 'descendant');
     assert.ok(plan[P('heat')]!.targets[0]!.includes(F('burn')));
     const goblins = s.world.entities.filter((e) => e.name === 'goblin');
@@ -73,7 +73,7 @@ describe('the SAME firebolt payload on the SAME Performer across six worlds', ()
   it('kinematic3d: only kinetic is grounded; heat and cohesion degrade to a reported dissipation', () => {
     const s = kinematicScene();
     const { run } = runMagic(s, reg, firebolt);
-    const plan = Object.fromEntries(run.plan.entries().map((e) => [e.concept, e.mode]));
+    const plan = Object.fromEntries(run.plan.entries().filter((e) => !e.use).map((e) => [e.concept, e.mode]));
     assert.deepEqual(plan, { [P('heat')]: 'dissipate', [P('kinetic')]: 'native', [P('cohesion')]: 'dissipate' });
     assert.ok((run.ledger.dissipated.get('unsupported') ?? 0) > 0);
     assert.ok(s.world.points.some((p) => Math.hypot(...p.vel) > 0.5 || p.pos[0] > 13.5), 'points shoved');
@@ -85,7 +85,7 @@ describe('a world grounded in another lexicon family (voxel), reached through a 
   it('voxel3d: physical magic arrives only through the physical -> voxel bridge and breaks blocks', () => {
     const s = voxelScene();
     const { run } = runMagic(s, reg, firebolt);
-    const modes = Object.fromEntries(run.plan.entries().map((e) => [e.concept, e.mode]));
+    const modes = Object.fromEntries(run.plan.entries().filter((e) => !e.use).map((e) => [e.concept, e.mode]));
     assert.deepEqual(modes, { [P('heat')]: 'bridge', [P('cohesion')]: 'bridge', [P('kinetic')]: 'bridge' });
     assert.ok(s.world.broken > 0, `blocks broken (${s.world.broken})`);
     assert.ok(s.world.alive().some((m) => m.hp < 200), 'mobs hurt');
@@ -95,7 +95,7 @@ describe('a world grounded in another lexicon family (voxel), reached through a 
 
   it('voxel3d: low gravity becomes the native lift modifier through the bridge (sign flipped)', () => {
     const { run } = runMagic(voxelScene(), reg, phased);
-    assert.equal(Object.fromEntries(run.plan.entries().map((e) => [e.concept, e.mode]))[P('gravity')], 'bridge');
+    assert.equal(Object.fromEntries(run.plan.entries().filter((e) => !e.use).map((e) => [e.concept, e.mode]))[P('gravity')], 'bridge');
     assert.ok((run.ledger.delivered.get(V('lift')) ?? 0) > 0);
   });
 });
@@ -106,7 +106,7 @@ describe('a real third-party engine (Rapier 3D) behind the same thin port', () =
     const crates = s.world.live().filter((b) => b.shape === 'box');
     const x0 = crates.map((b) => s.world.pos(b)[0]);
     const { run, events } = runMagic(s, reg, firebolt);
-    const plan = Object.fromEntries(run.plan.entries().map((e) => [e.concept, e.mode]));
+    const plan = Object.fromEntries(run.plan.entries().filter((e) => !e.use).map((e) => [e.concept, e.mode]));
     assert.deepEqual(plan, { [P('heat')]: 'dissipate', [P('kinetic')]: 'native', [P('cohesion')]: 'native' });
     const end = events.find((e) => e.type === 'carrier-end')!;
     assert.ok(Math.abs(end.pos![0] - 11.75) < 0.3, `contact at the wall face (x=${end.pos![0].toFixed(2)})`);
@@ -170,7 +170,7 @@ describe('other stress magics run everywhere with graceful degradation', () => {
     const s = rigidScene();
     let minTemp = 0;
     const { run } = runMagic(s, reg, frostNova, { onTick: () => (minTemp = Math.min(minTemp, ...s.world.live().map((b) => b.temp))) });
-    const plan = Object.fromEntries(run.plan.entries().map((e) => [e.concept, e]));
+    const plan = Object.fromEntries(run.plan.entries().filter((e) => !e.use).map((e) => [e.concept, e]));
     assert.equal(plan[F('frost')]!.mode, 'refines');
     assert.ok(plan[F('frost')]!.targets[0]!.startsWith('-'), 'negative heat');
     assert.equal(plan[F('fear')]!.mode, 'dissipate');
@@ -179,7 +179,7 @@ describe('other stress magics run everywhere with graceful degradation', () => {
 
   it('voxelBlast reaches root-family worlds only through the explicit bridge', () => {
     const { run } = runMagic(sandScene(), reg, voxelBlast);
-    const modes = run.plan.entries().map((e) => e.mode);
+    const modes = run.plan.entries().filter((e) => !e.use).map((e) => e.mode);
     assert.ok(modes.every((m) => m === 'bridge'), JSON.stringify(run.plan.report()));
     assert.ok(run.ledger.totalDelivered > 0);
   });

@@ -10,7 +10,7 @@ import type { FORMAT, LEXICON_FORMAT, BRIDGE_FORMAT, When } from './spec.ts';
 /** "lexiconId:conceptName". A label for storage; identity is the pinned lexicon hash. */
 export type ConceptRef = string;
 
-export const KINDS = ['quantity', 'modifier', 'substance', 'predicate'] as const;
+export const KINDS = ['quantity', 'modifier', 'substance', 'predicate', 'shape'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** Exponents over OGMR base dimensions: L length, T time, M mass, A abstract amount. */
@@ -84,7 +84,8 @@ export interface Emulation {
 export interface SubstanceDecl extends ConceptBase {
   kind: 'substance';
   measure: 'mass' | 'volume' | 'count';
-  phase: 'solid' | 'liquid' | 'gas' | 'granular' | 'plasma' | 'entity';
+  /** A label for worlds (solid, liquid, gas, plasma, entity, or whatever the lexicon's worlds know). */
+  phase: string;
   /** Essence per unit measure. */
   cost: number;
 }
@@ -98,8 +99,29 @@ export interface PredicateDecl {
   above: boolean;
 }
 
-export type ConceptDecl = QuantityDecl | ModifierDecl | SubstanceDecl | PredicateDecl;
-/** Concepts that carry energy (everything except predicates). */
+/** A numeric shape parameter, in the units the shape's doc gives. */
+export interface ShapeParam {
+  min: number;
+  max: number;
+  default: number;
+  doc?: string;
+}
+
+/**
+ * A region shape, realised by worlds. A region that names a shape keeps its sphere/cone (radius,
+ * coneCos) as the bounds a world lays the shape out in and as the fallback where the world does not
+ * know the shape; the Performer passes it on and never interprets it. Shapes carry no energy.
+ */
+export interface ShapeDecl {
+  kind: 'shape';
+  name: string;
+  doc?: string;
+  /** At most SHAPE_PARAMS parameters; their order is the declaration order. */
+  params?: Record<string, ShapeParam>;
+}
+
+export type ConceptDecl = QuantityDecl | ModifierDecl | SubstanceDecl | PredicateDecl | ShapeDecl;
+/** Concepts that carry energy (everything except predicates and shapes). */
 export type EnergeticDecl = QuantityDecl | ModifierDecl | SubstanceDecl;
 
 export interface Lexicon {
@@ -176,6 +198,12 @@ export interface Bridge {
 
 // ---- Spells and magic ----------------------------------------------------------------------
 
+/** A region's shape: a shape concept and its arguments (every declared parameter, in its range). */
+export interface ShapeUse {
+  concept: ConceptRef;
+  args: Record<string, number>;
+}
+
 /** One concept channel. `value` is the sign (+1/-1) for emit, the strength in [-1,1] for modify. */
 export interface Channel {
   concept: ConceptRef;
@@ -206,6 +234,7 @@ export interface EmitNode extends NodeBase {
   dir: [number, number, number];
   /** Ratio of the final to the initial radius over a continuous emission (1 = constant). */
   growth: number;
+  shape?: ShapeUse;
   channels: Channel[];
 }
 
@@ -214,9 +243,15 @@ export interface ModifyNode extends NodeBase {
   duration: number;
   radius: number;
   coneCos: number;
+  shape?: ShapeUse;
   channels: Channel[];
 }
 
+/**
+ * A carrier is a moving frame: it launches `count` instances and carries its children until it ends.
+ * How an instance moves and what a contact does to it (gravity, thrust, bounce, pierce, homing, ...)
+ * is physics, so it is the world's: carrier modifiers, concepts a lexicon declares, ask for it.
+ */
 export interface CarrierNode extends NodeBase {
   role: 'carrier';
   /** Lifetime in seconds. */
@@ -228,23 +263,10 @@ export interface CarrierNode extends NodeBase {
   /** In 3D, the spread's shape: 0 a cone around the aim, 1 a flat fan about the frame normal (2D: no effect). */
   fan: number;
   count: number;
-  gravityScale: number;
   bodyRadius: number;
-  /** Reflections off surfaces before a surface contact ends the carrier. */
-  bounces: number;
-  /** Fraction of speed kept by a reflection. */
-  restitution: number;
-  /** Bodies passed through before a body contact ends the carrier. */
-  pierce: number;
-  /** Speed growth rate per second: speed x exp(accel x dt). */
-  accel: number;
-  /** Turn rate in rad/s toward (positive) or away from (negative) the located `seek` target. */
-  steer: number;
-  /** Search radius for the steering target, in metres. */
-  range: number;
-  /** Concept the world locates for steering; null means the caster (the cast source). */
-  seek: ConceptRef | null;
-  /** Carrier modifiers: modifier concepts applied to the carrier itself (realised by native-carrier worlds). */
+  /** Fraction of the contact children's energy each reported contact fires (the rest waits for more). */
+  perContact: number;
+  /** Carrier modifiers: modifier concepts applied to the carrier itself (realised by worlds that move carriers). */
   modifiers: Channel[];
   children: SpellNode[];
 }
@@ -264,6 +286,7 @@ export interface ReactNode extends NodeBase {
   sweep: number;
   radius: number;
   coneCos: number;
+  shape?: ShapeUse;
   children: SpellNode[];
 }
 

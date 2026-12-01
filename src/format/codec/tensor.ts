@@ -10,9 +10,9 @@
 import { clamp, logit, sigmoid, smoothstep, softmax, topMargin } from '../../util/math.ts';
 import { canonicalizeSpell } from '../canonical.ts';
 import {
-  CHANNELS, GATE_MARGIN, RANGES, ROLES, SLOTS, WHENS, childSlot, fromUnit, hasChildSlots, toUnit, BRANCHING, type ParamName, type Role, type When,
+  CARRIER_MODIFIERS, CHANNELS, GATE_MARGIN, RANGES, ROLES, SHAPE_PARAMS, SLOTS, WHENS, childSlot, fromUnit, hasChildSlots, toUnit, BRANCHING, type ParamName, type Role, type When,
 } from '../spec.ts';
-import type { Channel, Spell, SpellNode } from '../types.ts';
+import type { Channel, ShapeUse, Spell, SpellNode } from '../types.ts';
 import type { ConceptSpace } from './descriptor.ts';
 
 const CONF = 3;
@@ -34,6 +34,7 @@ export interface DecodeOptions {
 }
 
 const lg = (w: number): number => (w > 1e-13 ? Math.log(w) : NEG);
+const finiteArg = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 /**
  * Parameters live in a stretched logit space: the unit interval maps onto [EDGE, 1 - EDGE] before the
  * logit, and decoding clamps back. The ends of a range (speed 0, onset 0, no bounces: most defaults)
@@ -41,8 +42,10 @@ const lg = (w: number): number => (w > 1e-13 ? Math.log(w) : NEG);
  * in value instead of staying pinned at the end, and they still decode exactly.
  */
 const EDGE = 0.01;
-const enc = (name: ParamName, v: number): number => logit(EDGE + (1 - 2 * EDGE) * toUnit(name, v));
-const dec = (name: ParamName, x: number): number => fromUnit(name, clamp((sigmoid(x) - EDGE) / (1 - 2 * EDGE), 0, 1));
+const encU = (u: number): number => logit(EDGE + (1 - 2 * EDGE) * clamp(u, 0, 1));
+const decU = (x: number): number => clamp((sigmoid(x) - EDGE) / (1 - 2 * EDGE), 0, 1);
+const enc = (name: ParamName, v: number): number => encU(toUnit(name, v));
+const dec = (name: ParamName, x: number): number => fromUnit(name, decU(x));
 
 export class TensorCodec {
   readonly space: ConceptSpace;
@@ -58,13 +61,13 @@ export class TensorCodec {
     this.f = {
       role: L.take(ROLES.length), share: L.take(), sink: L.take(), onset: L.take(), when: L.take(WHENS.length), duration: L.take(),
       radius: L.take(), coneCos: L.take(), falloff: L.take(), dir: L.take(3), speed: L.take(), yaw: L.take(), pitch: L.take(),
-      spread: L.take(), count: L.take(), gravityScale: L.take(), bodyRadius: L.take(), trigger: L.take(2), polarity: L.take(),
+      spread: L.take(), count: L.take(), bodyRadius: L.take(), trigger: L.take(2), polarity: L.take(),
       threshold: L.take(), cooldown: L.take(), perFire: L.take(), sensor: L.take(D),
       ch: Array.from({ length: CHANNELS }, () => ({ desc: L.take(D), weight: L.take(), value: L.take() })),
       chSink: L.take(),
-      growth: L.take(), bounces: L.take(), restitution: L.take(), pierce: L.take(), accel: L.take(), steer: L.take(), range: L.take(),
-      seek: L.take(D), seekOn: L.take(),
-      mods: Array.from({ length: CHANNELS }, () => ({ desc: L.take(D), weight: L.take(), value: L.take() })), modSink: L.take(),
+      growth: L.take(), perContact: L.take(),
+      shape: L.take(D), shapeOn: L.take(), shapeArgs: L.take(SHAPE_PARAMS),
+      mods: Array.from({ length: CARRIER_MODIFIERS }, () => ({ desc: L.take(D), weight: L.take(), value: L.take() })), modSink: L.take(),
       fan: L.take(), sweep: L.take(),
     };
     this.slotSize = L.size;
@@ -106,15 +109,26 @@ export class TensorCodec {
     const d = (name: ParamName, field: number): void => void (x[o + field] = enc(name, RANGES[name].def));
     d('onset', f.onset); d('duration', f.duration); d('radius', f.radius); d('coneCos', f.coneCos); d('falloff', f.falloff);
     for (let k = 0; k < 3; k++) d('dir', f.dir + k);
-    d('speed', f.speed); d('yaw', f.yaw); d('pitch', f.pitch); d('spread', f.spread); d('count', f.count); d('gravityScale', f.gravityScale);
+    d('speed', f.speed); d('yaw', f.yaw); d('pitch', f.pitch); d('spread', f.spread); d('count', f.count);
     d('bodyRadius', f.bodyRadius); d('threshold', f.threshold); d('cooldown', f.cooldown); d('perFire', f.perFire); d('growth', f.growth);
-    d('bounces', f.bounces); d('restitution', f.restitution); d('pierce', f.pierce); d('accel', f.accel); d('steer', f.steer); d('range', f.range);
-    d('fan', f.fan); d('sweep', f.sweep);
+    d('perContact', f.perContact); d('fan', f.fan); d('sweep', f.sweep);
+    // shapeArgs stay 0, the middle of every range: they matter only once a shape is on.
     WHENS.forEach((w, k) => (x[o + f.when + k] = w === 'start' ? CONF : -CONF));
     x[o + f.trigger] = CONF;
     x[o + f.trigger + 1] = -CONF;
     x[o + f.polarity] = SIGN;
-    x[o + f.seekOn] = -CONF;
+    x[o + f.shapeOn] = -CONF;
+  }
+
+  /** A region's shape: on or off, the shape concept's descriptor, and its arguments in unit space (declaration order). */
+  private encShape(x: Float64Array, o: number, s: ShapeUse | undefined): void {
+    const f = this.f;
+    x[o + f.shapeOn] = s ? CONF : -CONF;
+    if (!s) return;
+    x.set(this.space.descriptor(s.concept), o + f.shape);
+    const decl = this.space.reg.concept(s.concept)?.decl;
+    const ps = decl?.kind === 'shape' ? Object.entries(decl.params ?? {}) : [];
+    ps.slice(0, SHAPE_PARAMS).forEach(([k, p], i) => (x[o + f.shapeArgs + i] = encU((finiteArg(s.args[k], p.default) - p.min) / (p.max - p.min))));
   }
 
   private encNode(x: Float64Array, slot: number, n: SpellNode): void {
@@ -130,25 +144,25 @@ export class TensorCodec {
         p('duration', f.duration, n.duration); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos); p('falloff', f.falloff, n.falloff);
         n.dir.forEach((d, k) => p('dir', f.dir + k, d));
         p('growth', f.growth, n.growth);
+        this.encShape(x, o, n.shape);
         this.encChannels(x, o, n.channels, 'emit', this.f.ch, this.f.chSink);
         break;
       case 'modify':
         p('duration', f.duration, n.duration); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos);
+        this.encShape(x, o, n.shape);
         this.encChannels(x, o, n.channels, 'modify', this.f.ch, this.f.chSink);
         break;
       case 'carrier':
         p('duration', f.duration, n.duration); p('speed', f.speed, n.speed); p('yaw', f.yaw, n.yaw); p('pitch', f.pitch, n.pitch);
-        p('spread', f.spread, n.spread); p('count', f.count, n.count); p('gravityScale', f.gravityScale, n.gravityScale); p('bodyRadius', f.bodyRadius, n.bodyRadius);
-        p('bounces', f.bounces, n.bounces); p('restitution', f.restitution, n.restitution); p('pierce', f.pierce, n.pierce);
-        p('accel', f.accel, n.accel); p('steer', f.steer, n.steer); p('range', f.range, n.range); p('fan', f.fan, n.fan);
-        x[o + f.seekOn] = n.seek ? CONF : -CONF;
-        if (n.seek) x.set(this.space.descriptor(n.seek), o + f.seek);
+        p('spread', f.spread, n.spread); p('count', f.count, n.count); p('bodyRadius', f.bodyRadius, n.bodyRadius);
+        p('perContact', f.perContact, n.perContact); p('fan', f.fan, n.fan);
         this.encChannels(x, o, n.modifiers, 'modify', this.f.mods, this.f.modSink);
         this.encChildren(x, slot, n.children);
         break;
       case 'react':
         p('duration', f.duration, n.duration); p('threshold', f.threshold, n.threshold); p('cooldown', f.cooldown, n.cooldown);
         p('perFire', f.perFire, n.perFire); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos); p('sweep', f.sweep, n.sweep);
+        this.encShape(x, o, n.shape);
         x[o + f.trigger] = n.trigger === 'periodic' ? CONF : -CONF;
         x[o + f.trigger + 1] = -x[o + f.trigger]!;
         x[o + f.polarity] = n.polarity * SIGN;
@@ -239,28 +253,27 @@ export class TensorCodec {
         return Array.from({ length: BRANCHING }, (_, k) => decNode(childSlot(slot, k), role, ws[k]!)).filter((c): c is SpellNode => c !== null);
       };
       const base = { onset: d('onset', f.onset), when };
+      // A region's shape: the top pick among the decoding lexicon's shapes, its arguments read from unit
+      // space by declaration order. A shape carries no energy, so it needs no gate.
+      const shape = (): { shape?: ShapeUse } => {
+        if (sigmoid(x[o + f.shapeOn]!) < 0.5) return {};
+        const pick = this.space.decode(x.subarray(o + f.shape, o + f.shape + this.space.dim), lexicon, 'shape', !gates)[0];
+        const decl = pick ? this.space.reg.concept(pick.ref)?.decl : undefined;
+        if (!pick || decl?.kind !== 'shape') return {};
+        const args: Record<string, number> = {};
+        Object.entries(decl.params ?? {}).slice(0, SHAPE_PARAMS).forEach(([k, p], i) => (args[k] = p.min + decU(x[o + f.shapeArgs + i]!) * (p.max - p.min)));
+        return { shape: { concept: pick.ref, args } };
+      };
       switch (role) {
         case 'emit':
           return { role, share: share * g, ...base, duration: d('duration', f.duration), radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos),
-            falloff: d('falloff', f.falloff), dir: [d('dir', f.dir), d('dir', f.dir + 1), d('dir', f.dir + 2)], growth: d('growth', f.growth), channels: decChannels(o, 'emit') };
+            falloff: d('falloff', f.falloff), dir: [d('dir', f.dir), d('dir', f.dir + 1), d('dir', f.dir + 2)], growth: d('growth', f.growth), ...shape(), channels: decChannels(o, 'emit') };
         case 'modify':
-          return { role, share: share * g, ...base, duration: d('duration', f.duration), radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos), channels: decChannels(o, 'modify') };
-        case 'carrier': {
-          // Seek target: a located concept, or the caster. Steering is gated by both confidences, so
-          // switching target passes through zero steering.
-          const so = sigmoid(x[o + f.seekOn]!);
-          let steerGate = gate(Math.abs(2 * so - 1));
-          let seek: string | null = null;
-          if (so >= 0.5) {
-            const picks = this.space.decode(x.subarray(o + f.seek, o + f.seek + this.space.dim), lexicon, 'seek', !gates);
-            seek = picks[0]?.ref ?? null;
-            steerGate *= picks[0] ? gate(picks[0].weight - (picks[1]?.weight ?? 0)) : 0;
-          }
+          return { role, share: share * g, ...base, duration: d('duration', f.duration), radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos), ...shape(), channels: decChannels(o, 'modify') };
+        case 'carrier':
           return { role, share: share * g, ...base, duration: d('duration', f.duration), speed: d('speed', f.speed), yaw: d('yaw', f.yaw), pitch: d('pitch', f.pitch),
-            spread: d('spread', f.spread), fan: d('fan', f.fan), count: d('count', f.count), gravityScale: d('gravityScale', f.gravityScale), bodyRadius: d('bodyRadius', f.bodyRadius),
-            bounces: d('bounces', f.bounces), restitution: d('restitution', f.restitution), pierce: d('pierce', f.pierce), accel: d('accel', f.accel),
-            steer: d('steer', f.steer) * steerGate, range: d('range', f.range), seek, modifiers: decChannels(o, 'modify', f.mods, f.modSink), children: children() };
-        }
+            spread: d('spread', f.spread), fan: d('fan', f.fan), count: d('count', f.count), bodyRadius: d('bodyRadius', f.bodyRadius),
+            perContact: d('perContact', f.perContact), modifiers: decChannels(o, 'modify', f.mods, f.modSink), children: children() };
         case 'react': {
           const tp = softmax([x[o + f.trigger]!, x[o + f.trigger + 1]!]);
           const trigger = tp[1]! > tp[0]! ? 'sense' : 'periodic';
@@ -275,7 +288,7 @@ export class TensorCodec {
           }
           return { role, share: share * g, ...base, duration: d('duration', f.duration), trigger, sensor, polarity: pt >= 0 ? 1 : -1,
             threshold: d('threshold', f.threshold), cooldown: d('cooldown', f.cooldown), perFire: d('perFire', f.perFire), sweep: d('sweep', f.sweep),
-            radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos), children: children() };
+            radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos), ...shape(), children: children() };
         }
         case 'relay':
           return { role, share: share * g, ...base, port: -1 }; // ports are numbered by the canonicaliser

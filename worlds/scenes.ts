@@ -9,6 +9,7 @@ import { Performer, type MagicRun, type PerformerEvent } from '../src/performer/
 import type { Adapter } from '../src/performer/port.ts';
 import { add, norm, rejectFrom, rotate, scale, type Vec3 } from '../src/util/vec.ts';
 import { frostfire } from '../fixtures/lexicons.ts';
+import type { PhysicalCarriers } from '../lexicons/physical-carriers.ts';
 import { IdealAdapter } from './ideal/adapter.ts';
 import { KinematicAdapter } from './kinematic/adapter.ts';
 import { KinematicWorld } from './kinematic/world.ts';
@@ -22,6 +23,19 @@ import { AIR as VOXEL_AIR, DIRT as VOXEL_DIRT, STONE as VOXEL_STONE, VoxelWorld,
 import { RpgWorld } from './rpg/world.ts';
 import { SandAdapter } from './sand/adapter.ts';
 import { SandWorld, STONE, SAND, WATER } from './sand/world.ts';
+
+/**
+ * A plain world moves carriers with the root lexicon's kit, stepped together with the world.
+ */
+function withCarriers<A extends Adapter & { carriers: PhysicalCarriers }>(world: { step(dt: number): void }, adapter: A): { adapter: A; step: (dt: number) => void } {
+  return {
+    adapter,
+    step: (dt) => {
+      world.step(dt);
+      adapter.carriers.step(dt);
+    },
+  };
+}
 
 /**
  * Where the caster aims. `ahead` is straight at the scene's targets; `open` into open space (a
@@ -77,7 +91,7 @@ export function rpgScene(opts: SceneOptions = {}): Scene<RpgWorld> {
   // the floor aim strikes the wall's lower end, under the goblins.
   const turns: Record<Aim, { yaw?: number }> = { ahead: {}, open: { yaw: 0.45 }, floor: { yaw: -0.26 }, 'off-target': { yaw: 0.35 } };
   return {
-    name: 'rpg', world, adapter: new RpgAdapter(world), step: (dt) => world.step(dt),
+    name: 'rpg', world, ...withCarriers(world, new RpgAdapter(world)),
     cast: (budget, aim = 'ahead') => aimed({ origin: opts.stage ? [3.9, 9, 0] : [3, 9, 0], forward: [1, 0, 0], normal: PLANE, budget, source: caster.id }, turns[aim], [0, 1, 0]),
     probe: { region: { center: [15, 9, 0], radius: 3, coneCos: -1, forward: [1, 0, 0] }, hitSegment: [[3, 9, 0], [30, 9, 0]], missSegment: [[3, 3, 0], [6, 3, 0]] },
   };
@@ -90,7 +104,7 @@ export function rigidScene(opts: SceneOptions = {}): Scene<RigidWorld> {
   world.addBody(6, 0.3, 0.3, 5);
   if (opts.stage) world.addBody(0.8, 0.3, 0.3, 10).integrity *= 0.4; // a cracked crate behind the caster
   return {
-    name: 'rigid2d', world, adapter: new RigidAdapter(world), step: (dt) => world.step(dt),
+    name: 'rigid2d', world, ...withCarriers(world, new RigidAdapter(world)),
     cast: (budget, aim = 'ahead') => aimed({ origin: [2, 1, 0], forward: [1, 0, 0], normal: PLANE, budget }, SIDE_TURNS[aim], [0, 1, 0]),
     probe: { region: { center: [12.25, 1, 0], radius: 2, coneCos: -1, forward: [1, 0, 0] }, hitSegment: [[2, 1, 0], [20, 1, 0]], missSegment: [[2, 8, 0], [5, 8, 0]] },
   };
@@ -106,7 +120,7 @@ export function sandScene(_opts: SceneOptions = {}): Scene<SandWorld> {
   world.fill(40, 4, 49, 6, WATER);
   world.fill(56, 4, 60, 22, STONE);
   return {
-    name: 'sand', world, adapter: new SandAdapter(world), step: (dt) => world.step(dt),
+    name: 'sand', world, ...withCarriers(world, new SandAdapter(world)),
     cast: (budget, aim = 'ahead') => aimed({ origin: [1, 3, 0], forward: [1, 0, 0], normal: PLANE, budget }, SIDE_TURNS[aim], [0, 1, 0]),
     probe: { region: { center: [14.5, 3, 0], radius: 1.5, coneCos: -1, forward: [1, 0, 0] }, hitSegment: [[1, 3, 0], [19, 3, 0]], missSegment: [[1, 10, 0], [4, 10, 0]] },
   };
@@ -117,7 +131,7 @@ export function kinematicScene(_opts: SceneOptions = {}): Scene<KinematicWorld> 
   const world = new KinematicWorld();
   for (const [x, y] of [[12, 0], [12.6, 0.8], [12.6, -0.8], [13.2, 0]] as const) world.add([x, y, 0.3]);
   return {
-    name: 'kinematic3d', world, adapter: new KinematicAdapter(world), step: (dt) => world.step(dt),
+    name: 'kinematic3d', world, ...withCarriers(world, new KinematicAdapter(world)),
     cast: (budget, aim = 'ahead') => aimed({ origin: [0, 0, 0.6], forward: [1, 0, 0], normal: [0, 0, 1], budget }, TURNS_3D[aim], [0, 0, 1]),
     probe: { region: { center: [12.5, 0, 0.3], radius: 2, coneCos: -1, forward: [1, 0, 0] }, hitSegment: [[0, 0, 0.3], [20, 0, 0.3]], missSegment: [[0, 0, 5], [3, 0, 5]] },
   };
@@ -147,7 +161,7 @@ export function voxelScene(opts: SceneOptions = {}): Scene<VoxelWorld> {
   for (const p of [[12, 6, 4.5], [13, 5, 4.5], [16, 7, 2.5]] as const) world.addMob(p);
   if (opts.stage) world.addMob([2, 7.5, 2.5]).hp = 80; // a wounded mob beside the caster
   return {
-    name: 'voxel3d', world, adapter: new VoxelAdapter(world), step: (dt) => world.step(dt),
+    name: 'voxel3d', world, ...withCarriers(world, new VoxelAdapter(world)),
     cast: (budget, aim = 'ahead') => aimed({ origin: [1, 6, 4.5], forward: [1, 0, 0], normal: [0, 0, 1], budget }, VOXEL_TURNS[aim], [0, 0, 1]),
     probe: { region: { center: [12, 6, 3], radius: 3, coneCos: -1, forward: [1, 0, 0] }, hitSegment: [[1, 6, 3], [25, 6, 3]], missSegment: [[1, 6, 7.5], [4, 6, 7.5]] },
   };

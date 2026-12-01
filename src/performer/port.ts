@@ -2,7 +2,7 @@
  * The OGMR Adapter port. This is the ONLY surface a host world implements.
  * All values cross the port in canonical SI units; adapters convert with their own scale.
  */
-import type { ConceptRef } from '../format/types.ts';
+import type { ConceptRef, ShapeUse } from '../format/types.ts';
 import type { Vec3 } from '../util/vec.ts';
 
 export interface Grounding {
@@ -24,6 +24,8 @@ export interface WorldCapabilities {
   senses: ConceptRef[];
   /** Modifier concepts this world can apply to native carriers (carrier modifiers). */
   carrierModifiers?: ConceptRef[];
+  /** Shape concepts this world lays out. A region names only these; any other shape falls back to the sphere/cone. */
+  shapes?: ConceptRef[];
 }
 
 export interface Region {
@@ -32,6 +34,11 @@ export interface Region {
   /** Cone half-angle cosine around `forward`; -1 = full sphere/disc. */
   coneCos: number;
   forward: Vec3;
+  /**
+   * A shape the world declared in `capabilities().shapes`, laid out within this sphere/cone. Absent:
+   * the sphere/cone itself is the region.
+   */
+  shape?: ShapeUse;
 }
 
 export interface Delivery {
@@ -99,24 +106,21 @@ export interface LocateQuery {
   ignore?: readonly unknown[];
 }
 
-/** A carrier handed to a world that moves carriers itself (native carriers). */
+/**
+ * A carrier handed to a world that moves carriers itself (native carriers). How it moves and what
+ * each contact does to it is the world's physics: the carrier modifiers the world grounds ask for
+ * more (gravity, thrust, bounce, pierce, homing, ... as the lexicon declares them).
+ */
 export interface CarrierLaunch {
   pos: Vec3;
   vel: Vec3;
   normal: Vec3;
   bodyRadius: number;
-  /** Requested motion; the world SHOULD honour these with its own physics. */
-  gravityScale: number;
-  accel: number;
-  bounces: number;
-  restitution: number;
-  pierce: number;
-  steer: number;
-  range: number;
-  seek: ConceptRef | null;
-  /** Where the cast began: the target for `seek: null` (the caster) when the world cannot locate the caster. */
+  /** Where the cast began (a place to return to when the world cannot locate the caster). */
   home: Vec3;
-  /** Carrier modifiers the world grounds (resolved concepts), with their strengths. */
+  /** Bodies not to strike: the one the carrier was launched from, if it was launched at a contact. */
+  ignore: unknown[];
+  /** Carrier modifiers the world grounds (resolved concepts), with their values and strengths. */
   modifiers: ModifierApplication[];
   source?: unknown;
 }
@@ -124,9 +128,9 @@ export interface CarrierLaunch {
 export interface CarrierState {
   pos: Vec3;
   vel: Vec3;
-  /** Contacts since the last track() call, in order. */
+  /** Contacts since the last track() call, in order. Each fires the carrier's contact children. */
   contacts: Hit[];
-  /** The world has stopped the carrier (it was absorbed or destroyed). */
+  /** The world has stopped the carrier: at its last contact, or absorbed or destroyed. Coming to rest is not stopping. */
   stopped: boolean;
 }
 

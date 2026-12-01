@@ -9,11 +9,13 @@ import type { Bridge, Lexicon } from '../src/format/types.ts';
 import { physical } from '../lexicons/physical.ts';
 import { wandLexicon } from '../examples/wand/lexicon.ts';
 
-/** Carrier fields a plain ballistic carrier takes (no bounce, pierce, acceleration, steering or modifiers). */
-const STILL = { fan: 0, bounces: 0, restitution: 1, pierce: 0, accel: 0, steer: 0, range: 10, seek: null, modifiers: [] };
+/** Carrier fields a plain carrier takes (one fan of instances; the first contact fires every contact child). */
+const STILL = { fan: 0, perContact: 1 };
+/** Gravity scale s, asked of the world as the root's gravity carrier modifier (g x (1 + value), strength value / 2). */
+const gravity = (s: number) => ({ concept: 'ogmr.physical:gravity', weight: 0.01, value: (s - 1) / 2 });
 
 export const frostfire: Lexicon = {
-  format: 'ogmr-lexicon/0.4',
+  format: 'ogmr-lexicon/0.5',
   id: 'demo.frostfire',
   version: '0.1.0',
   extends: ['ogmr.physical'],
@@ -50,7 +52,7 @@ export const frostfire: Lexicon = {
         element: { type: 'concept', kinds: ['quantity', 'substance'], default: 'ogmr.physical:heat' },
       },
       body: {
-        role: 'carrier', duration: 3, speed: param('speed'), yaw: 0, pitch: 0, spread: 0, count: 1, gravityScale: 0.2, bodyRadius: 0.15, ...STILL,
+        role: 'carrier', duration: 3, speed: param('speed'), yaw: 0, pitch: 0, spread: 0, count: 1, bodyRadius: 0.15, ...STILL, modifiers: [gravity(0.2)],
         children: [
           { role: 'emit', share: 0.15, onset: 0, when: 'start', duration: 0.6, radius: 0.8, coneCos: -1, falloff: 1, dir: [0, 0, 0], growth: 1, channels: [{ concept: param('element'), weight: 1, value: 1 }] },
           { role: 'macro', macro: 'burst', share: 0.8, onset: 0, when: 'end', args: { radius: param('size', 1.5, 0.5), element: param('element') } },
@@ -67,7 +69,7 @@ export const frostfire: Lexicon = {
         element: { type: 'concept', kinds: ['quantity', 'substance'], default: 'ogmr.physical:heat' },
       },
       body: {
-        role: 'carrier', duration: 0.05, speed: 0, yaw: 0, pitch: 0, spread: param('spread'), count: param('count'), gravityScale: 0, bodyRadius: 0.1, ...STILL,
+        role: 'carrier', duration: 0.05, speed: 0, yaw: 0, pitch: 0, spread: param('spread'), count: param('count'), bodyRadius: 0.1, ...STILL, modifiers: [gravity(0)],
         children: [{ role: 'macro', macro: 'bolt', share: 1, onset: 0, when: 'end', args: { speed: param('speed'), element: param('element') } }],
       },
     },
@@ -75,7 +77,7 @@ export const frostfire: Lexicon = {
 };
 
 export const voxel: Lexicon = {
-  format: 'ogmr-lexicon/0.4',
+  format: 'ogmr-lexicon/0.5',
   id: 'demo.voxel',
   version: '0.1.0',
   concepts: [
@@ -115,7 +117,7 @@ export const physicalToVoxel: Bridge = {
 };
 /** A family whose concepts the bridge to the root *splits* over several targets (sensing, §4.3 rule 4). */
 export const mixture: Lexicon = {
-  format: 'ogmr-lexicon/0.4',
+  format: 'ogmr-lexicon/0.5',
   id: 'demo.mixture',
   version: '0.1.0',
   concepts: [

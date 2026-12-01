@@ -5,6 +5,7 @@
 import { call, carrier, ch, emit, link, magic, modify, react, relay, spell } from '../src/format/build.ts';
 import { FORMAT } from '../src/format/spec.ts';
 import type { Magic } from '../src/format/types.ts';
+import { motion } from '../lexicons/physical-carriers.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
 const F = (n: string): string => `demo.frostfire:${n}`;
@@ -17,15 +18,16 @@ const V = (n: string): string => `demo.voxel:${n}`;
 export const firebolt: Magic = magic('ogmr.physical', [
   spell(
     carrier({
-      speed: 25, duration: 3, gravityScale: 0.2, bodyRadius: 0.15,
+      speed: 25, duration: 3, bodyRadius: 0.15,
       children: [
         emit({ when: 'start', share: 0.12, duration: 0.6, radius: 0.8, channels: [ch(P('heat'), 1)] }),
         emit({ when: 'end', share: 0.48, radius: 3, falloff: 1.5, dir: [1, 0, 0], channels: [ch(P('heat'), 0.45), ch(P('kinetic'), 0.35), ch(P('cohesion'), 0.2, -1)] }),
         carrier({
-          when: 'end', share: 0.35, speed: 30, spread: Math.PI, count: 12, duration: 0.6, gravityScale: 1, bodyRadius: 0.05,
+          when: 'end', share: 0.35, speed: 30, spread: Math.PI, count: 12, duration: 0.6, bodyRadius: 0.05,
           children: [emit({ when: 'end', radius: 0.6, dir: [0, 1, 0], channels: [ch(P('kinetic'), 0.6), ch(P('cohesion'), 0.4, -1)] })],
         }),
       ],
+      modifiers: [motion.gravity(0.2)],
     }),
   ),
 ]);
@@ -44,13 +46,14 @@ export const ward: Magic = magic('ogmr.physical', [
 export const phased: Magic = magic('ogmr.physical', [
   spell(
     carrier({
-      speed: 0, gravityScale: 0, duration: 8,
+      speed: 0, duration: 8,
       children: [
         // gravity is an offset modifier with bounds [-2, 2]: strength -0.45 -> offset -0.9 -> g_eff = 0.1 g
         modify({ share: 0.5, duration: 4, radius: 5, channels: [ch(P('gravity'), 1, -0.45)] }),
         emit({ share: 0.2, onset: 1, duration: 2, radius: 3, channels: [ch(P('heat'), 1)] }),
         emit({ share: 0.3, onset: 5, radius: 4, dir: [1, 0, 0], channels: [ch(P('kinetic'), 1)] }),
       ],
+      modifiers: [motion.gravity(0)],
     }),
   ),
 ]);
@@ -63,8 +66,8 @@ export function converge(join: 'each' | 'all' = 'all', window = 1, delayB = 0): 
   return magic(
     'ogmr.physical',
     [
-      spell(carrier({ speed: 15, yaw: 0.6, duration: 0.5, gravityScale: 0, children: [relay([], { when: 'end', port: 0 })] })),
-      spell(carrier({ speed: 15, yaw: -0.6, duration: 0.5 + delayB, gravityScale: 0, children: [relay([], { when: 'end', port: 0 })] })),
+      spell(carrier({ speed: 15, yaw: 0.6, duration: 0.5, children: [relay([], { when: 'end', port: 0 })] })),
+      spell(carrier({ speed: 15, yaw: -0.6, duration: 0.5 + delayB, children: [relay([], { when: 'end', port: 0 })] })),
       spell(emit({ radius: 3, dir: [1, 0, 0], channels: [ch(P('kinetic'), 0.7), ch(P('heat'), 0.3)] }), { join, window }),
     ],
     [0.5, 0.5, 0],
@@ -81,8 +84,10 @@ export const frostNova: Magic = magic('demo.frostfire', [
 export const voxelBlast: Magic = magic('demo.voxel', [
   spell(
     carrier({
-      speed: 20, duration: 2, gravityScale: 0.1,
+      speed: 20, duration: 2,
       children: [emit({ when: 'end', radius: 3, dir: [1, 0, 0], channels: [ch(V('thermal'), 0.5), ch(V('force'), 0.4), ch(V('breakage'), 0.1)] })],
+      // The voxel family asks for low gravity with its own lift, which the bridge turns into gravity.
+      modifiers: [ch(V('lift'), 0.01, 0.45)],
     }),
   ),
 ]);

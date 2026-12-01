@@ -6,8 +6,8 @@ import { canonicalJson } from '../util/hash.ts';
 import { clamp, finiteOr } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
 import { expandCall, MAX_NESTING, type CallEnv } from './macro.ts';
-import { BRANCHING, CHANNELS, FORMAT, SPELL_DEPTH, WHENS, clampParam, parentSlot, type When } from './spec.ts';
-import type { Channel, Kind, Link, Magic, RelayNode, Spell, SpellNode } from './types.ts';
+import { BRANCHING, CARRIER_MODIFIERS, CHANNELS, FORMAT, SPELL_DEPTH, WHENS, clampParam, parentSlot, type When } from './spec.ts';
+import type { Channel, Kind, Link, Magic, RelayNode, ShapeUse, Spell, SpellNode } from './types.ts';
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -39,7 +39,7 @@ function conceptOk(ctx: Ctx, ref: unknown, kinds: readonly Kind[]): ref is strin
   return k !== undefined && kinds.includes(k);
 }
 
-function projectChannels(ctx: Ctx, input: unknown, kinds: readonly Kind[], mode: 'sign' | 'strength'): Channel[] {
+function projectChannels(ctx: Ctx, input: unknown, kinds: readonly Kind[], mode: 'sign' | 'strength', cap = CHANNELS): Channel[] {
   const out: Channel[] = [];
   for (const c of arr(input)) {
     if (!isObj(c) || !conceptOk(ctx, c.concept, kinds)) continue;
@@ -54,7 +54,7 @@ function projectChannels(ctx: Ctx, input: unknown, kinds: readonly Kind[], mode:
     if (same) same.weight += weight;
     else out.push({ concept: c.concept, weight, value });
   }
-  return softCap(out, CHANNELS);
+  return softCap(out, cap);
 }
 
 /**
@@ -72,6 +72,21 @@ export function softCap(channels: Channel[], k: number): Channel[] {
   }
   const ws = capWeights(kept.map((c) => c.weight));
   return kept.map((c, i) => ({ ...c, weight: ws[i]! }));
+}
+
+/**
+ * A region's shape: kept only if it names a visible shape concept. Every declared parameter takes the
+ * given argument clamped to its range, or its default; anything else is dropped. Without a registry
+ * the finite arguments are kept as given.
+ */
+function projectShape(ctx: Ctx, x: unknown): ShapeUse | null {
+  if (!isObj(x) || !conceptOk(ctx, x.concept, ['shape'])) return null;
+  const given = isObj(x.args) ? x.args : {};
+  const decl = ctx.reg?.concept(x.concept)?.decl;
+  const args: Record<string, number> = {};
+  if (decl?.kind === 'shape') for (const [k, p] of Object.entries(decl.params ?? {})) args[k] = clamp(finiteOr(given[k], p.default), p.min, p.max);
+  else if (!ctx.reg) for (const [k, v] of Object.entries(given)) if (typeof v === 'number' && Number.isFinite(v)) args[k] = v;
+  return { concept: x.concept, args };
 }
 
 function projectChildren(ctx: Ctx, input: unknown, depth: number): SpellNode[] {
@@ -97,7 +112,8 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
     onset: clampParam('onset', x.onset),
     when: (WHENS as readonly unknown[]).includes(x.when) ? (x.when as When) : ('start' as const),
   };
-  const region = { radius: clampParam('radius', x.radius), coneCos: clampParam('coneCos', x.coneCos) };
+  const shape = projectShape(ctx, x.shape);
+  const region = { radius: clampParam('radius', x.radius), coneCos: clampParam('coneCos', x.coneCos), ...(shape ? { shape } : {}) };
   switch (x.role) {
     case 'emit': {
       const d = arr(x.dir);
@@ -131,16 +147,9 @@ export function projectNode(ctx: Ctx, x: unknown, depth: number): SpellNode | nu
         spread: clampParam('spread', x.spread),
         fan: clampParam('fan', x.fan),
         count: clampParam('count', x.count),
-        gravityScale: clampParam('gravityScale', x.gravityScale),
         bodyRadius: clampParam('bodyRadius', x.bodyRadius),
-        bounces: clampParam('bounces', x.bounces),
-        restitution: clampParam('restitution', x.restitution),
-        pierce: clampParam('pierce', x.pierce),
-        accel: clampParam('accel', x.accel),
-        steer: clampParam('steer', x.steer),
-        range: clampParam('range', x.range),
-        seek: conceptOk(ctx, x.seek, ['quantity', 'substance']) ? x.seek : null,
-        modifiers: projectChannels(ctx, x.modifiers, ['modifier'], 'strength'),
+        perContact: clampParam('perContact', x.perContact),
+        modifiers: projectChannels(ctx, x.modifiers, ['modifier'], 'strength', CARRIER_MODIFIERS),
         children: projectChildren(ctx, x.children, depth + 1),
       };
     case 'react': {
@@ -424,7 +433,7 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
     if (!isObj(n)) return;
     const { visible } = viewOf(lex);
     if (depth >= SPELL_DEPTH) errs.push(`${path}: deeper than ${SPELL_DEPTH} levels`);
-    if (typeof n.seek === 'string' && !visible.has(n.seek)) errs.push(`${path}: seek concept '${n.seek}' is not visible from '${lex}'`);
+    if (isObj(n.shape) && typeof n.shape.concept === 'string' && !visible.has(n.shape.concept)) errs.push(`${path}: shape '${n.shape.concept}' is not visible from '${lex}'`);
     for (const c of [...arr(n.channels), ...arr(n.modifiers)]) {
       if (isObj(c) && typeof c.concept === 'string' && !visible.has(c.concept)) errs.push(`${path}: concept '${c.concept}' is not visible from '${lex}'`);
     }

@@ -1,16 +1,21 @@
 /** Thin OGMR adapter for the 2D rigid-body world. */
-import { directionAt, distribute, falloffWeight, regionDistance } from '../../src/performer/kit.ts';
-import type { Adapter, Delivery, Hit, LocateQuery, ModifierApplication, Region, Receipt, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
+import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, LocateQuery, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
+import { PhysicalCarriers } from '../../lexicons/physical-carriers.ts';
+import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 import { SPECIFIC_HEAT, type Body, type RigidWorld } from './world.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
 
 export class RigidAdapter implements Adapter {
+  readonly carriers: PhysicalCarriers;
   private readonly world: RigidWorld;
   private nextZone = 1;
   constructor(world: RigidWorld) {
     this.world = world;
+    // Carriers move with the root lexicon's kit (gravity, thrust, bounce, pierce, homing, ...).
+    this.carriers = new PhysicalCarriers({ dims: 2, gravity: [0, -world.g, 0], probe: (a, b, r, src, ig) => this.probe(a, b, r, src, ig), locate: (q) => this.locate(q) });
   }
 
   capabilities(): WorldCapabilities {
@@ -22,12 +27,14 @@ export class RigidAdapter implements Adapter {
         { concept: P('gravity'), fidelity: 'native' },
       ],
       senses: [P('kinetic'), P('heat'), P('solid')],
+      carrierModifiers: this.carriers.concepts,
+      shapes: PHYSICAL_SHAPES,
     };
   }
 
   private targets(r: Region, falloff: number): Array<{ b: Body; w: number }> {
     return this.world.live().flatMap((b) => {
-      const d = regionDistance(r, [b.x, b.y, 0], b.r);
+      const d = shapeDistance(r, [b.x, b.y, 0], b.r);
       return d < 0 || b.fixed ? [] : [{ b, w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) }];
     });
   }
@@ -79,7 +86,7 @@ export class RigidAdapter implements Adapter {
     for (const b of this.world.live()) {
       if (ignore.includes(b.id)) continue;
       const p: Vec3 = [b.x, b.y, 0];
-      const d = regionDistance(q.region, p, b.r);
+      const d = shapeDistance(q.region, p, b.r);
       if (d >= 0 && (!best || d < best.d)) best = { d, p };
     }
     return best?.p ?? null;
@@ -125,5 +132,17 @@ export class RigidAdapter implements Adapter {
   revokeModifier(h: number): void {
     const i = this.world.zones.findIndex((z) => z.id === h);
     if (i >= 0) this.world.zones.splice(i, 1);
+  }
+
+  launchCarrier(l: CarrierLaunch): CarrierHandle | null {
+    return this.carriers.launch(l);
+  }
+
+  trackCarrier(h: CarrierHandle): CarrierState | null {
+    return this.carriers.track(h);
+  }
+
+  releaseCarrier(h: CarrierHandle): void {
+    this.carriers.release(h);
   }
 }
