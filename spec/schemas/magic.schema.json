@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ogmr:schema:magic:0.8",
+  "title": "OGMR magic (ogmr/0.8)",
+  "description": "Structure of an OGMR 0013/Route-2 Information-Flow Magic. Non-collapsible two-layer architecture: single-stage atomic SpellDefs (<=1 control driver + <=4 leaves, max 5 nodes) instantiated into an unbounded orchestration graph (`instances`, `entry`, `links`) with Magic-exclusive `join` barriers and cross-lexicon composition. Zero spatial fields in core.",
+  "type": "object",
+  "required": ["format", "lexicon", "defs", "instances", "entry", "links"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "ogmr/0.8" },
+    "lexicon": { "$ref": "#/$defs/lexId" },
+    "pins": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/lexId" },
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    },
+    "defs": { "type": "array", "items": { "$ref": "#/$defs/spellDef" } },
+    "instances": { "type": "array", "items": { "$ref": "#/$defs/instance" } },
+    "entry": { "type": "array", "items": { "$ref": "#/$defs/unit" } },
+    "links": { "type": "array", "items": { "$ref": "#/$defs/link" } }
+  },
+  "$defs": {
+    "lexId": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
+    "paramName": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9_-]*$" },
+    "concept": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_-]*$" },
+    "unit": { "type": "number", "minimum": 0, "maximum": 1 },
+    "event": { "enum": ["start", "end", "contact", "expire"] },
+    "instance": {
+      "type": "object",
+      "required": ["spell", "join", "window"],
+      "additionalProperties": false,
+      "properties": {
+        "spell": { "type": "integer", "minimum": 0 },
+        "join": { "enum": ["each", "all"] },
+        "window": { "type": "number", "minimum": 0 }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": ["from", "to", "weight"],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "object",
+          "required": ["instance", "port"],
+          "additionalProperties": false,
+          "properties": { "instance": { "type": "integer", "minimum": 0 }, "port": { "type": "integer", "minimum": 0 } }
+        },
+        "to": { "type": "integer", "minimum": 1 },
+        "weight": { "$ref": "#/$defs/unit" }
+      }
+    },
+    "spellDef": {
+      "type": "object",
+      "required": ["nodes", "entry", "edges"],
+      "additionalProperties": false,
+      "properties": {
+        "lexicon": { "$ref": "#/$defs/lexId" },
+        "nodes": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/node" } },
+        "entry": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/unit" } },
+        "edges": { "type": "array", "items": { "$ref": "#/$defs/flowEdge" } }
+      }
+    },
+    "flowEdge": {
+      "type": "object",
+      "required": ["from", "event", "to", "weight"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "event": { "$ref": "#/$defs/event" },
+        "to": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "weight": { "$ref": "#/$defs/unit" }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "required": ["concept", "args"],
+      "additionalProperties": false,
+      "properties": {
+        "concept": { "$ref": "#/$defs/concept" },
+        "args": { "type": "object", "maxProperties": 6, "propertyNames": { "$ref": "#/$defs/paramName" }, "additionalProperties": { "type": "number" } }
+      }
+    },
+    "signalChannel": {
+      "type": "object",
+      "required": ["concept", "weight", "value"],
+      "additionalProperties": false,
+      "properties": { "concept": { "$ref": "#/$defs/concept" }, "weight": { "$ref": "#/$defs/unit" }, "value": { "enum": [1, -1] } }
+    },
+    "modChannel": {
+      "type": "object",
+      "required": ["concept", "weight", "value"],
+      "additionalProperties": false,
+      "properties": { "concept": { "$ref": "#/$defs/concept" }, "weight": { "$ref": "#/$defs/unit" }, "value": { "type": "number", "minimum": -1, "maximum": 1 } }
+    },
+    "node": {
+      "oneOf": [
+        { "$ref": "#/$defs/emit" },
+        { "$ref": "#/$defs/modulate" },
+        { "$ref": "#/$defs/propagate" },
+        { "$ref": "#/$defs/gate" },
+        { "$ref": "#/$defs/port" },
+        { "$ref": "#/$defs/call" }
+      ]
+    },
+    "emit": {
+      "type": "object",
+      "required": ["role", "onset", "duration", "channels", "aspects"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "emit" },
+        "onset": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "minimum": 0 },
+        "scope": { "$ref": "#/$defs/scope" },
+        "channels": { "type": "array", "maxItems": 3, "items": { "$ref": "#/$defs/signalChannel" } },
+        "aspects": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/modChannel" } }
+      }
+    },
+    "modulate": {
+      "type": "object",
+      "required": ["role", "onset", "duration", "channels"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "modulate" },
+        "onset": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "minimum": 0 },
+        "scope": { "$ref": "#/$defs/scope" },
+        "channels": { "type": "array", "maxItems": 3, "items": { "$ref": "#/$defs/modChannel" } }
+      }
+    },
+    "propagate": {
+      "type": "object",
+      "required": ["role", "onset", "duration", "count", "perContact", "modifiers"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "propagate" },
+        "onset": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "minimum": 0 },
+        "count": { "type": "number", "minimum": 1 },
+        "perContact": { "type": "number", "minimum": 0.01, "maximum": 1 },
+        "scope": { "$ref": "#/$defs/scope" },
+        "modifiers": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/modChannel" } }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "required": ["role", "onset", "duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "aspects"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "gate" },
+        "onset": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "minimum": 0 },
+        "trigger": { "enum": ["periodic", "sense"] },
+        "sensor": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/concept" }] },
+        "polarity": { "enum": [1, -1] },
+        "threshold": { "type": "number" },
+        "cooldown": { "type": "number", "exclusiveMinimum": 0 },
+        "perFire": { "type": "number", "minimum": 0.01, "maximum": 1 },
+        "scope": { "$ref": "#/$defs/scope" },
+        "aspects": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/modChannel" } }
+      }
+    },
+    "port": {
+      "type": "object",
+      "required": ["role", "onset", "port"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "port" },
+        "onset": { "type": "number", "minimum": 0 },
+        "port": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "call": {
+      "description": "Authoring-only macro call; projection expands it into flow nodes before execution or canonicalisation.",
+      "type": "object",
+      "required": ["role", "macro"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "macro" },
+        "macro": { "$ref": "#/$defs/concept" },
+        "onset": { "type": "number", "minimum": 0 },
+        "args": { "type": "object", "propertyNames": { "$ref": "#/$defs/paramName" }, "additionalProperties": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/concept" }] } }
+      }
+    }
+  }
+}

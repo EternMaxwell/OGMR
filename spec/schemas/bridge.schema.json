@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ogmr:schema:bridge:0.1",
+  "title": "OGMR bridge (ogmr-bridge/0.1)",
+  "description": "Structure of a bridge between two lexicon families. Rule checks (visibility, kind compatibility, per-concept weight sums of at most 1) are in the specification.",
+  "type": "object",
+  "required": ["format", "id", "from", "to", "map"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "ogmr-bridge/0.1" },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
+    "from": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
+    "to": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
+    "map": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to"],
+        "additionalProperties": false,
+        "properties": {
+          "from": { "$ref": "#/$defs/ref" },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["to", "weight"],
+              "additionalProperties": false,
+              "properties": {
+                "to": { "$ref": "#/$defs/ref" },
+                "weight": { "type": "number", "minimum": 0, "maximum": 1 },
+                "sign": { "enum": [1, -1] }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "ref": { "type": "string", "pattern": "^([a-z][a-z0-9_.-]*:)?[a-z][a-z0-9_-]*$" }
+  }
+}

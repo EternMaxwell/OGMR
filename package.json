@@ -1,0 +1,31 @@
+{
+  "name": "ogmr",
+  "version": "0.1.0",
+  "description": "Open Game Magic Representation: an engine-agnostic magic format plus one target-independent Performer",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "node --test --test-reporter=spec \"test/*.test.ts\"",
+    "bench": "node bench/blend.ts",
+    "scale": "node --max-old-space-size=6000 bench/scale.ts",
+    "fusion": "node bench/fusion.ts",
+    "vectors": "node scripts/vectors.ts",
+    "coverage": "node studies/noita/coverage.ts",
+    "gallery": "node examples/gallery-report.ts",
+    "explore": "node scripts/explore.ts",
+    "train": "node examples/learned/train.ts",
+    "check": "npm run typecheck && npm test",
+    "viz": "node viz/server.ts"
+  },
+  "devDependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "@types/node": "^26.6.11",
+    "ajv": "8.20.0",
+    "typescript": "^7.0.2"
+  }
+}

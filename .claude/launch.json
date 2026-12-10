@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ogmr-viewer",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["viz/server.ts"],
+      "port": 5178
+    }
+  ]
+}
