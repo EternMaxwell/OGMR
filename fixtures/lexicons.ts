@@ -1,90 +1,198 @@
 /**
- * Fixture lexicons and bridges used by tests (not deliverables).
- * - demo.frostfire: an RPG-style lexicon that EXTENDS the physical root (compatible by ancestry).
- * - demo.voxel: an unrelated family, made compatible with the root only through an explicit bridge.
+ * Fixture lexicons and bridges used by tests, examples, and the scenario harness (`ogmr-lexicon/0.7`).
+ * - `demo.frostfire`: an RPG-style lexicon that EXTENDS `ogmr.physical` (with R8 flow-fragment macros).
+ * - `demo.voxel`: an unrelated spatial family connected to `ogmr.physical` via explicit bridges.
+ * - `demo.mixture`: a family whose bridge splits signals over several targets (sensing rule 4).
+ * - `makeRegistry()` also registers the 0D root lexicons `ogmr.social` and `ogmr.occult` and all
+ *   cross-family bridges (`occult <-> social`, `occult <-> physical`, `voxel <-> physical`, `mixture -> physical`).
  */
 import { param } from '../src/format/build.ts';
 import { LexiconRegistry } from '../src/format/lexicon.ts';
 import type { Bridge, Lexicon } from '../src/format/types.ts';
+import { occult, occultToPhysical, occultToSocial, physicalToOccult, socialToOccult } from '../lexicons/occult.ts';
 import { physical } from '../lexicons/physical.ts';
+import { social } from '../lexicons/social.ts';
 import { wandLexicon } from '../examples/wand/lexicon.ts';
 
-/** Carrier fields a plain carrier takes (one fan of instances; the first contact fires every contact child). */
-const STILL = { fan: 0, perContact: 1 };
-/** Gravity scale s, asked of the world as the root's gravity carrier modifier (g x (1 + value), strength value / 2). */
 const gravity = (s: number) => ({ concept: 'ogmr.physical:gravity', weight: 0.01, value: (s - 1) / 2 });
 
 export const frostfire: Lexicon = {
-  format: 'ogmr-lexicon/0.6',
+  format: 'ogmr-lexicon/0.7',
   id: 'demo.frostfire',
-  version: '0.1.0',
+  version: '0.2.0',
   extends: ['ogmr.physical'],
   concepts: [
-    { kind: 'quantity', name: 'burn', dim: { A: 1 }, algebra: 'saturating', bounds: [0, 100], signed: true, vector: false, support: 'entity', decay: 0.3, cost: 0.1, refines: { parent: 'ogmr.physical:heat' } },
-    { kind: 'quantity', name: 'frost', dim: { A: 1 }, algebra: 'saturating', bounds: [0, 100], signed: true, vector: false, support: 'entity', decay: 0.2, cost: 0.1, refines: { parent: 'ogmr.physical:heat', sign: -1 } },
-    { kind: 'quantity', name: 'vigor', dim: { A: 1 }, algebra: 'saturating', bounds: [0, 1000], signed: true, vector: false, support: 'entity', cost: 0.05, degrade: [{ to: 'ogmr.physical:cohesion', weight: 0.8 }] },
-    { kind: 'quantity', name: 'fear', dim: { A: 1 }, algebra: 'saturating', bounds: [0, 1], signed: false, vector: false, support: 'entity', decay: 0.5, cost: 2 },
-    { kind: 'modifier', name: 'haste', algebra: 'multiplicative', neutral: 1, bounds: [0.25, 4], support: 'entity', cost: 0.5 },
-    { kind: 'predicate', name: 'burning', of: 'burn', threshold: 5, above: true },
-    { kind: 'predicate', name: 'frozen', of: 'frost', threshold: 20, above: true },
-    { kind: 'predicate', name: 'afraid', of: 'fear', threshold: 0.5, above: true },
+    {
+      kind: 'signal', name: 'burn', signed: true, cost: 0.1,
+      senseRange: { min: 0.1, max: 100, default: 10, log: true },
+      refines: { parent: 'ogmr.physical:heat' },
+      meta: { support: 'entity', decay: 0.3, status: { name: 'burning', threshold: 5, above: true } },
+    },
+    {
+      kind: 'signal', name: 'frost', signed: true, cost: 0.1,
+      senseRange: { min: 0.1, max: 100, default: 20, log: true },
+      refines: { parent: 'ogmr.physical:heat', sign: -1 },
+      meta: { support: 'entity', decay: 0.2, status: { name: 'frozen', threshold: 20, above: true } },
+    },
+    {
+      kind: 'signal', name: 'vigor', signed: true, cost: 0.05,
+      senseRange: { min: 0.1, max: 1000, default: 50, log: true },
+      degrade: [{ to: 'ogmr.physical:cohesion', weight: 0.8 }],
+      meta: { support: 'entity' },
+    },
+    {
+      kind: 'signal', name: 'fear', cost: 2,
+      senseRange: { min: 0.05, max: 10, default: 0.5, log: true },
+      meta: { support: 'entity', decay: 0.5, status: { name: 'afraid', threshold: 0.5, above: true } },
+    },
+    {
+      kind: 'modulation', name: 'haste', algebra: 'multiplicative', neutral: 1, bounds: [0.25, 4], cost: 0.5,
+      meta: { support: 'entity' },
+    },
   ],
-  // Game-declared macros (R8). Bodies are ordinary nodes whose fields may bind parameters.
+  // Game-declared R8 flow-fragment macros (0013): single node or bounded `{ nodes, entry, edges }`.
   macros: [
     {
       name: 'burst',
-      doc: 'An instant radial blast of an element plus a kinetic shove.',
+      doc: 'An instant radial blast of an element plus a kinetic shove (1 node).',
       params: {
         radius: { type: 'number', min: 0.5, max: 8, default: 3 },
-        element: { type: 'concept', kinds: ['quantity', 'substance'], default: 'ogmr.physical:heat' },
+        element: { type: 'concept', kinds: ['signal'], default: 'ogmr.physical:heat' },
       },
       body: {
-        role: 'emit', duration: 0, radius: param('radius'), coneCos: -1, falloff: 1.5, dir: [1, 0, 0], growth: 1,
-        channels: [{ concept: param('element'), weight: 0.7, value: 1 }, { concept: 'ogmr.physical:kinetic', weight: 0.3, value: 1 }],
+        role: 'emit',
+        onset: 0,
+        duration: 0,
+        scope: { concept: 'ogmr.physical:sphere', args: { radius: param('radius'), falloff: 1.5 } },
+        aspects: [{ concept: 'ogmr.physical:dir-radial', weight: 0.005, value: 1 }],
+        channels: [
+          { concept: param('element'), weight: 0.7, value: 1 },
+          { concept: 'ogmr.physical:kinetic', weight: 0.3, value: 1 },
+        ],
+      },
+    },
+    {
+      name: 'trail',
+      doc: 'A lingering elemental trail emit (1 node).',
+      params: {
+        element: { type: 'concept', kinds: ['signal'], default: 'ogmr.physical:heat' },
+      },
+      body: {
+        role: 'emit',
+        onset: 0,
+        duration: 0.6,
+        scope: { concept: 'ogmr.physical:sphere', args: { radius: 0.8, falloff: 1 } },
+        aspects: [],
+        channels: [{ concept: param('element'), weight: 1, value: 1 }],
       },
     },
     {
       name: 'bolt',
-      doc: 'A projectile that trails its element and bursts on contact. Occupies 2 levels.',
+      doc: 'A projectile that trails its element and bursts on contact (3 nodes: propagate -> trail + burst).',
       params: {
         speed: { type: 'number', min: 5, max: 60, default: 25 },
         size: { type: 'number', min: 0.5, max: 4, default: 2 },
-        element: { type: 'concept', kinds: ['quantity', 'substance'], default: 'ogmr.physical:heat' },
+        element: { type: 'concept', kinds: ['signal'], default: 'ogmr.physical:heat' },
       },
       body: {
-        role: 'carrier', duration: 3, speed: param('speed'), yaw: 0, pitch: 0, spread: 0, count: 1, bodyRadius: 0.15, ...STILL, modifiers: [gravity(0.2)],
-        children: [
-          { role: 'emit', share: 0.15, onset: 0, when: 'start', duration: 0.6, radius: 0.8, coneCos: -1, falloff: 1, dir: [0, 0, 0], growth: 1, channels: [{ concept: param('element'), weight: 1, value: 1 }] },
-          { role: 'macro', macro: 'burst', share: 0.8, onset: 0, when: 'end', args: { radius: param('size', 1.5, 0.5), element: param('element') } },
+        nodes: [
+          {
+            role: 'propagate',
+            onset: 0,
+            duration: 3,
+            count: 1,
+            perContact: 1,
+            scope: { concept: 'ogmr.physical:ballistic', args: { speed: param('speed'), yaw: 0, pitch: 0, spread: 0, fan: 0, bodyRadius: 0.15 } },
+            modifiers: [gravity(0.2)],
+          },
+          {
+            role: 'macro',
+            macro: 'trail',
+            args: { element: param('element') },
+          },
+          {
+            role: 'macro',
+            macro: 'burst',
+            args: { radius: param('size', 1.5, 0.5), element: param('element') },
+          },
+        ],
+        entry: [1, 0, 0],
+        edges: [
+          { from: 0, event: 'start', to: 1, weight: 0.15 },
+          { from: 0, event: 'end', to: 2, weight: 0.8 },
         ],
       },
     },
     {
       name: 'volley',
-      doc: 'A fan of bolts. Occupies all 3 levels, so it fits only at a spell root.',
+      doc: 'A multi-bolt fan calling trail & burst macros (3 nodes, single-stage atomic Spell).',
       params: {
         count: { type: 'number', min: 1, max: 8, default: 3 },
         spread: { type: 'number', min: 0, max: 1.2, default: 0.5 },
         speed: { type: 'number', min: 5, max: 60, default: 25 },
-        element: { type: 'concept', kinds: ['quantity', 'substance'], default: 'ogmr.physical:heat' },
+        element: { type: 'concept', kinds: ['signal'], default: 'ogmr.physical:heat' },
       },
       body: {
-        role: 'carrier', duration: 0.05, speed: 0, yaw: 0, pitch: 0, spread: param('spread'), count: param('count'), bodyRadius: 0.1, ...STILL, modifiers: [gravity(0)],
-        children: [{ role: 'macro', macro: 'bolt', share: 1, onset: 0, when: 'end', args: { speed: param('speed'), element: param('element') } }],
+        nodes: [
+          {
+            role: 'propagate',
+            onset: 0,
+            duration: 3,
+            count: param('count'),
+            perContact: 1,
+            scope: { concept: 'ogmr.physical:ballistic', args: { speed: param('speed'), yaw: 0, pitch: 0, spread: param('spread'), fan: 0, bodyRadius: 0.15 } },
+            modifiers: [gravity(0.2)],
+          },
+          {
+            role: 'macro',
+            macro: 'trail',
+            args: { element: param('element') },
+          },
+          {
+            role: 'macro',
+            macro: 'burst',
+            args: { radius: 3.5, element: param('element') },
+          },
+        ],
+        entry: [1, 0, 0],
+        edges: [
+          { from: 0, event: 'start', to: 1, weight: 0.15 },
+          { from: 0, event: 'end', to: 2, weight: 0.8 },
+        ],
       },
     },
   ],
 };
 
 export const voxel: Lexicon = {
-  format: 'ogmr-lexicon/0.6',
+  format: 'ogmr-lexicon/0.7',
   id: 'demo.voxel',
-  version: '0.1.0',
+  version: '0.2.0',
   concepts: [
-    { kind: 'quantity', name: 'thermal', dim: { M: 1, L: 2, T: -2 }, algebra: 'additive', signed: true, vector: false, support: 'field', cost: 1e-3 },
-    { kind: 'quantity', name: 'force', dim: { M: 1, L: 2, T: -2 }, algebra: 'additive', signed: false, vector: true, support: 'any', cost: 1e-3 },
-    { kind: 'quantity', name: 'breakage', dim: { M: 1, L: 2, T: -2 }, algebra: 'additive', signed: false, vector: false, support: 'any', cost: 2e-3 },
-    { kind: 'modifier', name: 'lift', algebra: 'offset', neutral: 0, bounds: [-2, 2], support: 'any', cost: 0.05 },
+    { kind: 'signal', name: 'thermal', signed: true, cost: 1e-3, senseRange: { min: 0.1, max: 1e6, default: 100, log: true } },
+    { kind: 'signal', name: 'force', cost: 1e-3, senseRange: { min: 0.1, max: 1e6, default: 50, log: true }, meta: { vector: true } },
+    { kind: 'signal', name: 'breakage', cost: 2e-3, senseRange: { min: 1, max: 1e6, default: 100, log: true } },
+    { kind: 'modulation', name: 'lift', algebra: 'offset', neutral: 0, bounds: [-2, 2], cost: 0.05 },
+    {
+      kind: 'scope', name: 'volume',
+      params: {
+        radius: { min: 0.05, max: 30, default: 1, log: true },
+        falloff: { min: 0, max: 4, default: 1 },
+      },
+      doc: 'Spherical block region in the voxel family.',
+    },
+    {
+      kind: 'scope', name: 'throw',
+      params: {
+        speed: { min: 0, max: 300, default: 0 },
+        yaw: { min: -Math.PI, max: Math.PI, default: 0 },
+        pitch: { min: -Math.PI / 2, max: Math.PI / 2, default: 0 },
+        spread: { min: 0, max: Math.PI, default: 0 },
+        fan: { min: 0, max: 1, default: 0 },
+        bodyRadius: { min: 0.02, max: 2, default: 0.1, log: true },
+      },
+      doc: 'Ballistic throw parameters in the voxel family.',
+    },
   ],
 };
 
@@ -98,9 +206,10 @@ export const voxelToPhysical: Bridge = {
     { from: 'force', to: [{ to: 'kinetic', weight: 0.95 }] },
     { from: 'breakage', to: [{ to: 'cohesion', weight: 1, sign: -1 }] },
     { from: 'lift', to: [{ to: 'gravity', weight: 1, sign: -1 }] },
+    { from: 'volume', to: [{ to: 'sphere', weight: 1 }] },
+    { from: 'throw', to: [{ to: 'ballistic', weight: 1 }] },
   ],
 };
-
 
 /** The reverse bridge, so physical magic reaches worlds grounded only in the voxel family. */
 export const physicalToVoxel: Bridge = {
@@ -113,16 +222,19 @@ export const physicalToVoxel: Bridge = {
     { from: 'kinetic', to: [{ to: 'force', weight: 0.95 }] },
     { from: 'cohesion', to: [{ to: 'breakage', weight: 1, sign: -1 }] },
     { from: 'gravity', to: [{ to: 'lift', weight: 1, sign: -1 }] },
+    { from: 'sphere', to: [{ to: 'volume', weight: 1 }] },
+    { from: 'ballistic', to: [{ to: 'throw', weight: 1 }] },
   ],
 };
+
 /** A family whose concepts the bridge to the root *splits* over several targets (sensing, §4.3 rule 4). */
 export const mixture: Lexicon = {
-  format: 'ogmr-lexicon/0.6',
+  format: 'ogmr-lexicon/0.7',
   id: 'demo.mixture',
-  version: '0.1.0',
+  version: '0.2.0',
   concepts: [
-    { kind: 'quantity', name: 'blast', dim: { M: 1, L: 2, T: -2 }, algebra: 'additive', signed: false, vector: false, support: 'any', cost: 1e-3, doc: 'Heat and impact at once.' },
-    { kind: 'quantity', name: 'scald', dim: { M: 1, L: 2, T: -2 }, algebra: 'additive', signed: false, vector: false, support: 'any', cost: 1e-3, doc: 'Heat that also breaks things.' },
+    { kind: 'signal', name: 'blast', cost: 1e-3, senseRange: { min: 0.1, max: 1e6, default: 100, log: true }, doc: 'Heat and impact at once.' },
+    { kind: 'signal', name: 'scald', cost: 1e-3, senseRange: { min: 0.1, max: 1e6, default: 100, log: true }, doc: 'Heat that also breaks things.' },
   ],
 };
 
@@ -137,7 +249,7 @@ export const mixtureToPhysical: Bridge = {
   ],
 };
 
-/** A registry with the root, the fixture lexicons and their bridges. */
+/** A registry with all root lexicons (`physical`, `social`, `occult`), fixture lexicons, and bridges. */
 export function makeRegistry(): LexiconRegistry {
   return new LexiconRegistry()
     .add(physical)
@@ -147,5 +259,11 @@ export function makeRegistry(): LexiconRegistry {
     .addBridge(physicalToVoxel)
     .add(wandLexicon)
     .add(mixture)
-    .addBridge(mixtureToPhysical);
+    .addBridge(mixtureToPhysical)
+    .add(social)
+    .add(occult)
+    .addBridge(occultToSocial)
+    .addBridge(socialToOccult)
+    .addBridge(occultToPhysical)
+    .addBridge(physicalToOccult);
 }

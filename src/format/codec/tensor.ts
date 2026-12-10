@@ -1,23 +1,36 @@
 /**
- * Fixed-shape tensor view of ONE SPELL: SLOTS x slot features + spell features (join, window).
- * The spell is the unit generative models work on; composing spells into a magic graph is not the
- * codec's business. decode() is TOTAL: any real vector (random, blended, crossed) yields a valid
- * canonical spell, whose relays are open ports for a magic to wire.
+ * Fixed-shape typed tensor codec (`ogmr-tensor/0.8` / Route 2 single-stage atomic Spell).
  *
- * Continuity principle: every discrete choice is an argmax times a confidence gate on energy,
- * gate = smoothstep(0, GATE_MARGIN, p1 - p2). Crossing a decision boundary passes through zero energy.
+ * Layout:
+ * - 1 dedicated **Driver slot** (`null | propagate | gate`) — holds only control-driver fields
+ *   (no signal `channels` waste).
+ * - `SPELL_LEAVES` (4) dedicated **Leaf slots** (`null | emit | modulate | port`) — hold only
+ *   leaf fields (`onset`, `duration`, `scope`, `channels`, `aspects`; no driver/gate waste).
+ * - Compact routing block: `entry` (`1 driver + 4 leaves + 1 sink = 6` logits) + `driverEdges`
+ *   (`4 leaves × 4 events + 1 outSink = 17` logits) — replacing the 120-logit arbitrary DAG matrix!
+ *
+ * Benefits:
+ * - ~2× smaller tensor, 7× fewer routing edges, zero role collision between drivers and leaves.
+ * - 0-driver spells (`heat burst`) and 1-driver spells (`heat bolt`) align their `emit` payloads
+ *   in the exact same Leaf slots so latent `lerp` smoothly turns the Driver on/off without slot jumps.
+ * - Absent routing logits use `EDGE_NEG = -15` for smooth PCA/MLP training (round-trip drift < 1e-5).
  */
 import { clamp, logit, sigmoid, smoothstep, softmax, topMargin } from '../../util/math.ts';
 import { canonicalizeSpell } from '../canonical.ts';
 import {
-  CARRIER_MODIFIERS, CHANNELS, GATE_MARGIN, RANGES, ROLES, SHAPE_PARAMS, SLOTS, WHENS, childSlot, fromUnit, hasChildSlots, toUnit, BRANCHING, type ParamName, type Role, type When,
+  ASPECTS, CHANNELS, EDGE_NEG, EVENTS, GATE_MARGIN, RATIO_RANGES, SCOPE_PARAMS,
+  SPELL_LEAVES, SPELL_NODES, isDriverRole, rangeFromUnit, rangeToUnit, type Range,
 } from '../spec.ts';
-import type { Channel, ShapeUse, Spell, SpellNode } from '../types.ts';
+import type { Channel, FlowEdge, FlowNode, GateNode, PropagateNode, ScopeUse, Spell } from '../types.ts';
 import type { ConceptSpace } from './descriptor.ts';
+
+const DRIVER_SLOT_ROLES = ['null', 'propagate', 'gate'] as const;
+const LEAF_SLOT_ROLES = ['null', 'emit', 'modulate', 'port'] as const;
 
 const CONF = 3;
 const SIGN = 4;
 const NEG = -30;
+const EDGE = 0.01;
 
 class Layout {
   size = 0;
@@ -29,291 +42,460 @@ class Layout {
 }
 
 export interface DecodeOptions {
-  /** Confidence gates on energy (default true). `false` = hard argmax baseline, for ablations. */
+  /** Confidence gates on flux (default true). `false` = hard argmax baseline for ablations. */
   gates?: boolean;
 }
 
 const lg = (w: number): number => (w > 1e-13 ? Math.log(w) : NEG);
+const elg = (w: number): number => (w > 1e-6 ? Math.max(EDGE_NEG, Math.log(w)) : EDGE_NEG);
 const finiteArg = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
-/**
- * Parameters live in a stretched logit space: the unit interval maps onto [EDGE, 1 - EDGE] before the
- * logit, and decoding clamps back. The ends of a range (speed 0, onset 0, no bounces: most defaults)
- * then sit at about +-4.6 rather than at an extreme, so a blend away from them moves roughly evenly
- * in value instead of staying pinned at the end, and they still decode exactly.
- */
-const EDGE = 0.01;
 const encU = (u: number): number => logit(EDGE + (1 - 2 * EDGE) * clamp(u, 0, 1));
 const decU = (x: number): number => clamp((sigmoid(x) - EDGE) / (1 - 2 * EDGE), 0, 1);
-const enc = (name: ParamName, v: number): number => encU(toUnit(name, v));
-const dec = (name: ParamName, x: number): number => fromUnit(name, decU(x));
+const encR = (r: Range, v: number): number => encU(rangeToUnit(r, v));
+const decR = (r: Range, x: number): number => rangeFromUnit(r, decU(x));
+
+interface ChannelSlots {
+  desc: number;
+  weight: number;
+  value: number;
+}
 
 export class TensorCodec {
   readonly space: ConceptSpace;
-  readonly slotSize: number;
+  readonly driverSize: number;
+  readonly leafBase: number;
+  readonly leafSize: number;
+  readonly entryOff: number;
+  readonly entrySinkOff: number;
+  readonly edgeOff: number;
+  readonly edgeSinkOff: number;
   readonly size: number;
-  private readonly f;
-  private readonly g;
+
+  private readonly df: {
+    role: number;
+    onset: number;
+    duration: number;
+    count: number;
+    perContact: number;
+    trigger: number;
+    polarity: number;
+    threshold: number;
+    cooldown: number;
+    perFire: number;
+    sensor: number;
+    scope: number;
+    scopeOn: number;
+    scopeArgs: number;
+    mods: ChannelSlots[];
+    modSink: number;
+  };
+
+  private readonly lf: {
+    role: number;
+    onset: number;
+    duration: number;
+    scope: number;
+    scopeOn: number;
+    scopeArgs: number;
+    ch: ChannelSlots[];
+    chSink: number;
+    aspects: ChannelSlots[];
+    aspectSink: number;
+  };
 
   constructor(space: ConceptSpace) {
     this.space = space;
     const D = space.dim;
-    const L = new Layout();
-    this.f = {
-      role: L.take(ROLES.length), share: L.take(), sink: L.take(), onset: L.take(), when: L.take(WHENS.length), duration: L.take(),
-      radius: L.take(), coneCos: L.take(), falloff: L.take(), dir: L.take(3), speed: L.take(), yaw: L.take(), pitch: L.take(),
-      spread: L.take(), count: L.take(), bodyRadius: L.take(), trigger: L.take(2), polarity: L.take(),
-      threshold: L.take(), cooldown: L.take(), perFire: L.take(), sensor: L.take(D),
-      ch: Array.from({ length: CHANNELS }, () => ({ desc: L.take(D), weight: L.take(), value: L.take() })),
-      chSink: L.take(),
-      growth: L.take(), perContact: L.take(),
-      shape: L.take(D), shapeOn: L.take(), shapeArgs: L.take(SHAPE_PARAMS),
-      mods: Array.from({ length: CARRIER_MODIFIERS }, () => ({ desc: L.take(D), weight: L.take(), value: L.take() })), modSink: L.take(),
-      fan: L.take(), sweep: L.take(),
+
+    // 1. Driver slot fields (propagate | gate only — zero signal channels)
+    const DL = new Layout();
+    this.df = {
+      role: DL.take(DRIVER_SLOT_ROLES.length),
+      onset: DL.take(),
+      duration: DL.take(),
+      count: DL.take(),
+      perContact: DL.take(),
+      trigger: DL.take(2),
+      polarity: DL.take(),
+      threshold: DL.take(),
+      cooldown: DL.take(),
+      perFire: DL.take(),
+      sensor: DL.take(D),
+      scope: DL.take(D),
+      scopeOn: DL.take(),
+      scopeArgs: DL.take(SCOPE_PARAMS),
+      mods: Array.from({ length: ASPECTS }, () => ({ desc: DL.take(D), weight: DL.take(), value: DL.take() })),
+      modSink: DL.take(),
     };
-    this.slotSize = L.size;
+    this.driverSize = DL.size;
+
+    // 2. Leaf slot fields (emit | modulate | port only — zero driver/gate fields)
+    const LL = new Layout();
+    this.lf = {
+      role: LL.take(LEAF_SLOT_ROLES.length),
+      onset: LL.take(),
+      duration: LL.take(),
+      scope: LL.take(D),
+      scopeOn: LL.take(),
+      scopeArgs: LL.take(SCOPE_PARAMS),
+      ch: Array.from({ length: CHANNELS }, () => ({ desc: LL.take(D), weight: LL.take(), value: LL.take() })),
+      chSink: LL.take(),
+      aspects: Array.from({ length: ASPECTS }, () => ({ desc: LL.take(D), weight: LL.take(), value: LL.take() })),
+      aspectSink: LL.take(),
+    };
+    this.leafSize = LL.size;
+
+    // 3. Full Spell vector: [Driver (1)] [Leaves (4)] [Entry (1+4+1)] [Driver->Leaf Edges (4×4+1)]
     const S = new Layout();
-    S.take(SLOTS * this.slotSize);
-    this.g = { join: S.take(2), window: S.take() };
+    S.take(this.driverSize);
+    this.leafBase = S.take(SPELL_LEAVES * this.leafSize);
+    this.entryOff = S.take(SPELL_NODES);
+    this.entrySinkOff = S.take();
+    this.edgeOff = S.take(SPELL_LEAVES * EVENTS.length);
+    this.edgeSinkOff = S.take();
     this.size = S.size;
   }
 
-  private slot(s: number): number {
-    return s * this.slotSize;
+  leafOffset(leafIdx: number): number {
+    return this.leafBase + leafIdx * this.leafSize;
   }
 
-  // ---- encode ----------------------------------------------------------------------------
-
-  /** Encode one spell, written against `lexicon` (its concepts must be visible from there). */
+  /** Encode one single-stage Spell written against `lexicon`. */
   encode(input: Spell, lexicon: string): Float64Array {
     const sp = canonicalizeSpell(input, this.space.reg, lexicon);
+    const ranges = this.space.reg.rangesOf(lexicon);
     const x = new Float64Array(this.size);
-    for (let s = 0; s < SLOTS; s++) this.setNull(x, this.slot(s));
-    x[this.g.join] = sp.join === 'each' ? CONF : -CONF;
-    x[this.g.join + 1] = -x[this.g.join]!;
-    x[this.g.window] = enc('window', sp.window);
-    if (sp.root) this.encNode(x, 0, sp.root);
+
+    this.setNullDriver(x, ranges);
+    for (let k = 0; k < SPELL_LEAVES; k++) this.setNullLeaf(x, this.leafOffset(k), ranges);
+
+    const hasDriver = sp.nodes.length > 0 && isDriverRole(sp.nodes[0]!.role);
+    const leafStart = hasDriver ? 1 : 0;
+
+    // Entry logits: index 0 = driver, indices 1..SPELL_LEAVES = leaves 0..3
+    let esum = 0;
+    const drvEntry = hasDriver ? (sp.entry[0] ?? 0) : 0;
+    x[this.entryOff] = elg(drvEntry);
+    esum += drvEntry;
+    for (let k = 0; k < SPELL_LEAVES; k++) {
+      const ni = leafStart + k;
+      const w = ni < sp.nodes.length ? (sp.entry[ni] ?? 0) : 0;
+      x[this.entryOff + 1 + k] = elg(w);
+      esum += w;
+    }
+    x[this.entrySinkOff] = elg(Math.max(0, 1 - esum));
+
+    // Driver -> Leaf edge logits (16 edges + 1 outSink)
+    for (let k = 0; k < SPELL_LEAVES * EVENTS.length; k++) x[this.edgeOff + k] = EDGE_NEG;
+    let outSum = 0;
+    if (hasDriver) {
+      for (const e of sp.edges) {
+        if (e.from !== 0 || e.weight <= 0) continue;
+        const leafIdx = e.to - 1;
+        if (leafIdx < 0 || leafIdx >= SPELL_LEAVES) continue;
+        const ev = EVENTS.indexOf(e.event);
+        x[this.edgeOff + leafIdx * EVENTS.length + ev] = elg(e.weight);
+        outSum += e.weight;
+      }
+    }
+    x[this.edgeSinkOff] = elg(Math.max(0, 1 - outSum));
+
+    // Encode Driver (if present) and Leaves
+    if (hasDriver) this.encDriver(x, sp.nodes[0] as PropagateNode | GateNode, lexicon, ranges);
+    for (let k = 0; k < SPELL_LEAVES && leafStart + k < sp.nodes.length; k++) {
+      this.encLeaf(x, this.leafOffset(k), sp.nodes[leafStart + k]!, ranges);
+    }
     return x;
   }
 
-  /**
-   * An empty slot. Every field holds a value: the fields a node does not use hold the parameter's
-   * default (and the default timing, trigger, polarity and no seek), so a blend between spells of
-   * different roles moves from the default towards the other spell's value (a burst is a carrier that
-   * does not fly), never from the middle of a range.
-   */
-  private setNull(x: Float64Array, o: number): void {
-    const f = this.f;
-    ROLES.forEach((_, r) => (x[o + f.role + r] = r === 0 ? CONF : -CONF));
-    x[o + f.share] = NEG;
-    for (const c of [...f.ch, ...f.mods]) x[o + c.weight] = NEG;
-    const d = (name: ParamName, field: number): void => void (x[o + field] = enc(name, RANGES[name].def));
-    d('onset', f.onset); d('duration', f.duration); d('radius', f.radius); d('coneCos', f.coneCos); d('falloff', f.falloff);
-    for (let k = 0; k < 3; k++) d('dir', f.dir + k);
-    d('speed', f.speed); d('yaw', f.yaw); d('pitch', f.pitch); d('spread', f.spread); d('count', f.count);
-    d('bodyRadius', f.bodyRadius); d('threshold', f.threshold); d('cooldown', f.cooldown); d('perFire', f.perFire); d('growth', f.growth);
-    d('perContact', f.perContact); d('fan', f.fan); d('sweep', f.sweep);
-    // shapeArgs stay 0, the middle of every range: they matter only once a shape is on.
-    WHENS.forEach((w, k) => (x[o + f.when + k] = w === 'start' ? CONF : -CONF));
-    x[o + f.trigger] = CONF;
-    x[o + f.trigger + 1] = -CONF;
-    x[o + f.polarity] = SIGN;
-    x[o + f.shapeOn] = -CONF;
+  private setNullDriver(x: Float64Array, ranges: ReturnType<ConceptSpace['reg']['rangesOf']>): void {
+    const f = this.df;
+    DRIVER_SLOT_ROLES.forEach((_, r) => (x[f.role + r] = r === 0 ? CONF : -CONF));
+    for (const c of f.mods) x[c.weight] = NEG;
+    x[f.modSink] = 0;
+    x[f.onset] = encR(ranges.onset, ranges.onset.default);
+    x[f.duration] = encR(ranges.duration, ranges.duration.default);
+    x[f.count] = encR(ranges.count, ranges.count.default);
+    x[f.perContact] = encR(RATIO_RANGES.perContact, RATIO_RANGES.perContact.default);
+    x[f.threshold] = encR(ranges.threshold, ranges.threshold.default);
+    x[f.cooldown] = encR(ranges.cooldown, ranges.cooldown.default);
+    x[f.perFire] = encR(RATIO_RANGES.perFire, RATIO_RANGES.perFire.default);
+    x[f.trigger] = CONF;
+    x[f.trigger + 1] = -CONF;
+    x[f.polarity] = SIGN;
+    x[f.scopeOn] = -CONF;
   }
 
-  /** A region's shape: on or off, the shape concept's descriptor, and its arguments in unit space (declaration order). */
-  private encShape(x: Float64Array, o: number, s: ShapeUse | undefined): void {
-    const f = this.f;
-    x[o + f.shapeOn] = s ? CONF : -CONF;
+  private setNullLeaf(x: Float64Array, o: number, ranges: ReturnType<ConceptSpace['reg']['rangesOf']>): void {
+    const f = this.lf;
+    LEAF_SLOT_ROLES.forEach((_, r) => (x[o + f.role + r] = r === 0 ? CONF : -CONF));
+    for (const c of [...f.ch, ...f.aspects]) x[o + c.weight] = NEG;
+    x[o + f.chSink] = 0;
+    x[o + f.aspectSink] = 0;
+    x[o + f.onset] = encR(ranges.onset, ranges.onset.default);
+    x[o + f.duration] = encR(ranges.duration, ranges.duration.default);
+    x[o + f.scopeOn] = -CONF;
+  }
+
+  private encScope(x: Float64Array, o: number, scopeOff: number, scopeOnOff: number, argsOff: number, s: ScopeUse | undefined): void {
+    x[o + scopeOnOff] = s ? CONF : -CONF;
     if (!s) return;
-    x.set(this.space.descriptor(s.concept), o + f.shape);
-    const decl = this.space.reg.concept(s.concept)?.decl;
-    const ps = decl?.kind === 'shape' ? Object.entries(decl.params ?? {}) : [];
-    ps.slice(0, SHAPE_PARAMS).forEach(([k, p], i) => (x[o + f.shapeArgs + i] = encU((finiteArg(s.args[k], p.default) - p.min) / (p.max - p.min))));
+    x.set(this.space.descriptor(s.concept), o + scopeOff);
+    const ps = this.space.reg.scopeParams(s.concept);
+    ps.slice(0, SCOPE_PARAMS).forEach(([k, r], i) => {
+      x[o + argsOff + i] = encR(r, finiteArg(s.args[k], r.default));
+    });
   }
 
-  private encNode(x: Float64Array, slot: number, n: SpellNode): void {
-    const o = this.slot(slot);
-    const f = this.f;
-    ROLES.forEach((r, k) => (x[o + f.role + k] = r === n.role ? CONF : -CONF));
-    x[o + f.share] = slot === 0 ? 0 : lg(n.share);
-    x[o + f.onset] = enc('onset', n.onset);
-    WHENS.forEach((w, k) => (x[o + f.when + k] = w === n.when ? CONF : -CONF));
-    const p = (name: ParamName, field: number, v: number): void => void (x[o + field] = enc(name, v));
-    switch (n.role) {
-      case 'emit':
-        p('duration', f.duration, n.duration); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos); p('falloff', f.falloff, n.falloff);
-        n.dir.forEach((d, k) => p('dir', f.dir + k, d));
-        p('growth', f.growth, n.growth);
-        this.encShape(x, o, n.shape);
-        this.encChannels(x, o, n.channels, 'emit', this.f.ch, this.f.chSink);
-        break;
-      case 'modify':
-        p('duration', f.duration, n.duration); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos);
-        this.encShape(x, o, n.shape);
-        this.encChannels(x, o, n.channels, 'modify', this.f.ch, this.f.chSink);
-        break;
-      case 'carrier':
-        p('duration', f.duration, n.duration); p('speed', f.speed, n.speed); p('yaw', f.yaw, n.yaw); p('pitch', f.pitch, n.pitch);
-        p('spread', f.spread, n.spread); p('count', f.count, n.count); p('bodyRadius', f.bodyRadius, n.bodyRadius);
-        p('perContact', f.perContact, n.perContact); p('fan', f.fan, n.fan);
-        this.encChannels(x, o, n.modifiers, 'modify', this.f.mods, this.f.modSink);
-        this.encChildren(x, slot, n.children);
-        break;
-      case 'react':
-        p('duration', f.duration, n.duration); p('threshold', f.threshold, n.threshold); p('cooldown', f.cooldown, n.cooldown);
-        p('perFire', f.perFire, n.perFire); p('radius', f.radius, n.radius); p('coneCos', f.coneCos, n.coneCos); p('sweep', f.sweep, n.sweep);
-        this.encShape(x, o, n.shape);
-        x[o + f.trigger] = n.trigger === 'periodic' ? CONF : -CONF;
-        x[o + f.trigger + 1] = -x[o + f.trigger]!;
-        x[o + f.polarity] = n.polarity * SIGN;
-        if (n.sensor) x.set(this.space.descriptor(n.sensor), o + f.sensor);
-        this.encChildren(x, slot, n.children);
-        break;
-      case 'relay':
-        break; // a port: its role, share, onset and timing are all it is
+  private encChannels(
+    x: Float64Array,
+    o: number,
+    cs: readonly Channel[],
+    mode: 'emit' | 'modulate',
+    slots: readonly ChannelSlots[],
+    sink: number,
+  ): void {
+    let used = 0;
+    cs.slice(0, slots.length).forEach((ch, k) => {
+      const s = slots[k]!;
+      x.set(this.space.descriptor(ch.concept), o + s.desc);
+      x[o + s.weight] = lg(ch.weight);
+      x[o + s.value] = mode === 'emit' ? (ch.value < 0 ? -SIGN : SIGN) : Math.atanh(clamp(ch.value, -0.999999, 0.999999));
+      used += ch.weight;
+    });
+    x[o + sink] = lg(Math.max(0, 1 - used));
+  }
+
+  private encDriver(
+    x: Float64Array,
+    n: PropagateNode | GateNode,
+    lexicon: string,
+    ranges: ReturnType<ConceptSpace['reg']['rangesOf']>,
+  ): void {
+    const f = this.df;
+    DRIVER_SLOT_ROLES.forEach((r, k) => (x[f.role + k] = r === n.role ? CONF : -CONF));
+    x[f.onset] = encR(ranges.onset, n.onset);
+    x[f.duration] = encR(ranges.duration, n.duration);
+    this.encScope(x, 0, f.scope, f.scopeOn, f.scopeArgs, n.scope);
+    if (n.role === 'propagate') {
+      x[f.count] = encR(ranges.count, n.count);
+      x[f.perContact] = encR(RATIO_RANGES.perContact, n.perContact);
+      this.encChannels(x, 0, n.modifiers, 'modulate', f.mods, f.modSink);
+    } else {
+      x[f.trigger] = n.trigger === 'periodic' ? CONF : -CONF;
+      x[f.trigger + 1] = -x[f.trigger]!;
+      x[f.polarity] = n.polarity * SIGN;
+      const thRange = this.space.reg.thresholdRange(lexicon, n.sensor);
+      x[f.threshold] = encR(thRange, n.threshold);
+      x[f.cooldown] = encR(ranges.cooldown, n.cooldown);
+      x[f.perFire] = encR(RATIO_RANGES.perFire, n.perFire);
+      if (n.sensor) x.set(this.space.descriptor(n.sensor), f.sensor);
+      this.encChannels(x, 0, n.aspects, 'modulate', f.mods, f.modSink);
     }
   }
 
-  private encChannels(x: Float64Array, o: number, chans: Channel[], mode: 'emit' | 'modify', fields: Array<{ desc: number; weight: number; value: number }>, sink: number): void {
-    let used = 0;
-    fields.forEach((c, k) => {
-      const ch = chans[k];
-      if (!ch) return;
-      x.set(this.space.descriptor(ch.concept), o + c.desc);
-      x[o + c.weight] = lg(ch.weight);
-      x[o + c.value] = mode === 'emit' ? (ch.value < 0 ? -SIGN : SIGN) : Math.atanh(clamp(ch.value, -0.999999, 0.999999));
-      used += ch.weight;
-    });
-    x[o + sink] = lg(1 - used);
+  private encLeaf(
+    x: Float64Array,
+    o: number,
+    n: FlowNode,
+    ranges: ReturnType<ConceptSpace['reg']['rangesOf']>,
+  ): void {
+    const f = this.lf;
+    LEAF_SLOT_ROLES.forEach((r, k) => (x[o + f.role + k] = r === n.role ? CONF : -CONF));
+    x[o + f.onset] = encR(ranges.onset, n.onset);
+    if (n.role === 'emit') {
+      x[o + f.duration] = encR(ranges.duration, n.duration);
+      this.encScope(x, o, f.scope, f.scopeOn, f.scopeArgs, n.scope);
+      this.encChannels(x, o, n.channels, 'emit', f.ch, f.chSink);
+      this.encChannels(x, o, n.aspects, 'modulate', f.aspects, f.aspectSink);
+    } else if (n.role === 'modulate') {
+      x[o + f.duration] = encR(ranges.duration, n.duration);
+      this.encScope(x, o, f.scope, f.scopeOn, f.scopeArgs, n.scope);
+      this.encChannels(x, o, n.channels, 'modulate', f.ch, f.chSink);
+    }
   }
 
-  private encChildren(x: Float64Array, slot: number, children: SpellNode[]): void {
-    if (!hasChildSlots(slot)) return;
-    let used = 0;
-    children.slice(0, BRANCHING).forEach((c, k) => {
-      this.encNode(x, childSlot(slot, k), c);
-      used += c.share;
-    });
-    x[this.slot(slot) + this.f.sink] = lg(1 - used);
-  }
-
-  // ---- decode ----------------------------------------------------------------------------
-
-  /** Decode any vector into a valid canonical spell written against `lexicon` (any lexicon of the root family). */
+  /** Total decoder: any real vector yields a valid canonical single-stage Spell written against `lexicon`. */
   decode(input: ArrayLike<number>, lexicon: string, opts: DecodeOptions = {}): Spell {
     const gates = opts.gates !== false;
+    const ranges = this.space.reg.rangesOf(lexicon);
     const x = Float64Array.from({ length: this.size }, (_, k) => {
       const v = input[k];
       return typeof v === 'number' && Number.isFinite(v) ? clamp(v, -1e6, 1e6) : 0;
     });
     const gate = (margin: number): number => (gates ? smoothstep(0, GATE_MARGIN, margin) : 1);
-    const roleOf = (o: number): { role: Role; margin: number } => {
-      const { index, margin } = topMargin(softmax(Array.from({ length: ROLES.length }, (_, r) => x[o + this.f.role + r]!)));
-      return { role: ROLES[index]!, margin };
-    };
 
-    const decChannels = (o: number, mode: 'emit' | 'modify', fields = this.f.ch, sink = this.f.chSink): Channel[] => {
-      const ws = softmax([...fields.map((c) => x[o + c.weight]!), x[o + sink]!]);
+    const decChannels = (
+      o: number,
+      mode: 'emit' | 'modulate',
+      slots: readonly ChannelSlots[],
+      sink: number,
+    ): Channel[] => {
+      const ws = softmax([...slots.map((c) => x[o + c.weight]!), x[o + sink]!]);
       const out: Channel[] = [];
-      fields.forEach((c, k) => {
+      slots.forEach((c, k) => {
+        const w = ws[k]!;
+        if (w < 1e-6) return;
         const desc = x.subarray(o + c.desc, o + c.desc + this.space.dim);
-        const v = x[o + c.value]!;
         if (mode === 'emit') {
-          const s = Math.tanh(v);
-          const sg = gate(Math.abs(s));
-          // Match the channel's signed meaning: the value sign multiplies the anchor, and the pick's
-          // sign is the decoded value (-1 only for signed quantities).
-          for (const pk of this.space.decode(this.space.signed(desc, s >= 0 ? 1 : -1), lexicon, 'emit', !gates))
-            out.push({ concept: pk.ref, weight: ws[k]! * pk.weight * sg, value: pk.sign });
+          const s = Math.tanh(x[o + c.value]!);
+          const sg: 1 | -1 = s < 0 ? -1 : 1;
+          const g = gate(Math.abs(s));
+          for (const pk of this.space.decode(this.space.signed(desc, sg), lexicon, 'emit', !gates)) {
+            const cw = w * pk.weight * g;
+            if (cw > 1e-6) out.push({ concept: pk.ref, weight: cw, value: pk.sign });
+          }
         } else {
-          for (const pk of this.space.decode(desc, lexicon, 'modify', !gates)) out.push({ concept: pk.ref, weight: ws[k]! * pk.weight, value: Math.tanh(v) * pk.sign });
+          const str = Math.tanh(x[o + c.value]!);
+          for (const pk of this.space.decode(desc, lexicon, 'modulate', !gates)) {
+            const cw = w * pk.weight;
+            if (cw > 1e-6) out.push({ concept: pk.ref, weight: cw, value: str * pk.sign });
+          }
         }
       });
       return out;
     };
 
-    const decNode = (slot: number, parent: Role | null, share: number): SpellNode | null => {
-      const o = this.slot(slot);
-      const f = this.f;
-      const { role, margin } = roleOf(o);
-      if (role === 'null') return null;
-      // Every slot's role is gated, the root's too: a change of role passes through zero energy, but
-      // only where the role itself is in doubt.
-      let g = gate(margin);
-      let when: When = 'start';
-      if (parent === 'carrier') {
-        const w = topMargin(softmax(WHENS.map((_, k) => x[o + f.when + k]!)));
-        when = WHENS[w.index]!;
-        g *= gate(w.margin);
-      }
-      const d = (name: ParamName, field: number): number => dec(name, x[o + field]!);
-      const children = (): SpellNode[] => {
-        if (!hasChildSlots(slot)) return [];
-        const ws = softmax([...Array.from({ length: BRANCHING }, (_, k) => x[this.slot(childSlot(slot, k)) + f.share]!), x[o + f.sink]!]);
-        return Array.from({ length: BRANCHING }, (_, k) => decNode(childSlot(slot, k), role, ws[k]!)).filter((c): c is SpellNode => c !== null);
-      };
-      const base = { onset: d('onset', f.onset), when };
-      // A region's shape: the top pick among the decoding lexicon's shapes, its arguments read from unit
-      // space by declaration order. A shape carries no energy, so it needs no gate.
-      const shape = (): { shape?: ShapeUse } => {
-        if (sigmoid(x[o + f.shapeOn]!) < 0.5) return {};
-        const pick = this.space.decode(x.subarray(o + f.shape, o + f.shape + this.space.dim), lexicon, 'shape', !gates)[0];
-        const decl = pick ? this.space.reg.concept(pick.ref)?.decl : undefined;
-        if (!pick || decl?.kind !== 'shape') return {};
-        const args: Record<string, number> = {};
-        Object.entries(decl.params ?? {}).slice(0, SHAPE_PARAMS).forEach(([k, p], i) => (args[k] = p.min + decU(x[o + f.shapeArgs + i]!) * (p.max - p.min)));
-        return { shape: { concept: pick.ref, args } };
-      };
-      switch (role) {
-        case 'emit':
-          return { role, share: share * g, ...base, duration: d('duration', f.duration), radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos),
-            falloff: d('falloff', f.falloff), dir: [d('dir', f.dir), d('dir', f.dir + 1), d('dir', f.dir + 2)], growth: d('growth', f.growth), ...shape(), channels: decChannels(o, 'emit') };
-        case 'modify':
-          return { role, share: share * g, ...base, duration: d('duration', f.duration), radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos), ...shape(), channels: decChannels(o, 'modify') };
-        case 'carrier':
-          return { role, share: share * g, ...base, duration: d('duration', f.duration), speed: d('speed', f.speed), yaw: d('yaw', f.yaw), pitch: d('pitch', f.pitch),
-            spread: d('spread', f.spread), fan: d('fan', f.fan), count: d('count', f.count), bodyRadius: d('bodyRadius', f.bodyRadius),
-            perContact: d('perContact', f.perContact), modifiers: decChannels(o, 'modify', f.mods, f.modSink), children: children() };
-        case 'react': {
-          const tp = softmax([x[o + f.trigger]!, x[o + f.trigger + 1]!]);
-          const trigger = tp[1]! > tp[0]! ? 'sense' : 'periodic';
-          g *= gate(Math.abs(tp[1]! - tp[0]!));
-          const pt = Math.tanh(x[o + f.polarity]!);
-          g *= gate(Math.abs(pt));
-          let sensor: string | null = null;
-          if (trigger === 'sense') {
-            const picks = this.space.decode(x.subarray(o + f.sensor, o + f.sensor + this.space.dim), lexicon, 'sense', !gates);
-            sensor = picks[0]?.ref ?? null;
-            if (picks[0]) g *= gate(picks[0].weight - (picks[1]?.weight ?? 0));
-          }
-          return { role, share: share * g, ...base, duration: d('duration', f.duration), trigger, sensor, polarity: pt >= 0 ? 1 : -1,
-            threshold: d('threshold', f.threshold), cooldown: d('cooldown', f.cooldown), perFire: d('perFire', f.perFire), sweep: d('sweep', f.sweep),
-            radius: d('radius', f.radius), coneCos: d('coneCos', f.coneCos), ...shape(), children: children() };
-        }
-        case 'relay':
-          return { role, share: share * g, ...base, port: -1 }; // ports are numbered by the canonicaliser
-      }
+    const decScope = (o: number, scopeOff: number, scopeOnOff: number, argsOff: number): ScopeUse | undefined => {
+      if (sigmoid(x[o + scopeOnOff]!) < 0.5) return undefined;
+      const pk = this.space.decode(x.subarray(o + scopeOff, o + scopeOff + this.space.dim), lexicon, 'scope', !gates)[0];
+      if (!pk) return undefined;
+      const args: Record<string, number> = {};
+      this.space.reg
+        .scopeParams(pk.ref)
+        .slice(0, SCOPE_PARAMS)
+        .forEach(([k, r], i) => {
+          args[k] = decR(r, x[o + argsOff + i]!);
+        });
+      return { concept: pk.ref, args };
     };
 
-    // The root's share is always 1 (§5.2), so the root's own role gate scales what it passes on: an
-    // emit's or modify's channels, a carrier's or react's children (and carrier modifiers).
-    const fade = (n: SpellNode | null, g: number): SpellNode | null => {
-      if (!n || g >= 1) return n;
-      switch (n.role) {
-        case 'emit':
-        case 'modify':
-          return { ...n, channels: n.channels.map((c) => ({ ...c, weight: c.weight * g })) } as SpellNode;
-        case 'carrier':
-          return { ...n, modifiers: n.modifiers.map((c) => ({ ...c, weight: c.weight * g })), children: n.children.map((c) => ({ ...c, share: c.share * g })) };
-        case 'react':
-          return { ...n, children: n.children.map((c) => ({ ...c, share: c.share * g })) };
-        case 'relay':
-          return n;
+    // 1. Decode Driver slot (0)
+    const df = this.df;
+    let driverNode: PropagateNode | GateNode | null = null;
+    let driverGate = 0;
+    {
+      const r = topMargin(softmax(Array.from(x.subarray(df.role, df.role + DRIVER_SLOT_ROLES.length))));
+      const role = DRIVER_SLOT_ROLES[r.index]!;
+      if (role !== 'null') {
+        let g = gate(r.margin);
+        const onset = decR(ranges.onset, x[df.onset]!);
+        const duration = decR(ranges.duration, x[df.duration]!);
+        const scope = decScope(0, df.scope, df.scopeOn, df.scopeArgs);
+        if (role === 'propagate') {
+          driverNode = {
+            role: 'propagate',
+            onset,
+            duration,
+            count: decR(ranges.count, x[df.count]!),
+            perContact: decR(RATIO_RANGES.perContact, x[df.perContact]!),
+            ...(scope ? { scope } : {}),
+            modifiers: decChannels(0, 'modulate', df.mods, df.modSink),
+          };
+        } else {
+          const tp = softmax([x[df.trigger]!, x[df.trigger + 1]!]);
+          const trigger: 'periodic' | 'sense' = tp[1]! > tp[0]! ? 'sense' : 'periodic';
+          g *= gate(Math.abs(tp[1]! - tp[0]!));
+          const pol = Math.tanh(x[df.polarity]!);
+          g *= gate(Math.abs(pol));
+          let sensor: string | null = null;
+          if (trigger === 'sense') {
+            const picks = this.space.decode(x.subarray(df.sensor, df.sensor + this.space.dim), lexicon, 'sense', !gates);
+            sensor = picks[0]?.ref ?? null;
+            g *= gate((picks[0]?.weight ?? 0) - (picks[1]?.weight ?? 0));
+          }
+          const thRange = this.space.reg.thresholdRange(lexicon, sensor);
+          driverNode = {
+            role: 'gate',
+            onset,
+            duration,
+            trigger,
+            sensor,
+            polarity: pol < 0 ? -1 : 1,
+            threshold: decR(thRange, x[df.threshold]!),
+            cooldown: decR(ranges.cooldown, x[df.cooldown]!),
+            perFire: decR(RATIO_RANGES.perFire, x[df.perFire]!),
+            ...(scope ? { scope } : {}),
+            aspects: decChannels(0, 'modulate', df.mods, df.modSink),
+          };
+        }
+        driverGate = g;
       }
-    };
-    const root = decNode(0, null, 1);
-    const jp = softmax([x[this.g.join]!, x[this.g.join + 1]!]);
-    const raw: Spell = { root: fade(root, root ? root.share : 1), join: jp[1]! > jp[0]! ? 'all' : 'each', window: dec('window', x[this.g.window]!) };
-    return canonicalizeSpell(raw, this.space.reg, lexicon);
+    }
+
+    // 2. Decode Leaf slots (0..SPELL_LEAVES-1)
+    const lf = this.lf;
+    const leafNodes: Array<FlowNode | null> = Array.from({ length: SPELL_LEAVES }, () => null);
+    const leafGates = Array.from({ length: SPELL_LEAVES }, () => 0);
+    let portSeq = 0;
+    for (let k = 0; k < SPELL_LEAVES; k++) {
+      const o = this.leafOffset(k);
+      const r = topMargin(softmax(Array.from(x.subarray(o + lf.role, o + lf.role + LEAF_SLOT_ROLES.length))));
+      const role = LEAF_SLOT_ROLES[r.index]!;
+      if (role === 'null') continue;
+      const g = gate(r.margin);
+      const onset = decR(ranges.onset, x[o + lf.onset]!);
+      if (role === 'emit') {
+        const scope = decScope(o, lf.scope, lf.scopeOn, lf.scopeArgs);
+        leafNodes[k] = {
+          role: 'emit',
+          onset,
+          duration: decR(ranges.duration, x[o + lf.duration]!),
+          ...(scope ? { scope } : {}),
+          channels: decChannels(o, 'emit', lf.ch, lf.chSink),
+          aspects: decChannels(o, 'modulate', lf.aspects, lf.aspectSink),
+        };
+      } else if (role === 'modulate') {
+        const scope = decScope(o, lf.scope, lf.scopeOn, lf.scopeArgs);
+        leafNodes[k] = {
+          role: 'modulate',
+          onset,
+          duration: decR(ranges.duration, x[o + lf.duration]!),
+          ...(scope ? { scope } : {}),
+          channels: decChannels(o, 'modulate', lf.ch, lf.chSink),
+        };
+      } else {
+        leafNodes[k] = { role: 'port', onset, port: portSeq++ };
+      }
+      leafGates[k] = g;
+    }
+
+    // 3. Compact live slots and scale incoming routing weights by target gates
+    const rawEntry = softmax(Array.from(x.subarray(this.entryOff, this.entryOff + SPELL_NODES + 1)));
+    const denseNodes: FlowNode[] = [];
+    const denseEntry: number[] = [];
+    const driverDense = driverNode && driverGate > 1e-9 ? 0 : -1;
+    if (driverDense === 0) {
+      denseNodes.push(driverNode!);
+      denseEntry.push(rawEntry[0]! * driverGate);
+    }
+
+    const leafToDense = new Map<number, number>();
+    for (let k = 0; k < SPELL_LEAVES; k++) {
+      if (!leafNodes[k] || leafGates[k]! <= 1e-9) continue;
+      leafToDense.set(k, denseNodes.length);
+      denseNodes.push(leafNodes[k]!);
+      denseEntry.push(rawEntry[1 + k]! * leafGates[k]!);
+    }
+
+    const edges: FlowEdge[] = [];
+    if (driverDense === 0 && driverNode) {
+      const ws = softmax(Array.from(x.subarray(this.edgeOff, this.edgeOff + SPELL_LEAVES * EVENTS.length + 1)));
+      for (let k = 0; k < SPELL_LEAVES; k++) {
+        const dt = leafToDense.get(k);
+        if (dt === undefined) continue;
+        if (driverNode.role === 'gate') {
+          const w = ws[k * EVENTS.length]! * leafGates[k]!;
+          if (w > 1e-6) edges.push({ from: 0, event: 'start', to: dt, weight: w });
+        } else {
+          for (let ev = 0; ev < EVENTS.length; ev++) {
+            const w = ws[k * EVENTS.length + ev]! * leafGates[k]!;
+            if (w > 1e-6) edges.push({ from: 0, event: EVENTS[ev]!, to: dt, weight: w });
+          }
+        }
+      }
+    }
+
+    return canonicalizeSpell({ nodes: denseNodes, entry: denseEntry, edges }, this.space.reg, lexicon);
   }
 }

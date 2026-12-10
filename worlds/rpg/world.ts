@@ -2,7 +2,14 @@
  * (a) Discrete entity / stat / tag RPG scene on a tile grid (top-down 2D).
  * Statuses are realised from the lexicon's declared predicates ("discreteness lives in the world").
  */
-import type { Lexicon, PredicateDecl } from '../../src/format/types.ts';
+import type { Lexicon } from '../../src/format/types.ts';
+
+export interface StatusRule {
+  name: string;
+  field: StatField;
+  threshold: number;
+  above: boolean;
+}
 
 export const TILE = 1.5; // metres per tile
 
@@ -42,18 +49,30 @@ export class RpgWorld {
   /** Puddle tiles. */
   readonly water = new Set<string>();
   readonly entities: Entity[] = [];
-  readonly predicates: Array<PredicateDecl & { field: StatField }>;
+  readonly predicates: StatusRule[];
   t = 0;
   private nextId = 1;
 
   constructor(w: number, h: number, lexicon: Lexicon) {
     this.w = w;
     this.h = h;
-    // Realise the lexicon's predicates over the stats this world tracks.
-    this.predicates = lexicon.concepts
-      .filter((c): c is PredicateDecl => c.kind === 'predicate')
-      .map((p) => ({ ...p, field: p.of.split(':').pop() as StatField }))
-      .filter((p) => p.field === 'burn' || p.field === 'frost' || p.field === 'fear');
+    // Realise status thresholds from lexicon signal metadata (falling back to RPG defaults).
+    const rules: StatusRule[] = [];
+    for (const c of lexicon.concepts) {
+      if (c.kind !== 'signal') continue;
+      if (c.name !== 'burn' && c.name !== 'frost' && c.name !== 'fear') continue;
+      const st = c.meta?.status as { name?: unknown; threshold?: unknown; above?: unknown } | undefined;
+      if (st && typeof st.name === 'string' && typeof st.threshold === 'number') {
+        rules.push({ name: st.name, field: c.name, threshold: st.threshold, above: st.above !== false });
+      }
+    }
+    this.predicates = rules.length
+      ? rules
+      : [
+          { name: 'burning', field: 'burn', threshold: 5, above: true },
+          { name: 'frozen', field: 'frost', threshold: 20, above: true },
+          { name: 'afraid', field: 'fear', threshold: 0.5, above: true },
+        ];
   }
 
   addEntity(name: string, x: number, y: number, hp = 100, goal: { x: number; y: number } | null = null): Entity {

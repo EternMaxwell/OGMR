@@ -1,168 +1,249 @@
 {
- "about": "Performer runs against the reference adapter (§9, Appendix B): ledger, stats, the full event list and the adapter call log",
+ "about": "Performer runs against ReferenceAdapter (ogmr/0.8, M2+P3 billing)",
  "formats": {
-  "magic": "ogmr/0.7",
-  "lexicon": "ogmr-lexicon/0.6",
+  "magic": "ogmr/0.8",
+  "lexicon": "ogmr-lexicon/0.7",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.7",
-  "tokens": "ogmr-tokens/0.6"
+  "tensor": "ogmr-tensor/0.8",
+  "tokens": "ogmr-tokens/0.7"
  },
  "registry": {
   "lexicons": [
    "ogmr.physical",
    "demo.frostfire",
-   "demo.voxel"
+   "demo.voxel",
+   "ogmr.social",
+   "ogmr.occult"
   ],
   "bridges": [
-   "demo.voxel-to-physical"
+   "demo.voxel-to-physical",
+   "demo.physical-to-voxel",
+   "ogmr.occult-to-social",
+   "ogmr.social-to-occult",
+   "ogmr.occult-to-physical",
+   "ogmr.physical-to-occult"
   ],
-  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+  "note": "lexicons/{physical,social,occult}.ts and fixtures/lexicons.ts"
  },
  "scenarios": [
   {
-   "name": "firebolt hits the wall at x = 10",
+   "name": "firebolt hits wall at x = 10",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 3,
-       "speed": 25,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.15,
-       "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.4
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.12,
-         "onset": 0,
-         "when": "start",
-         "duration": 0.6,
-         "radius": 0.8,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1,
-           "value": 1
-          }
-         ]
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 3,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 25,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.15
+         }
         },
-        {
-         "role": "emit",
-         "share": 0.48,
-         "onset": 0,
-         "when": "end",
-         "duration": 0,
-         "radius": 3,
-         "coneCos": -1,
-         "falloff": 1.5,
-         "dir": [
-          1,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:cohesion",
-           "weight": 0.2,
-           "value": -1
-          },
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 0.45,
-           "value": 1
-          },
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 0.35,
-           "value": 1
-          }
-         ]
+        "modifiers": [
+         {
+          "concept": "ogmr.physical:gravity",
+          "weight": 0.01,
+          "value": -0.4
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0.6,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 0.8,
+          "falloff": 1
+         }
         },
-        {
-         "role": "carrier",
-         "share": 0.35,
-         "onset": 0,
-         "when": "end",
-         "duration": 0.6,
-         "speed": 30,
-         "yaw": 0,
-         "pitch": 0,
-         "spread": 3.14159265359,
-         "fan": 0,
-         "count": 12,
-         "bodyRadius": 0.05,
-         "perContact": 1,
-         "modifiers": [],
-         "children": [
-          {
-           "role": "emit",
-           "share": 1,
-           "onset": 0,
-           "when": "end",
-           "duration": 0,
-           "radius": 0.6,
-           "coneCos": -1,
-           "falloff": 1,
-           "dir": [
-            0,
-            1,
-            0
-           ],
-           "growth": 1,
-           "channels": [
-            {
-             "concept": "ogmr.physical:cohesion",
-             "weight": 0.4,
-             "value": -1
-            },
-            {
-             "concept": "ogmr.physical:kinetic",
-             "weight": 0.6,
-             "value": 1
-            }
-           ]
-          }
-         ]
-        }
-       ]
-      },
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 3,
+          "falloff": 1.5
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:cohesion",
+          "weight": 0.2,
+          "value": -1
+         },
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.45,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.35,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       },
+       {
+        "role": "port",
+        "onset": 0,
+        "port": 0
+       }
+      ],
+      "entry": [
+       1,
+       0,
+       0,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "start",
+        "to": 1,
+        "weight": 0.12
+       },
+       {
+        "from": 0,
+        "event": "end",
+        "to": 2,
+        "weight": 0.48
+       },
+       {
+        "from": 0,
+        "event": "end",
+        "to": 3,
+        "weight": 0.35
+       }
+      ]
+     },
+     {
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 0.6,
+        "count": 12,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 30,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 3.14159265359,
+          "fan": 0,
+          "bodyRadius": 0.05
+         }
+        },
+        "modifiers": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 0.6,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:cohesion",
+          "weight": 0.4,
+          "value": -1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.6,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-forward",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     },
+     {
+      "spell": 1,
       "join": "each",
       "window": 1
      }
     ],
-    "links": []
+    "entry": [
+     1,
+     0
+    ],
+    "links": [
+     {
+      "from": {
+       "instance": 0,
+       "port": 0
+      },
+      "to": 1,
+      "weight": 1
+     }
+    ]
    },
    "adapter": {
     "wallX": 10,
@@ -176,21 +257,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -199,19 +292,22 @@
     "done": true,
     "t": 1,
     "delivered": {
-     "ogmr.physical:cohesion": 226.25064,
-     "ogmr.physical:heat": 140.3556,
-     "ogmr.physical:kinetic": 362.66076
+     "ogmr.physical:cohesion": 225.1193868,
+     "ogmr.physical:dir-forward": 0.00006,
+     "ogmr.physical:dir-radial": 0.000005,
+     "ogmr.physical:heat": 139.831692,
+     "ogmr.physical:kinetic": 360.8474562
     },
     "dissipated": {
      "host-ended": 45.276,
      "launch": 26.7914,
      "sink": 48.51,
-     "unabsorbed": 140.3556,
-     "unsupported": 9.8
+     "unabsorbed": 139.831692,
+     "unsupported": 9.8,
+     "unused": 3.992308
     },
     "stats": {
-     "activations": 16,
+     "activations": 17,
      "deliveries": 38,
      "fires": 0,
      "carriersSpawned": 13,
@@ -225,9 +321,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -237,8 +334,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
+      "instance": 0,
+      "node": 0,
+      "flux": 980,
       "pos": [
        0,
        0,
@@ -248,9 +346,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 116.424,
+      "flux": 116.424,
       "pos": [
        0,
        0,
@@ -260,7 +359,8 @@
      {
       "t": 0.4,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        10,
        0,
@@ -271,7 +371,8 @@
      {
       "t": 0.4,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        10,
        0,
@@ -282,9 +383,10 @@
      {
       "t": 0.4,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 2,
       "role": "emit",
-      "energy": 465.696,
+      "flux": 465.696,
       "pos": [
        10,
        0,
@@ -294,9 +396,38 @@
      {
       "t": 0.4,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 339.57,
+      "instance": 0,
+      "node": 3,
+      "role": "port",
+      "flux": 339.57,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "arrive",
+      "instance": 1,
+      "flux": 339.57,
+      "pos": [
+       10,
+       0,
+       0.173344
+      ],
+      "from": {
+       "instance": 0,
+       "port": 0
+      }
+     },
+     {
+      "t": 0.4,
+      "type": "activate",
+      "instance": 1,
+      "node": 0,
+      "role": "propagate",
+      "flux": 339.57,
       "pos": [
        10,
        0,
@@ -306,8 +437,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -317,8 +449,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -328,8 +461,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -339,8 +473,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -350,8 +485,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -361,8 +497,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -372,8 +509,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -383,8 +521,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -394,8 +533,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -405,8 +545,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -416,8 +557,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -427,8 +569,9 @@
      {
       "t": 0.4,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 27.73155,
+      "instance": 1,
+      "node": 0,
+      "flux": 27.73155,
       "pos": [
        10,
        0,
@@ -438,7 +581,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        10.1347424434,
        -0.0904886493455,
@@ -449,7 +593,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        10.1347424434,
        -0.0904886493455,
@@ -460,97 +605,22 @@
      {
       "t": 0.433333333333,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        10.0123313888,
        0.0209787652062,
        0
       ],
       "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       10.0123313888,
-       0.0209787652062,
-       0
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       9.9404369422,
-       -0.46815465862,
-       0
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.9404369422,
-       -0.46815465862,
-       0
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       9.90557480686,
-       0.256618599231,
-       1.38777878078e-17
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.90557480686,
-       0.256618599231,
-       1.38777878078e-17
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-contact",
-      "spell": 0,
-      "pos": [
-       9.87096612152,
-       -0.0577298847951,
-       -1.38777878078e-17
-      ],
-      "detail": "surface"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       9.87096612152,
-       -0.0577298847951,
-       -1.38777878078e-17
-      ],
-      "detail": "contact"
      },
      {
       "t": 0.433333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        10.1347424434,
        -0.0904886493455,
@@ -559,10 +629,35 @@
      },
      {
       "t": 0.433333333333,
+      "type": "carrier-end",
+      "instance": 1,
+      "node": 0,
+      "pos": [
+       10.0123313888,
+       0.0209787652062,
+       0
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "instance": 1,
+      "node": 0,
+      "pos": [
+       9.9404369422,
+       -0.46815465862,
+       0
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        10.0123313888,
        0.0209787652062,
@@ -571,10 +666,35 @@
      },
      {
       "t": 0.433333333333,
+      "type": "carrier-end",
+      "instance": 1,
+      "node": 0,
+      "pos": [
+       9.9404369422,
+       -0.46815465862,
+       0
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "instance": 1,
+      "node": 0,
+      "pos": [
+       9.90557480686,
+       0.256618599231,
+       -1.38777878078e-17
+      ],
+      "detail": "surface"
+     },
+     {
+      "t": 0.433333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        9.9404369422,
        -0.46815465862,
@@ -583,32 +703,71 @@
      },
      {
       "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 27.73155,
+      "type": "carrier-end",
+      "instance": 1,
+      "node": 0,
       "pos": [
        9.90557480686,
        0.256618599231,
-       1.38777878078e-17
-      ]
+       -1.38777878078e-17
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-contact",
+      "instance": 1,
+      "node": 0,
+      "pos": [
+       9.87096612152,
+       -0.0577298847951,
+       0
+      ],
+      "detail": "surface"
      },
      {
       "t": 0.433333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
+      "pos": [
+       9.90557480686,
+       0.256618599231,
+       -1.38777878078e-17
+      ]
+     },
+     {
+      "t": 0.433333333333,
+      "type": "carrier-end",
+      "instance": 1,
+      "node": 0,
       "pos": [
        9.87096612152,
        -0.0577298847951,
-       -1.38777878078e-17
+       0
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
+      "type": "activate",
+      "instance": 1,
+      "node": 1,
+      "role": "emit",
+      "flux": 27.73155,
+      "pos": [
+       9.87096612152,
+       -0.0577298847951,
+       0
       ]
      },
      {
       "t": 0.5,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        11.729065402,
        2.38217805533,
@@ -619,7 +778,8 @@
      {
       "t": 0.5,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        11.729065402,
        2.38217805533,
@@ -630,9 +790,10 @@
      {
       "t": 0.5,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        11.729065402,
        2.38217805533,
@@ -642,7 +803,8 @@
      {
       "t": 1,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        27.415902938,
        0,
@@ -653,7 +815,8 @@
      {
       "t": 1,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        18.9530673941,
        -12.9857431947,
@@ -664,7 +827,8 @@
      {
       "t": 1,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        13.8286777566,
        9.62750100216,
@@ -675,7 +839,8 @@
      {
       "t": 1,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        4.97403742932,
        -5.61316450261,
@@ -686,7 +851,8 @@
      {
       "t": 1,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        -2.55423413768,
        10.7835643759,
@@ -697,7 +863,8 @@
      {
       "t": 1,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 1,
+      "node": 0,
       "pos": [
        -5.96658618172,
        -6.86401554988,
@@ -708,9 +875,10 @@
      {
       "t": 1,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        27.415902938,
        0,
@@ -720,9 +888,10 @@
      {
       "t": 1,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        18.9530673941,
        -12.9857431947,
@@ -732,9 +901,10 @@
      {
       "t": 1,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        13.8286777566,
        9.62750100216,
@@ -744,9 +914,10 @@
      {
       "t": 1,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        4.97403742932,
        -5.61316450261,
@@ -756,9 +927,10 @@
      {
       "t": 1,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        -2.55423413768,
        10.7835643759,
@@ -768,9 +940,10 @@
      {
       "t": 1,
       "type": "activate",
-      "spell": 0,
+      "instance": 1,
+      "node": 1,
       "role": "emit",
-      "energy": 27.73155,
+      "flux": 27.73155,
       "pos": [
        -5.96658618172,
        -6.86401554988,
@@ -985,8 +1158,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -46569.6,
-      "absorbed": 46569.6,
+      "amount": -46336.752,
+      "absorbed": 46336.752,
       "center": [
        10,
        0,
@@ -997,8 +1170,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 209563.2,
-      "absorbed": 104781.6,
+      "amount": 208515.384,
+      "absorbed": 104257.692,
       "center": [
        10,
        0,
@@ -1009,8 +1182,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 162993.6,
-      "absorbed": 162993.6,
+      "amount": 162178.632,
+      "absorbed": 162178.632,
       "center": [
        10,
        0,
@@ -1244,16 +1417,112 @@
       "handle": 3
      },
      {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
+      "center": [
+       10.1347424434,
+       -0.0904886493455,
+       -1.38777878078e-17
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
+      "center": [
+       10.1347424434,
+       -0.0904886493455,
+       -1.38777878078e-17
+      ],
+      "radius": 0.6
+     },
+     {
       "call": "release",
       "handle": 6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
+      "center": [
+       10.0123313888,
+       0.0209787652062,
+       0
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
+      "center": [
+       10.0123313888,
+       0.0209787652062,
+       0
+      ],
+      "radius": 0.6
      },
      {
       "call": "release",
       "handle": 8
      },
      {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
+      "center": [
+       9.9404369422,
+       -0.46815465862,
+       0
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
+      "center": [
+       9.9404369422,
+       -0.46815465862,
+       0
+      ],
+      "radius": 0.6
+     },
+     {
       "call": "release",
       "handle": 9
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:cohesion",
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
+      "center": [
+       9.90557480686,
+       0.256618599231,
+       -1.38777878078e-17
+      ],
+      "radius": 0.6
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
+      "center": [
+       9.90557480686,
+       0.256618599231,
+       -1.38777878078e-17
+      ],
+      "radius": 0.6
      },
      {
       "call": "release",
@@ -1262,120 +1531,24 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
-      "center": [
-       10.1347424434,
-       -0.0904886493455,
-       -1.38777878078e-17
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
-      "center": [
-       10.1347424434,
-       -0.0904886493455,
-       -1.38777878078e-17
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
-      "center": [
-       10.0123313888,
-       0.0209787652062,
-       0
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
-      "center": [
-       10.0123313888,
-       0.0209787652062,
-       0
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
-      "center": [
-       9.9404369422,
-       -0.46815465862,
-       0
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
-      "center": [
-       9.9404369422,
-       -0.46815465862,
-       0
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
-      "center": [
-       9.90557480686,
-       0.256618599231,
-       1.38777878078e-17
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
-      "center": [
-       9.90557480686,
-       0.256618599231,
-       1.38777878078e-17
-      ],
-      "radius": 0.6
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
       "center": [
        9.87096612152,
        -0.0577298847951,
-       -1.38777878078e-17
+       0
       ],
       "radius": 0.6
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
       "center": [
        9.87096612152,
        -0.0577298847951,
-       -1.38777878078e-17
+       0
       ],
       "radius": 0.6
      },
@@ -1443,8 +1616,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
       "center": [
        11.729065402,
        2.38217805533,
@@ -1455,8 +1628,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
       "center": [
        11.729065402,
        2.38217805533,
@@ -1851,8 +2024,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
       "center": [
        27.415902938,
        0,
@@ -1863,8 +2036,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
       "center": [
        27.415902938,
        0,
@@ -1875,8 +2048,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
       "center": [
        18.9530673941,
        -12.9857431947,
@@ -1887,8 +2060,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
       "center": [
        18.9530673941,
        -12.9857431947,
@@ -1899,8 +2072,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
       "center": [
        13.8286777566,
        9.62750100216,
@@ -1911,8 +2084,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
       "center": [
        13.8286777566,
        9.62750100216,
@@ -1923,8 +2096,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
       "center": [
        4.97403742932,
        -5.61316450261,
@@ -1935,8 +2108,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
       "center": [
        4.97403742932,
        -5.61316450261,
@@ -1947,8 +2120,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
       "center": [
        -2.55423413768,
        10.7835643759,
@@ -1959,8 +2132,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
       "center": [
        -2.55423413768,
        10.7835643759,
@@ -1971,8 +2144,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:cohesion",
-      "amount": -5546.31,
-      "absorbed": 5546.31,
+      "amount": -5518.57845,
+      "absorbed": 5518.57845,
       "center": [
        -5.96658618172,
        -6.86401554988,
@@ -1983,8 +2156,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 16638.93,
-      "absorbed": 16638.93,
+      "amount": 16555.73535,
+      "absorbed": 16555.73535,
       "center": [
        -5.96658618172,
        -6.86401554988,
@@ -1996,62 +2169,85 @@
    }
   },
   {
-   "name": "ward, sensed value far above the threshold",
+   "name": "ward, sensed far above threshold",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "react",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 20,
-       "trigger": "sense",
-       "sensor": "ogmr.physical:kinetic",
-       "polarity": 1,
-       "threshold": 20,
-       "cooldown": 1,
-       "perFire": 0.2,
-       "sweep": 0,
-       "radius": 4,
-       "coneCos": -1,
-       "children": [
-        {
-         "role": "emit",
-         "share": 1,
-         "onset": 0,
-         "when": "start",
-         "duration": 0,
-         "radius": 4,
-         "coneCos": -1,
-         "falloff": 0.5,
-         "dir": [
-          1,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+      "nodes": [
+       {
+        "role": "gate",
+        "onset": 0,
+        "duration": 20,
+        "trigger": "sense",
+        "sensor": "ogmr.physical:kinetic",
+        "polarity": 1,
+        "threshold": 20,
+        "cooldown": 1,
+        "perFire": 0.2,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 4,
+          "falloff": 1
+         }
+        },
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 4,
+          "falloff": 0.5
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "start",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -2067,21 +2263,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 10
    },
    "dt": 0.0333333333333,
@@ -2090,10 +2298,12 @@
     "done": true,
     "t": 4.03333333333,
     "delivered": {
-     "ogmr.physical:kinetic": 10
+     "ogmr.physical:dir-radial": 0.000025,
+     "ogmr.physical:kinetic": 9.95
     },
     "dissipated": {
-     "react-expired": 8.881784197e-15
+     "react-expired": 8.881784197e-15,
+     "unused": 0.049975
     },
     "stats": {
      "activations": 6,
@@ -2110,9 +2320,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "react",
-      "energy": 10,
+      "instance": 0,
+      "node": 0,
+      "role": "gate",
+      "flux": 10,
       "pos": [
        0,
        0,
@@ -2122,8 +2333,9 @@
      {
       "t": 0.0333333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 2,
+      "instance": 0,
+      "node": 0,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2133,9 +2345,10 @@
      {
       "t": 0.0333333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 2,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2145,8 +2358,9 @@
      {
       "t": 1,
       "type": "fire",
-      "spell": 0,
-      "energy": 2,
+      "instance": 0,
+      "node": 0,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2156,9 +2370,10 @@
      {
       "t": 1,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 2,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2168,8 +2383,9 @@
      {
       "t": 2,
       "type": "fire",
-      "spell": 0,
-      "energy": 2,
+      "instance": 0,
+      "node": 0,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2179,9 +2395,10 @@
      {
       "t": 2,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 2,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2191,8 +2408,9 @@
      {
       "t": 3,
       "type": "fire",
-      "spell": 0,
-      "energy": 2,
+      "instance": 0,
+      "node": 0,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2202,9 +2420,10 @@
      {
       "t": 3,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 2,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2214,8 +2433,9 @@
      {
       "t": 4,
       "type": "fire",
-      "spell": 0,
-      "energy": 2,
+      "instance": 0,
+      "node": 0,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2225,9 +2445,10 @@
      {
       "t": 4,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 2,
+      "flux": 2,
       "pos": [
        0,
        0,
@@ -2248,8 +2469,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 2000,
-      "absorbed": 2000,
+      "amount": 1990,
+      "absorbed": 1990,
       "center": [
        0,
        0,
@@ -2265,8 +2486,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 2000,
-      "absorbed": 2000,
+      "amount": 1990,
+      "absorbed": 1990,
       "center": [
        0,
        0,
@@ -2282,8 +2503,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 2000,
-      "absorbed": 2000,
+      "amount": 1990,
+      "absorbed": 1990,
       "center": [
        0,
        0,
@@ -2299,8 +2520,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 2000,
-      "absorbed": 2000,
+      "amount": 1990,
+      "absorbed": 1990,
       "center": [
        0,
        0,
@@ -2316,8 +2537,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 2000,
-      "absorbed": 2000,
+      "amount": 1990,
+      "absorbed": 1990,
       "center": [
        0,
        0,
@@ -2329,62 +2550,85 @@
    }
   },
   {
-   "name": "ward, sensed value mid-band (strength 0.5)",
+   "name": "ward, sensed mid-band (strength 0.5)",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "react",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 20,
-       "trigger": "sense",
-       "sensor": "ogmr.physical:kinetic",
-       "polarity": 1,
-       "threshold": 20,
-       "cooldown": 1,
-       "perFire": 0.2,
-       "sweep": 0,
-       "radius": 4,
-       "coneCos": -1,
-       "children": [
-        {
-         "role": "emit",
-         "share": 1,
-         "onset": 0,
-         "when": "start",
-         "duration": 0,
-         "radius": 4,
-         "coneCos": -1,
-         "falloff": 0.5,
-         "dir": [
-          1,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+      "nodes": [
+       {
+        "role": "gate",
+        "onset": 0,
+        "duration": 20,
+        "trigger": "sense",
+        "sensor": "ogmr.physical:kinetic",
+        "polarity": 1,
+        "threshold": 20,
+        "cooldown": 1,
+        "perFire": 0.2,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 4,
+          "falloff": 1
+         }
+        },
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 4,
+          "falloff": 0.5
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "start",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -2400,21 +2644,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 10
    },
    "dt": 0.0333333333333,
@@ -2423,9 +2679,12 @@
     "done": true,
     "t": 9.56666666667,
     "delivered": {
-     "ogmr.physical:kinetic": 10
+     "ogmr.physical:dir-radial": 0.0001,
+     "ogmr.physical:kinetic": 9.95
     },
-    "dissipated": {},
+    "dissipated": {
+     "unused": 0.0499
+    },
     "stats": {
      "activations": 21,
      "deliveries": 20,
@@ -2441,9 +2700,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "react",
-      "energy": 10,
+      "instance": 0,
+      "node": 0,
+      "role": "gate",
+      "flux": 10,
       "pos": [
        0,
        0,
@@ -2453,8 +2713,9 @@
      {
       "t": 0.0333333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.533333333333,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.533333333333,
       "pos": [
        0,
        0,
@@ -2465,9 +2726,10 @@
      {
       "t": 0.0333333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.533333333333,
+      "flux": 0.533333333333,
       "pos": [
        0,
        0,
@@ -2477,8 +2739,9 @@
      {
       "t": 0.533333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2489,9 +2752,10 @@
      {
       "t": 0.533333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2501,8 +2765,9 @@
      {
       "t": 1.03333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2513,9 +2778,10 @@
      {
       "t": 1.03333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2525,8 +2791,9 @@
      {
       "t": 1.53333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2537,9 +2804,10 @@
      {
       "t": 1.53333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2549,8 +2817,9 @@
      {
       "t": 2.03333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2561,9 +2830,10 @@
      {
       "t": 2.03333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2573,8 +2843,9 @@
      {
       "t": 2.53333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2585,9 +2856,10 @@
      {
       "t": 2.53333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2597,8 +2869,9 @@
      {
       "t": 3.03333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2609,9 +2882,10 @@
      {
       "t": 3.03333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2621,8 +2895,9 @@
      {
       "t": 3.53333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2633,9 +2908,10 @@
      {
       "t": 3.53333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2645,8 +2921,9 @@
      {
       "t": 4.03333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2657,9 +2934,10 @@
      {
       "t": 4.03333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2669,8 +2947,9 @@
      {
       "t": 4.53333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2681,9 +2960,10 @@
      {
       "t": 4.53333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2693,8 +2973,9 @@
      {
       "t": 5.03333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2705,9 +2986,10 @@
      {
       "t": 5.03333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2717,8 +2999,9 @@
      {
       "t": 5.53333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2729,9 +3012,10 @@
      {
       "t": 5.53333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2741,8 +3025,9 @@
      {
       "t": 6.03333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2753,9 +3038,10 @@
      {
       "t": 6.03333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2765,8 +3051,9 @@
      {
       "t": 6.53333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2777,9 +3064,10 @@
      {
       "t": 6.53333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2789,8 +3077,9 @@
      {
       "t": 7.03333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2801,9 +3090,10 @@
      {
       "t": 7.03333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2813,8 +3103,9 @@
      {
       "t": 7.53333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2825,9 +3116,10 @@
      {
       "t": 7.53333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2837,8 +3129,9 @@
      {
       "t": 8.03333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2849,9 +3142,10 @@
      {
       "t": 8.03333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2861,8 +3155,9 @@
      {
       "t": 8.53333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2873,9 +3168,10 @@
      {
       "t": 8.53333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2885,8 +3181,9 @@
      {
       "t": 9.03333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.5,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2897,9 +3194,10 @@
      {
       "t": 9.03333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.5,
+      "flux": 0.5,
       "pos": [
        0,
        0,
@@ -2909,8 +3207,9 @@
      {
       "t": 9.53333333333,
       "type": "fire",
-      "spell": 0,
-      "energy": 0.466666666667,
+      "instance": 0,
+      "node": 0,
+      "flux": 0.466666666667,
       "pos": [
        0,
        0,
@@ -2921,9 +3220,10 @@
      {
       "t": 9.53333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 0.466666666667,
+      "flux": 0.466666666667,
       "pos": [
        0,
        0,
@@ -2944,8 +3244,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 533.333333333,
-      "absorbed": 533.333333333,
+      "amount": 530.666666667,
+      "absorbed": 530.666666667,
       "center": [
        0,
        0,
@@ -2961,8 +3261,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -2978,8 +3278,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -2995,8 +3295,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3012,8 +3312,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3029,8 +3329,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3046,8 +3346,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3063,8 +3363,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3080,8 +3380,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3097,8 +3397,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3114,8 +3414,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3131,8 +3431,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3148,8 +3448,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3165,8 +3465,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3182,8 +3482,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3199,8 +3499,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3216,8 +3516,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3233,8 +3533,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3250,8 +3550,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 500,
-      "absorbed": 500,
+      "amount": 497.5,
+      "absorbed": 497.5,
       "center": [
        0,
        0,
@@ -3267,8 +3567,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 466.666666667,
-      "absorbed": 466.666666667,
+      "amount": 464.333333333,
+      "absorbed": 464.333333333,
       "center": [
        0,
        0,
@@ -3282,60 +3582,83 @@
   {
    "name": "ward, nothing sensed",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "react",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 20,
-       "trigger": "sense",
-       "sensor": "ogmr.physical:kinetic",
-       "polarity": 1,
-       "threshold": 20,
-       "cooldown": 1,
-       "perFire": 0.2,
-       "sweep": 0,
-       "radius": 4,
-       "coneCos": -1,
-       "children": [
-        {
-         "role": "emit",
-         "share": 1,
-         "onset": 0,
-         "when": "start",
-         "duration": 0,
-         "radius": 4,
-         "coneCos": -1,
-         "falloff": 0.5,
-         "dir": [
-          1,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+      "nodes": [
+       {
+        "role": "gate",
+        "onset": 0,
+        "duration": 20,
+        "trigger": "sense",
+        "sensor": "ogmr.physical:kinetic",
+        "polarity": 1,
+        "threshold": 20,
+        "cooldown": 1,
+        "perFire": 0.2,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 4,
+          "falloff": 1
+         }
+        },
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 4,
+          "falloff": 0.5
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "start",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -3351,21 +3674,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 10
    },
    "dt": 0.0333333333333,
@@ -3392,9 +3727,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "react",
-      "energy": 10,
+      "instance": 0,
+      "node": 0,
+      "role": "gate",
+      "flux": 10,
       "pos": [
        0,
        0,
@@ -6411,107 +6747,144 @@
    }
   },
   {
-   "name": "phased: timed modifier and emissions",
+   "name": "phased: M2 gravity modifier + timed emits",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 8,
-       "speed": 0,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.2,
-         "onset": 1,
-         "when": "start",
-         "duration": 2,
-         "radius": 3,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1,
-           "value": 1
-          }
-         ]
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 8,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 0,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
         },
-        {
-         "role": "emit",
-         "share": 0.3,
-         "onset": 5,
-         "when": "start",
-         "duration": 0,
-         "radius": 4,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          1,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
+        "modifiers": [
+         {
+          "concept": "ogmr.physical:gravity",
+          "weight": 0.01,
+          "value": -0.5
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "onset": 1,
+        "duration": 2,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 3,
+          "falloff": 1
+         }
         },
-        {
-         "role": "modify",
-         "share": 0.5,
-         "onset": 0,
-         "when": "start",
-         "duration": 4,
-         "radius": 5,
-         "coneCos": -1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:gravity",
-           "weight": 1,
-           "value": -0.45
-          }
-         ]
-        }
-       ]
-      },
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 5,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 4,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       },
+       {
+        "role": "modulate",
+        "onset": 0,
+        "duration": 4,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 5,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:gravity",
+          "weight": 1,
+          "value": -0.45
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1,
+       0,
+       0,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "start",
+        "to": 1,
+        "weight": 0.2
+       },
+       {
+        "from": 0,
+        "event": "start",
+        "to": 2,
+        "weight": 0.3
+       },
+       {
+        "from": 0,
+        "event": "start",
+        "to": 3,
+        "weight": 0.5
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -6527,21 +6900,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -6550,14 +6935,15 @@
     "done": true,
     "t": 5,
     "delivered": {
-     "ogmr.physical:gravity": 47.1238898038,
-     "ogmr.physical:kinetic": 291.06
+     "ogmr.physical:dir-radial": 0.000005,
+     "ogmr.physical:gravity": 4.71238898038,
+     "ogmr.physical:kinetic": 289.6047
     },
     "dissipated": {
-     "host-ended": 194.04,
+     "host-ended": 236.451500823,
      "launch": 20,
      "unsupported": 9.8,
-     "unused": 437.976110196
+     "unused": 439.431405196
     },
     "stats": {
      "activations": 4,
@@ -6574,9 +6960,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -6586,8 +6973,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
+      "instance": 0,
+      "node": 0,
+      "flux": 980,
       "pos": [
        0,
        0,
@@ -6597,9 +6985,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "modify",
-      "energy": 485.1,
+      "instance": 0,
+      "node": 3,
+      "role": "modulate",
+      "flux": 485.1,
       "pos": [
        0,
        0,
@@ -6609,8 +6998,9 @@
      {
       "t": 0,
       "type": "modifier-apply",
-      "spell": 0,
-      "energy": 47.1238898038,
+      "instance": 0,
+      "node": 3,
+      "flux": 47.1238898038,
       "pos": [
        0,
        0,
@@ -6621,7 +7011,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        0,
        0,
@@ -6632,7 +7023,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        0,
        0,
@@ -6641,11 +7033,24 @@
       "detail": "contact"
      },
      {
+      "t": 0.433333333333,
+      "type": "modifier-revoke",
+      "instance": 0,
+      "node": 3,
+      "pos": [
+       0,
+       0,
+       0.1498
+      ],
+      "detail": "ogmr.physical:gravity"
+     },
+     {
       "t": 1,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 194.04,
+      "flux": 194.04,
       "pos": [
        0,
        0,
@@ -6653,22 +7058,12 @@
       ]
      },
      {
-      "t": 4,
-      "type": "modifier-revoke",
-      "spell": 0,
-      "pos": [
-       0,
-       0,
-       1
-      ],
-      "detail": "ogmr.physical:gravity"
-     },
-     {
       "t": 5,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 2,
       "role": "emit",
-      "energy": 291.06,
+      "flux": 291.06,
       "pos": [
        0,
        0,
@@ -6699,7 +7094,8 @@
       "call": "apply",
       "concept": "ogmr.physical:gravity",
       "value": -0.9,
-      "handle": 1
+      "handle": 1,
+      "costScale": 523.598775598
      },
      {
       "call": "probe",
@@ -6765,8 +7161,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 291060,
-      "absorbed": 291060,
+      "amount": 289604.7,
+      "absorbed": 289604.7,
       "center": [
        0,
        0,
@@ -6780,112 +7176,158 @@
   {
    "name": "converge, 'all' join in time",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
+    "defs": [
+     {
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 0.5,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 15,
+          "yaw": -0.6,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
+        },
+        "modifiers": []
+       },
+       {
+        "role": "port",
+        "onset": 0,
+        "port": 0
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     },
+     {
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 0.5,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 15,
+          "yaw": 0.6,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
+        },
+        "modifiers": []
+       },
+       {
+        "role": "port",
+        "onset": 0,
+        "port": 0
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     },
+     {
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 3,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.3,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.7,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     },
+     {
+      "spell": 1,
+      "join": "each",
+      "window": 1
+     },
+     {
+      "spell": 2,
+      "join": "all",
+      "window": 1
+     }
+    ],
     "entry": [
      0.5,
      0.5,
      0
     ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.5,
-       "speed": 15,
-       "yaw": -0.6,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.5,
-       "speed": 15,
-       "yaw": 0.6,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 3,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        1,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.3,
-         "value": 1
-        },
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.7,
-         "value": 1
-        }
-       ]
-      },
-      "join": "all",
-      "window": 1
-     }
-    ],
     "links": [
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 0
       },
       "to": 2,
@@ -6893,7 +7335,7 @@
      },
      {
       "from": {
-       "spell": 1,
+       "instance": 1,
        "port": 0
       },
       "to": 2,
@@ -6913,21 +7355,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -6936,12 +7390,14 @@
     "done": true,
     "t": 0.433333333333,
     "delivered": {
-     "ogmr.physical:heat": 147,
-     "ogmr.physical:kinetic": 686
+     "ogmr.physical:dir-radial": 0.000005,
+     "ogmr.physical:heat": 146.265,
+     "ogmr.physical:kinetic": 682.57
     },
     "dissipated": {
      "launch": 20,
-     "unabsorbed": 147
+     "unabsorbed": 146.265,
+     "unused": 4.899995
     },
     "stats": {
      "activations": 5,
@@ -6958,9 +7414,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 500,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 500,
       "pos": [
        0,
        0,
@@ -6970,8 +7427,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 490,
+      "instance": 0,
+      "node": 0,
+      "flux": 490,
       "pos": [
        0,
        0,
@@ -6981,9 +7439,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 1,
-      "role": "carrier",
-      "energy": 500,
+      "instance": 1,
+      "node": 0,
+      "role": "propagate",
+      "flux": 500,
       "pos": [
        0,
        0,
@@ -6993,8 +7452,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 1,
-      "energy": 490,
+      "instance": 1,
+      "node": 0,
+      "flux": 490,
       "pos": [
        0,
        0,
@@ -7004,7 +7464,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        5.09704443619,
        -3.48707571255,
@@ -7015,7 +7476,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        5.09704443619,
        -3.48707571255,
@@ -7026,7 +7488,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-contact",
-      "spell": 1,
+      "instance": 1,
+      "node": 0,
       "pos": [
        5.09704443619,
        3.48707571255,
@@ -7036,21 +7499,11 @@
      },
      {
       "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 1,
-      "pos": [
-       5.09704443619,
-       3.48707571255,
-       0
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
       "type": "activate",
-      "spell": 0,
-      "role": "relay",
-      "energy": 490,
+      "instance": 0,
+      "node": 1,
+      "role": "port",
+      "flux": 490,
       "pos": [
        5.09704443619,
        -3.48707571255,
@@ -7060,24 +7513,37 @@
      {
       "t": 0.433333333333,
       "type": "arrive",
-      "spell": 2,
-      "energy": 490,
+      "instance": 2,
+      "flux": 490,
       "pos": [
        5.09704443619,
        -3.48707571255,
        0
       ],
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 0
       }
      },
      {
       "t": 0.433333333333,
+      "type": "carrier-end",
+      "instance": 1,
+      "node": 0,
+      "pos": [
+       5.09704443619,
+       3.48707571255,
+       0
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
       "type": "activate",
-      "spell": 1,
-      "role": "relay",
-      "energy": 490,
+      "instance": 1,
+      "node": 1,
+      "role": "port",
+      "flux": 490,
       "pos": [
        5.09704443619,
        3.48707571255,
@@ -7087,23 +7553,23 @@
      {
       "t": 0.433333333333,
       "type": "arrive",
-      "spell": 2,
-      "energy": 490,
+      "instance": 2,
+      "flux": 490,
       "pos": [
        5.09704443619,
        3.48707571255,
        0
       ],
       "from": {
-       "spell": 1,
+       "instance": 1,
        "port": 0
       }
      },
      {
       "t": 0.433333333333,
       "type": "join",
-      "spell": 2,
-      "energy": 980,
+      "instance": 2,
+      "flux": 980,
       "pos": [
        5.09704443619,
        0,
@@ -7113,9 +7579,10 @@
      {
       "t": 0.433333333333,
       "type": "activate",
-      "spell": 2,
+      "instance": 2,
+      "node": 0,
       "role": "emit",
-      "energy": 980,
+      "flux": 980,
       "pos": [
        5.09704443619,
        0,
@@ -7273,8 +7740,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 294000,
-      "absorbed": 147000,
+      "amount": 292530,
+      "absorbed": 146265,
       "center": [
        5.09704443619,
        0,
@@ -7285,8 +7752,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 686000,
-      "absorbed": 686000,
+      "amount": 682570,
+      "absorbed": 682570,
       "center": [
        5.09704443619,
        0,
@@ -7298,114 +7765,160 @@
    }
   },
   {
-   "name": "converge, 'all' join with a late partner (fading pool)",
+   "name": "converge, 'all' join with late partner (fading pool)",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     0.5,
-     0.5,
-     0
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.5,
-       "speed": 15,
-       "yaw": 0.6,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 1.1,
-       "speed": 15,
-       "yaw": -0.6,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 3,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        1,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.3,
-         "value": 1
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 0.5,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 15,
+          "yaw": 0.6,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
         },
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.7,
-         "value": 1
-        }
-       ]
-      },
+        "modifiers": []
+       },
+       {
+        "role": "port",
+        "onset": 0,
+        "port": 0
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     },
+     {
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 1.1,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 15,
+          "yaw": -0.6,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
+        },
+        "modifiers": []
+       },
+       {
+        "role": "port",
+        "onset": 0,
+        "port": 0
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     },
+     {
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 3,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.3,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.7,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     },
+     {
+      "spell": 1,
+      "join": "each",
+      "window": 1
+     },
+     {
+      "spell": 2,
       "join": "all",
       "window": 0.2
      }
     ],
+    "entry": [
+     0.5,
+     0.5,
+     0
+    ],
     "links": [
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 0
       },
       "to": 2,
@@ -7413,7 +7926,7 @@
      },
      {
       "from": {
-       "spell": 1,
+       "instance": 1,
        "port": 0
       },
       "to": 2,
@@ -7433,21 +7946,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -7456,12 +7981,14 @@
     "done": true,
     "t": 0.433333333333,
     "delivered": {
-     "ogmr.physical:heat": 147,
-     "ogmr.physical:kinetic": 686
+     "ogmr.physical:dir-radial": 0.000005,
+     "ogmr.physical:heat": 146.265,
+     "ogmr.physical:kinetic": 682.57
     },
     "dissipated": {
      "launch": 20,
-     "unabsorbed": 147
+     "unabsorbed": 146.265,
+     "unused": 4.899995
     },
     "stats": {
      "activations": 5,
@@ -7478,9 +8005,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 500,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 500,
       "pos": [
        0,
        0,
@@ -7490,8 +8018,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 490,
+      "instance": 0,
+      "node": 0,
+      "flux": 490,
       "pos": [
        0,
        0,
@@ -7501,9 +8030,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 1,
-      "role": "carrier",
-      "energy": 500,
+      "instance": 1,
+      "node": 0,
+      "role": "propagate",
+      "flux": 500,
       "pos": [
        0,
        0,
@@ -7513,8 +8043,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 1,
-      "energy": 490,
+      "instance": 1,
+      "node": 0,
+      "flux": 490,
       "pos": [
        0,
        0,
@@ -7524,7 +8055,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        5.09704443619,
        3.48707571255,
@@ -7535,7 +8067,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        5.09704443619,
        3.48707571255,
@@ -7546,7 +8079,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-contact",
-      "spell": 1,
+      "instance": 1,
+      "node": 0,
       "pos": [
        5.09704443619,
        -3.48707571255,
@@ -7556,21 +8090,11 @@
      },
      {
       "t": 0.433333333333,
-      "type": "carrier-end",
-      "spell": 1,
-      "pos": [
-       5.09704443619,
-       -3.48707571255,
-       0
-      ],
-      "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
       "type": "activate",
-      "spell": 0,
-      "role": "relay",
-      "energy": 490,
+      "instance": 0,
+      "node": 1,
+      "role": "port",
+      "flux": 490,
       "pos": [
        5.09704443619,
        3.48707571255,
@@ -7580,24 +8104,37 @@
      {
       "t": 0.433333333333,
       "type": "arrive",
-      "spell": 2,
-      "energy": 490,
+      "instance": 2,
+      "flux": 490,
       "pos": [
        5.09704443619,
        3.48707571255,
        0
       ],
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 0
       }
      },
      {
       "t": 0.433333333333,
+      "type": "carrier-end",
+      "instance": 1,
+      "node": 0,
+      "pos": [
+       5.09704443619,
+       -3.48707571255,
+       0
+      ],
+      "detail": "contact"
+     },
+     {
+      "t": 0.433333333333,
       "type": "activate",
-      "spell": 1,
-      "role": "relay",
-      "energy": 490,
+      "instance": 1,
+      "node": 1,
+      "role": "port",
+      "flux": 490,
       "pos": [
        5.09704443619,
        -3.48707571255,
@@ -7607,23 +8144,23 @@
      {
       "t": 0.433333333333,
       "type": "arrive",
-      "spell": 2,
-      "energy": 490,
+      "instance": 2,
+      "flux": 490,
       "pos": [
        5.09704443619,
        -3.48707571255,
        0
       ],
       "from": {
-       "spell": 1,
+       "instance": 1,
        "port": 0
       }
      },
      {
       "t": 0.433333333333,
       "type": "join",
-      "spell": 2,
-      "energy": 980,
+      "instance": 2,
+      "flux": 980,
       "pos": [
        5.09704443619,
        0,
@@ -7633,9 +8170,10 @@
      {
       "t": 0.433333333333,
       "type": "activate",
-      "spell": 2,
+      "instance": 2,
+      "node": 0,
       "role": "emit",
-      "energy": 980,
+      "flux": 980,
       "pos": [
        5.09704443619,
        0,
@@ -7793,8 +8331,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": 294000,
-      "absorbed": 147000,
+      "amount": 292530,
+      "absorbed": 146265,
       "center": [
        5.09704443619,
        0,
@@ -7805,8 +8343,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 686000,
-      "absorbed": 686000,
+      "amount": 682570,
+      "absorbed": 682570,
       "center": [
        5.09704443619,
        0,
@@ -7818,55 +8356,69 @@
    }
   },
   {
-   "name": "frostNova (frostfire lexicon): refinement and dissipation",
+   "name": "frostNova: refinement and dissipation",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "demo.frostfire",
     "pins": {
-     "demo.frostfire": "5d0ac30479a5f7d8e5cbd96ebf23dfc0d1033ee621c9d631412c9c2c6ad30581",
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "demo.frostfire": "8be1a0be49d63bd9bcda9c38cd7b836090c50b0b4ad6a8509cedcf62ad2ad9b1",
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 5,
-       "coneCos": -1,
-       "falloff": 0.5,
-       "dir": [
-        1,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "demo.frostfire:fear",
-         "weight": 0.2,
-         "value": 1
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 5,
+          "falloff": 0.5
+         }
         },
-        {
-         "concept": "demo.frostfire:frost",
-         "weight": 0.6,
-         "value": 1
-        },
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.2,
-         "value": 1
-        }
-       ]
-      },
+        "channels": [
+         {
+          "concept": "demo.frostfire:fear",
+          "weight": 0.2,
+          "value": 1
+         },
+         {
+          "concept": "demo.frostfire:frost",
+          "weight": 0.6,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.2,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -7882,21 +8434,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -7905,12 +8469,14 @@
     "done": true,
     "t": 0,
     "delivered": {
-     "ogmr.physical:heat": 300,
-     "ogmr.physical:kinetic": 200
+     "ogmr.physical:dir-radial": 0.000005,
+     "ogmr.physical:heat": 298.5,
+     "ogmr.physical:kinetic": 199
     },
     "dissipated": {
-     "unabsorbed": 300,
-     "unsupported": 200
+     "unabsorbed": 298.5,
+     "unsupported": 199,
+     "unused": 4.999995
     },
     "stats": {
      "activations": 1,
@@ -7927,9 +8493,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "role": "emit",
-      "energy": 1000,
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -7945,8 +8512,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -600000,
-      "absorbed": 300000,
+      "amount": -597000,
+      "absorbed": 298500,
       "center": [
        0,
        0,
@@ -7957,8 +8524,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 200000,
-      "absorbed": 200000,
+      "amount": 199000,
+      "absorbed": 199000,
       "center": [
        0,
        0,
@@ -7972,76 +8539,93 @@
   {
    "name": "voxelBlast: bridge routes",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "demo.voxel",
     "pins": {
-     "demo.voxel": "112b6288cdb62104b8c924f03e4b32daa0c606b55cd93c87adcd7a5e35d0b7df"
+     "demo.voxel": "d62482e3360f6fa805d242fc89bef8fc13929a179cc40d598aca996f8c6ee804"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 2,
-       "speed": 20,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "demo.voxel:lift",
-         "weight": 0.01,
-         "value": 0.45
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "duration": 0,
-         "radius": 3,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          1,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "demo.voxel:breakage",
-           "weight": 0.1,
-           "value": 1
-          },
-          {
-           "concept": "demo.voxel:force",
-           "weight": 0.4,
-           "value": 1
-          },
-          {
-           "concept": "demo.voxel:thermal",
-           "weight": 0.5,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 2,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "demo.voxel:throw",
+         "args": {
+          "speed": 20,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
+        },
+        "modifiers": [
+         {
+          "concept": "demo.voxel:lift",
+          "weight": 0.01,
+          "value": 0.45
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "demo.voxel:volume",
+         "args": {
+          "radius": 3,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "demo.voxel:breakage",
+          "weight": 0.1,
+          "value": 1
+         },
+         {
+          "concept": "demo.voxel:force",
+          "weight": 0.4,
+          "value": 1
+         },
+         {
+          "concept": "demo.voxel:thermal",
+          "weight": 0.5,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -8057,21 +8641,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -8104,9 +8700,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -8116,8 +8713,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
+      "instance": 0,
+      "node": 0,
+      "flux": 980,
       "pos": [
        0,
        0,
@@ -8127,7 +8725,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        8.23429781228,
        0,
@@ -8138,7 +8737,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        8.23429781228,
        0,
@@ -8149,9 +8749,10 @@
      {
       "t": 0.433333333333,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 1,
       "role": "emit",
-      "energy": 970.2,
+      "flux": 970.2,
       "pos": [
        8.23429781228,
        0,
@@ -8275,121 +8876,124 @@
    }
   },
   {
-   "name": "frostVolley: macro expansion",
+   "name": "frostVolley: R8 flow-fragment macro expansion",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "demo.frostfire",
     "pins": {
-     "demo.frostfire": "5d0ac30479a5f7d8e5cbd96ebf23dfc0d1033ee621c9d631412c9c2c6ad30581",
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "demo.frostfire": "8be1a0be49d63bd9bcda9c38cd7b836090c50b0b4ad6a8509cedcf62ad2ad9b1",
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.05,
-       "speed": 0,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0.6,
-       "fan": 0,
-       "count": 5,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        }
-       ],
-       "children": [
-        {
-         "role": "carrier",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "duration": 3,
-         "speed": 30,
-         "yaw": 0,
-         "pitch": 0,
-         "spread": 0,
-         "fan": 0,
-         "count": 1,
-         "bodyRadius": 0.15,
-         "perContact": 1,
-         "modifiers": [
-          {
-           "concept": "ogmr.physical:gravity",
-           "weight": 0.01,
-           "value": -0.4
-          }
-         ],
-         "children": [
-          {
-           "role": "emit",
-           "share": 0.15,
-           "onset": 0,
-           "when": "start",
-           "duration": 0.6,
-           "radius": 0.8,
-           "coneCos": -1,
-           "falloff": 1,
-           "dir": [
-            0,
-            0,
-            0
-           ],
-           "growth": 1,
-           "channels": [
-            {
-             "concept": "demo.frostfire:frost",
-             "weight": 1,
-             "value": 1
-            }
-           ]
-          },
-          {
-           "role": "emit",
-           "share": 0.8,
-           "onset": 0,
-           "when": "end",
-           "duration": 0,
-           "radius": 3.5,
-           "coneCos": -1,
-           "falloff": 1.5,
-           "dir": [
-            1,
-            0,
-            0
-           ],
-           "growth": 1,
-           "channels": [
-            {
-             "concept": "demo.frostfire:frost",
-             "weight": 0.7,
-             "value": 1
-            },
-            {
-             "concept": "ogmr.physical:kinetic",
-             "weight": 0.3,
-             "value": 1
-            }
-           ]
-          }
-         ]
-        }
-       ]
-      },
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 3,
+        "count": 5,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 30,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0.6,
+          "fan": 0,
+          "bodyRadius": 0.15
+         }
+        },
+        "modifiers": [
+         {
+          "concept": "ogmr.physical:gravity",
+          "weight": 0.01,
+          "value": -0.4
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0.6,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 0.8,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "demo.frostfire:frost",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 3.5,
+          "falloff": 1.5
+         }
+        },
+        "channels": [
+         {
+          "concept": "demo.frostfire:frost",
+          "weight": 0.7,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.3,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1,
+       0,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "start",
+        "to": 1,
+        "weight": 0.15
+       },
+       {
+        "from": 0,
+        "event": "end",
+        "to": 2,
+        "weight": 0.8
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -8405,44 +9009,58 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
-   "ticks": 3,
+   "ticks": 12,
    "expected": {
     "done": true,
-    "t": 0.1,
+    "t": 0.4,
     "delivered": {
-     "ogmr.physical:heat": 267.4826847,
-     "ogmr.physical:kinetic": 225.9091296
+     "ogmr.physical:dir-radial": 0.000025,
+     "ogmr.physical:heat": 298.59522,
+     "ogmr.physical:kinetic": 231.68376
     },
     "dissipated": {
-     "host-ended": 133.349139,
-     "launch": 39.404,
-     "sink": 47.064402,
-     "unabsorbed": 267.4826847,
-     "unsupported": 19.30796
+     "host-ended": 88.935,
+     "launch": 20,
+     "sink": 48.51,
+     "unabsorbed": 298.59522,
+     "unsupported": 9.8,
+     "unused": 3.880775
     },
     "stats": {
-     "activations": 16,
-     "deliveries": 15,
+     "activations": 11,
+     "deliveries": 45,
      "fires": 0,
-     "carriersSpawned": 10,
+     "carriersSpawned": 5,
      "maxCarriersAlive": 5,
      "modifiersApplied": 0,
      "modifiersRevoked": 0,
@@ -8453,9 +9071,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -8465,8 +9084,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 196,
+      "instance": 0,
+      "node": 0,
+      "flux": 196,
       "pos": [
        0,
        0,
@@ -8476,8 +9096,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 196,
+      "instance": 0,
+      "node": 0,
+      "flux": 196,
       "pos": [
        0,
        0,
@@ -8487,8 +9108,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 196,
+      "instance": 0,
+      "node": 0,
+      "flux": 196,
       "pos": [
        0,
        0,
@@ -8498,8 +9120,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 196,
+      "instance": 0,
+      "node": 0,
+      "flux": 196,
       "pos": [
        0,
        0,
@@ -8509,8 +9132,74 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 196,
+      "instance": 0,
+      "node": 0,
+      "flux": 196,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "instance": 0,
+      "node": 1,
+      "role": "emit",
+      "flux": 29.106,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "instance": 0,
+      "node": 1,
+      "role": "emit",
+      "flux": 29.106,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "instance": 0,
+      "node": 1,
+      "role": "emit",
+      "flux": 29.106,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "instance": 0,
+      "node": 1,
+      "role": "emit",
+      "flux": 29.106,
+      "pos": [
+       0,
+       0,
+       1
+      ]
+     },
+     {
+      "t": 0,
+      "type": "activate",
+      "instance": 0,
+      "node": 1,
+      "role": "emit",
+      "flux": 29.106,
       "pos": [
        0,
        0,
@@ -8519,406 +9208,191 @@
      },
      {
       "t": 0.0666666666667,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "detail": "expire"
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "detail": "expire"
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "detail": "expire"
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "detail": "expire"
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "carrier-end",
-      "spell": 0,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "detail": "expire"
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 194.04,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 190.1592,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 194.04,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 190.1592,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 194.04,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 190.1592,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 194.04,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 190.1592,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 194.04,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 190.1592,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.2386412,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.2386412,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.2386412,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.2386412,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.0666666666667,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 28.2386412,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ]
-     },
-     {
-      "t": 0.1,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
-       0,
-       0,
+       1.31492104463,
+       0.146264866243,
        2.77555756156e-17
       ],
       "detail": "surface"
      },
      {
-      "t": 0.1,
+      "t": 0.0666666666667,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
-       0,
-       0,
+       1.31492104463,
+       0.146264866243,
        2.77555756156e-17
       ],
       "detail": "contact"
      },
      {
-      "t": 0.1,
-      "type": "carrier-contact",
-      "spell": 0,
+      "t": 0.0666666666667,
+      "type": "activate",
+      "instance": 0,
+      "node": 2,
+      "role": "emit",
+      "flux": 155.232,
       "pos": [
-       0,
-       0,
+       1.31492104463,
+       0.146264866243,
        2.77555756156e-17
+      ]
+     },
+     {
+      "t": 0.133333333333,
+      "type": "carrier-contact",
+      "instance": 0,
+      "node": 0,
+      "pos": [
+       3.10732328238,
+       -0.707608356188,
+       0
       ],
       "detail": "surface"
      },
      {
-      "t": 0.1,
+      "t": 0.133333333333,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
-       0,
-       0,
-       2.77555756156e-17
+       3.10732328238,
+       -0.707608356188,
+       0
       ],
       "detail": "contact"
      },
      {
-      "t": 0.1,
-      "type": "carrier-contact",
-      "spell": 0,
+      "t": 0.133333333333,
+      "type": "activate",
+      "instance": 0,
+      "node": 2,
+      "role": "emit",
+      "flux": 155.232,
       "pos": [
+       3.10732328238,
+       -0.707608356188,
+       0
+      ]
+     },
+     {
+      "t": 0.366666666667,
+      "type": "carrier-contact",
+      "instance": 0,
+      "node": 0,
+      "pos": [
+       10,
        0,
-       0,
-       2.77555756156e-17
+       2.26301610029
       ],
       "detail": "surface"
      },
      {
-      "t": 0.1,
+      "t": 0.366666666667,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
+       10,
        0,
-       0,
-       2.77555756156e-17
+       2.26301610029
       ],
       "detail": "contact"
      },
      {
-      "t": 0.1,
+      "t": 0.366666666667,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
-       0,
-       0,
-       2.77555756156e-17
+       10,
+       4.3940436509,
+       0.691103964002
       ],
       "detail": "surface"
      },
      {
-      "t": 0.1,
-      "type": "carrier-end",
-      "spell": 0,
+      "t": 0.366666666667,
+      "type": "activate",
+      "instance": 0,
+      "node": 2,
+      "role": "emit",
+      "flux": 155.232,
       "pos": [
+       10,
        0,
-       0,
-       2.77555756156e-17
+       2.26301610029
+      ]
+     },
+     {
+      "t": 0.366666666667,
+      "type": "carrier-end",
+      "instance": 0,
+      "node": 0,
+      "pos": [
+       10,
+       4.3940436509,
+       0.691103964002
       ],
       "detail": "contact"
      },
      {
-      "t": 0.1,
-      "type": "carrier-contact",
-      "spell": 0,
+      "t": 0.366666666667,
+      "type": "activate",
+      "instance": 0,
+      "node": 2,
+      "role": "emit",
+      "flux": 155.232,
       "pos": [
-       0,
-       0,
-       2.77555756156e-17
+       10,
+       4.3940436509,
+       0.691103964002
+      ]
+     },
+     {
+      "t": 0.4,
+      "type": "carrier-contact",
+      "instance": 0,
+      "node": 0,
+      "pos": [
+       10,
+       -4.26720258208,
+       3.52313811733
       ],
       "detail": "surface"
      },
      {
-      "t": 0.1,
+      "t": 0.4,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
-       0,
-       0,
-       2.77555756156e-17
+       10,
+       -4.26720258208,
+       3.52313811733
       ],
       "detail": "contact"
      },
      {
-      "t": 0.1,
+      "t": 0.4,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 2,
       "role": "emit",
-      "energy": 150.6060864,
+      "flux": 155.232,
       "pos": [
-       0,
-       0,
-       2.77555756156e-17
+       10,
+       -4.26720258208,
+       3.52313811733
       ]
      },
      {
-      "t": 0.1,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 150.6060864,
-      "pos": [
-       0,
-       0,
-       2.77555756156e-17
-      ]
-     },
-     {
-      "t": 0.1,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 150.6060864,
-      "pos": [
-       0,
-       0,
-       2.77555756156e-17
-      ]
-     },
-     {
-      "t": 0.1,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 150.6060864,
-      "pos": [
-       0,
-       0,
-       2.77555756156e-17
-      ]
-     },
-     {
-      "t": 0.1,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 150.6060864,
-      "pos": [
-       0,
-       0,
-       2.77555756156e-17
-      ]
-     },
-     {
-      "t": 0.1,
+      "t": 0.4,
       "type": "done"
      }
     ],
@@ -8932,9 +9406,9 @@
        1
       ],
       "vel": [
+       29.4760068447,
        0,
-       0,
-       0
+       5.58256397093
       ]
      },
      {
@@ -8946,9 +9420,9 @@
        1
       ],
       "vel": [
-       0,
-       0,
-       0
+       28.4280205342,
+       -6.47370841456,
+       -7.06673530501
       ]
      },
      {
@@ -8960,9 +9434,9 @@
        1
       ],
       "vel": [
-       0,
-       0,
-       0
+       27.3800342236,
+       12.2141183291,
+       1.07193253256
       ]
      },
      {
@@ -8974,9 +9448,9 @@
        1
       ],
       "vel": [
-       0,
-       0,
-       0
+       26.3320479131,
+       -11.4075312534,
+       8.74594096732
       ]
      },
      {
@@ -8988,9 +9462,9 @@
        1
       ],
       "vel": [
-       0,
-       0,
-       0
+       25.2840616026,
+       2.81246535939,
+       -15.8998826247
       ]
      },
      {
@@ -9014,8 +9488,64 @@
       "hit": false
      },
      {
-      "call": "probe",
-      "hit": false
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       0.982533561491,
+       0,
+       1.1751854657
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       0.947600684473,
+       -0.215790280485,
+       0.7535421565
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       0.912667807455,
+       0.407137277637,
+       1.02483108442
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       0.877734930437,
+       -0.380251041781,
+       1.28063136558
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       0.842802053419,
+       0.0937488453131,
+       0.459103912509
+      ],
+      "radius": 0.8
      },
      {
       "call": "probe",
@@ -9028,6 +9558,534 @@
      {
       "call": "probe",
       "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "release",
+      "handle": 5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -108119.088,
+      "absorbed": 54059.544,
+      "center": [
+       1.31492104463,
+       0.146264866243,
+       2.77555756156e-17
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 46336.752,
+      "absorbed": 46336.752,
+      "center": [
+       1.31492104463,
+       0.146264866243,
+       2.77555756156e-17
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       1.96506712298,
+       0,
+       1.3394709314
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       1.89520136895,
+       -0.431580560971,
+       0.496184312999
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       1.82533561491,
+       0.814274555274,
+       1.03876216884
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       1.75546986087,
+       -0.760502083562,
+       1.55036273115
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       2.94760068447,
+       0,
+       1.49285639709
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       2.84280205342,
+       -0.647370841456,
+       0.227926469499
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       2.73800342236,
+       1.22141183291,
+       1.04179325326
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       2.63320479131,
+       -1.14075312534,
+       1.80919409673
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "release",
+      "handle": 2
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -108119.088,
+      "absorbed": 54059.544,
+      "center": [
+       3.10732328238,
+       -0.707608356188,
+       0
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 46336.752,
+      "absorbed": 46336.752,
+      "center": [
+       3.10732328238,
+       -0.707608356188,
+       0
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       3.93013424596,
+       0,
+       1.63534186279
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       3.65067122982,
+       1.62854911055,
+       1.03392433768
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       3.51093972175,
+       -1.52100416712,
+       2.05712546231
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       4.91266780745,
+       0,
+       1.76692732849
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       4.56333903727,
+       2.03568638819,
+       1.01515542209
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       4.38867465218,
+       -1.90125520891,
+       2.29415682789
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       5.89520136895,
+       0,
+       1.88761279419
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       5.47600684473,
+       2.44282366582,
+       0.985486506513
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       5.26640958262,
+       -2.28150625069,
+       2.52028819346
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       6.87773493044,
+       0,
+       1.99739825988
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       6.38867465218,
+       2.84996094346,
+       0.944917590932
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       6.14414451306,
+       -2.66175729247,
+       2.73551955904
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       7.86026849193,
+       0,
+       2.09628372558
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       7.30134245964,
+       3.2570982211,
+       0.893448675351
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       7.02187944349,
+       -3.04200833425,
+       2.93985092462
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       8.84280205342,
+       0,
+       2.18426919128
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       8.21401026709,
+       3.66423549873,
+       0.831079759769
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       7.89961437393,
+       -3.42225937603,
+       3.1332822902
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "probe",
+      "hit": false
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       9.82533561491,
+       0,
+       2.26135465698
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       9.12667807455,
+       4.07137277637,
+       0.757810844188
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       8.77734930437,
+       -3.80251041781,
+       3.31581365577
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
      },
      {
       "call": "probe",
@@ -9038,313 +10096,99 @@
       "handle": 1
      },
      {
-      "call": "release",
-      "handle": 2
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -108119.088,
+      "absorbed": 54059.544,
+      "center": [
+       10,
+       0,
+       2.26301610029
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 46336.752,
+      "absorbed": 46336.752,
+      "center": [
+       10,
+       0,
+       2.26301610029
+      ],
+      "radius": 3.5
      },
      {
       "call": "release",
       "handle": 3
      },
      {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -108119.088,
+      "absorbed": 54059.544,
+      "center": [
+       10,
+       4.3940436509,
+       0.691103964002
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:kinetic",
+      "amount": 46336.752,
+      "absorbed": 46336.752,
+      "center": [
+       10,
+       4.3940436509,
+       0.691103964002
+      ],
+      "radius": 3.5
+     },
+     {
+      "call": "deliver",
+      "concept": "ogmr.physical:heat",
+      "amount": -1617,
+      "absorbed": 808.5,
+      "center": [
+       9.6550842348,
+       -4.18276145959,
+       3.48744502135
+      ],
+      "radius": 0.8
+     },
+     {
+      "call": "probe",
+      "hit": true,
+      "kind": "surface"
+     },
+     {
       "call": "release",
       "handle": 4
      },
      {
-      "call": "release",
-      "handle": 5
-     },
-     {
-      "call": "launch",
-      "handle": 6,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "vel": [
-       0,
-       0,
-       -30
-      ]
-     },
-     {
-      "call": "launch",
-      "handle": 7,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "vel": [
-       0,
-       0,
-       -30
-      ]
-     },
-     {
-      "call": "launch",
-      "handle": 8,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "vel": [
-       0,
-       0,
-       -30
-      ]
-     },
-     {
-      "call": "launch",
-      "handle": 9,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "vel": [
-       0,
-       0,
-       -30
-      ]
-     },
-     {
-      "call": "launch",
-      "handle": 10,
-      "pos": [
-       0,
-       0,
-       0.9673
-      ],
-      "vel": [
-       0,
-       0,
-       -30
-      ]
-     },
-     {
       "call": "deliver",
       "concept": "ogmr.physical:heat",
-      "amount": -1568.8134,
-      "absorbed": 784.4067,
+      "amount": -108119.088,
+      "absorbed": 54059.544,
       "center": [
-       0,
-       0,
-       0.9673
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1568.8134,
-      "absorbed": 784.4067,
-      "center": [
-       0,
-       0,
-       0.9673
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1568.8134,
-      "absorbed": 784.4067,
-      "center": [
-       0,
-       0,
-       0.9673
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1568.8134,
-      "absorbed": 784.4067,
-      "center": [
-       0,
-       0,
-       0.9673
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -1568.8134,
-      "absorbed": 784.4067,
-      "center": [
-       0,
-       0,
-       0.9673
-      ],
-      "radius": 0.8
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "probe",
-      "hit": true,
-      "kind": "surface"
-     },
-     {
-      "call": "release",
-      "handle": 6
-     },
-     {
-      "call": "release",
-      "handle": 7
-     },
-     {
-      "call": "release",
-      "handle": 8
-     },
-     {
-      "call": "release",
-      "handle": 9
-     },
-     {
-      "call": "release",
-      "handle": 10
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -105424.26048,
-      "absorbed": 52712.13024,
-      "center": [
-       0,
-       0,
-       2.77555756156e-17
+       10,
+       -4.26720258208,
+       3.52313811733
       ],
       "radius": 3.5
      },
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 45181.82592,
-      "absorbed": 45181.82592,
+      "amount": 46336.752,
+      "absorbed": 46336.752,
       "center": [
-       0,
-       0,
-       2.77555756156e-17
-      ],
-      "radius": 3.5
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -105424.26048,
-      "absorbed": 52712.13024,
-      "center": [
-       0,
-       0,
-       2.77555756156e-17
-      ],
-      "radius": 3.5
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 45181.82592,
-      "absorbed": 45181.82592,
-      "center": [
-       0,
-       0,
-       2.77555756156e-17
-      ],
-      "radius": 3.5
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -105424.26048,
-      "absorbed": 52712.13024,
-      "center": [
-       0,
-       0,
-       2.77555756156e-17
-      ],
-      "radius": 3.5
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 45181.82592,
-      "absorbed": 45181.82592,
-      "center": [
-       0,
-       0,
-       2.77555756156e-17
-      ],
-      "radius": 3.5
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -105424.26048,
-      "absorbed": 52712.13024,
-      "center": [
-       0,
-       0,
-       2.77555756156e-17
-      ],
-      "radius": 3.5
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 45181.82592,
-      "absorbed": 45181.82592,
-      "center": [
-       0,
-       0,
-       2.77555756156e-17
-      ],
-      "radius": 3.5
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:heat",
-      "amount": -105424.26048,
-      "absorbed": 52712.13024,
-      "center": [
-       0,
-       0,
-       2.77555756156e-17
-      ],
-      "radius": 3.5
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:kinetic",
-      "amount": 45181.82592,
-      "absorbed": 45181.82592,
-      "center": [
-       0,
-       0,
-       2.77555756156e-17
+       10,
+       -4.26720258208,
+       3.52313811733
       ],
       "radius": 3.5
      }
@@ -9352,49 +10196,57 @@
    }
   },
   {
-   "name": "a single instant emission",
+   "name": "single instant emission",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 2,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.5,
-         "value": 1
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 2,
+          "falloff": 1
+         }
         },
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.5,
-         "value": 1
-        }
-       ]
-      },
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.5,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.5,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -9410,21 +10262,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -9454,9 +10318,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "role": "emit",
-      "energy": 1000,
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -9497,85 +10362,106 @@
    }
   },
   {
-   "name": "a carrier pitched at the ground ends on it: contact payload fires, expiry payload is missed",
+   "name": "pitched carrier ends on ground: contact fires, expire missed",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 2,
-       "speed": 20,
-       "yaw": 0,
-       "pitch": -0.523598775598,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "contact",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 2,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 20,
+          "yaw": 0,
+          "pitch": -0.523598775598,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
         },
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "expire",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+        "modifiers": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 1,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 1,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1,
+       0,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "contact",
+        "to": 1,
+        "weight": 0.4
+       },
+       {
+        "from": 0,
+        "event": "expire",
+        "to": 2,
+        "weight": 0.4
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -9591,21 +10477,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -9636,9 +10534,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -9648,8 +10547,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
+      "instance": 0,
+      "node": 0,
+      "flux": 980,
       "pos": [
        0,
        0,
@@ -9659,7 +10559,8 @@
      {
       "t": 0.1,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        1.47116272491,
        0,
@@ -9669,26 +10570,28 @@
      },
      {
       "t": 0.1,
+      "type": "activate",
+      "instance": 0,
+      "node": 1,
+      "role": "emit",
+      "flux": 392,
+      "pos": [
+       1.47116272491,
+       0,
+       0
+      ]
+     },
+     {
+      "t": 0.1,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        1.47116272491,
        0,
        0
       ],
       "detail": "contact"
-     },
-     {
-      "t": 0.1,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 392,
-      "pos": [
-       1.47116272491,
-       0,
-       0
-      ]
      },
      {
       "t": 0.1,
@@ -9724,10 +10627,6 @@
       "kind": "surface"
      },
      {
-      "call": "release",
-      "handle": 1
-     },
-     {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
       "amount": 392000,
@@ -9738,67 +10637,88 @@
        0
       ],
       "radius": 1
+     },
+     {
+      "call": "release",
+      "handle": 1
      }
     ]
    }
   },
   {
-   "name": "a carrier ends on the first body it strikes",
+   "name": "carrier ends on first body struck",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 2,
-       "speed": 20,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "contact",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 2,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 20,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
+        },
+        "modifiers": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 1,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "contact",
+        "to": 1,
+        "weight": 0.4
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -9833,21 +10753,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -9877,9 +10809,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -9889,8 +10822,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
+      "instance": 0,
+      "node": 0,
+      "flux": 980,
       "pos": [
        0,
        0,
@@ -9900,7 +10834,8 @@
      {
       "t": 0.2,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        3.52111613318,
        0,
@@ -9910,26 +10845,28 @@
      },
      {
       "t": 0.2,
+      "type": "activate",
+      "instance": 0,
+      "node": 1,
+      "role": "emit",
+      "flux": 392,
+      "pos": [
+       3.52111613318,
+       0,
+       0.856228507335
+      ]
+     },
+     {
+      "t": 0.2,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        3.52111613318,
        0,
        0.856228507335
       ],
       "detail": "contact"
-     },
-     {
-      "t": 0.2,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 392,
-      "pos": [
-       3.52111613318,
-       0,
-       0.856228507335
-      ]
      },
      {
       "t": 0.2,
@@ -9978,10 +10915,6 @@
       "id": 1
      },
      {
-      "call": "release",
-      "handle": 1
-     },
-     {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
       "amount": 392000,
@@ -9992,90 +10925,115 @@
        0.856228507335
       ],
       "radius": 1
+     },
+     {
+      "call": "release",
+      "handle": 1
      }
     ]
    }
   },
   {
-   "name": "a short carrier expires in flight: expiry payload fires, contact payload is unused",
+   "name": "short carrier expires in flight: expire fires, contact unused",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.3,
-       "speed": 10,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "contact",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 0.3,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 10,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
         },
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "expire",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+        "modifiers": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 1,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 1,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1,
+       0,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "contact",
+        "to": 1,
+        "weight": 0.4
+       },
+       {
+        "from": 0,
+        "event": "expire",
+        "to": 2,
+        "weight": 0.4
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -10091,21 +11049,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -10136,9 +11106,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -10148,8 +11119,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
+      "instance": 0,
+      "node": 0,
+      "flux": 980,
       "pos": [
        0,
        0,
@@ -10159,7 +11131,8 @@
      {
       "t": 0.3,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        3,
        0,
@@ -10170,9 +11143,10 @@
      {
       "t": 0.3,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 2,
       "role": "emit",
-      "energy": 392,
+      "flux": 392,
       "pos": [
        3,
        0,
@@ -10255,44 +11229,58 @@
    }
   },
   {
-   "name": "a growing emission",
+   "name": "growing emission (P3 aspect)",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 1,
-       "radius": 2,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 4,
-       "channels": [
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 1,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 2,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:growth",
+          "weight": 0.01,
+          "value": 0.602059991328
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -10308,21 +11296,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -10331,9 +11331,12 @@
     "done": true,
     "t": 1,
     "delivered": {
-     "ogmr.physical:kinetic": 1000
+     "ogmr.physical:growth": 0.00602059991328,
+     "ogmr.physical:kinetic": 990
     },
-    "dissipated": {},
+    "dissipated": {
+     "unused": 9.99397940009
+    },
     "stats": {
      "activations": 1,
      "deliveries": 30,
@@ -10349,9 +11352,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "role": "emit",
-      "energy": 1000,
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -10367,8 +11371,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10379,8 +11383,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10391,8 +11395,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10403,8 +11407,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10415,8 +11419,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10427,8 +11431,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10439,8 +11443,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10451,8 +11455,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10463,8 +11467,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10475,8 +11479,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10487,8 +11491,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10499,8 +11503,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10511,8 +11515,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10523,8 +11527,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10535,8 +11539,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10547,8 +11551,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10559,8 +11563,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10571,8 +11575,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10583,8 +11587,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10595,8 +11599,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10607,8 +11611,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10619,8 +11623,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10631,8 +11635,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10643,8 +11647,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10655,8 +11659,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10667,8 +11671,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10679,8 +11683,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10691,8 +11695,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10703,8 +11707,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10715,8 +11719,8 @@
      {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
-      "amount": 33333.3333333,
-      "absorbed": 33333.3333333,
+      "amount": 33000,
+      "absorbed": 33000,
       "center": [
        0,
        0,
@@ -10728,109 +11732,85 @@
    }
   },
   {
-   "name": "crit on a wet struck body (the subject is sensed)",
+   "name": "crit on wet struck body (subject sensed)",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 2,
-       "speed": 20,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "contact",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 2,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 20,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
         },
-        {
-         "role": "react",
-         "share": 0.4,
-         "onset": 0,
-         "when": "contact",
-         "duration": 0,
-         "trigger": "sense",
-         "sensor": "ogmr.physical:liquid",
-         "polarity": 1,
-         "threshold": 0.5,
-         "cooldown": 1,
-         "perFire": 1,
-         "sweep": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "children": [
-          {
-           "role": "emit",
-           "share": 1,
-           "onset": 0,
-           "when": "start",
-           "duration": 0,
-           "radius": 1.25,
-           "coneCos": -1,
-           "falloff": 1,
-           "dir": [
-            0,
-            0,
-            0
-           ],
-           "growth": 1,
-           "channels": [
-            {
-             "concept": "ogmr.physical:cohesion",
-             "weight": 1,
-             "value": -1
-            }
-           ]
-          }
-         ]
-        }
-       ]
-      },
+        "modifiers": [
+         {
+          "concept": "ogmr.physical:gravity",
+          "weight": 0.01,
+          "value": -0.5
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 1,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "contact",
+        "to": 1,
+        "weight": 0.4
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -10858,21 +11838,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -10881,18 +11873,17 @@
     "done": true,
     "t": 0.233333333333,
     "delivered": {
-     "ogmr.physical:cohesion": 388.08,
      "ogmr.physical:kinetic": 388.08
     },
     "dissipated": {
      "launch": 20,
-     "sink": 194.04,
+     "sink": 582.12,
      "unsupported": 9.8
     },
     "stats": {
-     "activations": 4,
-     "deliveries": 2,
-     "fires": 1,
+     "activations": 2,
+     "deliveries": 1,
+     "fires": 0,
      "carriersSpawned": 1,
      "maxCarriersAlive": 1,
      "modifiersApplied": 0,
@@ -10904,9 +11895,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -10916,8 +11908,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
+      "instance": 0,
+      "node": 0,
+      "flux": 980,
       "pos": [
        0,
        0,
@@ -10927,7 +11920,8 @@
      {
       "t": 0.233333333333,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        4.55901584981,
        0,
@@ -10937,61 +11931,28 @@
      },
      {
       "t": 0.233333333333,
+      "type": "activate",
+      "instance": 0,
+      "node": 1,
+      "role": "emit",
+      "flux": 388.08,
+      "pos": [
+       4.55901584981,
+       0,
+       0.76434563599
+      ]
+     },
+     {
+      "t": 0.233333333333,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        4.55901584981,
        0,
        0.76434563599
       ],
       "detail": "contact"
-     },
-     {
-      "t": 0.233333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 388.08,
-      "pos": [
-       4.55901584981,
-       0,
-       0.76434563599
-      ]
-     },
-     {
-      "t": 0.233333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "react",
-      "energy": 388.08,
-      "pos": [
-       4.55901584981,
-       0,
-       0.76434563599
-      ]
-     },
-     {
-      "t": 0.233333333333,
-      "type": "fire",
-      "spell": 0,
-      "energy": 388.08,
-      "pos": [
-       4.55901584981,
-       0,
-       0.76434563599
-      ]
-     },
-     {
-      "t": 0.233333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 388.08,
-      "pos": [
-       4.55901584981,
-       0,
-       0.76434563599
-      ]
      },
      {
       "t": 0.233333333333,
@@ -11044,10 +12005,6 @@
       "id": 1
      },
      {
-      "call": "release",
-      "handle": 1
-     },
-     {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
       "amount": 388080,
@@ -11060,93 +12017,97 @@
       "radius": 1
      },
      {
-      "call": "sense",
-      "concept": "ogmr.physical:liquid",
-      "value": 5
-     },
-     {
-      "call": "deliver",
-      "concept": "ogmr.physical:cohesion",
-      "amount": -194040,
-      "absorbed": 194040,
-      "center": [
-       4.55901584981,
-       0,
-       0.76434563599
-      ],
-      "radius": 1.25
+      "call": "release",
+      "handle": 1
      }
     ]
    }
   },
   {
-   "name": "carrier modifiers the reference world does not realise are unsupported",
+   "name": "carrier modifier unsupported by reference world",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 2,
-       "speed": 20,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:drag",
-         "weight": 0.2,
-         "value": 0.5
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 2,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 20,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
         },
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "contact",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+        "modifiers": [
+         {
+          "concept": "ogmr.physical:drag",
+          "weight": 0.2,
+          "value": 0.5
+         },
+         {
+          "concept": "ogmr.physical:gravity",
+          "weight": 0.01,
+          "value": -0.5
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 1,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "contact",
+        "to": 1,
+        "weight": 0.4
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -11162,21 +12123,33 @@
     "carriers": true
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -11207,9 +12180,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,
@@ -11219,8 +12193,9 @@
      {
       "t": 0,
       "type": "carrier-spawn",
-      "spell": 0,
-      "energy": 980,
+      "instance": 0,
+      "node": 0,
+      "flux": 980,
       "pos": [
        0,
        0,
@@ -11230,7 +12205,8 @@
      {
       "t": 0.433333333333,
       "type": "carrier-contact",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        8.23429781228,
        0,
@@ -11240,26 +12216,28 @@
      },
      {
       "t": 0.433333333333,
+      "type": "activate",
+      "instance": 0,
+      "node": 1,
+      "role": "emit",
+      "flux": 309.68,
+      "pos": [
+       8.23429781228,
+       0,
+       0
+      ]
+     },
+     {
+      "t": 0.433333333333,
       "type": "carrier-end",
-      "spell": 0,
+      "instance": 0,
+      "node": 0,
       "pos": [
        8.23429781228,
        0,
        0
       ],
       "detail": "contact"
-     },
-     {
-      "t": 0.433333333333,
-      "type": "activate",
-      "spell": 0,
-      "role": "emit",
-      "energy": 309.68,
-      "pos": [
-       8.23429781228,
-       0,
-       0
-      ]
      },
      {
       "t": 0.433333333333,
@@ -11335,10 +12313,6 @@
       "kind": "surface"
      },
      {
-      "call": "release",
-      "handle": 1
-     },
-     {
       "call": "deliver",
       "concept": "ogmr.physical:kinetic",
       "amount": 309680,
@@ -11349,90 +12323,115 @@
        0
       ],
       "radius": 1
+     },
+     {
+      "call": "release",
+      "handle": 1
      }
     ]
    }
   },
   {
-   "name": "a world that moves no carriers: the carrier dissipates",
+   "name": "world moving no carriers dissipates propagate",
    "magic": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
     "pins": {
-     "ogmr.physical": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+     "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
     },
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 2,
-       "speed": 20,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "end",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 2,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 20,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
         },
-        {
-         "role": "emit",
-         "share": 0.4,
-         "onset": 0,
-         "when": "contact",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+        "modifiers": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 1,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 1,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1,
+       0,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 0.4
+       },
+       {
+        "from": 0,
+        "event": "contact",
+        "to": 2,
+        "weight": 0.4
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    },
@@ -11448,21 +12447,33 @@
     "carriers": false
    },
    "cast": {
-    "origin": [
-     0,
-     0,
-     1
-    ],
-    "forward": [
-     1,
-     0,
-     0
-    ],
-    "normal": [
-     0,
-     0,
-     1
-    ],
+    "locus": {
+     "pos": [
+      0,
+      0,
+      1
+     ],
+     "vel": [
+      0,
+      0,
+      0
+     ],
+     "forward": [
+      1,
+      0,
+      0
+     ],
+     "normal": [
+      0,
+      0,
+      1
+     ],
+     "home": [
+      0,
+      0,
+      1
+     ]
+    },
     "budget": 1000
    },
    "dt": 0.0333333333333,
@@ -11489,9 +12500,10 @@
      {
       "t": 0,
       "type": "activate",
-      "spell": 0,
-      "role": "carrier",
-      "energy": 1000,
+      "instance": 0,
+      "node": 0,
+      "role": "propagate",
+      "flux": 1000,
       "pos": [
        0,
        0,

@@ -8,8 +8,7 @@
  * z is up. Rapier computes in 32-bit floats; it is deterministic for the same inputs on one platform.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
-import { regionDistance } from '../../src/performer/kit.ts';
-import type { Hit, Region } from '../../src/performer/port.ts';
+import { regionDistance, type Hit, type SpatialRegion } from '../../kits/spatial.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 
 await RAPIER.init();
@@ -51,7 +50,7 @@ export interface Body {
 
 interface Zone {
   id: number;
-  region: Region;
+  region: SpatialRegion;
   factor: number;
 }
 
@@ -227,10 +226,15 @@ export class RapierWorld {
     this.stale = false;
   }
 
-  addZone(region: Region, factor: number): number {
+  addZone(region: SpatialRegion, factor: number): number {
     const id = this.nextId++;
     this.zones.push({ id, region, factor });
     return id;
+  }
+
+  moveZone(id: number, center: Vec3): void {
+    const z = this.zones.find((x) => x.id === id);
+    if (z) z.region = { ...z.region, center: [...center] };
   }
 
   removeZone(id: number): void {

@@ -2,24 +2,23 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>OGMR overview</title>
+  <title>OGMR 0.8 — Ultra-Compact Examples Matrix</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="ov-page">
   <div class="ov-head">
-    <header>
-      <strong>OGMR overview</strong>
-      <label>Show <select id="kind"><option value="use case">Use cases</option><option value="wand">Wands</option><option value="fixture">Fixture magics</option></select></label>
-      <label>Rows <select id="page"></select></label>
-      <span class="muted" id="status"></span>
-      <a href="/">Open the viewer ▸</a>
+    <header class="ov-bar">
+      <strong style="color:var(--accent)">OGMR 0.8 MATRIX</strong>
+      <select id="kind" class="btn-sm"></select>
+      <select id="page" class="btn-sm"></select>
+      <input id="ov-search" class="btn-sm" placeholder="Filter by title / Noita / tech..." style="width:175px">
+      <span style="color:var(--muted);font-size:11px" id="status"></span>
+      <span class="ov-legend-inline">faint=start · solid=end · click cell → Studio</span>
+      <a href="/" class="btn-sm top-link" style="margin-left:auto">← Blueprint Studio</a>
     </header>
-    <div class="legend" style="padding: 4px 14px 6px">
-      <span>faint: the world at the start · solid: the world after the magic</span><span>lines: carrier paths</span><span>filled discs: bursts (instant emits)</span><span>outlined: lasting areas, dashed: modifiers</span><span>◯ bounce ◇ pierce ✕ end ○ expired ★ react fired</span>
-    </div>
   </div>
-  <div id="grid" class="ov"></div>
+  <div id="grid" class="ov-grid"></div>
   <script type="module" src="overview.js"></script>
 </body>
 </html>

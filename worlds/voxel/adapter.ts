@@ -1,47 +1,53 @@
-/**
- * Thin OGMR adapter for the voxel sandbox. It grounds the demo.voxel family natively:
- * thermal (heats blocks, burns wood, hurts mobs), force (shoves mobs), breakage (breaks blocks,
- * hurts mobs) and lift (a modifier on mobs' gravity). Physical magic arrives through the
- * physical -> voxel bridge. Probes report blocks as surfaces and mobs as bodies.
- */
-import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
-import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
-import { PhysicalCarriers, type LocateQuery } from '../../lexicons/physical-carriers.ts';
-import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
+/** Thin OGMR adapter for the voxel 3D sandbox (`0013` / SpatialLocus + M2 3D volume costScale). */
+import {
+  ALL_PHYSICAL_SCOPES, ALL_SPATIAL_ASPECTS, directionAt, distribute, falloffWeight,
+  evolveSpatialLocus, mergeSpatialLoci, resolveSpatialRegion, spatialCostScale, type Hit, type SpatialLocus, type SpatialRegion,
+} from '../../kits/spatial.ts';
+import { PhysicalCarriers, type LocateQuery } from '../../kits/physical-carriers.ts';
+import { shapeDistance } from '../../kits/physical-shapes.ts';
+import type {
+  Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, ModifierApplication,
+  ModifierResult, Receipt, ResolvedAspect, SenseQuery, WorldCapabilities,
+} from '../../src/performer/port.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
-import { AIR, WATER, type Mob, type VoxelWorld } from './world.ts';
+import { AIR, STONE, WATER, type Mob, type VoxelWorld } from './world.ts';
 
 const V = (n: string): string => `demo.voxel:${n}`;
 const J_PER_HP = 100;
 
-export class VoxelAdapter implements Adapter {
+export class VoxelAdapter implements Adapter<SpatialLocus> {
   readonly carriers: PhysicalCarriers;
   private readonly world: VoxelWorld;
   private readonly zones = new Map<number, { mobs: Mob[]; value: number }>();
   private nextHandle = 1;
+
   constructor(world: VoxelWorld) {
     this.world = world;
-    // Carriers move with the root lexicon's kit (gravity, thrust, bounce, pierce, homing, ...).
-    this.carriers = new PhysicalCarriers({ dims: 3, gravity: [0, 0, -world.g], probe: (a, b, r, src, ig) => this.probe(a, b, r, src, ig), locate: (q) => this.locate(q) });
+    this.carriers = new PhysicalCarriers({
+      dims: 3,
+      gravity: [0, 0, -world.g],
+      probe: (a, b, r, src, ig) => this.probe(a, b, r, src, ig),
+      locate: (q) => this.locate(q),
+    });
   }
 
   capabilities(): WorldCapabilities {
     return {
-      name: 'voxel3d', dims: 3, metersPerUnit: 1,
+      name: 'voxel3d',
       groundings: [V('thermal'), V('force'), V('breakage'), V('lift')].map((concept) => ({ concept, fidelity: 'native' as const })),
       senses: [V('force'), V('thermal')],
-      carrierModifiers: this.carriers.concepts,
-      shapes: PHYSICAL_SHAPES,
+      scopes: [...ALL_PHYSICAL_SCOPES, V('volume'), V('throw')],
+      aspects: [...this.carriers.concepts, ...ALL_SPATIAL_ASPECTS],
     };
   }
 
-  private blocksIn(r: Region, falloff: number, solidOnly: boolean): Array<{ i: number; w: number }> {
+  private blocksIn(r: SpatialRegion, falloff: number, solidOnly: boolean): Array<{ i: number; w: number }> {
     const w = this.world;
     const out: Array<{ i: number; w: number }> = [];
     const R = Math.ceil(r.radius) + 1;
     const [cx, cy, cz] = r.center.map(Math.floor) as [number, number, number];
-    for (let z = cz - R; z <= cz + R; z++)
-      for (let y = cy - R; y <= cy + R; y++)
+    for (let z = cz - R; z <= cz + R; z++) {
+      for (let y = cy - R; y <= cy + R; y++) {
         for (let x = cx - R; x <= cx + R; x++) {
           if (!w.inside(x, y, z)) continue;
           const c = w.cells[w.idx(x, y, z)]!;
@@ -49,23 +55,26 @@ export class VoxelAdapter implements Adapter {
           const d = shapeDistance(r, [x + 0.5, y + 0.5, z + 0.5], 0.5);
           if (d >= 0) out.push({ i: w.idx(x, y, z), w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) });
         }
+      }
+    }
     return out;
   }
 
-  private mobsIn(r: Region, falloff: number): Array<{ m: Mob; w: number }> {
+  private mobsIn(r: SpatialRegion, falloff: number): Array<{ m: Mob; w: number }> {
     return this.world.alive().flatMap((m) => {
       const d = shapeDistance(r, m.pos, 0.4);
       return d < 0 ? [] : [{ m, w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) }];
     });
   }
 
-  deliver(d: Delivery): Receipt {
+  deliver(d: Delivery<SpatialLocus>): Receipt {
+    const r = resolveSpatialRegion(d.locus, d.scope, d.aspects, d.progress, d.elapsed, 3);
     const E = Math.abs(d.amount);
     if (d.concept === V('force')) {
-      const ts = this.mobsIn(d.region, d.falloff);
+      const ts = this.mobsIn(r, r.falloff);
       const shares = distribute(E, ts.map((t) => t.w));
       ts.forEach(({ m }, k) => {
-        const dir = directionAt(d.region, m.pos, d.dir, d.normal);
+        const dir = directionAt(r, m.pos);
         const along = m.vel[0] * dir[0] + m.vel[1] * dir[1] + m.vel[2] * dir[2];
         const q = along * Math.abs(along) + (2 * shares[k]!) / m.mass;
         const dv = Math.sign(q) * Math.sqrt(Math.abs(q)) - along;
@@ -74,10 +83,8 @@ export class VoxelAdapter implements Adapter {
       return { absorbed: ts.length ? E : 0 };
     }
     if (d.concept === V('breakage') && d.amount < 0) {
-      // Negative breakage is repair (it arrives, for example, as cohesion repair through the bridge):
-      // it mends damaged blocks and heals mobs, and absorbs only what it can mend.
-      const blocks = this.blocksIn(d.region, d.falloff, true);
-      const mobs = this.mobsIn(d.region, d.falloff);
+      const blocks = this.blocksIn(r, r.falloff, true);
+      const mobs = this.mobsIn(r, r.falloff);
       const shares = distribute(E, [...blocks.map((b) => b.w), ...mobs.map((m) => m.w)]);
       let absorbed = 0;
       blocks.forEach((b, k) => {
@@ -90,11 +97,39 @@ export class VoxelAdapter implements Adapter {
         m.hp += Math.max(0, heal);
         absorbed += Math.max(0, heal) * J_PER_HP;
       });
+      // Remaining negative breakage (e.g. `solid` -> `-breakage`, `Summon Wall`) builds stone blocks in air cells.
+      const rem = E - absorbed;
+      if (rem >= 20) {
+        const w = this.world;
+        const R = Math.ceil(r.radius) + 1;
+        const [cx, cy, cz] = r.center.map(Math.floor) as [number, number, number];
+        const air: Array<{ i: number; d: number }> = [];
+        for (let z = cz - R; z <= cz + R; z++) {
+          for (let y = cy - R; y <= cy + R; y++) {
+            for (let x = cx - R; x <= cx + R; x++) {
+              if (!w.inside(x, y, z) || z < 1) continue;
+              const i = w.idx(x, y, z);
+              if (w.cells[i] !== AIR) continue;
+              const dist = shapeDistance(r, [x + 0.5, y + 0.5, z + 0.5], 0.5);
+              if (dist >= 0) air.push({ i, d: dist });
+            }
+          }
+        }
+        air.sort((a, b) => a.d - b.d);
+        const placeCost = 40;
+        const n = Math.min(air.length, Math.floor(rem / placeCost));
+        for (let k = 0; k < n; k++) {
+          const i = air[k]!.i;
+          w.cells[i] = STONE;
+          w.damage[i] = 0;
+        }
+        absorbed += n * placeCost;
+      }
       return { absorbed: Math.min(absorbed, E) };
     }
     if (d.concept === V('thermal') || d.concept === V('breakage')) {
-      const blocks = this.blocksIn(d.region, d.falloff, d.concept === V('breakage'));
-      const mobs = this.mobsIn(d.region, d.falloff);
+      const blocks = this.blocksIn(r, r.falloff, d.concept === V('breakage'));
+      const mobs = this.mobsIn(r, r.falloff);
       const shares = distribute(E, [...blocks.map((b) => b.w), ...mobs.map((m) => m.w)]);
       let absorbed = 0;
       blocks.forEach((b, k) => (absorbed += d.concept === V('thermal') ? this.world.heatBlock(b.i, shares[k]!) : this.world.breakBlock(b.i, shares[k]!)));
@@ -108,10 +143,14 @@ export class VoxelAdapter implements Adapter {
     return { absorbed: 0 };
   }
 
-  sense(q: SenseQuery): number {
-    const mobs = q.subject !== undefined ? this.world.alive().filter((m) => m.id === q.subject).map((m) => ({ m, w: 1 })) : this.mobsIn(q.region, 0);
+  sense(q: SenseQuery<SpatialLocus>): number {
+    const r = resolveSpatialRegion(q.locus, q.scope, q.aspects, 0, q.elapsed, 3);
+    const mobs =
+      q.locus.subject !== undefined
+        ? this.world.alive().filter((m) => m.id === q.locus.subject).map((m) => ({ m, w: 1 }))
+        : this.mobsIn(r, 0);
     if (q.concept === V('force')) return mobs.reduce((s, { m }) => s + 0.5 * m.mass * (m.vel[0] ** 2 + m.vel[1] ** 2 + m.vel[2] ** 2), 0);
-    if (q.concept === V('thermal')) return this.blocksIn(q.region, 0, false).reduce((s, b) => s + this.world.heat[b.i]!, 0);
+    if (q.concept === V('thermal')) return this.blocksIn(r, 0, false).reduce((s, b) => s + this.world.heat[b.i]!, 0);
     return 0;
   }
 
@@ -122,16 +161,17 @@ export class VoxelAdapter implements Adapter {
     for (let k = 1; k <= steps; k++) {
       const t = k / steps;
       const p: Vec3 = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t];
-      for (const m of this.world.alive())
-        if (!ignore.includes(m.id) && Math.hypot(p[0] - m.pos[0], p[1] - m.pos[1], p[2] - m.pos[2]) <= radius + 0.4)
-          return { point: p, normal: normal(prev, p), t, kind: 'body', id: m.id };
-      if (this.world.solidAt(p)) return { point: prev, normal: normal(prev, p), t: (k - 1) / steps, kind: 'surface' };
+      for (const m of this.world.alive()) {
+        if (!ignore.includes(m.id) && Math.hypot(p[0] - m.pos[0], p[1] - m.pos[1], p[2] - m.pos[2]) <= radius + 0.4) {
+          return { point: p, normal: faceNormal(prev, p), t, kind: 'body', id: m.id };
+        }
+      }
+      if (this.world.solidAt(p)) return { point: prev, normal: faceNormal(prev, p), t: (k - 1) / steps, kind: 'surface' };
       prev = p;
     }
     return null;
   }
 
-  /** Nearest mob for creatures; there is no caster in this world. */
   locate(q: LocateQuery): Vec3 | null {
     if (q.concept !== 'ogmr.physical:creature') return null;
     let best: { d: number; p: Vec3 } | null = null;
@@ -143,14 +183,14 @@ export class VoxelAdapter implements Adapter {
     return best?.p ?? null;
   }
 
-  applyModifier(m: ModifierApplication): number | null {
+  applyModifier(m: ModifierApplication<SpatialLocus>): ModifierResult | null {
     if (m.concept !== V('lift')) return null;
+    const r = resolveSpatialRegion(m.locus, m.scope, [], 0, 0, 3);
     const h = this.nextHandle++;
-    const mobs = this.mobsIn(m.region, 0).map((t) => t.m);
-    // Lift offsets gravity: g_eff = g x (1 - lift).
+    const mobs = this.mobsIn(r, 0).map((t) => t.m);
     for (const mob of mobs) mob.lift -= m.value;
     this.zones.set(h, { mobs, value: m.value });
-    return h;
+    return { handle: h, costScale: spatialCostScale(r, 3) };
   }
 
   revokeModifier(h: number): void {
@@ -159,25 +199,35 @@ export class VoxelAdapter implements Adapter {
     this.zones.delete(h);
   }
 
-  launchCarrier(l: CarrierLaunch): CarrierHandle | null {
-    return this.carriers.launch(l);
+  launchCarrier(l: CarrierLaunch<SpatialLocus>): CarrierHandle | null {
+    const scope = l.scope?.concept === V('throw') ? { concept: 'ogmr.physical:ballistic', args: l.scope.args } : l.scope;
+    return this.carriers.launch(scope ? { ...l, scope } : l);
   }
 
-  trackCarrier(h: CarrierHandle): CarrierState | null {
+  trackCarrier(h: CarrierHandle): CarrierState<SpatialLocus> | null {
     return this.carriers.track(h);
   }
 
   releaseCarrier(h: CarrierHandle): void {
     this.carriers.release(h);
   }
+
+  mergeLoci(entries: ReadonlyArray<{ locus: SpatialLocus; weight: number }>): SpatialLocus {
+    return mergeSpatialLoci(entries);
+  }
+
+  evolveLocus(locus: SpatialLocus, aspects: readonly ResolvedAspect[], elapsed: number): SpatialLocus {
+    return evolveSpatialLocus(locus, aspects, elapsed, 3);
+  }
 }
 
-/** Face normal of the block boundary crossed between two points (the axis that changed cell). */
-function normal(a: Vec3, b: Vec3): Vec3 {
-  for (let k = 0; k < 3; k++) if (Math.floor(a[k]!) !== Math.floor(b[k]!)) {
-    const n: [number, number, number] = [0, 0, 0];
-    n[k] = b[k]! > a[k]! ? -1 : 1;
-    return n;
+function faceNormal(a: Vec3, b: Vec3): Vec3 {
+  for (let k = 0; k < 3; k++) {
+    if (Math.floor(a[k]!) !== Math.floor(b[k]!)) {
+      const n: [number, number, number] = [0, 0, 0];
+      n[k] = b[k]! > a[k]! ? -1 : 1;
+      return n;
+    }
   }
   const d: Vec3 = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
   const l = Math.hypot(...d) || 1;

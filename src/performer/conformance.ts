@@ -1,60 +1,97 @@
 /**
- * Adapter conformance checks, shipped alongside the Performer. They exercise only the port
- * contract, so they run against any world. Run them on a scratch world: deliveries mutate it.
+ * Dimension-agnostic Adapter conformance checks (`0013`), shipped alongside the Performer.
+ * Exercises only the `Adapter<L>` port contract against a caller-provided probe `Locus`.
  */
 import type { LexiconRegistry } from '../format/lexicon.ts';
-import { isFiniteVec, len } from '../util/vec.ts';
-import type { Adapter, Region } from './port.ts';
+import type { ScopeUse } from '../format/types.ts';
+import type { Adapter } from './port.ts';
 
-export interface ConformanceProbe {
-  /** A region that contains something the world can act on. */
-  region: Region;
+export interface ConformanceProbe<L = unknown> {
+  /** An opaque world locus where the world can accept deliveries, senses and optional carriers. */
+  locus: L;
+  /** Optional scope to pass during probing. */
+  scope?: ScopeUse;
 }
 
-export function checkAdapter(adapter: Adapter, reg: LexiconRegistry, probe: ConformanceProbe): string[] {
+export function checkAdapter<L>(adapter: Adapter<L>, reg: LexiconRegistry, probe: ConformanceProbe<L>): string[] {
   const errs: string[] = [];
   const caps = adapter.capabilities();
-  if (caps.dims !== 2 && caps.dims !== 3) errs.push('dims must be 2 or 3');
-  if (!(caps.metersPerUnit > 0)) errs.push('metersPerUnit must be > 0');
-  if (caps.up !== undefined && (!isFiniteVec(caps.up) || !(len(caps.up) > 1e-9))) errs.push('up, when declared, must be a finite non-zero vector');
+  if (typeof caps.name !== 'string' || !caps.name.length) errs.push('capabilities.name must be a non-empty string');
+
   for (const g of caps.groundings) {
     const k = reg.kindOf(g.concept);
     if (!k) errs.push(`grounding '${g.concept}' is not a registered concept`);
-    else if (k === 'predicate' || k === 'shape') errs.push(`grounding '${g.concept}' is a ${k} (${k}s are realised, not delivered)`);
-    if (k === 'modifier' && (!adapter.applyModifier || !adapter.revokeModifier)) errs.push(`modifier '${g.concept}' grounded without applyModifier/revokeModifier`);
+    else if (k === 'scope') errs.push(`grounding '${g.concept}' is a scope (scopes belong in capabilities.scopes)`);
+    if (k === 'modulation' && (!adapter.applyModifier || !adapter.revokeModifier)) {
+      errs.push(`modulation '${g.concept}' grounded without applyModifier/revokeModifier`);
+    }
   }
-  for (const s of caps.senses) if (reg.kindOf(s) !== 'quantity' && reg.kindOf(s) !== 'substance') errs.push(`sensed '${s}' must be a quantity or a substance`);
+  for (const s of caps.senses) if (reg.kindOf(s) !== 'signal') errs.push(`sensed '${s}' must be a registered signal concept`);
+  for (const a of caps.aspects ?? []) if (reg.kindOf(a) !== 'modulation') errs.push(`aspect '${a}' must be a registered modulation concept`);
+  for (const sc of caps.scopes ?? []) if (reg.kindOf(sc) !== 'scope') errs.push(`scope '${sc}' must be a registered scope concept`);
 
   for (const g of caps.groundings) {
     const k = reg.kindOf(g.concept);
-    if (k === 'quantity' || k === 'substance') {
+    if (k === 'signal') {
       for (const amount of [0, 1, -1, 1e3]) {
-        const rc = adapter.deliver({ concept: g.concept, amount, region: probe.region, falloff: 1, dir: [1, 0, 0], normal: [0, 0, 1] });
-        if (!rc || !Number.isFinite(rc.absorbed) || rc.absorbed < 0 || rc.absorbed > Math.abs(amount) + 1e-9)
+        const rc = adapter.deliver({
+          concept: g.concept,
+          amount,
+          locus: probe.locus,
+          ...(probe.scope ? { scope: probe.scope } : {}),
+          aspects: [],
+          progress: 0,
+          elapsed: 0,
+        });
+        if (!rc || !Number.isFinite(rc.absorbed) || rc.absorbed < 0 || rc.absorbed > Math.abs(amount) + 1e-9) {
           errs.push(`deliver(${g.concept}, ${amount}) returned absorbed=${String(rc?.absorbed)}; need 0 <= absorbed <= |amount|`);
+        }
       }
-    } else if (k === 'modifier') {
-      const h = adapter.applyModifier?.({ concept: g.concept, value: 0, strength: 0.5, region: probe.region });
-      if (h === undefined) errs.push(`applyModifier(${g.concept}) returned undefined`);
-      if (h !== null && h !== undefined) adapter.revokeModifier?.(h);
+    } else if (k === 'modulation') {
+      const res = adapter.applyModifier?.({
+        concept: g.concept,
+        value: 0,
+        strength: 0.5,
+        locus: probe.locus,
+        ...(probe.scope ? { scope: probe.scope } : {}),
+      });
+      if (res === undefined) errs.push(`applyModifier(${g.concept}) returned undefined`);
+      else if (res !== null) {
+        const handle = typeof res === 'number' ? res : res.handle;
+        if (typeof res === 'object' && res.costScale !== undefined && (!Number.isFinite(res.costScale) || res.costScale <= 0)) {
+          errs.push(`applyModifier(${g.concept}) returned invalid costScale=${String(res.costScale)}`);
+        }
+        adapter.revokeModifier?.(handle);
+      }
     }
   }
+
   for (const s of caps.senses) {
-    const v = adapter.sense({ concept: s, region: probe.region });
+    const v = adapter.sense({
+      concept: s,
+      locus: probe.locus,
+      ...(probe.scope ? { scope: probe.scope } : {}),
+      aspects: [],
+      elapsed: 0,
+    });
     if (!Number.isFinite(v)) errs.push(`sense(${s}) returned non-finite ${v}`);
   }
-  for (const m of caps.carrierModifiers ?? []) if (reg.kindOf(m) !== 'modifier') errs.push(`carrier modifier '${m}' must be a modifier concept`);
-  for (const s of caps.shapes ?? []) if (reg.kindOf(s) !== 'shape') errs.push(`shape '${s}' must be a registered shape concept`);
+
   const carriers = [adapter.launchCarrier, adapter.trackCarrier, adapter.releaseCarrier].filter(Boolean).length;
-  if (carriers !== 0 && carriers !== 3) errs.push('carriers need launchCarrier, trackCarrier and releaseCarrier together');
-  if ((caps.carrierModifiers ?? []).length && carriers !== 3) errs.push('carrier modifiers are realised only by worlds that move carriers');
+  if (carriers !== 0 && carriers !== 3) errs.push('carriers require launchCarrier, trackCarrier and releaseCarrier together');
   if (carriers === 3) {
-    // A carrier launched at the region: the world reports a finite state, or null, and takes it back.
-    const { center, forward } = probe.region;
-    const h = adapter.launchCarrier!({ pos: center, vel: forward, normal: [0, 0, 1], bodyRadius: 0.1, home: center, ignore: [], modifiers: [] });
+    const h = adapter.launchCarrier!({
+      locus: probe.locus,
+      index: 0,
+      count: 1,
+      ...(probe.scope ? { scope: probe.scope } : {}),
+      modifiers: [],
+    });
     if (h !== null) {
-      const s = adapter.trackCarrier!(h);
-      if (s !== null && (!isFiniteVec(s.pos) || !isFiniteVec(s.vel) || !Array.isArray(s.contacts) || typeof s.stopped !== 'boolean')) errs.push('trackCarrier returned a malformed state');
+      const st = adapter.trackCarrier!(h);
+      if (st !== null && (!Array.isArray(st.contacts) || typeof st.stopped !== 'boolean')) {
+        errs.push('trackCarrier returned a malformed CarrierState');
+      }
       adapter.releaseCarrier!(h);
     }
   }

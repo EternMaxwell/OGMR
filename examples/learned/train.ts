@@ -1,16 +1,15 @@
 /**
- * Train the learned codec on the spells of random deck wands, and measure it. The codec's unit is
- * the spell: a decoded spell is performed as a magic of one spell (its relay ports left open).
+ * Train the learned codec on the single-stage atomic (1 driver + 4 leaves) Spells of random deck wands, and measure it.
  *
- *   node examples/learned/train.ts            (full run: about a minute)
+ *   node examples/learned/train.ts
  *   OGMR_QUICK=1 node examples/learned/train.ts
  */
 import { canonicalizeMagic } from '../../src/format/canonical.ts';
 import { ConceptSpace } from '../../src/format/codec/descriptor.ts';
 import { TensorCodec } from '../../src/format/codec/tensor.ts';
-import { validateMagic } from '../../src/format/magic.ts';
-import type { Magic, Spell, SpellNode } from '../../src/format/types.ts';
 import { single } from '../../src/format/compose.ts';
+import { validateMagic } from '../../src/format/magic.ts';
+import type { Magic, Spell } from '../../src/format/types.ts';
 import { canonicalJson } from '../../src/util/hash.ts';
 import { Rng } from '../../src/util/prng.ts';
 import { makeRegistry } from '../../fixtures/lexicons.ts';
@@ -24,35 +23,34 @@ export const tensor = new TensorCodec(new ConceptSpace(reg, 'ogmr.physical'));
 const LEX = 'demo.wand';
 const PLAYABLE = Object.keys(CARDS).filter((c) => CARDS[c]!.kind !== 'copy');
 
-/** The spells of random deck wands (1-5 cards from the card table, cast with 1-2 draws), n of them. */
+/** The Spells of random deck wands (1-5 cards, cast with 1-2 draws), n of them. */
 export function randomSpells(n: number, seed: number): Spell[] {
   const rng = new Rng(seed);
   const out: Spell[] = [];
   while (out.length < n) {
     const cards = Array.from({ length: 1 + rng.int(5) }, () => PLAYABLE[rng.int(PLAYABLE.length)]!);
-    out.push(...canonicalizeMagic(compileWand(cards, 1 + rng.int(2)).magic, reg).spells);
+    out.push(...canonicalizeMagic(compileWand(cards, 1 + rng.int(2)).magic, reg).defs);
   }
   return out.slice(0, n);
 }
 
-/** Roles and timing of every node: what "the same structure" means here. */
+/** Flow DAG structure signature: node roles + edge events/topology. */
 export function structure(s: Spell): string {
-  const node = (n: SpellNode): unknown => [n.role, n.when, 'children' in n ? n.children.map(node) : []];
-  return canonicalJson(s.root && node(s.root));
+  return canonicalJson({
+    roles: s.nodes.map((n) => n.role),
+    edges: s.edges.map((e) => [e.from, e.event, e.to]),
+  });
 }
 
 const enc = (s: Spell): Float64Array => tensor.encode(s, LEX);
 export const toSpell = (model: LearnedCodec, z: ArrayLike<number>): Spell => tensor.decode(decode(model, z), LEX);
 export const toMagic = (model: LearnedCodec, z: ArrayLike<number>): Magic => single(LEX, toSpell(model, z), reg);
 
-/** Behaviour in the ideal world. Runs get 30 s: a shorter limit cuts long flights off, and that cut is
- * a jump of the run's time limit, not of the codec being measured. */
 function behaviourOf(m: Magic): number[] {
   const s = idealScene(reg, LEX);
   return behaviour(runSafely(s, reg, m, 30).run, s, 100);
 }
 
-/** Largest behavioural jump along a lerp sampled at `steps` intervals. */
 function maxJump(at: (t: number) => Magic, steps: number): number {
   let prev: number[] | null = null;
   let max = 0;

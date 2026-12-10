@@ -1,25 +1,40 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ogmr:schema:magic:0.7",
-  "title": "OGMR magic (ogmr/0.7)",
-  "description": "Structure of a strictly valid magic, as authored (macro calls allowed wherever a node may appear) and as canonical (never contains a macro call). A magic is a graph of spells with no limits of its own: any number of spells and links. Each spell is bounded: its tree is at most 3 levels deep (node0 is a spell root, node2 cannot have children). Relays are ports; links wire a port to a later spell. A spell may name its own lexicon where it differs from the magic's, so spells of different lexicon families compose into one magic. Constraints that need a registry or sums (concept visibility and kinds, sibling share sums, channel, entry and per-port link sums, links leaving existing ports and pointing to later spells, macro argument types) are in the specification.",
+  "$id": "urn:ogmr:schema:magic:0.8",
+  "title": "OGMR magic (ogmr/0.8)",
+  "description": "Structure of an OGMR 0013/Route-2 Information-Flow Magic. Non-collapsible two-layer architecture: single-stage atomic SpellDefs (<=1 control driver + <=4 leaves, max 5 nodes) instantiated into an unbounded orchestration graph (`instances`, `entry`, `links`) with Magic-exclusive `join` barriers and cross-lexicon composition. Zero spatial fields in core.",
   "type": "object",
-  "required": ["format", "lexicon", "entry", "spells", "links"],
+  "required": ["format", "lexicon", "defs", "instances", "entry", "links"],
   "additionalProperties": false,
   "properties": {
-    "format": { "const": "ogmr/0.7" },
-    "lexicon": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
+    "format": { "const": "ogmr/0.8" },
+    "lexicon": { "$ref": "#/$defs/lexId" },
     "pins": {
       "type": "object",
-      "propertyNames": { "pattern": "^[a-z][a-z0-9_.-]*$" },
+      "propertyNames": { "$ref": "#/$defs/lexId" },
       "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
     },
+    "defs": { "type": "array", "items": { "$ref": "#/$defs/spellDef" } },
+    "instances": { "type": "array", "items": { "$ref": "#/$defs/instance" } },
     "entry": { "type": "array", "items": { "$ref": "#/$defs/unit" } },
-    "spells": { "type": "array", "items": { "$ref": "#/$defs/spell" } },
     "links": { "type": "array", "items": { "$ref": "#/$defs/link" } }
   },
   "$defs": {
+    "lexId": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
+    "paramName": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9_-]*$" },
+    "concept": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_-]*$" },
     "unit": { "type": "number", "minimum": 0, "maximum": 1 },
+    "event": { "enum": ["start", "end", "contact", "expire"] },
+    "instance": {
+      "type": "object",
+      "required": ["spell", "join", "window"],
+      "additionalProperties": false,
+      "properties": {
+        "spell": { "type": "integer", "minimum": 0 },
+        "join": { "enum": ["each", "all"] },
+        "window": { "type": "number", "minimum": 0 }
+      }
+    },
     "link": {
       "type": "object",
       "required": ["from", "to", "weight"],
@@ -27,103 +42,50 @@
       "properties": {
         "from": {
           "type": "object",
-          "required": ["spell", "port"],
+          "required": ["instance", "port"],
           "additionalProperties": false,
-          "properties": { "spell": { "type": "integer", "minimum": 0 }, "port": { "type": "integer", "minimum": 0 } }
+          "properties": { "instance": { "type": "integer", "minimum": 0 }, "port": { "type": "integer", "minimum": 0 } }
         },
         "to": { "type": "integer", "minimum": 1 },
         "weight": { "$ref": "#/$defs/unit" }
       }
     },
-    "concept": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_-]*$" },
-    "onset": { "type": "number", "minimum": 0, "maximum": 10 },
-    "duration": { "type": "number", "minimum": 0, "maximum": 60 },
-    "radius": { "type": "number", "minimum": 0.05, "maximum": 30 },
-    "coneCos": { "type": "number", "minimum": -1, "maximum": 1 },
-    "spell": {
+    "spellDef": {
       "type": "object",
-      "required": ["root", "join", "window"],
+      "required": ["nodes", "entry", "edges"],
       "additionalProperties": false,
       "properties": {
-        "lexicon": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
-        "root": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/node0" }] },
-        "join": { "enum": ["each", "all"] },
-        "window": { "type": "number", "minimum": 0, "maximum": 10 }
+        "lexicon": { "$ref": "#/$defs/lexId" },
+        "nodes": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/node" } },
+        "entry": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/unit" } },
+        "edges": { "type": "array", "items": { "$ref": "#/$defs/flowEdge" } }
       }
     },
-    "node0": { "oneOf": [{ "$ref": "#/$defs/emit" }, { "$ref": "#/$defs/modify" }, { "$ref": "#/$defs/relay" }, { "$ref": "#/$defs/call" }, { "$ref": "#/$defs/carrier0" }, { "$ref": "#/$defs/react0" }] },
-    "node1": { "oneOf": [{ "$ref": "#/$defs/emit" }, { "$ref": "#/$defs/modify" }, { "$ref": "#/$defs/relay" }, { "$ref": "#/$defs/call" }, { "$ref": "#/$defs/carrier1" }, { "$ref": "#/$defs/react1" }] },
-    "node2": { "oneOf": [{ "$ref": "#/$defs/emit" }, { "$ref": "#/$defs/modify" }, { "$ref": "#/$defs/relay" }, { "$ref": "#/$defs/call" }, { "$ref": "#/$defs/carrier2" }, { "$ref": "#/$defs/react2" }] },
-    "base": {
+    "flowEdge": {
       "type": "object",
-      "required": ["role", "share", "onset", "when"],
+      "required": ["from", "event", "to", "weight"],
+      "additionalProperties": false,
       "properties": {
-        "share": { "$ref": "#/$defs/unit" },
-        "onset": { "$ref": "#/$defs/onset" },
-        "when": { "enum": ["start", "end", "contact", "expire"] }
+        "from": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "event": { "$ref": "#/$defs/event" },
+        "to": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "weight": { "$ref": "#/$defs/unit" }
       }
     },
-    "emit": {
-      "type": "object",
-      "allOf": [{ "$ref": "#/$defs/base" }],
-      "required": ["duration", "radius", "coneCos", "falloff", "dir", "growth", "channels"],
-      "properties": {
-        "role": { "const": "emit" }, "share": true, "onset": true, "when": true,
-        "duration": { "$ref": "#/$defs/duration" },
-        "radius": { "$ref": "#/$defs/radius" },
-        "coneCos": { "$ref": "#/$defs/coneCos" },
-        "falloff": { "type": "number", "minimum": 0, "maximum": 4 },
-        "growth": { "type": "number", "minimum": 0.1, "maximum": 10 },
-        "shape": { "$ref": "#/$defs/shape" },
-        "dir": { "description": "[radial, forward, vortex]", "type": "array", "items": { "type": "number", "minimum": -1, "maximum": 1 }, "minItems": 3, "maxItems": 3 },
-        "channels": {
-          "type": "array",
-          "maxItems": 3,
-          "items": {
-            "type": "object",
-            "required": ["concept", "weight", "value"],
-            "additionalProperties": false,
-            "properties": { "concept": { "$ref": "#/$defs/concept" }, "weight": { "$ref": "#/$defs/unit" }, "value": { "enum": [1, -1] } }
-          }
-        }
-      },
-      "additionalProperties": false
-    },
-    "modify": {
-      "type": "object",
-      "allOf": [{ "$ref": "#/$defs/base" }],
-      "required": ["duration", "radius", "coneCos", "channels"],
-      "properties": {
-        "role": { "const": "modify" }, "share": true, "onset": true, "when": true,
-        "duration": { "$ref": "#/$defs/duration" },
-        "radius": { "$ref": "#/$defs/radius" },
-        "coneCos": { "$ref": "#/$defs/coneCos" },
-        "shape": { "$ref": "#/$defs/shape" },
-        "channels": { "$ref": "#/$defs/modChannels" }
-      },
-      "additionalProperties": false
-    },
-    "shape": {
-      "description": "A region shape: a shape concept the spell's lexicon declares, with a value for each of its parameters. Worlds that do not lay it out use the sphere/cone.",
+    "scope": {
       "type": "object",
       "required": ["concept", "args"],
       "additionalProperties": false,
       "properties": {
         "concept": { "$ref": "#/$defs/concept" },
-        "args": { "type": "object", "maxProperties": 3, "propertyNames": { "pattern": "^[a-z][a-z0-9_-]*$" }, "additionalProperties": { "type": "number" } }
+        "args": { "type": "object", "maxProperties": 6, "propertyNames": { "$ref": "#/$defs/paramName" }, "additionalProperties": { "type": "number" } }
       }
     },
-    "modChannels": {
-      "description": "Up to 3 modifier channels of a modify node.",
-      "type": "array",
-      "maxItems": 3,
-      "items": { "$ref": "#/$defs/modChannel" }
-    },
-    "carrierModifiers": {
-      "description": "Up to 6 carrier modifiers: modifier concepts asking the world how the carrier moves and what a contact does to it.",
-      "type": "array",
-      "maxItems": 6,
-      "items": { "$ref": "#/$defs/modChannel" }
+    "signalChannel": {
+      "type": "object",
+      "required": ["concept", "weight", "value"],
+      "additionalProperties": false,
+      "properties": { "concept": { "$ref": "#/$defs/concept" }, "weight": { "$ref": "#/$defs/unit" }, "value": { "enum": [1, -1] } }
     },
     "modChannel": {
       "type": "object",
@@ -131,74 +93,94 @@
       "additionalProperties": false,
       "properties": { "concept": { "$ref": "#/$defs/concept" }, "weight": { "$ref": "#/$defs/unit" }, "value": { "type": "number", "minimum": -1, "maximum": 1 } }
     },
-    "relay": {
+    "node": {
+      "oneOf": [
+        { "$ref": "#/$defs/emit" },
+        { "$ref": "#/$defs/modulate" },
+        { "$ref": "#/$defs/propagate" },
+        { "$ref": "#/$defs/gate" },
+        { "$ref": "#/$defs/port" },
+        { "$ref": "#/$defs/call" }
+      ]
+    },
+    "emit": {
       "type": "object",
-      "allOf": [{ "$ref": "#/$defs/base" }],
-      "required": ["port"],
+      "required": ["role", "onset", "duration", "channels", "aspects"],
+      "additionalProperties": false,
       "properties": {
-        "role": { "const": "relay" }, "share": true, "onset": true, "when": true,
+        "role": { "const": "emit" },
+        "onset": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "minimum": 0 },
+        "scope": { "$ref": "#/$defs/scope" },
+        "channels": { "type": "array", "maxItems": 3, "items": { "$ref": "#/$defs/signalChannel" } },
+        "aspects": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/modChannel" } }
+      }
+    },
+    "modulate": {
+      "type": "object",
+      "required": ["role", "onset", "duration", "channels"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "modulate" },
+        "onset": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "minimum": 0 },
+        "scope": { "$ref": "#/$defs/scope" },
+        "channels": { "type": "array", "maxItems": 3, "items": { "$ref": "#/$defs/modChannel" } }
+      }
+    },
+    "propagate": {
+      "type": "object",
+      "required": ["role", "onset", "duration", "count", "perContact", "modifiers"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "propagate" },
+        "onset": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "minimum": 0 },
+        "count": { "type": "number", "minimum": 1 },
+        "perContact": { "type": "number", "minimum": 0.01, "maximum": 1 },
+        "scope": { "$ref": "#/$defs/scope" },
+        "modifiers": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/modChannel" } }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "required": ["role", "onset", "duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "aspects"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "gate" },
+        "onset": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "minimum": 0 },
+        "trigger": { "enum": ["periodic", "sense"] },
+        "sensor": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/concept" }] },
+        "polarity": { "enum": [1, -1] },
+        "threshold": { "type": "number" },
+        "cooldown": { "type": "number", "exclusiveMinimum": 0 },
+        "perFire": { "type": "number", "minimum": 0.01, "maximum": 1 },
+        "scope": { "$ref": "#/$defs/scope" },
+        "aspects": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/modChannel" } }
+      }
+    },
+    "port": {
+      "type": "object",
+      "required": ["role", "onset", "port"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "port" },
+        "onset": { "type": "number", "minimum": 0 },
         "port": { "type": "integer", "minimum": 0 }
-      },
-      "additionalProperties": false
+      }
     },
     "call": {
-      "description": "A macro call (authoring form only; projection expands it).",
+      "description": "Authoring-only macro call; projection expands it into flow nodes before execution or canonicalisation.",
       "type": "object",
       "required": ["role", "macro"],
       "additionalProperties": false,
       "properties": {
         "role": { "const": "macro" },
         "macro": { "$ref": "#/$defs/concept" },
-        "args": { "type": "object", "propertyNames": { "pattern": "^[a-z][a-z0-9_-]*$" }, "additionalProperties": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/concept" }] } },
-        "share": { "$ref": "#/$defs/unit" },
-        "onset": { "$ref": "#/$defs/onset" },
-        "when": { "enum": ["start", "end", "contact", "expire"] }
+        "onset": { "type": "number", "minimum": 0 },
+        "args": { "type": "object", "propertyNames": { "$ref": "#/$defs/paramName" }, "additionalProperties": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/concept" }] } }
       }
-    },
-    "carrierFields": {
-      "type": "object",
-      "allOf": [{ "$ref": "#/$defs/base" }],
-      "required": ["duration", "speed", "yaw", "pitch", "spread", "fan", "count", "bodyRadius", "perContact", "modifiers", "children"],
-      "properties": {
-        "role": { "const": "carrier" },
-        "duration": { "$ref": "#/$defs/duration" },
-        "speed": { "type": "number", "minimum": 0, "maximum": 300 },
-        "yaw": { "type": "number", "minimum": -3.141592653590, "maximum": 3.141592653590 },
-        "pitch": { "type": "number", "minimum": -1.570796326795, "maximum": 1.570796326795 },
-        "spread": { "type": "number", "minimum": 0, "maximum": 3.141592653590 },
-        "fan": { "type": "number", "minimum": 0, "maximum": 1 },
-        "count": { "type": "number", "minimum": 1, "maximum": 64 },
-        "bodyRadius": { "type": "number", "minimum": 0.02, "maximum": 2 },
-        "perContact": { "type": "number", "minimum": 0.01, "maximum": 1 },
-        "modifiers": { "$ref": "#/$defs/carrierModifiers" }
-      },
-      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "speed", "yaw", "pitch", "spread", "fan", "count", "bodyRadius", "perContact", "modifiers", "children"] }
-    },
-    "reactFields": {
-      "type": "object",
-      "allOf": [{ "$ref": "#/$defs/base" }],
-      "required": ["duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "sweep", "radius", "coneCos", "children"],
-      "properties": {
-        "role": { "const": "react" },
-        "duration": { "$ref": "#/$defs/duration" },
-        "trigger": { "enum": ["periodic", "sense"] },
-        "sensor": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/concept" }] },
-        "polarity": { "enum": [1, -1] },
-        "threshold": { "type": "number", "minimum": 0.01, "maximum": 1000000 },
-        "cooldown": { "type": "number", "minimum": 0.05, "maximum": 30 },
-        "perFire": { "type": "number", "minimum": 0.01, "maximum": 1 },
-        "sweep": { "type": "number", "minimum": -6, "maximum": 6 },
-        "radius": { "$ref": "#/$defs/radius" },
-        "coneCos": { "$ref": "#/$defs/coneCos" },
-        "shape": { "$ref": "#/$defs/shape" }
-      },
-      "propertyNames": { "enum": ["role", "share", "onset", "when", "duration", "trigger", "sensor", "polarity", "threshold", "cooldown", "perFire", "sweep", "radius", "coneCos", "shape", "children"] }
-    },
-    "carrier0": { "type": "object", "allOf": [{ "$ref": "#/$defs/carrierFields" }], "properties": { "children": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/node1" } } } },
-    "carrier1": { "type": "object", "allOf": [{ "$ref": "#/$defs/carrierFields" }], "properties": { "children": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/node2" } } } },
-    "carrier2": { "type": "object", "allOf": [{ "$ref": "#/$defs/carrierFields" }], "properties": { "children": { "type": "array", "maxItems": 0 } } },
-    "react0": { "type": "object", "allOf": [{ "$ref": "#/$defs/reactFields" }], "properties": { "children": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/node1" } } } },
-    "react1": { "type": "object", "allOf": [{ "$ref": "#/$defs/reactFields" }], "properties": { "children": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/node2" } } } },
-    "react2": { "type": "object", "allOf": [{ "$ref": "#/$defs/reactFields" }], "properties": { "children": { "type": "array", "maxItems": 0 } } }
+    }
   }
 }

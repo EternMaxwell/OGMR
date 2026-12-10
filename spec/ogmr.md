@@ -1,37 +1,36 @@
 # OGMR — Open Game Magic Representation
 
-**Specification, edition 10** · covers `ogmr/0.7` (magic), `ogmr-lexicon/0.6`, `ogmr-bridge/0.1`,
-`ogmr-tensor/0.7` and `ogmr-tokens/0.6` · status: draft for review (2026-11-30)
+**Specification, edition 11** · covers `ogmr/0.8` (magic), `ogmr-lexicon/0.7`, `ogmr-bridge/0.1`,
+`ogmr-tensor/0.8` and `ogmr-tokens/0.7` · status: draft for review (2026-12-10)
 
-OGMR defines two things, and keeps both thin. The format fixes the *grammar* of magic: how energy
-flows through spells and wiring, when things happen, and how a use declares its concepts. Everything
-about what happens in a world (what is delivered, how a carrier moves, the shape of a region, chance)
-is a concept a lexicon declares and a world realises, with degradation where a world cannot.
+OGMR defines two things, and keeps both thin and **dimension-agnostic**:
 
-The format organises, structures and limits how spells and magic are formed, so that they share one
-view. It does not promise that a spell behaves the same in every world: how closely a world realises
-what a spell asks for is its adapter's choice.
+1. **The format.** A pure information-flow grammar for magic:
+   - **Lexicons** (`ogmr-lexicon/0.7`), declaring concepts in three closed operational kinds
+     (`signal`, `modulation`, `scope`), domain parameter ranges, and flow-fragment macros;
+   - **Spells**, single-stage atomic information-flow DAGs of at most 1 control driver (`propagate`
+     or `gate`) and at most 4 leaf nodes (`emit`, `modulate`, `port`; `≤ 5` nodes total, edges
+     strictly `driver -> leaf`), each written against a single lexicon — the sole unit generative
+     codecs encode and decode;
+   - **Magic** (`ogmr/0.8`), an unbounded orchestration graph instantiating reusable `SpellDef`s
+     (`defs` + `instances` + `entry` + `links`), owning multi-lexicon `pins`, definition sharing,
+     and `join: 'all'` synchronisation barriers;
+   - a total **projection** and a numbering-independent **canonical form** (including automatic
+     `SpellDef` deduplication);
+   - two total codecs for generative models, one tensor (`ogmr-tensor/0.8`) and one token
+     (`ogmr-tokens/0.7`), each encoding one `Spell`.
+2. **The Performer.** One engine-independent, dimension-agnostic runtime (`Performer<L>`) that
+   performs any valid `Magic` against any world — 3D physics, 2D side-scrollers, falling-sand
+   grids, or 0D non-spatial graphs (social networks, occult causality graphs) — through a small
+   `Adapter<L>` port operating solely on opaque `Locus` handles and dimensionless conserved **Flux**.
 
-The Performer is the adapter's caller. It decides when and how a magic calls its world, and keeps the
-energy; it never acts in the world itself. Only an adapter says how a magic meets its world: what a
-delivery does, how a carrier moves, what a contact does.
+The core makes **zero spatial assumptions** (no coordinates, vectors, `dims`, `radius`, `coneCos`,
+`speed`, or physical SI units). Spatial geometry, ballistic launchers, and carrier kits live outside
+core in companion lexicons (`lexicons/`) and world helper kits (`kits/`).
 
-OGMR defines two things:
-
-1. **The format.** It is made of:
-   - lexicons, in which each use declares its concepts and macros under fixed rules: what its
-     magic delivers and senses, how its carriers move, and the shapes its regions take;
-   - spells: bounded trees of nodes, the unit generative models work on;
-   - magic: spells wired into a graph that has no structural limits of its own;
-   - a projection and a canonical form;
-   - two codecs for generative models, one tensor and one token, each encoding one spell.
-2. **The Performer.** One engine-independent runtime that performs any valid magic against any
-   world through a small Adapter port, which holds only the calls the Performer makes.
-
-The rationale for every rule is in the design records,
-[docs/design/0001](../docs/design/0001-foundations.md) and
-[0002](../docs/design/0002-phase-2.md). This document states only what an implementation must do.
-Section numbers here are independent of the design records.
+The rationale for every rule is in the design records, especially
+[docs/design/0013-information-flow.md](../docs/design/0013-information-flow.md) (and earlier
+records `0001`–`0012`). This document states only what an implementation must do.
 
 ---
 
@@ -75,8 +74,9 @@ of precision between platforms. Nothing else in this specification depends on pl
 | `tokens.json` | §8 |
 | `performer.json` | §9 and Appendix B |
 
-The vectors use the registry described in their `registry` field: the root lexicon
-`lexicons/physical.ts` and the fixtures in `fixtures/`, with JSON copies inside `lexicons.json`.
+The vectors use the registry described in their `registry` field: the root lexicons
+`lexicons/physical.ts`, `lexicons/social.ts`, `lexicons/occult.ts`, and the fixtures in
+`fixtures/lexicons.ts`, with JSON copies inside `lexicons.json`.
 
 ### 1.4 Definitions
 
@@ -88,11 +88,6 @@ The vectors use the registry described in their `registry` field: the root lexic
 - **`topMargin(p)`** returns the index of the first maximum, and the margin `p_max − p_second`.
 - **`sigmoid`**, **`tanh`** and **`atanh`** have their usual meaning.
 - **`logit(p)`** sets `q = clamp(p, 1e-9, 1 − 1e-9)` and returns `ln(q/(1−q))`.
-- **Vectors:**
-  - `norm(v, f)` is `v/|v|`, or `f` when `|v| < 1e-12` or `|v|` is not finite.
-  - `reject(a, n)` is `a − (a·n) n`.
-  - `rotate(a, k, θ)` is the Rodrigues rotation `a cos θ + (k × a) sin θ + k (k·a)(1 − cos θ)`.
-  - `perpendicular(a)` is `norm(a × t)`, where `t = (1,0,0)` if `|a_x| < 0.9`, else `(0,1,0)`.
 - **`r12(x)`** is the binary64 value nearest to `x` rounded to 12 significant decimal digits.
   Ties round away from zero, as ECMAScript `Number.prototype.toPrecision(12)` does. Zero and
   non-finite values become 0.
@@ -107,17 +102,11 @@ The vectors use the registry described in their `registry` field: the root lexic
 **`canonicalJson(v)`** is the JSON text produced as follows:
 
 - **Numbers:** apply `r12`, then serialise with the ECMAScript Number-to-String algorithm.
-  - That algorithm gives the shortest round-trip form: `0.3`, `1e-7`, `1e+21`,
-    `0.00000123456789012`.
-  - `−0`, `NaN` and `±Infinity` become `0`.
-- **Strings:** serialise as ECMAScript `JSON.stringify` does:
-  - `"`, `\` and control characters below U+0020 are escaped (`\b \f \n \r \t`, others as
-    `\u00XX`);
-  - every other character is written as is.
-- **Objects:**
-  - members whose value is undefined are omitted;
-  - keys are sorted by UTF-16 code-unit order;
-  - there is no whitespace.
+  `−0`, `NaN` and `±Infinity` become `0`.
+- **Strings:** serialise as ECMAScript `JSON.stringify` does (`"`, `\` and control characters below
+  U+0020 escaped; every other character written as is).
+- **Objects:** members whose value is undefined are omitted; keys are sorted by UTF-16 code-unit
+  order; there is no whitespace.
 - **Arrays** keep their order.
 
 **`contentHash(v)`** is the lowercase hex SHA-256 of the UTF-8 encoding of `canonicalJson(v)`.
@@ -125,1243 +114,517 @@ The vectors use the registry described in their `registry` field: the root lexic
 
 ---
 
-## 3. Lexicons
+## 3. Lexicons (`ogmr-lexicon/0.7`)
 
 ### 3.1 Structure
 
 A lexicon is a JSON object matching `schemas/lexicon.schema.json`:
 
 ```
-{ format: "ogmr-lexicon/0.6", id, version, extends?: [id], doc?, concepts: [concept], macros?: [macro] }
+{
+  format: "ogmr-lexicon/0.7",
+  id, version,
+  extends?: [id],
+  ranges?: { onset?, duration?, cooldown?, window?, count?, threshold? },
+  doc?,
+  concepts: [concept],
+  macros?: [macro]
+}
 ```
 
-Unknown fields anywhere in a lexicon or bridge MUST be rejected. Every field takes part in the
-content hash, so a typo would silently re-pin the lexicon.
+Unknown fields anywhere in a lexicon or bridge MUST be rejected (descriptive/domain-specific
+annotations belong inside a concept's free-form `meta` object). Every field takes part in the
+content hash.
 
 ### 3.2 Identifiers and references
 
 - **Lexicon ids** match `^[a-z][a-z0-9_.-]*$`.
-- **Concept and macro names** match `^[a-z][a-z0-9_-]*$`, and are unique across both concepts and
-  macros of one lexicon.
-- **A reference** is `"lexiconId:name"`. Inside a lexicon, a bare name refers to that lexicon.
+- **Concept and macro names** match `^[a-z][a-z0-9_-]*$`, unique across concepts and macros of one
+  lexicon.
+- **Parameter names** (in `scope.params` and `macro.params`) match `^[a-z][a-zA-Z0-9_-]*$`.
+- **References:** `"lexiconId:name"`. Inside a lexicon, a bare name refers to that lexicon.
   `qualify(lex, r)` returns `r` if it contains `:`, otherwise `lex + ":" + r`.
-- **Lineage.** The lineage of a lexicon lists its ancestors depth-first, in `extends` order, then
-  the lexicon itself; each lexicon appears once.
-- **Visibility.** A concept or macro is *visible* from a lexicon if it is declared by a lexicon in
-  that lineage. Visible lists are ordered by lineage, then by declaration order.
+- **Lineage:** ancestors depth-first in `extends` order, then the lexicon itself, each once.
+- **Visibility:** concepts and macros declared in a lexicon's lineage, ordered by lineage then
+  declaration order.
 
-### 3.3 Kinds
+### 3.3 Operational kinds (R1)
 
-Every concept has exactly one of five kinds. The kind set is closed: a lexicon may add concepts,
-never kinds (R1).
+Every concept has exactly one of **three** closed operational kinds. A lexicon may add concepts,
+never kinds.
 
-| Kind | Required fields | Optional fields |
-|---|---|---|
-| `quantity` | `dim`, `algebra` (`additive`\|`saturating`), `signed`, `vector`, `support` (`field`\|`entity`\|`any`), `cost > 0` | `bounds` (required if saturating), `decay ≥ 0`, `refines`, `degrade`, `doc` |
-| `modifier` | `algebra` (`multiplicative`\|`offset`), `neutral`, `bounds [lo, hi]` with `lo ≤ neutral ≤ hi`, `support`, `cost > 0` | `refines`, `degrade`, `doc` |
-| `substance` | `measure` (`mass`\|`volume`\|`count`), `phase` (a label matching the name pattern, such as `solid`, `liquid` or `plasma`: worlds read it, the lexicon chooses it), `cost > 0` | `refines`, `degrade`, `doc` |
-| `predicate` | `of` (a visible quantity), `threshold`, `above` | `doc` |
-| `shape` | — | `params` (at most 3 names, each `{min, max, default, doc?}` with finite `min < max` and `min ≤ default ≤ max`), `doc` |
+| Kind | Role in OGMR | Required fields | Optional fields |
+|---|---|---|---|
+| `signal` | Conserved flux payload delivered by `emit` and observed by `gate` sensors | `cost > 0` | `signed` (bool, default `false`), `senseRange`, `refines`, `degrade`, `meta`, `doc` |
+| `modulation` | Reversible parameter modification applied by `modulate` or attached as P3 aspects/modifiers on `emit`, `gate`, `propagate` | `algebra` (`multiplicative`\|`offset`), `neutral`, `bounds [lo, hi]` with `lo ≤ neutral ≤ hi`, `cost > 0` | `refines`, `degrade`, `meta`, `doc` |
+| `scope` | Domain-defined extent, targeting, or propagation parameters (e.g. `sphere`, `cone`, `line`, `ballistic`, `hops`, `faction`, `bloodline`) | — | `params` (bounded numbers), `refines`, `meta`, `doc` |
 
-Predicates and shapes are realised by worlds and are never delivered or sensed.
-
-- **Shapes.** A shape says how a region is laid out inside its sphere/cone: a line, a wall, a ring,
-  or whatever a use needs. Its parameters are numbers in the units its doc gives. A shape carries no
-  energy, so it has no cost and no relations, and it is never resolved through other concepts: a
-  world lays it out or the sphere/cone stands in (§4.4).
-
-- **Energetic concepts.** Quantities, modifiers and substances are *energetic*.
-- **Cost.** `cost` is essence per unit: per unit amount for quantities and substances, and per
-  (unit |strength| × m³ × s) for modifiers.
-- **Modifier values.** For a strength `s ∈ [−1, 1]`, `modifierValue(d, s)` is:
+- **Flux concepts:** `signal` and `modulation` carry flux and MUST declare `cost > 0`.
+- **`scope` concepts** carry no flux, have no `cost` or `degrade`, and MAY declare `refines` to
+  inherit parameters from a parent scope (e.g. `cone` refines `sphere`, inheriting `radius` and
+  `falloff` and adding `coneCos`). The total effective parameter count along a scope's `refines`
+  chain MUST NOT exceed `SCOPE_PARAMS = 6`, and child parameter names MUST NOT collide with
+  ancestor parameter names.
+- **`meta`:** Optional free-form JSON object (`Record<string, unknown>`) for domain metadata
+  (e.g. physical dimensions, phase, status thresholds, support hints). The core never interprets
+  `meta`, while preserving it in the lexicon content hash.
+- **Modulation values.** For strength `s ∈ [−1, 1]`, `modulationValue(d, s)` is:
   - multiplicative: `n (hi/n)^s` for `s ≥ 0`, and `n (lo/n)^(−s)` for `s < 0`;
   - offset: `n + s (hi − n)` for `s ≥ 0`, and `n − s (lo − n)` for `s < 0`.
 
-  Here `n` is `neutral`, and `[lo, hi]` are the bounds.
+### 3.4 Lexicon ranges and `senseRange`
 
-### 3.4 Declaration rules
+A range is `{ min, max, default, log?, doc? }` with finite `min < max` and `min ≤ default ≤ max`
+(and `min > 0` when `log: true`).
 
-A lexicon MUST satisfy all of the following:
+- **`Lexicon.ranges`** MAY override any subset of the six domain-scale parameter keys:
+  `onset`, `duration`, `cooldown`, `window`, `count`, `threshold`. Unspecified keys inherit from
+  `extends` in lineage order, falling back to `DEFAULT_RANGES` (§5.1).
+- **`signal.senseRange`** MAY override the `threshold` range when a `gate` senses that signal
+  (falling back along its `refines` chain, then `rangesOf(lexicon).threshold`).
+- Grammar ratios (`perContact`, `perFire`, `strength`) are fixed across all lexicons (§5.1).
 
-- **R1.** `kind` is one of the five kinds.
-- **R3.** Algebras are as listed in §3.3. Saturating quantities have bounds `lo < hi`.
-  Multiplicative modifiers have positive bounds and a positive neutral.
-- **R4.** `dim` maps only the keys L, T, M and A to finite exponents.
-- **R5.** `cost` is finite and positive.
-- **R6. Relations** are in budget terms and must not create energy:
-  - `refines {parent, sign?}` points to a visible concept of the **same kind**. `sign` is ±1 and
-    defaults to 1.
-  - `degrade [{to, weight, sign?}]` has weights in [0, 1] summing to at most 1. Each target is
-    visible and is either the same kind or, for a substance, a quantity.
-  - The graph of `refines` and `degrade` edges among the lexicon's own concepts is acyclic.
-- **R7.** Names are labels. Identity is the content hash (§3.6).
-- **R8. Macros** follow §3.5.
-- **R9. Ancestry.** `extends` lists already-registered lexicons, never the lexicon itself. A magic
-  pins the lexicons it uses (§5.1).
-- **R10.** Retired in edition 9 (emulation, §4.2). The number is not reused.
-- **Ids.** The id is not already registered. The version is a non-empty string.
+### 3.5 Declaration rules
 
-### 3.5 Macros
+A lexicon MUST satisfy:
 
-A macro is `{name, doc?, params, body}`.
+- **R1.** `kind` is `signal`, `modulation`, or `scope`.
+- **R3.** `modulation` algebra is `multiplicative` (requiring `lo > 0`, `neutral > 0`) or `offset`,
+  with `lo ≤ neutral ≤ hi`.
+- **R5.** Every `signal` and `modulation` has finite `cost > 0`; `scope` MUST NOT declare `cost`.
+- **R6. Flux-conserving acyclic relations:**
+  - `refines { parent, sign? }` targets a visible concept of the **same kind**. `sign` is ±1
+    (default `1`, allowed only on `signal`/`modulation`; `scope` uses `sign: 1`).
+  - `degrade [{ to, weight, sign? }]` (on `signal`/`modulation` only) has weights in `[0, 1]`
+    summing to at most 1, each target visible and of the same kind.
+  - The combined `refines` + `degrade` graph among the lexicon's concepts is acyclic.
+- **R7. Scope inheritance:** effective parameters along `scope.refines` have unique names and total
+  count `≤ SCOPE_PARAMS` (6).
+- **R8. Macros** follow §3.5.1.
+- **R9. Ancestry:** `extends` lists already-registered lexicons without cycles.
 
-**M3. Parameters.** `params` maps at most 8 names to parameter declarations:
+#### 3.5.1 Macros
 
-| Parameter type | Declaration | Rule |
-|---|---|---|
-| Number | `{type: "number", min, max, default, doc?}` | finite `min ≤ default ≤ max` |
-| Concept | `{type: "concept", kinds, default, doc?}` | `kinds` is a non-empty subset of quantity, substance and modifier; `default` is a visible concept of one of those kinds |
+A macro is `{ name, doc?, params, body }` with at most 8 parameters (`number` or `concept` with
+allowed kinds subset of `signal`, `modulation`, `scope`).
 
-**Bindings.** A *binding* is `{param, scale?, offset?}`.
-
-- **Number fields.** Any number field of a body may be a binding of a number parameter. It then
-  takes the value `scale × value + offset`; `scale` defaults to 1 and `offset` to 0.
-- **Concept fields.** A channel's `concept` (including a carrier modifier's) or a react's `sensor` may be
-  a binding `{param}` of a concept parameter, with no `scale` or `offset`. A region's `shape` is
-  `{concept, args?}`: its concept is a visible shape, never a binding, and its args are numbers or
-  number bindings.
-- **Kind check.** The parameter's `kinds` MUST all be acceptable to the field:
-  - emit channels take quantity and substance;
-  - modify channels take modifier;
-  - sensors take quantity and substance;
-  - carrier modifiers take modifier.
-
-**Body.** The body is a node template (§5.1) with these roles: emit, modify, carrier, react, or
-`macro` for a nested call.
-
-- **M5. Context-free.** A body MUST NOT contain relays. Its root MUST NOT declare `share`, `onset`
-  or `when`, because the call supplies them.
-- **M2. Non-recursive.** A nested call `{role: "macro", macro, args?, share?, onset?, when?}` may
-  name only a macro of an ancestor lexicon, or a macro declared *earlier* in the same lexicon. Its
-  args are bindings or literals of the callee's parameter types.
-- **M6. Levels.** Each macro occupies a number of levels: a leaf is 1, and a carrier or react is
-  1 plus the largest number among its children, counting a nested call as its callee's levels.
-  Levels MUST be at most 3.
-- **M7. Defaults in projected form.** A registry MUST reject a lexicon if any macro, expanded
-  with its default arguments at depth 0 with `share 1`, `onset 0` and `when "start"`, is not
-  equal to its own projection (§5.2), compared with `canonicalJson`. A rejected lexicon MUST
-  leave the registry unchanged.
+- **Body:** either a single node template (`emit`, `modulate`, `propagate`, `gate`, or nested
+  `macro`) or a bounded micro-flow fragment `{ nodes, entry, edges }`.
+- **M2. Non-recursive:** nested macro calls may reference only ancestor macros or earlier macros in
+  the same lexicon (expansion nesting cap: 8).
+- **M5. Context-free:** macro bodies MUST NOT contain `port` nodes.
+- **M6. Bounded:** expanding the macro with default arguments MUST produce at most `SPELL_NODES`
+  (8) nodes.
+- **M7. Projected defaults:** expanding the macro with default arguments as a standalone Spell MUST
+  equal its own projection under `canonicalJson`.
 
 ### 3.6 Normalisation and hash
 
 Registration normalises the lexicon:
+1. Omit empty `extends`, `doc`, or `ranges`.
+2. Qualify every concept/macro reference (`refines.parent`, `degrade[].to`, concept parameter
+   defaults, and every `concept`, `sensor`, `scope.concept`, `macro` and concept-arg inside macro
+   bodies) with the lexicon id.
+3. Fill `sign: 1` where omitted on `refines` / `degrade`.
 
-1. Omit `extends` if it is empty, and `doc` if it is empty.
-2. Qualify every reference with the lexicon id. This covers:
-   - concept relations: `refines.parent`, and the `to` of `degrade` entries;
-   - `of`;
-   - concept parameter defaults;
-   - inside macro bodies: every `concept`, `sensor`, `macro` and string argument.
-3. Fill `sign: 1` where a relation omits it.
+**The lexicon hash** is `contentHash(normalised lexicon)`.
 
-Every other field is kept as given.
+### 3.7 Bridges (`ogmr-bridge/0.1`)
 
-**The lexicon hash** is `contentHash(normalised lexicon)`. A magic's `pins` compare against it.
-
-### 3.7 Bridges
-
-A bridge is `{format: "ogmr-bridge/0.1", id, from, to, map: [{from, to: [{to, weight, sign?}]}]}`.
-It is checked as follows:
-
+A bridge is `{ format: "ogmr-bridge/0.1", id, from, to, map: [{ from, to: [{ to, weight, sign? }] }] }`.
 - `from` and `to` are registered lexicons.
-- Each `map.from` is an energetic concept visible from `from`.
-- Each target is visible from `to`, and is kind-compatible as for `degrade`.
-- The weights of one map entry sum to at most 1, so no chain of bridges can create energy.
-- References are qualified against `from` and `to` respectively.
+- Each `map.from` is visible from `from`; each target is visible from `to` and of the **same kind**
+  (`signal -> signal`, `modulation -> modulation`, or `scope -> scope`).
+- Weights of one map entry sum to at most 1 (flux conservation).
 
 ---
 
 ## 4. Resolution
 
-### 4.1 Delivery
+### 4.1 Delivery and modulation routing
 
-`resolveDelivery(ref, grounded)` takes an ordered list of grounded concepts and
-returns routes `{target, weight, sign, steps, dir?}` and their total, `efficiency`. For an
-energetic `ref`, the first rule that yields any route wins:
+`resolveDelivery(reg, ref, grounded)` resolves a `signal` or `modulation` `ref` against an ordered
+list of grounded concepts, returning `{ concept, routes: [{ target, weight, sign, steps }], efficiency }`:
 
-1. **Native:** `ref` is grounded. The route is `{ref, 1, +1, [native]}`.
-2. **Descendant:** the first grounded concept, in grounding order, of the same kind whose
-   `refines` chain reaches `ref`. The route has weight 1, and its sign is the product of the
-   chain's signs.
-3. **Degrade:** each `degrade` entry, resolved recursively.
-4. **Bridge:** for each bridge map from `ref`, in registration order, the first map that yields
-   routes, each entry resolved recursively.
-5. **Refines:** the parent, resolved recursively, with weight 1 and the declared sign.
-6. **Otherwise:** no route. The energy dissipates.
+1. **Native:** `ref` is grounded → `[{ ref, 1, +1, ['native'] }]`.
+2. **Descendant:** first grounded concept (in grounding order) of the same kind whose `refines`
+   chain reaches `ref` with a matching accumulated sign (so e.g. `demo.wand:freeze -> -heat`
+   selects `+demo.frostfire:frost` before `-demo.frostfire:burn`); if none matches sign, fall back
+   to the first grounded descendant of opposite sign.
+3. **In-family degrade:** if `decl.degrade` resolves recursively **without crossing any bridge**,
+   return those routes immediately. If it only resolves via a downstream bridge, retain it as a
+   fallback (`degradeViaBridge`).
+4. **Direct bridge:** for each bridge map from `ref` in registration order, the first map yielding
+   recursive routes wins. (Prevents degrading specificity before crossing a direct bridge.)
+5. **Degrade-via-bridge fallback:** if step 3 found `degradeViaBridge`, return it now.
+6. **Refines parent:** resolve `decl.refines.parent` recursively with weight 1 and declared sign.
+7. **Otherwise:** no route (flux dissipates as `unsupported`).
 
-**Rules for the recursion:**
+Weights and signs multiply along paths; cycles are blocked, a bridge chain MUST NOT re-enter a
+lexicon family it has already left (preventing spurious intra-family transmutations via external
+bridges), and recursion depth is capped at 16; routes reaching the same `target` merge algebraically
+by summing signed weights (`net = Σ sign_i × weight_i`, keeping a single route of magnitude `|net|`
+when `|net| > 1e-12` so opposing paths cancel honestly instead of inflating efficiency). Resolution
+never invents behaviour: it only follows declared relations.
 
-- Weights multiply along a path, and so do signs. The step names are prefixed in order.
-- A concept already on the current path yields nothing, and the recursion depth is limited to 16.
-- Routes with equal `target`, `sign` and `dir` are merged by adding their weights.
+### 4.2 Sensing
 
-### 4.2 What resolution does not do
+`resolveSensing(reg, ref, sensed)` returns `{ terms: [{ target, factor }] }` or `null`:
+1. `ref` is sensed → factor `1`.
+2. First sensed descendant whose `refines` chain reaches `ref` → `sign × cost(sensed) / cost(ref)`.
+3. Nearest sensed `refines` ancestor → `sign × cost(ancestor) / cost(ref)`.
+4. **Bridges:** first bridge map from `ref` with at least one sensible target (sorted by descending
+   weight, ties by declaration order), returning the weight-renormalised combination scaled by
+   `sign_t × cost(t) / cost(ref)`.
+5. **Refines parent:** recursive sensing of `refines.parent` scaled by `sign × cost(p) / cost(ref)`.
+6. Otherwise `null` (gate is insensible).
 
-Resolution reroutes energy only along relations that a lexicon or a bridge declares. It never makes
-up a behaviour: it does not imitate a concept that no route reaches with deliveries of another, and a
-concept no route reaches dissipates (§4.4). How closely a world realises a grounded concept is its
-adapter's choice. A world that wants to approximate a concept grounds it and approximates it itself,
-and its grounding's `fidelity` (§10) says so.
+### 4.3 Scope resolution
 
-### 4.3 Sensing
+`resolveScope(reg, ref, supported)` resolves a `scope` concept against `capabilities().scopes`:
+1. **Native:** `ref` is supported (`mode: 'native'`).
+2. **Descendant:** first supported scope refining `ref` (`mode: 'descendant'`).
+3. **Refines ancestor:** nearest supported ancestor along `ref`'s `refines` chain (`mode: 'refines'`),
+   e.g. `ogmr.physical:line -> ogmr.physical:sphere`.
+4. **Bridge:** BFS up to 4 bridge hops from `ref` (or its `refines` ancestors) to a supported scope
+   without re-entering already-left lexicon families (`mode: 'bridge'`), e.g.
+   `ogmr.occult:bloodline -> ogmr.social:hops` and `demo.voxel:volume -> ogmr.social:hops`.
+5. **Default:** `target: null`, `mode: 'default'` (the adapter uses its locus default).
 
-`resolveSensing(ref, sensed)` returns a *sense route*, or null. A route is a non-empty list of
-terms `{target, factor}`, and it reads `ref` as `Σ factor × sensed(target)`. Scaling a route by `k`
-multiplies every factor by `k`. Combining routes concatenates their terms in order, adding the
-factors of terms with the same target at the first one's place. The first rule that applies wins:
-
-1. `ref` is sensed: one term, factor 1.
-2. The first sensed concept whose refines chain reaches `ref`: one term, factor
-   `sign × cost(sensed) / cost(ref)`.
-3. The nearest refines ancestor of `ref` that is sensed: one term, factor
-   `sign × cost(ancestor) / cost(ref)`.
-4. **Bridges.** Take the bridge maps from `ref` in registration order. In each, order the
-   targets with weight > 0 by descending weight (ties: declaration order) and resolve each target `t`
-   recursively. Let `S` be the targets that resolve and `W` the sum of their weights. The first map
-   where `S` is not empty gives the combination, over `t ∈ S`, of `t`'s route scaled by
-   `(w_t / W) × sign_t × cost(t) / cost(ref)`.
-5. **Refines parent.** The parent `p`, resolved recursively, scaled by
-   `sign × cost(p) / cost(ref)` (this reaches bridges from ancestors).
-6. Otherwise null: the react is insensible and never fires.
-
-A concept already on the current path yields null, and the recursion depth is limited to 16.
-Weights never scale a reading: a bridge or a refines relation says how energy is *delivered*, and
-read the other way an amount of the target is worth `cost(target) / cost(ref)` of the concept,
-whatever the delivery loss. Where a bridge *splits* a concept over several targets, the reading is
-the mean of every part the world can sense, weighted by the bridge weights renormalised over those
-parts. One sensible part therefore reads as itself, and a world that senses only some parts still
-reads the concept. Rules 4 and 5 let a spell of one lexicon family read a world grounded in another.
+When `target !== null`, `adaptScope(reg, use, target)` projects `use.args` onto `target`'s effective
+parameters (preserving shared parameter names and defaulting new ones).
 
 ### 4.4 Binding plan
 
-A Performer resolves every concept of a magic against `capabilities().groundings`, in their
-order, whatever lexicon each spell is written against. Sensors resolve against
-`capabilities().senses` by §4.3, and carrier modifiers against `capabilities().carrierModifiers`
-(§9.7). A shape is *laid out* when the world lists it in
-`capabilities().shapes`; otherwise the region's sphere/cone stands in for it. Shapes are never
-resolved through relations, and the plan reports each as `native` or `sphere`.
+`BindingPlan` resolves:
+- `emit`/`modulate` channels against `capabilities().groundings`;
+- `emit`/`gate` aspects and `propagate` modifiers against `capabilities().aspects`;
+- `gate` sensors against `capabilities().senses`;
+- node `scope`s against `capabilities().scopes`.
 
-Each concept reports a mode:
-
-| Mode | When |
-|---|---|
-| `native`, `descendant`, `degrade`, `bridge` or `refines` | the first step of its first route |
-| `partial` | every route is native, but the efficiency is below 1 |
-| `dissipate` | there are no routes |
-
-An entry also lists, as `approx`, those of its targets that the world grounds with `fidelity:
-"approx"`. A magic with carriers, in a world that moves none (§9.7), is reported as
-`carriers -> dissipate`.
+If the magic contains `propagate` nodes and the adapter omits `launchCarrier`, the plan reports
+`propagate -> dissipate (the world moves none)`.
 
 ---
 
-## 5. Magic
+## 5. Spells and Magic (`ogmr/0.8`)
 
-### 5.1 Structure
+### 5.1 Two non-collapsible layers
 
-There are two layers, and only the lower one is bounded.
-
-- **A spell** is a bounded tree of nodes: at most 3 levels, at most 4 children per node, 21 slots,
-  3 channels per node and 6 carrier modifiers per carrier. The spell is the unit the codecs encode and generative models produce (§7, §8).
-- **A magic** is the performable whole: spells wired into a directed acyclic graph. Its spells may
-  be written against different lexicons, from unrelated families. It has no
-  structural limits: any number of spells, chains of any depth, any number of links into or out of
-  a spell. It is composed (by authors, hosts, compilers or the operators of §5.5), never generated
-  by a codec. A run stays finite through acyclicity, the energy quantum and the runtime limits
-  (§9.11), never through limits on structure.
-
-A magic is a JSON object matching `schemas/magic.schema.json`:
-
-```
-{ format: "ogmr/0.7", lexicon, pins?: {lexiconId: hash}, entry: [w], spells: [spell], links: [link] }
-spell = { lexicon?, root: node | null, join: "each" | "all", window }
-link  = { from: { spell, port }, to, weight }      to > from.spell
-```
-
-**Lexicons.** A spell is written against its *lexicon*: its own `lexicon` if present, otherwise the
-magic's. Its concepts and macro calls are read from that lexicon's lineage (§3.2). A spell names a
-lexicon only where it differs from the magic's. Concept references are fully qualified, so the
-Performer needs nothing more: it resolves every concept through the registry (§4), across bridges
-where a world grounds another family. A spell on its own carries no `lexicon`; its lexicon travels
-beside it (§6.1, §7, §8).
-
-**Pins.** A magic *depends on* its own lexicon, every spell's lexicon, and the whole lineage of each
-(an ancestor's declarations are part of what a descendant's concepts mean). `pins` maps each of
-these lexicon ids to the content hash of the version the magic means (§3.6). A strictly valid magic
-pins exactly the lexicons it depends on (§5.4), so a mixed magic pins every family it uses. The
-operator `pin(m)` sets the missing pins to the registry's current hashes, keeps the ones `m` has,
-and drops the rest; the composition operators (§5.5) return pinned magic.
-
-**Entry.** `entry[i]` is spell *i*'s share of the cast budget; the remainder of the budget
-dissipates.
-
-**Ports and links.** A relay node is a **port**, numbered within its spell. A link sends `weight` of
-what leaves port `from.port` of spell `from.spell` to spell `to`, which is always a later spell, so
-the graph is acyclic by construction. A port's link weights sum to at most 1; the remainder
-dissipates (`relay-sink`). A spell on its own has open ports: wiring belongs to the magic.
-
-**Nodes.** Every node has `share`, `onset` and `when`, plus fields that depend on its role. `when`
-is one of `start`, `end`, `contact` and `expire`; it matters only under a carrier (§9.7).
-
-| Role | Fields | Children |
+| Property | `Spell` (generative atom & reusable def) | `Magic` (performable orchestration graph) |
 |---|---|---|
-| `emit` | `duration`, `radius`, `coneCos`, `shape?`, `falloff`, `dir [radial, forward, vortex]`, `growth`, `channels` (up to 3 `{concept, weight, value ±1}`; quantity or substance) | — |
-| `modify` | `duration`, `radius`, `coneCos`, `shape?`, `channels` (up to 3 `{concept, weight, value ∈ [−1,1]}`; modifier) | — |
-| `carrier` | `duration`, `speed`, `yaw`, `pitch`, `spread`, `fan`, `count`, `bodyRadius`, `perContact`, `modifiers` (up to 6 carrier-modifier channels `{concept, weight, value ∈ [−1,1]}`; modifier) | up to 4 |
-| `react` | `duration`, `trigger` (`periodic`\|`sense`), `sensor` (a quantity or substance, or null), `polarity ±1`, `threshold`, `cooldown`, `perFire`, `sweep`, `radius`, `coneCos`, `shape?` | up to 4 |
-| `relay` | `port` (an integer ≥ 0, distinct within the spell) | — |
+| Structural bound | Single-stage atomic DAG: `≤ 1` driver (`propagate`/`gate`) + `≤ 4` leaves (`emit`/`modulate`/`port`), `≤ SPELL_NODES` (5), edges strictly `driver -> leaf` | Unbounded `defs`, `instances`, arbitrary multi-stage control depth, fan-in/fan-out |
+| Lexicons | Strictly **one** lexicon per `Spell` | Multi-lexicon across `defs` with pinned hashes |
+| Definition sharing | Pure stateless definition | Multiple `instances` MAY share one `SpellDef` |
+| Synchronisation | Local feed-forward (`each` only) | Owns `join: 'each' \| 'all'` + `window` + `mergeLoci` |
+| Codec unit | Sole unit of `ogmr-tensor/0.8` & `ogmr-tokens/0.7` | Composed via operators, never generated as one tensor |
 
-**Regions and shapes.** An emit, modify or react node acts in a *region*: a sphere of `radius`, cut
-to a cone by `coneCos`, in its frame. It may name a shape, `shape: {concept, args}`: a shape concept
-visible from the spell's lexicon, with a value for each declared parameter. The world lays the shape
-out within the sphere/cone; a world that does not know it uses the sphere/cone (§4.4). The Performer
-never interprets a shape: modifier costs use the sphere/cone's volume.
+```
+Magic         = { format: "ogmr/0.8", lexicon, pins?: { lexId: hash },
+                  defs: [SpellDef], instances: [MagicInstance],
+                  entry: [w], links: [Link] }
+SpellDef      = { lexicon?, nodes: [FlowNode], entry: [w], edges: [FlowEdge] }
+MagicInstance = { spell: defIndex, join: "each" | "all", window }
+Link          = { from: { instance, port }, to, weight }     (to > from.instance)
+FlowEdge      = { from, event, to, weight }                  (nodes[from] is driver, nodes[to] is leaf)
+```
 
-**Carriers and physics.** A carrier is a moving frame: it launches `count` instances and carries its
-children until it ends. Its energy and timing are the Performer's (§9.7). How it moves and what a
-contact does to it are physics, and so are the world's: the Performer never moves a carrier. A
-carrier asks for gravity, thrust, bounces, piercing, homing, randomness or any other motion through
-carrier modifiers, modifier concepts its lexicon declares, and a world that moves carriers realises
-them. `perContact` is the share of the
-contact children's energy each contact fires.
+**Node roles (`FlowNode`):** Every node has `onset` (in lexicon time units).
 
-**Depth.** A spell is a tree at most 3 levels deep. Child *k* of slot *s* occupies slot
-`4s + 1 + k`, so a spell has 21 slots. (These bounds are the spell's; the magic has none.)
+| Role | Fields | Outgoing `FlowEdge` events |
+|---|---|---|
+| `emit` | `duration`, `scope?`, `channels` (`≤ 3` signal `{concept, weight, value ±1}`), `aspects` (`≤ 6` modulation `{concept, weight, value ∈ [-1,1]}`) | none |
+| `modulate` | `duration`, `scope?`, `channels` (`≤ 3` modulation `{concept, weight, value ∈ [-1,1]}`) | none |
+| `propagate` | `duration`, `count`, `perContact`, `scope?`, `modifiers` (`≤ 6` modulation `{concept, weight, value ∈ [-1,1]}`) | `start`, `end`, `contact`, `expire` |
+| `gate` | `duration`, `trigger` (`periodic`\|`sense`), `sensor` (signal or `null`), `polarity ±1`, `threshold`, `cooldown`, `perFire`, `scope?`, `aspects` (`≤ 6` modulation) | `start` (per fire) |
+| `port` | `port` (distinct integer `≥ 0` within the Spell) | none |
 
-**Parameter ranges.** Each parameter maps onto [0, 1] through `toUnit`. The mapping is linear, or
-logarithmic for the rows marked log:
+**Default ranges (`DEFAULT_RANGES` & `RATIO_RANGES`):**
 
-| Parameter | Range | Default | Parameter | Range | Default |
+| Lexicon-overridable key | Default range | Default | Grammar ratio | Range | Default |
 |---|---|---|---|---|---|
-| onset | 0–10 s | 0 | count | 1–64 (log) | 1 |
-| duration | 0–60 s | 0 | perContact | 0.01–1 (log) | 1 |
-| radius | 0.05–30 m (log) | 1 | bodyRadius | 0.02–2 m (log) | 0.1 |
-| coneCos | −1–1 | −1 | threshold | 1e-2–1e6 (log) | 1 |
-| falloff | 0–4 | 1 | cooldown | 0.05–30 s (log) | 1 |
-| dir (each) | −1–1 | 0 | perFire | 0.01–1 (log) | 1 |
-| speed | 0–300 m/s | 0 | window | 0–10 s | 1 |
-| yaw | ±π | 0 | strength | −1–1 | 0 |
-| pitch | ±π/2 | 0 | spread | 0–π | 0 |
-| growth | 0.1–10 (log) | 1 | fan | 0–1 | 0 |
-| sweep | −6–6 rad/s | 0 | | | |
-
-`clampParam(p, x)` is `clamp(finiteOr(x, default), min, max)`.
-
-**Authoring forms.** A magic may also contain macro calls wherever a node may appear:
-`{role: "macro", macro: "lex:name", args?, share?, onset?, when?}`. Its args are literals only.
+| `onset` | 0–10 | 0 | `perContact` | 0.01–1 (log) | 1 |
+| `duration` | 0–60 | 0 | `perFire` | 0.01–1 (log) | 1 |
+| `cooldown` | 0.05–30 (log) | 1 | `strength` | −1–1 | 0 |
+| `window` | 0–10 | 1 | | | |
+| `count` | 1–64 (log) | 1 | | | |
+| `threshold` | 1e-2–1e6 (log) | 1 | | | |
 
 ### 5.2 Projection
 
-`projectMagic(x, registry)` is total: every input yields a magic. It MUST compute the following.
-
-**Magic level:**
-- `format` is `ogmr/0.7`.
-- `lexicon` is `x.lexicon` if it is a string, otherwise `""`.
-- `pins` keeps the members whose value is a string, and is omitted if there are none.
-- `spells` keeps every entry, however many there are.
-- `entry[i]` is `max(0, finiteOr(x.entry[i], 0))`, passed through `capWeights`.
-- `links` is built from two sources: every `x.links` entry, and the authoring shorthand of inline
-  relay `targets [{spell, weight}]` (a link from that relay's port). A link is kept when `from.spell`
-  is an index, `from.port` is a port of that spell, and `to` is an integer with
-  `from.spell < to < spellCount`; its weight is `max(0, finiteOr(weight, 0))`. Links with the same
-  source port and target are merged by adding their weights, each port's weights pass through
-  `capWeights`, and links are ordered by source spell, source port and target.
-
-**Spell:**
-- Its lexicon is `x.lexicon` if that is a string, otherwise the magic's. The spell is projected
-  with what is visible from its lexicon; with an unknown lexicon, nothing is visible. `lexicon` is
-  kept only if it differs from the magic's.
-- `root` is the projected root node, with `share` forced to 1.
-- `join` is `"all"` only if `x.join === "all"`, otherwise `"each"`.
-- `window` is clamped with `clampParam`.
-
-**Every node:**
-- `share` is `clamp(finiteOr(share, 1), 0, 1)`.
-- `onset` is clamped with `clampParam`.
-- `when` is `x.when` if it is one of `start`, `end`, `contact` and `expire`, otherwise `start`.
-- Every parameter is clamped with `clampParam`.
-- A node with any other role is dropped.
-
-**Children:**
-- At depth 3, `children` is empty.
-- Otherwise children are projected. The 4 with the largest share are kept (ties by order) in their
-  input order, and their shares are passed through `capWeights`.
-
-**Channels:**
-- The concept must be visible from the spell's lexicon and of an allowed kind. Without a registry, any string containing
-  `:` is accepted.
-- `weight` is `max(0, finiteOr(weight, 0))`.
-- For emit, `value` is −1 only if `finiteOr(value, 1) < 0` and the concept is a signed quantity;
-  otherwise it is 1. For modify, `value` is clamped as `strength`.
-- Duplicates are merged by adding their weights. For emit, a duplicate is the same concept with
-  the same value. For modify, it is the same concept, and the first value is kept.
-- The result goes through `softCap(·, 3)`, then `capWeights`.
-
-**Region shape** (emit, modify, react):
-- `shape` is kept only if its `concept` is a visible shape. Its `args` then hold every declared
-  parameter: the given value clamped to the parameter's range if it is a finite number, and the
-  default otherwise. Anything else is dropped. Without a registry, the finite args are kept as given.
-
-**Carrier:**
-- `modifiers` are projected like modify channels (modifier concepts only), then `softCap(·, 6)` and `capWeights`.
-
-**React:**
-- `trigger` is `sense` only if it says so, otherwise `periodic`.
-- `sensor` is kept only for a sense trigger, and only if it is a visible quantity or substance; otherwise it is
-  null.
-- `polarity` is −1 if `finiteOr(p, 1) < 0`, otherwise 1.
-
-**Relay (ports):**
-- `port` is kept if it is an integer ≥ 0 not already used in the spell (in pre-order); every other
-  relay takes the smallest unused number, in pre-order.
-- Inline `targets` are removed from the node once turned into links.
-
-**Macro call (§5.3):** expanded and projected at the same depth. Without a registry, or if the
-macro is not visible, the call is dropped. Nesting is limited to 8.
-
-**The two weight functions:**
-- `capWeights(ws)` divides every weight by Σws when Σws > 1 + 1e-9; otherwise it returns ws
-  unchanged.
-- `softCap(cs, k)`: when there are more than `k` entries, subtract the (k+1)-th largest weight
-  from every weight and drop entries that are no longer positive. This makes the cap continuous.
+`projectMagic(x, registry)` and `projectSpell(s, registry, lexicon)` are total functions:
+- `format` becomes `"ogmr/0.8"`; `pins` keeps string entries.
+- Macro calls inside `nodes` are expanded (inlining single-node or micro-flow fragments, remapping
+  internal edges, and inheriting incoming edge weights) before clamping.
+- Each `SpellDef` keeps at most `SPELL_DRIVERS` (1) driver (`propagate` or `gate`) and at most
+  `SPELL_LEAVES` (4) leaves (`emit`, `modulate`, or `port`, so at most `SPELL_NODES = 5` nodes);
+  `entry` weights are non-negative and passed through `capWeights`.
+- `edges` keep only valid `driver -> leaf` edges leaving the single `propagate` or `gate` driver
+  and targeting a leaf (`emit`/`modulate`/`port`); edges leaving `gate` normalise `event` to
+  `'start'`; duplicate `(from, event, to)` edges merge by adding weights; outgoing weights from the
+  driver pass through `capWeights`; edges are sorted by `(from, event index, to)`.
+- `channels` keep visible concepts of allowed kind, merge duplicates, apply `softCap(·, 3)` then
+  `capWeights`. `aspects`/`modifiers` apply `softCap(·, 6)` then `capWeights`.
+- `scope` is kept only when visible and of kind `scope`, with every effective parameter (inherited +
+  own) clamped to its declared range.
+- `Magic.instances` keep valid `spell` indices (`0 <= spell < defs.length`), `join` (`'all'` or
+  `'each'`), and `window` clamped to the instance def's lexicon `window` range.
+- `Magic.links` keep forward links (`0 <= from.instance < to < instances.length`) from valid port
+  numbers of `from.instance`'s def, merge duplicates, `capWeights` per `(from.instance, from.port)`,
+  and sort by `(from.instance, from.port, to)`.
 
 ### 5.3 Macro expansion
 
-A call is expanded as follows.
-
-1. **Bind the arguments.** For each parameter:
-   - A number parameter takes the argument clamped to `[min, max]` if the argument is a finite
-     number, and its default otherwise.
-   - A concept parameter takes the argument if it is a concept visible from the calling *spell's* lexicon
-     with one of the allowed kinds, and its default otherwise.
-2. **Instantiate.** Replace every binding in the body: a number binding becomes
-   `scale × value + offset`, and a concept binding becomes the concept.
-3. **Position.** Set the result's `share`, `onset` and `when` to the call's values, which may be
-   undefined.
-4. **Project.** Project the result at the call's depth. Nested calls expand in turn during that
-   projection.
+A `{ role: "macro", macro, args?, onset? }` node binds number/concept parameters (clamping numbers
+and checking visibility/kind on concepts), instantiates bindings in the macro body (single node or
+micro-flow fragment `{ nodes, entry, edges }`), splices the expanded nodes and internal edges into
+the enclosing Spell (rewiring incoming edges to the fragment's `entry` weights), and projects the
+result.
 
 ### 5.4 Strict validity
 
-A magic is strictly valid against a registry when all of the following hold:
+A `Magic` is strictly valid against a registry iff:
+1. `format === "ogmr/0.8"`, `lexicon` and every `def.lexicon` are registered, and `pins` maps
+   exactly the dependent lexicon lineages to their current registry hashes.
+2. Every `SpellDef` has `≤ SPELL_NODES` nodes, valid macro calls, and no node/edge exceeds bounds.
+3. After macro expansion, the magic equals `projectMagic(m, reg)` under `canonicalJson`.
 
-- **Header:**
-  - `format` is `ogmr/0.7`;
-  - `lexicon` is registered, and so is every spell's `lexicon`;
-  - `pins` names exactly the registered lexicons the magic depends on (§5.1), and every pin equals
-    the current lexicon hash;
-  - `entry` has exactly one weight per spell;
-  - `links` is an array, and every link points to a later spell.
-- **Calls.** Every macro call is valid:
-  - the macro is visible from the spell's lexicon;
-  - every argument is a known parameter, of the right type and in range;
-  - the macro fits: its depth plus its levels is at most 3.
-- **The rest.** After each call is replaced by its projected expansion:
-  - every node is at depth below 3, with at most 4 children;
-  - every channel concept and shape is visible from the spell's lexicon;
-  - no relay carries inline `targets` (they are authoring shorthand: a strictly valid magic wires
-    ports with links);
-  - the result equals its own projection under `canonicalJson`. So clamping *inside* an expansion
-    is permitted, but nothing else may change.
+### 5.5 Composition operators
 
-### 5.5 Composition
-
-Magic is composed, not generated. Four operators are defined. Each returns projected, pinned magic
-(which keeps open ports, so composition can continue; the pins of both inputs are kept, the first’s
-winning), none has a limit, and each keeps the indices of its
-first argument's spells, so an author can go on referring to them:
-- `single(lexicon, spell)`: the magic `{entry: [1], spells: [spell], links: []}`, pinned when a
-  registry is given. A single spell is performed as this magic.
-- `superpose(a, b, α)`: both magics side by side, b's spells after a's (its links shifted), with
-  entries scaled by α and 1 − α. With α = 1, b's spells arrive without entry, to be wired.
-  Every spell keeps its lexicon, so a and b may come from different lexicon families; the result
-  takes a's lexicon as its default.
-- `attach(a, from, b, weight = 1)`: b's spells after a's, each keeping its lexicon, b's entry set to 0, and links from port
-  `from` of a to each of b's entry spells with weight `weight × entry_b`. Repeating it grows a
-  graph as deep or as wide as wanted, for example by wiring generated spells onto a trigger's port.
-- `wire(m, from, to, weight = 1)`: one more link, from port `from` to spell `to`. `to` MUST come
-  after `from.spell`, and `from` MUST be a port of that spell; otherwise the operator refuses.
-
-`single`, `superpose` and `wire` build every magic: place its spells in any order in which its links
-point forward, then wire them. Under the canonical form (§6) the operators obey these laws, which
-the reference tests check on random magics:
-- `superpose(a, b, α) ≡ superpose(b, a, 1 − α)`, and superpose associates (with matching weights);
-- `attach` to two different ports commutes, and `attach(attach(a, p, b), q, c) ≡ attach(a, p,
-  attach(b, q', c))` where `q` is `q'` shifted past a's spells.
+Five pure, unbounded composition operators return projected, pinned `Magic`s:
+- `single(lexicon, spell, reg?, opts?)`: 1-def, 1-instance magic.
+- `superpose(a, b, alpha, reg?)`: combines `a` and `b` side-by-side (`entry` scaled by `alpha` and
+  `1 − alpha`), preserving distinct lexicons and def reuse.
+- `attach(a, from, b, reg?, weight = 1)`: wires port `from` of `a` to `b`'s entry instances.
+- `instantiateDef(m, defIndex, reg?, opts?)`: adds a new `MagicInstance` reusing an existing
+  `SpellDef` without duplicating its definition.
+- `wire(m, from, to, reg?, weight = 1)`: adds a forward link (`to > from.instance`) from an existing
+  port.
 
 ---
 
 ## 6. Canonical form
 
-`canonicalizeMagic(x)` MUST compute the following. The result depends on the graph a magic
-describes, not on how its input numbers spells and ports (§6.2), and every step is near-linear in
-the size of the magic (§6.3), which has no structural limit.
+`canonicalizeMagic(x, registry)` is idempotent, linear-time `O((I + L) log(I + L))`, numbering-
+independent, and automatically **deduplicates identical `SpellDef`s**:
 
-**Sequences and ranks.** Sequences of numbers compare lexicographically, numerically, with a proper
-prefix first. A *multiset* of number tuples is written as one sequence: the tuples sorted
-lexicographically, each preceded by its length, all preceded by their count. To *rank* keys is to
-give them dense ranks 0, 1, … in ascending order, equal keys sharing a rank.
+1. **Project** and drop links/edges/weights `< PRUNE_EPS` (1e-6).
+2. **Prune Magic instances** in two DAG passes:
+   - Backward: compute live ports of each instance and prune each instance's Flow DAG internally
+     (removing unreachable nodes, empty `emit`/`modulate`, `modulate` with `duration < INSTANT`,
+     `propagate`/`gate` with no remaining outgoing edges, insensible `sense` gates, and dead ports).
+   - Forward: keep only instances with non-empty pruned DAG that are entered (`entry >= PRUNE_EPS`)
+     or fed by a live link from a kept instance.
+3. **Canonicalise each instance's Spell DAG** via Weisfeiler–Lehman (WL) colour refinement over
+   internal nodes and edges, folding external port wiring signatures (`externalPortSig`) into port
+   colours so upstream branching asymmetry propagates cleanly, then topological sort by colour and
+   renumber internal nodes `0..k-1` and ports `0..p-1`.
+4. **Instance WL refinement & topological ordering:** refine instance and port colours across the
+   Magic DAG, place ready instances by ascending colour, renumber ports by wired target order, and
+   re-canonicalise any instance whose port wiring broke ties.
+5. **Deduplicate `SpellDef`s:** identical canonical `SpellDef`s (including their lexicon) collapse
+   to a single entry in `Magic.defs`, ordered by first use across canonical instances, and each
+   `MagicInstance.spell` points to its deduplicated def index.
+6. **Finish:** set `Magic.lexicon` to the lexicographically least lexicon among kept defs (omitting
+   redundant `def.lexicon`), `capWeights(entry)`, sort/merge `links`, round all numbers with `r12`,
+   and keep/complete `pins` when a registry is provided.
 
-1. **Project:** `p = projectMagic(x)`. Links below 1e-6 are dropped.
-2. **Prune** in two passes. Links point forward, so each pass visits every spell once.
-   - **Backward**, from the last spell to the first: a port of spell *i* is *live* if a link from it
-     reaches a spell whose pruned root is not null. The root of *i* is pruned with those live ports.
-   - **Forward**, from the first spell: spell *i* is *kept* if its pruned root is not null and either
-     `entry_i ≥ 1e-6`, or a link reaches it from a kept spell through a port that survived pruning.
-   - Spells that are not kept are removed. The links kept are those from surviving ports of kept
-     spells; they reach kept spells. This is the fixpoint of pruning: an unfed spell feeds nothing.
-   - **Pruning a node.** A node is removed if:
-     - its `share` is below 1e-6;
-     - it is an emit with no channel of weight ≥ 1e-6;
-     - it is a modify with no channel of weight and |value| ≥ 1e-6, or with a duration below
-       0.001;
-     - it is a carrier with no remaining children (its carrier modifiers ask only how it carries
-       them);
-     - it is a react with no remaining children;
-     - it is a sense react with no sensor;
-     - it is a relay whose port is not live.
-
-     Channels and carrier modifiers below those thresholds (weight or |value| below 1e-6) are
-     removed.
-3. **Sort siblings.** Children are sorted by:
-   1. role, in the order null, emit, modify, carrier, react, relay;
-   2. `when`, in the order start, end, contact, expire;
-   3. `onset`, ascending;
-   4. `share`, descending;
-   5. *portless JSON*: `canonicalJson` of the node with every `port` key left out, compared as
-      strings. Port numbers are labels, not meaning.
-
-   Channels and carrier modifiers are sorted by concept as a string, then by value. Siblings that are
-   equal under this order are *identical*; step 7 orders them.
-4. **Places.** Each relay's *place* is its slot in its spell (§7.2), computed with every node standing
-   for the first of its identical siblings. Relays in identical sibling subtrees share a place.
-5. **Colours.** Each port with links is a vertex beside the spells. All weights below are
-   `r12(weight)`, and `c0(i)` ranks `(portless JSON of spell i, as a string; r12(entry_i))`, where
-   spell *i* carries its lexicon as `lexicon` even where it equals the magic's: the same tree read
-   against two lexicons is two different spells.
-   - `height(i)` is the longest chain of links leaving *i*, `depth(i)` the longest arriving.
-   - `down(i)` ranks the keys `(height(i), [c0(i), multiset over i's ports of [place,
-     multiset over the port's links of (weight, down(to))]])`, computed in ascending height.
-   - `up(i)` ranks `(depth(i), [c0(i), multiset over links into i of (up(from spell), place of the
-     source port, weight)])`, in ascending depth.
-   - `colour(i)` ranks `(down(i), up(i))`.
-   - **Refinement.** Repeat: rank each port `q` of spell *s* by `[colour(s), place(q), multiset
-     over q's links of (weight, colour(to))]` as `pc(q)`; then re-rank each spell by `[colour(i),
-     multiset over i's ports of (pc(q)), multiset over links into i of (pc(source port), weight)]`.
-     Stop after a round in which neither the number of spell colours nor the number of port
-     colours changed.
-6. **Order spells topologically.** Repeatedly place, among the spells whose link sources are all
-   placed, the one with the lowest colour; ties go to the spell that comes first after step 2.
-7. **Number ports.** Within each spell, bottom up, identical siblings are ordered by their *wiring*:
-   the sequence, over the relays of the subtree in pre-order, of each relay's multiset of
-   `(weight, position of the target from step 6)`. Ties keep their order. Then the ports are
-   numbered 0, 1, … in slot order, and links follow their ports.
-8. **Finish.** Renumber the links, merge and order them as in §5.2, pass `entry` through
-   `capWeights`, and round every number with `r12`. The magic's `lexicon` becomes the least
-   (as a string) of its spells' lexicons, and each spell keeps `lexicon` only where it differs; with
-   no spells left, the projected `lexicon` is kept. So the default lexicon depends on the graph, not
-   on which magic came first in a composition, and a magic written against one lexicon throughout
-   names none on its spells. With a registry, `pins` becomes exactly the lexicons the magic depends
-   on (§5.1): a pin the input gave is kept, so a stale one is still refused (§9.1), and a missing one
-   takes the current hash, the version the magic was just read against.
-
-### 6.1 A spell on its own
-
-`canonicalizeSpell(x, lexicon)` projects the spell (§5.2) against `lexicon`, ignoring and dropping
-any `lexicon` field of `x`, prunes it as above except that
-relays are always kept (its ports are open), sorts siblings (step 3), numbers ports in slot order
-and rounds with `r12`. The codecs encode and decode this form. Identical relays of a lone spell are
-interchangeable, so no wiring decides their order.
-
-### 6.2 Hashing, idempotence and invariance
-
-`magicHash(m)` is `contentHash(canonical m)`. Canonicalisation is idempotent.
-
-**Invariance.** Inputs that differ only in the order of their spells, the order of identical-meaning
-siblings and their port numbers describe the same graph. They canonicalise to the same magic, so
-composing in a different order never changes a hash, except in one case. Colour refinement may
-leave two spells with the same colour while they are not interchangeable, and both are ready in
-step 6. This happens only in regular structures of identical spells, such as an 8-cycle beside two
-4-cycles of identical spells, which colour refinement cannot tell apart. There the result is still
-deterministic, valid and idempotent, and it describes the same graph. However, two numberings of the
-input can serialise it differently. Telling those structures apart in every case would need a full
-canonical-labelling search, which is exponential in the worst case, so the spec does not require it.
-The vectors include pairs of numberings that MUST agree (`sameAs`).
-
-### 6.3 Cost
-
-Steps 1 to 4 and 6 to 8 take time O((S + L) log(S + L)) for S spells and L links. Each refinement
-round in step 5 takes the same, and the downstream and upstream ranks make further rounds rare. An
-implementation MUST NOT add a structural limit to keep within budget: the magic has none.
+`canonicalizeSpell(spell, reg, lexicon)` performs steps 1–3 on a standalone `Spell` keeping all
+`port` nodes live (open ports). `magicHash(m)` is `contentHash(canonical m)`.
 
 ---
 
-## 7. Tensor codec (`ogmr-tensor/0.7`)
+## 7. Tensor codec (`ogmr-tensor/0.8`)
 
-A tensor encodes **one spell** (§5.1); composing spells into a magic is not the codec's business.
-A tensor codec is parameterised by a **root lexicon** R. A tensor is meaningful only together with
-`(ogmr-tensor/0.7, R's id and hash)`.
+Encodes **one single-stage atomic `Spell`** (`≤ 1` driver + `≤ 4` leaves, `≤ 5` nodes, single lexicon) against a root lexicon `R`.
 
-### 7.1 Concept space
+### 7.1 Concept space (`ConceptSpace`)
 
-- **The basis** is the energetic concepts visible from R, in visibility order. Let its size be `B`.
-- **The descriptor** of a concept has `5 + B + 8` components. In order:
-  1. **Kind:** a one-hot over the kinds (quantity, modifier, substance, predicate, shape), scaled by 2.
-  2. **Anchor:** for each route of `resolveDelivery(ref, basis)`, add
-     `weight × sign` at the route target's index.
-  3. **Identity:** component *k*, for k = 0..7, is
-     `((fnv1a(ref, (0x9e3779b9 + k·0x85ebca6b) mod 2³²) / (2³² − 1)) × 2 − 1) × 0.5`.
-- **The identity bucket** is `fnv1a(ref, 0x2545f491) AND 0xff`.
+- **Basis:** all concepts (`signal`, `modulation`, AND `scope`) visible from `R` in visibility order
+  (size `B`).
+- **Descriptor (`D = 3 + B + 8`):**
+  1. **Kind** (3 floats): one-hot over `(signal, modulation, scope)` scaled by `2`.
+  2. **Anchor** (`B` floats): `resolveDelivery` route weights × sign for `signal`/`modulation`;
+     `1` at the resolved root scope index (`resolveScope`) for `scope`.
+  3. **Identity** (8 floats): deterministic FNV-1a hash embedding in `[−0.5, 0.5]`.
+- **Soft decoding** solves the strictly convex NNLS ridge problem (`μ = 1e-4`), splits ties by
+  identity kernel (`T = 0.04`), fades unexplained residuals (`0.05..0.25`), and soft-thresholds
+  (`0.025..0.05`), ensuring continuous living blends across lexicons and families.
 
-**Fields and signs.** Each field accepts certain kinds, and a concept may take a sign −1 in it
-only as follows:
+### 7.2 Fixed Typed `1 Driver + 4 Leaves` layout
 
-| Field | Kinds | Sign −1 allowed for |
-|---|---|---|
-| `emit` | quantity, substance | signed quantities |
-| `modify` | modifier | always |
-| `sense` | quantity, substance | never |
-| `shape` | shape | never |
-
-**Soft decoding.** `decode(v, lexicon, field)` reads a descriptor as an *amount* of concepts and
-returns concept mixtures. Every step is continuous in `v`, so a blend between spells crosses from one
-concept to another without passing through nothing.
-
-0. **What the field holds.** The field keeps only the kind components of its kinds and the anchor
-   components of basis concepts of its kinds; the rest of `v` is not read. The *kind presence* of
-   kind `j` is `max(0, v_j) / 2`.
-1. **Candidates.** Each visible concept of the field's kinds, with each sign it may take, is a
-   candidate. Its *signed anchor* is its anchor (restricted as in step 0) times the sign. Candidates
-   whose signed anchors are equal form one *meaning*; those with a zero anchor have *no meaning*.
-2. **Meaning fit.** `α` is the unique minimiser of `|a − Σ α_g u_g|² + μ Σ α_g²` subject to
-   `α ≥ 0`, where `a` is `v`'s restricted anchor, the `u_g` are the meanings, and `μ = 1e-4`. The
-   objective is strictly convex, so any exact solver gives the same `α` within the vector tolerance;
-   the reference uses the Lawson–Hanson active-set method. Using both signs of one concept never
-   lowers this objective, so no mixture cancels itself out.
-3. **Presence.** Meaning *g* carries `α_g (1 + μ / |u_g|²)`, which undoes the ridge's shrinkage for
-   an exact match. That presence goes to the candidates whose signed anchors lie within squared
-   distance 2e-4 of `u_g`, split in proportion to `(kind presence of the candidate's kind + 1e-6) ×
-   exp(−(di_c − min di) / 0.04)`, where `di_c` is the squared identity distance from `v`. Identity
-   can therefore only choose between candidates of (nearly) the same meaning.
-4. **No-meaning concepts.** For each kind, the kind presence not yet carried (if positive, at most 1)
-   goes to that kind's candidates with no meaning, split as in step 3.
-5. **Fade.** Let `ρ_a` be the relative residual of the anchor, `|a − Σ α_g u_g|² / (|a|² + |Σ α_g
-   u_g|²)`, and `ρ_k` that of the kind presences against the presences carried. Both are 0 when
-   their denominator is below 1e-12. Every weight is multiplied by `1 − smoothstep(0.05, 0.25,
-   max(ρ_a, ρ_k))`. A concept with no counterpart in the decoding lexicon is dropped this way, not
-   guessed.
-6. **Threshold.** A weight `w` (clamped to at most 1) becomes `w × smoothstep(0.025, 0.05, w)`.
-   Picks with zero weight are dropped, and the rest are sorted by weight, descending.
-
-**Hard decoding** (the ablation baseline) returns the single candidate with the smallest `da + di`.
-
-### 7.2 Layout
-
-Each slot is laid out as below; the number of entries in each field is in parentheses.
-
+Dedicated Driver slot (`slot 0`, no signal channels):
 ```
-role(6) share sink onset when(4) duration radius coneCos falloff dir(3) speed yaw pitch spread count
-bodyRadius trigger(2) polarity threshold cooldown perFire sensor(D)
-[ch.desc(D) ch.weight ch.value] × 3  chSink
-growth perContact shape(D) shapeOn shapeArgs(3)
+driverRole(3: null|propagate|gate) onset duration count perContact
+trigger(2) polarity threshold cooldown perFire sensor(D)
+scope(D) scopeOn scopeArgs(6)
 [mod.desc(D) mod.weight mod.value] × 6  modSink
-fan sweep
 ```
+Four dedicated Leaf slots (`leaf = 0..3`, no carrier/gate fields):
+```
+leafRole(4: null|emit|modulate|port) onset duration
+scope(D) scopeOn scopeArgs(6)
+[ch.desc(D) ch.weight ch.value] × 3     chSink
+[mod.desc(D) mod.weight mod.value] × 6  modSink
+```
+Followed by compact Spell-level routing:
+```
+entry(5: driver + 4 leaves) entrySink(1)             // 6 logits
+driverEdges[4 leaves × 4 events] outSink(1)          // 17 logits (replaces 120-logit matrix)
+```
+For `R = ogmr.physical` (`B = 28`, `D = 39`), `driverSize = 337`, `leafSize = 425`, and total tensor
+size is **2,060** floats (down from 8,193 in edition 10 and 3,905 in the generic 8-node layout —
+1.9× smaller with 7× fewer routing logits, and zero slot jump when crossfading 0-driver and 1-driver
+spells because payloads share Leaf slots).
 
-Here `D = 13 + B`.
+### 7.3 Encoding & total decoding
 
-- **The tensor** is one spell: its 21 slots, followed by `join(2)` and `window`. With R =
-  `ogmr.physical` (17 energetic concepts, so D = 30) a slot has 390 values and the tensor 8193
-  values (see `tensor.json` for the sizes). A relay slot holds only its role, share, onset and timing.
-
-### 7.3 Encoding
-
-Encode the spell's canonical form (§6.1, a spell on its own), using `CONF = 3`, `SIGN = 4` and `NEG = −30`.
-
-**Helpers:**
-- `lg(w)` is `ln w` if `w > 1e-13`, else `NEG`.
-- `encU(u)` is `logit(0.01 + 0.98 × clamp(u, 0, 1))`, and `decU(x)` is `clamp((sigmoid(x) − 0.01) / 0.98, 0, 1)`.
-- `enc(p, x)` is `logit(0.01 + 0.98 × toUnit(p, x))`: a stretched logit, so the ends of a range
-  (where most defaults are) sit at about ±4.6 instead of an extreme, and blends move away from them
-  evenly.
-
-**Defaults.** Start from all zeros. Every slot then holds an empty node whose fields hold their
-defaults, so that a blend between spells of different roles moves from the default toward the
-other spell's value (a burst reads as a carrier that does not fly):
-- the role logits are `[CONF, −CONF × 5]`; `share` and each channel `weight` are `NEG`;
-- every parameter field holds `enc(p, default of p)`, with the defaults of the parameter ranges (§5.1);
-- the `when` logits are `+CONF` for start; `trigger` is `[CONF, −CONF]` (periodic); `polarity` is
-  `SIGN`; `shapeOn` is `−CONF` and the `shapeArgs` are 0.
-
-**The spell:**
-- `join` is `[CONF, −CONF]` for `each`, and `[−CONF, CONF]` for `all`.
-- `window` is `enc(window, window)`.
-
-**Each node, at its slot:**
-- **Common fields:**
-  - the role logits are `+CONF` for its role and `−CONF` for the others;
-  - `share` is 0 at a root and `lg(share)` elsewhere;
-  - `onset` and its parameters are `enc`;
-  - the `when` logits are `+CONF` for its timing and `−CONF` for the other three.
-- **Channels.** Channel *k* gets the concept descriptor, `weight` is `lg(w)`, and `value` is
-  `±SIGN` for emit or `atanh(clamp(value, ±0.999999))` for modify. `chSink` is `lg(1 − Σw)`.
-- **Children** go to their slots, and `sink` is `lg(1 − Σshare)`.
-- **Emit** also writes `growth` (`enc`).
-- **A region's shape** (emit, modify, react): `shapeOn` is `+CONF`, `shape` is the descriptor of the
-  shape concept, and `shapeArgs[i]` is `encU((arg − min)/(max − min))` for its declared parameters
-  in declaration order. Without a shape, `shapeOn` is `−CONF`.
-- **Carrier** also writes `perContact` and `fan` (`enc`); its carrier modifiers fill the 6 `mod`
-  channels and `modSink` exactly like modify channels.
-- **React:**
-  - `trigger` is `[CONF, −CONF]` for periodic, and the reverse for sense;
-  - `polarity` is `polarity × SIGN`;
-  - `sensor` is the sensor's descriptor.
-- **Relay** writes nothing more: it is a port.
-
-### 7.4 Decoding (total)
-
-**Input.** Non-finite entries become 0, and every value is clamped to ±1e6.
-
-**Gates.** `gate(m)` is `smoothstep(0, 0.5, m)`. With gates disabled (the ablation baseline),
-`gate(m)` is 1.
-
-**Each slot:**
-1. **Role:** `topMargin(softmax(role logits))`. A null role yields no node.
-2. **Node gate.** The gate is `gate(margin)`, at the root too. Under a carrier:
-   - `w = topMargin(softmax(4 when logits))`;
-   - `when` is the timing at `w.index` (start, end, contact, expire);
-   - the gate is multiplied by `gate(w.margin)`.
-   Elsewhere `when` is start.
-3. **Share.** A child's share comes from `softmax(4 child share logits, parent sink)`. The node's
-   share is that value × its gate. A root's share is always 1 (§5.2), so the root's gate (every
-   factor of steps 2 and 7) scales what the root passes on instead: an emit's or modify's channel
-   weights, or a carrier's or react's child shares and carrier-modifier weights. A relay root has
-   nothing to scale.
-4. **Parameters** decode as `fromUnit(p, clamp((sigmoid(x) − 0.01) / 0.98, 0, 1))`.
-5. **Emit channels.** The channel weights are `softmax(3 weights, chSink)`. For channel *k*:
-   - `σ = tanh(value)`;
-   - for each pick of `decode(descriptor with its anchor multiplied by sign(σ), lexicon, emit)`,
-     where `sign(0)` is +1:
-     a channel with weight `w_k × pick weight × gate(|σ|)` and value = the pick's sign.
-6. **Modify channels.** For each pick of `decode(descriptor, lexicon, modify)`: a channel with
-   weight `w_k × pick weight` and value `tanh(value) × pick sign`.
-6b. **Emit growth** decodes like any parameter.
-6c. **Carrier.** `perContact` and `fan` decode like any parameter. Carrier modifiers decode exactly
-   like modify channels from the 6 `mod` fields and `modSink`.
-6d. **Shape** (emit, modify, react). If `sigmoid(shapeOn) ≥ 0.5`, the shape is the top pick of
-   `decode(shape, lexicon, shape)`, and argument *i* of its declared parameters is
-   `min + decU(shapeArgs_i) × (max − min)`. Otherwise there is none. A shape carries no energy, so it
-   is not gated.
-7. **React:**
-   - **Trigger.** It is `sense` if `p₁ > p₀` in `softmax(trigger)`; the gate is multiplied by
-     `gate(|p₁ − p₀|)`.
-   - **Polarity.** `pt = tanh(polarity)`. The gate is multiplied by `gate(|pt|)`, and the polarity
-     is the sign of `pt`.
-   - **Sensor** (sense triggers only). It is the top pick of `decode(sensor, lexicon, sense)`, and
-     the gate is multiplied by `gate(w₁ − w₂)`.
-8. **Relay.** A port (numbered by the canonicaliser).
-
-**The spell:** `join` is `all` if `p₁ > p₀` in `softmax(join)`; `window` decodes like any parameter.
-
-**Result.** The decoded spell is canonicalised as a spell on its own (§6.1).
+- All lexicon-ranged parameters (`onset`, `duration`, `cooldown`, `count`, `threshold` via
+  `thresholdRange`) and `scopeArgs` encode in normalised `[0, 1]` stretched-logit space (`EDGE =
+  0.01`) so tensors transfer cleanly across lexicons with different time/count scales.
+- Absent `entry` and `edge` logits use `EDGE_NEG = -15` (keeping PCA/autoencoder variance well-
+  conditioned while preserving round-trip drift `< 1e-5`).
+- Decoding applies continuous confidence gates `smoothstep(0, 0.5, margin)` to node roles, trigger
+  choices, polarity, and sensor picks, multiplying every incoming `entry` and `edge` weight into
+  that node by its gate (no root-gate or port-root special cases). Decoded Spells are canonicalised
+  via `canonicalizeSpell`.
 
 ---
 
-## 8. Token codec (`ogmr-tokens/0.6`)
+## 8. Token codec (`ogmr-tokens/0.7`)
 
-A token stream encodes **one spell**, like a tensor (§7). A token codec is parameterised by a root
-lexicon R, as in §7. A root may have at most 64 energetic concepts.
-
-### 8.1 Vocabulary
-
-There are 352 tokens:
-
-| Tokens | Meaning |
-|---|---|
-| 0–27 | `PAD BOS EOS` · 3–4 reserved · `EMIT MODIFY CARRIER REACT RELAY END WHEN_START WHEN_END PERIODIC SENSE ABOVE BELOW EACH ALL CHAN POS NEG` · 22 reserved · `NO_SENSOR CONCEPT KIND_QUANTITY KIND_MODIFIER KIND_SUBSTANCE` |
-| 28–29 | `WHEN_CONTACT WHEN_EXPIRE` |
-| 30–31 | `SHAPE KIND_SHAPE` |
-| 32–287 | quantisation bins Q₀..Q₂₅₅ |
-| 288–351 | root-basis indices R₀..R₆₃ |
-
-(Ids 3, 4 and 22 were SPELL, END_SPELL and TARGET, and the relay offsets followed 351, while a
-stream held a whole magic. A stream holds one spell; wiring is the magic's.)
-
-### 8.2 Grammar (encoding)
-
-The spell is canonicalised first (§6.1, a spell on its own).
+Fixed vocabulary of **352 tokens** (`0..31` grammar/control tokens, `32..287` quantisation bins
+`Q_0..Q_255`, `288..351` root basis tokens `R_0..R_63`, `MAX_ROOT = 64`), encoding **one `Spell`**:
 
 ```
-stream   := BOS (EACH|ALL) qp(window) node? EOS
-node     := role (WHEN_START|WHEN_END|WHEN_CONTACT|WHEN_EXPIRE) q(share) qp(onset) fields END
-emit     := qp(duration radius coneCos falloff dir dir dir growth) shape? (CHAN concept (POS|NEG) q(weight))*
-modify   := qp(duration radius coneCos) shape? (CHAN concept qp(strength) q(weight))*
-carrier  := qp(duration speed yaw pitch spread count bodyRadius perContact fan) (CHAN concept qp(strength) q(weight))* node*
-react    := qp(duration) (PERIODIC|SENSE) (concept|NO_SENSOR) (ABOVE|BELOW) qp(threshold cooldown perFire radius coneCos sweep) shape? node*
-shape    := SHAPE concept qa((arg − min)/(max − min))*      one per declared parameter, in declaration order
-relay    := (nothing: a port)
-concept  := CONCEPT kind Q(bucket) (R_i (POS|NEG) qa(|anchor_i|))*      a shape writes no anchor
+stream  := BOS node* (ENTRY Q(idx) q(w))* (EDGE Q(from) ev Q(to) q(w))* EOS
+node    := role qr(onset) body END
+emit    := qr(duration) scope? (CHAN concept (POS|NEG) q(w))* (ASPECT concept qr(str) q(w))*
+modulate:= qr(duration) scope? (CHAN concept qr(str) q(w))*
+propagate:= qr(duration) qr(count) qr(perContact) scope? (ASPECT concept qr(str) q(w))*
+gate    := qr(duration) (PERIODIC|SENSE) (concept|NO_SENSOR) (ABOVE|BELOW)
+           qr(threshold) qr(cooldown) qr(perFire) scope? (ASPECT concept qr(str) q(w))*
+port    := (nothing)
+scope   := SCOPE concept qr(arg_i)*
+concept := CONCEPT kind Q(bucket) (R_i (POS|NEG) qa(|anchor_i|))*   (≤ 3 anchors)
 ```
 
-**Quantisation:**
-- `qp(p, x)` is piecewise linear around the parameter's default. With `u = clamp(toUnit(p, x), 0, 1)`,
-  `d = toUnit(p, default)` and `D = round(d × 255)`, it is `Q[round(k)]` where `k = (u/d) D` for
-  `u ≤ d` (0 when `d = 0`) and `k = D + ((u − d)/(1 − d)) (255 − D)` otherwise. Rounding halves up.
-  The default (zero yaw, a `perContact` of 1) and both ends of every range survive a round trip
-  exactly.
-- `q(w)` is `Q[floor(clamp(w, 0, 1) × 255 + 1e-9)]`. Rounding down keeps quantised siblings from
-  summing above 1.
-- `qa(w)` is `Q[round(clamp(w, 0, 1) × 255)]`.
-
-**Concepts.** A concept writes at most 3 anchor components:
-- components are kept only if `|anchor_i| ≥ 0.5/255`;
-- the 3 largest by `|anchor_i|` are taken (ties by index) and written in index order.
-
-Concepts are thus written by meaning. Positions in a lexicon never appear in the stream.
-
-### 8.3 Decoding (total)
-
-Any integer sequence decodes to a magic written against the requested lexicon, which may be any
-lexicon of R's family.
-
-**Parsing.** The parser:
-- skips anything it does not expect;
-- uses parameter defaults for missing Q tokens;
-- discards children beyond depth 3 or beyond 4 per node;
-- skips unexpected tokens up to the node's END;
-- skips a leading `BOS`, reads the join and window, takes the first node found as the root, and
-  ignores the rest.
-
-A Q token `Qk` reads as `k/255` for weights, shares and anchors. A parameter reads as its default
-when `k = D`, as `fromUnit(p, (k/D) d)` when `k < D`, and as `fromUnit(p, d + ((k − D)/(255 − D))(1 − d))`
-otherwise (`d` and `D` as in `qp`).
-
-**Concepts.** A concept `CONCEPT kind Q(b) (R_i sign w)*` builds an anchor `a`, with
-`a_i = sign × w`. It is then **matched** in the requested lexicon, given the field and the
-channel's sign:
-
-1. **Target.** For an emit channel with sign `v`, the target is `v × a`. Otherwise it is `a`.
-2. **Candidates.** The visible concepts of `kind`, each with each sign the field allows (§7.1).
-3. **Choose.** Take the candidate whose signed anchor is nearest to the target in squared distance.
-   On a tie within 1e-9, prefer the candidate whose bucket equals `b` with the preferred sign:
-   `v` for emit, +1 otherwise. Then prefer visible order.
-4. **Accept** the candidate if its squared distance is at most 0.25. Otherwise the channel or
-   sensor is dropped: it has no counterpart.
-
-**Channel values.** For emit, the value is the chosen sign. For modify, it is
-`strength × chosen sign`.
-
-**Fields.** Emit channels match in field `emit`, modify channels and carrier modifiers in `modify`,
-and sensors in `sense` (§7.1).
-
-**Shapes.** A shape has no meaning on the root basis, so it is matched by its identity bucket: the
-first shape, in visible order, whose bucket equals `b`. With none, the shape is dropped. Its
-arguments read the following Q tokens (at most 3) as unit values mapped onto that shape's parameter
-ranges in declaration order; missing ones take their defaults.
-
-**Result.** The decoded spell is canonicalised as a spell on its own. One decode-and-encode round
-trip is a fixed point.
+Piecewise-linear quantisation `qr` pins every parameter's default and both range endpoints exactly.
+Decoding is total, matches concepts by root-basis meaning (`ACCEPT_D2 = 0.25`, tie-break by bucket),
+and `decode -> encode` is a fixed point.
 
 ---
 
-## 9. Performer
+## 9. Performer (`Performer<L>`)
 
 ### 9.1 Performing a magic
 
-`perform(x, cast)` takes a cast `{origin, forward, normal, budget, source?}`.
+`perform(magic, { locus, budget, source? })` takes an opaque initial `locus: L` and scalar `budget`:
+1. Canonicalise `magic`; refuse iff any pin disagrees with the registry hash.
+2. Clamp `E = clamp(finiteOr(budget, 0), 0, maxBudget)`; set quantum `ε = max(E × 1e-6, 1e-12)`.
+3. Build `BindingPlan` (§4.4).
+4. For each instance `i`, activate `entry[i] × E` at `locus` (`(1 − Σentry) × E` dissipates as
+   `entry-sink`); drain activations due at `t = 0`.
 
-1. **Canonicalise** `x`. If any pin differs from the registry's hash for that lexicon, the
-   Performer MUST refuse the magic, and this is its only refusal.
-2. **Budget:** `E = clamp(finiteOr(budget, 0), 0, maxBudget)`.
-3. **Cast frame.**
-   - A non-finite `origin`, `forward` or `normal` is replaced by `(0,0,0)`, `(1,0,0)` or `(0,0,1)`.
-   - `forward = norm(forward, (1,0,0))`.
-   - `normal = norm(normal, perpendicular(forward))`, then made orthogonal:
-     `normal = norm(reject(normal, forward), perpendicular(forward))`.
-   - In 2D worlds, `forward = norm(reject(forward, normal), perpendicular(normal))`.
-4. **Quantum.** `ε = max(E × 1e-6, 1e-12)`.
-5. **Binding plan:** see §4.4.
-6. **Entry.** Each spell *i* receives `E × entry_i`, and its root is scheduled with the cast frame.
-   A spell without a root dissipates its share as `empty-spell`. `E × (1 − Σentry)` dissipates as
-   `entry-sink`.
-7. **Start.** Activations due at t = 0 run immediately.
+### 9.2 Billing model (M2 + P3 — strictly monotone conserved)
 
-### 9.2 Frames and 2D worlds
+The Performer maintains exact flux conservation `budget = delivered + dissipated + held` (relative
+imbalance `< 1e-9`) with **no `extract` role** in core (recycling flux from a world is modelled by
+initiating a subsequent `perform`):
 
-**Frames.** A frame is `{pos, vel, forward, normal, subject?}`. A frame born at a contact carries
-the struck body's id as its `subject`; activations in it pass the subject on (to child carriers as
-a body to ignore, and to react senses as the one body to sense).
-- A static frame is fixed.
-- A carrier's frame is live while it flies: its position and velocity as the world last reported
-  them, `norm(vel, last forward)` and its normal. After the carrier ends, its frame is the end frame.
+- **Emit & Gate aspects / Propagate modifiers (P3 — smooth budget-scaled strength):**
+  For each aspect/modifier channel `(c, w, s)` with allocated flux `alloc` over effective lifetime
+  `life = max(duration, 1)`:
+  1. Route `c` against `capabilities().aspects` (`unsupported` dissipates).
+  2. For each route `(target, rWeight, rSign)` with share `e = alloc × rWeight` and nominal
+     `s0 = clamp(s × rSign, −1, 1)`:
+     - `needed = cost(target) × |s0| × life`.
+     - `scale = needed > 0 ? min(1, e / needed) : 0`.
+     - `effStr = s0 × scale`, `value = modulationValue(decl, effStr)`, `used = needed × scale`.
+     - Unused surplus `e − used` dissipates as `unused`; `used` is delivered to `target` (immediately
+       for instant `emit`/`gate`, or linearly over `life` for continuous `emit`/`propagate`, with
+       unspent remainder dissipating as `unused` on early stop).
+  - *Property:* Closes tiny-weight exploits monotonically — doubling budget smoothly doubles
+    effective strength up to saturation `scale = 1`.
 
-**2D worlds** (`dims = 2`) live in the plane through `origin` orthogonal to the cast normal `n`:
-- `flatV(v) = reject(v, n)`;
-- `flatP(p) = p − ((p − origin)·n) n`.
+- **Modulate fields (M2 — adapter-reported `costScale`):**
+  1. Resolve scope and route each modulation channel against `capabilities().groundings`.
+  2. Call `adapter.applyModifier({ concept, value, strength: s, locus, scope, source })`, which
+     returns `null`, a bare `handle` (`costScale = 1`), or `{ handle, costScale? }`.
+  3. Clamp `costScale = max(1e-9, finiteOr(res.costScale, 1))` (e.g. 3D volume, 2D area, affected
+     actor count in a 0D social graph, or 1 for pure time).
+  4. `rate = cost(target) × |s| × costScale`; `dur = min(duration, e / rate)`; `used = rate × dur`;
+     surplus `e − used` dissipates as `unused`. Active modifiers deliver `rate × dt` per tick and
+     are revoked at `t ≥ start + dur − 1e-9` or on cancellation.
 
-### 9.3 Ticks
+### 9.3 Node execution
 
-`tick(dt)` first sets `dt = clamp(finiteOr(dt, 0), 0, 1)`. Then, for each unfinished run:
+- **`emit`:** resolves scope, P3 aspects, and signal channels. Instant (`duration ≤ 1e-3`) delivers
+  immediately; continuous creates an emitter passing `progress ∈ [0, 1]` and `elapsed` each tick,
+  accounting `min(e, absorbed × cost)` as delivered and the remainder as `unabsorbed`.
+- **`modulate`:** applies reversible field modulations under M2 billing (§9.2).
+- **`propagate`:** dissipates `PROPAGATE_OVERHEAD` (2%) as `launch`; splits payload across
+  continuous `count` instances; offers each to `adapter.launchCarrier` with resolved `scope` and
+  P3 `modifiers`. Tracks via `trackCarrier` each tick:
+  - `start` outgoing edges run in the live carrier locus;
+  - `contact` edges hold reserve `R`, firing `min(left, perContact × R)` at each contact locus
+    (remainder dissipates as `contact-unused` on end);
+  - `end` edges fire when the carrier ends (`contact` or `expire`);
+  - `expire` edges fire only on timeout (`expire-missed` on contact stop).
+  Always calls `releaseCarrier` on termination.
+- **`gate`:** recharges at `1 / cooldown` (starting ready at `1`). `periodic` has `s = 1`; `sense`
+  queries `adapter.sense` across the resolved sense route and applies `senseStrength` (25% smooth
+  band). Each fire spends `min(remaining, amount × perFire × e₀)`, evolves its locus via optional
+  `adapter.evolveLocus(locus, aspects, t − start)`, and dispatches outgoing `start` edges.
+- **`port` & Magic joins:** dispatches flux along outgoing `Magic.links` (`relay-sink` for unused
+  weight). Target instances with `join: 'each'` activate immediately; `join: 'all'` pools flux per
+  incoming link key, smoothly fading after `window` via `joinFactor(age, window)` (`join-late` /
+  `join-timeout`), and fires once all incoming links have arrived at
+  `adapter.mergeLoci(entries)` (default: last arrival's locus).
 
-1. Advance `t` by `dt`, and reset the per-tick counters.
-2. Drain due activations.
-3. Update carriers.
-4. Drain again.
-5. Update emitters.
-6. Update modifiers.
-7. Update reacts.
-8. Drain again.
-9. Fade joins.
-10. If `t ≥ maxDuration`, abort with `max-duration`.
+### 9.4 Ticks, limits, cancellation, events and view
 
-A run is **done** when no activation is queued and no emitter, modifier, react or join remains,
-and no carrier is alive.
-
-The host steps its world as it likes: the Performer only calls the port. (The vectors step the
-reference world before each tick, Appendix B.)
-
-### 9.4 Activations
-
-**The queue.** Scheduling puts `(t + onset, insertion order)` into a priority queue. Draining
-activates every entry whose time is at most `t + 1e-9`.
-
-**Limits and quantum.** Activations beyond `maxActivationsPerTick` in one tick dissipate as
-`limit:activations`. An activation with energy below ε dissipates as `quantum`.
-
-### 9.5 Emit
-
-**Routing.** For each channel `(c, w, v)`:
-- route `c` (§4.4);
-- each route gives a *part* with fraction `w × route weight` and sign `v × route sign`;
-- `E × w × (1 − efficiency)` dissipates as `unsupported`.
-
-`E × (1 − Σw)` dissipates as `channel-sink`. The live energy is `E × Σ(w × efficiency)`, and the
-part fractions are renormalised to sum to 1.
-
-**Timing.**
-- An emit with `duration ≤ 0.001` delivers the live energy at once.
-- Otherwise it becomes an emitter with `rate = live / duration`. Each tick it delivers
-  `min(remaining, rate × dt)` in its current frame.
-- **Growth.** A continuous emission delivers each tick with radius
-  `radius × growth^clamp((t − start)/duration, 0, 1)`. Instant emissions ignore growth.
-- An emitter whose carrier has ended dissipates its remainder as `host-ended`. A remainder below
-  `ε × 1e-6` dissipates as `quantum`.
-
-**Delivery.** For each part with energy `e > 0`:
-- **Limit.** Deliveries beyond `maxDeliveriesPerTick` in one tick dissipate as
-  `limit:deliveries`.
-- **The call.**
-  - The amount is `sign × e / cost(target)`.
-  - The region is `{center: frame.pos, radius, coneCos, forward: frame.forward}`, plus the node's
-    `shape` if the world lays it out (§4.4).
-  - `adapter.deliver` receives `{concept, amount, region, falloff, dir, normal: frame.normal,
-    source}`.
-  - The absorbed amount is clamped to `[0, |amount|]`. A non-finite result, or an exception,
-    counts as 0, and an exception also counts as an adapter error.
-- **Accounting.** `min(e, absorbed × cost)` is delivered to the target, and the rest dissipates as
-  `unabsorbed`.
-
-### 9.6 Modify
-
-The region is fixed at activation, with its shape as in §9.5. Its canonical volume is
-`(4/3)π r³ (1 − coneCos) / 2`, that of the sphere/cone, whatever the shape.
-
-**For each channel `(c, w, v)`:** route `c`; `E × w × (1 − efficiency)` dissipates as
-`unsupported`. Then, for each route, with `e = E × w × route weight`:
-
-- **Strength and rate.**
-  - `s = clamp(v × route sign, −1, 1)`;
-  - `rate = cost(target) × |s| × volume`;
-  - `rate ≤ 0` dissipates `e` as `unused`;
-  - beyond `maxProcesses`, `e` dissipates as `limit:processes`.
-- **Duration.** `dur = min(duration, e / rate)`. `used = rate × dur`, and `e − used` dissipates
-  as `unused`.
-- **Apply.** `applyModifier({concept, value: modifierValue(decl, s), strength: s, region,
-  source})`. If it returns null, `used` dissipates as `unabsorbed`.
-- **While active.** Each tick delivers `min(energy, rate × dt)` to the target. At
-  `t ≥ start + dur − 1e-9`, or when the remaining energy is at most `ε × 1e-6`, the remainder is
-  delivered and the modifier is revoked.
-
-`E × (1 − Σw)` dissipates as `channel-sink`.
-
-### 9.7 Carrier
-
-A carrier is a moving frame that carries its children. Its energy and timing are the Performer's.
-How it moves, and what a contact does to it, is physics, and physics is the world's: the Performer
-never moves a carrier. The carrier asks for physics through its carrier modifiers (§5.1), and a world
-that moves carriers realises them.
-
-**A world without carriers.** If the adapter has no `launchCarrier`, the activation's whole energy
-`E` dissipates as `unsupported`: nothing is carried, and the binding plan says so (§4.4).
-
-**Launch.** `E × 0.02` dissipates as `launch`. The payload is the rest.
-
-**Instances.**
-- With `full = floor(count + 1e-9)` and `frac = count − full`, the weights are `full` ones, plus
-  `frac` if `frac > 1e-6`.
-- Instance *i* receives `e = payload × w_i / Σw`.
-- An instance beyond `maxCarriers` live carriers dissipates its energy as `limit:carriers`.
-- Each instance is offered to the world (*Launch and tracking*, below). If the world refuses it (a
-  null handle or an exception), `e` dissipates as `unabsorbed`. Otherwise the instance:
-  - starts at `flatP(frame.pos)` with velocity `flatV(dir_i × speed)`;
-  - ends at `t + duration` at the latest;
-  - ignores the body it was launched from, if its frame has a subject (§9.2);
-  - reserves `e × Σ modifier weights` for its carrier modifiers (below);
-  - passes each child its share of the rest, `kids = e × (1 − Σ modifier weights)`:
-    - `when: start` children are scheduled now, in the live frame;
-    - `when: end` children are held until the end, however it ends;
-    - `when: expire` children are held, and fire only if the carrier expires; on a contact end
-      their energy dissipates as `expire-missed`;
-    - `when: contact` children are held as a reserve `R`, and each contact fires
-      `min(left, perContact × R)` of it; what remains at the end dissipates as `contact-unused`.
-  - Energy not passed to children dissipates as `sink`.
-
-**Directions.** They depend on the *real* `count c`, so they move continuously:
-
-1. `f = rotate(norm(frame.forward), n, yaw)`.
-2. With `pitch ≠ 0`, turn toward *up*: `f = norm(f cos pitch + up sin pitch)`, where
-   - in 3D, `up = norm(reject(n, f), perpendicular(f))`;
-   - in 2D, with `u` the flattened `capabilities().up` and `|u| > 1e-9` (a side view),
-     `up = norm(reject(u, f), s)` where `s = n × f` if `s·u ≥ 0` and `−(n × f)` otherwise;
-   - in 2D without a declared up (a top-down map) there is no up, and pitch has no effect.
-3. `f = norm(flatV(f), frame.forward)`.
-4. If `spread < 1e-9`, every instance flies along `f`. Otherwise:
-   - **2D:** with `τ = spread/π`, instance *i* flies along `rotate(f, n, (1 − τ) spread ((2i+1)/c − 1) + τ (2π i / c))`.
-   - **3D:** with `u = norm(reject(n, f), perpendicular(f))` and `v = f × u`, the cone direction is
-     `k_i = norm(z f + r cos φ u + r sin φ v)`, where:
-     - `z = 1 − ((i + 0.5)/c)(1 − cos spread)`;
-     - `r = √max(0, 1 − z²)`;
-     - `φ = i × π(3 − √5)`.
-
-     With `fan = 0` instance *i* flies along `k_i`. Otherwise, with `ℓ_i` the 2D direction above (the
-     fan about the frame normal `n`), it flies along `norm((1 − fan) k_i + fan ℓ_i, ℓ_i)`: a cone at 0,
-     a level fan (a volley, a wall of rock) at 1, moving continuously between them.
-
-**Contacts.** A hit is a `surface` unless it says `body`. Every contact fires the contact children in
-a contact frame whose subject is the hit's id, and is reported as a `carrier-contact` event whose
-detail is the hit's kind.
-
-**Launch and tracking.** The Performer offers each instance to `launchCarrier`: the position,
-velocity, frame normal, body radius, `home` (the cast origin, a place to return to where the world
-cannot locate the caster), `ignore` (the body it was launched from, if any) and the carrier
-modifiers it grounds. Then, each tick:
-1. `trackCarrier` reports the position, velocity, the contacts since the last call and whether the
-   world stopped it. A null or non-finite report ends the carrier by `contact`.
-2. Each reported contact, in order, fires as in *Contacts*. What it does to the carrier (a bounce, a
-   pass-through, a stop) is the world's.
-3. A carrier the world stopped ends by `contact`, at its last reported contact (whose id is the
-   subject), or where it is if it reported none. One that reaches its lifetime (`t ≥ end − 1e-9`)
-   ends by `expire`. *Stopped* means stopped at a contact, absorbed or destroyed. A carrier that
-   comes to rest is not stopped: it waits for its lifetime, so its `expire` children still fire.
-4. When a carrier ends, `releaseCarrier` is called.
-
-**Carrier modifiers.** Each carrier-modifier channel `(c, w, v)` takes `e × w / Σw × Σmodifier
-weights` of the instance energy and routes `c` against `capabilities().carrierModifiers` (§4.1). For each route to a modifier concept, `strength = clamp(v × route sign, −1, 1)` and
-`value = modifierValue(decl, strength)` go to `launchCarrier`. Each route's energy is delivered to
-its target over the carrier's lifetime (at energy / lifetime per second), and the rest of it
-dissipates as `unused` at the end. Energy with no route dissipates as `unsupported`.
-
-**Ending.** The end frame is `{pos, vel, norm(vel, last forward), normal, subject?}`: the subject is
-the struck body's id for a contact end. The held `end` children, and on an expiry the `expire`
-children, are scheduled in it.
-
-### 9.8 React
-
-A react holds `e₀` (its activation energy), its remaining energy, and a readiness `r`, starting at
-1.
-
-**Each update, in order:**
-1. **Expire early.** If its host carrier has ended, the remainder dissipates as `host-ended`. If
-   less than ε remains, it dissipates as `react-expired`.
-2. **Recharge.** `now = min(t, start + duration)`. `avail = r + (now − last update)/cooldown`, and
-   `r = min(1, avail)`.
-3. **Fire.** If `avail ≥ 1 − 1e-9`, or the watch has ended (`t ≥ start + duration − 1e-9`):
-   - compute the trigger strength `s` (below);
-   - the readiness spent is `spent = min(1, max(0, avail − (1 − s)))`;
-   - if `s × spent > 1e-9`: set `r = avail − spent`, then fire `amount = s × spent`.
-4. **End the watch.** If the watch has ended, the remainder dissipates as `react-expired`.
-
-**Trigger strength.**
-- **Periodic:** `s = 1`.
-- **Sense:** `s = 0` if the react is insensible. Otherwise sense each term's target of the route in
-  the react's region (or, when the react's frame has a subject, only that body: `SenseQuery.subject`),
-  in term order. A non-finite or failed reading counts as 0. `x` is the sum of each reading × its
-  term's factor. With `θ` the threshold:
-  - polarity +1: `s = smoothstep(θ, 1.25 θ, x)`;
-  - polarity −1: `s = smoothstep(0, 1, (θ − x)/(θ − θ/1.25))`.
-
-**A fire** spends `min(remaining, amount × perFire × e₀)` and schedules each child with its share
-in a snapshot of the current frame. With `sweep ≠ 0`, the snapshot's forward is turned about its
-normal by `sweep × (t − start)`, where `start` is when the react began (then flattened in 2D), so
-repeated fires spray across an area instead of stacking. Energy not passed to children dissipates
-as `sink`.
-
-### 9.9 Relay and joins
-
-**Relay.** A relay in spell *i* with port *k* sends `E × weight` along each link from `(i, k)`. The
-edge key is `"i:k"`, and the incoming edges of a spell are the keys of the links into it, however
-many. `E × (1 − Σweight)` dissipates as `relay-sink`.
-
-**Arrival.** When energy arrives at spell *j*:
-- if *j* has no root, it dissipates as `empty-spell`;
-- `each`: the root is scheduled in the arriving frame;
-- `all`: the energy joins *j*'s open join, opening one if needed.
-
-**Joins.** A join holds:
-- the arrived energy `raw` and its current fraction `scale`;
-- the energy-weighted sums of position, velocity and forward;
-- the normal of the first arrival;
-- the time of the first arrival.
-
-Its fraction at age `a` is `joinFactor(a) = 1 − smoothstep(window, window + 2 max(window, 0.25), a)`.
-
-- **Fading.** Whenever the fraction falls, before every arrival and at the end of every tick, the
-  loss `raw × (old − new)` dissipates as `join-late`.
-- **Closing.** At a fraction of zero, the join closes (`join-timeout`). A later arrival opens a
-  new join.
-- **Late arrivals.** An arrival adds to `raw`, and `e × (1 − scale)` dissipates as `join-late`.
-- **Firing.** When an arrival has come from every incoming edge (arrivals only come along incoming
-  edges, so counting the distinct edges that have arrived suffices), the join fires `raw × scale` once
-  and is removed. It fires in the mean frame: the position and velocity are the weighted means,
-  the forward is `norm(weighted forward sum, the last arrival's forward)`, and the normal is the
-  first arrival's.
-
-### 9.10 Ledger
-
-**The invariant.** At every tick, `budget = delivered + dissipated + held`.
-- *Delivered* is kept per grounded concept, and *dissipated* per reason.
-- *Net* is kept per grounded concept too: delivered essence counted negative where the delivered
-  amount was negative (cooling is negative heat, repair negative breakage). Delivered holds the
-  magnitudes. Modifier essence takes the sign of its strength.
-- *Held* is the energy in queued activations, the end children of live carriers, emitters,
-  modifiers, reacts, and joins (`raw × scale`).
-
-An implementation MUST keep the relative imbalance below 1e-9.
-
-**Dissipation reasons:**
-
-| Reason | Section |
-|---|---|
-| `entry-sink`, `empty-spell` | §9.1, §9.9 |
-| `quantum`, `limit:activations` | §9.4 |
-| `unsupported`, `channel-sink`, `unabsorbed`, `limit:deliveries`, `host-ended` | §9.5 |
-| `unused`, `limit:processes` | §9.6 |
-| `launch`, `sink`, `limit:carriers`, `contact-unused`, `expire-missed` | §9.7 |
-| `react-expired` | §9.8 |
-| `relay-sink`, `join-late`, `join-timeout` | §9.9 |
-| `cancelled`, `max-duration` | §9.12 |
-
-### 9.11 Safety limits
-
-| Limit | Default |
-|---|---|
-| `maxBudget` | 1e7 |
-| `maxCarriers` | 256 |
-| `maxActivationsPerTick` | 2048 |
-| `maxDeliveriesPerTick` | 4096 |
-| `maxProcesses` (emitters + modifiers + reacts) | 1024 |
-| `maxDuration` | 120 s |
-
-Hosts MAY lower a limit and MUST NOT raise one. Reaching a limit dissipates the excess energy and
-is counted; it never throws.
-
-### 9.12 Cancellation and termination
-
-`cancel(run)` aborts with the reason `cancelled`. An abort does the following:
-1. It revokes every modifier.
-2. It dissipates all held energy under the abort's reason.
-3. It ends all carriers without scheduling their end children.
-
-**Termination.** Every lifetime is bounded and every activation carries at least ε, so every run
-terminates. `maxDuration` bounds it absolutely.
-
-### 9.13 Events
-
-The Performer MAY report these events, in the order the steps above produce them. The vectors list
-the full sequences:
-
-`activate`, `fire`, `carrier-spawn`, `carrier-contact` (detail
-`surface` or `body`, the hit's kind), `carrier-end` (with detail `contact` or `expire`),
-`modifier-apply`, `modifier-revoke`, `arrive`, `join`, `join-timeout`, `done` and `cancel`.
-
-An event about a node carries its `spell` and `slot` (the complete-tree slot in the canonical magic,
-§7.2), so a host can look the node up. An event about an instance carries its `id`, as in the run
-view. Activations carry the frame's `forward` (where a cone points). An `arrive` carries `from`,
-the `{spell, port}` the energy left, so a host can show the wiring at work.
-
-### 9.14 Run view (presentation)
-
-A host has to draw what is in flight: projectiles, areas, wards. `view()` on a
-run returns a read-only snapshot:
-- `carriers`: `{id, spell, slot, pos, vel, radius, held}` for each live carrier, where the world last
-  reported it;
-- `emitters`: `{id, spell, slot, pos, forward, radius, coneCos, parts: [{concept, sign, share}], rate,
-  remaining}`, with the radius as grown so far (§9.5) and each world concept's sign;
-- `modifiers`: `{id, spell, slot, pos, forward, radius, coneCos, concept, strength, remaining, endsAt}`;
-- `reacts`: `{id, spell, slot, pos, forward, radius, coneCos, trigger, ready, remaining, endsAt}`;
-- `joins`: `{spell, pos, held, arrivals}`.
-
-Ids are unique within a run and stable for an instance's life. The view changes nothing.
+- `tick(dt)` clamps `dt ∈ [0, 1]` and runs: advance `t` → drain activations → track carriers →
+  drain → update emitters → update modifiers → update gates → drain → fade joins → `maxDuration`
+  abort check.
+- Safety limits (`DEFAULT_LIMITS`): `maxBudget = 1e7`, `maxCarriers = 256`,
+  `maxActivationsPerTick = 2048`, `maxDeliveriesPerTick = 4096`, `maxProcesses = 1024`,
+  `maxDuration = 120`. Reaching any limit dissipates excess flux without throwing.
+- `cancel(run)` revokes all modifiers, releases all carriers without firing end edges, and
+  dissipates all held flux as `cancelled`.
+- Events (`PerformerEvent<L>`) identify `{ instance, node }` and carry opaque `locus: L`.
+  `run.view()` returns read-only snapshots of live carriers, emitters, modifiers, gates, and joins
+  with opaque `locus: L`.
 
 ---
 
-## 10. Adapter port
+## 10. Adapter port (`Adapter<L>`)
 
-The port holds only the calls the Performer makes. What a world needs for its own work (a probe, a
-way to locate things, its gravity) is not part of it: a carrier kit, for example, states its own
-requirements on a world.
-
+```ts
+interface Adapter<L = unknown> {
+  capabilities(): {
+    name: string;
+    groundings: Array<{ concept: ConceptRef; fidelity: 'native' | 'approx' }>;
+    senses: ConceptRef[];
+    scopes?: ConceptRef[];
+    aspects?: ConceptRef[];
+  };
+  deliver(d: Delivery<L>): { absorbed: number };
+  sense(q: SenseQuery<L>): number;
+  applyModifier?(m: ModifierApplication<L>): ModifierHandle | { handle: ModifierHandle; costScale?: number } | null;
+  revokeModifier?(handle: ModifierHandle): void;
+  launchCarrier?(l: CarrierLaunch<L>): CarrierHandle | null;
+  trackCarrier?(handle: CarrierHandle): CarrierState<L> | null;
+  releaseCarrier?(handle: CarrierHandle): void;
+  mergeLoci?(entries: ReadonlyArray<{ locus: L; weight: number }>): L;
+  evolveLocus?(locus: L, aspects: readonly ResolvedAspect[], elapsed: number): L;
+}
 ```
-capabilities(): { name, dims: 2|3, metersPerUnit, up?, groundings: [{concept, fidelity}], senses: [concept], carrierModifiers?: [concept], shapes?: [concept] }
-deliver(d): { absorbed }                       0 ≤ absorbed ≤ |amount|
-sense(q): number                               total amount of a quantity or substance in a region (or in q.subject alone)
-applyModifier?(m): handle | null               required when a modifier is grounded
-revokeModifier?(handle)
-launchCarrier?(l): handle | null               optional carriers (all three or none); without, carriers dissipate
-trackCarrier?(handle): { pos, vel, contacts: [hit], stopped } | null
-releaseCarrier?(handle)
-hit = { point, normal, t ∈ [0,1], kind?: 'surface'|'body', id? }
-```
 
-**Values crossing the port:**
-- All values are canonical SI.
-- A Delivery carries a grounded concept, its signed amount in the concept's units, the region, the
-  falloff exponent (weight `(1 − d/R)^p`), the direction mix, the frame normal and the source.
-- `up` (2D only) is the in-plane direction a carrier's pitch turns toward (a side view). A 2D world
-  without it has no up (a top-down map). In 3D the cast normal is up.
-- A grounding's `fidelity` is `native` or `approx`: the adapter's own statement of how closely the
-  world realises the concept. The binding plan reports `approx` targets and nothing in a spell
-  requires more.
-- A modifier application carries the value in the modifier's algebra and the normalised strength.
-- A region (in a Delivery, a SenseQuery or a modifier application) may carry a `shape` the world
-  declared in `capabilities().shapes`; the world lays it out within the region's sphere/cone.
-- A hit's `kind` says whether a carrier struck a surface (terrain, walls: the default) or a body (an
-  entity); a body SHOULD carry an `id`.
-- A SenseQuery with a `subject` asks about that body only (a body a carrier struck).
-- A carrier is the world's to move, and what each contact does to it is the world's. The world
-  SHOULD realise the carrier modifiers in the launch, and SHOULD NOT strike the bodies in `ignore`.
-  It MUST report every contact once, in order, and report `stopped` when it stops the carrier at its
-  last reported contact or the carrier is absorbed or destroyed, never for coming to rest.
-  Allegiance is the world's knowledge: a world MAY let its carriers pass the caster's allies, as they
-  pass the caster.
-
-**Adapters:**
-- MUST be synchronous.
-- MUST NOT call back into the Performer.
-- SHOULD keep a carrier from striking the cast source.
-
-**Conformance checks** (`checkAdapter`):
-- every grounding is a registered energetic concept;
-- every declared shape is a registered shape concept;
-- every grounded modifier has `applyModifier` and `revokeModifier`;
-- every sensed concept is a quantity or a substance;
-- deliveries of 0, ±1 and 1000 return a valid receipt;
-- sensed values are finite;
-- `up`, when declared, is a finite non-zero vector;
-- carriers come as all three calls or none; carrier modifiers are modifier concepts, and only worlds
-  that move carriers may declare them;
-- a carrier launched at the conformance region is tracked as a well-formed state (or null) and
-  released.
+Adapters MUST be synchronous and MUST NOT call back into the Performer. `checkAdapter(reg, adapter,
+sampleLocus)` validates capabilities, delivery receipts for `0`, `±1`, `1000`, finite sensing,
+modifier apply/revoke (including positive finite `costScale`), carrier launch/track/release
+triplets, and `mergeLoci` / `evolveLocus` behaviour.
 
 ---
 
@@ -1369,62 +632,32 @@ hit = { point, normal, t ∈ [0,1], kind?: 'surface'|'body', id? }
 
 | Constant | Value |
 |---|---|
-| Spell levels / branching / slots / channels / carrier modifiers / shape parameters | 3 / 4 / 21 / 3 / 6 / 3 |
-| Magic: spells, links, chain depth, fan-in, fan-out | no limit |
-| Gate margin; encoder CONF, SIGN, NEG | 0.5; 3, 4, −30 |
-| Concept identity temperature / meaning kernel | 0.04 / 2e-4 |
-| Concept mixture ridge μ / fade (relative residual) / threshold | 1e-4 / 0.05–0.25 / 0.025–0.05 |
-| Parameter encoding edge | 0.01 (stretched logit) |
-| Accept radius (squared) `ACCEPT_D2` (token matching); anchor tokens | 0.25; 3 |
-| Carrier launch overhead | 0.02 |
-| Quantum (relative to the budget); prune epsilon; instant | 1e-6; 1e-6; 0.001 s |
-| Join fade factor / minimum window | 2 / 0.25 s |
-| Sense band | 0.25 (×1.25) |
+| `SPELL_NODES` / `CHANNELS` / `ASPECTS` / `SCOPE_PARAMS` | 8 / 3 / 6 / 6 |
+| Magic: `defs`, `instances`, `links`, depth, fan-in/out | unbounded |
+| `GATE_MARGIN`; encoder `CONF`, `SIGN`, `NEG`, `EDGE_NEG` | 0.5; 3, 4, −30, −15 |
+| `CONCEPT_TEMPERATURE` / `CONCEPT_KERNEL` | 0.04 / 2e-4 |
+| `MIX_RIDGE` / `MIX_FADE` / `MIX_THRESHOLD` | 1e-4 / [0.05, 0.25] / 0.05 |
+| Stretched-logit `EDGE`; `ACCEPT_D2`; `ANCHOR_TOKENS` | 0.01; 0.25; 3 |
+| `PROPAGATE_OVERHEAD` / `QUANTUM` / `PRUNE_EPS` / `INSTANT` | 0.02 / 1e-6 / 1e-6 / 1e-3 |
+| `JOIN_FADE` / `JOIN_FADE_MIN` / `SENSE_BAND` | 2 / 0.25 / 0.25 |
 | Macro parameters / nesting | 8 / 8 |
-| Contact share | each contact fires perContact × the contact reserve |
 
-## Appendix B — The reference adapter
+## Appendix B — The reference adapter (`kits/reference.ts`)
 
-The Performer vectors run against this adapter. An implementation can build it from this
-description; its reference implementation is in `src/performer/reference.ts`.
+`ReferenceAdapter` implements `Adapter<SpatialLocus>` in 3D (`gravity = (0, 0, −9.81)`) using
+`kits/spatial.ts`:
+- Groundings: `ogmr.physical:{heat, kinetic, cohesion, gravity}`; senses `kinetic`, `liquid`;
+  scopes `sphere`, `cone`, `ballistic`; aspects `ALL_SPATIAL_ASPECTS`.
+- `deliver` absorbs `|amount| × absorb[concept]` (`heat` defaults to `0.5`, others `1`).
+- `applyModifier` returns `{ handle, costScale }` where `costScale` is the 3D region volume
+  (or `1` when `costScaleMode: 'unit'`).
+- Scenarios run from `makeSpatialLocus([0, 0, 1], [1, 0, 0], [0, 0, 1])` stepping world and
+  Performer at `dt = 1/30`.
 
-- **World.** 3D, z up, gravity `(0, 0, −9.81)`, metres.
-- **Groundings,** in this order: `ogmr.physical:` heat, kinetic, cohesion (quantities) and gravity
-  (modifier). It senses kinetic and liquid. It realises no carrier modifiers and declares no shapes.
-- **`deliver`** absorbs `|amount| × absorb[concept]` and never fails. `absorb[concept]` defaults
-  to 1, and is 0.5 for heat.
-- **`sense`** returns the scenario's `subjectSensed[id]` when the query has a subject with an entry
-  there, and otherwise the constant `sensed`.
-- **Carriers.** `launchCarrier` returns handles 1, 2, 3, …. Each `step(dt)` of the world moves every
-  carrier that has not stopped: `v = v + g dt`, then it probes from `p` to `p₁ = p + v dt` (when
-  `|p₁ − p| > 1e-12`) with the carrier's body radius and `ignore`. A hit stops the carrier at the
-  hit's point and is reported once; otherwise `p = p₁`. `trackCarrier` reports the position, the
-  velocity, the contacts since the last call and whether it stopped; `releaseCarrier` forgets it. A
-  scenario with `carriers: false` has no carrier calls at all.
-- **`probe`**, the world's own (its carriers use it; it is not a port call), checks two planes:
-  - the wall `x = wallX`, approached from below in x, touched when the probe sphere's centre
-    reaches `wallX − radius`;
-  - the ground `z = 0`, approached from above, touched at `z = radius`.
+## Appendix C — Companion lexicons & kits
 
-  - optional spherical `bodies` `{id, center, radius}`, touched when the probe sphere first meets
-    one (bodies the segment starts inside, and ignored ids, are skipped).
-
-  The earliest hit wins. Planes are `surface` hits whose point is on the plane and whose normal is
-  the plane's; bodies are `body` hits with their id, the normal pointing out of the body, and the
-  point on the body's surface.
-- **`locate`** (also the world's own, for carrier kits) returns `sourcePos` for concept null. For
-  `ogmr.physical:creature` it returns the centre of the non-ignored body whose surface is nearest the
-  region centre, if that surface is within the region radius; otherwise null.
-- **`applyModifier`** returns 1, 2, 3, …, and `revokeModifier` accepts anything.
-- **Scenarios** use the cast `origin (0,0,1)`, `forward (1,0,0)`, `normal (0,0,1)` with the
-  scenario's budget. Each tick the host steps the world by 1/30 s, then calls `tick(1/30)`, until
-  the run is done (at most 750 ticks).
-- **Recording.** The adapter records every port call except `trackCarrier`, and every probe its
-  carriers make. The vectors compare the ledger, the stats, every event and this log.
-
-## Appendix C — Files
-
-| Path | Content |
-|---|---|
-| `schemas/lexicon.schema.json`, `schemas/bridge.schema.json`, `schemas/magic.schema.json` | JSON Schema 2020-12 for the documents |
-| `vectors/*.json` | Conformance vectors (§1.3). Regenerate them with `npm run vectors`; `test/vectors.test.ts` keeps them in step with the reference implementation. |
+- `lexicons/physical.ts` (`ogmr.physical`), `lexicons/social.ts` (`ogmr.social`), and
+  `lexicons/occult.ts` (`ogmr.occult` + cross-family bridges) are optional companion lexicons.
+- `kits/spatial.ts`, `kits/physical-carriers.ts`, `kits/physical-shapes.ts`, and `kits/reference.ts`
+  are optional world helper kits decoupled from `src/`.
+- JSON Schemas live in `spec/schemas/`; conformance vectors live in `spec/vectors/` (`npm run vectors`).

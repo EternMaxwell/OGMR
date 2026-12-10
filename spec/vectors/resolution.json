@@ -1,22 +1,29 @@
 {
- "about": "Delivery resolution (§4.1) and sensing resolution (§4.3)",
+ "about": "Delivery, sensing, and scope resolution (0013)",
  "formats": {
-  "magic": "ogmr/0.7",
-  "lexicon": "ogmr-lexicon/0.6",
+  "magic": "ogmr/0.8",
+  "lexicon": "ogmr-lexicon/0.7",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.7",
-  "tokens": "ogmr-tokens/0.6"
+  "tensor": "ogmr-tensor/0.8",
+  "tokens": "ogmr-tokens/0.7"
  },
  "registry": {
   "lexicons": [
    "ogmr.physical",
    "demo.frostfire",
-   "demo.voxel"
+   "demo.voxel",
+   "ogmr.social",
+   "ogmr.occult"
   ],
   "bridges": [
-   "demo.voxel-to-physical"
+   "demo.voxel-to-physical",
+   "demo.physical-to-voxel",
+   "ogmr.occult-to-social",
+   "ogmr.social-to-occult",
+   "ogmr.occult-to-physical",
+   "ogmr.physical-to-occult"
   ],
-  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+  "note": "lexicons/{physical,social,occult}.ts and fixtures/lexicons.ts"
  },
  "delivery": [
   {
@@ -38,7 +45,12 @@
     "ogmr.physical:pierce",
     "ogmr.physical:homing",
     "ogmr.physical:recall",
-    "ogmr.physical:jitter"
+    "ogmr.physical:jitter",
+    "ogmr.physical:growth",
+    "ogmr.physical:sweep",
+    "ogmr.physical:dir-radial",
+    "ogmr.physical:dir-forward",
+    "ogmr.physical:dir-vortex"
    ],
    "routes": {
     "ogmr.physical:heat": {
@@ -279,20 +291,75 @@
      ],
      "efficiency": 1
     },
-    "ogmr.physical:line": {
-     "concept": "ogmr.physical:line",
-     "routes": [],
-     "efficiency": 0
+    "ogmr.physical:growth": {
+     "concept": "ogmr.physical:growth",
+     "routes": [
+      {
+       "target": "ogmr.physical:growth",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
     },
-    "ogmr.physical:wall": {
-     "concept": "ogmr.physical:wall",
-     "routes": [],
-     "efficiency": 0
+    "ogmr.physical:sweep": {
+     "concept": "ogmr.physical:sweep",
+     "routes": [
+      {
+       "target": "ogmr.physical:sweep",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
     },
-    "ogmr.physical:shell": {
-     "concept": "ogmr.physical:shell",
-     "routes": [],
-     "efficiency": 0
+    "ogmr.physical:dir-radial": {
+     "concept": "ogmr.physical:dir-radial",
+     "routes": [
+      {
+       "target": "ogmr.physical:dir-radial",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:dir-forward": {
+     "concept": "ogmr.physical:dir-forward",
+     "routes": [
+      {
+       "target": "ogmr.physical:dir-forward",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.physical:dir-vortex": {
+     "concept": "ogmr.physical:dir-vortex",
+     "routes": [
+      {
+       "target": "ogmr.physical:dir-vortex",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
     },
     "demo.frostfire:burn": {
      "concept": "demo.frostfire:burn",
@@ -433,6 +500,21 @@
      ],
      "efficiency": 0.9
     },
+    "demo.wand:freeze": {
+     "concept": "demo.wand:freeze",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
     "demo.wand:poison": {
      "concept": "demo.wand:poison",
      "routes": [
@@ -447,6 +529,30 @@
       }
      ],
      "efficiency": 0.5
+    },
+    "demo.wand:toxic": {
+     "concept": "demo.wand:toxic",
+     "routes": [
+      {
+       "target": "ogmr.physical:liquid",
+       "weight": 0.55,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.35,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
     },
     "demo.wand:healing": {
      "concept": "demo.wand:healing",
@@ -463,8 +569,185 @@
      ],
      "efficiency": 0.8
     },
+    "demo.wand:curse": {
+     "concept": "demo.wand:curse",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.65,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.65
+    },
+    "demo.wand:charm": {
+     "concept": "demo.wand:charm",
+     "routes": [
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "demo.wand:polymorph": {
+     "concept": "demo.wand:polymorph",
+     "routes": [
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "demo.wand:teleport": {
+     "concept": "demo.wand:teleport",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.6
+    },
+    "demo.wand:shield": {
+     "concept": "demo.wand:shield",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "demo.wand:vision": {
+     "concept": "demo.wand:vision",
+     "routes": [
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.wand:transmute": {
+     "concept": "demo.wand:transmute",
+     "routes": [
+      {
+       "target": "ogmr.physical:granular",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "demo.wand:convert-spell": {
+     "concept": "demo.wand:convert-spell",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
     "demo.wand:oil": {
      "concept": "demo.wand:oil",
+     "routes": [
+      {
+       "target": "ogmr.physical:liquid",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.wand:blood": {
+     "concept": "demo.wand:blood",
+     "routes": [
+      {
+       "target": "ogmr.physical:liquid",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.wand:alcohol": {
+     "concept": "demo.wand:alcohol",
      "routes": [
       {
        "target": "ogmr.physical:liquid",
@@ -502,6 +785,162 @@
      ],
      "efficiency": 0.9
     },
+    "demo.wand:slime": {
+     "concept": "demo.wand:slime",
+     "routes": [
+      {
+       "target": "ogmr.physical:liquid",
+       "weight": 0.7,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.2,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "demo.wand:glue": {
+     "concept": "demo.wand:glue",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.7,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.7
+    },
+    "demo.wand:lava": {
+     "concept": "demo.wand:lava",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.65,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:granular",
+       "weight": 0.25,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "demo.wand:gunpowder": {
+     "concept": "demo.wand:gunpowder",
+     "routes": [
+      {
+       "target": "ogmr.physical:granular",
+       "weight": 0.65,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.95
+    },
+    "demo.wand:cement": {
+     "concept": "demo.wand:cement",
+     "routes": [
+      {
+       "target": "ogmr.physical:solid",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.wand:gold": {
+     "concept": "demo.wand:gold",
+     "routes": [
+      {
+       "target": "ogmr.physical:granular",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "demo.wand:smoke": {
+     "concept": "demo.wand:smoke",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.35,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.35
+    },
+    "demo.wand:swamp": {
+     "concept": "demo.wand:swamp",
+     "routes": [
+      {
+       "target": "ogmr.physical:liquid",
+       "weight": 0.55,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:granular",
+       "weight": 0.45,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
     "demo.wand:wave": {
      "concept": "demo.wand:wave",
      "routes": [],
@@ -509,6 +948,46 @@
     },
     "demo.wand:orbit": {
      "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:true-orbit": {
+     "concept": "demo.wand:true-orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:ping-pong": {
+     "concept": "demo.wand:ping-pong",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:spiral": {
+     "concept": "demo.wand:spiral",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:phase": {
+     "concept": "demo.wand:phase",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:float-arc": {
+     "concept": "demo.wand:float-arc",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:arc-link": {
+     "concept": "demo.wand:arc-link",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:recoil": {
+     "concept": "demo.wand:recoil",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:motion-trigger": {
+     "concept": "demo.wand:motion-trigger",
      "routes": [],
      "efficiency": 0
     },
@@ -559,6 +1038,273 @@
       }
      ],
      "efficiency": 1
+    },
+    "ogmr.social:attention": {
+     "concept": "ogmr.social:attention",
+     "routes": [
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 0.56,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.56
+    },
+    "ogmr.social:trust": {
+     "concept": "ogmr.social:trust",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.51,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.51
+    },
+    "ogmr.social:fear": {
+     "concept": "ogmr.social:fear",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.45,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.15,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.6
+    },
+    "ogmr.social:rumor": {
+     "concept": "ogmr.social:rumor",
+     "routes": [
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 0.48,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.48
+    },
+    "ogmr.social:reputation": {
+     "concept": "ogmr.social:reputation",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.357,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.357
+    },
+    "ogmr.social:influence": {
+     "concept": "ogmr.social:influence",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.525,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.525
+    },
+    "ogmr.social:silence": {
+     "concept": "ogmr.social:silence",
+     "routes": [
+      {
+       "target": "ogmr.physical:drag",
+       "weight": 0.64,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.64
+    },
+    "ogmr.social:amplify": {
+     "concept": "ogmr.social:amplify",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:viral": {
+     "concept": "ogmr.social:viral",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:stealth": {
+     "concept": "ogmr.social:stealth",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:faction-bias": {
+     "concept": "ogmr.social:faction-bias",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:echo": {
+     "concept": "ogmr.social:echo",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:spirit": {
+     "concept": "ogmr.occult:spirit",
+     "routes": [
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "ogmr.occult:corruption": {
+     "concept": "ogmr.occult:corruption",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.6,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.2,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "ogmr.occult:resonance": {
+     "concept": "ogmr.occult:resonance",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.7,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.7
+    },
+    "ogmr.occult:omen": {
+     "concept": "ogmr.occult:omen",
+     "routes": [
+      {
+       "target": "ogmr.physical:radiance",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.6
+    },
+    "ogmr.occult:vitality": {
+     "concept": "ogmr.occult:vitality",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.85,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.85
+    },
+    "ogmr.occult:ward-seal": {
+     "concept": "ogmr.occult:ward-seal",
+     "routes": [
+      {
+       "target": "ogmr.physical:drag",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "ogmr.occult:conceal": {
+     "concept": "ogmr.occult:conceal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:sympathy": {
+     "concept": "ogmr.occult:sympathy",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:fate-tether": {
+     "concept": "ogmr.occult:fate-tether",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:hex-drift": {
+     "concept": "ogmr.occult:hex-drift",
+     "routes": [],
+     "efficiency": 0
     }
    }
   },
@@ -733,18 +1479,28 @@
      "routes": [],
      "efficiency": 0
     },
-    "ogmr.physical:line": {
-     "concept": "ogmr.physical:line",
+    "ogmr.physical:growth": {
+     "concept": "ogmr.physical:growth",
      "routes": [],
      "efficiency": 0
     },
-    "ogmr.physical:wall": {
-     "concept": "ogmr.physical:wall",
+    "ogmr.physical:sweep": {
+     "concept": "ogmr.physical:sweep",
      "routes": [],
      "efficiency": 0
     },
-    "ogmr.physical:shell": {
-     "concept": "ogmr.physical:shell",
+    "ogmr.physical:dir-radial": {
+     "concept": "ogmr.physical:dir-radial",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:dir-forward": {
+     "concept": "ogmr.physical:dir-forward",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:dir-vortex": {
+     "concept": "ogmr.physical:dir-vortex",
      "routes": [],
      "efficiency": 0
     },
@@ -887,6 +1643,21 @@
      ],
      "efficiency": 0.9
     },
+    "demo.wand:freeze": {
+     "concept": "demo.wand:freeze",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 1,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
     "demo.wand:poison": {
      "concept": "demo.wand:poison",
      "routes": [
@@ -901,6 +1672,31 @@
       }
      ],
      "efficiency": 0.5
+    },
+    "demo.wand:toxic": {
+     "concept": "demo.wand:toxic",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.165,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.35,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.515
     },
     "demo.wand:healing": {
      "concept": "demo.wand:healing",
@@ -917,8 +1713,194 @@
      ],
      "efficiency": 0.8
     },
+    "demo.wand:curse": {
+     "concept": "demo.wand:curse",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.65,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.65
+    },
+    "demo.wand:charm": {
+     "concept": "demo.wand:charm",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.2,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.2
+    },
+    "demo.wand:polymorph": {
+     "concept": "demo.wand:polymorph",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.25,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.25
+    },
+    "demo.wand:teleport": {
+     "concept": "demo.wand:teleport",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.6
+    },
+    "demo.wand:shield": {
+     "concept": "demo.wand:shield",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "demo.wand:vision": {
+     "concept": "demo.wand:vision",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "demo.wand:transmute": {
+     "concept": "demo.wand:transmute",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.2,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.15,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.35
+    },
+    "demo.wand:convert-spell": {
+     "concept": "demo.wand:convert-spell",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.15,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.65
+    },
     "demo.wand:oil": {
      "concept": "demo.wand:oil",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.3,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "demo.wand:blood": {
+     "concept": "demo.wand:blood",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.3,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "demo.wand:alcohol": {
+     "concept": "demo.wand:alcohol",
      "routes": [
       {
        "target": "ogmr.physical:heat",
@@ -958,6 +1940,173 @@
      ],
      "efficiency": 0.55
     },
+    "demo.wand:slime": {
+     "concept": "demo.wand:slime",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.21,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.2,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.41
+    },
+    "demo.wand:glue": {
+     "concept": "demo.wand:glue",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.7,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.7
+    },
+    "demo.wand:lava": {
+     "concept": "demo.wand:lava",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.65,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.1,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.75
+    },
+    "demo.wand:gunpowder": {
+     "concept": "demo.wand:gunpowder",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.26,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.56
+    },
+    "demo.wand:cement": {
+     "concept": "demo.wand:cement",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "demo.wand:gold": {
+     "concept": "demo.wand:gold",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "demo.wand:smoke": {
+     "concept": "demo.wand:smoke",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.35,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.35
+    },
+    "demo.wand:swamp": {
+     "concept": "demo.wand:swamp",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.165,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.18,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.345
+    },
     "demo.wand:wave": {
      "concept": "demo.wand:wave",
      "routes": [],
@@ -965,6 +2114,46 @@
     },
     "demo.wand:orbit": {
      "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:true-orbit": {
+     "concept": "demo.wand:true-orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:ping-pong": {
+     "concept": "demo.wand:ping-pong",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:spiral": {
+     "concept": "demo.wand:spiral",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:phase": {
+     "concept": "demo.wand:phase",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:float-arc": {
+     "concept": "demo.wand:float-arc",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:arc-link": {
+     "concept": "demo.wand:arc-link",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:recoil": {
+     "concept": "demo.wand:recoil",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:motion-trigger": {
+     "concept": "demo.wand:motion-trigger",
      "routes": [],
      "efficiency": 0
     },
@@ -1015,160 +2204,192 @@
       }
      ],
      "efficiency": 1
-    }
-   }
-  },
-  {
-   "world": "kinetic only",
-   "grounded": [
-    "ogmr.physical:kinetic"
-   ],
-   "routes": {
-    "ogmr.physical:heat": {
-     "concept": "ogmr.physical:heat",
-     "routes": [],
-     "efficiency": 0
     },
-    "ogmr.physical:kinetic": {
-     "concept": "ogmr.physical:kinetic",
+    "ogmr.social:attention": {
+     "concept": "ogmr.social:attention",
      "routes": [
       {
-       "target": "ogmr.physical:kinetic",
-       "weight": 1,
+       "target": "ogmr.physical:heat",
+       "weight": 0.28,
        "sign": 1,
        "steps": [
+        "bridge",
+        "bridge",
+        "degrade",
         "native"
        ]
       }
      ],
-     "efficiency": 1
+     "efficiency": 0.28
     },
-    "ogmr.physical:cohesion": {
-     "concept": "ogmr.physical:cohesion",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:radiance": {
-     "concept": "ogmr.physical:radiance",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:solid": {
-     "concept": "ogmr.physical:solid",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:liquid": {
-     "concept": "ogmr.physical:liquid",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:granular": {
-     "concept": "ogmr.physical:granular",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:creature": {
-     "concept": "ogmr.physical:creature",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:gravity": {
-     "concept": "ogmr.physical:gravity",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:drag": {
-     "concept": "ogmr.physical:drag",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:thrust": {
-     "concept": "ogmr.physical:thrust",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:bounce": {
-     "concept": "ogmr.physical:bounce",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:restitution": {
-     "concept": "ogmr.physical:restitution",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:pierce": {
-     "concept": "ogmr.physical:pierce",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:homing": {
-     "concept": "ogmr.physical:homing",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:recall": {
-     "concept": "ogmr.physical:recall",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:jitter": {
-     "concept": "ogmr.physical:jitter",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:line": {
-     "concept": "ogmr.physical:line",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:wall": {
-     "concept": "ogmr.physical:wall",
-     "routes": [],
-     "efficiency": 0
-    },
-    "ogmr.physical:shell": {
-     "concept": "ogmr.physical:shell",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.frostfire:burn": {
-     "concept": "demo.frostfire:burn",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.frostfire:frost": {
-     "concept": "demo.frostfire:frost",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.frostfire:vigor": {
-     "concept": "demo.frostfire:vigor",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.frostfire:fear": {
-     "concept": "demo.frostfire:fear",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.frostfire:haste": {
-     "concept": "demo.frostfire:haste",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.voxel:thermal": {
-     "concept": "demo.voxel:thermal",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.voxel:force": {
-     "concept": "demo.voxel:force",
+    "ogmr.social:trust": {
+     "concept": "ogmr.social:trust",
      "routes": [
       {
-       "target": "ogmr.physical:kinetic",
-       "weight": 0.95,
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.51,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.51
+    },
+    "ogmr.social:fear": {
+     "concept": "ogmr.social:fear",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.45,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.15,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.6
+    },
+    "ogmr.social:rumor": {
+     "concept": "ogmr.social:rumor",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.24,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.24
+    },
+    "ogmr.social:reputation": {
+     "concept": "ogmr.social:reputation",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.357,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.357
+    },
+    "ogmr.social:influence": {
+     "concept": "ogmr.social:influence",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.525,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.525
+    },
+    "ogmr.social:silence": {
+     "concept": "ogmr.social:silence",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:amplify": {
+     "concept": "ogmr.social:amplify",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:viral": {
+     "concept": "ogmr.social:viral",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:stealth": {
+     "concept": "ogmr.social:stealth",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:faction-bias": {
+     "concept": "ogmr.social:faction-bias",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:echo": {
+     "concept": "ogmr.social:echo",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:spirit": {
+     "concept": "ogmr.occult:spirit",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "ogmr.occult:corruption": {
+     "concept": "ogmr.occult:corruption",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.6,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.2,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "ogmr.occult:resonance": {
+     "concept": "ogmr.occult:resonance",
+     "routes": [
+      {
+       "target": "ogmr.physical:heat",
+       "weight": 0.7,
        "sign": 1,
        "steps": [
         "bridge",
@@ -1176,26 +2397,17 @@
        ]
       }
      ],
-     "efficiency": 0.95
+     "efficiency": 0.7
     },
-    "demo.voxel:breakage": {
-     "concept": "demo.voxel:breakage",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.voxel:lift": {
-     "concept": "demo.voxel:lift",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.wand:electricity": {
-     "concept": "demo.wand:electricity",
+    "ogmr.occult:omen": {
+     "concept": "ogmr.occult:omen",
      "routes": [
       {
-       "target": "ogmr.physical:kinetic",
+       "target": "ogmr.physical:heat",
        "weight": 0.3,
        "sign": 1,
        "steps": [
+        "bridge",
         "degrade",
         "native"
        ]
@@ -1203,42 +2415,12 @@
      ],
      "efficiency": 0.3
     },
-    "demo.wand:poison": {
-     "concept": "demo.wand:poison",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.wand:healing": {
-     "concept": "demo.wand:healing",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.wand:oil": {
-     "concept": "demo.wand:oil",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.wand:acid": {
-     "concept": "demo.wand:acid",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.wand:wave": {
-     "concept": "demo.wand:wave",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.wand:orbit": {
-     "concept": "demo.wand:orbit",
-     "routes": [],
-     "efficiency": 0
-    },
-    "demo.mixture:blast": {
-     "concept": "demo.mixture:blast",
+    "ogmr.occult:vitality": {
+     "concept": "ogmr.occult:vitality",
      "routes": [
       {
-       "target": "ogmr.physical:kinetic",
-       "weight": 0.4,
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.85,
        "sign": 1,
        "steps": [
         "bridge",
@@ -1246,17 +2428,37 @@
        ]
       }
      ],
-     "efficiency": 0.4
+     "efficiency": 0.85
     },
-    "demo.mixture:scald": {
-     "concept": "demo.mixture:scald",
+    "ogmr.occult:ward-seal": {
+     "concept": "ogmr.occult:ward-seal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:conceal": {
+     "concept": "ogmr.occult:conceal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:sympathy": {
+     "concept": "ogmr.occult:sympathy",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:fate-tether": {
+     "concept": "ogmr.occult:fate-tether",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:hex-drift": {
+     "concept": "ogmr.occult:hex-drift",
      "routes": [],
      "efficiency": 0
     }
    }
   },
   {
-   "world": "frostfire statuses",
+   "world": "frostfire",
    "grounded": [
     "demo.frostfire:burn",
     "demo.frostfire:frost",
@@ -1343,9 +2545,9 @@
      "concept": "ogmr.physical:liquid",
      "routes": [
       {
-       "target": "demo.frostfire:burn",
+       "target": "demo.frostfire:frost",
        "weight": 0.3,
-       "sign": -1,
+       "sign": 1,
        "steps": [
         "degrade",
         "descendant"
@@ -1420,18 +2622,28 @@
      "routes": [],
      "efficiency": 0
     },
-    "ogmr.physical:line": {
-     "concept": "ogmr.physical:line",
+    "ogmr.physical:growth": {
+     "concept": "ogmr.physical:growth",
      "routes": [],
      "efficiency": 0
     },
-    "ogmr.physical:wall": {
-     "concept": "ogmr.physical:wall",
+    "ogmr.physical:sweep": {
+     "concept": "ogmr.physical:sweep",
      "routes": [],
      "efficiency": 0
     },
-    "ogmr.physical:shell": {
-     "concept": "ogmr.physical:shell",
+    "ogmr.physical:dir-radial": {
+     "concept": "ogmr.physical:dir-radial",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:dir-forward": {
+     "concept": "ogmr.physical:dir-forward",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:dir-vortex": {
+     "concept": "ogmr.physical:dir-vortex",
      "routes": [],
      "efficiency": 0
     },
@@ -1579,6 +2791,21 @@
      ],
      "efficiency": 0.9
     },
+    "demo.wand:freeze": {
+     "concept": "demo.wand:freeze",
+     "routes": [
+      {
+       "target": "demo.frostfire:frost",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
     "demo.wand:poison": {
      "concept": "demo.wand:poison",
      "routes": [
@@ -1593,6 +2820,31 @@
       }
      ],
      "efficiency": 0.5
+    },
+    "demo.wand:toxic": {
+     "concept": "demo.wand:toxic",
+     "routes": [
+      {
+       "target": "demo.frostfire:frost",
+       "weight": 0.165,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "descendant"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.35,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.515
     },
     "demo.wand:healing": {
      "concept": "demo.wand:healing",
@@ -1609,13 +2861,199 @@
      ],
      "efficiency": 0.8
     },
+    "demo.wand:curse": {
+     "concept": "demo.wand:curse",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.65,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.65
+    },
+    "demo.wand:charm": {
+     "concept": "demo.wand:charm",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.2,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.2
+    },
+    "demo.wand:polymorph": {
+     "concept": "demo.wand:polymorph",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.25,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.25
+    },
+    "demo.wand:teleport": {
+     "concept": "demo.wand:teleport",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.6
+    },
+    "demo.wand:shield": {
+     "concept": "demo.wand:shield",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "demo.wand:vision": {
+     "concept": "demo.wand:vision",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "demo.wand:transmute": {
+     "concept": "demo.wand:transmute",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.2,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.15,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.35
+    },
+    "demo.wand:convert-spell": {
+     "concept": "demo.wand:convert-spell",
+     "routes": [
+      {
+       "target": "ogmr.physical:kinetic",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.15,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.65
+    },
     "demo.wand:oil": {
      "concept": "demo.wand:oil",
      "routes": [
       {
-       "target": "demo.frostfire:burn",
+       "target": "demo.frostfire:frost",
        "weight": 0.3,
-       "sign": -1,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "demo.wand:blood": {
+     "concept": "demo.wand:blood",
+     "routes": [
+      {
+       "target": "demo.frostfire:frost",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "demo.wand:alcohol": {
+     "concept": "demo.wand:alcohol",
+     "routes": [
+      {
+       "target": "demo.frostfire:frost",
+       "weight": 0.3,
+       "sign": 1,
        "steps": [
         "refines",
         "degrade",
@@ -1629,9 +3067,9 @@
      "concept": "demo.wand:acid",
      "routes": [
       {
-       "target": "demo.frostfire:burn",
+       "target": "demo.frostfire:frost",
        "weight": 0.15,
-       "sign": -1,
+       "sign": 1,
        "steps": [
         "degrade",
         "degrade",
@@ -1650,6 +3088,173 @@
      ],
      "efficiency": 0.55
     },
+    "demo.wand:slime": {
+     "concept": "demo.wand:slime",
+     "routes": [
+      {
+       "target": "demo.frostfire:frost",
+       "weight": 0.21,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "descendant"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.2,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.41
+    },
+    "demo.wand:glue": {
+     "concept": "demo.wand:glue",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.7,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.7
+    },
+    "demo.wand:lava": {
+     "concept": "demo.wand:lava",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.65,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "descendant"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.1,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.75
+    },
+    "demo.wand:gunpowder": {
+     "concept": "demo.wand:gunpowder",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.26,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      },
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.56
+    },
+    "demo.wand:cement": {
+     "concept": "demo.wand:cement",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.5,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5
+    },
+    "demo.wand:gold": {
+     "concept": "demo.wand:gold",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "demo.wand:smoke": {
+     "concept": "demo.wand:smoke",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.35,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.35
+    },
+    "demo.wand:swamp": {
+     "concept": "demo.wand:swamp",
+     "routes": [
+      {
+       "target": "demo.frostfire:frost",
+       "weight": 0.165,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "descendant"
+       ]
+      },
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.18,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.345
+    },
     "demo.wand:wave": {
      "concept": "demo.wand:wave",
      "routes": [],
@@ -1657,6 +3262,46 @@
     },
     "demo.wand:orbit": {
      "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:true-orbit": {
+     "concept": "demo.wand:true-orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:ping-pong": {
+     "concept": "demo.wand:ping-pong",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:spiral": {
+     "concept": "demo.wand:spiral",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:phase": {
+     "concept": "demo.wand:phase",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:float-arc": {
+     "concept": "demo.wand:float-arc",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:arc-link": {
+     "concept": "demo.wand:arc-link",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:recoil": {
+     "concept": "demo.wand:recoil",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:motion-trigger": {
+     "concept": "demo.wand:motion-trigger",
      "routes": [],
      "efficiency": 0
     },
@@ -1707,6 +3352,1644 @@
       }
      ],
      "efficiency": 1
+    },
+    "ogmr.social:attention": {
+     "concept": "ogmr.social:attention",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.28,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.28
+    },
+    "ogmr.social:trust": {
+     "concept": "ogmr.social:trust",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.51,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.51
+    },
+    "ogmr.social:fear": {
+     "concept": "ogmr.social:fear",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.45,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "demo.frostfire:frost",
+       "weight": 0.15,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.6
+    },
+    "ogmr.social:rumor": {
+     "concept": "ogmr.social:rumor",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.24,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.24
+    },
+    "ogmr.social:reputation": {
+     "concept": "ogmr.social:reputation",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.357,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.357
+    },
+    "ogmr.social:influence": {
+     "concept": "ogmr.social:influence",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.525,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.525
+    },
+    "ogmr.social:silence": {
+     "concept": "ogmr.social:silence",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:amplify": {
+     "concept": "ogmr.social:amplify",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:viral": {
+     "concept": "ogmr.social:viral",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:stealth": {
+     "concept": "ogmr.social:stealth",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:faction-bias": {
+     "concept": "ogmr.social:faction-bias",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:echo": {
+     "concept": "ogmr.social:echo",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:spirit": {
+     "concept": "ogmr.occult:spirit",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "ogmr.occult:corruption": {
+     "concept": "ogmr.occult:corruption",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.6,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "demo.frostfire:frost",
+       "weight": 0.2,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "ogmr.occult:resonance": {
+     "concept": "ogmr.occult:resonance",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.7,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.7
+    },
+    "ogmr.occult:omen": {
+     "concept": "ogmr.occult:omen",
+     "routes": [
+      {
+       "target": "demo.frostfire:burn",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "degrade",
+        "descendant"
+       ]
+      }
+     ],
+     "efficiency": 0.3
+    },
+    "ogmr.occult:vitality": {
+     "concept": "ogmr.occult:vitality",
+     "routes": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "weight": 0.85,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.85
+    },
+    "ogmr.occult:ward-seal": {
+     "concept": "ogmr.occult:ward-seal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:conceal": {
+     "concept": "ogmr.occult:conceal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:sympathy": {
+     "concept": "ogmr.occult:sympathy",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:fate-tether": {
+     "concept": "ogmr.occult:fate-tether",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:hex-drift": {
+     "concept": "ogmr.occult:hex-drift",
+     "routes": [],
+     "efficiency": 0
+    }
+   }
+  },
+  {
+   "world": "social-0d",
+   "grounded": [
+    "ogmr.social:attention",
+    "ogmr.social:trust",
+    "ogmr.social:fear",
+    "ogmr.social:rumor",
+    "ogmr.social:reputation",
+    "ogmr.social:influence",
+    "ogmr.social:silence",
+    "ogmr.social:amplify",
+    "ogmr.social:viral",
+    "ogmr.social:stealth",
+    "ogmr.social:faction-bias",
+    "ogmr.social:echo"
+   ],
+   "routes": {
+    "ogmr.physical:heat": {
+     "concept": "ogmr.physical:heat",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.525,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.525
+    },
+    "ogmr.physical:kinetic": {
+     "concept": "ogmr.physical:kinetic",
+     "routes": [
+      {
+       "target": "ogmr.social:rumor",
+       "weight": 0.4,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "ogmr.physical:cohesion": {
+     "concept": "ogmr.physical:cohesion",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.48,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.48
+    },
+    "ogmr.physical:radiance": {
+     "concept": "ogmr.physical:radiance",
+     "routes": [
+      {
+       "target": "ogmr.social:attention",
+       "weight": 0.51,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.255,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.765
+    },
+    "ogmr.physical:solid": {
+     "concept": "ogmr.physical:solid",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.24,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.24
+    },
+    "ogmr.physical:liquid": {
+     "concept": "ogmr.physical:liquid",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.1575,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.1575
+    },
+    "ogmr.physical:granular": {
+     "concept": "ogmr.physical:granular",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.192,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.192
+    },
+    "ogmr.physical:creature": {
+     "concept": "ogmr.physical:creature",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:gravity": {
+     "concept": "ogmr.physical:gravity",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:drag": {
+     "concept": "ogmr.physical:drag",
+     "routes": [
+      {
+       "target": "ogmr.social:silence",
+       "weight": 0.56,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.56
+    },
+    "ogmr.physical:thrust": {
+     "concept": "ogmr.physical:thrust",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:bounce": {
+     "concept": "ogmr.physical:bounce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:restitution": {
+     "concept": "ogmr.physical:restitution",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:pierce": {
+     "concept": "ogmr.physical:pierce",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:homing": {
+     "concept": "ogmr.physical:homing",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:recall": {
+     "concept": "ogmr.physical:recall",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:jitter": {
+     "concept": "ogmr.physical:jitter",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:growth": {
+     "concept": "ogmr.physical:growth",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:sweep": {
+     "concept": "ogmr.physical:sweep",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:dir-radial": {
+     "concept": "ogmr.physical:dir-radial",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:dir-forward": {
+     "concept": "ogmr.physical:dir-forward",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:dir-vortex": {
+     "concept": "ogmr.physical:dir-vortex",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:burn": {
+     "concept": "demo.frostfire:burn",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.525,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.525
+    },
+    "demo.frostfire:frost": {
+     "concept": "demo.frostfire:frost",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.525,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.525
+    },
+    "demo.frostfire:vigor": {
+     "concept": "demo.frostfire:vigor",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.384,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.384
+    },
+    "demo.frostfire:fear": {
+     "concept": "demo.frostfire:fear",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.frostfire:haste": {
+     "concept": "demo.frostfire:haste",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.voxel:thermal": {
+     "concept": "demo.voxel:thermal",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.525,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.525
+    },
+    "demo.voxel:force": {
+     "concept": "demo.voxel:force",
+     "routes": [
+      {
+       "target": "ogmr.social:rumor",
+       "weight": 0.38,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.38
+    },
+    "demo.voxel:breakage": {
+     "concept": "demo.voxel:breakage",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.48,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.48
+    },
+    "demo.voxel:lift": {
+     "concept": "demo.voxel:lift",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:electricity": {
+     "concept": "demo.wand:electricity",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.315,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:rumor",
+       "weight": 0.12,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.435
+    },
+    "demo.wand:freeze": {
+     "concept": "demo.wand:freeze",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.525,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.525
+    },
+    "demo.wand:poison": {
+     "concept": "demo.wand:poison",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.24,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.24
+    },
+    "demo.wand:toxic": {
+     "concept": "demo.wand:toxic",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.086625,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.168,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.254625
+    },
+    "demo.wand:healing": {
+     "concept": "demo.wand:healing",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.384,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.384
+    },
+    "demo.wand:curse": {
+     "concept": "demo.wand:curse",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.312,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.312
+    },
+    "demo.wand:charm": {
+     "concept": "demo.wand:charm",
+     "routes": [
+      {
+       "target": "ogmr.social:attention",
+       "weight": 0.204,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.102,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.306
+    },
+    "demo.wand:polymorph": {
+     "concept": "demo.wand:polymorph",
+     "routes": [
+      {
+       "target": "ogmr.social:attention",
+       "weight": 0.255,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.1275,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.3825
+    },
+    "demo.wand:teleport": {
+     "concept": "demo.wand:teleport",
+     "routes": [
+      {
+       "target": "ogmr.social:rumor",
+       "weight": 0.24,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.24
+    },
+    "demo.wand:shield": {
+     "concept": "demo.wand:shield",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.24,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:rumor",
+       "weight": 0.16,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4
+    },
+    "demo.wand:vision": {
+     "concept": "demo.wand:vision",
+     "routes": [
+      {
+       "target": "ogmr.social:attention",
+       "weight": 0.51,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.255,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.765
+    },
+    "demo.wand:transmute": {
+     "concept": "demo.wand:transmute",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.096,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:attention",
+       "weight": 0.153,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.0765,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.3255
+    },
+    "demo.wand:convert-spell": {
+     "concept": "demo.wand:convert-spell",
+     "routes": [
+      {
+       "target": "ogmr.social:rumor",
+       "weight": 0.2,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:attention",
+       "weight": 0.153,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.0765,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.4295
+    },
+    "demo.wand:oil": {
+     "concept": "demo.wand:oil",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.1575,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.1575
+    },
+    "demo.wand:blood": {
+     "concept": "demo.wand:blood",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.1575,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.1575
+    },
+    "demo.wand:alcohol": {
+     "concept": "demo.wand:alcohol",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.1575,
+       "sign": -1,
+       "steps": [
+        "refines",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.1575
+    },
+    "demo.wand:acid": {
+     "concept": "demo.wand:acid",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.07875,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.192,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.27075
+    },
+    "demo.wand:slime": {
+     "concept": "demo.wand:slime",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.11025,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.096,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.20625
+    },
+    "demo.wand:glue": {
+     "concept": "demo.wand:glue",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.336,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.336
+    },
+    "demo.wand:lava": {
+     "concept": "demo.wand:lava",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.34125,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.048,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.38925
+    },
+    "demo.wand:gunpowder": {
+     "concept": "demo.wand:gunpowder",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.1248,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.1575,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.2823
+    },
+    "demo.wand:cement": {
+     "concept": "demo.wand:cement",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.24,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.24
+    },
+    "demo.wand:gold": {
+     "concept": "demo.wand:gold",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.192,
+       "sign": 1,
+       "steps": [
+        "refines",
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.192
+    },
+    "demo.wand:smoke": {
+     "concept": "demo.wand:smoke",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.18375,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.18375
+    },
+    "demo.wand:swamp": {
+     "concept": "demo.wand:swamp",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.086625,
+       "sign": -1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.0864,
+       "sign": 1,
+       "steps": [
+        "degrade",
+        "degrade",
+        "degrade",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.173025
+    },
+    "demo.wand:wave": {
+     "concept": "demo.wand:wave",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:orbit": {
+     "concept": "demo.wand:orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:true-orbit": {
+     "concept": "demo.wand:true-orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:ping-pong": {
+     "concept": "demo.wand:ping-pong",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:spiral": {
+     "concept": "demo.wand:spiral",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:phase": {
+     "concept": "demo.wand:phase",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:float-arc": {
+     "concept": "demo.wand:float-arc",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:arc-link": {
+     "concept": "demo.wand:arc-link",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:recoil": {
+     "concept": "demo.wand:recoil",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:motion-trigger": {
+     "concept": "demo.wand:motion-trigger",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.mixture:blast": {
+     "concept": "demo.mixture:blast",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.315,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:rumor",
+       "weight": 0.16,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.475
+    },
+    "demo.mixture:scald": {
+     "concept": "demo.mixture:scald",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.24,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.2625,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "bridge",
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.5025
+    },
+    "ogmr.social:attention": {
+     "concept": "ogmr.social:attention",
+     "routes": [
+      {
+       "target": "ogmr.social:attention",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:trust": {
+     "concept": "ogmr.social:trust",
+     "routes": [
+      {
+       "target": "ogmr.social:trust",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:fear": {
+     "concept": "ogmr.social:fear",
+     "routes": [
+      {
+       "target": "ogmr.social:fear",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:rumor": {
+     "concept": "ogmr.social:rumor",
+     "routes": [
+      {
+       "target": "ogmr.social:rumor",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:reputation": {
+     "concept": "ogmr.social:reputation",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:influence": {
+     "concept": "ogmr.social:influence",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:silence": {
+     "concept": "ogmr.social:silence",
+     "routes": [
+      {
+       "target": "ogmr.social:silence",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:amplify": {
+     "concept": "ogmr.social:amplify",
+     "routes": [
+      {
+       "target": "ogmr.social:amplify",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:viral": {
+     "concept": "ogmr.social:viral",
+     "routes": [
+      {
+       "target": "ogmr.social:viral",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:stealth": {
+     "concept": "ogmr.social:stealth",
+     "routes": [
+      {
+       "target": "ogmr.social:stealth",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:faction-bias": {
+     "concept": "ogmr.social:faction-bias",
+     "routes": [
+      {
+       "target": "ogmr.social:faction-bias",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.social:echo": {
+     "concept": "ogmr.social:echo",
+     "routes": [
+      {
+       "target": "ogmr.social:echo",
+       "weight": 1,
+       "sign": 1,
+       "steps": [
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 1
+    },
+    "ogmr.occult:spirit": {
+     "concept": "ogmr.occult:spirit",
+     "routes": [
+      {
+       "target": "ogmr.social:attention",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.3,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "ogmr.occult:corruption": {
+     "concept": "ogmr.occult:corruption",
+     "routes": [
+      {
+       "target": "ogmr.social:fear",
+       "weight": 0.7,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      },
+      {
+       "target": "ogmr.social:trust",
+       "weight": 0.2,
+       "sign": -1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "ogmr.occult:resonance": {
+     "concept": "ogmr.occult:resonance",
+     "routes": [
+      {
+       "target": "ogmr.social:influence",
+       "weight": 0.7,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.7
+    },
+    "ogmr.occult:omen": {
+     "concept": "ogmr.occult:omen",
+     "routes": [
+      {
+       "target": "ogmr.social:rumor",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "ogmr.occult:vitality": {
+     "concept": "ogmr.occult:vitality",
+     "routes": [
+      {
+       "target": "ogmr.social:reputation",
+       "weight": 0.6,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.6
+    },
+    "ogmr.occult:ward-seal": {
+     "concept": "ogmr.occult:ward-seal",
+     "routes": [
+      {
+       "target": "ogmr.social:silence",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "ogmr.occult:conceal": {
+     "concept": "ogmr.occult:conceal",
+     "routes": [
+      {
+       "target": "ogmr.social:stealth",
+       "weight": 0.9,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.9
+    },
+    "ogmr.occult:sympathy": {
+     "concept": "ogmr.occult:sympathy",
+     "routes": [
+      {
+       "target": "ogmr.social:amplify",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "ogmr.occult:fate-tether": {
+     "concept": "ogmr.occult:fate-tether",
+     "routes": [
+      {
+       "target": "ogmr.social:viral",
+       "weight": 0.8,
+       "sign": 1,
+       "steps": [
+        "bridge",
+        "native"
+       ]
+      }
+     ],
+     "efficiency": 0.8
+    },
+    "ogmr.occult:hex-drift": {
+     "concept": "ogmr.occult:hex-drift",
+     "routes": [],
+     "efficiency": 0
     }
    }
   },
@@ -1799,18 +5082,28 @@
      "routes": [],
      "efficiency": 0
     },
-    "ogmr.physical:line": {
-     "concept": "ogmr.physical:line",
+    "ogmr.physical:growth": {
+     "concept": "ogmr.physical:growth",
      "routes": [],
      "efficiency": 0
     },
-    "ogmr.physical:wall": {
-     "concept": "ogmr.physical:wall",
+    "ogmr.physical:sweep": {
+     "concept": "ogmr.physical:sweep",
      "routes": [],
      "efficiency": 0
     },
-    "ogmr.physical:shell": {
-     "concept": "ogmr.physical:shell",
+    "ogmr.physical:dir-radial": {
+     "concept": "ogmr.physical:dir-radial",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:dir-forward": {
+     "concept": "ogmr.physical:dir-forward",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.physical:dir-vortex": {
+     "concept": "ogmr.physical:dir-vortex",
      "routes": [],
      "efficiency": 0
     },
@@ -1864,8 +5157,18 @@
      "routes": [],
      "efficiency": 0
     },
+    "demo.wand:freeze": {
+     "concept": "demo.wand:freeze",
+     "routes": [],
+     "efficiency": 0
+    },
     "demo.wand:poison": {
      "concept": "demo.wand:poison",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:toxic": {
+     "concept": "demo.wand:toxic",
      "routes": [],
      "efficiency": 0
     },
@@ -1874,13 +5177,103 @@
      "routes": [],
      "efficiency": 0
     },
+    "demo.wand:curse": {
+     "concept": "demo.wand:curse",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:charm": {
+     "concept": "demo.wand:charm",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:polymorph": {
+     "concept": "demo.wand:polymorph",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:teleport": {
+     "concept": "demo.wand:teleport",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:shield": {
+     "concept": "demo.wand:shield",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:vision": {
+     "concept": "demo.wand:vision",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:transmute": {
+     "concept": "demo.wand:transmute",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:convert-spell": {
+     "concept": "demo.wand:convert-spell",
+     "routes": [],
+     "efficiency": 0
+    },
     "demo.wand:oil": {
      "concept": "demo.wand:oil",
      "routes": [],
      "efficiency": 0
     },
+    "demo.wand:blood": {
+     "concept": "demo.wand:blood",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:alcohol": {
+     "concept": "demo.wand:alcohol",
+     "routes": [],
+     "efficiency": 0
+    },
     "demo.wand:acid": {
      "concept": "demo.wand:acid",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:slime": {
+     "concept": "demo.wand:slime",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:glue": {
+     "concept": "demo.wand:glue",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:lava": {
+     "concept": "demo.wand:lava",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:gunpowder": {
+     "concept": "demo.wand:gunpowder",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:cement": {
+     "concept": "demo.wand:cement",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:gold": {
+     "concept": "demo.wand:gold",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:smoke": {
+     "concept": "demo.wand:smoke",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:swamp": {
+     "concept": "demo.wand:swamp",
      "routes": [],
      "efficiency": 0
     },
@@ -1894,6 +5287,46 @@
      "routes": [],
      "efficiency": 0
     },
+    "demo.wand:true-orbit": {
+     "concept": "demo.wand:true-orbit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:ping-pong": {
+     "concept": "demo.wand:ping-pong",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:spiral": {
+     "concept": "demo.wand:spiral",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:phase": {
+     "concept": "demo.wand:phase",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:float-arc": {
+     "concept": "demo.wand:float-arc",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:arc-link": {
+     "concept": "demo.wand:arc-link",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:recoil": {
+     "concept": "demo.wand:recoil",
+     "routes": [],
+     "efficiency": 0
+    },
+    "demo.wand:motion-trigger": {
+     "concept": "demo.wand:motion-trigger",
+     "routes": [],
+     "efficiency": 0
+    },
     "demo.mixture:blast": {
      "concept": "demo.mixture:blast",
      "routes": [],
@@ -1901,6 +5334,116 @@
     },
     "demo.mixture:scald": {
      "concept": "demo.mixture:scald",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:attention": {
+     "concept": "ogmr.social:attention",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:trust": {
+     "concept": "ogmr.social:trust",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:fear": {
+     "concept": "ogmr.social:fear",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:rumor": {
+     "concept": "ogmr.social:rumor",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:reputation": {
+     "concept": "ogmr.social:reputation",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:influence": {
+     "concept": "ogmr.social:influence",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:silence": {
+     "concept": "ogmr.social:silence",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:amplify": {
+     "concept": "ogmr.social:amplify",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:viral": {
+     "concept": "ogmr.social:viral",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:stealth": {
+     "concept": "ogmr.social:stealth",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:faction-bias": {
+     "concept": "ogmr.social:faction-bias",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.social:echo": {
+     "concept": "ogmr.social:echo",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:spirit": {
+     "concept": "ogmr.occult:spirit",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:corruption": {
+     "concept": "ogmr.occult:corruption",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:resonance": {
+     "concept": "ogmr.occult:resonance",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:omen": {
+     "concept": "ogmr.occult:omen",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:vitality": {
+     "concept": "ogmr.occult:vitality",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:ward-seal": {
+     "concept": "ogmr.occult:ward-seal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:conceal": {
+     "concept": "ogmr.occult:conceal",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:sympathy": {
+     "concept": "ogmr.occult:sympathy",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:fate-tether": {
+     "concept": "ogmr.occult:fate-tether",
+     "routes": [],
+     "efficiency": 0
+    },
+    "ogmr.occult:hex-drift": {
+     "concept": "ogmr.occult:hex-drift",
      "routes": [],
      "efficiency": 0
     }
@@ -1924,6 +5467,10 @@
     },
     "ogmr.physical:cohesion": null,
     "ogmr.physical:radiance": null,
+    "ogmr.physical:solid": null,
+    "ogmr.physical:liquid": null,
+    "ogmr.physical:granular": null,
+    "ogmr.physical:creature": null,
     "demo.frostfire:burn": null,
     "demo.frostfire:frost": null,
     "demo.frostfire:vigor": null,
@@ -1939,8 +5486,30 @@
     },
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
+    "demo.wand:freeze": null,
     "demo.wand:poison": null,
+    "demo.wand:toxic": null,
     "demo.wand:healing": null,
+    "demo.wand:curse": null,
+    "demo.wand:charm": null,
+    "demo.wand:polymorph": null,
+    "demo.wand:teleport": null,
+    "demo.wand:shield": null,
+    "demo.wand:vision": null,
+    "demo.wand:transmute": null,
+    "demo.wand:convert-spell": null,
+    "demo.wand:oil": null,
+    "demo.wand:blood": null,
+    "demo.wand:alcohol": null,
+    "demo.wand:acid": null,
+    "demo.wand:slime": null,
+    "demo.wand:glue": null,
+    "demo.wand:lava": null,
+    "demo.wand:gunpowder": null,
+    "demo.wand:cement": null,
+    "demo.wand:gold": null,
+    "demo.wand:smoke": null,
+    "demo.wand:swamp": null,
     "demo.mixture:blast": {
      "terms": [
       {
@@ -1949,7 +5518,18 @@
       }
      ]
     },
-    "demo.mixture:scald": null
+    "demo.mixture:scald": null,
+    "ogmr.social:attention": null,
+    "ogmr.social:trust": null,
+    "ogmr.social:fear": null,
+    "ogmr.social:rumor": null,
+    "ogmr.social:reputation": null,
+    "ogmr.social:influence": null,
+    "ogmr.occult:spirit": null,
+    "ogmr.occult:corruption": null,
+    "ogmr.occult:resonance": null,
+    "ogmr.occult:omen": null,
+    "ogmr.occult:vitality": null
    }
   },
   {
@@ -1968,6 +5548,10 @@
     "ogmr.physical:kinetic": null,
     "ogmr.physical:cohesion": null,
     "ogmr.physical:radiance": null,
+    "ogmr.physical:solid": null,
+    "ogmr.physical:liquid": null,
+    "ogmr.physical:granular": null,
+    "ogmr.physical:creature": null,
     "demo.frostfire:burn": {
      "terms": [
       {
@@ -1997,8 +5581,37 @@
     "demo.voxel:force": null,
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
+    "demo.wand:freeze": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": -1
+      }
+     ]
+    },
     "demo.wand:poison": null,
+    "demo.wand:toxic": null,
     "demo.wand:healing": null,
+    "demo.wand:curse": null,
+    "demo.wand:charm": null,
+    "demo.wand:polymorph": null,
+    "demo.wand:teleport": null,
+    "demo.wand:shield": null,
+    "demo.wand:vision": null,
+    "demo.wand:transmute": null,
+    "demo.wand:convert-spell": null,
+    "demo.wand:oil": null,
+    "demo.wand:blood": null,
+    "demo.wand:alcohol": null,
+    "demo.wand:acid": null,
+    "demo.wand:slime": null,
+    "demo.wand:glue": null,
+    "demo.wand:lava": null,
+    "demo.wand:gunpowder": null,
+    "demo.wand:cement": null,
+    "demo.wand:gold": null,
+    "demo.wand:smoke": null,
+    "demo.wand:swamp": null,
     "demo.mixture:blast": {
      "terms": [
       {
@@ -2014,7 +5627,46 @@
        "factor": 1
       }
      ]
-    }
+    },
+    "ogmr.social:attention": null,
+    "ogmr.social:trust": null,
+    "ogmr.social:fear": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": -0.00666666666667
+      }
+     ]
+    },
+    "ogmr.social:rumor": null,
+    "ogmr.social:reputation": null,
+    "ogmr.social:influence": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 0.00333333333333
+      }
+     ]
+    },
+    "ogmr.occult:spirit": null,
+    "ogmr.occult:corruption": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": -0.0125
+      }
+     ]
+    },
+    "ogmr.occult:resonance": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 0.02
+      }
+     ]
+    },
+    "ogmr.occult:omen": null,
+    "ogmr.occult:vitality": null
    }
   },
   {
@@ -2041,6 +5693,10 @@
     },
     "ogmr.physical:cohesion": null,
     "ogmr.physical:radiance": null,
+    "ogmr.physical:solid": null,
+    "ogmr.physical:liquid": null,
+    "ogmr.physical:granular": null,
+    "ogmr.physical:creature": null,
     "demo.frostfire:burn": {
      "terms": [
       {
@@ -2077,8 +5733,37 @@
     },
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
+    "demo.wand:freeze": {
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": -100
+      }
+     ]
+    },
     "demo.wand:poison": null,
+    "demo.wand:toxic": null,
     "demo.wand:healing": null,
+    "demo.wand:curse": null,
+    "demo.wand:charm": null,
+    "demo.wand:polymorph": null,
+    "demo.wand:teleport": null,
+    "demo.wand:shield": null,
+    "demo.wand:vision": null,
+    "demo.wand:transmute": null,
+    "demo.wand:convert-spell": null,
+    "demo.wand:oil": null,
+    "demo.wand:blood": null,
+    "demo.wand:alcohol": null,
+    "demo.wand:acid": null,
+    "demo.wand:slime": null,
+    "demo.wand:glue": null,
+    "demo.wand:lava": null,
+    "demo.wand:gunpowder": null,
+    "demo.wand:cement": null,
+    "demo.wand:gold": null,
+    "demo.wand:smoke": null,
+    "demo.wand:swamp": null,
     "demo.mixture:blast": {
      "terms": [
       {
@@ -2098,7 +5783,46 @@
        "factor": 100
       }
      ]
-    }
+    },
+    "ogmr.social:attention": null,
+    "ogmr.social:trust": null,
+    "ogmr.social:fear": {
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": -0.666666666667
+      }
+     ]
+    },
+    "ogmr.social:rumor": null,
+    "ogmr.social:reputation": null,
+    "ogmr.social:influence": {
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": 0.333333333333
+      }
+     ]
+    },
+    "ogmr.occult:spirit": null,
+    "ogmr.occult:corruption": {
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": -1.25
+      }
+     ]
+    },
+    "ogmr.occult:resonance": {
+     "terms": [
+      {
+       "target": "demo.frostfire:burn",
+       "factor": 2
+      }
+     ]
+    },
+    "ogmr.occult:omen": null,
+    "ogmr.occult:vitality": null
    }
   },
   {
@@ -2125,6 +5849,10 @@
     },
     "ogmr.physical:cohesion": null,
     "ogmr.physical:radiance": null,
+    "ogmr.physical:solid": null,
+    "ogmr.physical:liquid": null,
+    "ogmr.physical:granular": null,
+    "ogmr.physical:creature": null,
     "demo.frostfire:burn": {
      "terms": [
       {
@@ -2161,8 +5889,37 @@
     },
     "demo.voxel:breakage": null,
     "demo.wand:electricity": null,
+    "demo.wand:freeze": {
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": -1
+      }
+     ]
+    },
     "demo.wand:poison": null,
+    "demo.wand:toxic": null,
     "demo.wand:healing": null,
+    "demo.wand:curse": null,
+    "demo.wand:charm": null,
+    "demo.wand:polymorph": null,
+    "demo.wand:teleport": null,
+    "demo.wand:shield": null,
+    "demo.wand:vision": null,
+    "demo.wand:transmute": null,
+    "demo.wand:convert-spell": null,
+    "demo.wand:oil": null,
+    "demo.wand:blood": null,
+    "demo.wand:alcohol": null,
+    "demo.wand:acid": null,
+    "demo.wand:slime": null,
+    "demo.wand:glue": null,
+    "demo.wand:lava": null,
+    "demo.wand:gunpowder": null,
+    "demo.wand:cement": null,
+    "demo.wand:gold": null,
+    "demo.wand:smoke": null,
+    "demo.wand:swamp": null,
     "demo.mixture:blast": {
      "terms": [
       {
@@ -2182,7 +5939,46 @@
        "factor": 1
       }
      ]
-    }
+    },
+    "ogmr.social:attention": null,
+    "ogmr.social:trust": null,
+    "ogmr.social:fear": {
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": -0.00666666666667
+      }
+     ]
+    },
+    "ogmr.social:rumor": null,
+    "ogmr.social:reputation": null,
+    "ogmr.social:influence": {
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": 0.00333333333333
+      }
+     ]
+    },
+    "ogmr.occult:spirit": null,
+    "ogmr.occult:corruption": {
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": -0.0125
+      }
+     ]
+    },
+    "ogmr.occult:resonance": {
+     "terms": [
+      {
+       "target": "demo.voxel:thermal",
+       "factor": 0.02
+      }
+     ]
+    },
+    "ogmr.occult:omen": null,
+    "ogmr.occult:vitality": null
    }
   },
   {
@@ -2201,6 +5997,10 @@
      ]
     },
     "ogmr.physical:radiance": null,
+    "ogmr.physical:solid": null,
+    "ogmr.physical:liquid": null,
+    "ogmr.physical:granular": null,
+    "ogmr.physical:creature": null,
     "demo.frostfire:burn": null,
     "demo.frostfire:frost": null,
     "demo.frostfire:vigor": null,
@@ -2216,14 +6016,75 @@
      ]
     },
     "demo.wand:electricity": null,
+    "demo.wand:freeze": null,
     "demo.wand:poison": null,
+    "demo.wand:toxic": null,
     "demo.wand:healing": null,
+    "demo.wand:curse": null,
+    "demo.wand:charm": null,
+    "demo.wand:polymorph": null,
+    "demo.wand:teleport": null,
+    "demo.wand:shield": null,
+    "demo.wand:vision": null,
+    "demo.wand:transmute": null,
+    "demo.wand:convert-spell": null,
+    "demo.wand:oil": null,
+    "demo.wand:blood": null,
+    "demo.wand:alcohol": null,
+    "demo.wand:acid": null,
+    "demo.wand:slime": null,
+    "demo.wand:glue": null,
+    "demo.wand:lava": null,
+    "demo.wand:gunpowder": null,
+    "demo.wand:cement": null,
+    "demo.wand:gold": null,
+    "demo.wand:smoke": null,
+    "demo.wand:swamp": null,
     "demo.mixture:blast": null,
     "demo.mixture:scald": {
      "terms": [
       {
        "target": "ogmr.physical:cohesion",
        "factor": -2
+      }
+     ]
+    },
+    "ogmr.social:attention": null,
+    "ogmr.social:trust": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": 0.01
+      }
+     ]
+    },
+    "ogmr.social:fear": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": -0.0133333333333
+      }
+     ]
+    },
+    "ogmr.social:rumor": null,
+    "ogmr.social:reputation": null,
+    "ogmr.social:influence": null,
+    "ogmr.occult:spirit": null,
+    "ogmr.occult:corruption": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": -0.025
+      }
+     ]
+    },
+    "ogmr.occult:resonance": null,
+    "ogmr.occult:omen": null,
+    "ogmr.occult:vitality": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": 0.0333333333333
       }
      ]
     }
@@ -2261,6 +6122,10 @@
      ]
     },
     "ogmr.physical:radiance": null,
+    "ogmr.physical:solid": null,
+    "ogmr.physical:liquid": null,
+    "ogmr.physical:granular": null,
+    "ogmr.physical:creature": null,
     "demo.frostfire:burn": {
      "terms": [
       {
@@ -2304,8 +6169,37 @@
      ]
     },
     "demo.wand:electricity": null,
+    "demo.wand:freeze": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": -1
+      }
+     ]
+    },
     "demo.wand:poison": null,
+    "demo.wand:toxic": null,
     "demo.wand:healing": null,
+    "demo.wand:curse": null,
+    "demo.wand:charm": null,
+    "demo.wand:polymorph": null,
+    "demo.wand:teleport": null,
+    "demo.wand:shield": null,
+    "demo.wand:vision": null,
+    "demo.wand:transmute": null,
+    "demo.wand:convert-spell": null,
+    "demo.wand:oil": null,
+    "demo.wand:blood": null,
+    "demo.wand:alcohol": null,
+    "demo.wand:acid": null,
+    "demo.wand:slime": null,
+    "demo.wand:glue": null,
+    "demo.wand:lava": null,
+    "demo.wand:gunpowder": null,
+    "demo.wand:cement": null,
+    "demo.wand:gold": null,
+    "demo.wand:smoke": null,
+    "demo.wand:swamp": null,
     "demo.mixture:blast": {
      "terms": [
       {
@@ -2329,6 +6223,545 @@
        "factor": 0.5
       }
      ]
+    },
+    "ogmr.social:attention": null,
+    "ogmr.social:trust": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": 0.01
+      }
+     ]
+    },
+    "ogmr.social:fear": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": -0.01
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "factor": -0.00166666666667
+      }
+     ]
+    },
+    "ogmr.social:rumor": null,
+    "ogmr.social:reputation": null,
+    "ogmr.social:influence": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 0.00333333333333
+      }
+     ]
+    },
+    "ogmr.occult:spirit": null,
+    "ogmr.occult:corruption": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": -0.01875
+      },
+      {
+       "target": "ogmr.physical:heat",
+       "factor": -0.003125
+      }
+     ]
+    },
+    "ogmr.occult:resonance": {
+     "terms": [
+      {
+       "target": "ogmr.physical:heat",
+       "factor": 0.02
+      }
+     ]
+    },
+    "ogmr.occult:omen": null,
+    "ogmr.occult:vitality": {
+     "terms": [
+      {
+       "target": "ogmr.physical:cohesion",
+       "factor": 0.0333333333333
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "scopes": [
+  {
+   "world": "root",
+   "scopes": [
+    "ogmr.physical:sphere",
+    "ogmr.physical:cone",
+    "ogmr.physical:line",
+    "ogmr.physical:wall",
+    "ogmr.physical:shell",
+    "ogmr.physical:ballistic"
+   ],
+   "resolved": {
+    "ogmr.physical:sphere": {
+     "concept": "ogmr.physical:sphere",
+     "target": "ogmr.physical:sphere",
+     "mode": "native"
+    },
+    "ogmr.physical:cone": {
+     "concept": "ogmr.physical:cone",
+     "target": "ogmr.physical:cone",
+     "mode": "native"
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "target": "ogmr.physical:line",
+     "mode": "native"
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "target": "ogmr.physical:wall",
+     "mode": "native"
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
+     "target": "ogmr.physical:shell",
+     "mode": "native"
+    },
+    "ogmr.physical:ballistic": {
+     "concept": "ogmr.physical:ballistic",
+     "target": "ogmr.physical:ballistic",
+     "mode": "native"
+    },
+    "demo.voxel:volume": {
+     "concept": "demo.voxel:volume",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "demo.voxel:throw": {
+     "concept": "demo.voxel:throw",
+     "target": "ogmr.physical:ballistic",
+     "mode": "bridge"
+    },
+    "ogmr.social:direct": {
+     "concept": "ogmr.social:direct",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:hops": {
+     "concept": "ogmr.social:hops",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:faction": {
+     "concept": "ogmr.social:faction",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:broadcast": {
+     "concept": "ogmr.social:broadcast",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:rumor-spread": {
+     "concept": "ogmr.social:rumor-spread",
+     "target": "ogmr.physical:ballistic",
+     "mode": "bridge"
+    },
+    "ogmr.occult:true-name": {
+     "concept": "ogmr.occult:true-name",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.occult:bloodline": {
+     "concept": "ogmr.occult:bloodline",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.occult:covenant": {
+     "concept": "ogmr.occult:covenant",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.occult:ritual-thread": {
+     "concept": "ogmr.occult:ritual-thread",
+     "target": "ogmr.physical:ballistic",
+     "mode": "bridge"
+    }
+   }
+  },
+  {
+   "world": "reference",
+   "scopes": [
+    "ogmr.physical:sphere",
+    "ogmr.physical:cone",
+    "ogmr.physical:ballistic"
+   ],
+   "resolved": {
+    "ogmr.physical:sphere": {
+     "concept": "ogmr.physical:sphere",
+     "target": "ogmr.physical:sphere",
+     "mode": "native"
+    },
+    "ogmr.physical:cone": {
+     "concept": "ogmr.physical:cone",
+     "target": "ogmr.physical:cone",
+     "mode": "native"
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "target": "ogmr.physical:sphere",
+     "mode": "refines"
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "target": "ogmr.physical:sphere",
+     "mode": "refines"
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
+     "target": "ogmr.physical:sphere",
+     "mode": "refines"
+    },
+    "ogmr.physical:ballistic": {
+     "concept": "ogmr.physical:ballistic",
+     "target": "ogmr.physical:ballistic",
+     "mode": "native"
+    },
+    "demo.voxel:volume": {
+     "concept": "demo.voxel:volume",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "demo.voxel:throw": {
+     "concept": "demo.voxel:throw",
+     "target": "ogmr.physical:ballistic",
+     "mode": "bridge"
+    },
+    "ogmr.social:direct": {
+     "concept": "ogmr.social:direct",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:hops": {
+     "concept": "ogmr.social:hops",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:faction": {
+     "concept": "ogmr.social:faction",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:broadcast": {
+     "concept": "ogmr.social:broadcast",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:rumor-spread": {
+     "concept": "ogmr.social:rumor-spread",
+     "target": "ogmr.physical:ballistic",
+     "mode": "bridge"
+    },
+    "ogmr.occult:true-name": {
+     "concept": "ogmr.occult:true-name",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.occult:bloodline": {
+     "concept": "ogmr.occult:bloodline",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.occult:covenant": {
+     "concept": "ogmr.occult:covenant",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.occult:ritual-thread": {
+     "concept": "ogmr.occult:ritual-thread",
+     "target": "ogmr.physical:ballistic",
+     "mode": "bridge"
+    }
+   }
+  },
+  {
+   "world": "frostfire",
+   "scopes": [
+    "ogmr.physical:sphere",
+    "ogmr.physical:cone",
+    "ogmr.physical:ballistic"
+   ],
+   "resolved": {
+    "ogmr.physical:sphere": {
+     "concept": "ogmr.physical:sphere",
+     "target": "ogmr.physical:sphere",
+     "mode": "native"
+    },
+    "ogmr.physical:cone": {
+     "concept": "ogmr.physical:cone",
+     "target": "ogmr.physical:cone",
+     "mode": "native"
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "target": "ogmr.physical:sphere",
+     "mode": "refines"
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "target": "ogmr.physical:sphere",
+     "mode": "refines"
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
+     "target": "ogmr.physical:sphere",
+     "mode": "refines"
+    },
+    "ogmr.physical:ballistic": {
+     "concept": "ogmr.physical:ballistic",
+     "target": "ogmr.physical:ballistic",
+     "mode": "native"
+    },
+    "demo.voxel:volume": {
+     "concept": "demo.voxel:volume",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "demo.voxel:throw": {
+     "concept": "demo.voxel:throw",
+     "target": "ogmr.physical:ballistic",
+     "mode": "bridge"
+    },
+    "ogmr.social:direct": {
+     "concept": "ogmr.social:direct",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:hops": {
+     "concept": "ogmr.social:hops",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:faction": {
+     "concept": "ogmr.social:faction",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:broadcast": {
+     "concept": "ogmr.social:broadcast",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.social:rumor-spread": {
+     "concept": "ogmr.social:rumor-spread",
+     "target": "ogmr.physical:ballistic",
+     "mode": "bridge"
+    },
+    "ogmr.occult:true-name": {
+     "concept": "ogmr.occult:true-name",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.occult:bloodline": {
+     "concept": "ogmr.occult:bloodline",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.occult:covenant": {
+     "concept": "ogmr.occult:covenant",
+     "target": "ogmr.physical:sphere",
+     "mode": "bridge"
+    },
+    "ogmr.occult:ritual-thread": {
+     "concept": "ogmr.occult:ritual-thread",
+     "target": "ogmr.physical:ballistic",
+     "mode": "bridge"
+    }
+   }
+  },
+  {
+   "world": "social-0d",
+   "scopes": [
+    "ogmr.social:direct",
+    "ogmr.social:hops",
+    "ogmr.social:faction",
+    "ogmr.social:broadcast",
+    "ogmr.social:rumor-spread"
+   ],
+   "resolved": {
+    "ogmr.physical:sphere": {
+     "concept": "ogmr.physical:sphere",
+     "target": "ogmr.social:hops",
+     "mode": "bridge"
+    },
+    "ogmr.physical:cone": {
+     "concept": "ogmr.physical:cone",
+     "target": "ogmr.social:faction",
+     "mode": "bridge"
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "target": "ogmr.social:hops",
+     "mode": "bridge"
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "target": "ogmr.social:hops",
+     "mode": "bridge"
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
+     "target": "ogmr.social:hops",
+     "mode": "bridge"
+    },
+    "ogmr.physical:ballistic": {
+     "concept": "ogmr.physical:ballistic",
+     "target": "ogmr.social:rumor-spread",
+     "mode": "bridge"
+    },
+    "demo.voxel:volume": {
+     "concept": "demo.voxel:volume",
+     "target": "ogmr.social:hops",
+     "mode": "bridge"
+    },
+    "demo.voxel:throw": {
+     "concept": "demo.voxel:throw",
+     "target": "ogmr.social:rumor-spread",
+     "mode": "bridge"
+    },
+    "ogmr.social:direct": {
+     "concept": "ogmr.social:direct",
+     "target": "ogmr.social:direct",
+     "mode": "native"
+    },
+    "ogmr.social:hops": {
+     "concept": "ogmr.social:hops",
+     "target": "ogmr.social:hops",
+     "mode": "native"
+    },
+    "ogmr.social:faction": {
+     "concept": "ogmr.social:faction",
+     "target": "ogmr.social:faction",
+     "mode": "native"
+    },
+    "ogmr.social:broadcast": {
+     "concept": "ogmr.social:broadcast",
+     "target": "ogmr.social:broadcast",
+     "mode": "native"
+    },
+    "ogmr.social:rumor-spread": {
+     "concept": "ogmr.social:rumor-spread",
+     "target": "ogmr.social:rumor-spread",
+     "mode": "native"
+    },
+    "ogmr.occult:true-name": {
+     "concept": "ogmr.occult:true-name",
+     "target": "ogmr.social:direct",
+     "mode": "bridge"
+    },
+    "ogmr.occult:bloodline": {
+     "concept": "ogmr.occult:bloodline",
+     "target": "ogmr.social:hops",
+     "mode": "bridge"
+    },
+    "ogmr.occult:covenant": {
+     "concept": "ogmr.occult:covenant",
+     "target": "ogmr.social:faction",
+     "mode": "bridge"
+    },
+    "ogmr.occult:ritual-thread": {
+     "concept": "ogmr.occult:ritual-thread",
+     "target": "ogmr.social:rumor-spread",
+     "mode": "bridge"
+    }
+   }
+  },
+  {
+   "world": "nothing",
+   "scopes": [],
+   "resolved": {
+    "ogmr.physical:sphere": {
+     "concept": "ogmr.physical:sphere",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.physical:cone": {
+     "concept": "ogmr.physical:cone",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.physical:line": {
+     "concept": "ogmr.physical:line",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.physical:wall": {
+     "concept": "ogmr.physical:wall",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.physical:shell": {
+     "concept": "ogmr.physical:shell",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.physical:ballistic": {
+     "concept": "ogmr.physical:ballistic",
+     "target": null,
+     "mode": "default"
+    },
+    "demo.voxel:volume": {
+     "concept": "demo.voxel:volume",
+     "target": null,
+     "mode": "default"
+    },
+    "demo.voxel:throw": {
+     "concept": "demo.voxel:throw",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.social:direct": {
+     "concept": "ogmr.social:direct",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.social:hops": {
+     "concept": "ogmr.social:hops",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.social:faction": {
+     "concept": "ogmr.social:faction",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.social:broadcast": {
+     "concept": "ogmr.social:broadcast",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.social:rumor-spread": {
+     "concept": "ogmr.social:rumor-spread",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.occult:true-name": {
+     "concept": "ogmr.occult:true-name",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.occult:bloodline": {
+     "concept": "ogmr.occult:bloodline",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.occult:covenant": {
+     "concept": "ogmr.occult:covenant",
+     "target": null,
+     "mode": "default"
+    },
+    "ogmr.occult:ritual-thread": {
+     "concept": "ogmr.occult:ritual-thread",
+     "target": null,
+     "mode": "default"
     }
    }
   }

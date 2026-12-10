@@ -2,49 +2,173 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>OGMR viewer</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OGMR 0.8 — Interactive Sandbox & Blueprint Studio</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <strong>OGMR viewer</strong>
-    <label>Example <select id="entry"></select></label>
-    <label>World <select id="world"></select></label>
-    <label>Aim <select id="aim"><option value="">as the example says</option></select></label>
-    <form id="cardsForm"><input id="cards" list="cardList" placeholder="or type cards: spark-trigger bomb" size="34"><button>Cast cards</button></form>
-    <datalist id="cardList"></datalist>
-    <a href="/overview">Overview of every example ▸</a>
-  </header>
-  <main>
-    <section class="stage">
-      <canvas id="view" width="960" height="560"></canvas>
-      <div class="timeline">
-        <button id="play" title="Play / pause (space)">▶</button>
-        <input id="scrub" type="range" min="0" max="0" value="0" step="1">
-        <span id="clock">0.00 s</span>
-        <select id="speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
-        <button id="stripBtn" title="Six moments side by side">Film strip</button>
+  <div class="studio">
+    <!-- Compact Top Studio Bar -->
+    <header class="topbar">
+      <div class="brand">OGMR 0.8</div>
+      <div class="world-tabs" id="world-tabs"></div>
+      <div class="top-sep"></div>
+      <div class="preset-nav">
+        <button id="btn-prev-preset" class="btn-sm" title="Previous preset ([)">◂</button>
+        <button id="btn-presets" class="btn-accent btn-sm" title="Browse all presets & Noita wand builder"><span id="preset-name">firebolt</span> <span id="preset-count" style="opacity:.6"></span> ▾</button>
+        <button id="btn-next-preset" class="btn-sm" title="Next preset (])">▸</button>
       </div>
-      <canvas id="strip" width="960" height="0"></canvas>
-      <div id="legend" class="legend"></div>
-    </section>
-    <aside>
-      <h2 id="title">…</h2>
-      <p id="what" class="muted"></p>
-      <p id="cardsLine"></p>
-      <div id="badges" class="badges"></div>
-      <h3>Where the energy is <span class="muted" id="energyAt"></span></h3>
-      <canvas id="energy" width="360" height="34"></canvas>
-      <table id="energyTable" class="num"></table>
-      <h3>Events</h3>
-      <ol id="events" class="events"></ol>
-      <h3>The magic as a graph <span class="muted">filled: reached · ring: acting · bright: energy carried</span></h3>
-      <div class="graph"><svg id="graph"></svg></div>
-      <h3>The magic (canonical)</h3>
-      <pre id="tree" class="tree"></pre>
-    </aside>
-  </main>
+      <a href="/overview" class="btn-sm top-link">Overview ↗</a>
+
+      <div class="top-right">
+        <div class="budget-pill" title="Flux budget spent on each live cast">
+          <span>Flux</span>
+          <input id="budget-slider" type="range" min="20" max="1000" step="10" value="300">
+          <span class="budget-val" id="budget-val">300</span>
+        </div>
+        <button id="btn-pause" class="btn-sm" title="Pause / Resume live simulation">⏸</button>
+        <button id="btn-step" class="btn-sm" title="Step 1 tick (1/30 s)">Step</button>
+        <select id="speed-select" title="Simulation time scale" class="btn-sm">
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.5">1.5×</option>
+        </select>
+        <button id="btn-reset" class="btn-sm" title="Reset world state">↺</button>
+        <button id="btn-cast" class="btn-primary btn-sm" title="Cast current Blueprint Magic into live world (Space)">⚡ Cast</button>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace: Left Live Game World | Right Blueprint Node Editor -->
+    <main class="workspace">
+      <section class="world-pane" id="world-pane">
+        <div class="world-stage" id="world-stage">
+          <canvas id="world-canvas"></canvas>
+          <div class="world-hud-top">
+            <div class="hud-chip" id="hud-status">t = 0.00s · LIVE</div>
+            <div class="hud-chip hud-hint" id="hud-hint">WASD move · Click aim &amp; cast · Shift+Click spawn</div>
+          </div>
+          <div class="hud-tooltip" id="hud-tooltip"></div>
+        </div>
+
+        <div class="world-key" id="world-key"></div>
+
+        <div class="world-actions" id="world-actions">
+          <span class="label">Actions:</span>
+        </div>
+
+        <div class="world-tabs-panel">
+          <div class="subtab-bar">
+            <button class="subtab active" data-subtab="metrics">Metrics &amp; Flux</button>
+            <button class="subtab" data-subtab="plan">Binding Plan</button>
+            <button class="subtab" data-subtab="events">Events</button>
+            <span id="hud-imbalance" style="margin-left:auto;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums"></span>
+          </div>
+          <div class="subtab-body" id="subtab-metrics">
+            <div class="flux-bar" id="flux-bar"></div>
+            <div class="flux-legend" id="flux-legend"></div>
+            <div class="metrics-grid" id="metrics-grid"></div>
+          </div>
+          <div class="subtab-body" id="subtab-plan" style="display:none">
+            <div class="plan-list" id="plan-list"></div>
+          </div>
+          <div class="subtab-body" id="subtab-events" style="display:none">
+            <div id="event-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <div class="splitter" id="splitter" title="Drag to resize panes"></div>
+
+      <section class="bp-pane" id="bp-pane">
+        <div class="bp-toolbar">
+          <div class="layer-switch">
+            <button class="layer-btn" id="mode-magic" title="Edit unbounded Magic orchestration graph">Magic</button>
+            <button class="layer-btn active" id="mode-spell" title="Edit single-stage atomic Spell (≤1 driver + ≤4 leaves)">Spell DAG</button>
+          </div>
+          <div class="def-pills" id="def-pills"></div>
+          <select id="def-lexicon" title="SpellDef lexicon" class="btn-sm"></select>
+          <div style="margin-left:auto;display:flex;gap:3px">
+            <button id="btn-undo" class="btn-sm" title="Undo (Ctrl+Z)">↶</button>
+            <button id="btn-autolayout" class="btn-sm" title="Auto-arrange nodes">Layout</button>
+            <button id="btn-fit" class="btn-sm" title="Fit graph to view">Fit</button>
+            <button id="btn-canonicalize" class="btn-sm btn-accent" title="Canonicalize & deduplicate identical SpellDefs">Canon</button>
+            <button id="btn-json" class="btn-sm" title="Edit / Import / Export raw ogmr/0.8 JSON">JSON</button>
+            <button id="btn-toggle-insp" class="btn-sm" title="Toggle Inspector sidebar">Insp ▸</button>
+          </div>
+        </div>
+
+        <div class="bp-addbar" id="bp-addbar"></div>
+
+        <div class="bp-body">
+          <div class="bp-viewport" id="bp-viewport">
+            <div class="bp-world" id="bp-world">
+              <svg class="bp-wires" id="bp-wires" viewBox="-4000 -4000 8000 8000"></svg>
+              <div id="bp-nodes"></div>
+            </div>
+            <div class="bp-canvas-hint">Drag pin → pin · Right-click add node · Drag bg pan · Wheel zoom · [ / ] prev/next preset</div>
+          </div>
+
+          <aside class="bp-inspector" id="bp-inspector"></aside>
+
+          <div class="json-drawer" id="json-drawer">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <strong>Raw <code>ogmr/0.8</code> Magic JSON</strong>
+              <div style="display:flex;gap:6px">
+                <button id="btn-json-apply" class="btn-primary btn-sm">Apply to Blueprint</button>
+                <button id="btn-json-copy" class="btn-sm">Copy</button>
+                <button id="btn-json-close" class="btn-sm">Close</button>
+              </div>
+            </div>
+            <div id="json-error" style="color:#fda4af;font-size:11px"></div>
+            <textarea id="json-text" spellcheck="false"></textarea>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="ctx-menu" id="ctx-menu"></div>
+
+  <!-- Ultra-Compact High-Density Preset Browser & Noita Wand Deck Builder -->
+  <div class="modal-backdrop" id="preset-modal">
+    <div class="modal modal-compact">
+      <div class="modal-head">
+        <h3>Preset Library &amp; Noita Arsenal</h3>
+        <div class="modal-mode-switch" id="modal-mode-switch" title="Choose whether clicking a preset opens a new Magic, inserts into your active Magic Graph, or loads a single Spell into the active SpellDef">
+          <button class="mm-btn active" data-mm="replace">Open Graph</button>
+          <button class="mm-btn mm-add" data-mm="append">+ Add to Graph</button>
+          <button class="mm-btn mm-def" data-mm="replace-def" id="mm-replace-def">⇄ Into Def #0</button>
+        </div>
+        <span class="cov-badge" id="noita-cov-badge"></span>
+        <button id="btn-blank-phys" class="btn-sm">+ Physical</button>
+        <button id="btn-blank-social" class="btn-sm">+ Social 0D</button>
+        <button id="btn-blank-occult" class="btn-sm">+ Occult 0D</button>
+        <button id="btn-modal-close" class="btn-sm" style="margin-left:auto">✕</button>
+      </div>
+      <div class="modal-tools">
+        <div class="search-row">
+          <input id="preset-search" placeholder="Filter ~485 presets by name, Noita spell, mechanic, or lexicon (spark, cross, nuke, larpa, touch, myriad, homing...)" autocomplete="off">
+          <span class="mode-hint" id="modal-mode-hint"></span>
+          <span class="match-count" id="preset-match-count"></span>
+        </div>
+        <div class="cat-pills" id="cat-pills"></div>
+      </div>
+      <div class="preset-list dense-grid" id="preset-list"></div>
+      <div class="preset-preview" id="preset-preview"></div>
+      <div class="wand-builder">
+        <div class="wand-row">
+          <button id="btn-toggle-cards" class="btn-sm" title="Pick from 105 Noita deck cards">Deck Cards ▾</button>
+          <input id="wand-input" placeholder="Wand deck: e.g. spark-trigger, divide-4, bounce, explosive-bounce, fireball">
+          <button id="btn-clear-wand" class="btn-sm">Clear</button>
+          <button id="btn-append-wand" class="btn-ok btn-sm" title="Compile cards and insert into current Magic Graph">+ Append to Graph</button>
+          <button id="btn-compile-wand" class="btn-accent btn-sm">Compile → Blueprint</button>
+        </div>
+        <div class="card-palette" id="card-palette" style="display:none"></div>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>

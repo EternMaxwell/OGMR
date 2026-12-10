@@ -10,7 +10,7 @@ import { runSafely } from './helpers.ts';
 
 const reg = makeRegistry();
 
-describe('a trained codec (PCA + autoencoder) on top of the tensor codec', () => {
+describe('a trained codec (PCA + autoencoder) on top of the 0013 Flow-DAG tensor codec', () => {
   const { model, report } = trainAndMeasure({ train: 300, heldOut: 60, fit: { components: 24, epochs: 60 }, blendPairs: 0, steps: 0, randomRuns: 0 });
 
   it('learns: the reconstruction loss falls and held-out structure mostly survives an 8-d latent', () => {
@@ -29,7 +29,7 @@ describe('a trained codec (PCA + autoencoder) on top of the tensor codec', () =>
     assert.deepEqual(validateMagic(toMagic(model, [NaN, Infinity, -Infinity, 0, 0, 0, 0, 0]), reg), []);
   });
 
-  it('decoded latents and latent blends run safely on all six worlds', () => {
+  it('decoded latents and latent blends run safely on all 8 worlds (6 spatial + 2 0D)', () => {
     const held = randomSpells(6, 31);
     const [za, zb] = [held[0]!, held[1]!].map((s) => Array.from(encode(model, tensor.encode(s, 'demo.wand'))));
     for (const t of [0, 0.25, 0.5, 0.75, 1]) {

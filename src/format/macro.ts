@@ -1,42 +1,37 @@
 /**
- * Lexicon macros (R8): named, parameterised node subtrees declared by a lexicon.
+ * Lexicon macros (R8, `ogmr-lexicon/0.7`): named, parameterised micro-flow templates declared by a lexicon.
  *
- * - Macros are authoring sugar. Projection expands them, so the canonical form, the codecs and the
- *   Performer never see one.
- * - Non-recursive by construction: a body may call only macros of ancestor lexicons or macros
- *   declared earlier in its own lexicon.
- * - Parameters are typed and bounded: a number in [min, max], or a concept of given kinds.
- *   A body field binds a number parameter affinely (`scale x value + offset`, then clamped by
- *   projection) or takes a concept parameter as is. There are no expressions.
- * - Macros are context-free: bodies cannot contain relays, because wiring belongs to the magic.
+ * A macro body is either a single FlowNode template or a bounded micro-flow fragment
+ * `{ nodes, entry, edges }` (context-free: no `port` nodes). Projection expands macro calls before
+ * canonicalisation, codecs or the Performer ever see them. Non-recursive by construction.
  */
 import { clamp, finiteOr } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
-import { BRANCHING, SPELL_DEPTH, WHENS } from './spec.ts';
-import type { Binding, ConceptRef, Kind, MacroCall, MacroDecl } from './types.ts';
+import { EVENTS, SPELL_NODES } from './spec.ts';
+import { KINDS, type Binding, type ConceptRef, type Kind, type MacroCall, type MacroDecl } from './types.ts';
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const NAME_RE = /^[a-z][a-z0-9_-]*$/;
+const PARAM_RE = /^[a-z][a-zA-Z0-9_-]*$/;
 
-/** At most this many parameters per macro. */
 export const MAX_PARAMS = 8;
-/** Guard for nested expansion (unreachable for registered macros, which are acyclic). */
 export const MAX_NESTING = 8;
 
 export interface MacroInfo {
   ref: string;
   lexicon: string;
   decl: MacroDecl;
-  /** Levels the expanded body occupies (1 = a single leaf node). It fits where depth + levels <= SPELL_DEPTH. */
-  levels: number;
+  /** Total internal nodes the expanded fragment occupies (must be <= SPELL_NODES). */
+  nodes: number;
 }
 
 export function isBinding(x: unknown): x is Binding {
   return isObj(x) && typeof x.param === 'string' && Object.keys(x).every((k) => k === 'param' || k === 'scale' || k === 'offset');
 }
 export const isMacroCall = (x: unknown): x is MacroCall => isObj(x) && x.role === 'macro';
+export const isFlowFragment = (x: unknown): x is { nodes: unknown[]; entry?: unknown[]; edges?: unknown[] } => isObj(x) && Array.isArray(x.nodes);
 
 const qualify = (lexId: string, ref: string): string => (ref.includes(':') ? ref : `${lexId}:${ref}`);
 
@@ -44,15 +39,12 @@ const qualify = (lexId: string, ref: string): string => (ref.includes(':') ? ref
 
 export interface CallEnv {
   reg: LexiconRegistry;
-  /** Concepts visible from the calling spell's lexicon. */
   concepts: ReadonlySet<ConceptRef>;
-  /** Macros visible from the calling spell's lexicon. */
   macros: ReadonlySet<string>;
 }
 
 export type Args = Map<string, number | ConceptRef>;
 
-/** Bind call arguments: valid ones are used (numbers clamped), anything else falls back to the default. */
 export function bindArgs(decl: MacroDecl, input: unknown, env: CallEnv, errors?: string[], at = ''): Args {
   const args: Args = new Map();
   const given = isObj(input) ? input : {};
@@ -77,7 +69,6 @@ export function bindArgs(decl: MacroDecl, input: unknown, env: CallEnv, errors?:
   return args;
 }
 
-/** Substitute bindings: number bindings become scale x value + offset, concept bindings the concept. */
 export function instantiate(t: unknown, args: ReadonlyMap<string, number | ConceptRef>): unknown {
   if (isBinding(t)) {
     const v = args.get(t.param);
@@ -93,66 +84,75 @@ export function instantiate(t: unknown, args: ReadonlyMap<string, number | Conce
 }
 
 /**
- * Expand one call into the macro body with its arguments bound, positioned by the call's share,
- * onset and when. Nested calls inside the body are left for projection to expand in turn.
- * Returns null when the macro is not visible from the calling spell's lexicon.
+ * Expand a macro call into a flow fragment `{ nodes, entry, edges }`.
+ * A single-node body is wrapped as `{ nodes: [body], entry: [1], edges: [] }`.
+ * If `call.onset` is supplied (> 0), it is added onto the entry nodes' onsets.
  */
-export function expandCall(call: Obj, env: CallEnv, errors?: string[], at = ''): Obj | null {
+export function expandCall(call: Obj, env: CallEnv, errors?: string[], at = ''): { nodes: unknown[]; entry: number[]; edges: unknown[] } | null {
   const ref = call.macro;
   const m = typeof ref === 'string' && env.macros.has(ref) ? env.reg.macro(ref) : undefined;
   if (!m) {
     errors?.push(`${at}: macro '${String(ref)}' is not visible from this spell's lexicon`);
     return null;
   }
-  const body = instantiate(m.decl.body, bindArgs(m.decl, call.args, env, errors, at)) as Obj;
-  return { ...body, share: call.share, onset: call.onset, when: call.when };
+  const body = instantiate(m.decl.body, bindArgs(m.decl, call.args, env, errors, at));
+  const extraOnset = finite(call.onset) ? call.onset : 0;
+  if (isFlowFragment(body)) {
+    const nodes = body.nodes.map((n, i) => {
+      const e = Array.isArray(body.entry) ? finiteOr(body.entry[i], 0) : i === 0 ? 1 : 0;
+      if (extraOnset > 0 && e > 0 && isObj(n)) return { ...n, onset: finiteOr(n.onset, 0) + extraOnset };
+      return n;
+    });
+    const entry = Array.isArray(body.entry) ? body.nodes.map((_, i) => finiteOr(body.entry![i], 0)) : body.nodes.map((_, i) => (i === 0 ? 1 : 0));
+    const edges = Array.isArray(body.edges) ? body.edges : [];
+    return { nodes, entry, edges };
+  }
+  if (isObj(body)) {
+    const n = extraOnset > 0 ? { ...body, onset: finiteOr(body.onset, 0) + extraOnset } : body;
+    return { nodes: [n], entry: [1], edges: [] };
+  }
+  return null;
 }
 
 // ---- declaration rules ---------------------------------------------------------------------
 
-/** Levels a template occupies, counting a nested call as its callee's levels. */
-export function templateLevels(n: unknown, levelsOf: (ref: string) => number | undefined, lexId: string): number {
-  if (!isObj(n)) return 0;
-  if (n.role === 'macro') return typeof n.macro === 'string' ? (levelsOf(qualify(lexId, n.macro)) ?? 0) : 0;
-  const kids = Array.isArray(n.children) ? n.children : [];
-  return 1 + kids.reduce((m: number, c) => Math.max(m, templateLevels(c, levelsOf, lexId)), 0);
+/** Total nodes a template expands to, counting nested macro calls as their callee's node count. */
+export function templateNodes(t: unknown, nodesOf: (ref: string) => number | undefined, lexId: string): number {
+  if (!isObj(t)) return 0;
+  if (isFlowFragment(t)) return t.nodes.reduce((sum: number, n) => sum + templateNodes(n, nodesOf, lexId), 0);
+  if (t.role === 'macro') return typeof t.macro === 'string' ? (nodesOf(qualify(lexId, t.macro)) ?? 0) : 0;
+  return 1;
 }
 
 export interface MacroScope {
   lexId: string;
-  /** Kind of a concept visible from the declaring lexicon (refs already qualified), or undefined. */
   kindOf: (ref: ConceptRef) => Kind | undefined;
-  /** Macros callable from the body being checked: ancestors' plus earlier own macros. */
   callable: (ref: string) => MacroInfo | undefined;
 }
 
-const ENERGETIC = ['quantity', 'substance', 'modifier'] as const;
-const CHANNEL_KINDS: Record<string, readonly Kind[]> = { emit: ['quantity', 'substance'], modify: ['modifier'] };
-const NODE_ROLES = new Set(['emit', 'modify', 'carrier', 'react']);
-const NON_NUMERIC = new Set(['role', 'children', 'channels', 'modifiers', 'sensor', 'shape', 'trigger', 'when', 'dir']);
+const NODE_ROLES = new Set(['emit', 'modulate', 'propagate', 'gate']);
+const NON_NUMERIC = new Set(['role', 'channels', 'aspects', 'modifiers', 'sensor', 'scope', 'trigger']);
 
-/** Check one macro declaration (R8). `scope.callable` must not include the macro itself or later ones. */
 export function validateMacro(m: unknown, scope: MacroScope): string[] {
   const errs: string[] = [];
   if (!isObj(m) || typeof m.name !== 'string' || !NAME_RE.test(m.name)) return [`macro name must match ${NAME_RE}`];
   const at = `macro '${m.name}'`;
   const params = isObj(m.params) ? m.params : null;
   if (!params) return [`${at}: params must be an object`];
-  const names = Object.keys(params);
-  if (names.length > MAX_PARAMS) errs.push(`${at}: at most ${MAX_PARAMS} parameters`);
+  if (Object.keys(params).length > MAX_PARAMS) errs.push(`${at}: at most ${MAX_PARAMS} parameters`);
   for (const [name, p] of Object.entries(params)) {
     const pa = `${at}: parameter '${name}'`;
-    if (!NAME_RE.test(name)) errs.push(`${pa}: name must match ${NAME_RE}`);
+    if (!PARAM_RE.test(name)) errs.push(`${pa}: name must match ${PARAM_RE}`);
     if (!isObj(p)) {
       errs.push(`${pa}: must be an object`);
       continue;
     }
     if (p.type === 'number') {
-      if (!(finite(p.min) && finite(p.max) && p.min <= p.max)) errs.push(`${pa}: needs finite min <= max (parameters are bounded)`);
+      if (!(finite(p.min) && finite(p.max) && p.min <= p.max)) errs.push(`${pa}: needs finite min <= max`);
       else if (!(finite(p.default) && p.default >= p.min && p.default <= p.max)) errs.push(`${pa}: default must lie in [min, max]`);
     } else if (p.type === 'concept') {
       const kinds = Array.isArray(p.kinds) ? p.kinds : [];
-      if (!kinds.length || kinds.some((k) => !(ENERGETIC as readonly unknown[]).includes(k))) errs.push(`${pa}: kinds must be a non-empty subset of ${ENERGETIC.join(', ')}`);
+      if (!kinds.length || kinds.some((k) => !(KINDS as readonly unknown[]).includes(k))) errs.push(`${pa}: kinds must be a non-empty subset of ${KINDS.join(', ')}`);
       const k = typeof p.default === 'string' ? scope.kindOf(qualify(scope.lexId, p.default)) : undefined;
       if (!k || !kinds.includes(k)) errs.push(`${pa}: default must be a visible concept of one of its kinds`);
     } else errs.push(`${pa}: type must be 'number' or 'concept'`);
@@ -182,17 +182,17 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
       if (!p) errs.push(`${where}: binds unknown parameter '${v.param}'`);
       else if (p.type !== 'concept') errs.push(`${where}: binds number parameter '${v.param}' where a concept is expected`);
       else if (v.scale !== undefined || v.offset !== undefined) errs.push(`${where}: concept bindings take no scale or offset`);
-      else if (p.kinds.some((k) => !kinds.includes(k))) errs.push(`${where}: parameter '${v.param}' allows ${p.kinds.join('|')} but this field takes ${kinds.join('|')}`);
+      else if (p.kinds.some((k) => !kinds.includes(k))) errs.push(`${where}: parameter '${v.param}' allows ${p.kinds.join('|')} but field takes ${kinds.join('|')}`);
       return;
     }
     errs.push(`${where}: must be a concept or a concept binding`);
   };
 
-  const call = (n: Obj, where: string): void => {
+  const checkCall = (n: Obj, where: string): void => {
     const ref = typeof n.macro === 'string' ? qualify(scope.lexId, n.macro) : '';
     const callee = scope.callable(ref);
     if (!callee) {
-      errs.push(`${where}: macro '${String(n.macro)}' is not callable here (only ancestors' macros and earlier ones in this lexicon)`);
+      errs.push(`${where}: macro '${String(n.macro)}' is not callable here`);
       return;
     }
     const args = isObj(n.args) ? n.args : {};
@@ -202,27 +202,24 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
       else if (cp.type === 'number') numeric(v, `${where}.args.${k}`);
       else concept(v, cp.kinds, `${where}.args.${k}`);
     }
-    for (const k of ['share', 'onset'] as const) if (n[k] !== undefined) numeric(n[k], `${where}.${k}`);
-    if (n.when !== undefined && !(WHENS as readonly unknown[]).includes(n.when)) errs.push(`${where}.when: must be one of ${WHENS.join(', ')}`);
+    if (n.onset !== undefined) numeric(n.onset, `${where}.onset`);
   };
 
-  const node = (n: unknown, where: string, isRoot: boolean): void => {
+  const checkNode = (n: unknown, where: string): void => {
     if (!isObj(n)) {
       errs.push(`${where}: must be a node object`);
       return;
     }
-    if (isRoot) for (const k of ['share', 'onset', 'when']) if (k in n) errs.push(`${where}: the body root takes '${k}' from the call`);
-    if (n.role === 'macro') return call(n, where);
-    if (n.role === 'relay') {
-      errs.push(`${where}: macros cannot contain relays (wiring between spells belongs to the magic)`);
+    if (n.role === 'macro') return checkCall(n, where);
+    if (n.role === 'port') {
+      errs.push(`${where}: macros cannot contain ports (wiring between spells belongs to Magic)`);
       return;
     }
     if (typeof n.role !== 'string' || !NODE_ROLES.has(n.role)) {
-      errs.push(`${where}: role must be emit, modify, carrier, react or macro`);
+      errs.push(`${where}: role must be emit, modulate, propagate, gate or macro`);
       return;
     }
     for (const [k, v] of Object.entries(n)) if (!NON_NUMERIC.has(k)) numeric(v, `${where}.${k}`);
-    if (Array.isArray(n.dir)) n.dir.forEach((v, i) => numeric(v, `${where}.dir[${i}]`));
     const chans = (list: unknown, kinds: readonly Kind[], key: string): void =>
       (Array.isArray(list) ? list : []).forEach((c, i) => {
         const w = `${where}.${key}[${i}]`;
@@ -231,36 +228,61 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
         numeric(c.weight, `${w}.weight`);
         numeric(c.value, `${w}.value`);
       });
-    const ck = CHANNEL_KINDS[n.role];
-    if (ck) chans(n.channels, ck, 'channels');
-    if (n.role === 'carrier') chans(n.modifiers, ['modifier'], 'modifiers');
-    if (n.shape !== undefined && n.role !== 'carrier') {
-      // A region shape: a visible shape concept (never bound: concept parameters are energetic), numeric args.
-      const sh = n.shape;
-      if (!isObj(sh)) errs.push(`${where}.shape: must be {concept, args}`);
+    if (n.role === 'emit') {
+      chans(n.channels, ['signal'], 'channels');
+      chans(n.aspects, ['modulation'], 'aspects');
+    } else if (n.role === 'modulate') {
+      chans(n.channels, ['modulation'], 'channels');
+    } else if (n.role === 'propagate') {
+      chans(n.modifiers, ['modulation'], 'modifiers');
+    } else if (n.role === 'gate') {
+      if (n.sensor !== null && n.sensor !== undefined) concept(n.sensor, ['signal'], `${where}.sensor`);
+      chans(n.aspects, ['modulation'], 'aspects');
+    }
+    if (n.scope !== undefined) {
+      const sc = n.scope;
+      if (!isObj(sc)) errs.push(`${where}.scope: must be {concept, args}`);
       else {
-        concept(sh.concept, ['shape'], `${where}.shape.concept`);
-        for (const [k, v] of Object.entries(isObj(sh.args) ? sh.args : {})) numeric(v, `${where}.shape.args.${k}`);
+        concept(sc.concept, ['scope'], `${where}.scope.concept`);
+        for (const [k, v] of Object.entries(isObj(sc.args) ? sc.args : {})) numeric(v, `${where}.scope.args.${k}`);
       }
     }
-    if (n.role === 'react' && n.sensor !== null && n.sensor !== undefined) concept(n.sensor, ['quantity', 'substance'], `${where}.sensor`);
-    const kids = n.role === 'carrier' || n.role === 'react' ? (Array.isArray(n.children) ? n.children : []) : [];
-    if (kids.length > BRANCHING) errs.push(`${where}: more than ${BRANCHING} children`);
-    kids.forEach((c, i) => node(c, `${where}.children[${i}]`, false));
   };
 
-  node(m.body, `${at} body`, true);
+  if (isFlowFragment(m.body)) {
+    const count = m.body.nodes.length;
+    if (count < 1) errs.push(`${at} body: fragment must have at least 1 node`);
+    m.body.nodes.forEach((n, i) => checkNode(n, `${at} body.nodes[${i}]`));
+    if (m.body.entry !== undefined) {
+      if (!Array.isArray(m.body.entry) || m.body.entry.length !== count) errs.push(`${at} body.entry: must have one weight per node`);
+      else m.body.entry.forEach((w, i) => numeric(w, `${at} body.entry[${i}]`));
+    }
+    if (m.body.edges !== undefined) {
+      if (!Array.isArray(m.body.edges)) errs.push(`${at} body.edges: must be an array`);
+      else
+        m.body.edges.forEach((e, i) => {
+          const w = `${at} body.edges[${i}]`;
+          if (!isObj(e)) return errs.push(`${w}: must be {from, event, to, weight}`);
+          if (!Number.isInteger(e.from) || !Number.isInteger(e.to) || (e.from as number) < 0 || (e.to as number) >= count || (e.from as number) >= (e.to as number))
+            errs.push(`${w}: edges must satisfy 0 <= from < to < ${count}`);
+          if (!(EVENTS as readonly unknown[]).includes(e.event)) errs.push(`${w}.event: must be one of ${EVENTS.join(', ')}`);
+          numeric(e.weight, `${w}.weight`);
+        });
+    }
+  } else {
+    checkNode(m.body, `${at} body`);
+  }
+
   if (!errs.length) {
-    const levels = templateLevels(m.body, (r) => scope.callable(r)?.levels, scope.lexId);
-    if (levels > SPELL_DEPTH) errs.push(`${at}: expands to ${levels} levels; a spell has only ${SPELL_DEPTH}`);
+    const total = templateNodes(m.body, (r) => scope.callable(r)?.nodes, scope.lexId);
+    if (total > SPELL_NODES) errs.push(`${at}: expands to ${total} nodes; a spell has at most ${SPELL_NODES}`);
   }
   return errs;
 }
 
-/** Qualify every concept and macro reference inside a template (for storage and hashing). */
 export function qualifyTemplate(lexId: string, t: unknown, key = ''): unknown {
   if (typeof t === 'string') return key === 'macro' || key === 'concept' || key === 'sensor' || key === 'arg' ? qualify(lexId, t) : t;
-  if (Array.isArray(t)) return t.map((x) => qualifyTemplate(lexId, x, key === 'dir' ? 'dir' : ''));
+  if (Array.isArray(t)) return t.map((x) => qualifyTemplate(lexId, x, ''));
   if (isObj(t)) {
     const o: Obj = {};
     for (const [k, v] of Object.entries(t)) {

@@ -1,54 +1,91 @@
-/** Small authoring helpers that fill spec defaults. Output still goes through projection. */
-import { FORMAT } from './spec.ts';
-import type { Binding, CarrierNode, Channel, ConceptRef, EmitNode, Link, MacroCall, Magic, ModifyNode, ReactNode, RelayNode, Spell, SpellNode } from './types.ts';
+/**
+ * Small authoring helpers for `ogmr/0.8` (0013 — bounded Flow DAG Spells and defs/instances Magics).
+ * Output still goes through projection.
+ */
+import { FORMAT, type FlowEvent } from './spec.ts';
+import type {
+  Binding, Channel, ConceptRef, EmitNode, FlowEdge, FlowNode, GateNode, Link, MacroCall, Magic,
+  MagicInstance, ModulateNode, PortNode, PropagateNode, ScopeUse, Spell, SpellDef,
+} from './types.ts';
 
 type Opt<T, K extends keyof T> = Partial<Omit<T, 'role'>> & Pick<T, K>;
 
 export const ch = (concept: ConceptRef, weight: number, value = 1): Channel => ({ concept, weight, value });
+export const scope = (concept: ConceptRef, args: Record<string, number> = {}): ScopeUse => ({ concept, args });
 
 export const emit = (o: Opt<EmitNode, 'channels'>): EmitNode => ({
-  role: 'emit', share: 1, onset: 0, when: 'start', duration: 0, radius: 1, coneCos: -1, falloff: 1, dir: [0, 0, 0], growth: 1, ...o,
+  role: 'emit',
+  onset: 0,
+  duration: 0,
+  aspects: [],
+  ...o,
 });
 
-export const modify = (o: Opt<ModifyNode, 'channels'>): ModifyNode => ({
-  role: 'modify', share: 1, onset: 0, when: 'start', duration: 1, radius: 1, coneCos: -1, ...o,
+export const modulate = (o: Opt<ModulateNode, 'channels'>): ModulateNode => ({
+  role: 'modulate',
+  onset: 0,
+  duration: 1,
+  ...o,
 });
 
-export const carrier = (o: Opt<CarrierNode, 'children'>): CarrierNode => ({
-  role: 'carrier', share: 1, onset: 0, when: 'start', duration: 1, speed: 0, yaw: 0, pitch: 0, spread: 0, fan: 0, count: 1, bodyRadius: 0.1,
-  perContact: 1, modifiers: [], ...o,
+export const propagate = (o: Partial<Omit<PropagateNode, 'role'>> = {}): PropagateNode => ({
+  role: 'propagate',
+  onset: 0,
+  duration: 1,
+  count: 1,
+  perContact: 1,
+  modifiers: [],
+  ...o,
 });
 
-export const react = (o: Opt<ReactNode, 'children'>): ReactNode => ({
-  role: 'react', share: 1, onset: 0, when: 'start', duration: 1, trigger: 'periodic', sensor: null, polarity: 1, threshold: 1, cooldown: 1, perFire: 1, sweep: 0, radius: 1, coneCos: -1, ...o,
+export const gate = (o: Partial<Omit<GateNode, 'role'>> = {}): GateNode => ({
+  role: 'gate',
+  onset: 0,
+  duration: 1,
+  trigger: 'periodic',
+  sensor: null,
+  polarity: 1,
+  threshold: 1,
+  cooldown: 1,
+  perFire: 1,
+  aspects: [],
+  ...o,
 });
 
-/**
- * A relay port. `targets` is authoring shorthand: projection turns it into magic links from this port
- * (to later spells, any number of them). A port without targets stays open for the magic to wire.
- */
-export const relay = (targets: Array<{ spell: number; weight: number }> = [], o: Partial<Omit<RelayNode, 'role'>> = {}): RelayNode =>
-  ({ role: 'relay', share: 1, onset: 0, when: 'start', port: -1, ...o, ...(targets.length ? { targets } : {}) }) as RelayNode;
+export const port = (portIndex = 0, onset = 0): PortNode => ({ role: 'port', onset, port: portIndex });
 
-/** A link of the magic graph (see `Magic.links`). */
-export const link = (from: number, port: number, to: number, weight = 1): Link => ({ from: { spell: from, port }, to, weight });
+export const edge = (from: number, event: FlowEvent, to: number, weight = 1): FlowEdge => ({ from, event, to, weight });
 
-export const spell = (root: SpellNode | null, o: Partial<Omit<Spell, 'root'>> = {}): Spell => ({ root, join: 'each', window: 1, ...o });
-
-export const magic = (lexicon: string, spells: Spell[], entry?: number[], links: Link[] = []): Magic => ({
-  format: FORMAT,
-  lexicon,
-  entry: entry ?? spells.map((_, i) => (i === 0 ? 1 : 0)),
-  spells,
-  links,
+/** Build a bounded Spell from nodes, edges, and optional entry weights (defaults to `[1, 0, ...]`). */
+export const spell = (nodes: FlowNode[], edges: FlowEdge[] = [], entry?: number[]): Spell => ({
+  nodes,
+  entry: entry ?? nodes.map((_, i) => (i === 0 ? 1 : 0)),
+  edges,
 });
 
-/** A macro call (R8). Projection expands it; `args` are literals in a magic, Bindings inside a macro body. */
-export const call = (
-  macroRef: string,
-  args: MacroCall['args'] = {},
-  o: { share?: number | Binding; onset?: number | Binding; when?: 'start' | 'end' } = {},
-): MacroCall => ({ role: 'macro', macro: macroRef, args, ...o });
+/** Convenience: build a single-node Spell. */
+export const leafSpell = (node: FlowNode): Spell => ({ nodes: [node], entry: [1], edges: [] });
 
-/** A parameter binding inside a macro body: the field becomes scale x value + offset. */
-export const param = (name: string, scale = 1, offset = 0): Binding => (scale === 1 && offset === 0 ? { param: name } : { param: name, scale, offset });
+export const inst = (spellIdx: number, join: 'each' | 'all' = 'each', window = 1): MagicInstance => ({ spell: spellIdx, join, window });
+export const link = (instance: number, portIdx: number, to: number, weight = 1): Link => ({ from: { instance, port: portIdx }, to, weight });
+
+/** Build a Magic from shared `defs`, `instances` (default 1:1 with `defs`), `entry` (default `[1, 0, ...]`), and `links`. */
+export const magic = (
+  lexicon: string,
+  defs: SpellDef[],
+  opts: { instances?: MagicInstance[]; entry?: number[]; links?: Link[] } = {},
+): Magic => {
+  const instances = opts.instances ?? defs.map((_, i) => inst(i));
+  const entry = opts.entry ?? instances.map((_, i) => (i === 0 ? 1 : 0));
+  return { format: FORMAT, lexicon, defs, instances, entry, links: opts.links ?? [] };
+};
+
+export const call = (macroRef: string, args: MacroCall['args'] = {}, onset?: number | Binding): MacroCall => ({
+  role: 'macro',
+  macro: macroRef,
+  args,
+  ...(onset !== undefined ? { onset } : {}),
+});
+
+export const param = (name: string, scale = 1, offset = 0): Binding =>
+  scale === 1 && offset === 0 ? { param: name } : { param: name, scale, offset };

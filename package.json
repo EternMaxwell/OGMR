@@ -17,6 +17,7 @@
     "vectors": "node scripts/vectors.ts",
     "coverage": "node studies/noita/coverage.ts",
     "gallery": "node examples/gallery-report.ts",
+    "explore": "node scripts/explore.ts",
     "train": "node examples/learned/train.ts",
     "check": "npm run typecheck && npm test",
     "viz": "node viz/server.ts"

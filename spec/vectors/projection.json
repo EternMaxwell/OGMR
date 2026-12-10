@@ -1,32 +1,40 @@
 {
- "about": "projectMagic(input) (§5); the output is always a valid magic",
+ "about": "projectMagic(input) (ogmr/0.8); output is always a valid magic",
  "formats": {
-  "magic": "ogmr/0.7",
-  "lexicon": "ogmr-lexicon/0.6",
+  "magic": "ogmr/0.8",
+  "lexicon": "ogmr-lexicon/0.7",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.7",
-  "tokens": "ogmr-tokens/0.6"
+  "tensor": "ogmr-tensor/0.8",
+  "tokens": "ogmr-tokens/0.7"
  },
  "registry": {
   "lexicons": [
    "ogmr.physical",
    "demo.frostfire",
-   "demo.voxel"
+   "demo.voxel",
+   "ogmr.social",
+   "ogmr.occult"
   ],
   "bridges": [
-   "demo.voxel-to-physical"
+   "demo.voxel-to-physical",
+   "demo.physical-to-voxel",
+   "ogmr.occult-to-social",
+   "ogmr.social-to-occult",
+   "ogmr.occult-to-physical",
+   "ogmr.physical-to-occult"
   ],
-  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+  "note": "lexicons/{physical,social,occult}.ts and fixtures/lexicons.ts"
  },
  "cases": [
   {
    "name": "not an object",
    "input": 42,
    "projected": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "",
+    "defs": [],
+    "instances": [],
     "entry": [],
-    "spells": [],
     "links": []
    }
   },
@@ -34,42 +42,60 @@
    "name": "unknown lexicon",
    "input": {
     "lexicon": "nope",
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "emit"
-      }
+      "nodes": [
+       {
+        "role": "emit"
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
      }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "nope",
-    "entry": [
-     0
     ],
-    "spells": [
+    "instances": [
      {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": []
-      },
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
+    ],
+    "links": []
+   },
+   "projected": {
+    "format": "ogmr/0.8",
+    "lexicon": "nope",
+    "defs": [
+     {
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    }
@@ -78,85 +104,119 @@
    "name": "defaults and clamping",
    "input": {
     "lexicon": "ogmr.physical",
-    "entry": [
-     null,
-     3
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "count": 1000000000,
-       "speed": -5,
-       "yaw": 9,
-       "children": [
-        {
-         "role": "emit",
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 99,
-           "value": -1
-          }
-         ]
+      "nodes": [
+       {
+        "role": "propagate",
+        "count": 1000000000,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": -5,
+          "yaw": 9
+         }
         }
-       ]
-      }
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 99,
+          "value": -1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       3,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 5
+       }
+      ]
      }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "entry": [
-     0
     ],
-    "spells": [
+    "instances": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "speed": 0,
-       "yaw": 3.14159265359,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 64,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "emit",
-         "share": 1,
-         "onset": 0,
-         "when": "start",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1,
-           "value": -1
-          }
-         ]
-        }
-       ]
-      },
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     null
+    ],
+    "links": []
+   },
+   "projected": {
+    "format": "ogmr/0.8",
+    "lexicon": "ogmr.physical",
+    "defs": [
+     {
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 0,
+        "count": 64,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 0,
+          "yaw": 3.14159265359,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.1
+         }
+        },
+        "modifiers": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1,
+          "value": -1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 1
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "entry": [
+     0
     ],
     "links": []
    }
@@ -165,72 +225,87 @@
    "name": "duplicate channels merge; unsigned values become +1",
    "input": {
     "lexicon": "ogmr.physical",
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.2,
-         "value": -1
-        },
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.3
-        },
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.2,
-         "value": -1
-        }
-       ]
-      }
+      "nodes": [
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.2,
+          "value": -1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.3
+         },
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.2,
+          "value": -1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
      }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "entry": [
-     1
     ],
-    "spells": [
+    "instances": [
      {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.5,
-         "value": 1
-        },
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.2,
-         "value": -1
-        }
-       ]
-      },
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
+    ],
+    "links": []
+   },
+   "projected": {
+    "format": "ogmr/0.8",
+    "lexicon": "ogmr.physical",
+    "defs": [
+     {
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.5,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.2,
+          "value": -1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    }
@@ -239,466 +314,409 @@
    "name": "soft channel cap",
    "input": {
     "lexicon": "ogmr.physical",
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.4,
-         "value": 1
-        },
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.3,
-         "value": 1
-        },
-        {
-         "concept": "ogmr.physical:cohesion",
-         "weight": 0.2,
-         "value": 1
-        },
-        {
-         "concept": "ogmr.physical:radiance",
-         "weight": 0.1,
-         "value": 1
-        }
-       ]
-      }
+      "nodes": [
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.4,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.3,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:cohesion",
+          "weight": 0.2,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:radiance",
+          "weight": 0.1,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
      }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "entry": [
-     1
     ],
-    "spells": [
+    "instances": [
      {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.3,
-         "value": 1
-        },
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 0.2,
-         "value": 1
-        },
-        {
-         "concept": "ogmr.physical:cohesion",
-         "weight": 0.1,
-         "value": 1
-        }
-       ]
-      },
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
+    ],
+    "links": []
+   },
+   "projected": {
+    "format": "ogmr/0.8",
+    "lexicon": "ogmr.physical",
+    "defs": [
+     {
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.3,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.2,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:cohesion",
+          "weight": 0.1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    }
   },
   {
-   "name": "children beyond depth 3 and branching 4 are dropped",
+   "name": "nodes beyond SPELL_NODES=8 are dropped",
    "input": {
     "lexicon": "ogmr.physical",
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "children": [
-        {
-         "role": "carrier",
-         "children": [
-          {
-           "role": "carrier",
-           "children": [
-            {
-             "role": "emit",
-             "channels": [
-              {
-               "concept": "ogmr.physical:heat",
-               "weight": 1
-              }
-             ]
-            }
-           ]
-          }
-         ]
-        },
-        {
-         "role": "emit",
-         "share": 0.1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1
-          }
-         ]
-        },
-        {
-         "role": "emit",
-         "share": 0.2,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1
-          }
-         ]
-        },
-        {
-         "role": "emit",
-         "share": 0.30000000000000004,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1
-          }
-         ]
-        },
-        {
-         "role": "emit",
-         "share": 0.4,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1
-          }
-         ]
-        },
-        {
-         "role": "emit",
-         "share": 0.5,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1
-          }
-         ]
-        }
-       ]
-      }
+      "nodes": [
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       0.1,
+       0.1,
+       0.1,
+       0.1,
+       0.1,
+       0.1,
+       0.1,
+       0.1,
+       0.1,
+       0.1
+      ],
+      "edges": []
      }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "entry": [
-     1
     ],
-    "spells": [
+    "instances": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "speed": 0,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "carrier",
-         "share": 0.454545454545,
-         "onset": 0,
-         "when": "start",
-         "duration": 0,
-         "speed": 0,
-         "yaw": 0,
-         "pitch": 0,
-         "spread": 0,
-         "fan": 0,
-         "count": 1,
-         "bodyRadius": 0.1,
-         "perContact": 1,
-         "modifiers": [],
-         "children": [
-          {
-           "role": "carrier",
-           "share": 1,
-           "onset": 0,
-           "when": "start",
-           "duration": 0,
-           "speed": 0,
-           "yaw": 0,
-           "pitch": 0,
-           "spread": 0,
-           "fan": 0,
-           "count": 1,
-           "bodyRadius": 0.1,
-           "perContact": 1,
-           "modifiers": [],
-           "children": []
-          }
-         ]
-        },
-        {
-         "role": "emit",
-         "share": 0.136363636364,
-         "onset": 0,
-         "when": "start",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        },
-        {
-         "role": "emit",
-         "share": 0.181818181818,
-         "onset": 0,
-         "when": "start",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        },
-        {
-         "role": "emit",
-         "share": 0.227272727273,
-         "onset": 0,
-         "when": "start",
-         "duration": 0,
-         "radius": 1,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
+    ],
+    "links": []
+   },
+   "projected": {
+    "format": "ogmr/0.8",
+    "lexicon": "ogmr.physical",
+    "defs": [
+     {
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       0.1,
+       0.1,
+       0.1,
+       0.1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    }
   },
   {
-   "name": "inline relay targets become links; links must point forward",
+   "name": "explicit links: duplicate ports assigned distinct ids, duplicates merged, sums capped, backward dropped",
    "input": {
     "lexicon": "ogmr.physical",
-    "entry": [
-     1,
-     0
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "relay",
-       "targets": [
-        {
-         "spell": 0,
-         "weight": 1
-        },
-        {
-         "spell": 1,
-         "weight": 0.5
-        },
-        {
-         "spell": 1,
-         "weight": 0.25
-        },
-        {
-         "spell": 9,
-         "weight": 1
-        }
-       ]
-      }
+      "nodes": [
+       {
+        "role": "propagate",
+        "duration": 1
+       },
+       {
+        "role": "port",
+        "port": 7
+       },
+       {
+        "role": "port",
+        "port": 7
+       }
+      ],
+      "entry": [
+       1,
+       0,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 0.5
+       },
+       {
+        "from": 0,
+        "event": "end",
+        "to": 2,
+        "weight": 0.5
+       }
+      ]
      },
      {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "entry": [
-     1,
-     0
-    ],
-    "spells": [
+      "nodes": [
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     },
      {
-      "root": {
-       "role": "relay",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "port": 0
-      },
+      "nodes": [
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      },
      {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
+      "spell": 1,
+      "join": "each",
+      "window": 1
+     },
+     {
+      "spell": 2,
       "join": "each",
       "window": 1
      }
     ],
-    "links": [
-     {
-      "from": {
-       "spell": 0,
-       "port": 0
-      },
-      "to": 1,
-      "weight": 0.75
-     }
-    ]
-   }
-  },
-  {
-   "name": "explicit links: ports, duplicates merged, sums capped, bad links dropped",
-   "input": {
-    "lexicon": "ogmr.physical",
     "entry": [
      1,
      0,
      0
     ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "children": [
-        {
-         "role": "relay",
-         "port": 7
-        },
-        {
-         "role": "relay",
-         "port": 7
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 1
-        }
-       ]
-      }
-     }
-    ],
     "links": [
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 7
       },
       "to": 1,
@@ -706,7 +724,7 @@
      },
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 7
       },
       "to": 1,
@@ -714,7 +732,7 @@
      },
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 7
       },
       "to": 2,
@@ -722,7 +740,7 @@
      },
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 0
       },
       "to": 2,
@@ -730,7 +748,7 @@
      },
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 3
       },
       "to": 1,
@@ -738,7 +756,7 @@
      },
      {
       "from": {
-       "spell": 1,
+       "instance": 1,
        "port": 0
       },
       "to": 0,
@@ -747,109 +765,119 @@
     ]
    },
    "projected": {
-    "format": "ogmr/0.7",
+    "format": "ogmr/0.8",
     "lexicon": "ogmr.physical",
+    "defs": [
+     {
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 1,
+        "count": 1,
+        "perContact": 1,
+        "modifiers": []
+       },
+       {
+        "role": "port",
+        "onset": 0,
+        "port": 7
+       },
+       {
+        "role": "port",
+        "onset": 0,
+        "port": 0
+       }
+      ],
+      "entry": [
+       1,
+       0,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "end",
+        "to": 1,
+        "weight": 0.5
+       },
+       {
+        "from": 0,
+        "event": "end",
+        "to": 2,
+        "weight": 0.5
+       }
+      ]
+     },
+     {
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     },
+     {
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     },
+     {
+      "spell": 1,
+      "join": "each",
+      "window": 1
+     },
+     {
+      "spell": 2,
+      "join": "each",
+      "window": 1
+     }
+    ],
     "entry": [
      1,
      0,
      0
     ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "speed": 0,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 0.5,
-         "onset": 0,
-         "when": "start",
-         "port": 7
-        },
-        {
-         "role": "relay",
-         "share": 0.5,
-         "onset": 0,
-         "when": "start",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:kinetic",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     }
-    ],
     "links": [
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 0
       },
       "to": 2,
@@ -857,7 +885,7 @@
      },
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 7
       },
       "to": 1,
@@ -865,7 +893,7 @@
      },
      {
       "from": {
-       "spell": 0,
+       "instance": 0,
        "port": 7
       },
       "to": 2,
@@ -875,1640 +903,342 @@
    }
   },
   {
-   "name": "no structural limit: a chain of 12 spells and a fan-out to 10",
-   "input": {
-    "lexicon": "ogmr.physical",
-    "entry": [
-     1,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0
-    ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "speed": 5,
-       "duration": 0.1,
-       "children": [
-        {
-         "role": "relay",
-         "when": "end"
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     },
-     {
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1
-        }
-       ]
-      }
-     }
-    ],
-    "links": [
-     {
-      "from": {
-       "spell": 0,
-       "port": 0
-      },
-      "to": 1,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 1,
-       "port": 0
-      },
-      "to": 2,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 2,
-       "port": 0
-      },
-      "to": 3,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 3,
-       "port": 0
-      },
-      "to": 4,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 4,
-       "port": 0
-      },
-      "to": 5,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 5,
-       "port": 0
-      },
-      "to": 6,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 6,
-       "port": 0
-      },
-      "to": 7,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 7,
-       "port": 0
-      },
-      "to": 8,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 8,
-       "port": 0
-      },
-      "to": 9,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 9,
-       "port": 0
-      },
-      "to": 10,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 11,
-      "weight": 0.1
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 12,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 13,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 14,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 15,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 16,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 17,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 18,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 19,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 20,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 21,
-      "weight": 0.09
-     }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "entry": [
-     1,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0
-    ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0.1,
-       "speed": 5,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "relay",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "port": 0
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     },
-     {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 1,
-         "value": 1
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     }
-    ],
-    "links": [
-     {
-      "from": {
-       "spell": 0,
-       "port": 0
-      },
-      "to": 1,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 1,
-       "port": 0
-      },
-      "to": 2,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 2,
-       "port": 0
-      },
-      "to": 3,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 3,
-       "port": 0
-      },
-      "to": 4,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 4,
-       "port": 0
-      },
-      "to": 5,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 5,
-       "port": 0
-      },
-      "to": 6,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 6,
-       "port": 0
-      },
-      "to": 7,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 7,
-       "port": 0
-      },
-      "to": 8,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 8,
-       "port": 0
-      },
-      "to": 9,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 9,
-       "port": 0
-      },
-      "to": 10,
-      "weight": 1
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 11,
-      "weight": 0.1
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 12,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 13,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 14,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 15,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 16,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 17,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 18,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 19,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 20,
-      "weight": 0.09
-     },
-     {
-      "from": {
-       "spell": 10,
-       "port": 0
-      },
-      "to": 21,
-      "weight": 0.09
-     }
-    ]
-   }
-  },
-  {
    "name": "macro call with bad arguments",
    "input": {
     "lexicon": "demo.frostfire",
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "macro",
-       "macro": "demo.frostfire:bolt",
-       "args": {
-        "speed": 500,
-        "element": "ogmr.physical:gravity",
-        "colour": 3
+      "nodes": [
+       {
+        "role": "macro",
+        "macro": "demo.frostfire:bolt",
+        "args": {
+         "speed": 500,
+         "element": "ogmr.physical:gravity",
+         "colour": 3
+        }
        }
-      }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
      }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "demo.frostfire",
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     }
+    ],
     "entry": [
      1
     ],
-    "spells": [
+    "links": []
+   },
+   "projected": {
+    "format": "ogmr/0.8",
+    "lexicon": "demo.frostfire",
+    "defs": [
      {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 3,
-       "speed": 60,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.15,
-       "perContact": 1,
-       "modifiers": [
-        {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.4
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.15,
-         "onset": 0,
-         "when": "start",
-         "duration": 0.6,
-         "radius": 0.8,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 1,
-           "value": 1
-          }
-         ]
+      "nodes": [
+       {
+        "role": "propagate",
+        "onset": 0,
+        "duration": 3,
+        "count": 1,
+        "perContact": 1,
+        "scope": {
+         "concept": "ogmr.physical:ballistic",
+         "args": {
+          "speed": 60,
+          "yaw": 0,
+          "pitch": 0,
+          "spread": 0,
+          "fan": 0,
+          "bodyRadius": 0.15
+         }
         },
-        {
-         "role": "emit",
-         "share": 0.8,
-         "onset": 0,
-         "when": "end",
-         "duration": 0,
-         "radius": 3.5,
-         "coneCos": -1,
-         "falloff": 1.5,
-         "dir": [
-          1,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": "ogmr.physical:heat",
-           "weight": 0.7,
-           "value": 1
-          },
-          {
-           "concept": "ogmr.physical:kinetic",
-           "weight": 0.3,
-           "value": 1
-          }
-         ]
-        }
-       ]
-      },
+        "modifiers": [
+         {
+          "concept": "ogmr.physical:gravity",
+          "weight": 0.01,
+          "value": -0.4
+         }
+        ]
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0.6,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 0.8,
+          "falloff": 1
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 1,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       },
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "scope": {
+         "concept": "ogmr.physical:sphere",
+         "args": {
+          "radius": 3.5,
+          "falloff": 1.5
+         }
+        },
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.7,
+          "value": 1
+         },
+         {
+          "concept": "ogmr.physical:kinetic",
+          "weight": 0.3,
+          "value": 1
+         }
+        ],
+        "aspects": [
+         {
+          "concept": "ogmr.physical:dir-radial",
+          "weight": 0.005,
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1,
+       0,
+       0
+      ],
+      "edges": [
+       {
+        "from": 0,
+        "event": "start",
+        "to": 1,
+        "weight": 0.15
+       },
+       {
+        "from": 0,
+        "event": "end",
+        "to": 2,
+        "weight": 0.8
+       }
+      ]
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    }
   },
   {
-   "name": "macro called where it does not fit",
-   "input": {
-    "lexicon": "demo.frostfire",
-    "entry": [
-     1
-    ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "children": [
-        {
-         "role": "macro",
-         "macro": "demo.frostfire:volley",
-         "args": {},
-         "when": "end"
-        }
-       ]
-      }
-     }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "demo.frostfire",
-    "entry": [
-     1
-    ],
-    "spells": [
-     {
-      "root": {
-       "role": "carrier",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "speed": 0,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
-        {
-         "role": "carrier",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
-         "duration": 0.05,
-         "speed": 0,
-         "yaw": 0,
-         "pitch": 0,
-         "spread": 0.5,
-         "fan": 0,
-         "count": 3,
-         "bodyRadius": 0.1,
-         "perContact": 1,
-         "modifiers": [
-          {
-           "concept": "ogmr.physical:gravity",
-           "weight": 0.01,
-           "value": -0.5
-          }
-         ],
-         "children": [
-          {
-           "role": "carrier",
-           "share": 1,
-           "onset": 0,
-           "when": "end",
-           "duration": 3,
-           "speed": 25,
-           "yaw": 0,
-           "pitch": 0,
-           "spread": 0,
-           "fan": 0,
-           "count": 1,
-           "bodyRadius": 0.15,
-           "perContact": 1,
-           "modifiers": [
-            {
-             "concept": "ogmr.physical:gravity",
-             "weight": 0.01,
-             "value": -0.4
-            }
-           ],
-           "children": []
-          }
-         ]
-        }
-       ]
-      },
-      "join": "each",
-      "window": 1
-     }
-    ],
-    "links": []
-   }
-  },
-  {
-   "name": "a spell in another lexicon family sees only the concepts of its own lexicon",
+   "name": "a def in another lexicon family sees only concepts of its own lexicon",
    "input": {
     "lexicon": "ogmr.physical",
-    "entry": [
-     0.5,
-     0.5
-    ],
-    "spells": [
+    "defs": [
      {
       "lexicon": "demo.voxel",
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "demo.voxel:breakage",
-         "weight": 0.6
-        },
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.4
-        }
-       ]
-      }
+      "nodes": [
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "demo.voxel:breakage",
+          "weight": 0.6
+         },
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.4
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
      },
      {
       "lexicon": "ogmr.physical",
-      "root": {
-       "role": "emit",
-       "channels": [
-        {
-         "concept": "demo.voxel:thermal",
-         "weight": 0.5
-        },
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.5
-        }
-       ]
-      }
+      "nodes": [
+       {
+        "role": "emit",
+        "channels": [
+         {
+          "concept": "demo.voxel:thermal",
+          "weight": 0.5
+         },
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.5
+         }
+        ]
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
      }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "entry": [
-     0.5,
-     0.5
     ],
-    "spells": [
+    "instances": [
      {
-      "lexicon": "demo.voxel",
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "demo.voxel:breakage",
-         "weight": 0.6,
-         "value": 1
-        }
-       ]
-      },
+      "spell": 0,
       "join": "each",
       "window": 1
      },
      {
-      "root": {
-       "role": "emit",
-       "share": 1,
-       "onset": 0,
-       "when": "start",
-       "duration": 0,
-       "radius": 1,
-       "coneCos": -1,
-       "falloff": 1,
-       "dir": [
-        0,
-        0,
-        0
-       ],
-       "growth": 1,
-       "channels": [
-        {
-         "concept": "ogmr.physical:heat",
-         "weight": 0.5,
-         "value": 1
-        }
-       ]
-      },
+      "spell": 1,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     0.5,
+     0.5
+    ],
+    "links": []
+   },
+   "projected": {
+    "format": "ogmr/0.8",
+    "lexicon": "ogmr.physical",
+    "defs": [
+     {
+      "lexicon": "demo.voxel",
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "demo.voxel:breakage",
+          "weight": 0.6,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     },
+     {
+      "nodes": [
+       {
+        "role": "emit",
+        "onset": 0,
+        "duration": 0,
+        "channels": [
+         {
+          "concept": "ogmr.physical:heat",
+          "weight": 0.5,
+          "value": 1
+         }
+        ],
+        "aspects": []
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     },
+     {
+      "spell": 1,
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "entry": [
+     0.5,
+     0.5
     ],
     "links": []
    }
   },
   {
-   "name": "macro not visible from the lexicon",
+   "name": "macro not visible from lexicon",
    "input": {
     "lexicon": "ogmr.physical",
-    "entry": [
-     1
-    ],
-    "spells": [
+    "defs": [
      {
-      "root": {
-       "role": "macro",
-       "macro": "demo.frostfire:bolt",
-       "args": {}
-      }
+      "nodes": [
+       {
+        "role": "macro",
+        "macro": "demo.frostfire:bolt",
+        "args": {}
+       }
+      ],
+      "entry": [
+       1
+      ],
+      "edges": []
      }
-    ]
-   },
-   "projected": {
-    "format": "ogmr/0.7",
-    "lexicon": "ogmr.physical",
-    "entry": [
-     1
     ],
-    "spells": [
+    "instances": [
      {
-      "root": null,
+      "spell": 0,
       "join": "each",
       "window": 1
      }
+    ],
+    "entry": [
+     1
+    ],
+    "links": []
+   },
+   "projected": {
+    "format": "ogmr/0.8",
+    "lexicon": "ogmr.physical",
+    "defs": [
+     {
+      "nodes": [],
+      "entry": [],
+      "edges": []
+     }
+    ],
+    "instances": [
+     {
+      "spell": 0,
+      "join": "each",
+      "window": 1
+     }
+    ],
+    "entry": [
+     1
     ],
     "links": []
    }

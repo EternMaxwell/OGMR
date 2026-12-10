@@ -12,6 +12,9 @@
  *   U   unknown mechanic
  */
 import { CATALOGUE, SPELL_TYPES, STATED_COUNTS, type SpellType } from './catalogue.ts';
+import { NOITA_PRESETS } from '../../examples/noita.ts';
+import { CARDS } from '../../examples/wand/compiler.ts';
+import { WANDS } from '../../examples/wand/wands.ts';
 
 export const GAPS = ['contact', 'bounce', 'pierce', 'steer', 'accel', 'grow', 'path', 'caster', 'interact', 'motion', 'target', 'cap', 'shape', 'random'] as const;
 export type Gap = (typeof GAPS)[number];
@@ -57,6 +60,8 @@ export const SCENARIOS: Array<{ name: string; adds: Gap[] }> = [
   // 0.7 thinned the format: carrier physics became concepts worlds realise (the rows above still hold
   // where a world realises them), and shapes and randomness became concepts lexicons declare.
   { name: 'OGMR 0.7: + declared shapes, world-drawn randomness', adds: ['shape', 'random'] },
+  // 0.8 (0013) keeps full coverage with 8-node Flow DAG Spells, scope refines/bridges, and shared defs/instances.
+  { name: 'OGMR 0.8 (0013): 8-node Flow DAG + 3-kind scopes + shared defs', adds: [] },
 ];
 
 export function coverage(): { total: number; rows: Array<{ scenario: string; counts: Record<Cls, number> }>; perType: Record<string, Record<Cls, number>>; marginal: Record<Gap, number> } {
@@ -77,6 +82,78 @@ export function coverage(): { total: number; rows: Array<{ scenario: string; cou
   return { total: all.length, rows, perType, marginal };
 }
 
+export interface ImplementationAudit {
+  totalCatalogue: number;
+  totalExpressible: number;
+  implementedExpressible: number;
+  implementedHostDemos: number;
+  implementedSingleSpells: number;
+  implementedGodWands: number;
+  totalPresets: number;
+  missingExpressible: string[];
+  unimplementedByClass: Record<'H' | 'P' | 'U', string[]>;
+  perType: Record<SpellType, { total: number; expressible: number; implemented: number; hostDemo: number; outOfScope: number }>;
+}
+
+export function auditImplementation(): ImplementationAudit {
+  const all = spells();
+  const fullAdopted = new Set<Gap>(GAPS);
+  const singleSpells = NOITA_PRESETS.filter((p) => p.group !== 'god-wand');
+  const godWands = NOITA_PRESETS.filter((p) => p.group === 'god-wand');
+  const implNames = new Set(singleSpells.flatMap((p) => p.noita));
+
+  const missingExpressible: string[] = [];
+  const unimplementedByClass: Record<'H' | 'P' | 'U', string[]> = { H: [], P: [], U: [] };
+  const perType = Object.fromEntries(
+    SPELL_TYPES.map((t) => [t, { total: 0, expressible: 0, implemented: 0, hostDemo: 0, outOfScope: 0 }]),
+  ) as ImplementationAudit['perType'];
+
+  let totalExpressible = 0;
+  let implementedExpressible = 0;
+  let implementedHostDemos = 0;
+
+  for (const s of all) {
+    const cls = classify(s, fullAdopted);
+    const row = perType[s.type];
+    row.total++;
+    const hasImpl = implNames.has(s.name);
+    if (cls === 'Er' || cls === 'Ed') {
+      totalExpressible++;
+      row.expressible++;
+      if (hasImpl) {
+        implementedExpressible++;
+        row.implemented++;
+      } else {
+        missingExpressible.push(`${s.type}: ${s.name}`);
+      }
+    } else if (cls === 'H') {
+      if (hasImpl) {
+        implementedHostDemos++;
+        row.hostDemo++;
+      } else {
+        row.outOfScope++;
+        unimplementedByClass.H.push(s.name);
+      }
+    } else if (cls === 'P' || cls === 'U') {
+      row.outOfScope++;
+      unimplementedByClass[cls].push(s.name);
+    }
+  }
+
+  return {
+    totalCatalogue: all.length,
+    totalExpressible,
+    implementedExpressible,
+    implementedHostDemos,
+    implementedSingleSpells: singleSpells.length,
+    implementedGodWands: godWands.length,
+    totalPresets: NOITA_PRESETS.length,
+    missingExpressible,
+    unimplementedByClass,
+    perType,
+  };
+}
+
 if (import.meta.main) {
   const all = spells();
   for (const type of SPELL_TYPES) {
@@ -87,8 +164,14 @@ if (import.meta.main) {
   const pct = (x: number): string => `${x} (${((100 * x) / c.total).toFixed(1)}%)`;
   console.log(`Noita spells: ${c.total}, catalogue complete against the page's per-type counts.\n`);
   console.table(Object.fromEntries(c.rows.map((r) => [r.scenario, { ...r.counts, 'E total': pct(r.counts.Er + r.counts.Ed), 'E+A+H': pct(r.counts.Er + r.counts.Ed + r.counts.A + r.counts.H) }])));
-  console.log('\nToday, by spell type:');
-  console.table(c.perType);
-  console.log('\nSpells each single extension would make faithful (from today):');
-  console.table(c.marginal);
+  const audit = auditImplementation();
+  console.log('\nEmpirical runnable ogmr/0.8 implementation vs full 422-spell Noita catalogue:');
+  console.table(audit.perType);
+  console.log(`\nExpressible (Er+Ed) implemented: ${audit.implementedExpressible}/${audit.totalExpressible} (${((100 * audit.implementedExpressible) / audit.totalExpressible).toFixed(1)}%)`);
+  console.log(`Host-resolved Greek/Duplication demos: +${audit.implementedHostDemos} -> ${audit.implementedSingleSpells}/${audit.totalCatalogue} (${((100 * audit.implementedSingleSpells) / audit.totalCatalogue).toFixed(1)}%) single spells + ${audit.implementedGodWands} God-Wands = ${audit.totalPresets} Noita presets (+ ${WANDS.length} classic wands, ${Object.keys(CARDS).length} deck cards).`);
+  console.log(`Unimplemented remainder (by design): ${audit.unimplementedByClass.P.length} P (visual/music), ${audit.unimplementedByClass.H.length} H (wand economy/RNG host meta), ${audit.unimplementedByClass.U.length} U (unknown).`);
+  if (audit.missingExpressible.length) {
+    console.error('\nMISSING expressible spells:', audit.missingExpressible);
+    process.exitCode = 1;
+  }
 }

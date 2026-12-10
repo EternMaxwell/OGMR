@@ -1,22 +1,29 @@
 {
- "about": "canonicalJson(value) and sha256 of its UTF-8 bytes (§2.1)",
+ "about": "canonicalJson(value) and sha256 of its UTF-8 bytes",
  "formats": {
-  "magic": "ogmr/0.7",
-  "lexicon": "ogmr-lexicon/0.6",
+  "magic": "ogmr/0.8",
+  "lexicon": "ogmr-lexicon/0.7",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.7",
-  "tokens": "ogmr-tokens/0.6"
+  "tensor": "ogmr-tensor/0.8",
+  "tokens": "ogmr-tokens/0.7"
  },
  "registry": {
   "lexicons": [
    "ogmr.physical",
    "demo.frostfire",
-   "demo.voxel"
+   "demo.voxel",
+   "ogmr.social",
+   "ogmr.occult"
   ],
   "bridges": [
-   "demo.voxel-to-physical"
+   "demo.voxel-to-physical",
+   "demo.physical-to-voxel",
+   "ogmr.occult-to-social",
+   "ogmr.social-to-occult",
+   "ogmr.occult-to-physical",
+   "ogmr.physical-to-occult"
   ],
-  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+  "note": "lexicons/{physical,social,occult}.ts and fixtures/lexicons.ts"
  },
  "cases": [
   {

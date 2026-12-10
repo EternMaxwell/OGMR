@@ -1,9 +1,9 @@
 /**
- * Latent operators over spell encodings. Every output is meant to be passed to TensorCodec.decode(),
- * which is total. (Composing spells into magic is not a latent operation: see ../compose.ts.)
+ * Latent operators over Spell encodings (`ogmr-tensor/0.8`). Every output is meant to be passed to
+ * `TensorCodec.decode()`, which is total. (Composing Spells into Magics lives in `../compose.ts`.)
  */
 import { Rng } from '../../util/prng.ts';
-import { subtreeSlots } from '../spec.ts';
+import { EVENTS, SPELL_LEAVES, SPELL_NODES } from '../spec.ts';
 import type { TensorCodec } from './tensor.ts';
 
 export function lerp(a: ArrayLike<number>, b: ArrayLike<number>, t: number): Float64Array {
@@ -33,12 +33,27 @@ export function slerp(a: ArrayLike<number>, b: ArrayLike<number>, t: number): Fl
   return Float64Array.from({ length: a.length }, (_, i) => (a[i]! * wa + b[i]! * wb) * n);
 }
 
-/** Copy the subtree rooted at `slot` from spell b into a copy of spell a. Shape-preserving. */
+/**
+ * Typed slot crossover at index `slot` (0 <= slot < SPELL_NODES):
+ * - `slot === 0`: copies Driver + all Leaves from `b`.
+ * - `slot === 1`: keeps `a`'s Driver and splices in `b`'s Leaves + their driver-event routing!
+ * - `slot >= 2`: splices tail Leaf slots `[slot - 1 .. SPELL_LEAVES - 1]` + their routing from `b`.
+ */
 export function crossover(codec: TensorCodec, a: ArrayLike<number>, b: ArrayLike<number>, slot: number): Float64Array {
   const out = Float64Array.from(a);
-  for (const s of subtreeSlots(slot)) {
-    const o = s * codec.slotSize;
-    for (let k = 0; k < codec.slotSize; k++) out[o + k] = b[o + k]!;
+  const cut = Math.max(0, Math.min(SPELL_NODES - 1, Math.floor(slot)));
+  if (cut === 0) {
+    for (let k = 0; k < codec.driverSize; k++) out[k] = b[k]!;
+    out[codec.entryOff] = b[codec.entryOff]!;
+    out[codec.edgeSinkOff] = b[codec.edgeSinkOff]!;
+  }
+  const firstLeaf = Math.max(0, cut - 1);
+  for (let leaf = firstLeaf; leaf < SPELL_LEAVES; leaf++) {
+    const o = codec.leafOffset(leaf);
+    for (let k = 0; k < codec.leafSize; k++) out[o + k] = b[o + k]!;
+    out[codec.entryOff + 1 + leaf] = b[codec.entryOff + 1 + leaf]!;
+    const eo = codec.edgeOff + leaf * EVENTS.length;
+    for (let ev = 0; ev < EVENTS.length; ev++) out[eo + ev] = b[eo + ev]!;
   }
   return out;
 }

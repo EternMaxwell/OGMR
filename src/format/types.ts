@@ -1,27 +1,18 @@
 /**
- * OGMR symbolic types. These are the canonical, human-readable forms; the tensor and token
- * codecs are deterministic views of exactly these structures.
+ * OGMR symbolic types (`ogmr/0.8` / 0013 — dimension-agnostic information-flow core).
+ * Zero spatial vectors, zero physical dimensions, zero hardcoded geometry.
  */
-import type { Vec3 } from '../util/vec.ts';
-import type { FORMAT, LEXICON_FORMAT, BRIDGE_FORMAT, When } from './spec.ts';
+import type { BRIDGE_FORMAT, FORMAT, FlowEvent, LEXICON_FORMAT, LexiconRangeKey, Range } from './spec.ts';
 
-// ---- Lexicons ------------------------------------------------------------------------------
+// ---- Lexicons (3 operational kinds) --------------------------------------------------------
 
 /** "lexiconId:conceptName". A label for storage; identity is the pinned lexicon hash. */
 export type ConceptRef = string;
 
-export const KINDS = ['quantity', 'modifier', 'substance', 'predicate', 'shape'] as const;
+export const KINDS = ['signal', 'modulation', 'scope'] as const;
 export type Kind = (typeof KINDS)[number];
 
-/** Exponents over OGMR base dimensions: L length, T time, M mass, A abstract amount. */
-export interface Dim {
-  L?: number;
-  T?: number;
-  M?: number;
-  A?: number;
-}
-
-/** Budget-domain relation: `weight` of the essence routed to `to`, with optional sign flip. */
+/** Flux-domain relation: `weight` of flux routed to `to`, with optional sign flip. */
 export interface Degrade {
   to: ConceptRef;
   weight: number;
@@ -35,76 +26,58 @@ export interface Refines {
 interface ConceptBase {
   name: string;
   doc?: string;
+  /** Optional free-form domain metadata (e.g. physical unit, phase, dim) — hashed, ignored by core. */
+  meta?: Record<string, unknown>;
+}
+
+/**
+ * Signal: any quantity, substance, status, information or resource that can be injected (`emit`)
+ * into or observed (`sense`) from a world.
+ */
+export interface SignalDecl extends ConceptBase {
+  kind: 'signal';
+  /** Flux per unit amount (amount = flux / cost). Must be finite and > 0. */
+  cost: number;
+  /** Whether negative polarity (-1) is allowed in `emit` (e.g. cooling, repair, calming). Default false. */
+  signed?: boolean;
+  /** Optional natural threshold range when this signal is observed by a `gate` node. */
+  senseRange?: Range;
   refines?: Refines;
   degrade?: Degrade[];
 }
 
-export interface QuantityDecl extends ConceptBase {
-  kind: 'quantity';
-  dim: Dim;
-  algebra: 'additive' | 'saturating';
-  bounds?: [number, number];
-  signed: boolean;
-  vector: boolean;
-  support: 'field' | 'entity' | 'any';
-  /** Hint for worlds: fractional decay per second. */
-  decay?: number;
-  /** Essence per unit amount. */
-  cost: number;
-}
-
-export interface ModifierDecl extends ConceptBase {
-  kind: 'modifier';
+/**
+ * Modulation: any reversible rule, state, field or process modifier (`apply`/`revoke` or continuous aspect).
+ */
+export interface ModulationDecl extends ConceptBase {
+  kind: 'modulation';
   algebra: 'multiplicative' | 'offset';
   neutral: number;
   bounds: [number, number];
-  support: 'field' | 'entity' | 'any';
-  /** Essence per (unit |strength| x m^3 x s). */
+  /** Flux per (unit |strength| x time unit); scaled optionally by Adapter `costScale` on `modulate`. */
   cost: number;
-}
-
-export interface SubstanceDecl extends ConceptBase {
-  kind: 'substance';
-  measure: 'mass' | 'volume' | 'count';
-  /** A label for worlds (solid, liquid, gas, plasma, entity, or whatever the lexicon's worlds know). */
-  phase: string;
-  /** Essence per unit measure. */
-  cost: number;
-}
-
-export interface PredicateDecl {
-  kind: 'predicate';
-  name: string;
-  doc?: string;
-  of: ConceptRef;
-  threshold: number;
-  above: boolean;
-}
-
-/** A numeric shape parameter, in the units the shape's doc gives. */
-export interface ShapeParam {
-  min: number;
-  max: number;
-  default: number;
-  doc?: string;
+  refines?: Refines;
+  degrade?: Degrade[];
 }
 
 /**
- * A region shape, realised by worlds. A region that names a shape keeps its sphere/cone (radius,
- * coneCos) as the bounds a world lays the shape out in and as the fallback where the world does not
- * know the shape; the Performer passes it on and never interprets it. Shapes carry no energy.
+ * Scope: zero-flux addressing / targeting / geometry descriptor. Carries bounded numeric parameters
+ * (inherited in order along `refines`), degrades to its `refines` parent when unsupported, and
+ * participates in `ConceptSpace` root-basis anchors.
  */
-export interface ShapeDecl {
-  kind: 'shape';
-  name: string;
-  doc?: string;
-  /** At most SHAPE_PARAMS parameters; their order is the declaration order. */
-  params?: Record<string, ShapeParam>;
+export interface ScopeDecl extends ConceptBase {
+  kind: 'scope';
+  /** Parameters declared by this scope (appended after any inherited parent parameters, <= SCOPE_PARAMS total). */
+  params?: Record<string, Range>;
+  refines?: { parent: ConceptRef };
 }
 
-export type ConceptDecl = QuantityDecl | ModifierDecl | SubstanceDecl | PredicateDecl | ShapeDecl;
-/** Concepts that carry energy (everything except predicates and shapes). */
-export type EnergeticDecl = QuantityDecl | ModifierDecl | SubstanceDecl;
+export type ConceptDecl = SignalDecl | ModulationDecl | ScopeDecl;
+/** Flux-carrying concepts (`signal` and `modulation`). */
+export type FluxDecl = SignalDecl | ModulationDecl;
+
+/** Lexicon-declared domain parameter ranges (inherited along `extends`). */
+export type LexiconRanges = Partial<Record<LexiconRangeKey, Range>>;
 
 export interface Lexicon {
   format: typeof LEXICON_FORMAT;
@@ -112,8 +85,10 @@ export interface Lexicon {
   version: string;
   extends?: string[];
   doc?: string;
+  /** Domain-specific parameter ranges (time scale, count, default threshold). */
+  ranges?: LexiconRanges;
   concepts: ConceptDecl[];
-  /** Named, parameterised node subtrees (R8). Authoring sugar: projection expands them. */
+  /** Named, parameterised flow-fragment macros (R8). Authoring sugar: projection expands them. */
   macros?: MacroDecl[];
 }
 
@@ -128,46 +103,33 @@ export interface NumberParam {
 }
 export interface ConceptParam {
   type: 'concept';
-  /** Kinds an argument may have. Predicates are never allowed (they are realised, not delivered). */
-  kinds: Array<Exclude<Kind, 'predicate'>>;
+  kinds: Kind[];
   default: ConceptRef;
   doc?: string;
 }
 export type ParamDecl = NumberParam | ConceptParam;
 
-/**
- * A parameter reference inside a macro body. For a number parameter the field becomes
- * `scale x value + offset` (then projection clamps it to the field's range); for a concept
- * parameter it becomes the concept itself and must not carry scale or offset.
- */
 export interface Binding {
   param: string;
   scale?: number;
   offset?: number;
 }
 
-/**
- * A macro body: a spell-node template. Any number may be a Binding, any concept may be a concept
- * Binding, and children may be macro calls. The root takes `share`, `onset` and `when` from the call.
- */
-export type TemplateNode = Record<string, unknown>;
+/** A macro body: a single-node template or bounded micro-flow fragment `{ nodes, entry, edges }` (no `port` nodes). */
+export type TemplateFragment = Record<string, unknown>;
 
 export interface MacroDecl {
   name: string;
   doc?: string;
   params: Record<string, ParamDecl>;
-  body: TemplateNode;
+  body: TemplateFragment;
 }
 
-/** A macro call. It may appear wherever a node may appear; inside a body its args may be Bindings. */
 export interface MacroCall {
   role: 'macro';
-  /** "lexiconId:macroName" (inside a lexicon's own bodies, a bare name means that lexicon). */
   macro: string;
   args?: Record<string, number | ConceptRef | Binding>;
-  share?: number | Binding;
   onset?: number | Binding;
-  when?: When;
 }
 
 export interface Bridge {
@@ -178,161 +140,142 @@ export interface Bridge {
   map: Array<{ from: ConceptRef; to: Degrade[] }>;
 }
 
-// ---- Spells and magic ----------------------------------------------------------------------
+// ---- Spells (bounded N-node Information-Flow DAG) and Magic (unbounded Instance DAG) -------
 
-/** A region's shape: a shape concept and its arguments (every declared parameter, in its range). */
-export interface ShapeUse {
+/** A scope instantiation: concept ref plus every effective parameter (inherited + own) in range. */
+export interface ScopeUse {
   concept: ConceptRef;
   args: Record<string, number>;
 }
 
-/** One concept channel. `value` is the sign (+1/-1) for emit, the strength in [-1,1] for modify. */
+/** One weighted concept channel. `value` is ±1 for signal `emit`, and strength ∈ [-1, 1] for modulations. */
 export interface Channel {
   concept: ConceptRef;
   weight: number;
   value: number;
 }
 
-interface NodeBase {
-  /** Share of the parent's payload (siblings sum to <= 1; the rest dissipates). */
-  share: number;
-  /** Delay in seconds between activation and effect. */
+interface FlowNodeBase {
+  /** Delay between activation and effect (in lexicon time units). */
   onset: number;
-  /**
-   * Only meaningful under a carrier: activate at spawn in the moving frame ('start'), when the
-   * carrier ends however it ends ('end'), at every contact ('contact'), or only if the carrier
-   * expires without ending on a contact ('expire').
-   */
-  when: When;
 }
 
-export interface EmitNode extends NodeBase {
+export interface EmitNode extends FlowNodeBase {
   role: 'emit';
   duration: number;
-  radius: number;
-  coneCos: number;
-  falloff: number;
-  /** Direction mix weights: [radial, forward, vortex], each in [-1,1]. */
-  dir: [number, number, number];
-  /** Ratio of the final to the initial radius over a continuous emission (1 = constant). */
-  growth: number;
-  shape?: ShapeUse;
+  scope?: ScopeUse;
+  channels: Channel[];
+  /** Optional continuous modulation aspects (e.g. growth, direction mix, amplification). */
+  aspects: Channel[];
+}
+
+export interface ModulateNode extends FlowNodeBase {
+  role: 'modulate';
+  duration: number;
+  scope?: ScopeUse;
   channels: Channel[];
 }
 
-export interface ModifyNode extends NodeBase {
-  role: 'modify';
+export interface PropagateNode extends FlowNodeBase {
+  role: 'propagate';
   duration: number;
-  radius: number;
-  coneCos: number;
-  shape?: ShapeUse;
-  channels: Channel[];
-}
-
-/**
- * A carrier is a moving frame: it launches `count` instances and carries its children until it ends.
- * How an instance moves and what a contact does to it (gravity, thrust, bounce, pierce, homing, ...)
- * is physics, so it is the world's: carrier modifiers, concepts a lexicon declares, ask for it.
- */
-export interface CarrierNode extends NodeBase {
-  role: 'carrier';
-  /** Lifetime in seconds. */
-  duration: number;
-  speed: number;
-  yaw: number;
-  pitch: number;
-  spread: number;
-  /** In 3D, the spread's shape: 0 a cone around the aim, 1 a flat fan about the frame normal (2D: no effect). */
-  fan: number;
   count: number;
-  bodyRadius: number;
-  /** Fraction of the contact children's energy each reported contact fires (the rest waits for more). */
   perContact: number;
-  /** Carrier modifiers: modifier concepts applied to the carrier itself (realised by worlds that move carriers). */
+  scope?: ScopeUse;
+  /** Modulation behaviours realised on the propagating process (P3 budget-scaled strength). */
   modifiers: Channel[];
-  children: SpellNode[];
 }
 
-export interface ReactNode extends NodeBase {
-  role: 'react';
-  /** Watch window in seconds. */
+export interface GateNode extends FlowNodeBase {
+  role: 'gate';
   duration: number;
   trigger: 'periodic' | 'sense';
-  /** Quantity to sense (trigger 'sense' only). */
   sensor: ConceptRef | null;
   polarity: 1 | -1;
   threshold: number;
   cooldown: number;
   perFire: number;
-  /** Rad/s: each fire aims its children turned by sweep x (time since the react started) about the frame normal. */
-  sweep: number;
-  radius: number;
-  coneCos: number;
-  shape?: ShapeUse;
-  children: SpellNode[];
+  scope?: ScopeUse;
+  aspects: Channel[];
 }
 
-/**
- * A relay is a port: where energy leaves its spell. Wiring belongs to the magic (`Magic.links`), so a
- * spell on its own (the unit the codecs generate) has open ports. In canonical form a spell's relays
- * are numbered 0, 1, ... in slot order.
- */
-export interface RelayNode extends NodeBase {
-  role: 'relay';
+export interface PortNode extends FlowNodeBase {
+  role: 'port';
+  /** Distinct integer >= 0 within the Spell (canonicalised to 0, 1, ... in node order). */
   port: number;
 }
 
-export type SpellNode = EmitNode | ModifyNode | CarrierNode | ReactNode | RelayNode;
-export type ParentNode = CarrierNode | ReactNode;
+export type FlowNode = EmitNode | ModulateNode | PropagateNode | GateNode | PortNode;
 
-export interface Spell {
-  /**
-   * The lexicon this spell is written against, when it differs from its magic's (absent otherwise,
-   * and always absent on a spell on its own, whose lexicon travels beside it). Spells of different
-   * lexicon families compose into one magic; the Performer resolves each concept through the registry.
-   */
-  lexicon?: string;
-  root: SpellNode | null;
-  join: 'each' | 'all';
-  window: number;
-}
-
-/** A wire of the magic graph: `weight` of what leaves port `from.port` of spell `from.spell` goes to spell `to`. */
-export interface Link {
-  from: { spell: number; port: number };
-  /** Always a later spell (> from.spell): the magic is acyclic by construction. */
+/** Directed edge inside a Spell's bounded flow DAG (`0 <= from < to < nodes.length`). */
+export interface FlowEdge {
+  from: number;
+  event: FlowEvent;
   to: number;
   weight: number;
 }
 
 /**
- * The performable magic: a graph of bounded spells. It has no structural limits of its own (any
- * number of spells, any chain depth, any fan-in or fan-out); bounds belong to the spell, the unit the
- * codecs generate. Runs stay finite through acyclicity, the energy quantum and runtime limits.
+ * A Spell: the bounded, single-lexicon generative atom and pure reusable definition.
+ * Local flow inside a Spell is strictly feed-forward (`each` only); synchronisation barriers
+ * (`join: 'all'`, `window`) belong exclusively to Magic instances.
+ */
+export interface Spell {
+  nodes: FlowNode[];
+  /** Share of arriving flux entering each node (same length as `nodes`, sum <= 1). */
+  entry: number[];
+  /** Acyclic internal edges (`from < to`, per-`from` total weight <= 1). */
+  edges: FlowEdge[];
+}
+
+/** A Spell definition inside `Magic.defs`, carrying `lexicon` only where it differs from `Magic.lexicon`. */
+export interface SpellDef extends Spell {
+  lexicon?: string;
+}
+
+/** One instantiated Spell inside a Magic. Multiple instances may share one definition in `Magic.defs`. */
+export interface MagicInstance {
+  /** Index into `Magic.defs`. */
+  spell: number;
+  join: 'each' | 'all';
+  window: number;
+}
+
+/** A wire of the Magic orchestration DAG: `weight` leaving `(from.instance, from.port)` goes to `to`. */
+export interface Link {
+  from: { instance: number; port: number };
+  /** Always a later instance (`to > from.instance`): acyclic by construction. */
+  to: number;
+  weight: number;
+}
+
+/**
+ * The performable Magic: an unbounded orchestration graph instantiating reusable Spell definitions.
+ * Owns definition sharing (`defs`), multi-lexicon `pins`, `entry` budget allocation, inter-instance
+ * `links`, and `join: 'all'` synchronisation barriers.
  */
 export interface Magic {
   format: typeof FORMAT;
-  /** The default lexicon of its spells (a spell may name another). Concepts come from a spell's lexicon or its ancestors. */
+  /** Default lexicon of `defs` (a def names `lexicon` only where it differs). */
   lexicon: string;
   /** Lexicon id -> content hash, checked by the Performer when present. */
   pins?: Record<string, string>;
-  /** Share of the cast budget each spell receives at t = 0 (sum <= 1). */
+  /** Shared Spell definitions. Canonicalisation deduplicates identical definitions. */
+  defs: SpellDef[];
+  /** Unbounded instances referencing `defs`. */
+  instances: MagicInstance[];
+  /** Share of cast budget each instance receives at t = 0 (same length as `instances`, sum <= 1). */
   entry: number[];
-  spells: Spell[];
   links: Link[];
 }
 
-// ---- Casting -------------------------------------------------------------------------------
+// ---- Casting (100% dimension-agnostic) -----------------------------------------------------
 
-export interface Cast {
-  origin: Vec3;
-  forward: Vec3;
-  /** Yaw axis / primary-plane normal (2D worlds: plane normal; 3D worlds: up). */
-  normal: Vec3;
-  /** Essence available to the magic. */
+export interface Cast<L = unknown> {
+  /** Opaque world context handle created and interpreted solely by the Adapter. */
+  locus: L;
+  /** Dimensionless flux budget available to the magic (default / unscaled worlds may pass 1). */
   budget: number;
-  /** Opaque handle the adapter uses to exclude the caster from probes. */
+  /** Optional opaque handle identifying the initiator (e.g. caster entity / actor id). */
   source?: unknown;
 }
-
-export const isParent = (n: SpellNode): n is ParentNode => n.role === 'carrier' || n.role === 'react';

@@ -1,20 +1,26 @@
-/** Thin OGMR adapter for the kinematic 3D scene. It grounds kinetic energy and changes gravity locally; everything else degrades. */
-import { directionAt, distribute, falloffWeight } from '../../src/performer/kit.ts';
-import type { Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, Hit, ModifierApplication, Receipt, Region, SenseQuery, WorldCapabilities } from '../../src/performer/port.ts';
-import { PhysicalCarriers, type LocateQuery } from '../../lexicons/physical-carriers.ts';
-import { PHYSICAL_SHAPES, shapeDistance } from '../../lexicons/physical-shapes.ts';
+/** Thin OGMR adapter for the kinematic 3D world (`0013` / SpatialLocus + M2 3D volume costScale). */
+import {
+  ALL_PHYSICAL_SCOPES, ALL_SPATIAL_ASPECTS, directionAt, distribute, falloffWeight,
+  evolveSpatialLocus, mergeSpatialLoci, resolveSpatialRegion, spatialCostScale, type Hit, type SpatialLocus, type SpatialRegion,
+} from '../../kits/spatial.ts';
+import { PhysicalCarriers, type LocateQuery } from '../../kits/physical-carriers.ts';
+import { shapeDistance } from '../../kits/physical-shapes.ts';
+import type {
+  Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, ModifierApplication,
+  ModifierResult, Receipt, ResolvedAspect, SenseQuery, WorldCapabilities,
+} from '../../src/performer/port.ts';
 import type { Vec3 } from '../../src/util/vec.ts';
 import type { KinematicWorld, Point } from './world.ts';
 
 const KINETIC = 'ogmr.physical:kinetic';
 const GRAVITY = 'ogmr.physical:gravity';
 
-export class KinematicAdapter implements Adapter {
+export class KinematicAdapter implements Adapter<SpatialLocus> {
   readonly carriers: PhysicalCarriers;
   private readonly world: KinematicWorld;
-  /** Gravity fields: within each region, gravity is g * (1 + value), the offsets adding up. */
-  private readonly fields = new Map<number, { region: Region; value: number }>();
+  private readonly fields = new Map<number, { region: SpatialRegion; value: number }>();
   private nextField = 1;
+
   constructor(world: KinematicWorld) {
     this.world = world;
     world.gravityAt = (p) => {
@@ -22,29 +28,41 @@ export class KinematicAdapter implements Adapter {
       for (const f of this.fields.values()) if (shapeDistance(f.region, p.pos, p.r) >= 0) s += f.value;
       return s;
     };
-    // Carriers move with the root lexicon's kit (gravity, thrust, bounce, pierce, homing, ...).
-    this.carriers = new PhysicalCarriers({ dims: 3, gravity: [0, 0, -world.g], probe: (a, b, r, src, ig) => this.probe(a, b, r, src, ig), locate: (q) => this.locate(q) });
-  }
-
-  capabilities(): WorldCapabilities {
-    return { name: 'kinematic3d', dims: 3, metersPerUnit: 1, groundings: [{ concept: KINETIC, fidelity: 'native' }, { concept: GRAVITY, fidelity: 'native' }], senses: [KINETIC], carrierModifiers: this.carriers.concepts, shapes: PHYSICAL_SHAPES };
-  }
-
-  private inRegion(d: { region: Delivery['region'] }, falloff: number): Array<{ p: Point; w: number }> {
-    return this.world.points.flatMap((p) => {
-      const dd = shapeDistance(d.region, p.pos, p.r);
-      return dd < 0 ? [] : [{ p, w: Math.max(falloffWeight(Math.min(dd, d.region.radius), d.region.radius, falloff), 1e-3) }];
+    this.carriers = new PhysicalCarriers({
+      dims: 3,
+      gravity: [0, 0, -world.g],
+      probe: (a, b, r, src, ig) => this.probe(a, b, r, src, ig),
+      locate: (q) => this.locate(q),
     });
   }
 
-  deliver(d: Delivery): Receipt {
+  capabilities(): WorldCapabilities {
+    return {
+      name: 'kinematic3d',
+      groundings: [
+        { concept: KINETIC, fidelity: 'native' },
+        { concept: GRAVITY, fidelity: 'native' },
+      ],
+      senses: [KINETIC],
+      scopes: ALL_PHYSICAL_SCOPES,
+      aspects: [...this.carriers.concepts, ...ALL_SPATIAL_ASPECTS],
+    };
+  }
+
+  private inRegion(region: SpatialRegion, falloff: number): Array<{ p: Point; w: number }> {
+    return this.world.points.flatMap((p) => {
+      const dd = shapeDistance(region, p.pos, p.r);
+      return dd < 0 ? [] : [{ p, w: Math.max(falloffWeight(Math.min(dd, region.radius), region.radius, falloff), 1e-3) }];
+    });
+  }
+
+  deliver(d: Delivery<SpatialLocus>): Receipt {
     if (d.concept !== KINETIC) return { absorbed: 0 };
-    const ts = this.inRegion(d, d.falloff);
+    const r = resolveSpatialRegion(d.locus, d.scope, d.aspects, d.progress, d.elapsed, 3);
+    const ts = this.inRegion(r, r.falloff);
     const shares = distribute(Math.abs(d.amount), ts.map((t) => t.w));
     ts.forEach(({ p }, i) => {
-      // The energy adds to the (signed) kinetic energy of the motion along `dir`, so many small
-      // deliveries add up to the same speed as one large one (continuous pushes do not depend on dt).
-      const dir = directionAt(d.region, p.pos, d.dir, d.normal);
+      const dir = directionAt(r, p.pos);
       const along = p.vel[0] * dir[0] + p.vel[1] * dir[1] + p.vel[2] * dir[2];
       const q = along * Math.abs(along) + (2 * shares[i]!) / p.m;
       const dv = Math.sign(q) * Math.sqrt(Math.abs(q)) - along;
@@ -53,23 +71,29 @@ export class KinematicAdapter implements Adapter {
     return { absorbed: ts.length ? Math.abs(d.amount) : 0 };
   }
 
-  applyModifier(m: ModifierApplication): number | null {
+  applyModifier(m: ModifierApplication<SpatialLocus>): ModifierResult | null {
     if (m.concept !== GRAVITY) return null;
+    const r = resolveSpatialRegion(m.locus, m.scope, [], 0, 0, 3);
     const id = this.nextField++;
-    this.fields.set(id, { region: m.region, value: m.value });
-    return id;
+    this.fields.set(id, { region: r, value: m.value });
+    return { handle: id, costScale: spatialCostScale(r, 3) };
+  }
+
+  moveModifier(h: number, locus: SpatialLocus): void {
+    const f = this.fields.get(h);
+    if (f) f.region = { ...f.region, center: [...locus.pos] };
   }
 
   revokeModifier(h: number): void {
     this.fields.delete(h);
   }
 
-  sense(q: SenseQuery): number {
+  sense(q: SenseQuery<SpatialLocus>): number {
     if (q.concept !== KINETIC) return 0;
-    return this.inRegion(q, 0).reduce((s, { p }) => s + 0.5 * p.m * (p.vel[0] ** 2 + p.vel[1] ** 2 + p.vel[2] ** 2), 0);
+    const r = resolveSpatialRegion(q.locus, q.scope, q.aspects, 0, q.elapsed, 3);
+    return this.inRegion(r, 0).reduce((s, { p }) => s + 0.5 * p.m * (p.vel[0] ** 2 + p.vel[1] ** 2 + p.vel[2] ** 2), 0);
   }
 
-  /** Nearest point mass (solid matter) in the region; there is no caster body. */
   locate(q: LocateQuery): Vec3 | null {
     if (q.concept !== 'ogmr.physical:solid') return null;
     const ignore = q.ignore ?? [];
@@ -106,15 +130,23 @@ export class KinematicAdapter implements Adapter {
     return best;
   }
 
-  launchCarrier(l: CarrierLaunch): CarrierHandle | null {
+  launchCarrier(l: CarrierLaunch<SpatialLocus>): CarrierHandle | null {
     return this.carriers.launch(l);
   }
 
-  trackCarrier(h: CarrierHandle): CarrierState | null {
+  trackCarrier(h: CarrierHandle): CarrierState<SpatialLocus> | null {
     return this.carriers.track(h);
   }
 
   releaseCarrier(h: CarrierHandle): void {
     this.carriers.release(h);
+  }
+
+  mergeLoci(entries: ReadonlyArray<{ locus: SpatialLocus; weight: number }>): SpatialLocus {
+    return mergeSpatialLoci(entries);
+  }
+
+  evolveLocus(locus: SpatialLocus, aspects: readonly ResolvedAspect[], elapsed: number): SpatialLocus {
+    return evolveSpatialLocus(locus, aspects, elapsed, 3);
   }
 }

@@ -1,150 +1,260 @@
 {
- "about": "Lexicon normalisation and content hash (§3.6); invalid lexicons must be rejected (§3)",
+ "about": "Lexicon normalisation and content hash (ogmr-lexicon/0.7); invalid lexicons rejected",
  "formats": {
-  "magic": "ogmr/0.7",
-  "lexicon": "ogmr-lexicon/0.6",
+  "magic": "ogmr/0.8",
+  "lexicon": "ogmr-lexicon/0.7",
   "bridge": "ogmr-bridge/0.1",
-  "tensor": "ogmr-tensor/0.7",
-  "tokens": "ogmr-tokens/0.6"
+  "tensor": "ogmr-tensor/0.8",
+  "tokens": "ogmr-tokens/0.7"
  },
  "registry": {
   "lexicons": [
    "ogmr.physical",
    "demo.frostfire",
-   "demo.voxel"
+   "demo.voxel",
+   "ogmr.social",
+   "ogmr.occult"
   ],
   "bridges": [
-   "demo.voxel-to-physical"
+   "demo.voxel-to-physical",
+   "demo.physical-to-voxel",
+   "ogmr.occult-to-social",
+   "ogmr.social-to-occult",
+   "ogmr.occult-to-physical",
+   "ogmr.physical-to-occult"
   ],
-  "note": "lexicons/physical.ts and fixtures/lexicons.ts, registered in this order"
+  "note": "lexicons/{physical,social,occult}.ts and fixtures/lexicons.ts"
  },
  "valid": [
   {
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "ogmr.physical",
-    "version": "0.3.0",
-    "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, field and carrier modifiers, and region shapes.",
+    "version": "0.4.0",
+    "doc": "Root lexicon of physical/spatial concepts: signals, field/aspect/motion modulations, and spatial scopes.",
+    "ranges": {
+     "onset": {
+      "min": 0,
+      "max": 10,
+      "default": 0,
+      "doc": "Delay in seconds."
+     },
+     "duration": {
+      "min": 0,
+      "max": 60,
+      "default": 0,
+      "doc": "Lifetime/duration in seconds."
+     },
+     "cooldown": {
+      "min": 0.05,
+      "max": 30,
+      "default": 1,
+      "log": true,
+      "doc": "Gate recharge time in seconds."
+     },
+     "window": {
+      "min": 0,
+      "max": 10,
+      "default": 1,
+      "doc": "Join synchronisation window in seconds."
+     },
+     "count": {
+      "min": 1,
+      "max": 64,
+      "default": 1,
+      "log": true,
+      "doc": "Propagating instance multiplicity."
+     },
+     "threshold": {
+      "min": 0.01,
+      "max": 1000000,
+      "default": 1,
+      "log": true,
+      "doc": "Default observation threshold."
+     }
+    },
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "heat",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
-      },
-      "algebra": "additive",
-      "signed": true,
-      "vector": false,
-      "support": "field",
       "cost": 0.001,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      },
+      "meta": {
+       "dim": {
+        "M": 1,
+        "L": 2,
+        "T": -2
+       },
+       "unit": "J",
+       "support": "field"
+      },
       "doc": "Thermal energy in J; negative = cooling."
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "kinetic",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": true,
-      "support": "any",
       "cost": 0.001,
-      "doc": "Kinetic energy in J imparted along the direction field."
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
+      },
+      "meta": {
+       "dim": {
+        "M": 1,
+        "L": 2,
+        "T": -2
+       },
+       "unit": "J",
+       "vector": true,
+       "support": "any"
+      },
+      "doc": "Kinetic energy in J imparted along the direction mix."
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "cohesion",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
-      },
-      "algebra": "additive",
-      "signed": true,
-      "vector": false,
-      "support": "any",
       "cost": 0.002,
+      "signed": true,
+      "senseRange": {
+       "min": 1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      },
+      "meta": {
+       "dim": {
+        "M": 1,
+        "L": 2,
+        "T": -2
+       },
+       "unit": "J",
+       "support": "any"
+      },
       "doc": "Structural binding energy in J; negative = damage, positive = repair."
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "radiance",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "field",
       "cost": 0.0005,
-      "doc": "Light in J.",
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
+      },
       "degrade": [
        {
         "to": "heat",
         "weight": 0.5
        }
-      ]
+      ],
+      "meta": {
+       "dim": {
+        "M": 1,
+        "L": 2,
+        "T": -2
+       },
+       "unit": "J",
+       "support": "field"
+      },
+      "doc": "Light in J."
      },
      {
-      "kind": "substance",
+      "kind": "signal",
       "name": "solid",
-      "measure": "mass",
-      "phase": "solid",
       "cost": 0.05,
-      "doc": "Rigid matter in kg.",
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 10,
+       "log": true
+      },
       "degrade": [
        {
         "to": "cohesion",
         "weight": 0.5
        }
-      ]
+      ],
+      "meta": {
+       "measure": "mass",
+       "phase": "solid",
+       "unit": "kg"
+      },
+      "doc": "Rigid matter in kg."
      },
      {
-      "kind": "substance",
+      "kind": "signal",
       "name": "liquid",
-      "measure": "mass",
-      "phase": "liquid",
       "cost": 0.02,
-      "doc": "Liquid matter in kg.",
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
       "degrade": [
        {
         "to": "heat",
         "weight": 0.3,
         "sign": -1
        }
-      ]
+      ],
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid",
+       "unit": "kg"
+      },
+      "doc": "Liquid matter in kg."
      },
      {
-      "kind": "substance",
+      "kind": "signal",
       "name": "granular",
-      "measure": "mass",
-      "phase": "granular",
       "cost": 0.02,
-      "doc": "Loose granular matter in kg.",
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 10,
+       "log": true
+      },
       "degrade": [
        {
         "to": "solid",
         "weight": 0.8
        }
-      ]
+      ],
+      "meta": {
+       "measure": "mass",
+       "phase": "granular",
+       "unit": "kg"
+      },
+      "doc": "Loose granular matter in kg."
      },
      {
-      "kind": "substance",
+      "kind": "signal",
       "name": "creature",
-      "measure": "count",
-      "phase": "entity",
       "cost": 50,
-      "doc": "Living beings, counted. Delivering it summons creatures where a world can; worlds locate and sense it to find creatures."
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "count",
+       "phase": "entity"
+      },
+      "doc": "Living beings, counted."
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "gravity",
       "algebra": "offset",
       "neutral": 0,
@@ -152,12 +262,11 @@
        -2,
        2
       ],
-      "support": "any",
       "cost": 0.05,
       "doc": "Offset to local gravity as a fraction of g: g_eff = g * (1 + value)."
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "drag",
       "algebra": "offset",
       "neutral": 0,
@@ -165,12 +274,11 @@
        0,
        5
       ],
-      "support": "any",
       "cost": 0.02,
       "doc": "Extra linear damping per second."
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "thrust",
       "algebra": "offset",
       "neutral": 0,
@@ -178,12 +286,11 @@
        -5,
        5
       ],
-      "support": "entity",
       "cost": 0.02,
-      "doc": "Speed growth rate of a carrier per second: speed x exp(value x dt); negative slows it."
+      "doc": "Carrier speed growth rate per second: speed * exp(value * dt)."
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "bounce",
       "algebra": "offset",
       "neutral": 0,
@@ -191,12 +298,11 @@
        0,
        16
       ],
-      "support": "entity",
       "cost": 0.02,
-      "doc": "Surface contacts a carrier reflects off (the whole part of the value) before a surface contact stops it."
+      "doc": "Surface reflections before a surface contact stops the carrier."
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "restitution",
       "algebra": "offset",
       "neutral": 1,
@@ -204,12 +310,11 @@
        0,
        1
       ],
-      "support": "entity",
       "cost": 0.01,
-      "doc": "Fraction of its speed a carrier keeps at each reflection."
+      "doc": "Fraction of speed kept at each reflection."
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "pierce",
       "algebra": "offset",
       "neutral": 0,
@@ -217,12 +322,11 @@
        0,
        16
       ],
-      "support": "entity",
       "cost": 0.05,
-      "doc": "Bodies a carrier passes through (the whole part of the value) before a body contact stops it. A pierced body is not struck again."
+      "doc": "Bodies a carrier passes through before a body contact stops it."
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "homing",
       "algebra": "offset",
       "neutral": 0,
@@ -230,12 +334,11 @@
        -6,
        6
       ],
-      "support": "entity",
       "cost": 0.05,
-      "doc": "Turn rate in rad/s toward the nearest creature the world locates (negative: away), never past it."
+      "doc": "Turn rate in rad/s toward the nearest creature (negative: away)."
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "recall",
       "algebra": "offset",
       "neutral": 0,
@@ -243,12 +346,11 @@
        -6,
        6
       ],
-      "support": "entity",
       "cost": 0.05,
-      "doc": "Turn rate in rad/s toward the caster, or where the cast began when the world cannot locate the caster."
+      "doc": "Turn rate in rad/s toward the caster or cast origin."
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "jitter",
       "algebra": "offset",
       "neutral": 0,
@@ -256,124 +358,332 @@
        0,
        6
       ],
-      "support": "entity",
       "cost": 0.02,
-      "doc": "Random turning: each step turns the heading by a random angle of at most value x dt rad. The world draws the randomness (from its own seed, if it wants runs to repeat)."
+      "doc": "Random heading turn up to value * dt rad per step (world-seeded)."
      },
      {
-      "kind": "shape",
+      "kind": "modulation",
+      "name": "growth",
+      "algebra": "multiplicative",
+      "neutral": 1,
+      "bounds": [
+       0.1,
+       10
+      ],
+      "cost": 0.01,
+      "doc": "Final/initial scope radius ratio over continuous emission."
+     },
+     {
+      "kind": "modulation",
+      "name": "sweep",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -6,
+       6
+      ],
+      "cost": 0.01,
+      "doc": "Aim turn rate in rad/s about frame normal across gate fires."
+     },
+     {
+      "kind": "modulation",
+      "name": "dir-radial",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.005,
+      "doc": "Radial component of vector delivery direction mix."
+     },
+     {
+      "kind": "modulation",
+      "name": "dir-forward",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.005,
+      "doc": "Forward component of vector delivery direction mix."
+     },
+     {
+      "kind": "modulation",
+      "name": "dir-vortex",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.005,
+      "doc": "Vortex (tangential) component of vector delivery direction mix."
+     },
+     {
+      "kind": "scope",
+      "name": "sphere",
+      "params": {
+       "radius": {
+        "min": 0.05,
+        "max": 30,
+        "default": 1,
+        "log": true,
+        "doc": "Radius in metres."
+       },
+       "falloff": {
+        "min": 0,
+        "max": 4,
+        "default": 1,
+        "doc": "Distance falloff exponent (1 - d/R)^p."
+       }
+      },
+      "doc": "Full sphere (disc in 2D) around locus position."
+     },
+     {
+      "kind": "scope",
+      "name": "cone",
+      "refines": {
+       "parent": "sphere"
+      },
+      "params": {
+       "coneCos": {
+        "min": -1,
+        "max": 1,
+        "default": 0,
+        "doc": "Half-angle cosine around locus forward (-1 = sphere)."
+       }
+      },
+      "doc": "Directional cone (sector in 2D) cut from sphere."
+     },
+     {
+      "kind": "scope",
       "name": "line",
-      "doc": "A segment from the region centre along its forward direction, radius long and width thick.",
+      "refines": {
+       "parent": "sphere"
+      },
       "params": {
        "width": {
         "min": 0.05,
         "max": 10,
         "default": 0.5,
-        "doc": "Thickness in metres."
+        "doc": "Segment thickness in metres."
        }
-      }
+      },
+      "doc": "Segment from locus centre along forward, `radius` long and `width` thick."
      },
      {
-      "kind": "shape",
+      "kind": "scope",
       "name": "wall",
-      "doc": "A slab through the centre, across the forward direction: within radius of the centre and thickness/2 of the plane.",
+      "refines": {
+       "parent": "sphere"
+      },
       "params": {
        "thickness": {
         "min": 0.05,
         "max": 5,
         "default": 0.5,
-        "doc": "Thickness in metres."
+        "doc": "Slab thickness in metres."
        }
-      }
+      },
+      "doc": "Slab through locus centre across forward direction."
      },
      {
-      "kind": "shape",
+      "kind": "scope",
       "name": "shell",
-      "doc": "A hollow sphere (a ring in 2D): within width/2 of the region radius from the centre.",
+      "refines": {
+       "parent": "sphere"
+      },
       "params": {
        "width": {
         "min": 0.05,
         "max": 10,
         "default": 1,
-        "doc": "Thickness in metres."
+        "doc": "Ring/shell thickness in metres."
        }
-      }
+      },
+      "doc": "Hollow sphere (ring in 2D) within width/2 of radius."
      },
      {
-      "kind": "predicate",
-      "name": "scorching",
-      "of": "heat",
-      "threshold": 50000,
-      "above": true,
-      "doc": "More than 50 kJ of excess heat present."
+      "kind": "scope",
+      "name": "ballistic",
+      "params": {
+       "speed": {
+        "min": 0,
+        "max": 300,
+        "default": 0,
+        "doc": "Initial speed in m/s."
+       },
+       "yaw": {
+        "min": -3.141592653589793,
+        "max": 3.141592653589793,
+        "default": 0,
+        "doc": "Launch yaw about frame normal (rad)."
+       },
+       "pitch": {
+        "min": -1.5707963267948966,
+        "max": 1.5707963267948966,
+        "default": 0,
+        "doc": "Launch pitch toward up (rad)."
+       },
+       "spread": {
+        "min": 0,
+        "max": 3.141592653589793,
+        "default": 0,
+        "doc": "Multi-instance spread half-angle (rad)."
+       },
+       "fan": {
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "doc": "3D spread shape: 0 = cone, 1 = level fan."
+       },
+       "bodyRadius": {
+        "min": 0.02,
+        "max": 2,
+        "default": 0.1,
+        "log": true,
+        "doc": "Probe/collider radius in metres."
+       }
+      },
+      "doc": "Spatial launch geometry for `propagate` instances."
      }
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "ogmr.physical",
-    "version": "0.3.0",
-    "doc": "Root lexicon of physical concepts: energy forms, bulk matter phases, field and carrier modifiers, and region shapes.",
+    "version": "0.4.0",
+    "doc": "Root lexicon of physical/spatial concepts: signals, field/aspect/motion modulations, and spatial scopes.",
+    "ranges": {
+     "onset": {
+      "min": 0,
+      "max": 10,
+      "default": 0,
+      "doc": "Delay in seconds."
+     },
+     "duration": {
+      "min": 0,
+      "max": 60,
+      "default": 0,
+      "doc": "Lifetime/duration in seconds."
+     },
+     "cooldown": {
+      "min": 0.05,
+      "max": 30,
+      "default": 1,
+      "log": true,
+      "doc": "Gate recharge time in seconds."
+     },
+     "window": {
+      "min": 0,
+      "max": 10,
+      "default": 1,
+      "doc": "Join synchronisation window in seconds."
+     },
+     "count": {
+      "min": 1,
+      "max": 64,
+      "default": 1,
+      "log": true,
+      "doc": "Propagating instance multiplicity."
+     },
+     "threshold": {
+      "min": 0.01,
+      "max": 1000000,
+      "default": 1,
+      "log": true,
+      "doc": "Default observation threshold."
+     }
+    },
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "heat",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
+      "doc": "Thermal energy in J; negative = cooling.",
+      "meta": {
+       "dim": {
+        "M": 1,
+        "L": 2,
+        "T": -2
+       },
+       "unit": "J",
+       "support": "field"
       },
-      "algebra": "additive",
-      "signed": true,
-      "vector": false,
-      "support": "field",
       "cost": 0.001,
-      "doc": "Thermal energy in J; negative = cooling."
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "kinetic",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
+      "doc": "Kinetic energy in J imparted along the direction mix.",
+      "meta": {
+       "dim": {
+        "M": 1,
+        "L": 2,
+        "T": -2
+       },
+       "unit": "J",
+       "vector": true,
+       "support": "any"
       },
-      "algebra": "additive",
-      "signed": false,
-      "vector": true,
-      "support": "any",
       "cost": 0.001,
-      "doc": "Kinetic energy in J imparted along the direction field."
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
+      }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "cohesion",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
+      "doc": "Structural binding energy in J; negative = damage, positive = repair.",
+      "meta": {
+       "dim": {
+        "M": 1,
+        "L": 2,
+        "T": -2
+       },
+       "unit": "J",
+       "support": "any"
       },
-      "algebra": "additive",
-      "signed": true,
-      "vector": false,
-      "support": "any",
       "cost": 0.002,
-      "doc": "Structural binding energy in J; negative = damage, positive = repair."
+      "signed": true,
+      "senseRange": {
+       "min": 1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "radiance",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "field",
-      "cost": 0.0005,
       "doc": "Light in J.",
+      "meta": {
+       "dim": {
+        "M": 1,
+        "L": 2,
+        "T": -2
+       },
+       "unit": "J",
+       "support": "field"
+      },
+      "cost": 0.0005,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
+      },
       "degrade": [
        {
         "to": "ogmr.physical:heat",
@@ -383,12 +693,21 @@
       ]
      },
      {
-      "kind": "substance",
+      "kind": "signal",
       "name": "solid",
-      "measure": "mass",
-      "phase": "solid",
-      "cost": 0.05,
       "doc": "Rigid matter in kg.",
+      "meta": {
+       "measure": "mass",
+       "phase": "solid",
+       "unit": "kg"
+      },
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 10,
+       "log": true
+      },
       "degrade": [
        {
         "to": "ogmr.physical:cohesion",
@@ -398,12 +717,21 @@
       ]
      },
      {
-      "kind": "substance",
+      "kind": "signal",
       "name": "liquid",
-      "measure": "mass",
-      "phase": "liquid",
-      "cost": 0.02,
       "doc": "Liquid matter in kg.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid",
+       "unit": "kg"
+      },
+      "cost": 0.02,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
       "degrade": [
        {
         "to": "ogmr.physical:heat",
@@ -413,12 +741,21 @@
       ]
      },
      {
-      "kind": "substance",
+      "kind": "signal",
       "name": "granular",
-      "measure": "mass",
-      "phase": "granular",
-      "cost": 0.02,
       "doc": "Loose granular matter in kg.",
+      "meta": {
+       "measure": "mass",
+       "phase": "granular",
+       "unit": "kg"
+      },
+      "cost": 0.02,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 10,
+       "log": true
+      },
       "degrade": [
        {
         "to": "ogmr.physical:solid",
@@ -428,272 +765,422 @@
       ]
      },
      {
-      "kind": "substance",
+      "kind": "signal",
       "name": "creature",
-      "measure": "count",
-      "phase": "entity",
+      "doc": "Living beings, counted.",
+      "meta": {
+       "measure": "count",
+       "phase": "entity"
+      },
       "cost": 50,
-      "doc": "Living beings, counted. Delivering it summons creatures where a world can; worlds locate and sense it to find creatures."
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 1,
+       "log": true
+      }
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "gravity",
+      "doc": "Offset to local gravity as a fraction of g: g_eff = g * (1 + value).",
       "algebra": "offset",
       "neutral": 0,
       "bounds": [
        -2,
        2
       ],
-      "support": "any",
-      "cost": 0.05,
-      "doc": "Offset to local gravity as a fraction of g: g_eff = g * (1 + value)."
+      "cost": 0.05
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "drag",
+      "doc": "Extra linear damping per second.",
       "algebra": "offset",
       "neutral": 0,
       "bounds": [
        0,
        5
       ],
-      "support": "any",
-      "cost": 0.02,
-      "doc": "Extra linear damping per second."
+      "cost": 0.02
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "thrust",
+      "doc": "Carrier speed growth rate per second: speed * exp(value * dt).",
       "algebra": "offset",
       "neutral": 0,
       "bounds": [
        -5,
        5
       ],
-      "support": "entity",
-      "cost": 0.02,
-      "doc": "Speed growth rate of a carrier per second: speed x exp(value x dt); negative slows it."
+      "cost": 0.02
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "bounce",
+      "doc": "Surface reflections before a surface contact stops the carrier.",
       "algebra": "offset",
       "neutral": 0,
       "bounds": [
        0,
        16
       ],
-      "support": "entity",
-      "cost": 0.02,
-      "doc": "Surface contacts a carrier reflects off (the whole part of the value) before a surface contact stops it."
+      "cost": 0.02
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "restitution",
+      "doc": "Fraction of speed kept at each reflection.",
       "algebra": "offset",
       "neutral": 1,
       "bounds": [
        0,
        1
       ],
-      "support": "entity",
-      "cost": 0.01,
-      "doc": "Fraction of its speed a carrier keeps at each reflection."
+      "cost": 0.01
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "pierce",
+      "doc": "Bodies a carrier passes through before a body contact stops it.",
       "algebra": "offset",
       "neutral": 0,
       "bounds": [
        0,
        16
       ],
-      "support": "entity",
-      "cost": 0.05,
-      "doc": "Bodies a carrier passes through (the whole part of the value) before a body contact stops it. A pierced body is not struck again."
+      "cost": 0.05
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "homing",
+      "doc": "Turn rate in rad/s toward the nearest creature (negative: away).",
       "algebra": "offset",
       "neutral": 0,
       "bounds": [
        -6,
        6
       ],
-      "support": "entity",
-      "cost": 0.05,
-      "doc": "Turn rate in rad/s toward the nearest creature the world locates (negative: away), never past it."
+      "cost": 0.05
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "recall",
+      "doc": "Turn rate in rad/s toward the caster or cast origin.",
       "algebra": "offset",
       "neutral": 0,
       "bounds": [
        -6,
        6
       ],
-      "support": "entity",
-      "cost": 0.05,
-      "doc": "Turn rate in rad/s toward the caster, or where the cast began when the world cannot locate the caster."
+      "cost": 0.05
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "jitter",
+      "doc": "Random heading turn up to value * dt rad per step (world-seeded).",
       "algebra": "offset",
       "neutral": 0,
       "bounds": [
        0,
        6
       ],
-      "support": "entity",
-      "cost": 0.02,
-      "doc": "Random turning: each step turns the heading by a random angle of at most value x dt rad. The world draws the randomness (from its own seed, if it wants runs to repeat)."
+      "cost": 0.02
      },
      {
-      "kind": "shape",
+      "kind": "modulation",
+      "name": "growth",
+      "doc": "Final/initial scope radius ratio over continuous emission.",
+      "algebra": "multiplicative",
+      "neutral": 1,
+      "bounds": [
+       0.1,
+       10
+      ],
+      "cost": 0.01
+     },
+     {
+      "kind": "modulation",
+      "name": "sweep",
+      "doc": "Aim turn rate in rad/s about frame normal across gate fires.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -6,
+       6
+      ],
+      "cost": 0.01
+     },
+     {
+      "kind": "modulation",
+      "name": "dir-radial",
+      "doc": "Radial component of vector delivery direction mix.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.005
+     },
+     {
+      "kind": "modulation",
+      "name": "dir-forward",
+      "doc": "Forward component of vector delivery direction mix.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.005
+     },
+     {
+      "kind": "modulation",
+      "name": "dir-vortex",
+      "doc": "Vortex (tangential) component of vector delivery direction mix.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.005
+     },
+     {
+      "kind": "scope",
+      "name": "sphere",
+      "doc": "Full sphere (disc in 2D) around locus position.",
+      "params": {
+       "radius": {
+        "min": 0.05,
+        "max": 30,
+        "default": 1,
+        "log": true,
+        "doc": "Radius in metres."
+       },
+       "falloff": {
+        "min": 0,
+        "max": 4,
+        "default": 1,
+        "doc": "Distance falloff exponent (1 - d/R)^p."
+       }
+      }
+     },
+     {
+      "kind": "scope",
+      "name": "cone",
+      "doc": "Directional cone (sector in 2D) cut from sphere.",
+      "params": {
+       "coneCos": {
+        "min": -1,
+        "max": 1,
+        "default": 0,
+        "doc": "Half-angle cosine around locus forward (-1 = sphere)."
+       }
+      },
+      "refines": {
+       "parent": "ogmr.physical:sphere"
+      }
+     },
+     {
+      "kind": "scope",
       "name": "line",
-      "doc": "A segment from the region centre along its forward direction, radius long and width thick.",
+      "doc": "Segment from locus centre along forward, `radius` long and `width` thick.",
       "params": {
        "width": {
         "min": 0.05,
         "max": 10,
         "default": 0.5,
-        "doc": "Thickness in metres."
+        "doc": "Segment thickness in metres."
        }
+      },
+      "refines": {
+       "parent": "ogmr.physical:sphere"
       }
      },
      {
-      "kind": "shape",
+      "kind": "scope",
       "name": "wall",
-      "doc": "A slab through the centre, across the forward direction: within radius of the centre and thickness/2 of the plane.",
+      "doc": "Slab through locus centre across forward direction.",
       "params": {
        "thickness": {
         "min": 0.05,
         "max": 5,
         "default": 0.5,
-        "doc": "Thickness in metres."
+        "doc": "Slab thickness in metres."
        }
+      },
+      "refines": {
+       "parent": "ogmr.physical:sphere"
       }
      },
      {
-      "kind": "shape",
+      "kind": "scope",
       "name": "shell",
-      "doc": "A hollow sphere (a ring in 2D): within width/2 of the region radius from the centre.",
+      "doc": "Hollow sphere (ring in 2D) within width/2 of radius.",
       "params": {
        "width": {
         "min": 0.05,
         "max": 10,
         "default": 1,
-        "doc": "Thickness in metres."
+        "doc": "Ring/shell thickness in metres."
        }
+      },
+      "refines": {
+       "parent": "ogmr.physical:sphere"
       }
      },
      {
-      "kind": "predicate",
-      "name": "scorching",
-      "of": "ogmr.physical:heat",
-      "threshold": 50000,
-      "above": true,
-      "doc": "More than 50 kJ of excess heat present."
+      "kind": "scope",
+      "name": "ballistic",
+      "doc": "Spatial launch geometry for `propagate` instances.",
+      "params": {
+       "speed": {
+        "min": 0,
+        "max": 300,
+        "default": 0,
+        "doc": "Initial speed in m/s."
+       },
+       "yaw": {
+        "min": -3.141592653589793,
+        "max": 3.141592653589793,
+        "default": 0,
+        "doc": "Launch yaw about frame normal (rad)."
+       },
+       "pitch": {
+        "min": -1.5707963267948966,
+        "max": 1.5707963267948966,
+        "default": 0,
+        "doc": "Launch pitch toward up (rad)."
+       },
+       "spread": {
+        "min": 0,
+        "max": 3.141592653589793,
+        "default": 0,
+        "doc": "Multi-instance spread half-angle (rad)."
+       },
+       "fan": {
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "doc": "3D spread shape: 0 = cone, 1 = level fan."
+       },
+       "bodyRadius": {
+        "min": 0.02,
+        "max": 2,
+        "default": 0.1,
+        "log": true,
+        "doc": "Probe/collider radius in metres."
+       }
+      }
      }
     ]
    },
-   "hash": "e3ded56e573372a56c468914d409e6affd2450d569b396939390106856bf386e"
+   "hash": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "demo.frostfire",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "extends": [
      "ogmr.physical"
     ],
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "burn",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "saturating",
-      "bounds": [
-       0,
-       100
-      ],
       "signed": true,
-      "vector": false,
-      "support": "entity",
-      "decay": 0.3,
       "cost": 0.1,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
       "refines": {
        "parent": "ogmr.physical:heat"
+      },
+      "meta": {
+       "support": "entity",
+       "decay": 0.3,
+       "status": {
+        "name": "burning",
+        "threshold": 5,
+        "above": true
+       }
       }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "frost",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "saturating",
-      "bounds": [
-       0,
-       100
-      ],
       "signed": true,
-      "vector": false,
-      "support": "entity",
-      "decay": 0.2,
       "cost": 0.1,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 20,
+       "log": true
+      },
       "refines": {
        "parent": "ogmr.physical:heat",
        "sign": -1
+      },
+      "meta": {
+       "support": "entity",
+       "decay": 0.2,
+       "status": {
+        "name": "frozen",
+        "threshold": 20,
+        "above": true
+       }
       }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "vigor",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "saturating",
-      "bounds": [
-       0,
-       1000
-      ],
       "signed": true,
-      "vector": false,
-      "support": "entity",
       "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 50,
+       "log": true
+      },
       "degrade": [
        {
         "to": "ogmr.physical:cohesion",
         "weight": 0.8
        }
-      ]
-     },
-     {
-      "kind": "quantity",
-      "name": "fear",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "saturating",
-      "bounds": [
-       0,
-       1
       ],
-      "signed": false,
-      "vector": false,
-      "support": "entity",
-      "decay": 0.5,
-      "cost": 2
+      "meta": {
+       "support": "entity"
+      }
      },
      {
-      "kind": "modifier",
+      "kind": "signal",
+      "name": "fear",
+      "cost": 2,
+      "senseRange": {
+       "min": 0.05,
+       "max": 10,
+       "default": 0.5,
+       "log": true
+      },
+      "meta": {
+       "support": "entity",
+       "decay": 0.5,
+       "status": {
+        "name": "afraid",
+        "threshold": 0.5,
+        "above": true
+       }
+      }
+     },
+     {
+      "kind": "modulation",
       "name": "haste",
       "algebra": "multiplicative",
       "neutral": 1,
@@ -701,35 +1188,16 @@
        0.25,
        4
       ],
-      "support": "entity",
-      "cost": 0.5
-     },
-     {
-      "kind": "predicate",
-      "name": "burning",
-      "of": "burn",
-      "threshold": 5,
-      "above": true
-     },
-     {
-      "kind": "predicate",
-      "name": "frozen",
-      "of": "frost",
-      "threshold": 20,
-      "above": true
-     },
-     {
-      "kind": "predicate",
-      "name": "afraid",
-      "of": "fear",
-      "threshold": 0.5,
-      "above": true
+      "cost": 0.5,
+      "meta": {
+       "support": "entity"
+      }
      }
     ],
     "macros": [
      {
       "name": "burst",
-      "doc": "An instant radial blast of an element plus a kinetic shove.",
+      "doc": "An instant radial blast of an element plus a kinetic shove (1 node).",
       "params": {
        "radius": {
         "type": "number",
@@ -740,26 +1208,31 @@
        "element": {
         "type": "concept",
         "kinds": [
-         "quantity",
-         "substance"
+         "signal"
         ],
         "default": "ogmr.physical:heat"
        }
       },
       "body": {
        "role": "emit",
+       "onset": 0,
        "duration": 0,
-       "radius": {
-        "param": "radius"
+       "scope": {
+        "concept": "ogmr.physical:sphere",
+        "args": {
+         "radius": {
+          "param": "radius"
+         },
+         "falloff": 1.5
+        }
        },
-       "coneCos": -1,
-       "falloff": 1.5,
-       "dir": [
-        1,
-        0,
-        0
+       "aspects": [
+        {
+         "concept": "ogmr.physical:dir-radial",
+         "weight": 0.005,
+         "value": 1
+        }
        ],
-       "growth": 1,
        "channels": [
         {
          "concept": {
@@ -777,8 +1250,43 @@
       }
      },
      {
+      "name": "trail",
+      "doc": "A lingering elemental trail emit (1 node).",
+      "params": {
+       "element": {
+        "type": "concept",
+        "kinds": [
+         "signal"
+        ],
+        "default": "ogmr.physical:heat"
+       }
+      },
+      "body": {
+       "role": "emit",
+       "onset": 0,
+       "duration": 0.6,
+       "scope": {
+        "concept": "ogmr.physical:sphere",
+        "args": {
+         "radius": 0.8,
+         "falloff": 1
+        }
+       },
+       "aspects": [],
+       "channels": [
+        {
+         "concept": {
+          "param": "element"
+         },
+         "weight": 1,
+         "value": 1
+        }
+       ]
+      }
+     },
+     {
       "name": "bolt",
-      "doc": "A projectile that trails its element and bursts on contact. Occupies 2 levels.",
+      "doc": "A projectile that trails its element and bursts on contact (3 nodes: propagate -> trail + burst).",
       "params": {
        "speed": {
         "type": "number",
@@ -795,64 +1303,52 @@
        "element": {
         "type": "concept",
         "kinds": [
-         "quantity",
-         "substance"
+         "signal"
         ],
         "default": "ogmr.physical:heat"
        }
       },
       "body": {
-       "role": "carrier",
-       "duration": 3,
-       "speed": {
-        "param": "speed"
-       },
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "count": 1,
-       "bodyRadius": 0.15,
-       "fan": 0,
-       "perContact": 1,
-       "modifiers": [
+       "nodes": [
         {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.4
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.15,
+         "role": "propagate",
          "onset": 0,
-         "when": "start",
-         "duration": 0.6,
-         "radius": 0.8,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": {
-            "param": "element"
+         "duration": 3,
+         "count": 1,
+         "perContact": 1,
+         "scope": {
+          "concept": "ogmr.physical:ballistic",
+          "args": {
+           "speed": {
+            "param": "speed"
            },
-           "weight": 1,
-           "value": 1
+           "yaw": 0,
+           "pitch": 0,
+           "spread": 0,
+           "fan": 0,
+           "bodyRadius": 0.15
+          }
+         },
+         "modifiers": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 0.01,
+           "value": -0.4
           }
          ]
         },
         {
          "role": "macro",
+         "macro": "trail",
+         "args": {
+          "element": {
+           "param": "element"
+          }
+         }
+        },
+        {
+         "role": "macro",
          "macro": "burst",
-         "share": 0.8,
-         "onset": 0,
-         "when": "end",
          "args": {
           "radius": {
            "param": "size",
@@ -864,12 +1360,31 @@
           }
          }
         }
+       ],
+       "entry": [
+        1,
+        0,
+        0
+       ],
+       "edges": [
+        {
+         "from": 0,
+         "event": "start",
+         "to": 1,
+         "weight": 0.15
+        },
+        {
+         "from": 0,
+         "event": "end",
+         "to": 2,
+         "weight": 0.8
+        }
        ]
       }
      },
      {
       "name": "volley",
-      "doc": "A fan of bolts. Occupies all 3 levels, so it fits only at a spell root.",
+      "doc": "A multi-bolt fan calling trail & burst macros (3 nodes, single-stage atomic Spell).",
       "params": {
        "count": {
         "type": "number",
@@ -892,49 +1407,81 @@
        "element": {
         "type": "concept",
         "kinds": [
-         "quantity",
-         "substance"
+         "signal"
         ],
         "default": "ogmr.physical:heat"
        }
       },
       "body": {
-       "role": "carrier",
-       "duration": 0.05,
-       "speed": 0,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": {
-        "param": "spread"
-       },
-       "count": {
-        "param": "count"
-       },
-       "bodyRadius": 0.1,
-       "fan": 0,
-       "perContact": 1,
-       "modifiers": [
+       "nodes": [
         {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        }
-       ],
-       "children": [
+         "role": "propagate",
+         "onset": 0,
+         "duration": 3,
+         "count": {
+          "param": "count"
+         },
+         "perContact": 1,
+         "scope": {
+          "concept": "ogmr.physical:ballistic",
+          "args": {
+           "speed": {
+            "param": "speed"
+           },
+           "yaw": 0,
+           "pitch": 0,
+           "spread": {
+            "param": "spread"
+           },
+           "fan": 0,
+           "bodyRadius": 0.15
+          }
+         },
+         "modifiers": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 0.01,
+           "value": -0.4
+          }
+         ]
+        },
         {
          "role": "macro",
-         "macro": "bolt",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
+         "macro": "trail",
          "args": {
-          "speed": {
-           "param": "speed"
-          },
           "element": {
            "param": "element"
           }
          }
+        },
+        {
+         "role": "macro",
+         "macro": "burst",
+         "args": {
+          "radius": 3.5,
+          "element": {
+           "param": "element"
+          }
+         }
+        }
+       ],
+       "entry": [
+        1,
+        0,
+        0
+       ],
+       "edges": [
+        {
+         "from": 0,
+         "event": "start",
+         "to": 1,
+         "weight": 0.15
+        },
+        {
+         "from": 0,
+         "event": "end",
+         "to": 2,
+         "weight": 0.8
         }
        ]
       }
@@ -942,70 +1489,77 @@
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "demo.frostfire",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "extends": [
      "ogmr.physical"
     ],
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "burn",
-      "dim": {
-       "A": 1
+      "meta": {
+       "support": "entity",
+       "decay": 0.3,
+       "status": {
+        "name": "burning",
+        "threshold": 5,
+        "above": true
+       }
       },
-      "algebra": "saturating",
-      "bounds": [
-       0,
-       100
-      ],
-      "signed": true,
-      "vector": false,
-      "support": "entity",
-      "decay": 0.3,
       "cost": 0.1,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
       "refines": {
        "parent": "ogmr.physical:heat",
        "sign": 1
       }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "frost",
-      "dim": {
-       "A": 1
+      "meta": {
+       "support": "entity",
+       "decay": 0.2,
+       "status": {
+        "name": "frozen",
+        "threshold": 20,
+        "above": true
+       }
       },
-      "algebra": "saturating",
-      "bounds": [
-       0,
-       100
-      ],
-      "signed": true,
-      "vector": false,
-      "support": "entity",
-      "decay": 0.2,
       "cost": 0.1,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 20,
+       "log": true
+      },
       "refines": {
        "parent": "ogmr.physical:heat",
        "sign": -1
       }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "vigor",
-      "dim": {
-       "A": 1
+      "meta": {
+       "support": "entity"
       },
-      "algebra": "saturating",
-      "bounds": [
-       0,
-       1000
-      ],
-      "signed": true,
-      "vector": false,
-      "support": "entity",
       "cost": 0.05,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 50,
+       "log": true
+      },
       "degrade": [
        {
         "to": "ogmr.physical:cohesion",
@@ -1015,60 +1569,44 @@
       ]
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "fear",
-      "dim": {
-       "A": 1
+      "meta": {
+       "support": "entity",
+       "decay": 0.5,
+       "status": {
+        "name": "afraid",
+        "threshold": 0.5,
+        "above": true
+       }
       },
-      "algebra": "saturating",
-      "bounds": [
-       0,
-       1
-      ],
-      "signed": false,
-      "vector": false,
-      "support": "entity",
-      "decay": 0.5,
-      "cost": 2
+      "cost": 2,
+      "senseRange": {
+       "min": 0.05,
+       "max": 10,
+       "default": 0.5,
+       "log": true
+      }
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "haste",
+      "meta": {
+       "support": "entity"
+      },
       "algebra": "multiplicative",
       "neutral": 1,
       "bounds": [
        0.25,
        4
       ],
-      "support": "entity",
       "cost": 0.5
-     },
-     {
-      "kind": "predicate",
-      "name": "burning",
-      "of": "demo.frostfire:burn",
-      "threshold": 5,
-      "above": true
-     },
-     {
-      "kind": "predicate",
-      "name": "frozen",
-      "of": "demo.frostfire:frost",
-      "threshold": 20,
-      "above": true
-     },
-     {
-      "kind": "predicate",
-      "name": "afraid",
-      "of": "demo.frostfire:fear",
-      "threshold": 0.5,
-      "above": true
      }
     ],
     "macros": [
      {
       "name": "burst",
-      "doc": "An instant radial blast of an element plus a kinetic shove.",
+      "doc": "An instant radial blast of an element plus a kinetic shove (1 node).",
       "params": {
        "radius": {
         "type": "number",
@@ -1079,26 +1617,31 @@
        "element": {
         "type": "concept",
         "kinds": [
-         "quantity",
-         "substance"
+         "signal"
         ],
         "default": "ogmr.physical:heat"
        }
       },
       "body": {
        "role": "emit",
+       "onset": 0,
        "duration": 0,
-       "radius": {
-        "param": "radius"
+       "scope": {
+        "concept": "ogmr.physical:sphere",
+        "args": {
+         "radius": {
+          "param": "radius"
+         },
+         "falloff": 1.5
+        }
        },
-       "coneCos": -1,
-       "falloff": 1.5,
-       "dir": [
-        1,
-        0,
-        0
+       "aspects": [
+        {
+         "concept": "ogmr.physical:dir-radial",
+         "weight": 0.005,
+         "value": 1
+        }
        ],
-       "growth": 1,
        "channels": [
         {
          "concept": {
@@ -1116,8 +1659,43 @@
       }
      },
      {
+      "name": "trail",
+      "doc": "A lingering elemental trail emit (1 node).",
+      "params": {
+       "element": {
+        "type": "concept",
+        "kinds": [
+         "signal"
+        ],
+        "default": "ogmr.physical:heat"
+       }
+      },
+      "body": {
+       "role": "emit",
+       "onset": 0,
+       "duration": 0.6,
+       "scope": {
+        "concept": "ogmr.physical:sphere",
+        "args": {
+         "radius": 0.8,
+         "falloff": 1
+        }
+       },
+       "aspects": [],
+       "channels": [
+        {
+         "concept": {
+          "param": "element"
+         },
+         "weight": 1,
+         "value": 1
+        }
+       ]
+      }
+     },
+     {
       "name": "bolt",
-      "doc": "A projectile that trails its element and bursts on contact. Occupies 2 levels.",
+      "doc": "A projectile that trails its element and bursts on contact (3 nodes: propagate -> trail + burst).",
       "params": {
        "speed": {
         "type": "number",
@@ -1134,64 +1712,52 @@
        "element": {
         "type": "concept",
         "kinds": [
-         "quantity",
-         "substance"
+         "signal"
         ],
         "default": "ogmr.physical:heat"
        }
       },
       "body": {
-       "role": "carrier",
-       "duration": 3,
-       "speed": {
-        "param": "speed"
-       },
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "count": 1,
-       "bodyRadius": 0.15,
-       "fan": 0,
-       "perContact": 1,
-       "modifiers": [
+       "nodes": [
         {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.4
-        }
-       ],
-       "children": [
-        {
-         "role": "emit",
-         "share": 0.15,
+         "role": "propagate",
          "onset": 0,
-         "when": "start",
-         "duration": 0.6,
-         "radius": 0.8,
-         "coneCos": -1,
-         "falloff": 1,
-         "dir": [
-          0,
-          0,
-          0
-         ],
-         "growth": 1,
-         "channels": [
-          {
-           "concept": {
-            "param": "element"
+         "duration": 3,
+         "count": 1,
+         "perContact": 1,
+         "scope": {
+          "concept": "ogmr.physical:ballistic",
+          "args": {
+           "speed": {
+            "param": "speed"
            },
-           "weight": 1,
-           "value": 1
+           "yaw": 0,
+           "pitch": 0,
+           "spread": 0,
+           "fan": 0,
+           "bodyRadius": 0.15
+          }
+         },
+         "modifiers": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 0.01,
+           "value": -0.4
           }
          ]
         },
         {
          "role": "macro",
+         "macro": "demo.frostfire:trail",
+         "args": {
+          "element": {
+           "param": "element"
+          }
+         }
+        },
+        {
+         "role": "macro",
          "macro": "demo.frostfire:burst",
-         "share": 0.8,
-         "onset": 0,
-         "when": "end",
          "args": {
           "radius": {
            "param": "size",
@@ -1203,12 +1769,31 @@
           }
          }
         }
+       ],
+       "entry": [
+        1,
+        0,
+        0
+       ],
+       "edges": [
+        {
+         "from": 0,
+         "event": "start",
+         "to": 1,
+         "weight": 0.15
+        },
+        {
+         "from": 0,
+         "event": "end",
+         "to": 2,
+         "weight": 0.8
+        }
        ]
       }
      },
      {
       "name": "volley",
-      "doc": "A fan of bolts. Occupies all 3 levels, so it fits only at a spell root.",
+      "doc": "A multi-bolt fan calling trail & burst macros (3 nodes, single-stage atomic Spell).",
       "params": {
        "count": {
         "type": "number",
@@ -1231,107 +1816,134 @@
        "element": {
         "type": "concept",
         "kinds": [
-         "quantity",
-         "substance"
+         "signal"
         ],
         "default": "ogmr.physical:heat"
        }
       },
       "body": {
-       "role": "carrier",
-       "duration": 0.05,
-       "speed": 0,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": {
-        "param": "spread"
-       },
-       "count": {
-        "param": "count"
-       },
-       "bodyRadius": 0.1,
-       "fan": 0,
-       "perContact": 1,
-       "modifiers": [
+       "nodes": [
         {
-         "concept": "ogmr.physical:gravity",
-         "weight": 0.01,
-         "value": -0.5
-        }
-       ],
-       "children": [
+         "role": "propagate",
+         "onset": 0,
+         "duration": 3,
+         "count": {
+          "param": "count"
+         },
+         "perContact": 1,
+         "scope": {
+          "concept": "ogmr.physical:ballistic",
+          "args": {
+           "speed": {
+            "param": "speed"
+           },
+           "yaw": 0,
+           "pitch": 0,
+           "spread": {
+            "param": "spread"
+           },
+           "fan": 0,
+           "bodyRadius": 0.15
+          }
+         },
+         "modifiers": [
+          {
+           "concept": "ogmr.physical:gravity",
+           "weight": 0.01,
+           "value": -0.4
+          }
+         ]
+        },
         {
          "role": "macro",
-         "macro": "demo.frostfire:bolt",
-         "share": 1,
-         "onset": 0,
-         "when": "end",
+         "macro": "demo.frostfire:trail",
          "args": {
-          "speed": {
-           "param": "speed"
-          },
           "element": {
            "param": "element"
           }
          }
+        },
+        {
+         "role": "macro",
+         "macro": "demo.frostfire:burst",
+         "args": {
+          "radius": 3.5,
+          "element": {
+           "param": "element"
+          }
+         }
+        }
+       ],
+       "entry": [
+        1,
+        0,
+        0
+       ],
+       "edges": [
+        {
+         "from": 0,
+         "event": "start",
+         "to": 1,
+         "weight": 0.15
+        },
+        {
+         "from": 0,
+         "event": "end",
+         "to": 2,
+         "weight": 0.8
         }
        ]
       }
      }
     ]
    },
-   "hash": "5d0ac30479a5f7d8e5cbd96ebf23dfc0d1033ee621c9d631412c9c2c6ad30581"
+   "hash": "8be1a0be49d63bd9bcda9c38cd7b836090c50b0b4ad6a8509cedcf62ad2ad9b1"
   },
   {
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "demo.voxel",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "thermal",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
-      },
-      "algebra": "additive",
       "signed": true,
-      "vector": false,
-      "support": "field",
-      "cost": 0.001
+      "cost": 0.001,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "force",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
+      "cost": 0.001,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
       },
-      "algebra": "additive",
-      "signed": false,
-      "vector": true,
-      "support": "any",
-      "cost": 0.001
+      "meta": {
+       "vector": true
+      }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "breakage",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "any",
-      "cost": 0.002
+      "cost": 0.002,
+      "senseRange": {
+       "min": 1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      }
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "lift",
       "algebra": "offset",
       "neutral": 0,
@@ -1339,60 +1951,110 @@
        -2,
        2
       ],
-      "support": "any",
       "cost": 0.05
+     },
+     {
+      "kind": "scope",
+      "name": "volume",
+      "params": {
+       "radius": {
+        "min": 0.05,
+        "max": 30,
+        "default": 1,
+        "log": true
+       },
+       "falloff": {
+        "min": 0,
+        "max": 4,
+        "default": 1
+       }
+      },
+      "doc": "Spherical block region in the voxel family."
+     },
+     {
+      "kind": "scope",
+      "name": "throw",
+      "params": {
+       "speed": {
+        "min": 0,
+        "max": 300,
+        "default": 0
+       },
+       "yaw": {
+        "min": -3.141592653589793,
+        "max": 3.141592653589793,
+        "default": 0
+       },
+       "pitch": {
+        "min": -1.5707963267948966,
+        "max": 1.5707963267948966,
+        "default": 0
+       },
+       "spread": {
+        "min": 0,
+        "max": 3.141592653589793,
+        "default": 0
+       },
+       "fan": {
+        "min": 0,
+        "max": 1,
+        "default": 0
+       },
+       "bodyRadius": {
+        "min": 0.02,
+        "max": 2,
+        "default": 0.1,
+        "log": true
+       }
+      },
+      "doc": "Ballistic throw parameters in the voxel family."
      }
     ]
    },
    "normalized": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "demo.voxel",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "thermal",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
-      },
-      "algebra": "additive",
+      "cost": 0.001,
       "signed": true,
-      "vector": false,
-      "support": "field",
-      "cost": 0.001
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "force",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
+      "meta": {
+       "vector": true
       },
-      "algebra": "additive",
-      "signed": false,
-      "vector": true,
-      "support": "any",
-      "cost": 0.001
+      "cost": 0.001,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
+      }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "breakage",
-      "dim": {
-       "M": 1,
-       "L": 2,
-       "T": -2
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "any",
-      "cost": 0.002
+      "cost": 0.002,
+      "senseRange": {
+       "min": 1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      }
      },
      {
-      "kind": "modifier",
+      "kind": "modulation",
       "name": "lift",
       "algebra": "offset",
       "neutral": 0,
@@ -1400,12 +2062,1184 @@
        -2,
        2
       ],
-      "support": "any",
       "cost": 0.05
+     },
+     {
+      "kind": "scope",
+      "name": "volume",
+      "doc": "Spherical block region in the voxel family.",
+      "params": {
+       "radius": {
+        "min": 0.05,
+        "max": 30,
+        "default": 1,
+        "log": true
+       },
+       "falloff": {
+        "min": 0,
+        "max": 4,
+        "default": 1
+       }
+      }
+     },
+     {
+      "kind": "scope",
+      "name": "throw",
+      "doc": "Ballistic throw parameters in the voxel family.",
+      "params": {
+       "speed": {
+        "min": 0,
+        "max": 300,
+        "default": 0
+       },
+       "yaw": {
+        "min": -3.141592653589793,
+        "max": 3.141592653589793,
+        "default": 0
+       },
+       "pitch": {
+        "min": -1.5707963267948966,
+        "max": 1.5707963267948966,
+        "default": 0
+       },
+       "spread": {
+        "min": 0,
+        "max": 3.141592653589793,
+        "default": 0
+       },
+       "fan": {
+        "min": 0,
+        "max": 1,
+        "default": 0
+       },
+       "bodyRadius": {
+        "min": 0.02,
+        "max": 2,
+        "default": 0.1,
+        "log": true
+       }
+      }
      }
     ]
    },
-   "hash": "112b6288cdb62104b8c924f03e4b32daa0c606b55cd93c87adcd7a5e35d0b7df"
+   "hash": "d62482e3360f6fa805d242fc89bef8fc13929a179cc40d598aca996f8c6ee804"
+  },
+  {
+   "input": {
+    "format": "ogmr-lexicon/0.7",
+    "id": "ogmr.social",
+    "version": "0.1.0",
+    "doc": "0D social & information-flow root lexicon: rumours, trust, fear, reputation, attention, social scopes and propagation traits.",
+    "ranges": {
+     "onset": {
+      "min": 0,
+      "max": 20,
+      "default": 0,
+      "doc": "Delay in narrative ticks / hours."
+     },
+     "duration": {
+      "min": 0,
+      "max": 120,
+      "default": 0,
+      "doc": "Duration in narrative ticks / hours."
+     },
+     "cooldown": {
+      "min": 0.25,
+      "max": 40,
+      "default": 2,
+      "log": true,
+      "doc": "Gate observation cadence."
+     },
+     "window": {
+      "min": 0,
+      "max": 30,
+      "default": 4,
+      "doc": "Join convergence window."
+     },
+     "count": {
+      "min": 1,
+      "max": 32,
+      "default": 1,
+      "log": true,
+      "doc": "Parallel rumour/messenger threads."
+     },
+     "threshold": {
+      "min": 0.01,
+      "max": 100,
+      "default": 1,
+      "log": true,
+      "doc": "Default social observation threshold."
+     }
+    },
+    "concepts": [
+     {
+      "kind": "signal",
+      "name": "attention",
+      "cost": 0.1,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 5,
+       "log": true
+      },
+      "doc": "Focus / notice directed at an actor or topic."
+     },
+     {
+      "kind": "signal",
+      "name": "trust",
+      "cost": 0.2,
+      "signed": true,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "doc": "Social trust; negative = suspicion / distrust."
+     },
+     {
+      "kind": "signal",
+      "name": "fear",
+      "cost": 0.15,
+      "signed": true,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "attention",
+        "weight": 0.6
+       }
+      ],
+      "doc": "Anxiety or panic; negative = calm / reassurance."
+     },
+     {
+      "kind": "signal",
+      "name": "rumor",
+      "cost": 0.1,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 5,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "attention",
+        "weight": 0.5
+       },
+       {
+        "to": "fear",
+        "weight": 0.3
+       }
+      ],
+      "doc": "Circulating claim / meme intensity."
+     },
+     {
+      "kind": "signal",
+      "name": "reputation",
+      "cost": 0.25,
+      "signed": true,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "trust",
+        "weight": 0.7
+       }
+      ],
+      "doc": "Public standing; negative = infamy / scandal."
+     },
+     {
+      "kind": "signal",
+      "name": "influence",
+      "cost": 0.3,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 5,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "trust",
+        "weight": 0.5
+       },
+       {
+        "to": "attention",
+        "weight": 0.4
+       }
+      ],
+      "doc": "Persuasive authority / political leverage."
+     },
+     {
+      "kind": "modulation",
+      "name": "silence",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.2,
+      "doc": "Suppresses outgoing rumour spread from affected actors (0 = none, 1 = total blackout)."
+     },
+     {
+      "kind": "modulation",
+      "name": "amplify",
+      "algebra": "multiplicative",
+      "neutral": 1,
+      "bounds": [
+       0.25,
+       4
+      ],
+      "cost": 0.15,
+      "doc": "Multiplies signal impact on affected actors."
+     },
+     {
+      "kind": "modulation",
+      "name": "viral",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       6
+      ],
+      "cost": 0.08,
+      "doc": "Extra social hops a propagating rumour traverses before dying out."
+     },
+     {
+      "kind": "modulation",
+      "name": "stealth",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.05,
+      "doc": "Chance/degree to bypass watchmen or censorship nodes while propagating."
+     },
+     {
+      "kind": "modulation",
+      "name": "faction-bias",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.05,
+      "doc": "Preference for staying within same faction (+1) or crossing into rival factions (-1)."
+     },
+     {
+      "kind": "modulation",
+      "name": "echo",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       4
+      ],
+      "cost": 0.06,
+      "doc": "Allows a rumour to revisit high-centrality hubs up to value times."
+     },
+     {
+      "kind": "scope",
+      "name": "direct",
+      "doc": "Acts strictly on the current actor at the locus."
+     },
+     {
+      "kind": "scope",
+      "name": "hops",
+      "refines": {
+       "parent": "direct"
+      },
+      "params": {
+       "depth": {
+        "min": 0,
+        "max": 4,
+        "default": 1,
+        "doc": "Graph hop distance from the locus actor."
+       },
+       "decay": {
+        "min": 0.1,
+        "max": 1,
+        "default": 0.6,
+        "doc": "Per-hop weight attenuation factor."
+       }
+      },
+      "doc": "Actors within `depth` edges in the social graph."
+     },
+     {
+      "kind": "scope",
+      "name": "faction",
+      "refines": {
+       "parent": "direct"
+      },
+      "params": {
+       "affinity": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "doc": "Minimum faction alignment required."
+       }
+      },
+      "doc": "All actors sharing the locus actor’s faction."
+     },
+     {
+      "kind": "scope",
+      "name": "broadcast",
+      "refines": {
+       "parent": "direct"
+      },
+      "doc": "Entire social network."
+     },
+     {
+      "kind": "scope",
+      "name": "rumor-spread",
+      "params": {
+       "hopDelay": {
+        "min": 0.1,
+        "max": 5,
+        "default": 0.5,
+        "log": true,
+        "doc": "Time per social edge hop."
+       },
+       "maxHops": {
+        "min": 1,
+        "max": 12,
+        "default": 4,
+        "doc": "Base hop limit before the thread stops."
+       },
+       "minTrust": {
+        "min": 0,
+        "max": 1,
+        "default": 0.2,
+        "doc": "Minimum edge trust weight required to cross."
+       }
+      },
+      "doc": "Propagation parameters for a rumour/messenger thread traversing social edges."
+     }
+    ]
+   },
+   "normalized": {
+    "format": "ogmr-lexicon/0.7",
+    "id": "ogmr.social",
+    "version": "0.1.0",
+    "doc": "0D social & information-flow root lexicon: rumours, trust, fear, reputation, attention, social scopes and propagation traits.",
+    "ranges": {
+     "onset": {
+      "min": 0,
+      "max": 20,
+      "default": 0,
+      "doc": "Delay in narrative ticks / hours."
+     },
+     "duration": {
+      "min": 0,
+      "max": 120,
+      "default": 0,
+      "doc": "Duration in narrative ticks / hours."
+     },
+     "cooldown": {
+      "min": 0.25,
+      "max": 40,
+      "default": 2,
+      "log": true,
+      "doc": "Gate observation cadence."
+     },
+     "window": {
+      "min": 0,
+      "max": 30,
+      "default": 4,
+      "doc": "Join convergence window."
+     },
+     "count": {
+      "min": 1,
+      "max": 32,
+      "default": 1,
+      "log": true,
+      "doc": "Parallel rumour/messenger threads."
+     },
+     "threshold": {
+      "min": 0.01,
+      "max": 100,
+      "default": 1,
+      "log": true,
+      "doc": "Default social observation threshold."
+     }
+    },
+    "concepts": [
+     {
+      "kind": "signal",
+      "name": "attention",
+      "doc": "Focus / notice directed at an actor or topic.",
+      "cost": 0.1,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 5,
+       "log": true
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "trust",
+      "doc": "Social trust; negative = suspicion / distrust.",
+      "cost": 0.2,
+      "signed": true,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 10,
+       "log": true
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "fear",
+      "doc": "Anxiety or panic; negative = calm / reassurance.",
+      "cost": 0.15,
+      "signed": true,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.social:attention",
+        "weight": 0.6,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "rumor",
+      "doc": "Circulating claim / meme intensity.",
+      "cost": 0.1,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 5,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.social:attention",
+        "weight": 0.5,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.social:fear",
+        "weight": 0.3,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "reputation",
+      "doc": "Public standing; negative = infamy / scandal.",
+      "cost": 0.25,
+      "signed": true,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.social:trust",
+        "weight": 0.7,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "influence",
+      "doc": "Persuasive authority / political leverage.",
+      "cost": 0.3,
+      "senseRange": {
+       "min": 0.05,
+       "max": 100,
+       "default": 5,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.social:trust",
+        "weight": 0.5,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.social:attention",
+        "weight": 0.4,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "modulation",
+      "name": "silence",
+      "doc": "Suppresses outgoing rumour spread from affected actors (0 = none, 1 = total blackout).",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.2
+     },
+     {
+      "kind": "modulation",
+      "name": "amplify",
+      "doc": "Multiplies signal impact on affected actors.",
+      "algebra": "multiplicative",
+      "neutral": 1,
+      "bounds": [
+       0.25,
+       4
+      ],
+      "cost": 0.15
+     },
+     {
+      "kind": "modulation",
+      "name": "viral",
+      "doc": "Extra social hops a propagating rumour traverses before dying out.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       6
+      ],
+      "cost": 0.08
+     },
+     {
+      "kind": "modulation",
+      "name": "stealth",
+      "doc": "Chance/degree to bypass watchmen or censorship nodes while propagating.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.05
+     },
+     {
+      "kind": "modulation",
+      "name": "faction-bias",
+      "doc": "Preference for staying within same faction (+1) or crossing into rival factions (-1).",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.05
+     },
+     {
+      "kind": "modulation",
+      "name": "echo",
+      "doc": "Allows a rumour to revisit high-centrality hubs up to value times.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       4
+      ],
+      "cost": 0.06
+     },
+     {
+      "kind": "scope",
+      "name": "direct",
+      "doc": "Acts strictly on the current actor at the locus."
+     },
+     {
+      "kind": "scope",
+      "name": "hops",
+      "doc": "Actors within `depth` edges in the social graph.",
+      "params": {
+       "depth": {
+        "min": 0,
+        "max": 4,
+        "default": 1,
+        "doc": "Graph hop distance from the locus actor."
+       },
+       "decay": {
+        "min": 0.1,
+        "max": 1,
+        "default": 0.6,
+        "doc": "Per-hop weight attenuation factor."
+       }
+      },
+      "refines": {
+       "parent": "ogmr.social:direct"
+      }
+     },
+     {
+      "kind": "scope",
+      "name": "faction",
+      "doc": "All actors sharing the locus actor’s faction.",
+      "params": {
+       "affinity": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "doc": "Minimum faction alignment required."
+       }
+      },
+      "refines": {
+       "parent": "ogmr.social:direct"
+      }
+     },
+     {
+      "kind": "scope",
+      "name": "broadcast",
+      "doc": "Entire social network.",
+      "refines": {
+       "parent": "ogmr.social:direct"
+      }
+     },
+     {
+      "kind": "scope",
+      "name": "rumor-spread",
+      "doc": "Propagation parameters for a rumour/messenger thread traversing social edges.",
+      "params": {
+       "hopDelay": {
+        "min": 0.1,
+        "max": 5,
+        "default": 0.5,
+        "log": true,
+        "doc": "Time per social edge hop."
+       },
+       "maxHops": {
+        "min": 1,
+        "max": 12,
+        "default": 4,
+        "doc": "Base hop limit before the thread stops."
+       },
+       "minTrust": {
+        "min": 0,
+        "max": 1,
+        "default": 0.2,
+        "doc": "Minimum edge trust weight required to cross."
+       }
+      }
+     }
+    ]
+   },
+   "hash": "804e9f9017aced82a900e1755c3a715479cfa7064f70e92f0a7497f4833c2bc5"
+  },
+  {
+   "input": {
+    "format": "ogmr-lexicon/0.7",
+    "id": "ogmr.occult",
+    "version": "0.1.0",
+    "doc": "0D occult / sympathetic-causality root lexicon: spirit, corruption, resonance, omen, ritual seals and sympathetic links.",
+    "ranges": {
+     "onset": {
+      "min": 0,
+      "max": 15,
+      "default": 0
+     },
+     "duration": {
+      "min": 0,
+      "max": 90,
+      "default": 0
+     },
+     "cooldown": {
+      "min": 0.2,
+      "max": 30,
+      "default": 1.5,
+      "log": true
+     },
+     "window": {
+      "min": 0,
+      "max": 20,
+      "default": 3
+     },
+     "count": {
+      "min": 1,
+      "max": 16,
+      "default": 1,
+      "log": true
+     },
+     "threshold": {
+      "min": 0.05,
+      "max": 500,
+      "default": 5,
+      "log": true
+     }
+    },
+    "concepts": [
+     {
+      "kind": "signal",
+      "name": "spirit",
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 500,
+       "default": 10,
+       "log": true
+      },
+      "doc": "Pure spiritual / symbolic potency."
+     },
+     {
+      "kind": "signal",
+      "name": "corruption",
+      "cost": 0.08,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 200,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "spirit",
+        "weight": 0.4
+       }
+      ],
+      "doc": "Ritual taint / madness; negative = purification."
+     },
+     {
+      "kind": "signal",
+      "name": "resonance",
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 200,
+       "default": 5,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "spirit",
+        "weight": 0.7
+       }
+      ],
+      "doc": "Sympathetic coupling charge between linked entities or relics."
+     },
+     {
+      "kind": "signal",
+      "name": "omen",
+      "cost": 0.1,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 3,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "resonance",
+        "weight": 0.6
+       }
+      ],
+      "doc": "Portent / prophetic sign registered across a covenant."
+     },
+     {
+      "kind": "signal",
+      "name": "vitality",
+      "cost": 0.06,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 500,
+       "default": 20,
+       "log": true
+      },
+      "doc": "Life force / ritual anchor integrity; negative = drain."
+     },
+     {
+      "kind": "modulation",
+      "name": "ward-seal",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.15,
+      "doc": "Blocks incoming corruption and hostile sympathetic threads."
+     },
+     {
+      "kind": "modulation",
+      "name": "conceal",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.1,
+      "doc": "Veils entities or propagating curses from divination and wards."
+     },
+     {
+      "kind": "modulation",
+      "name": "sympathy",
+      "algebra": "multiplicative",
+      "neutral": 1,
+      "bounds": [
+       0.2,
+       4
+      ],
+      "cost": 0.12,
+      "doc": "Amplifies sympathetic link transmission across bloodline/relic ties."
+     },
+     {
+      "kind": "modulation",
+      "name": "fate-tether",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       8
+      ],
+      "cost": 0.06,
+      "doc": "Extra sympathetic hops a ritual curse follows along lineage/covenant edges."
+     },
+     {
+      "kind": "modulation",
+      "name": "hex-drift",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.04,
+      "doc": "Chaotic branching onto random resonant relics (world-seeded)."
+     },
+     {
+      "kind": "scope",
+      "name": "true-name",
+      "doc": "Targets the exact entity/relic bound at the locus."
+     },
+     {
+      "kind": "scope",
+      "name": "bloodline",
+      "refines": {
+       "parent": "true-name"
+      },
+      "params": {
+       "generations": {
+        "min": 0,
+        "max": 4,
+        "default": 1,
+        "doc": "Lineage/sympathetic link steps."
+       }
+      },
+      "doc": "Entities sharing bloodline or relic sympathy within `generations`."
+     },
+     {
+      "kind": "scope",
+      "name": "covenant",
+      "refines": {
+       "parent": "true-name"
+      },
+      "params": {
+       "circle": {
+        "min": 0,
+        "max": 3,
+        "default": 1,
+        "doc": "Inner/outer covenant ring inclusion."
+       }
+      },
+      "doc": "Members bound to the same covenant or ritual circle."
+     },
+     {
+      "kind": "scope",
+      "name": "ritual-thread",
+      "params": {
+       "stepDelay": {
+        "min": 0.1,
+        "max": 5,
+        "default": 0.4,
+        "log": true,
+        "doc": "Time per sympathetic link traversal."
+       },
+       "maxSteps": {
+        "min": 1,
+        "max": 10,
+        "default": 4,
+        "doc": "Base sympathetic link hops."
+       },
+       "resonanceMin": {
+        "min": 0,
+        "max": 1,
+        "default": 0.15,
+        "doc": "Minimum link sympathy required."
+       }
+      },
+      "doc": "Propagation parameters for a curse/omen travelling sympathetic links."
+     }
+    ]
+   },
+   "normalized": {
+    "format": "ogmr-lexicon/0.7",
+    "id": "ogmr.occult",
+    "version": "0.1.0",
+    "doc": "0D occult / sympathetic-causality root lexicon: spirit, corruption, resonance, omen, ritual seals and sympathetic links.",
+    "ranges": {
+     "onset": {
+      "min": 0,
+      "max": 15,
+      "default": 0
+     },
+     "duration": {
+      "min": 0,
+      "max": 90,
+      "default": 0
+     },
+     "cooldown": {
+      "min": 0.2,
+      "max": 30,
+      "default": 1.5,
+      "log": true
+     },
+     "window": {
+      "min": 0,
+      "max": 20,
+      "default": 3
+     },
+     "count": {
+      "min": 1,
+      "max": 16,
+      "default": 1,
+      "log": true
+     },
+     "threshold": {
+      "min": 0.05,
+      "max": 500,
+      "default": 5,
+      "log": true
+     }
+    },
+    "concepts": [
+     {
+      "kind": "signal",
+      "name": "spirit",
+      "doc": "Pure spiritual / symbolic potency.",
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 500,
+       "default": 10,
+       "log": true
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "corruption",
+      "doc": "Ritual taint / madness; negative = purification.",
+      "cost": 0.08,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 200,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.occult:spirit",
+        "weight": 0.4,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "resonance",
+      "doc": "Sympathetic coupling charge between linked entities or relics.",
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 200,
+       "default": 5,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.occult:spirit",
+        "weight": 0.7,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "omen",
+      "doc": "Portent / prophetic sign registered across a covenant.",
+      "cost": 0.1,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 3,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.occult:resonance",
+        "weight": 0.6,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "vitality",
+      "doc": "Life force / ritual anchor integrity; negative = drain.",
+      "cost": 0.06,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 500,
+       "default": 20,
+       "log": true
+      }
+     },
+     {
+      "kind": "modulation",
+      "name": "ward-seal",
+      "doc": "Blocks incoming corruption and hostile sympathetic threads.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.15
+     },
+     {
+      "kind": "modulation",
+      "name": "conceal",
+      "doc": "Veils entities or propagating curses from divination and wards.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.1
+     },
+     {
+      "kind": "modulation",
+      "name": "sympathy",
+      "doc": "Amplifies sympathetic link transmission across bloodline/relic ties.",
+      "algebra": "multiplicative",
+      "neutral": 1,
+      "bounds": [
+       0.2,
+       4
+      ],
+      "cost": 0.12
+     },
+     {
+      "kind": "modulation",
+      "name": "fate-tether",
+      "doc": "Extra sympathetic hops a ritual curse follows along lineage/covenant edges.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       8
+      ],
+      "cost": 0.06
+     },
+     {
+      "kind": "modulation",
+      "name": "hex-drift",
+      "doc": "Chaotic branching onto random resonant relics (world-seeded).",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.04
+     },
+     {
+      "kind": "scope",
+      "name": "true-name",
+      "doc": "Targets the exact entity/relic bound at the locus."
+     },
+     {
+      "kind": "scope",
+      "name": "bloodline",
+      "doc": "Entities sharing bloodline or relic sympathy within `generations`.",
+      "params": {
+       "generations": {
+        "min": 0,
+        "max": 4,
+        "default": 1,
+        "doc": "Lineage/sympathetic link steps."
+       }
+      },
+      "refines": {
+       "parent": "ogmr.occult:true-name"
+      }
+     },
+     {
+      "kind": "scope",
+      "name": "covenant",
+      "doc": "Members bound to the same covenant or ritual circle.",
+      "params": {
+       "circle": {
+        "min": 0,
+        "max": 3,
+        "default": 1,
+        "doc": "Inner/outer covenant ring inclusion."
+       }
+      },
+      "refines": {
+       "parent": "ogmr.occult:true-name"
+      }
+     },
+     {
+      "kind": "scope",
+      "name": "ritual-thread",
+      "doc": "Propagation parameters for a curse/omen travelling sympathetic links.",
+      "params": {
+       "stepDelay": {
+        "min": 0.1,
+        "max": 5,
+        "default": 0.4,
+        "log": true,
+        "doc": "Time per sympathetic link traversal."
+       },
+       "maxSteps": {
+        "min": 1,
+        "max": 10,
+        "default": 4,
+        "doc": "Base sympathetic link hops."
+       },
+       "resonanceMin": {
+        "min": 0,
+        "max": 1,
+        "default": 0.15,
+        "doc": "Minimum link sympathy required."
+       }
+      }
+     }
+    ]
+   },
+   "hash": "1efe7ef28a39b5427a70663bf668adfcf225e6949ca42713f8a2065c4ba4059f"
   }
  ],
  "invalid": [
@@ -1413,7 +3247,7 @@
    "name": "a new kind",
    "rule": "R1",
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1423,14 +3257,29 @@
      {
       "kind": "spellword",
       "name": "a",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "any",
       "cost": 1
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "removed kind predicate",
+   "rule": "R1",
+   "input": {
+    "format": "ogmr-lexicon/0.7",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "predicate",
+      "name": "burning",
+      "of": "ogmr.physical:heat",
+      "threshold": 5,
+      "above": true
      }
     ]
    },
@@ -1440,7 +3289,7 @@
    "name": "missing cost",
    "rule": "R5",
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1448,15 +3297,8 @@
     ],
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "a",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "any",
       "cost": 0
      }
     ]
@@ -1464,10 +3306,10 @@
    "valid": false
   },
   {
-   "name": "saturating without bounds",
+   "name": "modulation neutral outside bounds",
    "rule": "R3",
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1475,15 +3317,14 @@
     ],
     "concepts": [
      {
-      "kind": "quantity",
-      "name": "a",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "saturating",
-      "signed": false,
-      "vector": false,
-      "support": "any",
+      "kind": "modulation",
+      "name": "m",
+      "algebra": "offset",
+      "neutral": 5,
+      "bounds": [
+       0,
+       2
+      ],
       "cost": 1
      }
     ]
@@ -1494,7 +3335,7 @@
    "name": "degrade weights above 1",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1502,15 +3343,8 @@
     ],
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "a",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "any",
       "cost": 1,
       "degrade": [
        {
@@ -1531,7 +3365,7 @@
    "name": "refines across kinds",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1539,15 +3373,8 @@
     ],
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "a",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "any",
       "cost": 1,
       "refines": {
        "parent": "ogmr.physical:gravity"
@@ -1561,7 +3388,7 @@
    "name": "relation cycle",
    "rule": "R6",
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1569,30 +3396,16 @@
     ],
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "a",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "any",
       "cost": 1,
       "refines": {
        "parent": "b"
       }
      },
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "b",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "any",
       "cost": 1,
       "degrade": [
        {
@@ -1609,7 +3422,7 @@
    "name": "unknown field",
    "rule": "§3.1",
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1617,17 +3430,39 @@
     ],
     "concepts": [
      {
-      "kind": "quantity",
+      "kind": "signal",
       "name": "a",
-      "dim": {
-       "A": 1
-      },
-      "algebra": "additive",
-      "signed": false,
-      "vector": false,
-      "support": "any",
       "cost": 1,
       "colour": "red"
+     }
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "scope inherited params exceed 6",
+   "rule": "R7",
+   "input": {
+    "format": "ogmr-lexicon/0.7",
+    "id": "test.bad",
+    "version": "1",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "concepts": [
+     {
+      "kind": "scope",
+      "name": "too-big",
+      "refines": {
+       "parent": "ogmr.physical:ballistic"
+      },
+      "params": {
+       "extra": {
+        "min": 0,
+        "max": 1,
+        "default": 0
+       }
+      }
      }
     ]
    },
@@ -1637,7 +3472,7 @@
    "name": "recursive macro",
    "rule": "M2",
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1649,23 +3484,16 @@
       "name": "loop",
       "params": {},
       "body": {
-       "role": "carrier",
-       "duration": 1,
-       "speed": 0,
-       "yaw": 0,
-       "pitch": 0,
-       "spread": 0,
-       "fan": 0,
-       "count": 1,
-       "bodyRadius": 0.1,
-       "perContact": 1,
-       "modifiers": [],
-       "children": [
+       "nodes": [
         {
          "role": "macro",
          "macro": "loop"
         }
-       ]
+       ],
+       "entry": [
+        1
+       ],
+       "edges": []
       }
      }
     ]
@@ -1673,10 +3501,10 @@
    "valid": false
   },
   {
-   "name": "macro with a relay",
+   "name": "macro with a port",
    "rule": "M5",
    "input": {
-    "format": "ogmr-lexicon/0.6",
+    "format": "ogmr-lexicon/0.7",
     "id": "test.bad",
     "version": "1",
     "extends": [
@@ -1688,8 +3516,8 @@
       "name": "m",
       "params": {},
       "body": {
-       "role": "relay",
-       "targets": []
+       "role": "port",
+       "port": 0
       }
      }
     ]

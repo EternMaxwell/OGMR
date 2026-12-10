@@ -1,48 +1,151 @@
 /**
- * `ogmr.physical` — the first shared ROOT lexicon. A companion package: it is NOT part of the
- * OGMR core (which is concept-free). Game lexicons extend it to become mutually compatible.
+ * `ogmr.physical` — the spatial/physical shared ROOT lexicon (`ogmr-lexicon/0.7` / 0013).
+ * Optional companion package, NOT part of the dimension-agnostic OGMR core.
  *
- * Essence costs make 1 essence ~ 1 kJ of heat or kinetic energy.
+ * Declares:
+ * - SI time/multiplicity ranges;
+ * - physical signals (heat, kinetic, cohesion, radiance, solid, liquid, granular, creature);
+ * - field, emit/gate aspect, and carrier-motion modulations;
+ * - spatial scopes (`sphere`, `cone`, `line`, `wall`, `shell`, `ballistic`) with `refines` inheritance.
  */
 import type { Lexicon } from '../src/format/types.ts';
 
 const ENERGY = { M: 1, L: 2, T: -2 };
 
 export const physical: Lexicon = {
-  format: 'ogmr-lexicon/0.6',
+  format: 'ogmr-lexicon/0.7',
   id: 'ogmr.physical',
-  version: '0.3.0',
-  doc: 'Root lexicon of physical concepts: energy forms, bulk matter phases, field and carrier modifiers, and region shapes.',
+  version: '0.4.0',
+  doc: 'Root lexicon of physical/spatial concepts: signals, field/aspect/motion modulations, and spatial scopes.',
+  ranges: {
+    onset: { min: 0, max: 10, default: 0, doc: 'Delay in seconds.' },
+    duration: { min: 0, max: 60, default: 0, doc: 'Lifetime/duration in seconds.' },
+    cooldown: { min: 0.05, max: 30, default: 1, log: true, doc: 'Gate recharge time in seconds.' },
+    window: { min: 0, max: 10, default: 1, doc: 'Join synchronisation window in seconds.' },
+    count: { min: 1, max: 64, default: 1, log: true, doc: 'Propagating instance multiplicity.' },
+    threshold: { min: 1e-2, max: 1e6, default: 1, log: true, doc: 'Default observation threshold.' },
+  },
   concepts: [
-    { kind: 'quantity', name: 'heat', dim: ENERGY, algebra: 'additive', signed: true, vector: false, support: 'field', cost: 1e-3, doc: 'Thermal energy in J; negative = cooling.' },
-    { kind: 'quantity', name: 'kinetic', dim: ENERGY, algebra: 'additive', signed: false, vector: true, support: 'any', cost: 1e-3, doc: 'Kinetic energy in J imparted along the direction field.' },
-    { kind: 'quantity', name: 'cohesion', dim: ENERGY, algebra: 'additive', signed: true, vector: false, support: 'any', cost: 2e-3, doc: 'Structural binding energy in J; negative = damage, positive = repair.' },
+    // ---- Signals (unifies quantities & substances; physical metadata lives in `meta`) ----
     {
-      kind: 'quantity', name: 'radiance', dim: ENERGY, algebra: 'additive', signed: false, vector: false, support: 'field', cost: 5e-4,
-      doc: 'Light in J.', degrade: [{ to: 'heat', weight: 0.5 }],
+      kind: 'signal', name: 'heat', cost: 1e-3, signed: true,
+      senseRange: { min: 1e-1, max: 1e6, default: 100, log: true },
+      meta: { dim: ENERGY, unit: 'J', support: 'field' },
+      doc: 'Thermal energy in J; negative = cooling.',
     },
-    { kind: 'substance', name: 'solid', measure: 'mass', phase: 'solid', cost: 0.05, doc: 'Rigid matter in kg.', degrade: [{ to: 'cohesion', weight: 0.5 }] },
-    { kind: 'substance', name: 'liquid', measure: 'mass', phase: 'liquid', cost: 0.02, doc: 'Liquid matter in kg.', degrade: [{ to: 'heat', weight: 0.3, sign: -1 }] },
-    { kind: 'substance', name: 'granular', measure: 'mass', phase: 'granular', cost: 0.02, doc: 'Loose granular matter in kg.', degrade: [{ to: 'solid', weight: 0.8 }] },
-    { kind: 'substance', name: 'creature', measure: 'count', phase: 'entity', cost: 50, doc: 'Living beings, counted. Delivering it summons creatures where a world can; worlds locate and sense it to find creatures.' },
     {
-      kind: 'modifier', name: 'gravity', algebra: 'offset', neutral: 0, bounds: [-2, 2], support: 'any', cost: 0.05,
-      doc: 'Offset to local gravity as a fraction of g: g_eff = g * (1 + value).',
+      kind: 'signal', name: 'kinetic', cost: 1e-3,
+      senseRange: { min: 1e-1, max: 1e6, default: 50, log: true },
+      meta: { dim: ENERGY, unit: 'J', vector: true, support: 'any' },
+      doc: 'Kinetic energy in J imparted along the direction mix.',
     },
-    { kind: 'modifier', name: 'drag', algebra: 'offset', neutral: 0, bounds: [0, 5], support: 'any', cost: 0.02, doc: 'Extra linear damping per second.' },
-    // Carrier modifiers: how a carrier moves and what a contact does to it. They are physics, so worlds
-    // realise them (lexicons/physical-carriers.ts is a kit that does it for any adapter).
-    { kind: 'modifier', name: 'thrust', algebra: 'offset', neutral: 0, bounds: [-5, 5], support: 'entity', cost: 0.02, doc: 'Speed growth rate of a carrier per second: speed x exp(value x dt); negative slows it.' },
-    { kind: 'modifier', name: 'bounce', algebra: 'offset', neutral: 0, bounds: [0, 16], support: 'entity', cost: 0.02, doc: 'Surface contacts a carrier reflects off (the whole part of the value) before a surface contact stops it.' },
-    { kind: 'modifier', name: 'restitution', algebra: 'offset', neutral: 1, bounds: [0, 1], support: 'entity', cost: 0.01, doc: 'Fraction of its speed a carrier keeps at each reflection.' },
-    { kind: 'modifier', name: 'pierce', algebra: 'offset', neutral: 0, bounds: [0, 16], support: 'entity', cost: 0.05, doc: 'Bodies a carrier passes through (the whole part of the value) before a body contact stops it. A pierced body is not struck again.' },
-    { kind: 'modifier', name: 'homing', algebra: 'offset', neutral: 0, bounds: [-6, 6], support: 'entity', cost: 0.05, doc: 'Turn rate in rad/s toward the nearest creature the world locates (negative: away), never past it.' },
-    { kind: 'modifier', name: 'recall', algebra: 'offset', neutral: 0, bounds: [-6, 6], support: 'entity', cost: 0.05, doc: 'Turn rate in rad/s toward the caster, or where the cast began when the world cannot locate the caster.' },
-    { kind: 'modifier', name: 'jitter', algebra: 'offset', neutral: 0, bounds: [0, 6], support: 'entity', cost: 0.02, doc: 'Random turning: each step turns the heading by a random angle of at most value x dt rad. The world draws the randomness (from its own seed, if it wants runs to repeat).' },
-    // Shapes: how a region is laid out inside its sphere/cone. Worlds that do not know one use the sphere/cone.
-    { kind: 'shape', name: 'line', doc: 'A segment from the region centre along its forward direction, radius long and width thick.', params: { width: { min: 0.05, max: 10, default: 0.5, doc: 'Thickness in metres.' } } },
-    { kind: 'shape', name: 'wall', doc: 'A slab through the centre, across the forward direction: within radius of the centre and thickness/2 of the plane.', params: { thickness: { min: 0.05, max: 5, default: 0.5, doc: 'Thickness in metres.' } } },
-    { kind: 'shape', name: 'shell', doc: 'A hollow sphere (a ring in 2D): within width/2 of the region radius from the centre.', params: { width: { min: 0.05, max: 10, default: 1, doc: 'Thickness in metres.' } } },
-    { kind: 'predicate', name: 'scorching', of: 'heat', threshold: 5e4, above: true, doc: 'More than 50 kJ of excess heat present.' },
+    {
+      kind: 'signal', name: 'cohesion', cost: 2e-3, signed: true,
+      senseRange: { min: 1, max: 1e6, default: 100, log: true },
+      meta: { dim: ENERGY, unit: 'J', support: 'any' },
+      doc: 'Structural binding energy in J; negative = damage, positive = repair.',
+    },
+    {
+      kind: 'signal', name: 'radiance', cost: 5e-4,
+      senseRange: { min: 1e-1, max: 1e6, default: 50, log: true },
+      degrade: [{ to: 'heat', weight: 0.5 }],
+      meta: { dim: ENERGY, unit: 'J', support: 'field' },
+      doc: 'Light in J.',
+    },
+    {
+      kind: 'signal', name: 'solid', cost: 0.05,
+      senseRange: { min: 0.1, max: 1e4, default: 10, log: true },
+      degrade: [{ to: 'cohesion', weight: 0.5 }],
+      meta: { measure: 'mass', phase: 'solid', unit: 'kg' },
+      doc: 'Rigid matter in kg.',
+    },
+    {
+      kind: 'signal', name: 'liquid', cost: 0.02,
+      senseRange: { min: 0.1, max: 1e4, default: 1, log: true },
+      degrade: [{ to: 'heat', weight: 0.3, sign: -1 }],
+      meta: { measure: 'mass', phase: 'liquid', unit: 'kg' },
+      doc: 'Liquid matter in kg.',
+    },
+    {
+      kind: 'signal', name: 'granular', cost: 0.02,
+      senseRange: { min: 0.1, max: 1e4, default: 10, log: true },
+      degrade: [{ to: 'solid', weight: 0.8 }],
+      meta: { measure: 'mass', phase: 'granular', unit: 'kg' },
+      doc: 'Loose granular matter in kg.',
+    },
+    {
+      kind: 'signal', name: 'creature', cost: 50,
+      senseRange: { min: 0.1, max: 100, default: 1, log: true },
+      meta: { measure: 'count', phase: 'entity' },
+      doc: 'Living beings, counted.',
+    },
+
+    // ---- Field & carrier modulations ----
+    { kind: 'modulation', name: 'gravity', algebra: 'offset', neutral: 0, bounds: [-2, 2], cost: 0.05, doc: 'Offset to local gravity as a fraction of g: g_eff = g * (1 + value).' },
+    { kind: 'modulation', name: 'drag', algebra: 'offset', neutral: 0, bounds: [0, 5], cost: 0.02, doc: 'Extra linear damping per second.' },
+    { kind: 'modulation', name: 'thrust', algebra: 'offset', neutral: 0, bounds: [-5, 5], cost: 0.02, doc: 'Carrier speed growth rate per second: speed * exp(value * dt).' },
+    { kind: 'modulation', name: 'bounce', algebra: 'offset', neutral: 0, bounds: [0, 16], cost: 0.02, doc: 'Surface reflections before a surface contact stops the carrier.' },
+    { kind: 'modulation', name: 'restitution', algebra: 'offset', neutral: 1, bounds: [0, 1], cost: 0.01, doc: 'Fraction of speed kept at each reflection.' },
+    { kind: 'modulation', name: 'pierce', algebra: 'offset', neutral: 0, bounds: [0, 16], cost: 0.05, doc: 'Bodies a carrier passes through before a body contact stops it.' },
+    { kind: 'modulation', name: 'homing', algebra: 'offset', neutral: 0, bounds: [-6, 6], cost: 0.05, doc: 'Turn rate in rad/s toward the nearest creature (negative: away).' },
+    { kind: 'modulation', name: 'recall', algebra: 'offset', neutral: 0, bounds: [-6, 6], cost: 0.05, doc: 'Turn rate in rad/s toward the caster or cast origin.' },
+    { kind: 'modulation', name: 'jitter', algebra: 'offset', neutral: 0, bounds: [0, 6], cost: 0.02, doc: 'Random heading turn up to value * dt rad per step (world-seeded).' },
+
+    // ---- Emit / gate spatial aspects (moved cleanly out of core node fields!) ----
+    { kind: 'modulation', name: 'growth', algebra: 'multiplicative', neutral: 1, bounds: [0.1, 10], cost: 0.01, doc: 'Final/initial scope radius ratio over continuous emission.' },
+    { kind: 'modulation', name: 'sweep', algebra: 'offset', neutral: 0, bounds: [-6, 6], cost: 0.01, doc: 'Aim turn rate in rad/s about frame normal across gate fires.' },
+    { kind: 'modulation', name: 'dir-radial', algebra: 'offset', neutral: 0, bounds: [-1, 1], cost: 0.005, doc: 'Radial component of vector delivery direction mix.' },
+    { kind: 'modulation', name: 'dir-forward', algebra: 'offset', neutral: 0, bounds: [-1, 1], cost: 0.005, doc: 'Forward component of vector delivery direction mix.' },
+    { kind: 'modulation', name: 'dir-vortex', algebra: 'offset', neutral: 0, bounds: [-1, 1], cost: 0.005, doc: 'Vortex (tangential) component of vector delivery direction mix.' },
+
+    // ---- Spatial scopes (with `refines` inheritance and bounded parameter ranges) ----
+    {
+      kind: 'scope', name: 'sphere',
+      params: {
+        radius: { min: 0.05, max: 30, default: 1, log: true, doc: 'Radius in metres.' },
+        falloff: { min: 0, max: 4, default: 1, doc: 'Distance falloff exponent (1 - d/R)^p.' },
+      },
+      doc: 'Full sphere (disc in 2D) around locus position.',
+    },
+    {
+      kind: 'scope', name: 'cone', refines: { parent: 'sphere' },
+      params: {
+        coneCos: { min: -1, max: 1, default: 0, doc: 'Half-angle cosine around locus forward (-1 = sphere).' },
+      },
+      doc: 'Directional cone (sector in 2D) cut from sphere.',
+    },
+    {
+      kind: 'scope', name: 'line', refines: { parent: 'sphere' },
+      params: {
+        width: { min: 0.05, max: 10, default: 0.5, doc: 'Segment thickness in metres.' },
+      },
+      doc: 'Segment from locus centre along forward, `radius` long and `width` thick.',
+    },
+    {
+      kind: 'scope', name: 'wall', refines: { parent: 'sphere' },
+      params: {
+        thickness: { min: 0.05, max: 5, default: 0.5, doc: 'Slab thickness in metres.' },
+      },
+      doc: 'Slab through locus centre across forward direction.',
+    },
+    {
+      kind: 'scope', name: 'shell', refines: { parent: 'sphere' },
+      params: {
+        width: { min: 0.05, max: 10, default: 1, doc: 'Ring/shell thickness in metres.' },
+      },
+      doc: 'Hollow sphere (ring in 2D) within width/2 of radius.',
+    },
+    {
+      kind: 'scope', name: 'ballistic',
+      params: {
+        speed: { min: 0, max: 300, default: 0, doc: 'Initial speed in m/s.' },
+        yaw: { min: -Math.PI, max: Math.PI, default: 0, doc: 'Launch yaw about frame normal (rad).' },
+        pitch: { min: -Math.PI / 2, max: Math.PI / 2, default: 0, doc: 'Launch pitch toward up (rad).' },
+        spread: { min: 0, max: Math.PI, default: 0, doc: 'Multi-instance spread half-angle (rad).' },
+        fan: { min: 0, max: 1, default: 0, doc: '3D spread shape: 0 = cone, 1 = level fan.' },
+        bodyRadius: { min: 0.02, max: 2, default: 0.1, log: true, doc: 'Probe/collider radius in metres.' },
+      },
+      doc: 'Spatial launch geometry for `propagate` instances.',
+    },
   ],
 };

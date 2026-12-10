@@ -1,107 +1,55 @@
 # OGMR
 
-Stands for "Open Game Magic Representation"
+Stands for **"Open Game Magic Representation"** — a public, open-source, **dimension-agnostic information-flow format and runtime** for dynamic game worlds and abstract domains.
 
-A public open source format/representation of magic for dynamic game worlds usage.
+OGMR ships exactly two lean core deliverables under `src/`:
 
-OGMR ships exactly two things:
+1. **The format (`ogmr/0.8`, `ogmr-lexicon/0.7`, `ogmr-tensor/0.8`, `ogmr-tokens/0.7`).**
+   - **Zero spatial assumptions in core:** no coordinates, vectors, `dims`, `radius`, `coneCos`, or SI units. Worlds communicate via opaque `Locus` handles and conserved dimensionless **Flux**.
+   - **Three closed operational lexicon kinds:** `signal` (conserved payloads & sensors), `modulation` (reversible fields & continuous aspects), and `scope` (domain-defined targeting/extent/propagation concepts with `refines` inheritance and cross-family bridges). Lexicons declare domain-scale parameter `ranges` and per-signal `senseRange`.
+   - **Two non-collapsible DAG layers:**
+     - **`Spell`**: bounded 8-node upper-triangular Flow DAG (`emit`, `modulate`, `propagate`, `gate`, `port`), single lexicon, local `each`-only flow — the sole unit of the total tensor (`3,905` floats for `ogmr.physical`) and token (`352` vocab) codecs.
+     - **`Magic`**: unbounded orchestration graph (`defs`, `instances`, `entry`, `links`) owning `SpellDef` sharing/deduplication, multi-lexicon `pins`, and `join: 'all'` synchronisation barriers via `single`, `superpose`, `attach`, `instantiateDef`, and `wire`.
+   - **Canonicaliser & projection:** total projection plus numbering-independent WL canonicalisation with automatic `SpellDef` deduplication running in near-linear time.
+2. **One target-independent `Performer<L>`.**
+   - Executes any valid `Magic` against any world — 3D physics, 2D grids, falling sand, or **0D non-spatial graph worlds** (social rumour networks, occult sympathetic causality) — through a tiny synchronous `Adapter<L>` port.
+   - Enforces exact flux conservation (`budget = delivered + dissipated + held`, imbalance `< 1e-9`) under **M2 + P3 billing** (`costScale` reported by the adapter on `modulate`, smooth budget-scaled effective strength on `propagate` modifiers and `emit`/`gate` aspects).
 
-1. **The format** (`ogmr/0.7`). It covers:
-   - the rules that constrain how each game declares its own magic concepts and macros (lexicons):
-     what its magic delivers and senses, how its carriers move, and the shapes its regions take;
-   - **spells**: bounded trees of nodes (3 levels, 4 children each), the unit generative models
-     work on;
-   - **magic**: spells wired into a graph with no structural limits of its own (any number of
-     spells, any depth, any fan-in or fan-out), which is what gets performed, and composition
-     operators (`single`, `superpose`, `attach`, `wire`) to build it;
-   - a canonicaliser whose result does not depend on how spells and ports happen to be numbered, and
-     which runs in near-linear time (100,000 spells at about 40 µs each);
-   - total tensor and token codecs for generative models, each encoding one spell (composing
-     spells into magic is a separate layer, not codec generation).
-2. **One target-independent `Performer`.** It runs any magic against any world through a small
-   `Adapter` port. It is the adapter's caller: it decides when and how a magic calls its world, and
-   keeps the energy, but never acts in the world itself.
+Design records live in `docs/design/` — start with **[docs/design/0013-information-flow.md](docs/design/0013-information-flow.md)** (and `0001`–`0012` for historical evolution). The normative specification is **[spec/ogmr.md](spec/ogmr.md)** (Edition 11), with JSON Schemas in `spec/schemas/` and conformance vectors in `spec/vectors/`.
 
-A host game or simulation writes only an Adapter. The format organises, structures and limits how
-spells and magic are formed, so they share one view; it does not promise that a spell behaves the same
-in every world. How closely a world realises a spell is its adapter's choice: only the adapter says how
-a magic meets its world, down to how a carrier moves.
-
-The core is concept-free: it fixes the grammar of concepts, not a dictionary of them. It stays thin:
-the format fixes how energy flows through spells and wiring and when things happen, and everything
-about what happens in a world (delivery, motion, shapes, chance) is a concept a lexicon declares and a
-world realises.
-
-Design records:
-
-- [docs/design/0001-foundations.md](docs/design/0001-foundations.md): the core design, the decisions
-  behind it and the Phase 1 results.
-- [docs/design/0002-phase-2.md](docs/design/0002-phase-2.md): continuous event edges, macros,
-  modifier emulation (retired in 0011) and a world built on a real physics engine.
-- [docs/design/0003-phase-3.md](docs/design/0003-phase-3.md): concept tokens that transfer across
-  lexicons, and the normative specification.
-- [docs/design/0004-phase-4.md](docs/design/0004-phase-4.md): carriers that bounce, pierce, steer
-  and fly natively in the world; a Noita coverage study; a voxel world; a trained codec model.
-- [docs/design/0005-visual-validation.md](docs/design/0005-visual-validation.md): a viewer that
-  shows every example in every world, what watching them found and fixed, and format 0.4 (`fan`,
-  `sweep`).
-- [docs/design/0006-unbounded-magic.md](docs/design/0006-unbounded-magic.md): a correction. The
-  magic has no structural limits and is not generated by the codecs; the codecs encode one spell.
-- [docs/design/0007-magic-graphs.md](docs/design/0007-magic-graphs.md): the magic layer made sound
-  at any size: a canonical form independent of numbering and composition order, linear cost, the
-  `wire` operator, and the magic graph in the viewer.
-- [docs/design/0008-living-blends.md](docs/design/0008-living-blends.md): blends between spells
-  stay alive: descriptors decode as amounts of concepts, every gate takes effect, and empty fields
-  hold defaults (`ogmr-tensor/0.6`).
-- [docs/design/0009-mixed-families.md](docs/design/0009-mixed-families.md): one magic may combine
-  spells from unrelated lexicon families (a lexicon per spell, `ogmr/0.6`), and sensing and seeking
-  cross bridges as delivery does.
-- [docs/design/0010-thin-format.md](docs/design/0010-thin-format.md): the design reviewed against its
-  goals. Carrier physics became concepts that worlds realise, and shapes became concepts that
-  lexicons declare. Randomness is a concept too, and the format keeps only grammar (`ogmr/0.7`). It
-  ends with everything that is still open.
-- [docs/design/0011-adapters-decide.md](docs/design/0011-adapters-decide.md): the cross-world
-  machinery reviewed the same way. Resolution only reroutes energy along declared relations; modifier
-  emulation is gone, and how closely a world realises a concept is its adapter's choice
-  (`ogmr-lexicon/0.6`).
-- [docs/design/0012-performer-calls-adapters.md](docs/design/0012-performer-calls-adapters.md): the
-  Performer is the adapter's caller. It no longer moves carriers in worlds that have none, and the
-  port loses the calls only that needed (`probe`, `locate`, `gravity`); spec edition 10.
-
-The normative specification is [spec/ogmr.md](spec/ogmr.md), with JSON Schemas in `spec/schemas/`
-and conformance test vectors in `spec/vectors/`.
+---
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `src/format/` | Deliverable 1: types, spec constants, lexicon rules, macros, resolution, projection, canonicaliser, `codec/` |
-| `src/performer/` | Deliverable 2: the Performer, the Adapter port, binding plans, ledger, adapter kit, conformance checks |
-| `lexicons/` | Optional companions, not core: `ogmr.physical`, the first shared root lexicon (`physical.ts`); a carrier kit that realises its carrier modifiers for any adapter (`physical-carriers.ts`); and the geometry of its shapes (`physical-shapes.ts`) |
-| `worlds/` | Headless test worlds and their thin adapters: RPG grid, 2D rigid bodies, falling sand + heat, 3D kinematics, Rapier 3D (a real third-party engine, realising carrier physics itself), voxel sandbox, ideal |
-| `fixtures/` | Test lexicons and stress magics. `demo.frostfire` extends the root and declares macros; `demo.voxel` comes with bridges in both directions, and the `two-families` composed example mixes it with the root. |
-| `examples/` | A deck-wand compiler with 28 wands (`wand/`), a gallery of 16 use cases, four composed magics (`composed.ts`) and a trained codec model (`learned/`) |
-| `studies/noita/` | How much of Noita's spell system OGMR can express: all 422 spells classified |
-| `viz/` | The viewer: records runs (world state plus `run.view()`) and replays them in a browser page, with the magic drawn as a graph of spells |
-| `spec/` | The normative specification, JSON Schemas and test vectors |
-| `scripts/vectors.ts` | Regenerates `spec/vectors/` from the reference implementation |
-| `test/`, `bench/` | `node:test` suites, the continuity benchmark and the scale benchmark |
+| `src/format/` | **Deliverable 1:** `ogmr/0.8` core — spec constants, types, 3-kind lexicon validator, flow-fragment macros, resolution (delivery/sensing/scopes), projection, WL canonicaliser + def deduplication, composition operators, and `codec/` (`descriptor`, `tensor`, `tokens`, `fusion`) |
+| `src/performer/` | **Deliverable 2:** Dimension-agnostic `Performer<L>`, `Adapter<L>` port, `BindingPlan`, flux `Ledger`, and `checkAdapter` conformance checks |
+| `lexicons/` | Optional companion root lexicons & cross-family bridges: `physical.ts` (`ogmr.physical`), `social.ts` (`ogmr.social`), `occult.ts` (`ogmr.occult` + `occult <-> social`, `occult <-> physical`) |
+| `kits/` | Optional world helper kits decoupled from core: `spatial.ts` (`SpatialLocus`, cone/fan launch, `evolveSpatialLocus`), `physical-carriers.ts`, `physical-shapes.ts`, `reference.ts` |
+| `harness/` | Reusable, design-decoupled scenario & exploratory verification framework (`DomainScenario`, `SpellVariant`, deterministic matrix runner, random Flow-DAG/Magic/codec/cancel/invariance fuzzer) |
+| `worlds/` | 8 complete interactive worlds + `ideal`: 6 spatial (`rpg`, `rigid2d`, `sand`, `kinematic3d`, `rapier3d`, `voxel3d`) and **2 native 0D graph worlds (`social`, `occult`)** with presets, interactive world actions, and live metrics |
+| `fixtures/` | Test lexicons (`demo.frostfire`, `demo.voxel`, `demo.mixture`), bridges, and stress magics (`firebolt`, `ward`, `phased`, `converge`, `frostNova`, `voxelBlast`, `frostVolley`, `rumorWave`, `bloodlineHex`, `threeWorldChain`) |
+| `examples/` | 32 gallery use cases (spatial + 0013 shaped/DAG + 0D social + 0D occult), 28 deck wands (`wand/`, zero slot overflow on 8-node Flow DAGs), 7 composed magics (`composed.ts`), unified 77-variant catalogue (`variants.ts`), and a trained PCA+autoencoder codec (`learned/`) |
+| `viz/` | Interactive HTTP viewer supporting all 8 spatial & 0D graph worlds: live budget slider, per-world presets, interactive world actions, click-to-cast/aim, before/after metrics, and `instances -> defs` Magic graph inspection |
+| `spec/` | Normative Edition 11 specification (`ogmr.md`), JSON Schemas (`schemas/`), and generated conformance test vectors (`vectors/`) |
+| `scripts/` | `vectors.ts` (regenerates `spec/vectors/`) and `explore.ts` (runs the automated exploratory & fuzz verification CLI) |
+| `test/`, `bench/` | `node:test` suites (256+ tests), fusion/continuity benchmark, and 100k-instance linear-scale benchmark |
+
+---
 
 ## Running
 
-Requires Node.js 24 or later, which runs TypeScript directly. The Rapier test world needs the
-`@dimforge/rapier3d-compat` dev dependency and the schema tests use `ajv`; the deliverables themselves
-have no runtime dependencies.
+Requires **Node.js 24+** (native TypeScript stripping). The Rapier test world uses `@dimforge/rapier3d-compat` and schema tests use `ajv`; the core deliverables in `src/` have **zero runtime dependencies**.
 
 ```sh
 npm install
-npm run check   # tsc (strict) + all tests
-npm run bench   # continuity, event-edge, adapter-size and throughput report
-npm run scale   # time per spell of projection, validation, canonical form and performance, up to 100,000 spells
-npm run fusion  # do blends between spells stay alive and continuous?
-npm run vectors  # regenerate spec/vectors (the tests check they match the code)
-npm run coverage # the Noita coverage tables
-npm run gallery  # how each world realised each use case and wand
-npm run viz      # the viewer: http://localhost:5178 (overview of every example: /overview)
-npm run train    # train and measure the learned codec (about 15 s)
+npm run check    # strict tsc + all 256 tests (including vectors, schemas, 8 worlds, explore & viz API)
+npm run explore  # full automated exploratory & fuzz verification across all 8 worlds × 77 variants
+npm run viz      # interactive viewer: http://localhost:5178 (all-worlds overview: /overview)
+npm run gallery  # run every gallery use case & wand across all 8 worlds
+npm run fusion   # measure tensor-space blend continuity & survival
+npm run scale    # benchmark projection, validation & canonicalisation up to 100,000 instances
+npm run vectors  # regenerate spec/vectors/*.json from the reference implementation
+npm run train    # train and evaluate the PCA + autoencoder learned codec
 ```
