@@ -2,7 +2,7 @@
  * Blender / Unreal Blueprint-style Visual Node Editor for OGMR 0.8 (`viz/public/blueprint.js`).
  *
  * Supports editing BOTH non-collapsible layers cleanly:
- * - `spell` mode: bounded 8-node Flow DAG (`Entry` -> `emit` / `modulate` / `propagate` / `gate` / `port` + event wires)
+ * - `spell` mode: single-stage atomic Spell DAG (<= 1 driver + <= 4 leaves, `Entry` -> `emit` / `modulate` / `propagate` / `gate` / `port` + driver->leaf wires)
  * - `magic` mode: unbounded Magic orchestration (`Entry` -> `MagicInstance` cards sharing `SpellDef`s + `Port -> In` links + `join: all`)
  *
  * Features:
