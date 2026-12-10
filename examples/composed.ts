@@ -1,6 +1,6 @@
 /**
  * Magic built by composition (`ogmr/0.8`):
- * Demonstrates the non-collapsible separation between `Spell` (bounded 8-node Flow DAG) and
+ * Demonstrates the non-collapsible separation between `Spell` (bounded 5-node single-stage Flow DAG) and
  * `Magic` (unbounded `defs` + `instances` + `join: 'all'` + cross-family orchestration):
  * - `zigzag-chain`: 12-hop chain sharing only 3 `SpellDef`s across 12 instances!
  * - `cascade`: 13-instance 3-way fractal tree sharing only 4 `SpellDef`s!

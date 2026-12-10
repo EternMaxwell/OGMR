@@ -5,7 +5,7 @@ import { canonicalizeMagic } from '../src/format/canonical.ts';
 import { Performer, type PerformerEvent } from '../src/performer/performer.ts';
 import type { Adapter, Delivery } from '../src/performer/port.ts';
 import { contentHash } from '../src/util/hash.ts';
-import type { Vec3 } from '../src/util/vec.ts';
+import type { Vec3 } from '../kits/vec.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
 import { converge, firebolt, phased, ward } from '../fixtures/spells.ts';
 import { motion } from '../kits/physical-carriers.ts';

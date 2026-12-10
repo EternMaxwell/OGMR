@@ -66,7 +66,7 @@ What flows along every edge of an OGMR graph is a pair `(Locus, Flux)`:
        decision boundaries (`gate(margin) * flux`).
     3. **Arbitrage-free exchange medium** across `refines`, `degrade` and `bridge` relations
        (`amount = flux / cost`).
-    4. **Auditable ledger** (`budget = committed + dissipated + held`).
+    4. **Auditable ledger** (`budget = delivered + dissipated + held`).
   - Interpreted by each lexicon according to its domain: physical energy in `ogmr.physical`,
     attention / credibility / influence in a social lexicon, spirituality / causality weight in an
     occult lexicon. Worlds that do not need variable magnitude simply cast with `budget = 1`.
@@ -164,27 +164,29 @@ Accordingly, `ogmr/0.8` enforces a **Single-Stage Atomic `Spell`** rule (Route 2
 
 ```ts
 export interface Adapter<L = unknown> {
-  capabilities(): WorldCapabilities; // name, groundings, senses, scopes?, carrierModifiers? (no dims/up/metersPerUnit)
-  deliver(d: Delivery<L>): Receipt;  // concept, amount, locus, scope?, aspects?, progress, elapsed, source?
-  sense(q: SenseQuery<L>): number;   // concept, locus, scope?, source?
+  capabilities(): WorldCapabilities; // name, groundings, senses, scopes?, aspects? (no dims/up/metersPerUnit)
+  deliver(d: Delivery<L>): Receipt;  // concept, amount, locus, scope?, aspects, progress, elapsed, source?
+  sense(q: SenseQuery<L>): number;   // concept, locus, scope?, aspects, elapsed, source?
   applyModifier?(m: ModifierApplication<L>): ModifierHandle | { handle: ModifierHandle; costScale?: number } | null;
+  moveModifier?(h: ModifierHandle, locus: L): void; // optional live carrier locus tracking
   revokeModifier?(h: ModifierHandle): void;
-  launchCarrier?(l: CarrierLaunch<L>): CarrierHandle | null; // parentLocus, index, count, scope?, modifiers, source?
-  trackCarrier?(h: CarrierHandle): CarrierState<L> | null;   // { locus, contacts: L[], stopped }
+  launchCarrier?(l: CarrierLaunch<L>): CarrierHandle | null; // locus, index, count, scope?, modifiers, source?
+  trackCarrier?(h: CarrierHandle): CarrierState<L> | null;   // { locus, contacts: CarrierContact<L>[], stopped }
   releaseCarrier?(h: CarrierHandle): void;
   mergeLoci?(entries: ReadonlyArray<{ locus: L; weight: number }>): L; // optional for Magic join:'all'
+  evolveLocus?(locus: L, aspects: readonly ResolvedAspect[], elapsed: number): L; // optional gate sweep
 }
 ```
 
-Package boundaries to split cleanly before core migration:
+Package boundaries (realised):
 1. **Core Format** (`src/format/`): lexicon rules, resolution, projection, canonicaliser, codecs (zero spatial imports).
-2. **Core Performer** (`src/performer/`): Performer, `Adapter<L>` port, binding plan, ledger, conformance (zero `Vec3`, zero `ReferenceCarriers`, zero geometry helpers).
-3. **Lexicons** (`lexicons/`): pure data declarations (`ogmr.physical`, future `ogmr.social` / `ogmr.occult`).
-4. **World Kits** (`kits/`): optional world helpers (`SpatialKit`, `PhysicalCarriers`, `PhysicalShapes`, `ReferenceCarriers`).
+2. **Core Performer** (`src/performer/`): Performer, `Run<L>`, `Adapter<L>` port, binding plan, ledger, conformance (zero `Vec3`, zero `ReferenceCarriers`, zero geometry helpers).
+3. **Lexicons** (`lexicons/`): pure data declarations (`ogmr.physical`, `ogmr.social`, `ogmr.occult`).
+4. **World Kits** (`kits/`): optional world helpers (`vec`, `spatial`, `physical-carriers`, `physical-shapes`, `reference`).
 
 ---
 
-## 6. Open pricing candidates (to evaluate empirically)
+## 6. Pricing candidates (evaluated empirically -> M2 + P3 selected)
 
 Pricing rules are intentionally kept open until tested across worlds and budget scales:
 
@@ -269,4 +271,4 @@ Tested across 0D/2D/3D footprints and normal / low-budget / `w = 0.001` exploit 
 
 1. **Billing:** **M2** (adapter `costScale` on `modulate`) + **P3** (smooth budget-scaled strength on `propagate` modifiers).
 2. **Spell/Magic boundary (Route 2):** Single-stage atomic `Spell` (`<= 1` driver + `<= 4` leaves, `SPELL_NODES = 5`, edges strictly `driver -> leaf`), preserving per-leaf `onset` staggering and same-driver multi-event branching, lifting all multi-stage control flows into `Magic` DAGs.
-3. **Validation across full arsenal:** 389 Noita presets (364/364 = 100% expressible coverage), 485 total Studio presets, linked Noita Magic DAGs more than doubled (`41 -> 86`, `22.1%`), `262/262` tests passing across 6 spatial + 2 0D worlds with zero structural or conservation errors.
+3. **Validation across full arsenal:** 389 Noita presets (364/364 = 100% expressible coverage), 491 total Studio presets, linked Noita Magic DAGs more than doubled (`41 -> 86`, `22.1%`), 100% passing test suite across 6 spatial + 2 0D worlds with zero structural or conservation errors.

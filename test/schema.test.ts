@@ -78,9 +78,13 @@ describe('JSON Schemas (spec/schemas) agree with the 0013 reference validators',
     const five = { ...c, defs: [{ nodes: [drv, leaf, leaf, leaf, leaf], entry: [1, 0, 0, 0, 0], edges: [] }], instances: [{ spell: 0, join: 'each', window: 1 }], entry: [1], links: [] };
     const six = { ...five, defs: [{ nodes: [drv, leaf, leaf, leaf, leaf, leaf], entry: [1, 0, 0, 0, 0, 0], edges: [] }] };
     const twoDrv = { ...five, defs: [{ nodes: [drv, drv, leaf], entry: [1, 0, 0], edges: [{ from: 0, event: 'end', to: 1, weight: 1 }, { from: 1, event: 'end', to: 2, weight: 1 }] }] };
+    const fiveLeaves = { ...five, defs: [{ nodes: [leaf, leaf, leaf, leaf, leaf], entry: [0.2, 0.2, 0.2, 0.2, 0.2], edges: [] }] };
     assert.ok(magicOk(five), why(magicOk));
     assert.equal(magicOk(six), false);
+    assert.equal(magicOk(twoDrv), false);
+    assert.equal(magicOk(fiveLeaves), false);
     assert.ok(validateMagic(six, reg).some((e) => e.includes('exceed limit 5')));
     assert.ok(validateMagic(twoDrv, reg).some((e) => e.includes('exceed single-stage Spell limit 1')));
+    assert.ok(validateMagic(fiveLeaves, reg).some((e) => e.includes('exceed limit 4')));
   });
 });

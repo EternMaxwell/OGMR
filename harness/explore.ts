@@ -18,7 +18,7 @@ import { TokenCodec, VOCAB_SIZE } from '../src/format/codec/tokens.ts';
 import { attach, instantiateDef, single, superpose, wire } from '../src/format/compose.ts';
 import type { LexiconRegistry } from '../src/format/lexicon.ts';
 import { validateMagic } from '../src/format/magic.ts';
-import { EVENTS, RATIO_RANGES, SPELL_NODES, rangeFromUnit, type FlowEvent, type Range } from '../src/format/spec.ts';
+import { EVENTS, RATIO_RANGES, SPELL_LEAVES, SPELL_NODES, rangeFromUnit, type FlowEvent, type Range } from '../src/format/spec.ts';
 import type { Channel, FlowEdge, FlowNode, Magic, ScopeUse, Spell } from '../src/format/types.ts';
 import { checkAdapter } from '../src/performer/conformance.ts';
 import { Rng } from '../src/util/prng.ts';
@@ -73,14 +73,52 @@ export function randomFlowSpell(reg: LexiconRegistry, lexicon: string, rng: Rng,
     return raw.map((x) => ({ concept: x.concept, weight: (x.w / sum) * scale, value: x.v }));
   };
 
+  // Generate native Route 2 single-stage Spells: 0 or 1 driver at index 0 + 1..4 leaves,
+  // with edges strictly from driver (0) -> leaf (1..k).
   const nodes: FlowNode[] = [];
-  for (let i = 0; i < count; i++) {
-    const canBranch = i < count - 1;
-    const rolePool: Array<FlowNode['role']> = [];
+  const hasDriver = count >= 2 && rng.next() < 0.7;
+  const leafCount = hasDriver ? Math.min(SPELL_LEAVES, count - 1) : Math.min(SPELL_LEAVES, count);
+
+  if (hasDriver) {
+    const role = rng.next() < 0.65 ? 'propagate' : 'gate';
+    const onset = rng.next() < 0.7 ? 0 : sampleRange(rng, ranges.onset) * 0.2;
+    const sc = randScope();
+    if (role === 'propagate') {
+      nodes.push({
+        role: 'propagate',
+        onset,
+        duration: 0.25 + sampleRange(rng, ranges.duration) * 0.08,
+        count: rng.next() < 0.6 ? 1 : 1 + rng.int(4),
+        perContact: sampleRange(rng, RATIO_RANGES.perContact),
+        ...(sc ? { scope: sc } : {}),
+        modifiers: mods.length && rng.next() < 0.6 ? randChans(mods, 'modulation', 3) : [],
+      });
+    } else {
+      const trigger = signals.length && rng.next() < 0.5 ? 'sense' : 'periodic';
+      const sensor = trigger === 'sense' ? pick(rng, signals) : null;
+      const thRange = reg.thresholdRange(lexicon, sensor);
+      nodes.push({
+        role: 'gate',
+        onset,
+        duration: 0.5 + sampleRange(rng, ranges.duration) * 0.08,
+        trigger,
+        sensor,
+        polarity: rng.next() < 0.8 ? 1 : -1,
+        threshold: sampleRange(rng, thRange),
+        cooldown: 0.1 + sampleRange(rng, ranges.cooldown) * 0.1,
+        perFire: sampleRange(rng, RATIO_RANGES.perFire),
+        ...(sc ? { scope: sc } : {}),
+        aspects: mods.length && rng.next() < 0.25 ? randChans(mods, 'modulation', 1) : [],
+      });
+    }
+  }
+
+  let nextPort = 0;
+  for (let l = 0; l < leafCount; l++) {
+    const rolePool: Array<'emit' | 'modulate' | 'port'> = [];
     if (signals.length) rolePool.push('emit', 'emit');
     if (mods.length) rolePool.push('modulate');
-    if (canBranch) rolePool.push('propagate', 'propagate', 'gate');
-    if (opts.openPorts && i > 0) rolePool.push('port');
+    if (opts.openPorts && hasDriver) rolePool.push('port');
     const role = pick(rng, rolePool.length ? rolePool : ['emit']);
     const onset = rng.next() < 0.7 ? 0 : sampleRange(rng, ranges.onset) * 0.2;
     const sc = randScope();
@@ -101,59 +139,26 @@ export function randomFlowSpell(reg: LexiconRegistry, lexicon: string, rng: Rng,
         ...(sc ? { scope: sc } : {}),
         channels: randChans(mods, 'modulation', 2),
       });
-    } else if (role === 'propagate') {
-      nodes.push({
-        role: 'propagate',
-        onset,
-        duration: 0.25 + sampleRange(rng, ranges.duration) * 0.08,
-        count: rng.next() < 0.6 ? 1 : 1 + rng.int(4),
-        perContact: sampleRange(rng, RATIO_RANGES.perContact),
-        ...(sc ? { scope: sc } : {}),
-        modifiers: mods.length && rng.next() < 0.6 ? randChans(mods, 'modulation', 3) : [],
-      });
-    } else if (role === 'gate') {
-      const trigger = signals.length && rng.next() < 0.5 ? 'sense' : 'periodic';
-      const sensor = trigger === 'sense' ? pick(rng, signals) : null;
-      const thRange = reg.thresholdRange(lexicon, sensor);
-      nodes.push({
-        role: 'gate',
-        onset,
-        duration: 0.5 + sampleRange(rng, ranges.duration) * 0.08,
-        trigger,
-        sensor,
-        polarity: rng.next() < 0.8 ? 1 : -1,
-        threshold: sampleRange(rng, thRange),
-        cooldown: 0.1 + sampleRange(rng, ranges.cooldown) * 0.1,
-        perFire: sampleRange(rng, RATIO_RANGES.perFire),
-        ...(sc ? { scope: sc } : {}),
-        aspects: mods.length && rng.next() < 0.25 ? randChans(mods, 'modulation', 1) : [],
-      });
     } else {
-      nodes.push({ role: 'port', onset, port: i });
+      nodes.push({ role: 'port', onset, port: nextPort++ });
     }
   }
 
-  // Wire internal DAG edges so every propagate/gate feeds >= 1 later node (allows diamonds & chains).
   const edges: FlowEdge[] = [];
-  const hasIn = new Array<boolean>(count).fill(false);
-  hasIn[0] = true;
-  for (let i = 0; i < count; i++) {
-    const n = nodes[i]!;
-    if (n.role !== 'propagate' && n.role !== 'gate') continue;
-    const deg = 1 + rng.int(Math.min(3, count - 1 - i));
+  const entry = new Array<number>(nodes.length).fill(0);
+  if (hasDriver) {
+    const drv = nodes[0]!;
     const chosen: Array<{ to: number; ev: FlowEvent; w: number }> = [];
-    for (let k = 0; k < deg; k++) {
-      const to = i + 1 + rng.int(count - 1 - i);
-      const ev: FlowEvent = n.role === 'propagate' ? pick(rng, EVENTS) : 'start';
+    for (let to = 1; to < nodes.length; to++) {
+      const ev: FlowEvent = drv.role === 'propagate' ? pick(rng, EVENTS) : 'start';
       chosen.push({ to, ev, w: 0.2 + rng.next() });
-      hasIn[to] = true;
     }
     const sum = chosen.reduce((a, x) => a + x.w, 0);
-    for (const c of chosen) edges.push({ from: i, event: c.ev, to: c.to, weight: c.w / sum });
+    for (const c of chosen) edges.push({ from: 0, event: c.ev, to: c.to, weight: c.w / sum });
+    entry[0] = 1;
+  } else {
+    for (let i = 0; i < nodes.length; i++) entry[i] = 1 / Math.max(1, nodes.length);
   }
-  const roots = hasIn.flatMap((ok, i) => (!ok || i === 0 ? [i] : []));
-  const entry = new Array<number>(count).fill(0);
-  for (const r of roots) entry[r] = 1 / roots.length;
 
   return canonicalizeSpell({ nodes, entry, edges }, reg, lexicon);
 }
@@ -269,13 +274,20 @@ export function runExploratorySuite(
   let maxDelivered = { frac: 0, label: '' };
   let maxDefsReused = { insts: 0, defs: 0, label: '' };
 
+  const withScenario = <T>(sf: ScenarioFactory, seed: number, fn: (sc: ReturnType<ScenarioFactory['create']>) => T): T => {
+    const sc = sf.create({ stage: true, seed });
+    try {
+      return fn(sc);
+    } finally {
+      sc.dispose?.();
+    }
+  };
+
   // 1. Conformance checks on every scenario
   for (const sf of scenarios) {
-    const sc = sf.create({ stage: true, seed: 1 });
-    const errs = checkAdapter(sc.adapter, reg, sc.probe);
+    const errs = withScenario(sf, 1, (sc) => checkAdapter(sc.adapter, reg, sc.probe));
     if (!errs.length) report.conformancePassed++;
     else report.failures.push({ battery: 'conformance', scenario: sf.id, detail: errs.join('; ') });
-    sc.dispose?.();
   }
 
   // 2. Variant x Scenario x Budget matrix
@@ -293,9 +305,7 @@ export function runExploratorySuite(
       if (v.domains?.length && !v.domains.includes(sf.domain)) continue;
       for (const B of budgets) {
         report.matrixRuns++;
-        const sc = sf.create({ stage: true, seed: 1 });
-        const res = runScenario(sc, reg, m, { budget: B, preset: v.defaultPreset, maxDuration });
-        sc.dispose?.();
+        const res = withScenario(sf, 1, (sc) => runScenario(sc, reg, m, { budget: B, preset: v.defaultPreset, maxDuration }));
         if (!res.violations.length) {
           report.matrixPassed++;
           const contacts = res.events.filter((e) => e.type === 'carrier-contact').length;
@@ -316,9 +326,7 @@ export function runExploratorySuite(
     for (let k = 0; k < nRandom; k++) {
       report.randomRuns++;
       const m = randomComposedMagic(reg, k % 3 === 0 ? pool : [sf.lexicon], rng, 1 + rng.int(5));
-      const sc = sf.create({ stage: true, seed: 100 + k });
-      const res = runScenario(sc, reg, m, { budget: 1 + rng.next() * 200, maxDuration });
-      sc.dispose?.();
+      const res = withScenario(sf, 100 + k, (sc) => runScenario(sc, reg, m, { budget: 1 + rng.next() * 200, maxDuration }));
       if (!res.violations.length) report.randomPassed++;
       else report.failures.push({ battery: 'random-dag', scenario: `${sf.id}#${k}`, detail: res.violations.join('; ') });
     }
@@ -348,10 +356,8 @@ export function runExploratorySuite(
       const m = single(root, decoded, reg);
       const valErrs = validateMagic(m, reg);
       const sf = pick(rng, targetScenarios);
-      const sc = sf.create({ stage: true, seed: 200 + k });
       report.codecRuns++;
-      const res = runScenario(sc, reg, m, { budget: 100, maxDuration });
-      sc.dispose?.();
+      const res = withScenario(sf, 200 + k, (sc) => runScenario(sc, reg, m, { budget: 100, maxDuration }));
       if (!valErrs.length && !res.violations.length) report.codecPassed++;
       else report.failures.push({ battery: 'codec-fuzz', scenario: `${sf.id}#${k}`, detail: [...valErrs, ...res.violations].join('; ') });
     }
@@ -362,9 +368,7 @@ export function runExploratorySuite(
     for (let k = 0; k < nCancel; k++) {
       report.cancelRuns++;
       const m = randomComposedMagic(reg, [sf.lexicon], rng, 3);
-      const sc = sf.create({ stage: true, seed: 300 + k });
-      const res = runScenario(sc, reg, m, { budget: 120, maxDuration, cancelAt: 0.05 + rng.next() * 1.2 });
-      sc.dispose?.();
+      const res = withScenario(sf, 300 + k, (sc) => runScenario(sc, reg, m, { budget: 120, maxDuration, cancelAt: 0.05 + rng.next() * 1.2 }));
       if (!res.violations.length) report.cancelPassed++;
       else report.failures.push({ battery: 'cancel', scenario: `${sf.id}#${k}`, detail: res.violations.join('; ') });
     }

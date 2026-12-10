@@ -9,7 +9,7 @@ import type {
   Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, ModifierApplication,
   ModifierResult, Receipt, ResolvedAspect, SenseQuery, WorldCapabilities,
 } from '../../src/performer/port.ts';
-import type { Vec3 } from '../../src/util/vec.ts';
+import type { Vec3 } from '../../kits/vec.ts';
 import type { KinematicWorld, Point } from './world.ts';
 
 const KINETIC = 'ogmr.physical:kinetic';
@@ -95,7 +95,7 @@ export class KinematicAdapter implements Adapter<SpatialLocus> {
   }
 
   locate(q: LocateQuery): Vec3 | null {
-    if (q.concept !== 'ogmr.physical:solid') return null;
+    if (q.concept !== 'ogmr.physical:solid' && q.concept !== 'ogmr.physical:creature') return null;
     const ignore = q.ignore ?? [];
     let best: { d: number; p: Vec3 } | null = null;
     for (const p of this.world.points) {

@@ -391,11 +391,16 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
     if (card.kind === 'copy') {
       if (card.which === 'next2') {
         const out: Unit[] = [];
+        const baseMana = shot.mana;
         for (let k = 0; k < 2 && pos + k < deck.length; k++) {
           const targetName = deck[pos + k]!;
           const tc = CARDS[targetName];
-          if (tc && tc.kind !== 'copy') out.push(...resolve(tc, { ...shot, physics: { ...shot.physics }, modifiers: [...shot.modifiers], extra: [...shot.extra] }, depth + 1));
+          if (tc && tc.kind !== 'copy') {
+            out.push(...resolve(tc, { ...shot, mana: baseMana, physics: { ...shot.physics }, modifiers: [...shot.modifiers], extra: [...shot.extra] }, depth + 1));
+          }
         }
+        const share = card.mana / Math.max(1, out.length);
+        for (const u of out) u.mana += share;
         return out;
       }
       const target = card.which === 'first' ? deck[0] : deck[deck.length - 1];
@@ -429,7 +434,7 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
           const copies = yaws.map((yaw, k) => withYaw(first, card.spread ? (2 * Math.PI * k) / yaws.length : yaw));
           return copies.map((u) => ({ ...u, mana: (first.mana + card.mana) / copies.length }));
         }
-        if (card.yaws) out.forEach((u, k) => (u.spell = withYaw(u, yaws[k] ?? 0).spell));
+        if (card.yaws) out.forEach((u, k) => { out[k] = withYaw(u, yaws[k] ?? 0); });
         out.forEach((u) => (u.mana += card.mana / Math.max(1, out.length)));
         return out;
       }
@@ -507,7 +512,7 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
       return pe;
     };
 
-    const addFrag = (frag: ExtraFragment, label: string): FlowEdge | null => {
+    const addFrag = (frag: ExtraFragment): FlowEdge | null => {
       if (frag.makeUnit) return addPortUnit(frag.event, frag.makeUnit(), frag.weight);
       const ns = frag.nodes ?? [];
       if (!ns.length) return null;
@@ -544,16 +549,13 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
     }
 
     if (card.trail) {
-      addFrag({ event: 'start', weight: 0.1, nodes: [emit({ duration: fullDur, scope: spatial.sphere(0.6, 1), channels: card.trail })] }, 'trail');
+      addFrag({ event: 'start', weight: 0.1, nodes: [emit({ duration: fullDur, scope: spatial.sphere(0.6, 1), channels: card.trail })] });
     }
-    addFrag(
-      {
-        event: card.burstWhen ?? 'end',
-        weight: 0.5,
-        nodes: [emit({ scope: spatial.sphere(card.radius ?? 1, 1), aspects: spatial.dir([1, 0, 0]), channels: card.burst })],
-      },
-      'burst',
-    );
+    addFrag({
+      event: card.burstWhen ?? 'end',
+      weight: 0.5,
+      nodes: [emit({ scope: spatial.sphere(card.radius ?? 1, 1), aspects: spatial.dir([1, 0, 0]), channels: card.burst })],
+    });
 
     if (trigger === 'timer') {
       const timer = Math.min(root.duration, 0.5);
@@ -564,7 +566,7 @@ export function compileWand(cards: string[], spellsPerCast = 1): CompileResult {
       root.duration = timer;
     }
 
-    for (const ex of shot.extra) addFrag(ex, 'extra-modifier');
+    for (const ex of shot.extra) addFrag(ex);
 
     return { spell: spell(nodes, edges), mana: card.mana * shot.damage + shot.mana, payloads };
   };
@@ -630,15 +632,25 @@ function physicsChannels(p: Physics): Channel[] {
   return out;
 }
 
-function withYaw(u: Unit, yaw: number): Unit {
+function cloneUnit(u: Unit): Unit {
   const sp = structuredClone(u.spell);
-  const root = sp.nodes[0];
+  const payloads = u.payloads.map((p) => {
+    const idx = u.spell.edges.indexOf(p.portEdge);
+    const portEdge = idx >= 0 ? sp.edges[idx]! : p.portEdge;
+    return { ...p, unit: cloneUnit(p.unit), portEdge };
+  });
+  return { ...u, spell: sp, payloads };
+}
+
+function withYaw(u: Unit, yaw: number): Unit {
+  const copy = cloneUnit(u);
+  const root = copy.spell.nodes[0];
   if (root?.role === 'propagate') {
     const args = { ...(root.scope?.args ?? {}) };
     args.yaw = wrapAngle((args.yaw ?? 0) + yaw);
-    sp.nodes[0] = { ...root, scope: { concept: root.scope?.concept ?? P('ballistic'), args } };
+    copy.spell.nodes[0] = { ...root, scope: { concept: root.scope?.concept ?? P('ballistic'), args } };
   }
-  return { ...u, spell: sp, payloads: u.payloads.map((p) => ({ ...p })) };
+  return copy;
 }
 
 const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));

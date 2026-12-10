@@ -133,12 +133,17 @@ export interface MacroScope {
 const NODE_ROLES = new Set(['emit', 'modulate', 'propagate', 'gate']);
 const NON_NUMERIC = new Set(['role', 'channels', 'aspects', 'modifiers', 'sensor', 'scope', 'trigger']);
 
+const NUMBER_PARAM_KEYS = new Set(['type', 'min', 'max', 'default', 'doc']);
+const CONCEPT_PARAM_KEYS = new Set(['type', 'kinds', 'default', 'doc']);
+const FRAGMENT_KEYS = new Set(['nodes', 'entry', 'edges']);
+
 export function validateMacro(m: unknown, scope: MacroScope): string[] {
   const errs: string[] = [];
   if (!isObj(m) || typeof m.name !== 'string' || !NAME_RE.test(m.name)) return [`macro name must match ${NAME_RE}`];
   const at = `macro '${m.name}'`;
+  if (m.doc !== undefined && typeof m.doc !== 'string') errs.push(`${at}: doc must be a string`);
   const params = isObj(m.params) ? m.params : null;
-  if (!params) return [`${at}: params must be an object`];
+  if (!params) return [...errs, `${at}: params must be an object`];
   if (Object.keys(params).length > MAX_PARAMS) errs.push(`${at}: at most ${MAX_PARAMS} parameters`);
   for (const [name, p] of Object.entries(params)) {
     const pa = `${at}: parameter '${name}'`;
@@ -147,10 +152,13 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
       errs.push(`${pa}: must be an object`);
       continue;
     }
+    if (p.doc !== undefined && typeof p.doc !== 'string') errs.push(`${pa}: doc must be a string`);
     if (p.type === 'number') {
+      for (const k of Object.keys(p)) if (!NUMBER_PARAM_KEYS.has(k)) errs.push(`${pa}: unknown field '${k}'`);
       if (!(finite(p.min) && finite(p.max) && p.min <= p.max)) errs.push(`${pa}: needs finite min <= max`);
       else if (!(finite(p.default) && p.default >= p.min && p.default <= p.max)) errs.push(`${pa}: default must lie in [min, max]`);
     } else if (p.type === 'concept') {
+      for (const k of Object.keys(p)) if (!CONCEPT_PARAM_KEYS.has(k)) errs.push(`${pa}: unknown field '${k}'`);
       const kinds = Array.isArray(p.kinds) ? p.kinds : [];
       if (!kinds.length || kinds.some((k) => !(KINDS as readonly unknown[]).includes(k))) errs.push(`${pa}: kinds must be a non-empty subset of ${KINDS.join(', ')}`);
       const k = typeof p.default === 'string' ? scope.kindOf(qualify(scope.lexId, p.default)) : undefined;
@@ -236,6 +244,9 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
     } else if (n.role === 'propagate') {
       chans(n.modifiers, ['modulation'], 'modifiers');
     } else if (n.role === 'gate') {
+      if (n.trigger !== undefined && n.trigger !== 'periodic' && n.trigger !== 'sense') {
+        errs.push(`${where}.trigger: must be 'periodic' or 'sense'`);
+      }
       if (n.sensor !== null && n.sensor !== undefined) concept(n.sensor, ['signal'], `${where}.sensor`);
       chans(n.aspects, ['modulation'], 'aspects');
     }
@@ -250,6 +261,7 @@ export function validateMacro(m: unknown, scope: MacroScope): string[] {
   };
 
   if (isFlowFragment(m.body)) {
+    for (const k of Object.keys(m.body)) if (!FRAGMENT_KEYS.has(k)) errs.push(`${at} body: unknown field '${k}'`);
     const count = m.body.nodes.length;
     if (count < 1) errs.push(`${at} body: fragment must have at least 1 node`);
     m.body.nodes.forEach((n, i) => checkNode(n, `${at} body.nodes[${i}]`));

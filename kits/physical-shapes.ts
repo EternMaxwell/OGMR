@@ -1,16 +1,21 @@
 /**
  * Geometry of `ogmr.physical` shaped scopes (`line`, `wall`, `shell`), for spatial adapters.
  */
-import type { ConceptRef } from '../src/format/types.ts';
 import { clamp } from '../src/util/math.ts';
-import { dot, len, norm, scale, sub, type Vec3 } from '../src/util/vec.ts';
+import { dot, len, norm, scale, sub, type Vec3 } from './vec.ts';
 import { regionDistance, SPATIAL_SCOPES, type SpatialRegion } from './spatial.ts';
 
 export const SHAPES = { line: SPATIAL_SCOPES.line, wall: SPATIAL_SCOPES.wall, shell: SPATIAL_SCOPES.shell } as const;
-export const PHYSICAL_SHAPES: ConceptRef[] = Object.values(SHAPES);
 
 /** Distance test inside a SpatialRegion, applying `line`, `wall` or `shell` shape constraints when present. */
 export function shapeDistance(r: SpatialRegion, p: Vec3, padding = 0): number {
+  if (r.shape?.concept === SHAPES.shell) {
+    const halfW = (r.shape.args.width ?? 1) / 2;
+    const d = regionDistance(r, p, padding + halfW);
+    if (d < 0) return -1;
+    const radial = Math.abs(d - r.radius);
+    return radial <= halfW + padding ? radial : -1;
+  }
   const d = regionDistance(r, p, padding);
   if (d < 0 || !r.shape) return d;
   const a = r.shape.args;
@@ -23,8 +28,6 @@ export function shapeDistance(r: SpatialRegion, p: Vec3, padding = 0): number {
     }
     case SHAPES.wall:
       return Math.abs(dot(off, f)) <= (a.thickness ?? 0.5) / 2 + padding ? d : -1;
-    case SHAPES.shell:
-      return Math.abs(len(off) - r.radius) <= (a.width ?? 1) / 2 + padding ? d : -1;
     default:
       return d;
   }

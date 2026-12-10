@@ -7,7 +7,7 @@
  * - mobs have health, are pushed by force, and fall under (liftable) gravity.
  * z is up.
  */
-import type { Vec3 } from '../../src/util/vec.ts';
+import type { Vec3 } from '../../kits/vec.ts';
 
 export const AIR = 0;
 export const STONE = 1;
@@ -101,6 +101,14 @@ export class VoxelWorld {
     }
     if (this.cells[i] === WATER && this.heat[i]! >= 5000) this.cells[i] = AIR; // boils away
     return joules;
+  }
+
+  /** Cool a block down to a floor of -2000 J (negative thermal / frost). */
+  coolBlock(i: number, joules: number): number {
+    if (this.cells[i] === AIR || !(joules > 0)) return 0;
+    const used = Math.min(joules, Math.max(0, this.heat[i]! + 2000));
+    this.heat[i]! -= used;
+    return used;
   }
 
   step(dt: number): void {

@@ -80,8 +80,8 @@ export function runScenario<L, W, Snap>(
         if (opts.recordFrames) frames.push({ t: run.t, world: scenario.snapshot(), view: run.view() });
         break;
       }
-      scenario.step(dt);
       p.tick(dt);
+      scenario.step(dt);
       if (opts.recordFrames) frames.push({ t: run.t, world: scenario.snapshot(), view: run.view() });
     }
 

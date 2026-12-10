@@ -10,124 +10,27 @@
  */
 import { canonicalizeMagic } from '../format/canonical.ts';
 import type { LexiconRegistry } from '../format/lexicon.ts';
-import type { SenseRoute } from '../format/resolve.ts';
 import {
-  DEFAULT_LIMITS, INSTANT, PROPAGATE_OVERHEAD, QUANTUM, joinFactor, senseStrength,
-  type Role, type SafetyLimits,
+  DEFAULT_LIMITS, INSTANT, PROPAGATE_OVERHEAD, joinFactor, senseStrength,
+  type SafetyLimits,
 } from '../format/spec.ts';
 import type {
-  Cast, Channel, ConceptRef, EmitNode, FlowEdge, FlowNode, GateNode, Magic, ModulationDecl,
+  Cast, Channel, EmitNode, FlowNode, GateNode, ModulationDecl,
   ModulateNode, PortNode, PropagateNode, ScopeUse,
 } from '../format/types.ts';
-import { MinHeap } from '../util/heap.ts';
 import { clamp, finiteOr } from '../util/math.ts';
 import { BindingPlan } from './binding.ts';
-import { Ledger } from './ledger.ts';
 import type {
   Adapter, CarrierHandle, CarrierState, ModifierHandle, ResolvedAspect, WorldCapabilities,
 } from './port.ts';
+import {
+  Run, hostDead, locusAt,
+  type Burn, type CarrierInst, type GateInst, type JoinState, type LocusSrc, type MagicRun,
+  type ModifierInst, type Part, type Pending, type PerformerEvent, type PerformerOptions,
+  type RunStats, type RunView,
+} from './run.ts';
 
-export interface PerformerEvent<L = unknown> {
-  run: number;
-  t: number;
-  type:
-    | 'activate'
-    | 'fire'
-    | 'carrier-spawn'
-    | 'carrier-contact'
-    | 'carrier-end'
-    | 'modifier-apply'
-    | 'modifier-revoke'
-    | 'arrive'
-    | 'join'
-    | 'join-timeout'
-    | 'done'
-    | 'cancel';
-  /** Magic instance index (0 .. magic.instances.length - 1). */
-  instance?: number;
-  /** Internal node index inside `magic.defs[magic.instances[instance].spell].nodes`. */
-  node?: number;
-  id?: number;
-  role?: Role;
-  locus?: L;
-  flux?: number;
-  from?: { instance: number; port: number };
-  detail?: string;
-}
-
-export interface RunView<L = unknown> {
-  t: number;
-  carriers: Array<{ id: number; instance: number; node: number; locus: L; held: number }>;
-  emitters: Array<{
-    id: number;
-    instance: number;
-    node: number;
-    locus: L;
-    scope?: ScopeUse;
-    parts: Array<{ concept: ConceptRef; sign: number; share: number }>;
-    progress: number;
-    rate: number;
-    remaining: number;
-  }>;
-  modifiers: Array<{
-    id: number;
-    instance: number;
-    node: number;
-    locus: L;
-    scope?: ScopeUse;
-    concept: ConceptRef;
-    strength: number;
-    remaining: number;
-    endsAt: number;
-  }>;
-  gates: Array<{
-    id: number;
-    instance: number;
-    node: number;
-    locus: L;
-    scope?: ScopeUse;
-    trigger: GateNode['trigger'];
-    ready: number;
-    remaining: number;
-    endsAt: number;
-  }>;
-  joins: Array<{ instance: number; locus: L; held: number; arrivals: number }>;
-}
-
-export interface PerformerOptions<L = unknown> {
-  registry: LexiconRegistry;
-  adapter: Adapter<L>;
-  limits?: Partial<SafetyLimits>;
-  onEvent?: (e: PerformerEvent<L>) => void;
-  /** Record individual deliveries in `run.ledger.records` (default true; disable for huge scale runs). */
-  recordTrace?: boolean;
-}
-
-export interface RunStats {
-  activations: number;
-  deliveries: number;
-  fires: number;
-  carriersSpawned: number;
-  maxCarriersAlive: number;
-  modifiersApplied: number;
-  modifiersRevoked: number;
-  adapterErrors: number;
-  limitHits: number;
-}
-
-export interface MagicRun<L = unknown> {
-  readonly id: number;
-  readonly magic: Magic;
-  readonly plan: BindingPlan;
-  readonly ledger: Ledger<L>;
-  readonly done: boolean;
-  readonly cancelled: boolean;
-  readonly t: number;
-  readonly stats: RunStats;
-  readonly maxImbalance: number;
-  held(): number;
-  view(): RunView<L>;
-}
+export type { MagicRun, PerformerEvent, PerformerOptions, RunStats, RunView };
 
 /** Map a normalised strength in [-1, 1] onto a modulation's algebra. */
 export function modifierValue(d: ModulationDecl, s: number): number {
@@ -137,264 +40,11 @@ export function modifierValue(d: ModulationDecl, s: number): number {
   return n + (s >= 0 ? s * (hi - n) : -s * (lo - n));
 }
 
-interface Burn {
-  target: ConceptRef;
-  flux: number;
-  rate: number;
-  sign: number;
-}
-
-interface HeldEdge {
-  to: number;
-  flux: number;
-  per: number;
-}
-
-interface CarrierInst<L> {
-  id: number;
-  instance: number;
-  node: number;
-  locus: L;
-  endLocus: L | null;
-  endAt: number;
-  alive: boolean;
-  endEdges: HeldEdge[];
-  expireEdges: HeldEdge[];
-  contactEdges: HeldEdge[];
+interface P3Result {
+  resolved: ResolvedAspect[];
   burns: Burn[];
-  handle: CarrierHandle | null;
-}
-
-type LocusSrc<L> = { locus: L } | { carrier: CarrierInst<L> };
-
-interface Pending<L> {
-  at: number;
-  seq: number;
-  instance: number;
-  nodeIdx: number;
-  node: FlowNode;
-  src: LocusSrc<L>;
-  flux: number;
-}
-
-interface Part {
-  target: ConceptRef;
-  frac: number;
-  sign: number;
-}
-
-interface EmitterInst<L> {
-  id: number;
-  instance: number;
-  node: number;
-  scope?: ScopeUse;
-  aspects: ResolvedAspect[];
-  src: LocusSrc<L>;
-  parts: Part[];
-  burns: Burn[];
-  remaining: number;
-  rate: number;
-  born: number;
-  duration: number;
-}
-
-interface ModifierInst<L> {
-  id: number;
-  instance: number;
-  node: number;
-  handle: ModifierHandle;
-  target: ConceptRef;
-  strength: number;
-  flux: number;
-  rate: number;
-  endAt: number;
-  src: LocusSrc<L>;
-  locus: L;
-  scope?: ScopeUse;
-}
-
-interface GateInst<L> {
-  id: number;
-  instance: number;
-  nodeIdx: number;
-  node: GateNode;
-  scope?: ScopeUse;
-  aspects: ResolvedAspect[];
-  burns: Burn[];
-  src: LocusSrc<L>;
-  e0: number;
-  remaining: number;
-  born: number;
-  endAt: number;
-  ready: number;
-  lastT: number;
-  sense: SenseRoute | null;
-}
-
-interface JoinState<L> {
-  arrivals: Set<string>;
-  entries: Array<{ locus: L; weight: number }>;
-  raw: number;
-  scale: number;
-  firstAt: number;
-  lastLocus: L;
-}
-
-function locusAt<L>(src: LocusSrc<L>): L {
-  if ('locus' in src) return src.locus;
-  return !src.carrier.alive && src.carrier.endLocus !== null ? src.carrier.endLocus : src.carrier.locus;
-}
-
-class Run<L> implements MagicRun<L> {
-  readonly id: number;
-  readonly magic: Magic;
-  readonly plan: BindingPlan;
-  readonly ledger: Ledger<L>;
-  readonly source: unknown;
-  readonly eps: number;
-  /** Outgoing Magic links by `"instance:port"`. */
-  readonly out = new Map<string, Array<{ to: number; weight: number }>>();
-  /** Incoming Magic edge keys per instance (for `join: 'all'`). */
-  readonly incoming = new Map<number, Set<string>>();
-  /** Per SpellDef index -> per node index -> outgoing FlowEdges. */
-  readonly defOut: FlowEdge[][][];
-  readonly stats: RunStats = {
-    activations: 0,
-    deliveries: 0,
-    fires: 0,
-    carriersSpawned: 0,
-    maxCarriersAlive: 0,
-    modifiersApplied: 0,
-    modifiersRevoked: 0,
-    adapterErrors: 0,
-    limitHits: 0,
-  };
-  t = 0;
-  done = false;
-  cancelled = false;
-  maxImbalance = 0;
-  readonly queue = new MinHeap<Pending<L>>((a, b) => a.at < b.at || (a.at === b.at && a.seq < b.seq));
-  queued = 0;
-  carriers: CarrierInst<L>[] = [];
-  emitters: EmitterInst<L>[] = [];
-  modifiers: ModifierInst<L>[] = [];
-  gates: GateInst<L>[] = [];
-  joins = new Map<number, JoinState<L>>();
-  tickActivations = 0;
-  tickDeliveries = 0;
-  nextInstance = 1;
-
-  constructor(id: number, magic: Magic, plan: BindingPlan, budget: number, source: unknown, recordTrace: boolean) {
-    this.id = id;
-    this.magic = magic;
-    this.plan = plan;
-    this.ledger = new Ledger<L>(budget, recordTrace);
-    this.source = source;
-    this.eps = Math.max(budget * QUANTUM, 1e-12);
-    this.defOut = magic.defs.map((d) => {
-      const byNode: FlowEdge[][] = d.nodes.map(() => []);
-      for (const e of d.edges) byNode[e.from]!.push(e);
-      return byNode;
-    });
-    for (const l of magic.links) {
-      const key = `${l.from.instance}:${l.from.port}`;
-      const list = this.out.get(key) ?? [];
-      list.push({ to: l.to, weight: l.weight });
-      this.out.set(key, list);
-      const set = this.incoming.get(l.to) ?? new Set<string>();
-      set.add(key);
-      this.incoming.set(l.to, set);
-    }
-    magic.instances.forEach((inst, i) => {
-      if (inst.join === 'all' && (magic.entry[i] ?? 0) > 0 && (this.incoming.get(i)?.size ?? 0) > 0) {
-        this.incoming.get(i)!.add('entry');
-      }
-    });
-  }
-
-  edgesOf(instance: number, nodeIdx: number): readonly FlowEdge[] {
-    const defIdx = this.magic.instances[instance]!.spell;
-    return this.defOut[defIdx]![nodeIdx] ?? [];
-  }
-
-  defOf(instance: number) {
-    return this.magic.defs[this.magic.instances[instance]!.spell]!;
-  }
-
-  held(): number {
-    let h = this.queued;
-    for (const c of this.carriers) {
-      if (!c.alive) continue;
-      for (const e of c.endEdges) h += e.flux;
-      for (const e of c.expireEdges) h += e.flux;
-      for (const e of c.contactEdges) h += e.flux;
-      for (const b of c.burns) h += b.flux;
-    }
-    for (const em of this.emitters) {
-      h += em.remaining;
-      for (const b of em.burns) h += b.flux;
-    }
-    for (const m of this.modifiers) h += m.flux;
-    for (const g of this.gates) {
-      h += g.remaining;
-      for (const b of g.burns) h += b.flux;
-    }
-    for (const j of this.joins.values()) h += j.raw * j.scale;
-    return h;
-  }
-
-  view(): RunView<L> {
-    const carrierHeld = (c: CarrierInst<L>): number =>
-      c.endEdges.reduce((s, e) => s + e.flux, 0) +
-      c.expireEdges.reduce((s, e) => s + e.flux, 0) +
-      c.contactEdges.reduce((s, e) => s + e.flux, 0) +
-      c.burns.reduce((s, b) => s + b.flux, 0);
-    return {
-      t: this.t,
-      carriers: this.carriers
-        .filter((c) => c.alive)
-        .map((c) => ({ id: c.id, instance: c.instance, node: c.node, locus: c.locus, held: carrierHeld(c) })),
-      emitters: this.emitters.map((em) => ({
-        id: em.id,
-        instance: em.instance,
-        node: em.node,
-        locus: locusAt(em.src),
-        ...(em.scope ? { scope: em.scope } : {}),
-        parts: em.parts.map((p) => ({ concept: p.target, sign: p.sign < 0 ? -1 : 1, share: p.frac })),
-        progress: em.duration > 0 ? clamp((this.t - em.born) / em.duration, 0, 1) : 1,
-        rate: em.rate,
-        remaining: em.remaining,
-      })),
-      modifiers: this.modifiers.map((m) => ({
-        id: m.id,
-        instance: m.instance,
-        node: m.node,
-        locus: m.locus,
-        ...(m.scope ? { scope: m.scope } : {}),
-        concept: m.target,
-        strength: m.strength,
-        remaining: m.flux,
-        endsAt: m.endAt,
-      })),
-      gates: this.gates.map((g) => ({
-        id: g.id,
-        instance: g.instance,
-        node: g.nodeIdx,
-        locus: locusAt(g.src),
-        ...(g.scope ? { scope: g.scope } : {}),
-        trigger: g.node.trigger,
-        ready: g.ready,
-        remaining: g.remaining,
-        endsAt: g.endAt,
-      })),
-      joins: [...this.joins].map(([instance, j]) => ({
-        instance,
-        locus: j.lastLocus,
-        held: j.raw * j.scale,
-        arrivals: j.arrivals.size,
-      })),
-    };
-  }
+  unsupported: number;
+  unused: number;
 }
 
 export class Performer<L = unknown> {
@@ -415,7 +65,7 @@ export class Performer<L = unknown> {
     this.recordTrace = opts.recordTrace ?? true;
     const l = { ...DEFAULT_LIMITS };
     for (const [k, v] of Object.entries(opts.limits ?? {}) as Array<[keyof SafetyLimits, number]>) {
-      if (Number.isFinite(v) && v >= 0) l[k] = Math.min(v, DEFAULT_LIMITS[k]);
+      if (k in DEFAULT_LIMITS && Number.isFinite(v) && v >= 0) l[k] = Math.min(v, DEFAULT_LIMITS[k]);
     }
     this.limits = l;
     this.caps = this.adapter.capabilities();
@@ -447,24 +97,32 @@ export class Performer<L = unknown> {
       }
     });
     run.ledger.dissipate('entry-sink', budget * (1 - used));
-    this.runs.push(run);
     this.drain(run);
     this.finishTick(run);
+    if (!run.done) this.runs.push(run);
     return run;
   }
 
   tick(dtIn: number): void {
     const dt = clamp(finiteOr(dtIn, 0), 0, 1);
     for (const run of this.runs) if (!run.done) this.step(run, dt);
-    for (let i = this.runs.length - 1; i >= 0; i--) if (this.runs[i]!.done) this.runs.splice(i, 1);
+    let w = 0;
+    for (let i = 0; i < this.runs.length; i++) {
+      const r = this.runs[i]!;
+      if (!r.done) this.runs[w++] = r;
+    }
+    this.runs.length = w;
   }
 
   cancel(handle: MagicRun<L>): void {
-    const run = this.runs.find((r) => r.id === handle.id);
-    if (run && !run.done) this.abort(run, 'cancelled');
+    const idx = this.runs.findIndex((r) => r.id === handle.id);
+    if (idx < 0) return;
+    const run = this.runs[idx]!;
+    if (!run.done) this.abort(run, 'cancelled');
+    this.runs.splice(idx, 1);
   }
 
-  // ---- scheduling --------------------------------------------------------------------------
+  // ---- scheduling & helpers ----------------------------------------------------------------
 
   private emitEvent(run: Run<L>, e: Omit<PerformerEvent<L>, 'run' | 't'>): void {
     this.onEvent?.({ run: run.id, t: run.t, ...e });
@@ -489,8 +147,10 @@ export class Performer<L = unknown> {
     run.queued += flux;
   }
 
-  private hostDead(src: LocusSrc<L>): boolean {
-    return 'carrier' in src && !src.carrier.alive;
+  private scheduleTarget(run: Run<L>, instance: number, to: number, src: LocusSrc<L>, flux: number): void {
+    const target = run.defOf(instance).nodes[to];
+    if (target) this.schedule(run, instance, to, target, src, flux);
+    else run.ledger.dissipate('sink', flux);
   }
 
   private step(run: Run<L>, dt: number): void {
@@ -505,22 +165,17 @@ export class Performer<L = unknown> {
     this.updateGates(run, dt);
     this.drain(run);
     this.joinTimeouts(run);
-    if (run.t >= this.limits.maxDuration) this.abort(run, 'max-duration');
-    this.finishTick(run);
+    if (run.t >= this.limits.maxDuration && !run.isIdle()) {
+      this.abort(run, 'max-duration');
+    } else {
+      this.finishTick(run);
+    }
   }
 
   private finishTick(run: Run<L>): void {
     const imb = run.ledger.imbalance(run.held());
     if (imb > run.maxImbalance) run.maxImbalance = imb;
-    if (
-      !run.done &&
-      run.queue.size === 0 &&
-      run.emitters.length === 0 &&
-      run.modifiers.length === 0 &&
-      run.gates.length === 0 &&
-      run.joins.size === 0 &&
-      !run.carriers.some((c) => c.alive)
-    ) {
+    if (!run.done && run.isIdle()) {
       run.done = true;
       this.emitEvent(run, { type: 'done' });
     }
@@ -548,6 +203,10 @@ export class Performer<L = unknown> {
       run.ledger.dissipate('quantum', p.flux);
       return;
     }
+    if (hostDead(p.src)) {
+      run.ledger.dissipate('host-ended', p.flux);
+      return;
+    }
     run.stats.activations++;
     const locus = locusAt(p.src);
     this.emitEvent(run, { type: 'activate', instance: p.instance, node: p.nodeIdx, role: p.node.role, locus, flux: p.flux });
@@ -567,14 +226,10 @@ export class Performer<L = unknown> {
 
   // ---- P3 budget-scaled modulation aspect pricing (shared across emit, gate, propagate) ----
 
-  private resolveAspectsP3(
-    run: Run<L>,
-    channels: readonly Channel[],
-    eMods: number,
-    life: number,
-  ): { resolved: ResolvedAspect[]; burns: Burn[]; unsupported: number; unused: number } {
+  private resolveAspectsP3(run: Run<L>, channels: readonly Channel[], eMods: number, life: number): P3Result {
     if (!channels.length || !(eMods > 0)) return { resolved: [], burns: [], unsupported: 0, unused: eMods };
-    const wsum = channels.reduce((a, c) => a + c.weight, 0);
+    let wsum = 0;
+    for (let i = 0; i < channels.length; i++) wsum += channels[i]!.weight;
     if (!(wsum > 0)) return { resolved: [], burns: [], unsupported: 0, unused: eMods };
     const resolved: ResolvedAspect[] = [];
     const burns: Burn[] = [];
@@ -601,8 +256,7 @@ export class Performer<L = unknown> {
           used = needed;
           unused += alloc - needed;
         } else {
-          const scale = alloc / needed;
-          effStr = rawStr * scale;
+          effStr = rawStr * (alloc / needed);
           used = alloc;
         }
         resolved.push({ concept: r.target, value: modifierValue(decl, effStr), strength: effStr });
@@ -612,12 +266,44 @@ export class Performer<L = unknown> {
     return { resolved, burns, unsupported, unused };
   }
 
-  private stepBurns(run: Run<L>, burns: Burn[], dt: number, locus: L): void {
+  private splitAspectsP3(
+    run: Run<L>,
+    channels: readonly Channel[],
+    flux: number,
+    life: number,
+  ): { eBody: number; asp: P3Result } {
+    let share = 0;
+    for (let i = 0; i < channels.length; i++) share += channels[i]!.weight;
+    const asp = this.resolveAspectsP3(run, channels, flux * share, life);
+    run.ledger.dissipate('unsupported', asp.unsupported);
+    run.ledger.dissipate('unused', asp.unused);
+    return { eBody: flux * (1 - share), asp };
+  }
+
+  private stepBurns(run: Run<L>, burns: readonly Burn[], dt: number, locus: L): void {
     for (const b of burns) {
       if (!(b.flux > 0)) continue;
       const spend = Math.min(b.flux, b.rate * dt);
       b.flux -= spend;
       run.ledger.deliver(b.target, spend, locus, run.t, b.sign);
+    }
+  }
+
+  private flushBurns(run: Run<L>, burns: readonly Burn[], locus: L): void {
+    for (const b of burns) {
+      if (b.flux > 0) {
+        run.ledger.deliver(b.target, b.flux, locus, run.t, b.sign);
+        b.flux = 0;
+      }
+    }
+  }
+
+  private dissipateBurns(run: Run<L>, burns: readonly Burn[], reason: string): void {
+    for (const b of burns) {
+      if (b.flux > 0) {
+        run.ledger.dissipate(reason, b.flux);
+        b.flux = 0;
+      }
     }
   }
 
@@ -629,13 +315,8 @@ export class Performer<L = unknown> {
       run.stats.limitHits++;
       return run.ledger.dissipate('limit:processes', p.flux);
     }
-    const aspectShare = node.aspects.reduce((a, c) => a + c.weight, 0);
-    const eAspects = p.flux * aspectShare;
-    const eBody = p.flux * (1 - aspectShare);
     const life = Math.max(node.duration, INSTANT);
-    const asp = this.resolveAspectsP3(run, node.aspects, eAspects, life);
-    run.ledger.dissipate('unsupported', asp.unsupported);
-    run.ledger.dissipate('unused', asp.unused);
+    const { eBody, asp } = this.splitAspectsP3(run, node.aspects, p.flux, life);
 
     const parts: Part[] = [];
     let wsum = 0;
@@ -648,21 +329,20 @@ export class Performer<L = unknown> {
       run.ledger.dissipate('unsupported', eBody * ch.weight * (1 - res.efficiency));
     }
     run.ledger.dissipate('channel-sink', eBody * (1 - wsum));
+    if (!(routed > 0)) {
+      this.dissipateBurns(run, asp.burns, 'unused');
+      return;
+    }
+
     const live = eBody * routed;
     const scope = run.plan.resolveScopeUse(node.scope);
+    for (const part of parts) part.frac /= routed;
 
     if (!isCont) {
-      for (const b of asp.burns) run.ledger.deliver(b.target, b.flux, locus, run.t, b.sign);
-      if (!(routed > 0)) return;
-      for (const part of parts) part.frac /= routed;
+      this.flushBurns(run, asp.burns, locus);
       return this.deliver(run, scope, asp.resolved, parts, live, locus, 0, 0);
     }
 
-    if (!(routed > 0)) {
-      for (const b of asp.burns) run.ledger.dissipate('unused', b.flux);
-      return;
-    }
-    for (const part of parts) part.frac /= routed;
     run.emitters.push({
       id: run.nextInstance++,
       instance: p.instance,
@@ -723,11 +403,13 @@ export class Performer<L = unknown> {
   }
 
   private updateEmitters(run: Run<L>, dt: number): void {
-    const keep: EmitterInst<L>[] = [];
-    for (const em of run.emitters) {
-      if (this.hostDead(em.src)) {
+    const list = run.emitters;
+    let w = 0;
+    for (let i = 0; i < list.length; i++) {
+      const em = list[i]!;
+      if (hostDead(em.src)) {
         run.ledger.dissipate('host-ended', em.remaining);
-        for (const b of em.burns) run.ledger.dissipate('host-ended', b.flux);
+        this.dissipateBurns(run, em.burns, 'host-ended');
         continue;
       }
       const locus = locusAt(em.src);
@@ -738,13 +420,13 @@ export class Performer<L = unknown> {
       this.deliver(run, em.scope, em.aspects, em.parts, chunk, locus, progress, elapsed);
       this.stepBurns(run, em.burns, dt, locus);
       if (em.remaining > run.eps * 1e-6) {
-        keep.push(em);
+        list[w++] = em;
       } else {
         run.ledger.dissipate('quantum', em.remaining);
-        for (const b of em.burns) run.ledger.deliver(b.target, b.flux, locus, run.t, b.sign);
+        this.flushBurns(run, em.burns, locus);
       }
     }
-    run.emitters = keep;
+    list.length = w;
   }
 
   // ---- modulate (M2 billing: adapter-supplied costScale, default 1) ------------------------
@@ -766,9 +448,13 @@ export class Performer<L = unknown> {
         }
         const strength = clamp(ch.value * r.sign, -1, 1);
         const baseRate = decl.cost * Math.abs(strength);
-        if (!(baseRate > 0) || this.processes(run) >= this.limits.maxProcesses) {
-          if (baseRate > 0) run.stats.limitHits++;
-          run.ledger.dissipate(baseRate > 0 ? 'limit:processes' : 'unused', e);
+        if (!(baseRate > 0) || node.duration <= 1e-12) {
+          run.ledger.dissipate('unused', e);
+          continue;
+        }
+        if (this.processes(run) >= this.limits.maxProcesses) {
+          run.stats.limitHits++;
+          run.ledger.dissipate('limit:processes', e);
           continue;
         }
         let handle: ModifierHandle | null = null;
@@ -782,9 +468,9 @@ export class Performer<L = unknown> {
             ...(scope ? { scope } : {}),
             source: run.source,
           });
-          if (typeof applied === 'number') {
+          if (typeof applied === 'number' && Number.isFinite(applied)) {
             handle = applied;
-          } else if (applied && typeof applied === 'object' && typeof applied.handle === 'number') {
+          } else if (applied && typeof applied === 'object' && typeof applied.handle === 'number' && Number.isFinite(applied.handle)) {
             handle = applied.handle;
             if (typeof applied.costScale === 'number' && Number.isFinite(applied.costScale) && applied.costScale > 0) {
               costScale = applied.costScale;
@@ -843,9 +529,11 @@ export class Performer<L = unknown> {
   }
 
   private updateModifiers(run: Run<L>, dt: number): void {
-    const keep: ModifierInst<L>[] = [];
-    for (const m of run.modifiers) {
-      if (this.hostDead(m.src)) {
+    const list = run.modifiers;
+    let w = 0;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i]!;
+      if (hostDead(m.src)) {
         run.ledger.dissipate('host-ended', m.flux);
         m.flux = 0;
         this.revoke(run, m);
@@ -867,10 +555,10 @@ export class Performer<L = unknown> {
         m.flux = 0;
         this.revoke(run, m);
       } else {
-        keep.push(m);
+        list[w++] = m;
       }
     }
-    run.modifiers = keep;
+    list.length = w;
   }
 
   // ---- propagate (opaque Locus carriers + P3 budget-scaled modifiers) ----------------------
@@ -883,38 +571,49 @@ export class Performer<L = unknown> {
 
     const full = Math.floor(node.count + 1e-9);
     const frac = node.count - full;
-    const weights = [...Array.from({ length: full }, () => 1), ...(frac > 1e-6 ? [frac] : [])];
-    const wsum = weights.reduce((a, b) => a + b, 0);
+    const hasFrac = frac > 1e-6;
+    const total = full + (hasFrac ? 1 : 0);
+    const wsum = full + (hasFrac ? frac : 0);
 
     const outEdges = run.edgesOf(p.instance, p.nodeIdx);
-    const edgeSum = outEdges.reduce((a, e) => a + e.weight, 0);
-    const modShare = node.modifiers.reduce((a, c) => a + c.weight, 0);
+    let edgeSum = 0;
+    for (let i = 0; i < outEdges.length; i++) edgeSum += outEdges[i]!.weight;
+    let modShare = 0;
+    for (let i = 0; i < node.modifiers.length; i++) modShare += node.modifiers[i]!.weight;
     const scope = run.plan.resolveScopeUse(node.scope);
     const life = Math.max(node.duration, INSTANT);
-    const def = run.defOf(p.instance);
 
-    weights.forEach((w, i) => {
+    const fullP3 = full > 0 ? this.resolveAspectsP3(run, node.modifiers, (payload / wsum) * modShare, life) : null;
+
+    for (let i = 0; i < total; i++) {
+      const w = i < full ? 1 : frac;
       const e = (payload * w) / wsum;
-      if (run.carriers.filter((c) => c.alive).length >= this.limits.maxCarriers) {
+      if (run.aliveCarriers >= this.limits.maxCarriers) {
         run.stats.limitHits++;
-        return run.ledger.dissipate('limit:carriers', e);
+        run.ledger.dissipate('limit:carriers', e);
+        continue;
       }
-      const p3 = this.resolveAspectsP3(run, node.modifiers, e * modShare, life);
+      const p3 = i < full && fullP3
+        ? { resolved: fullP3.resolved, burns: fullP3.burns.map((b) => ({ ...b })), unsupported: fullP3.unsupported, unused: fullP3.unused }
+        : this.resolveAspectsP3(run, node.modifiers, e * modShare, life);
       let handle: CarrierHandle | null = null;
       try {
-        handle =
-          this.adapter.launchCarrier!({
-            locus,
-            index: i,
-            count: node.count,
-            ...(scope ? { scope } : {}),
-            modifiers: p3.resolved,
-            source: run.source,
-          }) ?? null;
+        const h = this.adapter.launchCarrier!({
+          locus,
+          index: i,
+          count: node.count,
+          ...(scope ? { scope } : {}),
+          modifiers: p3.resolved,
+          source: run.source,
+        });
+        handle = typeof h === 'number' && Number.isFinite(h) ? h : null;
       } catch {
         run.stats.adapterErrors++;
       }
-      if (handle === null) return run.ledger.dissipate('unabsorbed', e);
+      if (handle === null) {
+        run.ledger.dissipate('unabsorbed', e);
+        continue;
+      }
 
       run.ledger.dissipate('unsupported', p3.unsupported);
       run.ledger.dissipate('unused', p3.unused);
@@ -937,9 +636,7 @@ export class Performer<L = unknown> {
       for (const ed of outEdges) {
         const ec = kids * ed.weight;
         if (ed.event === 'start') {
-          const target = def.nodes[ed.to];
-          if (target) this.schedule(run, p.instance, ed.to, target, { carrier: c }, ec);
-          else run.ledger.dissipate('sink', ec);
+          this.scheduleTarget(run, p.instance, ed.to, { carrier: c }, ec);
         } else if (ed.event === 'end') {
           c.endEdges.push({ to: ed.to, flux: ec, per: ec });
         } else if (ed.event === 'expire') {
@@ -949,44 +646,33 @@ export class Performer<L = unknown> {
         }
       }
       run.carriers.push(c);
+      run.aliveCarriers++;
       run.stats.carriersSpawned++;
       run.ledger.dissipate('sink', kids * (1 - edgeSum));
       this.emitEvent(run, { type: 'carrier-spawn', instance: p.instance, node: p.nodeIdx, id: c.id, locus: c.locus, flux: e });
-    });
-    run.stats.maxCarriersAlive = Math.max(run.stats.maxCarriersAlive, run.carriers.filter((c) => c.alive).length);
+    }
+    if (run.aliveCarriers > run.stats.maxCarriersAlive) run.stats.maxCarriersAlive = run.aliveCarriers;
   }
 
   private fireContact(run: Run<L>, c: CarrierInst<L>, contactLocus: L): void {
-    const def = run.defOf(c.instance);
     for (const h of c.contactEdges) {
       const e = Math.min(h.flux, h.per);
       h.flux -= e;
-      const target = def.nodes[h.to];
-      if (target) this.schedule(run, c.instance, h.to, target, { locus: contactLocus }, e);
-      else run.ledger.dissipate('sink', e);
+      this.scheduleTarget(run, c.instance, h.to, { locus: contactLocus }, e);
     }
   }
 
   private endCarrier(run: Run<L>, c: CarrierInst<L>, why: 'contact' | 'expire', finalLocus: L): void {
     c.alive = false;
+    run.aliveCarriers--;
     c.endLocus = finalLocus;
-    const def = run.defOf(c.instance);
-    for (const h of c.endEdges) {
-      const target = def.nodes[h.to];
-      if (target) this.schedule(run, c.instance, h.to, target, { locus: finalLocus }, h.flux);
-      else run.ledger.dissipate('sink', h.flux);
-    }
+    for (const h of c.endEdges) this.scheduleTarget(run, c.instance, h.to, { locus: finalLocus }, h.flux);
     for (const h of c.expireEdges) {
-      if (why === 'expire') {
-        const target = def.nodes[h.to];
-        if (target) this.schedule(run, c.instance, h.to, target, { locus: finalLocus }, h.flux);
-        else run.ledger.dissipate('sink', h.flux);
-      } else {
-        run.ledger.dissipate('expire-missed', h.flux);
-      }
+      if (why === 'expire') this.scheduleTarget(run, c.instance, h.to, { locus: finalLocus }, h.flux);
+      else run.ledger.dissipate('expire-missed', h.flux);
     }
     for (const h of c.contactEdges) run.ledger.dissipate('contact-unused', h.flux);
-    for (const b of c.burns) run.ledger.dissipate('unused', b.flux);
+    this.dissipateBurns(run, c.burns, 'unused');
     c.endEdges = [];
     c.expireEdges = [];
     c.contactEdges = [];
@@ -1006,12 +692,20 @@ export class Performer<L = unknown> {
   }
 
   private updateCarriers(run: Run<L>, dt: number): void {
-    for (const c of run.carriers) {
+    // Snapshot length so child carriers spawned via `contact` drain aren't tracked on their birth tick.
+    const n = run.carriers.length;
+    for (let i = 0; i < n; i++) {
+      const c = run.carriers[i]!;
       if (!c.alive) continue;
       this.track(run, c);
       if (c.alive) this.stepBurns(run, c.burns, dt, c.locus);
     }
-    run.carriers = run.carriers.filter((c) => c.alive);
+    let w = 0;
+    for (let i = 0; i < run.carriers.length; i++) {
+      const c = run.carriers[i]!;
+      if (c.alive) run.carriers[w++] = c;
+    }
+    run.carriers.length = w;
   }
 
   private track(run: Run<L>, c: CarrierInst<L>): void {
@@ -1048,17 +742,13 @@ export class Performer<L = unknown> {
   // ---- gate (formerly react) ---------------------------------------------------------------
 
   private startGate(run: Run<L>, p: Pending<L>, node: GateNode): void {
-    if (this.processes(run) >= this.limits.maxProcesses) {
+    const isCont = node.duration > INSTANT;
+    if (isCont && this.processes(run) >= this.limits.maxProcesses) {
       run.stats.limitHits++;
       return run.ledger.dissipate('limit:processes', p.flux);
     }
-    const aspectShare = node.aspects.reduce((a, c) => a + c.weight, 0);
-    const eAspects = p.flux * aspectShare;
-    const eBody = p.flux * (1 - aspectShare);
     const life = Math.max(node.duration, INSTANT);
-    const asp = this.resolveAspectsP3(run, node.aspects, eAspects, life);
-    run.ledger.dissipate('unsupported', asp.unsupported);
-    run.ledger.dissipate('unused', asp.unused);
+    const { eBody, asp } = this.splitAspectsP3(run, node.aspects, p.flux, life);
 
     const sense = node.trigger === 'sense' && node.sensor ? run.plan.senseRoute(node.sensor) : null;
     const scope = run.plan.resolveScopeUse(node.scope);
@@ -1082,13 +772,13 @@ export class Performer<L = unknown> {
     // Instant gates (duration <= INSTANT, e.g. contact sense-checks like Crit-on-Wet) evaluate
     // immediately in activation order (symmetric with instant `emit`), before sibling `end` bursts
     // queued later in the same tick can destroy or alter the sensed target.
-    if (node.duration <= INSTANT) {
+    if (!isCont) {
       const locus = locusAt(g.src);
       const s = this.triggerStrength(run, g, locus);
       const spent = Math.min(1, Math.max(0, s));
       if (s * spent > 1e-9) this.fireGate(run, g, locus, s * spent);
       run.ledger.dissipate('react-expired', g.remaining);
-      for (const b of g.burns) run.ledger.deliver(b.target, b.flux, locus, run.t, b.sign);
+      this.flushBurns(run, g.burns, locus);
       return;
     }
     run.gates.push(g);
@@ -1119,13 +809,15 @@ export class Performer<L = unknown> {
   }
 
   private updateGates(run: Run<L>, dt: number): void {
-    const keep: GateInst<L>[] = [];
-    for (const g of run.gates) {
-      const dead = this.hostDead(g.src);
+    const list = run.gates;
+    let w = 0;
+    for (let i = 0; i < list.length; i++) {
+      const g = list[i]!;
+      const dead = hostDead(g.src);
       if (dead || g.remaining < run.eps) {
         const why = dead ? 'host-ended' : 'react-expired';
         run.ledger.dissipate(why, g.remaining);
-        for (const b of g.burns) run.ledger.dissipate(why, b.flux);
+        this.dissipateBurns(run, g.burns, why);
         continue;
       }
       const locus = locusAt(g.src);
@@ -1139,18 +831,18 @@ export class Performer<L = unknown> {
         const s = this.triggerStrength(run, g, locus);
         const spent = Math.min(1, Math.max(0, avail - (1 - s)));
         if (s * spent > 1e-9) {
-          g.ready = avail - spent;
+          g.ready = clamp(avail - spent, 0, 1);
           this.fireGate(run, g, locus, s * spent);
         }
       }
       if (final) {
         run.ledger.dissipate('react-expired', g.remaining);
-        for (const b of g.burns) run.ledger.deliver(b.target, b.flux, locus, run.t, b.sign);
+        this.flushBurns(run, g.burns, locus);
       } else {
-        keep.push(g);
+        list[w++] = g;
       }
     }
-    run.gates = keep;
+    list.length = w;
   }
 
   private fireGate(run: Run<L>, g: GateInst<L>, locus: L, amount: number): void {
@@ -1165,14 +857,11 @@ export class Performer<L = unknown> {
         run.stats.adapterErrors++;
       }
     }
-    const def = run.defOf(g.instance);
     const edges = run.edgesOf(g.instance, g.nodeIdx);
     let shares = 0;
     for (const ed of edges) {
       shares += ed.weight;
-      const target = def.nodes[ed.to];
-      if (target) this.schedule(run, g.instance, ed.to, target, { locus: firedLocus }, e * ed.weight);
-      else run.ledger.dissipate('sink', e * ed.weight);
+      this.scheduleTarget(run, g.instance, ed.to, { locus: firedLocus }, e * ed.weight);
     }
     run.ledger.dissipate('sink', e * (1 - shares));
     this.emitEvent(run, {
@@ -1260,18 +949,27 @@ export class Performer<L = unknown> {
     }
     for (const em of run.emitters) {
       run.ledger.dissipate(reason, em.remaining);
-      for (const b of em.burns) run.ledger.dissipate(reason, b.flux);
+      this.dissipateBurns(run, em.burns, reason);
     }
     for (const g of run.gates) {
       run.ledger.dissipate(reason, g.remaining);
-      for (const b of g.burns) run.ledger.dissipate(reason, b.flux);
+      this.dissipateBurns(run, g.burns, reason);
     }
     for (const p of run.queue.values()) run.ledger.dissipate(reason, p.flux);
     for (const j of run.joins.values()) run.ledger.dissipate(reason, j.raw * j.scale);
     for (const c of run.carriers) {
-      if (!c.alive) continue;
-      for (const e of [...c.endEdges, ...c.expireEdges, ...c.contactEdges]) run.ledger.dissipate(reason, e.flux);
-      for (const b of c.burns) run.ledger.dissipate(reason, b.flux);
+      if (c.alive) {
+        for (const e of c.endEdges) run.ledger.dissipate(reason, e.flux);
+        for (const e of c.expireEdges) run.ledger.dissipate(reason, e.flux);
+        for (const e of c.contactEdges) run.ledger.dissipate(reason, e.flux);
+        this.dissipateBurns(run, c.burns, reason);
+        c.alive = false;
+      }
+      c.endEdges = [];
+      c.expireEdges = [];
+      c.contactEdges = [];
+      c.burns = [];
+      this.release(run, c);
     }
     run.modifiers = [];
     run.emitters = [];
@@ -1279,15 +977,8 @@ export class Performer<L = unknown> {
     run.queue.clear();
     run.queued = 0;
     run.joins.clear();
-    for (const c of run.carriers) {
-      c.alive = false;
-      c.endEdges = [];
-      c.expireEdges = [];
-      c.contactEdges = [];
-      c.burns = [];
-      this.release(run, c);
-    }
     run.carriers = [];
+    run.aliveCarriers = 0;
     run.cancelled = true;
     this.emitEvent(run, { type: 'cancel', detail: reason });
     this.finishTick(run);

@@ -8,7 +8,7 @@ import type { ConceptRef } from '../src/format/types.ts';
 import type { CarrierContact, CarrierHandle, CarrierLaunch, CarrierState, ResolvedAspect } from '../src/performer/port.ts';
 import { clamp } from '../src/util/math.ts';
 import { Rng } from '../src/util/prng.ts';
-import { addScaled, cross, dot, isFiniteVec, len, norm, perpendicular, rejectFrom, rotate, scale, sub, type Vec3 } from '../src/util/vec.ts';
+import { addScaled, cross, dot, isFiniteVec, len, norm, perpendicular, rejectFrom, rotate, scale, sub, type Vec3 } from './vec.ts';
 import { launchSpatialInstance, type Hit, type SpatialLocus, type SpatialRegion } from './spatial.ts';
 
 const P = (n: string): ConceptRef => `ogmr.physical:${n}`;
@@ -51,8 +51,8 @@ export function readMotion(mods: readonly ResolvedAspect[]): Motion {
     else if (a.concept === MOTION.recall) m.recall += a.value;
     else if (a.concept === MOTION.jitter) m.jitter += a.value;
   }
-  m.bounces = Math.floor(m.bounces + 1e-9);
-  m.pierces = Math.floor(m.pierces + 1e-9);
+  m.bounces = Math.max(0, Math.floor(m.bounces + 1e-9));
+  m.pierces = Math.max(0, Math.floor(m.pierces + 1e-9));
   return m;
 }
 
@@ -132,7 +132,9 @@ export class PhysicalCarriers {
     const h = this.next++;
     const launch = launchSpatialInstance(l.locus, l.index, l.count, l.scope, this.world.dims, this.world.up);
     const motion = readMotion(l.modifiers);
-    const seeks = l.modifiers.filter((m) => m.concept in this.seekers && m.value !== 0).map((m) => ({ concept: this.seekers[m.concept]!, rate: m.value }));
+    const seeks = l.modifiers
+      .filter((m) => m.concept in this.seekers && Number.isFinite(m.value) && m.value !== 0)
+      .map((m) => ({ concept: this.seekers[m.concept]!, rate: m.value }));
     this.flights.set(h, {
       pos: launch.pos,
       vel: launch.vel,
@@ -197,45 +199,57 @@ export class PhysicalCarriers {
     const v0 = scale(f.vel, Math.exp((f.motion.thrust - f.motion.drag) * dt));
     const v1 = flatV(addScaled(v0, this.world.gravity, f.motion.gravityScale * dt));
     const p1 = flatP(addScaled(f.pos, v1, dt));
-    let hit: Hit | null = null;
-    if (len(sub(p1, f.pos)) > 1e-12) {
+    if (len(v1) > 1e-9) f.lastForward = norm(v1);
+    f.vel = v1;
+
+    // Step along `[curPos, p1]`, re-probing after each pierced body so fast piercing carriers
+    // never tunnel past a second body or surface wall in the same tick.
+    let curPos = f.pos;
+    for (let iter = 0; iter < 8; iter++) {
+      if (len(sub(p1, curPos)) <= 1e-12) {
+        f.pos = p1;
+        return;
+      }
+      let hit: Hit | null = null;
       try {
-        const h = this.world.probe(f.pos, p1, f.radius, f.source, f.ignore);
+        const h = this.world.probe(curPos, p1, f.radius, f.source, f.ignore);
         hit = h && isFiniteVec(h.point) && isFiniteVec(h.normal) ? h : null;
       } catch {
         hit = null;
       }
-    }
-    if (len(v1) > 1e-9) f.lastForward = norm(v1);
-    f.vel = v1;
-    if (!hit) {
-      f.pos = p1;
-      return;
-    }
-    const back = norm(hit.normal, scale(f.lastForward, -1));
-    const at = flatP(addScaled(hit.point, back, f.radius + 1e-3));
-    const contactLocus: SpatialLocus = {
-      pos: at,
-      vel: [...f.vel],
-      forward: norm(f.vel, f.lastForward),
-      normal: f.normal,
-      home: f.home,
-      ...(hit.id !== undefined ? { subject: hit.id } : {}),
-    };
-    f.contacts.push({ locus: contactLocus, detail: hit.kind ?? 'surface' });
-    if (hit.kind === 'body' && f.piercesLeft >= 1) {
-      f.piercesLeft--;
-      if (hit.id !== undefined) f.ignore.push(hit.id);
-      f.pos = p1;
-    } else if (hit.kind !== 'body' && f.bouncesLeft >= 1) {
-      f.bouncesLeft--;
-      f.vel = flatV(scale(addScaled(f.vel, back, -2 * dot(f.vel, back)), f.motion.restitution));
-      if (len(f.vel) > 1e-9) f.lastForward = norm(f.vel);
-      f.pos = at;
-    } else {
+      if (!hit) {
+        f.pos = p1;
+        return;
+      }
+      const back = norm(hit.normal, scale(f.lastForward, -1));
+      const at = flatP(addScaled(hit.point, back, f.radius + 1e-3));
+      const contactLocus: SpatialLocus = {
+        pos: at,
+        vel: [...f.vel],
+        forward: norm(f.vel, f.lastForward),
+        normal: f.normal,
+        home: f.home,
+        ...(hit.id !== undefined ? { subject: hit.id } : {}),
+      };
+      f.contacts.push({ locus: contactLocus, detail: hit.kind ?? 'surface' });
+      if (hit.kind === 'body' && f.piercesLeft >= 1) {
+        f.piercesLeft--;
+        if (hit.id !== undefined) f.ignore.push(hit.id);
+        curPos = at;
+        continue;
+      }
+      if (hit.kind !== 'body' && f.bouncesLeft >= 1) {
+        f.bouncesLeft--;
+        f.vel = flatV(scale(addScaled(f.vel, back, -2 * dot(f.vel, back)), f.motion.restitution));
+        if (len(f.vel) > 1e-9) f.lastForward = norm(f.vel);
+        f.pos = at;
+        return;
+      }
       f.pos = at;
       f.stopped = true;
+      return;
     }
+    f.pos = p1;
   }
 }
 

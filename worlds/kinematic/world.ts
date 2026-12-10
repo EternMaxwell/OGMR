@@ -1,5 +1,5 @@
 /** (d) Minimal constrained 3D kinematic scene: point masses, gravity along -z, a ground plane. Nothing else. */
-import type { Vec3 } from '../../src/util/vec.ts';
+import type { Vec3 } from '../../kits/vec.ts';
 
 export interface Point {
   id: number;

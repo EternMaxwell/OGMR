@@ -12,18 +12,21 @@
    "ogmr.physical",
    "demo.frostfire",
    "demo.voxel",
+   "demo.wand",
+   "demo.mixture",
    "ogmr.social",
    "ogmr.occult"
   ],
   "bridges": [
    "demo.voxel-to-physical",
    "demo.physical-to-voxel",
+   "demo.mixture-to-physical",
    "ogmr.occult-to-social",
    "ogmr.social-to-occult",
    "ogmr.occult-to-physical",
    "ogmr.physical-to-occult"
   ],
-  "note": "lexicons/{physical,social,occult}.ts and fixtures/lexicons.ts"
+  "note": "self-contained JSON copies of all lexicons and bridges are included in lexicons.json"
  },
  "cases": [
   {

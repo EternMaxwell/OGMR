@@ -15,9 +15,9 @@
  */
 import { conceptColor, shortName } from './render.js';
 
-const SPELL_DRIVERS = 1;
-const SPELL_LEAVES = 4;
-const SPELL_MAX = SPELL_DRIVERS + SPELL_LEAVES;
+let SPELL_DRIVERS = 1;
+let SPELL_LEAVES = 4;
+let SPELL_MAX = SPELL_DRIVERS + SPELL_LEAVES;
 const isDriver = (role) => role === 'propagate' || role === 'gate';
 const EVENTS = ['start', 'end', 'contact', 'expire'];
 const EVENT_COLOR = {
@@ -66,13 +66,15 @@ export class BlueprintEditor {
     this.draggingNode = null;
     this.panning = null;
     this.wireDrag = null; // { fromPinKey, fromMeta, x1, y1, x2, y2 }
-    this.draftPath = null;
 
     this.bindViewportEvents();
   }
 
   setSchema(schema) {
     this.schema = schema;
+    if (Number.isInteger(schema.spellDrivers)) SPELL_DRIVERS = schema.spellDrivers;
+    if (Number.isInteger(schema.spellLeaves)) SPELL_LEAVES = schema.spellLeaves;
+    if (Number.isInteger(schema.spellNodes)) SPELL_MAX = schema.spellNodes;
     this.lexMap.clear();
     for (const l of schema.lexicons) this.lexMap.set(l.id, l);
     this.lexSelectEl.innerHTML = schema.lexicons
@@ -207,6 +209,7 @@ export class BlueprintEditor {
     this.activeDef = clamp(prev.activeDef, 0, Math.max(0, this.magic.defs.length - 1));
     this.selection = null;
     this.ensurePositions();
+    this.onModeChange(this.mode, this.activeDef);
     this.emitChange();
     this.render();
   }
@@ -1591,9 +1594,18 @@ export class BlueprintEditor {
       const evSel = el.querySelector('#edge-ev');
       if (evSel) {
         evSel.onchange = () => {
+          const nextEv = evSel.value;
+          const dup = def.edges.find((e) => e !== edge && e.from === edge.from && e.event === nextEv && e.to === edge.to);
           this.pushUndo();
-          edge.event = evSel.value;
-          sel.event = edge.event;
+          if (dup) {
+            dup.weight = r3(Math.min(1, dup.weight + edge.weight));
+            def.edges = def.edges.filter((e) => e !== edge);
+            this.capOutgoing(def.edges, dup.from);
+            sel.event = nextEv;
+          } else {
+            edge.event = nextEv;
+            sel.event = nextEv;
+          }
           this.emitChange();
           this.render();
         };
@@ -1610,7 +1622,12 @@ export class BlueprintEditor {
         <div class="insp-sec">${this.sliderHtml('w', 'Link Weight', l.weight, 0.01, 1, 0.01)}</div>
       `;
       el.querySelector('#insp-del').onclick = () => this.deleteSelected();
-      this.bindSlider(el, 'w', (v) => { l.weight = v; });
+      this.bindSlider(el, 'w', (v) => {
+        l.weight = v;
+        const same = this.magic.links.filter((x) => x.from.instance === l.from.instance && x.from.port === l.from.port);
+        const sum = same.reduce((s, x) => s + x.weight, 0);
+        if (sum > 1 + 1e-6) same.forEach((x) => (x.weight = r3(x.weight / sum)));
+      });
       return;
     }
 
@@ -1825,13 +1842,42 @@ export class BlueprintEditor {
       // Bind handlers
       el.querySelector('#insp-del').onclick = () => this.deleteSpellNode(idx);
       el.querySelector('#node-role').onchange = (ev) => {
-        this.pushUndo();
         const nextRole = ev.target.value;
+        const curIsDriver = isDriver(n.role);
+        const nextIsDriver = isDriver(nextRole);
+        if (nextIsDriver && !curIsDriver && def.nodes.filter((x) => isDriver(x.role)).length >= SPELL_DRIVERS) {
+          ev.target.value = n.role;
+          this.onNotify(`Single-stage Spell allows at most ${SPELL_DRIVERS} driver (propagate/gate).`);
+          return;
+        }
+        if (!nextIsDriver && curIsDriver && def.nodes.filter((x) => !isDriver(x.role)).length >= SPELL_LEAVES) {
+          ev.target.value = n.role;
+          this.onNotify(`Single-stage Spell allows at most ${SPELL_LEAVES} leaves (emit/modulate/port).`);
+          return;
+        }
+        this.pushUndo();
         def.nodes[idx] = this.defaultNode(nextRole, lex);
-        if (nextRole !== 'propagate' && nextRole !== 'gate') {
+        if (!nextIsDriver) {
           def.edges = def.edges.filter((e) => e.from !== idx);
-        } else if (nextRole === 'gate') {
-          def.edges.forEach((e) => { if (e.from === idx) e.event = 'start'; });
+        } else {
+          // Drivers cannot have incoming edges in a single-stage Spell.
+          def.edges = def.edges.filter((e) => e.to !== idx);
+          if (nextRole === 'gate') {
+            const seenTo = new Map();
+            const merged = [];
+            for (const e of def.edges) {
+              if (e.from !== idx) { merged.push(e); continue; }
+              const prev = seenTo.get(e.to);
+              if (prev) prev.weight = r3(Math.min(1, prev.weight + e.weight));
+              else {
+                e.event = 'start';
+                seenTo.set(e.to, e);
+                merged.push(e);
+              }
+            }
+            def.edges = merged;
+            this.capOutgoing(def.edges, idx);
+          }
         }
         this.emitChange();
         this.render();

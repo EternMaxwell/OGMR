@@ -7,6 +7,7 @@
  * Resolution never invents behaviour: it only follows declared relations.
  */
 import type { LexiconRegistry } from './lexicon.ts';
+import { clampRange } from './spec.ts';
 import type { ConceptRef, Degrade, ScopeUse } from './types.ts';
 
 export type RouteStep = 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines';
@@ -144,12 +145,12 @@ export interface SenseRoute {
 }
 
 export function resolveSensing(reg: LexiconRegistry, ref: ConceptRef, sensed: readonly ConceptRef[]): SenseRoute | null {
-  return senseVia(reg, ref, sensed, new Set(), new Set(), 0);
+  return senseVia(reg, ref, new Set(sensed), sensed, new Set(), new Set(), 0);
 }
 
 const one = (target: ConceptRef, factor: number): SenseRoute => ({ terms: [{ target, factor }] });
 
-function combine(parts: ReadonlyArray<{ k: number; r: SenseRoute }>): SenseRoute {
+function combine(parts: ReadonlyArray<{ k: number; r: SenseRoute }>): SenseRoute | null {
   const terms: SenseTerm[] = [];
   for (const { k, r } of parts) {
     for (const t of r.terms) {
@@ -158,12 +159,14 @@ function combine(parts: ReadonlyArray<{ k: number; r: SenseRoute }>): SenseRoute
       else terms.push({ target: t.target, factor: k * t.factor });
     }
   }
-  return { terms };
+  const live = terms.filter((t) => Math.abs(t.factor) > 1e-12);
+  return live.length ? { terms: live } : null;
 }
 
 function senseVia(
   reg: LexiconRegistry,
   ref: ConceptRef,
+  sensedSet: ReadonlySet<ConceptRef>,
   sensed: readonly ConceptRef[],
   visited: ReadonlySet<ConceptRef>,
   leftFamilies: ReadonlySet<string>,
@@ -171,13 +174,15 @@ function senseVia(
 ): SenseRoute | null {
   const cost = reg.costOf(ref);
   if (!(cost > 0) || depth > MAX_DEPTH || visited.has(ref)) return null;
-  if (sensed.includes(ref)) return one(ref, 1);
+  if (sensedSet.has(ref)) return one(ref, 1);
   for (const g of sensed) {
     const hit = reg.refinesChain(g).find((x) => x.ref === ref);
-    if (hit) return one(g, (hit.sign * reg.costOf(g)) / cost);
+    const gc = hit ? reg.costOf(g) : 0;
+    if (hit && gc > 0) return one(g, (hit.sign * gc) / cost);
   }
   for (const a of reg.refinesChain(ref)) {
-    if (sensed.includes(a.ref)) return one(a.ref, (a.sign * reg.costOf(a.ref)) / cost);
+    const ac = sensedSet.has(a.ref) ? reg.costOf(a.ref) : 0;
+    if (ac > 0) return one(a.ref, (a.sign * ac) / cost);
   }
   const seen = new Set(visited).add(ref);
   const afterBridge = new Set(leftFamilies);
@@ -188,18 +193,26 @@ function senseVia(
     const parts: Array<{ w: number; k: number; r: SenseRoute }> = [];
     for (const { d } of order) {
       if (!(d.weight > 0) || sharesAny(familyRoots(reg, d.to), afterBridge)) continue;
-      const r = senseVia(reg, d.to, sensed, seen, afterBridge, depth + 1);
-      if (r) parts.push({ w: d.weight, k: ((d.sign ?? 1) * reg.costOf(d.to)) / cost, r });
+      const tc = reg.costOf(d.to);
+      if (!(tc > 0)) continue;
+      const r = senseVia(reg, d.to, sensedSet, sensed, seen, afterBridge, depth + 1);
+      if (r) parts.push({ w: d.weight, k: ((d.sign ?? 1) * tc) / cost, r });
     }
     const total = parts.reduce((a, p) => a + p.w, 0);
-    if (parts.length) return combine(parts.map((p) => ({ k: (p.w / total) * p.k, r: p.r })));
+    if (parts.length && total > 0) {
+      const merged = combine(parts.map((p) => ({ k: (p.w / total) * p.k, r: p.r })));
+      if (merged) return merged;
+    }
   }
   // 5. refines parent
   const decl = reg.flux(ref);
   if (decl?.refines) {
     const p = decl.refines.parent;
-    const r = senseVia(reg, p, sensed, seen, leftFamilies, depth + 1);
-    if (r) return combine([{ k: ((decl.refines.sign ?? 1) * reg.costOf(p)) / cost, r }]);
+    const pc = reg.costOf(p);
+    if (pc > 0) {
+      const r = senseVia(reg, p, sensedSet, sensed, seen, leftFamilies, depth + 1);
+      if (r) return combine([{ k: ((decl.refines.sign ?? 1) * pc) / cost, r }]);
+    }
   }
   return null;
 }
@@ -229,7 +242,7 @@ function resolveScopeLocal(reg: LexiconRegistry, ref: ConceptRef, set: ReadonlyS
  * 1. native;
  * 2. first supported descendant whose `refines` chain reaches `ref`;
  * 3. nearest supported ancestor along `ref`'s `refines` chain (e.g. `wall -> sphere`, `hops -> direct`);
- * 4. declared cross-family bridge from `ref` (or its ancestors) to a supported scope (up to 2 hops);
+ * 4. declared cross-family bridge from `ref` (or its ancestors) to a supported scope (up to 4 hops);
  * 5. null (`default`: the world uses its locus default).
  */
 export function resolveScope(reg: LexiconRegistry, ref: ConceptRef, supported: readonly ConceptRef[]): ScopeResolution {
@@ -241,12 +254,15 @@ export function resolveScope(reg: LexiconRegistry, ref: ConceptRef, supported: r
   // Cross-family bridge search (BFS up to depth 4 over bridge maps + refines ancestors, never re-entering left families)
   const visited = new Set<ConceptRef>([ref]);
   const frontier: Array<{ cur: ConceptRef; depth: number; left: ReadonlySet<string> }> = [{ cur: ref, depth: 0, left: new Set() }];
-  for (const a of reg.refinesChain(ref)) {
-    if (!visited.has(a.ref)) {
-      visited.add(a.ref);
-      frontier.push({ cur: a.ref, depth: 0, left: new Set() });
+  const enqueueWithAncestors = (c: ConceptRef, depth: number, left: ReadonlySet<string>): void => {
+    for (const a of reg.refinesChain(c)) {
+      if (!visited.has(a.ref)) {
+        visited.add(a.ref);
+        frontier.push({ cur: a.ref, depth, left });
+      }
     }
-  }
+  };
+  enqueueWithAncestors(ref, 0, new Set());
   while (frontier.length) {
     const { cur, depth, left } = frontier.shift()!;
     if (depth >= 4) continue;
@@ -255,22 +271,23 @@ export function resolveScope(reg: LexiconRegistry, ref: ConceptRef, supported: r
     for (const alts of reg.bridgeTargets(cur)) {
       const sorted = [...alts].sort((a, b) => b.weight - a.weight);
       for (const d of sorted) {
-        if (sharesAny(familyRoots(reg, d.to), nextLeft)) continue;
+        if (!(d.weight > 0) || sharesAny(familyRoots(reg, d.to), nextLeft)) continue;
         if (visited.has(d.to)) continue;
         visited.add(d.to);
         const hit = resolveScopeLocal(reg, d.to, set, supported);
         if (hit && hit.target) return { concept: ref, target: hit.target, mode: 'bridge' };
         frontier.push({ cur: d.to, depth: depth + 1, left: nextLeft });
+        enqueueWithAncestors(d.to, depth + 1, nextLeft);
       }
     }
   }
   return { concept: ref, target: null, mode: 'default' };
 }
 
-/** Project a ScopeUse's arguments onto a resolved target scope (keeping shared params, defaulting any new ones). */
+/** Project a ScopeUse's arguments onto a resolved target scope (clamping shared params, defaulting new ones). */
 export function adaptScope(reg: LexiconRegistry, use: ScopeUse, target: ConceptRef): ScopeUse {
   if (use.concept === target) return use;
   const args: Record<string, number> = {};
-  for (const [k, r] of reg.scopeParams(target)) args[k] = use.args[k] ?? r.default;
+  for (const [k, r] of reg.scopeParams(target)) args[k] = clampRange(r, use.args[k]);
   return { concept: target, args };
 }

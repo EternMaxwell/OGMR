@@ -7,9 +7,9 @@ import type {
   Adapter, CarrierContact, CarrierHandle, CarrierLaunch, CarrierState, Delivery,
   ModifierApplication, ModifierHandle, ModifierResult, Receipt, ResolvedAspect, SenseQuery, WorldCapabilities,
 } from '../src/performer/port.ts';
-import { len, norm, sub, type Vec3 } from '../src/util/vec.ts';
+import { len, norm, sub, type Vec3 } from './vec.ts';
 import {
-  ALL_PHYSICAL_SCOPES, ALL_SPATIAL_ASPECTS, evolveSpatialLocus, launchSpatialInstance, mergeSpatialLoci,
+  ALL_SPATIAL_ASPECTS, SPATIAL_SCOPES, evolveSpatialLocus, launchSpatialInstance, mergeSpatialLoci,
   resolveSpatialRegion, spatialCostScale, type Hit, type SpatialLocus, type SpatialRegion,
 } from './spatial.ts';
 
@@ -45,9 +45,9 @@ export class ReferenceCarriers {
     this.dims = dims;
   }
 
-  launch(l: CarrierLaunch<SpatialLocus>): CarrierHandle {
+  launch(l: CarrierLaunch<SpatialLocus>, precomputed?: ReturnType<typeof launchSpatialInstance>): CarrierHandle {
     const h = this.next++;
-    const sp = launchSpatialInstance(l.locus, l.index, l.count, l.scope, this.dims);
+    const sp = precomputed ?? launchSpatialInstance(l.locus, l.index, l.count, l.scope, this.dims);
     this.live.set(h, {
       pos: sp.pos,
       vel: sp.vel,
@@ -77,6 +77,7 @@ export class ReferenceCarriers {
   }
 
   step(dt: number): void {
+    if (!(dt > 0)) return;
     const g = this.gravity;
     for (const c of this.live.values()) {
       if (c.stopped) continue;
@@ -156,7 +157,7 @@ export class ReferenceAdapter implements Adapter<SpatialLocus> {
     if (carriers) {
       this.launchCarrier = (l) => {
         const sp = launchSpatialInstance(l.locus, l.index, l.count, l.scope, 3);
-        const handle = carriers.launch(l);
+        const handle = carriers.launch(l, sp);
         this.log.push({ call: 'launch', handle, pos: sp.pos, vel: sp.vel });
         return handle;
       };
@@ -177,7 +178,7 @@ export class ReferenceAdapter implements Adapter<SpatialLocus> {
       name: 'reference',
       groundings: [P('heat'), P('kinetic'), P('cohesion'), P('gravity')].map((concept) => ({ concept, fidelity: 'native' as const })),
       senses: [P('kinetic'), P('liquid')],
-      scopes: [ALL_PHYSICAL_SCOPES[0]!, ALL_PHYSICAL_SCOPES[1]!, ALL_PHYSICAL_SCOPES[5]!], // sphere, cone, ballistic
+      scopes: [SPATIAL_SCOPES.sphere, SPATIAL_SCOPES.cone, SPATIAL_SCOPES.ballistic],
       aspects: ALL_SPATIAL_ASPECTS,
     };
   }

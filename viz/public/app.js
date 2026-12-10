@@ -29,6 +29,7 @@ let modalInsertPos = null;
 let currentMagic = null;
 let budget = 300;
 let inspectTimer = null;
+let inspectSeq = 0;
 
 // Live canvas interaction state
 let panelRects = []; // [{ panel, g, idx }]
@@ -187,8 +188,10 @@ function scheduleInspect() {
 
 async function runInspect() {
   if (!currentMagic) return;
+  const seq = ++inspectSeq;
   try {
     const info = await postJson('/api/magic/inspect', { world: currentWorld, magic: currentMagic });
+    if (seq !== inspectSeq) return;
     editor.setPlan(info.plan);
     renderBindingPlan(info);
   } catch { /* ignore */ }
@@ -917,6 +920,10 @@ function bindStudioControls() {
   });
   window.addEventListener('mouseup', () => {
     if (resizing) { resizing = false; splitter.classList.remove('dragging'); }
+  });
+  window.addEventListener('pagehide', () => {
+    if (evtSource) { evtSource.close(); evtSource = null; }
+    if (sessionId) fetch(`/api/session/${sessionId}`, { method: 'DELETE', keepalive: true }).catch(() => {});
   });
 }
 

@@ -5,11 +5,31 @@
 import { canonicalizeMagic } from '../src/format/canonical.ts';
 import { pin } from '../src/format/compose.ts';
 import type { LexiconRegistry } from '../src/format/lexicon.ts';
-import { defLexicon, projectMagic, validateMagic } from '../src/format/magic.ts';
+import { projectMagic, validateMagic } from '../src/format/magic.ts';
 import { LEXICON_RANGE_KEYS, RATIO_RANGES, SPELL_DRIVERS, SPELL_LEAVES, SPELL_NODES, type Range } from '../src/format/spec.ts';
 import type { Magic, ModulationDecl, ScopeDecl, SignalDecl } from '../src/format/types.ts';
 import { BindingPlan } from '../src/performer/binding.ts';
+import type { WorldCapabilities } from '../src/performer/port.ts';
 import { createWorld } from './catalogue.ts';
+
+const worldCapsCache = new Map<string, { caps: WorldCapabilities; hasCarriers: boolean }>();
+
+function getWorldCaps(worldId: string): { caps: WorldCapabilities; hasCarriers: boolean } {
+  const hit = worldCapsCache.get(worldId);
+  if (hit) return hit;
+  const scene = createWorld(worldId);
+  if (!scene) throw new Error(`unknown world '${worldId}'`);
+  try {
+    const entry = {
+      caps: scene.adapter.capabilities(),
+      hasCarriers: typeof scene.adapter.launchCarrier === 'function',
+    };
+    worldCapsCache.set(worldId, entry);
+    return entry;
+  } finally {
+    scene.dispose?.();
+  }
+}
 
 export interface LexiconSchemaDTO {
   id: string;
@@ -140,80 +160,71 @@ export function inspectMagicForWorld(reg: LexiconRegistry, worldId: string, rawM
   const errors = validateMagic(pinned, reg);
   const canonical = canonicalizeMagic(pinned, reg);
 
-  const scene = createWorld(worldId);
-  if (!scene) throw new Error(`unknown world '${worldId}'`);
-  try {
-    const caps = scene.adapter.capabilities();
-    const hasCarriers = typeof scene.adapter.launchCarrier === 'function';
-    const bp = new BindingPlan(reg, caps, hasCarriers).prepare(pinned);
+  const { caps, hasCarriers } = getWorldCaps(worldId);
+  const bp = new BindingPlan(reg, caps, hasCarriers).prepare(pinned);
 
-    const nodeStatus: InspectResult['plan']['nodeStatus'] = {};
-    pinned.defs.forEach((def, defIdx) => {
-      def.nodes.forEach((n, nodeIdx) => {
-        const key = `${defIdx}:${nodeIdx}`;
-        if (n.role === 'port') {
-          nodeStatus[key] = { status: 'ok', label: `port ${n.port}` };
+  const nodeStatus: InspectResult['plan']['nodeStatus'] = {};
+  pinned.defs.forEach((def, defIdx) => {
+    def.nodes.forEach((n, nodeIdx) => {
+      const key = `${defIdx}:${nodeIdx}`;
+      if (n.role === 'port') {
+        nodeStatus[key] = { status: 'ok', label: `port ${n.port}` };
+        return;
+      }
+      if (n.role === 'propagate') {
+        if (!hasCarriers) {
+          nodeStatus[key] = { status: 'dissipate', label: 'no carriers' };
           return;
         }
-        if (n.role === 'propagate') {
-          if (!hasCarriers) {
-            nodeStatus[key] = { status: 'dissipate', label: 'no carriers' };
-            return;
-          }
-          const sc = n.scope ? bp.scopeRoute(n.scope.concept) : null;
-          const st = sc?.mode === 'bridge' ? 'bridge' : sc?.mode === 'refines' ? 'degrade' : 'native';
-          nodeStatus[key] = { status: st, label: sc ? `${sc.mode}` : 'native' };
-          return;
-        }
-        if (n.role === 'gate') {
-          if (n.trigger === 'periodic') {
-            nodeStatus[key] = { status: 'native', label: 'periodic' };
-          } else {
-            const sr = n.sensor ? bp.senseRoute(n.sensor) : null;
-            nodeStatus[key] = sr
-              ? { status: sr.terms[0]?.target === n.sensor ? 'native' : 'bridge', label: `sense ${sr.terms.map((t) => t.target.split(':')[1]).join('+')}` }
-              : { status: 'dissipate', label: 'insensible' };
-          }
-          return;
-        }
-        // emit or modulate
-        const routes = n.channels.map((c) => bp.route(c.concept));
-        if (!routes.length) {
-          nodeStatus[key] = { status: 'dissipate', label: 'empty' };
-          return;
-        }
-        const modes = routes.map((r) => (r.routes.length === 0 ? 'dissipate' : r.routes[0]!.steps[0]!));
-        if (modes.every((m) => m === 'dissipate')) {
-          nodeStatus[key] = { status: 'dissipate', label: 'dissipate' };
-        } else if (modes.every((m) => m === 'native' || m === 'descendant')) {
-          nodeStatus[key] = { status: 'native', label: 'native' };
-        } else if (modes.some((m) => m === 'bridge')) {
-          const eff = routes.reduce((s, r) => s + r.efficiency, 0) / routes.length;
-          nodeStatus[key] = { status: 'bridge', label: `bridge ${Math.round(eff * 100)}%` };
+        const sc = n.scope ? bp.scopeRoute(n.scope.concept) : null;
+        const st = sc?.mode === 'bridge' ? 'bridge' : sc?.mode === 'refines' ? 'degrade' : sc?.mode === 'default' ? 'dissipate' : 'native';
+        nodeStatus[key] = { status: st, label: sc ? `${sc.mode}` : 'native' };
+        return;
+      }
+      if (n.role === 'gate') {
+        if (n.trigger === 'periodic') {
+          nodeStatus[key] = { status: 'native', label: 'periodic' };
         } else {
-          const eff = routes.reduce((s, r) => s + r.efficiency, 0) / routes.length;
-          nodeStatus[key] = { status: 'degrade', label: `degrade ${Math.round(eff * 100)}%` };
+          const sr = n.sensor ? bp.senseRoute(n.sensor) : null;
+          nodeStatus[key] = sr
+            ? { status: sr.terms[0]?.target === n.sensor ? 'native' : 'bridge', label: `sense ${sr.terms.map((t) => t.target.split(':')[1]).join('+')}` }
+            : { status: 'dissipate', label: 'insensible' };
         }
-      });
+        return;
+      }
+      // emit or modulate
+      const routes = n.channels.map((c) => bp.route(c.concept));
+      if (!routes.length) {
+        nodeStatus[key] = { status: 'dissipate', label: 'empty' };
+        return;
+      }
+      const modes = routes.map((r) => (r.routes.length === 0 ? 'dissipate' : r.routes[0]!.steps[0]!));
+      if (modes.every((m) => m === 'dissipate')) {
+        nodeStatus[key] = { status: 'dissipate', label: 'dissipate' };
+      } else if (modes.every((m) => m === 'native' || m === 'descendant')) {
+        nodeStatus[key] = { status: 'native', label: 'native' };
+      } else if (modes.some((m) => m === 'bridge')) {
+        const eff = routes.reduce((s, r) => s + r.efficiency, 0) / routes.length;
+        nodeStatus[key] = { status: 'bridge', label: `bridge ${Math.round(eff * 100)}%` };
+      } else {
+        const eff = routes.reduce((s, r) => s + r.efficiency, 0) / routes.length;
+        nodeStatus[key] = { status: 'degrade', label: `degrade ${Math.round(eff * 100)}%` };
+      }
     });
+  });
 
-    // Ensure def lexicons are normalised cleanly for inspection
-    void defLexicon;
-    return {
-      magic: pinned,
-      canonical,
-      valid: errors.length === 0,
-      errors,
-      plan: {
-        carriers: hasCarriers,
-        entries: bp.entries(),
-        scopes: [...bp.scopes.entries()].map(([concept, r]) => ({ concept, mode: r.mode, target: r.target })),
-        senses: [...bp.sensing.entries()].map(([concept, r]) => ({ concept, sensible: r !== null, terms: r?.terms ?? [] })),
-        report: bp.report(),
-        nodeStatus,
-      },
-    };
-  } finally {
-    scene.dispose?.();
-  }
+  return {
+    magic: pinned,
+    canonical,
+    valid: errors.length === 0,
+    errors,
+    plan: {
+      carriers: hasCarriers,
+      entries: bp.entries(),
+      scopes: [...bp.scopes.entries()].map(([concept, r]) => ({ concept, mode: r.mode, target: r.target })),
+      senses: [...bp.sensing.entries()].map(([concept, r]) => ({ concept, sensible: r !== null, terms: r?.terms ?? [] })),
+      report: bp.report(),
+      nodeStatus,
+    },
+  };
 }

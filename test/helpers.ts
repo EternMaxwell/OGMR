@@ -2,7 +2,7 @@ import type { LexiconRegistry } from '../src/format/lexicon.ts';
 import type { Ledger } from '../src/performer/ledger.ts';
 import { Performer, type MagicRun, type PerformerEvent } from '../src/performer/performer.ts';
 import type { Adapter, ModifierApplication } from '../src/performer/port.ts';
-import type { Vec3 } from '../src/util/vec.ts';
+import type { Vec3 } from '../kits/vec.ts';
 import { PhysicalCarriers, type CarrierKitOptions, type CarrierWorld, type LocateQuery } from '../kits/physical-carriers.ts';
 import { mergeSpatialLoci, type SpatialLocus } from '../kits/spatial.ts';
 import type { Scene } from '../worlds/scenes.ts';

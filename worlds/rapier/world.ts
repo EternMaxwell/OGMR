@@ -8,8 +8,9 @@
  * z is up. Rapier computes in 32-bit floats; it is deterministic for the same inputs on one platform.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
-import { regionDistance, type Hit, type SpatialRegion } from '../../kits/spatial.ts';
-import type { Vec3 } from '../../src/util/vec.ts';
+import { type Hit, type SpatialRegion } from '../../kits/spatial.ts';
+import { shapeDistance } from '../../kits/physical-shapes.ts';
+import type { Vec3 } from '../../kits/vec.ts';
 
 await RAPIER.init();
 
@@ -175,7 +176,7 @@ export class RapierWorld {
 
   step(dt: number): void {
     if (!(dt > 0)) return;
-    const scaleAt = (at: Vec3): number => this.zones.reduce((f, z) => (regionDistance(z.region, at) >= 0 ? f * z.factor : f), 1);
+    const scaleAt = (at: Vec3): number => this.zones.reduce((f, z) => (shapeDistance(z.region, at) >= 0 ? f * z.factor : f), 1);
     for (const b of this.live()) {
       const f = scaleAt(this.pos(b));
       if (b.rb.gravityScale() !== f) b.rb.setGravityScale(f, true);

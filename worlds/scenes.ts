@@ -12,7 +12,7 @@ import type { Cast } from '../src/format/types.ts';
 import type { ConformanceProbe } from '../src/performer/conformance.ts';
 import { Performer, type MagicRun, type PerformerEvent } from '../src/performer/performer.ts';
 import type { Adapter } from '../src/performer/port.ts';
-import { add, norm, rejectFrom, rotate, scale, type Vec3 } from '../src/util/vec.ts';
+import { add, norm, rejectFrom, rotate, scale, type Vec3 } from '../kits/vec.ts';
 import { frostfire } from '../fixtures/lexicons.ts';
 import type { CarrierWorldProbe, PhysicalCarriers } from '../kits/physical-carriers.ts';
 import { makeSpatialLocus, type SpatialLocus } from '../kits/spatial.ts';

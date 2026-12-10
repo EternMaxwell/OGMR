@@ -1,7 +1,7 @@
 # OGMR — Open Game Magic Representation
 
 **Specification, edition 11** · covers `ogmr/0.8` (magic), `ogmr-lexicon/0.7`, `ogmr-bridge/0.1`,
-`ogmr-tensor/0.8` and `ogmr-tokens/0.7` · status: draft for review (2026-12-10)
+`ogmr-tensor/0.8` and `ogmr-tokens/0.7` · status: clean-room reference edition (2026-12-10)
 
 OGMR defines two things, and keeps both thin and **dimension-agnostic**:
 
@@ -10,8 +10,8 @@ OGMR defines two things, and keeps both thin and **dimension-agnostic**:
      (`signal`, `modulation`, `scope`), domain parameter ranges, and flow-fragment macros;
    - **Spells**, single-stage atomic information-flow DAGs of at most 1 control driver (`propagate`
      or `gate`) and at most 4 leaf nodes (`emit`, `modulate`, `port`; `≤ 5` nodes total, edges
-     strictly `driver -> leaf`), each written against a single lexicon — the sole unit generative
-     codecs encode and decode;
+     strictly `driver -> leaf` with `from < to`), each written against a single lexicon — the sole
+     unit generative codecs encode and decode;
    - **Magic** (`ogmr/0.8`), an unbounded orchestration graph instantiating reusable `SpellDef`s
      (`defs` + `instances` + `entry` + `links`), owning multi-lexicon `pins`, definition sharing,
      and `join: 'all'` synchronisation barriers;
@@ -28,9 +28,10 @@ The core makes **zero spatial assumptions** (no coordinates, vectors, `dims`, `r
 `speed`, or physical SI units). Spatial geometry, ballistic launchers, and carrier kits live outside
 core in companion lexicons (`lexicons/`) and world helper kits (`kits/`).
 
-The rationale for every rule is in the design records, especially
+The rationale for every design choice is recorded in
 [docs/design/0013-information-flow.md](../docs/design/0013-information-flow.md) (and earlier
-records `0001`–`0012`). This document states only what an implementation must do.
+records `0001`–`0012`). This document is normative and self-contained for clean-room
+implementations in any language.
 
 ---
 
@@ -58,7 +59,8 @@ implementation (`npm run vectors`). An implementation conforms to a vector file 
 it as follows:
 
 - strings, booleans, `null`, array lengths and object keys: exactly;
-- numbers: within a relative tolerance of 1e-9 plus an absolute tolerance of 1e-12.
+- numbers: within a relative tolerance of `1e-9` plus an absolute tolerance of `1e-12`:
+  `|want − got| ≤ 1e-9 × max(|want|, |got|) + 1e-12`.
 
 Transcendental functions (`exp`, `log`, `sin`, `cos`, `tanh`, `atanh`) may differ in the last unit
 of precision between platforms. Nothing else in this specification depends on platform rounding.
@@ -66,7 +68,7 @@ of precision between platforms. Nothing else in this specification depends on pl
 | Vector file | Section |
 |---|---|
 | `canonical-json.json` | §2 |
-| `lexicons.json` | §3 |
+| `lexicons.json` | §3 (includes self-contained JSON copies of all 7 lexicons and all 7 bridges) |
 | `resolution.json` | §4 |
 | `projection.json` | §5 |
 | `canonical.json` | §6 |
@@ -74,26 +76,47 @@ of precision between platforms. Nothing else in this specification depends on pl
 | `tokens.json` | §8 |
 | `performer.json` | §9 and Appendix B |
 
-The vectors use the registry described in their `registry` field: the root lexicons
-`lexicons/physical.ts`, `lexicons/social.ts`, `lexicons/occult.ts`, and the fixtures in
-`fixtures/lexicons.ts`, with JSON copies inside `lexicons.json`.
+### 1.4 Mathematical primitives
 
-### 1.4 Definitions
-
-- **`clamp(x, lo, hi)`** returns `lo` if `x < lo`, `hi` if `x > hi`, and `x` otherwise.
-- **`finiteOr(x, d)`** returns `x` if it is a finite number, and `d` otherwise.
-- **`smoothstep(a, b, x)`** sets `u = clamp((x − a)/(b − a), 0, 1)` and returns `u²(3 − 2u)`.
-- **`softmax(z)`** first maps non-finite entries to −1e9. It then returns
-  `exp(z_i − max z) / Σ_j exp(z_j − max z)`.
-- **`topMargin(p)`** returns the index of the first maximum, and the margin `p_max − p_second`.
-- **`sigmoid`**, **`tanh`** and **`atanh`** have their usual meaning.
-- **`logit(p)`** sets `q = clamp(p, 1e-9, 1 − 1e-9)` and returns `ln(q/(1−q))`.
-- **`r12(x)`** is the binary64 value nearest to `x` rounded to 12 significant decimal digits.
-  Ties round away from zero, as ECMAScript `Number.prototype.toPrecision(12)` does. Zero and
-  non-finite values become 0.
-- **`fnv1a(s, seed)`** is 32-bit FNV-1a over the **UTF-16 code units** of `s`:
-  1. Set `h = seed mod 2³²`.
-  2. For each code unit `u`: set `h = ((h XOR u) × 0x01000193) mod 2³²`.
+- **`clamp(x, lo, hi)`**: returns `lo` if `x` is NaN or `x < lo`, `hi` if `x > hi`, else `x`.
+- **`finiteOr(x, d)`**: returns `x` if `x` is a finite binary64 number, else `d`.
+- **`smoothstep(a, b, x)`**: if `a === b`, returns `x < a ? 0 : 1`; otherwise sets
+  `u = clamp((x − a) / (b − a), 0, 1)` and returns `u² (3 − 2u)`.
+- **`softmax(z)`**: maps non-finite entries to `−1e9`, computes `m = max_i z_i`,
+  `e_i = exp(z_i − m)`, and returns `e_i / Σ_j e_j` (empty input returns `[]`).
+- **`topMargin(p)`**: for non-empty `p`, returns `{ index, margin }` where `index` is the lowest
+  index achieving `max_i p_i` and `margin = p_max − p_second` (with `p_second = 0` when length ≤ 1).
+- **`sigmoid(x)`**: `1 / (1 + exp(−x))`; **`tanh`**, **`atanh`**: standard hyperbolic functions.
+- **`logit(p)`**: sets `q = clamp(p, 1e-9, 1 − 1e-9)` and returns `ln(q / (1 − q))`.
+- **`r12(x)`**: returns `0` if `x === 0` or non-finite; otherwise the binary64 value nearest to `x`
+  rounded to 12 significant decimal digits (ECMAScript `Number(x.toPrecision(12))`, ties away from
+  zero; `-0` becomes `0`).
+- **`fnv1a(s, seed)`**: 32-bit FNV-1a over the **UTF-16 code units** of `s`:
+  1. Set `h = seed mod 2³²` (unsigned 32-bit).
+  2. For each UTF-16 code unit `u`: set `h = ((h XOR u) × 0x01000193) mod 2³²`.
+- **`capWeights(ws)`**: let `s = Σ ws_i`. If `s > 1 + 1e-9`, returns `[ws_i / s]`; otherwise returns
+  a copy of `ws`.
+- **`softCap(channels, k)`**: if `channels.length > k`, let `cut` be the `(k + 1)`-th largest weight
+  (0-indexed `[k]` in descending order); replace each weight by `w − cut` and drop entries with
+  `weight ≤ 0`. Then apply `capWeights` to the surviving weights.
+- **`clampRange(r, v)`**: `clamp(finiteOr(v, r.default), r.min, r.max)`.
+- **`rangeToUnit(r, v)`**: let `x = clampRange(r, v)`. If `r.max ≤ r.min`, returns `0`. If `r.log`,
+  returns `(ln(x) − ln(r.min)) / (ln(r.max) − ln(r.min))`; else `(x − r.min) / (r.max − r.min)`.
+- **`rangeFromUnit(r, u)`**: let `t = clamp(finiteOr(u, 0), 0, 1)`. If `t === 0`, returns `r.min`;
+  if `t === 1`, returns `r.max`. If `r.log`, returns
+  `clamp(exp(ln(r.min) + t × (ln(r.max) − ln(r.min))), r.min, r.max)`; else
+  `r.min + t × (r.max − r.min)`.
+- **`joinFactor(age, window)`**: let `fade = JOIN_FADE × max(window, JOIN_FADE_MIN)` (`2 × max(window, 0.25)`).
+  Returns `1 − smoothstep(0, 1, (age − window) / fade)`.
+- **`senseStrength(value, threshold, polarity)`**: let `v = finiteOr(value, 0)`,
+  `thr = finiteOr(threshold, 0)`, `th = max(|thr|, 1e-12)`.
+  - If `polarity > 0`: `t = (v − thr) / (th × SENSE_BAND)` (`SENSE_BAND = 0.25`).
+  - If `polarity < 0`: `t = (thr − v) / (th − th / (1 + SENSE_BAND))`.
+  Returns `smoothstep(0, 1, t)`.
+- **`modifierValue(d, s)`**: for a `modulation` declaration `d` with `bounds = [lo, hi]`, `neutral = n`,
+  and strength `s ∈ [−1, 1]`:
+  - `multiplicative`: `n × (hi / n)^s` for `s ≥ 0`; `n × (lo / n)^(−s)` for `s < 0`.
+  - `offset`: `n + s × (hi − n)` for `s ≥ 0`; `n − s × (lo − n)` for `s < 0`.
 
 ---
 
@@ -105,12 +128,12 @@ The vectors use the registry described in their `registry` field: the root lexic
   `−0`, `NaN` and `±Infinity` become `0`.
 - **Strings:** serialise as ECMAScript `JSON.stringify` does (`"`, `\` and control characters below
   U+0020 escaped; every other character written as is).
-- **Objects:** members whose value is undefined are omitted; keys are sorted by UTF-16 code-unit
+- **Objects:** members whose value is `undefined` are omitted; keys are sorted by UTF-16 code-unit
   order; there is no whitespace.
 - **Arrays** keep their order.
 
 **`contentHash(v)`** is the lowercase hex SHA-256 of the UTF-8 encoding of `canonicalJson(v)`.
-`magicHash` and lexicon hashes are content hashes (§3.6, §6).
+Lexicon hashes (§3.6) and `magicHash(canonicalMagic)` (§6) are content hashes.
 
 ---
 
@@ -132,9 +155,9 @@ A lexicon is a JSON object matching `schemas/lexicon.schema.json`:
 }
 ```
 
-Unknown fields anywhere in a lexicon or bridge MUST be rejected (descriptive/domain-specific
-annotations belong inside a concept's free-form `meta` object). Every field takes part in the
-content hash.
+Unknown fields anywhere in a lexicon, range, concept, macro, parameter, or bridge MUST be rejected
+(domain-specific annotations belong inside a concept's free-form `meta` object). Every stored field
+takes part in the content hash.
 
 ### 3.2 Identifiers and references
 
@@ -156,32 +179,29 @@ never kinds.
 | Kind | Role in OGMR | Required fields | Optional fields |
 |---|---|---|---|
 | `signal` | Conserved flux payload delivered by `emit` and observed by `gate` sensors | `cost > 0` | `signed` (bool, default `false`), `senseRange`, `refines`, `degrade`, `meta`, `doc` |
-| `modulation` | Reversible parameter modification applied by `modulate` or attached as P3 aspects/modifiers on `emit`, `gate`, `propagate` | `algebra` (`multiplicative`\|`offset`), `neutral`, `bounds [lo, hi]` with `lo ≤ neutral ≤ hi`, `cost > 0` | `refines`, `degrade`, `meta`, `doc` |
+| `modulation` | Reversible parameter modification applied by `modulate` or attached as P3 aspects/modifiers on `emit`, `gate`, `propagate` | `algebra` (`multiplicative`\|`offset`), `neutral`, `bounds: [lo, hi]` (`length === 2`, `lo ≤ neutral ≤ hi`), `cost > 0` | `refines`, `degrade`, `meta`, `doc` |
 | `scope` | Domain-defined extent, targeting, or propagation parameters (e.g. `sphere`, `cone`, `line`, `ballistic`, `hops`, `faction`, `bloodline`) | — | `params` (bounded numbers), `refines`, `meta`, `doc` |
 
-- **Flux concepts:** `signal` and `modulation` carry flux and MUST declare `cost > 0`.
-- **`scope` concepts** carry no flux, have no `cost` or `degrade`, and MAY declare `refines` to
-  inherit parameters from a parent scope (e.g. `cone` refines `sphere`, inheriting `radius` and
-  `falloff` and adding `coneCos`). The total effective parameter count along a scope's `refines`
-  chain MUST NOT exceed `SCOPE_PARAMS = 6`, and child parameter names MUST NOT collide with
-  ancestor parameter names.
-- **`meta`:** Optional free-form JSON object (`Record<string, unknown>`) for domain metadata
-  (e.g. physical dimensions, phase, status thresholds, support hints). The core never interprets
-  `meta`, while preserving it in the lexicon content hash.
-- **Modulation values.** For strength `s ∈ [−1, 1]`, `modulationValue(d, s)` is:
-  - multiplicative: `n (hi/n)^s` for `s ≥ 0`, and `n (lo/n)^(−s)` for `s < 0`;
-  - offset: `n + s (hi − n)` for `s ≥ 0`, and `n − s (lo − n)` for `s < 0`.
+- **Flux concepts:** `signal` and `modulation` carry flux and MUST declare finite `cost > 0`.
+- **`scope` concepts** carry no flux, have no `cost` or `degrade`, and MAY declare `refines: { parent }`
+  to inherit parameters from a parent scope (e.g. `cone` refines `sphere`, inheriting `radius` and
+  `falloff` and adding `coneCos`). Effective parameters are ordered ancestor-first then own; total
+  effective parameters MUST NOT exceed `SCOPE_PARAMS = 6`, and child parameter names MUST NOT collide
+  with ancestor parameter names.
+- **`meta`:** Optional free-form JSON object (`Record<string, unknown>`) preserved in the lexicon
+  content hash and never interpreted by core.
 
 ### 3.4 Lexicon ranges and `senseRange`
 
-A range is `{ min, max, default, log?, doc? }` with finite `min < max` and `min ≤ default ≤ max`
-(and `min > 0` when `log: true`).
+A range is `{ min, max, default, log?, doc? }` with finite `min < max`, `min ≤ default ≤ max`,
+`min > 0` when `log: true`, and optional string `doc`.
 
 - **`Lexicon.ranges`** MAY override any subset of the six domain-scale parameter keys:
   `onset`, `duration`, `cooldown`, `window`, `count`, `threshold`. Unspecified keys inherit from
   `extends` in lineage order, falling back to `DEFAULT_RANGES` (§5.1).
-- **`signal.senseRange`** MAY override the `threshold` range when a `gate` senses that signal
-  (falling back along its `refines` chain, then `rangesOf(lexicon).threshold`).
+- **`thresholdRange(lexicon, sensor)`**: if `sensor` is non-null, walk `sensor` followed by its
+  `refines` ancestors (nearest first) and return the first declared `signal.senseRange`; otherwise
+  return `rangesOf(lexicon).threshold`.
 - Grammar ratios (`perContact`, `perFire`, `strength`) are fixed across all lexicons (§5.1).
 
 ### 3.5 Declaration rules
@@ -190,109 +210,128 @@ A lexicon MUST satisfy:
 
 - **R1.** `kind` is `signal`, `modulation`, or `scope`.
 - **R3.** `modulation` algebra is `multiplicative` (requiring `lo > 0`, `neutral > 0`) or `offset`,
-  with `lo ≤ neutral ≤ hi`.
+  with `bounds.length === 2` and `lo ≤ neutral ≤ hi`.
 - **R5.** Every `signal` and `modulation` has finite `cost > 0`; `scope` MUST NOT declare `cost`.
 - **R6. Flux-conserving acyclic relations:**
   - `refines { parent, sign? }` targets a visible concept of the **same kind**. `sign` is ±1
-    (default `1`, allowed only on `signal`/`modulation`; `scope` uses `sign: 1`).
+    (default `1`, allowed only on `signal`/`modulation`; `scope` uses `{ parent }` only).
   - `degrade [{ to, weight, sign? }]` (on `signal`/`modulation` only) has weights in `[0, 1]`
-    summing to at most 1, each target visible and of the same kind.
-  - The combined `refines` + `degrade` graph among the lexicon's concepts is acyclic.
+    summing to `≤ 1 + 1e-9`, each target visible and of the same kind.
+  - The combined `refines` + `degrade` graph among the lexicon's own concepts is acyclic.
 - **R7. Scope inheritance:** effective parameters along `scope.refines` have unique names and total
   count `≤ SCOPE_PARAMS` (6).
 - **R8. Macros** follow §3.5.1.
-- **R9. Ancestry:** `extends` lists already-registered lexicons without cycles.
+- **R9. Ancestry:** `extends` lists unique already-registered lexicons without cycles.
 
 #### 3.5.1 Macros
 
-A macro is `{ name, doc?, params, body }` with at most 8 parameters (`number` or `concept` with
-allowed kinds subset of `signal`, `modulation`, `scope`).
+A macro is `{ name, doc?, params, body }` with at most `MAX_PARAMS = 8` parameters (`number` or
+`concept` with `kinds` non-empty subset of `signal`, `modulation`, `scope`).
 
 - **Body:** either a single node template (`emit`, `modulate`, `propagate`, `gate`, or nested
-  `macro`) or a bounded micro-flow fragment `{ nodes, entry, edges }`.
+  `macro`) or a bounded micro-flow fragment `{ nodes, entry?, edges? }`.
 - **M2. Non-recursive:** nested macro calls may reference only ancestor macros or earlier macros in
-  the same lexicon (expansion nesting cap: 8).
+  the same lexicon (expansion nesting depth cap: `MAX_NESTING = 8`).
 - **M5. Context-free:** macro bodies MUST NOT contain `port` nodes.
-- **M6. Bounded:** expanding the macro with default arguments MUST produce at most `SPELL_NODES`
-  (8) nodes.
+- **M6. Bounded single-stage:** expanding the macro with default arguments MUST produce at most
+  `SPELL_DRIVERS` (1) driver, at most `SPELL_LEAVES` (4) leaves (`≤ SPELL_NODES = 5` nodes total),
+  and only `driver -> leaf` edges with `0 ≤ from < to`.
 - **M7. Projected defaults:** expanding the macro with default arguments as a standalone Spell MUST
-  equal its own projection under `canonicalJson`.
+  equal its own projection (`projectSpell`) under `canonicalJson`.
 
 ### 3.6 Normalisation and hash
 
 Registration normalises the lexicon:
-1. Omit empty `extends`, `doc`, or `ranges`.
-2. Qualify every concept/macro reference (`refines.parent`, `degrade[].to`, concept parameter
-   defaults, and every `concept`, `sensor`, `scope.concept`, `macro` and concept-arg inside macro
+1. Omit empty `extends`, `doc`, `ranges`, `macros`, and empty `concept.meta` / `concept.doc` /
+   `range.log: false` / `range.doc`.
+2. Deep-copy `concept.meta` and `macro.params[].kinds`.
+3. Qualify every concept/macro reference (`refines.parent`, `degrade[].to`, concept parameter
+   defaults, and every `concept`, `sensor`, `scope.concept`, `macro`, and concept-arg inside macro
    bodies) with the lexicon id.
-3. Fill `sign: 1` where omitted on `refines` / `degrade`.
+4. Fill `sign: 1` where omitted on `refines` / `degrade` (on `signal`/`modulation`).
 
 **The lexicon hash** is `contentHash(normalised lexicon)`.
 
 ### 3.7 Bridges (`ogmr-bridge/0.1`)
 
 A bridge is `{ format: "ogmr-bridge/0.1", id, from, to, map: [{ from, to: [{ to, weight, sign? }] }] }`.
+- `id` matches `lexId` and MUST NOT collide with an already-registered bridge id.
 - `from` and `to` are registered lexicons.
 - Each `map.from` is visible from `from`; each target is visible from `to` and of the **same kind**
   (`signal -> signal`, `modulation -> modulation`, or `scope -> scope`).
-- Weights of one map entry sum to at most 1 (flux conservation).
+- Weights of one map entry are in `[0, 1]` and sum to `≤ 1 + 1e-9` (flux conservation).
 
 ---
 
 ## 4. Resolution
 
+Every concept belongs to one or more **root lexicon families**: `familyRoots(reg, ref)` is the list
+of lexicons in `lineage(lexiconOf(ref))` that have no `extends` (or `[lexiconOf(ref)]` if none).
+Crossing a bridge adds the source concept's family roots to `leftFamilies`; subsequent bridge steps
+MUST NOT enter any target sharing a family root in `leftFamilies`.
+
 ### 4.1 Delivery and modulation routing
 
 `resolveDelivery(reg, ref, grounded)` resolves a `signal` or `modulation` `ref` against an ordered
-list of grounded concepts, returning `{ concept, routes: [{ target, weight, sign, steps }], efficiency }`:
+list of grounded concepts, returning `{ concept, routes: [{ target, weight, sign, steps }], efficiency }`
+(recursion depth capped at `MAX_DEPTH = 16`, cycles blocked via `visited`, initial `desiredSign = +1`):
 
 1. **Native:** `ref` is grounded → `[{ ref, 1, +1, ['native'] }]`.
-2. **Descendant:** first grounded concept (in grounding order) of the same kind whose `refines`
-   chain reaches `ref` with a matching accumulated sign (so e.g. `demo.wand:freeze -> -heat`
-   selects `+demo.frostfire:frost` before `-demo.frostfire:burn`); if none matches sign, fall back
-   to the first grounded descendant of opposite sign.
-3. **In-family degrade:** if `decl.degrade` resolves recursively **without crossing any bridge**,
-   return those routes immediately. If it only resolves via a downstream bridge, retain it as a
-   fallback (`degradeViaBridge`).
-4. **Direct bridge:** for each bridge map from `ref` in registration order, the first map yielding
-   recursive routes wins. (Prevents degrading specificity before crossing a direct bridge.)
-5. **Degrade-via-bridge fallback:** if step 3 found `degradeViaBridge`, return it now.
-6. **Refines parent:** resolve `decl.refines.parent` recursively with weight 1 and declared sign.
-7. **Otherwise:** no route (flux dissipates as `unsupported`).
+2. **Descendant:** search `grounded` in declared order for same-kind concepts whose `refinesChain`
+   reaches `ref`. Return the first hit whose accumulated `sign === desiredSign`; if none matches
+   `desiredSign`, return the first opposite-sign hit (weight `1`, `steps: ['descendant']`).
+3. **In-family degrade:** recurse through `decl.degrade` (`step = 'degrade'`, passing
+   `desiredSign × stepSign`). If all resulting routes contain NO `'bridge'` step, return immediately;
+   otherwise retain as `degradeViaBridge`.
+4. **Direct bridge:** add `familyRoots(ref)` to `afterBridge`; for each bridge map registered from
+   `ref` in registration order, skip entries whose target shares a family root in `afterBridge` and
+   recurse (`step = 'bridge'`). The first bridge map yielding ≥ 1 route wins.
+5. **Degrade-via-bridge fallback:** if step 3 produced `degradeViaBridge`, return it now.
+6. **Refines parent:** recurse on `decl.refines.parent` with weight `1` and declared `sign`
+   (`step = 'refines'`).
+7. **Otherwise:** `[]` (flux dissipates as `unsupported`).
 
-Weights and signs multiply along paths; cycles are blocked, a bridge chain MUST NOT re-enter a
-lexicon family it has already left (preventing spurious intra-family transmutations via external
-bridges), and recursion depth is capped at 16; routes reaching the same `target` merge algebraically
-by summing signed weights (`net = Σ sign_i × weight_i`, keeping a single route of magnitude `|net|`
-when `|net| > 1e-12` so opposing paths cancel honestly instead of inflating efficiency). Resolution
-never invents behaviour: it only follows declared relations.
+**Algebraic merging:** routes sharing `target` sum `net = Σ (r.sign × r.weight)`. Entries with
+`|net| ≤ 1e-12` cancel out completely; surviving targets emit `{ target, weight: |net|, sign: net ≥ 0 ? 1 : -1, steps }`
+(keeping the first positive-sign or negative-sign `steps` matching the winning sign).
+`efficiency = Σ route.weight`.
 
 ### 4.2 Sensing
 
-`resolveSensing(reg, ref, sensed)` returns `{ terms: [{ target, factor }] }` or `null`:
-1. `ref` is sensed → factor `1`.
-2. First sensed descendant whose `refines` chain reaches `ref` → `sign × cost(sensed) / cost(ref)`.
-3. Nearest sensed `refines` ancestor → `sign × cost(ancestor) / cost(ref)`.
-4. **Bridges:** first bridge map from `ref` with at least one sensible target (sorted by descending
-   weight, ties by declaration order), returning the weight-renormalised combination scaled by
-   `sign_t × cost(t) / cost(ref)`.
-5. **Refines parent:** recursive sensing of `refines.parent` scaled by `sign × cost(p) / cost(ref)`.
+`resolveSensing(reg, ref, sensed)` returns `{ terms: [{ target, factor }] }` or `null`
+(`MAX_DEPTH = 16`, cycles blocked, requires `cost(ref) > 0`):
+1. `ref ∈ sensed` → `[{ target: ref, factor: 1 }]`.
+2. First `g ∈ sensed` whose `refinesChain` reaches `ref` with `cost(g) > 0` →
+   `[{ target: g, factor: hit.sign × cost(g) / cost(ref) }]`.
+3. Nearest `a` in `refinesChain(ref)` with `a.ref ∈ sensed` and `cost(a.ref) > 0` →
+   `[{ target: a.ref, factor: a.sign × cost(a.ref) / cost(ref) }]`.
+4. **Bridges:** add `familyRoots(ref)` to `afterBridge`; for each bridge map from `ref`, sort
+   targets by descending `weight` (ties by declaration order), skip `weight ≤ 0`, `cost ≤ 0`, or
+   targets sharing a family in `afterBridge`. Collect sensible recursive routes `r_i` with weight
+   `w_i` and scale `k_i = (sign_i × cost(to_i)) / cost(ref)`. Combine with renormalised weights
+   `(w_i / Σ w) × k_i`, summing factors per `target` and pruning `|factor| ≤ 1e-12`; return first
+   non-empty result.
+5. **Refines parent:** recurse on `decl.refines.parent` scaled by `(sign × cost(p)) / cost(ref)`.
 6. Otherwise `null` (gate is insensible).
 
 ### 4.3 Scope resolution
 
 `resolveScope(reg, ref, supported)` resolves a `scope` concept against `capabilities().scopes`:
-1. **Native:** `ref` is supported (`mode: 'native'`).
-2. **Descendant:** first supported scope refining `ref` (`mode: 'descendant'`).
-3. **Refines ancestor:** nearest supported ancestor along `ref`'s `refines` chain (`mode: 'refines'`),
-   e.g. `ogmr.physical:line -> ogmr.physical:sphere`.
-4. **Bridge:** BFS up to 4 bridge hops from `ref` (or its `refines` ancestors) to a supported scope
-   without re-entering already-left lexicon families (`mode: 'bridge'`), e.g.
-   `ogmr.occult:bloodline -> ogmr.social:hops` and `demo.voxel:volume -> ogmr.social:hops`.
-5. **Default:** `target: null`, `mode: 'default'` (the adapter uses its locus default).
+1. **Local check** (`resolveScopeLocal`):
+   - **Native:** `ref ∈ supported` (`mode: 'native'`).
+   - **Descendant:** first `s ∈ supported` whose `refinesChain` reaches `ref` (`mode: 'descendant'`).
+   - **Refines ancestor:** nearest `a ∈ refinesChain(ref)` in `supported` (`mode: 'refines'`).
+2. **Bridge BFS (up to 4 bridge hops):** seed a queue at `depth = 0` with `ref` and all its
+   `refinesChain` ancestors. Pop `{ cur, depth, left }`; if `depth < 4`, add `familyRoots(cur)` to
+   `nextLeft`, iterate bridge maps from `cur` sorted by descending `weight`, skip `weight ≤ 0`,
+   family re-entry, or visited refs; run `resolveScopeLocal` on `d.to` (returning
+   `{ concept: ref, target: hit.target, mode: 'bridge' }` on hit), else enqueue `d.to` and its
+   `refinesChain` ancestors at `depth + 1`.
+3. **Default:** `{ concept: ref, target: null, mode: 'default' }` (adapter uses its locus default).
 
-When `target !== null`, `adaptScope(reg, use, target)` projects `use.args` onto `target`'s effective
-parameters (preserving shared parameter names and defaulting new ones).
+When `target !== null`, `adaptScope(reg, use, target)` returns `use` unchanged if `use.concept === target`,
+else builds `{ concept: target, args }` with `args[k] = clampRange(r, use.args[k])` for every
+`[k, r]` in `reg.scopeParams(target)`.
 
 ### 4.4 Binding plan
 
@@ -302,7 +341,9 @@ parameters (preserving shared parameter names and defaulting new ones).
 - `gate` sensors against `capabilities().senses`;
 - node `scope`s against `capabilities().scopes`.
 
-If the magic contains `propagate` nodes and the adapter omits `launchCarrier`, the plan reports
+`PlanEntry.mode` is `'dissipate'` when `routes.length === 0`, otherwise `routes[0].steps[0]`
+(`'native' | 'descendant' | 'degrade' | 'bridge' | 'refines'`). If the magic contains `propagate`
+nodes and the adapter omits `launchCarrier`, the plan reports
 `propagate -> dissipate (the world moves none)`.
 
 ---
@@ -313,7 +354,7 @@ If the magic contains `propagate` nodes and the adapter omits `launchCarrier`, t
 
 | Property | `Spell` (generative atom & reusable def) | `Magic` (performable orchestration graph) |
 |---|---|---|
-| Structural bound | Single-stage atomic DAG: `≤ 1` driver (`propagate`/`gate`) + `≤ 4` leaves (`emit`/`modulate`/`port`), `≤ SPELL_NODES` (5), edges strictly `driver -> leaf` | Unbounded `defs`, `instances`, arbitrary multi-stage control depth, fan-in/fan-out |
+| Structural bound | Single-stage atomic DAG: `≤ 1` driver (`propagate`/`gate`) + `≤ 4` leaves (`emit`/`modulate`/`port`), `≤ SPELL_NODES` (5), edges strictly `driver -> leaf` (`from < to`) | Unbounded `defs`, `instances`, arbitrary multi-stage control depth, fan-in/fan-out |
 | Lexicons | Strictly **one** lexicon per `Spell` | Multi-lexicon across `defs` with pinned hashes |
 | Definition sharing | Pure stateless definition | Multiple `instances` MAY share one `SpellDef` |
 | Synchronisation | Local feed-forward (`each` only) | Owns `join: 'each' \| 'all'` + `window` + `mergeLoci` |
@@ -325,19 +366,19 @@ Magic         = { format: "ogmr/0.8", lexicon, pins?: { lexId: hash },
                   entry: [w], links: [Link] }
 SpellDef      = { lexicon?, nodes: [FlowNode], entry: [w], edges: [FlowEdge] }
 MagicInstance = { spell: defIndex, join: "each" | "all", window }
-Link          = { from: { instance, port }, to, weight }     (to > from.instance)
-FlowEdge      = { from, event, to, weight }                  (nodes[from] is driver, nodes[to] is leaf)
+Link          = { from: { instance, port }, to, weight }     (0 <= from.instance < to < instances.length)
+FlowEdge      = { from, event, to, weight }                  (0 <= from < to < nodes.length; driver -> leaf)
 ```
 
 **Node roles (`FlowNode`):** Every node has `onset` (in lexicon time units).
 
-| Role | Fields | Outgoing `FlowEdge` events |
-|---|---|---|
-| `emit` | `duration`, `scope?`, `channels` (`≤ 3` signal `{concept, weight, value ±1}`), `aspects` (`≤ 6` modulation `{concept, weight, value ∈ [-1,1]}`) | none |
-| `modulate` | `duration`, `scope?`, `channels` (`≤ 3` modulation `{concept, weight, value ∈ [-1,1]}`) | none |
-| `propagate` | `duration`, `count`, `perContact`, `scope?`, `modifiers` (`≤ 6` modulation `{concept, weight, value ∈ [-1,1]}`) | `start`, `end`, `contact`, `expire` |
-| `gate` | `duration`, `trigger` (`periodic`\|`sense`), `sensor` (signal or `null`), `polarity ±1`, `threshold`, `cooldown`, `perFire`, `scope?`, `aspects` (`≤ 6` modulation) | `start` (per fire) |
-| `port` | `port` (distinct integer `≥ 0` within the Spell) | none |
+| Role | Category | Fields | Outgoing `FlowEdge` events |
+|---|---|---|---|
+| `emit` | Leaf | `duration`, `scope?`, `channels` (`≤ 3` signal `{concept, weight, value ±1}`), `aspects` (`≤ 6` modulation `{concept, weight, value ∈ [-1,1]}`) | none |
+| `modulate` | Leaf | `duration`, `scope?`, `channels` (`≤ 3` modulation `{concept, weight, value ∈ [-1,1]}`) | none |
+| `propagate` | Driver | `duration`, `count`, `perContact`, `scope?`, `modifiers` (`≤ 6` modulation `{concept, weight, value ∈ [-1,1]}`) | `start`, `end`, `contact`, `expire` |
+| `gate` | Driver | `duration`, `trigger` (`periodic`\|`sense`), `sensor` (signal or `null`), `polarity ±1`, `threshold`, `cooldown`, `perFire`, `scope?`, `aspects` (`≤ 6` modulation) | `start` (per fire) |
+| `port` | Leaf | `port` (distinct integer `≥ 0` within the Spell) | none |
 
 **Default ranges (`DEFAULT_RANGES` & `RATIO_RANGES`):**
 
@@ -353,165 +394,294 @@ FlowEdge      = { from, event, to, weight }                  (nodes[from] is dri
 ### 5.2 Projection
 
 `projectMagic(x, registry)` and `projectSpell(s, registry, lexicon)` are total functions:
-- `format` becomes `"ogmr/0.8"`; `pins` keeps string entries.
-- Macro calls inside `nodes` are expanded (inlining single-node or micro-flow fragments, remapping
-  internal edges, and inheriting incoming edge weights) before clamping.
-- Each `SpellDef` keeps at most `SPELL_DRIVERS` (1) driver (`propagate` or `gate`) and at most
-  `SPELL_LEAVES` (4) leaves (`emit`, `modulate`, or `port`, so at most `SPELL_NODES = 5` nodes);
-  `entry` weights are non-negative and passed through `capWeights`.
-- `edges` keep only valid `driver -> leaf` edges leaving the single `propagate` or `gate` driver
-  and targeting a leaf (`emit`/`modulate`/`port`); edges leaving `gate` normalise `event` to
-  `'start'`; duplicate `(from, event, to)` edges merge by adding weights; outgoing weights from the
-  driver pass through `capWeights`; edges are sorted by `(from, event index, to)`.
-- `channels` keep visible concepts of allowed kind, merge duplicates, apply `softCap(·, 3)` then
-  `capWeights`. `aspects`/`modifiers` apply `softCap(·, 6)` then `capWeights`.
-- `scope` is kept only when visible and of kind `scope`, with every effective parameter (inherited +
-  own) clamped to its declared range.
-- `Magic.instances` keep valid `spell` indices (`0 <= spell < defs.length`), `join` (`'all'` or
-  `'each'`), and `window` clamped to the instance def's lexicon `window` range.
-- `Magic.links` keep forward links (`0 <= from.instance < to < instances.length`) from valid port
-  numbers of `from.instance`'s def, merge duplicates, `capWeights` per `(from.instance, from.port)`,
-  and sort by `(from.instance, from.port, to)`.
+- `format` becomes `"ogmr/0.8"`; `pins` keeps string entries (omitted if empty).
+- Macro calls inside `nodes` are expanded level-by-level up to `MAX_NESTING = 8` (§5.3) before
+  clamping.
+- Each `SpellDef` iterates expanded nodes in order, keeping at most `SPELL_DRIVERS` (1) driver
+  (`propagate` or `gate`) and at most `SPELL_LEAVES` (4) leaves (`emit`, `modulate`, or `port`, so
+  at most `SPELL_NODES = 5` nodes); `entry` weights are clamped `≥ 0` and passed through
+  `capWeights`.
+- `port` nodes keep their authored non-negative integer `port` when unique; collisions or invalid
+  port numbers receive the lowest unused non-negative integer in node order.
+- `edges` keep only `driver -> leaf` edges with `0 ≤ from < to` and `weight > 0`; edges leaving
+  `gate` normalise `event` to `'start'`; duplicate `(from, event, to)` merge by adding weights;
+  outgoing weights from the driver pass through `capWeights`; edges are sorted by
+  `(from, EVENTS.indexOf(event), to)`.
+- `channels` keep visible concepts of allowed kind (`signal` for `emit.channels`, `modulation` for
+  `modulate.channels`, `aspects`, `modifiers`). For `signal`, `value` is `−1` iff `signed === true`
+  and input `< 0`, else `+1`; duplicates matching `(concept, value)` sum weights. For `modulation`,
+  `value` is clamped to `[−1, 1]`; duplicates matching `concept` merge commutatively by
+  weight-averaging `value` (`(v1 w1 + v2 w2) / (w1 + w2)`, or `(v1 + v2) / 2` if `w1 + w2 === 0`).
+  Apply `softCap(·, 3)` on `channels` and `softCap(·, 6)` on `aspects`/`modifiers`.
+- `scope` is kept only when visible and of kind `scope`, with every effective parameter in
+  `scopeParams(concept)` clamped via `clampRange`.
+- `Magic.instances` keep valid `spell` indices (`0 ≤ spell < defs.length`), `join` (`'all'` or
+  `'each'`), and `window` clamped to the def lexicon's `window` range.
+- `Magic.links` keep forward links (`0 ≤ from.instance < to < instances.length`) from valid port
+  numbers of `from.instance`'s def with `weight > 0`, merge duplicates, `capWeights` per
+  `(from.instance, from.port)`, and sort by `(from.instance, from.port, to)`.
 
 ### 5.3 Macro expansion
 
-A `{ role: "macro", macro, args?, onset? }` node binds number/concept parameters (clamping numbers
-and checking visibility/kind on concepts), instantiates bindings in the macro body (single node or
-micro-flow fragment `{ nodes, entry, edges }`), splices the expanded nodes and internal edges into
-the enclosing Spell (rewiring incoming edges to the fragment's `entry` weights), and projects the
-result.
+Each pass expands all `{ role: "macro", macro, args?, onset? }` nodes simultaneously (up to
+`MAX_NESTING = 8` passes):
+- Bind `args` against `decl.params` (clamping numbers to `[min, max]`, validating concept
+  visibility/kind, defaulting missing/invalid arguments).
+- Instantiate parameter bindings (`{ param, scale?, offset? }` evaluates `scale × v + offset` for
+  numbers, `v` for concepts). Add positive finite `call.onset` onto the fragment's entry nodes.
+- Splice the expanded fragment `{ nodes, entry, edges }` in place: scale `subEntry = capWeights(entry)`
+  by the call node's `entry` weight; rewire incoming edges onto `subEntry` targets; preserve outgoing
+  edges from a call node only if it expands to a single driver node (or nested single-node macro).
 
 ### 5.4 Strict validity
 
 A `Magic` is strictly valid against a registry iff:
 1. `format === "ogmr/0.8"`, `lexicon` and every `def.lexicon` are registered, and `pins` maps
-   exactly the dependent lexicon lineages to their current registry hashes.
-2. Every `SpellDef` has `≤ SPELL_NODES` nodes, valid macro calls, and no node/edge exceeds bounds.
-3. After macro expansion, the magic equals `projectMagic(m, reg)` under `canonicalJson`.
+   exactly `usedLexicons(magic, reg)` (the sorted union of lineages of `magic.lexicon` and every
+   `def.lexicon`) to their current registry hashes.
+2. `entry.length === instances.length`, every link points forward (`to > from.instance`), every
+   `SpellDef` has valid macro calls, `≤ 1` driver, `≤ 4` leaves (`≤ 5` nodes), only `driver -> leaf`
+   edges, and only visible concepts/scopes/sensors.
+3. After macro expansion (without projecting sibling fields), the magic equals
+   `projectMagic(expanded, reg)` under `r12` structural equality.
 
 ### 5.5 Composition operators
 
 Five pure, unbounded composition operators return projected, pinned `Magic`s:
 - `single(lexicon, spell, reg?, opts?)`: 1-def, 1-instance magic.
-- `superpose(a, b, alpha, reg?)`: combines `a` and `b` side-by-side (`entry` scaled by `alpha` and
-  `1 − alpha`), preserving distinct lexicons and def reuse.
-- `attach(a, from, b, reg?, weight = 1)`: wires port `from` of `a` to `b`'s entry instances.
-- `instantiateDef(m, defIndex, reg?, opts?)`: adds a new `MagicInstance` reusing an existing
+- `superpose(a, b, alpha, reg)`: clamps `t = clamp(finiteOr(alpha, 0.5), 0, 1)` and combines `a`
+  and `b` side-by-side (`entry` scaled by `t` and `1 − t`), preserving distinct lexicons and def reuse.
+- `attach(a, from, b, reg, weight = 1)`: validates `from.instance` and `from.port` exist in `a`,
+  then wires port `from` of `a` to `b`'s entry instances (`weight × b.entry[i]`).
+- `instantiateDef(m, defIndex, reg, opts?)`: adds a new `MagicInstance` reusing an existing
   `SpellDef` without duplicating its definition.
-- `wire(m, from, to, reg?, weight = 1)`: adds a forward link (`to > from.instance`) from an existing
-  port.
+- `wire(m, from, to, reg, weight = 1)`: validates `from`, `to > from.instance`, and port existence,
+  then adds one forward link.
 
 ---
 
 ## 6. Canonical form
 
-`canonicalizeMagic(x, registry)` is idempotent, linear-time `O((I + L) log(I + L))`, numbering-
-independent, and automatically **deduplicates identical `SpellDef`s**:
+`canonicalizeMagic(x, registry)` is idempotent, `O((I + L) log(I + L))`, numbering-independent,
+and automatically deduplicates identical `SpellDef`s.
 
-1. **Project** and drop links/edges/weights `< PRUNE_EPS` (1e-6).
-2. **Prune Magic instances** in two DAG passes:
-   - Backward: compute live ports of each instance and prune each instance's Flow DAG internally
-     (removing unreachable nodes, empty `emit`/`modulate`, `modulate` with `duration < INSTANT`,
-     `propagate`/`gate` with no remaining outgoing edges, insensible `sense` gates, and dead ports).
-   - Forward: keep only instances with non-empty pruned DAG that are entered (`entry >= PRUNE_EPS`)
-     or fed by a live link from a kept instance.
-3. **Canonicalise each instance's Spell DAG** via Weisfeiler–Lehman (WL) colour refinement over
-   internal nodes and edges, folding external port wiring signatures (`externalPortSig`) into port
-   colours so upstream branching asymmetry propagates cleanly, then topological sort by colour and
-   renumber internal nodes `0..k-1` and ports `0..p-1`.
-4. **Instance WL refinement & topological ordering:** refine instance and port colours across the
-   Magic DAG, place ready instances by ascending colour, renumber ports by wired target order, and
-   re-canonicalise any instance whose port wiring broke ties.
-5. **Deduplicate `SpellDef`s:** identical canonical `SpellDef`s (including their lexicon) collapse
-   to a single entry in `Magic.defs`, ordered by first use across canonical instances, and each
-   `MagicInstance.spell` points to its deduplicated def index.
-6. **Finish:** set `Magic.lexicon` to the lexicographically least lexicon among kept defs (omitting
-   redundant `def.lexicon`), `capWeights(entry)`, sort/merge `links`, round all numbers with `r12`,
-   and keep/complete `pins` when a registry is provided.
+### 6.1 Spell canonicalisation (`canonicalizeSpellCore`)
 
-`canonicalizeSpell(spell, reg, lexicon)` performs steps 1–3 on a standalone `Spell` keeping all
-`port` nodes live (open ports). `magicHash(m)` is `contentHash(canonical m)`.
+Given projected `Spell` `s`, predicate `livePort(port)`, and optional `externalPortSig(port)`:
+1. **Filter edges:** keep `e.weight ≥ PRUNE_EPS` (`1e-6`) with `e.from < e.to`.
+2. **Backward pass (`i = n − 1 .. 0`):** compute `hasOut` (any outgoing edge to a surviving node)
+   and clean node `i`:
+   - `emit`: keep `channels` with `weight ≥ PRUNE_EPS` and `aspects` with `weight ≥ PRUNE_EPS && |value| ≥ PRUNE_EPS`, sorted by `(concept, value)`; drop node if `channels` empty.
+   - `modulate`: keep `channels` with `weight ≥ PRUNE_EPS && |value| ≥ PRUNE_EPS`, sorted by `(concept, value)`; drop node if `channels` empty or `duration < INSTANT`.
+   - `propagate`: keep `modifiers` with `weight ≥ PRUNE_EPS && |value| ≥ PRUNE_EPS`, sorted; drop if `!hasOut`.
+   - `gate`: drop if `trigger === 'sense' && sensor === null` or `!hasOut`; filter & sort `aspects`.
+   - `port`: drop if `!livePort(n.port)`.
+3. **Forward pass (`i = 0 .. n − 1`):** keep surviving nodes with `entry[i] ≥ PRUNE_EPS` or fed by
+   a kept upstream edge. For kept nodes, set `entry[i] = s.entry[i] ≥ PRUNE_EPS ? r12(s.entry[i]) : 0`
+   and round edge weights with `r12`.
+4. **Structural WL colouring:**
+   - Compute DAG `depth` (longest path from roots) and `height` (longest path to sinks).
+   - Initial rank `c0` by `[ROLES.indexOf(role), portlessJson(node), entry]` (where `portlessJson`
+     strips every `"port"` property before `canonicalJson`).
+   - Compute bottom-up `down = layeredRanks(height, ...)` and top-down `up = layeredRanks(depth, ...)`
+     using sorted length-prefixed edge tuples `[EVENTS.indexOf(event), weight, neighbourRank]`.
+   - Dense-rank `[depth, down, up]` and iterate bidirectional WL refinement until class count stabilises.
+   - Record each surviving port's `portPlace = colour[i]`.
+   - If `externalPortSig` is provided, dense-rank `[colour[i], ...(role === 'port' ? externalPortSig(port) : [])]`
+     and re-run WL refinement to fixed point.
+5. **Canonical topological order:** Kahn's algorithm with a min-heap ordered by:
+   `(isDriverRole(role) ? 0 : 1, depth, colour, originalIndex)`.
+   This pins the single driver (when present) at **index `0`** and orders leaves deterministically.
+6. **Finish:** renumber surviving ports `0, 1, ...` in canonical node order, `capWeights(finalEntry)`,
+   `mergeFlowEdges(remappedEdges)`, and apply `r12` recursively to every number.
+
+`canonicalizeSpell(input, reg, lexicon)` runs `projectSpell` then `canonicalizeSpellCore` with
+`livePort = () => true`.
+
+### 6.2 Magic canonicalisation (`canonicalizeMagic`)
+
+1. **Project** (`projectMagic`) and retain links with `weight ≥ PRUNE_EPS`.
+2. **Two-pass linear pruning across instances:**
+   - Backward (`i = n − 1 .. 0`): collect live ports wired to surviving downstream instances;
+     run `canonicalizeSpellCore(def, live.has)` (memoised by `(defIdx, livePorts)`).
+   - Forward (`i = 0 .. n − 1`): keep instances with non-empty pruned spell and
+     `entry[i] ≥ PRUNE_EPS` or fed by a live link. Zero `entry[i] < PRUNE_EPS` on kept instances.
+3. **Instance + wired-port WL refinement:** initial rank `c0` by
+   `[portlessJson({ lexicon, meta: { join, window }, spell }), entry]`, layered `down`/`up` ranks,
+   and alternating refinement of wired ports `[c[inst], place, outTuples]` and instances
+   `[c[i], outPortClasses, inPortTuples]` until both instance and port class counts stabilise.
+4. **Topological order:** Kahn's algorithm with min-heap ordered by `(colour, originalIndex)`.
+5. **External port tie-breaking:** for any instance with `≥ 2` live wired ports, re-run
+   `canonicalizeSpellCore` passing `externalPortSig(port) = edgeSeq([[weight, targetPos], ...])`.
+6. **Deduplicate `SpellDef`s:** collapse identical `canonicalJson({ lexicon, ...spell })` in canonical
+   instance appearance order; set `Magic.lexicon` to the lexicographically least lexicon among kept
+   instances (omitting redundant `def.lexicon`).
+7. **Finish:** `capWeights(entry)`, `mergeLinks(remappedLinks)`, `r12` all numbers, and compute
+   `pins` for `usedLexicons` when a registry is provided.
+
+**`magicHash(m)`** is `contentHash(m)` (intended for canonical `Magic` `m`; `spellHash(s)` is
+`contentHash(s)`).
 
 ---
 
 ## 7. Tensor codec (`ogmr-tensor/0.8`)
 
-Encodes **one single-stage atomic `Spell`** (`≤ 1` driver + `≤ 4` leaves, `≤ 5` nodes, single lexicon) against a root lexicon `R`.
+Encodes **one single-stage atomic `Spell`** (`≤ 1` driver + `≤ 4` leaves, `≤ 5` nodes, single
+lexicon) against a root lexicon `R`.
 
 ### 7.1 Concept space (`ConceptSpace`)
 
 - **Basis:** all concepts (`signal`, `modulation`, AND `scope`) visible from `R` in visibility order
   (size `B`).
 - **Descriptor (`D = 3 + B + 8`):**
-  1. **Kind** (3 floats): one-hot over `(signal, modulation, scope)` scaled by `2`.
-  2. **Anchor** (`B` floats): `resolveDelivery` route weights × sign for `signal`/`modulation`;
-     `1` at the resolved root scope index (`resolveScope`) for `scope`.
-  3. **Identity** (8 floats): deterministic FNV-1a hash embedding in `[−0.5, 0.5]`.
-- **Soft decoding** solves the strictly convex NNLS ridge problem (`μ = 1e-4`), splits ties by
-  identity kernel (`T = 0.04`), fades unexplained residuals (`0.05..0.25`), and soft-thresholds
-  (`0.025..0.05`), ensuring continuous living blends across lexicons and families.
+  1. **Kind** (`0 .. 2`): `KIND_SCALE = 2` at `KINDS.indexOf(kind)` (`['signal', 'modulation', 'scope']`), `0` elsewhere.
+  2. **Anchor** (`3 .. 3 + B − 1`):
+     - for `scope`: `1` at `basis.indexOf(resolveScope(reg, ref, rootScopes).target)` (if found);
+     - for `signal`/`modulation`: sum `r.weight × r.sign` at `basis.indexOf(r.target)` over
+       `resolveDelivery(reg, ref, basis).routes`.
+  3. **Identity** (`3 + B .. D − 1`): for `k = 0 .. 7`,
+     `((fnv1a(ref, 0x9e3779b9 + k × 0x85ebca6b) / 0xffffffff) × 2 − 1) × 0.5`.
+- **Bucket (used by TokenCodec):** `fnv1a(ref, 0x2545f491) & 0xff`.
+- **Field kinds & allowed signs:**
+  - `emit`: `['signal']`; signs `[+1, −1]` iff `decl.signed === true`, else `[+1]`.
+  - `modulate`: `['modulation']`; signs `[+1, −1]`.
+  - `sense`: `['signal']`; signs `[+1]`.
+  - `scope`: `['scope']`; signs `[+1]`.
+- **Soft decoding `decode(v, lexicon, field, hard = false)`:**
+  - Replace non-finite entries in `v` with `0`.
+  - Mask to indices matching `FIELD_KINDS[field]`: `kindT[k] = held(k) ? max(0, v[k]) / 2 : 0`,
+    `anchorT[i] = held(3 + i) ? v[3 + i] : 0`. If `‖kindT‖² < 1e-12 && ‖anchorT‖² < 1e-12`, return `[]`.
+  - Enumerate candidates `(ref, sign)` over `reg.visible(lexicon)` of allowed kinds; compute masked
+    signed anchor `a_c` and identity squared distance `di_c = Σ_{i=3+B}^{D-1} (v[i] − desc[i])²`.
+  - Partition candidates into `anchored` (`‖a_c‖² > 1e-12`) and `bare` (`‖a_c‖² ≤ 1e-12`).
+  - Group identical `a_c` into distinct columns `G_0 .. G_{m-1}` and solve strictly convex ridge NNLS:
+    `α = argmin_{α ≥ 0} ‖anchorT − G α‖² + μ ‖α‖²` (`μ = MIX_RIDGE = 1e-4`), yielding
+    reconstruction `rec = Σ α_g G_g`.
+  - For each group `g` with `α_g > 0`: compute `mass = α_g × (1 + μ / max(‖G_g‖², 1e-12))`, gather
+    all anchored candidates with `‖a_c − G_g‖² < CONCEPT_KERNEL` (`2e-4`), and distribute `mass`
+    proportionally to `(kindT[kind_c] + 1e-6) × exp(−(di_c − di_min) / CONCEPT_TEMPERATURE)`
+    (`CONCEPT_TEMPERATURE = 0.04`).
+  - For each kind `k`, if `left = kindT[k] − Σ_{c: kind=k} p_c > 0`, distribute `min(1, left)` over
+    `bare` candidates of kind `k` by the same kernel.
+  - Compute `ratio(t, r) = ‖t − r‖² / (‖t‖² + ‖r‖²)` (`0` when denominator `< 1e-12`), and
+    `accept = 1 − smoothstep(0.05, 0.25, max(ratio(anchorT, rec), ratio(kindT, finalKind)))`.
+  - For each candidate with `p_c > 0`, set `w = min(1, p_c × accept)` and
+    `kept = w × smoothstep(0.025, 0.05, w)`; return picks with `kept > 0` sorted by descending `weight`.
+  - When `hard = true`, return the single candidate minimising full Euclidean distance `‖v − signed(desc, sign)‖²`.
 
 ### 7.2 Fixed Typed `1 Driver + 4 Leaves` layout
 
-Dedicated Driver slot (`slot 0`, no signal channels):
-```
-driverRole(3: null|propagate|gate) onset duration count perContact
-trigger(2) polarity threshold cooldown perFire sensor(D)
-scope(D) scopeOn scopeArgs(6)
-[mod.desc(D) mod.weight mod.value] × 6  modSink
-```
-Four dedicated Leaf slots (`leaf = 0..3`, no carrier/gate fields):
-```
-leafRole(4: null|emit|modulate|port) onset duration
-scope(D) scopeOn scopeArgs(6)
-[ch.desc(D) ch.weight ch.value] × 3     chSink
-[mod.desc(D) mod.weight mod.value] × 6  modSink
-```
-Followed by compact Spell-level routing:
-```
-entry(5: driver + 4 leaves) entrySink(1)             // 6 logits
-driverEdges[4 leaves × 4 events] outSink(1)          // 17 logits (replaces 120-logit matrix)
-```
-For `R = ogmr.physical` (`B = 28`, `D = 39`), `driverSize = 337`, `leafSize = 425`, and total tensor
-size is **2,060** floats (down from 8,193 in edition 10 and 3,905 in the generic 8-node layout —
-1.9× smaller with 7× fewer routing logits, and zero slot jump when crossfading 0-driver and 1-driver
-spells because payloads share Leaf slots).
+Let `D = space.dim = 11 + B`. Every block is packed contiguously in IEEE 754 binary64:
+
+1. **Driver slot (`driverSize = 8D + 33` floats, offset `0`):**
+   ```
+   role(3: null|propagate|gate)  onset(1)  duration(1)  count(1)  perContact(1)
+   trigger(2: periodic|sense)    polarity(1)  threshold(1)  cooldown(1)  perFire(1)
+   sensor(D)  scope(D)  scopeOn(1)  scopeArgs(6)
+   [mod.desc(D)  mod.weight(1)  mod.value(1)] × 6   modSink(1)
+   ```
+2. **Four Leaf slots (`leafSize = 10D + 33` floats each, offset `driverSize + k × leafSize` for `k = 0..3`):**
+   ```
+   role(4: null|emit|modulate|port)  onset(1)  duration(1)
+   scope(D)  scopeOn(1)  scopeArgs(6)
+   [ch.desc(D)   ch.weight(1)   ch.value(1)] × 3    chSink(1)
+   [asp.desc(D)  asp.weight(1)  asp.value(1)] × 6   aspectSink(1)
+   ```
+3. **Compact Spell routing (`23` floats):**
+   ```
+   entry(5: driver, leaf0..leaf3)  entrySink(1)               // 6 logits
+   driverEdges[4 leaves × 4 events]  edgeSink(1)              // 17 logits (leaf-major, event order: start,end,contact,expire)
+   ```
+
+Total size is `48D + 188` floats. For `R = ogmr.physical` (`B = 28`, `D = 39`):
+- **`driverSize = 345`**
+- **`leafSize = 423`**
+- **`size = 2,060`**
 
 ### 7.3 Encoding & total decoding
 
-- All lexicon-ranged parameters (`onset`, `duration`, `cooldown`, `count`, `threshold` via
-  `thresholdRange`) and `scopeArgs` encode in normalised `[0, 1]` stretched-logit space (`EDGE =
-  0.01`) so tensors transfer cleanly across lexicons with different time/count scales.
-- Absent `entry` and `edge` logits use `EDGE_NEG = -15` (keeping PCA/autoencoder variance well-
-  conditioned while preserving round-trip drift `< 1e-5`).
-- Decoding applies continuous confidence gates `smoothstep(0, 0.5, margin)` to node roles, trigger
-  choices, polarity, and sensor picks, multiplying every incoming `entry` and `edge` weight into
-  that node by its gate (no root-gate or port-root special cases). Decoded Spells are canonicalised
-  via `canonicalizeSpell`.
+- **Constants:** `CONF = 3`, `SIGN = 4`, `NEG = −30`, `EDGE_NEG = −15`, `EDGE = 0.01`, `GATE_MARGIN = 0.5`.
+- **Helpers:**
+  - `lg(w) = w > 1e-13 ? ln(w) : −30`; `elg(w) = w > 1e-6 ? max(−15, ln(w)) : −15`.
+  - `encU(u) = logit(0.01 + 0.98 × clamp(u, 0, 1))`; `decU(x) = clamp((sigmoid(x) − 0.01) / 0.98, 0, 1)`.
+  - `encR(r, v) = encU(rangeToUnit(r, v))`; `decR(r, x) = rangeFromUnit(r, decU(x))`.
+- **Null defaults (before populating active slots):**
+  - Driver: `role = [+3, −3, −3]`, `mods[].weight = −30`, `modSink = 0`, all numeric params encoded
+    at their lexicon default (`ranges.onset`, `duration`, `count`, `RATIO_RANGES.perContact`,
+    `ranges.threshold`, `ranges.cooldown`, `RATIO_RANGES.perFire`), `trigger = [+3, −3]`,
+    `polarity = +4`, `scopeOn = −3`, descriptors and `scopeArgs` zero.
+  - Each Leaf: `role = [+3, −3, −3, −3]`, `ch[].weight = −30`, `aspects[].weight = −30`,
+    `chSink = aspectSink = 0`, `onset`/`duration` at lexicon default, `scopeOn = −3`, rest zero.
+- **Encoding:** canonicalise input via `canonicalizeSpell`; driver (if `nodes[0]` is a driver) goes
+  into Driver slot, remaining nodes go into Leaf slots `0..3`. `entry` and `driverEdges` use `elg`
+  (absent edges = `−15`, sinks = `elg(max(0, 1 − sum))`). Channel weights use `lg`; signal `value`
+  encodes `±4`, modulation `value` encodes `atanh(clamp(v, −0.999999, 0.999999))`.
+- **Total decoding:** clamp finite inputs to `[−1e6, 1e6]` (non-finite → `0`). Let
+  `gate(m) = gates ? smoothstep(0, 0.5, m) : 1`:
+  - Driver slot: softmax role → `topMargin`; multiply `g` by `gate(roleMargin)`, and for `gate` also
+    by `gate(|p_sense − p_periodic|)`, `gate(|tanh(polarity)|)`, and (when `sense`)
+    `gate(pick0.weight − pick1.weight)`.
+  - Leaf slots: softmax role → `topMargin`; `g = gate(roleMargin)`.
+  - Scope activates iff `sigmoid(scopeOn) ≥ 0.5`, taking top decoded scope pick.
+  - Channels: softmax `[w_0..w_{m-1}, sink]`; skip `w < 1e-6`; for `emit`, flip descriptor sign by
+    `sign(tanh(val))` and scale by `gate(|tanh(val)|)`; keep channels with `cw > 1e-6`.
+  - Scale `entry` and `driverEdges` by target slot's `g`; keep edges `> 1e-6` (for `gate`, only
+    `ev = 0` (`start`)); pass to `canonicalizeSpell`.
 
 ---
 
 ## 8. Token codec (`ogmr-tokens/0.7`)
 
-Fixed vocabulary of **352 tokens** (`0..31` grammar/control tokens, `32..287` quantisation bins
-`Q_0..Q_255`, `288..351` root basis tokens `R_0..R_63`, `MAX_ROOT = 64`), encoding **one `Spell`**:
+Fixed vocabulary of **352 tokens** (`Q_BASE = 32`, `Q_BINS = 256`, `R_BASE = 288`, `MAX_ROOT = 64`,
+`VOCAB_SIZE = 352`), encoding **one `Spell`**:
 
+| Token | ID | Token | ID | Token | ID |
+|---|---:|---|---:|---|---:|
+| `PAD` | 0 | `EV_START` | 11 | `NO_SENSOR` | 23 |
+| `BOS` | 1 | `EV_END` | 12 | `CONCEPT` | 24 |
+| `EOS` | 2 | `PERIODIC` | 13 | `KIND_SIGNAL` | 25 |
+| `ENTRY` | 3 | `SENSE` | 14 | `KIND_MODULATION` | 26 |
+| `EDGE` | 4 | `ABOVE` | 15 | `KIND_SCOPE` | 27 |
+| `EMIT` | 5 | `BELOW` | 16 | `EV_CONTACT` | 28 |
+| `MODULATE` | 6 | `ASPECT` | 17 | `EV_EXPIRE` | 29 |
+| `PROPAGATE` | 7 | *(reserved)* | 18 | `SCOPE` | 30 |
+| `GATE` | 8 | `CHAN` | 19 | *(reserved)* | 31 |
+| `PORT` | 9 | `POS` | 20 | `Q_0 .. Q_255` | 32–287 |
+| `END` | 10 | `NEG` | 21 | `R_0 .. R_63` | 288–351 |
+| | | *(reserved)* | 22 | | |
+
+**Grammar:**
 ```
-stream  := BOS node* (ENTRY Q(idx) q(w))* (EDGE Q(from) ev Q(to) q(w))* EOS
-node    := role qr(onset) body END
-emit    := qr(duration) scope? (CHAN concept (POS|NEG) q(w))* (ASPECT concept qr(str) q(w))*
-modulate:= qr(duration) scope? (CHAN concept qr(str) q(w))*
-propagate:= qr(duration) qr(count) qr(perContact) scope? (ASPECT concept qr(str) q(w))*
-gate    := qr(duration) (PERIODIC|SENSE) (concept|NO_SENSOR) (ABOVE|BELOW)
-           qr(threshold) qr(cooldown) qr(perFire) scope? (ASPECT concept qr(str) q(w))*
-port    := (nothing)
-scope   := SCOPE concept qr(arg_i)*
-concept := CONCEPT kind Q(bucket) (R_i (POS|NEG) qa(|anchor_i|))*   (≤ 3 anchors)
+stream    := BOS node* (ENTRY Q(idx) q(w))* (EDGE Q(from) ev Q(to) q(w))* EOS
+node      := role qr(onset) body END
+emit      := qr(duration) scope? (CHAN concept (POS|NEG) q(w))* (ASPECT concept qr(str) q(w))*
+modulate  := qr(duration) scope? (CHAN concept qr(str) q(w))*
+propagate := qr(duration) qr(count) qr(perContact) scope? (ASPECT concept qr(str) q(w))*
+gate      := qr(duration) (PERIODIC|SENSE) (concept|NO_SENSOR) (ABOVE|BELOW)
+             qr(threshold) qr(cooldown) qr(perFire) scope? (ASPECT concept qr(str) q(w))*
+port      := (nothing)
+scope     := SCOPE concept qr(arg_i)*
+concept   := CONCEPT kind Q(bucket) (R_i (POS|NEG) qa(|anchor_i|))*   (≤ 3 anchors)
 ```
 
-Piecewise-linear quantisation `qr` pins every parameter's default and both range endpoints exactly.
-Decoding is total, matches concepts by root-basis meaning (`ACCEPT_D2 = 0.25`, tie-break by bucket),
-and `decode -> encode` is a fixed point.
+**Quantisation formulas:**
+- `pinRange(r)`: let `d = rangeToUnit(r, r.default)`. Set
+  `D = d ≤ 0 ? 0 : d ≥ 1 ? 255 : clamp(round(d × 255), 1, 254)`.
+- `rangeBin(r, v)`: let `u = clamp(rangeToUnit(r, v), 0, 1)`. Returns
+  `round(u ≤ d ? (d > 0 ? (u / d) × D : 0) : D + ((u − d) / (1 − d)) × (255 − D))`.
+- `binRange(r, k)`: let `idx = clamp(round(k), 0, 255)`. If `idx === D`, returns `r.default`; else
+  `rangeFromUnit(r, idx < D ? (idx / D) × d : d + ((idx − D) / (255 − D)) × (1 − d))`.
+- `qr(r, v) = 32 + rangeBin(r, v)`; `qi(i) = 32 + clamp(floor(i), 0, 255)`;
+  `q(w) = 32 + floor(clamp(w, 0, 1) × 255 + 1e-9)` (floor guarantees quantized weight sums ≤ 1);
+  `qa(w) = 32 + round(clamp(w, 0, 1) × 255)`.
+- Channel, aspect, modifier, `ENTRY`, and `EDGE` records are emitted only when `q(w) > Q_BASE`.
+- **Concept tokens:** keep anchor components with `|a_i| ≥ 0.5 / 255`, take top `ANCHOR_TOKENS = 3`
+  by `(|a_i| desc, i asc)`, then emit in ascending `i` order.
+- **Total decoding:** only integer tokens in `[32, 287]` count as `Q` and `[288, 351]` as `R`.
+  Concepts resolve via `ConceptSpace.match(kind, target, bucket, lexicon, field, prefer)`: picks the
+  visible same-kind candidate `(ref, sign)` minimising squared anchor distance `d²`, breaking ties
+  within `1e-9` in favour of `bucket === bucket(ref) && sign === prefer`, accepting iff `d² ≤ 0.25`.
+  Decoded Spells pass through `canonicalizeSpell`, making `decode -> encode` a fixed point.
 
 ---
 
@@ -520,81 +690,115 @@ and `decode -> encode` is a fixed point.
 ### 9.1 Performing a magic
 
 `perform(magic, { locus, budget, source? })` takes an opaque initial `locus: L` and scalar `budget`:
-1. Canonicalise `magic`; refuse iff any pin disagrees with the registry hash.
-2. Clamp `E = clamp(finiteOr(budget, 0), 0, maxBudget)`; set quantum `ε = max(E × 1e-6, 1e-12)`.
+1. Canonicalise `magic`; refuse (throw) iff any `pins[id]` disagrees with `reg.hash(id)`.
+2. Clamp `E = clamp(finiteOr(budget, 0), 0, limits.maxBudget)`; set quantum
+   `ε = max(E × QUANTUM, 1e-12)` (`QUANTUM = 1e-6`).
 3. Build `BindingPlan` (§4.4).
-4. For each instance `i`, activate `entry[i] × E` at `locus` (`(1 − Σentry) × E` dissipates as
-   `entry-sink`); drain activations due at `t = 0`.
+4. For each instance `i` with `magic.entry[i] > 0`:
+   - If `instances[i].join === 'all'` AND instance `i` also has `≥ 1` incoming Magic link, register
+     `'entry'` in `incoming[i]` and deliver via `arrive(i, 'entry', ...)` so direct cast flux
+     synchronises inside the `join: 'all'` barrier alongside incoming links.
+   - Otherwise call `enterInstance(i, { locus }, E × entry[i])`.
+   - Dissipate `E × (1 − Σ entry)` as `entry-sink`.
+5. Drain activations due at `t = 0` and call `finishTick`.
 
 ### 9.2 Billing model (M2 + P3 — strictly monotone conserved)
 
 The Performer maintains exact flux conservation `budget = delivered + dissipated + held` (relative
-imbalance `< 1e-9`) with **no `extract` role** in core (recycling flux from a world is modelled by
-initiating a subsequent `perform`):
+imbalance `< 1e-9`) with **no `extract` role** in core:
 
 - **Emit & Gate aspects / Propagate modifiers (P3 — smooth budget-scaled strength):**
-  For each aspect/modifier channel `(c, w, s)` with allocated flux `alloc` over effective lifetime
-  `life = max(duration, 1)`:
-  1. Route `c` against `capabilities().aspects` (`unsupported` dissipates).
-  2. For each route `(target, rWeight, rSign)` with share `e = alloc × rWeight` and nominal
-     `s0 = clamp(s × rSign, −1, 1)`:
-     - `needed = cost(target) × |s0| × life`.
-     - `scale = needed > 0 ? min(1, e / needed) : 0`.
-     - `effStr = s0 × scale`, `value = modulationValue(decl, effStr)`, `used = needed × scale`.
-     - Unused surplus `e − used` dissipates as `unused`; `used` is delivered to `target` (immediately
-       for instant `emit`/`gate`, or linearly over `life` for continuous `emit`/`propagate`, with
-       unspent remainder dissipating as `unused` on early stop).
-  - *Property:* Closes tiny-weight exploits monotonically — doubling budget smoothly doubles
-    effective strength up to saturation `scale = 1`.
+  Let `share = Σ aspect.weight`, `eMods = flux × share`, `eBody = flux × (1 − share)`, and effective
+  lifetime `life = max(duration, INSTANT)` (`INSTANT = 1e-3`).
+  For each aspect/modifier channel `(c, w, s)` with `em = eMods × (w / Σ w)`:
+  1. Route `c` against `capabilities().aspects`; `em × (1 − efficiency)` dissipates as `unsupported`.
+  2. For each route `(target, rWeight, rSign)` with `alloc = em × rWeight` and
+     `rawStr = clamp(s × rSign, −1, 1)`:
+     - `needed = cost(target) × |rawStr| × life`.
+     - If `needed ≤ 1e-15`: `effStr = rawStr`, `used = 0`, `alloc` dissipates as `unused`.
+     - Else if `alloc ≥ needed`: `effStr = rawStr`, `used = needed`, `alloc − needed` dissipates as `unused`.
+     - Else: `effStr = rawStr × (alloc / needed)`, `used = alloc`.
+     - Record `{ concept: target, value: modifierValue(decl, effStr), strength: effStr }` and (when
+       `used > 0`) a burn `{ target, flux: used, rate: used / life, sign: effStr }`.
 
 - **Modulate fields (M2 — adapter-reported `costScale`):**
-  1. Resolve scope and route each modulation channel against `capabilities().groundings`.
-  2. Call `adapter.applyModifier({ concept, value, strength: s, locus, scope, source })`, which
-     returns `null`, a bare `handle` (`costScale = 1`), or `{ handle, costScale? }`.
-  3. Clamp `costScale = max(1e-9, finiteOr(res.costScale, 1))` (e.g. 3D volume, 2D area, affected
-     actor count in a 0D social graph, or 1 for pure time).
-  4. `rate = cost(target) × |s| × costScale`; `dur = min(duration, e / rate)`; `used = rate × dur`;
-     surplus `e − used` dissipates as `unused`. Active modifiers deliver `rate × dt` per tick and
-     are revoked at `t ≥ start + dur − 1e-9` or on cancellation.
+  1. Resolve scope and route each channel against `capabilities().groundings` (`unsupported` dissipates).
+  2. For each route `(target, rWeight, rSign)` with `e = eCh × rWeight`, `s = clamp(ch.value × rSign, −1, 1)`,
+     `baseRate = cost(target) × |s|`:
+     - If `!(baseRate > 0)` or `node.duration ≤ 1e-12`: dissipate `e` as `unused` without calling adapter.
+     - If `processes ≥ limits.maxProcesses`: dissipate `e` as `limit:processes`.
+     - Call `adapter.applyModifier({ concept: target, value: modifierValue(decl, s), strength: s, locus, scope?, source })`.
+     - Accept a finite numeric `handle` (bare or `{ handle, costScale? }`); if `null`/invalid,
+       dissipate `e` as `unabsorbed`.
+     - Set `costScale = (typeof res.costScale === 'number' && isFinite(res.costScale) && res.costScale > 0) ? res.costScale : 1`.
+     - `rate = baseRate × costScale`; `dur = min(node.duration, e / rate)`; `used = rate × dur`;
+       surplus `e − used` dissipates as `unused` (if `dur ≤ 1e-12 || used ≤ 0`, revoke immediately
+       and dissipate `used` as `unused`).
+     - Active modifiers move via `adapter.moveModifier?.(handle, locus)` each tick when attached to a
+       live carrier, deliver `min(flux, rate × dt)` per tick, and revoke at `t ≥ endAt − 1e-9`,
+       `flux ≤ ε × 1e-6`, host death (`host-ended`), or cancellation.
 
 ### 9.3 Node execution
 
-- **`emit`:** resolves scope, P3 aspects, and signal channels. Instant (`duration ≤ 1e-3`) delivers
-  immediately; continuous creates an emitter passing `progress ∈ [0, 1]` and `elapsed` each tick,
-  accounting `min(e, absorbed × cost)` as delivered and the remainder as `unabsorbed`.
-- **`modulate`:** applies reversible field modulations under M2 billing (§9.2).
-- **`propagate`:** dissipates `PROPAGATE_OVERHEAD` (2%) as `launch`; splits payload across
-  continuous `count` instances; offers each to `adapter.launchCarrier` with resolved `scope` and
-  P3 `modifiers`. Tracks via `trackCarrier` each tick:
-  - `start` outgoing edges run in the live carrier locus;
-  - `contact` edges hold reserve `R`, firing `min(left, perContact × R)` at each contact locus
-    (remainder dissipates as `contact-unused` on end);
-  - `end` edges fire when the carrier ends (`contact` or `expire`);
-  - `expire` edges fire only on timeout (`expire-missed` on contact stop).
-  Always calls `releaseCarrier` on termination.
-- **`gate`:** recharges at `1 / cooldown` (starting ready at `1`). `periodic` has `s = 1`; `sense`
-  queries `adapter.sense` across the resolved sense route and applies `senseStrength` (25% smooth
-  band). Each fire spends `min(remaining, amount × perFire × e₀)`, evolves its locus via optional
-  `adapter.evolveLocus(locus, aspects, t − start)`, and dispatches outgoing `start` edges.
-- **`port` & Magic joins:** dispatches flux along outgoing `Magic.links` (`relay-sink` for unused
-  weight). Target instances with `join: 'each'` activate immediately; `join: 'all'` pools flux per
-  incoming link key, smoothly fading after `window` via `joinFactor(age, window)` (`join-late` /
-  `join-timeout`), and fires once all incoming links have arrived at
-  `adapter.mergeLoci(entries)` (default: last arrival's locus).
+Every activation checks `flux < ε` (`quantum`) then `hostDead(src)` (`host-ended`, e.g. a delayed
+`start`-edge leaf whose host carrier died before `onset`):
 
-### 9.4 Ticks, limits, cancellation, events and view
+- **`emit`:** instant iff `duration ≤ INSTANT` (skips `maxProcesses`). Resolves P3 aspects and
+  signal channels (`channel-sink` for `1 − Σ w`). If no signal channel routed (`routed === 0`),
+  dissipates aspect burns as `unused` (both instant and continuous). Instant flushes burns and calls
+  `deliver(..., progress = 0, elapsed = 0)`; continuous creates an emitter stepping `min(remaining, rate × dt)`
+  per tick (`host-ended` if host carrier dies; remaining `≤ ε × 1e-6` dissipates as `quantum` and
+  flushes burns). `deliver` accounts `min(e, absorbed × cost)` delivered and `e − ea` as `unabsorbed`.
+- **`modulate`:** M2 reversible modifier (§9.2).
+- **`propagate`:** if adapter omits `launchCarrier`, dissipates as `unsupported`. Otherwise
+  dissipates `PROPAGATE_OVERHEAD` (2%) as `launch`, splits remaining payload across `floor(count + 1e-9)`
+  full carriers (`w = 1`) plus an optional fractional carrier (`frac > 1e-6`), enforces `maxCarriers`
+  (`limit:carriers`), calls `launchCarrier` with resolved scope and P3 modifiers (`unabsorbed` if
+  `null`), and attaches outgoing edges:
+  - `start`: scheduled with live carrier source `{ carrier: c }` (tracks carrier across ticks and
+    across `join: 'each'` Magic `port` relays; terminates with `host-ended` when carrier ends);
+  - `contact`: holds reserve `R`, firing `min(left, perContact × R)` at each contact locus
+    (`contact-unused` for unspent reserve on end);
+  - `end`: fires when carrier ends (`contact` or `expire`);
+  - `expire`: fires only on timeout (`expire-missed` on contact stop).
+  When `trackCarrier` reports `contacts` AND `stopped: true` on the same tick, the Performer drains
+  contact-triggered activations **before** ending the carrier and queuing `end` edges (`contact < end`
+  causal ordering, so contact checks observe target state before sibling `end` bursts alter it).
+  `updateCarriers` snapshots `carriers.length` before looping so child carriers spawned during
+  `contact` drain are not tracked on their birth tick. Always calls `releaseCarrier` on end/abort.
+- **`gate`:** instant iff `duration ≤ INSTANT` (skips `maxProcesses`, evaluates `triggerStrength`
+  once immediately at activation, fires if `s × spent > 1e-9`, dissipates unspent body as
+  `react-expired`, and flushes burns). Continuous gates recharge `avail = ready + (now − lastT) / cooldown`
+  (starting at `ready = 1`), evaluate on `avail >= 1 − 1e-9 || final`, spend
+  `spent = min(1, max(0, avail − (1 − s)))`, clamp `ready = clamp(avail − spent, 0, 1)`, fire
+  `e = min(remaining, s × spent × perFire × e₀)`, evolve locus via optional
+  `adapter.evolveLocus(locus, aspects, t − born)`, and schedule outgoing `start` edges (`sink` for
+  `1 − Σ edge.weight`).
+- **`port` & Magic joins:** dispatches flux along outgoing `Magic.links` (`relay-sink` for
+  `1 − Σ link.weight`), preserving live carrier source `p.src` through `join: 'each'` arrivals.
+  `join: 'all'` pools flux per incoming key (`"inst:port"` or `"entry"`), fading after `window` via
+  `joinFactor(age, window)` (`join-late` / `join-timeout` when `scale ≤ 1e-12`), and fires once all
+  keys in `incoming[j]` arrive at `adapter.mergeLoci(entries)` (default: last arrival's locus),
+  clearing the barrier so multi-wave arrivals can re-trigger it.
 
-- `tick(dt)` clamps `dt ∈ [0, 1]` and runs: advance `t` → drain activations → track carriers →
-  drain → update emitters → update modifiers → update gates → drain → fade joins → `maxDuration`
-  abort check.
-- Safety limits (`DEFAULT_LIMITS`): `maxBudget = 1e7`, `maxCarriers = 256`,
+### 9.4 Ticks, limits, cancellation, dissipation reasons and events
+
+- **`tick(dt)`:** clamps `dt = clamp(finiteOr(dt, 0), 0, 1)` and per active run executes:
+  `t += dt` → `drain` → `updateCarriers` → `drain` → `updateEmitters` → `updateModifiers` →
+  `updateGates` → `drain` → `joinTimeouts` → if `t ≥ limits.maxDuration && !isIdle()` abort
+  (`max-duration`), else `finishTick`.
+- **Safety limits (`DEFAULT_LIMITS`):** `maxBudget = 1e7`, `maxCarriers = 256`,
   `maxActivationsPerTick = 2048`, `maxDeliveriesPerTick = 4096`, `maxProcesses = 1024`,
-  `maxDuration = 120`. Reaching any limit dissipates excess flux without throwing.
-- `cancel(run)` revokes all modifiers, releases all carriers without firing end edges, and
-  dissipates all held flux as `cancelled`.
-- Events (`PerformerEvent<L>`) identify `{ instance, node }` and carry opaque `locus: L`.
-  `run.view()` returns read-only snapshots of live carriers, emitters, modifiers, gates, and joins
-  with opaque `locus: L`.
+  `maxDuration = 120`. Hosts may tighten limits (`min(v, DEFAULT_LIMITS[k])`), never loosen them.
+- **`cancel(run)`:** revokes all active modifiers, releases all carriers without firing `end` edges,
+  dissipates all held flux as `cancelled`, emits `'cancel'` then `'done'`.
+- **Dissipation reasons:** `entry-sink`, `spell-entry-sink`, `empty-spell`, `channel-sink`, `sink`,
+  `relay-sink`, `unsupported`, `unabsorbed`, `unused`, `quantum`, `launch`, `contact-unused`,
+  `expire-missed`, `host-ended`, `react-expired`, `join-late`, `join-timeout`, `limit:activations`,
+  `limit:deliveries`, `limit:processes`, `limit:carriers`, `max-duration`, `cancelled`.
+- **Events (`PerformerEvent<L>`):** `{ run, t, type, instance?, node?, id?, role?, locus?, flux?, from?, detail? }`
+  with `type ∈ {'activate', 'fire', 'carrier-spawn', 'carrier-contact', 'carrier-end', 'modifier-apply', 'modifier-revoke', 'arrive', 'join', 'join-timeout', 'done', 'cancel'}`.
+- **Stats (`RunStats`):** `{ activations, deliveries, fires, carriersSpawned, maxCarriersAlive, modifiersApplied, modifiersRevoked, adapterErrors, limitHits }`.
 
 ---
 
@@ -612,6 +816,7 @@ interface Adapter<L = unknown> {
   deliver(d: Delivery<L>): { absorbed: number };
   sense(q: SenseQuery<L>): number;
   applyModifier?(m: ModifierApplication<L>): ModifierHandle | { handle: ModifierHandle; costScale?: number } | null;
+  moveModifier?(handle: ModifierHandle, locus: L): void;
   revokeModifier?(handle: ModifierHandle): void;
   launchCarrier?(l: CarrierLaunch<L>): CarrierHandle | null;
   trackCarrier?(handle: CarrierHandle): CarrierState<L> | null;
@@ -621,10 +826,19 @@ interface Adapter<L = unknown> {
 }
 ```
 
-Adapters MUST be synchronous and MUST NOT call back into the Performer. `checkAdapter(reg, adapter,
-sampleLocus)` validates capabilities, delivery receipts for `0`, `±1`, `1000`, finite sensing,
-modifier apply/revoke (including positive finite `costScale`), carrier launch/track/release
-triplets, and `mergeLoci` / `evolveLocus` behaviour.
+Where:
+- `ResolvedAspect = { concept, value, strength }`
+- `Delivery<L> = { concept, amount, locus, scope?, aspects, progress, elapsed, source? }`
+- `SenseQuery<L> = { concept, locus, scope?, aspects, elapsed, source? }`
+- `ModifierApplication<L> = { concept, value, strength, locus, scope?, source? }`
+- `CarrierLaunch<L> = { locus, index, count, scope?, modifiers, source? }`
+- `CarrierState<L> = { locus, contacts: Array<{ locus, detail? }>, stopped }`
+
+Adapters MUST be synchronous and MUST NOT call back into the Performer.
+`checkAdapter(adapter, reg, probe)` (where `probe = { locus, scope? }`) validates capabilities
+(including `fidelity ∈ {'native', 'approx'}`), delivery receipts for `0`, `±1`, `1000`, finite
+sensing, modifier apply/move/revoke using `modifierValue(decl, 0.5)` (including finite handles and
+positive finite `costScale`), carrier launch/track/release triplets, `evolveLocus`, and `mergeLoci`.
 
 ---
 
@@ -632,7 +846,8 @@ triplets, and `mergeLoci` / `evolveLocus` behaviour.
 
 | Constant | Value |
 |---|---|
-| `SPELL_NODES` / `CHANNELS` / `ASPECTS` / `SCOPE_PARAMS` | 8 / 3 / 6 / 6 |
+| `SPELL_DRIVERS` / `SPELL_LEAVES` / `SPELL_NODES` | 1 / 4 / 5 |
+| `CHANNELS` / `ASPECTS` / `SCOPE_PARAMS` | 3 / 6 / 6 |
 | Magic: `defs`, `instances`, `links`, depth, fan-in/out | unbounded |
 | `GATE_MARGIN`; encoder `CONF`, `SIGN`, `NEG`, `EDGE_NEG` | 0.5; 3, 4, −30, −15 |
 | `CONCEPT_TEMPERATURE` / `CONCEPT_KERNEL` | 0.04 / 2e-4 |
@@ -640,24 +855,45 @@ triplets, and `mergeLoci` / `evolveLocus` behaviour.
 | Stretched-logit `EDGE`; `ACCEPT_D2`; `ANCHOR_TOKENS` | 0.01; 0.25; 3 |
 | `PROPAGATE_OVERHEAD` / `QUANTUM` / `PRUNE_EPS` / `INSTANT` | 0.02 / 1e-6 / 1e-6 / 1e-3 |
 | `JOIN_FADE` / `JOIN_FADE_MIN` / `SENSE_BAND` | 2 / 0.25 / 0.25 |
-| Macro parameters / nesting | 8 / 8 |
+| Macro `MAX_PARAMS` / `MAX_NESTING` | 8 / 8 |
+| Token vocab `Q_BASE` / `Q_BINS` / `R_BASE` / `MAX_ROOT` / `VOCAB_SIZE` | 32 / 256 / 288 / 64 / 352 |
 
 ## Appendix B — The reference adapter (`kits/reference.ts`)
 
 `ReferenceAdapter` implements `Adapter<SpatialLocus>` in 3D (`gravity = (0, 0, −9.81)`) using
-`kits/spatial.ts`:
-- Groundings: `ogmr.physical:{heat, kinetic, cohesion, gravity}`; senses `kinetic`, `liquid`;
-  scopes `sphere`, `cone`, `ballistic`; aspects `ALL_SPATIAL_ASPECTS`.
-- `deliver` absorbs `|amount| × absorb[concept]` (`heat` defaults to `0.5`, others `1`).
-- `applyModifier` returns `{ handle, costScale }` where `costScale` is the 3D region volume
-  (or `1` when `costScaleMode: 'unit'`).
-- Scenarios run from `makeSpatialLocus([0, 0, 1], [1, 0, 0], [0, 0, 1])` stepping world and
-  Performer at `dt = 1/30`.
+`kits/spatial.ts` for the `performer.json` conformance vectors:
+
+- **Capabilities:** groundings `ogmr.physical:{heat, kinetic, cohesion, gravity}` (`native`); senses
+  `kinetic`, `liquid`; scopes `sphere`, `cone`, `ballistic`; aspects `growth`, `sweep`,
+  `dir-radial`, `dir-forward`, `dir-vortex`.
+- **Region & delivery:** `resolveSpatialRegion` computes `grownR = growth !== 1 && progress > 0 ? radius × growth^clamp(progress, 0, 1) : radius`
+  and rotates `forward` around `normal` by `sweep × elapsed`. `deliver` absorbs
+  `|amount| × absorb[concept]` (`heat` defaults to `0.5`, others `1`).
+- **Sensing:** if `locus.subject` is a numeric body id present in `subjectSensed`, returns
+  `subjectSensed[subject]`, else `opts.sensed` (default `0`).
+- **M2 modifier costScale:** `spatialCostScale(r, 3) = (4/3) π r³ × max((1 − coneCos) / 2, 1e-3)`
+  (or `1` when `costScaleMode === 'unit'`).
+- **Carriers (`ReferenceCarriers`):**
+  - Launch direction: rotate `forward` by `yaw` around `normal`, then tilt by `pitch` toward
+    `upAxis = norm(rejectFrom(normal, f))`. When `spread ≥ 1e-9` and `c = max(count, 1)`, 3D
+    Fibonacci cone uses `z = 1 − ((index + 0.5) / c) × (1 − cos(spread))`, `φ = index × π(3 − √5)`,
+    blended linearly by `fan` with the level arc `(1 − t) × spread × ((2·index + 1)/c − 1) + t × (2π·index/c)`
+    (`t = spread / π`). Velocity is `dir × speed`; default `bodyRadius = 0.1`.
+  - Step `dt > 0`: semi-implicit Euler `v1 = v + g·dt`, `p1 = p + v1·dt`. Swept-sphere `probe(p, p1, r)`
+    checks earliest `t ∈ [0, 1]` against:
+    1. vertical wall at `x = wallX − r` (default `wallX = 10`, hit point `[c_x + r, c_y, c_z]`, normal `[−1, 0, 0]`, `kind: 'surface'`);
+    2. ground plane at `z = r` (hit point `[c_x, c_y, c_z − r]`, normal `[0, 0, 1]`, `kind: 'surface'`);
+    3. spherical bodies `(id, center, radius)` not in `ignore` (quadratic ray-sphere with `R = b.radius + r`,
+       skipping `C ≤ 0`, hit point `c − n·r`, `kind: 'body'`).
+    On hit, records contact at `hit.point` (with `subject: hit.id` for bodies) and sets `stopped = true`.
+- **Vector stepping loop:** scenarios cast from `makeSpatialLocus([0, 0, 1], [1, 0, 0], [0, 0, 1], 3)`
+  with default `budget = 1000`, then loop while `!run.done && ticks < 750`: call `ad.step(1/30)`
+  followed by `performer.tick(1/30)`.
 
 ## Appendix C — Companion lexicons & kits
 
 - `lexicons/physical.ts` (`ogmr.physical`), `lexicons/social.ts` (`ogmr.social`), and
   `lexicons/occult.ts` (`ogmr.occult` + cross-family bridges) are optional companion lexicons.
-- `kits/spatial.ts`, `kits/physical-carriers.ts`, `kits/physical-shapes.ts`, and `kits/reference.ts`
-  are optional world helper kits decoupled from `src/`.
+- `kits/vec.ts`, `kits/spatial.ts`, `kits/physical-carriers.ts`, `kits/physical-shapes.ts`, and
+  `kits/reference.ts` are optional world helper kits decoupled from `src/`.
 - JSON Schemas live in `spec/schemas/`; conformance vectors live in `spec/vectors/` (`npm run vectors`).

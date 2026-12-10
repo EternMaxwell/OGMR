@@ -10,7 +10,7 @@ import type {
   ModifierResult, Receipt, ResolvedAspect, SenseQuery, WorldCapabilities,
 } from '../../src/performer/port.ts';
 import { clamp } from '../../src/util/math.ts';
-import { norm, sub, type Vec3 } from '../../src/util/vec.ts';
+import { norm, sub, type Vec3 } from '../../kits/vec.ts';
 import { TILE, type Entity, type RpgWorld } from './world.ts';
 
 const F = (n: string): string => `demo.frostfire:${n}`;

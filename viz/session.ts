@@ -11,13 +11,14 @@
 import type { ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import type { DomainKind } from '../harness/types.ts';
+import { canonicalizeMagic } from '../src/format/canonical.ts';
 import { pin } from '../src/format/compose.ts';
 import type { LexiconRegistry } from '../src/format/lexicon.ts';
 import { projectMagic } from '../src/format/magic.ts';
 import type { Magic, ScopeUse } from '../src/format/types.ts';
 import { Performer, type MagicRun, type PerformerEvent } from '../src/performer/performer.ts';
 import { clamp } from '../src/util/math.ts';
-import { norm, type Vec3 } from '../src/util/vec.ts';
+import { norm, type Vec3 } from '../kits/vec.ts';
 import { makeSpatialLocus, type SpatialLocus } from '../kits/spatial.ts';
 import type { KinematicWorld } from '../worlds/kinematic/world.ts';
 import type { OccultWorld } from '../worlds/occult/world.ts';
@@ -125,6 +126,10 @@ function topConceptOfNode(m: Magic, instance: number, nodeIdx: number): string |
   return undefined;
 }
 
+const IMPORTANT_EVENTS = new Set([
+  'activate', 'carrier-spawn', 'carrier-contact', 'carrier-end', 'fire', 'modifier-apply', 'modifier-revoke', 'join', 'done', 'cancel',
+]);
+
 export class LiveSession {
   readonly id: string;
   private readonly reg: LexiconRegistry;
@@ -156,7 +161,12 @@ export class LiveSession {
   private events: LiveEventLog[] = [];
   private subscribers = new Set<ServerResponse>();
   private runById = new Map<number, ActiveRunEntry>();
+  private pendingMagic: Magic | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+
+  get subscriberCount(): number {
+    return this.subscribers.size;
+  }
 
   constructor(id: string, reg: LexiconRegistry, worldId = 'rpg') {
     this.id = id;
@@ -208,25 +218,26 @@ export class LiveSession {
 
   private onPerformerEvent(ev: PerformerEvent<unknown>): void {
     const entry = this.runById.get(ev.run);
+    const magic = entry?.magic ?? this.pendingMagic;
     const coords = this.look.nodeCoords?.();
     const pt = locusPoint(ev.locus, coords);
 
-    if (entry && ev.instance !== undefined && ev.node !== undefined) {
-      const inst = entry.magic.instances[ev.instance];
+    if (magic && ev.instance !== undefined && ev.node !== undefined) {
+      const inst = magic.instances[ev.instance];
       const defIdx = inst?.spell ?? 0;
       const key = `${ev.instance}:${ev.node}`;
       const defKey = `${defIdx}:${ev.node}`;
       this.pulses.set(key, { defKey, kind: ev.type, at: this.t });
-    } else if (entry && ev.instance !== undefined) {
-      const inst = entry.magic.instances[ev.instance];
+    } else if (magic && ev.instance !== undefined) {
+      const inst = magic.instances[ev.instance];
       const defIdx = inst?.spell ?? 0;
       this.pulses.set(`i:${ev.instance}`, { defKey: `d:${defIdx}`, kind: ev.type, at: this.t });
     }
 
-    if (pt.pos && entry) {
+    if (pt.pos && magic) {
       if (ev.type === 'activate' && ev.role === 'emit' && ev.instance !== undefined && ev.node !== undefined) {
-        const inst = entry.magic.instances[ev.instance];
-        const n = inst ? entry.magic.defs[inst.spell]?.nodes[ev.node] : undefined;
+        const inst = magic.instances[ev.instance];
+        const n = inst ? magic.defs[inst.spell]?.nodes[ev.node] : undefined;
         const r = n && 'scope' in n && typeof n.scope?.args?.radius === 'number' ? n.scope.args.radius : 1.2;
         const ch0 = n?.role === 'emit' ? n.channels[0] : undefined;
         this.ripples.push({
@@ -248,8 +259,7 @@ export class LiveSession {
       }
     }
 
-    const important = new Set(['activate', 'carrier-spawn', 'carrier-contact', 'carrier-end', 'fire', 'modifier-apply', 'modifier-revoke', 'join', 'done', 'cancel']);
-    if (important.has(ev.type)) {
+    if (IMPORTANT_EVENTS.has(ev.type)) {
       const detail =
         ev.type === 'activate' ? `${ev.role ?? ''} (${(ev.flux ?? 0).toFixed(0)} flux)`
         : ev.type === 'carrier-contact' ? `hit ${ev.detail ?? 'target'}${pt.actorId ? ` @${pt.actorId}` : ''}`
@@ -301,25 +311,27 @@ export class LiveSession {
     if (this.subscribers.size === 0) this.stopLoop();
   }
 
-  private sendPacket(res: ServerResponse, frame: LiveFramePacket): void {
-    if (res.writableEnded) {
+  private safeWrite(res: ServerResponse, payload: string): void {
+    if (res.writableEnded || res.destroyed) {
       this.subscribers.delete(res);
       return;
     }
-    res.write(`data: ${JSON.stringify(frame)}\n\n`);
+    try {
+      res.write(payload);
+    } catch {
+      this.subscribers.delete(res);
+    }
+  }
+
+  private sendPacket(res: ServerResponse, frame: LiveFramePacket): void {
+    this.safeWrite(res, `data: ${JSON.stringify(frame)}\n\n`);
   }
 
   broadcast(): void {
     if (this.subscribers.size === 0) return;
     const frame = this.buildFrame();
     const payload = `data: ${JSON.stringify(frame)}\n\n`;
-    for (const res of [...this.subscribers]) {
-      if (res.writableEnded) {
-        this.subscribers.delete(res);
-      } else {
-        res.write(payload);
-      }
-    }
+    for (const res of [...this.subscribers]) this.safeWrite(res, payload);
   }
 
   private stepInternal(dt: number): void {
@@ -412,12 +424,20 @@ export class LiveSession {
         }
       }
 
-      // Pre-register entry before perform() so t=0 activations see runById!
-      const run = this.performer.perform(pinned, { locus, budget, ...(source !== undefined ? { source } : {}) });
+      // Provide canonical magic before perform() so t=0 activations generate ripples & Blueprint pulses!
+      const canon = canonicalizeMagic(pinned, this.reg);
+      let run: MagicRun<unknown>;
+      this.pendingMagic = canon;
+      try {
+        run = this.performer.perform(canon, { locus, budget, ...(source !== undefined ? { source } : {}) });
+      } finally {
+        this.pendingMagic = null;
+      }
       const entry: ActiveRunEntry = { run, magic: run.magic, startedAt: this.t };
       this.runs.push(entry);
       this.runById.set(run.id, entry);
       this.totalCasts++;
+      this.maxImbalance = Math.max(this.maxImbalance, run.maxImbalance);
 
       // Pulse entry instances immediately so Blueprint lights up even for instant emits
       run.magic.instances.forEach((inst, i) => {
@@ -701,22 +721,36 @@ export class SessionManager {
   private readonly reg: LexiconRegistry;
   private readonly sessions = new Map<string, LiveSession>();
   private readonly gcTimer: ReturnType<typeof setInterval>;
+  private readonly maxSessions = 32;
 
   constructor(reg: LexiconRegistry) {
     this.reg = reg;
     this.gcTimer = setInterval(() => {
       const now = Date.now();
       for (const [id, s] of [...this.sessions.entries()]) {
-        if (now - s.lastTouched > 10 * 60 * 1000) {
+        // Never GC an actively subscribed session; quickly reclaim disconnected ones (90s TTL).
+        if (s.subscriberCount > 0) continue;
+        if (now - s.lastTouched > 90_000) {
           s.dispose();
           this.sessions.delete(id);
         }
       }
-    }, 60_000);
+    }, 30_000);
     this.gcTimer.unref?.();
   }
 
   create(worldId = 'rpg'): LiveSession {
+    if (this.sessions.size >= this.maxSessions) {
+      let oldest: [string, LiveSession] | null = null;
+      for (const entry of this.sessions.entries()) {
+        if (entry[1].subscriberCount === 0 && (!oldest || entry[1].lastTouched < oldest[1].lastTouched)) oldest = entry;
+      }
+      const victim = oldest ?? this.sessions.entries().next().value;
+      if (victim) {
+        victim[1].dispose();
+        this.sessions.delete(victim[0]);
+      }
+    }
     const id = randomBytes(6).toString('hex');
     const s = new LiveSession(id, this.reg, worldId);
     this.sessions.set(id, s);

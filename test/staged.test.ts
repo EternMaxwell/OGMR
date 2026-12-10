@@ -9,7 +9,7 @@ import { ConceptSpace } from '../src/format/codec/descriptor.ts';
 import { TokenCodec } from '../src/format/codec/tokens.ts';
 import type { Magic, PropagateNode } from '../src/format/types.ts';
 import { Performer, type MagicRun, type PerformerEvent } from '../src/performer/performer.ts';
-import type { Vec3 } from '../src/util/vec.ts';
+import type { Vec3 } from '../kits/vec.ts';
 import { GALLERY } from '../examples/gallery.ts';
 import { compileWand } from '../examples/wand/compiler.ts';
 import { WANDS } from '../examples/wand/wands.ts';

@@ -9,7 +9,7 @@ import type {
   Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, ModifierApplication,
   ModifierResult, Receipt, ResolvedAspect, SenseQuery, WorldCapabilities,
 } from '../../src/performer/port.ts';
-import { norm, sub, type Vec3 } from '../../src/util/vec.ts';
+import { norm, sub, type Vec3 } from '../../kits/vec.ts';
 import { AIR, CAPACITY, CELL, MASS, SAND, STEAM, STONE, WATER, type SandWorld } from './world.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
@@ -52,10 +52,11 @@ export class SandAdapter implements Adapter<SpatialLocus> {
   private cells(r: SpatialRegion, falloff: number, accept: (m: number) => boolean): Array<{ i: number; x: number; y: number; w: number }> {
     const out: Array<{ i: number; x: number; y: number; w: number }> = [];
     const c = r.center;
-    const x0 = Math.max(0, Math.floor((c[0] - r.radius) / CELL));
-    const x1 = Math.min(this.world.w - 1, Math.floor((c[0] + r.radius) / CELL));
-    const y0 = Math.max(0, Math.floor((c[1] - r.radius) / CELL));
-    const y1 = Math.min(this.world.h - 1, Math.floor((c[1] + r.radius) / CELL));
+    const reach = r.radius + (r.shape?.concept === 'ogmr.physical:shell' ? (r.shape.args.width ?? 1) / 2 : 0);
+    const x0 = Math.max(0, Math.floor((c[0] - reach) / CELL));
+    const x1 = Math.min(this.world.w - 1, Math.floor((c[0] + reach) / CELL));
+    const y0 = Math.max(0, Math.floor((c[1] - reach) / CELL));
+    const y1 = Math.min(this.world.h - 1, Math.floor((c[1] + reach) / CELL));
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const i = this.world.idx(x, y);
@@ -157,11 +158,11 @@ export class SandAdapter implements Adapter<SpatialLocus> {
       const cx = Math.floor((x + back[0] * -radius) / CELL);
       const cy = Math.floor((y + back[1] * -radius) / CELL);
       if (!this.world.inside(cx, cy)) {
-        if (cy < 0) return { point: [x, y, 0], normal: [0, 1, 0], t };
+        if (cy < 0) return { point: [x, y, 0], normal: [0, 1, 0], t, kind: 'surface' };
         continue;
       }
       const m = this.world.mat[this.world.idx(cx, cy)]!;
-      if (m !== AIR && m !== STEAM) return { point: [x, y, 0], normal: back, t };
+      if (m !== AIR && m !== STEAM) return { point: [x, y, 0], normal: back, t, kind: 'surface' };
     }
     return null;
   }

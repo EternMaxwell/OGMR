@@ -3,6 +3,7 @@
  * Preserves first-argument instance indices, shares definitions in `Magic.defs`, and returns
  * projected, pinned Magic (keeping open ports for further wiring).
  */
+import { clamp, finiteOr } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
 import { defLexicon, portsOf, projectMagic, usedLexicons, type LexiconView } from './magic.ts';
 import { FORMAT } from './spec.ts';
@@ -54,10 +55,13 @@ function shifted(
   };
 }
 
-/** Both Magics cast side by side, splitting budget alpha : (1 - alpha). */
-export function superpose(a: Magic, b: Magic, alpha: number, reg: LexiconRegistry): Magic {
-  const A = projectMagic(a, reg);
-  const B = projectMagic(b, reg);
+function combineMagics(
+  A: Magic,
+  B: Magic,
+  reg: LexiconRegistry,
+  entry: number[],
+  extraLinks: readonly Link[],
+): Magic {
   const head = shifted(A, 0, 0);
   const tail = shifted(B, A.defs.length, A.instances.length);
   return pin(
@@ -68,8 +72,8 @@ export function superpose(a: Magic, b: Magic, alpha: number, reg: LexiconRegistr
         pins: pinsOf(A, B),
         defs: [...head.defs, ...tail.defs],
         instances: [...head.instances, ...tail.instances],
-        entry: [...A.entry.map((e) => e * alpha), ...B.entry.map((e) => e * (1 - alpha))],
-        links: [...head.links, ...tail.links],
+        entry,
+        links: [...head.links, ...tail.links, ...extraLinks],
       },
       reg,
     ),
@@ -77,32 +81,30 @@ export function superpose(a: Magic, b: Magic, alpha: number, reg: LexiconRegistr
   );
 }
 
+/** Both Magics cast side by side, splitting budget alpha : (1 - alpha). */
+export function superpose(a: Magic, b: Magic, alpha: number, reg: LexiconRegistry): Magic {
+  const A = projectMagic(a, reg);
+  const B = projectMagic(b, reg);
+  const t = clamp(finiteOr(alpha, 0.5), 0, 1);
+  return combineMagics(A, B, reg, [...A.entry.map((e) => e * t), ...B.entry.map((e) => e * (1 - t))], []);
+}
+
 /** Wire Magic `b` onto an open port of instance `from.instance` of Magic `a`. */
 export function attach(a: Magic, from: { instance: number; port: number }, b: Magic, reg: LexiconRegistry, weight = 1): Magic {
   const A = projectMagic(a, reg);
+  if (!Number.isInteger(from.instance) || from.instance < 0 || from.instance >= A.instances.length) {
+    throw new RangeError(`attach: there is no instance ${from.instance}`);
+  }
+  const def = A.defs[A.instances[from.instance]!.spell]!;
+  if (!portsOf(def).some((p) => p.port === from.port)) {
+    throw new RangeError(`attach: instance ${from.instance} has no port ${from.port}`);
+  }
   const B = projectMagic(b, reg);
-  const defShift = A.defs.length;
   const instShift = A.instances.length;
-  const head = shifted(A, 0, 0);
-  const tail = shifted(B, defShift, instShift);
   const feeds = B.entry
     .map((e, i): Link => ({ from, to: i + instShift, weight: weight * e }))
     .filter((l) => l.weight > 0);
-  return pin(
-    projectMagic(
-      {
-        format: FORMAT,
-        lexicon: A.lexicon,
-        pins: pinsOf(A, B),
-        defs: [...head.defs, ...tail.defs],
-        instances: [...head.instances, ...tail.instances],
-        entry: [...A.entry, ...B.instances.map(() => 0)],
-        links: [...head.links, ...tail.links, ...feeds],
-      },
-      reg,
-    ),
-    reg,
-  );
+  return combineMagics(A, B, reg, [...A.entry, ...B.instances.map(() => 0)], feeds);
 }
 
 /** Add one forward link from `(from.instance, from.port)` to later instance `to`. */

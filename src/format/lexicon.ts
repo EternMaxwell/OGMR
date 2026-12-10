@@ -53,15 +53,37 @@ const CONCEPT_KEYS: Record<Kind, Set<string>> = {
 const RANGE_KEYS = new Set(['min', 'max', 'default', 'log', 'doc']);
 
 export const qualify = (lexId: string, ref: string): ConceptRef => (ref.includes(':') ? ref : `${lexId}:${ref}`);
-export const refLexicon = (ref: ConceptRef): string => ref.slice(0, ref.lastIndexOf(':'));
-
-/** Kinds a flux relation may point to: always same kind (signals -> signals, modulations -> modulations). */
-export function kindCompatible(from: Kind, to: Kind): boolean {
-  return from === to;
-}
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+
+function validateDegradeTargets(
+  list: readonly unknown[],
+  at: string,
+  srcKind: Kind,
+  targetLexId: string,
+  resolveKind: (ref: ConceptRef) => Kind | undefined,
+  errs: string[],
+  label: string,
+  sumNote: string,
+): void {
+  let sum = 0;
+  for (const d of list) {
+    if (!isObj(d) || typeof d.to !== 'string' || !finite(d.weight)) {
+      errs.push(`${at}: ${label} must be {to, weight, sign?}`);
+      continue;
+    }
+    for (const k of Object.keys(d)) if (k !== 'to' && k !== 'weight' && k !== 'sign') errs.push(`${at}: unknown ${label} field '${k}'`);
+    if (d.weight < 0 || d.weight > 1) errs.push(`${at}: weight ${d.weight} outside [0,1]`);
+    if (d.sign !== undefined && d.sign !== 1 && d.sign !== -1) errs.push(`${at}: sign must be 1 or -1`);
+    sum += d.weight;
+    const dst = qualify(targetLexId, d.to);
+    const dk = resolveKind(dst);
+    if (!dk) errs.push(`${at}: target '${dst}' is not visible from '${targetLexId}'`);
+    else if (dk !== srcKind) errs.push(`${at}: target '${dst}' (${dk}) incompatible with ${srcKind}`);
+  }
+  if (sum > 1 + 1e-9) errs.push(`${at}: weights sum to ${sum} > 1 (${sumNote})`);
+}
 
 function validateRange(r: unknown, at: string, errs: string[]): void {
   if (!isObj(r)) {
@@ -85,12 +107,18 @@ export class LexiconRegistry {
   private readonly macroMap = new Map<string, MacroInfo>();
   private readonly rangeCache = new Map<string, Record<LexiconRangeKey, Range>>();
   private readonly scopeParamCache = new Map<ConceptRef, Array<[string, Range]>>();
+  private readonly refinesCache = new Map<ConceptRef, ReadonlyArray<{ ref: ConceptRef; sign: 1 | -1 }>>();
 
   /** Validate and register a lexicon. All refs are stored fully qualified. Throws LexiconError. */
   add(input: Lexicon): this {
     const errors = validateLexicon(input, this);
     if (errors.length) throw new LexiconError(`invalid lexicon '${String((input as { id?: unknown }).id)}'`, errors);
-    const lex = normalizeLexicon(input);
+    this.registerNormalized(normalizeLexicon(input));
+    return this;
+  }
+
+  /** @internal Insert an already-validated normalized lexicon. */
+  registerNormalized(lex: Lexicon): void {
     this.lexicons.set(lex.id, lex);
     this.hashes.set(lex.id, contentHash(lex));
     this.rangeCache.delete(lex.id);
@@ -98,6 +126,7 @@ export class LexiconRegistry {
       const ref = `${lex.id}:${c.name}`;
       this.concepts.set(ref, { ref, lexicon: lex.id, decl: c });
       this.scopeParamCache.delete(ref);
+      this.refinesCache.delete(ref);
     }
     for (const m of lex.macros ?? []) {
       const ref = `${lex.id}:${m.name}`;
@@ -108,20 +137,22 @@ export class LexiconRegistry {
         nodes: templateNodes(m.body, (r) => this.macroMap.get(r)?.nodes, lex.id),
       });
     }
-    const late = checkMacroDefaults(this, lex.id);
-    if (late.length) {
-      this.lexicons.delete(lex.id);
-      this.hashes.delete(lex.id);
-      this.rangeCache.delete(lex.id);
-      for (const c of lex.concepts) {
-        const ref = `${lex.id}:${c.name}`;
-        this.concepts.delete(ref);
-        this.scopeParamCache.delete(ref);
+  }
+
+  /** @internal Lightweight copy containing only `exts` lineage, for pure dry-run macro checks. */
+  scratchWith(exts: readonly string[], lex: Lexicon): LexiconRegistry {
+    const tmp = new LexiconRegistry();
+    const added = new Set<string>();
+    for (const p of exts) {
+      for (const id of this.lineage(p)) {
+        if (added.has(id)) continue;
+        added.add(id);
+        const existing = this.lexicons.get(id);
+        if (existing) tmp.registerNormalized(existing);
       }
-      for (const m of lex.macros ?? []) this.macroMap.delete(`${lex.id}:${m.name}`);
-      throw new LexiconError(`invalid lexicon '${lex.id}'`, late);
     }
-    return this;
+    tmp.registerNormalized(lex);
+    return tmp;
   }
 
   macro(ref: string): MacroInfo | undefined {
@@ -175,10 +206,6 @@ export class LexiconRegistry {
     const d = this.concepts.get(ref)?.decl;
     return d && d.kind !== 'scope' ? d : undefined;
   }
-  /** Alias kept for ergonomics (signals and modulations carry flux). */
-  energetic(ref: ConceptRef): FluxDecl | undefined {
-    return this.flux(ref);
-  }
   kindOf(ref: ConceptRef): Kind | undefined {
     return this.concepts.get(ref)?.decl.kind;
   }
@@ -202,11 +229,15 @@ export class LexiconRegistry {
     return out;
   }
 
-  /** Threshold range for a `gate` observing `sensor` in `lexicon`: sensor's `senseRange`, else lexicon's `threshold`. */
+  /** Threshold range for a `gate` observing `sensor` in `lexicon`: nearest `senseRange` along `refines`, else lexicon's `threshold`. */
   thresholdRange(lexicon: string, sensor: ConceptRef | null): Range {
     if (sensor) {
       const decl = this.concepts.get(sensor)?.decl;
       if (decl?.kind === 'signal' && decl.senseRange) return decl.senseRange;
+      for (const anc of this.refinesChain(sensor)) {
+        const ad = this.concepts.get(anc.ref)?.decl;
+        if (ad?.kind === 'signal' && ad.senseRange) return ad.senseRange;
+      }
     }
     return this.rangesOf(lexicon).threshold;
   }
@@ -257,7 +288,9 @@ export class LexiconRegistry {
   }
 
   /** Ancestors along `refines`, nearest first, with cumulative sign (+1 for scopes). */
-  refinesChain(ref: ConceptRef): Array<{ ref: ConceptRef; sign: 1 | -1 }> {
+  refinesChain(ref: ConceptRef): ReadonlyArray<{ ref: ConceptRef; sign: 1 | -1 }> {
+    const hit = this.refinesCache.get(ref);
+    if (hit) return hit;
     const out: Array<{ ref: ConceptRef; sign: 1 | -1 }> = [];
     const seen = new Set<string>([ref]);
     let cur = this.concepts.get(ref)?.decl;
@@ -271,6 +304,7 @@ export class LexiconRegistry {
       out.push({ ref: next, sign });
       cur = this.concepts.get(next)?.decl;
     }
+    if (this.concepts.has(ref)) this.refinesCache.set(ref, out);
     return out;
   }
 }
@@ -290,7 +324,7 @@ function normalizeRange(r: Range): Range {
 export function normalizeLexicon(lex: Lexicon): Lexicon {
   const q = (r: string): string => qualify(lex.id, r);
   const concepts = lex.concepts.map((c): ConceptDecl => {
-    const baseMeta = c.meta && Object.keys(c.meta).length ? { meta: c.meta } : {};
+    const baseMeta = c.meta && Object.keys(c.meta).length ? { meta: structuredClone(c.meta) } : {};
     const baseDoc = c.doc ? { doc: c.doc } : {};
     if (c.kind === 'scope') {
       const params: Record<string, Range> = {};
@@ -335,7 +369,9 @@ export function normalizeLexicon(lex: Lexicon): Lexicon {
   });
   const macros = lex.macros?.map((m): MacroDecl => {
     const params: MacroDecl['params'] = {};
-    for (const [k, p] of Object.entries(m.params)) params[k] = p.type === 'concept' ? { ...p, default: q(p.default) } : { ...p };
+    for (const [k, p] of Object.entries(m.params)) {
+      params[k] = p.type === 'concept' ? { ...p, kinds: [...p.kinds], default: q(p.default) } : { ...p };
+    }
     return { ...m, params, body: qualifyTemplate(lex.id, m.body) as MacroDecl['body'] };
   });
   const ranges: LexiconRanges = {};
@@ -361,13 +397,18 @@ export function validateLexicon(lex: unknown, reg: LexiconRegistry): string[] {
   if (typeof lex.id !== 'string' || !ID_RE.test(lex.id)) errs.push(`id '${String(lex.id)}' must match ${ID_RE}`);
   else if (reg.has(lex.id)) errs.push(`lexicon '${lex.id}' is already registered`);
   if (typeof lex.version !== 'string' || !lex.version.length) errs.push('version must be a non-empty string');
+  if (lex.doc !== undefined && typeof lex.doc !== 'string') errs.push('doc must be a string');
   const exts = Array.isArray(lex.extends) ? lex.extends : lex.extends === undefined ? [] : null;
   if (exts === null) errs.push('extends must be an array of lexicon ids');
-  else
+  else {
+    const seenExts = new Set<string>();
     for (const p of exts) {
       if (typeof p !== 'string' || !reg.has(p)) errs.push(`extended lexicon '${String(p)}' is not registered (R9)`);
+      else if (seenExts.has(p)) errs.push(`duplicate extended lexicon '${p}'`);
+      else seenExts.add(p);
       if (p === lex.id) errs.push('lexicon cannot extend itself (R9)');
     }
+  }
   if (lex.ranges !== undefined) {
     if (!isObj(lex.ranges)) errs.push('ranges must be an object');
     else {
@@ -403,6 +444,7 @@ export function validateLexicon(lex: unknown, reg: LexiconRegistry): string[] {
       continue;
     }
     for (const k of Object.keys(c)) if (!CONCEPT_KEYS[kind].has(k)) errs.push(`${at} (${String(c.name)}): unknown field '${k}'`);
+    if (c.doc !== undefined && typeof c.doc !== 'string') errs.push(`${at} (${String(c.name)}): doc must be a string`);
     if (c.meta !== undefined && !isObj(c.meta)) errs.push(`${at} (${String(c.name)}): meta must be an object`);
     const ref = `${lexId}:${String(c.name)}`;
     if (own.has(ref)) errs.push(`${at}: duplicate concept name '${String(c.name)}'`);
@@ -444,7 +486,7 @@ export function validateLexicon(lex: unknown, reg: LexiconRegistry): string[] {
     } else if (kind === 'modulation') {
       if (c.algebra !== 'multiplicative' && c.algebra !== 'offset') errs.push(`${at}: modulation algebra must be multiplicative|offset (R3)`);
       const b = c.bounds;
-      if (!Array.isArray(b) || !finite(b[0]) || !finite(b[1]) || !finite(c.neutral) || !(b[0] <= c.neutral && c.neutral <= b[1]))
+      if (!Array.isArray(b) || b.length !== 2 || !finite(b[0]) || !finite(b[1]) || !finite(c.neutral) || !(b[0] <= c.neutral && c.neutral <= b[1]))
         errs.push(`${at}: modulation needs bounds [lo, hi] with lo <= neutral <= hi (R3)`);
       else if (c.algebra === 'multiplicative' && (b[0] <= 0 || c.neutral <= 0)) errs.push(`${at}: multiplicative modulation needs positive bounds and neutral`);
     }
@@ -462,24 +504,7 @@ export function validateLexicon(lex: unknown, reg: LexiconRegistry): string[] {
     }
     if (c.degrade !== undefined) {
       if (!Array.isArray(c.degrade)) errs.push(`${at}: degrade must be an array`);
-      else {
-        let sum = 0;
-        for (const d of c.degrade) {
-          if (!isObj(d) || typeof d.to !== 'string' || !finite(d.weight)) {
-            errs.push(`${at}: degrade entry must be {to, weight, sign?}`);
-            continue;
-          }
-          for (const k of Object.keys(d)) if (k !== 'to' && k !== 'weight' && k !== 'sign') errs.push(`${at}.degrade: unknown field '${k}'`);
-          if (d.weight < 0 || d.weight > 1) errs.push(`${at}: degrade weight ${d.weight} outside [0,1] (R6)`);
-          if (d.sign !== undefined && d.sign !== 1 && d.sign !== -1) errs.push(`${at}: degrade sign must be 1 or -1`);
-          sum += d.weight;
-          const target = qualify(lexId, d.to);
-          const tk = visible.get(target);
-          if (!tk) errs.push(`${at}: degrade target '${target}' is not visible`);
-          else if (!kindCompatible(kind, tk)) errs.push(`${at}: degrade target '${target}' (${tk}) incompatible with ${kind}`);
-        }
-        if (sum > 1 + 1e-9) errs.push(`${at}: degrade weights sum to ${sum} > 1 (R6)`);
-      }
+      else validateDegradeTargets(c.degrade, at, kind, lexId, (r) => visible.get(r), errs, 'degrade entry', 'R6');
     }
   }
 
@@ -543,6 +568,10 @@ export function validateLexicon(lex: unknown, reg: LexiconRegistry): string[] {
         callable.set(ref, { ref, lexicon: lexId, decl: m as unknown as MacroDecl, nodes });
       }
     }
+    if (!errs.length) {
+      const tmp = reg.scratchWith(exts!, normalizeLexicon(lex as unknown as Lexicon));
+      errs.push(...checkMacroDefaults(tmp, lexId));
+    }
   }
   return errs;
 }
@@ -554,6 +583,7 @@ export function validateBridge(b: unknown, reg: LexiconRegistry): string[] {
   for (const k of Object.keys(b)) if (!BRIDGE_KEYS.has(k)) errs.push(`bridge: unknown field '${k}'`);
   if (b.format !== BRIDGE_FORMAT) errs.push(`format must be '${BRIDGE_FORMAT}'`);
   if (typeof b.id !== 'string' || !ID_RE.test(b.id)) errs.push('invalid bridge id');
+  else if (reg.bridges.some((x) => x.id === b.id)) errs.push(`bridge '${b.id}' is already registered`);
   if (typeof b.from !== 'string' || !reg.has(b.from)) errs.push(`source lexicon '${String(b.from)}' not registered`);
   if (typeof b.to !== 'string' || !reg.has(b.to)) errs.push(`target lexicon '${String(b.to)}' not registered`);
   if (!Array.isArray(b.map)) errs.push('map must be an array');
@@ -573,22 +603,7 @@ export function validateBridge(b: unknown, reg: LexiconRegistry): string[] {
       errs.push(`${at}: source '${src}' is not visible from '${String(b.from)}'`);
       continue;
     }
-    let sum = 0;
-    for (const d of entry.to) {
-      if (!isObj(d) || typeof d.to !== 'string' || !finite(d.weight)) {
-        errs.push(`${at}: target must be {to, weight, sign?}`);
-        continue;
-      }
-      for (const k of Object.keys(d)) if (k !== 'to' && k !== 'weight' && k !== 'sign') errs.push(`${at}: unknown target field '${k}'`);
-      if (d.weight < 0 || d.weight > 1) errs.push(`${at}: weight ${d.weight} outside [0,1]`);
-      if (d.sign !== undefined && d.sign !== 1 && d.sign !== -1) errs.push(`${at}: sign must be 1 or -1`);
-      sum += d.weight;
-      const dst = qualify(b.to as string, d.to);
-      const dk = toVis.has(dst) ? reg.kindOf(dst) : undefined;
-      if (!dk) errs.push(`${at}: target '${dst}' is not visible from '${String(b.to)}'`);
-      else if (!kindCompatible(sk, dk)) errs.push(`${at}: target '${dst}' (${dk}) incompatible with '${src}' (${sk})`);
-    }
-    if (sum > 1 + 1e-9) errs.push(`${at}: weights sum to ${sum} > 1 (bridges cannot create flux)`);
+    validateDegradeTargets(entry.to, at, sk, b.to as string, (r) => (toVis.has(r) ? reg.kindOf(r) : undefined), errs, 'target', 'bridges cannot create flux');
   }
   return errs;
 }
