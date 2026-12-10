@@ -45,7 +45,8 @@ const TOK_EV = new Map<number, FlowEvent>(Object.entries(EV_TOK).map(([w, t]): [
 
 function pinRange(r: Range): { d: number; D: number } {
   const d = rangeToUnit(r, r.default);
-  return { d, D: Math.round(d * (Q_BINS - 1)) };
+  const D = d <= 0 ? 0 : d >= 1 ? Q_BINS - 1 : clamp(Math.round(d * (Q_BINS - 1)), 1, Q_BINS - 2);
+  return { d, D };
 }
 export function rangeBin(r: Range, v: number): number {
   const u = clamp(rangeToUnit(r, v), 0, 1);
@@ -53,16 +54,17 @@ export function rangeBin(r: Range, v: number): number {
   return Math.round(u <= d ? (d > 0 ? (u / d) * D : 0) : D + ((u - d) / (1 - d)) * (Q_BINS - 1 - D));
 }
 export function binRange(r: Range, k: number): number {
+  const idx = clamp(Math.round(k), 0, Q_BINS - 1);
   const { d, D } = pinRange(r);
-  if (k === D) return r.default;
-  return rangeFromUnit(r, k < D ? (k / D) * d : d + ((k - D) / (Q_BINS - 1 - D)) * (1 - d));
+  if (idx === D) return r.default;
+  return rangeFromUnit(r, idx < D ? (idx / D) * d : d + ((idx - D) / (Q_BINS - 1 - D)) * (1 - d));
 }
 const qr = (r: Range, v: number): number => Q_BASE + rangeBin(r, v);
 const q = (w: number): number => Q_BASE + Math.floor(clamp(w, 0, 1) * (Q_BINS - 1) + 1e-9);
 const qa = (w: number): number => Q_BASE + Math.round(clamp(w, 0, 1) * (Q_BINS - 1));
 const qi = (i: number): number => Q_BASE + clamp(Math.floor(i), 0, Q_BINS - 1);
-const isQ = (t: number | undefined): t is number => t !== undefined && t >= Q_BASE && t < Q_BASE + Q_BINS;
-const isRoot = (t: number | undefined): t is number => t !== undefined && t >= R_BASE && t < R_BASE + MAX_ROOT;
+const isQ = (t: number | undefined): t is number => t !== undefined && Number.isInteger(t) && t >= Q_BASE && t < Q_BASE + Q_BINS;
+const isRoot = (t: number | undefined): t is number => t !== undefined && Number.isInteger(t) && t >= R_BASE && t < R_BASE + MAX_ROOT;
 
 export class TokenCodec {
   readonly space: ConceptSpace;
@@ -96,22 +98,32 @@ export class TokenCodec {
     const ranges = this.space.reg.rangesOf(lexicon);
     const out: number[] = [TOK.BOS];
 
+    const pushMod = (tok: number, list: readonly Channel[]): void => {
+      for (const c of list) {
+        const qw = q(c.weight);
+        if (qw > Q_BASE) out.push(tok, ...this.concept(c.concept), qr(RATIO_RANGES.strength, c.value), qw);
+      }
+    };
+
     for (let i = 0; i < sp.nodes.length; i++) {
       const n = sp.nodes[i]!;
       out.push(ROLE_TOK[n.role], qr(ranges.onset, n.onset));
       switch (n.role) {
         case 'emit':
           out.push(qr(ranges.duration, n.duration), ...this.scopeTokens(n.scope));
-          for (const c of n.channels) out.push(TOK.CHAN, ...this.concept(c.concept), c.value < 0 ? TOK.NEG : TOK.POS, q(c.weight));
-          for (const c of n.aspects) out.push(TOK.ASPECT, ...this.concept(c.concept), qr(RATIO_RANGES.strength, c.value), q(c.weight));
+          for (const c of n.channels) {
+            const qw = q(c.weight);
+            if (qw > Q_BASE) out.push(TOK.CHAN, ...this.concept(c.concept), c.value < 0 ? TOK.NEG : TOK.POS, qw);
+          }
+          pushMod(TOK.ASPECT, n.aspects);
           break;
         case 'modulate':
           out.push(qr(ranges.duration, n.duration), ...this.scopeTokens(n.scope));
-          for (const c of n.channels) out.push(TOK.CHAN, ...this.concept(c.concept), qr(RATIO_RANGES.strength, c.value), q(c.weight));
+          pushMod(TOK.CHAN, n.channels);
           break;
         case 'propagate':
           out.push(qr(ranges.duration, n.duration), qr(ranges.count, n.count), qr(RATIO_RANGES.perContact, n.perContact), ...this.scopeTokens(n.scope));
-          for (const c of n.modifiers) out.push(TOK.ASPECT, ...this.concept(c.concept), qr(RATIO_RANGES.strength, c.value), q(c.weight));
+          pushMod(TOK.ASPECT, n.modifiers);
           break;
         case 'gate': {
           const thRange = this.space.reg.thresholdRange(lexicon, n.sensor);
@@ -125,7 +137,7 @@ export class TokenCodec {
             qr(RATIO_RANGES.perFire, n.perFire),
             ...this.scopeTokens(n.scope),
           );
-          for (const c of n.aspects) out.push(TOK.ASPECT, ...this.concept(c.concept), qr(RATIO_RANGES.strength, c.value), q(c.weight));
+          pushMod(TOK.ASPECT, n.aspects);
           break;
         }
         case 'port':
@@ -135,10 +147,12 @@ export class TokenCodec {
     }
 
     sp.entry.forEach((w, i) => {
-      if (w > 1e-6) out.push(TOK.ENTRY, qi(i), q(w));
+      const qw = q(w);
+      if (qw > Q_BASE) out.push(TOK.ENTRY, qi(i), qw);
     });
     for (const e of sp.edges) {
-      if (e.weight > 1e-6) out.push(TOK.EDGE, qi(e.from), EV_TOK[e.event], qi(e.to), q(e.weight));
+      const qw = q(e.weight);
+      if (qw > Q_BASE) out.push(TOK.EDGE, qi(e.from), EV_TOK[e.event], qi(e.to), qw);
     }
     out.push(TOK.EOS);
     return out;

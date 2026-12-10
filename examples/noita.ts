@@ -2,7 +2,7 @@
  * Complete Noita Showcase & Full Catalogue in unmodified `ogmr/0.8` (`examples/noita.ts`).
  *
  * ZERO changes to `src/format/` or `src/performer/`!
- * - `Spell`: <= 8-node Flow DAG
+ * - `Spell`: Route 2 single-stage Flow DAG (<= 1 driver + <= 4 leaves = 5 nodes)
  * - `Magic`: unbounded `defs` + `instances` + `links` + `join: all`
  * - Lexicon: `ogmr.physical` + `demo.wand`
  *
@@ -328,7 +328,7 @@ const flagshipPresets: NoitaPreset[] = [
         emit({ duration: 2.2, scope: spatial.sphere(1.2, 1), channels: [rad(1)] }),
         emit({ scope: spatial.sphere(6.8, 1.4), aspects: spatial.dir([1, 0, 0]), channels: [harm(0.45), kin(0.35), rad(0.2)] }),
       ],
-      [edge(0, 'start', 1, 0.08), edge(0, 'end', 2, 0.92)],
+      [edge(0, 'start', 1, 0.08), edge(0, 'expire', 2, 0.92)],
     )),
   },
 

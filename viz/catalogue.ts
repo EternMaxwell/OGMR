@@ -1,5 +1,5 @@
 /**
- * Everything the interactive OGMR Studio & Overview can load (~485 playable presets):
+ * Everything the interactive OGMR Studio & Overview can load (491 playable presets):
  * - Complete Noita Arsenal: 373 single-spell presets (364/364 = 100% expressible + 9 Greek/Dup)
  *   across all 8 Noita wiki types + 16 Multi-Spell Noita God-Wands = 389 Noita presets
  * - Gallery use cases (spatial, 0013 shaped/DAG, 0D social, 0D occult)
@@ -71,7 +71,6 @@ export const ENTRIES: Entry[] = ([
     noitaType: n.noitaType,
     technique: n.technique,
     ...(n.featured ? { featured: true } : {}),
-    stats: magicStats(n.magic),
     noita: n.noita,
     lexicon: n.magic.lexicon,
     ...(n.aim ? { preset: n.aim } : {}),
@@ -83,7 +82,6 @@ export const ENTRIES: Entry[] = ([
     title: g.id,
     what: g.what,
     group: g.group,
-    stats: magicStats(g.magic),
     lexicon: g.magic.lexicon,
     ...(g.preset ?? g.aim ? { preset: g.preset ?? g.aim } : {}),
     magic: () => g.magic,
@@ -109,23 +107,19 @@ export const ENTRIES: Entry[] = ([
     magic: () => compileWand(w.cards, w.spellsPerCast).magic,
   })),
   ...blendEntries(),
-  { id: 'fixture:firebolt', kind: 'fixture', title: 'firebolt', lexicon: 'ogmr.physical', stats: magicStats(firebolt), what: 'hot bolt: heat trail, explosion on contact, 12 fragments', magic: () => firebolt },
-  { id: 'fixture:ward', kind: 'fixture', title: 'ward', lexicon: 'ogmr.physical', stats: magicStats(ward), what: 'sense-triggered ward around the caster', magic: () => ward },
-  { id: 'fixture:phased', kind: 'fixture', title: 'phased', lexicon: 'ogmr.physical', stats: magicStats(phased), what: 'stationary anchor: low gravity, then delayed heat & kinetic blast', magic: () => phased },
-  { id: 'fixture:converge', kind: 'fixture', title: 'converge', lexicon: 'ogmr.physical', stats: magicStats(converge('all')), what: 'two bolts converging via Magic join: all', magic: () => converge('all') },
-  { id: 'fixture:frost-nova', kind: 'fixture', title: 'frost-nova', lexicon: 'demo.frostfire', stats: magicStats(frostNova), what: 'frostfire extension AoE burst', magic: () => frostNova },
-  { id: 'fixture:voxel-blast', kind: 'fixture', title: 'voxel-blast', lexicon: 'demo.voxel', stats: magicStats(voxelBlast), what: 'voxel-family magic (bridged to physical worlds)', magic: () => voxelBlast },
-  { id: 'fixture:rumor-wave', kind: 'fixture', title: 'rumor-wave', lexicon: 'ogmr.social', stats: magicStats(rumorWave), preset: 'tavern', what: '0D social rumour wave across trust edges', magic: () => rumorWave },
-  { id: 'fixture:bloodline-hex', kind: 'fixture', title: 'bloodline-hex', lexicon: 'ogmr.occult', stats: magicStats(bloodlineHex), preset: 'chalice', what: '0D occult bloodline hex across sympathetic ties', magic: () => bloodlineHex },
-  { id: 'fixture:three-world-chain', kind: 'fixture', title: 'three-world-chain', lexicon: 'ogmr.physical', stats: magicStats(threeWorldChain), what: '3-family bridged chain (physical -> occult -> social)', magic: () => threeWorldChain },
+  { id: 'fixture:firebolt', kind: 'fixture', title: 'firebolt', lexicon: 'ogmr.physical', what: 'hot bolt: heat trail, explosion on contact, 12 fragments', magic: () => firebolt },
+  { id: 'fixture:ward', kind: 'fixture', title: 'ward', lexicon: 'ogmr.physical', what: 'sense-triggered ward around the caster', magic: () => ward },
+  { id: 'fixture:phased', kind: 'fixture', title: 'phased', lexicon: 'ogmr.physical', what: 'stationary anchor: low gravity, then delayed heat & kinetic blast', magic: () => phased },
+  { id: 'fixture:converge', kind: 'fixture', title: 'converge', lexicon: 'ogmr.physical', what: 'two bolts converging via Magic join: all', magic: () => converge('all') },
+  { id: 'fixture:frost-nova', kind: 'fixture', title: 'frost-nova', lexicon: 'demo.frostfire', what: 'frostfire extension AoE burst', magic: () => frostNova },
+  { id: 'fixture:voxel-blast', kind: 'fixture', title: 'voxel-blast', lexicon: 'demo.voxel', what: 'voxel-family magic (bridged to physical worlds)', magic: () => voxelBlast },
+  { id: 'fixture:rumor-wave', kind: 'fixture', title: 'rumor-wave', lexicon: 'ogmr.social', preset: 'tavern', what: '0D social rumour wave across trust edges', magic: () => rumorWave },
+  { id: 'fixture:bloodline-hex', kind: 'fixture', title: 'bloodline-hex', lexicon: 'ogmr.occult', preset: 'chalice', what: '0D occult bloodline hex across sympathetic ties', magic: () => bloodlineHex },
+  { id: 'fixture:three-world-chain', kind: 'fixture', title: 'three-world-chain', lexicon: 'ogmr.physical', what: '3-family bridged chain (physical -> occult -> social)', magic: () => threeWorldChain },
 ] as Entry[]).map((e) => {
   const m = canonize(e.magic());
   return { ...e, lexicon: m.lexicon, stats: magicStats(m), magic: () => structuredClone(m) };
 });
-
-export const WORLDS: Record<string, () => Scene<any, any>> = Object.fromEntries(
-  SCENARIO_FACTORIES.map((f) => [f.id, () => f.create({ stage: true })]),
-);
 
 export const WORLD_META = SCENARIO_FACTORIES.map((f) => {
   const s = f.create({ stage: true });
@@ -172,8 +166,7 @@ export function customEntry(cards: string[]): Entry & { dropped: string[]; mana:
 }
 
 function blendEntries(): Entry[] {
-  const reg = makeRegistry();
-  const codec = new TensorCodec(new ConceptSpace(reg, 'ogmr.physical'));
+  const codec = new TensorCodec(new ConceptSpace(canonReg, 'ogmr.physical'));
   const shown = ['heat burst -> liquid burst', 'heat burst -> heat bolt', 'kinetic burst -> heat bolt', 'firebolt -> phased'];
   return PAIRS.filter((p) => shown.includes(p.name)).flatMap((p) =>
     [0, 0.25, 0.5, 0.75, 1].map((t): Entry => ({

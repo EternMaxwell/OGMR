@@ -9,7 +9,7 @@ import type {
   Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, ModifierApplication,
   ModifierResult, Receipt, ResolvedAspect, SenseQuery, WorldCapabilities,
 } from '../../src/performer/port.ts';
-import type { Vec3 } from '../../src/util/vec.ts';
+import type { Vec3 } from '../../kits/vec.ts';
 import { AIR, STONE, WATER, type Mob, type VoxelWorld } from './world.ts';
 
 const V = (n: string): string => `demo.voxel:${n}`;
@@ -44,7 +44,8 @@ export class VoxelAdapter implements Adapter<SpatialLocus> {
   private blocksIn(r: SpatialRegion, falloff: number, solidOnly: boolean): Array<{ i: number; w: number }> {
     const w = this.world;
     const out: Array<{ i: number; w: number }> = [];
-    const R = Math.ceil(r.radius) + 1;
+    const shellPad = r.shape?.concept === 'ogmr.physical:shell' ? (r.shape.args.width ?? 1) / 2 : 0;
+    const R = Math.ceil(r.radius + shellPad) + 1;
     const [cx, cy, cz] = r.center.map(Math.floor) as [number, number, number];
     for (let z = cz - R; z <= cz + R; z++) {
       for (let y = cy - R; y <= cy + R; y++) {
@@ -101,7 +102,8 @@ export class VoxelAdapter implements Adapter<SpatialLocus> {
       const rem = E - absorbed;
       if (rem >= 20) {
         const w = this.world;
-        const R = Math.ceil(r.radius) + 1;
+        const shellPad = r.shape?.concept === 'ogmr.physical:shell' ? (r.shape.args.width ?? 1) / 2 : 0;
+        const R = Math.ceil(r.radius + shellPad) + 1;
         const [cx, cy, cz] = r.center.map(Math.floor) as [number, number, number];
         const air: Array<{ i: number; d: number }> = [];
         for (let z = cz - R; z <= cz + R; z++) {
@@ -125,6 +127,13 @@ export class VoxelAdapter implements Adapter<SpatialLocus> {
         }
         absorbed += n * placeCost;
       }
+      return { absorbed: Math.min(absorbed, E) };
+    }
+    if (d.concept === V('thermal') && d.amount < 0) {
+      const blocks = this.blocksIn(r, r.falloff, false);
+      const shares = distribute(E, blocks.map((b) => b.w));
+      let absorbed = 0;
+      blocks.forEach((b, k) => (absorbed += this.world.coolBlock(b.i, shares[k]!)));
       return { absorbed: Math.min(absorbed, E) };
     }
     if (d.concept === V('thermal') || d.concept === V('breakage')) {

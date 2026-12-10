@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { r12 } from './math.ts';
 
 /** Deterministic JSON: sorted object keys, numbers rounded to 12 significant digits, undefined dropped. */
 export function canonicalJson(value: unknown): string {
@@ -6,7 +7,7 @@ export function canonicalJson(value: unknown): string {
 }
 
 function sortValue(v: unknown): unknown {
-  if (typeof v === 'number') return Number.isFinite(v) ? (v === 0 ? 0 : Number(v.toPrecision(12))) : 0;
+  if (typeof v === 'number') return r12(v);
   if (Array.isArray(v)) return v.map(sortValue);
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {};

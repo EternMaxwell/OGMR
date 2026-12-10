@@ -2,8 +2,7 @@
  * Total projection (`ogmr/0.8` / 0013) of arbitrary input onto a valid Spell (bounded N-node Flow DAG)
  * or Magic (unbounded defs + instances orchestration graph), plus strict authoring validation.
  */
-import { canonicalJson } from '../util/hash.ts';
-import { clamp, finiteOr } from '../util/math.ts';
+import { clamp, finiteOr, r12 } from '../util/math.ts';
 import type { LexiconRegistry } from './lexicon.ts';
 import { expandCall, isMacroCall, MAX_NESTING, type CallEnv } from './macro.ts';
 import {
@@ -17,9 +16,10 @@ type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
 const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
 
-export function capWeights(ws: number[]): number[] {
-  const s = ws.reduce((a, b) => a + b, 0);
-  return s > 1 + 1e-9 ? ws.map((w) => w / s) : ws;
+export function capWeights(ws: readonly number[]): number[] {
+  let s = 0;
+  for (let i = 0; i < ws.length; i++) s += ws[i]!;
+  return s > 1 + 1e-9 ? ws.map((w) => w / s) : ws.slice();
 }
 
 interface Ctx {
@@ -72,8 +72,15 @@ function projectChannels(ctx: Ctx, input: unknown, kind: 'signal' | 'modulation'
       value = clampParam('strength', c.value);
     }
     const same = out.find((x) => x.concept === c.concept && (kind === 'modulation' || x.value === value));
-    if (same) same.weight += weight;
-    else out.push({ concept: c.concept, weight, value });
+    if (same) {
+      const total = same.weight + weight;
+      if (kind === 'modulation') {
+        same.value = total > 0 ? (same.value * same.weight + value * weight) / total : (same.value + value) / 2;
+      }
+      same.weight = total;
+    } else {
+      out.push({ concept: c.concept, weight, value });
+    }
   }
   return softCap(out, cap);
 }
@@ -200,56 +207,76 @@ function expandSpellMacros(
   }
 
   for (let pass = 0; pass < MAX_NESTING; pass++) {
-    const callIdx = nodes.findIndex((n) => isMacroCall(n));
-    if (callIdx < 0) break;
-    const callObj = nodes[callIdx] as Obj;
-    const at = pathPrefix ? `${pathPrefix}.nodes[${callIdx}]` : `nodes[${callIdx}]`;
-    const expanded =
-      ctx.reg && ctx.macros
-        ? expandCall(callObj, { reg: ctx.reg, concepts: ctx.visible ?? new Set(), macros: ctx.macros }, errors, at)
-        : null;
-    if (!expanded || !expanded.nodes.length) {
-      // Drop the macro node and reindex remaining nodes
-      const mapIdx = (k: number): number => (k < callIdx ? k : k - 1);
-      nodes.splice(callIdx, 1);
-      entry.splice(callIdx, 1);
-      edges = edges
-        .filter((e) => e.from !== callIdx && e.to !== callIdx)
-        .map((e) => ({ ...e, from: mapIdx(e.from), to: mapIdx(e.to) }));
-      continue;
-    }
-    const subLen = expanded.nodes.length;
-    const shift = subLen - 1;
-    const mapIdx = (k: number): number => (k < callIdx ? k : k + shift);
-    const subEntry = capWeights(expanded.entry.map((w) => Math.max(0, finiteOr(w, 0))));
-    const oldEntry = entry[callIdx]!;
+    if (!nodes.some((n) => isMacroCall(n))) break;
+    const newNodes: unknown[] = [];
+    const newEntry: number[] = [];
+    const spans: Array<{ start: number; len: number; entry: number[] } | null> = [];
+    const addedEdges: Array<{ from: number; event: FlowEvent; to: number; weight: number }> = [];
 
-    const newNodes = [...nodes.slice(0, callIdx), ...expanded.nodes, ...nodes.slice(callIdx + 1)];
-    const newEntry = [...entry.slice(0, callIdx), ...subEntry.map((w) => oldEntry * w), ...entry.slice(callIdx + 1)];
-    const newEdges: Array<{ from: number; event: FlowEvent; to: number; weight: number }> = [];
+    for (let idx = 0; idx < nodes.length; idx++) {
+      const node = nodes[idx];
+      if (!isMacroCall(node)) {
+        const start = newNodes.length;
+        newNodes.push(node);
+        newEntry.push(entry[idx]!);
+        spans.push({ start, len: 1, entry: [1] });
+        continue;
+      }
+      const at = pathPrefix ? `${pathPrefix}.nodes[${idx}]` : `nodes[${idx}]`;
+      const expanded =
+        ctx.reg && ctx.macros
+          ? expandCall(node as unknown as Obj, { reg: ctx.reg, concepts: ctx.visible ?? new Set(), macros: ctx.macros }, errors, at)
+          : null;
+      if (!expanded || !expanded.nodes.length) {
+        spans.push(null);
+        continue;
+      }
+      const start = newNodes.length;
+      const subLen = expanded.nodes.length;
+      const subEntry = capWeights(expanded.entry.map((w) => Math.max(0, finiteOr(w, 0))));
+      const oldEntry = entry[idx]!;
+      for (let k = 0; k < subLen; k++) {
+        newNodes.push(expanded.nodes[k]);
+        newEntry.push(oldEntry * subEntry[k]!);
+      }
+      spans.push({ start, len: subLen, entry: subEntry });
+      for (const se of expanded.edges) {
+        if (!isObj(se)) continue;
+        const sf = finiteOr(se.from, -1);
+        const st = finiteOr(se.to, -1);
+        const sev = (EVENTS as readonly unknown[]).includes(se.event) ? (se.event as FlowEvent) : 'start';
+        const sw = Math.max(0, finiteOr(se.weight, 0));
+        if (Number.isInteger(sf) && Number.isInteger(st) && sf >= 0 && st < subLen && sf < st && sw > 0) {
+          addedEdges.push({ from: start + sf, event: sev, to: start + st, weight: sw });
+        }
+      }
+    }
+
+    const remappedEdges: Array<{ from: number; event: FlowEvent; to: number; weight: number }> = [];
     for (const e of edges) {
-      if (e.from === callIdx) continue; // macro calls have no declared outgoing edges
-      if (e.to === callIdx) {
-        subEntry.forEach((sw, k) => {
-          if (sw > 0) newEdges.push({ from: mapIdx(e.from), event: e.event, to: callIdx + k, weight: e.weight * sw });
-        });
+      const fs = spans[e.from];
+      const ts = spans[e.to];
+      if (!fs || !ts) continue;
+      let srcIdx: number | null = null;
+      if (!isMacroCall(nodes[e.from])) {
+        srcIdx = fs.start;
+      } else if (fs.len === 1) {
+        const expandedSrc = newNodes[fs.start];
+        if (isObj(expandedSrc) && (isDriverRole(expandedSrc.role) || isMacroCall(expandedSrc))) srcIdx = fs.start;
+      }
+      if (srcIdx === null) continue;
+      if (!isMacroCall(nodes[e.to])) {
+        remappedEdges.push({ from: srcIdx, event: e.event, to: ts.start, weight: e.weight });
       } else {
-        newEdges.push({ from: mapIdx(e.from), event: e.event, to: mapIdx(e.to), weight: e.weight });
+        ts.entry.forEach((sw, k) => {
+          if (sw > 0) remappedEdges.push({ from: srcIdx!, event: e.event, to: ts.start + k, weight: e.weight * sw });
+        });
       }
     }
-    for (const se of expanded.edges) {
-      if (!isObj(se)) continue;
-      const sf = finiteOr(se.from, -1);
-      const st = finiteOr(se.to, -1);
-      const sev = (EVENTS as readonly unknown[]).includes(se.event) ? (se.event as FlowEvent) : 'start';
-      const sw = Math.max(0, finiteOr(se.weight, 0));
-      if (Number.isInteger(sf) && Number.isInteger(st) && sf >= 0 && st < subLen && sf < st && sw > 0) {
-        newEdges.push({ from: callIdx + sf, event: sev, to: callIdx + st, weight: sw });
-      }
-    }
+
     nodes = newNodes;
     entry = newEntry;
-    edges = newEdges;
+    edges = [...remappedEdges, ...addedEdges];
   }
   return { nodes, entry, edges };
 }
@@ -351,6 +378,7 @@ const lexiconOfInput = (s: unknown, fallback: string): string => (isObj(s) && ty
 export function mergeLinks(links: readonly Link[]): Link[] {
   const byPort = new Map<string, Map<number, number>>();
   for (const l of links) {
+    if (l.weight <= 0) continue;
     const k = `${l.from.instance}:${l.from.port}`;
     const m = byPort.get(k) ?? new Map<number, number>();
     m.set(l.to, (m.get(l.to) ?? 0) + l.weight);
@@ -376,7 +404,10 @@ export function projectMagic(input: unknown, reg?: LexiconRegistry): Magic {
     return lex !== lexicon ? { lexicon: lex, ...sp } : sp;
   });
   const defCount = defs.length;
-  const defRanges = defs.map((_, i) => ctxFor(reg, defLexicon({ lexicon, defs }, i)).ranges);
+  const defRanges = defs.map((_, i) => {
+    const l = defLexicon({ lexicon, defs }, i);
+    return reg && reg.has(l) ? reg.rangesOf(l) : DEFAULT_RANGES;
+  });
   const defPorts = defs.map((d) => new Set(portsOf(d).map((p) => p.port)));
 
   const rawInst = arr(o.instances);
@@ -425,29 +456,55 @@ export function projectMagic(input: unknown, reg?: LexiconRegistry): Magic {
 }
 
 function firstDifference(a: unknown, b: unknown, path = '$'): string | null {
-  if (canonicalJson(a) === canonicalJson(b)) return null;
-  if (isObj(a) && isObj(b)) {
-    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      const d = firstDifference(a[k], b[k], `${path}.${k}`);
-      if (d) return d;
-    }
-  } else if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+  if (Object.is(a, b)) return null;
+  if (typeof a === 'number' && typeof b === 'number') {
+    return r12(a) === r12(b) ? null : `${path} (${JSON.stringify(a)} would become ${JSON.stringify(b)})`;
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return `${path} (${JSON.stringify(a)} would become ${JSON.stringify(b)})`;
     for (let i = 0; i < a.length; i++) {
       const d = firstDifference(a[i], b[i], `${path}[${i}]`);
       if (d) return d;
     }
+    return null;
+  }
+  if (isObj(a) && isObj(b)) {
+    const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+    for (const k of keys) {
+      const hasA = Object.hasOwn(a, k) && a[k] !== undefined;
+      const hasB = Object.hasOwn(b, k) && b[k] !== undefined;
+      if (!hasA && !hasB) continue;
+      if (!hasA || !hasB) {
+        return `${path}.${k} (${hasA ? JSON.stringify(a[k]) : 'missing'} would become ${hasB ? JSON.stringify(b[k]) : 'missing'})`;
+      }
+      const d = firstDifference(a[k], b[k], `${path}.${k}`);
+      if (d) return d;
+    }
+    return null;
   }
   return `${path} (${JSON.stringify(a) ?? 'missing'} would become ${JSON.stringify(b) ?? 'missing'})`;
 }
 
-/** Check macro defaults at lexicon registration time. */
+/** Check macro defaults at lexicon registration time (including Route 2 single-stage limits). */
 export function checkMacroDefaults(reg: LexiconRegistry, lexId: string): string[] {
   const errs: string[] = [];
   const ctx = ctxFor(reg, lexId);
   for (const m of reg.get(lexId)?.macros ?? []) {
     const at = `macro '${m.name}'`;
     const ex = expandSpellMacros(ctx, [{ role: 'macro', macro: `${lexId}:${m.name}` }], [1], [], errs, at);
+    if (ex.nodes.some((n) => isMacroCall(n))) errs.push(`${at}: exceeds maximum macro nesting depth ${MAX_NESTING}`);
     if (ex.nodes.length > SPELL_NODES) errs.push(`${at}: expands to ${ex.nodes.length} nodes (max ${SPELL_NODES})`);
+    const drivers = ex.nodes.filter((n) => isObj(n) && isDriverRole(n.role)).length;
+    const leaves = ex.nodes.filter((n) => isObj(n) && isLeafRole(n.role)).length;
+    if (drivers > SPELL_DRIVERS) errs.push(`${at}: expands to ${drivers} drivers (max ${SPELL_DRIVERS})`);
+    if (leaves > SPELL_LEAVES) errs.push(`${at}: expands to ${leaves} leaves (max ${SPELL_LEAVES})`);
+    for (const [ei, e] of ex.edges.entries()) {
+      const src = ex.nodes[e.from];
+      const dst = ex.nodes[e.to];
+      if (isObj(src) && isObj(dst) && (!isDriverRole(src.role) || !isLeafRole(dst.role))) {
+        errs.push(`${at}.edges[${ei}]: single-stage Spell edges must go from a driver to a leaf`);
+      }
+    }
     const rawSpell = { nodes: ex.nodes, entry: ex.entry, edges: ex.edges };
     const proj = projectSpell(rawSpell, reg, lexId);
     const diff = firstDifference(rawSpell, proj);
@@ -501,7 +558,32 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
     }
     const ctx = ctxFor(reg, lex);
     const rawNodes = arr(d.nodes);
-    const ex = expandSpellMacros(ctx, rawNodes, arr(d.entry), arr(d.edges), errs, `defs[${i}]`);
+    const rawEntry = arr(d.entry);
+    const rawEdges = arr(d.edges);
+    const hadMacros = rawNodes.some((n) => isMacroCall(n));
+    if (hadMacros) {
+      if (!Array.isArray(d.entry) || rawEntry.length !== rawNodes.length) {
+        errs.push(`defs[${i}].entry: must have one weight per node`);
+      }
+      if (!Array.isArray(d.edges)) {
+        errs.push(`defs[${i}].edges: must be an array`);
+      } else {
+        rawEdges.forEach((e, ei) => {
+          const w = `defs[${i}].edges[${ei}]`;
+          if (!isObj(e)) return errs.push(`${w}: must be {from, event, to, weight}`);
+          const ef = finiteOr(e.from, -1);
+          const et = finiteOr(e.to, -1);
+          if (!Number.isInteger(ef) || !Number.isInteger(et) || ef < 0 || et >= rawNodes.length || ef >= et) {
+            errs.push(`${w}: edges must satisfy 0 <= from < to < ${rawNodes.length}`);
+          }
+          if (!(EVENTS as readonly unknown[]).includes(e.event)) errs.push(`${w}.event: must be one of ${EVENTS.join(', ')}`);
+          const ew = finiteOr(e.weight, -1);
+          if (!(ew > 0)) errs.push(`${w}.weight: must be > 0`);
+        });
+      }
+    }
+    const ex = expandSpellMacros(ctx, rawNodes, rawEntry, rawEdges, errs, `defs[${i}]`);
+    if (ex.nodes.some((n) => isMacroCall(n))) errs.push(`defs[${i}]: exceeds maximum macro nesting depth ${MAX_NESTING}`);
     if (ex.nodes.length > SPELL_NODES) errs.push(`defs[${i}]: ${ex.nodes.length} nodes exceed limit ${SPELL_NODES}`);
     const drivers = ex.nodes.filter((n) => isObj(n) && isDriverRole(n.role)).length;
     const leaves = ex.nodes.filter((n) => isObj(n) && isLeafRole(n.role)).length;
@@ -531,10 +613,11 @@ export function validateMagic(m: unknown, reg: LexiconRegistry): string[] {
       if (n.role === 'gate' && n.sensor !== null && n.sensor !== undefined && (typeof n.sensor !== 'string' || !visible.has(n.sensor)))
         errs.push(`${where}: sensor '${String(n.sensor)}' is not visible from '${lex}'`);
     });
-    const projDef = projectSpell({ nodes: ex.nodes, entry: ex.entry, edges: ex.edges }, reg, lex);
-    // Keep original non-macro shape when no macros were present so clamping errors still surface!
-    const hadMacros = rawNodes.some((n) => isMacroCall(n));
-    return hadMacros ? (lex !== magicLex ? { lexicon: lex, ...projDef } : projDef) : d;
+    // Return expanded UNPROJECTED def when macros were present so sibling clamping/onset/edge errors still surface!
+    if (!hadMacros) return d;
+    const sortedEdges = [...ex.edges].sort((a, b) => a.from - b.from || EVENTS.indexOf(a.event) - EVENTS.indexOf(b.event) || a.to - b.to);
+    const expandedDef = { nodes: ex.nodes, entry: ex.entry, edges: sortedEdges };
+    return lex !== magicLex ? { lexicon: lex, ...expandedDef } : expandedDef;
   });
 
   const x: Obj = { ...m, defs: expandedDefs };

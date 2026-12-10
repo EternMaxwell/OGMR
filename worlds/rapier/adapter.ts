@@ -2,7 +2,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
   ALL_PHYSICAL_SCOPES, ALL_SPATIAL_ASPECTS, directionAt, distribute, falloffWeight,
-  launchSpatialInstance, evolveSpatialLocus, mergeSpatialLoci, regionDistance, resolveSpatialRegion, spatialCostScale,
+  launchSpatialInstance, evolveSpatialLocus, mergeSpatialLoci, resolveSpatialRegion, spatialCostScale,
   type Hit, type SpatialLocus, type SpatialRegion,
 } from '../../kits/spatial.ts';
 import { MOTION, readMotion, turnToward, type LocateQuery } from '../../kits/physical-carriers.ts';
@@ -11,7 +11,7 @@ import type {
   Adapter, CarrierContact, CarrierHandle, CarrierLaunch, CarrierState, Delivery,
   ModifierApplication, ModifierHandle, ModifierResult, Receipt, ResolvedAspect, SenseQuery, WorldCapabilities,
 } from '../../src/performer/port.ts';
-import { addScaled, cross, norm, perpendicular, rejectFrom, scale, sub, type Vec3 } from '../../src/util/vec.ts';
+import { addScaled, cross, norm, perpendicular, rejectFrom, scale, sub, type Vec3 } from '../../kits/vec.ts';
 import { INTEGRITY_PER_M3, type Body, type RapierWorld } from './world.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
@@ -145,13 +145,13 @@ export class RapierAdapter implements Adapter<SpatialLocus> {
   }
 
   locate(q: LocateQuery): Vec3 | null {
-    if (q.concept !== P('solid')) return null;
+    if (q.concept !== P('solid') && q.concept !== P('creature')) return null;
     const ignore = q.ignore ?? [];
     let best: { d: number; p: Vec3 } | null = null;
     for (const b of this.world.live()) {
       if (ignore.includes(b.id)) continue;
       const p = this.world.pos(b);
-      const d = regionDistance(q.region, p, b.size);
+      const d = shapeDistance(q.region, p, b.size);
       if (d >= 0 && (!best || d < best.d)) best = { d, p };
     }
     return best?.p ?? null;

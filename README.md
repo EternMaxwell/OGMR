@@ -24,9 +24,9 @@ Design records live in `docs/design/` — start with **[docs/design/0013-informa
 | Path | What it is |
 |---|---|
 | `src/format/` | **Deliverable 1:** `ogmr/0.8` core — spec constants, types, 3-kind lexicon validator, flow-fragment macros, resolution (delivery/sensing/scopes), projection, WL canonicaliser + def deduplication, composition operators, and `codec/` (`descriptor`, `tensor`, `tokens`, `fusion`) |
-| `src/performer/` | **Deliverable 2:** Dimension-agnostic `Performer<L>`, `Adapter<L>` port, `BindingPlan`, flux `Ledger`, and `checkAdapter` conformance checks |
+| `src/performer/` | **Deliverable 2:** Dimension-agnostic `Performer<L>`, `Run<L>`, `Adapter<L>` port, `BindingPlan`, flux `Ledger`, and `checkAdapter` conformance checks |
 | `lexicons/` | Optional companion root lexicons & cross-family bridges: `physical.ts` (`ogmr.physical`), `social.ts` (`ogmr.social`), `occult.ts` (`ogmr.occult` + `occult <-> social`, `occult <-> physical`) |
-| `kits/` | Optional world helper kits decoupled from core: `spatial.ts` (`SpatialLocus`, cone/fan launch, `evolveSpatialLocus`), `physical-carriers.ts`, `physical-shapes.ts`, `reference.ts` |
+| `kits/` | Optional world helper kits decoupled from core: `vec.ts`, `spatial.ts` (`SpatialLocus`, cone/fan launch, `evolveSpatialLocus`), `physical-carriers.ts`, `physical-shapes.ts`, `reference.ts` |
 | `harness/` | Reusable, design-decoupled scenario & exploratory verification framework (`DomainScenario`, `SpellVariant`, deterministic matrix runner, random Flow-DAG/Magic/codec/cancel/invariance fuzzer) |
 | `worlds/` | 8 complete interactive worlds + `ideal`: 6 spatial (`rpg`, `rigid2d`, `sand`, `kinematic3d`, `rapier3d`, `voxel3d`) and **2 native 0D graph worlds (`social`, `occult`)** with presets, interactive world actions, and live metrics |
 | `fixtures/` | Test lexicons (`demo.frostfire`, `demo.voxel`, `demo.mixture`), bridges, and stress magics (`firebolt`, `ward`, `phased`, `converge`, `frostNova`, `voxelBlast`, `frostVolley`, `rumorWave`, `bloodlineHex`, `threeWorldChain`) |
@@ -34,7 +34,7 @@ Design records live in `docs/design/` — start with **[docs/design/0013-informa
 | `viz/` | Interactive live game sandbox & Blender/Blueprint visual node editor (`blueprint.js`, `session.ts`, `catalogue.ts`) across all 8 spatial & 0D worlds with 491 canonical presets, single-spell insertion, Def hot-swapping, and `/overview` matrix |
 | `spec/` | Normative Edition 11 specification (`ogmr.md`), JSON Schemas (`schemas/`), and generated conformance test vectors (`vectors/`) |
 | `scripts/` | `vectors.ts` (regenerates `spec/vectors/`) and `explore.ts` (runs the scenario matrix verification CLI) |
-| `test/`, `bench/` | `node:test` suites (281 tests incl. 5-layer regression & 491-preset semantic health gate), fusion/continuity benchmark, and 100k-instance linear-scale benchmark |
+| `test/`, `bench/` | `node:test` suites (289 tests incl. 6-layer regression & 491-preset semantic health gate), fusion/continuity benchmark, and 100k-instance linear-scale benchmark |
 
 ---
 
@@ -44,8 +44,8 @@ Requires **Node.js 24+** (native TypeScript stripping). The Rapier test world us
 
 ```sh
 npm install
-npm run check    # strict tsc + all 281 tests (vectors, schemas, 8 worlds, Noita arsenal, stress & 491-preset health gate)
-npm run explore  # full automated exploratory & fuzz verification across all 8 worlds × 77 variants
+npm run check    # strict tsc + all 289 tests (vectors, schemas, 8 worlds, Noita arsenal, stress & 491-preset health gate)
+npm run explore  # full automated exploratory & fuzz verification across all 8 worlds × SpellVariant catalogue
 npm run viz      # interactive viewer: http://localhost:5178 (all-worlds overview: /overview)
 npm run gallery  # run every gallery use case & wand across all 8 worlds
 npm run fusion   # measure tensor-space blend continuity & survival

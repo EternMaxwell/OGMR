@@ -570,107 +570,12 @@ export function region(ctx, g, p, forward, radius, coneCos, fill, stroke, dash) 
   }
 }
 
-const INSTANT = 1e-3;
-
-export function trails(trace, t) {
-  const out = new Map();
-  const get = (id, instance, node) => {
-    let tr = out.get(id);
-    if (!tr) {
-      const info = trace.nodes[`${instance}:${node}`];
-      tr = { at: [], color: info && info.payload ? conceptColor(info.payload) : INK };
-      out.set(id, tr);
-    }
-    return tr;
-  };
-  for (const f of trace.frames) {
-    if (f.t > t + 1e-9) break;
-    for (const c of f.view.carriers) if (c.pos) get(c.id, c.instance, c.node).at.push([f.t, c.pos]);
-  }
-  for (const e of trace.events) {
-    if (e.t > t + 1e-9) break;
-    if ((e.type === 'carrier-spawn' || e.type === 'carrier-end' || e.type === 'carrier-contact') && e.pos && e.id !== undefined) {
-      get(e.id, e.instance ?? 0, e.nodeIdx ?? 0).at.push([e.t - 1e-6, e.pos]);
-    }
-  }
-  for (const tr of out.values()) tr.pts = tr.at.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
-  return out;
-}
-
-export function drawMagic(ctx, g, trace, frame, t, opts = {}) {
-  const small = !!opts.small;
-  ctx.save();
-  if (!g.isGraph) {
-    for (const tr of trails(trace, t).values()) {
-      if (tr.pts.length < 2) continue;
-      ctx.beginPath();
-      tr.pts.forEach((p, i) => {
-        const [x, y] = g.px(p);
-        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-      });
-      ctx.strokeStyle = alpha(tr.color.startsWith('#') ? tr.color : '#e6edf3', 0.75);
-      ctx.lineWidth = small ? 1.2 : 2;
-      ctx.stroke();
-    }
-  }
-  for (const e of trace.events) {
-    if (e.t > t + 1e-9 || !e.pos) continue;
-    const age = t - e.t;
-    const [x, y] = g.px(e.pos);
-    if (e.type === 'activate' && e.role === 'emit' && e.node && (e.node.duration ?? 0) <= INSTANT) {
-      const col = conceptColor(e.node.concepts?.[0]?.[0], Math.sign(e.node.concepts?.[0]?.[1] ?? 1));
-      const fresh = Math.max(0, 1 - age / 0.55);
-      const c = col.startsWith('#') ? col : '#ffffff';
-      if (g.isGraph) {
-        if (fresh > 0) {
-          ctx.beginPath();
-          ctx.arc(x, y, 20 + (1 - fresh) * 24, 0, Math.PI * 2);
-          ctx.strokeStyle = alpha(c, 0.85 * fresh);
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-        }
-      } else {
-        region(ctx, g, e.pos, e.forward, e.node.radius ?? 1, e.node.coneCos ?? -1, alpha(c, 0.08 + 0.35 * fresh), alpha(c, 0.35 + 0.5 * fresh), fresh > 0 ? null : [2, 3]);
-      }
-    } else if (e.type === 'carrier-contact') {
-      ctx.strokeStyle = e.detail === 'body' ? '#22d3ee' : '#facc15';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      if (g.isGraph) {
-        if (age < 0.7) ctx.arc(x, y, 22 + age * 14, 0, Math.PI * 2);
-      } else if (e.detail === 'body') {
-        ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath();
-      } else ctx.arc(x, y, 5, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (e.type === 'fire') {
-      star(ctx, x, y, small ? 4 : 7, '#fde68a');
-    } else if (e.type === 'join') {
-      ctx.strokeStyle = '#fde68a';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x - 7, y - 7, 14, 14);
-    }
-  }
-  ctx.restore();
-}
-
 function label(ctx, g, p, radius, text) {
   const [x, y] = g.px(p);
   ctx.font = '10px system-ui, sans-serif';
   ctx.fillStyle = INK;
   ctx.textAlign = 'center';
   ctx.fillText(text, x, y - Math.max(8, radius * g.s) - 4);
-}
-
-function star(ctx, x, y, r, color) {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const rr = i % 2 ? r * 0.45 : r;
-    i ? ctx.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a)) : ctx.moveTo(x + rr * Math.cos(a), y + rr * Math.sin(a));
-  }
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.fill();
 }
 
 export function drawCaster(ctx, g, cast) {

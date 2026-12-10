@@ -56,7 +56,23 @@
       "additionalProperties": false,
       "properties": {
         "lexicon": { "$ref": "#/$defs/lexId" },
-        "nodes": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/node" } },
+        "nodes": {
+          "type": "array",
+          "maxItems": 5,
+          "items": { "$ref": "#/$defs/node" },
+          "allOf": [
+            {
+              "contains": { "type": "object", "properties": { "role": { "enum": ["propagate", "gate"] } }, "required": ["role"] },
+              "minContains": 0,
+              "maxContains": 1
+            },
+            {
+              "contains": { "type": "object", "properties": { "role": { "enum": ["emit", "modulate", "port"] } }, "required": ["role"] },
+              "minContains": 0,
+              "maxContains": 4
+            }
+          ]
+        },
         "entry": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/unit" } },
         "edges": { "type": "array", "items": { "$ref": "#/$defs/flowEdge" } }
       }
@@ -136,7 +152,7 @@
         "role": { "const": "propagate" },
         "onset": { "type": "number", "minimum": 0 },
         "duration": { "type": "number", "minimum": 0 },
-        "count": { "type": "number", "minimum": 1 },
+        "count": { "type": "number", "exclusiveMinimum": 0 },
         "perContact": { "type": "number", "minimum": 0.01, "maximum": 1 },
         "scope": { "$ref": "#/$defs/scope" },
         "modifiers": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/modChannel" } }

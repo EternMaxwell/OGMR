@@ -11,7 +11,9 @@ import { buildVectors } from '../scripts/vectors.ts';
 function mismatch(want: unknown, got: unknown, path = '$'): string | null {
   if (typeof want === 'number' && typeof got === 'number') return Math.abs(want - got) <= 1e-9 * Math.max(Math.abs(want), Math.abs(got)) + 1e-12 ? null : `${path}: ${want} vs ${got}`;
   if (Array.isArray(want) || Array.isArray(got)) {
-    if (!Array.isArray(want) || !Array.isArray(got) || want.length !== got.length) return `${path}: array length ${JSON.stringify(want)?.length} vs ${JSON.stringify(got)?.length}`;
+    if (!Array.isArray(want) || !Array.isArray(got) || want.length !== got.length) {
+      return `${path}: array length ${Array.isArray(want) ? want.length : typeof want} vs ${Array.isArray(got) ? got.length : typeof got}`;
+    }
     for (let i = 0; i < want.length; i++) {
       const m = mismatch(want[i], got[i], `${path}[${i}]`);
       if (m) return m;

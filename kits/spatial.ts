@@ -12,7 +12,7 @@
 import type { ConceptRef, ScopeUse } from '../src/format/types.ts';
 import type { ResolvedAspect } from '../src/performer/port.ts';
 import { clamp } from '../src/util/math.ts';
-import { add, addScaled, cross, dist, dot, isFiniteVec, len, norm, perpendicular, rejectFrom, rotate, scale, sub, type Vec3, ZERO } from '../src/util/vec.ts';
+import { add, addScaled, cross, dist, dot, isFiniteVec, len, norm, perpendicular, rejectFrom, rotate, scale, sub, type Vec3, ZERO } from './vec.ts';
 
 const P = (n: string): ConceptRef => `ogmr.physical:${n}`;
 
@@ -86,8 +86,11 @@ export function makeSpatialLocus(
   const pos: Vec3 = isFiniteVec(origin) ? [...origin] : [0, 0, 0];
   let forward = norm(isFiniteVec(forwardIn) ? forwardIn : [1, 0, 0]);
   let normal = norm(isFiniteVec(normalIn) ? normalIn : [0, 0, 1], perpendicular(forward));
-  normal = norm(rejectFrom(normal, forward), perpendicular(forward));
-  if (dims === 2) forward = norm(rejectFrom(forward, normal), perpendicular(normal));
+  if (dims === 2) {
+    forward = norm(rejectFrom(forward, normal), perpendicular(normal));
+  } else {
+    normal = norm(rejectFrom(normal, forward), perpendicular(forward));
+  }
   return {
     pos,
     vel: dims === 2 ? rejectFrom(vel, normal) : [...vel],
@@ -96,6 +99,13 @@ export function makeSpatialLocus(
     ...(subject !== undefined ? { subject } : {}),
     home: home ? [...home] : [...pos],
   };
+}
+
+function rotateBySweep(forward: Vec3, normal: Vec3, sweep: number, elapsed: number, dims: 2 | 3): Vec3 {
+  const fwd = norm(forward);
+  if (sweep === 0 || elapsed === 0) return fwd;
+  const rot = rotate(fwd, normal, sweep * elapsed);
+  return norm(dims === 2 ? rejectFrom(rot, normal) : rot, fwd);
 }
 
 /**
@@ -138,11 +148,7 @@ export function resolveSpatialRegion(
   }
 
   const grownR = growth !== 1 && progress > 0 ? radius * growth ** clamp(progress, 0, 1) : radius;
-  let fwd = norm(locus.forward);
-  if (sweep !== 0 && elapsed !== 0) {
-    const rotated = rotate(fwd, locus.normal, sweep * elapsed);
-    fwd = norm(dims === 2 ? rejectFrom(rotated, locus.normal) : rotated, fwd);
-  }
+  const fwd = rotateBySweep(locus.forward, locus.normal, sweep, elapsed, dims);
   return {
     center: locus.pos,
     radius: grownR,
@@ -239,13 +245,12 @@ export function evolveSpatialLocus(
     if (a.concept === SPATIAL_ASPECTS.sweep && Number.isFinite(a.value)) sweep += a.value;
   }
   if (sweep === 0 || elapsed === 0) return locus;
-  const rot = rotate(norm(locus.forward), locus.normal, sweep * elapsed);
-  const forward = norm(dims === 2 ? rejectFrom(rot, locus.normal) : rot, locus.forward);
-  return { ...locus, forward };
+  return { ...locus, forward: rotateBySweep(locus.forward, locus.normal, sweep, elapsed, dims) };
 }
 
 /** Flux-weighted centroid merger for spatial Magic `join: 'all'` barriers. */
 export function mergeSpatialLoci(entries: ReadonlyArray<{ locus: SpatialLocus; weight: number }>): SpatialLocus {
+  if (!entries.length) throw new RangeError('mergeSpatialLoci: entries must be non-empty');
   const first = entries[0]!.locus;
   const last = entries.at(-1)!.locus;
   let total = 0;
@@ -302,15 +307,19 @@ export function directionAt(r: SpatialRegion, p: Vec3): Vec3 {
 
 /** M2 `costScale` for spatial worlds: 2D sector area for dims=2, 3D cone/sphere volume for dims=3. */
 export function spatialCostScale(r: SpatialRegion, dims: 2 | 3): number {
-  const frac = (1 - r.coneCos) / 2;
-  if (dims === 2) return Math.PI * r.radius ** 2 * Math.max(frac, 1e-3);
-  return ((4 / 3) * Math.PI * r.radius ** 3) * Math.max(frac, 1e-3);
+  if (dims === 2) {
+    const frac2d = Math.acos(clamp(r.coneCos, -1, 1)) / Math.PI;
+    return Math.PI * r.radius ** 2 * Math.max(frac2d, 1e-3);
+  }
+  const frac3d = (1 - r.coneCos) / 2;
+  return ((4 / 3) * Math.PI * r.radius ** 3) * Math.max(frac3d, 1e-3);
 }
 
-/** Distribute a total over weighted targets. */
+/** Distribute a total over weighted targets (always returns an array matching `weights.length`). */
 export function distribute(total: number, weights: readonly number[]): number[] {
-  const s = weights.reduce((a, b) => a + b, 0);
-  if (!(s > 0)) return [];
+  let s = 0;
+  for (let i = 0; i < weights.length; i++) s += weights[i]!;
+  if (!(s > 0)) return weights.map(() => 0);
   return weights.map((w) => (total * w) / s);
 }
 

@@ -3,7 +3,7 @@
  *
  * Verifies:
  * 1. The design-decoupled exploratory harness (`harness/explore.ts`) passes 100% across all
- *    8 interactive worlds (6 spatial + 2 0D) and all 77 spell variants, plus random Flow DAG /
+ *    8 interactive worlds (6 spatial + 2 0D) and the full SpellVariant catalogue, plus random Flow DAG /
  *    Magic fuzz, codec fuzz, mid-flight cancel fuzz, and renumbering invariance.
  * 2. The interactive viewer HTTP server (`viz/server.ts`) cleanly serves the catalogue, spatial
  *    traces, 0D graph traces (with custom budget & interactive world actions), composed traces,
@@ -20,7 +20,7 @@ import { SCENARIO_FACTORIES } from '../worlds/scenes.ts';
 
 const reg = makeRegistry();
 
-describe('exploratory verification suite (8 worlds × 77 variants + fuzzing)', () => {
+describe('exploratory verification suite (8 worlds × SpellVariant catalogue + fuzzing)', () => {
   it('passes all 6 exploratory batteries with 0 failures', () => {
     const report = runExploratorySuite(reg, SCENARIO_FACTORIES, allSpellVariants(), {
       seed: 42,

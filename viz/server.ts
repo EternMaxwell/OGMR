@@ -38,8 +38,15 @@ const TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
 };
 
-const cache = new Map<string, Trace>();
 const lexiconSchema = serializeLexicons(reg);
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 interface RunParams {
   world: string;
@@ -50,7 +57,7 @@ interface RunParams {
   actorId?: string;
 }
 
-function runTrace(entry: Entry, p: RunParams): Trace {
+function runTrace(cache: Map<string, Trace>, entry: Entry, p: RunParams): Trace {
   const key = JSON.stringify([entry.id, p.world, p.preset ?? '', p.budget ?? 300, p.actions ?? [], p.yaw ?? 0, p.actorId ?? '']);
   const hit = cache.get(key);
   if (hit) return hit;
@@ -155,16 +162,24 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > 2_000_000) throw new Error('body too large');
+    if (total > 2_000_000) throw new HttpError(413, 'request body too large');
     chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
-  return JSON.parse(raw) as Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new HttpError(400, 'JSON body must be an object');
+    return parsed as Record<string, unknown>;
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, 'invalid JSON body');
+  }
 }
 
 export function createViewerServer() {
   const sessions = new SessionManager(reg);
+  const cache = new Map<string, Trace>();
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
@@ -219,11 +234,7 @@ export function createViewerServer() {
       if (method === 'POST' && url.pathname === '/api/magic/inspect') {
         const body = await readJsonBody(req);
         const world = String(body.world ?? 'rpg');
-        const info = inspectMagicForWorld(reg, world, body.magic);
-        if (body.canonicalize) {
-          return json(200, { ...info, magic: info.canonical });
-        }
-        return json(200, info);
+        return json(200, inspectMagicForWorld(reg, world, body.magic));
       }
 
       if (method === 'POST' && url.pathname === '/api/magic/canonicalize') {
@@ -297,7 +308,7 @@ export function createViewerServer() {
         const yaw = yawRaw !== null && Number.isFinite(Number(yawRaw)) ? Number(yawRaw) : undefined;
         const actorId = url.searchParams.get('actor') ?? undefined;
         const preset = askedPreset || entry.preset;
-        const t = runTrace(entry, { world, ...(preset ? { preset } : {}), budget, actions, ...(yaw !== undefined ? { yaw } : {}), ...(actorId ? { actorId } : {}) });
+        const t = runTrace(cache, entry, { world, ...(preset ? { preset } : {}), budget, actions, ...(yaw !== undefined ? { yaw } : {}), ...(actorId ? { actorId } : {}) });
         const extra = 'dropped' in entry ? { dropped: (entry as { dropped: string[] }).dropped } : {};
         return json(
           200,
@@ -326,12 +337,16 @@ export function createViewerServer() {
       res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
       res.end(body);
     } catch (e) {
+      if (e instanceof HttpError) return json(e.status, { error: e.message });
       const missing = (e as NodeJS.ErrnoException).code === 'ENOENT';
-      json(missing ? 404 : 500, { error: missing ? 'not found' : String((e as Error).stack ?? e) });
+      json(missing ? 404 : 500, { error: missing ? 'not found' : (e instanceof Error ? e.message : String(e)) });
     }
   });
 
-  server.on('close', () => sessions.disposeAll());
+  server.on('close', () => {
+    sessions.disposeAll();
+    cache.clear();
+  });
   return server;
 }
 

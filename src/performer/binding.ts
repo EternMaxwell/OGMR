@@ -12,7 +12,7 @@ import type { WorldCapabilities } from './port.ts';
 
 export interface PlanEntry {
   concept: ConceptRef;
-  mode: 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines' | 'partial' | 'dissipate';
+  mode: 'native' | 'descendant' | 'degrade' | 'bridge' | 'refines' | 'dissipate';
   efficiency: number;
   targets: string[];
   approx?: ConceptRef[];
@@ -102,8 +102,7 @@ export class BindingPlan {
   entries(): PlanEntry[] {
     const entry = (r: Resolution, use?: 'aspect'): PlanEntry => {
       const first = r.routes[0]?.steps[0];
-      const mode: PlanEntry['mode'] =
-        r.routes.length === 0 ? 'dissipate' : r.efficiency < 1 - 1e-9 && r.routes.every((x) => x.steps[0] === 'native') ? 'partial' : (first ?? 'dissipate');
+      const mode: PlanEntry['mode'] = r.routes.length === 0 ? 'dissipate' : (first ?? 'dissipate');
       const approx = use ? [] : r.routes.map((x) => x.target).filter((t) => this.approx.has(t));
       return {
         concept: r.concept,

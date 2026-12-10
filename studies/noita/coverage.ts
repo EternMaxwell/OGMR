@@ -60,8 +60,8 @@ export const SCENARIOS: Array<{ name: string; adds: Gap[] }> = [
   // 0.7 thinned the format: carrier physics became concepts worlds realise (the rows above still hold
   // where a world realises them), and shapes and randomness became concepts lexicons declare.
   { name: 'OGMR 0.7: + declared shapes, world-drawn randomness', adds: ['shape', 'random'] },
-  // 0.8 (0013) keeps full coverage with 8-node Flow DAG Spells, scope refines/bridges, and shared defs/instances.
-  { name: 'OGMR 0.8 (0013): 8-node Flow DAG + 3-kind scopes + shared defs', adds: [] },
+  // 0.8 (0013 / Route 2) keeps full coverage with 5-node single-stage Flow DAG Spells, scope refines/bridges, and shared defs/instances.
+  { name: 'OGMR 0.8 (0013): 5-node Flow DAG + 3-kind scopes + shared defs', adds: [] },
 ];
 
 export function coverage(): { total: number; rows: Array<{ scenario: string; counts: Record<Cls, number> }>; perType: Record<string, Record<Cls, number>>; marginal: Record<Gap, number> } {

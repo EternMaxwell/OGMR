@@ -3,7 +3,7 @@
  * Changing anything here is a spec-version change: graph bounds, default ranges and gates are
  * shared by the Performer, the canonicaliser and every codec.
  */
-import { clamp, finiteOr } from '../util/math.ts';
+import { clamp, finiteOr, smoothstep } from '../util/math.ts';
 
 export const FORMAT = 'ogmr/0.8' as const;
 export const LEXICON_FORMAT = 'ogmr-lexicon/0.7' as const;
@@ -13,7 +13,7 @@ export const TENSOR_FORMAT = 'ogmr-tensor/0.8' as const;
 export const TOKEN_FORMAT = 'ogmr-tokens/0.7' as const;
 
 /**
- * Bounded single-stage atomic Spell size (Route 2 / 0014):
+ * Bounded single-stage atomic Spell size (Route 2 / 0013):
  * - At most SPELL_DRIVERS (1) control driver (`propagate` or `gate`).
  * - At most SPELL_LEAVES (4) leaf actions/outputs (`emit`, `modulate`, or `port`), keeping per-leaf
  *   `onset` staggering and same-driver multi-event branching (`start` / `contact` / `end` / `expire`).
@@ -67,10 +67,8 @@ export const JOIN_FADE = 2;
 export const JOIN_FADE_MIN = 0.25;
 export function joinFactor(age: number, window: number): number {
   const fade = JOIN_FADE * Math.max(window, JOIN_FADE_MIN);
-  const t = clamp((age - window) / fade, 0, 1);
-  return 1 - t * t * (3 - 2 * t);
+  return 1 - smoothstep(0, 1, (age - window) / fade);
 }
-export const joinLifetime = (window: number): number => window + JOIN_FADE * Math.max(window, JOIN_FADE_MIN);
 
 /**
  * Soft sense gates. Fire strength ramps from 0 at the threshold to 1 at threshold x (1 + SENSE_BAND)
@@ -79,10 +77,10 @@ export const joinLifetime = (window: number): number => window + JOIN_FADE * Mat
 export const SENSE_BAND = 0.25;
 export function senseStrength(value: number, threshold: number, polarity: 1 | -1): number {
   const v = finiteOr(value, 0);
-  const th = Math.max(Math.abs(threshold), 1e-12);
-  const t = polarity > 0 ? (v - threshold) / (th * SENSE_BAND) : (threshold - v) / (th - th / (1 + SENSE_BAND));
-  const u = clamp(t, 0, 1);
-  return u * u * (3 - 2 * u);
+  const thr = finiteOr(threshold, 0);
+  const th = Math.max(Math.abs(thr), 1e-12);
+  const t = polarity > 0 ? (v - thr) / (th * SENSE_BAND) : (thr - v) / (th - th / (1 + SENSE_BAND));
+  return smoothstep(0, 1, t);
 }
 
 /** Pure information-flow node roles inside a Spell. */
@@ -155,18 +153,14 @@ export function rangeToUnit(r: Range, v: number): number {
 /** Map a unit value in [0, 1] back to a Range. */
 export function rangeFromUnit(r: Range, u: number): number {
   const t = clamp(finiteOr(u, 0), 0, 1);
-  if (r.log) return Math.exp(Math.log(r.min) + t * (Math.log(r.max) - Math.log(r.min)));
+  if (t === 0) return r.min;
+  if (t === 1) return r.max;
+  if (r.log) return clamp(Math.exp(Math.log(r.min) + t * (Math.log(r.max) - Math.log(r.min))), r.min, r.max);
   return r.min + t * (r.max - r.min);
 }
 
 export function clampParam(name: ParamName, v: unknown, override?: Range): number {
   return clampRange(override ?? RANGES[name], v);
-}
-export function toUnit(name: ParamName, v: number, override?: Range): number {
-  return rangeToUnit(override ?? RANGES[name], v);
-}
-export function fromUnit(name: ParamName, u: number, override?: Range): number {
-  return rangeFromUnit(override ?? RANGES[name], u);
 }
 
 /** Spec defaults for Performer safety limits. Hosts may tighten, never loosen past spec defaults. */

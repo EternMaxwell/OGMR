@@ -1,5 +1,5 @@
 {
- "about": "Lexicon normalisation and content hash (ogmr-lexicon/0.7); invalid lexicons rejected",
+ "about": "Lexicon normalisation and content hash (ogmr-lexicon/0.7), full bridge table, and invalid lexicon rejections",
  "formats": {
   "magic": "ogmr/0.8",
   "lexicon": "ogmr-lexicon/0.7",
@@ -12,18 +12,21 @@
    "ogmr.physical",
    "demo.frostfire",
    "demo.voxel",
+   "demo.wand",
+   "demo.mixture",
    "ogmr.social",
    "ogmr.occult"
   ],
   "bridges": [
    "demo.voxel-to-physical",
    "demo.physical-to-voxel",
+   "demo.mixture-to-physical",
    "ogmr.occult-to-social",
    "ogmr.social-to-occult",
    "ogmr.occult-to-physical",
    "ogmr.physical-to-occult"
   ],
-  "note": "lexicons/{physical,social,occult}.ts and fixtures/lexicons.ts"
+  "note": "self-contained JSON copies of all lexicons and bridges are included in lexicons.json"
  },
  "valid": [
   {
@@ -2127,6 +2130,1502 @@
   {
    "input": {
     "format": "ogmr-lexicon/0.7",
+    "id": "demo.wand",
+    "version": "0.4.0",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "doc": "Complete Noita-style deck-wand lexicon: elemental signals, alchemical materials, curses, utility signals, and flight-path modulations.",
+    "concepts": [
+     {
+      "kind": "signal",
+      "name": "electricity",
+      "cost": 0.002,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
+      },
+      "meta": {
+       "unit": "J",
+       "support": "any"
+      },
+      "doc": "Electrical energy. Worlds without it get heat and kinetic shock.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.6
+       },
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.3
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "freeze",
+      "cost": 0.001,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
+      },
+      "meta": {
+       "unit": "J",
+       "support": "any"
+      },
+      "doc": "Cryogenic freezing energy; refines physical heat with flipped sign.",
+      "refines": {
+       "parent": "ogmr.physical:heat",
+       "sign": -1
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "poison",
+      "cost": 0.1,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "meta": {
+       "support": "entity",
+       "decay": 0.1
+      },
+      "doc": "Toxin on a creature. Worlds without it get structural damage.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.5,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "toxic",
+      "cost": 0.06,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 5,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "doc": "Toxic sludge liquid; degrades to liquid and structural damage.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:liquid",
+        "weight": 0.55
+       },
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.35,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "healing",
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "meta": {
+       "support": "entity"
+      },
+      "doc": "Restored health. Worlds without it get repair.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.8
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "curse",
+      "cost": 0.08,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "meta": {
+       "support": "entity"
+      },
+      "doc": "Weakening or venomous hex; degrades to cohesion damage.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.65,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "charm",
+      "cost": 0.15,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "meta": {
+       "support": "entity"
+      },
+      "doc": "Pheromone/berzerk/charm status on creatures; degrades to gentle radiance.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:radiance",
+        "weight": 0.4
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "polymorph",
+      "cost": 0.25,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "meta": {
+       "support": "entity"
+      },
+      "doc": "Transmogrification / unstable metamorphosis signal; degrades to radiance.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:radiance",
+        "weight": 0.5
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "teleport",
+      "cost": 0.2,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "meta": {
+       "support": "entity"
+      },
+      "doc": "Spatial displacement (Teleport Bolt, Swapper, Return, Homebringer); degrades to kinetic impulse.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.6
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "shield",
+      "cost": 0.08,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "meta": {
+       "support": "any"
+      },
+      "doc": "Defensive ward/deflection barrier; degrades to positive cohesion & kinetic push.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.5
+       },
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.4
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "vision",
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "meta": {
+       "support": "field"
+      },
+      "doc": "All-Seeing revelation light; refines physical radiance.",
+      "refines": {
+       "parent": "ogmr.physical:radiance"
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "transmute",
+      "cost": 0.12,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "meta": {
+       "support": "field"
+      },
+      "doc": "Alchemical material conversion (Touch of X, Blood to Acid, Ground to Sand); degrades to granular + radiance.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:granular",
+        "weight": 0.5
+       },
+       {
+        "to": "ogmr.physical:radiance",
+        "weight": 0.3
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "convert-spell",
+      "cost": 0.2,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "meta": {
+       "support": "field"
+      },
+      "doc": "Projectile-field conversion (Spells to X, Explosive Detonator); degrades to kinetic + radiance.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.5
+       },
+       {
+        "to": "ogmr.physical:radiance",
+        "weight": 0.3
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "oil",
+      "cost": 0.03,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "doc": "Flammable oil.",
+      "refines": {
+       "parent": "ogmr.physical:liquid"
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "blood",
+      "cost": 0.03,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "doc": "Blood liquid.",
+      "refines": {
+       "parent": "ogmr.physical:liquid"
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "alcohol",
+      "cost": 0.03,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "doc": "Whiskey / spirits liquid; refines liquid.",
+      "refines": {
+       "parent": "ogmr.physical:liquid"
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "acid",
+      "cost": 0.04,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "doc": "Corrosive acid; degrades to liquid and structural damage.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:liquid",
+        "weight": 0.5
+       },
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.4,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "slime",
+      "cost": 0.04,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "doc": "Viscous slime; degrades to liquid and cohesion.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:liquid",
+        "weight": 0.7
+       },
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.2
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "glue",
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "doc": "Sticky binding glue; degrades to solid cohesion.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.7
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "lava",
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "doc": "Molten lava; degrades into intense heat and magma matter.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.65
+       },
+       {
+        "to": "ogmr.physical:granular",
+        "weight": 0.25
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "gunpowder",
+      "cost": 0.04,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "granular"
+      },
+      "doc": "Explosive powder; degrades into granular matter and heat.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:granular",
+        "weight": 0.65
+       },
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.3
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "cement",
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "solid"
+      },
+      "doc": "Hardening cement; refines solid.",
+      "refines": {
+       "parent": "ogmr.physical:solid"
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "gold",
+      "cost": 0.08,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "granular"
+      },
+      "doc": "Gold dust; refines granular.",
+      "refines": {
+       "parent": "ogmr.physical:granular"
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "smoke",
+      "cost": 0.02,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "gas"
+      },
+      "doc": "Smoke / flammable gas cloud; degrades to gentle heat.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.35
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "swamp",
+      "cost": 0.04,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "doc": "Peat & swamp slurry; degrades to liquid + granular.",
+      "degrade": [
+       {
+        "to": "ogmr.physical:liquid",
+        "weight": 0.55
+       },
+       {
+        "to": "ogmr.physical:granular",
+        "weight": 0.45
+       }
+      ]
+     },
+     {
+      "kind": "modulation",
+      "name": "wave",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01,
+      "doc": "Slithering Path: sideways sine wave in flight."
+     },
+     {
+      "kind": "modulation",
+      "name": "orbit",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01,
+      "doc": "Orbiting Arc: carrier circles its launch point."
+     },
+     {
+      "kind": "modulation",
+      "name": "true-orbit",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.015,
+      "doc": "True Orbit / Magic Guard: carrier orbits the moving caster."
+     },
+     {
+      "kind": "modulation",
+      "name": "ping-pong",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01,
+      "doc": "Ping-Pong Path: oscillates forward and back along aim line."
+     },
+     {
+      "kind": "modulation",
+      "name": "spiral",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01,
+      "doc": "Spiral Arc: spirals outward along trajectory."
+     },
+     {
+      "kind": "modulation",
+      "name": "phase",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.015,
+      "doc": "Phasing Arc: teleports in discrete forward leaps."
+     },
+     {
+      "kind": "modulation",
+      "name": "float-arc",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01,
+      "doc": "Floating Arc: hovers at fixed height above terrain."
+     },
+     {
+      "kind": "modulation",
+      "name": "arc-link",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.02,
+      "doc": "Projectile Arc (Fire/Electric/Poison/Gunpowder Arc): links sibling projectiles."
+     },
+     {
+      "kind": "modulation",
+      "name": "recoil",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.01,
+      "doc": "Recoil / Recoil Damper modulation."
+     },
+     {
+      "kind": "modulation",
+      "name": "motion-trigger",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.015,
+      "doc": "Triggers payload on velocity direction/stall (Downwards/Octagonal Bolt Bundle)."
+     }
+    ]
+   },
+   "normalized": {
+    "format": "ogmr-lexicon/0.7",
+    "id": "demo.wand",
+    "version": "0.4.0",
+    "extends": [
+     "ogmr.physical"
+    ],
+    "doc": "Complete Noita-style deck-wand lexicon: elemental signals, alchemical materials, curses, utility signals, and flight-path modulations.",
+    "concepts": [
+     {
+      "kind": "signal",
+      "name": "electricity",
+      "doc": "Electrical energy. Worlds without it get heat and kinetic shock.",
+      "meta": {
+       "unit": "J",
+       "support": "any"
+      },
+      "cost": 0.002,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.6,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.3,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "freeze",
+      "doc": "Cryogenic freezing energy; refines physical heat with flipped sign.",
+      "meta": {
+       "unit": "J",
+       "support": "any"
+      },
+      "cost": 0.001,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 50,
+       "log": true
+      },
+      "refines": {
+       "parent": "ogmr.physical:heat",
+       "sign": -1
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "poison",
+      "doc": "Toxin on a creature. Worlds without it get structural damage.",
+      "meta": {
+       "support": "entity",
+       "decay": 0.1
+      },
+      "cost": 0.1,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.5,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "toxic",
+      "doc": "Toxic sludge liquid; degrades to liquid and structural damage.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "cost": 0.06,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 5,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:liquid",
+        "weight": 0.55,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.35,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "healing",
+      "doc": "Restored health. Worlds without it get repair.",
+      "meta": {
+       "support": "entity"
+      },
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.8,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "curse",
+      "doc": "Weakening or venomous hex; degrades to cohesion damage.",
+      "meta": {
+       "support": "entity"
+      },
+      "cost": 0.08,
+      "signed": true,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.65,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "charm",
+      "doc": "Pheromone/berzerk/charm status on creatures; degrades to gentle radiance.",
+      "meta": {
+       "support": "entity"
+      },
+      "cost": 0.15,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:radiance",
+        "weight": 0.4,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "polymorph",
+      "doc": "Transmogrification / unstable metamorphosis signal; degrades to radiance.",
+      "meta": {
+       "support": "entity"
+      },
+      "cost": 0.25,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:radiance",
+        "weight": 0.5,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "teleport",
+      "doc": "Spatial displacement (Teleport Bolt, Swapper, Return, Homebringer); degrades to kinetic impulse.",
+      "meta": {
+       "support": "entity"
+      },
+      "cost": 0.2,
+      "senseRange": {
+       "min": 0.1,
+       "max": 100,
+       "default": 10,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.6,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "shield",
+      "doc": "Defensive ward/deflection barrier; degrades to positive cohesion & kinetic push.",
+      "meta": {
+       "support": "any"
+      },
+      "cost": 0.08,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.5,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.4,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "vision",
+      "doc": "All-Seeing revelation light; refines physical radiance.",
+      "meta": {
+       "support": "field"
+      },
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "refines": {
+       "parent": "ogmr.physical:radiance",
+       "sign": 1
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "transmute",
+      "doc": "Alchemical material conversion (Touch of X, Blood to Acid, Ground to Sand); degrades to granular + radiance.",
+      "meta": {
+       "support": "field"
+      },
+      "cost": 0.12,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:granular",
+        "weight": 0.5,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:radiance",
+        "weight": 0.3,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "convert-spell",
+      "doc": "Projectile-field conversion (Spells to X, Explosive Detonator); degrades to kinetic + radiance.",
+      "meta": {
+       "support": "field"
+      },
+      "cost": 0.2,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000,
+       "default": 20,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:kinetic",
+        "weight": 0.5,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:radiance",
+        "weight": 0.3,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "oil",
+      "doc": "Flammable oil.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "cost": 0.03,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "refines": {
+       "parent": "ogmr.physical:liquid",
+       "sign": 1
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "blood",
+      "doc": "Blood liquid.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "cost": 0.03,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "refines": {
+       "parent": "ogmr.physical:liquid",
+       "sign": 1
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "alcohol",
+      "doc": "Whiskey / spirits liquid; refines liquid.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "cost": 0.03,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "refines": {
+       "parent": "ogmr.physical:liquid",
+       "sign": 1
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "acid",
+      "doc": "Corrosive acid; degrades to liquid and structural damage.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "cost": 0.04,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:liquid",
+        "weight": 0.5,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.4,
+        "sign": -1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "slime",
+      "doc": "Viscous slime; degrades to liquid and cohesion.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "cost": 0.04,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:liquid",
+        "weight": 0.7,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.2,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "glue",
+      "doc": "Sticky binding glue; degrades to solid cohesion.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:cohesion",
+        "weight": 0.7,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "lava",
+      "doc": "Molten lava; degrades into intense heat and magma matter.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.65,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:granular",
+        "weight": 0.25,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "gunpowder",
+      "doc": "Explosive powder; degrades into granular matter and heat.",
+      "meta": {
+       "measure": "mass",
+       "phase": "granular"
+      },
+      "cost": 0.04,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:granular",
+        "weight": 0.65,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.3,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "cement",
+      "doc": "Hardening cement; refines solid.",
+      "meta": {
+       "measure": "mass",
+       "phase": "solid"
+      },
+      "cost": 0.05,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "refines": {
+       "parent": "ogmr.physical:solid",
+       "sign": 1
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "gold",
+      "doc": "Gold dust; refines granular.",
+      "meta": {
+       "measure": "mass",
+       "phase": "granular"
+      },
+      "cost": 0.08,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "refines": {
+       "parent": "ogmr.physical:granular",
+       "sign": 1
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "smoke",
+      "doc": "Smoke / flammable gas cloud; degrades to gentle heat.",
+      "meta": {
+       "measure": "mass",
+       "phase": "gas"
+      },
+      "cost": 0.02,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:heat",
+        "weight": 0.35,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "signal",
+      "name": "swamp",
+      "doc": "Peat & swamp slurry; degrades to liquid + granular.",
+      "meta": {
+       "measure": "mass",
+       "phase": "liquid"
+      },
+      "cost": 0.04,
+      "senseRange": {
+       "min": 0.1,
+       "max": 10000,
+       "default": 1,
+       "log": true
+      },
+      "degrade": [
+       {
+        "to": "ogmr.physical:liquid",
+        "weight": 0.55,
+        "sign": 1
+       },
+       {
+        "to": "ogmr.physical:granular",
+        "weight": 0.45,
+        "sign": 1
+       }
+      ]
+     },
+     {
+      "kind": "modulation",
+      "name": "wave",
+      "doc": "Slithering Path: sideways sine wave in flight.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01
+     },
+     {
+      "kind": "modulation",
+      "name": "orbit",
+      "doc": "Orbiting Arc: carrier circles its launch point.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01
+     },
+     {
+      "kind": "modulation",
+      "name": "true-orbit",
+      "doc": "True Orbit / Magic Guard: carrier orbits the moving caster.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.015
+     },
+     {
+      "kind": "modulation",
+      "name": "ping-pong",
+      "doc": "Ping-Pong Path: oscillates forward and back along aim line.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01
+     },
+     {
+      "kind": "modulation",
+      "name": "spiral",
+      "doc": "Spiral Arc: spirals outward along trajectory.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01
+     },
+     {
+      "kind": "modulation",
+      "name": "phase",
+      "doc": "Phasing Arc: teleports in discrete forward leaps.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.015
+     },
+     {
+      "kind": "modulation",
+      "name": "float-arc",
+      "doc": "Floating Arc: hovers at fixed height above terrain.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.01
+     },
+     {
+      "kind": "modulation",
+      "name": "arc-link",
+      "doc": "Projectile Arc (Fire/Electric/Poison/Gunpowder Arc): links sibling projectiles.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       0,
+       1
+      ],
+      "cost": 0.02
+     },
+     {
+      "kind": "modulation",
+      "name": "recoil",
+      "doc": "Recoil / Recoil Damper modulation.",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.01
+     },
+     {
+      "kind": "modulation",
+      "name": "motion-trigger",
+      "doc": "Triggers payload on velocity direction/stall (Downwards/Octagonal Bolt Bundle).",
+      "algebra": "offset",
+      "neutral": 0,
+      "bounds": [
+       -1,
+       1
+      ],
+      "cost": 0.015
+     }
+    ]
+   },
+   "hash": "e7c0555493e0432ba1372bd581da6d04829384e8eba471bb1a0f0bdbc62791c9"
+  },
+  {
+   "input": {
+    "format": "ogmr-lexicon/0.7",
+    "id": "demo.mixture",
+    "version": "0.2.0",
+    "concepts": [
+     {
+      "kind": "signal",
+      "name": "blast",
+      "cost": 0.001,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      },
+      "doc": "Heat and impact at once."
+     },
+     {
+      "kind": "signal",
+      "name": "scald",
+      "cost": 0.001,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      },
+      "doc": "Heat that also breaks things."
+     }
+    ]
+   },
+   "normalized": {
+    "format": "ogmr-lexicon/0.7",
+    "id": "demo.mixture",
+    "version": "0.2.0",
+    "concepts": [
+     {
+      "kind": "signal",
+      "name": "blast",
+      "doc": "Heat and impact at once.",
+      "cost": 0.001,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      }
+     },
+     {
+      "kind": "signal",
+      "name": "scald",
+      "doc": "Heat that also breaks things.",
+      "cost": 0.001,
+      "senseRange": {
+       "min": 0.1,
+       "max": 1000000,
+       "default": 100,
+       "log": true
+      }
+     }
+    ]
+   },
+   "hash": "8c3f6f7ff149a4142b5a4ccd348c7eca797a6555340161c6fad6cecf11ecff6b"
+  },
+  {
+   "input": {
+    "format": "ogmr-lexicon/0.7",
     "id": "ogmr.social",
     "version": "0.1.0",
     "doc": "0D social & information-flow root lexicon: rumours, trust, fear, reputation, attention, social scopes and propagation traits.",
@@ -2753,35 +4252,41 @@
      "onset": {
       "min": 0,
       "max": 15,
-      "default": 0
+      "default": 0,
+      "doc": "seconds before a ritual node activates"
      },
      "duration": {
       "min": 0,
       "max": 90,
-      "default": 0
+      "default": 0,
+      "doc": "seconds; 0 = instant invocation"
      },
      "cooldown": {
       "min": 0.2,
       "max": 30,
       "default": 1.5,
-      "log": true
+      "log": true,
+      "doc": "seconds between occult gate firings"
      },
      "window": {
       "min": 0,
       "max": 20,
-      "default": 3
+      "default": 3,
+      "doc": "seconds for join:all ritual convergence"
      },
      "count": {
       "min": 1,
       "max": 16,
       "default": 1,
-      "log": true
+      "log": true,
+      "doc": "propagated ritual threads"
      },
      "threshold": {
       "min": 0.05,
       "max": 500,
       "default": 5,
-      "log": true
+      "log": true,
+      "doc": "fallback sensing threshold"
      }
     },
     "concepts": [
@@ -2999,35 +4504,41 @@
      "onset": {
       "min": 0,
       "max": 15,
-      "default": 0
+      "default": 0,
+      "doc": "seconds before a ritual node activates"
      },
      "duration": {
       "min": 0,
       "max": 90,
-      "default": 0
+      "default": 0,
+      "doc": "seconds; 0 = instant invocation"
      },
      "cooldown": {
       "min": 0.2,
       "max": 30,
       "default": 1.5,
-      "log": true
+      "log": true,
+      "doc": "seconds between occult gate firings"
      },
      "window": {
       "min": 0,
       "max": 20,
-      "default": 3
+      "default": 3,
+      "doc": "seconds for join:all ritual convergence"
      },
      "count": {
       "min": 1,
       "max": 16,
       "default": 1,
-      "log": true
+      "log": true,
+      "doc": "propagated ritual threads"
      },
      "threshold": {
       "min": 0.05,
       "max": 500,
       "default": 5,
-      "log": true
+      "log": true,
+      "doc": "fallback sensing threshold"
      }
     },
     "concepts": [
@@ -3239,7 +4750,633 @@
      }
     ]
    },
-   "hash": "1efe7ef28a39b5427a70663bf668adfcf225e6949ca42713f8a2065c4ba4059f"
+   "hash": "58ae609167e915af4f1fc235cb660f040d646ddcd7d49be28885976c074f9173"
+  }
+ ],
+ "bridges": [
+  {
+   "format": "ogmr-bridge/0.1",
+   "id": "demo.voxel-to-physical",
+   "from": "demo.voxel",
+   "to": "ogmr.physical",
+   "map": [
+    {
+     "from": "thermal",
+     "to": [
+      {
+       "to": "heat",
+       "weight": 1
+      }
+     ]
+    },
+    {
+     "from": "force",
+     "to": [
+      {
+       "to": "kinetic",
+       "weight": 0.95
+      }
+     ]
+    },
+    {
+     "from": "breakage",
+     "to": [
+      {
+       "to": "cohesion",
+       "weight": 1,
+       "sign": -1
+      }
+     ]
+    },
+    {
+     "from": "lift",
+     "to": [
+      {
+       "to": "gravity",
+       "weight": 1,
+       "sign": -1
+      }
+     ]
+    },
+    {
+     "from": "volume",
+     "to": [
+      {
+       "to": "sphere",
+       "weight": 1
+      }
+     ]
+    },
+    {
+     "from": "throw",
+     "to": [
+      {
+       "to": "ballistic",
+       "weight": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "format": "ogmr-bridge/0.1",
+   "id": "demo.physical-to-voxel",
+   "from": "ogmr.physical",
+   "to": "demo.voxel",
+   "map": [
+    {
+     "from": "heat",
+     "to": [
+      {
+       "to": "thermal",
+       "weight": 1
+      }
+     ]
+    },
+    {
+     "from": "kinetic",
+     "to": [
+      {
+       "to": "force",
+       "weight": 0.95
+      }
+     ]
+    },
+    {
+     "from": "cohesion",
+     "to": [
+      {
+       "to": "breakage",
+       "weight": 1,
+       "sign": -1
+      }
+     ]
+    },
+    {
+     "from": "gravity",
+     "to": [
+      {
+       "to": "lift",
+       "weight": 1,
+       "sign": -1
+      }
+     ]
+    },
+    {
+     "from": "sphere",
+     "to": [
+      {
+       "to": "volume",
+       "weight": 1
+      }
+     ]
+    },
+    {
+     "from": "ballistic",
+     "to": [
+      {
+       "to": "throw",
+       "weight": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "format": "ogmr-bridge/0.1",
+   "id": "demo.mixture-to-physical",
+   "from": "demo.mixture",
+   "to": "ogmr.physical",
+   "map": [
+    {
+     "from": "blast",
+     "to": [
+      {
+       "to": "heat",
+       "weight": 0.6
+      },
+      {
+       "to": "kinetic",
+       "weight": 0.4
+      }
+     ]
+    },
+    {
+     "from": "scald",
+     "to": [
+      {
+       "to": "cohesion",
+       "weight": 0.5,
+       "sign": -1
+      },
+      {
+       "to": "heat",
+       "weight": 0.5
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "format": "ogmr-bridge/0.1",
+   "id": "ogmr.occult-to-social",
+   "from": "ogmr.occult",
+   "to": "ogmr.social",
+   "map": [
+    {
+     "from": "spirit",
+     "to": [
+      {
+       "to": "attention",
+       "weight": 0.6
+      },
+      {
+       "to": "influence",
+       "weight": 0.3
+      }
+     ]
+    },
+    {
+     "from": "corruption",
+     "to": [
+      {
+       "to": "fear",
+       "weight": 0.7
+      },
+      {
+       "to": "trust",
+       "weight": 0.2,
+       "sign": -1
+      }
+     ]
+    },
+    {
+     "from": "omen",
+     "to": [
+      {
+       "to": "rumor",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "resonance",
+     "to": [
+      {
+       "to": "influence",
+       "weight": 0.7
+      }
+     ]
+    },
+    {
+     "from": "vitality",
+     "to": [
+      {
+       "to": "reputation",
+       "weight": 0.6
+      }
+     ]
+    },
+    {
+     "from": "ward-seal",
+     "to": [
+      {
+       "to": "silence",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "conceal",
+     "to": [
+      {
+       "to": "stealth",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "sympathy",
+     "to": [
+      {
+       "to": "amplify",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "fate-tether",
+     "to": [
+      {
+       "to": "viral",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "true-name",
+     "to": [
+      {
+       "to": "direct",
+       "weight": 1
+      }
+     ]
+    },
+    {
+     "from": "bloodline",
+     "to": [
+      {
+       "to": "hops",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "covenant",
+     "to": [
+      {
+       "to": "faction",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "ritual-thread",
+     "to": [
+      {
+       "to": "rumor-spread",
+       "weight": 0.9
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "format": "ogmr-bridge/0.1",
+   "id": "ogmr.social-to-occult",
+   "from": "ogmr.social",
+   "to": "ogmr.occult",
+   "map": [
+    {
+     "from": "attention",
+     "to": [
+      {
+       "to": "spirit",
+       "weight": 0.7
+      }
+     ]
+    },
+    {
+     "from": "fear",
+     "to": [
+      {
+       "to": "corruption",
+       "weight": 0.75
+      }
+     ]
+    },
+    {
+     "from": "rumor",
+     "to": [
+      {
+       "to": "omen",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "influence",
+     "to": [
+      {
+       "to": "resonance",
+       "weight": 0.75
+      }
+     ]
+    },
+    {
+     "from": "trust",
+     "to": [
+      {
+       "to": "vitality",
+       "weight": 0.6
+      }
+     ]
+    },
+    {
+     "from": "reputation",
+     "to": [
+      {
+       "to": "vitality",
+       "weight": 0.6
+      }
+     ]
+    },
+    {
+     "from": "silence",
+     "to": [
+      {
+       "to": "ward-seal",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "stealth",
+     "to": [
+      {
+       "to": "conceal",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "amplify",
+     "to": [
+      {
+       "to": "sympathy",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "viral",
+     "to": [
+      {
+       "to": "fate-tether",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "direct",
+     "to": [
+      {
+       "to": "true-name",
+       "weight": 1
+      }
+     ]
+    },
+    {
+     "from": "hops",
+     "to": [
+      {
+       "to": "bloodline",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "faction",
+     "to": [
+      {
+       "to": "covenant",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "broadcast",
+     "to": [
+      {
+       "to": "covenant",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "rumor-spread",
+     "to": [
+      {
+       "to": "ritual-thread",
+       "weight": 0.9
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "format": "ogmr-bridge/0.1",
+   "id": "ogmr.occult-to-physical",
+   "from": "ogmr.occult",
+   "to": "ogmr.physical",
+   "map": [
+    {
+     "from": "spirit",
+     "to": [
+      {
+       "to": "radiance",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "corruption",
+     "to": [
+      {
+       "to": "cohesion",
+       "weight": 0.6,
+       "sign": -1
+      },
+      {
+       "to": "heat",
+       "weight": 0.2,
+       "sign": -1
+      }
+     ]
+    },
+    {
+     "from": "resonance",
+     "to": [
+      {
+       "to": "heat",
+       "weight": 0.7
+      }
+     ]
+    },
+    {
+     "from": "omen",
+     "to": [
+      {
+       "to": "radiance",
+       "weight": 0.6
+      }
+     ]
+    },
+    {
+     "from": "vitality",
+     "to": [
+      {
+       "to": "cohesion",
+       "weight": 0.85
+      }
+     ]
+    },
+    {
+     "from": "ward-seal",
+     "to": [
+      {
+       "to": "drag",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "true-name",
+     "to": [
+      {
+       "to": "sphere",
+       "weight": 1
+      }
+     ]
+    },
+    {
+     "from": "bloodline",
+     "to": [
+      {
+       "to": "sphere",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "covenant",
+     "to": [
+      {
+       "to": "sphere",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "ritual-thread",
+     "to": [
+      {
+       "to": "ballistic",
+       "weight": 0.8
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "format": "ogmr-bridge/0.1",
+   "id": "ogmr.physical-to-occult",
+   "from": "ogmr.physical",
+   "to": "ogmr.occult",
+   "map": [
+    {
+     "from": "heat",
+     "to": [
+      {
+       "to": "resonance",
+       "weight": 0.75
+      }
+     ]
+    },
+    {
+     "from": "radiance",
+     "to": [
+      {
+       "to": "spirit",
+       "weight": 0.85
+      }
+     ]
+    },
+    {
+     "from": "cohesion",
+     "to": [
+      {
+       "to": "vitality",
+       "weight": 0.8
+      }
+     ]
+    },
+    {
+     "from": "kinetic",
+     "to": [
+      {
+       "to": "omen",
+       "weight": 0.5
+      }
+     ]
+    },
+    {
+     "from": "drag",
+     "to": [
+      {
+       "to": "ward-seal",
+       "weight": 0.7
+      }
+     ]
+    },
+    {
+     "from": "sphere",
+     "to": [
+      {
+       "to": "bloodline",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "cone",
+     "to": [
+      {
+       "to": "covenant",
+       "weight": 0.9
+      }
+     ]
+    },
+    {
+     "from": "ballistic",
+     "to": [
+      {
+       "to": "ritual-thread",
+       "weight": 0.85
+      }
+     ]
+    }
+   ]
   }
  ],
  "invalid": [

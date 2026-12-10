@@ -2,7 +2,7 @@
  * World snapshot drawables for `viz/` — supports ALL 6 spatial worlds (2D/3D) AND the 2 native
  * 0D graph worlds (`social` & `occult`) via the `graph0d` drawable type!
  */
-import type { Vec3 } from '../src/util/vec.ts';
+import type { Vec3 } from '../kits/vec.ts';
 import type { Scene } from '../worlds/scenes.ts';
 import type { KinematicWorld } from '../worlds/kinematic/world.ts';
 import type { OccultWorld } from '../worlds/occult/world.ts';

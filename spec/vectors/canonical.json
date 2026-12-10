@@ -12,18 +12,21 @@
    "ogmr.physical",
    "demo.frostfire",
    "demo.voxel",
+   "demo.wand",
+   "demo.mixture",
    "ogmr.social",
    "ogmr.occult"
   ],
   "bridges": [
    "demo.voxel-to-physical",
    "demo.physical-to-voxel",
+   "demo.mixture-to-physical",
    "ogmr.occult-to-social",
    "ogmr.social-to-occult",
    "ogmr.occult-to-physical",
    "ogmr.physical-to-occult"
   ],
-  "note": "lexicons/{physical,social,occult}.ts and fixtures/lexicons.ts"
+  "note": "self-contained JSON copies of all lexicons and bridges are included in lexicons.json"
  },
  "cases": [
   {
@@ -2405,7 +2408,7 @@
     "format": "ogmr/0.8",
     "lexicon": "ogmr.occult",
     "pins": {
-     "ogmr.occult": "1efe7ef28a39b5427a70663bf668adfcf225e6949ca42713f8a2065c4ba4059f"
+     "ogmr.occult": "58ae609167e915af4f1fc235cb660f040d646ddcd7d49be28885976c074f9173"
     },
     "defs": [
      {
@@ -2517,7 +2520,7 @@
     ],
     "links": []
    },
-   "hash": "d06250716f479a0935421528f7745899d3381574932d21bfabc8e5e5dc78f0f7"
+   "hash": "7c87b5032036c78f707efa899f163a4a483f4abc356a7c994a5e9703a6558b7e"
   },
   {
    "name": "threeWorldChain",
@@ -2751,7 +2754,7 @@
     "format": "ogmr/0.8",
     "lexicon": "ogmr.occult",
     "pins": {
-     "ogmr.occult": "1efe7ef28a39b5427a70663bf668adfcf225e6949ca42713f8a2065c4ba4059f",
+     "ogmr.occult": "58ae609167e915af4f1fc235cb660f040d646ddcd7d49be28885976c074f9173",
      "ogmr.physical": "0c1d71bae86df4d8f7243e606e0d75471fbef47d249d0ca78c092d2c5cf08418",
      "ogmr.social": "804e9f9017aced82a900e1755c3a715479cfa7064f70e92f0a7497f4833c2bc5"
     },
@@ -2978,7 +2981,7 @@
      }
     ]
    },
-   "hash": "1fc516a7b895ef9066968ea5df758ee06541f56743f9597041bc23c3af511408"
+   "hash": "161b15c6947765d939e4ec167276b638d4e38a6946524f706610e52ef073e3bd"
   },
   {
    "name": "graph: fork into heat and kinetic (numbering A)",

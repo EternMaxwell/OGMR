@@ -9,7 +9,7 @@ import type {
   Adapter, CarrierHandle, CarrierLaunch, CarrierState, Delivery, ModifierApplication,
   ModifierResult, Receipt, ResolvedAspect, SenseQuery, WorldCapabilities,
 } from '../../src/performer/port.ts';
-import type { Vec3 } from '../../src/util/vec.ts';
+import type { Vec3 } from '../../kits/vec.ts';
 import { SPECIFIC_HEAT, type Body, type RigidWorld } from './world.ts';
 
 const P = (n: string): string => `ogmr.physical:${n}`;
@@ -98,7 +98,7 @@ export class RigidAdapter implements Adapter<SpatialLocus> {
   }
 
   locate(q: LocateQuery): Vec3 | null {
-    if (q.concept !== P('solid')) return null;
+    if (q.concept !== P('solid') && q.concept !== P('creature')) return null;
     const ignore = q.ignore ?? [];
     let best: { d: number; p: Vec3 } | null = null;
     for (const b of this.world.live()) {

@@ -18,25 +18,31 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ch, edge, emit, gate, inst, leafSpell, link, magic, modulate, port, propagate, spell } from '../src/format/build.ts';
-import { canonicalizeMagic } from '../src/format/canonical.ts';
+import { call, ch, edge, emit, gate, inst, leafSpell, link, magic, modulate, port, propagate, spell } from '../src/format/build.ts';
+import { canonicalizeMagic, canonicalizeSpell } from '../src/format/canonical.ts';
 import { ConceptSpace } from '../src/format/codec/descriptor.ts';
+import { crossover, slerp } from '../src/format/codec/fusion.ts';
 import { TensorCodec } from '../src/format/codec/tensor.ts';
 import { TokenCodec } from '../src/format/codec/tokens.ts';
 import { pin } from '../src/format/compose.ts';
 import { projectMagic, validateMagic } from '../src/format/magic.ts';
 import { resolveDelivery, resolveScope } from '../src/format/resolve.ts';
 import type { Lexicon, Spell } from '../src/format/types.ts';
+import { checkAdapter } from '../src/performer/conformance.ts';
 import { Performer } from '../src/performer/performer.ts';
 import { canonicalJson } from '../src/util/hash.ts';
+import { nnlsRidge } from '../src/util/nnls.ts';
 import { makeRegistry } from '../fixtures/lexicons.ts';
+import { frostNova } from '../fixtures/spells.ts';
 import { motion } from '../kits/physical-carriers.ts';
-import { spatial, type SpatialLocus } from '../kits/spatial.ts';
+import { shapeDistance } from '../kits/physical-shapes.ts';
+import { falloffWeight, resolveSpatialRegion, spatial, type SpatialLocus } from '../kits/spatial.ts';
 import { composedMagic } from '../examples/composed.ts';
 import { compileWand } from '../examples/wand/compiler.ts';
 import { wandLexicon } from '../examples/wand/lexicon.ts';
 import { WANDS } from '../examples/wand/wands.ts';
 import { ENTRIES } from '../viz/catalogue.ts';
+import { LiveSession } from '../viz/session.ts';
 import {
   kinematicScene, rapierScene, rigidScene, rpgScene, runMagic, sandScene, SCENARIO_FACTORIES, socialScene, voxelScene,
   type Scene,
@@ -488,5 +494,150 @@ describe(`regression 5 — full Studio catalogue (${ENTRIES.length} presets) sem
     }
     assert.deepEqual(dead, [], `unexpected 0-delivery presets: ${dead.join(', ')}`);
     assert.deepEqual(sinky, [], `unexpected high-sink presets: ${sinky.join(', ')}`);
+  });
+});
+
+// ============================================================================================
+// 6. Code Review & Clean-Room Hardening Regressions
+// ============================================================================================
+describe('regression 6 — code review & clean-room hardening invariants', () => {
+  it('validateMagic still catches unprojected sibling fields and out-of-range call.onset alongside macro calls', () => {
+    const F = (n: string) => `demo.frostfire:${n}`;
+    const badSibling = pin({
+      format: 'ogmr/0.8' as const,
+      lexicon: 'demo.frostfire',
+      defs: [{
+        nodes: [
+          call(F('burst')),
+          { role: 'emit', onset: 999, duration: 0, channels: [{ concept: P('heat'), weight: 1, value: 1 }], aspects: [] },
+        ],
+        entry: [0.5, 0.5],
+        edges: [],
+      }],
+      instances: [inst(0)],
+      entry: [1],
+      links: [],
+    }, reg);
+    assert.ok(validateMagic(badSibling, reg).some((e) => e.includes('not in projected form')), 'sibling onset=999 must not be masked by macro expansion');
+
+    const badOnset = pin({
+      format: 'ogmr/0.8' as const,
+      lexicon: 'demo.frostfire',
+      defs: [{ nodes: [call(F('burst'), {}, 999)], entry: [1], edges: [] }],
+      instances: [inst(0)],
+      entry: [1],
+      links: [],
+    }, reg);
+    assert.ok(validateMagic(badOnset, reg).some((e) => e.includes('not in projected form')), 'out-of-range call.onset must be rejected');
+  });
+
+  it('canonicalizeSpell zeroes ghost entry weights < PRUNE_EPS and TensorCodec crossover/slerp edge cases are exact', () => {
+    const space = new ConceptSpace(reg, 'ogmr.physical');
+    const tc = new TensorCodec(space);
+    const bolt = spell(
+      [
+        propagate({ duration: 1, scope: spatial.ballistic({ speed: 12 }) }),
+        emit({ scope: spatial.sphere(2, 1), channels: [ch(P('heat'), 1)] }),
+      ],
+      [edge(0, 'end', 1, 1)],
+    );
+    const decoded = tc.decode(tc.encode(bolt, 'ogmr.physical'), 'ogmr.physical');
+    assert.equal(decoded.entry[1], 0, 'fed leaf must have exact 0 entry (no 3e-7 ghost flux)');
+
+    // crossover at slot=0 must copy entrySinkOff so crossing empty + full reproduces tc.decode(full) (not halved!)
+    const empty = tc.encode({ nodes: [], entry: [], edges: [] }, 'ogmr.physical');
+    const full = tc.encode(bolt, 'ogmr.physical');
+    const crossed = crossover(tc, empty, full, 0);
+    const decCross = tc.decode(crossed, 'ogmr.physical');
+    assert.equal(canonicalJson(decCross), canonicalJson(tc.decode(full, 'ogmr.physical')));
+    assert.ok((decCross.entry[0] ?? 0) > 0.999, `expected entry[0] ~ 1, got ${decCross.entry[0]}`);
+
+    // slerp on antipodal vectors must stay finite (no NaN from 0/sin(pi))
+    const negFull = Float64Array.from(full, (v) => -v);
+    const mid = slerp(full, negFull, 0.5);
+    assert.ok(Array.from(mid).every(Number.isFinite), 'antipodal slerp must return finite floats');
+  });
+
+  it('nnlsRidge converges cleanly on nearly-collinear columns and thresholdRange inherits refines senseRange', () => {
+    const a = nnlsRidge([[1, 0], [1 + 1e-13, 1e-13], [0, 1]], [1, 0.5], 1e-6);
+    assert.ok(a.every((x) => Number.isFinite(x) && x >= 0));
+    assert.ok(Math.abs(a[0]! + a[1]! - 1) < 1e-3 && Math.abs(a[2]! - 0.5) < 1e-3);
+
+    // A child signal refining a parent with explicit `senseRange` must inherit that `senseRange`!
+    const tmp = makeRegistry().add({
+      format: 'ogmr-lexicon/0.7',
+      id: 'test.sense-inherit',
+      version: '1',
+      extends: ['ogmr.physical'],
+      concepts: [{ kind: 'signal', name: 'dew', cost: 1, refines: { parent: 'ogmr.physical:liquid' } }],
+    });
+    const dewRange = tmp.thresholdRange('test.sense-inherit', 'test.sense-inherit:dew');
+    const liqRange = tmp.thresholdRange('ogmr.physical', 'ogmr.physical:liquid');
+    assert.deepEqual(dewRange, liqRange, 'child signal without own senseRange must inherit parent senseRange via refines');
+  });
+
+  it('homing locates targets in rigid2d, kinematic3d, and rapier3d', () => {
+    for (const [name, sc] of [['rigid2d', rigidScene()], ['kinematic3d', kinematicScene()], ['rapier3d', rapierScene()]] as const) {
+      try {
+        const cast = sc.cast(100);
+        const locus = cast.locus as SpatialLocus;
+        const reg2 = resolveSpatialRegion(locus, spatial.sphere(20, 0), [], 0, 0, name === 'rigid2d' ? 2 : 3);
+        const hit = (sc.adapter as unknown as { locate: (q: { concept: string; region: typeof reg2 }) => unknown }).locate({ concept: P('creature'), region: reg2 });
+        assert.ok(hit !== null, `${name}: locate(ogmr.physical:creature) must find a target for homing`);
+      } finally {
+        sc.dispose?.();
+      }
+    }
+  });
+
+  it('VoxelAdapter cools blocks on negative thermal (frostNova) without heating, igniting, or harming mobs', () => {
+    const sc = voxelScene();
+    const hpBefore = sc.world.mobs.reduce((s, m) => s + m.hp, 0);
+    const r = runMagic(sc, reg, frostNova, { budget: 300, seconds: 2 });
+    assert.ok(r.run.done && r.run.maxImbalance < 1e-9);
+    const totalHeat = sc.world.heat.reduce((s, h) => s + h, 0);
+    const hpAfter = sc.world.mobs.reduce((s, m) => s + m.hp, 0);
+    assert.ok(totalHeat < 0, `expected negative thermal cooling (< 0), got totalHeat=${totalHeat}`);
+    assert.equal(sc.world.burned, 0, 'frost must never ignite wood blocks');
+    assert.equal(hpAfter, hpBefore, 'frost cooling must not burn mobs');
+  });
+
+  it('compileWand preserves trigger payloads across formation cloning (bifurcated + spark-trigger + bomb)', () => {
+    const res = compileWand(['bifurcated', 'spark-trigger', 'bomb']);
+    assert.deepEqual(validateMagic(res.magic, reg), []);
+    const c = canonicalizeMagic(res.magic, reg);
+    assert.ok(c.links.length >= 2, `expected >= 2 trigger links for bifurcated spark-trigger+bomb, got ${c.links.length}`);
+    assert.ok(c.instances.length >= 4, `expected >= 4 instances (2 spark-triggers + 2 bombs), got ${c.instances.length}`);
+    assert.ok(c.links.every((l) => l.weight > 0.5), 'every trigger port link must carry payload weight');
+  });
+
+  it('shapeDistance accepts outer half of shell scope with positive falloff, and LiveSession records t=0 ripples', () => {
+    const locus: SpatialLocus = { pos: [0, 0, 0], vel: [0, 0, 0], forward: [1, 0, 0], normal: [0, 0, 1] };
+    const r = resolveSpatialRegion(locus, spatial.shell(4, 1, 1), [], 0, 0, 3);
+    const dOuter = shapeDistance(r, [4.35, 0, 0]);
+    assert.ok(dOuter >= 0, `outer half point (4.35) must be inside shell(radius=4, width=1), got ${dOuter}`);
+    assert.ok(falloffWeight(dOuter, r.radius, r.falloff) > 0.5, 'outer half of shell must receive positive falloff weight');
+
+    const sess = new LiveSession('test-t0', reg, 'rpg');
+    try {
+      const burst = magic('ogmr.physical', [leafSpell(emit({ scope: spatial.sphere(2, 1), channels: [ch(P('heat'), 1)] }))]);
+      const out = sess.cast(burst, { budget: 100 });
+      assert.equal(out.ok, true);
+      const frame = sess.buildFrame();
+      assert.ok(frame.ripples.length >= 1, 't=0 instant emit must emit a visible ripple');
+    } finally {
+      sess.dispose();
+    }
+  });
+
+  it('expanded checkAdapter conformance (incl. moveModifier, evolveLocus, mergeLoci) passes on all 8 worlds', () => {
+    for (const sf of SCENARIO_FACTORIES) {
+      const sc = sf.create({ stage: true, seed: 1 });
+      try {
+        assert.deepEqual(checkAdapter(sc.adapter, reg, sc.probe), [], `${sf.id} failed checkAdapter`);
+      } finally {
+        sc.dispose?.();
+      }
+    }
   });
 });

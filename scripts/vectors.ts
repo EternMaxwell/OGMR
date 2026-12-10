@@ -7,7 +7,7 @@
  * `test/vectors.test.ts` rebuilds them in memory and compares byte-for-byte.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { call, ch, edge, emit, gate, inst, leafSpell, link, magic, port, propagate, spell } from '../src/format/build.ts';
+import { call, ch, edge, emit, gate, inst, leafSpell, link, magic, modulate, port, propagate, spell } from '../src/format/build.ts';
 import { canonicalizeMagic, magicHash } from '../src/format/canonical.ts';
 import { ConceptSpace } from '../src/format/codec/descriptor.ts';
 import { TensorCodec } from '../src/format/codec/tensor.ts';
@@ -20,12 +20,13 @@ import type { Lexicon } from '../src/format/types.ts';
 import { Performer, type PerformerEvent } from '../src/performer/performer.ts';
 import { canonicalJson, sha256 } from '../src/util/hash.ts';
 import { r12 } from '../src/util/math.ts';
-import { frostfire, makeRegistry, voxel } from '../fixtures/lexicons.ts';
+import { frostfire, makeRegistry, mixture, mixtureToPhysical, physicalToVoxel, voxel, voxelToPhysical } from '../fixtures/lexicons.ts';
 import { bloodlineHex, converge, firebolt, frostNova, frostVolley, phased, rumorWave, threeWorldChain, voxelBlast, ward } from '../fixtures/spells.ts';
+import { wandLexicon } from '../examples/wand/lexicon.ts';
 import { motion } from '../kits/physical-carriers.ts';
 import { ReferenceAdapter, type ReferenceOptions } from '../kits/reference.ts';
 import { makeSpatialLocus, spatial, type SpatialLocus } from '../kits/spatial.ts';
-import { occult } from '../lexicons/occult.ts';
+import { occult, occultToPhysical, occultToSocial, physicalToOccult, socialToOccult } from '../lexicons/occult.ts';
 import { physical } from '../lexicons/physical.ts';
 import { social } from '../lexicons/social.ts';
 
@@ -48,10 +49,12 @@ export function buildVectors(): Record<string, unknown> {
   const tensor = new TensorCodec(space);
   const tokens = new TokenCodec(space);
   const formats = { magic: FORMAT, lexicon: LEXICON_FORMAT, bridge: BRIDGE_FORMAT, tensor: TENSOR_FORMAT, tokens: TOKEN_FORMAT };
+  const allLexicons: Lexicon[] = [physical, frostfire, voxel, wandLexicon, mixture, social, occult];
+  const allBridges = [voxelToPhysical, physicalToVoxel, mixtureToPhysical, occultToSocial, socialToOccult, occultToPhysical, physicalToOccult];
   const registry = {
-    lexicons: ['ogmr.physical', 'demo.frostfire', 'demo.voxel', 'ogmr.social', 'ogmr.occult'],
-    bridges: ['demo.voxel-to-physical', 'demo.physical-to-voxel', 'ogmr.occult-to-social', 'ogmr.social-to-occult', 'ogmr.occult-to-physical', 'ogmr.physical-to-occult'],
-    note: 'lexicons/{physical,social,occult}.ts and fixtures/lexicons.ts',
+    lexicons: allLexicons.map((l) => l.id),
+    bridges: allBridges.map((b) => b.id),
+    note: 'self-contained JSON copies of all lexicons and bridges are included in lexicons.json',
   };
   const head = (about: string): Record<string, unknown> => ({ about, formats, registry });
   const fixtures: Record<string, unknown> = {
@@ -77,10 +80,11 @@ export function buildVectors(): Record<string, unknown> {
   });
   const sig = (name: string, extra: Record<string, unknown> = {}) => ({ kind: 'signal', name, cost: 1, ...extra });
   const lexiconVectors = {
-    ...head('Lexicon normalisation and content hash (ogmr-lexicon/0.7); invalid lexicons rejected'),
-    valid: [physical, frostfire, voxel, social, occult].map((lex: Lexicon) => ({
+    ...head('Lexicon normalisation and content hash (ogmr-lexicon/0.7), full bridge table, and invalid lexicon rejections'),
+    valid: allLexicons.map((lex: Lexicon) => ({
       input: lex, normalized: reg.get(lex.id), hash: reg.hash(lex.id),
     })),
+    bridges: allBridges,
     invalid: [
       bad('a new kind', 'R1', base([{ ...sig('a'), kind: 'spellword' }])),
       bad('removed kind predicate', 'R1', base([{ kind: 'predicate', name: 'burning', of: P('heat'), threshold: 5, above: true }])),
@@ -165,12 +169,31 @@ export function buildVectors(): Record<string, unknown> {
       entry: [1],
       links: [],
     },
-    'nodes beyond SPELL_NODES=8 are dropped': {
+    'nodes beyond SPELL_LEAVES=4 (and SPELL_NODES=5) are dropped': {
       lexicon: 'ogmr.physical',
       defs: [{
         nodes: Array.from({ length: 10 }, () => ({ role: 'emit', channels: [{ concept: P('heat'), weight: 1 }] })),
         entry: Array.from({ length: 10 }, () => 0.1),
         edges: [],
+      }],
+      instances: [inst(0)],
+      entry: [1],
+      links: [],
+    },
+    'single-stage Spell keeps at most SPELL_DRIVERS=1 driver and driver->leaf edges': {
+      lexicon: 'ogmr.physical',
+      defs: [{
+        nodes: [
+          { role: 'propagate', duration: 1 },
+          { role: 'gate', trigger: 'periodic', duration: 1 },
+          { role: 'emit', channels: [{ concept: P('heat'), weight: 1 }] },
+        ],
+        entry: [1, 0, 0],
+        edges: [
+          { from: 0, event: 'end', to: 1, weight: 0.5 },
+          { from: 0, event: 'end', to: 2, weight: 0.5 },
+          { from: 1, event: 'start', to: 2, weight: 1 },
+        ],
       }],
       instances: [inst(0)],
       entry: [1],
@@ -389,12 +412,33 @@ export function buildVectors(): Record<string, unknown> {
       scenario('carrier ends on first body struck', magic('ogmr.physical', [spell([propagate({ duration: 2, scope: spatial.ballistic({ speed: 20 }) }), burstNode()], [edge(0, 'contact', 1, 0.4)])]), { bodies: [{ id: 1, center: [4, 0, 1], radius: 0.5 }, { id: 2, center: [7, 0, 1], radius: 0.5 }] }),
       scenario('short carrier expires in flight: expire fires, contact unused', magic('ogmr.physical', [spell([propagate({ duration: 0.3, scope: spatial.ballistic({ speed: 10 }) }), burstNode(), burstNode()], [edge(0, 'expire', 1, 0.4), edge(0, 'contact', 2, 0.4)])])),
       scenario('growing emission (P3 aspect)', magic('ogmr.physical', [leafSpell(emit({ duration: 1, scope: spatial.sphere(2, 1), aspects: [spatial.growth(4)], channels: [ch(P('kinetic'), 1)] }))])),
-      scenario('crit on wet struck body (subject sensed)', magic('ogmr.physical', [spell([
-        propagate({ duration: 2, scope: spatial.ballistic({ speed: 20 }), modifiers: [motion.gravity(0)] }),
-        burstNode(),
-        gate({ trigger: 'sense', sensor: P('liquid'), threshold: 0.5, duration: 0, scope: spatial.sphere(1, 1) }),
-        emit({ scope: spatial.sphere(1.25, 1), channels: [ch(P('cohesion'), 1, -1)] }),
-      ], [edge(0, 'contact', 1, 0.4), edge(0, 'contact', 2, 0.4), edge(2, 'start', 3, 1)])]), { bodies: [{ id: 1, center: [5, 0, 1], radius: 0.5 }], subjectSensed: { 1: 5 } }),
+      scenario('crit on wet struck body (subject sensed across Magic port into instant duration=0 gate)', magic('ogmr.physical', [
+        spell(
+          [propagate({ duration: 2, scope: spatial.ballistic({ speed: 20 }), modifiers: [motion.gravity(0)] }), burstNode(), port(0)],
+          [edge(0, 'contact', 1, 0.4), edge(0, 'contact', 2, 0.4)],
+        ),
+        spell(
+          [gate({ trigger: 'sense', sensor: P('liquid'), threshold: 0.5, duration: 0, scope: spatial.sphere(1, 1) }), emit({ scope: spatial.sphere(1.25, 1), channels: [ch(P('cohesion'), 1, -1)] })],
+          [edge(0, 'start', 1, 1)],
+        ),
+      ], { instances: [inst(0), inst(1)], entry: [1, 0], links: [link(0, 0, 1)] }), { bodies: [{ id: 1, center: [5, 0, 1], radius: 0.5 }], subjectSensed: { 1: 5 } }),
+      scenario('sweep gate evolves locus across periodic fires via evolveLocus', magic('ogmr.physical', [
+        spell(
+          [gate({ trigger: 'periodic', duration: 0.5, cooldown: 0.25, perFire: 0.5, aspects: [spatial.sweep(Math.PI)], scope: spatial.sphere(1, 1) }), burstNode()],
+          [edge(0, 'start', 1, 1)],
+        ),
+      ])),
+      scenario('live carrier tracking across Magic port (start -> port -> modulate) + host-ended', magic('ogmr.physical', [
+        spell(
+          [propagate({ duration: 0.4, scope: spatial.ballistic({ speed: 12 }), modifiers: [motion.gravity(0)] }), port(0)],
+          [edge(0, 'start', 1, 1)],
+        ),
+        leafSpell(modulate({ duration: 2, scope: spatial.sphere(1, 1), channels: [ch(P('gravity'), 1, -0.5)] })),
+      ], { instances: [inst(0), inst(1)], entry: [1, 0], links: [link(0, 0, 1)] })),
+      scenario('direct entry + link into join:all barrier', magic('ogmr.physical', [
+        spell([propagate({ duration: 0.2, scope: spatial.ballistic({ speed: 10 }), modifiers: [motion.gravity(0)] }), port(0)], [edge(0, 'end', 1, 1)]),
+        leafSpell(burstNode()),
+      ], { instances: [inst(0), inst(1, 'all', 1)], entry: [0.5, 0.5], links: [link(0, 0, 1)] })),
       scenario('carrier modifier unsupported by reference world', magic('ogmr.physical', [spell([propagate({ duration: 2, scope: spatial.ballistic({ speed: 20 }), modifiers: [motion.gravity(0), ch(P('drag'), 0.2, 0.5)] }), burstNode()], [edge(0, 'contact', 1, 0.4)])])),
       scenario('world moving no carriers dissipates propagate', magic('ogmr.physical', [spell([propagate({ duration: 2, scope: spatial.ballistic({ speed: 20 }) }), burstNode(), burstNode()], [edge(0, 'contact', 1, 0.4), edge(0, 'end', 2, 0.4)])]), { carriers: false }),
     ],

@@ -170,7 +170,10 @@ function canonicalizeSpellCore(
 
   const remap0 = new Map(keepIdx.map((old, k) => [old, k]));
   const nodes = keepIdx.map((i) => pruned[i]!);
-  const entry = keepIdx.map((i) => r12(s.entry[i] ?? 0));
+  const entry = keepIdx.map((i) => {
+    const w = s.entry[i] ?? 0;
+    return w >= PRUNE_EPS ? r12(w) : 0;
+  });
   const edges: FlowEdge[] = liveEdges0.map((e) => ({
     from: remap0.get(e.from)!,
     event: e.event,
@@ -190,27 +193,33 @@ function canonicalizeSpellCore(
   const height = new Array<number>(n).fill(0);
   for (let i = n - 1; i >= 0; i--) for (const e of outE[i]!) height[i] = Math.max(height[i]!, height[e.to]! + 1);
 
+  const refine = (init: number[]): number[] => {
+    let cur = init;
+    let classes = classCount(cur);
+    for (;;) {
+      const c = cur;
+      const sigs = c.map((ci, i) => [
+        ci,
+        ...edgeSeq(outE[i]!.map((e) => [EVENTS.indexOf(e.event), e.weight, c[e.to]!])),
+        ...edgeSeq(inE[i]!.map((e) => [c[e.from]!, EVENTS.indexOf(e.event), e.weight])),
+      ]);
+      cur = denseRanks(sigs, cmpSeq);
+      const k = classCount(cur);
+      if (k === classes) return cur;
+      classes = k;
+    }
+  };
+
   const baseKeys = nodes.map((nd, i) => [ROLES.indexOf(nd.role), portlessJson(nd), entry[i]!] as const);
   const c0 = denseRanks(baseKeys, (a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[2] - b[2]));
   const down = layeredRanks(height, (i, r) => [c0[i]!, ...edgeSeq(outE[i]!.map((e) => [EVENTS.indexOf(e.event), e.weight, r[e.to]!]))]);
   const up = layeredRanks(depth, (i, r) => [c0[i]!, ...edgeSeq(inE[i]!.map((e) => [r[e.from]!, EVENTS.indexOf(e.event), e.weight]))]);
-  let colour = denseRanks(
-    nodes.map((_, i) => [depth[i]!, down[i]!, up[i]!]),
-    cmpSeq,
+  let colour = refine(
+    denseRanks(
+      nodes.map((_, i) => [depth[i]!, down[i]!, up[i]!]),
+      cmpSeq,
+    ),
   );
-  let classes = classCount(colour);
-  for (;;) {
-    const c = colour;
-    const sigs = c.map((ci, i) => [
-      ci,
-      ...edgeSeq(outE[i]!.map((e) => [EVENTS.indexOf(e.event), e.weight, c[e.to]!])),
-      ...edgeSeq(inE[i]!.map((e) => [c[e.from]!, EVENTS.indexOf(e.event), e.weight])),
-    ]);
-    colour = denseRanks(sigs, cmpSeq);
-    const k = classCount(colour);
-    if (k === classes) break;
-    classes = k;
-  }
 
   // Record structural port place BEFORE external wiring refinement (so places depend only on spell structure).
   const portPlace = new Map<number, number>();
@@ -221,23 +230,12 @@ function canonicalizeSpellCore(
   // If external wiring signatures are given, fold them into port colours and propagate back through
   // ancestors via WL so identical branches feeding differently-wired ports order canonically too!
   if (externalPortSig) {
-    colour = denseRanks(
-      nodes.map((nd, i) => [colour[i]!, ...(nd.role === 'port' ? externalPortSig(nd.port) : [])]),
-      cmpSeq,
+    colour = refine(
+      denseRanks(
+        nodes.map((nd, i) => [colour[i]!, ...(nd.role === 'port' ? externalPortSig(nd.port) : [])]),
+        cmpSeq,
+      ),
     );
-    let extClasses = classCount(colour);
-    for (;;) {
-      const c = colour;
-      const sigs = c.map((ci, i) => [
-        ci,
-        ...edgeSeq(outE[i]!.map((e) => [EVENTS.indexOf(e.event), e.weight, c[e.to]!])),
-        ...edgeSeq(inE[i]!.map((e) => [c[e.from]!, EVENTS.indexOf(e.event), e.weight])),
-      ]);
-      colour = denseRanks(sigs, cmpSeq);
-      const k = classCount(colour);
-      if (k === extClasses) break;
-      extClasses = k;
-    }
   }
 
   // Topological sort: pin the single driver (if present) at index 0, then order leaves by (depth, colour, original index).
@@ -328,20 +326,42 @@ function instanceColours(
   return colour;
 }
 
+function computePins(
+  reg: LexiconRegistry | undefined,
+  existing: Record<string, string> | undefined,
+  lexicon: string,
+  defs: readonly SpellDef[],
+): Record<string, string> | undefined {
+  if (!reg) return existing;
+  const out: Record<string, string> = {};
+  for (const id of usedLexicons({ lexicon, defs }, reg)) {
+    const h = existing?.[id] ?? reg.hash(id);
+    if (h !== undefined) out[id] = h;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function canonicalizeMagic(input: unknown, reg?: LexiconRegistry): Magic {
   const p = projectMagic(input, reg);
   const n0 = p.instances.length;
   const outOf: Link[][] = p.instances.map(() => []);
   for (const l of p.links) if (l.weight >= PRUNE_EPS) outOf[l.from.instance]!.push(l);
 
-  // Two-pass linear pruning across instances (links only point forward).
+  // Two-pass linear pruning across instances (links only point forward), memoised by (defIdx, livePortMask).
   const prunedSpells = new Array<SpellCanonResult | null>(n0).fill(null);
+  const spellMemo = new Map<string, SpellCanonResult>();
   for (let i = n0 - 1; i >= 0; i--) {
-    const def = p.defs[p.instances[i]!.spell]!;
+    const defIdx = p.instances[i]!.spell;
+    const def = p.defs[defIdx]!;
     if (!def.nodes.length) continue;
     const live = new Set<number>();
     for (const l of outOf[i]!) if (prunedSpells[l.to] !== null) live.add(l.from.port);
-    const res = canonicalizeSpellCore(def, (port) => live.has(port));
+    const memoKey = `${defIdx}:${[...live].sort((a, b) => a - b).join(',')}`;
+    let res = spellMemo.get(memoKey);
+    if (!res) {
+      res = canonicalizeSpellCore(def, (port) => live.has(port));
+      spellMemo.set(memoKey, res);
+    }
     if (res.spell.nodes.length > 0) prunedSpells[i] = res;
   }
 
@@ -364,15 +384,7 @@ export function canonicalizeMagic(input: unknown, reg?: LexiconRegistry): Magic 
   const idx = new Map(keep.map((old, neu) => [old, neu]));
   const n = keep.length;
   if (n === 0) {
-    let pins = p.pins;
-    if (reg) {
-      const out: Record<string, string> = {};
-      for (const id of usedLexicons({ lexicon: p.lexicon, defs: [] }, reg)) {
-        const h = p.pins?.[id] ?? reg.hash(id);
-        if (h !== undefined) out[id] = h;
-      }
-      pins = Object.keys(out).length ? out : undefined;
-    }
+    const pins = computePins(reg, p.pins, p.lexicon, []);
     return roundDeep({ format: p.format, lexicon: p.lexicon, ...(pins ? { pins } : {}), defs: [], instances: [], entry: [], links: [] });
   }
 
@@ -381,7 +393,10 @@ export function canonicalizeMagic(input: unknown, reg?: LexiconRegistry): Magic 
   const instLex = keep.map((i) => defLexicon(p, p.instances[i]!.spell));
   const instMeta = keep.map((i) => ({ join: p.instances[i]!.join, window: r12(p.instances[i]!.window) }));
   const instRes = keep.map((i) => prunedSpells[i]!);
-  const entry = keep.map((i) => r12(p.entry[i] ?? 0));
+  const entry = keep.map((i) => {
+    const w = p.entry[i] ?? 0;
+    return w >= PRUNE_EPS ? r12(w) : 0;
+  });
   const links: Link[] = keep.flatMap((i) =>
     liveOut[i]!.map((l) => ({ from: { instance: idx.get(i)!, port: l.from.port }, to: idx.get(l.to)!, weight: r12(l.weight) })),
   );
@@ -433,6 +448,12 @@ export function canonicalizeMagic(input: unknown, reg?: LexiconRegistry): Magic 
   const finalSpellPerInst: Spell[] = new Array(n);
   const finalPortMaps: Array<Map<number, number>> = new Array(n);
   for (let i = 0; i < n; i++) {
+    // Only need external-wiring tie-breaking when an instance has >= 2 live wired ports!
+    if (byPort[i]!.size <= 1) {
+      finalSpellPerInst[i] = instRes[i]!.spell;
+      finalPortMaps[i] = instRes[i]!.portMap;
+      continue;
+    }
     const origIdx = keep[i]!;
     const origDef = p.defs[p.instances[origIdx]!.spell]!;
     const live = new Set(byPort[i]!.keys());
@@ -461,15 +482,7 @@ export function canonicalizeMagic(input: unknown, reg?: LexiconRegistry): Magic 
     instances.push({ spell: defIdx, join: instMeta[old]!.join, window: instMeta[old]!.window });
   }
 
-  let pins = p.pins;
-  if (reg) {
-    const out: Record<string, string> = {};
-    for (const id of usedLexicons({ lexicon, defs }, reg)) {
-      const h = p.pins?.[id] ?? reg.hash(id);
-      if (h !== undefined) out[id] = h;
-    }
-    pins = Object.keys(out).length ? out : undefined;
-  }
+  const pins = computePins(reg, p.pins, lexicon, defs);
 
   return roundDeep({
     format: p.format,

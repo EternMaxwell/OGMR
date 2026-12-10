@@ -193,8 +193,25 @@
       "required": ["nodes"],
       "additionalProperties": false,
       "properties": {
-        "nodes": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/templateNode" } },
-        "entry": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/num" } },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": { "$ref": "#/$defs/templateNode" },
+          "allOf": [
+            {
+              "contains": { "type": "object", "properties": { "role": { "enum": ["propagate", "gate"] } }, "required": ["role"] },
+              "minContains": 0,
+              "maxContains": 1
+            },
+            {
+              "contains": { "type": "object", "properties": { "role": { "enum": ["emit", "modulate"] } }, "required": ["role"] },
+              "minContains": 0,
+              "maxContains": 4
+            }
+          ]
+        },
+        "entry": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/num" } },
         "edges": {
           "type": "array",
           "items": {
@@ -202,9 +219,9 @@
             "required": ["from", "event", "to", "weight"],
             "additionalProperties": false,
             "properties": {
-              "from": { "type": "integer", "minimum": 0, "maximum": 7 },
+              "from": { "type": "integer", "minimum": 0, "maximum": 4 },
               "event": { "enum": ["start", "end", "contact", "expire"] },
-              "to": { "type": "integer", "minimum": 1, "maximum": 7 },
+              "to": { "type": "integer", "minimum": 1, "maximum": 4 },
               "weight": { "$ref": "#/$defs/num" }
             }
           }
@@ -232,7 +249,7 @@
         "cooldown": { "$ref": "#/$defs/num" },
         "perFire": { "$ref": "#/$defs/num" },
         "macro": { "$ref": "#/$defs/ref" },
-        "args": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/ref" }, { "$ref": "#/$defs/binding" }] } }
+        "args": { "type": "object", "propertyNames": { "$ref": "#/$defs/paramName" }, "additionalProperties": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/ref" }, { "$ref": "#/$defs/binding" }] } }
       }
     }
   }

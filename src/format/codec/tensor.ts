@@ -375,7 +375,7 @@ export class TensorCodec {
     let driverNode: PropagateNode | GateNode | null = null;
     let driverGate = 0;
     {
-      const r = topMargin(softmax(Array.from(x.subarray(df.role, df.role + DRIVER_SLOT_ROLES.length))));
+      const r = topMargin(softmax(x.subarray(df.role, df.role + DRIVER_SLOT_ROLES.length)));
       const role = DRIVER_SLOT_ROLES[r.index]!;
       if (role !== 'null') {
         let g = gate(r.margin);
@@ -430,7 +430,7 @@ export class TensorCodec {
     let portSeq = 0;
     for (let k = 0; k < SPELL_LEAVES; k++) {
       const o = this.leafOffset(k);
-      const r = topMargin(softmax(Array.from(x.subarray(o + lf.role, o + lf.role + LEAF_SLOT_ROLES.length))));
+      const r = topMargin(softmax(x.subarray(o + lf.role, o + lf.role + LEAF_SLOT_ROLES.length)));
       const role = LEAF_SLOT_ROLES[r.index]!;
       if (role === 'null') continue;
       const g = gate(r.margin);
@@ -461,7 +461,7 @@ export class TensorCodec {
     }
 
     // 3. Compact live slots and scale incoming routing weights by target gates
-    const rawEntry = softmax(Array.from(x.subarray(this.entryOff, this.entryOff + SPELL_NODES + 1)));
+    const rawEntry = softmax(x.subarray(this.entryOff, this.entryOff + SPELL_NODES + 1));
     const denseNodes: FlowNode[] = [];
     const denseEntry: number[] = [];
     const driverDense = driverNode && driverGate > 1e-9 ? 0 : -1;
@@ -480,7 +480,7 @@ export class TensorCodec {
 
     const edges: FlowEdge[] = [];
     if (driverDense === 0 && driverNode) {
-      const ws = softmax(Array.from(x.subarray(this.edgeOff, this.edgeOff + SPELL_LEAVES * EVENTS.length + 1)));
+      const ws = softmax(x.subarray(this.edgeOff, this.edgeOff + SPELL_LEAVES * EVENTS.length + 1));
       for (let k = 0; k < SPELL_LEAVES; k++) {
         const dt = leafToDense.get(k);
         if (dt === undefined) continue;

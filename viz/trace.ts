@@ -6,7 +6,7 @@ import type { DomainKind } from '../harness/types.ts';
 import type { LexiconRegistry } from '../src/format/lexicon.ts';
 import type { FlowNode, Magic, ScopeUse, SpellDef } from '../src/format/types.ts';
 import { Performer, type PerformerEvent, type RunView } from '../src/performer/performer.ts';
-import type { Vec3 } from '../src/util/vec.ts';
+import type { Vec3 } from '../kits/vec.ts';
 import type { SpatialLocus } from '../kits/spatial.ts';
 import type { Scene } from '../worlds/scenes.ts';
 import { lookOf, type Drawable, type Panel } from './draw.ts';

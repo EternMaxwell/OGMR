@@ -36,12 +36,11 @@ const twins = (): Spell =>
   spell(
     [
       propagate({ duration: 0.05, scope: spatial.ballistic({ speed: 4 }) }),
-      propagate({ duration: 0.05, scope: spatial.ballistic({ speed: 2 }) }),
-      propagate({ duration: 0.05, scope: spatial.ballistic({ speed: 2 }) }),
+      emit({ scope: spatial.sphere(1, 1), channels: [ch(P('heat'), 1)] }),
       port(0),
       port(1),
     ],
-    [edge(0, 'end', 1, 0.5), edge(0, 'end', 2, 0.5), edge(1, 'end', 3, 1), edge(2, 'end', 4, 1)],
+    [edge(0, 'start', 1, 0.2), edge(0, 'end', 2, 0.4), edge(0, 'end', 3, 0.4)],
   );
 
 const KINDS: Array<{ def: () => Spell; join: 'each' | 'all' }> = [
