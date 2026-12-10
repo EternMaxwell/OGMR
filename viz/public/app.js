@@ -5,7 +5,7 @@
  * - Left pane: Stateful 30 Hz live game world (SSE stream + 60 fps canvas loop, WASD move,
  *   mouse aim, Left-Click live cast, Shift+Click spawn, 0D node hover/click, world actions)
  * - Right pane: Blender/Unreal Blueprint Visual Node Editor (`blueprint.js`) editing both
- *   `Magic Graph` (instances/defs/links/join) and `Spell Flow DAG` (<= 8 nodes) live!
+ *   `Magic Graph` (instances/defs/links/join) and `Spell Flow DAG` (<= 1 driver + <= 4 leaves) live!
  */
 import { BlueprintEditor } from './blueprint.js';
 import {
@@ -714,7 +714,7 @@ function renderPresetPreview(e) {
 function renderPresetList() {
   const q = $('preset-search').value.trim().toLowerCase();
   const spec = CAT_SPECS.find(([k]) => k === activeCategory) ?? CAT_SPECS[0];
-  // When searching, search across ALL 485 presets globally so the user never hits a hidden-category dead end!
+  // When searching, search across ALL 491 presets globally so the user never hits a hidden-category dead end!
   const filterFn = q ? () => true : spec[3];
   const list = catalogue.entries.filter((e) => {
     if (!filterFn(e)) return false;
