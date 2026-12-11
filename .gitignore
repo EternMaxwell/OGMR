@@ -4,3 +4,5 @@ dist/
 .DS_Store
 .dsh-graph/
 .vite/
+native/build/
+.vscode/
