@@ -29,22 +29,22 @@ struct MockWorld {
     int revoked = 0;
     std::vector<OgmrEventType> events;
 
-    static OgmrReceipt deliver(void* ud, const OgmrDelivery* d) {
+    static OgmrReceipt OGMR_CALL deliver(void* ud, const OgmrDelivery* d) {
         auto* w = static_cast<MockWorld*>(ud);
         if (d->conceptId == w->heatId) w->delivered += d->amount;
         return OgmrReceipt{std::abs(d->amount)};
     }
-    static double sense(void*, const OgmrSenseQuery*) { return 0.0; }
-    static OgmrModifierResult applyMod(void* ud, const OgmrModifierApplication* a) {
+    static double OGMR_CALL sense(void*, const OgmrSenseQuery*) { return 0.0; }
+    static OgmrModifierResult OGMR_CALL applyMod(void* ud, const OgmrModifierApplication* a) {
         auto* w = static_cast<MockWorld*>(ud);
         if (a->conceptId != w->modId) return OGMR_MODIFIER_REJECTED;
         w->applied++;
         return OgmrModifierResult{OGMR_TRUE, static_cast<OgmrModifierHandle>(w->applied), w->modCostScale};
     }
-    static void revokeMod(void* ud, OgmrModifierHandle) {
+    static void OGMR_CALL revokeMod(void* ud, OgmrModifierHandle) {
         static_cast<MockWorld*>(ud)->revoked++;
     }
-    static void onEvent(void* ud, const OgmrEvent* ev) {
+    static void OGMR_CALL onEvent(void* ud, const OgmrEvent* ev) {
         static_cast<MockWorld*>(ud)->events.push_back(ev->type);
     }
 };
@@ -95,7 +95,7 @@ struct RuntimeFixture {
         d.vtable.applyModifier = &MockWorld::applyMod;
         d.vtable.revokeModifier = &MockWorld::revokeMod;
         d.vtable.onEvent = &MockWorld::onEvent;
-        d.defaultUserdata = &world;
+        d.userdata = &world;
 
         auto* ad = alc.create<OgmrAdapterImpl>(alc, reg);
         EXPECT_EQ(buildAdapterTables(*ad, d, nullptr), OGMR_STATUS_OK);
@@ -131,13 +131,13 @@ TEST(RuntimeUnit, M2ModifierCostScaleRevokesProportionallyAndConservesFlux) {
     })");
 
     auto* run = fx.alc.create<OgmrRunImpl>(fx.alc, ad, mg, 4.0, 0, 1);
-    run->start(OGMR_BYTES_VIEW_INIT, nullptr);
+    run->start(OGMR_BYTES_VIEW_INIT);
     EXPECT_EQ(world.applied, 1);
     EXPECT_EQ(world.revoked, 0);
 
     int steps = 0;
     while (!run->done && steps < 40) {
-        ASSERT_EQ(run->step(0.1, nullptr), OGMR_STATUS_OK);
+        ASSERT_EQ(run->step(0.1), OGMR_STATUS_OK);
         steps++;
     }
     EXPECT_TRUE(run->done);
@@ -178,9 +178,9 @@ TEST(RuntimeUnit, JoinAllSoftFadeAndTimeoutConservesFlux) {
     })");
 
     auto* run = fx.alc.create<OgmrRunImpl>(fx.alc, ad, mg, 100.0, 0, 2);
-    run->start(OGMR_BYTES_VIEW_INIT, nullptr);
+    run->start(OGMR_BYTES_VIEW_INIT);
     while (!run->done && run->t < 20.0) {
-        ASSERT_EQ(run->step(0.25, nullptr), OGMR_STATUS_OK);
+        ASSERT_EQ(run->step(0.25), OGMR_STATUS_OK);
     }
     EXPECT_TRUE(run->done);
     EXPECT_LT(run->maxImbalance, 1e-9);
@@ -214,7 +214,7 @@ TEST(RuntimeUnit, SafetyLimitsTightenAndLoosenIncludingMaxTickDt) {
     })");
 
     auto* runTight = fx.alc.create<OgmrRunImpl>(fx.alc, adTight, mgCont, 50.0, 0, 3);
-    runTight->start(OGMR_BYTES_VIEW_INIT, nullptr);
+    runTight->start(OGMR_BYTES_VIEW_INIT);
     EXPECT_TRUE(runTight->done);
     EXPECT_EQ(runTight->stats.limitHits, 1u);
     EXPECT_DOUBLE_EQ(world.delivered, 0.0);
@@ -244,10 +244,10 @@ TEST(RuntimeUnit, SafetyLimitsTightenAndLoosenIncludingMaxTickDt) {
     })");
 
     auto* runLoose = fx.alc.create<OgmrRunImpl>(fx.alc, adLoose, mgLong, 200.0, 0, 4);
-    runLoose->start(OGMR_BYTES_VIEW_INIT, nullptr);
+    runLoose->start(OGMR_BYTES_VIEW_INIT);
     int ticks = 0;
     while (!runLoose->done && ticks < 20) {
-        ASSERT_EQ(runLoose->step(25.0, nullptr), OGMR_STATUS_OK);
+        ASSERT_EQ(runLoose->step(25.0), OGMR_STATUS_OK);
         ticks++;
     }
     EXPECT_TRUE(runLoose->done);

@@ -12,8 +12,8 @@
  *             `- OgmrAdapter (capabilities + precomputed O(1) routing tables + limits + vtable)
  *  - Per-cast runtime state:
  *      ogmrPerform(adapter, magic, ...) -> OgmrRun (single-owner mutable handle; Release only).
- *      Distinct OgmrRun instances share no mutable state; parallel ticking safety depends solely
- *      on the host Adapter.
+ *      Distinct OgmrRun instances share no mutable state; parallel ticking safety depends on
+ *      both the host Adapter and any custom OgmrAllocator being thread-safe.
  *  - Runtime hot path carries zero strings: concepts are OgmrConceptId (uint32_t), scope args are
  *    positional double slices, and opaque Locus values are byte spans (OgmrBytesView).
  *
@@ -59,6 +59,14 @@
 #  endif
 #else
 #  define OGMR_API
+#endif
+
+#if !defined(OGMR_CALL)
+#  if defined(_WIN32)
+#    define OGMR_CALL __cdecl
+#  else
+#    define OGMR_CALL
+#  endif
 #endif
 
 #if !defined(OGMR_NULLABLE)
@@ -225,24 +233,29 @@ typedef struct OgmrLocusMergeEntry     OgmrLocusMergeEntry;
 typedef struct OgmrLocusEvolveQuery    OgmrLocusEvolveQuery;
 typedef struct OgmrEvent               OgmrEvent;
 
-/* Allocator callbacks */
-typedef void* (*OgmrAllocCallback)(void* OGMR_NULLABLE userdata, size_t size, size_t align);
-typedef void* (*OgmrReallocCallback)(
+/* Allocator & userdata destructor callbacks */
+typedef void* (OGMR_CALL *OgmrAllocCallback)(void* OGMR_NULLABLE userdata, size_t size, size_t align);
+typedef void* (OGMR_CALL *OgmrReallocCallback)(
     void* OGMR_NULLABLE userdata,
     void* OGMR_NULLABLE ptr,
     size_t oldSize,
     size_t newSize,
     size_t align
 );
-typedef void (*OgmrFreeCallback)(
+typedef void (OGMR_CALL *OgmrFreeCallback)(
     void* OGMR_NULLABLE userdata,
     void* OGMR_NULLABLE ptr,
     size_t size,
     size_t align
 );
+/**
+ * Optional destructor invoked once when an owning object (Context/Allocator or Adapter) and
+ * every child/Run referencing it have been completely released. Never called if creation fails.
+ */
+typedef void (OGMR_CALL *OgmrUserdataDestroyCallback)(void* OGMR_NULLABLE userdata);
 
 /** Synchronous diagnostic callback (`path` and `message` are valid only during the call). */
-typedef void (*OgmrDiagnosticCallback)(
+typedef void (OGMR_CALL *OgmrDiagnosticCallback)(
     OgmrDiagnosticSeverity severity,
     OgmrStatus status,
     OgmrStringView path,
@@ -251,59 +264,68 @@ typedef void (*OgmrDiagnosticCallback)(
 );
 
 /** Streaming export callback; return OGMR_FALSE to abort (`OGMR_STATUS_WRITE_ABORTED`). */
-typedef OgmrBool (*OgmrWriteCallback)(
+typedef OgmrBool (OGMR_CALL *OgmrWriteCallback)(
     const uint8_t* data,
     size_t size,
     void* OGMR_NULLABLE userdata
 );
 
-/* Adapter vtable callbacks (synchronous, MUST NOT re-enter ogmrRunTick / ogmrRunCancel) */
-typedef OgmrReceipt (*OgmrDeliverCallback)(
+/**
+ * Adapter vtable callbacks:
+ *  - All payload pointers, nested slices (`locus`, `scope`, `aspects`, `modifiers`, `entries`,
+ *    `detail`), and sink handles (`OgmrLocusSink`, `OgmrCarrierSink`) are borrowed strictly for
+ *    the duration of the callback invocation; copy any data needed afterwards.
+ *  - Allocation failures inside sink setters are recorded internally and surfaced as
+ *    `OGMR_STATUS_OUT_OF_MEMORY` by the enclosing `ogmrPerform` / `ogmrRunTick` call.
+ *  - Synchronous: MUST NOT re-enter `ogmrRunTick`, `ogmrRunCancel`, or `ogmrRunRelease` on the
+ *    currently executing run.
+ */
+typedef OgmrReceipt (OGMR_CALL *OgmrDeliverCallback)(
     void* OGMR_NULLABLE userdata,
     const OgmrDelivery* delivery
 );
-typedef double (*OgmrSenseCallback)(
+typedef double (OGMR_CALL *OgmrSenseCallback)(
     void* OGMR_NULLABLE userdata,
     const OgmrSenseQuery* query
 );
-typedef OgmrModifierResult (*OgmrApplyModifierCallback)(
+typedef OgmrModifierResult (OGMR_CALL *OgmrApplyModifierCallback)(
     void* OGMR_NULLABLE userdata,
     const OgmrModifierApplication* application
 );
-typedef void (*OgmrMoveModifierCallback)(
+typedef void (OGMR_CALL *OgmrMoveModifierCallback)(
     void* OGMR_NULLABLE userdata,
     OgmrModifierHandle handle,
     OgmrBytesView locus
 );
-typedef void (*OgmrRevokeModifierCallback)(
+typedef void (OGMR_CALL *OgmrRevokeModifierCallback)(
     void* OGMR_NULLABLE userdata,
     OgmrModifierHandle handle
 );
-typedef OgmrCarrierLaunchResult (*OgmrLaunchCarrierCallback)(
+typedef OgmrCarrierLaunchResult (OGMR_CALL *OgmrLaunchCarrierCallback)(
     void* OGMR_NULLABLE userdata,
     const OgmrCarrierLaunch* launch
 );
-typedef OgmrBool (*OgmrTrackCarrierCallback)(
+typedef OgmrBool (OGMR_CALL *OgmrTrackCarrierCallback)(
     void* OGMR_NULLABLE userdata,
     OgmrCarrierHandle handle,
     OgmrCarrierSink sink
 );
-typedef void (*OgmrReleaseCarrierCallback)(
+typedef void (OGMR_CALL *OgmrReleaseCarrierCallback)(
     void* OGMR_NULLABLE userdata,
     OgmrCarrierHandle handle
 );
-typedef OgmrBool (*OgmrMergeLociCallback)(
+typedef OgmrBool (OGMR_CALL *OgmrMergeLociCallback)(
     void* OGMR_NULLABLE userdata,
     const OgmrLocusMergeEntry* entries,
     size_t entryCount,
     OgmrLocusSink outLocus
 );
-typedef OgmrBool (*OgmrEvolveLocusCallback)(
+typedef OgmrBool (OGMR_CALL *OgmrEvolveLocusCallback)(
     void* OGMR_NULLABLE userdata,
     const OgmrLocusEvolveQuery* query,
     OgmrLocusSink outLocus
 );
-typedef void (*OgmrEventCallback)(
+typedef void (OGMR_CALL *OgmrEventCallback)(
     void* OGMR_NULLABLE userdata,
     const OgmrEvent* event
 );
@@ -328,6 +350,19 @@ struct OgmrBytesView {
 };
 
 #define OGMR_BYTES_VIEW_INIT OGMR_INIT(OgmrBytesView){ NULL, 0 }
+
+/**
+ * Contiguous sub-range `[first, first + count)` into a flat top-level descriptor pool array.
+ * `count == 0` denotes an empty range (`OGMR_INDEX_SPAN_INIT`).
+ * For `count > 0`, `first <= poolCount && count <= poolCount - first` must hold, otherwise
+ * descriptor creation returns `OGMR_STATUS_INVALID_ARGUMENT`.
+ */
+typedef struct OgmrIndexSpan {
+    uint32_t first;
+    uint32_t count;
+} OgmrIndexSpan;
+
+#define OGMR_INDEX_SPAN_INIT OGMR_INIT(OgmrIndexSpan){ 0, 0 }
 
 /** SHA-256 content hash of canonical JSON. */
 typedef struct OgmrHash {
@@ -355,9 +390,15 @@ typedef struct OgmrAllocator {
     OgmrReallocCallback OGMR_NULLABLE realloc;
     OgmrFreeCallback free;
     void* OGMR_NULLABLE userdata;
+    /**
+     * Optional destructor called once after every allocation made via this allocator
+     * (including the Context and all derived handles/Runs) has been freed.
+     * Never called if `ogmrCreateContext` fails.
+     */
+    OgmrUserdataDestroyCallback OGMR_NULLABLE destroyUserdata;
 } OgmrAllocator;
 
-#define OGMR_ALLOCATOR_INIT OGMR_INIT(OgmrAllocator){ NULL, NULL, NULL, NULL }
+#define OGMR_ALLOCATOR_INIT OGMR_INIT(OgmrAllocator){ NULL, NULL, NULL, NULL, NULL }
 
 typedef struct OgmrDiagnosticSink {
     OgmrDiagnosticCallback OGMR_NULLABLE callback;
@@ -366,16 +407,23 @@ typedef struct OgmrDiagnosticSink {
 
 #define OGMR_DIAGNOSTIC_SINK_INIT OGMR_INIT(OgmrDiagnosticSink){ NULL, NULL }
 
+/**
+ * Parameter range `{ min, max, default, log? }`.
+ * For optional range fields (`senseRange`, `OgmrLexiconRanges.*`), an all-zero struct
+ * (`min == 0 && max == 0 && defaultValue == 0 && !isLog`, i.e. `OGMR_RANGE_INIT` or `{0}`)
+ * denotes an omitted range, because valid ranges strictly require `min < max`.
+ */
 typedef struct OgmrRange {
     double min;
     double max;
     double defaultValue;
+    /** Set OGMR_TRUE for logarithmic scaling (requires min > 0; emitted as "log": true). */
     OgmrBool isLog;
-    /** Set OGMR_TRUE when this optional range is supplied. */
-    OgmrBool present;
 } OgmrRange;
 
-#define OGMR_RANGE_INIT OGMR_INIT(OgmrRange){ 0.0, 0.0, 0.0, OGMR_FALSE, OGMR_FALSE }
+#define OGMR_RANGE_INIT OGMR_INIT(OgmrRange){ 0.0, 0.0, 0.0, OGMR_FALSE }
+#define OGMR_RANGE(minVal, maxVal, defVal, logFlag) \
+    OGMR_INIT(OgmrRange){ (minVal), (maxVal), (defVal), (logFlag) }
 
 /* ---- 6.2 Context, Lexicon, Bridge & Registry Descriptors ---------------------------------- */
 
@@ -402,8 +450,11 @@ typedef struct OgmrDegradeDesc {
     int32_t sign;
 } OgmrDegradeDesc;
 
+#define OGMR_DEGRADE_DESC_INIT OGMR_INIT(OgmrDegradeDesc){ OGMR_STRING_VIEW_INIT, 1.0, 1 }
+
 typedef struct OgmrScopeParamDesc {
     OgmrStringView name;
+    /** Required parameter range (`min < max`; all-zero fails validation). */
     OgmrRange range;
 } OgmrScopeParamDesc;
 
@@ -412,8 +463,8 @@ typedef struct OgmrSignalConceptDesc {
     OgmrBool isSigned;
     OgmrRange senseRange;
     OgmrRefinesDesc refines;
-    const OgmrDegradeDesc* OGMR_NULLABLE degrades;
-    size_t degradeCount;
+    /** Sub-range into `OgmrLexiconDescriptor.degrades`. */
+    OgmrIndexSpan degrades;
 } OgmrSignalConceptDesc;
 
 typedef struct OgmrModulationConceptDesc {
@@ -422,14 +473,14 @@ typedef struct OgmrModulationConceptDesc {
     double bounds[2];
     double cost;
     OgmrRefinesDesc refines;
-    const OgmrDegradeDesc* OGMR_NULLABLE degrades;
-    size_t degradeCount;
+    /** Sub-range into `OgmrLexiconDescriptor.degrades`. */
+    OgmrIndexSpan degrades;
 } OgmrModulationConceptDesc;
 
 typedef struct OgmrScopeConceptDesc {
     OgmrRefinesDesc refines;
-    const OgmrScopeParamDesc* OGMR_NULLABLE params;
-    size_t paramCount;
+    /** Sub-range into `OgmrLexiconDescriptor.scopeParams` (own declarations in positional order). */
+    OgmrIndexSpan params;
 } OgmrScopeConceptDesc;
 
 typedef struct OgmrConceptDesc {
@@ -459,6 +510,8 @@ typedef struct OgmrLexiconRanges {
 
 /**
  * Structured Lexicon descriptor (macros are authoring sugar supported on the JSON loading path).
+ * Concept degradation edges and scope parameter declarations live in the flat `degrades` and
+ * `scopeParams` pools, indexed via `OgmrIndexSpan` fields on each `OgmrConceptDesc`.
  */
 typedef struct OgmrLexiconDescriptor {
     OgmrStringView id;
@@ -468,31 +521,38 @@ typedef struct OgmrLexiconDescriptor {
     OgmrLexiconRanges ranges;
     const OgmrConceptDesc* OGMR_NULLABLE concepts;
     size_t conceptCount;
+    const OgmrDegradeDesc* OGMR_NULLABLE degrades;
+    size_t degradeCount;
+    const OgmrScopeParamDesc* OGMR_NULLABLE scopeParams;
+    size_t scopeParamCount;
 } OgmrLexiconDescriptor;
 
 #define OGMR_LEXICON_DESCRIPTOR_INIT \
     OGMR_INIT(OgmrLexiconDescriptor){ \
         OGMR_STRING_VIEW_INIT, OGMR_STRING_VIEW_INIT, NULL, 0, \
-        OGMR_LEXICON_RANGES_INIT, NULL, 0 \
+        OGMR_LEXICON_RANGES_INIT, NULL, 0, NULL, 0, NULL, 0 \
     }
 
 typedef struct OgmrBridgeMappingDesc {
     OgmrStringView fromConcept;
-    const OgmrDegradeDesc* OGMR_NULLABLE targets;
-    size_t targetCount;
+    /** Weighted fan-out target sub-range into `OgmrBridgeDescriptor.targets` (`count == 0` is a no-op group). */
+    OgmrIndexSpan targets;
 } OgmrBridgeMappingDesc;
 
 typedef struct OgmrBridgeDescriptor {
     OgmrStringView id;
     OgmrStringView fromLexicon;
     OgmrStringView toLexicon;
+    /** Ordered mapping groups; multiple entries sharing `fromConcept` are tried in order. */
     const OgmrBridgeMappingDesc* OGMR_NULLABLE mappings;
     size_t mappingCount;
+    const OgmrDegradeDesc* OGMR_NULLABLE targets;
+    size_t targetCount;
 } OgmrBridgeDescriptor;
 
 #define OGMR_BRIDGE_DESCRIPTOR_INIT \
     OGMR_INIT(OgmrBridgeDescriptor){ \
-        OGMR_STRING_VIEW_INIT, OGMR_STRING_VIEW_INIT, OGMR_STRING_VIEW_INIT, NULL, 0 \
+        OGMR_STRING_VIEW_INIT, OGMR_STRING_VIEW_INIT, OGMR_STRING_VIEW_INIT, NULL, 0, NULL, 0 \
     }
 
 typedef struct OgmrRegistryDescriptor {
@@ -506,18 +566,6 @@ typedef struct OgmrRegistryDescriptor {
 
 /* ---- 6.3 Spell & Magic Descriptors (Structured & Compose) --------------------------------- */
 
-/**
- * Instantiated scope concept + positional parameter slice (in the scope's canonical inherited+own
- * parameter order). Used in both `OgmrSpellDescriptor` and runtime Adapter payloads.
- */
-typedef struct OgmrScopeUse {
-    OgmrConceptId conceptId;
-    const double* OGMR_NULLABLE args;
-    size_t argCount;
-} OgmrScopeUse;
-
-#define OGMR_SCOPE_USE_INIT OGMR_INIT(OgmrScopeUse){ OGMR_CONCEPT_ID_INVALID, NULL, 0 }
-
 typedef struct OgmrChannelDesc {
     OgmrConceptId conceptId;
     double weight;
@@ -525,52 +573,62 @@ typedef struct OgmrChannelDesc {
     double value;
 } OgmrChannelDesc;
 
+#define OGMR_CHANNEL_DESC_INIT OGMR_INIT(OgmrChannelDesc){ OGMR_CONCEPT_ID_INVALID, 1.0, 1.0 }
+
 typedef struct OgmrEmitNodeDesc {
-    double duration;
-    const OgmrScopeUse* OGMR_NULLABLE scope;
-    const OgmrChannelDesc* OGMR_NULLABLE channels;
-    size_t channelCount;
-    const OgmrChannelDesc* OGMR_NULLABLE aspects;
-    size_t aspectCount;
+    /** Sub-ranges into `OgmrSpellDescriptor.channels`. */
+    OgmrIndexSpan channels;
+    OgmrIndexSpan aspects;
 } OgmrEmitNodeDesc;
 
 typedef struct OgmrModulateNodeDesc {
-    double duration;
-    const OgmrScopeUse* OGMR_NULLABLE scope;
-    const OgmrChannelDesc* OGMR_NULLABLE channels;
-    size_t channelCount;
+    /** Sub-range into `OgmrSpellDescriptor.channels`. */
+    OgmrIndexSpan channels;
 } OgmrModulateNodeDesc;
 
 typedef struct OgmrPropagateNodeDesc {
-    double duration;
     double count;
     double perContact;
-    const OgmrScopeUse* OGMR_NULLABLE scope;
-    const OgmrChannelDesc* OGMR_NULLABLE modifiers;
-    size_t modifierCount;
+    /** Sub-range into `OgmrSpellDescriptor.channels`. */
+    OgmrIndexSpan modifiers;
 } OgmrPropagateNodeDesc;
 
+#define OGMR_PROPAGATE_NODE_DESC_INIT \
+    OGMR_INIT(OgmrPropagateNodeDesc){ 1.0, 1.0, OGMR_INDEX_SPAN_INIT }
+
 typedef struct OgmrGateNodeDesc {
-    double duration;
+    double threshold;
+    double cooldown;
+    double perFire;
     OgmrGateTrigger trigger;
     /** Signal concept ID when `trigger == OGMR_GATE_TRIGGER_SENSE`, else OGMR_CONCEPT_ID_INVALID. */
     OgmrConceptId sensor;
     int32_t polarity; /**< +1 or -1. */
-    double threshold;
-    double cooldown;
-    double perFire;
-    const OgmrScopeUse* OGMR_NULLABLE scope;
-    const OgmrChannelDesc* OGMR_NULLABLE aspects;
-    size_t aspectCount;
+    /** Sub-range into `OgmrSpellDescriptor.channels`. */
+    OgmrIndexSpan aspects;
 } OgmrGateNodeDesc;
+
+#define OGMR_GATE_NODE_DESC_INIT \
+    OGMR_INIT(OgmrGateNodeDesc){ 1.0, 1.0, 1.0, OGMR_GATE_TRIGGER_PERIODIC, OGMR_CONCEPT_ID_INVALID, 1, OGMR_INDEX_SPAN_INIT }
 
 typedef struct OgmrPortNodeDesc {
     uint32_t port;
 } OgmrPortNodeDesc;
 
+/**
+ * Single flow-graph node inside `OgmrSpellDescriptor.nodes`.
+ * Always initialise with `OGMR_FLOW_NODE_DESC_INIT` (NOT `{0}` / `memset`, because `0` is a valid
+ * `OgmrConceptId` and would attach concept `0` as `scopeConceptId`), and initialise the active
+ * `data.<role>` union member (e.g. `OGMR_PROPAGATE_NODE_DESC_INIT`, `OGMR_GATE_NODE_DESC_INIT`).
+ */
 typedef struct OgmrFlowNodeDesc {
     OgmrRole role;
+    /** Optional scope concept ID (`OGMR_CONCEPT_ID_INVALID` when absent; ignored for NULL/PORT). */
+    OgmrConceptId scopeConceptId;
     double onset;
+    double duration; /**< Ignored for NULL/PORT. */
+    /** Positional argument sub-range into `OgmrSpellDescriptor.scopeArgs` (ignored when no scope). */
+    OgmrIndexSpan scopeArgs;
     union {
         OgmrEmitNodeDesc emit;
         OgmrModulateNodeDesc modulate;
@@ -579,6 +637,12 @@ typedef struct OgmrFlowNodeDesc {
         OgmrPortNodeDesc port;
     } data;
 } OgmrFlowNodeDesc;
+
+#define OGMR_FLOW_NODE_DESC_INIT \
+    OGMR_INIT(OgmrFlowNodeDesc){ \
+        OGMR_ROLE_NULL, OGMR_CONCEPT_ID_INVALID, 0.0, 0.0, OGMR_INDEX_SPAN_INIT, \
+        { { OGMR_INDEX_SPAN_INIT, OGMR_INDEX_SPAN_INIT } } \
+    }
 
 typedef struct OgmrFlowEdgeDesc {
     uint32_t from;
@@ -595,15 +659,21 @@ typedef struct OgmrSpellDescriptor {
     size_t entryCount;
     const OgmrFlowEdgeDesc* OGMR_NULLABLE edges;
     size_t edgeCount;
+    const OgmrChannelDesc* OGMR_NULLABLE channels;
+    size_t channelCount;
+    const double* OGMR_NULLABLE scopeArgs;
+    size_t scopeArgCount;
 } OgmrSpellDescriptor;
 
 #define OGMR_SPELL_DESCRIPTOR_INIT \
-    OGMR_INIT(OgmrSpellDescriptor){ OGMR_STRING_VIEW_INIT, NULL, 0, NULL, 0, NULL, 0 }
+    OGMR_INIT(OgmrSpellDescriptor){ \
+        OGMR_STRING_VIEW_INIT, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0 \
+    }
 
 typedef struct OgmrMagicInstanceDesc {
     uint32_t defIndex;
-    double entryWeight;
     OgmrJoinMode join;
+    double entryWeight;
     double window;
 } OgmrMagicInstanceDesc;
 
@@ -628,6 +698,12 @@ typedef struct OgmrMagicComposeDescriptor {
 
 /* ---- 6.4 Adapter Capabilities, Runtime Payloads & Descriptors ----------------------------- */
 
+/**
+ * Per-Adapter safety limits. Initialise with `OGMR_SAFETY_LIMITS_INIT` so unspecified fields
+ * use library defaults (`OGMR_LIMIT_*_DEFAULT`); explicit `0` caps `uint32_t` counts at zero.
+ * Negative or non-finite `maxBudget` / `maxDuration` select library defaults, while `maxTickDt`
+ * must be finite and strictly positive (`<= 0` or non-finite falls back to the library default).
+ */
 typedef struct OgmrSafetyLimits {
     double maxBudget;
     uint32_t maxCarriers;
@@ -664,6 +740,21 @@ typedef struct OgmrWorldCapabilities {
 #define OGMR_WORLD_CAPABILITIES_INIT \
     OGMR_INIT(OgmrWorldCapabilities){ NULL, 0, NULL, 0, NULL, 0, NULL, 0 }
 
+/**
+ * Borrowed runtime scope view embedded in Adapter callback payloads (valid only during the call).
+ * Test presence via `conceptId != OGMR_CONCEPT_ID_INVALID` (not `args != NULL`, which is NULL for
+ * zero-parameter scopes, and not `conceptId != 0`, since `0` is a valid concept ID).
+ * Absent scopes are canonical `{ OGMR_CONCEPT_ID_INVALID, 0, NULL }`; when `argCount > 0`, `args`
+ * is guaranteed non-NULL and holds `argCount` positional doubles in canonical inherited+own order.
+ */
+typedef struct OgmrScopeUse {
+    OgmrConceptId conceptId;
+    uint32_t argCount;
+    const double* OGMR_NULLABLE args;
+} OgmrScopeUse;
+
+#define OGMR_SCOPE_USE_INIT OGMR_INIT(OgmrScopeUse){ OGMR_CONCEPT_ID_INVALID, 0, NULL }
+
 typedef struct OgmrResolvedAspect {
     OgmrConceptId conceptId;
     double value;    /**< Value in the modulation's algebra (multiplicative factor or offset). */
@@ -674,7 +765,7 @@ struct OgmrDelivery {
     OgmrConceptId conceptId;
     double amount;   /**< Signed amount in the signal's own units (= routed flux / cost). */
     OgmrBytesView locus;
-    const OgmrScopeUse* OGMR_NULLABLE scope;
+    OgmrScopeUse scope;
     const OgmrResolvedAspect* OGMR_NULLABLE aspects;
     size_t aspectCount;
     double progress; /**< Normalised progress in [0, 1] for continuous emit (0 for instant). */
@@ -690,7 +781,7 @@ struct OgmrReceipt {
 struct OgmrSenseQuery {
     OgmrConceptId conceptId;
     OgmrBytesView locus;
-    const OgmrScopeUse* OGMR_NULLABLE scope;
+    OgmrScopeUse scope;
     const OgmrResolvedAspect* OGMR_NULLABLE aspects;
     size_t aspectCount;
     double elapsed;
@@ -702,7 +793,7 @@ struct OgmrModifierApplication {
     double value;
     double strength;
     OgmrBytesView locus;
-    const OgmrScopeUse* OGMR_NULLABLE scope;
+    OgmrScopeUse scope;
     uint64_t source;
 };
 
@@ -719,7 +810,7 @@ struct OgmrCarrierLaunch {
     OgmrBytesView locus;
     uint32_t index;
     double count;
-    const OgmrScopeUse* OGMR_NULLABLE scope;
+    OgmrScopeUse scope;
     const OgmrResolvedAspect* OGMR_NULLABLE modifiers;
     size_t modifierCount;
     uint64_t source;
@@ -750,8 +841,8 @@ struct OgmrEvent {
     OgmrEventType type;
     int32_t instanceIndex; /**< -1 if not applicable. */
     int32_t nodeIndex;     /**< -1 if not applicable. */
-    uint64_t processId;    /**< 0 if not applicable. */
     OgmrRole role;         /**< OGMR_ROLE_NULL if not applicable. */
+    uint64_t processId;    /**< 0 if not applicable. */
     OgmrBytesView locus;   /**< { NULL, 0 } if not applicable. */
     double flux;
     int32_t fromInstance;  /**< -1 if not applicable. */
@@ -789,13 +880,18 @@ typedef struct OgmrAdapterDescriptor {
     OgmrWorldCapabilities capabilities;
     OgmrSafetyLimits limits;
     OgmrAdapterVTable vtable;
-    /** Default userdata passed to callbacks when `execUserdata` is NULL. */
-    void* OGMR_NULLABLE defaultUserdata;
+    /** Opaque context pointer passed to every vtable callback for this Adapter. */
+    void* OGMR_NULLABLE userdata;
+    /**
+     * Optional destructor called once with `userdata` when a successfully created Adapter
+     * (and every OgmrRun referencing it) is released. Never called if creation fails.
+     */
+    OgmrUserdataDestroyCallback OGMR_NULLABLE destroyUserdata;
 } OgmrAdapterDescriptor;
 
 #define OGMR_ADAPTER_DESCRIPTOR_INIT \
     OGMR_INIT(OgmrAdapterDescriptor){ \
-        OGMR_WORLD_CAPABILITIES_INIT, OGMR_SAFETY_LIMITS_INIT, OGMR_ADAPTER_VTABLE_INIT, NULL \
+        OGMR_WORLD_CAPABILITIES_INIT, OGMR_SAFETY_LIMITS_INIT, OGMR_ADAPTER_VTABLE_INIT, NULL, NULL \
     }
 
 /* ---- 6.5 Perform Descriptor --------------------------------------------------------------- */
@@ -816,68 +912,73 @@ typedef struct OgmrPerformDescriptor {
 
 /* ============================================================================================
  * 7. API Functions
+ *
+ * Output handle contract: every `ogmr*Create*`, `ogmrRegistryComposeMagic`, and `ogmrPerform`
+ * clears `*out* = NULL` whenever the output pointer is non-NULL, before validating other inputs.
  * ============================================================================================ */
 
 /* ---- 7.1 ABI Version & Library Info ------------------------------------------------------- */
 
-OGMR_API uint32_t ogmrGetAbiVersion(void);
-OGMR_API void     ogmrGetSpecInfo(OgmrSpecInfo* outInfo);
-OGMR_API void     ogmrGetDefaultSafetyLimits(OgmrSafetyLimits* outLimits);
+OGMR_API uint32_t OGMR_CALL ogmrGetAbiVersion(void);
+OGMR_API void     OGMR_CALL ogmrGetSpecInfo(OgmrSpecInfo* outInfo);
+OGMR_API void     OGMR_CALL ogmrGetDefaultSafetyLimits(OgmrSafetyLimits* outLimits);
 
 /* ---- 7.2 Context -------------------------------------------------------------------------- */
 
-OGMR_API OgmrStatus ogmrCreateContext(
+OGMR_API OgmrStatus OGMR_CALL ogmrCreateContext(
     const OgmrContextDescriptor* OGMR_NULLABLE descriptor,
     OgmrContext* outContext
 );
-OGMR_API void ogmrContextAddRef(OgmrContext context);
-OGMR_API void ogmrContextRelease(OgmrContext context);
+OGMR_API void OGMR_CALL ogmrContextAddRef(OgmrContext context);
+OGMR_API void OGMR_CALL ogmrContextRelease(OgmrContext context);
 
 /* ---- 7.3 Lexicon & Bridge ----------------------------------------------------------------- */
 
-OGMR_API OgmrStatus ogmrContextCreateLexicon(
+OGMR_API OgmrStatus OGMR_CALL ogmrContextCreateLexicon(
     OgmrContext context,
     const OgmrLexiconDescriptor* descriptor,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrLexicon* outLexicon
 );
-OGMR_API OgmrStatus ogmrContextCreateLexiconFromJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrContextCreateLexiconFromJson(
     OgmrContext context,
     OgmrStringView json,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrLexicon* outLexicon
 );
-OGMR_API void ogmrLexiconAddRef(OgmrLexicon lexicon);
-OGMR_API void ogmrLexiconRelease(OgmrLexicon lexicon);
+OGMR_API void OGMR_CALL ogmrLexiconAddRef(OgmrLexicon lexicon);
+OGMR_API void OGMR_CALL ogmrLexiconRelease(OgmrLexicon lexicon);
 
-OGMR_API OgmrStatus ogmrContextCreateBridge(
+OGMR_API OgmrStatus OGMR_CALL ogmrContextCreateBridge(
     OgmrContext context,
     const OgmrBridgeDescriptor* descriptor,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrBridge* outBridge
 );
-OGMR_API OgmrStatus ogmrContextCreateBridgeFromJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrContextCreateBridgeFromJson(
     OgmrContext context,
     OgmrStringView json,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrBridge* outBridge
 );
-OGMR_API void ogmrBridgeAddRef(OgmrBridge bridge);
-OGMR_API void ogmrBridgeRelease(OgmrBridge bridge);
+OGMR_API void OGMR_CALL ogmrBridgeAddRef(OgmrBridge bridge);
+OGMR_API void OGMR_CALL ogmrBridgeRelease(OgmrBridge bridge);
 
 /* ---- 7.4 Registry ------------------------------------------------------------------------- */
 
-OGMR_API OgmrStatus ogmrContextCreateRegistry(
+/** Lexicons in `descriptor->lexicons` may be supplied in any order (resolved by `extends`). */
+OGMR_API OgmrStatus OGMR_CALL ogmrContextCreateRegistry(
     OgmrContext context,
     const OgmrRegistryDescriptor* descriptor,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrRegistry* outRegistry
 );
-OGMR_API void ogmrRegistryAddRef(OgmrRegistry registry);
-OGMR_API void ogmrRegistryRelease(OgmrRegistry registry);
+OGMR_API void OGMR_CALL ogmrRegistryAddRef(OgmrRegistry registry);
+OGMR_API void OGMR_CALL ogmrRegistryRelease(OgmrRegistry registry);
 
-OGMR_API OgmrConceptId ogmrRegistryFindConcept(OgmrRegistry registry, OgmrStringView conceptRef);
-OGMR_API OgmrStatus ogmrRegistryGetLexiconHash(
+/** Returns `OGMR_CONCEPT_ID_INVALID` if `registry` is NULL or `conceptRef` is not found. */
+OGMR_API OgmrConceptId OGMR_CALL ogmrRegistryFindConcept(OgmrRegistry registry, OgmrStringView conceptRef);
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryGetLexiconHash(
     OgmrRegistry registry,
     OgmrStringView lexiconId,
     OgmrHash* outHash
@@ -885,28 +986,28 @@ OGMR_API OgmrStatus ogmrRegistryGetLexiconHash(
 
 /* ---- 7.5 Standalone Schema Validation ----------------------------------------------------- */
 
-OGMR_API OgmrStatus ogmrContextValidateLexiconJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrContextValidateLexiconJson(
     OgmrContext context,
     OgmrStringView json,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics
 );
-OGMR_API OgmrStatus ogmrRegistryValidateLexiconJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryValidateLexiconJson(
     OgmrRegistry registry,
     OgmrStringView json,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics
 );
-OGMR_API OgmrStatus ogmrRegistryValidateBridgeJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryValidateBridgeJson(
     OgmrRegistry registry,
     OgmrStringView json,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics
 );
-OGMR_API OgmrStatus ogmrRegistryValidateSpellJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryValidateSpellJson(
     OgmrRegistry registry,
     OgmrStringView lexiconId,
     OgmrStringView json,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics
 );
-OGMR_API OgmrStatus ogmrRegistryValidateMagicJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryValidateMagicJson(
     OgmrRegistry registry,
     OgmrStringView json,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics
@@ -914,24 +1015,25 @@ OGMR_API OgmrStatus ogmrRegistryValidateMagicJson(
 
 /* ---- 7.6 Spell (Total Projection & Canonicalisation) -------------------------------------- */
 
-OGMR_API OgmrStatus ogmrRegistryCreateSpell(
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryCreateSpell(
     OgmrRegistry registry,
     const OgmrSpellDescriptor* descriptor,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrSpell* outSpell
 );
-OGMR_API OgmrStatus ogmrRegistryCreateSpellFromJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryCreateSpellFromJson(
     OgmrRegistry registry,
     OgmrStringView lexiconId,
     OgmrStringView json,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrSpell* outSpell
 );
-OGMR_API void ogmrSpellAddRef(OgmrSpell spell);
-OGMR_API void ogmrSpellRelease(OgmrSpell spell);
+OGMR_API void OGMR_CALL ogmrSpellAddRef(OgmrSpell spell);
+OGMR_API void OGMR_CALL ogmrSpellRelease(OgmrSpell spell);
 
-OGMR_API void ogmrSpellGetHash(OgmrSpell spell, OgmrHash* outHash);
-OGMR_API OgmrStatus ogmrSpellExportCanonicalJson(
+/** Writes the 32-byte SHA-256 hash into `*outHash` (all-zero if `spell` is NULL; no-op if `outHash` is NULL). */
+OGMR_API void OGMR_CALL ogmrSpellGetHash(OgmrSpell spell, OgmrHash* outHash);
+OGMR_API OgmrStatus OGMR_CALL ogmrSpellExportCanonicalJson(
     OgmrSpell spell,
     OgmrWriteCallback write,
     void* OGMR_NULLABLE userdata
@@ -939,28 +1041,29 @@ OGMR_API OgmrStatus ogmrSpellExportCanonicalJson(
 
 /* ---- 7.7 Magic (Total Projection, Composition & Canonicalisation) ------------------------- */
 
-OGMR_API OgmrStatus ogmrRegistryCreateMagicFromJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryCreateMagicFromJson(
     OgmrRegistry registry,
     OgmrStringView json,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrMagic* outMagic
 );
-OGMR_API OgmrStatus ogmrRegistryComposeMagic(
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryComposeMagic(
     OgmrRegistry registry,
     const OgmrMagicComposeDescriptor* descriptor,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrMagic* outMagic
 );
-OGMR_API void ogmrMagicAddRef(OgmrMagic magic);
-OGMR_API void ogmrMagicRelease(OgmrMagic magic);
+OGMR_API void OGMR_CALL ogmrMagicAddRef(OgmrMagic magic);
+OGMR_API void OGMR_CALL ogmrMagicRelease(OgmrMagic magic);
 
-OGMR_API void ogmrMagicGetHash(OgmrMagic magic, OgmrHash* outHash);
-OGMR_API OgmrStatus ogmrMagicVerifyPins(
+/** Writes the 32-byte SHA-256 hash into `*outHash` (all-zero if `magic` is NULL; no-op if `outHash` is NULL). */
+OGMR_API void OGMR_CALL ogmrMagicGetHash(OgmrMagic magic, OgmrHash* outHash);
+OGMR_API OgmrStatus OGMR_CALL ogmrMagicVerifyPins(
     OgmrMagic magic,
     OgmrRegistry registry,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics
 );
-OGMR_API OgmrStatus ogmrMagicExportCanonicalJson(
+OGMR_API OgmrStatus OGMR_CALL ogmrMagicExportCanonicalJson(
     OgmrMagic magic,
     OgmrWriteCallback write,
     void* OGMR_NULLABLE userdata
@@ -968,23 +1071,23 @@ OGMR_API OgmrStatus ogmrMagicExportCanonicalJson(
 
 /* ---- 7.8 Adapter & Callback Sinks --------------------------------------------------------- */
 
-OGMR_API OgmrStatus ogmrRegistryCreateAdapter(
+OGMR_API OgmrStatus OGMR_CALL ogmrRegistryCreateAdapter(
     OgmrRegistry registry,
     const OgmrAdapterDescriptor* descriptor,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrAdapter* outAdapter
 );
-OGMR_API void ogmrAdapterAddRef(OgmrAdapter adapter);
-OGMR_API void ogmrAdapterRelease(OgmrAdapter adapter);
+OGMR_API void OGMR_CALL ogmrAdapterAddRef(OgmrAdapter adapter);
+OGMR_API void OGMR_CALL ogmrAdapterRelease(OgmrAdapter adapter);
 
-OGMR_API void ogmrLocusSinkWrite(OgmrLocusSink sink, OgmrBytesView locus);
-OGMR_API void ogmrCarrierSinkSetLocus(OgmrCarrierSink sink, OgmrBytesView locus);
-OGMR_API void ogmrCarrierSinkAddContact(
+OGMR_API void OGMR_CALL ogmrLocusSinkWrite(OgmrLocusSink sink, OgmrBytesView locus);
+OGMR_API void OGMR_CALL ogmrCarrierSinkSetLocus(OgmrCarrierSink sink, OgmrBytesView locus);
+OGMR_API void OGMR_CALL ogmrCarrierSinkAddContact(
     OgmrCarrierSink sink,
     OgmrBytesView contactLocus,
     OgmrStringView detail
 );
-OGMR_API void ogmrCarrierSinkSetStopped(OgmrCarrierSink sink, OgmrBool stopped);
+OGMR_API void OGMR_CALL ogmrCarrierSinkSetStopped(OgmrCarrierSink sink, OgmrBool stopped);
 
 /* ---- 7.9 Perform & Run -------------------------------------------------------------------- */
 
@@ -993,18 +1096,24 @@ OGMR_API void ogmrCarrierSinkSetStopped(OgmrCarrierSink sink, OgmrBool stopped);
  * Returns `OGMR_STATUS_PIN_MISMATCH` if any pinned lexicon hash disagrees with `adapter`'s registry.
  * If the cast completes synchronously at `t = 0`, `*outRun` is set to NULL (nothing to tick/release).
  */
-OGMR_API OgmrStatus ogmrPerform(
+OGMR_API OgmrStatus OGMR_CALL ogmrPerform(
     OgmrAdapter adapter,
     OgmrMagic magic,
     const OgmrPerformDescriptor* descriptor,
-    void* OGMR_NULLABLE execUserdata,
     const OgmrDiagnosticSink* OGMR_NULLABLE diagnostics,
     OgmrRun* outRun
 );
-OGMR_API OgmrStatus ogmrRunTick(OgmrRun run, double dt, void* OGMR_NULLABLE execUserdata);
-OGMR_API OgmrStatus ogmrRunCancel(OgmrRun run, void* OGMR_NULLABLE execUserdata);
-OGMR_API OgmrBool   ogmrRunIsDone(OgmrRun run);
-OGMR_API void       ogmrRunRelease(OgmrRun run);
+/**
+ * Advance a live run by `dt` seconds.
+ * If `ogmrRunTick` returns an error (other than `OGMR_STATUS_REENTRANT_CALL`), the run state
+ * may already have partially advanced; callers should NOT retry ticking and should tear down
+ * via `ogmrRunCancel` / `ogmrRunRelease`.
+ */
+OGMR_API OgmrStatus OGMR_CALL ogmrRunTick(OgmrRun run, double dt);
+OGMR_API OgmrStatus OGMR_CALL ogmrRunCancel(OgmrRun run);
+OGMR_API OgmrBool   OGMR_CALL ogmrRunIsDone(OgmrRun run);
+/** Release a run handle (revoking any remaining modifiers/carriers). MUST NOT be called re-entrantly from an adapter callback. */
+OGMR_API void       OGMR_CALL ogmrRunRelease(OgmrRun run);
 
 #if defined(__cplusplus)
 } /* extern "C" */

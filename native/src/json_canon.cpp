@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 namespace ogmr::detail {
 
@@ -244,9 +245,8 @@ std::optional<JsonValue> parseJson(std::string_view text, const AllocState& allo
         }
         return std::nullopt;
     }
-    JsonValue out = convertYyVal(yyjson_doc_get_root(doc));
-    yyjson_doc_free(doc);
-    return out;
+    std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> docGuard(doc, &yyjson_doc_free);
+    return convertYyVal(yyjson_doc_get_root(docGuard.get()));
 }
 
 void writeCanonicalJson(std::string& out, const JsonValue& v) {
