@@ -163,7 +163,8 @@ std::optional<FlowNodeData> projectSingleNode(const ProjCtx& ctx, const JsonValu
         case OGMR_ROLE_PORT: {
             n.scope.reset();
             const double pv = finiteOrJson(x.find("port"), -1.0);
-            n.port = (isExactInt(pv) && pv >= 0.0) ? static_cast<int>(pv) : -1;
+            n.port = (isExactInt(pv) && pv >= 0.0 && pv <= static_cast<double>(INT_MAX))
+                ? static_cast<int>(pv) : -1;
             return n;
         }
         default:
@@ -608,7 +609,10 @@ MagicData projectMagicJson(const JsonValue& input, const LexiconRegistryCore* re
             double fiD = finiteOrJson(fr->find("instance"), -1.0);
             double tiD = finiteOrJson(l.find("to"), -1.0);
             double pkD = finiteOrJson(fr->find("port"), -1.0);
-            if (!isExactInt(fiD) || !isExactInt(tiD) || !isExactInt(pkD)) continue;
+            auto inIntRange = [](double v) noexcept {
+                return isExactInt(v) && v >= 0.0 && v <= static_cast<double>(INT_MAX);
+            };
+            if (!inIntRange(fiD) || !inIntRange(tiD) || !inIntRange(pkD)) continue;
             auto itf = instMap.find(static_cast<int>(fiD));
             auto itt = instMap.find(static_cast<int>(tiD));
             if (itf == instMap.end() || itt == instMap.end()) continue;
@@ -760,80 +764,105 @@ JsonValue spellDescriptorToJson(const OgmrSpellDescriptor& desc, const LexiconRe
         const auto* rc = reg.conceptById(id);
         return rc ? rc->ref : std::string{};
     };
-    auto chansToJson = [&](const OgmrChannelDesc* chs, size_t cnt) -> JsonValue {
+    auto chansToJson = [&](OgmrIndexSpan sp) -> JsonValue {
         JsonValue::Array a;
-        if (!chs) return JsonValue(std::move(a));
+        const size_t first = sp.first;
+        const size_t cnt = sp.count;
+        if (!desc.channels || cnt == 0 || first > desc.channelCount || cnt > desc.channelCount - first) {
+            return JsonValue(std::move(a));
+        }
+        a.reserve(cnt);
         for (size_t i = 0; i < cnt; ++i) {
-            std::string ref = idToRef(chs[i].conceptId);
+            const auto& ch = desc.channels[first + i];
+            std::string ref = idToRef(ch.conceptId);
             if (ref.empty()) continue;
             JsonValue o = JsonValue::makeObject();
-            o.set("concept", JsonValue(std::move(ref)));
-            o.set("weight", JsonValue(chs[i].weight));
-            o.set("value", JsonValue(chs[i].value));
+            o.asObject().reserve(3);
+            o.asObject().emplace_back("concept", JsonValue(std::move(ref)));
+            o.asObject().emplace_back("weight", JsonValue(ch.weight));
+            o.asObject().emplace_back("value", JsonValue(ch.value));
             a.push_back(std::move(o));
         }
         return JsonValue(std::move(a));
     };
-    auto scopeUseToJson = [&](const OgmrScopeUse* sc) -> std::optional<JsonValue> {
-        if (!sc) return std::nullopt;
-        std::string ref = idToRef(sc->conceptId);
+    auto scopeUseToJson = [&](OgmrConceptId conceptId, OgmrIndexSpan sp) -> std::optional<JsonValue> {
+        if (conceptId == OGMR_CONCEPT_ID_INVALID) return std::nullopt;
+        std::string ref = idToRef(conceptId);
         if (ref.empty()) return std::nullopt;
-        JsonValue o = JsonValue::makeObject();
-        o.set("concept", JsonValue(ref));
-        JsonValue args = JsonValue::makeObject();
         auto params = reg.scopeParams(ref);
+        JsonValue o = JsonValue::makeObject();
+        o.asObject().reserve(2);
+        o.asObject().emplace_back("concept", JsonValue(std::move(ref)));
+        JsonValue args = JsonValue::makeObject();
+        args.asObject().reserve(params.size());
+        const size_t first = sp.first;
+        const size_t cnt = (desc.scopeArgs && sp.count > 0 && first <= desc.scopeArgCount &&
+                            sp.count <= desc.scopeArgCount - first)
+            ? static_cast<size_t>(sp.count)
+            : 0u;
         for (size_t i = 0; i < params.size(); ++i) {
-            double v = (sc->args && i < sc->argCount) ? sc->args[i] : params[i].second.def;
-            args.set(params[i].first, JsonValue(v));
+            double v = (i < cnt) ? desc.scopeArgs[first + i] : params[i].second.def;
+            args.set(std::move(params[i].first), JsonValue(v));
         }
-        o.set("args", std::move(args));
+        o.asObject().emplace_back("args", std::move(args));
         return o;
     };
 
     JsonValue j = JsonValue::makeObject();
+    j.asObject().reserve(3);
     JsonValue::Array ns;
     if (desc.nodes) {
+        ns.reserve(desc.nodeCount);
         for (size_t i = 0; i < desc.nodeCount; ++i) {
             const auto& n = desc.nodes[i];
             JsonValue o = JsonValue::makeObject();
-            o.set("role", JsonValue(std::string(roleName(n.role))));
-            o.set("onset", JsonValue(n.onset));
+            o.asObject().reserve(11);
+            o.asObject().emplace_back("role", JsonValue(std::string(roleName(n.role))));
+            o.asObject().emplace_back("onset", JsonValue(n.onset));
             switch (n.role) {
                 case OGMR_ROLE_EMIT:
-                    o.set("duration", JsonValue(n.data.emit.duration));
-                    if (auto sc = scopeUseToJson(n.data.emit.scope)) o.set("scope", std::move(*sc));
-                    o.set("channels", chansToJson(n.data.emit.channels, n.data.emit.channelCount));
-                    o.set("aspects", chansToJson(n.data.emit.aspects, n.data.emit.aspectCount));
+                    o.asObject().emplace_back("duration", JsonValue(n.duration));
+                    if (auto sc = scopeUseToJson(n.scopeConceptId, n.scopeArgs)) {
+                        o.asObject().emplace_back("scope", std::move(*sc));
+                    }
+                    o.asObject().emplace_back("channels", chansToJson(n.data.emit.channels));
+                    o.asObject().emplace_back("aspects", chansToJson(n.data.emit.aspects));
                     break;
                 case OGMR_ROLE_MODULATE:
-                    o.set("duration", JsonValue(n.data.modulate.duration));
-                    if (auto sc = scopeUseToJson(n.data.modulate.scope)) o.set("scope", std::move(*sc));
-                    o.set("channels", chansToJson(n.data.modulate.channels, n.data.modulate.channelCount));
+                    o.asObject().emplace_back("duration", JsonValue(n.duration));
+                    if (auto sc = scopeUseToJson(n.scopeConceptId, n.scopeArgs)) {
+                        o.asObject().emplace_back("scope", std::move(*sc));
+                    }
+                    o.asObject().emplace_back("channels", chansToJson(n.data.modulate.channels));
                     break;
                 case OGMR_ROLE_PROPAGATE:
-                    o.set("duration", JsonValue(n.data.propagate.duration));
-                    o.set("count", JsonValue(n.data.propagate.count));
-                    o.set("perContact", JsonValue(n.data.propagate.perContact));
-                    if (auto sc = scopeUseToJson(n.data.propagate.scope)) o.set("scope", std::move(*sc));
-                    o.set("modifiers", chansToJson(n.data.propagate.modifiers, n.data.propagate.modifierCount));
+                    o.asObject().emplace_back("duration", JsonValue(n.duration));
+                    o.asObject().emplace_back("count", JsonValue(n.data.propagate.count));
+                    o.asObject().emplace_back("perContact", JsonValue(n.data.propagate.perContact));
+                    if (auto sc = scopeUseToJson(n.scopeConceptId, n.scopeArgs)) {
+                        o.asObject().emplace_back("scope", std::move(*sc));
+                    }
+                    o.asObject().emplace_back("modifiers", chansToJson(n.data.propagate.modifiers));
                     break;
                 case OGMR_ROLE_GATE: {
                     const auto& g = n.data.gate;
-                    o.set("duration", JsonValue(g.duration));
-                    o.set("trigger", JsonValue(g.trigger == OGMR_GATE_TRIGGER_SENSE ? "sense" : "periodic"));
+                    o.asObject().emplace_back("duration", JsonValue(n.duration));
+                    o.asObject().emplace_back("trigger", JsonValue(g.trigger == OGMR_GATE_TRIGGER_SENSE ? "sense" : "periodic"));
                     std::string sref = idToRef(g.sensor);
-                    if (sref.empty()) o.set("sensor", JsonValue(nullptr));
-                    else o.set("sensor", JsonValue(std::move(sref)));
-                    o.set("polarity", JsonValue(g.polarity < 0 ? -1 : 1));
-                    o.set("threshold", JsonValue(g.threshold));
-                    o.set("cooldown", JsonValue(g.cooldown));
-                    o.set("perFire", JsonValue(g.perFire));
-                    if (auto sc = scopeUseToJson(g.scope)) o.set("scope", std::move(*sc));
-                    o.set("aspects", chansToJson(g.aspects, g.aspectCount));
+                    if (sref.empty()) o.asObject().emplace_back("sensor", JsonValue(nullptr));
+                    else o.asObject().emplace_back("sensor", JsonValue(std::move(sref)));
+                    o.asObject().emplace_back("polarity", JsonValue(g.polarity < 0 ? -1 : 1));
+                    o.asObject().emplace_back("threshold", JsonValue(g.threshold));
+                    o.asObject().emplace_back("cooldown", JsonValue(g.cooldown));
+                    o.asObject().emplace_back("perFire", JsonValue(g.perFire));
+                    if (auto sc = scopeUseToJson(n.scopeConceptId, n.scopeArgs)) {
+                        o.asObject().emplace_back("scope", std::move(*sc));
+                    }
+                    o.asObject().emplace_back("aspects", chansToJson(g.aspects));
                     break;
                 }
                 case OGMR_ROLE_PORT:
-                    o.set("port", JsonValue(static_cast<int>(n.data.port.port)));
+                    o.asObject().emplace_back("port", JsonValue(static_cast<double>(n.data.port.port)));
                     break;
                 default:
                     break;
@@ -841,26 +870,29 @@ JsonValue spellDescriptorToJson(const OgmrSpellDescriptor& desc, const LexiconRe
             ns.push_back(std::move(o));
         }
     }
-    j.set("nodes", JsonValue(std::move(ns)));
+    j.asObject().emplace_back("nodes", JsonValue(std::move(ns)));
 
     JsonValue::Array ent;
     if (desc.entry) {
+        ent.reserve(desc.entryCount);
         for (size_t i = 0; i < desc.entryCount; ++i) ent.emplace_back(desc.entry[i]);
     }
-    j.set("entry", JsonValue(std::move(ent)));
+    j.asObject().emplace_back("entry", JsonValue(std::move(ent)));
 
     JsonValue::Array eds;
     if (desc.edges) {
+        eds.reserve(desc.edgeCount);
         for (size_t i = 0; i < desc.edgeCount; ++i) {
             JsonValue e = JsonValue::makeObject();
-            e.set("from", JsonValue(static_cast<int>(desc.edges[i].from)));
-            e.set("event", JsonValue(std::string(eventName(desc.edges[i].event))));
-            e.set("to", JsonValue(static_cast<int>(desc.edges[i].to)));
-            e.set("weight", JsonValue(desc.edges[i].weight));
+            e.asObject().reserve(4);
+            e.asObject().emplace_back("from", JsonValue(static_cast<double>(desc.edges[i].from)));
+            e.asObject().emplace_back("event", JsonValue(std::string(eventName(desc.edges[i].event))));
+            e.asObject().emplace_back("to", JsonValue(static_cast<double>(desc.edges[i].to)));
+            e.asObject().emplace_back("weight", JsonValue(desc.edges[i].weight));
             eds.push_back(std::move(e));
         }
     }
-    j.set("edges", JsonValue(std::move(eds)));
+    j.asObject().emplace_back("edges", JsonValue(std::move(eds)));
     return j;
 }
 

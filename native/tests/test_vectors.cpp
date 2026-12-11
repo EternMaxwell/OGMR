@@ -182,7 +182,7 @@ struct RefWorld {
 
     void resolveRegion(
         const SpatialLocusPod& loc,
-        const OgmrScopeUse* sc,
+        OgmrScopeUse sc,
         const OgmrResolvedAspect* aspects,
         size_t aspectCount,
         double progress,
@@ -191,9 +191,9 @@ struct RefWorld {
     ) const {
         outRadius = 1.0;
         outConeCos = -1.0;
-        if (sc) {
-            if (sc->argCount >= 1) outRadius = sc->args[0];
-            if (sc->conceptId == cidCone && sc->argCount >= 3) outConeCos = sc->args[2];
+        if (sc.conceptId != OGMR_CONCEPT_ID_INVALID) {
+            if (sc.argCount >= 1) outRadius = sc.args[0];
+            if (sc.conceptId == cidCone && sc.argCount >= 3) outConeCos = sc.args[2];
         }
         double growth = 1.0;
         for (size_t i = 0; i < aspectCount; ++i) {
@@ -259,7 +259,7 @@ struct RefWorld {
         }
     }
 
-    static OgmrReceipt cbDeliver(void* ud, const OgmrDelivery* d) {
+    static OgmrReceipt OGMR_CALL cbDeliver(void* ud, const OgmrDelivery* d) {
         auto* w = static_cast<RefWorld*>(ud);
         const auto* rc = w->reg->conceptById(d->conceptId);
         double rate = 1.0;
@@ -270,7 +270,7 @@ struct RefWorld {
         return OgmrReceipt{std::abs(d->amount) * rate};
     }
 
-    static double cbSense(void* ud, const OgmrSenseQuery* q) {
+    static double OGMR_CALL cbSense(void* ud, const OgmrSenseQuery* q) {
         auto* w = static_cast<RefWorld*>(ud);
         SpatialLocusPod loc = unpack(q->locus);
         if (loc.subject >= 0) {
@@ -280,7 +280,7 @@ struct RefWorld {
         return w->sensed;
     }
 
-    static OgmrModifierResult cbApplyMod(void* ud, const OgmrModifierApplication* app) {
+    static OgmrModifierResult OGMR_CALL cbApplyMod(void* ud, const OgmrModifierApplication* app) {
         auto* w = static_cast<RefWorld*>(ud);
         double r = 1.0, coneCos = -1.0;
         w->resolveRegion(unpack(app->locus), app->scope, nullptr, 0, 0.0, r, coneCos);
@@ -289,20 +289,20 @@ struct RefWorld {
         return OgmrModifierResult{OGMR_TRUE, w->nextMod++, cs};
     }
 
-    static void cbRevokeMod(void* /*ud*/, OgmrModifierHandle /*h*/) {}
+    static void OGMR_CALL cbRevokeMod(void* /*ud*/, OgmrModifierHandle /*h*/) {}
 
-    static OgmrCarrierLaunchResult cbLaunch(void* ud, const OgmrCarrierLaunch* l) {
+    static OgmrCarrierLaunchResult OGMR_CALL cbLaunch(void* ud, const OgmrCarrierLaunch* l) {
         auto* w = static_cast<RefWorld*>(ud);
         SpatialLocusPod loc = unpack(l->locus);
         double speed = 0.0, yaw = 0.0, pitch = 0.0, spread = 0.0, fan = 0.0, bodyRadius = 0.1;
-        if (l->scope && l->scope->conceptId == w->cidBallistic) {
+        if (w->cidBallistic != OGMR_CONCEPT_ID_INVALID && l->scope.conceptId == w->cidBallistic) {
             // Canonical order from physical.ts: speed, yaw, pitch, spread, fan, bodyRadius
-            if (l->scope->argCount > 0) speed = l->scope->args[0];
-            if (l->scope->argCount > 1) yaw = l->scope->args[1];
-            if (l->scope->argCount > 2) pitch = l->scope->args[2];
-            if (l->scope->argCount > 3) spread = l->scope->args[3];
-            if (l->scope->argCount > 4) fan = l->scope->args[4];
-            if (l->scope->argCount > 5) bodyRadius = l->scope->args[5];
+            if (l->scope.argCount > 0) speed = l->scope.args[0];
+            if (l->scope.argCount > 1) yaw = l->scope.args[1];
+            if (l->scope.argCount > 2) pitch = l->scope.args[2];
+            if (l->scope.argCount > 3) spread = l->scope.args[3];
+            if (l->scope.argCount > 4) fan = l->scope.args[4];
+            if (l->scope.argCount > 5) bodyRadius = l->scope.args[5];
         }
         Vec3 n = norm3(loc.normal, {0, 0, 1});
         Vec3 f = rotate3(norm3(loc.forward), n, yaw);
@@ -344,7 +344,7 @@ struct RefWorld {
         return OgmrCarrierLaunchResult{OGMR_TRUE, h};
     }
 
-    static OgmrBool cbTrack(void* ud, OgmrCarrierHandle h, OgmrCarrierSink sink) {
+    static OgmrBool OGMR_CALL cbTrack(void* ud, OgmrCarrierHandle h, OgmrCarrierSink sink) {
         auto* w = static_cast<RefWorld*>(ud);
         auto it = w->liveCarriers.find(h);
         if (it == w->liveCarriers.end()) return OGMR_FALSE;
@@ -359,12 +359,12 @@ struct RefWorld {
         return OGMR_TRUE;
     }
 
-    static void cbRelease(void* ud, OgmrCarrierHandle h) {
+    static void OGMR_CALL cbRelease(void* ud, OgmrCarrierHandle h) {
         auto* w = static_cast<RefWorld*>(ud);
         w->liveCarriers.erase(h);
     }
 
-    static OgmrBool cbMerge(void* /*ud*/, const OgmrLocusMergeEntry* entries, size_t count, OgmrLocusSink out) {
+    static OgmrBool OGMR_CALL cbMerge(void* /*ud*/, const OgmrLocusMergeEntry* entries, size_t count, OgmrLocusSink out) {
         if (count == 0) return OGMR_FALSE;
         SpatialLocusPod first = unpack(entries[0].locus);
         SpatialLocusPod last = unpack(entries[count - 1].locus);
@@ -386,7 +386,7 @@ struct RefWorld {
         return OGMR_TRUE;
     }
 
-    static OgmrBool cbEvolve(void* ud, const OgmrLocusEvolveQuery* q, OgmrLocusSink out) {
+    static OgmrBool OGMR_CALL cbEvolve(void* ud, const OgmrLocusEvolveQuery* q, OgmrLocusSink out) {
         auto* w = static_cast<RefWorld*>(ud);
         SpatialLocusPod loc = unpack(q->locus);
         double sweep = 0.0;
@@ -400,7 +400,7 @@ struct RefWorld {
         return OGMR_TRUE;
     }
 
-    static void cbEvent(void* ud, const OgmrEvent* ev) {
+    static void OGMR_CALL cbEvent(void* ud, const OgmrEvent* ev) {
         auto* w = static_cast<RefWorld*>(ud);
         static constexpr const char* kNames[] = {
             "activate", "fire", "carrier-spawn", "carrier-contact", "carrier-end",
@@ -632,7 +632,7 @@ TEST(SpecVectors, PerformerScenarios) {
         adDesc.vtable.mergeLoci = &RefWorld::cbMerge;
         adDesc.vtable.evolveLocus = &RefWorld::cbEvolve;
         adDesc.vtable.onEvent = &RefWorld::cbEvent;
-        adDesc.defaultUserdata = &world;
+        adDesc.userdata = &world;
 
         auto* adImpl = alc.create<OgmrAdapterImpl>(alc, regImpl);
         ASSERT_EQ(buildAdapterTables(*adImpl, adDesc, nullptr), OGMR_STATUS_OK);
@@ -645,12 +645,12 @@ TEST(SpecVectors, PerformerScenarios) {
 
         SpatialLocusPod initLocus{{0, 0, 1}, {0, 0, 0}, {1, 0, 0}, {0, 0, 1}, {0, 0, 1}, -1};
         auto* run = alc.create<OgmrRunImpl>(alc, adImpl, mImpl, budget, 0, 1);
-        run->start(OgmrBytesView{&initLocus, sizeof(initLocus)}, &world);
+        run->start(OgmrBytesView{&initLocus, sizeof(initLocus)});
 
         int ticks = 0;
         while (!run->done && ticks < 30 * 25) {
             world.step(dt);
-            ASSERT_EQ(run->step(dt, &world), OGMR_STATUS_OK);
+            ASSERT_EQ(run->step(dt), OGMR_STATUS_OK);
             ticks++;
         }
 

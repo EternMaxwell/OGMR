@@ -5,14 +5,16 @@
 #include "ogmr/ogmr.h"
 #include "resolve.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
-#include <queue>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -20,7 +22,7 @@
 // Opaque C ABI handle implementations live in the global namespace (matching `struct Ogmr*Impl`).
 
 struct OgmrContextImpl : ogmr::detail::RefCounted<OgmrContextImpl> {
-    explicit OgmrContextImpl(ogmr::detail::AllocState a) noexcept : RefCounted(a) {}
+    explicit OgmrContextImpl(ogmr::detail::AllocState a) noexcept : RefCounted(std::move(a)) {}
 };
 
 struct OgmrLexiconImpl : ogmr::detail::RefCounted<OgmrLexiconImpl> {
@@ -28,7 +30,7 @@ struct OgmrLexiconImpl : ogmr::detail::RefCounted<OgmrLexiconImpl> {
     ogmr::detail::JsonValue rawJson;
 
     OgmrLexiconImpl(ogmr::detail::AllocState a, OgmrContextImpl* c, ogmr::detail::JsonValue j)
-        : RefCounted(a), ctx(c), rawJson(std::move(j)) {
+        : RefCounted(std::move(a)), ctx(c), rawJson(std::move(j)) {
         if (ctx) ctx->addRef();
     }
     ~OgmrLexiconImpl() {
@@ -41,7 +43,7 @@ struct OgmrBridgeImpl : ogmr::detail::RefCounted<OgmrBridgeImpl> {
     ogmr::detail::JsonValue rawJson;
 
     OgmrBridgeImpl(ogmr::detail::AllocState a, OgmrContextImpl* c, ogmr::detail::JsonValue j)
-        : RefCounted(a), ctx(c), rawJson(std::move(j)) {
+        : RefCounted(std::move(a)), ctx(c), rawJson(std::move(j)) {
         if (ctx) ctx->addRef();
     }
     ~OgmrBridgeImpl() {
@@ -54,7 +56,7 @@ struct OgmrRegistryImpl : ogmr::detail::RefCounted<OgmrRegistryImpl> {
     ogmr::detail::LexiconRegistryCore core;
 
     OgmrRegistryImpl(ogmr::detail::AllocState a, OgmrContextImpl* c, ogmr::detail::LexiconRegistryCore r)
-        : RefCounted(a), ctx(c), core(std::move(r)) {
+        : RefCounted(std::move(a)), ctx(c), core(std::move(r)) {
         if (ctx) ctx->addRef();
     }
     ~OgmrRegistryImpl() {
@@ -75,7 +77,7 @@ struct OgmrSpellImpl : ogmr::detail::RefCounted<OgmrSpellImpl> {
         ogmr::detail::SpellData sp,
         OgmrHash h
     )
-        : RefCounted(a), reg(r), lexicon(std::move(lex)), spell(std::move(sp)), hash(h) {
+        : RefCounted(std::move(a)), reg(r), lexicon(std::move(lex)), spell(std::move(sp)), hash(h) {
         if (reg) reg->addRef();
     }
     ~OgmrSpellImpl() {
@@ -89,7 +91,7 @@ struct OgmrMagicImpl : ogmr::detail::RefCounted<OgmrMagicImpl> {
     OgmrHash hash{};
 
     OgmrMagicImpl(ogmr::detail::AllocState a, OgmrRegistryImpl* r, ogmr::detail::MagicData m, OgmrHash h)
-        : RefCounted(a), reg(r), magic(std::move(m)), hash(h) {
+        : RefCounted(std::move(a)), reg(r), magic(std::move(m)), hash(h) {
         if (reg) reg->addRef();
     }
     ~OgmrMagicImpl() {
@@ -101,11 +103,18 @@ namespace ogmr::detail {
 
 struct ResolvedScopeRuntime {
     OgmrConceptId conceptId = OGMR_CONCEPT_ID_INVALID;
-    std::vector<double> args;
+    std::array<double, kScopeParams> args{};
+    uint8_t argCount = 0;
 
     OgmrScopeUse toView() const noexcept {
-        return OgmrScopeUse{conceptId, args.empty() ? nullptr : args.data(), args.size()};
+        return OgmrScopeUse{conceptId, static_cast<uint32_t>(argCount), argCount ? args.data() : nullptr};
     }
+};
+
+struct PrecomputedScope {
+    OgmrConceptId targetId = OGMR_CONCEPT_ID_INVALID;
+    bool identity = false;
+    std::vector<std::pair<std::string, Range>> targetParams;
 };
 
 struct RunStatsInternal {
@@ -121,22 +130,23 @@ struct RunStatsInternal {
 };
 
 struct LedgerInternal {
+    bool enabled = true;
     double budget = 0.0;
-    std::map<std::string, double> delivered;
-    std::map<std::string, double> net;
-    std::map<std::string, double> dissipated;
+    std::map<std::string, double, std::less<>> delivered;
+    std::map<std::string, double, std::less<>> net;
+    std::map<std::string, double, std::less<>> dissipated;
     double timeMoment = 0.0;
 
-    void deliver(const std::string& conceptRef, double flux, double t, double sign) {
-        if (!(flux > 0.0)) return;
-        delivered[conceptRef] += flux;
-        net[conceptRef] += (sign < 0.0 ? -flux : flux);
+    void deliver(std::string_view conceptRef, double flux, double t, double sign) {
+        if (!enabled || !(flux > 0.0)) return;
+        addTo(delivered, conceptRef, flux);
+        addTo(net, conceptRef, sign < 0.0 ? -flux : flux);
         timeMoment += flux * t;
     }
 
-    void dissipate(const std::string& reason, double flux) {
-        if (!(flux > 0.0)) return;
-        dissipated[reason] += flux;
+    void dissipate(std::string_view reason, double flux) {
+        if (!enabled || !(flux > 0.0)) return;
+        addTo(dissipated, reason, flux);
     }
 
     double totalDelivered() const noexcept {
@@ -159,6 +169,13 @@ struct LedgerInternal {
     double imbalance(double held) const noexcept {
         return std::abs(budget - (totalDelivered() + totalDissipated() + held)) / std::max(budget, kZeroEps);
     }
+
+private:
+    static void addTo(std::map<std::string, double, std::less<>>& m, std::string_view key, double v) {
+        auto it = m.find(key);
+        if (it != m.end()) it->second += v;
+        else m.emplace(std::string(key), v);
+    }
 };
 
 } // namespace ogmr::detail
@@ -167,51 +184,63 @@ struct OgmrAdapterImpl : ogmr::detail::RefCounted<OgmrAdapterImpl> {
     OgmrRegistryImpl* reg = nullptr;
     OgmrSafetyLimits limits{};
     OgmrAdapterVTable vtable{};
-    void* defaultUserdata = nullptr;
+    void* userdata = nullptr;
+    OgmrUserdataDestroyCallback destroyUserdata = nullptr;
     bool hasCarriers = false;
 
     // Precomputed O(1) dense routing tables indexed by OgmrConceptId (0 .. conceptCount - 1).
     std::vector<ogmr::detail::Resolution> deliveryTable;
     std::vector<ogmr::detail::Resolution> aspectTable;
     std::vector<std::optional<ogmr::detail::SenseRoute>> senseTable;
-    std::vector<ogmr::detail::ScopeResolution> scopeTable;
+    std::vector<ogmr::detail::PrecomputedScope> scopeTable;
 
     OgmrAdapterImpl(ogmr::detail::AllocState a, OgmrRegistryImpl* r)
-        : RefCounted(a), reg(r) {
+        : RefCounted(std::move(a)), reg(r) {
         if (reg) reg->addRef();
     }
     ~OgmrAdapterImpl() {
+        if (destroyUserdata) destroyUserdata(userdata);
         if (reg) reg->release();
     }
 
     const ogmr::detail::Resolution& deliveryRoute(OgmrConceptId id) const noexcept;
     const ogmr::detail::Resolution& aspectRoute(OgmrConceptId id) const noexcept;
     const std::optional<ogmr::detail::SenseRoute>& senseRoute(OgmrConceptId id) const noexcept;
-    std::optional<ogmr::detail::ResolvedScopeRuntime> resolveScope(const std::optional<ogmr::detail::ScopeUseData>& sc) const;
+    std::optional<ogmr::detail::ResolvedScopeRuntime> resolveScope(const std::optional<ogmr::detail::ScopeUseData>& sc) const noexcept;
 };
 
 struct OgmrLocusSinkImpl {
     ogmr::detail::ByteBuf* target = nullptr;
     bool written = false;
+    bool oom = false;
 };
 
 struct OgmrCarrierContactBuf {
     ogmr::detail::ByteBuf locus;
     std::string detail;
-    explicit OgmrCarrierContactBuf(ogmr::detail::AllocState a) noexcept : locus(a) {}
+    explicit OgmrCarrierContactBuf(const ogmr::detail::AllocState* a) noexcept : locus(a) {}
 };
 
 struct OgmrCarrierSinkImpl {
-    ogmr::detail::AllocState alloc;
+    const ogmr::detail::AllocState* alloc = nullptr;
     ogmr::detail::ByteBuf locus;
     bool hasLocus = false;
     std::vector<OgmrCarrierContactBuf> contacts;
     bool stopped = false;
+    bool oom = false;
 
-    explicit OgmrCarrierSinkImpl(ogmr::detail::AllocState a) noexcept : alloc(a), locus(a) {}
+    explicit OgmrCarrierSinkImpl(const ogmr::detail::AllocState* a) noexcept : alloc(a), locus(a) {}
+    void reset() noexcept {
+        locus.clear();
+        hasLocus = false;
+        contacts.clear();
+        stopped = false;
+        oom = false;
+    }
 };
 
 struct OgmrRunImpl {
+    // Declared FIRST so `alloc` outlives every non-owning `ByteBuf` inside this run.
     ogmr::detail::AllocState alloc;
     OgmrAdapterImpl* adapter = nullptr;
     OgmrMagicImpl* magic = nullptr;
@@ -247,18 +276,18 @@ struct OgmrRunImpl {
         size_t carrierIdx = 0;
         LocusBlob locus;
 
-        explicit LocusSrc(ogmr::detail::AllocState a) noexcept : locus(a) {}
-        static LocusSrc fromBytes(ogmr::detail::AllocState a, OgmrBytesView bv) {
+        explicit LocusSrc(const ogmr::detail::AllocState* a) noexcept : locus(a) {}
+        static LocusSrc fromBytes(const ogmr::detail::AllocState* a, OgmrBytesView bv) {
             LocusSrc s(a);
             s.locus.assign(bv.data, bv.size);
             return s;
         }
         static LocusSrc fromBlob(const LocusBlob& b) {
-            LocusSrc s(b.allocator());
+            LocusSrc s(b.allocatorPtr());
             s.locus = b;
             return s;
         }
-        static LocusSrc fromCarrier(ogmr::detail::AllocState a, size_t idx) noexcept {
+        static LocusSrc fromCarrier(const ogmr::detail::AllocState* a, size_t idx) noexcept {
             LocusSrc s(a);
             s.isCarrier = true;
             s.carrierIdx = idx;
@@ -296,7 +325,7 @@ struct OgmrRunImpl {
         bool hasHandle = false;
         OgmrCarrierHandle handle = 0;
 
-        explicit CarrierInst(ogmr::detail::AllocState a) noexcept : locus(a), endLocus(a) {}
+        explicit CarrierInst(const ogmr::detail::AllocState* a) noexcept : locus(a), endLocus(a) {}
     };
 
     struct Pending {
@@ -323,6 +352,7 @@ struct OgmrRunImpl {
         std::string targetRef;
         double frac = 0.0;
         double sign = 1.0;
+        double cost = 1.0;
     };
 
     struct EmitterInst {
@@ -339,7 +369,7 @@ struct OgmrRunImpl {
         double born = 0.0;
         double duration = 0.0;
 
-        explicit EmitterInst(ogmr::detail::AllocState a) noexcept : src(a) {}
+        explicit EmitterInst(const ogmr::detail::AllocState* a) noexcept : src(a) {}
     };
 
     struct ModifierInst {
@@ -355,9 +385,9 @@ struct OgmrRunImpl {
         double endAt = 0.0;
         LocusSrc src;
         LocusBlob locus;
-        std::optional<ogmr::detail::ResolvedScopeRuntime> scope;
+        bool active = true;
 
-        explicit ModifierInst(ogmr::detail::AllocState a) noexcept : src(a), locus(a) {}
+        explicit ModifierInst(const ogmr::detail::AllocState* a) noexcept : src(a), locus(a) {}
     };
 
     struct GateInst {
@@ -375,15 +405,15 @@ struct OgmrRunImpl {
         double endAt = 0.0;
         double ready = 1.0;
         double lastT = 0.0;
-        std::optional<ogmr::detail::SenseRoute> sense;
+        const ogmr::detail::SenseRoute* sense = nullptr;
 
-        explicit GateInst(ogmr::detail::AllocState a) noexcept : src(a) {}
+        explicit GateInst(const ogmr::detail::AllocState* a) noexcept : src(a) {}
     };
 
     struct JoinEntry {
         LocusBlob locus;
         double weight = 0.0;
-        explicit JoinEntry(ogmr::detail::AllocState a) noexcept : locus(a) {}
+        explicit JoinEntry(const ogmr::detail::AllocState* a) noexcept : locus(a) {}
     };
 
     struct JoinState {
@@ -394,10 +424,10 @@ struct OgmrRunImpl {
         double firstAt = 0.0;
         LocusBlob lastLocus;
 
-        explicit JoinState(ogmr::detail::AllocState a) noexcept : lastLocus(a) {}
+        explicit JoinState(const ogmr::detail::AllocState* a) noexcept : lastLocus(a) {}
     };
 
-    std::priority_queue<Pending, std::vector<Pending>, PendingGreater> queue;
+    std::vector<Pending> queue;
     double queued = 0.0;
     std::deque<CarrierInst> carrierPool;
     std::vector<size_t> activeCarriers;
@@ -406,6 +436,7 @@ struct OgmrRunImpl {
     std::vector<ModifierInst> modifiers;
     std::vector<GateInst> gates;
     std::map<int, JoinState> joins;
+    OgmrCarrierSinkImpl carrierSink_{&alloc};
 
     OgmrRunImpl(
         ogmr::detail::AllocState a,
@@ -413,13 +444,14 @@ struct OgmrRunImpl {
         OgmrMagicImpl* mg,
         double budget,
         uint64_t src,
-        uint64_t rid
+        uint64_t rid,
+        bool trackLedger = true
     );
     ~OgmrRunImpl();
 
-    void start(OgmrBytesView initialLocus, void* execUserdata);
-    OgmrStatus step(double dtIn, void* execUserdata);
-    OgmrStatus cancel(void* execUserdata);
+    void start(OgmrBytesView initialLocus);
+    OgmrStatus step(double dtIn);
+    OgmrStatus cancel();
 
     bool isIdle() const noexcept;
     double held() const noexcept;
@@ -432,8 +464,8 @@ private:
         double unused = 0.0;
     };
 
-    void* activeUserdata(void* execUserdata) const noexcept {
-        return execUserdata ? execUserdata : adapter->defaultUserdata;
+    void* adapterUserdata() const noexcept {
+        return adapter ? adapter->userdata : nullptr;
     }
 
     const LocusBlob& locusOf(const LocusSrc& s) const noexcept;
@@ -460,7 +492,7 @@ private:
     std::pair<double, P3Result> splitAspectsP3(const std::vector<ogmr::detail::ChannelData>& channels, double flux, double life);
     void stepBurns(std::vector<Burn>& burns, double dt);
     void flushBurns(std::vector<Burn>& burns);
-    void dissipateBurns(std::vector<Burn>& burns, const std::string& reason);
+    void dissipateBurns(std::vector<Burn>& burns, std::string_view reason);
 
     void startEmit(void* ud, const Pending& p, const ogmr::detail::FlowNodeData& node, const LocusBlob& locus);
     void deliverParts(

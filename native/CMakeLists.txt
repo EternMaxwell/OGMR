@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(ogmr_native VERSION 0.8.0 LANGUAGES C CXX)
 
 option(OGMR_BUILD_SHARED "Build ogmr as a shared library (DLL/so/dylib)" OFF)
-option(OGMR_BUILD_TESTS  "Build ogmr native GTest suites (unit, spec vectors, C11 ABI, C++23 API)" ON)
+option(OGMR_BUILD_TESTS  "Build ogmr native GTest suites (unit, spec vectors, C11 ABI)" ON)
 
 # yyjson (pure C, vendored pinned 0.11.1)
 add_library(ogmr_yyjson STATIC
@@ -142,11 +142,4 @@ if(OGMR_BUILD_TESTS)
     )
     target_link_libraries(ogmr_c_api_tests PRIVATE ogmr GTest::gtest_main)
     ogmr_configure_test_target(ogmr_c_api_tests)
-
-    # 4. C++23 header-only public API tests (sees ONLY include/ogmr/ogmr.hpp, links ONLY public `ogmr`)
-    add_executable(ogmr_cpp_api_tests
-        tests/test_cpp_api.cpp
-    )
-    target_link_libraries(ogmr_cpp_api_tests PRIVATE ogmr GTest::gtest_main)
-    ogmr_configure_test_target(ogmr_cpp_api_tests)
 endif()

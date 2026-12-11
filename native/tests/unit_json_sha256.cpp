@@ -19,18 +19,18 @@ struct TrackedAlloc {
     size_t frees = 0;
     size_t liveBytes = 0;
 
-    static void* allocFn(void* ud, size_t sz, size_t /*align*/) {
+    static void* OGMR_CALL allocFn(void* ud, size_t sz, size_t /*align*/) {
         auto* t = static_cast<TrackedAlloc*>(ud);
         t->allocs++;
         t->liveBytes += sz;
         return std::malloc(sz);
     }
-    static void* reallocFn(void* ud, void* ptr, size_t oldSz, size_t newSz, size_t /*align*/) {
+    static void* OGMR_CALL reallocFn(void* ud, void* ptr, size_t oldSz, size_t newSz, size_t /*align*/) {
         auto* t = static_cast<TrackedAlloc*>(ud);
         t->liveBytes = t->liveBytes - oldSz + newSz;
         return std::realloc(ptr, newSz);
     }
-    static void freeFn(void* ud, void* ptr, size_t sz, size_t /*align*/) {
+    static void OGMR_CALL freeFn(void* ud, void* ptr, size_t sz, size_t /*align*/) {
         auto* t = static_cast<TrackedAlloc*>(ud);
         t->frees++;
         t->liveBytes -= sz;

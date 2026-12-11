@@ -1,10 +1,46 @@
 #include "runtime.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
+#include <new>
 
 using namespace ogmr::detail;
+
+namespace {
+
+struct InStepGuard {
+    bool& flag;
+    explicit InStepGuard(bool& f) noexcept : flag(f) { flag = true; }
+    ~InStepGuard() noexcept { flag = false; }
+};
+
+struct ModifierRollback {
+    OgmrAdapterImpl* ad;
+    void* ud;
+    OgmrModifierHandle handle;
+    bool armed = true;
+    ~ModifierRollback() noexcept {
+        if (armed && ad && ad->vtable.revokeModifier) {
+            ad->vtable.revokeModifier(ud, handle);
+        }
+    }
+};
+
+struct CarrierRollback {
+    OgmrAdapterImpl* ad;
+    void* ud;
+    OgmrCarrierHandle handle;
+    bool armed = true;
+    ~CarrierRollback() noexcept {
+        if (armed && ad && ad->vtable.releaseCarrier) {
+            ad->vtable.releaseCarrier(ud, handle);
+        }
+    }
+};
+
+} // namespace
 
 // ---- OgmrAdapterImpl ------------------------------------------------------------------------
 
@@ -14,11 +50,8 @@ const Resolution& OgmrAdapterImpl::deliveryRoute(OgmrConceptId id) const noexcep
 }
 
 const Resolution& OgmrAdapterImpl::aspectRoute(OgmrConceptId id) const noexcept {
-    static const Resolution& empty = []() -> const Resolution& {
-        static const Resolution e{};
-        return e;
-    }();
-    return id < aspectTable.size() ? aspectTable[id] : empty;
+    static const Resolution kEmpty{};
+    return id < aspectTable.size() ? aspectTable[id] : kEmpty;
 }
 
 const std::optional<SenseRoute>& OgmrAdapterImpl::senseRoute(OgmrConceptId id) const noexcept {
@@ -26,15 +59,27 @@ const std::optional<SenseRoute>& OgmrAdapterImpl::senseRoute(OgmrConceptId id) c
     return id < senseTable.size() ? senseTable[id] : kNone;
 }
 
-std::optional<ResolvedScopeRuntime> OgmrAdapterImpl::resolveScope(const std::optional<ScopeUseData>& sc) const {
+std::optional<ResolvedScopeRuntime> OgmrAdapterImpl::resolveScope(const std::optional<ScopeUseData>& sc) const noexcept {
     if (!sc || sc->conceptId >= scopeTable.size()) return std::nullopt;
-    const auto& sr = scopeTable[sc->conceptId];
-    if (!sr.target) return std::nullopt;
-    ScopeUseData adapted = adaptScope(reg->core, *sc, *sr.target);
+    const auto& ps = scopeTable[sc->conceptId];
+    if (ps.targetId == OGMR_CONCEPT_ID_INVALID) return std::nullopt;
     ResolvedScopeRuntime out;
-    out.conceptId = sr.targetId;
-    out.args.reserve(adapted.args.size());
-    for (const auto& [_, v] : adapted.args) out.args.push_back(v);
+    out.conceptId = ps.targetId;
+    if (ps.identity) {
+        for (const auto& [_, v] : sc->args) {
+            if (out.argCount >= kScopeParams) break;
+            out.args[out.argCount++] = v;
+        }
+    } else {
+        for (const auto& [k, r] : ps.targetParams) {
+            if (out.argCount >= kScopeParams) break;
+            double val = r.def;
+            for (const auto& [uk, uv] : sc->args) {
+                if (uk == k) { val = uv; break; }
+            }
+            out.args[out.argCount++] = clampRange(r, val);
+        }
+    }
     return out;
 }
 
@@ -76,14 +121,13 @@ OgmrStatus buildAdapterTables(
     }
 
     ad.vtable = desc.vtable;
-    ad.defaultUserdata = desc.defaultUserdata;
     ad.hasCarriers = (carrierFns == 3);
 
     auto resolveU32 = [](uint32_t v, uint32_t def) -> uint32_t {
         return v == OGMR_LIMIT_U32_DEFAULT ? def : v;
     };
     auto resolveF64 = [](double v, double def) -> double {
-        return (v == OGMR_LIMIT_F64_DEFAULT || !std::isfinite(v) || v < 0.0) ? def : v;
+        return (!std::isfinite(v) || v < 0.0) ? def : v;
     };
     ad.limits.maxBudget             = resolveF64(desc.limits.maxBudget,             kDefaultMaxBudget);
     ad.limits.maxCarriers           = resolveU32(desc.limits.maxCarriers,           kDefaultMaxCarriers);
@@ -91,7 +135,9 @@ OgmrStatus buildAdapterTables(
     ad.limits.maxDeliveriesPerTick  = resolveU32(desc.limits.maxDeliveriesPerTick,  kDefaultMaxDeliveriesTick);
     ad.limits.maxProcesses          = resolveU32(desc.limits.maxProcesses,          kDefaultMaxProcesses);
     ad.limits.maxDuration           = resolveF64(desc.limits.maxDuration,           kDefaultMaxDuration);
-    ad.limits.maxTickDt             = resolveF64(desc.limits.maxTickDt,             kDefaultMaxTickDt);
+    ad.limits.maxTickDt             = (!std::isfinite(desc.limits.maxTickDt) || desc.limits.maxTickDt <= 0.0)
+                                        ? kDefaultMaxTickDt
+                                        : desc.limits.maxTickDt;
 
     const auto& reg = ad.reg->core;
     std::vector<std::string> grounded, sensed, supportedScopes, aspectGrounded;
@@ -99,25 +145,69 @@ OgmrStatus buildAdapterTables(
     if (desc.capabilities.groundings) {
         for (size_t i = 0; i < desc.capabilities.groundingCount; ++i) {
             const auto* rc = reg.conceptById(desc.capabilities.groundings[i].conceptId);
-            if (rc && rc->decl.kind != OGMR_CONCEPT_KIND_SCOPE) grounded.push_back(rc->ref);
+            if (!rc) {
+                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.groundings",
+                         "unknown concept id ignored in groundings");
+                continue;
+            }
+            if (rc->decl.kind == OGMR_CONCEPT_KIND_SCOPE) {
+                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.groundings",
+                         "scope concept ignored in groundings: " + rc->ref);
+                continue;
+            }
+            if (rc->decl.kind == OGMR_CONCEPT_KIND_MODULATION && !desc.vtable.applyModifier) {
+                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.groundings",
+                         "modulation concept grounded without applyModifier/revokeModifier: " + rc->ref);
+            }
+            grounded.push_back(rc->ref);
         }
     }
     if (desc.capabilities.senses) {
         for (size_t i = 0; i < desc.capabilities.senseCount; ++i) {
             const auto* rc = reg.conceptById(desc.capabilities.senses[i]);
-            if (rc && rc->decl.kind == OGMR_CONCEPT_KIND_SIGNAL) sensed.push_back(rc->ref);
+            if (!rc) {
+                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.senses",
+                         "unknown concept id ignored in senses");
+                continue;
+            }
+            if (rc->decl.kind != OGMR_CONCEPT_KIND_SIGNAL) {
+                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.senses",
+                         "non-signal concept ignored in senses: " + rc->ref);
+                continue;
+            }
+            sensed.push_back(rc->ref);
         }
     }
     if (desc.capabilities.scopes) {
         for (size_t i = 0; i < desc.capabilities.scopeCount; ++i) {
             const auto* rc = reg.conceptById(desc.capabilities.scopes[i]);
-            if (rc && rc->decl.kind == OGMR_CONCEPT_KIND_SCOPE) supportedScopes.push_back(rc->ref);
+            if (!rc) {
+                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.scopes",
+                         "unknown concept id ignored in scopes");
+                continue;
+            }
+            if (rc->decl.kind != OGMR_CONCEPT_KIND_SCOPE) {
+                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.scopes",
+                         "non-scope concept ignored in scopes: " + rc->ref);
+                continue;
+            }
+            supportedScopes.push_back(rc->ref);
         }
     }
     if (desc.capabilities.aspects) {
         for (size_t i = 0; i < desc.capabilities.aspectCount; ++i) {
             const auto* rc = reg.conceptById(desc.capabilities.aspects[i]);
-            if (rc && rc->decl.kind == OGMR_CONCEPT_KIND_MODULATION) aspectGrounded.push_back(rc->ref);
+            if (!rc) {
+                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.aspects",
+                         "unknown concept id ignored in aspects");
+                continue;
+            }
+            if (rc->decl.kind != OGMR_CONCEPT_KIND_MODULATION) {
+                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.aspects",
+                         "non-modulation concept ignored in aspects: " + rc->ref);
+                continue;
+            }
+            aspectGrounded.push_back(rc->ref);
         }
     }
 
@@ -130,7 +220,14 @@ OgmrStatus buildAdapterTables(
     for (uint32_t id = 0; id < n; ++id) {
         const auto& rc = *reg.conceptById(id);
         if (rc.decl.kind == OGMR_CONCEPT_KIND_SCOPE) {
-            ad.scopeTable[id] = resolveScope(reg, rc.ref, supportedScopes);
+            ScopeResolution sr = resolveScope(reg, rc.ref, supportedScopes);
+            PrecomputedScope ps;
+            if (sr.target) {
+                ps.targetId = sr.targetId;
+                ps.identity = (*sr.target == rc.ref);
+                if (!ps.identity) ps.targetParams = reg.scopeParams(*sr.target);
+            }
+            ad.scopeTable[id] = std::move(ps);
         } else {
             ad.deliveryTable[id] = resolveDelivery(reg, rc.ref, grounded);
             if (rc.decl.kind == OGMR_CONCEPT_KIND_MODULATION) {
@@ -140,6 +237,8 @@ OgmrStatus buildAdapterTables(
             }
         }
     }
+    ad.userdata = desc.userdata;
+    ad.destroyUserdata = desc.destroyUserdata;
     return OGMR_STATUS_OK;
 }
 
@@ -153,20 +252,19 @@ OgmrRunImpl::OgmrRunImpl(
     OgmrMagicImpl* mg,
     double budget,
     uint64_t src,
-    uint64_t rid
+    uint64_t rid,
+    bool trackLedger
 )
-    : alloc(a), adapter(ad), magic(mg), runId(rid), source(src) {
-    if (adapter) adapter->addRef();
-    if (magic) magic->addRef();
-
-    if (magic->reg != adapter->reg) {
-        reboundMagic = magic->magic;
-        bindMagicConceptIds(*reboundMagic, adapter->reg->core);
+    : alloc(std::move(a)), runId(rid), source(src) {
+    if (mg->reg != ad->reg) {
+        reboundMagic = mg->magic;
+        bindMagicConceptIds(*reboundMagic, ad->reg->core);
         activeMagic = &*reboundMagic;
     } else {
-        activeMagic = &magic->magic;
+        activeMagic = &mg->magic;
     }
 
+    ledger.enabled = trackLedger;
     ledger.budget = budget;
     eps = std::max(budget * kQuantum, kZeroEps);
 
@@ -191,11 +289,36 @@ OgmrRunImpl::OgmrRunImpl(
             }
         }
     }
+
+    // Acquire handle references last so a throwing allocation above never leaks refcounts.
+    adapter = ad;
+    magic = mg;
+    if (adapter) adapter->addRef();
+    if (magic) magic->addRef();
 }
 
 OgmrRunImpl::~OgmrRunImpl() {
     if (!done) {
-        cancel(nullptr);
+        try {
+            cancel();
+        } catch (...) {
+            void* ud = adapterUserdata();
+            for (auto& m : modifiers) {
+                if (m.active) {
+                    m.active = false;
+                    if (adapter && adapter->vtable.revokeModifier) {
+                        adapter->vtable.revokeModifier(ud, m.handle);
+                    }
+                }
+            }
+            modifiers.clear();
+            for (size_t idx : activeCarriers) {
+                releaseCarrierHandle(ud, carrierPool[idx]);
+            }
+            activeCarriers.clear();
+            aliveCarriers = 0;
+            done = true;
+        }
     }
     if (magic) magic->release();
     if (adapter) adapter->release();
@@ -255,8 +378,10 @@ double OgmrRunImpl::held() const noexcept {
 }
 
 void OgmrRunImpl::finishTick(void* ud) {
-    const double imb = ledger.imbalance(held());
-    if (imb > maxImbalance) maxImbalance = imb;
+    if (ledger.enabled) {
+        const double imb = ledger.imbalance(held());
+        if (imb > maxImbalance) maxImbalance = imb;
+    }
     if (!done && isIdle()) {
         done = true;
         OgmrEvent ev{};
@@ -271,9 +396,9 @@ void OgmrRunImpl::finishTick(void* ud) {
     }
 }
 
-void OgmrRunImpl::start(OgmrBytesView initialLocus, void* execUserdata) {
-    void* ud = activeUserdata(execUserdata);
-    inStep = true;
+void OgmrRunImpl::start(OgmrBytesView initialLocus) {
+    void* ud = adapterUserdata();
+    InStepGuard stepGuard(inStep);
     const auto& m = *activeMagic;
     const double budget = ledger.budget;
     double used = 0.0;
@@ -283,23 +408,22 @@ void OgmrRunImpl::start(OgmrBytesView initialLocus, void* execUserdata) {
         if (w > 0.0) {
             auto it = incoming.find(static_cast<int>(i));
             if (m.instances[i].join == OGMR_JOIN_ALL && it != incoming.end() && it->second.contains("entry")) {
-                arrive(ud, static_cast<int>(i), "entry", -1, -1, LocusSrc::fromBytes(alloc, initialLocus), budget * w);
+                arrive(ud, static_cast<int>(i), "entry", -1, -1, LocusSrc::fromBytes(&alloc, initialLocus), budget * w);
             } else {
-                enterInstance(ud, static_cast<int>(i), LocusSrc::fromBytes(alloc, initialLocus), budget * w);
+                enterInstance(ud, static_cast<int>(i), LocusSrc::fromBytes(&alloc, initialLocus), budget * w);
             }
         }
     }
     ledger.dissipate("entry-sink", budget * (1.0 - used));
     drain(ud);
     finishTick(ud);
-    inStep = false;
 }
 
-OgmrStatus OgmrRunImpl::step(double dtIn, void* execUserdata) {
+OgmrStatus OgmrRunImpl::step(double dtIn) {
     if (inStep) return OGMR_STATUS_REENTRANT_CALL;
     if (done) return OGMR_STATUS_OK;
-    void* ud = activeUserdata(execUserdata);
-    inStep = true;
+    void* ud = adapterUserdata();
+    InStepGuard stepGuard(inStep);
 
     const double dt = clampVal(finiteOr(dtIn, 0.0), 0.0, adapter->limits.maxTickDt);
     t += dt;
@@ -321,17 +445,15 @@ OgmrStatus OgmrRunImpl::step(double dtIn, void* execUserdata) {
         finishTick(ud);
     }
 
-    inStep = false;
     return OGMR_STATUS_OK;
 }
 
-OgmrStatus OgmrRunImpl::cancel(void* execUserdata) {
+OgmrStatus OgmrRunImpl::cancel() {
     if (inStep) return OGMR_STATUS_REENTRANT_CALL;
     if (done) return OGMR_STATUS_OK;
-    void* ud = activeUserdata(execUserdata);
-    inStep = true;
+    void* ud = adapterUserdata();
+    InStepGuard stepGuard(inStep);
     abortRun(ud, "cancelled");
-    inStep = false;
     return OGMR_STATUS_OK;
 }
 
@@ -353,7 +475,8 @@ void OgmrRunImpl::enterInstance(void* /*ud*/, int instance, const LocusSrc& src,
 
 void OgmrRunImpl::schedule(int instance, int nodeIdx, const FlowNodeData& node, LocusSrc src, double flux) {
     if (!(flux > 0.0)) return;
-    queue.emplace(t + node.onset, nextSeq++, instance, nodeIdx, std::move(src), flux);
+    queue.emplace_back(t + node.onset, nextSeq++, instance, nodeIdx, std::move(src), flux);
+    std::push_heap(queue.begin(), queue.end(), PendingGreater{});
     queued += flux;
 }
 
@@ -367,9 +490,10 @@ void OgmrRunImpl::scheduleTarget(int instance, int to, LocusSrc src, double flux
 }
 
 void OgmrRunImpl::drain(void* ud) {
-    while (!queue.empty() && queue.top().at <= t + kTimeEps) {
-        Pending p = queue.top();
-        queue.pop();
+    while (!queue.empty() && queue.front().at <= t + kTimeEps) {
+        std::pop_heap(queue.begin(), queue.end(), PendingGreater{});
+        Pending p = std::move(queue.back());
+        queue.pop_back();
         queued = queue.empty() ? 0.0 : (queued - p.flux);
         if (++tickActivations > adapter->limits.maxActivationsPerTick) {
             stats.limitHits++;
@@ -391,7 +515,7 @@ void OgmrRunImpl::activate(void* ud, const Pending& p) {
     }
     stats.activations++;
     const auto& node = defOf(p.instance).spell.nodes[static_cast<size_t>(p.nodeIdx)];
-    const LocusBlob locus = locusOf(p.src);
+    const LocusBlob& locus = locusOf(p.src);
 
     OgmrEvent ev{};
     ev.runId = runId;
@@ -504,7 +628,7 @@ void OgmrRunImpl::flushBurns(std::vector<Burn>& burns) {
     }
 }
 
-void OgmrRunImpl::dissipateBurns(std::vector<Burn>& burns, const std::string& reason) {
+void OgmrRunImpl::dissipateBurns(std::vector<Burn>& burns, std::string_view reason) {
     for (auto& b : burns) {
         if (b.flux > 0.0) {
             ledger.dissipate(reason, b.flux);
@@ -525,17 +649,22 @@ void OgmrRunImpl::startEmit(void* ud, const Pending& p, const FlowNodeData& node
     const double life = std::max(node.duration, kInstant);
     auto [eBody, asp] = splitAspectsP3(node.aspects, p.flux, life);
 
+    const auto& reg = adapter->reg->core;
     std::vector<Part> parts;
     double wsum = 0.0;
     double routed = 0.0;
     for (const auto& ch : node.channels) {
         wsum += ch.weight;
         const auto& res = adapter->deliveryRoute(ch.conceptId);
+        double routedCh = 0.0;
         for (const auto& r : res.routes) {
-            parts.push_back(Part{r.targetId, r.target, ch.weight * r.weight, ch.value * static_cast<double>(r.sign)});
+            const auto* rc = reg.conceptById(r.targetId);
+            if (!rc || !(rc->decl.cost > 0.0)) continue;
+            parts.push_back(Part{r.targetId, r.target, ch.weight * r.weight, ch.value * static_cast<double>(r.sign), rc->decl.cost});
+            routedCh += r.weight;
         }
-        routed += ch.weight * res.efficiency;
-        ledger.dissipate("unsupported", eBody * ch.weight * (1.0 - res.efficiency));
+        routed += ch.weight * routedCh;
+        ledger.dissipate("unsupported", eBody * ch.weight * (1.0 - routedCh));
     }
     ledger.dissipate("channel-sink", eBody * (1.0 - wsum));
     if (!(routed > 0.0)) {
@@ -553,7 +682,7 @@ void OgmrRunImpl::startEmit(void* ud, const Pending& p, const FlowNodeData& node
         return;
     }
 
-    EmitterInst em(alloc);
+    EmitterInst em(&alloc);
     em.id = nextInstance++;
     em.instance = p.instance;
     em.node = p.nodeIdx;
@@ -579,7 +708,6 @@ void OgmrRunImpl::deliverParts(
     double progress,
     double elapsed
 ) {
-    const auto& reg = adapter->reg->core;
     OgmrScopeUse scView = scope ? scope->toView() : OGMR_SCOPE_USE_INIT;
     for (const auto& part : parts) {
         const double e = flux * part.frac;
@@ -589,13 +717,13 @@ void OgmrRunImpl::deliverParts(
             ledger.dissipate("limit:deliveries", e);
             continue;
         }
-        const double cost = reg.conceptById(part.targetId)->decl.cost;
+        const double cost = part.cost;
         const double amount = (part.sign * e) / cost;
         OgmrDelivery d{};
         d.conceptId = part.targetId;
         d.amount = amount;
         d.locus = bytesOf(locus);
-        d.scope = scope ? &scView : nullptr;
+        d.scope = scView;
         d.aspects = aspects.empty() ? nullptr : aspects.data();
         d.aspectCount = aspects.size();
         d.progress = progress;
@@ -620,7 +748,7 @@ void OgmrRunImpl::updateEmitters(void* ud, double dt) {
             dissipateBurns(em.burns, "host-ended");
             continue;
         }
-        const LocusBlob locus = locusOf(em.src);
+        const LocusBlob& locus = locusOf(em.src);
         const double chunk = std::min(em.remaining, em.rate * dt);
         em.remaining -= chunk;
         const double elapsed = t - em.born;
@@ -674,7 +802,7 @@ void OgmrRunImpl::startModulate(void* ud, const Pending& p, const FlowNodeData& 
             app.value = computeModifierValue(decl.algebra, decl.neutral, decl.bounds[0], decl.bounds[1], strength);
             app.strength = strength;
             app.locus = bytesOf(locus);
-            app.scope = scope ? &scView : nullptr;
+            app.scope = scView;
             app.source = source;
 
             OgmrModifierResult applied = adapter->vtable.applyModifier(ud, &app);
@@ -682,19 +810,18 @@ void OgmrRunImpl::startModulate(void* ud, const Pending& p, const FlowNodeData& 
                 ledger.dissipate("unabsorbed", e);
                 continue;
             }
+            ModifierRollback rollback{adapter, ud, applied.handle};
             const double costScale = (std::isfinite(applied.costScale) && applied.costScale > 0.0) ? applied.costScale : 1.0;
             const double rate = baseRate * costScale;
-            const double dur = std::min(node.duration, e / rate);
-            const double used = rate * dur;
+            const double dur = (!std::isfinite(rate) || rate <= 0.0) ? 0.0 : std::min(node.duration, e / rate);
+            const double used = (dur <= kZeroEps) ? 0.0 : std::min(e, rate * dur);
             ledger.dissipate("unused", e - used);
             if (dur <= kZeroEps || used <= 0.0) {
-                if (adapter->vtable.revokeModifier) adapter->vtable.revokeModifier(ud, applied.handle);
                 ledger.dissipate("unused", used);
                 continue;
             }
-            stats.modifiersApplied++;
             const uint64_t id = nextInstance++;
-            ModifierInst m(alloc);
+            ModifierInst m(&alloc);
             m.id = id;
             m.instance = p.instance;
             m.node = p.nodeIdx;
@@ -707,8 +834,9 @@ void OgmrRunImpl::startModulate(void* ud, const Pending& p, const FlowNodeData& 
             m.endAt = t + dur;
             m.src = p.src;
             m.locus = locus;
-            m.scope = scope;
             modifiers.push_back(std::move(m));
+            rollback.armed = false;
+            stats.modifiersApplied++;
 
             OgmrEvent ev{};
             ev.runId = runId;
@@ -729,6 +857,7 @@ void OgmrRunImpl::startModulate(void* ud, const Pending& p, const FlowNodeData& 
 }
 
 void OgmrRunImpl::revokeModifier(void* ud, ModifierInst& m) {
+    m.active = false;
     if (adapter->vtable.revokeModifier) {
         adapter->vtable.revokeModifier(ud, m.handle);
     }
@@ -789,11 +918,20 @@ void OgmrRunImpl::startPropagate(void* ud, const Pending& p, const FlowNodeData&
     ledger.dissipate("launch", overhead);
     const double payload = p.flux - overhead;
 
-    const int full = static_cast<int>(std::floor(node.count + kTimeEps));
-    const double frac = node.count - static_cast<double>(full);
+    if (!(node.count > 0.0) || !std::isfinite(node.count)) {
+        ledger.dissipate("unused", payload);
+        return;
+    }
+    const double clampedCount = std::min(node.count, static_cast<double>(INT_MAX - 1));
+    const int full = static_cast<int>(std::floor(clampedCount + kTimeEps));
+    const double frac = std::max(0.0, clampedCount - static_cast<double>(full));
     const bool hasFrac = frac > kDrainRatioEps;
     const int total = full + (hasFrac ? 1 : 0);
     const double wsum = static_cast<double>(full) + (hasFrac ? frac : 0.0);
+    if (total <= 0 || !(wsum > 0.0)) {
+        ledger.dissipate("unused", payload);
+        return;
+    }
 
     const auto& outEdges = edgesOf(p.instance, p.nodeIdx);
     double edgeSum = 0.0;
@@ -809,20 +947,23 @@ void OgmrRunImpl::startPropagate(void* ud, const Pending& p, const FlowNodeData&
     if (full > 0) fullP3 = resolveAspectsP3(node.modifiers, (payload / wsum) * modShare, life);
 
     for (int i = 0; i < total; ++i) {
+        if (aliveCarriers >= adapter->limits.maxCarriers) {
+            const int remCount = total - i;
+            const int remFull = std::max(0, full - i);
+            const double remW = static_cast<double>(remFull) + (hasFrac ? frac : 0.0);
+            stats.limitHits += static_cast<uint64_t>(remCount);
+            ledger.dissipate("limit:carriers", (payload * remW) / wsum);
+            break;
+        }
         const double w = i < full ? 1.0 : frac;
         const double e = (payload * w) / wsum;
-        if (aliveCarriers >= adapter->limits.maxCarriers) {
-            stats.limitHits++;
-            ledger.dissipate("limit:carriers", e);
-            continue;
-        }
         P3Result p3 = (i < full && fullP3) ? *fullP3 : resolveAspectsP3(node.modifiers, e * modShare, life);
 
         OgmrCarrierLaunch launch{};
         launch.locus = bytesOf(locus);
         launch.index = static_cast<uint32_t>(i);
         launch.count = node.count;
-        launch.scope = scope ? &scView : nullptr;
+        launch.scope = scView;
         launch.modifiers = p3.resolved.empty() ? nullptr : p3.resolved.data();
         launch.modifierCount = p3.resolved.size();
         launch.source = source;
@@ -832,40 +973,48 @@ void OgmrRunImpl::startPropagate(void* ud, const Pending& p, const FlowNodeData&
             ledger.dissipate("unabsorbed", e);
             continue;
         }
-
-        ledger.dissipate("unsupported", p3.unsupported);
-        ledger.dissipate("unused", p3.unused);
+        CarrierRollback rollback{adapter, ud, res.handle};
 
         const size_t cIdx = carrierPool.size();
-        carrierPool.emplace_back(alloc);
+        carrierPool.emplace_back(&alloc);
         auto& c = carrierPool.back();
         c.id = nextInstance++;
         c.instance = p.instance;
         c.node = p.nodeIdx;
         c.locus = locus;
         c.endAt = t + node.duration;
-        c.alive = true;
+        c.alive = false;
         c.burns = std::move(p3.burns);
-        c.hasHandle = true;
+        c.hasHandle = false;
         c.handle = res.handle;
 
         const double kids = e * (1.0 - modShare);
         for (const auto& ed : outEdges) {
             const double ec = kids * ed.weight;
-            if (ed.event == OGMR_FLOW_EVENT_START) {
-                scheduleTarget(p.instance, ed.to, LocusSrc::fromCarrier(alloc, cIdx), ec);
-            } else if (ed.event == OGMR_FLOW_EVENT_END) {
+            if (ed.event == OGMR_FLOW_EVENT_END) {
                 c.endEdges.push_back(HeldEdge{ed.to, ec, ec});
             } else if (ed.event == OGMR_FLOW_EVENT_EXPIRE) {
                 c.expireEdges.push_back(HeldEdge{ed.to, ec, ec});
-            } else {
+            } else if (ed.event == OGMR_FLOW_EVENT_CONTACT) {
                 c.contactEdges.push_back(HeldEdge{ed.to, ec, ec * node.perContact});
             }
         }
 
         activeCarriers.push_back(cIdx);
+        c.alive = true;
+        c.hasHandle = true;
+        rollback.armed = false;
         aliveCarriers++;
         stats.carriersSpawned++;
+
+        for (const auto& ed : outEdges) {
+            if (ed.event == OGMR_FLOW_EVENT_START) {
+                scheduleTarget(p.instance, ed.to, LocusSrc::fromCarrier(&alloc, cIdx), kids * ed.weight);
+            }
+        }
+
+        ledger.dissipate("unsupported", p3.unsupported);
+        ledger.dissipate("unused", p3.unused);
         ledger.dissipate("sink", kids * (1.0 - edgeSum));
 
         OgmrEvent ev{};
@@ -950,46 +1099,49 @@ void OgmrRunImpl::updateCarriers(void* ud, double dt) {
 
 void OgmrRunImpl::trackCarrierInst(void* ud, size_t carrierIdx) {
     auto& c = carrierPool[carrierIdx];
-    OgmrCarrierSinkImpl sink(alloc);
-    const OgmrBool ok = adapter->vtable.trackCarrier(ud, c.handle, &sink);
+    carrierSink_.reset();
+    const OgmrBool ok = adapter->vtable.trackCarrier(ud, c.handle, &carrierSink_);
+    if (carrierSink_.oom) throw std::bad_alloc();
     if (!ok) {
-        LocusBlob cur = c.locus;
-        endCarrier(ud, carrierIdx, "contact", cur);
+        endCarrier(ud, carrierIdx, "contact", c.locus);
         return;
     }
-    if (sink.hasLocus) c.locus = std::move(sink.locus);
+    if (carrierSink_.hasLocus) c.locus = carrierSink_.locus;
 
-    bool hasLastContact = false;
-    LocusBlob lastContactLocus(alloc);
-    for (const auto& hit : sink.contacts) {
+    const bool hasContacts = !carrierSink_.contacts.empty();
+    const bool stopped = carrierSink_.stopped;
+    for (const auto& hit : carrierSink_.contacts) {
         fireContact(carrierIdx, hit.locus);
-        OgmrEvent ev{};
-        ev.runId = runId;
-        ev.time = t;
-        ev.type = OGMR_EVENT_CARRIER_CONTACT;
-        ev.instanceIndex = c.instance;
-        ev.nodeIndex = c.node;
-        ev.processId = c.id;
-        ev.locus = bytesOf(hit.locus);
-        ev.fromInstance = -1;
-        ev.fromPort = -1;
-        std::string_view det = hit.detail.empty() ? std::string_view("contact") : std::string_view(hit.detail);
-        ev.detail = fromSv(det);
-        emitEvent(ud, ev);
-        lastContactLocus = hit.locus;
-        hasLastContact = true;
+        if (adapter->vtable.onEvent) {
+            OgmrEvent ev{};
+            ev.runId = runId;
+            ev.time = t;
+            ev.type = OGMR_EVENT_CARRIER_CONTACT;
+            ev.instanceIndex = c.instance;
+            ev.nodeIndex = c.node;
+            ev.processId = c.id;
+            ev.locus = bytesOf(hit.locus);
+            ev.fromInstance = -1;
+            ev.fromPort = -1;
+            std::string_view det = hit.detail.empty() ? std::string_view("contact") : std::string_view(hit.detail);
+            ev.detail = fromSv(det);
+            emitEvent(ud, ev);
+        }
     }
 
-    if (sink.stopped) {
-        if (hasLastContact) drain(ud);
-        LocusBlob endLocus = hasLastContact ? std::move(lastContactLocus) : carrierPool[carrierIdx].locus;
-        carrierPool[carrierIdx].locus = endLocus;
-        endCarrier(ud, carrierIdx, "contact", endLocus);
+    if (stopped) {
+        if (hasContacts) {
+            LocusBlob lastContactLocus = carrierSink_.contacts.back().locus;
+            drain(ud);
+            carrierPool[carrierIdx].locus = lastContactLocus;
+            endCarrier(ud, carrierIdx, "contact", lastContactLocus);
+        } else {
+            endCarrier(ud, carrierIdx, "contact", carrierPool[carrierIdx].locus);
+        }
         return;
     }
     if (t >= carrierPool[carrierIdx].endAt - kTimeEps) {
-        LocusBlob cur = carrierPool[carrierIdx].locus;
-        endCarrier(ud, carrierIdx, "expire", cur);
+        endCarrier(ud, carrierIdx, "expire", carrierPool[carrierIdx].locus);
     }
 }
 
@@ -1005,13 +1157,14 @@ void OgmrRunImpl::startGate(void* ud, const Pending& p, const FlowNodeData& node
     const double life = std::max(node.duration, kInstant);
     auto [eBody, asp] = splitAspectsP3(node.aspects, p.flux, life);
 
-    std::optional<SenseRoute> sense;
+    const SenseRoute* sense = nullptr;
     if (node.trigger == OGMR_GATE_TRIGGER_SENSE && node.sensorId != OGMR_CONCEPT_ID_INVALID) {
-        sense = adapter->senseRoute(node.sensorId);
+        const auto& opt = adapter->senseRoute(node.sensorId);
+        if (opt) sense = &*opt;
     }
     auto scope = adapter->resolveScope(node.scope);
 
-    GateInst g(alloc);
+    GateInst g(&alloc);
     g.id = nextInstance++;
     g.instance = p.instance;
     g.nodeIdx = p.nodeIdx;
@@ -1026,10 +1179,10 @@ void OgmrRunImpl::startGate(void* ud, const Pending& p, const FlowNodeData& node
     g.endAt = t + node.duration;
     g.ready = 1.0;
     g.lastT = t;
-    g.sense = std::move(sense);
+    g.sense = sense;
 
     if (!isCont) {
-        const LocusBlob locus = locusOf(g.src);
+        const LocusBlob& locus = locusOf(g.src);
         const double s = triggerStrength(ud, g, locus);
         const double spent = std::min(1.0, std::max(0.0, s));
         if (s * spent > kTimeEps) fireGate(ud, g, locus, s * spent);
@@ -1050,7 +1203,7 @@ double OgmrRunImpl::triggerStrength(void* ud, const GateInst& g, const LocusBlob
         OgmrSenseQuery q{};
         q.conceptId = term.targetId;
         q.locus = bytesOf(locus);
-        q.scope = g.scope ? &scView : nullptr;
+        q.scope = scView;
         q.aspects = g.aspects.empty() ? nullptr : g.aspects.data();
         q.aspectCount = g.aspects.size();
         q.elapsed = elapsed;
@@ -1072,14 +1225,14 @@ void OgmrRunImpl::updateGates(void* ud, double dt) {
             dissipateBurns(g.burns, why);
             continue;
         }
-        const LocusBlob locus = locusOf(g.src);
         stepBurns(g.burns, dt);
         const double now = std::min(t, g.endAt);
-        const double avail = g.ready + std::max(0.0, now - g.lastT) / g.node->cooldown;
+        const double avail = g.ready + std::max(0.0, now - g.lastT) / std::max(g.node->cooldown, kZeroEps);
         g.lastT = now;
         g.ready = std::min(1.0, avail);
         const bool finalTick = t >= g.endAt - kTimeEps;
         if (avail >= 1.0 - kTimeEps || finalTick) {
+            const LocusBlob& locus = locusOf(g.src);
             const double s = triggerStrength(ud, g, locus);
             const double spent = std::min(1.0, std::max(0.0, avail - (1.0 - s)));
             if (s * spent > kTimeEps) {
@@ -1103,19 +1256,20 @@ void OgmrRunImpl::fireGate(void* ud, GateInst& g, const LocusBlob& locus, double
     g.remaining -= e;
     stats.fires++;
 
-    LocusBlob firedLocus = locus;
+    LocusBlob evolved(&alloc);
+    bool hasEvolved = false;
     if (!g.aspects.empty() && adapter->vtable.evolveLocus) {
-        LocusBlob evolved(alloc);
-        OgmrLocusSinkImpl sink{&evolved, false};
+        OgmrLocusSinkImpl sink{&evolved, false, false};
         OgmrLocusEvolveQuery q{};
         q.locus = bytesOf(locus);
         q.aspects = g.aspects.data();
         q.aspectCount = g.aspects.size();
         q.elapsed = std::max(0.0, t - g.born);
-        if (adapter->vtable.evolveLocus(ud, &q, &sink) && sink.written) {
-            firedLocus = std::move(evolved);
-        }
+        const OgmrBool ok = adapter->vtable.evolveLocus(ud, &q, &sink);
+        if (sink.oom) throw std::bad_alloc();
+        hasEvolved = (ok && sink.written);
     }
+    const LocusBlob& firedLocus = hasEvolved ? evolved : locus;
 
     const auto& edges = edgesOf(g.instance, g.nodeIdx);
     double shares = 0.0;
@@ -1125,27 +1279,29 @@ void OgmrRunImpl::fireGate(void* ud, GateInst& g, const LocusBlob& locus, double
     }
     ledger.dissipate("sink", e * (1.0 - shares));
 
-    std::string detail;
-    if (amount < 1.0 - kTimeEps) {
-        char buf[32];
-        double rounded = std::round(amount * 10000.0) / 10000.0;
-        std::snprintf(buf, sizeof(buf), "partial %.4g", rounded);
-        detail = buf;
-    }
+    if (adapter->vtable.onEvent) {
+        char detailBuf[32];
+        OgmrStringView detailView = OGMR_STRING_VIEW_INIT;
+        if (amount < 1.0 - kTimeEps) {
+            double rounded = std::round(amount * 10000.0) / 10000.0;
+            int n = std::snprintf(detailBuf, sizeof(detailBuf), "partial %.4g", rounded);
+            if (n > 0) detailView = OgmrStringView{detailBuf, static_cast<size_t>(n)};
+        }
 
-    OgmrEvent ev{};
-    ev.runId = runId;
-    ev.time = t;
-    ev.type = OGMR_EVENT_FIRE;
-    ev.instanceIndex = g.instance;
-    ev.nodeIndex = g.nodeIdx;
-    ev.processId = g.id;
-    ev.locus = bytesOf(firedLocus);
-    ev.flux = e;
-    ev.fromInstance = -1;
-    ev.fromPort = -1;
-    ev.detail = detail.empty() ? OGMR_STRING_VIEW_INIT : fromSv(detail);
-    emitEvent(ud, ev);
+        OgmrEvent ev{};
+        ev.runId = runId;
+        ev.time = t;
+        ev.type = OGMR_EVENT_FIRE;
+        ev.instanceIndex = g.instance;
+        ev.nodeIndex = g.nodeIdx;
+        ev.processId = g.id;
+        ev.locus = bytesOf(firedLocus);
+        ev.flux = e;
+        ev.fromInstance = -1;
+        ev.fromPort = -1;
+        ev.detail = detailView;
+        emitEvent(ud, ev);
+    }
 }
 
 // ---- port & Magic joins ---------------------------------------------------------------------
@@ -1169,7 +1325,7 @@ void OgmrRunImpl::arrive(void* ud, int j, const std::string& key, int fromInst, 
         ledger.dissipate("empty-spell", flux);
         return;
     }
-    const LocusBlob locus = locusOf(src);
+    const LocusBlob& locus = locusOf(src);
     OgmrEvent ev{};
     ev.runId = runId;
     ev.time = t;
@@ -1192,14 +1348,14 @@ void OgmrRunImpl::arrive(void* ud, int j, const std::string& key, int fromInst, 
         jit = joins.end();
     }
     if (jit == joins.end()) {
-        JoinState js(alloc);
+        JoinState js(&alloc);
         js.firstAt = t;
         js.lastLocus = locus;
         jit = joins.emplace(j, std::move(js)).first;
     }
     auto& js = jit->second;
     js.arrivals.insert(key);
-    JoinEntry je(alloc);
+    JoinEntry je(&alloc);
     je.locus = locus;
     je.weight = flux;
     js.entries.push_back(std::move(je));
@@ -1211,19 +1367,20 @@ void OgmrRunImpl::arrive(void* ud, int j, const std::string& key, int fromInst, 
     const size_t required = (incIt != incoming.end()) ? incIt->second.size() : 0;
     if (js.arrivals.size() >= required) {
         const double E = js.raw * js.scale;
-        LocusBlob merged = locus;
+        LocusBlob mergedBuf(&alloc);
+        bool hasMerged = false;
         if (adapter->vtable.mergeLoci) {
             std::vector<OgmrLocusMergeEntry> viewEntries;
             viewEntries.reserve(js.entries.size());
             for (const auto& entry : js.entries) {
                 viewEntries.push_back(OgmrLocusMergeEntry{bytesOf(entry.locus), entry.weight});
             }
-            LocusBlob outLocus(alloc);
-            OgmrLocusSinkImpl sink{&outLocus, false};
-            if (adapter->vtable.mergeLoci(ud, viewEntries.data(), viewEntries.size(), &sink) && sink.written) {
-                merged = std::move(outLocus);
-            }
+            OgmrLocusSinkImpl sink{&mergedBuf, false, false};
+            const OgmrBool ok = adapter->vtable.mergeLoci(ud, viewEntries.data(), viewEntries.size(), &sink);
+            if (sink.oom) throw std::bad_alloc();
+            hasMerged = (ok && sink.written);
         }
+        const LocusBlob& merged = hasMerged ? mergedBuf : locus;
         joins.erase(j);
 
         OgmrEvent jev{};
@@ -1254,7 +1411,7 @@ bool OgmrRunImpl::fadeJoin(void* ud, int j, JoinState& js) {
     if (js.scale > kZeroEps) return true;
     ledger.dissipate("join-timeout", js.raw * js.scale);
     js.scale = 0.0;
-    LocusBlob last = js.lastLocus;
+    LocusBlob last = std::move(js.lastLocus);
     double raw = js.raw;
     joins.erase(j);
 
@@ -1285,39 +1442,46 @@ void OgmrRunImpl::joinTimeouts(void* ud) {
 // ---- abort / cancel -------------------------------------------------------------------------
 
 void OgmrRunImpl::abortRun(void* ud, const char* reason) {
+    // 1. Revoke/release all host handles first (noexcept) so OOM in ledger accounting cannot leak handles.
     for (auto& m : modifiers) {
-        revokeModifier(ud, m);
-        ledger.dissipate(reason, m.flux);
+        if (m.active) revokeModifier(ud, m);
     }
-    for (auto& em : emitters) {
-        ledger.dissipate(reason, em.remaining);
-        dissipateBurns(em.burns, reason);
+    for (size_t idx : activeCarriers) {
+        releaseCarrierHandle(ud, carrierPool[idx]);
     }
-    for (auto& g : gates) {
-        ledger.dissipate(reason, g.remaining);
-        dissipateBurns(g.burns, reason);
+    // 2. Account held flux in ledger when enabled.
+    if (ledger.enabled) {
+        for (const auto& m : modifiers) ledger.dissipate(reason, m.flux);
+        for (auto& em : emitters) {
+            ledger.dissipate(reason, em.remaining);
+            dissipateBurns(em.burns, reason);
+        }
+        for (auto& g : gates) {
+            ledger.dissipate(reason, g.remaining);
+            dissipateBurns(g.burns, reason);
+        }
+        for (const auto& p : queue) ledger.dissipate(reason, p.flux);
+        for (const auto& [_, j] : joins) ledger.dissipate(reason, j.raw * j.scale);
+        for (size_t idx : activeCarriers) {
+            auto& c = carrierPool[idx];
+            if (c.alive) {
+                for (const auto& e : c.endEdges) ledger.dissipate(reason, e.flux);
+                for (const auto& e : c.expireEdges) ledger.dissipate(reason, e.flux);
+                for (const auto& e : c.contactEdges) ledger.dissipate(reason, e.flux);
+                dissipateBurns(c.burns, reason);
+            }
+        }
     }
-    while (!queue.empty()) {
-        ledger.dissipate(reason, queue.top().flux);
-        queue.pop();
-    }
-    queued = 0.0;
-    for (const auto& [_, j] : joins) ledger.dissipate(reason, j.raw * j.scale);
     for (size_t idx : activeCarriers) {
         auto& c = carrierPool[idx];
-        if (c.alive) {
-            for (const auto& e : c.endEdges) ledger.dissipate(reason, e.flux);
-            for (const auto& e : c.expireEdges) ledger.dissipate(reason, e.flux);
-            for (const auto& e : c.contactEdges) ledger.dissipate(reason, e.flux);
-            dissipateBurns(c.burns, reason);
-            c.alive = false;
-        }
+        c.alive = false;
         c.endEdges.clear();
         c.expireEdges.clear();
         c.contactEdges.clear();
         c.burns.clear();
-        releaseCarrierHandle(ud, c);
     }
+    queue.clear();
+    queued = 0.0;
     modifiers.clear();
     emitters.clear();
     gates.clear();

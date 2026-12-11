@@ -131,22 +131,22 @@ JsonValue rangeToJson(const Range& r) {
 
 } // namespace
 
-const LexiconData* LexiconRegistryCore::get(const std::string& id) const noexcept {
+const LexiconData* LexiconRegistryCore::get(std::string_view id) const noexcept {
     auto it = lexicons_.find(id);
     return it == lexicons_.end() ? nullptr : &it->second;
 }
 
-const std::string* LexiconRegistryCore::hashHex(const std::string& id) const noexcept {
+const std::string* LexiconRegistryCore::hashHex(std::string_view id) const noexcept {
     auto it = hashHex_.find(id);
     return it == hashHex_.end() ? nullptr : &it->second;
 }
 
-const OgmrHash* LexiconRegistryCore::hashBytes(const std::string& id) const noexcept {
+const OgmrHash* LexiconRegistryCore::hashBytes(std::string_view id) const noexcept {
     auto it = hashBytes_.find(id);
     return it == hashBytes_.end() ? nullptr : &it->second;
 }
 
-const ResolvedConcept* LexiconRegistryCore::conceptByRef(const std::string& ref) const noexcept {
+const ResolvedConcept* LexiconRegistryCore::conceptByRef(std::string_view ref) const noexcept {
     auto it = refToId_.find(ref);
     if (it == refToId_.end()) return nullptr;
     return &conceptsById_[it->second];
@@ -158,7 +158,7 @@ const ResolvedConcept* LexiconRegistryCore::conceptById(OgmrConceptId id) const 
 }
 
 OgmrConceptId LexiconRegistryCore::findConceptId(std::string_view ref) const noexcept {
-    auto it = refToId_.find(std::string(ref));
+    auto it = refToId_.find(ref);
     return it == refToId_.end() ? OGMR_CONCEPT_ID_INVALID : it->second;
 }
 
@@ -972,23 +972,29 @@ std::vector<std::string> validateBridgeJson(const JsonValue& b, const LexiconReg
 }
 
 JsonValue lexiconDescriptorToJson(const OgmrLexiconDescriptor& desc) {
+    auto isRangeSet = [](const OgmrRange& r) noexcept {
+        return r.min != 0.0 || r.max != 0.0 || r.defaultValue != 0.0 || r.isLog != OGMR_FALSE;
+    };
     auto rangeDescToJson = [](const OgmrRange& r) -> JsonValue {
         JsonValue o = JsonValue::makeObject();
-        o.set("min", JsonValue(r.min));
-        o.set("max", JsonValue(r.max));
-        o.set("default", JsonValue(r.defaultValue));
-        if (r.isLog) o.set("log", JsonValue(true));
+        o.asObject().reserve(r.isLog ? 4 : 3);
+        o.asObject().emplace_back("min", JsonValue(r.min));
+        o.asObject().emplace_back("max", JsonValue(r.max));
+        o.asObject().emplace_back("default", JsonValue(r.defaultValue));
+        if (r.isLog) o.asObject().emplace_back("log", JsonValue(true));
         return o;
     };
 
     JsonValue j = JsonValue::makeObject();
-    j.set("format", JsonValue(std::string(kLexiconFormat)));
-    j.set("id", JsonValue(std::string(toSv(desc.id))));
-    j.set("version", JsonValue(std::string(toSv(desc.version))));
+    j.asObject().reserve(6);
+    j.asObject().emplace_back("format", JsonValue(std::string(kLexiconFormat)));
+    j.asObject().emplace_back("id", JsonValue(std::string(toSv(desc.id))));
+    j.asObject().emplace_back("version", JsonValue(std::string(toSv(desc.version))));
     if (desc.extendsIds && desc.extendsCount > 0) {
         JsonValue::Array a;
+        a.reserve(desc.extendsCount);
         for (size_t i = 0; i < desc.extendsCount; ++i) a.emplace_back(std::string(toSv(desc.extendsIds[i])));
-        j.set("extends", JsonValue(std::move(a)));
+        j.asObject().emplace_back("extends", JsonValue(std::move(a)));
     }
     JsonValue jr = JsonValue::makeObject();
     const OgmrRange* rangePtrs[6] = {
@@ -996,102 +1002,128 @@ JsonValue lexiconDescriptorToJson(const OgmrLexiconDescriptor& desc) {
         &desc.ranges.window, &desc.ranges.count, &desc.ranges.threshold,
     };
     for (int i = 0; i < 6; ++i) {
-        if (rangePtrs[i]->present) jr.set(std::string(kLexiconRangeNames[i]), rangeDescToJson(*rangePtrs[i]));
+        if (isRangeSet(*rangePtrs[i])) jr.asObject().emplace_back(std::string(kLexiconRangeNames[i]), rangeDescToJson(*rangePtrs[i]));
     }
-    if (!jr.asObject().empty()) j.set("ranges", std::move(jr));
+    if (!jr.asObject().empty()) j.asObject().emplace_back("ranges", std::move(jr));
 
     JsonValue::Array jc;
+    jc.reserve(desc.conceptCount);
     for (size_t i = 0; i < desc.conceptCount; ++i) {
         const auto& c = desc.concepts[i];
         JsonValue o = JsonValue::makeObject();
-        o.set("name", JsonValue(std::string(toSv(c.name))));
-        o.set("kind", JsonValue(std::string(kindName(c.kind))));
+        o.asObject().reserve(8);
+        o.asObject().emplace_back("name", JsonValue(std::string(toSv(c.name))));
+        o.asObject().emplace_back("kind", JsonValue(std::string(kindName(c.kind))));
 
-        auto addDegrades = [&](const OgmrDegradeDesc* dg, size_t cnt) {
-            if (!dg || cnt == 0) return;
+        auto addDegrades = [&](OgmrIndexSpan sp) {
+            if (!desc.degrades || sp.count == 0) return;
+            const size_t first = sp.first;
+            const size_t cnt = sp.count;
+            if (first > desc.degradeCount || cnt > desc.degradeCount - first) return;
             JsonValue::Array a;
+            a.reserve(cnt);
             for (size_t k = 0; k < cnt; ++k) {
+                const auto& dg = desc.degrades[first + k];
                 JsonValue e = JsonValue::makeObject();
-                e.set("to", JsonValue(std::string(toSv(dg[k].to))));
-                e.set("weight", JsonValue(dg[k].weight));
-                e.set("sign", JsonValue(dg[k].sign < 0 ? -1 : 1));
+                e.asObject().reserve(3);
+                e.asObject().emplace_back("to", JsonValue(std::string(toSv(dg.to))));
+                e.asObject().emplace_back("weight", JsonValue(dg.weight));
+                e.asObject().emplace_back("sign", JsonValue(dg.sign < 0 ? -1 : 1));
                 a.push_back(std::move(e));
             }
-            o.set("degrade", JsonValue(std::move(a)));
+            o.asObject().emplace_back("degrade", JsonValue(std::move(a)));
         };
 
         if (c.kind == OGMR_CONCEPT_KIND_SIGNAL) {
             const auto& s = c.data.signal;
-            o.set("cost", JsonValue(s.cost));
-            if (s.isSigned) o.set("signed", JsonValue(true));
-            if (s.senseRange.present) o.set("senseRange", rangeDescToJson(s.senseRange));
+            o.asObject().emplace_back("cost", JsonValue(s.cost));
+            if (s.isSigned) o.asObject().emplace_back("signed", JsonValue(true));
+            if (isRangeSet(s.senseRange)) o.asObject().emplace_back("senseRange", rangeDescToJson(s.senseRange));
             if (s.refines.parent.data) {
                 JsonValue rf = JsonValue::makeObject();
-                rf.set("parent", JsonValue(std::string(toSv(s.refines.parent))));
-                rf.set("sign", JsonValue(s.refines.sign < 0 ? -1 : 1));
-                o.set("refines", std::move(rf));
+                rf.asObject().reserve(2);
+                rf.asObject().emplace_back("parent", JsonValue(std::string(toSv(s.refines.parent))));
+                rf.asObject().emplace_back("sign", JsonValue(s.refines.sign < 0 ? -1 : 1));
+                o.asObject().emplace_back("refines", std::move(rf));
             }
-            addDegrades(s.degrades, s.degradeCount);
+            addDegrades(s.degrades);
         } else if (c.kind == OGMR_CONCEPT_KIND_MODULATION) {
             const auto& m = c.data.modulation;
-            o.set("cost", JsonValue(m.cost));
-            o.set("algebra", JsonValue(m.algebra == OGMR_ALGEBRA_OFFSET ? "offset" : "multiplicative"));
-            o.set("neutral", JsonValue(m.neutral));
+            o.asObject().emplace_back("cost", JsonValue(m.cost));
+            o.asObject().emplace_back("algebra", JsonValue(m.algebra == OGMR_ALGEBRA_OFFSET ? "offset" : "multiplicative"));
+            o.asObject().emplace_back("neutral", JsonValue(m.neutral));
             JsonValue::Array b;
+            b.reserve(2);
             b.emplace_back(m.bounds[0]);
             b.emplace_back(m.bounds[1]);
-            o.set("bounds", JsonValue(std::move(b)));
+            o.asObject().emplace_back("bounds", JsonValue(std::move(b)));
             if (m.refines.parent.data) {
                 JsonValue rf = JsonValue::makeObject();
-                rf.set("parent", JsonValue(std::string(toSv(m.refines.parent))));
-                rf.set("sign", JsonValue(m.refines.sign < 0 ? -1 : 1));
-                o.set("refines", std::move(rf));
+                rf.asObject().reserve(2);
+                rf.asObject().emplace_back("parent", JsonValue(std::string(toSv(m.refines.parent))));
+                rf.asObject().emplace_back("sign", JsonValue(m.refines.sign < 0 ? -1 : 1));
+                o.asObject().emplace_back("refines", std::move(rf));
             }
-            addDegrades(m.degrades, m.degradeCount);
+            addDegrades(m.degrades);
         } else if (c.kind == OGMR_CONCEPT_KIND_SCOPE) {
             const auto& sc = c.data.scope;
-            if (sc.params && sc.paramCount > 0) {
+            const size_t first = sc.params.first;
+            const size_t cnt = sc.params.count;
+            if (desc.scopeParams && cnt > 0 && first <= desc.scopeParamCount && cnt <= desc.scopeParamCount - first) {
                 JsonValue ps = JsonValue::makeObject();
-                for (size_t k = 0; k < sc.paramCount; ++k) {
-                    ps.set(std::string(toSv(sc.params[k].name)), rangeDescToJson(sc.params[k].range));
+                ps.asObject().reserve(cnt);
+                for (size_t k = 0; k < cnt; ++k) {
+                    const auto& p = desc.scopeParams[first + k];
+                    ps.set(std::string(toSv(p.name)), rangeDescToJson(p.range));
                 }
-                o.set("params", std::move(ps));
+                o.asObject().emplace_back("params", std::move(ps));
             }
             if (sc.refines.parent.data) {
                 JsonValue rf = JsonValue::makeObject();
-                rf.set("parent", JsonValue(std::string(toSv(sc.refines.parent))));
-                o.set("refines", std::move(rf));
+                rf.asObject().reserve(1);
+                rf.asObject().emplace_back("parent", JsonValue(std::string(toSv(sc.refines.parent))));
+                o.asObject().emplace_back("refines", std::move(rf));
             }
         }
         jc.push_back(std::move(o));
     }
-    j.set("concepts", JsonValue(std::move(jc)));
+    j.asObject().emplace_back("concepts", JsonValue(std::move(jc)));
     return j;
 }
 
 JsonValue bridgeDescriptorToJson(const OgmrBridgeDescriptor& desc) {
     JsonValue j = JsonValue::makeObject();
-    j.set("format", JsonValue(std::string(kBridgeFormat)));
-    j.set("id", JsonValue(std::string(toSv(desc.id))));
-    j.set("from", JsonValue(std::string(toSv(desc.fromLexicon))));
-    j.set("to", JsonValue(std::string(toSv(desc.toLexicon))));
+    j.asObject().reserve(5);
+    j.asObject().emplace_back("format", JsonValue(std::string(kBridgeFormat)));
+    j.asObject().emplace_back("id", JsonValue(std::string(toSv(desc.id))));
+    j.asObject().emplace_back("from", JsonValue(std::string(toSv(desc.fromLexicon))));
+    j.asObject().emplace_back("to", JsonValue(std::string(toSv(desc.toLexicon))));
     JsonValue::Array mp;
+    mp.reserve(desc.mappingCount);
     for (size_t i = 0; i < desc.mappingCount; ++i) {
         const auto& m = desc.mappings[i];
         JsonValue e = JsonValue::makeObject();
-        e.set("from", JsonValue(std::string(toSv(m.fromConcept))));
+        e.asObject().reserve(2);
+        e.asObject().emplace_back("from", JsonValue(std::string(toSv(m.fromConcept))));
         JsonValue::Array ts;
-        for (size_t k = 0; k < m.targetCount; ++k) {
-            JsonValue t = JsonValue::makeObject();
-            t.set("to", JsonValue(std::string(toSv(m.targets[k].to))));
-            t.set("weight", JsonValue(m.targets[k].weight));
-            t.set("sign", JsonValue(m.targets[k].sign < 0 ? -1 : 1));
-            ts.push_back(std::move(t));
+        const size_t first = m.targets.first;
+        const size_t cnt = m.targets.count;
+        if (desc.targets && cnt > 0 && first <= desc.targetCount && cnt <= desc.targetCount - first) {
+            ts.reserve(cnt);
+            for (size_t k = 0; k < cnt; ++k) {
+                const auto& tgt = desc.targets[first + k];
+                JsonValue t = JsonValue::makeObject();
+                t.asObject().reserve(3);
+                t.asObject().emplace_back("to", JsonValue(std::string(toSv(tgt.to))));
+                t.asObject().emplace_back("weight", JsonValue(tgt.weight));
+                t.asObject().emplace_back("sign", JsonValue(tgt.sign < 0 ? -1 : 1));
+                ts.push_back(std::move(t));
+            }
         }
-        e.set("to", JsonValue(std::move(ts)));
+        e.asObject().emplace_back("to", JsonValue(std::move(ts)));
         mp.push_back(std::move(e));
     }
-    j.set("map", JsonValue(std::move(mp)));
+    j.asObject().emplace_back("map", JsonValue(std::move(mp)));
     return j;
 }
 

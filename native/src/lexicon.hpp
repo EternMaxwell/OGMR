@@ -3,10 +3,21 @@
 #include "macro.hpp"
 #include "types.hpp"
 
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace ogmr::detail {
+
+struct TransparentStringHash {
+    using is_transparent = void;
+    size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+    size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+    size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s ? s : ""); }
+};
+
+template <typename V>
+using StringMap = std::unordered_map<std::string, V, TransparentStringHash, std::equal_to<>>;
 
 struct ResolvedConcept {
     OgmrConceptId id = OGMR_CONCEPT_ID_INVALID;
@@ -31,13 +42,13 @@ public:
     void registerNormalized(LexiconData lex, const JsonValue& normalizedJson);
     LexiconRegistryCore scratchWith(const std::vector<std::string>& exts, const LexiconData& lex, const JsonValue& normJson) const;
 
-    bool has(const std::string& id) const noexcept { return lexicons_.contains(id); }
-    const LexiconData* get(const std::string& id) const noexcept;
-    const std::string* hashHex(const std::string& id) const noexcept;
-    const OgmrHash* hashBytes(const std::string& id) const noexcept;
+    bool has(std::string_view id) const noexcept { return lexicons_.find(id) != lexicons_.end(); }
+    const LexiconData* get(std::string_view id) const noexcept;
+    const std::string* hashHex(std::string_view id) const noexcept;
+    const OgmrHash* hashBytes(std::string_view id) const noexcept;
     const std::vector<BridgeData>& bridges() const noexcept { return bridgeList_; }
 
-    const ResolvedConcept* conceptByRef(const std::string& ref) const noexcept;
+    const ResolvedConcept* conceptByRef(std::string_view ref) const noexcept;
     const ResolvedConcept* conceptById(OgmrConceptId id) const noexcept;
     OgmrConceptId findConceptId(std::string_view ref) const noexcept;
     uint32_t conceptCount() const noexcept { return static_cast<uint32_t>(conceptsById_.size()); }
@@ -59,14 +70,14 @@ public:
     std::vector<RefinesAncestor> refinesChain(const std::string& ref) const;
 
 private:
-    std::unordered_map<std::string, LexiconData> lexicons_;
-    std::unordered_map<std::string, std::string> hashHex_;
-    std::unordered_map<std::string, OgmrHash> hashBytes_;
+    StringMap<LexiconData> lexicons_;
+    StringMap<std::string> hashHex_;
+    StringMap<OgmrHash> hashBytes_;
     std::vector<ResolvedConcept> conceptsById_;
-    std::unordered_map<std::string, OgmrConceptId> refToId_;
-    std::unordered_map<std::string, std::vector<std::vector<Degrade>>> bridgeMaps_;
+    StringMap<OgmrConceptId> refToId_;
+    StringMap<std::vector<std::vector<Degrade>>> bridgeMaps_;
     std::vector<BridgeData> bridgeList_;
-    std::unordered_map<std::string, MacroInfo> macroMap_;
+    StringMap<MacroInfo> macroMap_;
 };
 
 // Strict validation matching src/format/lexicon.ts
