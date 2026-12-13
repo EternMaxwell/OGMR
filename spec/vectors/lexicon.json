@@ -1,0 +1,749 @@
+{
+  "format": "ogmr-vectors-lexicon/0.9.0",
+  "version": "0.9.0",
+  "description": "Cross-language conformance vectors for OGMR 0.9.0 Lexicon validation, diamond Import, Theorem 2 Bellman-Ford no-arbitrage, and canonical 4-tuple APSP routing.",
+  "valid": [
+    {
+      "name": "amphibious_frostfire_apsp",
+      "doc": "Contractive cycle (4 / 6.3 <= 1) and indirect 2-hop fire->mana->ice route.",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "demo.frostfire",
+        "doc": "Scenario 1 amphibious frostfire lexicon with multi-hop fire->mana->ice conversion.",
+        "measures": [
+          {
+            "name": "mana"
+          },
+          {
+            "name": "fire"
+          },
+          {
+            "name": "ice"
+          }
+        ],
+        "conversions": [
+          {
+            "from": "mana",
+            "to": "ice",
+            "rate": 0.8,
+            "loss": 0.1
+          },
+          {
+            "from": "mana",
+            "to": "fire",
+            "rate": 0.8,
+            "loss": 0.1
+          },
+          {
+            "from": "fire",
+            "to": "mana",
+            "rate": 0.5,
+            "loss": 0.3
+          }
+        ],
+        "concepts": [
+          {
+            "name": "wet_sensor",
+            "measure": "mana"
+          },
+          {
+            "name": "chill_shock",
+            "measure": "ice"
+          },
+          {
+            "name": "heat_wave",
+            "measure": "fire"
+          },
+          {
+            "name": "frost_nova",
+            "measure": "ice"
+          }
+        ]
+      },
+      "expectedMeasures": [
+        "mana",
+        "fire",
+        "ice"
+      ],
+      "expectedConcepts": [
+        "wet_sensor",
+        "chill_shock",
+        "heat_wave",
+        "frost_nova"
+      ],
+      "expectedRoutes": [
+        {
+          "from": "mana",
+          "to": "mana",
+          "reachable": true,
+          "rate": 1,
+          "totalLoss": 0,
+          "hops": 0,
+          "path": [
+            "mana"
+          ]
+        },
+        {
+          "from": "mana",
+          "to": "ice",
+          "reachable": true,
+          "rate": 0.8,
+          "totalLoss": 0.1,
+          "hops": 1,
+          "path": [
+            "mana",
+            "ice"
+          ]
+        },
+        {
+          "from": "mana",
+          "to": "fire",
+          "reachable": true,
+          "rate": 0.8,
+          "totalLoss": 0.1,
+          "hops": 1,
+          "path": [
+            "mana",
+            "fire"
+          ]
+        },
+        {
+          "from": "fire",
+          "to": "mana",
+          "reachable": true,
+          "rate": 0.5,
+          "totalLoss": 0.3,
+          "hops": 1,
+          "path": [
+            "fire",
+            "mana"
+          ]
+        },
+        {
+          "from": "fire",
+          "to": "ice",
+          "reachable": true,
+          "rate": 0.4,
+          "totalLoss": 0.37,
+          "hops": 2,
+          "path": [
+            "fire",
+            "mana",
+            "ice"
+          ]
+        },
+        {
+          "from": "ice",
+          "to": "mana",
+          "reachable": false
+        }
+      ]
+    },
+    {
+      "name": "separate_namespaces_and_unbounded_ranges",
+      "doc": "Rule 2A allows Measure \"fire\" and Concept \"fire\" to coexist; null min/max encode -INFINITY / +INFINITY.",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "test.separate_2a",
+        "doc": "Measure and Concept sharing identical identifier \"fire\" + unbounded null param ranges.",
+        "measures": [
+          {
+            "name": "fire"
+          }
+        ],
+        "concepts": [
+          {
+            "name": "fire",
+            "measure": "fire",
+            "params": [
+              {
+                "name": "unboundedBoth",
+                "min": null,
+                "max": null
+              },
+              {
+                "name": "lowerOnly",
+                "min": 0,
+                "max": null
+              },
+              {
+                "name": "upperOnly",
+                "min": null,
+                "max": 100
+              }
+            ]
+          }
+        ]
+      },
+      "expectedMeasures": [
+        "fire"
+      ],
+      "expectedConcepts": [
+        "fire"
+      ],
+      "expectedRoutes": [
+        {
+          "from": "fire",
+          "to": "fire",
+          "reachable": true,
+          "rate": 1,
+          "totalLoss": 0,
+          "hops": 0,
+          "path": [
+            "fire"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "diamond_import_idempotent_bridge",
+      "doc": "Diamond re-import of diamond.root via branch_a and branch_b deduplicates idempotently and enables flame->aether->frost bridging.",
+      "prereqLexicons": [
+        {
+          "format": "ogmr-lexicon/0.9.0",
+          "id": "diamond.root",
+          "measures": [
+            {
+              "name": "aether"
+            }
+          ],
+          "concepts": [
+            {
+              "name": "focus",
+              "measure": "aether"
+            }
+          ]
+        },
+        {
+          "format": "ogmr-lexicon/0.9.0",
+          "id": "diamond.branch_a",
+          "imports": [
+            "diamond.root"
+          ],
+          "measures": [
+            {
+              "name": "flame"
+            }
+          ],
+          "conversions": [
+            {
+              "from": "aether",
+              "to": "flame",
+              "rate": 0.9,
+              "loss": 0.05
+            }
+          ],
+          "concepts": [
+            {
+              "name": "ignite",
+              "measure": "flame"
+            }
+          ]
+        },
+        {
+          "format": "ogmr-lexicon/0.9.0",
+          "id": "diamond.branch_b",
+          "imports": [
+            "diamond.root"
+          ],
+          "measures": [
+            {
+              "name": "frost"
+            }
+          ],
+          "conversions": [
+            {
+              "from": "aether",
+              "to": "frost",
+              "rate": 0.85,
+              "loss": 0.1
+            }
+          ],
+          "concepts": [
+            {
+              "name": "freeze",
+              "measure": "frost"
+            }
+          ]
+        }
+      ],
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "diamond.merged",
+        "imports": [
+          "diamond.branch_a",
+          "diamond.branch_b"
+        ],
+        "conversions": [
+          {
+            "from": "flame",
+            "to": "aether",
+            "rate": 0.5,
+            "loss": 0.2
+          }
+        ]
+      },
+      "expectedMeasures": [
+        "aether",
+        "flame",
+        "frost"
+      ],
+      "expectedConcepts": [
+        "focus",
+        "ignite",
+        "freeze"
+      ],
+      "expectedRoutes": [
+        {
+          "from": "flame",
+          "to": "frost",
+          "reachable": true,
+          "rate": 0.425,
+          "totalLoss": 0.28,
+          "hops": 2,
+          "path": [
+            "flame",
+            "aether",
+            "frost"
+          ]
+        },
+        {
+          "from": "aether",
+          "to": "frost",
+          "reachable": true,
+          "rate": 0.85,
+          "totalLoss": 0.1,
+          "hops": 1,
+          "path": [
+            "aether",
+            "frost"
+          ]
+        },
+        {
+          "from": "frost",
+          "to": "flame",
+          "reachable": false
+        }
+      ]
+    },
+    {
+      "name": "apsp_4tuple_tiebreakers_and_parallel_edges",
+      "doc": "Verifies parallel conversion edges, lower-loss tie-break, hop-count tie-break, and 4th MeasureId[] vertex tie-break ([m0,m1,m3] over [m0,m2,m3]).",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "test.apsp_tiebreak",
+        "doc": "Tests parallel edges, hop-count tie-break, and canonical 4th MeasureId[] vertex tie-break.",
+        "measures": [
+          {
+            "name": "m0"
+          },
+          {
+            "name": "m1"
+          },
+          {
+            "name": "m2"
+          },
+          {
+            "name": "m3"
+          },
+          {
+            "name": "m4"
+          }
+        ],
+        "conversions": [
+          {
+            "from": "m0",
+            "to": "m4",
+            "rate": 0.5,
+            "loss": 0.3
+          },
+          {
+            "from": "m0",
+            "to": "m4",
+            "rate": 0.5,
+            "loss": 0.1
+          },
+          {
+            "from": "m4",
+            "to": "m3",
+            "rate": 0.5,
+            "loss": 0
+          },
+          {
+            "from": "m0",
+            "to": "m2",
+            "rate": 0.8,
+            "loss": 0
+          },
+          {
+            "from": "m2",
+            "to": "m3",
+            "rate": 0.8,
+            "loss": 0
+          },
+          {
+            "from": "m0",
+            "to": "m1",
+            "rate": 0.8,
+            "loss": 0
+          },
+          {
+            "from": "m1",
+            "to": "m3",
+            "rate": 0.8,
+            "loss": 0
+          }
+        ]
+      },
+      "expectedRoutes": [
+        {
+          "from": "m0",
+          "to": "m4",
+          "reachable": true,
+          "rate": 0.5,
+          "totalLoss": 0.1,
+          "hops": 1,
+          "path": [
+            "m0",
+            "m4"
+          ]
+        },
+        {
+          "from": "m4",
+          "to": "m3",
+          "reachable": true,
+          "rate": 0.5,
+          "totalLoss": 0,
+          "hops": 1,
+          "path": [
+            "m4",
+            "m3"
+          ]
+        },
+        {
+          "from": "m0",
+          "to": "m3",
+          "reachable": true,
+          "rate": 0.64,
+          "totalLoss": 0,
+          "hops": 2,
+          "path": [
+            "m0",
+            "m1",
+            "m3"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "one_way_heterogeneous_ritual",
+      "doc": "One-way conversions into ritual leave spirit <-> lifespan mutually unreachable.",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "demo.ritual",
+        "measures": [
+          {
+            "name": "spirit"
+          },
+          {
+            "name": "lifespan"
+          },
+          {
+            "name": "ritual"
+          }
+        ],
+        "conversions": [
+          {
+            "from": "spirit",
+            "to": "ritual",
+            "rate": 1,
+            "loss": 0
+          },
+          {
+            "from": "lifespan",
+            "to": "ritual",
+            "rate": 50,
+            "loss": 0
+          }
+        ],
+        "concepts": [
+          {
+            "name": "summon",
+            "measure": "ritual"
+          }
+        ]
+      },
+      "expectedRoutes": [
+        {
+          "from": "spirit",
+          "to": "ritual",
+          "reachable": true,
+          "rate": 1,
+          "totalLoss": 0,
+          "hops": 1,
+          "path": [
+            "spirit",
+            "ritual"
+          ]
+        },
+        {
+          "from": "lifespan",
+          "to": "ritual",
+          "reachable": true,
+          "rate": 50,
+          "totalLoss": 0,
+          "hops": 1,
+          "path": [
+            "lifespan",
+            "ritual"
+          ]
+        },
+        {
+          "from": "spirit",
+          "to": "lifespan",
+          "reachable": false
+        },
+        {
+          "from": "ritual",
+          "to": "spirit",
+          "reachable": false
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "name": "arbitrage_direct_rate_cycle",
+      "rule": "Theorem 2: prod(rate / (1 - loss)) > 1",
+      "expectedStatus": "CYCLE_DETECTED",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "bad.arbitrage_direct",
+        "measures": [
+          {
+            "name": "a"
+          },
+          {
+            "name": "b"
+          }
+        ],
+        "conversions": [
+          {
+            "from": "a",
+            "to": "b",
+            "rate": 1.2,
+            "loss": 0
+          },
+          {
+            "from": "b",
+            "to": "a",
+            "rate": 0.9,
+            "loss": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "arbitrage_byproduct_loss_amplified_cycle",
+      "rule": "Theorem 2: prod(rate)=0.54 < 1 naively, but prod(rate/(1-loss)) = (0.6/0.5)*(0.9/1.0) = 1.08 > 1",
+      "expectedStatus": "CYCLE_DETECTED",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "bad.arbitrage_loss",
+        "measures": [
+          {
+            "name": "a"
+          },
+          {
+            "name": "b"
+          }
+        ],
+        "conversions": [
+          {
+            "from": "a",
+            "to": "b",
+            "rate": 0.6,
+            "loss": 0.5
+          },
+          {
+            "from": "b",
+            "to": "a",
+            "rate": 0.9,
+            "loss": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "duplicate_measure_name",
+      "rule": "Rule 2A: unique measure names per lexicon",
+      "expectedStatus": "ALREADY_EXISTS",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "bad.dup_measure",
+        "measures": [
+          {
+            "name": "mana"
+          },
+          {
+            "name": "mana"
+          }
+        ]
+      }
+    },
+    {
+      "name": "duplicate_concept_name",
+      "rule": "Rule 2A: unique concept names per lexicon",
+      "expectedStatus": "ALREADY_EXISTS",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "bad.dup_concept",
+        "measures": [
+          {
+            "name": "mana"
+          }
+        ],
+        "concepts": [
+          {
+            "name": "spark",
+            "measure": "mana"
+          },
+          {
+            "name": "spark",
+            "measure": "mana"
+          }
+        ]
+      }
+    },
+    {
+      "name": "import_distinct_id_same_measure_name_collision",
+      "rule": "Import rejects distinct MeasureIds sharing the same name",
+      "expectedStatus": "ALREADY_EXISTS",
+      "prereqLexicons": [
+        {
+          "format": "ogmr-lexicon/0.9.0",
+          "id": "imp.left",
+          "measures": [
+            {
+              "name": "mana"
+            }
+          ]
+        },
+        {
+          "format": "ogmr-lexicon/0.9.0",
+          "id": "imp.right",
+          "measures": [
+            {
+              "name": "mana"
+            }
+          ]
+        }
+      ],
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "bad.imp_clash",
+        "imports": [
+          "imp.left",
+          "imp.right"
+        ]
+      }
+    },
+    {
+      "name": "non_positive_conversion_rate",
+      "rule": "Conversion rate must be strictly > 0",
+      "expectedStatus": "INVALID_ARGUMENT",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "bad.zero_rate",
+        "measures": [
+          {
+            "name": "a"
+          },
+          {
+            "name": "b"
+          }
+        ],
+        "conversions": [
+          {
+            "from": "a",
+            "to": "b",
+            "rate": 0,
+            "loss": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "conversion_loss_at_least_one",
+      "rule": "Conversion loss must satisfy 0 <= loss < 1",
+      "expectedStatus": "INVALID_ARGUMENT",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "bad.loss_one",
+        "measures": [
+          {
+            "name": "a"
+          },
+          {
+            "name": "b"
+          }
+        ],
+        "conversions": [
+          {
+            "from": "a",
+            "to": "b",
+            "rate": 0.5,
+            "loss": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "inverted_concept_param_range",
+      "rule": "Parameter range must satisfy min <= max",
+      "expectedStatus": "INVALID_ARGUMENT",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "bad.inv_range",
+        "measures": [
+          {
+            "name": "a"
+          }
+        ],
+        "concepts": [
+          {
+            "name": "beam",
+            "measure": "a",
+            "params": [
+              {
+                "name": "p",
+                "min": 30,
+                "max": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "concept_references_unknown_measure",
+      "rule": "Concept bound measure must exist in lexicon",
+      "expectedStatus": "NOT_FOUND",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "bad.unknown_m",
+        "measures": [
+          {
+            "name": "a"
+          }
+        ],
+        "concepts": [
+          {
+            "name": "beam",
+            "measure": "missing_measure"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ogmr:schema:vectors:0.9.0",
+  "title": "OGMR Conformance Test Vectors (0.9.0)",
+  "description": "Schema for cross-language OGMR 0.9.0 conformance test vector suites in spec/vectors/ (lexicon.json, graph.json, runtime.json).",
+  "oneOf": [
+    { "$ref": "#/$defs/lexiconSuite" },
+    { "$ref": "#/$defs/graphSuite" },
+    { "$ref": "#/$defs/runtimeSuite" }
+  ],
+  "$defs": {
+    "status": {
+      "enum": [
+        "OK",
+        "INVALID_ARGUMENT",
+        "OUT_OF_MEMORY",
+        "NOT_FOUND",
+        "ALREADY_EXISTS",
+        "CYCLE_DETECTED",
+        "INVALID_GRAPH",
+        "INVALID_STATE",
+        "REENTRANT_CALL"
+      ]
+    },
+    "runState": {
+      "enum": ["ACTIVE", "FINISHED", "CANCELLED"]
+    },
+    "stepMode": {
+      "enum": ["FIXED", "EXACT_SUBSTEP"]
+    },
+    "diagnosticCode": {
+      "enum": [
+        "BANDWIDTH_CLAMPED",
+        "SUPPLIED_CLAMPED",
+        "CONSUMED_CLAMPED",
+        "MATCH_GAIN_CLAMPED",
+        "ACTIVATION_LIMIT_HIT"
+      ]
+    },
+    "closeReason": {
+      "enum": ["DEPLETED", "BY_WORLD", "CANCELLED"]
+    },
+    "nullableAdapterBandwidth": {
+      "description": "Finite bandwidth returned by test/adversarial Adapter (may be < 0 to test BANDWIDTH_CLAMPED), or null for +INFINITY.",
+      "oneOf": [
+        { "type": "number" },
+        { "type": "null" }
+      ]
+    },
+    "nullablePosBandwidth": {
+      "description": "Finite positive topological bandwidth (> 0), or null for +INFINITY.",
+      "oneOf": [
+        { "type": "number", "exclusiveMinimum": 0 },
+        { "type": "null" }
+      ]
+    },
+    "apspRoute": {
+      "type": "object",
+      "required": ["from", "to", "reachable"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string", "minLength": 1 },
+        "to": { "type": "string", "minLength": 1 },
+        "reachable": { "type": "boolean" },
+        "rate": { "type": "number", "exclusiveMinimum": 0 },
+        "totalLoss": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 },
+        "hops": { "type": "integer", "minimum": 0 },
+        "path": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "lexiconValidCase": {
+      "type": "object",
+      "required": ["name", "lexicon", "expectedRoutes"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "doc": { "type": "string" },
+        "prereqLexicons": {
+          "type": "array",
+          "items": { "$ref": "urn:ogmr:schema:lexicon:0.9.0" }
+        },
+        "lexicon": { "$ref": "urn:ogmr:schema:lexicon:0.9.0" },
+        "expectedMeasures": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "expectedConcepts": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "expectedRoutes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/apspRoute" }
+        }
+      }
+    },
+    "lexiconInvalidCase": {
+      "type": "object",
+      "required": ["name", "rule", "expectedStatus", "lexicon"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "rule": { "type": "string", "minLength": 1 },
+        "expectedStatus": { "$ref": "#/$defs/status" },
+        "prereqLexicons": {
+          "type": "array",
+          "items": { "$ref": "urn:ogmr:schema:lexicon:0.9.0" }
+        },
+        "lexicon": { "type": "object" }
+      }
+    },
+    "lexiconSuite": {
+      "type": "object",
+      "required": ["format", "version", "valid", "invalid"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": "ogmr-vectors-lexicon/0.9.0" },
+        "version": { "const": "0.9.0" },
+        "description": { "type": "string" },
+        "valid": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/lexiconValidCase" }
+        },
+        "invalid": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/lexiconInvalidCase" }
+        }
+      }
+    },
+    "inEntryExpect": {
+      "type": "object",
+      "required": ["instanceId", "nodeId", "measure", "topologyBandwidth"],
+      "additionalProperties": false,
+      "properties": {
+        "instanceId": { "type": "integer", "minimum": 0 },
+        "nodeId": { "type": "integer", "minimum": 1 },
+        "measure": { "type": "string", "minLength": 1 },
+        "topologyBandwidth": { "$ref": "#/$defs/nullablePosBandwidth" }
+      }
+    },
+    "outNodeExpect": {
+      "type": "object",
+      "required": ["instanceId", "nodeId", "measure", "concept", "clampedParams", "topologyBandwidth"],
+      "additionalProperties": false,
+      "properties": {
+        "instanceId": { "type": "integer", "minimum": 0 },
+        "nodeId": { "type": "integer", "minimum": 1 },
+        "measure": { "type": "string", "minLength": 1 },
+        "concept": { "type": "string", "minLength": 1 },
+        "clampedParams": {
+          "type": "array",
+          "items": { "type": "number" }
+        },
+        "topologyBandwidth": { "$ref": "#/$defs/nullablePosBandwidth" }
+      }
+    },
+    "graphValidCase": {
+      "type": "object",
+      "required": ["name", "target", "expectedInEntries", "expectedOutNodes"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "doc": { "type": "string" },
+        "target": { "enum": ["PATTERN_ONLY", "DIRECT_GRAPH", "COMPOSITION_GRAPH"] },
+        "pattern": { "$ref": "urn:ogmr:schema:pattern:0.9.0" },
+        "composition": { "$ref": "urn:ogmr:schema:composition:0.9.0" },
+        "expectedInEntries": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/inEntryExpect" }
+        },
+        "expectedOutNodes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/outNodeExpect" }
+        }
+      }
+    },
+    "graphInvalidCase": {
+      "type": "object",
+      "required": ["name", "rule", "target", "expectedStatus"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "rule": { "type": "string", "minLength": 1 },
+        "target": { "enum": ["PATTERN", "DIRECT_GRAPH", "COMPOSITION_GRAPH"] },
+        "expectedStatus": { "$ref": "#/$defs/status" },
+        "pattern": { "type": "object" },
+        "composition": { "type": "object" }
+      }
+    },
+    "graphSuite": {
+      "type": "object",
+      "required": ["format", "version", "lexicons", "valid", "invalid"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": "ogmr-vectors-graph/0.9.0" },
+        "version": { "const": "0.9.0" },
+        "description": { "type": "string" },
+        "lexicons": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "urn:ogmr:schema:lexicon:0.9.0" }
+        },
+        "valid": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/graphValidCase" }
+        },
+        "invalid": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/graphInvalidCase" }
+        }
+      }
+    },
+    "matchSpec": {
+      "type": "object",
+      "required": ["hitLocus", "gain"],
+      "additionalProperties": false,
+      "properties": {
+        "hitLocus": { "type": "string" },
+        "gain": { "type": "number" }
+      }
+    },
+    "stepScriptCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "supplyMode": { "enum": ["FULL_BUDGET", "FIXED", "ZERO"] },
+        "fixedAmount": { "type": "number" },
+        "consumeMode": { "enum": ["FULL_BUDGET", "CAP", "RATE", "FIXED", "ZERO"] },
+        "cap": { "type": "number" },
+        "rate": { "type": "number" },
+        "newLocus": { "type": "string" },
+        "matches": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/matchSpec" }
+        },
+        "close": { "type": "boolean" }
+      }
+    },
+    "channelRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "matchDirection": { "enum": ["IN", "OUT"] },
+        "matchInstanceId": { "type": "integer", "minimum": 0 },
+        "matchNodeId": { "type": "integer", "minimum": 0 },
+        "matchConcept": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "null" }
+          ]
+        },
+        "openEffectiveB": { "$ref": "#/$defs/nullableAdapterBandwidth" },
+        "openLocus": { "type": "string" },
+        "openClose": { "type": "boolean" },
+        "defaultStep": { "$ref": "#/$defs/stepScriptCall" },
+        "onWakeStep": { "$ref": "#/$defs/stepScriptCall" },
+        "callSequence": {
+          "description": "Optional per-invocation override indexed by 0-based non-wake step count on this adapterRule.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/stepScriptCall" }
+        }
+      }
+    },
+    "scheduleAction": {
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "enum": ["STEP", "WAKE", "CANCEL"] },
+        "dTau": { "type": "number" },
+        "channelSelector": {
+          "description": "Either explicit 1-based channelId integer or concept name of currently open OUT channel.",
+          "oneOf": [
+            { "type": "integer", "minimum": 0 },
+            { "type": "string", "minLength": 1 }
+          ]
+        },
+        "expectedStatus": { "$ref": "#/$defs/status" }
+      }
+    },
+    "ledgerExpect": {
+      "type": "object",
+      "required": ["inflow", "convIn", "absorbed", "held", "unhandled", "convOut"],
+      "additionalProperties": false,
+      "properties": {
+        "inflow": { "type": "number", "minimum": 0 },
+        "convIn": { "type": "number", "minimum": 0 },
+        "absorbed": { "type": "number", "minimum": 0 },
+        "held": { "type": "number", "minimum": 0 },
+        "unhandled": { "type": "number", "minimum": 0 },
+        "convOut": { "type": "number", "minimum": 0 }
+      }
+    },
+    "runtimeCase": {
+      "type": "object",
+      "required": ["name", "lexiconId", "adapterRules", "schedule", "expected"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "doc": { "type": "string" },
+        "equivalenceGroup": { "type": "string", "minLength": 1 },
+        "lexiconId": { "type": "string", "minLength": 1 },
+        "pattern": { "$ref": "urn:ogmr:schema:pattern:0.9.0" },
+        "composition": { "$ref": "urn:ogmr:schema:composition:0.9.0" },
+        "runConfig": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "stepMode": { "$ref": "#/$defs/stepMode" },
+            "initialLocus": { "type": "string" },
+            "sourceTag": { "type": "integer", "minimum": 0 },
+            "maxActivationsPerStep": { "type": "integer", "minimum": 1 },
+            "quantumEpsilon": { "type": "number", "minimum": 0 }
+          }
+        },
+        "mergePolicy": {
+          "enum": ["DEFAULT_MAX_WEIGHT", "JOIN_SORTED_UNIQUE"]
+        },
+        "adapterRules": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/channelRule" }
+        },
+        "schedule": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/scheduleAction" }
+        },
+        "expected": {
+          "type": "object",
+          "required": ["runState", "ledger"],
+          "additionalProperties": false,
+          "properties": {
+            "tolerance": { "type": "number", "exclusiveMinimum": 0 },
+            "runState": { "$ref": "#/$defs/runState" },
+            "ledger": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/ledgerExpect" }
+            },
+            "absorbedByConcept": {
+              "type": "object",
+              "additionalProperties": { "type": "number", "minimum": 0 }
+            },
+            "opensByConcept": {
+              "type": "object",
+              "additionalProperties": { "type": "integer", "minimum": 0 }
+            },
+            "unhandledOpens": { "type": "integer", "minimum": 0 },
+            "closeReasons": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/closeReason" }
+            },
+            "diagnostics": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/diagnosticCode" }
+            },
+            "seenStepParams": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": { "type": "number" }
+              }
+            },
+            "seenSourceTag": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "runtimeSuite": {
+      "type": "object",
+      "required": ["format", "version", "lexicons", "cases"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": "ogmr-vectors-runtime/0.9.0" },
+        "version": { "const": "0.9.0" },
+        "description": { "type": "string" },
+        "lexicons": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "urn:ogmr:schema:lexicon:0.9.0" }
+        },
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/runtimeCase" }
+        }
+      }
+    }
+  }
+}

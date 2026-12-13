@@ -186,6 +186,23 @@ InEntry  := { targetCoreNode, measureId, topoB, origin=(instanceId, nodeId) }
 CoreEdge := { edgeId, fromCoreNode, exitKind, toCoreNode, weight, bandwidth }
 ```
 
+### 3.1 JSON Interchange Schemas (`spec/schemas/`) and Conformance Test Vectors (`spec/vectors/`)
+
+While Core `ogmr.h` exposes a pure programmatic C11 Builder API (zero built-in JSON parser dependency), OGMR `0.9.0` ships a self-contained, language-independent `spec/` bundle containing **JSON Schema Draft 2020-12** interchange formats under `spec/schemas/` and published cross-language conformance test vectors under `spec/vectors/`:
+
+- **Asset Interchange Schemas (`spec/schemas/`)**:
+  - [lexicon.schema.json](schemas/lexicon.schema.json) (`format: "ogmr-lexicon/0.9.0"`)
+  - [pattern.schema.json](schemas/pattern.schema.json) (`format: "ogmr-pattern/0.9.0"`)
+  - [composition.schema.json](schemas/composition.schema.json) (`format: "ogmr-composition/0.9.0"`)
+- **Cross-Language Conformance Suite (`spec/vectors/`, validated by [vectors.schema.json](schemas/vectors.schema.json))**:
+  - [lexicon.json](vectors/lexicon.json) (`format: "ogmr-vectors-lexicon/0.9.0"`): valid/invalid lexicons, diamond `Import`, Theorem 2 arbitrage cycles, and canonical 4-tuple APSP routes;
+  - [graph.json](vectors/graph.json) (`format: "ogmr-vectors-graph/0.9.0"`): valid/invalid patterns & compositions, auto-`IN/OUT` inference, `(instanceId, nodeId)` provenance, unit-converted `topologyBandwidth`, and Perron-Frobenius zero-latency contractive cycle checks;
+  - [runtime.json](vectors/runtime.json) (`format: "ogmr-vectors-runtime/0.9.0"`): 4-stage execution, Option P1 substep invariance, exact continuous exponential LIF (`exp / expm1 / log`) `FIXED` and `EXACT_SUBSTEP` modes, Stage-0 `WakeChannel`, `Cancel`, terminal `INVALID_STATE` rejection, slot-isolated `OUT(NONE)`, and all 5 `OgmrDiagnosticCode` clamps.
+- **RFC-8259 JSON Encoding Conventions** (designed for zero-glue compatibility across C11 `yyjson`, `Ajv2020` `strict: true`, C++23 `std::optional<double>`, and Rust `Option<f64>`):
+  1. **Unbounded bandwidth (`+INFINITY`)**: omit `"bandwidth"` or encode as `null`; finite bandwidth encodes as a JSON number `> 0`.
+  2. **Unbounded parameter bounds (`-INFINITY` / `+INFINITY`)**: omit `"min"` / `"max"` or encode as `null`.
+  3. **1-based positional IDs**: `nodes[0..N-1]` maps directly to 1-based `OgmrNodeId` `1..N`, and `instances[0..K-1]` maps directly to 1-based `OgmrInstanceId` `1..K`.
+
 ---
 
 ## 4. Seven Cross-Domain End-to-End Verification Scenarios (Machine-Checked in Lean 4)

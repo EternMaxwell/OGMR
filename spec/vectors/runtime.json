@@ -1,0 +1,4424 @@
+{
+  "format": "ogmr-vectors-runtime/0.9.0",
+  "version": "0.9.0",
+  "description": "Cross-language conformance vectors for the OGMR 0.9.0 4-stage execution engine, Option P1 bandwidth-sealed 3-exit equation, exact continuous exponential LIF (exp/expm1/log) FIXED & EXACT_SUBSTEP modes, Stage-0 WakeChannel, clean Cancel, terminal INVALID_STATE rejection, slot-isolated OUT(NONE), and all 5 diagnostic firewall codes.",
+  "lexicons": [
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.frostfire",
+      "doc": "Scenario 1 amphibious frostfire lexicon with multi-hop fire->mana->ice conversion.",
+      "measures": [
+        {
+          "name": "mana"
+        },
+        {
+          "name": "fire"
+        },
+        {
+          "name": "ice"
+        }
+      ],
+      "conversions": [
+        {
+          "from": "mana",
+          "to": "ice",
+          "rate": 0.8,
+          "loss": 0.1
+        },
+        {
+          "from": "mana",
+          "to": "fire",
+          "rate": 0.8,
+          "loss": 0.1
+        },
+        {
+          "from": "fire",
+          "to": "mana",
+          "rate": 0.5,
+          "loss": 0.3
+        }
+      ],
+      "concepts": [
+        {
+          "name": "wet_sensor",
+          "measure": "mana"
+        },
+        {
+          "name": "chill_shock",
+          "measure": "ice"
+        },
+        {
+          "name": "heat_wave",
+          "measure": "fire"
+        },
+        {
+          "name": "frost_nova",
+          "measure": "ice"
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.ballistic",
+      "doc": "Scenario 2 ballistic fireball, healing aura, and detonation concepts.",
+      "measures": [
+        {
+          "name": "fire"
+        }
+      ],
+      "concepts": [
+        {
+          "name": "ballistic",
+          "measure": "fire",
+          "params": [
+            {
+              "name": "speed",
+              "min": 1,
+              "max": 100
+            },
+            {
+              "name": "maxRange",
+              "min": 5,
+              "max": 200
+            }
+          ]
+        },
+        {
+          "name": "heal_aura",
+          "measure": "fire"
+        },
+        {
+          "name": "boom",
+          "measure": "fire"
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.escrow",
+      "measures": [
+        {
+          "name": "gold"
+        }
+      ],
+      "concepts": [
+        {
+          "name": "escrow",
+          "measure": "gold"
+        },
+        {
+          "name": "pay",
+          "measure": "gold"
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.laser",
+      "measures": [
+        {
+          "name": "mana"
+        },
+        {
+          "name": "fire"
+        }
+      ],
+      "conversions": [
+        {
+          "from": "mana",
+          "to": "fire",
+          "rate": 1,
+          "loss": 0
+        }
+      ],
+      "concepts": [
+        {
+          "name": "fire_beam",
+          "measure": "fire",
+          "params": [
+            {
+              "name": "intensity",
+              "min": 10,
+              "max": 25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.echo",
+      "measures": [
+        {
+          "name": "mana"
+        }
+      ],
+      "concepts": [
+        {
+          "name": "echo_pulse",
+          "measure": "mana"
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.shield",
+      "measures": [
+        {
+          "name": "mana"
+        }
+      ],
+      "concepts": [
+        {
+          "name": "arcane_shield",
+          "measure": "mana"
+        },
+        {
+          "name": "shatter_nova",
+          "measure": "mana"
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.ritual",
+      "measures": [
+        {
+          "name": "spirit"
+        },
+        {
+          "name": "lifespan"
+        },
+        {
+          "name": "ritual"
+        }
+      ],
+      "conversions": [
+        {
+          "from": "spirit",
+          "to": "ritual",
+          "rate": 1,
+          "loss": 0
+        },
+        {
+          "from": "lifespan",
+          "to": "ritual",
+          "rate": 50,
+          "loss": 0
+        }
+      ],
+      "concepts": [
+        {
+          "name": "summon",
+          "measure": "ritual"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "ex1_discrete_infinite_bandwidth",
+      "doc": "Scenario 1 discrete 100 mana pulse with B_eff = +INFINITY and 2-hop fire->mana->ice conversion.",
+      "equivalenceGroup": "ex1_discrete",
+      "lexiconId": "demo.frostfire",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex1_amphibious",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "sensor",
+            "concept": "wet_sensor"
+          },
+          {
+            "label": "shock",
+            "concept": "chill_shock"
+          },
+          {
+            "label": "heat",
+            "concept": "heat_wave"
+          },
+          {
+            "label": "nova",
+            "concept": "frost_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "match",
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "rest",
+            "weight": 1
+          },
+          {
+            "from": 4,
+            "to": 5,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 100,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "wet_sensor",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "ZERO",
+            "matches": [
+              {
+                "hitLocus": "wet_target",
+                "gain": 0.7
+              }
+            ]
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "chill_shock",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "heat_wave",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 14
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "frost_nova",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 3
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "mana": {
+            "inflow": 100,
+            "convIn": 5,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 10.5,
+            "convOut": 94.5
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 24,
+            "absorbed": 14,
+            "held": 0,
+            "unhandled": 3,
+            "convOut": 7
+          },
+          "ice": {
+            "inflow": 0,
+            "convIn": 60,
+            "absorbed": 59,
+            "held": 0,
+            "unhandled": 1,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "wet_sensor": 0,
+          "heat_wave": 14,
+          "chill_shock": 56,
+          "frost_nova": 3
+        },
+        "opensByConcept": {
+          "wet_sensor": 1,
+          "heat_wave": 1,
+          "chill_shock": 1,
+          "frost_nova": 1
+        },
+        "unhandledOpens": 5,
+        "closeReasons": [
+          "BY_WORLD",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "wet_sensor": [],
+          "heat_wave": [],
+          "chill_shock": [],
+          "frost_nova": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex1_discrete_large_finite_bandwidth",
+      "doc": "Theorem 1C: large finite B_eff = 10^6 produces bit-identical ledger and absorption to B_eff = +INFINITY.",
+      "equivalenceGroup": "ex1_discrete",
+      "lexiconId": "demo.frostfire",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex1_amphibious",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "sensor",
+            "concept": "wet_sensor"
+          },
+          {
+            "label": "shock",
+            "concept": "chill_shock"
+          },
+          {
+            "label": "heat",
+            "concept": "heat_wave"
+          },
+          {
+            "label": "nova",
+            "concept": "frost_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "match",
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "rest",
+            "weight": 1
+          },
+          {
+            "from": 4,
+            "to": 5,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 100,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "wet_sensor",
+          "openEffectiveB": 1000000,
+          "defaultStep": {
+            "consumeMode": "ZERO",
+            "matches": [
+              {
+                "hitLocus": "wet_target",
+                "gain": 0.7
+              }
+            ]
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "chill_shock",
+          "openEffectiveB": 1000000,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "heat_wave",
+          "openEffectiveB": 1000000,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 14
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "frost_nova",
+          "openEffectiveB": 1000000,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 3
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "mana": {
+            "inflow": 100,
+            "convIn": 5,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 10.5,
+            "convOut": 94.5
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 24,
+            "absorbed": 14,
+            "held": 0,
+            "unhandled": 3,
+            "convOut": 7
+          },
+          "ice": {
+            "inflow": 0,
+            "convIn": 60,
+            "absorbed": 59,
+            "held": 0,
+            "unhandled": 1,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "wet_sensor": 0,
+          "heat_wave": 14,
+          "chill_shock": 56,
+          "frost_nova": 3
+        },
+        "opensByConcept": {
+          "wet_sensor": 1,
+          "heat_wave": 1,
+          "chill_shock": 1,
+          "frost_nova": 1
+        },
+        "unhandledOpens": 5,
+        "closeReasons": [
+          "BY_WORLD",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "wet_sensor": [],
+          "heat_wave": [],
+          "chill_shock": [],
+          "frost_nova": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex1_throttled_p1_1x1s",
+      "doc": "Scenario 1 throttled sensor (inflow 10/s > B_eff 4/s) stepped as 1 x 1.0s.",
+      "equivalenceGroup": "ex1_throttled_p1",
+      "lexiconId": "demo.frostfire",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex1_amphibious",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "sensor",
+            "concept": "wet_sensor"
+          },
+          {
+            "label": "shock",
+            "concept": "chill_shock"
+          },
+          {
+            "label": "heat",
+            "concept": "heat_wave"
+          },
+          {
+            "label": "nova",
+            "concept": "frost_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "match",
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "rest",
+            "weight": 1
+          },
+          {
+            "from": 4,
+            "to": 5,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "supplyMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "wet_sensor",
+          "openEffectiveB": 4,
+          "defaultStep": {
+            "consumeMode": "ZERO",
+            "matches": [
+              {
+                "hitLocus": "wet_target",
+                "gain": 0.7
+              }
+            ]
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "chill_shock",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "heat_wave",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 14
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "frost_nova",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 3
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 10,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 6,
+            "unhandled": 0.4,
+            "convOut": 3.6
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 0.96,
+            "absorbed": 0.96,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          },
+          "ice": {
+            "inflow": 0,
+            "convIn": 2.24,
+            "absorbed": 2.24,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "wet_sensor": 0,
+          "heat_wave": 0.96,
+          "chill_shock": 2.24
+        },
+        "opensByConcept": {
+          "wet_sensor": 1,
+          "heat_wave": 1,
+          "chill_shock": 1
+        },
+        "unhandledOpens": 2,
+        "closeReasons": [],
+        "diagnostics": [],
+        "seenStepParams": {
+          "wet_sensor": [],
+          "heat_wave": [],
+          "chill_shock": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex1_throttled_p1_2x05s",
+      "doc": "Scenario 1 throttled sensor stepped as 2 x 0.5s (exact Option P1 substep invariance).",
+      "equivalenceGroup": "ex1_throttled_p1",
+      "lexiconId": "demo.frostfire",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex1_amphibious",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "sensor",
+            "concept": "wet_sensor"
+          },
+          {
+            "label": "shock",
+            "concept": "chill_shock"
+          },
+          {
+            "label": "heat",
+            "concept": "heat_wave"
+          },
+          {
+            "label": "nova",
+            "concept": "frost_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "match",
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "rest",
+            "weight": 1
+          },
+          {
+            "from": 4,
+            "to": 5,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "supplyMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "wet_sensor",
+          "openEffectiveB": 4,
+          "defaultStep": {
+            "consumeMode": "ZERO",
+            "matches": [
+              {
+                "hitLocus": "wet_target",
+                "gain": 0.7
+              }
+            ]
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "chill_shock",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "heat_wave",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 14
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "frost_nova",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 3
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 10,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 6,
+            "unhandled": 0.4,
+            "convOut": 3.6
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 0.96,
+            "absorbed": 0.96,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          },
+          "ice": {
+            "inflow": 0,
+            "convIn": 2.24,
+            "absorbed": 2.24,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "wet_sensor": 0,
+          "heat_wave": 0.96,
+          "chill_shock": 2.24
+        },
+        "opensByConcept": {
+          "wet_sensor": 1,
+          "heat_wave": 1,
+          "chill_shock": 1
+        },
+        "unhandledOpens": 2,
+        "closeReasons": [],
+        "diagnostics": [],
+        "seenStepParams": {
+          "wet_sensor": [],
+          "heat_wave": [],
+          "chill_shock": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex1_throttled_p1_4x025s",
+      "doc": "Scenario 1 throttled sensor stepped as 4 x 0.25s (reuses 2 branch-isolated persistent OUT(NONE) channels).",
+      "equivalenceGroup": "ex1_throttled_p1",
+      "lexiconId": "demo.frostfire",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex1_amphibious",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "sensor",
+            "concept": "wet_sensor"
+          },
+          {
+            "label": "shock",
+            "concept": "chill_shock"
+          },
+          {
+            "label": "heat",
+            "concept": "heat_wave"
+          },
+          {
+            "label": "nova",
+            "concept": "frost_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "match",
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "rest",
+            "weight": 1
+          },
+          {
+            "from": 4,
+            "to": 5,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "supplyMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "wet_sensor",
+          "openEffectiveB": 4,
+          "defaultStep": {
+            "consumeMode": "ZERO",
+            "matches": [
+              {
+                "hitLocus": "wet_target",
+                "gain": 0.7
+              }
+            ]
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "chill_shock",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "heat_wave",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 14
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "frost_nova",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 3
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 0.25
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.25
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.25
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.25
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 10,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 6,
+            "unhandled": 0.4,
+            "convOut": 3.6
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 0.96,
+            "absorbed": 0.96,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          },
+          "ice": {
+            "inflow": 0,
+            "convIn": 2.24,
+            "absorbed": 2.24,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "wet_sensor": 0,
+          "heat_wave": 0.96,
+          "chill_shock": 2.24
+        },
+        "opensByConcept": {
+          "wet_sensor": 1,
+          "heat_wave": 1,
+          "chill_shock": 1
+        },
+        "unhandledOpens": 2,
+        "closeReasons": [],
+        "diagnostics": [],
+        "seenStepParams": {
+          "wet_sensor": [],
+          "heat_wave": [],
+          "chill_shock": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex1_throttled_p1_with_dt0",
+      "doc": "Inserting a dTau = 0.0 event tick mid-stream preserves all open continuous channels and exact outputs.",
+      "equivalenceGroup": "ex1_throttled_p1",
+      "lexiconId": "demo.frostfire",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex1_amphibious",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "sensor",
+            "concept": "wet_sensor"
+          },
+          {
+            "label": "shock",
+            "concept": "chill_shock"
+          },
+          {
+            "label": "heat",
+            "concept": "heat_wave"
+          },
+          {
+            "label": "nova",
+            "concept": "frost_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "match",
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "rest",
+            "weight": 1
+          },
+          {
+            "from": 4,
+            "to": 5,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "supplyMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "wet_sensor",
+          "openEffectiveB": 4,
+          "defaultStep": {
+            "consumeMode": "ZERO",
+            "matches": [
+              {
+                "hitLocus": "wet_target",
+                "gain": 0.7
+              }
+            ]
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "chill_shock",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "heat_wave",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 14
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "frost_nova",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "CAP",
+            "cap": 3
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 10,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 6,
+            "unhandled": 0.4,
+            "convOut": 3.6
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 0.96,
+            "absorbed": 0.96,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          },
+          "ice": {
+            "inflow": 0,
+            "convIn": 2.24,
+            "absorbed": 2.24,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "wet_sensor": 0,
+          "heat_wave": 0.96,
+          "chill_shock": 2.24
+        },
+        "opensByConcept": {
+          "wet_sensor": 1,
+          "heat_wave": 1,
+          "chill_shock": 1
+        },
+        "unhandledOpens": 2,
+        "closeReasons": [],
+        "diagnostics": [],
+        "seenStepParams": {
+          "wet_sensor": [],
+          "heat_wave": [],
+          "chill_shock": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex2a_bare_fireball_spark_trail_and_impact",
+      "doc": "Scenario 2A bare fireball: 2 flight steps emit persistent REST spark trail (4), 3rd step wall impact releases sealed 87 via unwired MATCH.",
+      "lexiconId": "demo.ballistic",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex2a_bare_fireball",
+        "lexicon": "demo.ballistic",
+        "nodes": [
+          {
+            "label": "in_fire",
+            "measure": "fire"
+          },
+          {
+            "label": "ballistic",
+            "concept": "ballistic",
+            "params": [
+              20,
+              60
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 100,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "ballistic",
+          "openEffectiveB": 10,
+          "callSequence": [
+            {
+              "consumeMode": "RATE",
+              "rate": 6
+            },
+            {
+              "consumeMode": "RATE",
+              "rate": 6
+            },
+            {
+              "consumeMode": "RATE",
+              "rate": 6,
+              "matches": [
+                {
+                  "hitLocus": "wall",
+                  "gain": 1
+                }
+              ],
+              "close": true
+            }
+          ]
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "fire": {
+            "inflow": 100,
+            "convIn": 0,
+            "absorbed": 9,
+            "held": 0,
+            "unhandled": 91,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "ballistic": 9
+        },
+        "opensByConcept": {
+          "ballistic": 1
+        },
+        "unhandledOpens": 2,
+        "closeReasons": [
+          "BY_WORLD",
+          "DEPLETED",
+          "BY_WORLD",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "ballistic": [
+            20,
+            60
+          ]
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex2b_pierce_two_stage_dag",
+      "doc": "Scenario 2B two-stage pierce fireball: FLOW=0.4 feeds heal_aura (8), graze Enemy 1 at 1s (36), hit Enemy 2 at 2s (44).",
+      "equivalenceGroup": "ex2_pierce",
+      "lexiconId": "demo.ballistic",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex2b_pierce_dag",
+        "lexicon": "demo.ballistic",
+        "nodes": [
+          {
+            "label": "in_fire",
+            "measure": "fire"
+          },
+          {
+            "label": "ball_stage1",
+            "concept": "ballistic",
+            "params": [
+              20,
+              60
+            ]
+          },
+          {
+            "label": "ball_stage2",
+            "concept": "ballistic",
+            "params": [
+              20,
+              60
+            ]
+          },
+          {
+            "label": "heal",
+            "concept": "heal_aura"
+          },
+          {
+            "label": "boom",
+            "concept": "boom"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "flow",
+            "weight": 0.4
+          },
+          {
+            "from": 2,
+            "to": 5,
+            "exit": "match",
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "rest",
+            "weight": 1
+          },
+          {
+            "from": 3,
+            "to": 4,
+            "exit": "flow",
+            "weight": 0.4
+          },
+          {
+            "from": 3,
+            "to": 5,
+            "exit": "match",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 100,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchNodeId": 2,
+          "openEffectiveB": 10,
+          "callSequence": [
+            {
+              "consumeMode": "FULL_BUDGET",
+              "matches": [
+                {
+                  "hitLocus": "enemy1",
+                  "gain": 0.4
+                }
+              ],
+              "close": true
+            }
+          ]
+        },
+        {
+          "matchDirection": "OUT",
+          "matchNodeId": 3,
+          "openEffectiveB": 10,
+          "callSequence": [
+            {
+              "consumeMode": "FULL_BUDGET",
+              "matches": [
+                {
+                  "hitLocus": "enemy2",
+                  "gain": 1
+                }
+              ],
+              "close": true
+            }
+          ]
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "heal_aura",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "boom",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "fire": {
+            "inflow": 100,
+            "convIn": 0,
+            "absorbed": 100,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "ballistic": 12,
+          "boom": 80,
+          "heal_aura": 8
+        },
+        "opensByConcept": {
+          "ballistic": 2,
+          "boom": 2,
+          "heal_aura": 2
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD",
+          "BY_WORLD",
+          "DEPLETED",
+          "BY_WORLD",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "ballistic": [
+            20,
+            60
+          ],
+          "boom": [],
+          "heal_aura": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex2c_pierce_single_node_self_loop",
+      "doc": "Scenario 2C 1-node REST->self pierce fireball produces identical ledger and absorption to 2-stage DAG.",
+      "equivalenceGroup": "ex2_pierce",
+      "lexiconId": "demo.ballistic",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex2c_self_loop_pierce",
+        "lexicon": "demo.ballistic",
+        "nodes": [
+          {
+            "label": "in_fire",
+            "measure": "fire"
+          },
+          {
+            "label": "ball_self",
+            "concept": "ballistic",
+            "params": [
+              20,
+              60
+            ]
+          },
+          {
+            "label": "heal",
+            "concept": "heal_aura"
+          },
+          {
+            "label": "boom",
+            "concept": "boom"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "flow",
+            "weight": 0.4
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "match",
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 2,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 100,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchNodeId": 2,
+          "openEffectiveB": 10,
+          "callSequence": [
+            {
+              "consumeMode": "FULL_BUDGET",
+              "matches": [
+                {
+                  "hitLocus": "enemy1",
+                  "gain": 0.4
+                }
+              ],
+              "close": true
+            }
+          ],
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET",
+            "matches": [
+              {
+                "hitLocus": "enemy2",
+                "gain": 1
+              }
+            ],
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "heal_aura",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "boom",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "fire": {
+            "inflow": 100,
+            "convIn": 0,
+            "absorbed": 100,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "ballistic": 12,
+          "boom": 80,
+          "heal_aura": 8
+        },
+        "opensByConcept": {
+          "ballistic": 2,
+          "boom": 2,
+          "heal_aura": 2
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD",
+          "BY_WORLD",
+          "DEPLETED",
+          "BY_WORLD",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "ballistic": [
+            20,
+            60
+          ],
+          "boom": [],
+          "heal_aura": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex2b_partial_propulsion_lif_detonation_threshold",
+      "doc": "Scenario 2B partial propulsion (2/s) trickles 4/s into LIF boom (Theta=50, gamma=0.5) without false detonation until max-range Close dumps 70 at t=3s; verifies exact quantumEpsilon termination tick followed by INVALID_STATE.",
+      "lexiconId": "demo.ballistic",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex2b_partial_lif",
+        "lexicon": "demo.ballistic",
+        "nodes": [
+          {
+            "label": "in_fire",
+            "measure": "fire"
+          },
+          {
+            "label": "ball",
+            "concept": "ballistic",
+            "params": [
+              20,
+              60
+            ]
+          },
+          {
+            "label": "heal",
+            "concept": "heal_aura"
+          },
+          {
+            "label": "lif_boom",
+            "concept": "boom",
+            "threshold": 50,
+            "leak": 0.5
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "flow",
+            "weight": 0.4
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "match",
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 100,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "ballistic",
+          "openEffectiveB": 10,
+          "callSequence": [
+            {
+              "consumeMode": "RATE",
+              "rate": 2
+            },
+            {
+              "consumeMode": "RATE",
+              "rate": 2
+            },
+            {
+              "consumeMode": "RATE",
+              "rate": 2,
+              "close": true
+            }
+          ]
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "heal_aura",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "boom",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1,
+          "expectedStatus": "INVALID_STATE"
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "fire": {
+            "inflow": 100,
+            "convIn": 0,
+            "absorbed": 68,
+            "held": 0,
+            "unhandled": 32,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "ballistic": 6,
+          "heal_aura": 12,
+          "boom": 50
+        },
+        "opensByConcept": {
+          "ballistic": 1,
+          "heal_aura": 1,
+          "boom": 1
+        },
+        "unhandledOpens": 1,
+        "closeReasons": [
+          "BY_WORLD",
+          "BY_WORLD",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "ballistic": [
+            20,
+            60
+          ],
+          "heal_aura": [],
+          "boom": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex3_escrow_dormant_wake_fulfillment",
+      "doc": "Scenario 3 two-buyer escrow disambiguated by nodeId (1->60, 2->40), dormant at B_eff=0 across idle ticks, then settled via Stage-0 WakeChannel.",
+      "lexiconId": "demo.escrow",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex3_escrow",
+        "lexicon": "demo.escrow",
+        "nodes": [
+          {
+            "label": "buyer_a",
+            "measure": "gold"
+          },
+          {
+            "label": "buyer_b",
+            "measure": "gold"
+          },
+          {
+            "label": "pool",
+            "measure": "gold",
+            "threshold": 100
+          },
+          {
+            "label": "escrow",
+            "concept": "escrow"
+          },
+          {
+            "label": "pay",
+            "concept": "pay"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 3
+          },
+          {
+            "from": 2,
+            "to": 3
+          },
+          {
+            "from": 3,
+            "to": 4
+          },
+          {
+            "from": 4,
+            "to": 5,
+            "exit": "match",
+            "weight": 1
+          }
+        ]
+      },
+      "mergePolicy": "JOIN_SORTED_UNIQUE",
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "matchNodeId": 1,
+          "openEffectiveB": null,
+          "openLocus": "buyerA",
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 60,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "IN",
+          "matchNodeId": 2,
+          "openEffectiveB": null,
+          "openLocus": "buyerB",
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 40,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "escrow",
+          "openEffectiveB": 0,
+          "onWakeStep": {
+            "consumeMode": "ZERO",
+            "matches": [
+              {
+                "hitLocus": "sellerC",
+                "gain": 1
+              }
+            ],
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "pay",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 5
+        },
+        {
+          "op": "WAKE",
+          "channelSelector": "escrow",
+          "expectedStatus": "OK"
+        },
+        {
+          "op": "STEP",
+          "dTau": 0
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "gold": {
+            "inflow": 100,
+            "convIn": 0,
+            "absorbed": 100,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "escrow": 0,
+          "pay": 100
+        },
+        "opensByConcept": {
+          "escrow": 1,
+          "pay": 1
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD",
+          "BY_WORLD",
+          "BY_WORLD",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "escrow": [],
+          "pay": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex3_escrow_underfunded_quiescent_flush",
+      "doc": "Scenario 3 underfunded crowdfund (Buyer A deposits 60, Buyer B deposits 0 and closes) flushes 60 via quiescent OUT(NONE) and finishes.",
+      "lexiconId": "demo.escrow",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex3_escrow",
+        "lexicon": "demo.escrow",
+        "nodes": [
+          {
+            "label": "buyer_a",
+            "measure": "gold"
+          },
+          {
+            "label": "buyer_b",
+            "measure": "gold"
+          },
+          {
+            "label": "pool",
+            "measure": "gold",
+            "threshold": 100
+          },
+          {
+            "label": "escrow",
+            "concept": "escrow"
+          },
+          {
+            "label": "pay",
+            "concept": "pay"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 3
+          },
+          {
+            "from": 2,
+            "to": 3
+          },
+          {
+            "from": 3,
+            "to": 4
+          },
+          {
+            "from": 4,
+            "to": 5,
+            "exit": "match",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "matchNodeId": 1,
+          "openEffectiveB": null,
+          "openLocus": "buyerA",
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 60,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "IN",
+          "matchNodeId": 2,
+          "openEffectiveB": null,
+          "openClose": true
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "escrow",
+          "openEffectiveB": 0
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "pay",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "gold": {
+            "inflow": 60,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 60,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {},
+        "opensByConcept": {},
+        "unhandledOpens": 1,
+        "closeReasons": [
+          "BY_WORLD",
+          "BY_WORLD",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {},
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex4_open_laser_fixed_t3",
+      "doc": "Scenario 4 continuous stream (15/s into LIF Theta=30, gamma=0.1 -> IntBuf B=10 -> laser) at t=3s under FIXED stepMode.",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex4_laser",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "charge",
+            "measure": "fire",
+            "threshold": 30,
+            "leak": 0.1
+          },
+          {
+            "label": "laser",
+            "concept": "fire_beam",
+            "params": [
+              20
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "bandwidth": 10
+          }
+        ]
+      },
+      "runConfig": {
+        "stepMode": "FIXED"
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 15,
+          "defaultStep": {
+            "supplyMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 45,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 45
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 45,
+            "absorbed": 10,
+            "held": 28.8772668977423,
+            "unhandled": 6.12273310225768,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 10
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 1,
+        "closeReasons": [],
+        "diagnostics": [],
+        "seenStepParams": {
+          "fire_beam": [
+            20
+          ]
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex4_open_laser_exact_substep_t3",
+      "doc": "Scenario 4 at t=3s under EXACT_SUBSTEP: crosses Theta=30 at tau0 = -10*ln(1 - 30/150) = 2.231435513142097s and emits 7.68564486857903 in remaining 0.768564486857903s.",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex4_laser",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "charge",
+            "measure": "fire",
+            "threshold": 30,
+            "leak": 0.1
+          },
+          {
+            "label": "laser",
+            "concept": "fire_beam",
+            "params": [
+              20
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "bandwidth": 10
+          }
+        ]
+      },
+      "runConfig": {
+        "stepMode": "EXACT_SUBSTEP"
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 15,
+          "defaultStep": {
+            "supplyMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 45,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 45
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 45,
+            "absorbed": 7.68564486857903,
+            "held": 33.4109387535989,
+            "unhandled": 3.9034163778221,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 7.68564486857903
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 1,
+        "closeReasons": [],
+        "diagnostics": [],
+        "seenStepParams": {
+          "fire_beam": [
+            20
+          ]
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "stage2_exact_substep_direct_in15",
+      "doc": "Direct IN(B=15) -> LIF(Theta=20, gamma=0.5) -> fire_beam[25] under EXACT_SUBSTEP.",
+      "equivalenceGroup": "stage2_substep_lif",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "measure": "mana",
+            "threshold": 20,
+            "leak": 0.5
+          },
+          {
+            "concept": "fire_beam",
+            "params": [
+              99
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          }
+        ]
+      },
+      "runConfig": {
+        "stepMode": "EXACT_SUBSTEP",
+        "sourceTag": 77
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 15,
+          "defaultStep": {
+            "supplyMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 45,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 9.91828558664132,
+            "unhandled": 15.0817144133587,
+            "convOut": 20
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 20,
+            "absorbed": 20,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 20
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 1,
+        "closeReasons": [
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "fire_beam": [
+            25
+          ]
+        },
+        "seenSourceTag": 77
+      }
+    },
+    {
+      "name": "stage2_exact_substep_piped_intbuf15",
+      "doc": "IN(B=+INFINITY, 45) -> IntBuf(B=15) -> LIF(Theta=20, gamma=0.5) -> fire_beam[25] matches direct IN(B=15) identically via nodeDecayedDt.",
+      "equivalenceGroup": "stage2_substep_lif",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "measure": "mana",
+            "threshold": 20,
+            "leak": 0.5
+          },
+          {
+            "concept": "fire_beam",
+            "params": [
+              99
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "bandwidth": 15
+          },
+          {
+            "from": 2,
+            "to": 3
+          }
+        ]
+      },
+      "runConfig": {
+        "stepMode": "EXACT_SUBSTEP",
+        "sourceTag": 77
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 45,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 45,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 9.91828558664132,
+            "unhandled": 15.0817144133587,
+            "convOut": 20
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 20,
+            "absorbed": 20,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 20
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 1,
+        "closeReasons": [
+          "BY_WORLD",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "fire_beam": [
+            25
+          ]
+        },
+        "seenSourceTag": 77
+      }
+    },
+    {
+      "name": "ex5_contractive_echo_loop_and_dead_state_flush",
+      "doc": "Scenario 5 resonant echo loop emits 50 + 9*5 = 95 and flushes sub-threshold 5 mana via quiescent OUT(NONE) on exact completion tick.",
+      "lexiconId": "demo.echo",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex5_echo",
+        "lexicon": "demo.echo",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "split",
+            "measure": "mana"
+          },
+          {
+            "label": "pulse",
+            "concept": "echo_pulse"
+          },
+          {
+            "label": "delay",
+            "measure": "mana",
+            "threshold": 10
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "weight": 0.5
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "weight": 0.5,
+            "bandwidth": 20
+          },
+          {
+            "from": 4,
+            "to": 2
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 100,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "echo_pulse",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5,
+          "expectedStatus": "INVALID_STATE"
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "mana": {
+            "inflow": 100,
+            "convIn": 0,
+            "absorbed": 95,
+            "held": 0,
+            "unhandled": 5,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "echo_pulse": 95
+        },
+        "opensByConcept": {
+          "echo_pulse": 10
+        },
+        "unhandledOpens": 1,
+        "closeReasons": [
+          "BY_WORLD",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "echo_pulse": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex6_arcane_shield_stage0_shatter_and_terminal_rejection",
+      "doc": "Scenario 6 shield consumes 20 over 2s, shatters on Stage-0 WakeChannel routing sealed 30 to shatter_nova, then rejects terminal STEP/CANCEL/WAKE with INVALID_STATE.",
+      "lexiconId": "demo.shield",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex6_shield",
+        "lexicon": "demo.shield",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "shield",
+            "concept": "arcane_shield"
+          },
+          {
+            "label": "recoil",
+            "concept": "shatter_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 50,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "arcane_shield",
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          },
+          "onWakeStep": {
+            "consumeMode": "ZERO",
+            "newLocus": "boss_attacker",
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "shatter_nova",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "WAKE",
+          "channelSelector": "arcane_shield",
+          "expectedStatus": "OK"
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1,
+          "expectedStatus": "INVALID_STATE"
+        },
+        {
+          "op": "CANCEL",
+          "expectedStatus": "INVALID_STATE"
+        },
+        {
+          "op": "WAKE",
+          "channelSelector": 1,
+          "expectedStatus": "INVALID_STATE"
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "mana": {
+            "inflow": 50,
+            "convIn": 0,
+            "absorbed": 50,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "arcane_shield": 20,
+          "shatter_nova": 30
+        },
+        "opensByConcept": {
+          "arcane_shield": 1,
+          "shatter_nova": 1
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD",
+          "BY_WORLD",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "arcane_shield": [],
+          "shatter_nova": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex6_arcane_shield_explicit_cancel_freezes_held",
+      "doc": "Explicit ogmrRunCancel closes active boundary channels with CANCELLED, fires zero stepChannel/cascade, freezes 30 held, and rejects further calls.",
+      "lexiconId": "demo.shield",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex6_shield",
+        "lexicon": "demo.shield",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "shield",
+            "concept": "arcane_shield"
+          },
+          {
+            "label": "recoil",
+            "concept": "shatter_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "rest",
+            "weight": 1
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 50,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "arcane_shield",
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "shatter_nova",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "CANCEL",
+          "expectedStatus": "OK"
+        },
+        {
+          "op": "STEP",
+          "dTau": 1,
+          "expectedStatus": "INVALID_STATE"
+        },
+        {
+          "op": "CANCEL",
+          "expectedStatus": "INVALID_STATE"
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "CANCELLED",
+        "ledger": {
+          "mana": {
+            "inflow": 50,
+            "convIn": 0,
+            "absorbed": 20,
+            "held": 30,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "arcane_shield": 20
+        },
+        "opensByConcept": {
+          "arcane_shield": 1
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD",
+          "CANCELLED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "arcane_shield": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex7_single_source_spam_blocked",
+      "doc": "Scenario 7 anti-spam guarantee: feeding spirit alone (10/s) for 20s produces 50-ritual pulses every 5s whose LIF peak 54.47 < 90 never triggers summon.",
+      "lexiconId": "demo.ritual",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex7_ritual",
+        "lexicon": "demo.ritual",
+        "nodes": [
+          {
+            "label": "in_spirit",
+            "measure": "spirit"
+          },
+          {
+            "label": "in_life",
+            "measure": "lifespan"
+          },
+          {
+            "label": "spirit_gate",
+            "measure": "spirit",
+            "threshold": 50
+          },
+          {
+            "label": "life_gate",
+            "measure": "lifespan",
+            "threshold": 1
+          },
+          {
+            "label": "coincidence",
+            "measure": "ritual",
+            "threshold": 90,
+            "leak": 0.5
+          },
+          {
+            "label": "summon_act",
+            "concept": "summon"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 3
+          },
+          {
+            "from": 2,
+            "to": 4
+          },
+          {
+            "from": 3,
+            "to": 5
+          },
+          {
+            "from": 4,
+            "to": 5
+          },
+          {
+            "from": 5,
+            "to": 6
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "matchNodeId": 1,
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "supplyMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "IN",
+          "matchNodeId": 2,
+          "openEffectiveB": 0,
+          "openClose": true
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "summon",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "spirit": {
+            "inflow": 200,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 200
+          },
+          "lifespan": {
+            "inflow": 0,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          },
+          "ritual": {
+            "inflow": 0,
+            "convIn": 200,
+            "absorbed": 0,
+            "held": 54.4688014996566,
+            "unhandled": 145.531198500343,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {},
+        "opensByConcept": {},
+        "unhandledOpens": 1,
+        "closeReasons": [
+          "BY_WORLD"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {},
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "ex7_dual_coincidence_ritual_summon",
+      "doc": "Scenario 7 dual heterogeneous inputs (50 spirit + 1 lifespan -> 100 ritual) cross LIF Theta=90, gamma=0.5 coincidence gate at t=5s and drain residual heat to FINISHED.",
+      "lexiconId": "demo.ritual",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.ex7_ritual",
+        "lexicon": "demo.ritual",
+        "nodes": [
+          {
+            "label": "in_spirit",
+            "measure": "spirit"
+          },
+          {
+            "label": "in_life",
+            "measure": "lifespan"
+          },
+          {
+            "label": "spirit_gate",
+            "measure": "spirit",
+            "threshold": 50
+          },
+          {
+            "label": "life_gate",
+            "measure": "lifespan",
+            "threshold": 1
+          },
+          {
+            "label": "coincidence",
+            "measure": "ritual",
+            "threshold": 90,
+            "leak": 0.5
+          },
+          {
+            "label": "summon_act",
+            "concept": "summon"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 3
+          },
+          {
+            "from": 2,
+            "to": 4
+          },
+          {
+            "from": 3,
+            "to": 5
+          },
+          {
+            "from": 4,
+            "to": 5
+          },
+          {
+            "from": 5,
+            "to": 6
+          }
+        ]
+      },
+      "mergePolicy": "JOIN_SORTED_UNIQUE",
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "matchNodeId": 1,
+          "openEffectiveB": 10,
+          "openLocus": "spirit",
+          "callSequence": [
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": false
+            },
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": false
+            },
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": false
+            },
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": false
+            },
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": true
+            }
+          ]
+        },
+        {
+          "matchDirection": "IN",
+          "matchNodeId": 2,
+          "openEffectiveB": 0.2,
+          "openLocus": "lifespan",
+          "callSequence": [
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": false
+            },
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": false
+            },
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": false
+            },
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": false
+            },
+            {
+              "supplyMode": "FULL_BUDGET",
+              "close": true
+            }
+          ]
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "summon",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1,
+          "expectedStatus": "INVALID_STATE"
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "spirit": {
+            "inflow": 50,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 50
+          },
+          "lifespan": {
+            "inflow": 1,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 1
+          },
+          "ritual": {
+            "inflow": 0,
+            "convIn": 100,
+            "absorbed": 90,
+            "held": 0,
+            "unhandled": 10,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "summon": 90
+        },
+        "opensByConcept": {
+          "summon": 1
+        },
+        "unhandledOpens": 1,
+        "closeReasons": [
+          "BY_WORLD",
+          "BY_WORLD",
+          "DEPLETED",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "summon": []
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "composition_two_instance_provenance_and_source_tag",
+      "doc": "Executes a 2-instance OgmrComposition end-to-end with sourceTag = 42 and B=10 wire.",
+      "lexiconId": "demo.laser",
+      "composition": {
+        "format": "ogmr-composition/0.9.0",
+        "id": "comp.source_to_sink",
+        "lexicon": "demo.laser",
+        "patterns": {
+          "pat.mana_src": {
+            "format": "ogmr-pattern/0.9.0",
+            "lexicon": "demo.laser",
+            "nodes": [
+              {
+                "label": "in_mana",
+                "measure": "mana"
+              }
+            ]
+          },
+          "pat.laser_sink": {
+            "format": "ogmr-pattern/0.9.0",
+            "id": "pat.laser_sink",
+            "lexicon": "demo.laser",
+            "nodes": [
+              {
+                "label": "beam_out",
+                "concept": "fire_beam",
+                "params": [
+                  99
+                ]
+              }
+            ]
+          }
+        },
+        "instances": [
+          {
+            "pattern": "pat.mana_src",
+            "label": "src"
+          },
+          {
+            "pattern": "pat.laser_sink",
+            "label": "act"
+          }
+        ],
+        "wires": [
+          {
+            "fromInstance": 1,
+            "fromNode": 1,
+            "toInstance": 2,
+            "toNode": 1,
+            "weight": 1,
+            "bandwidth": 10
+          }
+        ]
+      },
+      "runConfig": {
+        "sourceTag": 42
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "matchInstanceId": 1,
+          "matchNodeId": 1,
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 25,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchInstanceId": 2,
+          "matchNodeId": 1,
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "mana": {
+            "inflow": 25,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 25
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 25,
+            "absorbed": 25,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 25
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD",
+          "DEPLETED"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "fire_beam": [
+            25
+          ]
+        },
+        "seenSourceTag": 42
+      }
+    },
+    {
+      "name": "two_stage_intbuf_causal_wave_1x1s",
+      "doc": "2-stage internal Skorokhod pipeline IntBuf(B=8) -> IntBuf(B=4) -> OutCh stepped as 1 x 1.0s delivers 4 immediately with zero pipeline lag.",
+      "equivalenceGroup": "two_stage_intbuf_wave",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.two_stage_intbuf",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "mid_router",
+            "measure": "mana"
+          },
+          {
+            "label": "beam_out",
+            "concept": "fire_beam",
+            "params": [
+              20
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "bandwidth": 8
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "bandwidth": 4
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 20,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 20,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 16,
+            "unhandled": 0,
+            "convOut": 4
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 4,
+            "absorbed": 4,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 4
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "fire_beam": [
+            20
+          ]
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "two_stage_intbuf_causal_wave_4x025s",
+      "doc": "2-stage internal Skorokhod pipeline stepped as 4 x 0.25s matches 1 x 1.0s identically.",
+      "equivalenceGroup": "two_stage_intbuf_wave",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.two_stage_intbuf",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "mid_router",
+            "measure": "mana"
+          },
+          {
+            "label": "beam_out",
+            "concept": "fire_beam",
+            "params": [
+              20
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "bandwidth": 8
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "bandwidth": 4
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 20,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 0.25
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.25
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.25
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.25
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 20,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 16,
+            "unhandled": 0,
+            "convOut": 4
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 4,
+            "absorbed": 4,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 4
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD"
+        ],
+        "diagnostics": [],
+        "seenStepParams": {
+          "fire_beam": [
+            20
+          ]
+        },
+        "seenSourceTag": 0
+      }
+    },
+    {
+      "name": "all_five_diagnostic_codes_firewall",
+      "doc": "Exercises BANDWIDTH_CLAMPED (effB=-5 on node 3), SUPPLIED_CLAMPED (50 > cap 10), CONSUMED_CLAMPED (999 > budget), MATCH_GAIN_CLAMPED (0.8+0.8 > 1.0), and ACTIVATION_LIMIT_HIT (maxActivationsPerStep=3).",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "measure": "mana",
+            "threshold": 2
+          },
+          {
+            "concept": "fire_beam",
+            "params": [
+              20
+            ]
+          },
+          {
+            "concept": "fire_beam",
+            "params": [
+              15
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "weight": 0.5
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "weight": 0.5
+          }
+        ]
+      },
+      "runConfig": {
+        "maxActivationsPerStep": 6,
+        "sourceTag": 42
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 50,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchNodeId": 3,
+          "openEffectiveB": -5
+        },
+        {
+          "matchDirection": "OUT",
+          "matchNodeId": 4,
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FIXED",
+            "fixedAmount": 999,
+            "matches": [
+              {
+                "hitLocus": "enemyA",
+                "gain": 0.8
+              },
+              {
+                "hitLocus": "enemyB",
+                "gain": 0.8
+              }
+            ]
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        },
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 10,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 10
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 10,
+            "absorbed": 5,
+            "held": 5,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 5
+        },
+        "opensByConcept": {
+          "fire_beam": 10
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED",
+          "DEPLETED"
+        ],
+        "diagnostics": [
+          "SUPPLIED_CLAMPED",
+          "ACTIVATION_LIMIT_HIT",
+          "BANDWIDTH_CLAMPED",
+          "ACTIVATION_LIMIT_HIT",
+          "BANDWIDTH_CLAMPED",
+          "BANDWIDTH_CLAMPED",
+          "ACTIVATION_LIMIT_HIT",
+          "BANDWIDTH_CLAMPED",
+          "ACTIVATION_LIMIT_HIT",
+          "BANDWIDTH_CLAMPED",
+          "CONSUMED_CLAMPED",
+          "MATCH_GAIN_CLAMPED",
+          "CONSUMED_CLAMPED",
+          "MATCH_GAIN_CLAMPED",
+          "CONSUMED_CLAMPED",
+          "MATCH_GAIN_CLAMPED",
+          "ACTIVATION_LIMIT_HIT",
+          "CONSUMED_CLAMPED",
+          "MATCH_GAIN_CLAMPED",
+          "CONSUMED_CLAMPED",
+          "MATCH_GAIN_CLAMPED"
+        ],
+        "seenStepParams": {
+          "fire_beam": [
+            15
+          ]
+        },
+        "seenSourceTag": 42
+      }
+    },
+    {
+      "name": "multi_match_unwired_three_distinct_unhandled_channels",
+      "doc": "Two simultaneous unwired AddMatch hits (enemyA, enemyB) plus unwired REST spill open 3 distinct persistent OUT(NONE) channels in one tick.",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "concept": "fire_beam",
+            "params": [
+              20
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          }
+        ]
+      },
+      "runConfig": {
+        "sourceTag": 77
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "supplyMode": "FULL_BUDGET"
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": 10,
+          "defaultStep": {
+            "consumeMode": "ZERO",
+            "matches": [
+              {
+                "hitLocus": "enemyA",
+                "gain": 0.4
+              },
+              {
+                "hitLocus": "enemyB",
+                "gain": 0.4
+              }
+            ]
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 10,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 10
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 10,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 10,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 0
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 3,
+        "closeReasons": [],
+        "diagnostics": [],
+        "seenStepParams": {
+          "fire_beam": [
+            20
+          ]
+        },
+        "seenSourceTag": 77
+      }
+    }
+  ]
+}
