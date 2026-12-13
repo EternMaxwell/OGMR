@@ -186,6 +186,23 @@ InEntry  := { targetCoreNode, measureId, topoB, origin=(instanceId, nodeId) }
 CoreEdge := { edgeId, fromCoreNode, exitKind, toCoreNode, weight, bandwidth }
 ```
 
+### 3.1 JSON 交换格式 Schema（`spec/schemas/`）与跨语言一致性测试向量（`spec/vectors/`）
+
+`ogmr.h` 核心保持零内置 JSON 解析依赖的纯 C11 Builder API；规范层在语言无关的自包含目录 `spec/` 下同时提供标准 **JSON Schema Draft 2020-12** 资产交换定义（`spec/schemas/`）与跨语言标准参考测试向量（`spec/vectors/`）：
+
+- **资产交换格式 Schemas（`spec/schemas/`）**：
+  - [lexicon.schema.json](schemas/lexicon.schema.json)（`format: "ogmr-lexicon/0.9.0"`）
+  - [pattern.schema.json](schemas/pattern.schema.json)（`format: "ogmr-pattern/0.9.0"`）
+  - [composition.schema.json](schemas/composition.schema.json)（`format: "ogmr-composition/0.9.0"`）
+- **跨语言一致性测试向量（`spec/vectors/`，由 [vectors.schema.json](schemas/vectors.schema.json) 严格校验）**：
+  - [lexicon.json](vectors/lexicon.json)（`format: "ogmr-vectors-lexicon/0.9.0"`）：词典合法/非法校验、菱形 `Import`、定理 2 无套利检环与 4 元字典序最优 APSP；
+  - [graph.json](vectors/graph.json)（`format: "ogmr-vectors-graph/0.9.0"`）：Pattern 与 Composition 静态校验、自动 `IN/OUT` 推导、`(instanceId, nodeId)` 溯源、量纲折算 `topologyBandwidth` 与零延迟压缩环检定；
+  - [runtime.json](vectors/runtime.json)（`format: "ogmr-vectors-runtime/0.9.0"`）：4 阶段执行流水线、Option P1 子步切分不变性、精确连续指数 LIF（`exp / expm1 / log`）`FIXED` 与 `EXACT_SUBSTEP` 模式、Stage-0 唤醒、取消、终态 `INVALID_STATE` 拒绝、`OUT(NONE)` 槽位隔离及全部 5 类诊断码防火墙。
+- **RFC-8259 JSON 编码约定**（原生适配 C11 `yyjson`、`Ajv2020` `strict: true`、C++23 `std::optional<double>` 与 Rust `Option<f64>`）：
+  1. **无限带宽（`+INFINITY`）**：缺省 `"bandwidth"` 字段或填 `null`；有限带宽填正浮点数 `> 0`。
+  2. **无界参数区间端点（`-INFINITY` / `+INFINITY`）**：缺省 `"min"` / `"max"` 或填 `null`。
+  3. **1-based 顺序数组索引**：`nodes[0..N-1]` 直接对应 1-based `OgmrNodeId` `1..N`，`instances[0..K-1]` 直接对应 1-based `OgmrInstanceId` `1..K`。
+
 ---
 
 ## 4. 七大跨领域端到端数学检验示例（纯 $G=(V,E)$ 表述 · 全部经 Lean 4 机检）

@@ -1,0 +1,806 @@
+{
+  "format": "ogmr-vectors-graph/0.9.0",
+  "version": "0.9.0",
+  "description": "Cross-language conformance vectors for OGMR 0.9.0 pure G=(V,E) Pattern & Composition validation, automatic IN/OUT inference, (instanceId,nodeId) provenance, unit-consistent T2 topologyBandwidth, and Perron-Frobenius zero-latency contractive cycle checks.",
+  "lexicons": [
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.frostfire",
+      "doc": "Scenario 1 amphibious frostfire lexicon with multi-hop fire->mana->ice conversion.",
+      "measures": [
+        {
+          "name": "mana"
+        },
+        {
+          "name": "fire"
+        },
+        {
+          "name": "ice"
+        }
+      ],
+      "conversions": [
+        {
+          "from": "mana",
+          "to": "ice",
+          "rate": 0.8,
+          "loss": 0.1
+        },
+        {
+          "from": "mana",
+          "to": "fire",
+          "rate": 0.8,
+          "loss": 0.1
+        },
+        {
+          "from": "fire",
+          "to": "mana",
+          "rate": 0.5,
+          "loss": 0.3
+        }
+      ],
+      "concepts": [
+        {
+          "name": "wet_sensor",
+          "measure": "mana"
+        },
+        {
+          "name": "chill_shock",
+          "measure": "ice"
+        },
+        {
+          "name": "heat_wave",
+          "measure": "fire"
+        },
+        {
+          "name": "frost_nova",
+          "measure": "ice"
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.ballistic",
+      "doc": "Scenario 2 ballistic fireball, healing aura, and detonation concepts.",
+      "measures": [
+        {
+          "name": "fire"
+        }
+      ],
+      "concepts": [
+        {
+          "name": "ballistic",
+          "measure": "fire",
+          "params": [
+            {
+              "name": "speed",
+              "min": 1,
+              "max": 100
+            },
+            {
+              "name": "maxRange",
+              "min": 5,
+              "max": 200
+            }
+          ]
+        },
+        {
+          "name": "heal_aura",
+          "measure": "fire"
+        },
+        {
+          "name": "boom",
+          "measure": "fire"
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.laser",
+      "measures": [
+        {
+          "name": "mana"
+        },
+        {
+          "name": "fire"
+        }
+      ],
+      "conversions": [
+        {
+          "from": "mana",
+          "to": "fire",
+          "rate": 1,
+          "loss": 0
+        }
+      ],
+      "concepts": [
+        {
+          "name": "fire_beam",
+          "measure": "fire",
+          "params": [
+            {
+              "name": "intensity",
+              "min": 10,
+              "max": 25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/0.9.0",
+      "id": "demo.ritual",
+      "measures": [
+        {
+          "name": "spirit"
+        },
+        {
+          "name": "lifespan"
+        },
+        {
+          "name": "ritual"
+        }
+      ],
+      "conversions": [
+        {
+          "from": "spirit",
+          "to": "ritual",
+          "rate": 1,
+          "loss": 0
+        },
+        {
+          "from": "lifespan",
+          "to": "ritual",
+          "rate": 50,
+          "loss": 0
+        }
+      ],
+      "concepts": [
+        {
+          "name": "summon",
+          "measure": "ritual"
+        }
+      ]
+    }
+  ],
+  "valid": [
+    {
+      "name": "reusable_actuator_pattern_zero_auto_in",
+      "doc": "Reusable Pattern with 0 auto-IN nodes is valid under PATTERN_ONLY and clamps param [99] -> [25].",
+      "target": "PATTERN_ONLY",
+      "expectedInEntries": [],
+      "expectedOutNodes": [
+        {
+          "instanceId": 0,
+          "nodeId": 1,
+          "measure": "fire",
+          "concept": "fire_beam",
+          "clampedParams": [
+            25
+          ],
+          "topologyBandwidth": null
+        }
+      ],
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.laser_sink",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "beam_out",
+            "concept": "fire_beam",
+            "params": [
+              99
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "unit_converted_topology_bandwidth",
+      "doc": "Auto-IN topoB = 20 (mana/s); chill_shock (ice) converts incoming 20 mana/s * 0.8 = 16 ice/s and takes min with FLOW 6 / 0.5 = 12 ice/s -> topoB = 12.",
+      "target": "DIRECT_GRAPH",
+      "expectedInEntries": [
+        {
+          "instanceId": 0,
+          "nodeId": 1,
+          "measure": "mana",
+          "topologyBandwidth": 20
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "instanceId": 0,
+          "nodeId": 2,
+          "measure": "ice",
+          "concept": "chill_shock",
+          "clampedParams": [],
+          "topologyBandwidth": 12
+        },
+        {
+          "instanceId": 0,
+          "nodeId": 3,
+          "measure": "ice",
+          "concept": "frost_nova",
+          "clampedParams": [],
+          "topologyBandwidth": 6
+        }
+      ],
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.unit_topob",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "shock_act",
+            "concept": "chill_shock"
+          },
+          {
+            "label": "nova_sink",
+            "concept": "frost_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "weight": 1,
+            "bandwidth": 20
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "flow",
+            "weight": 0.5,
+            "bandwidth": 6
+          }
+        ]
+      }
+    },
+    {
+      "name": "generator_friendly_theta0_positive_leak",
+      "doc": "Surface nodes with threshold == 0 and leak > 0 are permitted without error.",
+      "target": "DIRECT_GRAPH",
+      "expectedInEntries": [
+        {
+          "instanceId": 0,
+          "nodeId": 1,
+          "measure": "mana",
+          "topologyBandwidth": null
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "instanceId": 0,
+          "nodeId": 2,
+          "measure": "fire",
+          "concept": "fire_beam",
+          "clampedParams": [
+            15
+          ],
+          "topologyBandwidth": null
+        }
+      ],
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.theta0_leak_allowed",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana",
+            "threshold": 0,
+            "leak": 2.5
+          },
+          {
+            "label": "beam",
+            "concept": "fire_beam",
+            "threshold": 0,
+            "leak": 1.2,
+            "params": [
+              15
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "weight": 1,
+            "bandwidth": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "contractive_zero_latency_router_lif_loop",
+      "doc": "Zero-latency B=+INFINITY router <-> lif cycle with effective loop gain 0.5 < 1 passes Rule 3.",
+      "target": "DIRECT_GRAPH",
+      "expectedInEntries": [
+        {
+          "instanceId": 0,
+          "nodeId": 1,
+          "measure": "mana",
+          "topologyBandwidth": null
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "instanceId": 0,
+          "nodeId": 4,
+          "measure": "fire",
+          "concept": "fire_beam",
+          "clampedParams": [
+            20
+          ],
+          "topologyBandwidth": null
+        }
+      ],
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.contractive_zero_loop",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "router_hub",
+            "measure": "fire"
+          },
+          {
+            "label": "lif_gate",
+            "measure": "fire",
+            "threshold": 10
+          },
+          {
+            "label": "beam_out",
+            "concept": "fire_beam",
+            "params": [
+              20
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "weight": 1
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "weight": 0.5
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "weight": 0.5
+          },
+          {
+            "from": 3,
+            "to": 2,
+            "weight": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "two_instance_modular_composition_provenance",
+      "doc": "Flattens two Pattern instances connected by B=10 wire, preserving (1,1) IN and (2,1) OUT provenance.",
+      "target": "COMPOSITION_GRAPH",
+      "expectedInEntries": [
+        {
+          "instanceId": 1,
+          "nodeId": 1,
+          "measure": "mana",
+          "topologyBandwidth": 10
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "instanceId": 2,
+          "nodeId": 1,
+          "measure": "fire",
+          "concept": "fire_beam",
+          "clampedParams": [
+            25
+          ],
+          "topologyBandwidth": 10
+        }
+      ],
+      "composition": {
+        "format": "ogmr-composition/0.9.0",
+        "id": "comp.source_to_sink",
+        "lexicon": "demo.laser",
+        "patterns": {
+          "pat.mana_src": {
+            "format": "ogmr-pattern/0.9.0",
+            "lexicon": "demo.laser",
+            "nodes": [
+              {
+                "label": "in_mana",
+                "measure": "mana"
+              }
+            ]
+          },
+          "pat.laser_sink": {
+            "format": "ogmr-pattern/0.9.0",
+            "id": "pat.laser_sink",
+            "lexicon": "demo.laser",
+            "nodes": [
+              {
+                "label": "beam_out",
+                "concept": "fire_beam",
+                "params": [
+                  99
+                ]
+              }
+            ]
+          }
+        },
+        "instances": [
+          {
+            "pattern": "pat.mana_src",
+            "label": "src"
+          },
+          {
+            "pattern": "pat.laser_sink",
+            "label": "act"
+          }
+        ],
+        "wires": [
+          {
+            "fromInstance": 1,
+            "fromNode": 1,
+            "toInstance": 2,
+            "toNode": 1,
+            "weight": 1,
+            "bandwidth": 10
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "direct_graph_zero_auto_in_rejected",
+      "rule": "Rule 1: runnable Graph must have >= 1 auto-IN node",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_GRAPH",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.laser_sink",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "beam_out",
+            "concept": "fire_beam",
+            "params": [
+              99
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "concept_none_with_nonempty_params",
+      "rule": "Rule 3A: concept == null requires params length == 0",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_ARGUMENT",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "measure": "mana",
+            "params": [
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "concept_wrong_param_arity",
+      "rule": "Rule 3A: concept != null requires params length == paramRangeCount",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_ARGUMENT",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.ballistic",
+        "nodes": [
+          {
+            "measure": "fire"
+          },
+          {
+            "concept": "ballistic",
+            "params": [
+              20
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "explicit_measure_disagrees_with_concept",
+      "rule": "AddNode rejects explicit measureId != concept.measureId",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_ARGUMENT",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "measure": "fire",
+            "concept": "chill_shock"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "internal_node_uses_world_exit_kind",
+      "rule": "Rule 2: concept == null outgoing edges must use exit == \"none\"",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_GRAPH",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "concept": "wet_sensor"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "exit": "flow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "concept_node_uses_none_exit_kind",
+      "rule": "Rule 2: concept != null outgoing edges must use FLOW / MATCH / REST",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_GRAPH",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "concept": "wet_sensor"
+          },
+          {
+            "concept": "heat_wave"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "none"
+          }
+        ]
+      }
+    },
+    {
+      "name": "same_exit_weight_sum_exceeds_one",
+      "rule": "Rule 2: outgoing weights per exitKind must sum to <= 1",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_GRAPH",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "concept": "wet_sensor"
+          },
+          {
+            "concept": "chill_shock"
+          },
+          {
+            "concept": "frost_nova"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "exit": "match",
+            "weight": 0.6
+          },
+          {
+            "from": 2,
+            "to": 4,
+            "exit": "match",
+            "weight": 0.5
+          }
+        ]
+      }
+    },
+    {
+      "name": "unreachable_cross_measure_edge",
+      "rule": "Rule 1: edge requires reachable APSP route from source measure to target measure",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_GRAPH",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.ritual",
+        "nodes": [
+          {
+            "measure": "spirit"
+          },
+          {
+            "measure": "lifespan"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "non_contractive_zero_latency_router_cycle",
+      "rule": "Rule 3: B=+INFINITY router cycle with loop gain 1.0 is rejected",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "CYCLE_DETECTED",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "measure": "mana"
+          },
+          {
+            "measure": "mana"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "weight": 1
+          },
+          {
+            "from": 3,
+            "to": 2,
+            "weight": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "non_contractive_zero_latency_lif_self_loop",
+      "rule": "Rule 3: B=+INFINITY .lif(Theta>0) cycle with loop gain 1.0 is rejected",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "CYCLE_DETECTED",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "measure": "mana",
+            "threshold": 10
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 2,
+            "weight": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "non_contractive_zero_latency_worldout_flow_cycle",
+      "rule": "Rule 3: B=+INFINITY pre-split FLOW cycle with loop gain 1.0 is rejected",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "CYCLE_DETECTED",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "concept": "wet_sensor"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2
+          },
+          {
+            "from": 2,
+            "to": 2,
+            "exit": "flow",
+            "weight": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "non_positive_internal_bandwidth",
+      "rule": "Internal channel bandwidth must be strictly > 0",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_ARGUMENT",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "concept": "wet_sensor"
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "bandwidth": 0
+          }
+        ]
+      }
+    }
+  ]
+}
