@@ -2,20 +2,22 @@
  * @file ogmr.h
  * @brief OGMR Core C11 ABI — v0.9.0
  *
- * Architectural pillars (35 flat orthogonal C11 functions; zero unions; zero nested pointer arrays):
+ * Architectural pillars (38 flat orthogonal C11 functions; zero unions; zero nested pointer arrays):
  *  - Pure G = (V, E) surface graph: Patterns contain ONLY Nodes and internal Channels (B > 0).
  *    - Auto-OUT: any Node with conceptId != 0 automatically acts on WORLD via an OUT channel.
  *    - Auto-IN : on BuildGraph, any Node with conceptId == 0 and internal in-degree == 0
- *                automatically opens an entry IN channel (requires >= 1 on a runnable Graph).
+ *                automatically opens an entry IN channel in Order-B canonical topological signature order
+ *                (requires >= 1 on a runnable Graph).
  *    - Zero AddEntry, zero AddWorldOut, zero Port, zero Bridge, zero 0 = WORLD overload.
- *  - Context-unique IDs + separate Measure/Concept non-empty unique names per Lexicon + Import:
+ *  - Context-unique IDs + separate Measure/Concept non-empty unique names per Lexicon + Import + Find:
  *    cross-lexicon bridging is simply a merged Lexicon (Import A, Import B, AddConversion)
- *    with one global Bellman-Ford no-arbitrage check and one global lexicographic APSP table.
- *  - Zero boundary B in Graph/Builder: Core derives read-only unit-consistent topologyBandwidth
- *    from incident internal edges and openChannel authoritatively returns B_eff in [0, +INFINITY].
- *  - Pure-callback Paradigm A: value-typed OgmrChannelId (uint64_t, 0 = NONE; zero channel handle,
- *    zero refcount, zero channelUserdata), compile-time-scoped OgmrOpenContext / OgmrStepContext,
- *    single payload-free ogmrRunWakeChannel(run, channelId), and zero-callback Create / Release.
+ *    with one global Bellman-Ford no-arbitrage check, one global lexicographic APSP table, and
+ *    exact UTF-8 symbol lookups (ogmrLexiconFindMeasure, ogmrLexiconFindConcept).
+ *  - Zero boundary B in Graph/Builder: Core derives read-only transitive unit-consistent topologyBandwidth
+ *    across stateless routers from incident internal edges and openChannel authoritatively returns B_eff in [0, +INFINITY].
+ *  - Pure-callback Paradigm A with first-class arena-owned OgmrChannel handle (NULL = none; zero refcount,
+ *    zero channelUserdata, zero out-of-callback mutators), compile-time-scoped OgmrOpenContext / OgmrStepContext,
+ *    O(1) ogmrChannelGetRun(ch), single payload-free ogmrChannelWake(ch), and zero-callback Create / Release.
  *  - General ABI contracts:
  *    - Output clearing: every function taking a non-NULL *out* handle or ID pointer unconditionally clears
  *      it to NULL or 0 (OGMR_*_ID_NONE) on entry before validating any other arguments.
@@ -23,8 +25,8 @@
  *    - Concurrency & reentrancy: compiled immutable assets (OgmrLexicon, OgmrPattern, OgmrGraph) may be
  *      shared concurrently across threads; mutable builders, OgmrContext ID allocation, and each OgmrRun
  *      require external synchronization if shared across threads. Non-reentrancy (OGMR_STATUS_REENTRANT_CALL)
- *      is scoped per OgmrRun (callbacks on runA must not call ogmrRun* on runA; distinct Runs are independent).
- *  - Read-only inspection / name-lookup / ledger query APIs are deferred to a later additive pass.
+ *      is scoped per OgmrRun (callbacks on runA must not call ogmrRun* or ogmrChannelWake on runA; distinct Runs are independent).
+ *  - Additional reflection / ledger query APIs are deferred to a later additive pass.
  */
 
 #ifndef OGMR_H
@@ -87,22 +89,19 @@ typedef uint32_t OgmrBool;
 #define OGMR_STRLEN SIZE_MAX
 
 /**
- * All valid IDs are allocated and returned by Core; 0 is ALWAYS reserved as NONE / INVALID.
+ * All valid value IDs are allocated and returned by Core; 0 is ALWAYS reserved as NONE / INVALID.
  *  - OgmrMeasureId / OgmrConceptId are globally unique within an OgmrContext (never collide across Lexicons).
  *  - OgmrNodeId is 1-based and local to its Pattern; OgmrInstanceId is 1-based and local to its Composition.
- *  - OgmrChannelId is 1-based, monotonic, and never reused within its Run.
  */
 typedef uint32_t OgmrMeasureId;
 typedef uint32_t OgmrConceptId;
 typedef uint32_t OgmrNodeId;
 typedef uint32_t OgmrInstanceId;
-typedef uint64_t OgmrChannelId;
 
 #define OGMR_MEASURE_ID_NONE  ((OgmrMeasureId)0u)
 #define OGMR_CONCEPT_ID_NONE  ((OgmrConceptId)0u)
 #define OGMR_NODE_ID_NONE     ((OgmrNodeId)0u)
 #define OGMR_INSTANCE_ID_NONE ((OgmrInstanceId)0u)
-#define OGMR_CHANNEL_ID_NONE  ((OgmrChannelId)0ull)
 
 /**
  * Non-owning opaque byte slice (world Locus x). Must satisfy: size == 0 || data != NULL.
@@ -124,32 +123,35 @@ typedef struct OgmrStringView {
     size_t      length;
 } OgmrStringView;
 
-/** Closed finite numeric range [min, max]. Must satisfy: finite(min), finite(max), min <= max. */
+/**
+ * Closed non-empty real numeric range [min, max] allowing single-sided or double-sided unbounded endpoints.
+ * Must satisfy: !isnan(min) && !isnan(max) && min != +INFINITY && max != -INFINITY && min <= max.
+ */
 typedef struct OgmrRange {
     double min;
     double max;
 } OgmrRange;
 
 /**
- * Uniform ID validation contract across all authoring & runtime functions:
- *  - Passing 0 (OGMR_*_ID_NONE) where a non-zero ID is required returns OGMR_STATUS_INVALID_ARGUMENT.
- *  - Passing a non-zero ID that is not registered in (or already closed in) the target
- *    Builder / Lexicon / Pattern / Run returns OGMR_STATUS_NOT_FOUND.
+ * Uniform ID & handle validation contract across all authoring, query, and runtime functions:
+ *  - Passing 0 (OGMR_*_ID_NONE) or NULL where a valid ID/handle is required returns OGMR_STATUS_INVALID_ARGUMENT.
+ *  - Passing an unknown non-zero ID or absent symbol name returns OGMR_STATUS_NOT_FOUND.
+ *  - Passing a closed OgmrChannel, terminal OUT(NONE) sink, or non-ACTIVE OgmrRun returns OGMR_STATUS_INVALID_STATE.
  */
 typedef enum OgmrStatus {
     OGMR_STATUS_OK                = 0,
-    OGMR_STATUS_INVALID_ARGUMENT  = 1, /* NULL ptr, empty name, NaN/+-Inf, bad range/arity, B <= 0 */
-    OGMR_STATUS_INVALID_STATE     = 2, /* Expired callback context, non-active run, illegal channel op */
+    OGMR_STATUS_INVALID_ARGUMENT  = 1, /* NULL ptr, empty name, NaN/invalid float, bad range/arity, B <= 0, 0 ID */
+    OGMR_STATUS_INVALID_STATE     = 2, /* Expired callback context, non-active run, closed channel, terminal OUT(NONE) op */
     OGMR_STATUS_VALIDATION_FAILED = 3, /* Arbitrage cycle, weight sum > 1, non-contractive B=inf cycle, 0 auto-IN */
     OGMR_STATUS_ALREADY_EXISTS    = 4, /* Duplicate measure/concept name or conflicting Import name collision */
-    OGMR_STATUS_REENTRANT_CALL    = 5, /* ogmrRun* invoked from inside an Adapter callback */
-    OGMR_STATUS_NOT_FOUND         = 6, /* Unknown or already-closed measure/concept/node/instance/channel ID */
+    OGMR_STATUS_REENTRANT_CALL    = 5, /* ogmrRun* or ogmrChannelWake invoked from inside an Adapter callback on that Run */
+    OGMR_STATUS_NOT_FOUND         = 6, /* Unknown measure/concept/node/instance ID or absent Lexicon symbol name */
     OGMR_STATUS_OUT_OF_MEMORY     = 7, /* Allocator returned NULL */
     OGMR_STATUS_FORCE32           = 0x7FFFFFFF
 } OgmrStatus;
 
 /* ========================================================================= */
-/* 3. Opaque Handles (5 Assets/Runtime + 3 Builders + 3 Scoped Tokens)       */
+/* 3. Opaque Handles (4 Assets + 3 Builders + 2 Runtime + 3 Scoped Tokens)   */
 /* ========================================================================= */
 
 /** Engine context (allocator + engine-level numerical/DoS guards + global Measure/Concept ID counter). */
@@ -167,6 +169,13 @@ typedef struct OgmrCompositionBuilderImpl* OgmrCompositionBuilder;
 
 /** Single-owner mutable runtime instance (Release(NULL) is a no-op). */
 typedef struct OgmrRunImpl*                OgmrRun;
+
+/**
+ * First-class arena-owned boundary channel handle (NULL = none; zero refcount; zero channelUserdata).
+ * Remains memory-valid inside its owning OgmrRun's arena until ogmrRunRelease (after close, ogmrChannelWake
+ * safely returns OGMR_STATUS_INVALID_STATE without use-after-free). Never collides across concurrent Runs.
+ */
+typedef struct OgmrChannelImpl*            OgmrChannel;
 
 /** Scoped non-owning callback tokens valid ONLY during their corresponding Adapter callback invocation. */
 typedef struct OgmrOpenContextImpl*        OgmrOpenContext;
@@ -199,7 +208,7 @@ typedef struct OgmrAllocator {
 typedef struct OgmrContextDesc {
     const OgmrAllocator* allocator;             /* NULL = standard system heap */
     uint32_t             maxActivationsPerStep; /* Synchronous cascade/LIF cap per step; 0 = default (65536) */
-    double               quantumEpsilon;        /* Decay/contractive-cycle dust flush threshold; 0.0 = default (1e-9); <0/NaN/Inf -> INVALID_ARGUMENT */
+    double               quantumEpsilon;        /* Dimensionless relative dust ratio (rem < eps*Theta_v, amt < eps*refScale); 0.0 = default (1e-9); <0/NaN/Inf -> INVALID_ARGUMENT */
 } OgmrContextDesc;
 
 OGMR_API OgmrStatus OGMR_CALL ogmrContextCreate(
@@ -209,12 +218,12 @@ OGMR_API OgmrStatus OGMR_CALL ogmrContextCreate(
 OGMR_API void OGMR_CALL ogmrContextRelease(OgmrContext context);
 
 /* ========================================================================= */
-/* 5. Lexicon: Multi-Source Import + Unique Names + No-Arbitrage APSP (8)    */
+/* 5. Lexicon: Multi-Source Import + Unique Names + Find + APSP (10)         */
 /* ========================================================================= */
 
 typedef struct OgmrConceptDesc {
     OgmrStringView   name;            /* Required non-empty; unique among concepts within the Lexicon */
-    OgmrMeasureId    measureId;       /* Optional bound measure (OGMR_MEASURE_ID_NONE = unbound; else must exist in builder) */
+    OgmrMeasureId    measureId;       /* Optional bound measure (0 = unbound dimensionless/1-homogeneous operator; else must exist in builder) */
     uint32_t         paramRangeCount;
     const OgmrRange* paramRanges;     /* Must satisfy: paramRangeCount == 0 || paramRanges != NULL */
 } OgmrConceptDesc;
@@ -268,6 +277,19 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderBuild(
     OgmrLexicon*       outLexicon);
 
 OGMR_API void OGMR_CALL ogmrLexiconBuilderRelease(OgmrLexiconBuilder builder);
+
+/** Looks up a registered measure ID by exact UTF-8 name within lexicon (returns NOT_FOUND if absent). */
+OGMR_API OgmrStatus OGMR_CALL ogmrLexiconFindMeasure(
+    OgmrLexicon    lexicon,
+    OgmrStringView name,
+    OgmrMeasureId* outMeasureId);
+
+/** Looks up a registered concept ID by exact UTF-8 name within lexicon (returns NOT_FOUND if absent). */
+OGMR_API OgmrStatus OGMR_CALL ogmrLexiconFindConcept(
+    OgmrLexicon    lexicon,
+    OgmrStringView name,
+    OgmrConceptId* outConceptId);
+
 OGMR_API void OGMR_CALL ogmrLexiconRelease(OgmrLexicon lexicon);
 
 /* ========================================================================= */
@@ -385,7 +407,7 @@ OGMR_API void OGMR_CALL ogmrCompositionBuilderRelease(OgmrCompositionBuilder bui
 OGMR_API void OGMR_CALL ogmrGraphRelease(OgmrGraph graph);
 
 /* ========================================================================= */
-/* 7. Pure-Callback Runtime: Paradigm A + Derived Topology Bandwidth (6 + 6) */
+/* 7. Pure-Callback Runtime: Paradigm A + First-Class OgmrChannel (6 + 7)    */
 /* ========================================================================= */
 
 typedef enum OgmrStepMode {
@@ -410,7 +432,7 @@ typedef enum OgmrChannelDirection {
 
 typedef enum OgmrCloseReason {
     OGMR_CLOSE_REASON_DEPLETED  = 0, /* Natural measure depletion / Run drained */
-    OGMR_CLOSE_REASON_BY_WORLD  = 1, /* Adapter called ogmrOpenContextClose or ogmrStepContextClose */
+    OGMR_CLOSE_REASON_BY_WORLD  = 1, /* Adapter called Open/StepContextClose, or IN openChannel returned B_eff == 0 */
     OGMR_CLOSE_REASON_CANCELLED = 2, /* Host called ogmrRunCancel */
     OGMR_CLOSE_REASON_FORCE32   = 0x7FFFFFFF
 } OgmrCloseReason;
@@ -432,17 +454,13 @@ typedef struct OgmrRunDesc {
 } OgmrRunDesc;
 
 /**
- * Pure channel creation payload (ZERO measure transfer):
- *  - instanceId: Pattern instance ID in Composition; OGMR_INSTANCE_ID_NONE (0) for standalone Pattern BuildGraph or OUT(NONE).
- *  - nodeId    : Originating Pattern NodeId for auto-IN and OUT(concept); OGMR_NODE_ID_NONE (0) for terminal OUT(NONE) sinks.
+ * Pure channel creation payload (ZERO measure transfer; 64 bytes on 64-bit, zero padding, zero origin IDs):
  *  - For IN and terminal OUT(NONE) sinks: conceptId == OGMR_CONCEPT_ID_NONE, paramCount == 0, params == NULL.
- *  - topologyBandwidth: unit-consistent bottleneck in (0, +INFINITY] (+INFINITY for terminal OUT(NONE) sinks).
+ *  - topologyBandwidth: transitive unit-consistent bottleneck in (0, +INFINITY] (+INFINITY for OUT(NONE) sinks).
  */
 typedef struct OgmrChannelOpen {
-    OgmrChannelId        channelId;
+    OgmrChannel          channel;
     OgmrChannelDirection direction;
-    OgmrInstanceId       instanceId;
-    OgmrNodeId           nodeId;
     OgmrMeasureId        measureId;
     OgmrConceptId        conceptId;
     uint32_t             paramCount;
@@ -456,10 +474,10 @@ typedef struct OgmrChannelOpen {
  * Unified measure transfer payload for ALL B_eff in [0, +INFINITY] (72 bytes on 64-bit, zero padding):
  *  - For IN and terminal OUT(NONE) sinks: conceptId == OGMR_CONCEPT_ID_NONE, paramCount == 0, params == NULL.
  *  - For OUT(concept): params points directly to the node's immutable clamped parameter array in OgmrGraph,
- *    and sourceTag carries OgmrRunDesc.sourceTag so stateless concepts require zero channelId hash maps.
+ *    and sourceTag carries OgmrRunDesc.sourceTag so stateless concepts require zero external channel maps.
  */
 typedef struct OgmrChannelStep {
-    OgmrChannelId        channelId;
+    OgmrChannel          channel;
     OgmrChannelDirection direction;
     OgmrMeasureId        measureId;
     OgmrConceptId        conceptId;  /* 0 = NONE (IN, or OUT terminal sink where full budget -> unhandled & return ignored) */
@@ -474,10 +492,10 @@ typedef struct OgmrChannelStep {
 /**
  * Guaranteed channel close payload (64 bytes on 64-bit):
  *  - Carries the node's clamped (paramCount, params) and Run sourceTag so reversible concepts
- *    (e.g. buffs/shields) can revert world modulations without an external channelId map.
+ *    (e.g. buffs/shields) can revert world modulations without an external channel map.
  */
 typedef struct OgmrChannelClose {
-    OgmrChannelId        channelId;
+    OgmrChannel          channel;
     OgmrChannelDirection direction;
     OgmrMeasureId        measureId;
     OgmrConceptId        conceptId;
@@ -495,13 +513,13 @@ typedef struct OgmrLocusMergeEntry {
 } OgmrLocusMergeEntry;
 
 /**
- * Runtime clamping & guard diagnostic payload:
+ * Runtime clamping & guard diagnostic payload (32 bytes on 64-bit):
  *  - For clamp codes (1..4): reported = raw value/sum from Adapter; clamped = sanitized value/sum applied by Core.
- *  - For ACTIVATION_LIMIT_HIT: channelId = 0, reported = clamped = (double)maxActivationsPerStep.
+ *  - For ACTIVATION_LIMIT_HIT: channel = NULL, reported = clamped = (double)maxActivationsPerStep.
  */
 typedef struct OgmrDiagnostic {
     OgmrDiagnosticCode code;
-    OgmrChannelId      channelId;
+    OgmrChannel        channel;
     double             reported;
     double             clamped;
 } OgmrDiagnostic;
@@ -568,8 +586,11 @@ typedef struct OgmrAdapter {
 
     /**
      * Required (non-NULL): pure channel creation; Adapter authoritatively returns B_eff in [0, +INFINITY]
-     * based on (direction, instanceId, nodeId, measureId, conceptId, params, topologyBandwidth, locus, sourceTag).
+     * based on (direction, measureId, conceptId, params, topologyBandwidth, locus, sourceTag).
      *  - Negative or NaN return is clamped to 0.0 (+ OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED).
+     *  - For auto-IN channels, returning B_eff == 0.0 (including clamped < 0 / NaN) immediately closes
+     *    the IN channel with OGMR_CLOSE_REASON_BY_WORLD (zero zombie ACTIVE runs); returning B_eff == +INFINITY
+     *    without calling ogmrOpenContextClose keeps the IN stream continuous.
      *  - Return value is ignored for terminal unhandled sinks (OUT with conceptId == OGMR_CONCEPT_ID_NONE).
      */
     OgmrOpenChannelFn  openChannel;
@@ -596,28 +617,17 @@ typedef struct OgmrAdapter {
     OgmrDiagnosticFn   onDiagnostic;
 } OgmrAdapter;
 
-/* ---- Minimal Run Lifecycle API (Non-Reentrant; Zero-Callback Create & Release) ---- */
+/* ---- Minimal Run & First-Class Channel Lifecycle API (Non-Reentrant; Zero-Callback Create/Release) ---- */
 
 /**
  * Creates a new Run (copies *adapter and *desc by value). NEVER invokes any Adapter callbacks during creation;
- * auto-IN channels are opened deterministically at the start of the first ogmrRunStep call.
+ * auto-IN channels are opened in Order-B canonical topological order at the start of the first ogmrRunStep call.
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrRunCreate(
     OgmrGraph          graph,
     const OgmrAdapter* adapter, /* Required; openChannel, stepChannel, closeChannel must be non-NULL */
     const OgmrRunDesc* desc,    /* Optional; NULL = empty initialLocus, sourceTag 0, OGMR_STEP_MODE_FIXED */
     OgmrRun*           outRun);
-
-/**
- * Payload-free 1-bit wakeup signal for dormant (B_eff == 0) or pre-step interrupted active channels.
- * At Stage 0 of the next ogmrRunStep (before any dTau > 0 slicing or FLOW), Core invokes
- * stepChannel(dTau = 0.0, budget = 0.0, context) so all SetLocus / AddMatch / Close occur inside callback.
- *  - Returns OGMR_STATUS_REENTRANT_CALL if invoked from inside an Adapter callback.
- *  - Returns OGMR_STATUS_INVALID_ARGUMENT if run == NULL or channelId == OGMR_CHANNEL_ID_NONE.
- *  - Returns OGMR_STATUS_INVALID_STATE if run is not OGMR_RUN_STATE_ACTIVE.
- *  - Returns OGMR_STATUS_NOT_FOUND if channelId is unknown, not yet opened, already closed, or a terminal OUT(NONE) sink.
- */
-OGMR_API OgmrStatus OGMR_CALL ogmrRunWakeChannel(OgmrRun run, OgmrChannelId channelId);
 
 /**
  * Advances an active Run by dimensionless leaf-slice increment dTau >= 0 (0.0 = pure event drain).
@@ -637,7 +647,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrRunStep(OgmrRun run, double dTau);
 OGMR_API OgmrStatus OGMR_CALL ogmrRunCancel(OgmrRun run);
 
 /**
- * Destroys the Run handle (no-op if run == NULL). NEVER invokes any Adapter callbacks (prevents shutdown-order UAF).
+ * Destroys the Run handle and its OgmrChannel arena (no-op if run == NULL). NEVER invokes any Adapter callbacks.
  * Call ogmrRunCancel before ogmrRunRelease if active channels need explicit CLOSE notifications.
  */
 OGMR_API void OGMR_CALL ogmrRunRelease(OgmrRun run);
@@ -645,9 +655,26 @@ OGMR_API void OGMR_CALL ogmrRunRelease(OgmrRun run);
 /** Returns OGMR_RUN_STATE_FINISHED (0) on NULL or naturally drained runs, ACTIVE (1), or CANCELLED (2). */
 OGMR_API OgmrRunState OGMR_CALL ogmrRunGetState(OgmrRun run);
 
+/**
+ * Resolves the owning OgmrRun of a first-class OgmrChannel handle in O(1).
+ * Returns NULL iff channel == NULL. Valid until the owning OgmrRun is passed to ogmrRunRelease.
+ */
+OGMR_API OgmrRun OGMR_CALL ogmrChannelGetRun(OgmrChannel channel);
+
+/**
+ * Payload-free 1-bit wakeup signal for dormant (B_eff == 0) or pre-step interrupted active channels.
+ * Routes automatically to channel's owning OgmrRun (zero (run, id) tuple); at Stage 0 of that Run's next
+ * ogmrRunStep, Core invokes stepChannel(dTau = 0.0, budget = 0.0, context) so all mutations occur inside callback.
+ *  - Returns OGMR_STATUS_INVALID_ARGUMENT if channel == NULL.
+ *  - Returns OGMR_STATUS_REENTRANT_CALL if invoked from inside an Adapter callback on channel's owning Run.
+ *  - Returns OGMR_STATUS_INVALID_STATE if channel is already closed, is a terminal OUT(NONE) sink,
+ *    or its owning Run is not OGMR_RUN_STATE_ACTIVE (arena-safe until ogmrRunRelease).
+ */
+OGMR_API OgmrStatus OGMR_CALL ogmrChannelWake(OgmrChannel channel);
+
 /*
- * NOTE: Read-only query APIs (e.g. ogmrLexiconFindMeasure, ogmrLexiconFindConcept,
- * ogmrRunGetLedger, pattern/graph reflection) will be added in a subsequent additive pass.
+ * NOTE: Additional reflection / ledger query APIs (e.g. ogmrRunGetLedger, pattern/graph reflection)
+ * and the optional JSON helper header (ogmr_json.h) will be added in a subsequent additive pass.
  */
 
 #ifdef __cplusplus

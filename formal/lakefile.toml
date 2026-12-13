@@ -1,6 +1,6 @@
 name = "ogmr_formal"
 version = "0.9.0"
-defaultTargets = ["OGMR", "ogmr_verify"]
+defaultTargets = ["OGMR", "ogmr_verify", "ogmr_spec_gen"]
 moreLeanArgs = ["-M", "3072", "-j", "2"]
 
 [[lean_lib]]
@@ -9,3 +9,8 @@ name = "OGMR"
 [[lean_exe]]
 name = "ogmr_verify"
 root = "Main"
+
+[[lean_exe]]
+name = "ogmr_spec_gen"
+root = "SpecGen"
+supportInterpreter = true

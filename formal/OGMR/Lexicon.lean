@@ -1,4 +1,5 @@
 import OGMR.Field
+import OGMR.SpecAttr
 
 /-!
   # OGMR.Lexicon — Theorem 2 (IFF No-Arbitrage) & Exact Rational APSP Compiler
@@ -286,6 +287,14 @@ def hopFinalMu {n : Nat} {edges : List (ConvEdge n α)} {s t : Fin n} :
   | .nil _, mu => mu
   | .cons e _ _ _ rest, mu => hopFinalMu rest (e.rate ⊠ mu)
 
+/-- Along any valid multi-hop measure conversion path $p : s \leadsto t$, the sum of the
+valued cumulative conversion waste across intermediate hops plus the valued output quantity at $t$
+never exceeds the initial valued input at $s$:
+
+$$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
+
+Thus measure conversions act as a strict Lyapunov monotone functional over the Lexicon. -/
+@[ogmr_spec coreLexicon 50 "Multi-Hop Conversion Lyapunov Monotonicity"]
 theorem theorem2_multihop_lyapunov_monotone {n : Nat} {edges : List (ConvEdge n α)}
     {val : Fin n → α} (hval : IsValidValuation edges val)
     {s t : Fin n} (p : Walk edges s t) (mu : α) (hmu : 𝟘 ≼ mu)
@@ -632,7 +641,18 @@ theorem theorem2_sufficiency {n : Nat} (edges : List (ConvEdge n α))
   rw [← bf_stabilizes edges hE hnoarb e.v]
   exact bf_le_edge edges n e he
 
-/-- Theorem 2 (Complete Unit-Invariant IFF No-Arbitrage Theorem). -/
+/-- **Global No-Arbitrage Equivalence**: A Lexicon's conversion graph admits a strictly positive
+unit-consistent measure valuation $V : M \to \mathbb{R}_{>0}$ satisfying
+$V(v) \cdot \text{rate}(e) \le (1 - \text{loss}(e)) \cdot V(u)$ on every directed conversion edge
+$e = (u \to v)$ (with $\text{rate}(e) > 0$ and $0 \le \text{loss}(e) < 1$) **if and only if**
+every directed cycle $c$ satisfies:
+
+$$\prod_{e \in c} \frac{\text{rate}(e)}{1 - \text{loss}(e)} \le 1$$
+
+Because every factor $1 - \text{loss}(e) \in (0, 1]$, this implies $\prod_{e \in c} \text{rate}(e) \le \prod_{e \in c} (1 - \text{loss}(e)) \le 1$,
+so no cyclic sequence of conversions can create measure out of nothing. Core decides this condition
+globally at Lexicon build time via Bellman-Ford relaxation. -/
+@[ogmr_spec coreLexicon 40 "Global No-Arbitrage Equivalence"]
 theorem theorem2_no_arbitrage_iff {n : Nat} (edges : List (ConvEdge n α))
     (hE : ∀ e ∈ edges, ValidEdge e) :
     (∃ val : Fin n → α, IsValidValuation edges val) ↔
@@ -643,10 +663,67 @@ end LexiconTheorems
 
 /-! ## Executable Exact-Rational Lexicon & Lexicographic APSP Compiler -/
 
+/-- Concept parameter domains are closed, non-empty intervals $[\text{lo}, \text{hi}] \subseteq [-\infty, +\infty]$
+allowing single-sided or double-sided unbounded endpoints (`none` denotes $-\infty$ on `lo` and $+\infty$
+on `hi`, matching `-INFINITY` / `+INFINITY` in C11 and `null` / omitted bounds in JSON).
+Whenever a graph node supplies finite parameter values, Core clamps each parameter into its
+concept's validated `ParamRange` during graph compilation. -/
+@[ogmr_spec coreLexicon 10 "Parameter Ranges and Clamping"]
 structure ParamRange where
-  lo : Rat
-  hi : Rat
+  lo : Option Rat := none
+  hi : Option Rat := none
   deriving DecidableEq, Repr
+
+def ParamRange.valid (r : ParamRange) : Bool :=
+  match r.lo, r.hi with
+  | some a, some b => decide (a ≤ b)
+  | _, _ => true
+
+def ParamRange.contains (r : ParamRange) (v : Rat) : Prop :=
+  (match r.lo with | some a => a ≤ v | none => True) ∧
+  (match r.hi with | some b => v ≤ b | none => True)
+
+def ParamRange.clamp (r : ParamRange) (v : Rat) : Rat :=
+  let v1 := match r.lo with | some a => if v < a then a else v | none => v
+  match r.hi with | some b => if v1 > b then b else v1 | none => v1
+
+theorem ParamRange.clamp_contains (r : ParamRange) (v : Rat) (hv : r.valid = true) :
+    r.contains (r.clamp v) := by
+  unfold ParamRange.valid at hv
+  unfold ParamRange.contains ParamRange.clamp
+  cases hlo : r.lo with
+  | none =>
+    cases hhi : r.hi with
+    | none => exact ⟨trivial, trivial⟩
+    | some b =>
+      dsimp only
+      by_cases h : v > b
+      · simp [h]
+      · simp only [h, ↓reduceIte]
+        exact ⟨trivial, Rat.not_lt.mp h⟩
+  | some a =>
+    cases hhi : r.hi with
+    | none =>
+      dsimp only
+      by_cases h : v < a
+      · simp [h]
+      · simp only [h, ↓reduceIte]
+        exact ⟨Rat.not_lt.mp h, trivial⟩
+    | some b =>
+      simp only [hlo, hhi, decide_eq_true_eq] at hv
+      dsimp only
+      by_cases h1 : v < a
+      · simp only [h1, ↓reduceIte]
+        have hnot : ¬ (a > b) := Rat.not_lt.mpr hv
+        simp only [hnot, ↓reduceIte]
+        exact ⟨Rat.le_refl, hv⟩
+      · simp only [h1, ↓reduceIte]
+        have hav : a ≤ v := Rat.not_lt.mp h1
+        by_cases h2 : v > b
+        · simp only [h2, ↓reduceIte]
+          exact ⟨hv, Rat.le_refl⟩
+        · simp only [h2, ↓reduceIte]
+          exact ⟨hav, Rat.not_lt.mp h2⟩
 
 structure ConceptDef (nM : Nat) where
   name    : String
@@ -654,6 +731,16 @@ structure ConceptDef (nM : Nat) where
   params  : List ParamRange := []
   deriving DecidableEq, Repr
 
+/-- A Lexicon defines the closed vocabulary of scalar **Measures** (each with a unique non-empty
+UTF-8 name within the Measure namespace), **Concepts** (each with a unique non-empty UTF-8 name
+within the separate Concept namespace, an optional bound Measure, and an ordered list of parameter
+ranges), and directed **Conversions** `(u → v, rate > 0, 0 ≤ loss < 1)`.
+
+When a conversion hop transfers $\mu$ units of $u$ to $v$:
+- $(1 - \text{loss}) \cdot \mu$ leaves $u$ via `convOut(u)`;
+- $\text{loss} \cdot \mu$ dissipates directly as unhandled measure of $u$ (`unhandled(u)`);
+- $\text{rate} \cdot \mu$ enters $v$ via `convIn(v)`. -/
+@[ogmr_spec coreLexicon 20 "Measures, Concepts, and Conversion Edges"]
 structure Lexicon (nM nC : Nat) where
   measureNames : Fin nM → String
   converts     : List (ConvEdge nM Rat)
@@ -817,7 +904,7 @@ def allNonEmptyDistinct : List String → Bool
   | [] => true
   | s :: ss => !s.isEmpty && !(ss.contains s) && allNonEmptyDistinct ss
 
-/-- Validates Theorem 2 conversions, concept `ParamRange` bounds (`lo ≤ hi`),
+/-- Validates Theorem 2 conversions, concept `ParamRange` bounds (`[lo, hi] ∩ ℝ ≠ ∅`),
     and N1+2A separate non-empty unique namespaces for Measures and Concepts. -/
 def validateLexicon {nM nC : Nat} (lex : Lexicon nM nC) : Bool :=
   let mNames := (List.finRange nM).map lex.measureNames
@@ -825,7 +912,7 @@ def validateLexicon {nM nC : Nat} (lex : Lexicon nM nC) : Bool :=
   allNonEmptyDistinct mNames &&
   allNonEmptyDistinct cNames &&
   validateConversions lex.converts &&
-  (List.finRange nC).all (fun c => (lex.concepts c).params.all (fun r => decide (r.lo ≤ r.hi)))
+  (List.finRange nC).all (fun c => (lex.concepts c).params.all ParamRange.valid)
 
 private theorem rat_mul_pos {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) < b) : (0 : Rat) < a * b := by
   have hp := OGMR.mul_pos (α := Rat) ⟨Rat.le_of_lt ha, Rat.ne_of_lt ha⟩ ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩
@@ -1024,7 +1111,7 @@ theorem validateLexicon_sound {nM nC : Nat} (lex : Lexicon nM nC)
     Function.Injective lex.measureNames ∧
     (∀ c : Fin nC, (lex.concepts c).name ≠ "") ∧
     Function.Injective (fun c : Fin nC => (lex.concepts c).name) ∧
-    (∀ c : Fin nC, ∀ r ∈ (lex.concepts c).params, r.lo ≤ r.hi) ∧
+    (∀ c : Fin nC, ∀ r ∈ (lex.concepts c).params, r.valid = true) ∧
     (∀ e ∈ lex.converts, ValidEdge e) ∧
     IsValidValuation lex.converts (bf lex.converts nM) := by
   unfold validateLexicon at hv
@@ -1040,8 +1127,7 @@ theorem validateLexicon_sound {nM nC : Nat} (lex : Lexicon nM nC)
     exact hcS.1 (lex.concepts c).name (List.mem_map.mpr ⟨c, List.mem_finRange c, rfl⟩)
   · intro c r hr
     have hc_ok := List.all_eq_true.mp hparams c (List.mem_finRange c)
-    have hr_ok := List.all_eq_true.mp hc_ok r hr
-    exact of_decide_eq_true hr_ok
+    exact List.all_eq_true.mp hc_ok r hr
 
 /-! ## Complete Formal Verification of `compileApsp`: Walk Soundness, Completeness & Global Lexicographic Optimality -/
 
@@ -1773,7 +1859,18 @@ theorem compileApsp_sound {nM : Nat} (edges : List (ConvEdge nM Rat))
           · exact hd i j r hr
   exact hstep (List.finRange nM) _ hinit u v rt hrt
 
-/-- Theorem: `compileApsp` Global Completeness & Lexicographic Optimality over ALL Walks! -/
+/-- Once a Lexicon passes the global no-arbitrage check, Core precomputes a canonical optimal
+conversion route between every reachable ordered pair of measures $(u, v)$ by maximizing the
+4-tuple lexicographic objective over all directed walks:
+
+1. **Maximum cumulative conversion rate** $\prod_e \text{rate}(e)$ (primary);
+2. **Minimum total dissipation loss** — equivalently, maximum cumulative retention $\prod_e (1 - \text{loss}(e))$;
+3. **Minimum hop count** $|w|$;
+4. **Lexicographically smallest measure-ID vertex sequence** (guaranteeing import-order-independent
+   determinism when metrics tie).
+
+Self-routes $(m, m)$ are always the zero-hop identity (`rateProd = 1`, `retentionProd = 1`, `hops = 0`). -/
+@[ogmr_spec coreLexicon 60 "Canonical 4-Tuple All-Pairs Conversion Routing"]
 theorem compileApsp_complete_and_optimal {nM : Nat} (edges : List (ConvEdge nM Rat))
     (hv : validateConversions edges = true) (u v : Fin nM) :
     ((compileApsp edges u v).isSome = true ↔ Nonempty (Walk edges u v)) ∧
@@ -2091,6 +2188,7 @@ inductive ApiStatus where
   | alreadyExists
   | reentrantCall
   | notFound
+  | outOfMemory
   deriving DecidableEq, Repr
 
 structure RawMeasureDef where
@@ -2225,9 +2323,17 @@ theorem lexiconBuilderImport_self_idempotent (b : LexiconBuilderState)
       foldl_dedup_by_id_noop (·.id) b.concepts b.concepts (fun c hc => ⟨c, hc, rfl⟩),
       foldl_dedup_eq_noop b.converts b.converts (fun _ h => h)]
 
-/-- Diamond Re-Import Idempotency Theorem: once `base` has been imported into `dst`
-    (with Context-consistent ID→name bindings across `dst` and `base`), re-importing `base`
-    via a second diamond branch is an exact no-op (`.ok merged`)! -/
+/-- Cross-domain Lexicon composition works by importing existing Lexicons from the same Context
+into a merged Lexicon builder and adding bridge conversions:
+
+- **Diamond Idempotency**: importing the same Lexicon (and therefore the same Context-unique
+  Measure/Concept IDs) through multiple diamond branches is an exact idempotent merge.
+- **Namespace Conflict Rejection**: distinct Context IDs colliding on the same name within the
+  Measure namespace or within the Concept namespace are rejected atomically (`ALREADY_EXISTS`),
+  leaving the builder unmodified.
+- **Exact Name Resolution**: because names are unique per namespace, exact UTF-8 symbol lookups
+  (`ogmrLexiconFindMeasure` / `ogmrLexiconFindConcept`) uniquely resolve every registered symbol. -/
+@[ogmr_spec coreLexicon 30 "Multi-Source Import and Symbol Resolution"]
 theorem lexiconBuilderImport_diamond_idempotent (dst base merged : LexiconBuilderState)
     (h1 : lexiconBuilderImport dst base = .ok merged)
     (hwf : WellFormedBuilder merged)
@@ -2320,5 +2426,61 @@ theorem lexiconBuilderImport_diamond_idempotent (dst base merged : LexiconBuilde
       rw [foldl_dedup_by_id_noop (·.id) mm base.measures (hsubId (·.id) base.measures dst.measures),
           foldl_dedup_by_id_noop (·.id) mc base.concepts (hsubId (·.id) base.concepts dst.concepts),
           foldl_dedup_eq_noop me base.converts (hsubEq base.converts dst.converts)]
+
+/-- Models `ogmrLexiconFindMeasure(lexicon, name, outMeasureId)`:
+    - Rejects empty `name` with `.invalidArgument`.
+    - Returns `.ok id` when found, `.error .notFound` when absent. -/
+def lexiconFindMeasure (b : LexiconBuilderState) (name : String) : Except ApiStatus Nat :=
+  if name.isEmpty then .error .invalidArgument
+  else match b.measures.find? (fun m => decide (m.name = name)) with
+    | some m => .ok m.id
+    | none => .error .notFound
+
+/-- Models `ogmrLexiconFindConcept(lexicon, name, outConceptId)`:
+    - Rejects empty `name` with `.invalidArgument`.
+    - Returns `.ok id` when found, `.error .notFound` when absent. -/
+def lexiconFindConcept (b : LexiconBuilderState) (name : String) : Except ApiStatus Nat :=
+  if name.isEmpty then .error .invalidArgument
+  else match b.concepts.find? (fun c => decide (c.name = name)) with
+    | some c => .ok c.id
+    | none => .error .notFound
+
+theorem lexiconFindMeasure_unique_spec (b : LexiconBuilderState) (hwf : WellFormedBuilder b)
+    (m : RawMeasureDef) (hm : m ∈ b.measures) (hne : m.name ≠ "") :
+    lexiconFindMeasure b m.name = .ok m.id := by
+  unfold lexiconFindMeasure
+  have hemp : m.name.isEmpty = false := by
+    cases h : m.name.isEmpty
+    · rfl
+    · simp [String.isEmpty] at h; exact False.elim (hne h)
+  rw [hemp]; simp only [Bool.false_eq_true, ↓reduceIte]
+  cases hf : b.measures.find? (fun x => decide (x.name = m.name)) with
+  | none =>
+    have hnone := (List.find?_eq_none.mp hf) m hm
+    simp at hnone
+  | some found =>
+    dsimp only
+    have hmem := List.mem_of_find?_eq_some hf
+    have hpred := of_decide_eq_true (List.find?_some (p := fun (x : RawMeasureDef) => decide (x.name = m.name)) hf)
+    rw [hwf.1 found hmem m hm hpred]
+
+theorem lexiconFindConcept_unique_spec (b : LexiconBuilderState) (hwf : WellFormedBuilder b)
+    (c : RawConceptDef) (hc : c ∈ b.concepts) (hne : c.name ≠ "") :
+    lexiconFindConcept b c.name = .ok c.id := by
+  unfold lexiconFindConcept
+  have hemp : c.name.isEmpty = false := by
+    cases h : c.name.isEmpty
+    · rfl
+    · simp [String.isEmpty] at h; exact False.elim (hne h)
+  rw [hemp]; simp only [Bool.false_eq_true, ↓reduceIte]
+  cases hf : b.concepts.find? (fun x => decide (x.name = c.name)) with
+  | none =>
+    have hnone := (List.find?_eq_none.mp hf) c hc
+    simp at hnone
+  | some found =>
+    dsimp only
+    have hmem := List.mem_of_find?_eq_some hf
+    have hpred := of_decide_eq_true (List.find?_some (p := fun (x : RawConceptDef) => decide (x.name = c.name)) hf)
+    rw [hwf.2 found hmem c hc hpred]
 
 end OGMR

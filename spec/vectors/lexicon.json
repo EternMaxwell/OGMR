@@ -509,13 +509,68 @@
           "reachable": false
         }
       ]
+    },
+    {
+      "name": "unbounded_param_ranges_and_unbound_concept",
+      "doc": "v0.9.0 A4 & unbounded OgmrRange: unbound dimensionless concept (measure: null) with double-unbounded [-inf,+inf] and single-unbounded [0,+inf], [-inf,10] ranges.",
+      "lexicon": {
+        "format": "ogmr-lexicon/0.9.0",
+        "id": "demo.unbounded",
+        "measures": [
+          {
+            "name": "mana"
+          }
+        ],
+        "concepts": [
+          {
+            "name": "open_gate",
+            "measure": null,
+            "params": [
+              {
+                "name": "free",
+                "min": null,
+                "max": null
+              },
+              {
+                "name": "nonneg",
+                "min": 0,
+                "max": null
+              },
+              {
+                "name": "capped",
+                "min": null,
+                "max": 10
+              }
+            ]
+          }
+        ]
+      },
+      "expectedMeasures": [
+        "mana"
+      ],
+      "expectedConcepts": [
+        "open_gate"
+      ],
+      "expectedRoutes": [
+        {
+          "from": "mana",
+          "to": "mana",
+          "reachable": true,
+          "rate": 1,
+          "totalLoss": 0,
+          "hops": 0,
+          "path": [
+            "mana"
+          ]
+        }
+      ]
     }
   ],
   "invalid": [
     {
       "name": "arbitrage_direct_rate_cycle",
       "rule": "Theorem 2: prod(rate / (1 - loss)) > 1",
-      "expectedStatus": "CYCLE_DETECTED",
+      "expectedStatus": "VALIDATION_FAILED",
       "lexicon": {
         "format": "ogmr-lexicon/0.9.0",
         "id": "bad.arbitrage_direct",
@@ -546,7 +601,7 @@
     {
       "name": "arbitrage_byproduct_loss_amplified_cycle",
       "rule": "Theorem 2: prod(rate)=0.54 < 1 naively, but prod(rate/(1-loss)) = (0.6/0.5)*(0.9/1.0) = 1.08 > 1",
-      "expectedStatus": "CYCLE_DETECTED",
+      "expectedStatus": "VALIDATION_FAILED",
       "lexicon": {
         "format": "ogmr-lexicon/0.9.0",
         "id": "bad.arbitrage_loss",

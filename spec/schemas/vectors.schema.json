@@ -13,13 +13,12 @@
       "enum": [
         "OK",
         "INVALID_ARGUMENT",
-        "OUT_OF_MEMORY",
-        "NOT_FOUND",
-        "ALREADY_EXISTS",
-        "CYCLE_DETECTED",
-        "INVALID_GRAPH",
         "INVALID_STATE",
-        "REENTRANT_CALL"
+        "VALIDATION_FAILED",
+        "ALREADY_EXISTS",
+        "REENTRANT_CALL",
+        "NOT_FOUND",
+        "OUT_OF_MEMORY"
       ]
     },
     "runState": {
@@ -134,22 +133,18 @@
     },
     "inEntryExpect": {
       "type": "object",
-      "required": ["instanceId", "nodeId", "measure", "topologyBandwidth"],
+      "required": ["measure", "topologyBandwidth"],
       "additionalProperties": false,
       "properties": {
-        "instanceId": { "type": "integer", "minimum": 0 },
-        "nodeId": { "type": "integer", "minimum": 1 },
         "measure": { "type": "string", "minLength": 1 },
         "topologyBandwidth": { "$ref": "#/$defs/nullablePosBandwidth" }
       }
     },
     "outNodeExpect": {
       "type": "object",
-      "required": ["instanceId", "nodeId", "measure", "concept", "clampedParams", "topologyBandwidth"],
+      "required": ["measure", "concept", "clampedParams", "topologyBandwidth"],
       "additionalProperties": false,
       "properties": {
-        "instanceId": { "type": "integer", "minimum": 0 },
-        "nodeId": { "type": "integer", "minimum": 1 },
         "measure": { "type": "string", "minLength": 1 },
         "concept": { "type": "string", "minLength": 1 },
         "clampedParams": {
@@ -247,15 +242,16 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "matchChannelId": { "description": "1-based open sequence index of the OgmrChannel within the Run.", "type": "integer", "minimum": 1 },
         "matchDirection": { "enum": ["IN", "OUT"] },
-        "matchInstanceId": { "type": "integer", "minimum": 0 },
-        "matchNodeId": { "type": "integer", "minimum": 0 },
+        "matchMeasure": { "type": "string", "minLength": 1 },
         "matchConcept": {
           "oneOf": [
             { "type": "string", "minLength": 1 },
             { "type": "null" }
           ]
         },
+        "matchParam0": { "type": "number" },
         "openEffectiveB": { "$ref": "#/$defs/nullableAdapterBandwidth" },
         "openLocus": { "type": "string" },
         "openClose": { "type": "boolean" },
@@ -276,7 +272,7 @@
         "op": { "enum": ["STEP", "WAKE", "CANCEL"] },
         "dTau": { "type": "number" },
         "channelSelector": {
-          "description": "Either explicit 1-based channelId integer or concept name of currently open OUT channel.",
+          "description": "Either explicit 1-based OgmrChannel open-sequence index (0 = NULL handle) or concept name of currently open OUT channel.",
           "oneOf": [
             { "type": "integer", "minimum": 0 },
             { "type": "string", "minLength": 1 }

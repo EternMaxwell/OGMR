@@ -1,5 +1,6 @@
 import OGMR.Field
 import OGMR.Channel
+import OGMR.SpecAttr
 
 /-!
   # OGMR.Continuity — Continuous Channel, Continuous World Adapter & LIF Semigroup Theorems (P1)
@@ -96,10 +97,14 @@ theorem theorem_skorokhod_substep_invariance (Q b dt₁ dt₂ : α)
 
 /-! ## 2. Open-System Refill-Then-Slice Skorokhod Queue Semigroup (ALL `Q₀, I, b ≥ 0`) -/
 
-/-- Exact open-system semigroup theorem for a continuously fed finite-bandwidth channel
-    (covering BOTH saturated `I ≥ b` AND draining `I < b` AND isolated `I = 0` simultaneously!):
-    Refilling by `I * dt` then slicing `min(·, b * dt)` across `dt₁ + dt₂` yields
-    IDENTICAL cumulative output `dq₁ + dq₂ = dq_T` and IDENTICAL final buffer `q₂ = q_T`! -/
+/-- For every continuously fed finite-bandwidth Skorokhod pipe (arbitrary initial buffer $Q_0 \ge 0$,
+constant inflow rate $I \ge 0$, finite bandwidth $b \ge 0$, covering both saturated $I \ge b$ and
+draining $I < b$ regimes), executing **Refill-Then-Slice** ($Q_{\text{in}} = Q + I \cdot \Delta\tau$,
+$\Delta q = \min(Q_{\text{in}}, b \cdot \Delta\tau)$, $q' = Q_{\text{in}} - \Delta q$) across any
+two-part subdivision $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$ yields the **exact** same cumulative
+emitted measure ($\Delta q_1 + \Delta q_2 = \Delta q_T$) and final buffer ($q_2 = q_T$) as a single
+step of duration $\Delta\tau_1 + \Delta\tau_2$. -/
+@[ogmr_spec coreDynamics 10 "Skorokhod Finite-Bandwidth Queue Semigroup"]
 theorem theorem_open_queue_semigroup_invariance (Q0 I b dt₁ dt₂ : α)
     (hQ0 : 𝟘 ≼ Q0) (_hI : 𝟘 ≼ I) (_hb : 𝟘 ≼ b) (h1 : 𝟘 ≼ dt₁) (h2 : 𝟘 ≼ dt₂) :
     let Q1in  := Q0 ⊞ (I ⊠ dt₁)
@@ -272,14 +277,16 @@ def coupledContinuousStep {W : Type} (adp : ContinuousWorldAdapter W α)
   let w' := adp.stepW dt c w
   (w', out, c)
 
-/-- Coupled Continuous System Theorem (Continuous World Adapter ⋈ Continuous Channel ⋈ P1 Core):
-    For ANY `ContinuousWorldAdapter`, ANY initial world `w₀` and buffer `Q₀ ≥ 0`,
-    ANY inflow rate `I ≥ 0`, ANY bandwidth `b ≥ 0`, ANY `w_flow ∈ [0, 1]`, and ANY `dt₁, dt₂ ≥ 0`:
-    1. Final World state after 2 substeps equals single-step World state (`w₂ = w_T`),
-    2. Final Channel buffer equals identically (`q₂ = q_T`),
-    3. Cumulative `FLOW`, `consumed`, per-target `MATCH`, and `REST` are IDENTICAL,
-    4. Every substep strictly obeys the P1 bandwidth cap `≤ b * dt`,
-    5. Exact open-system conservation holds: `FLOW + consumed + ∑MATCH + REST + q_T = Q₀ + I*(dt₁ + dt₂)`! -/
+/-- When an arbitrary continuous Target World $W$ evolves via a two-parameter semigroup flow
+$\text{step}_W(\Delta\tau_1 + \Delta\tau_2, c_1 + c_2, w) = \text{step}_W(\Delta\tau_2, c_2, \text{step}_W(\Delta\tau_1, c_1, w))$
+coupled to an open bandwidth-sealed channel with stationary consumption fraction $c_{\text{ratio}} \in [0, 1]$
+and arbitrary normalized match gains, splitting any interval $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$
+yields:
+
+1. Identical final world state ($w_2 = w_T$) and identical final channel buffer ($q_2 = q_T$);
+2. Identical cumulative `FLOW`, consumed measure, per-target `MATCH` vector, and `REST`;
+3. Strict per-substep bandwidth compliance ($\le b \cdot \Delta\tau_i$) and exact open-system conservation. -/
+@[ogmr_spec worldAdapter 40 "Coupled Continuous World Semigroup Invariance"]
 theorem theorem_coupled_continuous_system_invariance {W : Type}
     (adp : ContinuousWorldAdapter W α)
     (w0 : W) (Q0 I b w_flow dt₁ dt₂ : α)
@@ -341,9 +348,14 @@ theorem theorem_coupled_continuous_system_invariance {W : Type}
 
 /-! ## 5. Exact `O(dt)` Collision-Step Discretization Bound (Example 2A Convergence) -/
 
-/-- On a discrete collision CLOSE step (`closing = true`, `g = 1`), the discrepancy between
-    discrete-step explosion `P = r_slice + q_after` and continuous-limit explosion `q_after`
-    is strictly `0 ≤ P - q_after ≤ (1 - w_flow) * b * dt` (`O(dt) → 0` as `dt → 0`)! -/
+/-- When an open finite-bandwidth channel closes mid-flight upon an external collision event
+(`closing = true`, $g = 1$), the excess measure released into the collision pool $P = r_{\text{slice}} + q_{\text{after}}$
+above the instantaneous remaining buffer $q_{\text{after}}$ satisfies:
+
+$$0 \le P - q_{\text{after}} \le (1 - W_{\text{flow}}) \cdot b \cdot \Delta\tau$$
+
+guaranteeing $O(\Delta\tau) \to 0$ convergence to the continuous collision limit as $\Delta\tau \to 0$. -/
+@[ogmr_spec couplingThreeExit 50 "Collision-Close Discretization Convergence"]
 theorem theorem_collision_step_discretization_bound (Q b dt w_flow consumed : α)
     (_hQ : 𝟘 ≼ Q) (_hb : 𝟘 ≼ b) (_hdt : 𝟘 ≼ dt)
     (hw1 : w_flow ≼ 𝟙) (hc0 : 𝟘 ≼ consumed)
@@ -374,6 +386,19 @@ def lifNext (gamma I A alpha : α) : α :=
 def lifLeak (gamma I A dt alpha : α) : α :=
   (A ⊞ (I ⊠ dt)) ⊟ lifNext gamma I A alpha
 
+/-- Sub-threshold accumulator nodes with threshold $\Theta > 0$ and leak rate $\gamma \ge 0$ obey
+the continuous Leaky Integrate-and-Fire (LIF) differential equation:
+
+$$\frac{dA}{d\tau} = I - \gamma A, \qquad A(\Delta\tau) = \alpha(\gamma\Delta\tau)\,A(0) + \beta(\gamma\Delta\tau)\,I\,\Delta\tau$$
+
+where $\alpha(x) = e^{-x}$ and $\beta(x) = \frac{1 - \alpha(x)}{x}$ (with $\alpha(0) = \beta(0) = 1$).
+For any multiplicative decay factors $\alpha_1 \cdot \alpha_2 = \alpha_{1+2}$, the state update and
+integrated leak satisfy exact semigroup invariance across $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$.
+In `EXACT_SUBSTEP` mode, whenever continuous inflow causes $A(\tau)$ to cross $\Theta$ intra-step at
+$\tau_0 \in [0, \Delta\tau]$, the engine splits the interval at $\tau_0$, emits the discrete pulse $\Theta$
+with exact remaining duration $\Delta\tau_{\text{rem}} = \Delta\tau - \tau_0$, and preserves exact
+conservation across both sub-intervals. -/
+@[ogmr_spec coreDynamics 30 "Continuous Leaky Integrate-and-Fire (LIF) Dynamics"]
 theorem theorem_lif_semigroup_invariance (gamma I A0 dt₁ dt₂ a1 a2 : α) (_hgamma : gamma ≠ 𝟘) :
     let A1 := lifNext gamma I A0 a1
     let A2 := lifNext gamma I A1 a2

@@ -1442,7 +1442,7 @@
         },
         {
           "matchDirection": "OUT",
-          "matchNodeId": 2,
+          "matchConcept": "ballistic",
           "openEffectiveB": 10,
           "callSequence": [
             {
@@ -1454,14 +1454,7 @@
                 }
               ],
               "close": true
-            }
-          ]
-        },
-        {
-          "matchDirection": "OUT",
-          "matchNodeId": 3,
-          "openEffectiveB": 10,
-          "callSequence": [
+            },
             {
               "consumeMode": "FULL_BUDGET",
               "matches": [
@@ -1548,7 +1541,7 @@
     },
     {
       "name": "ex2c_pierce_single_node_self_loop",
-      "doc": "Scenario 2C 1-node REST->self pierce fireball produces identical ledger and absorption to 2-stage DAG.",
+      "doc": "Scenario 2C 1-node REST->self pierce fireball uses the exact same graph-agnostic Adapter as 2-stage DAG and produces identical ledger and absorption.",
       "equivalenceGroup": "ex2_pierce",
       "lexiconId": "demo.ballistic",
       "pattern": {
@@ -1614,7 +1607,7 @@
         },
         {
           "matchDirection": "OUT",
-          "matchNodeId": 2,
+          "matchConcept": "ballistic",
           "openEffectiveB": 10,
           "callSequence": [
             {
@@ -2075,7 +2068,7 @@
     },
     {
       "name": "ex3_escrow_dormant_wake_fulfillment",
-      "doc": "Scenario 3 two-buyer escrow disambiguated by nodeId (1->60, 2->40), dormant at B_eff=0 across idle ticks, then settled via Stage-0 WakeChannel.",
+      "doc": "Scenario 3 two-buyer escrow bound on opened IN(gold) channelIds (1->60, 2->40), dormant at B_eff=0 across idle ticks, then settled via Stage-0 WakeChannel.",
       "lexiconId": "demo.escrow",
       "pattern": {
         "format": "ogmr-pattern/0.9.0",
@@ -2129,7 +2122,7 @@
       "adapterRules": [
         {
           "matchDirection": "IN",
-          "matchNodeId": 1,
+          "matchChannelId": 1,
           "openEffectiveB": null,
           "openLocus": "buyerA",
           "defaultStep": {
@@ -2140,7 +2133,7 @@
         },
         {
           "matchDirection": "IN",
-          "matchNodeId": 2,
+          "matchChannelId": 2,
           "openEffectiveB": null,
           "openLocus": "buyerB",
           "defaultStep": {
@@ -2283,7 +2276,7 @@
       "adapterRules": [
         {
           "matchDirection": "IN",
-          "matchNodeId": 1,
+          "matchChannelId": 1,
           "openEffectiveB": null,
           "openLocus": "buyerA",
           "defaultStep": {
@@ -2294,7 +2287,7 @@
         },
         {
           "matchDirection": "IN",
-          "matchNodeId": 2,
+          "matchChannelId": 2,
           "openEffectiveB": null,
           "openClose": true
         },
@@ -3254,7 +3247,7 @@
       "adapterRules": [
         {
           "matchDirection": "IN",
-          "matchNodeId": 1,
+          "matchMeasure": "spirit",
           "openEffectiveB": 10,
           "defaultStep": {
             "supplyMode": "FULL_BUDGET"
@@ -3262,7 +3255,7 @@
         },
         {
           "matchDirection": "IN",
-          "matchNodeId": 2,
+          "matchMeasure": "lifespan",
           "openEffectiveB": 0,
           "openClose": true
         },
@@ -3462,7 +3455,7 @@
       "adapterRules": [
         {
           "matchDirection": "IN",
-          "matchNodeId": 1,
+          "matchMeasure": "spirit",
           "openEffectiveB": 10,
           "openLocus": "spirit",
           "callSequence": [
@@ -3490,7 +3483,7 @@
         },
         {
           "matchDirection": "IN",
-          "matchNodeId": 2,
+          "matchMeasure": "lifespan",
           "openEffectiveB": 0.2,
           "openLocus": "lifespan",
           "callSequence": [
@@ -3790,8 +3783,8 @@
       }
     },
     {
-      "name": "composition_two_instance_provenance_and_source_tag",
-      "doc": "Executes a 2-instance OgmrComposition end-to-end with sourceTag = 42 and B=10 wire.",
+      "name": "composition_two_instance_flattening_and_source_tag",
+      "doc": "Executes a 2-instance OgmrComposition end-to-end with sourceTag = 42, B=10 wire, and graph-agnostic Adapter.",
       "lexiconId": "demo.laser",
       "composition": {
         "format": "ogmr-composition/0.9.0",
@@ -3850,8 +3843,7 @@
       "adapterRules": [
         {
           "matchDirection": "IN",
-          "matchInstanceId": 1,
-          "matchNodeId": 1,
+          "matchMeasure": "mana",
           "openEffectiveB": null,
           "defaultStep": {
             "supplyMode": "FIXED",
@@ -3861,8 +3853,7 @@
         },
         {
           "matchDirection": "OUT",
-          "matchInstanceId": 2,
-          "matchNodeId": 1,
+          "matchConcept": "fire_beam",
           "openEffectiveB": null,
           "defaultStep": {
             "consumeMode": "FULL_BUDGET"
@@ -4205,12 +4196,14 @@
         },
         {
           "matchDirection": "OUT",
-          "matchNodeId": 3,
+          "matchConcept": "fire_beam",
+          "matchParam0": 20,
           "openEffectiveB": -5
         },
         {
           "matchDirection": "OUT",
-          "matchNodeId": 4,
+          "matchConcept": "fire_beam",
+          "matchParam0": 15,
           "openEffectiveB": null,
           "defaultStep": {
             "consumeMode": "FIXED",
@@ -4418,6 +4411,280 @@
           ]
         },
         "seenSourceTag": 77
+      }
+    },
+    {
+      "name": "v090_b6_in_zero_bandwidth_immediate_close",
+      "doc": "v0.9.0 B6 (5a): Auto-IN openChannel returning B_eff == 0 closes immediately with BY_WORLD and transitions Run to FINISHED on Tick 1 (zero zombie ACTIVE).",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "concept": "fire_beam",
+            "params": [
+              15
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "weight": 1,
+            "bandwidth": 10
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": 0
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": null
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "mana": {
+            "inflow": 0,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 0
+        },
+        "opensByConcept": {
+          "fire_beam": 0
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD"
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "v090_b5_open_close_skips_concept_step",
+      "doc": "v0.9.0 B5: OUT(concept) closing during openChannel skips stepChannel (0 absorbed), routes Q=10 via REST to OUT(NONE), and closes with BY_WORLD.",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "measure": "mana"
+          },
+          {
+            "concept": "fire_beam",
+            "params": [
+              15
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "weight": 1,
+            "bandwidth": null
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 10,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": null,
+          "openClose": true,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 1
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "FINISHED",
+        "ledger": {
+          "mana": {
+            "inflow": 10,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 10
+          },
+          "fire": {
+            "inflow": 0,
+            "convIn": 10,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 10,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 0
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 1,
+        "closeReasons": [
+          "BY_WORLD",
+          "DEPLETED",
+          "BY_WORLD"
+        ],
+        "diagnostics": []
+      }
+    },
+    {
+      "name": "v090_b1_multi_tick_2stage_intbuf_substep_invariant",
+      "doc": "v0.9.0 B1 / M2: Multi-tick 2-stage IntBuf(6)->IntBuf(4) across 4 x 0.5s ticks equals exact single 2s tick (absorbed = 8, held = 2).",
+      "lexiconId": "demo.laser",
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "measure": "fire"
+          },
+          {
+            "measure": "fire"
+          },
+          {
+            "concept": "fire_beam",
+            "params": [
+              15
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "weight": 1,
+            "bandwidth": 6
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "weight": 1,
+            "bandwidth": 4
+          }
+        ]
+      },
+      "adapterRules": [
+        {
+          "matchDirection": "IN",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "supplyMode": "FIXED",
+            "fixedAmount": 10,
+            "close": true
+          }
+        },
+        {
+          "matchDirection": "OUT",
+          "matchConcept": "fire_beam",
+          "openEffectiveB": null,
+          "defaultStep": {
+            "consumeMode": "FULL_BUDGET"
+          }
+        }
+      ],
+      "schedule": [
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        },
+        {
+          "op": "STEP",
+          "dTau": 0.5
+        }
+      ],
+      "expected": {
+        "tolerance": 1e-9,
+        "runState": "ACTIVE",
+        "ledger": {
+          "mana": {
+            "inflow": 0,
+            "convIn": 0,
+            "absorbed": 0,
+            "held": 0,
+            "unhandled": 0,
+            "convOut": 0
+          },
+          "fire": {
+            "inflow": 10,
+            "convIn": 0,
+            "absorbed": 8,
+            "held": 2,
+            "unhandled": 0,
+            "convOut": 0
+          }
+        },
+        "absorbedByConcept": {
+          "fire_beam": 8
+        },
+        "opensByConcept": {
+          "fire_beam": 1
+        },
+        "unhandledOpens": 0,
+        "closeReasons": [
+          "BY_WORLD"
+        ],
+        "diagnostics": []
       }
     }
   ]
