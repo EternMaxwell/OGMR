@@ -1,4 +1,5 @@
 import OGMR.Field
+import OGMR.SpecAttr
 
 /-!
   # OGMR.Channel — Theorem 1 (v0.9.0, Option P1): Bandwidth-Sealed Unified 3-Exit Equation (`FLOW / MATCH / REST`)
@@ -43,9 +44,21 @@ structure ChannelStepOut (α : Type) where
   q_next     : α
   deriving Repr
 
-/-- The exact OGMR v0.9.0 (Option P1) Theorem 1 equation covering ALL B ∈ [0, ∞]:
-    - While OPEN (`closing = false`): `P = r_slice`, `q_next = q_after` (`q_after` is 100% sealed!).
-    - On CLOSE (`closing = true`, at most once per channel): `P = r_slice + q_after`, `q_next = 0`. -/
+/-- For any buffered measure $Q \ge 0$, time increment $\Delta\tau \ge 0$, static pre-split fraction
+$W_{\text{flow}} \in [0, 1]$, consumed amount $c \in [0, (1 - W_{\text{flow}})\Delta q]$,
+normalized match gains $g_k \ge 0$ ($\sum_k g_k \le 1$), effective bandwidth $B \in [0, +\infty]$,
+and close flag $\text{closing} \in \{\text{false}, \text{true}\}$, a single boundary channel step
+computes:
+
+$$\Delta q = \begin{cases} \min(Q, B \cdot \Delta\tau) & B < +\infty \\ Q & B = +\infty \end{cases}, \qquad q_{\text{after}} = Q - \Delta q$$
+$$\mu_{\text{flow}} = W_{\text{flow}} \cdot \Delta q, \qquad \text{budget} = (1 - W_{\text{flow}}) \cdot \Delta q, \qquad r_{\text{slice}} = \text{budget} - c$$
+$$P = \begin{cases} r_{\text{slice}} & \text{if } \neg\text{closing}\; (q_{\text{after}} \text{ remains sealed}) \\ r_{\text{slice}} + q_{\text{after}} & \text{if } \text{closing}\; (q_{\text{next}} = 0) \end{cases}$$
+$$\mu_{\text{match}, k} = g_k \cdot P, \qquad \mu_{\text{rest}} = \left(1 - \sum_k g_k\right) \cdot P, \qquad q_{\text{next}} = \begin{cases} q_{\text{after}} & \text{if } \neg\text{closing} \\ 0 & \text{if } \text{closing} \end{cases}$$
+
+While the channel remains open, the remaining buffer $q_{\text{after}}$ is unconditionally sealed
+from the Adapter and downstream exits; only on channel close is $q_{\text{after}}$ released into the
+exit pool $P$. -/
+@[ogmr_spec couplingThreeExit 10 "Unified 3-Exit Equation and Sealed-Buffer Law"]
 def channelStep (Q dt w_flow consumed : α) (gains : List α)
     (B : Bandwidth α) (closing : Bool) : ChannelStepOut α :=
   let dq := sliceQty Q dt B
@@ -60,7 +73,15 @@ def channelStep (Q dt w_flow consumed : α) (gains : List α)
   let q_next := if closing then 𝟘 else q_after
   { dq, q_after, mu_flow, budget, r_slice, mu_matches, mu_rest, q_next }
 
-/-- Theorem 1A (Exact Conservation for both open STEP and terminal CLOSE). -/
+/-- Every step of the unified 3-exit equation conserves buffered measure identically for both
+open steps and terminal close steps:
+
+$$\mu_{\text{flow}} + c + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$$
+
+Furthermore, any sub-Markovian unallocated weight on outgoing `MATCH` or `REST` edges
+($1 - W_{\text{match}}$ or $1 - W_{\text{rest}}$) routes directly to terminal unhandled dissipation
+without altering `FLOW` allocation or double-spending measure. -/
+@[ogmr_spec couplingThreeExit 20 "Exact Single-Step Conservation and Unconnected Routing"]
 theorem theorem1_conservation (Q dt w_flow consumed : α) (gains : List α)
     (B : Bandwidth α) (closing : Bool) :
     let out := channelStep Q dt w_flow consumed gains B closing
@@ -144,7 +165,14 @@ theorem theorem1_nonneg (Q dt w_flow consumed : α) (gains : List α)
     · simp only [Bool.false_eq_true, ↓reduceIte]; exact hqa0
     · simp only [↓reduceIte]; exact F.le_refl 𝟘
 
-/-- Theorem 1C (Exact B → ∞ Limit Equality). -/
+/-- Finite and infinite bandwidths form a single continuous family with no semantic chasm:
+whenever a finite bandwidth satisfies $b \cdot \Delta\tau \ge Q$, `channelStep` with finite
+bandwidth $b$ produces the **exact** same outputs as $B = +\infty$. For smaller finite bandwidths,
+the sliced quantity $\Delta q(b)$ is monotonically non-decreasing and Lipschitz continuous in $b$
+with $|\Delta q(b_2) - \Delta q(b_1)| \le |b_2 - b_1| \cdot \Delta\tau$. Moreover, unconditional
+open-step sealing of $q_{\text{after}}$ prevents threshold jump discontinuities at $b = Q / \Delta\tau$
+that would arise from conditional branching on $q_{\text{after}} = 0$. -/
+@[ogmr_spec couplingThreeExit 30 "Finite-to-Infinite Bandwidth Continuity and Lipschitz Stability"]
 theorem theorem1_exact_limit_at_large_B (Q dt w_flow consumed : α) (gains : List α)
     (b : α) (closing : Bool) (hbig : Q ≼ b ⊠ dt) :
     channelStep Q dt w_flow consumed gains (.finite b) closing =
@@ -427,14 +455,22 @@ def sanitizedChannelStep (Q dt rawWFlow rawConsumed : α) (rawGains : List α)
   let gs' := normalizeGains rawGains
   (channelStep Q dt' w' c' gs' B' closing, c')
 
-/-- Theorem 1G+ (True Unconditional Adversarial Bandwidth-Sealed Safety):
-    With ZERO preconditions on `rawWFlow`, `rawConsumed`, `rawGains`, `rawB`, or `dt`
-    (assuming only `0 ≤ Q`), every single output component is non-negative, exact conservation
-    holds, and when `closing = false` with `rawB = .finite b`, every component and their sum
-    are strictly bounded by `fclampNonneg b * fclampNonneg dt` with `q_next = q_after`! -/
+/-- Even when an arbitrary or misbehaving Adapter returns out-of-range bandwidths, negative or
+excessive consumption, or match gains whose sum exceeds $1$, Core sanitization (clamping $b \ge 0$,
+$\Delta\tau \ge 0$, $W_{\text{flow}} \in [0, 1]$, $c \in [0, \text{budget}]$, and proportionally
+normalizing match gains whenever $\sum_k \max(0, g_k) > 1$ while preserving pairwise ratios)
+unconditionally guarantees:
+
+1. Non-negativity of every output component ($\mu_{\text{flow}}, c', \mu_{\text{match}, k}, \mu_{\text{rest}}, q_{\text{next}} \ge 0$);
+2. Exact measure conservation ($\mu_{\text{flow}} + c' + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$);
+3. Strict open-step bandwidth cap: total measure emitted during an open step never exceeds
+   $\max(0, b) \cdot \max(0, \Delta\tau)$ and $q_{\text{next}} = q_{\text{after}}$. -/
+@[ogmr_spec couplingThreeExit 40 "Adversarial Safety and Proportional Gain Normalization"]
 theorem theorem1_adversarial_open_safety (Q dt rawWFlow rawConsumed b : α)
     (rawGains : List α) (hQ : 𝟘 ≼ Q) :
-    let (out, c') := sanitizedChannelStep Q dt rawWFlow rawConsumed rawGains (.finite b) false
+    let res := sanitizedChannelStep Q dt rawWFlow rawConsumed rawGains (.finite b) false
+    let out := res.1
+    let c' := res.2
     let cap := fclampNonneg b ⊠ fclampNonneg dt
     (𝟘 ≼ out.mu_flow) ∧ (𝟘 ≼ c') ∧ (∀ m ∈ out.mu_matches, 𝟘 ≼ m) ∧
     (𝟘 ≼ out.mu_rest) ∧ (𝟘 ≼ out.q_next) ∧

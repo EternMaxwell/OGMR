@@ -1,7 +1,7 @@
 {
   "format": "ogmr-vectors-graph/0.9.0",
   "version": "0.9.0",
-  "description": "Cross-language conformance vectors for OGMR 0.9.0 pure G=(V,E) Pattern & Composition validation, automatic IN/OUT inference, (instanceId,nodeId) provenance, unit-consistent T2 topologyBandwidth, and Perron-Frobenius zero-latency contractive cycle checks.",
+  "description": "Cross-language conformance vectors for OGMR 0.9.0 pure G=(V,E) Pattern & Composition validation, automatic IN/OUT inference, flattening transparency, unit-consistent T2 topologyBandwidth, and Perron-Frobenius zero-latency contractive cycle checks.",
   "lexicons": [
     {
       "format": "ogmr-lexicon/0.9.0",
@@ -170,8 +170,6 @@
       "expectedInEntries": [],
       "expectedOutNodes": [
         {
-          "instanceId": 0,
-          "nodeId": 1,
           "measure": "fire",
           "concept": "fire_beam",
           "clampedParams": [
@@ -201,24 +199,18 @@
       "target": "DIRECT_GRAPH",
       "expectedInEntries": [
         {
-          "instanceId": 0,
-          "nodeId": 1,
           "measure": "mana",
           "topologyBandwidth": 20
         }
       ],
       "expectedOutNodes": [
         {
-          "instanceId": 0,
-          "nodeId": 2,
           "measure": "ice",
           "concept": "chill_shock",
           "clampedParams": [],
           "topologyBandwidth": 12
         },
         {
-          "instanceId": 0,
-          "nodeId": 3,
           "measure": "ice",
           "concept": "frost_nova",
           "clampedParams": [],
@@ -266,16 +258,12 @@
       "target": "DIRECT_GRAPH",
       "expectedInEntries": [
         {
-          "instanceId": 0,
-          "nodeId": 1,
           "measure": "mana",
           "topologyBandwidth": null
         }
       ],
       "expectedOutNodes": [
         {
-          "instanceId": 0,
-          "nodeId": 2,
           "measure": "fire",
           "concept": "fire_beam",
           "clampedParams": [
@@ -321,16 +309,12 @@
       "target": "DIRECT_GRAPH",
       "expectedInEntries": [
         {
-          "instanceId": 0,
-          "nodeId": 1,
           "measure": "mana",
           "topologyBandwidth": null
         }
       ],
       "expectedOutNodes": [
         {
-          "instanceId": 0,
-          "nodeId": 4,
           "measure": "fire",
           "concept": "fire_beam",
           "clampedParams": [
@@ -390,21 +374,17 @@
       }
     },
     {
-      "name": "two_instance_modular_composition_provenance",
-      "doc": "Flattens two Pattern instances connected by B=10 wire, preserving (1,1) IN and (2,1) OUT provenance.",
+      "name": "two_instance_modular_composition_flattening",
+      "doc": "Flattens two Pattern instances connected by B=10 wire with zero authoring origin leakage.",
       "target": "COMPOSITION_GRAPH",
       "expectedInEntries": [
         {
-          "instanceId": 1,
-          "nodeId": 1,
           "measure": "mana",
           "topologyBandwidth": 10
         }
       ],
       "expectedOutNodes": [
         {
-          "instanceId": 2,
-          "nodeId": 1,
           "measure": "fire",
           "concept": "fire_beam",
           "clampedParams": [
@@ -464,6 +444,111 @@
           }
         ]
       }
+    },
+    {
+      "name": "transitive_router_splice_topology_bandwidth",
+      "doc": "v0.9.0 M1-c: Splicing a stateless .router between IN and fire_beam preserves transitive topoInBandwidth = 10 and topoOutBandwidth = 10.",
+      "target": "DIRECT_GRAPH",
+      "expectedInEntries": [
+        {
+          "measure": "mana",
+          "topologyBandwidth": 10
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "measure": "fire",
+          "concept": "fire_beam",
+          "clampedParams": [
+            15
+          ],
+          "topologyBandwidth": 10
+        }
+      ],
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.m1c_router_splice",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "mid_router",
+            "measure": "mana"
+          },
+          {
+            "label": "beam_out",
+            "concept": "fire_beam",
+            "params": [
+              15
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "weight": 1,
+            "bandwidth": 10
+          },
+          {
+            "from": 2,
+            "to": 3,
+            "weight": 1,
+            "bandwidth": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "lif_worldout_sugar_transitive_topology_bandwidth",
+      "doc": "v0.9.0 M1-e: Single-node Node(threshold=5, fire_beam) lowers to Lif ->(B=+inf) WorldOut with topoInBandwidth = 10 and impulsive topoOutBandwidth = null (+INFINITY).",
+      "target": "DIRECT_GRAPH",
+      "expectedInEntries": [
+        {
+          "measure": "mana",
+          "topologyBandwidth": 10
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "measure": "fire",
+          "concept": "fire_beam",
+          "clampedParams": [
+            15
+          ],
+          "topologyBandwidth": null
+        }
+      ],
+      "pattern": {
+        "format": "ogmr-pattern/0.9.0",
+        "id": "pat.m1e_lif_sugar",
+        "lexicon": "demo.laser",
+        "nodes": [
+          {
+            "label": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "label": "lif_beam",
+            "concept": "fire_beam",
+            "threshold": 5,
+            "params": [
+              15
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": 1,
+            "to": 2,
+            "weight": 1,
+            "bandwidth": 10
+          }
+        ]
+      }
     }
   ],
   "invalid": [
@@ -471,7 +556,7 @@
       "name": "direct_graph_zero_auto_in_rejected",
       "rule": "Rule 1: runnable Graph must have >= 1 auto-IN node",
       "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_GRAPH",
+      "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
         "format": "ogmr-pattern/0.9.0",
         "id": "pat.laser_sink",
@@ -561,7 +646,7 @@
       "name": "internal_node_uses_world_exit_kind",
       "rule": "Rule 2: concept == null outgoing edges must use exit == \"none\"",
       "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_GRAPH",
+      "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
         "format": "ogmr-pattern/0.9.0",
         "lexicon": "demo.frostfire",
@@ -586,7 +671,7 @@
       "name": "concept_node_uses_none_exit_kind",
       "rule": "Rule 2: concept != null outgoing edges must use FLOW / MATCH / REST",
       "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_GRAPH",
+      "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
         "format": "ogmr-pattern/0.9.0",
         "lexicon": "demo.frostfire",
@@ -618,7 +703,7 @@
       "name": "same_exit_weight_sum_exceeds_one",
       "rule": "Rule 2: outgoing weights per exitKind must sum to <= 1",
       "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_GRAPH",
+      "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
         "format": "ogmr-pattern/0.9.0",
         "lexicon": "demo.frostfire",
@@ -660,7 +745,7 @@
       "name": "unreachable_cross_measure_edge",
       "rule": "Rule 1: edge requires reachable APSP route from source measure to target measure",
       "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_GRAPH",
+      "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
         "format": "ogmr-pattern/0.9.0",
         "lexicon": "demo.ritual",
@@ -684,7 +769,7 @@
       "name": "non_contractive_zero_latency_router_cycle",
       "rule": "Rule 3: B=+INFINITY router cycle with loop gain 1.0 is rejected",
       "target": "DIRECT_GRAPH",
-      "expectedStatus": "CYCLE_DETECTED",
+      "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
         "format": "ogmr-pattern/0.9.0",
         "lexicon": "demo.frostfire",
@@ -721,7 +806,7 @@
       "name": "non_contractive_zero_latency_lif_self_loop",
       "rule": "Rule 3: B=+INFINITY .lif(Theta>0) cycle with loop gain 1.0 is rejected",
       "target": "DIRECT_GRAPH",
-      "expectedStatus": "CYCLE_DETECTED",
+      "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
         "format": "ogmr-pattern/0.9.0",
         "lexicon": "demo.frostfire",
@@ -751,7 +836,7 @@
       "name": "non_contractive_zero_latency_worldout_flow_cycle",
       "rule": "Rule 3: B=+INFINITY pre-split FLOW cycle with loop gain 1.0 is rejected",
       "target": "DIRECT_GRAPH",
-      "expectedStatus": "CYCLE_DETECTED",
+      "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
         "format": "ogmr-pattern/0.9.0",
         "lexicon": "demo.frostfire",

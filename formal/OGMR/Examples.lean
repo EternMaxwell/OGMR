@@ -5,6 +5,7 @@ import OGMR.Ledger
 import OGMR.Graph
 import OGMR.Adapter
 import OGMR.Engine
+import OGMR.SpecAttr
 
 /-!
   # OGMR.Examples — End-to-End Formal Verification of All 7 Real World Adapters + v0.9.0 Audit Regressions
@@ -138,6 +139,19 @@ def runDiscrete (sensorB : Bandwidth Rat) :=
   let vr0 := createRun clex graph ({} : MagicWorld) "caster"
   stepRun clex graph adp {} vr0 1
 
+/-- **Topology & Mechanics**: A three-measure magic lexicon (`mana`, `fire`, `ice`) with indirect
+conversion `fire → mana → ice` (via APSP) feeds a `mana` entry into a world sensor node whose
+`FLOW`, `MATCH`, and `REST` exits drive shock, fire-heat, and ice-nova downstream actions.
+
+**Verified Properties**:
+- Discrete execution at $B = +\infty$ produces **identically equal** world effects (`shock = 56`,
+  `heat = 14`, `nova = 3`, `unhandled = (21/2 mana, 3 fire, 1 ice)`) and `held = 0` as large
+  finite bandwidth $B = 10^6$;
+- Continuous execution ($B_{\text{in}} = 10$) maintains single persistent channels across ticks
+  without close/reopen churn;
+- Throttled continuous execution ($B_{\text{sensor}} = 4 < I = 10$) yields identical world state
+  and `held = 6` across $1\times 1.0$, $2\times 0.5$, $4\times 0.25$, and interleaved $\Delta\tau = 0$ schedules. -/
+@[ogmr_spec scenarios 10 "Scenario 1: Multi-Measure Conversion Diamond and Throttled Sensor"]
 theorem ex1_inf_equals_bigB_and_exact :
     let resInf := runDiscrete .infinite
     let resBig := runDiscrete (.finite 1000000)
@@ -154,9 +168,9 @@ theorem ex1_inf_equals_bigB_and_exact :
     (resInf.run.ledger mMana).convIn = 5 ∧
     (resInf.run.ledger mFire).convIn = 24 ∧
     (resInf.run.ledger mIce).convIn = 60 ∧
-    (resInf.run.ledger mMana).held = 0 ∧
-    (resInf.run.ledger mFire).held = 0 ∧
-    (resInf.run.ledger mIce).held = 0 := by
+    resInf.held mMana = 0 ∧
+    resInf.held mFire = 0 ∧
+    resInf.held mIce = 0 := by
   decide +kernel
 
 def runContinuous :=
@@ -175,7 +189,7 @@ theorem ex1_continuous_2a1_verified :
     res.world.unhandledMana = 1 := by
   decide +kernel
 
-def runThrottled (sched : List ((MagicWorld → MagicWorld) × List Nat × Rat)) :=
+def runThrottled (sched : List ((MagicWorld → MagicWorld) × List ChannelHandle × Rat)) :=
   let adp := magicAdapter (.finite 10) (.finite 4) .infinite false
   let vr0 := createRun clex graph ({} : MagicWorld) "caster"
   runSteps clex graph adp {} vr0 sched
@@ -194,9 +208,9 @@ theorem ex1_throttled_sensor_p1_substep_invariant :
     runThrottled_1x1.world.shockDmg = (56 : Rat) / 25 ∧
     runThrottled_1x1.world.heatDmg = (24 : Rat) / 25 ∧
     runThrottled_1x1.world.unhandledMana = (2 : Rat) / 5 ∧
-    (runThrottled_1x1.run.ledger mMana).held = 6 ∧
-    (runThrottled_2x05.run.ledger mMana).held = 6 ∧
-    (runThrottled_4x025.run.ledger mMana).held = 6 := by
+    runThrottled_1x1.held mMana = 6 ∧
+    runThrottled_2x05.held mMana = 6 ∧
+    runThrottled_4x025.held mMana = 6 := by
   decide +kernel
 
 def runThrottled_withZeroTick :=
@@ -208,7 +222,7 @@ theorem ex1_dt_zero_preserves_continuous_channels :
     runThrottled_withZeroTick.world.shockOpens = 1 ∧
     runThrottled_withZeroTick.world.heatOpens = 1 ∧
     runThrottled_withZeroTick.world.unhandledOpens = 2 ∧
-    (runThrottled_withZeroTick.run.ledger mMana).held = 6 := by
+    runThrottled_withZeroTick.held mMana = 6 := by
   decide +kernel
 
 end Ex1
@@ -229,7 +243,7 @@ def lex : Lexicon 1 3 where
   measureNames := fun _ => "fire"
   converts := []
   concepts := fun i => match i.val with
-    | 0 => { name := "ballistic", measure := some mFire, params := [{ lo := 1, hi := 100 }, { lo := 1, hi := 1000 }] }
+    | 0 => { name := "ballistic", measure := some mFire, params := [{ lo := some 1, hi := some 100 }, { lo := some 1, hi := some 1000 }] }
     | 1 => { name := "heal_aura", measure := some mFire }
     | _ => { name := "boom",      measure := some mFire }
 
@@ -403,6 +417,18 @@ def run2B_pierce :=
   let vr0 := createRun clex graph2B_pierce ({} : PhysicsWorld) initLoc
   runSteps clex graph2B_pierce adp {} vr0 [(id, [], 0), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2)]
 
+/-- **Topology & Mechanics**: A ballistic fireball projectile is modeled by a finite-bandwidth
+flight channel (`propel`) whose `FLOW` exit powers a continuous healing aura, `MATCH` exit routes
+impact energy to pierced enemies, and `REST` exit triggers residual detonation or self-loop continuation.
+
+**Verified Properties**:
+- **Bare projectile**: consumes `9` for propulsion, emits `4` sparks via persistent `OUT(NONE)`, and
+  releases `87` on wall impact (`9 + 4 + 87 = 100`, `status = FINISHED`);
+- **Multi-target pierce (explicit chain & 1-node self-loop)**: sustains `heal = 8`, `propel = 12`,
+  deals `36` to Enemy 1 and `44` to Enemy 2 (`8 + 12 + 36 + 44 = 100`);
+- **Max-range & partial threshold detonation**: respects the sealed-buffer law while in flight and
+  releases the full unspent pool cleanly upon channel close. -/
+@[ogmr_spec scenarios 20 "Scenario 2: Ballistic Projectile Carrier, Multi-Target Pierce, and Detonation"]
 theorem ex2b_piercing_verified :
     let res := run2B_pierce
     res.run.status = .finished ∧
@@ -492,11 +518,11 @@ def nBuyerA : Fin 5 := ⟨0, by omega⟩
 def nBuyerB : Fin 5 := ⟨1, by omega⟩
 
 /-- Two pure internal routers (`nBuyerA`, `nBuyerB`, `inDeg = 0`) automatically open 2 independent `gold` `IN` channels,
-    disambiguated cleanly by `openInfo.nodeId` (`surfaceNodeId nBuyerA` vs `surfaceNodeId nBuyerB`, ZERO `channelId` hardcoding!). -/
+    bound graph-agnostically by `EconomyWorld` popping participant deposit seats on `IN(gold)` open! -/
 def graph : FlowGraph 1 2 5 where
   nodes := fun i => match i.val with
-    | 0 => { measure := mGold, conceptId := none }                            -- nBuyerA (Auto IN #1, nodeId = 1)
-    | 1 => { measure := mGold, conceptId := none }                            -- nBuyerB (Auto IN #2, nodeId = 2)
+    | 0 => { measure := mGold, conceptId := none }                            -- nBuyerA (Auto IN #1)
+    | 1 => { measure := mGold, conceptId := none }                            -- nBuyerB (Auto IN #2)
     | 2 => { measure := mGold, threshold := 100, leak := 0, conceptId := none } -- N_Pool
     | 3 => { measure := mGold, conceptId := some cEscrow }                    -- N_Escrow (Auto OUT)
     | _ => { measure := mGold, conceptId := some cPay }                       -- N_Pay (Auto OUT)
@@ -519,15 +545,11 @@ structure EconomyWorld where
   paidC           : Rat := 0
   refundA         : Rat := 0
   refundB         : Rat := 0
-  buyerAChId      : Nat := 0
-  buyerBChId      : Nat := 0
-  escrowChId      : Nat := 0
+  escrowCh        : Option ChannelHandle := none
   escrowStepCalls : Nat := 0
   mergeCalls      : Nat := 0
-  depositA        : Rat := 0
-  depositB        : Rat := 0
-  closeA          : Bool := false
-  closeB          : Bool := false
+  pendingSeats    : List (EscrowLocus × Rat × Bool) := []
+  activeDeposits  : List (ChannelHandle × Rat × Bool) := []
   escrowAction    : Option EscrowAction := none
   deriving DecidableEq, Repr
 
@@ -540,24 +562,24 @@ def economyAdapter : Adapter 1 2 EconomyWorld EscrowLocus where
   openChannel := fun w info =>
     match info.direction, info.conceptId with
     | .inp, _ =>
-      if info.nodeId = surfaceNodeId nBuyerA then
-        ({ w with buyerAChId := info.channelId }, { effectiveB := .infinite, newLocus := some locA })
-      else if info.nodeId = surfaceNodeId nBuyerB then
-        ({ w with buyerBChId := info.channelId }, { effectiveB := .infinite, newLocus := some locB })
-      else (w, { effectiveB := .infinite })
+      match w.pendingSeats with
+      | (loc, dep, cls) :: rest =>
+        ({ w with pendingSeats := rest, activeDeposits := (info.channel, dep, cls) :: w.activeDeposits },
+         { effectiveB := .infinite, newLocus := some loc })
+      | [] => (w, { effectiveB := .infinite })
     | .out, some c =>
-      if c = cEscrow then ({ w with escrowChId := info.channelId }, { effectiveB := .finite 0 })
+      if c = cEscrow then ({ w with escrowCh := some info.channel }, { effectiveB := .finite 0 })
       else (w, { effectiveB := .infinite })
     | .out, none => (w, { effectiveB := .infinite })
   stepChannel := fun w info =>
     let bud := info.finiteBudget
     match info.direction, info.conceptId with
     | .inp, _ =>
-      if info.channelId = w.buyerAChId then
-        ({ w with depositA := 0 }, { amount := w.depositA, shouldClose := w.closeA })
-      else if info.channelId = w.buyerBChId then
-        ({ w with depositB := 0 }, { amount := w.depositB, shouldClose := w.closeB })
-      else (w, {})
+      match w.activeDeposits.find? (fun p => p.1 = info.channel) with
+      | some (_, dep, cls) =>
+        let rest := w.activeDeposits.filter (fun p => p.1 ≠ info.channel)
+        ({ w with activeDeposits := rest }, { amount := dep, shouldClose := cls })
+      | none => (w, {})
     | .out, some c =>
       if c = cEscrow then
         let w1 := { w with escrowStepCalls := w.escrowStepCalls + 1, escrowAction := none }
@@ -584,23 +606,34 @@ def economyAdapter : Adapter 1 2 EconomyWorld EscrowLocus where
     ({ w with mergeCalls := w.mergeCalls + 1 }, { shares := combined })
 
 def runFunded :=
-  let vr0 := createRun clex graph ({ depositA := 60, depositB := 40, closeA := true, closeB := true } : EconomyWorld) emptyLoc
+  let vr0 := createRun clex graph ({ pendingSeats := [(locA, 60, true), (locB, 40, true)] } : EconomyWorld) emptyLoc
   runSteps clex graph economyAdapter {} vr0 [(id, [], 0), (id, [], 1)]
 
 def runDeal :=
   let vr1 := runFunded
-  let eid := vr1.world.escrowChId
-  runSteps clex graph economyAdapter {} vr1 [(fun w => { w with escrowAction := some .deal }, [eid], 0)]
+  let wakes := match vr1.world.escrowCh with | some ch => [ch] | none => []
+  runSteps clex graph economyAdapter {} vr1 [(fun w => { w with escrowAction := some .deal }, wakes, 0)]
 
 def runCancel :=
   let vr1 := runFunded
-  let eid := vr1.world.escrowChId
-  runSteps clex graph economyAdapter {} vr1 [(fun w => { w with escrowAction := some .cancel }, [eid], 0)]
+  let wakes := match vr1.world.escrowCh with | some ch => [ch] | none => []
+  runSteps clex graph economyAdapter {} vr1 [(fun w => { w with escrowAction := some .cancel }, wakes, 0)]
 
 def runCrowdfundFail :=
-  let vr0 := createRun clex graph ({ depositA := 60, depositB := 0, closeA := true, closeB := true } : EconomyWorld) emptyLoc
+  let vr0 := createRun clex graph ({ pendingSeats := [(locA, 60, true), (locB, 0, true)] } : EconomyWorld) emptyLoc
   runSteps clex graph economyAdapter {} vr0 [(id, [], 0)]
 
+/-- **Topology & Mechanics**: Two independent depositor `IN` entries merge into a shared thresholded
+escrow pool ($\Theta = 100$) feeding an `escrow` action node with effective bandwidth $B_{\text{eff}} = 0$
+(dormant hold). Because $B_{\text{eff}} = 0$, the channel executes **zero** `stepChannel` ticks while
+waiting and wakes strictly via a payload-free `ogmrChannelWake` signal.
+
+**Verified Properties**:
+- Merged loci carry both depositors' weights in a single `mergeLoci` call (`mergeCalls = 1`, `escrowStepCalls = 0` while waiting);
+- **Deal settled**: waking and matching transfers all `100` to Recipient C (`status = FINISHED`);
+- **Cancelled deal**: waking and closing returns `(60, 40)` proportionally to Depositors A and B;
+- **Underfunded failure**: closing entries below $\Theta$ flushes the unreachable `60` dead-state balance back to Depositor A. -/
+@[ogmr_spec scenarios 30 "Scenario 3: Dormant Escrow (B_eff = 0) and Payload-Free Channel Wake"]
 theorem ex3_all_three_scenarios_verified :
     runFunded.world.mergeCalls = 1 ∧
     runFunded.world.escrowStepCalls = 0 ∧
@@ -672,12 +705,25 @@ def laserAdapter (inB : Bandwidth Rat := .finite 15) : Adapter 1 1 LaserWorld St
 def runEx4_t4 :=
   let vr0 := createRun clex graph ({} : LaserWorld) "caster"
   runSteps clex graph (laserAdapter (.finite 15)) {} vr0
-    [(id, [], 1), (id, [], 1), (id, [], 1), (fun w => { w with silenced := true }, [1], 1)]
+    [(id, [], 1), (id, [], 1), (id, [], 1), (fun w => { w with silenced := true }, [mkCh 1 1], 1)]
 
 def runEx4_t7 :=
   runSteps clex graph (laserAdapter (.finite 15)) {} runEx4_t4 [(id, [], 1), (id, [], 1), (id, [], 1)]
 
-theorem ex4_amplification_s1_keepalive_verified :
+/-- **Topology & Mechanics**: A minimal 2-node graph (`N_Charge` with $\Theta = 30, \gamma = 0.1$
+connected via a finite-bandwidth internal pipe $B = 10$ to `N_Laser`) demonstrates automatic
+boundary deduction, transitive `topologyBandwidth`, stream persistence, and intra-step timing.
+
+**Verified Properties**:
+- Core derives `topologyBandwidth = 10` for both entry `IN` and `N_Laser`, while the Adapter
+  authoritatively sets $B_{\text{in}} = 15$;
+- Silencing the caster at Tick 4 closes `IN` while keeping the Run `ACTIVE` until the internal pipe
+  fully drains all `30` units (`laserOpens = 1`, zero channel thrash across empty/refill boundaries);
+- In `EXACT_SUBSTEP` mode, intra-step threshold crossing at $\tau_0 \in (0, 1)$ propagates exact
+  `remDt = 1 - τ₀` downstream (`0 < emitted < 10`), contrasting with `FIXED` mode (`emitted = 10`),
+  while preserving exact ledger balance. -/
+@[ogmr_spec scenarios 40 "Scenario 4: Charge-and-Beam LIF Laser (FIXED vs EXACT_SUBSTEP)"]
+theorem ex4_charge_laser_keepalive_verified :
     runEx4_t7.world.seenInTopoB = some (.finite 10) ∧
     runEx4_t7.world.seenLaserTopoB = some (.finite 10) ∧
     runEx4_t4.run.inChannels.head?.map (fun c => (c.effB, c.closed)) = some (.finite 15, true) ∧
@@ -708,7 +754,7 @@ theorem bug5_intbuf_boundary_empty_refill_zero_thrash :
     runEx4_boundaryDrainRefill.world.laserOpens = 1 ∧
     runEx4_boundaryDrainRefill.world.laserEmitted = 50 ∧
     (runEx4_boundaryDrainRefill.run.ledger mFire).inflow = 70 ∧
-    (runEx4_boundaryDrainRefill.run.ledger mFire).held = 20 := by
+    runEx4_boundaryDrainRefill.held mFire = 20 := by
   decide +kernel
 
 def runEx4_fixed_t3 :=
@@ -730,7 +776,7 @@ theorem ex4_n2_substep_fires_early_and_conserves :
      runEx4_substep_t3.world.laserEmitted < 10 ∧
      runEx4_fixed_t3.world.laserEmitted = 10 ∧
      (runEx4_substep_t3.run.ledger mFire).inflow = 45) ∧
-    LedgerBalanced (runEx4_substep_t3.run.ledger mFire) :=
+    LedgerBalanced (runEx4_substep_t3.run.ledger mFire) (runEx4_substep_t3.held mFire) :=
   ⟨by decide +kernel, runEx4_substep_t3.inv.1 mFire⟩
 
 end Ex4
@@ -784,17 +830,27 @@ def echoAdapter : Adapter 1 1 EchoWorld String where
 
 def runEx5 :=
   let vr0 := createRun clex graph ({} : EchoWorld) "echo"
-  let sched : List ((EchoWorld → EchoWorld) × List Nat × Rat) :=
+  let sched : List ((EchoWorld → EchoWorld) × List ChannelHandle × Rat) :=
     [(id, [], 0)] ++ List.replicate 10 (id, [], (1:Rat)/2)
   runSteps clex graph echoAdapter {} vr0 sched
 
+/-- **Topology & Mechanics**: A contractive feedback loop routes an action node's `REST` exit back
+through an internal finite-bandwidth pipe into a thresholded accumulator ($\Theta = 5$), creating a
+train of decaying echoes from an initial `100` mana pulse.
+
+**Verified Properties**:
+- Emits deterministic pulses `[50, 5, 5, 5, 5, 5, 5, 5, 5, 5]` (`absorbed = 95`);
+- Once the remaining sub-threshold energy (`5` units, below $\Theta$ after final pulse) can no longer
+  fire and no upstream source remains live, Stage 3 flushes the dead-state remainder (`unhandled = 5`,
+  `held = 0`) and terminates cleanly (`status = FINISHED`). -/
+@[ogmr_spec scenarios 50 "Scenario 5: Contractive Feedback Echo Loop and Dead-State Flush"]
 theorem ex5_echo_feedback_verified :
     runEx5.run.status = .finished ∧
     runEx5.world.pulses = [50, 5, 5, 5, 5, 5, 5, 5, 5, 5] ∧
     runEx5.world.flushed = 5 ∧
     (runEx5.run.ledger mMana).absorbed = 95 ∧
     (runEx5.run.ledger mMana).unhandled = 5 ∧
-    (runEx5.run.ledger mMana).held = 0 := by
+    runEx5.held mMana = 0 := by
   decide +kernel
 
 end Ex5
@@ -832,7 +888,7 @@ theorem graph_valid : validateGraph clex graph = true := by decide +kernel
 
 structure ShieldWorld where
   shieldActive   : Bool := false
-  shieldChId     : Nat := 0
+  shieldCh       : Option ChannelHandle := none
   upkeepPaid     : Rat := 0
   bossRecoilDmg  : Rat := 0
   closeReasons   : List CloseReason := []
@@ -845,7 +901,7 @@ def shieldAdapter : Adapter 1 2 ShieldWorld String where
     | .inp, _ => (w, { effectiveB := .infinite })
     | .out, some c =>
       if c = cShield then
-        ({ w with shieldActive := true, shieldChId := info.channelId }, { effectiveB := .finite 10 })
+        ({ w with shieldActive := true, shieldCh := some info.channel }, { effectiveB := .finite 10 })
       else (w, { effectiveB := .infinite })
     | .out, none => (w, { effectiveB := .infinite })
   stepChannel := fun w info =>
@@ -876,16 +932,28 @@ def runEx6_naturalExpiry :=
   runSteps clex graph shieldAdapter {} runEx6_t2 [(id, [], 1), (id, [], 1), (id, [], 1)]
 
 def runEx6_shattered :=
-  let sid := runEx6_t2.world.shieldChId
-  runSteps clex graph shieldAdapter {} runEx6_t2 [(fun w => { w with shattered := true }, [sid], 0)]
+  let wakes := match runEx6_t2.world.shieldCh with | some ch => [ch] | none => []
+  runSteps clex graph shieldAdapter {} runEx6_t2 [(fun w => { w with shattered := true }, wakes, 0)]
 
 def runEx6_shattered_dt1 :=
-  let sid := runEx6_t2.world.shieldChId
-  runSteps clex graph shieldAdapter {} runEx6_t2 [(fun w => { w with shattered := true }, [sid], 1)]
+  let wakes := match runEx6_t2.world.shieldCh with | some ch => [ch] | none => []
+  runSteps clex graph shieldAdapter {} runEx6_t2 [(fun w => { w with shattered := true }, wakes, 1)]
 
 def runEx6_cancelled :=
   cancelRun clex graph shieldAdapter runEx6_t2
 
+/-- **Topology & Mechanics**: A reversible magical barrier (`shield`) consumes continuous upkeep
+(`10/s`) from a `50` mana pool while active, with a `REST` exit connected to a recoil shock node.
+
+**Verified Properties**:
+- **Natural expiry**: pays `50` total upkeep, closes with `DEPLETED`, reverts `shieldActive = false`,
+  and deals `0` recoil damage;
+- **External shatter via `ogmrChannelWake`**: waking at $t = 2$ (both at $\Delta\tau = 0$ and
+  $\Delta\tau = 1$) pays `20` upkeep, closes with `BY_WORLD`, reverts `shieldActive = false`, and
+  routes the sealed `30` remainder into `bossRecoilDmg = 30`;
+- **Explicit `ogmrRunCancel`**: immediately closes with `CANCELLED`, reverts `shieldActive = false`,
+  and triggers `0` recoil (zero `stepChannel` calls, zero downstream cascades). -/
+@[ogmr_spec scenarios 60 "Scenario 6: Reversible Upkeep Shield, Shatter Recoil, and Cancellation Rollback"]
 theorem ex6_reversible_modulation_verified :
     runEx6_t2.world.shieldActive = true ∧
     runEx6_t2.world.upkeepPaid = 20 ∧
@@ -1084,9 +1152,16 @@ def runStaggerOutsideWindow :=
   runSteps clex graph staggerRitualAdapter {} vr0
     [(id, [], 5), (fun w => { w with fireLife := true }, [], 1)]
 
-/-- Coincidence window verification (`ex7_coincidence_summon_verified`):
-    Staggered arrival within the coincidence window (`Δt = 1/2 s`, where `50 * α(1/4) ≥ 40`) fires `summon`
-    with merged provenance `["spirit", "lifespan"]`, whereas a wide gap (`Δt = 5 s`) leaks below threshold! -/
+/-- **Topology & Mechanics**: Two distinct measure sources (`spirit` and `lifespan`) convert into a
+shared leaky coincidence gate ($\Theta = 90, \gamma = 0.5$) feeding a `summon` action node.
+
+**Verified Properties**:
+- **Anti-spam resistance**: feeding only `spirit` repeatedly cannot reach $\Theta$ because its
+  steady-state limit $I / \gamma$ remains strictly below $\Theta$ (`summonCount = 0`);
+- **Dual-stream coincidence window**: staggered arrival within the temporal window ($\Delta t = 0.5\text{ s}$)
+  crosses $\Theta$ and fires `summon` (`energy = 90`, merged provenance `["spirit", "lifespan"]`),
+  whereas arrival outside the window ($\Delta t = 5\text{ s}$) leaks below threshold (`summonCount = 0`). -/
+@[ogmr_spec scenarios 70 "Scenario 7: Coincidence Gate, Anti-Spam Leak, and Dual-Stream Activation"]
 theorem ex7_coincidence_summon_verified :
     runStaggerWithinWindow.world.summonCount = 1 ∧
     runStaggerWithinWindow.world.summonEnergy = 90 ∧
@@ -1232,7 +1307,7 @@ theorem contractive_zero_cycle_terminates_in_one_step :
     let vr1 := stepRun clex1 contractiveZeroCycle pulse100Adapter {} vr0 0
     vr1.run.status = .finished ∧
     vr1.world = 100 ∧
-    (vr1.run.ledger mA).held = 0 ∧
+    vr1.held mA = 0 ∧
     (vr1.run.ledger mA).unhandled = 100 := by
   decide +kernel
 
@@ -1250,20 +1325,21 @@ def pipeMergeGraph : FlowGraph 1 1 4 where
   ]
 
 structure PipeWorld where
-  emitted    : Rat := 0
-  unhandled  : Rat := 0
-  seenTags   : List String := []
-  mergeCalls : Nat := 0
-  inSteps    : Nat := 0
+  emitted     : Rat := 0
+  unhandled   : Rat := 0
+  seenTags    : List String := []
+  pendingLoci : List (List String) := [["srcA"], ["srcB"]]
+  mergeCalls  : Nat := 0
+  inSteps     : Nat := 0
   deriving DecidableEq, Repr
 
 def pipeAdapter : Adapter 1 1 PipeWorld (List String) where
   openChannel := fun w info =>
     match info.direction with
     | .inp =>
-      if info.nodeId = 1 then (w, { effectiveB := .infinite, newLocus := some ["srcA"] })
-      else if info.nodeId = 2 then (w, { effectiveB := .infinite, newLocus := some ["srcB"] })
-      else (w, { effectiveB := .infinite })
+      match w.pendingLoci with
+      | tag :: rest => ({ w with pendingLoci := rest }, { effectiveB := .infinite, newLocus := some tag })
+      | [] => (w, { effectiveB := .infinite })
     | .out => (w, { effectiveB := .infinite })
   stepChannel := fun w info =>
     let bud := info.finiteBudget
@@ -1364,7 +1440,7 @@ def runWakeInfIn1 :=
   stepRun clex1 wakeInfInGraph wakeInfInAdapter {} vr0 0
 
 def runWakeInfIn2 :=
-  runSteps clex1 wakeInfInGraph wakeInfInAdapter {} runWakeInfIn1 [(id, [1], 1)]
+  runSteps clex1 wakeInfInGraph wakeInfInAdapter {} runWakeInfIn1 [(id, [mkCh 1 1], 1)]
 
 theorem bug3_wake_infinite_in_no_double_step_or_decay :
     runWakeInfIn1.world.inSteps = 1 ∧
@@ -1372,7 +1448,7 @@ theorem bug3_wake_infinite_in_no_double_step_or_decay :
     runWakeInfIn2.world.seenTags = ["woken_locus"] ∧
     (runWakeInfIn2.run.ledger mA).inflow = 40 ∧
     -- Exact single β = 5/8 attenuation (`40 * 5/8 = 25` held, `15` leaked — ZERO double-step & ZERO `α * β` double-decay!):
-    (runWakeInfIn2.run.ledger mA).held = 25 ∧
+    runWakeInfIn2.held mA = 25 ∧
     runWakeInfIn2.world.unhandled = 15 := by
   decide +kernel
 
@@ -1393,26 +1469,23 @@ theorem bug4_topoOutBandwidth_unit_conversion_verified :
     topoOutBandwidth Ex7.clex convertedTopoGraph ⟨2, by omega⟩ = .finite 10 := by
   decide +kernel
 
-/-- BUG-6 Regression: `IntBuf(B=4) + DirectIn(B=2) → OutCh(B_eff=6)` exact Stage-2 Refill-Then-Slice
+/-- BUG-6 Regression: `IntBuf(B=4) + DirectIn(2/s) → OutCh(B_eff=6)` exact Stage-2 Refill-Then-Slice
     substep invariance (`1 × 1s == 2 × 0.5s == 4 × 0.25s`, `emitted = 6, held = 6`)! -/
-def intBufToFiniteOutGraph : FlowGraph 1 1 4 where
+def intBufToFiniteOutGraph : FlowGraph 1 1 3 where
   nodes := fun i => match i.val with
-    | 0 => { measure := mA, conceptId := none }      -- Direct IN #1 (nodeId = 1)
-    | 1 => { measure := mA, conceptId := none }      -- Buffered IN #2 (nodeId = 2)
-    | 2 => { measure := mA, conceptId := none }      -- Intermediate router before IntBuf(B=4)
+    | 0 => { measure := mA, conceptId := none }      -- Single IN router (B_eff = 12: 2/s direct + 10/s into IntBuf)
+    | 1 => { measure := mA, conceptId := none }      -- Intermediate router before IntBuf(B=4)
     | _ => { measure := mA, conceptId := some cOut } -- Finite OutCh (B_eff = 6)
   edges := [
-    { fromNode := ⟨0, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .infinite },
-    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite },
-    { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .finite 4 }
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1:Rat)/6, bandwidth := .infinite },
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := (5:Rat)/6, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .finite 4 }
   ]
 
 def intBufFiniteOutAdapter : Adapter 1 1 PipeWorld String where
   openChannel := fun w info =>
     match info.direction, info.conceptId with
-    | .inp, _ =>
-      if info.nodeId = 1 then (w, { effectiveB := .finite 2 })
-      else (w, { effectiveB := .finite 10 })
+    | .inp, _ => (w, { effectiveB := .finite 12 })
     | .out, some _ => (w, { effectiveB := .finite 6 })
     | .out, none => (w, { effectiveB := .infinite })
   stepChannel := fun w info =>
@@ -1424,7 +1497,7 @@ def intBufFiniteOutAdapter : Adapter 1 1 PipeWorld String where
   closeChannel := fun w _ => w
   mergeLoci := fun w _ => (w, "s")
 
-def runBug6 (sched : List ((PipeWorld → PipeWorld) × List Nat × Rat)) :=
+def runBug6 (sched : List ((PipeWorld → PipeWorld) × List ChannelHandle × Rat)) :=
   let vr0 := createRun clex1 intBufToFiniteOutGraph ({} : PipeWorld) "s"
   runSteps clex1 intBufToFiniteOutGraph intBufFiniteOutAdapter {} vr0 sched
 
@@ -1433,9 +1506,9 @@ theorem bug6_intbuf_to_finite_out_substep_invariant :
     let r2 := runBug6 [(id, [], (1:Rat)/2), (id, [], (1:Rat)/2)]
     let r4 := runBug6 [(id, [], (1:Rat)/4), (id, [], (1:Rat)/4), (id, [], (1:Rat)/4), (id, [], (1:Rat)/4)]
     validateGraph clex1 intBufToFiniteOutGraph = true ∧
-    r1.world.emitted = 6 ∧ (r1.run.ledger mA).held = 6 ∧
-    r2.world.emitted = 6 ∧ (r2.run.ledger mA).held = 6 ∧
-    r4.world.emitted = 6 ∧ (r4.run.ledger mA).held = 6 := by
+    r1.world.emitted = 6 ∧ r1.held mA = 6 ∧
+    r2.world.emitted = 6 ∧ r2.held mA = 6 ∧
+    r4.world.emitted = 6 ∧ r4.held mA = 6 := by
   decide +kernel
 
 /-- N1+2A (separate Measure/Concept unique non-empty namespaces), Sealed `CompiledLexicon`,
@@ -1478,7 +1551,7 @@ def emptyConceptNameLex : Lexicon 1 1 where
 def badParamLex : Lexicon 1 1 where
   measureNames := fun _ => "energy"
   converts := []
-  concepts := fun _ => { name := "bad", measure := some mA, params := [{ lo := 10, hi := 5 }] }
+  concepts := fun _ => { name := "bad", measure := some mA, params := [{ lo := some 10, hi := some 5 }] }
 
 def wrongParamCountGraph : FlowGraph 1 1 2 where
   nodes := fun i => match i.val with
@@ -1527,7 +1600,7 @@ def contPipeAdapter : Adapter 1 1 PipeWorld (List String) where
   closeChannel := fun w _ => w
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => [])
 
-def runIntBufCont (sched : List ((PipeWorld → PipeWorld) × List Nat × Rat)) :=
+def runIntBufCont (sched : List ((PipeWorld → PipeWorld) × List ChannelHandle × Rat)) :=
   let vr0 := createRun clex1 intBufContGraph ({} : PipeWorld) ["in"]
   runSteps clex1 intBufContGraph contPipeAdapter {} vr0 sched
 
@@ -1536,11 +1609,11 @@ theorem intbuf_stage2_zero_lag_substep_invariant :
     let r2 := runIntBufCont [(id, [], (1:Rat)/2), (id, [], (1:Rat)/2)]
     let r4 := runIntBufCont [(id, [], (1:Rat)/4), (id, [], (1:Rat)/4), (id, [], (1:Rat)/4), (id, [], (1:Rat)/4)]
     validateGraph clex1 intBufContGraph = true ∧
-    topoInBandwidth intBufContGraph ⟨0, by omega⟩ = .finite 4 ∧
+    topoInBandwidth clex1 intBufContGraph ⟨0, by omega⟩ = .finite 4 ∧
     topoOutBandwidth clex1 intBufContGraph ⟨1, by omega⟩ = .finite 4 ∧
-    r1.world.emitted = 4 ∧ (r1.run.ledger mA).held = 6 ∧
-    r2.world.emitted = 4 ∧ (r2.run.ledger mA).held = 6 ∧
-    r4.world.emitted = 4 ∧ (r4.run.ledger mA).held = 6 := by
+    r1.world.emitted = 4 ∧ r1.held mA = 6 ∧
+    r2.world.emitted = 4 ∧ r2.held mA = 6 ∧
+    r4.world.emitted = 4 ∧ r4.held mA = 6 := by
   decide +kernel
 
 /-- Exact `dtActual = Q / B` & `dtClose = dt - dtActual` + BUG-7 `t.remDt` propagation! -/
@@ -1637,7 +1710,7 @@ theorem pade03_quantumEpsilon_finite_termination_verified :
     (defaultDecayModel.eval 2 100).1 ≤ (1 : Rat) / 1000000 ∧
     runDecayTerm.run.status = .finished ∧
     runDecayTerm.world.unhandled = 1 ∧
-    (runDecayTerm.run.ledger mA).held = 0 ∧
+    runDecayTerm.held mA = 0 ∧
     (runDecayTerm.run.ledger mA).unhandled = 1 := by
   decide +kernel
 
@@ -1705,21 +1778,18 @@ def twoPatternComp : Composition 1 1 where
   wires := [{ fromInstanceId := 1, fromNodeId := 2, toInstanceId := 2, toNodeId := 1, weight := 1, bandwidth := .infinite }]
 
 structure CompWorld where
-  seenInOrigin  : Option (Nat × Nat) := none
-  seenOutOrigin : Option (Nat × Nat) := none
-  seenSourceTag : Nat := 0
-  delivered     : Rat := 0
+  seenInTag  : Nat := 0
+  seenOutTag : Nat := 0
+  delivered  : Rat := 0
   deriving DecidableEq, Repr
 
 def compAdapter : Adapter 1 1 CompWorld String where
   openChannel := fun w info =>
     match info.direction, info.conceptId with
     | .inp, _ =>
-      ({ w with seenInOrigin := some (info.instanceId, info.nodeId), seenSourceTag := info.sourceTag },
-       { effectiveB := .infinite })
+      ({ w with seenInTag := info.sourceTag }, { effectiveB := .infinite })
     | .out, some _ =>
-      ({ w with seenOutOrigin := some (info.instanceId, info.nodeId) },
-       { effectiveB := .infinite })
+      ({ w with seenOutTag := info.sourceTag }, { effectiveB := .infinite })
     | .out, none => (w, { effectiveB := .infinite })
   stepChannel := fun w info =>
     match info.direction, info.conceptId with
@@ -1754,8 +1824,14 @@ theorem modularity_composition_and_diamond_import_verified :
     importErrOf (lexiconBuilderImport baseLexB { contextId := 2 }) = some .invalidArgument ∧
     validateModularPattern clex1 patUpstream = true ∧
     validateModularPattern clex1 patDownstream = true ∧
-    runCompResult = some ({ seenInOrigin := some (1, 1), seenOutOrigin := some (2, 2), seenSourceTag := 42, delivered := 80 }, .finished) := by
-  decide +kernel
+    compileComposition clex1 { instances := [{ nV := 2, pattern := patDownstream }], wires := [] } =
+      some (lowerGraph clex1 patDownstream.toFlowGraph) ∧
+    runCompResult = some ({ seenInTag := 42, seenOutTag := 42, delivered := 80 }, .finished) := by
+  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, ?_, by decide +kernel⟩
+  rw [compileComposition_singleton_eq]
+  have hv : validateGraph clex1 patDownstream.toFlowGraph = true := by decide +kernel
+  simp only [hv, ↓reduceIte]
+  rfl
 
 /-! ### 2. E1 Regression: Contractive Zero-Latency Cycles (`.router` & `.worldOut` `FLOW`) vs Acyclic DAG Tiny Slice -/
 
@@ -2003,14 +2079,14 @@ def diagTriggerAdapter : Adapter 1 1 (List DiagnosticCode) String where
 def runAll5Diags : List DiagnosticCode :=
   let vr0 := createRun clex1 acyclicDag3HopGraph ([] : List DiagnosticCode) "dg"
   let vr1 := runSteps clex1 acyclicDag3HopGraph diagTriggerAdapter { maxActivationsPerStep := 1 } vr0 [(id, [], 1)] -- `.suppliedClamped`, `.activationLimitHit`!
-  let vr2 := runSteps clex1 acyclicDag3HopGraph diagTriggerAdapter { maxActivationsPerStep := 10 } vr1 [(id, [], 1), (id, [2], 1)] -- `.bandwidthClamped`, `.consumedClamped`, `.matchGainClamped`!
+  let vr2 := runSteps clex1 acyclicDag3HopGraph diagTriggerAdapter { maxActivationsPerStep := 10 } vr1 [(id, [], 1), (id, [mkCh 1 2], 1)] -- `.bandwidthClamped`, `.consumedClamped`, `.matchGainClamped`!
   vr2.world
 
 theorem e3_e4_e5_e6_trickle_draining_remdt_diagnostics_and_sourcetag_verified :
-    (runTrickleOpen.run.ledger m0).held = (1 : Rat) / 3200000 ∧
-    (runTrickleOpen.run.ledger m0).held < (1 : Rat) / 1000000 ∧
+    runTrickleOpen.held m0 = (1 : Rat) / 3200000 ∧
+    runTrickleOpen.held m0 < (1 : Rat) / 1000000 ∧
     runTrickleThenClose.run.status = .finished ∧
-    (runTrickleThenClose.run.ledger m0).held = 0 ∧
+    runTrickleThenClose.held m0 = 0 ∧
     runDrainCont.run.status = .finished ∧
     runDrainCont.world.out1Dts = [(1 : Rat) / 2, (3 : Rat) / 4] ∧
     runDrainCont.world.out2Dts = [(1 : Rat) / 2, (1 : Rat) / 4] ∧
@@ -2042,22 +2118,22 @@ def apiErrOf {α : Type} (r : Except ApiStatus α) : Option ApiStatus :=
 theorem spec2_apsp_measure_id_tiebreak_and_spec3_terminal_invalid_state_verified :
     ((compileApsp apspTieEdgesAB ⟨0, by omega⟩ ⟨3, by omega⟩).map routeVertKey) = some [1, 3] ∧
     ((compileApsp apspTieEdgesBA ⟨0, by omega⟩ ⟨3, by omega⟩).map routeVertKey) = some [1, 3] ∧
-    -- Active Run checks:
+    -- Active Run checks (A1: `OgmrChannel` opaque handle!):
     (let vrAct := createRun clex2 drainContOutGraph ({} : DrainContWorld) "dc"
      apiErrOf (stepRunApi clex2 drainContOutGraph drainContAdapter {} vrAct (-1)) = some .invalidArgument ∧
-     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrAct 0) = some .invalidArgument ∧
-     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrAct 999) = some .notFound) ∧
+     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrAct none) = some .invalidArgument ∧
+     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrAct (some (mkCh 1 999))) = some .invalidState) ∧
     -- FINISHED Run checks (SPEC-3: Step, Cancel, Wake ALL fail with `OGMR_STATUS_INVALID_STATE`!):
     apiErrOf (stepRunApi clex2 drainContOutGraph drainContAdapter {} runDrainCont 1) = some .invalidState ∧
     apiErrOf (stepRunApi clex2 drainContOutGraph drainContAdapter {} runDrainCont 0) = some .invalidState ∧
     apiErrOf (cancelRunApi clex2 drainContOutGraph drainContAdapter runDrainCont) = some .invalidState ∧
-    apiErrOf (wakeChannelApi clex2 drainContOutGraph runDrainCont 1) = some .invalidState ∧
+    apiErrOf (wakeChannelApi clex2 drainContOutGraph runDrainCont (some (mkCh 1 1))) = some .invalidState ∧
     -- CANCELLED Run checks (SPEC-3: Step, Cancel, Wake ALL fail with `OGMR_STATUS_INVALID_STATE`!):
     (let vrCan := cancelRun clex2 drainContOutGraph drainContAdapter (createRun clex2 drainContOutGraph ({} : DrainContWorld) "dc")
      vrCan.run.status = .cancelled ∧
      apiErrOf (stepRunApi clex2 drainContOutGraph drainContAdapter {} vrCan 1) = some .invalidState ∧
      apiErrOf (cancelRunApi clex2 drainContOutGraph drainContAdapter vrCan) = some .invalidState ∧
-     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrCan 1) = some .invalidState) := by
+     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrCan (some (mkCh 1 1))) = some .invalidState) := by
   decide +kernel
 
 /-! ### 6. Stage-2 `IntBuf → .lif` `EXACT_SUBSTEP` Equivalence, Multi-Match `OUT(NONE)` Slot Isolation & Stateless `Step/Close` Params -/
@@ -2065,7 +2141,7 @@ theorem spec2_apsp_measure_id_tiebreak_and_spec3_terminal_invalid_state_verified
 def lexParam : Lexicon 1 1 where
   measureNames := fun _ => "energy"
   converts := []
-  concepts := fun _ => { name := "beam", measure := some m0, params := [{ lo := 10, hi := 25 }] }
+  concepts := fun _ => { name := "beam", measure := some m0, params := [{ lo := some 10, hi := some 25 }] }
 
 def clexParam : CompiledLexicon 1 1 := compileLexiconChecked lexParam
 
@@ -2140,14 +2216,14 @@ def multiMatchAdapter : Adapter 1 1 SubstepSlotWorld String where
     match info.direction, info.conceptId with
     | .inp, _ => (w, { effectiveB := .finite 10 })
     | .out, some _ => (w, { effectiveB := .finite 10 })
-    | .out, none => ({ w with unhOpenIds := w.unhOpenIds ++ [info.channelId] }, { effectiveB := .infinite })
+    | .out, none => ({ w with unhOpenIds := w.unhOpenIds ++ [info.channel.slotId] }, { effectiveB := .infinite })
   stepChannel := fun w info =>
     match info.direction, info.conceptId with
     | .inp, _ => (w, { amount := info.finiteBudget })
     | .out, some _ =>
       (w, { amount := 0, matchList := [{ hitLocus := "enemyA", gain := (2 : Rat) / 5 },
                                        { hitLocus := "enemyB", gain := (2 : Rat) / 5 }] })
-    | .out, none => ({ w with unhStepLog := w.unhStepLog ++ [(info.channelId, info.locus)] }, {})
+    | .out, none => ({ w with unhStepLog := w.unhStepLog ++ [(info.channel.slotId, info.locus)] }, {})
   closeChannel := fun w info =>
     match info.direction, info.conceptId with
     | .out, some _ => { w with seenCloseParam := info.params, seenCloseTag := info.sourceTag }
@@ -2174,6 +2250,308 @@ theorem audit_stage2_substep_unhandled_slot_and_step_params_verified :
     runMultiMatchSlot.world.unhOpenIds.Nodup ∧
     runMultiMatchSlot.world.unhStepLog.map Prod.snd = ["enemyA", "enemyB", "beam"] := by
   decide +kernel
+
+/-! ### 7. v0.9.0 Meta-Audit Regression Suite (`B1/B2/B4/B5/B6/B7` + `M1-a,c,d,e` + Unbounded `ParamRange`) -/
+
+/-- B1 / M2 Regression: multi-tick 2-stage `IntBuf(6) → IntBuf(4)` exact semigroup substep invariance
+    across 2s (`[2] == [1,1] == [1/2,1/2,1/2,1/2] == 8`) and 3s (`[3] == [1,1,1] == 10`)! -/
+theorem b1_multiTick_2stage_intbuf_substep_invariant :
+    (runPipe2Stage [2]).world.absorbed = 8 ∧
+    (runPipe2Stage [1, 1]).world.absorbed = 8 ∧
+    (runPipe2Stage [(1 : Rat) / 2, (1 : Rat) / 2, (1 : Rat) / 2, (1 : Rat) / 2]).world.absorbed = 8 ∧
+    (runPipe2Stage [3]).world.absorbed = 10 ∧
+    (runPipe2Stage [1, 1, 1]).world.absorbed = 10 := by
+  decide +kernel
+
+/-- B2 Regression: wired multi-target `AddMatch("enemyA", 0.3)` + `AddMatch("enemyB", 0.3)` opens
+    2 distinct downstream `OutCh`s (`StreamKey.matchSlot`) instead of merging into 1 channel! -/
+def wiredMultiMatchGraph : FlowGraph 1 2 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := some c1 }
+    | _ => { measure := m0, conceptId := some c2 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, exit := some .match_, weight := 1, bandwidth := .infinite }
+  ]
+
+structure WiredMatchWorld where
+  burnOpenLoci : List String := []
+  burnHits     : List (String × Rat) := []
+  deriving DecidableEq, Repr
+
+def wiredMatchAdapter : Adapter 1 2 WiredMatchWorld String where
+  openChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { effectiveB := .finite 10 })
+    | .out, some c =>
+      if c = c2 then ({ w with burnOpenLoci := w.burnOpenLoci ++ [info.locus] }, { effectiveB := .infinite })
+      else (w, { effectiveB := .finite 10 })
+    | .out, none => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := info.finiteBudget })
+    | .out, some c =>
+      if c = c1 then
+        (w, { amount := 0, matchList := [{ hitLocus := "enemyA", gain := (3 : Rat) / 10 },
+                                         { hitLocus := "enemyB", gain := (3 : Rat) / 10 }] })
+      else
+        ({ w with burnHits := w.burnHits ++ [(info.locus, info.finiteBudget)] }, { amount := info.finiteBudget })
+    | .out, none => (w, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "m" xs)
+
+def runWiredMultiMatch :=
+  let vr0 := createRun clex2 wiredMultiMatchGraph ({} : WiredMatchWorld) "beam"
+  stepRun clex2 wiredMultiMatchGraph wiredMatchAdapter {} vr0 1
+
+/-- M1-a Regression: 3-branch fan-in `(C, 3), (B, 4), (A, 6)` with an intermediate `.router`
+    merges in ONE `N`-ary `mergeLoci` call (`maxWeightLocus` picks `"A"`, NOT `"B"` from `3+4=7 > 6`)! -/
+def fanIn3Graph : FlowGraph 1 1 5 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none } -- IN A (6)
+    | 1 => { measure := m0, conceptId := none } -- IN B (4)
+    | 2 => { measure := m0, conceptId := none } -- IN C (3) → router 3
+    | 3 => { measure := m0, conceptId := none } -- intermediate router
+    | _ => { measure := m0, threshold := 10, conceptId := some c0 } -- target LIF + OutCh
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨4, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨4, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨3, by omega⟩, toNode := ⟨4, by omega⟩, weight := 1, bandwidth := .infinite }
+  ]
+
+structure FanIn3World where
+  openIdx     : Nat := 0
+  inSlots     : List (Nat × String × Rat) := []
+  mergeCalls  : Nat := 0
+  firedLocus  : String := ""
+  deriving DecidableEq, Repr
+
+def fanIn3Adapter : Adapter 1 1 FanIn3World String where
+  openChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ =>
+      -- Assign `(C,3), (B,4), (A,6)` across the 3 auto-IN entries
+      let (loc, amt) := match w.openIdx with
+        | 0 => ("C", (3 : Rat))
+        | 1 => ("B", (4 : Rat))
+        | _ => ("A", (6 : Rat))
+      ({ w with openIdx := w.openIdx + 1, inSlots := (info.channel.slotId, loc, amt) :: w.inSlots },
+       { effectiveB := .infinite, newLocus := some loc })
+    | .out, some _ => ({ w with firedLocus := info.locus }, { effectiveB := .infinite })
+    | .out, none => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ =>
+      match w.inSlots.find? (fun p => p.1 = info.channel.slotId) with
+      | some (_, _, amt) => (w, { amount := amt, shouldClose := true })
+      | none => (w, { amount := 0, shouldClose := true })
+    | .out, some _ => (w, { amount := info.finiteBudget })
+    | .out, none => (w, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => ({ w with mergeCalls := w.mergeCalls + 1 }, maxWeightLocus "none" xs)
+
+def runFanIn3 :=
+  let vr0 := createRun clex1 fanIn3Graph ({} : FanIn3World) "init"
+  stepRun clex1 fanIn3Graph fanIn3Adapter {} vr0 1
+
+/-- M1-c & M1-e Regression: transitive stateless `.router` `topologyBandwidth` & 1-node vs 2-node `.lif → .worldOut` `topoB`! -/
+def directTopoGraph : FlowGraph 1 1 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [{ fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .finite 10 }]
+
+def routerSplicedTopoGraph : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := none } -- spliced stateless router
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .finite 10 },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite }
+  ]
+
+def oneNodeLifOutGraph : FlowGraph 1 1 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, threshold := 5, conceptId := some c0 }
+  edges := [{ fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .finite 10 }]
+
+def twoNodeLifOutGraph : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, threshold := 5, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .finite 10 },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite }
+  ]
+
+/-- M1-d Regression: parallel edges `w = 0.5 + 0.5` vs `w = 1.0` produce identical exact `EXACT_SUBSTEP` crossing (`remDt = 2/5`)! -/
+def singleEdgeSubstepGraph : FlowGraph 1 1 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, threshold := 6, leak := 0, conceptId := some c0 }
+  edges := [{ fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite }]
+
+def parallelEdgeSubstepGraph : FlowGraph 1 1 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, threshold := 6, leak := 0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite },
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
+  ]
+
+/-- B7 Regression: `.lif` node with BOTH standing `α`-decay AND continuous inflow `β`-leak in the SAME tick
+    flushes its persistent `OUT(NONE)` channel in AT MOST ONE `stepChannel` callback (`unhStepCount = 1`)! -/
+def b7SingleStepLeakGraph : FlowGraph 1 1 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, threshold := 20, leak := 1, conceptId := some c0 }
+  edges := [{ fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite }]
+
+structure SubstepCheckWorld where
+  outDts       : List Rat := []
+  absorbed     : Rat := 0
+  unhStepCount : Nat := 0
+  unhBudgetSum : Rat := 0
+  deriving DecidableEq, Repr
+
+def substepCheckAdapter : Adapter 1 1 SubstepCheckWorld String where
+  openChannel := fun w info =>
+    match info.direction with
+    | .inp => (w, { effectiveB := .finite 10 })
+    | .out => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := info.finiteBudget })
+    | .out, some _ =>
+      ({ w with outDts := w.outDts ++ [info.dTau], absorbed := w.absorbed + info.finiteBudget },
+       { amount := info.finiteBudget })
+    | .out, none =>
+      ({ w with unhStepCount := w.unhStepCount + 1, unhBudgetSum := w.unhBudgetSum + info.finiteBudget }, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+
+def runSingleEdgeSubstep :=
+  let vr0 := createRun clex1 singleEdgeSubstepGraph ({} : SubstepCheckWorld) "p"
+  stepRun clex1 singleEdgeSubstepGraph substepCheckAdapter { stepMode := .exactSubstep } vr0 1
+
+def runParallelEdgeSubstep :=
+  let vr0 := createRun clex1 parallelEdgeSubstepGraph ({} : SubstepCheckWorld) "p"
+  stepRun clex1 parallelEdgeSubstepGraph substepCheckAdapter { stepMode := .exactSubstep } vr0 1
+
+def runB7SingleStepLeakTick2 :=
+  let vr0 := createRun clex1 b7SingleStepLeakGraph ({} : SubstepCheckWorld) "p"
+  let vr1 := stepRun clex1 b7SingleStepLeakGraph substepCheckAdapter {} vr0 1
+  -- Tick 2 has BOTH standing `nodeAcc > 0` `α`-decay AND new continuous inflow `β`-leak on the same `.lif` node!
+  stepRun clex1 b7SingleStepLeakGraph substepCheckAdapter {} { vr1 with world := { vr1.world with unhStepCount := 0 } } 1
+
+/-- B5 Regression: `openChannel` returning `shouldClose = true` immediately closes `OutCh #1` without
+    hijacking sibling discrete pulses! -/
+def openCloseSiblingGraph : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none } -- IN1
+    | 1 => { measure := m0, conceptId := none } -- IN2
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite }
+  ]
+
+structure OpenCloseWorld where
+  outOpens   : Nat := 0
+  outSteps   : Nat := 0
+  outCloses  : List CloseReason := []
+  absorbed   : Rat := 0
+  unhandled  : Rat := 0
+  deriving DecidableEq, Repr
+
+def openCloseSiblingAdapter : Adapter 1 1 OpenCloseWorld String where
+  openChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { effectiveB := .infinite })
+    | .out, some _ =>
+      let closeFirst := w.outOpens == 0
+      ({ w with outOpens := w.outOpens + 1 }, { effectiveB := .infinite, shouldClose := closeFirst })
+    | .out, none => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 10, shouldClose := true })
+    | .out, some _ => ({ w with outSteps := w.outSteps + 1, absorbed := w.absorbed + info.finiteBudget }, { amount := info.finiteBudget })
+    | .out, none => ({ w with unhandled := w.unhandled + info.finiteBudget }, {})
+  closeChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .out, some _ => { w with outCloses := w.outCloses ++ [info.reason] }
+    | _, _ => w
+  mergeLoci := fun w _ => (w, "oc")
+
+def runOpenCloseSibling :=
+  let vr0 := createRun clex1 openCloseSiblingGraph ({} : OpenCloseWorld) "oc"
+  stepRun clex1 openCloseSiblingGraph openCloseSiblingAdapter {} vr0 1
+
+/-- B6 (5a) Regression: `IN(B_eff = 0)` immediately closes with `.byWorld` and finishes on Tick 1! -/
+def zeroInAdapter : Adapter 1 1 (List CloseReason) String where
+  openChannel := fun rs info =>
+    match info.direction with
+    | .inp => (rs, { effectiveB := .finite 0 })
+    | .out => (rs, { effectiveB := .infinite })
+  stepChannel := fun rs _ => (rs, {})
+  closeChannel := fun rs info => rs ++ [info.reason]
+  mergeLoci := fun rs _ => (rs, "z")
+
+def runZeroIn :=
+  let vr0 := createRun clex1 directTopoGraph ([] : List CloseReason) "z"
+  stepRun clex1 directTopoGraph zeroInAdapter {} vr0 1
+
+/-- Unbounded `ParamRange` (`lo := none, hi := none`) & `lexiconFindMeasure / lexiconFindConcept`! -/
+def unboundedRangeLex : Lexicon 1 1 where
+  measureNames := fun _ => "mana"
+  converts := []
+  concepts := fun _ =>
+    { name := "open_op", measure := none
+    , params := [{ lo := none, hi := none }, { lo := some 0, hi := none }, { lo := none, hi := some 10 }] }
+
+theorem audit_v090_b2_b4_b5_b6_b7_and_m1_regressions_verified :
+    -- B2: wired multi-target `AddMatch` opens 2 separate downstream `OutCh`s
+    runWiredMultiMatch.world.burnOpenLoci = ["enemyA", "enemyB"] ∧
+    runWiredMultiMatch.world.burnHits = [("enemyA", 3), ("enemyB", 3)] ∧
+    -- M1-a: 3-branch fan-in `(C,3),(B,4),(A,6)` + intermediate `.router` merges in 1 `N`-ary call -> `"A"`!
+    runFanIn3.world.mergeCalls = 1 ∧
+    runFanIn3.world.firedLocus = "A" ∧
+    -- M1-c & M1-e: transitive `topologyBandwidth` invariance across router splice & 1-node vs 2-node `.lif → .worldOut`
+    ((lowerGraph clex1 directTopoGraph).inEntries.map (·.topoB) =
+     (lowerGraph clex1 routerSplicedTopoGraph).inEntries.map (·.topoB)) ∧
+    ((lowerGraph clex1 oneNodeLifOutGraph).nodes ⟨3, by omega⟩ =
+     (lowerGraph clex1 twoNodeLifOutGraph).nodes ⟨2, by omega⟩) ∧
+    -- M1-d & B7: parallel wire `w = 0.5 + 0.5 == w = 1.0` in `EXACT_SUBSTEP` (`remDt = 2/5`) AND single-step per-tick `OUT(NONE)`!
+    runSingleEdgeSubstep.world = runParallelEdgeSubstep.world ∧
+    runSingleEdgeSubstep.world.outDts = [(2 : Rat) / 5] ∧
+    runB7SingleStepLeakTick2.world.unhStepCount = 1 ∧
+    -- B5: immediate `openChannel` close on `OutCh #1` leaves `OutCh #2` un-hijacked (`absorbed = 10, unhandled = 10`)!
+    runOpenCloseSibling.world.outOpens = 2 ∧
+    runOpenCloseSibling.world.outSteps = 1 ∧
+    runOpenCloseSibling.world.absorbed = 10 ∧
+    runOpenCloseSibling.world.unhandled = 10 ∧
+    runOpenCloseSibling.world.outCloses = [.byWorld, .depleted] ∧
+    -- B6 (5a): `IN(B_eff = 0)` immediately closes with `.byWorld` & finishes (zero zombie ACTIVE run)!
+    runZeroIn.run.status = .finished ∧
+    runZeroIn.world = [.byWorld] ∧
+    -- Unbounded `ParamRange` compiles & clamps cleanly (`[-∞, +∞]`, `[0, +∞]`, `[-∞, 10]`)!
+    (compileLexicon unboundedRangeLex).isSome = true ∧
+    ParamRange.clamp { lo := none, hi := none } (-999) = -999 ∧
+    ParamRange.clamp { lo := some 0, hi := none } (-5) = 0 ∧
+    ParamRange.clamp { lo := none, hi := some 10 } 25 = 10 := by
+  have hSub1 : runSingleEdgeSubstep.world = { outDts := [(2 : Rat) / 5], absorbed := 6, unhStepCount := 0, unhBudgetSum := 0 } := by decide +kernel
+  have hSub2 : runParallelEdgeSubstep.world = { outDts := [(2 : Rat) / 5], absorbed := 6, unhStepCount := 0, unhBudgetSum := 0 } := by decide +kernel
+  exact ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+         by decide +kernel, by decide +kernel, hSub1.trans hSub2.symm, by decide +kernel,
+         by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+         by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+         by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 end AuditTests
 

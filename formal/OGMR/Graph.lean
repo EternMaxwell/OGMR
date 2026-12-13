@@ -1,5 +1,6 @@
 import OGMR.Channel
 import OGMR.Lexicon
+import OGMR.SpecAttr
 
 /-!
   # OGMR.Graph — Pure `G = (V, E)` Authoring Graph, Auto-Boundaries, B-Pure T2 `topoB` & Algebraic `CoreGraph` IR (v0.9.0)
@@ -33,9 +34,6 @@ inductive ExitKind where
 
 /-! ## 1. Pure `G = (V, E)` Surface Graph (`FlowGraph`) -/
 
-/-- 1-based surface node identifier matching C11 `OgmrNodeId` (`0 = OGMR_NODE_ID_NONE`). -/
-def surfaceNodeId {nV : Nat} (v : Fin nV) : Nat := v.val + 1
-
 structure NodeDef (nM nC : Nat) where
   measure   : Fin nM
   threshold : Rat := 0
@@ -53,10 +51,19 @@ structure EdgeDef (nV : Nat) where
   bandwidth : Bandwidth Rat := .infinite
   deriving DecidableEq, Repr
 
+/-- Surface flow graphs are pure directed multigraphs $G = (V, E)$ with zero explicit port
+declarations, zero sentinel `WORLD` edges, and zero boundary bandwidth fields.
+
+- Each node carries `(measure, threshold Θ ≥ 0, leak γ ≥ 0, conceptId?, params[])`.
+- Each internal channel `(fromNode, toNode, exit?, weight ∈ [0, 1], B ∈ (0, +∞])` connects two
+  internal nodes strictly within $V$ with strictly positive bandwidth $B > 0$.
+- **Exit Discipline**: nodes without a concept (`conceptId = none`) emit edges with `exit = none`;
+  nodes with a concept (`conceptId = some c`) partition outgoing edges across three disjoint exits:
+  `flow` (static pre-split), `match_` (contact/target coupling), and `rest` (residual complement). -/
+@[ogmr_spec coreGraph 10 "Pure G = (V, E) Graph Surface and Exit Discipline"]
 structure FlowGraph (nM nC nV : Nat) where
-  nodes   : Fin nV → NodeDef nM nC
-  edges   : List (EdgeDef nV)
-  origins : Fin nV → Nat × Nat := fun v => (0, surfaceNodeId v)
+  nodes : Fin nV → NodeDef nM nC
+  edges : List (EdgeDef nV)
 
 def isWorldActionNode {nM nC nV : Nat} (g : FlowGraph nM nC nV) (v : Fin nV) : Bool :=
   (g.nodes v).conceptId.isSome
@@ -87,12 +94,471 @@ def validInternalBandwidth (B : Bandwidth Rat) : Bool :=
 def clampParams (ranges : List ParamRange) (vals : List Rat) : List Rat :=
   match ranges, vals with
   | [], _ => []
-  | r :: rs, v :: vs =>
-    let clamped := if v < r.lo then r.lo else if v > r.hi then r.hi else v
-    clamped :: clampParams rs vs
-  | r :: rs, [] => r.lo :: clampParams rs []
+  | r :: rs, v :: vs => r.clamp v :: clampParams rs vs
+  | r :: rs, [] => r.clamp 0 :: clampParams rs []
 
-/-! ## 2. B-Pure T2 Topological Bottleneck Bandwidth (`topoInBandwidth` / `topoOutBandwidth`) -/
+/-! ## 2. Order-B Topology-Canonical `IN` Open Ordering (`topoSig` & `canonicalAutoInNodes`) -/
+
+def lexLeRat : List Rat → List Rat → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | x :: xs, y :: ys =>
+    if x < y then true
+    else if y < x then false
+    else lexLeRat xs ys
+
+theorem lexLeRat_refl (a : List Rat) : lexLeRat a a = true := by
+  induction a with
+  | nil => rfl
+  | cons x xs ih =>
+    have hnot : ¬ (x < x) := Rat.lt_irrefl
+    simp [lexLeRat, hnot, ih]
+
+theorem lexLeRat_total (a b : List Rat) : lexLeRat a b = true ∨ lexLeRat b a = true := by
+  induction a generalizing b with
+  | nil => exact Or.inl rfl
+  | cons x xs ih =>
+    cases b with
+    | nil => exact Or.inr rfl
+    | cons y ys =>
+      unfold lexLeRat
+      by_cases hxy : x < y
+      · simp [hxy]
+      · by_cases hyx : y < x
+        · simp [hxy, hyx]
+        · simp only [hxy, hyx, ↓reduceIte]
+          exact ih ys
+
+private theorem rat_lt_trans_local {a b c : Rat} (h1 : a < b) (h2 : b < c) : a < c := by
+  have hle : a ≤ c := Rat.le_trans (Rat.le_of_lt h1) (Rat.le_of_lt h2)
+  exact Rat.lt_iff_le_and_ne.mpr ⟨hle, fun heq => by
+    subst heq
+    exact Rat.ne_of_lt h1 (Rat.le_antisymm (Rat.le_of_lt h1) (Rat.le_of_lt h2))⟩
+
+theorem lexLeRat_antisymm (a b : List Rat)
+    (hab : lexLeRat a b = true) (hba : lexLeRat b a = true) : a = b := by
+  induction a generalizing b with
+  | nil =>
+    cases b with
+    | nil => rfl
+    | cons _ _ => cases hba
+  | cons x xs ih =>
+    cases b with
+    | nil => cases hab
+    | cons y ys =>
+      unfold lexLeRat at hab hba
+      by_cases hxy : x < y
+      · have hyx : ¬ (y < x) := fun h => Rat.lt_irrefl (rat_lt_trans_local hxy h)
+        simp [hxy, hyx] at hba
+      · by_cases hyx : y < x
+        · simp [hxy, hyx] at hab
+        · simp only [hxy, hyx, ↓reduceIte] at hab hba
+          have heq : x = y := Rat.le_antisymm (Rat.not_lt.mp hyx) (Rat.not_lt.mp hxy)
+          rw [heq, ih ys hab hba]
+
+theorem lexLeRat_trans (a b c : List Rat)
+    (hab : lexLeRat a b = true) (hbc : lexLeRat b c = true) : lexLeRat a c = true := by
+  induction a generalizing b c with
+  | nil => rfl
+  | cons x xs ih =>
+    cases b with
+    | nil => cases hab
+    | cons y ys =>
+      cases c with
+      | nil => cases hbc
+      | cons z zs =>
+        unfold lexLeRat at hab hbc ⊢
+        by_cases hxy : x < y
+        · simp only [hxy, ↓reduceIte] at hab
+          by_cases hyz : y < z
+          · have hxz : x < z := rat_lt_trans_local hxy hyz
+            simp [hxz]
+          · by_cases hzy : z < y
+            · simp [hyz, hzy] at hbc
+            · have hyzeq : y = z := Rat.le_antisymm (Rat.not_lt.mp hzy) (Rat.not_lt.mp hyz)
+              subst hyzeq
+              simp [hxy]
+        · by_cases hyx : y < x
+          · simp [hxy, hyx] at hab
+          · simp only [hxy, hyx, ↓reduceIte] at hab
+            have hxyeq : x = y := Rat.le_antisymm (Rat.not_lt.mp hyx) (Rat.not_lt.mp hxy)
+            subst hxyeq
+            by_cases hxz : x < z
+            · simp [hxz]
+            · by_cases hzx : z < x
+              · simp [hxz, hzx] at hbc
+              · simp only [hxz, hzx, ↓reduceIte] at hbc ⊢
+                exact ih ys zs hab hbc
+
+def insertLex (x : List Rat) : List (List Rat) → List (List Rat)
+  | [] => [x]
+  | y :: ys => if lexLeRat x y then x :: y :: ys else y :: insertLex x ys
+
+def sortLex : List (List Rat) → List (List Rat)
+  | [] => []
+  | x :: xs => insertLex x (sortLex xs)
+
+theorem insertLex_comm (x y : List Rat) (l : List (List Rat)) :
+    insertLex x (insertLex y l) = insertLex y (insertLex x l) := by
+  induction l with
+  | nil =>
+    simp only [insertLex]
+    cases hxy : lexLeRat x y with
+    | true =>
+      cases hyx : lexLeRat y x with
+      | true =>
+        have heq := lexLeRat_antisymm x y hxy hyx
+        subst heq; rfl
+      | false => rfl
+    | false =>
+      have hyx : lexLeRat y x = true := by
+        cases lexLeRat_total x y with
+        | inl h => rw [h] at hxy; cases hxy
+        | inr h => exact h
+      simp [hyx]
+  | cons z zs ih =>
+    simp only [insertLex]
+    cases hyz : lexLeRat y z with
+    | true =>
+      cases hxz : lexLeRat x z with
+      | true =>
+        simp only [↓reduceIte, insertLex]
+        cases hxy : lexLeRat x y with
+        | true =>
+          cases hyx : lexLeRat y x with
+          | true =>
+            have heq := lexLeRat_antisymm x y hxy hyx
+            subst heq; rfl
+          | false => simp [hyz]
+        | false =>
+          have hyx : lexLeRat y x = true := by
+            cases lexLeRat_total x y with
+            | inl h => rw [h] at hxy; cases hxy
+            | inr h => exact h
+          simp [hyx, hxz]
+      | false =>
+        have hxy : lexLeRat x y = false := by
+          cases h : lexLeRat x y
+          · rfl
+          · have := lexLeRat_trans x y z h hyz; rw [this] at hxz; cases hxz
+        simp [insertLex, hxy, hyz, hxz]
+    | false =>
+      cases hxz : lexLeRat x z with
+      | true =>
+        have hyx : lexLeRat y x = false := by
+          cases h : lexLeRat y x
+          · rfl
+          · have := lexLeRat_trans y x z h hxz; rw [this] at hyz; cases hyz
+        simp [insertLex, hyx, hyz, hxz]
+      | false =>
+        simp [insertLex, hyz, hxz, ih]
+
+theorem sortLex_perm_eq {l1 l2 : List (List Rat)} (hp : List.Perm l1 l2) :
+    sortLex l1 = sortLex l2 := by
+  induction hp with
+  | nil => rfl
+  | cons x _ ih => simp [sortLex, ih]
+  | swap x y l => simp only [sortLex]; exact insertLex_comm y x (sortLex l)
+  | trans _ _ ih1 ih2 => exact ih1.trans ih2
+
+private def encodeExitRat : Option ExitKind → Rat
+  | none => 0
+  | some .flow => 1
+  | some .match_ => 2
+  | some .rest => 3
+
+private def encodeBwRat : Bandwidth Rat → List Rat
+  | .infinite => [0]
+  | .finite b => [1, b]
+
+private def encodeNodeLocal {nM nC : Nat} (clex : CompiledLexicon nM nC) (nd : NodeDef nM nC) : List Rat :=
+  let cCode : List Rat :=
+    match nd.conceptId with
+    | none => [0]
+    | some c =>
+      let ps := clampParams (clex.lexicon.concepts c).params nd.params
+      (1 : Rat) :: (c.val : Rat) :: (ps.length : Rat) :: ps
+  (nd.measure.val : Rat) :: nd.threshold :: nd.leak :: cCode
+
+/-- `k`-round forward Weisfeiler–Lehman topological signature of node `v` (`Order-B`):
+    depends strictly on node attributes and positive-weight directed topology, ZERO dependence on node indices! -/
+def topoSig {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) :
+    Nat → Fin nV → List Rat
+  | 0, v => encodeNodeLocal clex (g.nodes v)
+  | k + 1, v =>
+    let posOut := g.edges.filter (fun e => decide (e.fromNode = v ∧ 0 < e.weight))
+    let rawChildCodes : List (List Rat) :=
+      posOut.map (fun e =>
+        let sub := topoSig clex g k e.toNode
+        encodeExitRat e.exit :: e.weight :: (encodeBwRat e.bandwidth ++ ((sub.length : Rat) :: sub)))
+    let sorted := sortLex rawChildCodes
+    encodeNodeLocal clex (g.nodes v) ++ ((sorted.length : Rat) :: sorted.flatten)
+
+def insertBySig {α : Type} (sig : α → List Rat) (x : α) : List α → List α
+  | [] => [x]
+  | y :: ys => if lexLeRat (sig x) (sig y) then x :: y :: ys else y :: insertBySig sig x ys
+
+def sortBySig {α : Type} (sig : α → List Rat) : List α → List α
+  | [] => []
+  | x :: xs => insertBySig sig x (sortBySig sig xs)
+
+/-- Order-B topology-canonical `IN` entry list: sorts `autoInNodes g` by `nV`-round `topoSig`! -/
+def canonicalAutoInNodes {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) :
+    List (Fin nV) :=
+  sortBySig (topoSig clex g nV) (autoInNodes g)
+
+theorem sortBySig_isEmpty {α : Type} (sig : α → List Rat) (xs : List α) :
+    (sortBySig sig xs).isEmpty = xs.isEmpty := by
+  cases xs with
+  | nil => rfl
+  | cons x rest =>
+    simp only [sortBySig, List.isEmpty_cons]
+    cases sortBySig sig rest with
+    | nil => rfl
+    | cons y ys =>
+      simp only [insertBySig]
+      split <;> rfl
+
+theorem mem_insertBySig {α : Type} (sig : α → List Rat) (x z : α) (xs : List α) :
+    z ∈ insertBySig sig x xs ↔ z = x ∨ z ∈ xs := by
+  induction xs with
+  | nil => simp [insertBySig]
+  | cons y ys ih =>
+    simp only [insertBySig]
+    split
+    · simp [List.mem_cons]
+    · simp only [List.mem_cons, ih]
+      exact ⟨fun h => match h with | Or.inl h1 => Or.inr (Or.inl h1) | Or.inr (Or.inl h2) => Or.inl h2 | Or.inr (Or.inr h3) => Or.inr (Or.inr h3),
+             fun h => match h with | Or.inl h1 => Or.inr (Or.inl h1) | Or.inr (Or.inl h2) => Or.inl h2 | Or.inr (Or.inr h3) => Or.inr (Or.inr h3)⟩
+
+theorem mem_sortBySig {α : Type} (sig : α → List Rat) (z : α) (xs : List α) :
+    z ∈ sortBySig sig xs ↔ z ∈ xs := by
+  induction xs with
+  | nil => simp [sortBySig]
+  | cons x xs ih =>
+    simp only [sortBySig, mem_insertBySig, List.mem_cons, ih]
+
+def mapEdgeIso {nV : Nat} (π : Fin nV → Fin nV) (e : EdgeDef nV) : EdgeDef nV :=
+  { fromNode := π e.fromNode
+  , toNode := π e.toNode
+  , exit := e.exit
+  , weight := e.weight
+  , bandwidth := e.bandwidth }
+
+/-- Directed `FlowGraph` isomorphism under vertex bijection `π` and arbitrary edge-list permutation! -/
+def FlowGraphIso {nM nC nV : Nat} (g1 g2 : FlowGraph nM nC nV) (π : Fin nV → Fin nV) : Prop :=
+  (Function.Injective π ∧ Function.Surjective π) ∧
+  (∀ v : Fin nV, g2.nodes (π v) = g1.nodes v) ∧
+  List.Perm (g2.edges.filter (fun e => decide (0 < e.weight)))
+            ((g1.edges.filter (fun e => decide (0 < e.weight))).map (mapEdgeIso π)) ∧
+  (∀ v : Fin nV, (inEdges g2 (π v)).isEmpty = (inEdges g1 v).isEmpty)
+
+private theorem filter_perm_congr {α : Type} (p : α → Bool) {l1 l2 : List α}
+    (hp : List.Perm l1 l2) : List.Perm (l1.filter p) (l2.filter p) :=
+  List.Perm.filter p hp
+
+/-- Meta-Theorem (Order-B Topological Signature Isomorphism Invariance):
+    `topoSig` is 100% invariant under vertex relabeling `π` and edge-list permutations! -/
+theorem topoSig_iso_eq {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
+    (g1 g2 : FlowGraph nM nC nV) (π : Fin nV → Fin nV)
+    (hiso : FlowGraphIso g1 g2 π) :
+    ∀ (k : Nat) (v : Fin nV), topoSig clex g2 k (π v) = topoSig clex g1 k v := by
+  rcases hiso with ⟨⟨hInj, _⟩, hNodes, hEdgesPerm, _⟩
+  intro k; induction k with
+  | zero =>
+    intro v; simp only [topoSig, hNodes v]
+  | succ k ih =>
+    intro v
+    simp only [topoSig, hNodes v]
+    have hfl1 : ∀ (es : List (EdgeDef nV)),
+        es.filter (fun e => decide (e.fromNode = π v ∧ 0 < e.weight)) =
+        (es.filter (fun e => decide (0 < e.weight))).filter (fun e => decide (e.fromNode = π v)) := by
+      intro es; rw [List.filter_filter]
+      apply List.filter_congr; intro e _
+      by_cases h1 : e.fromNode = π v <;> by_cases h2 : (0 : Rat) < e.weight <;> simp [h1, h2]
+    have hfl2 : ∀ (es : List (EdgeDef nV)),
+        es.filter (fun e => decide (e.fromNode = v ∧ 0 < e.weight)) =
+        (es.filter (fun e => decide (0 < e.weight))).filter (fun e => decide (e.fromNode = v)) := by
+      intro es; rw [List.filter_filter]
+      apply List.filter_congr; intro e _
+      by_cases h1 : e.fromNode = v <;> by_cases h2 : (0 : Rat) < e.weight <;> simp [h1, h2]
+    have hperm1 := filter_perm_congr (fun e => decide (e.fromNode = π v)) hEdgesPerm
+    have hmap_filter : ∀ (es : List (EdgeDef nV)),
+        (es.map (mapEdgeIso π)).filter (fun e => decide (e.fromNode = π v)) =
+        (es.filter (fun e => decide (e.fromNode = v))).map (mapEdgeIso π) := by
+      intro es; induction es with
+      | nil => rfl
+      | cons e es ihe =>
+        simp only [List.map_cons, List.filter]
+        have heq_fn : decide ((mapEdgeIso π e).fromNode = π v) = decide (e.fromNode = v) := by
+          simp only [mapEdgeIso]
+          by_cases h : e.fromNode = v
+          · subst h; simp
+          · have hne : π e.fromNode ≠ π v := fun hp => h (hInj hp)
+            simp [h, hne]
+        rw [heq_fn]
+        cases decide (e.fromNode = v)
+        · exact ihe
+        · simp [ihe]
+    rw [hmap_filter] at hperm1
+    let codeOf (g : FlowGraph nM nC nV) (e : EdgeDef nV) : List Rat :=
+      let sub := topoSig clex g k e.toNode
+      encodeExitRat e.exit :: e.weight :: (encodeBwRat e.bandwidth ++ ((sub.length : Rat) :: sub))
+    have hperm_codes : List.Perm
+        (((g2.edges.filter (fun e => decide (0 < e.weight))).filter (fun e => decide (e.fromNode = π v))).map (codeOf g2))
+        ((((g1.edges.filter (fun e => decide (0 < e.weight))).filter (fun e => decide (e.fromNode = v))).map (mapEdgeIso π)).map (codeOf g2)) :=
+      List.Perm.map (codeOf g2) hperm1
+    have hmap_eq : (((g1.edges.filter (fun e => decide (0 < e.weight))).filter (fun e => decide (e.fromNode = v))).map (mapEdgeIso π)).map (codeOf g2) =
+        ((g1.edges.filter (fun e => decide (0 < e.weight))).filter (fun e => decide (e.fromNode = v))).map (codeOf g1) := by
+      rw [List.map_map]
+      apply List.map_congr_left
+      intro e _
+      simp only [Function.comp, codeOf, mapEdgeIso, ih e.toNode]
+    rw [hmap_eq] at hperm_codes
+    have hsorted_eq := sortLex_perm_eq hperm_codes
+    rw [hfl1 g2.edges, hfl2 g1.edges]
+    dsimp only [codeOf] at hsorted_eq
+    rw [hsorted_eq]
+
+theorem insertBySig_comm_of_ne {α : Type} (sig : α → List Rat) (x y : α) (l : List α)
+    (hne : sig x ≠ sig y) :
+    insertBySig sig x (insertBySig sig y l) = insertBySig sig y (insertBySig sig x l) := by
+  induction l with
+  | nil =>
+    simp only [insertBySig]
+    cases hxy : lexLeRat (sig x) (sig y) with
+    | true =>
+      cases hyx : lexLeRat (sig y) (sig x) with
+      | true => exact False.elim (hne (lexLeRat_antisymm _ _ hxy hyx))
+      | false => rfl
+    | false =>
+      have hyx : lexLeRat (sig y) (sig x) = true := by
+        cases lexLeRat_total (sig x) (sig y) with
+        | inl h => rw [h] at hxy; cases hxy
+        | inr h => exact h
+      simp [hyx]
+  | cons z zs ih =>
+    simp only [insertBySig]
+    cases hyz : lexLeRat (sig y) (sig z) with
+    | true =>
+      cases hxz : lexLeRat (sig x) (sig z) with
+      | true =>
+        simp only [↓reduceIte, insertBySig]
+        cases hxy : lexLeRat (sig x) (sig y) with
+        | true =>
+          cases hyx : lexLeRat (sig y) (sig x) with
+          | true => exact False.elim (hne (lexLeRat_antisymm _ _ hxy hyx))
+          | false => simp [hyz]
+        | false =>
+          have hyx : lexLeRat (sig y) (sig x) = true := by
+            cases lexLeRat_total (sig x) (sig y) with
+            | inl h => rw [h] at hxy; cases hxy
+            | inr h => exact h
+          simp [hyx, hxz]
+      | false =>
+        have hxy : lexLeRat (sig x) (sig y) = false := by
+          cases h : lexLeRat (sig x) (sig y)
+          · rfl
+          · have := lexLeRat_trans _ _ _ h hyz; rw [this] at hxz; cases hxz
+        simp [insertBySig, hxy, hyz, hxz]
+    | false =>
+      cases hxz : lexLeRat (sig x) (sig z) with
+      | true =>
+        have hyx : lexLeRat (sig y) (sig x) = false := by
+          cases h : lexLeRat (sig y) (sig x)
+          · rfl
+          · have := lexLeRat_trans _ _ _ h hxz; rw [this] at hyz; cases hyz
+        simp [insertBySig, hyx, hyz, hxz]
+      | false =>
+        simp [insertBySig, hyz, hxz, ih]
+
+theorem sortBySig_perm_eq_of_nodup {α : Type} (sig : α → List Rat) {l1 l2 : List α}
+    (hp : List.Perm l1 l2) (hnd : (l1.map sig).Nodup) :
+    sortBySig sig l1 = sortBySig sig l2 := by
+  induction hp with
+  | nil => rfl
+  | cons x _ ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    simp [sortBySig, ih hnd.2]
+  | swap x y l =>
+    simp only [List.map_cons, List.nodup_cons, List.mem_cons, not_or] at hnd
+    have hne : sig y ≠ sig x := hnd.1.1
+    simp only [sortBySig]
+    exact insertBySig_comm_of_ne sig y x (sortBySig sig l) hne
+  | trans hp1 _ ih1 ih2 =>
+    have hnd2 := (List.Perm.nodup_iff (List.Perm.map sig hp1)).mp hnd
+    exact (ih1 hnd).trans (ih2 hnd2)
+
+theorem sortBySig_map_eq {α β : Type} (sigB : β → List Rat) (f : α → β) (xs : List α) :
+    sortBySig sigB (xs.map f) = (sortBySig (fun a => sigB (f a)) xs).map f := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons, sortBySig, ih]
+    generalize sortBySig (fun a => sigB (f a)) xs = s
+    induction s with
+    | nil => rfl
+    | cons y ys ihy =>
+      simp only [List.map_cons, insertBySig]
+      split
+      · rfl
+      · simp [ihy]
+
+/-- Meta-Theorem (Order-B Canonical `IN` Equivariance):
+    For ANY isomorphic graph pair `FlowGraphIso g1 g2 π` whose entries have distinct topological signatures,
+    `canonicalAutoInNodes clex g2` opens `IN` channels in the **EXACT SAME topological order**
+    `(canonicalAutoInNodes clex g1).map π`, completely independent of `AddNode` / `AddInstance` / `AddChannel` order! -/
+theorem canonicalAutoInNodes_iso_equivariant {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
+    (g1 g2 : FlowGraph nM nC nV) (π : Fin nV → Fin nV)
+    (hiso : FlowGraphIso g1 g2 π)
+    (hdist : ((autoInNodes g1).map (topoSig clex g1 nV)).Nodup) :
+    canonicalAutoInNodes clex g2 = (canonicalAutoInNodes clex g1).map π := by
+  have hsig : ∀ v, topoSig clex g2 nV (π v) = topoSig clex g1 nV v := topoSig_iso_eq clex g1 g2 π hiso nV
+  rcases hiso with ⟨⟨hInj, hSurj⟩, hNodes, _, hInEmpty⟩
+  have hperm_fin : List.Perm (List.finRange nV) ((List.finRange nV).map π) := by
+    have hnd1 : (List.finRange nV).Nodup := List.nodup_finRange nV
+    have hnd_inj : ∀ (xs : List (Fin nV)), xs.Nodup → (xs.map π).Nodup := by
+      intro xs; induction xs with
+      | nil => intro _; exact List.Pairwise.nil
+      | cons a as iha =>
+        intro h; rw [List.nodup_cons] at h
+        simp only [List.map_cons, List.nodup_cons, List.mem_map]
+        refine ⟨?_, iha h.2⟩
+        intro ⟨b, hb, hab⟩
+        exact h.1 (hInj hab ▸ hb)
+    have hnd2 : ((List.finRange nV).map π).Nodup := hnd_inj _ hnd1
+    refine (List.perm_ext_iff_of_nodup hnd1 hnd2).mpr ?_
+    intro w
+    simp only [List.mem_finRange, List.mem_map, true_and, true_iff]
+    exact hSurj w
+  let pred1 (v : Fin nV) : Bool := (g1.nodes v).conceptId.isNone && (inEdges g1 v).isEmpty
+  let pred2 (w : Fin nV) : Bool := (g2.nodes w).conceptId.isNone && (inEdges g2 w).isEmpty
+  have hpred : ∀ v, pred2 (π v) = pred1 v := by
+    intro v; simp only [pred1, pred2, hNodes v, hInEmpty v]
+  have hperm_in : List.Perm (autoInNodes g2) ((autoInNodes g1).map π) := by
+    unfold autoInNodes
+    have hp := filter_perm_congr pred2 hperm_fin
+    have hmf : ∀ (vs : List (Fin nV)), (vs.map π).filter pred2 = (vs.filter pred1).map π := by
+      intro vs; induction vs with
+      | nil => rfl
+      | cons u us ihu =>
+        simp only [List.map_cons, List.filter, hpred u]
+        cases pred1 u <;> simp [ihu]
+    rw [hmf] at hp
+    exact hp
+  have hnd_map : (((autoInNodes g1).map π).map (topoSig clex g2 nV)).Nodup := by
+    rw [List.map_map]
+    have hfn : (topoSig clex g2 nV ∘ π) = topoSig clex g1 nV := by funext v; exact hsig v
+    rw [hfn]; exact hdist
+  have hnd2 : ((autoInNodes g2).map (topoSig clex g2 nV)).Nodup :=
+    (List.Perm.nodup_iff (List.Perm.map (topoSig clex g2 nV) hperm_in.symm)).mp hnd_map
+  unfold canonicalAutoInNodes
+  rw [sortBySig_perm_eq_of_nodup (topoSig clex g2 nV) hperm_in hnd2,
+      sortBySig_map_eq (topoSig clex g2 nV) π (autoInNodes g1)]
+  have hfn : (fun a => topoSig clex g2 nV (π a)) = topoSig clex g1 nV := by funext v; exact hsig v
+  rw [hfn]
+
+/-! ## 2b. B-Pure T2 Transitive Topological Bottleneck Bandwidth (`bwMin` / `bwAdd` / `coreDrainCap` / `coreSupplyCap`) -/
 
 def bwMin (a b : Bandwidth Rat) : Bandwidth Rat :=
   match a, b with
@@ -106,39 +572,15 @@ def bwAdd (a b : Bandwidth Rat) : Bandwidth Rat :=
   | _, .infinite => .infinite
   | .finite x, .finite y => .finite (x + y)
 
-def edgeDrainCap {nV : Nat} (e : EdgeDef nV) : Bandwidth Rat :=
-  if e.weight > 0 then
-    match e.bandwidth with
-    | .infinite => .infinite
-    | .finite b => .finite (b / e.weight)
-  else .infinite
-
-/-- Incoming edge capacity converted into `measure(e.toNode)` units via APSP `rateProd`. -/
-def edgeConvertedInCap {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
-    (g : FlowGraph nM nC nV) (e : EdgeDef nV) : Bandwidth Rat :=
-  match e.bandwidth with
+def bwScalePos (r : Rat) (b : Bandwidth Rat) : Bandwidth Rat :=
+  match b with
   | .infinite => .infinite
-  | .finite b =>
-    match clex.routes (g.nodes e.fromNode).measure (g.nodes e.toNode).measure with
-    | some rt => .finite (b * rt.rateProd)
-    | none => .infinite
+  | .finite x => .finite (r * x)
 
-/-- T2 read-only topological bottleneck for an auto `IN` node: `min_{e ∈ E^+(v), w_e > 0} (B_e / w_e)`. -/
-def topoInBandwidth {nM nC nV : Nat} (g : FlowGraph nM nC nV) (v : Fin nV) : Bandwidth Rat :=
-  (outEdges g v).foldl (fun acc e => bwMin acc (edgeDrainCap e)) .infinite
-
-/-- T2 read-only topological bottleneck for an auto `OUT` node (in `measure(v) / time` units):
-    `min(∑_{e ∈ E^-(v), w_e > 0} B_e · R*(m_u → m_v), min_{e ∈ E^+_flow(v), w_e > 0} (B_e / w_e))`
-    (with empty active `E^-(v)` → `∞`). -/
-def topoOutBandwidth {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
-    (g : FlowGraph nM nC nV) (v : Fin nV) : Bandwidth Rat :=
-  let activeIn := (inEdges g v).filter (fun e => decide (e.weight > 0))
-  let inCap : Bandwidth Rat :=
-    if activeIn.isEmpty then .infinite
-    else activeIn.foldl (fun acc e => bwAdd acc (edgeConvertedInCap clex g e)) (.finite 0)
-  let flowCap : Bandwidth Rat :=
-    (exitOutEdges g v .flow).foldl (fun acc e => bwMin acc (edgeDrainCap e)) .infinite
-  bwMin inCap flowCap
+def bwDivPos (r : Rat) (b : Bandwidth Rat) : Bandwidth Rat :=
+  match b with
+  | .infinite => .infinite
+  | .finite x => .finite (x / r)
 
 /-! ## 3. Static Validator (Rules + Sound `O(n³)` Perron–Frobenius Rule 4 Covering `.lif` & `.worldOut` `FLOW` Cycles!) -/
 
@@ -271,24 +713,33 @@ theorem validateGraph_eq_validatePattern_and_hasEntry {nM nC nV : Nat}
 
 /-! ## 4. Algebraically Pure Core IR (`CoreGraph`) & Deterministic Lowering (`lowerGraph`) -/
 
+/-- Compilation lowers every validated surface `FlowGraph` deterministically into an algebraically
+pure 3-variant Core IR (`CoreGraph`), eliminating surface sugar before execution:
+
+1. **`.router (measure)`**: stateless zero-threshold internal router (`Θ = 0`, no concept);
+2. **`.lif (measure, threshold, leak)`**: stateful Leaky Integrate-and-Fire accumulator (`Θ > 0, γ ≥ 0`);
+3. **`.worldOut (measure, conceptId, params, topoB)`**: zero-threshold external world action node
+   carrying clamped parameters and derived topological bandwidth.
+
+Any surface node combining both accumulation ($\Theta > 0$) and a world concept (`conceptId = some c`)
+is lowered cleanly into two connected Core IR nodes: `.lif →(weight = 1, B = +∞) .worldOut`. -/
+@[ogmr_spec coreGraph 20 "Algebraically Pure Core IR and Deterministic Lowering"]
 inductive CoreNode (nM nC : Nat) where
   | router   (measure : Fin nM)
   | lif      (measure : Fin nM) (threshold : Rat) (leak : Rat)
   | worldOut (measure : Fin nM) (conceptId : Fin nC) (params : List Rat)
-             (topoB : Bandwidth Rat) (instanceId : Nat := 0) (originNodeId : Nat := 0)
+             (topoB : Bandwidth Rat)
   deriving DecidableEq, Repr
 
 def CoreNode.measure {nM nC : Nat} : CoreNode nM nC → Fin nM
   | .router m => m
   | .lif m _ _ => m
-  | .worldOut m _ _ _ _ _ => m
+  | .worldOut m _ _ _ => m
 
 structure InEntryDef (nM nCV : Nat) where
-  targetNode   : Fin nCV
-  measure      : Fin nM
-  topoB        : Bandwidth Rat
-  instanceId   : Nat := 0
-  originNodeId : Nat := 0
+  targetNode : Fin nCV
+  measure    : Fin nM
+  topoB      : Bandwidth Rat
   deriving DecidableEq, Repr
 
 structure CoreEdge (nCV : Nat) where
@@ -316,41 +767,88 @@ private def clampConceptParams {nM nC : Nat} (clex : CompiledLexicon nM nC)
     (c : Fin nC) (vals : List Rat) : List Rat :=
   clampParams (clex.lexicon.concepts c).params vals
 
+/-- `k`-step downstream drain bottleneck across stateless `.router` slots on lowered `CoreEdge`s (`M1-c` & `M1-e`). -/
+def coreDrainCap {nM nC nCV : Nat} (clex : CompiledLexicon nM nC)
+    (slotMeasure : Fin nCV → Fin nM) (isRouter isWorldOutSlot : Fin nCV → Bool)
+    (edges : List (CoreEdge nCV)) : Nat → Fin nCV → Bandwidth Rat
+  | 0, _ => .infinite
+  | k + 1, u =>
+    let relOut := edges.filter (fun ce =>
+      decide (ce.fromNode = u ∧ 0 < ce.weight) &&
+      (if isWorldOutSlot u then decide (ce.exit = some .flow) else true))
+    relOut.foldl (fun acc ce =>
+      let downCap : Bandwidth Rat :=
+        if isRouter ce.toNode then
+          match clex.routes (slotMeasure u) (slotMeasure ce.toNode) with
+          | some rt => bwDivPos rt.rateProd (coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges k ce.toNode)
+          | none => .infinite
+        else .infinite
+      bwMin acc (bwDivPos ce.weight (bwMin ce.bandwidth downCap))) .infinite
+
+/-- `k`-step upstream supply bottleneck across non-entry stateless `.router` slots (`M1-c` & `M1-e`). -/
+def coreSupplyCap {nM nC nCV : Nat} (clex : CompiledLexicon nM nC)
+    (slotMeasure : Fin nCV → Fin nM) (isRouter isEntrySlot : Fin nCV → Bool)
+    (edges : List (CoreEdge nCV)) : Nat → Fin nCV → Bandwidth Rat
+  | 0, _ => .infinite
+  | k + 1, u =>
+    if !isRouter u || isEntrySlot u then .infinite
+    else
+      let activeIn := edges.filter (fun ce => decide (ce.toNode = u ∧ 0 < ce.weight))
+      if activeIn.isEmpty then .infinite
+      else activeIn.foldl (fun acc ce =>
+        let srcShare := bwMin ce.bandwidth (bwScalePos ce.weight (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges k ce.fromNode))
+        let converted :=
+          match clex.routes (slotMeasure ce.fromNode) (slotMeasure u) with
+          | some rt => bwScalePos rt.rateProd srcShare
+          | none => .infinite
+        bwAdd acc converted) (.finite 0)
+
+/-- Lowered `.worldOut` topological bottleneck: combines transitive `.router` upstream supply
+    with transitive `.router` outgoing `FLOW` drain capacity (so 1-node `Node(Θ>0, c)` and 2-node
+    `Lif(Θ>0) ->(B=∞) WorldOut(c)` agree identically!). -/
+def coreWorldOutTopoB {nM nC nCV : Nat} (clex : CompiledLexicon nM nC)
+    (slotMeasure : Fin nCV → Fin nM) (isRouter isWorldOutSlot isEntrySlot : Fin nCV → Bool)
+    (edges : List (CoreEdge nCV)) (w : Fin nCV) : Bandwidth Rat :=
+  let sup := coreSupplyCap clex slotMeasure isRouter isEntrySlot edges nCV
+  let activeIn := edges.filter (fun ce => decide (ce.toNode = w ∧ 0 < ce.weight))
+  let inCap : Bandwidth Rat :=
+    if activeIn.isEmpty then .infinite
+    else activeIn.foldl (fun acc ce =>
+      let srcShare := bwMin ce.bandwidth (bwScalePos ce.weight (sup ce.fromNode))
+      let converted :=
+        match clex.routes (slotMeasure ce.fromNode) (slotMeasure w) with
+        | some rt => bwScalePos rt.rateProd srcShare
+        | none => .infinite
+      bwAdd acc converted) (.finite 0)
+  let flowCap := coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges nCV w
+  bwMin inCap flowCap
+
 def lowerGraph {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) :
     CoreGraph nM nC (2 * nV) :=
   let isSplit (v : Fin nV) : Bool := isWorldActionNode g v && decide ((g.nodes v).threshold > 0)
   let entrySlot (v : Fin nV) : Fin (2 * nV) := ⟨v.val, by omega⟩
   let outSlot (v : Fin nV) : Fin (2 * nV) :=
     if isSplit v then ⟨nV + v.val, by omega⟩ else ⟨v.val, by omega⟩
-  let coreNodes : Fin (2 * nV) → CoreNode nM nC := fun idx =>
+  let slotMeasure (idx : Fin (2 * nV)) : Fin nM :=
+    if hlo : idx.val < nV then (g.nodes ⟨idx.val, hlo⟩).measure
+    else (g.nodes ⟨idx.val - nV, by omega⟩).measure
+  let isRouterSlot (idx : Fin (2 * nV)) : Bool :=
     if hlo : idx.val < nV then
-      let v : Fin nV := ⟨idx.val, hlo⟩
-      let nd := g.nodes v
-      match nd.conceptId with
-      | some c =>
-        if nd.threshold > 0 then .lif nd.measure nd.threshold nd.leak
-        else .worldOut nd.measure c (clampConceptParams clex c nd.params) (topoOutBandwidth clex g v)
-                       (g.origins v).1 (g.origins v).2
-      | none =>
-        if nd.threshold > 0 then .lif nd.measure nd.threshold nd.leak
-        else .router nd.measure
+      let nd := g.nodes ⟨idx.val, hlo⟩
+      nd.conceptId.isNone && !decide (nd.threshold > 0)
     else
-      let v : Fin nV := ⟨idx.val - nV, by omega⟩
-      let nd := g.nodes v
-      match nd.conceptId with
-      | some c =>
-        if nd.threshold > 0 then
-          .worldOut nd.measure c (clampConceptParams clex c nd.params) (topoOutBandwidth clex g v)
-                    (g.origins v).1 (g.origins v).2
-        else .router nd.measure
-      | none => .router nd.measure
-  let inEntries : List (InEntryDef nM (2 * nV)) :=
-    (autoInNodes g).map (fun v =>
-      { targetNode := entrySlot v
-      , measure := (g.nodes v).measure
-      , topoB := topoInBandwidth g v
-      , instanceId := (g.origins v).1
-      , originNodeId := (g.origins v).2 })
+      let nd := g.nodes ⟨idx.val - nV, by omega⟩
+      !(nd.conceptId.isSome && decide (nd.threshold > 0))
+  let isWorldOutSlot (idx : Fin (2 * nV)) : Bool :=
+    if hlo : idx.val < nV then
+      let nd := g.nodes ⟨idx.val, hlo⟩
+      nd.conceptId.isSome && !decide (nd.threshold > 0)
+    else
+      let nd := g.nodes ⟨idx.val - nV, by omega⟩
+      nd.conceptId.isSome && decide (nd.threshold > 0)
+  let canonIn := canonicalAutoInNodes clex g
+  let isEntrySlot (idx : Fin (2 * nV)) : Bool :=
+    if hlo : idx.val < nV then canonIn.contains ⟨idx.val, hlo⟩ else false
   let (intEdges, nextEid) :=
     g.edges.foldl (fun (acc : List (CoreEdge (2 * nV)) × Nat) e =>
       let ce : CoreEdge (2 * nV) :=
@@ -373,7 +871,64 @@ def lowerGraph {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM
           , bandwidth := .infinite }
         (acc.1 ++ [bridge], acc.2 + 1)
       else acc) (intEdges, nextEid)
+  let calcOutTopo (w : Fin (2 * nV)) : Bandwidth Rat :=
+    coreWorldOutTopoB clex slotMeasure isRouterSlot isWorldOutSlot isEntrySlot allEdges w
+  let calcInTopo (u : Fin (2 * nV)) : Bandwidth Rat :=
+    coreDrainCap clex slotMeasure isRouterSlot isWorldOutSlot allEdges (2 * nV) u
+  let coreNodes : Fin (2 * nV) → CoreNode nM nC := fun idx =>
+    if hlo : idx.val < nV then
+      let v : Fin nV := ⟨idx.val, hlo⟩
+      let nd := g.nodes v
+      match nd.conceptId with
+      | some c =>
+        if nd.threshold > 0 then .lif nd.measure nd.threshold nd.leak
+        else .worldOut nd.measure c (clampConceptParams clex c nd.params) (calcOutTopo idx)
+      | none =>
+        if nd.threshold > 0 then .lif nd.measure nd.threshold nd.leak
+        else .router nd.measure
+    else
+      let v : Fin nV := ⟨idx.val - nV, by omega⟩
+      let nd := g.nodes v
+      match nd.conceptId with
+      | some c =>
+        if nd.threshold > 0 then
+          .worldOut nd.measure c (clampConceptParams clex c nd.params) (calcOutTopo idx)
+        else .router nd.measure
+      | none => .router nd.measure
+  let inEntries : List (InEntryDef nM (2 * nV)) :=
+    canonIn.map (fun v =>
+      { targetNode := entrySlot v
+      , measure := (g.nodes v).measure
+      , topoB := calcInTopo (entrySlot v) })
   { nodes := coreNodes, inEntries := inEntries, edges := allEdges }
+
+/-- Core derives a read-only, transitive, unit-consistent topological bottleneck bandwidth
+`topologyBandwidth` $\in (0, +\infty]$ across stateless routers and presents it as a hint to
+`openChannel` (the Adapter retains full authority to return any effective bandwidth
+$B_{\text{eff}} \in [0, +\infty]$):
+
+- **Entry `IN` node**: $\min$ over active outgoing edges of $B_e / w_e$ (recursively traversing
+  stateless routers and scaling across measure conversions via the canonical APSP rate $R^*$).
+- **Action `OUT` node**: $\min(\text{transitive supply cap}, \text{transitive FLOW drain cap})$,
+  where supply sums incoming active edge capacities converted into the node's own measure units
+  $\sum B_e \cdot R^*(m_u \to m_v)$ (with $+\infty$ when unthrottled). -/
+@[ogmr_spec couplingBoundary 20 "Transitive Unit-Consistent Topological Bandwidth"]
+def topoInBandwidth {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) (v : Fin nV) :
+    Bandwidth Rat :=
+  let cg := lowerGraph clex g
+  match cg.inEntries.find? (fun p => decide (p.targetNode.val = v.val)) with
+  | some p => p.topoB
+  | none => .infinite
+
+/-- Surface helper inspecting `lowerGraph`'s transitive `topoOutBandwidth` for action node `v`. -/
+def topoOutBandwidth {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) (v : Fin nV) :
+    Bandwidth Rat :=
+  let cg := lowerGraph clex g
+  let isSplit : Bool := isWorldActionNode g v && decide ((g.nodes v).threshold > 0)
+  let outIdx : Fin (2 * nV) := if isSplit then ⟨nV + v.val, by omega⟩ else ⟨v.val, by omega⟩
+  match cg.nodes outIdx with
+  | .worldOut _ _ _ tb => tb
+  | _ => .infinite
 
 /-! ## 5. Formal Lowering Structural Preservation Theorem (`lowerGraph_preserves_valid`) -/
 
@@ -381,7 +936,7 @@ def CoreGraphValid {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) : Prop :=
   (∀ v : Fin nCV, match cg.nodes v with
     | .router _ => True
     | .lif _ theta gamma => (0 : Rat) < theta ∧ (0 : Rat) ≤ gamma
-    | .worldOut _ _ _ topoB _ _ => validInternalBandwidth topoB = true) ∧
+    | .worldOut _ _ _ topoB => validInternalBandwidth topoB = true) ∧
   cg.inEntries.isEmpty = false ∧
   (∀ p ∈ cg.inEntries, validInternalBandwidth p.topoB = true) ∧
   (∀ e ∈ cg.edges, (0 : Rat) ≤ e.weight ∧ validInternalBandwidth e.bandwidth = true)
@@ -428,67 +983,110 @@ private theorem bwAdd_pos {a b : Bandwidth Rat}
       have h2 : (0 : Rat) < 0 + y := by simpa [Rat.zero_add] using hb
       exact rat_lt_of_lt_of_le h2 h1
 
-private theorem edgeDrainCap_valid {nV : Nat} (e : EdgeDef nV)
-    (hb : validInternalBandwidth e.bandwidth = true) :
-    validInternalBandwidth (edgeDrainCap e) = true := by
-  unfold edgeDrainCap
-  by_cases hw : e.weight > 0
-  · simp only [hw, ↓reduceIte]
-    cases hB : e.bandwidth with
-    | infinite => rfl
-    | finite b =>
-      simp only [hB, validInternalBandwidth, decide_eq_true_eq] at hb ⊢
-      have hdiv := OGMR.div_pos (α := Rat) ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩ ⟨Rat.le_of_lt hw, Rat.ne_of_lt hw⟩
-      exact rat_lt_of_le_ne hdiv.1 hdiv.2
-  · simp only [hw, ↓reduceIte]; rfl
-
-private theorem edgeConvertedInCap_valid {nM nC nV : Nat}
-    (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) (e : EdgeDef nV)
-    (hb : validInternalBandwidth e.bandwidth = true) :
-    validInternalBandwidth (edgeConvertedInCap clex g e) = true := by
-  unfold edgeConvertedInCap
-  cases hB : e.bandwidth with
+private theorem bwScalePos_valid {r : Rat} {b : Bandwidth Rat}
+    (hr : (0 : Rat) < r) (hb : validInternalBandwidth b = true) :
+    validInternalBandwidth (bwScalePos r b) = true := by
+  cases b with
   | infinite => rfl
-  | finite b =>
-    simp only [hB, validInternalBandwidth, decide_eq_true_eq] at hb
-    cases hrt : clex.routes (g.nodes e.fromNode).measure (g.nodes e.toNode).measure with
+  | finite x =>
+    simp only [bwScalePos, validInternalBandwidth, decide_eq_true_eq] at hb ⊢
+    have hmul := OGMR.mul_pos (α := Rat) ⟨Rat.le_of_lt hr, Rat.ne_of_lt hr⟩ ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩
+    exact rat_lt_of_le_ne hmul.1 hmul.2
+
+private theorem bwDivPos_valid {r : Rat} {b : Bandwidth Rat}
+    (hr : (0 : Rat) < r) (hb : validInternalBandwidth b = true) :
+    validInternalBandwidth (bwDivPos r b) = true := by
+  cases b with
+  | infinite => rfl
+  | finite x =>
+    simp only [bwDivPos, validInternalBandwidth, decide_eq_true_eq] at hb ⊢
+    have hdiv := OGMR.div_pos (α := Rat) ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩ ⟨Rat.le_of_lt hr, Rat.ne_of_lt hr⟩
+    exact rat_lt_of_le_ne hdiv.1 hdiv.2
+
+private theorem coreDrainCap_valid {nM nC nCV : Nat}
+    (clex : CompiledLexicon nM nC) (slotMeasure : Fin nCV → Fin nM)
+    (isRouter isWorldOutSlot : Fin nCV → Bool) (edges : List (CoreEdge nCV))
+    (hEdges : ∀ ce ∈ edges, validInternalBandwidth ce.bandwidth = true) :
+    ∀ (k : Nat) (u : Fin nCV),
+      validInternalBandwidth (coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges k u) = true := by
+  intro k; induction k with
+  | zero => intro _; rfl
+  | succ k ih =>
+    intro u; unfold coreDrainCap
+    have hfold : ∀ (es : List (CoreEdge nCV)) (acc : Bandwidth Rat),
+        (∀ ce ∈ es, ce ∈ edges ∧ (0 : Rat) < ce.weight) →
+        validInternalBandwidth acc = true →
+        validInternalBandwidth (es.foldl (fun a ce =>
+          let downCap : Bandwidth Rat :=
+            if isRouter ce.toNode then
+              match clex.routes (slotMeasure u) (slotMeasure ce.toNode) with
+              | some rt => bwDivPos rt.rateProd (coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges k ce.toNode)
+              | none => .infinite
+            else .infinite
+          bwMin a (bwDivPos ce.weight (bwMin ce.bandwidth downCap))) acc) = true := by
+      intro es; induction es with
+      | nil => intro acc _ hacc; exact hacc
+      | cons ce es ihe =>
+        intro acc hes hacc; simp only [List.foldl_cons]
+        apply ihe _ (fun x hx => hes x (List.Mem.tail _ hx))
+        have hce := hes ce (List.Mem.head _)
+        apply bwMin_valid hacc
+        apply bwDivPos_valid hce.2
+        apply bwMin_valid (hEdges ce hce.1)
+        split
+        · cases hrt : clex.routes (slotMeasure u) (slotMeasure ce.toNode) with
+          | none => rfl
+          | some rt => exact bwDivPos_valid (clex.route_rateProd_pos _ _ rt hrt) (ih ce.toNode)
+        · rfl
+    apply hfold _ .infinite _ rfl
+    intro ce hmem
+    rw [List.mem_filter] at hmem
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hmem
+    exact ⟨hmem.1, hmem.2.1.2⟩
+
+private theorem foldl_bwAdd_core_pos {nM nC nCV : Nat}
+    (clex : CompiledLexicon nM nC) (slotMeasure : Fin nCV → Fin nM)
+    (sup : Fin nCV → Bandwidth Rat) (hSup : ∀ x, validInternalBandwidth (sup x) = true)
+    (w : Fin nCV) (e0 : CoreEdge nCV) (es : List (CoreEdge nCV))
+    (h0 : validInternalBandwidth e0.bandwidth = true ∧ (0 : Rat) < e0.weight)
+    (hes : ∀ ce ∈ es, validInternalBandwidth ce.bandwidth = true ∧ (0 : Rat) < ce.weight) :
+    validInternalBandwidth ((e0 :: es).foldl (fun acc ce =>
+      let srcShare := bwMin ce.bandwidth (bwScalePos ce.weight (sup ce.fromNode))
+      let converted :=
+        match clex.routes (slotMeasure ce.fromNode) (slotMeasure w) with
+        | some rt => bwScalePos rt.rateProd srcShare
+        | none => .infinite
+      bwAdd acc converted) (.finite 0)) = true := by
+  have hterm : ∀ (ce : CoreEdge nCV),
+      validInternalBandwidth ce.bandwidth = true ∧ (0 : Rat) < ce.weight →
+      validInternalBandwidth (
+        match clex.routes (slotMeasure ce.fromNode) (slotMeasure w) with
+        | some rt => bwScalePos rt.rateProd (bwMin ce.bandwidth (bwScalePos ce.weight (sup ce.fromNode)))
+        | none => .infinite) = true := by
+    intro ce hce
+    have hsh : validInternalBandwidth (bwMin ce.bandwidth (bwScalePos ce.weight (sup ce.fromNode))) = true :=
+      bwMin_valid hce.1 (bwScalePos_valid hce.2 (hSup ce.fromNode))
+    cases hrt : clex.routes (slotMeasure ce.fromNode) (slotMeasure w) with
     | none => rfl
-    | some rt =>
-      simp only [validInternalBandwidth, decide_eq_true_eq]
-      have hrp : (0 : Rat) < rt.rateProd := clex.route_rateProd_pos _ _ rt hrt
-      have hmul := OGMR.mul_pos (α := Rat) ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩ ⟨Rat.le_of_lt hrp, Rat.ne_of_lt hrp⟩
-      exact rat_lt_of_le_ne hmul.1 hmul.2
-
-private theorem foldl_bwMin_valid {nV : Nat} (es : List (EdgeDef nV))
-    (hes : ∀ e ∈ es, validInternalBandwidth e.bandwidth = true)
-    (init : Bandwidth Rat) (hinit : validInternalBandwidth init = true) :
-    validInternalBandwidth (es.foldl (fun acc e => bwMin acc (edgeDrainCap e)) init) = true := by
-  induction es generalizing init with
-  | nil => exact hinit
-  | cons e es ih =>
-    simp only [List.foldl_cons]
-    exact ih (fun x hx => hes x (List.Mem.tail _ hx)) _ (bwMin_valid hinit (edgeDrainCap_valid e (hes e (List.Mem.head _))))
-
-private theorem foldl_bwAdd_converted_pos {nM nC nV : Nat}
-    (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
-    (e0 : EdgeDef nV) (es : List (EdgeDef nV))
-    (h0 : validInternalBandwidth e0.bandwidth = true)
-    (hes : ∀ e ∈ es, validInternalBandwidth e.bandwidth = true) :
-    validInternalBandwidth ((e0 :: es).foldl (fun acc e => bwAdd acc (edgeConvertedInCap clex g e)) (.finite 0)) = true := by
-  have hfirst : validInternalBandwidth (bwAdd (.finite 0) (edgeConvertedInCap clex g e0)) = true :=
-    bwAdd_pos (Rat.le_refl) (edgeConvertedInCap_valid clex g e0 h0)
-  have hstep : ∀ (xs : List (EdgeDef nV)) (acc : Bandwidth Rat),
+    | some rt => exact bwScalePos_valid (clex.route_rateProd_pos _ _ rt hrt) hsh
+  have hfirst : validInternalBandwidth (bwAdd (.finite 0) _) = true :=
+    bwAdd_pos (Rat.le_refl) (hterm e0 h0)
+  have hstep : ∀ (xs : List (CoreEdge nCV)) (acc : Bandwidth Rat),
       validInternalBandwidth acc = true →
-      (∀ e ∈ xs, validInternalBandwidth e.bandwidth = true) →
-      validInternalBandwidth (xs.foldl (fun a e => bwAdd a (edgeConvertedInCap clex g e)) acc) = true := by
-    intro xs
-    induction xs with
+      (∀ ce ∈ xs, validInternalBandwidth ce.bandwidth = true ∧ (0 : Rat) < ce.weight) →
+      validInternalBandwidth (xs.foldl (fun a ce =>
+        let srcShare := bwMin ce.bandwidth (bwScalePos ce.weight (sup ce.fromNode))
+        let converted :=
+          match clex.routes (slotMeasure ce.fromNode) (slotMeasure w) with
+          | some rt => bwScalePos rt.rateProd srcShare
+          | none => .infinite
+        bwAdd a converted) acc) = true := by
+    intro xs; induction xs with
     | nil => intro acc hacc _; exact hacc
     | cons x xs ih =>
-      intro acc hacc hxs
-      simp only [List.foldl_cons]
+      intro acc hacc hxs; simp only [List.foldl_cons]
       apply ih
-      · apply bwAdd_pos _ (edgeConvertedInCap_valid clex g x (hxs x (List.Mem.head _)))
+      · apply bwAdd_pos _ (hterm x (hxs x (List.Mem.head _)))
         cases acc with
         | infinite => trivial
         | finite v =>
@@ -497,6 +1095,53 @@ private theorem foldl_bwAdd_converted_pos {nM nC nV : Nat}
       · intro y hy; exact hxs y (List.Mem.tail _ hy)
   simp only [List.foldl_cons]
   exact hstep es _ hfirst hes
+
+private theorem coreSupplyCap_valid {nM nC nCV : Nat}
+    (clex : CompiledLexicon nM nC) (slotMeasure : Fin nCV → Fin nM)
+    (isRouter isEntrySlot : Fin nCV → Bool) (edges : List (CoreEdge nCV))
+    (hEdges : ∀ ce ∈ edges, validInternalBandwidth ce.bandwidth = true) :
+    ∀ (k : Nat) (u : Fin nCV),
+      validInternalBandwidth (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges k u) = true := by
+  intro k; induction k with
+  | zero => intro _; rfl
+  | succ k ih =>
+    intro u; unfold coreSupplyCap
+    split
+    · rfl
+    · cases hin : edges.filter (fun ce => decide (ce.toNode = u ∧ 0 < ce.weight)) with
+      | nil => rfl
+      | cons e0 es =>
+        simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+        have hmem : ∀ ce ∈ e0 :: es, validInternalBandwidth ce.bandwidth = true ∧ (0 : Rat) < ce.weight := by
+          intro ce hce
+          have h1 : ce ∈ edges.filter (fun x => decide (x.toNode = u ∧ 0 < x.weight)) := by rw [hin]; exact hce
+          rw [List.mem_filter] at h1
+          simp only [decide_eq_true_eq] at h1
+          exact ⟨hEdges ce h1.1, h1.2.2⟩
+        exact foldl_bwAdd_core_pos clex slotMeasure _ ih u e0 es
+          (hmem e0 (List.Mem.head _)) (fun ce hce => hmem ce (List.Mem.tail _ hce))
+
+private theorem coreWorldOutTopoB_valid {nM nC nCV : Nat}
+    (clex : CompiledLexicon nM nC) (slotMeasure : Fin nCV → Fin nM)
+    (isRouter isWorldOutSlot isEntrySlot : Fin nCV → Bool) (edges : List (CoreEdge nCV))
+    (hEdges : ∀ ce ∈ edges, validInternalBandwidth ce.bandwidth = true) (w : Fin nCV) :
+    validInternalBandwidth (coreWorldOutTopoB clex slotMeasure isRouter isWorldOutSlot isEntrySlot edges w) = true := by
+  unfold coreWorldOutTopoB
+  apply bwMin_valid
+  · cases hin : edges.filter (fun ce => decide (ce.toNode = w ∧ 0 < ce.weight)) with
+    | nil => rfl
+    | cons e0 es =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+      have hmem : ∀ ce ∈ e0 :: es, validInternalBandwidth ce.bandwidth = true ∧ (0 : Rat) < ce.weight := by
+        intro ce hce
+        have h1 : ce ∈ edges.filter (fun x => decide (x.toNode = w ∧ 0 < x.weight)) := by rw [hin]; exact hce
+        rw [List.mem_filter] at h1
+        simp only [decide_eq_true_eq] at h1
+        exact ⟨hEdges ce h1.1, h1.2.2⟩
+      exact foldl_bwAdd_core_pos clex slotMeasure _
+        (coreSupplyCap_valid clex slotMeasure isRouter isEntrySlot edges hEdges nCV) w e0 es
+        (hmem e0 (List.Mem.head _)) (fun ce hce => hmem ce (List.Mem.tail _ hce))
+  · exact coreDrainCap_valid clex slotMeasure isRouter isWorldOutSlot edges hEdges nCV w
 
 theorem lowerGraph_preserves_valid {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
@@ -515,73 +1160,8 @@ theorem lowerGraph_preserves_valid {nM nC nV : Nat}
     have h := List.all_eq_true.mp hEdges e he
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1.1.1, h.1.1.2⟩
-  have hTopoIn : ∀ v : Fin nV, validInternalBandwidth (topoInBandwidth g v) = true := by
-    intro v
-    unfold topoInBandwidth
-    apply foldl_bwMin_valid
-    · intro e he
-      unfold outEdges at he
-      exact (hEdgeOk e (List.mem_filter.mp he).1).1
-    · rfl
-  have hTopoOut : ∀ v : Fin nV, validInternalBandwidth (topoOutBandwidth clex g v) = true := by
-    intro v
-    unfold topoOutBandwidth
-    apply bwMin_valid
-    · cases hin : (inEdges g v).filter (fun e => decide (e.weight > 0)) with
-      | nil => rfl
-      | cons e0 es =>
-        simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
-        have hmem : ∀ e ∈ e0 :: es, validInternalBandwidth e.bandwidth = true := by
-          intro e he
-          have h1 : e ∈ (inEdges g v).filter (fun e => decide (e.weight > 0)) := by rw [hin]; exact he
-          have h2 : e ∈ inEdges g v := (List.mem_filter.mp h1).1
-          unfold inEdges at h2
-          exact (hEdgeOk e (List.mem_filter.mp h2).1).1
-        exact foldl_bwAdd_converted_pos clex g e0 es (hmem e0 (List.Mem.head _)) (fun e he => hmem e (List.Mem.tail _ he))
-    · apply foldl_bwMin_valid
-      · intro e he
-        unfold exitOutEdges at he
-        exact (hEdgeOk e (List.mem_filter.mp he).1).1
-      · rfl
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · -- Core nodes validity
-    intro idx
-    unfold lowerGraph
-    dsimp only
-    by_cases hlo : idx.val < nV
-    · simp only [hlo, ↓reduceDIte]
-      cases hc : (g.nodes ⟨idx.val, hlo⟩).conceptId with
-      | some c =>
-        by_cases hth : (g.nodes ⟨idx.val, hlo⟩).threshold > 0
-        · simp only [hth, ↓reduceIte]; exact ⟨trivial, (hNodeOk ⟨idx.val, hlo⟩).2⟩
-        · simp only [hth, ↓reduceIte]; exact hTopoOut ⟨idx.val, hlo⟩
-      | none =>
-        by_cases hth : (g.nodes ⟨idx.val, hlo⟩).threshold > 0
-        · simp only [hth, ↓reduceIte]; exact ⟨trivial, (hNodeOk ⟨idx.val, hlo⟩).2⟩
-        · simp only [hth, ↓reduceIte]
-    · simp only [hlo, ↓reduceDIte]
-      have hsub : idx.val - nV < nV := by omega
-      cases hc : (g.nodes ⟨idx.val - nV, hsub⟩).conceptId with
-      | some c =>
-        by_cases hth : (g.nodes ⟨idx.val - nV, hsub⟩).threshold > 0
-        · simp only [hth, ↓reduceIte]; exact hTopoOut ⟨idx.val - nV, hsub⟩
-        · simp only [hth, ↓reduceIte]
-      | none => trivial
-  · -- At least 1 auto-IN entry exists
-    unfold lowerGraph
-    dsimp only
-    rw [List.isEmpty_map]
-    cases h : (autoInNodes g).isEmpty
-    · rfl
-    · simp [h] at hHasEntry
-  · -- All InEntryDef topoB valid (> 0 or ∞)
-    unfold lowerGraph
-    dsimp only
-    intro p hp
-    rw [List.mem_map] at hp
-    rcases hp with ⟨v, _, rfl⟩
-    exact hTopoIn v
-  · -- CoreEdge validity (nonneg weight + strictly positive internal bandwidth!)
+  have hAllEdgesOk : ∀ ce ∈ (lowerGraph clex g).edges,
+      (0 : Rat) ≤ ce.weight ∧ validInternalBandwidth ce.bandwidth = true := by
     unfold lowerGraph
     dsimp only
     let isSplit (v : Fin nV) : Bool := isWorldActionNode g v && decide ((g.nodes v).threshold > 0)
@@ -640,6 +1220,48 @@ theorem lowerGraph_preserves_valid {nM nC nV : Nat}
     apply hfold2
     apply hfold1 g.edges ([], 0) (fun _ h => h)
     intro c hc; cases hc
+  have hAllEdgesBw : ∀ ce ∈ (lowerGraph clex g).edges, validInternalBandwidth ce.bandwidth = true :=
+    fun ce h => (hAllEdgesOk ce h).2
+  refine ⟨?_, ?_, ?_, hAllEdgesOk⟩
+  · -- Core nodes validity
+    intro idx
+    unfold lowerGraph at hAllEdgesBw ⊢
+    dsimp only at hAllEdgesBw ⊢
+    by_cases hlo : idx.val < nV
+    · simp only [hlo, ↓reduceDIte]
+      cases hc : (g.nodes ⟨idx.val, hlo⟩).conceptId with
+      | some c =>
+        by_cases hth : (g.nodes ⟨idx.val, hlo⟩).threshold > 0
+        · simp only [hth, ↓reduceIte]; exact ⟨trivial, (hNodeOk ⟨idx.val, hlo⟩).2⟩
+        · simp only [hth, ↓reduceIte]
+          exact coreWorldOutTopoB_valid clex _ _ _ _ _ hAllEdgesBw idx
+      | none =>
+        by_cases hth : (g.nodes ⟨idx.val, hlo⟩).threshold > 0
+        · simp only [hth, ↓reduceIte]; exact ⟨trivial, (hNodeOk ⟨idx.val, hlo⟩).2⟩
+        · simp only [hth, ↓reduceIte]
+    · simp only [hlo, ↓reduceDIte]
+      have hsub : idx.val - nV < nV := by omega
+      cases hc : (g.nodes ⟨idx.val - nV, hsub⟩).conceptId with
+      | some c =>
+        by_cases hth : (g.nodes ⟨idx.val - nV, hsub⟩).threshold > 0
+        · simp only [hth, ↓reduceIte]
+          exact coreWorldOutTopoB_valid clex _ _ _ _ _ hAllEdgesBw idx
+        · simp only [hth, ↓reduceIte]
+      | none => trivial
+  · -- At least 1 auto-IN entry exists (preserved under Order-B canonical sort!)
+    unfold lowerGraph
+    dsimp only
+    rw [List.isEmpty_map, canonicalAutoInNodes, sortBySig_isEmpty]
+    cases h : (autoInNodes g).isEmpty
+    · rfl
+    · simp [h] at hHasEntry
+  · -- All InEntryDef topoB valid (> 0 or ∞)
+    unfold lowerGraph at hAllEdgesBw ⊢
+    dsimp only at hAllEdgesBw ⊢
+    intro p hp
+    rw [List.mem_map] at hp
+    rcases hp with ⟨v, _, rfl⟩
+    exact coreDrainCap_valid clex _ _ _ _ hAllEdgesBw (2 * nV) _
 
 /-! ## 6. Strengthened `CoreGraphWellTyped` Preservation (`edgeId` Uniqueness, Clamped Params, Exit Typing & Sub-Markovian Weights) -/
 
@@ -654,10 +1276,10 @@ def CoreGraphWellTyped {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : Co
   CoreGraphValid cg ∧
   (cg.edges.map CoreEdge.edgeId).Nodup ∧
   (∀ v : Fin nCV, match cg.nodes v with
-    | .worldOut m c params _ _ _ =>
+    | .worldOut m c params _ =>
       (match (clex.lexicon.concepts c).measure with | some cm => m = cm | none => True) ∧
       params.length = (clex.lexicon.concepts c).params.length ∧
-      ∀ pr ∈ params.zip (clex.lexicon.concepts c).params, pr.2.lo ≤ pr.1 ∧ pr.1 ≤ pr.2.hi
+      ∀ pr ∈ params.zip (clex.lexicon.concepts c).params, pr.2.contains pr.1
     | _ => True) ∧
   (∀ ce ∈ cg.edges,
     (clex.routes (cg.nodes ce.fromNode).measure (cg.nodes ce.toNode).measure).isSome = true ∧
@@ -671,10 +1293,10 @@ def CoreGraphWellTyped {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : Co
       sumCoreEdgeWeights (coreOutEdges cg v) ≤ 1)
 
 theorem clampParams_spec (ranges : List ParamRange) (vals : List Rat)
-    (hvalid : ∀ r ∈ ranges, r.lo ≤ r.hi)
+    (hvalid : ∀ r ∈ ranges, r.valid = true)
     (hlen : vals.length = ranges.length) :
     (clampParams ranges vals).length = ranges.length ∧
-    ∀ pr ∈ (clampParams ranges vals).zip ranges, pr.2.lo ≤ pr.1 ∧ pr.1 ≤ pr.2.hi := by
+    ∀ pr ∈ (clampParams ranges vals).zip ranges, pr.2.contains pr.1 := by
   induction ranges generalizing vals with
   | nil =>
     cases vals with
@@ -685,21 +1307,15 @@ theorem clampParams_spec (ranges : List ParamRange) (vals : List Rat)
     | nil => cases hlen
     | cons v vs =>
       simp only [List.length_cons, Nat.succ.injEq] at hlen
-      have hr : r.lo ≤ r.hi := hvalid r (List.Mem.head _)
-      have hrs : ∀ r' ∈ rs, r'.lo ≤ r'.hi := fun r' hm => hvalid r' (List.Mem.tail _ hm)
+      have hr : r.valid = true := hvalid r (List.Mem.head _)
+      have hrs : ∀ r' ∈ rs, r'.valid = true := fun r' hm => hvalid r' (List.Mem.tail _ hm)
       have hih := ih vs hrs hlen
       simp only [clampParams, List.length_cons, hih.1, true_and, List.zip_cons_cons, List.mem_cons]
       intro pr hpr
       cases hpr with
       | inl heq =>
         rw [heq]; dsimp only
-        by_cases h1 : v < r.lo
-        · simp only [h1, ↓reduceIte]; exact ⟨Rat.le_refl, hr⟩
-        · simp only [h1, ↓reduceIte]
-          have hge : r.lo ≤ v := Rat.not_lt.mp h1
-          by_cases h2 : v > r.hi
-          · simp only [h2, ↓reduceIte]; exact ⟨hr, Rat.le_refl⟩
-          · simp only [h2, ↓reduceIte]; exact ⟨hge, Rat.not_lt.mp h2⟩
+        exact ParamRange.clamp_contains r v hr
       | inr htail => exact hih.2 pr htail
 
 private theorem nodup_append_singleton {α : Type} {xs : List α} {x : α}
@@ -730,6 +1346,16 @@ private theorem sumCore_append {nCV : Nat} (a b : List (CoreEdge nCV)) :
   unfold sumCoreEdgeWeights
   rw [List.foldl_append, foldl_add_shift CoreEdge.weight b]
 
+/-- Static graph validation guarantees that every lowered `CoreGraph` is well-typed and structurally
+valid before any Run can be created:
+
+1. Every internal edge has strictly positive bandwidth $B \in (0, +\infty]$, non-negative weight,
+   and an APSP-reachable measure conversion route between its endpoint measures;
+2. Every node's outgoing weight sum is sub-Markovian ($\le 1$, per exit kind on world-out nodes);
+3. Every world-out node agrees with its concept's bound measure (if any) and carries exact-arity
+   parameters clamped inside the Lexicon's `[lo, hi]` parameter ranges;
+4. Every runnable graph has at least one automatic `IN` entry and strictly unique internal `edgeId`s. -/
+@[ogmr_spec coreGraph 30 "Static Validation and Well-Typed Lowering Soundness"]
 theorem lowerGraph_wellTyped {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validateGraph clex g = true) :
@@ -739,10 +1365,10 @@ theorem lowerGraph_wellTyped {nM nC nV : Nat}
   unfold validateLexicon at hvl
   simp only [Bool.and_eq_true] at hvl
   have hconv : validateConversions clex.lexicon.converts = true := hvl.1.2
-  have hparams : ∀ (c : Fin nC) (r : ParamRange), r ∈ (clex.lexicon.concepts c).params → r.lo ≤ r.hi := by
+  have hparams : ∀ (c : Fin nC) (r : ParamRange), r ∈ (clex.lexicon.concepts c).params → r.valid = true := by
     intro c r hr
     have hc := List.all_eq_true.mp hvl.2 c (List.mem_finRange c)
-    exact of_decide_eq_true (List.all_eq_true.mp hc r hr)
+    exact List.all_eq_true.mp hc r hr
   unfold validateGraph at hv
   simp only [Bool.and_eq_true] at hv
   rcases hv with ⟨⟨⟨_, hNodes⟩, hEdges⟩, _⟩
@@ -1894,8 +2520,13 @@ theorem validateRule4ZeroLatencyCycles_sound {nM nC nV : Nat}
   rw [hz_eq1] at hzLt1
   exact Rat.ne_of_lt hzLt1 rfl
 
-/-- Corollary: `validateGraph clex g = true` guarantees every non-empty zero-latency cycle in `G₀`
-    is strictly contractive (`zeroWalkGain c < 1`)! -/
+/-- Consider the zero-latency subgraph $G_0$ consisting of all positive-weight edges with
+$B = +\infty$ leaving internal nodes (or `FLOW` exits of world-action nodes). Static validation
+enforces via strongly connected component spectral analysis that **every** non-empty directed cycle
+in $G_0$ is strictly contractive (cumulative weight $\times$ conversion-rate product strictly $< 1$).
+Consequently, lossless infinite-bandwidth feedback loops are rejected at compile time, and all
+permitted zero-latency feedback cycles converge geometrically to zero. -/
+@[ogmr_spec coreGraph 40 "Contractive Zero-Latency Subgraph Guarantee"]
 theorem validateGraph_zeroLatencyCycles_contractive {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validateGraph clex g = true)
@@ -1950,15 +2581,6 @@ def compLookupNode {nM nC : Nat} :
     else
       compLookupNode rest ⟨idx.val - inst.nV, by have hlt := idx.isLt; simp only [compTotalNodes] at hlt; omega⟩
 
-def compLookupOrigin {nM nC : Nat} (baseInstId : Nat) :
-    (insts : List (PatternInstance nM nC)) → Fin (compTotalNodes insts) → Nat × Nat
-  | [], idx => False.elim (Nat.not_lt_zero _ idx.isLt)
-  | inst :: rest, idx =>
-    if _ : idx.val < inst.nV then
-      (baseInstId, idx.val + 1)
-    else
-      compLookupOrigin (baseInstId + 1) rest ⟨idx.val - inst.nV, by have hlt := idx.isLt; simp only [compTotalNodes] at hlt; omega⟩
-
 def compResolveEndpoint {nM nC : Nat} :
     (insts : List (PatternInstance nM nC)) → (instId nodeId : Nat) → Option (Fin (compTotalNodes insts))
   | [], _, _ => none
@@ -2002,14 +2624,13 @@ def compResolveWires {nM nC : Nat} (insts : List (PatternInstance nM nC)) :
       some ({ fromNode := u, toNode := v, exit := w.exitKind, weight := w.weight, bandwidth := w.bandwidth } :: tail)
     | _, _, _ => none
 
-/-- Flattens a multi-instance `Composition` into a pure `FlowGraph` carrying exact 1-based `(instanceId, nodeId)` origins! -/
+/-- Flattens a multi-instance `Composition` into a pure `FlowGraph` with zero origin leakage! -/
 def flattenComposition {nM nC : Nat} (comp : Composition nM nC) :
     Option (FlowGraph nM nC (compTotalNodes comp.instances)) :=
   match compResolveWires comp.instances comp.wires with
   | some wireEdges =>
-    some { nodes   := compLookupNode comp.instances
-         , edges   := compLiftInternalEdges comp.instances ++ wireEdges
-         , origins := compLookupOrigin 1 comp.instances }
+    some { nodes := compLookupNode comp.instances
+         , edges := compLiftInternalEdges comp.instances ++ wireEdges }
   | none => none
 
 /-- Full `ogmrCompositionBuilderBuildGraph` formal compiler: flattens, deduces auto-`IN`/`OUT` boundaries,
@@ -2021,64 +2642,42 @@ def compileComposition {nM nC : Nat} (clex : CompiledLexicon nM nC) (comp : Comp
     if validateGraph clex fg then some (lowerGraph clex fg) else none
   | none => none
 
-private theorem compResolveEndpoint_origin_gen {nM nC : Nat}
-    (insts : List (PatternInstance nM nC)) (base instOffset nodeId : Nat)
-    (v : Fin (compTotalNodes insts))
-    (hres : compResolveEndpoint insts instOffset nodeId = some v) :
-    1 ≤ instOffset ∧ 1 ≤ nodeId ∧
-    compLookupOrigin base insts v = (base + instOffset - 1, nodeId) := by
-  induction insts generalizing base instOffset with
-  | nil => simp [compResolveEndpoint] at hres
-  | cons inst rest ih =>
-    cases instOffset with
-    | zero => simp [compResolveEndpoint] at hres
-    | succ i0 =>
-      cases nodeId with
-      | zero => simp [compResolveEndpoint] at hres
-      | succ k =>
-        cases i0 with
-        | zero =>
-          simp only [compResolveEndpoint] at hres
-          by_cases hk : k < inst.nV
-          · simp only [hk, ↓reduceDIte, Option.some.injEq] at hres
-            subst hres
-            simp only [compLookupOrigin, hk, ↓reduceDIte]
-            exact ⟨by omega, by omega, rfl⟩
-          · simp [hk] at hres
-        | succ i1 =>
-          simp only [compResolveEndpoint] at hres
-          cases hsub : compResolveEndpoint rest (i1 + 1) (k + 1) with
-          | none => simp [hsub] at hres
-          | some sub =>
-            simp only [hsub, Option.some.injEq] at hres
-            subst hres
-            have hih := ih (base + 1) (i1 + 1) sub hsub
-            have hnotlt : ¬ (inst.nV + sub.val < inst.nV) := by omega
-            simp only [compLookupOrigin, hnotlt, ↓reduceDIte]
-            have hsub_eq : inst.nV + sub.val - inst.nV = sub.val := by omega
-            have hfin : (⟨inst.nV + sub.val - inst.nV, by omega⟩ : Fin (compTotalNodes rest)) = sub :=
-              Fin.ext hsub_eq
-            rw [hfin, hih.2.2]
-            exact ⟨by omega, by omega, by congr 1; omega⟩
+/-- Meta-Theorem (Flattening Transparency): Because `FlowGraph`, `CoreGraph`, and `ChannelOpenInfo`
+    leak zero `(instanceId, nodeId)` authoring provenance, wrapping any standalone `Pattern` `p`
+    in a 1-instance wire-free `Composition` flattens to the **exact same `FlowGraph` (`=`)**! -/
+theorem flattenComposition_singleton_eq {nM nC nV : Nat} (p : Pattern nM nC nV) :
+    flattenComposition ({ instances := [{ nV := nV, pattern := p }], wires := [] } : Composition nM nC) =
+    some p.toFlowGraph := by
+  unfold flattenComposition compResolveWires Pattern.toFlowGraph
+  dsimp only
+  simp only [List.append_nil]
+  have hnodes : compLookupNode [{ nV := nV, pattern := p }] = p.nodes := by
+    funext idx
+    have hlt : idx.val < nV := idx.isLt
+    simp only [compLookupNode, hlt, ↓reduceDIte]
+    rfl
+  have hedges : compLiftInternalEdges [{ nV := nV, pattern := p }] = p.edges := by
+    simp only [compLiftInternalEdges, List.map_nil, List.append_nil]
+    induction p.edges with
+    | nil => rfl
+    | cons e es ih =>
+      simp only [List.map_cons, ih]
+      rfl
+  cases p
+  dsimp only at hnodes hedges ⊢
+  rw [hnodes, hedges]
+  rfl
 
-/-- Theorem: `flattenComposition` preserves exact 1-based `(instanceId, localNodeId)` provenance on every resolved endpoint! -/
-theorem flattenComposition_origins_exact {nM nC : Nat} (comp : Composition nM nC)
-    (fg : FlowGraph nM nC (compTotalNodes comp.instances))
-    (hflat : flattenComposition comp = some fg)
-    (instId nodeId : Nat) (v : Fin (compTotalNodes comp.instances))
-    (hres : compResolveEndpoint comp.instances instId nodeId = some v) :
-    1 ≤ instId ∧ 1 ≤ nodeId ∧ fg.origins v = (instId, nodeId) := by
-  unfold flattenComposition at hflat
-  cases hw : compResolveWires comp.instances comp.wires with
-  | none => simp [hw] at hflat
-  | some wireEdges =>
-    simp only [hw, Option.some.injEq] at hflat
-    subst hflat
-    have h := compResolveEndpoint_origin_gen comp.instances 1 instId nodeId v hres
-    refine ⟨h.1, h.2.1, ?_⟩
-    dsimp only
-    rw [h.2.2]
-    congr 1; omega
+/-- Meta-Theorem (Compilation Transparency): `compileComposition` on a 1-instance wire-free `Composition`
+    produces the **exact same `CoreGraph` (`=`)** (hence identical runtime trajectories for ALL Worlds
+    and ALL Adapters!) as direct `PatternBuilderBuildGraph` (`validateGraph` + `lowerGraph`)! -/
+theorem compileComposition_singleton_eq {nM nC nV : Nat}
+    (clex : CompiledLexicon nM nC) (p : Pattern nM nC nV) :
+    compileComposition clex ({ instances := [{ nV := nV, pattern := p }], wires := [] } : Composition nM nC) =
+    (if validateGraph clex p.toFlowGraph then some (lowerGraph clex p.toFlowGraph) else none) := by
+  unfold compileComposition
+  rw [flattenComposition_singleton_eq]
+  rfl
 
 /-- Theorem: Any target node `(toInstanceId, toNodeId)` receiving an inter-pattern wire in `comp.wires`
     has positive in-degree in `flattenComposition comp` and is **automatically suppressed from auto-`IN`**! -/
@@ -2128,8 +2727,7 @@ theorem flattenComposition_wired_target_no_autoIn {nM nC : Nat} (comp : Composit
     rw [List.mem_filter] at hauto
     simp only [Bool.and_eq_true, List.isEmpty_iff] at hauto
     have he_in : e ∈ inEdges { nodes := compLookupNode comp.instances
-                             , edges := compLiftInternalEdges comp.instances ++ wireEdges
-                             , origins := compLookupOrigin 1 comp.instances } v := by
+                             , edges := compLiftInternalEdges comp.instances ++ wireEdges } v := by
       unfold inEdges
       rw [List.mem_filter]
       exact ⟨List.mem_append_right _ he_wire, decide_eq_true hto⟩
@@ -2153,5 +2751,32 @@ theorem compileComposition_sound {nM nC : Nat}
       subst hcomp
       exact ⟨lowerGraph_preserves_valid clex fg hv, lowerGraph_wellTyped clex fg hv⟩
     · simp [hv] at hcomp
+
+/-! ## 9. Condensation-DAG Strict Topological Rank (`coreReach` & `coreTopoRank`) -/
+
+def corePositiveEdges {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) :
+    List (Fin nCV × Fin nCV × Rat) :=
+  cg.edges.filterMap (fun ce =>
+    if 0 < ce.weight then some (ce.fromNode, ce.toNode, 1) else none)
+
+/-- Reflexive-transitive reachability on `CoreGraph` positive-weight directed edges. -/
+def coreReach {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (u v : Fin nCV) : Bool :=
+  decide (u = v) || rule4Reach (corePositiveEdges cg) u v
+
+/-- Condensation-DAG strict ancestor count (`|{ u | u ~> v /\ ¬(v ~> u) }|`):
+    invariant under vertex relabeling AND strictly increases across every inter-SCC edge! -/
+def coreTopoRank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (v : Fin nCV) : Nat :=
+  ((List.finRange nCV).filter (fun u => coreReach cg u v && !(coreReach cg v u))).length
+
+/-- Stage-2 causal rank of a `.worldOut` node `v` (`2 * coreTopoRank cg v`). -/
+def coreNodeStage2Rank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (v : Fin nCV) : Nat :=
+  2 * coreTopoRank cg v
+
+/-- Stage-2 causal rank of an internal `CoreEdge` `ce` (`2 * coreTopoRank cg ce.fromNode + 1`):
+    strictly after `OutCh(ce.fromNode)` (`2 * rank(u) < 2 * rank(u) + 1`) and strictly before
+    `OutCh(ce.toNode)` (`2 * rank(u) + 1 < 2 * rank(v)`) and downstream `IntBuf`s (`2 * rank(u) + 1 < 2 * rank(v) + 1`)
+    whenever `ce` crosses condensation-DAG levels (`rank(u) < rank(v)`)! -/
+def coreEdgeStage2Rank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (ce : CoreEdge nCV) : Nat :=
+  2 * coreTopoRank cg ce.fromNode + 1
 
 end OGMR

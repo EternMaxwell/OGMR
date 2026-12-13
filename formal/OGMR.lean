@@ -1,3 +1,4 @@
+import OGMR.SpecAttr
 import OGMR.Field
 import OGMR.Channel
 import OGMR.Continuity
@@ -6,4 +7,7 @@ import OGMR.Ledger
 import OGMR.Graph
 import OGMR.Adapter
 import OGMR.Engine
+import OGMR.MetaTheorems
+import OGMR.ApiContract
+import OGMR.AbiSpec
 import OGMR.Examples

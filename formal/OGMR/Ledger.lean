@@ -1,22 +1,34 @@
 import OGMR.Channel
+import OGMR.SpecAttr
 
 /-!
   # OGMR.Ledger — Theorem 3: Global Open-System Measure Ledger Conservation
 
   Proves `inflow + convIn = absorbed + held + unhandled + convOut` across arbitrary
-  sequences of atomic open-system transitions, and supplies reusable ledger-update
-  combinators for the executable Core engine.
+  sequences of atomic open-system transitions. The instantaneous held quantity `held`
+  is derived directly from the physical state (never duplicated as a mutable ledger column),
+  so accounting drift between logical ledger columns and physical buffers is impossible by construction.
 -/
 
 namespace OGMR
 open scoped FieldOps
 
+/-- For every measure $m$ in a compiled Lexicon, the runtime tracks five cumulative non-negative
+boundary and conversion columns (`inflow`, `convIn`, `convOut`, `absorbed`, `unhandled`).
+The instantaneous `held` quantity is **never** duplicated as an independent mutable counter; instead,
+it is derived directly as the exact sum of measure currently residing in node accumulators, internal
+finite-bandwidth buffers, open external output buffers, and in-flight tokens:
+
+$$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{held}(m) + \text{unhandled}(m) + \text{convOut}(m)$$
+
+This conservation identity holds inductively after every atomic transition (inflow, conversion hop,
+leakage, routing, world settlement, and termination). -/
+@[ogmr_spec couplingRuntime 10 "Open-System Conservation Ledger"]
 structure MeasureLedger (α : Type) where
   inflow    : α
   convIn    : α
   convOut   : α
   absorbed  : α
-  held      : α
   unhandled : α
   deriving DecidableEq, Repr
 
@@ -24,13 +36,13 @@ section LedgerTheorems
 
 variable {α : Type} [F : LinearOrderedField α]
 
-def LedgerBalanced (L : MeasureLedger α) : Prop :=
-  L.inflow ⊞ L.convIn = ((L.absorbed ⊞ L.held) ⊞ L.unhandled) ⊞ L.convOut
+def LedgerBalanced (L : MeasureLedger α) (held : α) : Prop :=
+  L.inflow ⊞ L.convIn = ((L.absorbed ⊞ held) ⊞ L.unhandled) ⊞ L.convOut
 
 def zeroLedger : MeasureLedger α :=
-  { inflow := 𝟘, convIn := 𝟘, convOut := 𝟘, absorbed := 𝟘, held := 𝟘, unhandled := 𝟘 }
+  { inflow := 𝟘, convIn := 𝟘, convOut := 𝟘, absorbed := 𝟘, unhandled := 𝟘 }
 
-theorem zeroLedger_balanced : LedgerBalanced (zeroLedger (α := α)) := by
+theorem zeroLedger_balanced : LedgerBalanced (zeroLedger (α := α)) 𝟘 := by
   simp [LedgerBalanced, zeroLedger, F.zero_add]
 
 theorem add4_append_right (A H U C d : α) :
@@ -70,13 +82,13 @@ theorem add3_distribute (A H U c R unh : α) :
 def ledgerInflow {n : Nat} (ledgers : Fin n → MeasureLedger α) (m0 : Fin n) (s : α) :
     Fin n → MeasureLedger α :=
   fun m => if m = m0 then
-    { ledgers m with inflow := (ledgers m).inflow ⊞ s, held := (ledgers m).held ⊞ s }
+    { ledgers m with inflow := (ledgers m).inflow ⊞ s }
   else ledgers m
 
 def ledgerUnhandled {n : Nat} (ledgers : Fin n → MeasureLedger α) (m0 : Fin n) (delta : α) :
     Fin n → MeasureLedger α :=
   fun m => if m = m0 then
-    { ledgers m with held := (ledgers m).held ⊟ delta, unhandled := (ledgers m).unhandled ⊞ delta }
+    { ledgers m with unhandled := (ledgers m).unhandled ⊞ delta }
   else ledgers m
 
 def ledgerConvertHop {n : Nat} (ledgers : Fin n → MeasureLedger α) (u v : Fin n) (rate loss mu : α) :
@@ -84,110 +96,132 @@ def ledgerConvertHop {n : Nat} (ledgers : Fin n → MeasureLedger α) (u v : Fin
   fun m =>
     let L := ledgers m
     let L1 := if m = u then
-      { L with held := L.held ⊟ mu
-             , convOut := L.convOut ⊞ ((𝟙 ⊟ loss) ⊠ mu)
+      { L with convOut := L.convOut ⊞ ((𝟙 ⊟ loss) ⊠ mu)
              , unhandled := L.unhandled ⊞ (loss ⊠ mu) }
     else L
     if m = v then
-      { L1 with convIn := L1.convIn ⊞ (rate ⊠ mu), held := L1.held ⊞ (rate ⊠ mu) }
+      { L1 with convIn := L1.convIn ⊞ (rate ⊠ mu) }
     else L1
 
 def ledgerWorldSettle {n : Nat} (ledgers : Fin n → MeasureLedger α) (m0 : Fin n)
-    (Q consumed kept unh : α) : Fin n → MeasureLedger α :=
+    (consumed unh : α) : Fin n → MeasureLedger α :=
   fun m => if m = m0 then
-    { ledgers m with held := ((ledgers m).held ⊟ Q) ⊞ kept
-                   , absorbed := (ledgers m).absorbed ⊞ consumed
+    { ledgers m with absorbed := (ledgers m).absorbed ⊞ consumed
                    , unhandled := (ledgers m).unhandled ⊞ unh }
   else ledgers m
 
+theorem ledgerPureMove_balanced {n : Nat} (ledgers : Fin n → MeasureLedger α)
+    (held held' : Fin n → α) (hbal : ∀ m, LedgerBalanced (ledgers m) (held m))
+    (hHeld : ∀ m, held' m = held m) :
+    ∀ m, LedgerBalanced (ledgers m) (held' m) := by
+  intro m; rw [hHeld m]; exact hbal m
+
 theorem ledgerInflow_balanced {n : Nat} (ledgers : Fin n → MeasureLedger α)
-    (hbal : ∀ m, LedgerBalanced (ledgers m)) (m0 : Fin n) (s : α) :
-    ∀ m, LedgerBalanced (ledgerInflow ledgers m0 s m) := by
+    (held held' : Fin n → α) (hbal : ∀ m, LedgerBalanced (ledgers m) (held m))
+    (m0 : Fin n) (s : α)
+    (hHeld : ∀ m, held' m = if m = m0 then held m ⊞ s else held m) :
+    ∀ m, LedgerBalanced (ledgerInflow ledgers m0 s m) (held' m) := by
   intro m
   have hm := hbal m
+  rw [hHeld m]
   unfold ledgerInflow LedgerBalanced at hm ⊢
-  split
-  · calc (ledgers m).inflow ⊞ s ⊞ (ledgers m).convIn
-        = ((ledgers m).inflow ⊞ (ledgers m).convIn) ⊞ s := by
+  by_cases heq : m = m0
+  · simp only [heq, ↓reduceIte] at hm ⊢
+    calc (ledgers m0).inflow ⊞ s ⊞ (ledgers m0).convIn
+        = ((ledgers m0).inflow ⊞ (ledgers m0).convIn) ⊞ s := by
             rw [F.add_assoc, F.add_comm s, ← F.add_assoc]
-      _ = ((((ledgers m).absorbed ⊞ (ledgers m).held) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut) ⊞ s := by
+      _ = ((((ledgers m0).absorbed ⊞ held m0) ⊞ (ledgers m0).unhandled) ⊞ (ledgers m0).convOut) ⊞ s := by
             rw [hm]
-      _ = (((ledgers m).absorbed ⊞ ((ledgers m).held ⊞ s)) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut :=
+      _ = (((ledgers m0).absorbed ⊞ (held m0 ⊞ s)) ⊞ (ledgers m0).unhandled) ⊞ (ledgers m0).convOut :=
             add4_append_right _ _ _ _ _
-  · exact hm
+  · simp only [heq, ↓reduceIte]; exact hm
 
 theorem ledgerUnhandled_balanced {n : Nat} (ledgers : Fin n → MeasureLedger α)
-    (hbal : ∀ m, LedgerBalanced (ledgers m)) (m0 : Fin n) (delta : α) :
-    ∀ m, LedgerBalanced (ledgerUnhandled ledgers m0 delta m) := by
+    (held held' : Fin n → α) (hbal : ∀ m, LedgerBalanced (ledgers m) (held m))
+    (m0 : Fin n) (delta : α)
+    (hHeld : ∀ m, held' m = if m = m0 then held m ⊟ delta else held m) :
+    ∀ m, LedgerBalanced (ledgerUnhandled ledgers m0 delta m) (held' m) := by
   intro m
   have hm := hbal m
+  rw [hHeld m]
   unfold ledgerUnhandled LedgerBalanced at hm ⊢
-  split
-  · rw [hm]
-    calc ((((ledgers m).absorbed ⊞ (ledgers m).held) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut)
-        = ((((ledgers m).absorbed ⊞ (((ledgers m).held ⊟ delta) ⊞ delta)) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut) := by
+  by_cases heq : m = m0
+  · simp only [heq, ↓reduceIte] at hm ⊢
+    rw [hm]
+    calc ((((ledgers m0).absorbed ⊞ held m0) ⊞ (ledgers m0).unhandled) ⊞ (ledgers m0).convOut)
+        = ((((ledgers m0).absorbed ⊞ ((held m0 ⊟ delta) ⊞ delta)) ⊞ (ledgers m0).unhandled) ⊞ (ledgers m0).convOut) := by
             rw [sub_add_cancel]
-      _ = ((((ledgers m).absorbed ⊞ ((ledgers m).held ⊟ delta)) ⊞ ((ledgers m).unhandled ⊞ delta)) ⊞ (ledgers m).convOut) := by
-            rw [← F.add_assoc (ledgers m).absorbed,
-                F.add_assoc ((ledgers m).absorbed ⊞ ((ledgers m).held ⊟ delta)) delta (ledgers m).unhandled,
-                F.add_comm delta (ledgers m).unhandled]
-  · exact hm
+      _ = ((((ledgers m0).absorbed ⊞ (held m0 ⊟ delta)) ⊞ ((ledgers m0).unhandled ⊞ delta)) ⊞ (ledgers m0).convOut) := by
+            rw [← F.add_assoc (ledgers m0).absorbed,
+                F.add_assoc ((ledgers m0).absorbed ⊞ (held m0 ⊟ delta)) delta (ledgers m0).unhandled,
+                F.add_comm delta (ledgers m0).unhandled]
+  · simp only [heq, ↓reduceIte]; exact hm
 
 theorem ledgerConvertHop_balanced {n : Nat} (ledgers : Fin n → MeasureLedger α)
-    (hbal : ∀ m, LedgerBalanced (ledgers m)) (u v : Fin n) (rate loss mu : α) :
-    ∀ m, LedgerBalanced (ledgerConvertHop ledgers u v rate loss mu m) := by
+    (held held' : Fin n → α) (hbal : ∀ m, LedgerBalanced (ledgers m) (held m))
+    (u v : Fin n) (rate loss mu : α)
+    (hHeld : ∀ m, held' m =
+      let h1 := if m = u then held m ⊟ mu else held m
+      if m = v then h1 ⊞ (rate ⊠ mu) else h1) :
+    ∀ m, LedgerBalanced (ledgerConvertHop ledgers u v rate loss mu m) (held' m) := by
   intro m
   have hm := hbal m
+  rw [hHeld m]
   unfold ledgerConvertHop
   let L1 : MeasureLedger α := if m = u then
-      { ledgers m with held := (ledgers m).held ⊟ mu
-                     , convOut := (ledgers m).convOut ⊞ ((𝟙 ⊟ loss) ⊠ mu)
+      { ledgers m with convOut := (ledgers m).convOut ⊞ ((𝟙 ⊟ loss) ⊠ mu)
                      , unhandled := (ledgers m).unhandled ⊞ (loss ⊠ mu) }
     else ledgers m
-  have hstep1 : LedgerBalanced L1 := by
-    dsimp only [L1]
-    split
-    · unfold LedgerBalanced at hm ⊢
+  let h1 : α := if m = u then held m ⊟ mu else held m
+  have hstep1 : LedgerBalanced L1 h1 := by
+    dsimp only [L1, h1]
+    by_cases hmu : m = u
+    · simp only [hmu, ↓reduceIte] at hm ⊢
+      unfold LedgerBalanced at hm ⊢
       rw [hm]
       have hmu_split : (loss ⊠ mu) ⊞ ((𝟙 ⊟ loss) ⊠ mu) = mu := by
         rw [← add_mul, F.add_comm loss, sub_add_cancel, F.one_mul]
-      calc ((((ledgers m).absorbed ⊞ (ledgers m).held) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut)
-          = ((((ledgers m).absorbed ⊞ (((ledgers m).held ⊟ mu) ⊞ mu)) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut) := by
+      calc ((((ledgers u).absorbed ⊞ held u) ⊞ (ledgers u).unhandled) ⊞ (ledgers u).convOut)
+          = ((((ledgers u).absorbed ⊞ ((held u ⊟ mu) ⊞ mu)) ⊞ (ledgers u).unhandled) ⊞ (ledgers u).convOut) := by
               rw [sub_add_cancel]
-        _ = ((((ledgers m).absorbed ⊞ (((ledgers m).held ⊟ mu) ⊞ ((loss ⊠ mu) ⊞ ((𝟙 ⊟ loss) ⊠ mu)))) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut) := by
+        _ = ((((ledgers u).absorbed ⊞ ((held u ⊟ mu) ⊞ ((loss ⊠ mu) ⊞ ((𝟙 ⊟ loss) ⊠ mu)))) ⊞ (ledgers u).unhandled) ⊞ (ledgers u).convOut) := by
               rw [hmu_split]
-        _ = ((((ledgers m).absorbed ⊞ ((ledgers m).held ⊟ mu)) ⊞ ((ledgers m).unhandled ⊞ (loss ⊠ mu))) ⊞ ((ledgers m).convOut ⊞ ((𝟙 ⊟ loss) ⊠ mu))) :=
+        _ = ((((ledgers u).absorbed ⊞ (held u ⊟ mu)) ⊞ ((ledgers u).unhandled ⊞ (loss ⊠ mu))) ⊞ ((ledgers u).convOut ⊞ ((𝟙 ⊟ loss) ⊠ mu))) :=
               add4_split_xy _ _ _ _ _ _
-    · exact hm
-  change LedgerBalanced (if m = v then
-      { L1 with convIn := L1.convIn ⊞ (rate ⊠ mu), held := L1.held ⊞ (rate ⊠ mu) }
-    else L1)
-  split
-  · unfold LedgerBalanced at hstep1 ⊢
+    · simp only [hmu, ↓reduceIte]; exact hm
+  change LedgerBalanced (if m = v then { L1 with convIn := L1.convIn ⊞ (rate ⊠ mu) } else L1)
+    (if m = v then h1 ⊞ (rate ⊠ mu) else h1)
+  by_cases hmv : m = v
+  · simp only [hmv, ↓reduceIte]
+    unfold LedgerBalanced at hstep1 ⊢
     calc L1.inflow ⊞ (L1.convIn ⊞ (rate ⊠ mu))
         = (L1.inflow ⊞ L1.convIn) ⊞ (rate ⊠ mu) := (F.add_assoc _ _ _).symm
-      _ = (((L1.absorbed ⊞ L1.held) ⊞ L1.unhandled) ⊞ L1.convOut) ⊞ (rate ⊠ mu) := by rw [hstep1]
-      _ = ((L1.absorbed ⊞ (L1.held ⊞ (rate ⊠ mu))) ⊞ L1.unhandled) ⊞ L1.convOut :=
+      _ = (((L1.absorbed ⊞ h1) ⊞ L1.unhandled) ⊞ L1.convOut) ⊞ (rate ⊠ mu) := by rw [hstep1]
+      _ = ((L1.absorbed ⊞ (h1 ⊞ (rate ⊠ mu))) ⊞ L1.unhandled) ⊞ L1.convOut :=
             add4_append_right _ _ _ _ _
-  · exact hstep1
+  · simp only [hmv, ↓reduceIte]; exact hstep1
 
 theorem ledgerWorldSettle_balanced {n : Nat} (ledgers : Fin n → MeasureLedger α)
-    (hbal : ∀ m, LedgerBalanced (ledgers m)) (m0 : Fin n) (Q consumed kept unh : α)
-    (hQ : (consumed ⊞ kept) ⊞ unh = Q) :
-    ∀ m, LedgerBalanced (ledgerWorldSettle ledgers m0 Q consumed kept unh m) := by
+    (held held' : Fin n → α) (hbal : ∀ m, LedgerBalanced (ledgers m) (held m))
+    (m0 : Fin n) (Q consumed kept unh : α)
+    (hQ : (consumed ⊞ kept) ⊞ unh = Q)
+    (hHeld : ∀ m, held' m = if m = m0 then (held m ⊟ Q) ⊞ kept else held m) :
+    ∀ m, LedgerBalanced (ledgerWorldSettle ledgers m0 consumed unh m) (held' m) := by
   intro m
   have hm := hbal m
+  rw [hHeld m]
   unfold ledgerWorldSettle LedgerBalanced at hm ⊢
-  split
-  · rw [hm]
-    calc ((((ledgers m).absorbed ⊞ (ledgers m).held) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut)
-        = ((((ledgers m).absorbed ⊞ (((ledgers m).held ⊟ Q) ⊞ Q)) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut) := by
+  by_cases heq : m = m0
+  · simp only [heq, ↓reduceIte] at hm ⊢
+    rw [hm]
+    calc ((((ledgers m0).absorbed ⊞ held m0) ⊞ (ledgers m0).unhandled) ⊞ (ledgers m0).convOut)
+        = ((((ledgers m0).absorbed ⊞ ((held m0 ⊟ Q) ⊞ Q)) ⊞ (ledgers m0).unhandled) ⊞ (ledgers m0).convOut) := by
             rw [sub_add_cancel]
-      _ = ((((ledgers m).absorbed ⊞ (((ledgers m).held ⊟ Q) ⊞ ((consumed ⊞ kept) ⊞ unh))) ⊞ (ledgers m).unhandled) ⊞ (ledgers m).convOut) := by
+      _ = ((((ledgers m0).absorbed ⊞ ((held m0 ⊟ Q) ⊞ ((consumed ⊞ kept) ⊞ unh))) ⊞ (ledgers m0).unhandled) ⊞ (ledgers m0).convOut) := by
             rw [hQ]
-      _ = ((((ledgers m).absorbed ⊞ consumed) ⊞ (((ledgers m).held ⊟ Q) ⊞ kept)) ⊞ ((ledgers m).unhandled ⊞ unh)) ⊞ (ledgers m).convOut := by
+      _ = ((((ledgers m0).absorbed ⊞ consumed) ⊞ ((held m0 ⊟ Q) ⊞ kept)) ⊞ ((ledgers m0).unhandled ⊞ unh)) ⊞ (ledgers m0).convOut := by
             rw [add3_distribute]
-  · exact hm
+  · simp only [heq, ↓reduceIte]; exact hm
 
 end LedgerTheorems
 end OGMR
