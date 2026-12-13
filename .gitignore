@@ -5,4 +5,5 @@ dist/
 .dsh-graph/
 .vite/
 native/build/
+formal/.lake/
 .vscode/
