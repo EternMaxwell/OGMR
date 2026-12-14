@@ -44,7 +44,7 @@ inductive StreamKey where
   | intEdge   (edgeId : Nat)
   | outFlow   (channelId : Nat)
   | lifPulse  (nodeIdx : Nat)
-  | matchSlot (base : StreamKey) (slotIdx : Nat)
+  | matchSlot (originChId : Nat) (base : StreamKey) (slotIdx : Nat)
   deriving DecidableEq, Repr
 
 @[inline] def mkCh (runId slotId : Nat) : ChannelHandle :=
@@ -64,19 +64,14 @@ def pade03Alpha (x : Rat) : Rat :=
   if x ≤ 0 then 1 else 1 / pade03Den x
 
 def pade03Beta (x : Rat) : Rat :=
-  if x ≤ 0 then 1 else (1 - (1 / pade03Den x)) / x
+  if x ≤ 0 then 1 else pade03PolyP x / pade03Den x
 
 /-- Monotone L-stable Padé `[0/3]` decay model for `e^{-x}`:
     `α(x) = 1 / (1 + x + x²/2 + x³/6) ∈ (0, 1]`, strictly decreasing to `0` as `x → ∞`. -/
 def defaultDecayModel : DecayModel where
   eval := fun gamma dTau =>
     let x := gamma * dTau
-    if x ≤ 0 then (1, 1)
-    else
-      let den := 1 + x + (x * x) / 2 + (x * x * x) / 6
-      let alpha := 1 / den
-      let beta := (1 - alpha) / x
-      (fclamp alpha 0 1, fclamp beta 0 1)
+    (fclamp (pade03Alpha x) 0 1, fclamp (pade03Beta x) 0 1)
 
 structure Token (nM nCV : Nat) (Locus : Type) where
   targetNode   : Fin nCV
@@ -154,11 +149,10 @@ structure UnhandledChState (nM : Nat) (Locus : Type) where
   deriving Repr
 
 structure RunConfig where
-  maxActivationsPerStep : Nat := 128
+  maxActivationsPerStep : Nat := 65536
   decayModel            : DecayModel := defaultDecayModel
-  quantumEpsilon        : Rat := (1 : Rat) / 1000000
+  quantumEpsilon        : Rat := (1 : Rat) / 1000000000
   stepMode              : StepMode := .fixed
-  sourceTag             : Nat := 0
 
 structure RunState (nM nC nCV : Nat) (Locus : Type) where
   runId               : Nat := 1
@@ -198,11 +192,6 @@ def physicalHeld {nM nC nCV : Nat} {Locus : Type} (cg : CoreGraph nM nC nCV)
   sumIntBufs r.intBufs m +
   sumOutBufs r.outChannels m +
   sumTokens r.pendingTokens m
-
-/-- Derived held measure for measure `m`, computed directly from physical runtime state. -/
-@[inline] def RunState.held {nM nC nCV : Nat} {Locus : Type}
-    (r : RunState nM nC nCV Locus) (cg : CoreGraph nM nC nCV) (m : Fin nM) : Rat :=
-  physicalHeld cg r m
 
 def allRunChannelIds {nM nC nCV : Nat} {Locus : Type} (r : RunState nM nC nCV Locus) : List Nat :=
   (r.inChannels.map InChState.channelId) ++

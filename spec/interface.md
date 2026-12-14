@@ -66,20 +66,21 @@ structure OGMR.ChannelHandle where
 
 #### Multi-Run Context and Concurrent Isolation
 
-A single `Context` may host arbitrarily many concurrent `Run` instances sharing one mutable
-host World $W$. Each `Run` owns an independent execution state, its own monotonic collision-free
-`Channel` arena, and its own verified `RunInv`. Mutable operations on one `Run` never corrupt or
-inspect the internal state of any other concurrent `Run`.
+A single `Context` may host arbitrarily many heterogeneous concurrent `Run` instances
+(with distinct Lexicons, Graphs, Adapters, and configurations) sharing one mutable host World $W$.
+Each `Run` owns an independent execution state, its own monotonic collision-free `Channel` arena,
+and its own verified `RunInv`. Mutable operations on one `Run` never corrupt or inspect the
+internal state of any other concurrent `Run`.
 
 <details>
 <summary>Formal Lean 4 Declaration (structure <code>OGMR.ApiContract.MultiRunContext</code>)</summary>
 
 ```lean
-structure OGMR.ApiContract.MultiRunContext {nM : Nat} {nC : Nat} {nCV : Nat} (cg : OGMR.CoreGraph nM nC nCV) (W : Type) (Locus : Type) where
+structure OGMR.ApiContract.MultiRunContext (W : Type) (Locus : Type) where
   world : W
   nextRunId : Nat
-  runs : List (OGMR.ApiContract.RunEntry cg Locus)
-  inCallbackRunId : Option Nat
+  runs : List (OGMR.ApiContract.RunEntry W Locus)
+  activeCallbackRuns : List Nat
 ```
 
 </details>
@@ -87,46 +88,85 @@ structure OGMR.ApiContract.MultiRunContext {nM : Nat} {nC : Nat} {nCV : Nat} (cg
 #### Zero-Callback Run Creation and Release
 
 `Run.Create` and `Run.Release` NEVER invoke any Adapter callback (including `openChannel`,
-`stepChannel`, `closeChannel`, `mergeLoci`, or `onDiagnostic`) and never dereference adapter context.
-Automatic `IN` channels open deterministically on the first `Run.Step` call; callers wishing to
-deliver explicit `CANCELLED` close callbacks prior to destruction must call `Run.Cancel` before
-`Run.Release`. This eliminates constructor/destructor ordering bugs and use-after-free hazards.
+`stepChannel`, `closeChannel`, `mergeLoci`, or `onDiagnostic`) and never mutate host World $W$.
+Creating a heterogeneous `Run` allocates a fresh collision-free `runId` while preserving
+`ContextInv`; releasing any `Run` (including sentinel `0` no-op) preserves `ContextInv` and leaves
+all other concurrent Runs untouched. Automatic `IN` channels open deterministically on the first
+`Run.Step` call; callers wishing explicit `CANCELLED` close callbacks must call `Run.Cancel` prior
+to `Run.Release`.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks</code>)</summary>
 
 ```lean
 theorem OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (ctx : OGMR.ApiContract.MultiRunContext cg W Locus) (initLocus : Locus)
+  ∀ {nM nC nCV : Nat} {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus)
+    (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
+    (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig) (initLocus : Locus)
     (sourceTag runId : Nat),
-    (OGMR.ApiContract.ctxCreateRun ctx initLocus sourceTag).fst.world = ctx.world ∧
-      (OGMR.ApiContract.ctxReleaseRun ctx runId).world = ctx.world
+    OGMR.ApiContract.ContextInv ctx →
+      (OGMR.ApiContract.ctxCreateRun ctx clex cg adp cfg initLocus sourceTag).fst.world =
+          ctx.world ∧
+        OGMR.ApiContract.ContextInv
+            (OGMR.ApiContract.ctxCreateRun ctx clex cg adp cfg initLocus sourceTag).fst ∧
+          (OGMR.ApiContract.ctxReleaseRun ctx runId).world = ctx.world ∧
+            OGMR.ApiContract.ContextInv (OGMR.ApiContract.ctxReleaseRun ctx runId)
 ```
 
 </details>
 
-#### Cross-Run State Isolation on Step and Wake
+#### Cross-Run State Isolation and Terminal-State Guards
 
-Stepping or waking any active `Run` inside a multi-run `Context` preserves context-wide
-invariants (`ContextInv`) and every `Run`'s `RunInv`, while leaving the state of every other
-concurrent `Run` (`otherId ≠ targetRunId`) strictly untouched.
+Stepping, cancelling, or waking any active `Run` inside a heterogeneous multi-run `Context`
+preserves context-wide invariants (`ContextInv`) and every `Run`'s `RunInv`, leaves the state of
+every distinct concurrent `Run` (`otherId ≠ targetRunId`) strictly untouched, keeps `world`
+unchanged on `Wake`, transitions `Run.GetState` to `CANCELLED` on `Cancel`, and rejects
+`Step`/`Cancel` on any terminal (`FINISHED` / `CANCELLED`) Run with `INVALID_STATE`.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv</code>)</summary>
 
 ```lean
 theorem OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv :
-  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) {cg : OGMR.CoreGraph nM nC nCV}
-    {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig)
-    (ctx ctx' : OGMR.ApiContract.MultiRunContext cg W Locus) (runId : Nat) (dTau : Rat),
-    OGMR.ApiContract.ContextInv ctx →
-      OGMR.ApiContract.ctxStepRun clex adp cfg ctx runId dTau = Except.ok ctx' →
-        OGMR.ApiContract.ContextInv ctx' ∧
-          ∀ (otherId : Nat),
-            otherId ≠ runId →
-              OGMR.ApiContract.ctxFindLiveRun ctx' otherId =
-                OGMR.ApiContract.ctxFindLiveRun ctx otherId
+  ∀ {W Locus : Type},
+    (∀ (ctx ctx' : OGMR.ApiContract.MultiRunContext W Locus) (runId : Nat) (dTau : Rat),
+        OGMR.ApiContract.ContextInv ctx →
+          OGMR.ApiContract.ctxStepRun ctx runId dTau = Except.ok ctx' →
+            OGMR.ApiContract.ContextInv ctx' ∧
+              ∀ (otherId : Nat),
+                otherId ≠ runId →
+                  OGMR.ApiContract.ctxFindLiveRun ctx' otherId =
+                    OGMR.ApiContract.ctxFindLiveRun ctx otherId) ∧
+      (∀ (ctx ctx' : OGMR.ApiContract.MultiRunContext W Locus) (runId : Nat),
+          OGMR.ApiContract.ContextInv ctx →
+            OGMR.ApiContract.ctxCancelRun ctx runId = Except.ok ctx' →
+              OGMR.ApiContract.ContextInv ctx' ∧
+                (∀ (otherId : Nat),
+                    otherId ≠ runId →
+                      OGMR.ApiContract.ctxFindLiveRun ctx' otherId =
+                        OGMR.ApiContract.ctxFindLiveRun ctx otherId) ∧
+                  OGMR.ApiContract.ctxRunGetState ctx' runId = OGMR.RunStatus.cancelled) ∧
+        (∀ (ctx ctx' : OGMR.ApiContract.MultiRunContext W Locus)
+            (ch : OGMR.ChannelHandle),
+            OGMR.ApiContract.ContextInv ctx →
+              OGMR.ApiContract.ctxChannelWake ctx (some ch) = Except.ok ctx' →
+                OGMR.ApiContract.ContextInv ctx' ∧
+                  ctx'.world = ctx.world ∧
+                    ∀ (otherId : Nat),
+                      otherId ≠ ch.runId →
+                        OGMR.ApiContract.ctxFindLiveRun ctx' otherId =
+                          OGMR.ApiContract.ctxFindLiveRun ctx otherId) ∧
+          ∀ (ctx : OGMR.ApiContract.MultiRunContext W Locus) (runId : Nat) (dTau : Rat)
+            (e : OGMR.ApiContract.RunEntry W Locus),
+            runId ≠ 0 →
+              ¬dTau < 0 →
+                ¬runId ∈ ctx.activeCallbackRuns →
+                  OGMR.ApiContract.ctxFindLiveRun ctx runId = some e →
+                    e.state.status ≠ OGMR.RunStatus.active →
+                      OGMR.ApiContract.ctxStepRun ctx runId dTau =
+                          Except.error OGMR.ApiStatus.invalidState ∧
+                        OGMR.ApiContract.ctxCancelRun ctx runId =
+                          Except.error OGMR.ApiStatus.invalidState
 ```
 
 </details>
@@ -155,83 +195,178 @@ structure OGMR.ParamRange where
 
 </details>
 
-### Multi-Source Lexicon Import and Diamond Idempotency
+### Multi-Source Lexicon Authoring, Diamond Import, and Build Soundness
 
-Cross-domain Lexicon authoring composes independent Lexicons from the same Context by
-importing them into a merged builder and adding bridge conversions:
+Cross-domain Lexicon authoring composes independent Lexicons from the same Context via
+`lexiconBuilderImport` and compiles them via `lexiconBuilderBuild`:
 
-- **Diamond Idempotency**: importing the same Lexicon (and therefore the same Context-unique
-  Measure/Concept IDs) through multiple dependency branches is an exact idempotent merge;
-- **Atomic Namespace Conflict Rejection**: distinct Context IDs colliding on the same UTF-8 name
-  within the Measure namespace or within the Concept namespace fail atomically (`ALREADY_EXISTS`),
-  leaving the builder unmodified;
-- **Cross-Context Isolation**: importing a Lexicon from a different Context fails cleanly with
-  `INVALID_ARGUMENT`.
+1. **Cross-Context Isolation**: importing a Lexicon from a different Context fails cleanly with
+   `INVALID_ARGUMENT`;
+2. **Atomic Namespace Conflict Rejection**: distinct Context IDs colliding on the same UTF-8 name
+   within the Measure or Concept namespace fail atomically (`ALREADY_EXISTS`);
+3. **Diamond Idempotency**: re-importing the same source Lexicon is an exact identity;
+4. **Canonical Build Soundness**: `lexiconBuilderBuild` maps sparse Context `OgmrMeasureId`s
+   strictly ascending into dense `Fin nM` (preserving 4th-key canonicality) and guarantees
+   `ValidEdge` + Theorem 2 global no-arbitrage valuation `IsValidValuation`;
+5. **Import/Declaration-Order Invariance**: permuting measure, concept, or conversion declaration
+   order yields identical compiled symbol indices and identically equal canonical `ConvRoute`
+   conversion routing tables (rates, retentions, hop counts, and exact directed edge sequences).
 
 <details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.lexiconBuilderImport_diamond_idempotent</code>)</summary>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.lexiconBuilder_import_and_build_sound</code>)</summary>
 
 ```lean
-theorem OGMR.lexiconBuilderImport_diamond_idempotent :
-  ∀ (dst base merged : OGMR.LexiconBuilderState),
-    OGMR.lexiconBuilderImport dst base = Except.ok merged →
-      OGMR.WellFormedBuilder merged →
-        (∀ (m1 : OGMR.RawMeasureDef),
-            m1 ∈ merged.measures →
-              ∀ (m2 : OGMR.RawMeasureDef),
-                m2 ∈ base.measures → m1.id = m2.id → m1.name = m2.name) →
-          (∀ (c1 : OGMR.RawConceptDef),
-              c1 ∈ merged.concepts →
-                ∀ (c2 : OGMR.RawConceptDef),
-                  c2 ∈ base.concepts → c1.id = c2.id → c1.name = c2.name) →
-            OGMR.lexiconBuilderImport merged base = Except.ok merged
+theorem OGMR.lexiconBuilder_import_and_build_sound :
+  (∀ (dst src : OGMR.LexiconBuilderState),
+      dst.contextId ≠ src.contextId →
+        OGMR.lexiconBuilderImport dst src = Except.error OGMR.ApiStatus.invalidArgument) ∧
+    (∀ (dst src : OGMR.LexiconBuilderState),
+        dst.contextId = src.contextId →
+          (OGMR.lexiconBuilderImport dst src = Except.error OGMR.ApiStatus.alreadyExists ↔
+            (∃ sm,
+                sm ∈ src.measures ∧
+                  ∃ dm, dm ∈ dst.measures ∧ dm.name = sm.name ∧ dm.id ≠ sm.id) ∨
+              ∃ sc,
+                sc ∈ src.concepts ∧
+                  ∃ dc, dc ∈ dst.concepts ∧ dc.name = sc.name ∧ dc.id ≠ sc.id)) ∧
+      (∀ (dst base merged : OGMR.LexiconBuilderState),
+          OGMR.lexiconBuilderImport dst base = Except.ok merged →
+            OGMR.WellFormedBuilder merged →
+              (∀ (m1 : OGMR.RawMeasureDef),
+                  m1 ∈ merged.measures →
+                    ∀ (m2 : OGMR.RawMeasureDef),
+                      m2 ∈ base.measures → m1.id = m2.id → m1.name = m2.name) →
+                (∀ (c1 : OGMR.RawConceptDef),
+                    c1 ∈ merged.concepts →
+                      ∀ (c2 : OGMR.RawConceptDef),
+                        c2 ∈ base.concepts → c1.id = c2.id → c1.name = c2.name) →
+                  OGMR.lexiconBuilderImport merged base = Except.ok merged) ∧
+        (∀ (b : OGMR.LexiconBuilderState) (res : OGMR.BuiltLexicon),
+            OGMR.lexiconBuilderBuild b = Except.ok res →
+              (∀ (i j : Fin res.nM), ↑i < ↑j → res.mIds i < res.mIds j) ∧
+                (∀ (m : OGMR.RawMeasureDef),
+                    m ∈ b.measures →
+                      ∃ i, res.mIds i = m.id ∧ res.clex.lexicon.measureNames i = m.name) ∧
+                  (∀ (e : OGMR.ConvEdge res.nM Rat),
+                      e ∈ res.clex.lexicon.converts → OGMR.ValidEdge e) ∧
+                    OGMR.IsValidValuation res.clex.lexicon.converts
+                      (OGMR.bf res.clex.lexicon.converts res.nM)) ∧
+          ∀ (b1 b2 : OGMR.LexiconBuilderState) (res1 : OGMR.BuiltLexicon),
+            b1.measures.Perm b2.measures →
+              b1.concepts.Perm b2.concepts →
+                b1.converts.Perm b2.converts →
+                  OGMR.lexiconBuilderBuild b1 = Except.ok res1 →
+                    ∃ res2,
+                      OGMR.lexiconBuilderBuild b2 = Except.ok res2 ∧
+                        ∃ hM hC,
+                          (∀ (i : Fin res1.nM), res2.mIds (hM ▸ i) = res1.mIds i) ∧
+                            (∀ (j : Fin res1.nC), res2.cIds (hC ▸ j) = res1.cIds j) ∧
+                              ∀ (u v : Fin res1.nM),
+                                res2.clex.routes (hM ▸ u) (hM ▸ v) =
+                                  hM ▸ res1.clex.routes u v
 ```
 
 </details>
 
-### Modular Pattern and Composition Flattening Transparency
+### Builder-to-Topology Faithfulness, Modular Composition, and Permutation Invariance
 
-Reusable modular subgraphs (`Pattern`, permitting zero automatic `IN` entries) and
-multi-instance `Composition`s are pure authoring-layer abstractions that flatten losslessly into
-a single Core IR graph with zero runtime overhead and zero origin-ID leakage. Wrapping any
-standalone Pattern in a single-instance wire-free Composition yields the identically equal Core IR
-and identically equal `(world, run)` trajectories across every World, Adapter, configuration, and
-execution schedule.
+Reusable modular subgraphs (`Pattern`, permitting zero automatic `IN` entries), `PatternBuilder`,
+and multi-instance wired `Composition`s lower cleanly into OGMR's unified Core IR with zero origin-ID
+leakage:
+
+1. **Builder-to-Core Soundness**: `patternBuilderBuildPattern` produces a validated non-empty `Pattern`
+   (0 auto-`IN` permitted), and `patternBuilderBuildGraph` produces a valid, well-typed `CoreGraph`;
+2. **Exact Auto-`IN` Boundary Deduction**: for ANY multi-instance wired `Composition`, a resolved
+   node `(instId, nodeId) ↦ v` becomes an automatic `IN` entry **if and only if** it is an auto-`IN`
+   node of its source Pattern AND receives zero inter-instance wires;
+3. **General Multi-Instance Wired Runtime Equivalence**: whenever a multi-instance wired
+   `Composition` flattens to `manualFg` (`flattenComposition comp = some manualFg`) **and** passes
+   static validation (`validateGraph clex manualFg = true`), it compiles to the identically equal
+   `CoreGraph` and produces identically equal final `(world, run)` states across every World,
+   Adapter, configuration, and finite schedule (and hence every schedule prefix by reapplication);
+4. **First-Two-Instance Swap Graph Isomorphism**: swapping the first two instances in a
+   `Composition` while remapping inter-instance wires via `swapFirstTwoWires` induces a
+   `FlowGraphIso` (which combines with `autoIn_canonical_order_iso_equivariant` under distinct
+   automatic-`IN` topological signatures to preserve Order-B canonical opening order).
 
 <details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.composition_single_instance_runtime_equiv</code>)</summary>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.authoring_builder_and_composition_sound</code>)</summary>
 
 ```lean
-theorem OGMR.composition_single_instance_runtime_equiv :
-  ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC) (p : OGMR.Pattern nM nC nV),
-    OGMR.validateGraph clex p.toFlowGraph = true →
-      ∀ {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig)
-        (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
-        (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
-        have comp := { instances := [{ nV := nV, pattern := p }], wires := [] };
-        ∀ (cg : OGMR.CoreGraph nM nC (2 * OGMR.compTotalNodes comp.instances)),
-          OGMR.compileComposition clex comp = some cg →
-            have rComp :=
-              OGMR.runStepsCore clex cg adp cfg
-                (OGMR.createRunCore cg w0 initLocus sourceTag runId) schedule;
-            have rDir :=
-              OGMR.runStepsCore clex (OGMR.lowerGraph clex p.toFlowGraph) adp cfg
-                (OGMR.createRunCore (OGMR.lowerGraph clex p.toFlowGraph) w0 initLocus
-                  sourceTag runId)
-                schedule;
-            rComp.world = rDir.world
+theorem OGMR.authoring_builder_and_composition_sound :
+  ∀ {nM nC : Nat} (clex : OGMR.CompiledLexicon nM nC),
+    (∀ (pb : OGMR.PatternBuilderState nM nC),
+        (∀ (p : OGMR.Pattern nM nC pb.nodes.length),
+            OGMR.patternBuilderBuildPattern pb = Except.ok p →
+              0 < pb.nodes.length ∧ OGMR.validateModularPattern pb.clex p = true) ∧
+          ∀ (cg : OGMR.CoreGraph nM nC (2 * pb.nodes.length)),
+            OGMR.patternBuilderBuildGraph pb = Except.ok cg →
+              0 < pb.nodes.length ∧
+                OGMR.CoreGraphValid cg ∧ OGMR.CoreGraphWellTyped pb.clex cg) ∧
+      (∀ (comp : OGMR.Composition nM nC)
+          (fg : OGMR.FlowGraph nM nC (OGMR.compTotalNodes comp.instances)),
+          OGMR.flattenComposition comp = some fg →
+            ∀ (instId nodeId : Nat) (v : Fin (OGMR.compTotalNodes comp.instances)),
+              OGMR.compResolveEndpoint comp.instances instId nodeId = some v →
+                ∃ inst hk,
+                  comp.instances[instId - 1]? = some inst ∧
+                    (v ∈ OGMR.autoInNodes fg ↔
+                      ⟨nodeId - 1, hk⟩ ∈ OGMR.autoInNodes inst.pattern.toFlowGraph ∧
+                        ∀ (w : OGMR.WireDesc),
+                          w ∈ comp.wires →
+                            ¬(w.toInstanceId = instId ∧ w.toNodeId = nodeId))) ∧
+        (∀ (comp : OGMR.Composition nM nC)
+            (manualFg : OGMR.FlowGraph nM nC (OGMR.compTotalNodes comp.instances)),
+            OGMR.flattenComposition comp = some manualFg →
+              OGMR.validateGraph clex manualFg = true →
+                ∀ {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus)
+                  (cfg : OGMR.RunConfig) (w0 : W) (initLocus : Locus)
+                  (sourceTag runId : Nat)
+                  (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
+                  OGMR.compileComposition clex comp =
+                      some (OGMR.lowerGraph clex manualFg) ∧
+                    ∀
+                      (cg :
+                        OGMR.CoreGraph nM nC (2 * OGMR.compTotalNodes comp.instances)),
+                      OGMR.compileComposition clex comp = some cg →
+                        have rComp :=
+                          OGMR.runStepsCore clex cg adp cfg
+                            (OGMR.createRunCore cg w0 initLocus sourceTag runId) schedule;
+                        have rMan :=
+                          OGMR.runStepsCore clex (OGMR.lowerGraph clex manualFg) adp cfg
+                            (OGMR.createRunCore (OGMR.lowerGraph clex manualFg) w0
+                              initLocus sourceTag runId)
+                            schedule;
+                        rComp.world = rMan.world ∧ rComp.run = rMan.run) ∧
+          ∀ (i1 i2 : OGMR.PatternInstance nM nC)
+            (rest : List (OGMR.PatternInstance nM nC)) (wires : List OGMR.WireDesc)
+            (fg1 : OGMR.FlowGraph nM nC (OGMR.compTotalNodes (i1 :: i2 :: rest))),
+            OGMR.flattenComposition { instances := i1 :: i2 :: rest, wires := wires } =
+                some fg1 →
+              ∃ fg2,
+                OGMR.flattenComposition
+                      { instances := i2 :: i1 :: rest,
+                        wires := OGMR.swapFirstTwoWires wires } =
+                    some fg2 ∧
+                  OGMR.FlowGraphIso fg1 (cast ⋯ fg2) fun v =>
+                    cast ⋯ (OGMR.swapFirstTwoBlock v)
 ```
 
 </details>
 
 ### Extension and Sugar Lowering Soundness Contract
 
-Any higher-level authoring abstraction, domain sugar, or future interchange loader that lowers an
-external representation `ext` into a surface `FlowGraph` passing `validateGraph` automatically
-inherits **all** Core IR structural invariants (`CoreGraphValid`, `CoreGraphWellTyped`) and all
-runtime conservation and channel-slot invariants (`RunInv`, `ChannelIdInv`) across every World,
-Adapter, configuration, and execution schedule — with zero origin-ID leakage and zero modifications
-to the frozen mathematical core.
+Any higher-level authoring abstraction, domain sugar, or interchange loader compiled via
+`compileExtension clex lowerExt` satisfies the complete **Extension Lowering Soundness Contract**:
+
+1. **Non-Vacuous Lowering Witness**: `compileExtension clex lowerExt ext = some cg` holds iff
+   `lowerExt ext = some g` for a validated `FlowGraph` with `cg = lowerGraph clex g`;
+2. **Inherited Core IR, Conservation & Lyapunov Invariants**: `cg` automatically satisfies
+   `CoreGraphValid`, `CoreGraphWellTyped`, and across every World, Adapter, configuration, and
+   execution schedule, `RunInv`, `ChannelIdInv`, and the global thermodynamic `LedgerLyapunov` bound;
+3. **Observational Equivalence**: any two extensions `ext₁, ext₂` lowering to the same `FlowGraph`
+   (`lowerExt ext₁ = lowerExt ext₂`) compile to identically equal `CoreGraph`s and produce
+   identically equal `(world, run)` trajectories.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.extension_lowering_soundness</code>)</summary>
@@ -239,20 +374,38 @@ to the frozen mathematical core.
 ```lean
 theorem OGMR.extension_lowering_soundness :
   ∀ {nM nC nV : Nat} {Ext : Type} (clex : OGMR.CompiledLexicon nM nC)
-    (lowerExt : Ext → Option (OGMR.FlowGraph nM nC nV)) (ext : Ext)
-    (g : OGMR.FlowGraph nM nC nV),
-    lowerExt ext = some g →
-      OGMR.validateGraph clex g = true →
-        ∀ {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig)
-          (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
-          (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
-          have cg := OGMR.lowerGraph clex g;
-          have rFinal :=
-            OGMR.runStepsCore clex cg adp cfg
-              (OGMR.createRunCore cg w0 initLocus sourceTag runId) schedule;
-          OGMR.CoreGraphValid cg ∧
-            OGMR.CoreGraphWellTyped clex cg ∧
-              OGMR.RunInv cg rFinal.run ∧ OGMR.ChannelIdInv rFinal.run
+    (lowerExt : Ext → Option (OGMR.FlowGraph nM nC nV)) {W Locus : Type}
+    (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig) (w0 : W) (initLocus : Locus)
+    (sourceTag runId : Nat) (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
+    (∀ (ext : Ext) (cg : OGMR.CoreGraph nM nC (2 * nV)),
+        OGMR.compileExtension clex lowerExt ext = some cg →
+          (∃ g,
+              lowerExt ext = some g ∧
+                OGMR.validateGraph clex g = true ∧ cg = OGMR.lowerGraph clex g) ∧
+            OGMR.CoreGraphValid cg ∧
+              OGMR.CoreGraphWellTyped clex cg ∧
+                have rFinal :=
+                  OGMR.runStepsCore clex cg adp cfg
+                    (OGMR.createRunCore cg w0 initLocus sourceTag runId) schedule;
+                OGMR.RunInv cg rFinal.run ∧
+                  OGMR.ChannelIdInv rFinal.run ∧
+                    OGMR.LedgerLyapunov (OGMR.bf clex.lexicon.converts nM)
+                      rFinal.run.ledger) ∧
+      ∀ (ext1 ext2 : Ext),
+        lowerExt ext1 = lowerExt ext2 →
+          OGMR.compileExtension clex lowerExt ext1 =
+              OGMR.compileExtension clex lowerExt ext2 ∧
+            ∀ (cg : OGMR.CoreGraph nM nC (2 * nV)),
+              OGMR.compileExtension clex lowerExt ext1 = some cg →
+                ∀ (cg2 : OGMR.CoreGraph nM nC (2 * nV)),
+                  OGMR.compileExtension clex lowerExt ext2 = some cg2 →
+                    have r1 :=
+                      OGMR.runStepsCore clex cg adp cfg
+                        (OGMR.createRunCore cg w0 initLocus sourceTag runId) schedule;
+                    have r2 :=
+                      OGMR.runStepsCore clex cg2 adp cfg
+                        (OGMR.createRunCore cg2 w0 initLocus sourceTag runId) schedule;
+                    r1.world = r2.world ∧ r1.run = r2.run
 ```
 
 </details>
@@ -301,21 +454,63 @@ Every language binding exposing Adapter callbacks MUST enforce these abstract st
 
 #### Per-Run Non-Reentrancy Guard
 
-Non-reentrancy is enforced strictly per `Run`: invoking `Step`, `Cancel`, or `Wake` targeting
-a `Run` that is currently executing an Adapter callback unconditionally returns `REENTRANT_CALL`
-without mutating state. Concurrent calls targeting a **distinct** `Run` remain completely independent.
+Non-reentrancy is enforced dynamically per `Run` via a callback call stack (`activeCallbackRuns`
+managed by `withCallbackGuard`):
+
+1. **Arbitrary nesting depth (including `A → B → A`)**: for **any** Run `targetId` currently on the
+   active callback stack (`targetId ∈ ctx.activeCallbackRuns`, whether at the top of the stack or
+   underneath nested callbacks of other Runs), invoking `Step` (unconditionally for ALL `dTau`,
+   taking precedence over `dTau < 0`), `Cancel`, or `Wake` targeting `targetId` returns
+   `REENTRANT_CALL` without mutating state, and `ctxReleaseRun` on `targetId` is guarded as a
+   no-op while it remains on the callback stack;
+2. **Cross-Run independence**: any distinct Run `otherId ∉ ctx.activeCallbackRuns` is NOT blocked
+   by `REENTRANT_CALL` and remains independently controllable;
+3. **Exact stack restoration**: exiting `withCallbackGuard` unconditionally restores the enclosing
+   `activeCallbackRuns` stack.
 
 <details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.api_channelWake_reentrant_sameRun_rejected</code>)</summary>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.api_perRun_nonReentrancy_guard</code>)</summary>
 
 ```lean
-theorem OGMR.ApiContract.api_channelWake_reentrant_sameRun_rejected :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (ctx : OGMR.ApiContract.MultiRunContext cg W Locus) (ch : OGMR.ChannelHandle),
-    ch.slotId ≠ 0 →
-      ctx.inCallbackRunId = some ch.runId →
-        OGMR.ApiContract.ctxChannelWake ctx (some ch) =
-          Except.error OGMR.ApiStatus.reentrantCall
+theorem OGMR.ApiContract.api_perRun_nonReentrancy_guard :
+  ∀ {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus) (activeRunId : Nat)
+    (body :
+      OGMR.ApiContract.MultiRunContext W Locus →
+        OGMR.ApiContract.MultiRunContext W Locus),
+    (∀ (targetId : Nat),
+        targetId ∈ ctx.activeCallbackRuns →
+          (targetId ≠ 0 →
+              ∀ (dTau : Rat),
+                OGMR.ApiContract.ctxStepRun ctx targetId dTau =
+                  Except.error OGMR.ApiStatus.reentrantCall) ∧
+            (targetId ≠ 0 →
+                OGMR.ApiContract.ctxCancelRun ctx targetId =
+                  Except.error OGMR.ApiStatus.reentrantCall) ∧
+              (∀ (ch : OGMR.ChannelHandle),
+                  ch.slotId ≠ 0 →
+                    ch.runId = targetId →
+                      OGMR.ApiContract.ctxChannelWake ctx (some ch) =
+                        Except.error OGMR.ApiStatus.reentrantCall) ∧
+                OGMR.ApiContract.ctxReleaseRun ctx targetId = ctx) ∧
+      (∀ (otherRunId : Nat),
+          have ctxNested :=
+            { world := ctx.world, nextRunId := ctx.nextRunId, runs := ctx.runs,
+              activeCallbackRuns := otherRunId :: activeRunId :: ctx.activeCallbackRuns };
+          activeRunId ∈ ctxNested.activeCallbackRuns ∧
+            otherRunId ∈ ctxNested.activeCallbackRuns) ∧
+        (∀ (otherId : Nat),
+            ¬otherId ∈ ctx.activeCallbackRuns →
+              (∀ (dTau : Rat),
+                  OGMR.ApiContract.ctxStepRun ctx otherId dTau ≠
+                    Except.error OGMR.ApiStatus.reentrantCall) ∧
+                OGMR.ApiContract.ctxCancelRun ctx otherId ≠
+                    Except.error OGMR.ApiStatus.reentrantCall ∧
+                  ∀ (ch : OGMR.ChannelHandle),
+                    ch.runId = otherId →
+                      OGMR.ApiContract.ctxChannelWake ctx (some ch) ≠
+                        Except.error OGMR.ApiStatus.reentrantCall) ∧
+          (OGMR.ApiContract.withCallbackGuard ctx activeRunId body).activeCallbackRuns =
+            ctx.activeCallbackRuns
 ```
 
 </details>
@@ -351,41 +546,200 @@ theorem OGMR.engine_status_checks_exact :
                 Except.ok (OGMR.stepRunCore clex cg adp cfg vr dTau)) ∧
         (vr.run.status = OGMR.RunStatus.active →
             OGMR.cancelRunChecked cg adp vr = Except.ok (OGMR.cancelRunCore cg adp vr)) ∧
-          OGMR.wakeChannelChecked vr none = Except.error OGMR.ApiStatus.invalidArgument ∧
-            (vr.run.status = OGMR.RunStatus.active →
-              ∀ (ch : OGMR.ChannelHandle),
-                ch.slotId ≠ 0 →
-                  ch.runId = vr.run.runId →
-                    OGMR.wakeChannelChecked vr (some ch) =
-                      if OGMR.isOpenWakeTarget vr.run ch.slotId = true then
-                        Except.ok (OGMR.wakeChannelCore vr ch)
-                      else Except.error OGMR.ApiStatus.invalidState)
+          (vr.run.status ≠ OGMR.RunStatus.active →
+              (∀ (dTau : Rat),
+                  0 ≤ dTau →
+                    OGMR.stepRunChecked clex cg adp cfg vr dTau =
+                      Except.error OGMR.ApiStatus.invalidState) ∧
+                OGMR.cancelRunChecked cg adp vr =
+                    Except.error OGMR.ApiStatus.invalidState ∧
+                  ∀ (ch : OGMR.ChannelHandle),
+                    ch.slotId ≠ 0 →
+                      ch.runId = vr.run.runId →
+                        OGMR.wakeChannelChecked vr (some ch) =
+                          Except.error OGMR.ApiStatus.invalidState) ∧
+            OGMR.wakeChannelChecked vr none =
+                Except.error OGMR.ApiStatus.invalidArgument ∧
+              (vr.run.status = OGMR.RunStatus.active →
+                ∀ (ch : OGMR.ChannelHandle),
+                  ch.slotId ≠ 0 →
+                    ch.runId = vr.run.runId →
+                      OGMR.wakeChannelChecked vr (some ch) =
+                        if OGMR.isOpenWakeTarget vr.run ch.slotId = true then
+                          Except.ok (OGMR.wakeChannelCore vr ch)
+                        else Except.error OGMR.ApiStatus.invalidState)
+```
+
+</details>
+
+#### Scoped Callback Token Firewall and Channel-Role Permissions
+
+Every cell of OGMR's Scoped Callback Action Matrix is enforced unconditionally by the
+`OpenScope`, `StepScope`, and `LocusSink` token state machine:
+
+1. **Expired / Out-of-Scope Tokens (`active = false`)**: ALL six scoped actions unconditionally
+   return `INVALID_STATE` without mutating state;
+2. **Terminal `OUT(NONE)` Dissipation Sinks**: ALL five channel-scoped actions (`OpenScope.SetLocus`,
+   `OpenScope.Close`, `StepScope.SetLocus`, `StepScope.AddMatch`, `StepScope.Close`) unconditionally
+   return `INVALID_STATE`;
+3. **`IN` Supply Channels**: permit `SetLocus` and `Close` during both open and step frames, and
+   unconditionally reject `StepScope.AddMatch` with `INVALID_STATE`;
+4. **`OUT(concept)` Action Channels**: permit `SetLocus` and `Close` during open and step frames,
+   and permit `StepScope.AddMatch` iff `0 ≤ gain` (rejecting negative gains with `INVALID_ARGUMENT`);
+5. **`LocusSink.Write`**: succeeds iff invoked inside an active `mergeLoci` frame (`active = true`).
+
+<details>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.scoped_callback_firewall_exact</code>)</summary>
+
+```lean
+theorem OGMR.ApiContract.scoped_callback_firewall_exact :
+  ∀ {Locus : Type},
+    (∀ (ot : OGMR.ApiContract.OpenScopeToken Locus)
+        (st : OGMR.ApiContract.StepScopeToken Locus)
+        (lt : OGMR.ApiContract.LocusSinkToken Locus) (loc : Locus) (g : Rat),
+        ot.active = false →
+          st.active = false →
+            lt.active = false →
+              OGMR.ApiContract.openScopeSetLocus ot loc =
+                  Except.error OGMR.ApiStatus.invalidState ∧
+                OGMR.ApiContract.openScopeClose ot =
+                    Except.error OGMR.ApiStatus.invalidState ∧
+                  OGMR.ApiContract.stepScopeSetLocus st loc =
+                      Except.error OGMR.ApiStatus.invalidState ∧
+                    OGMR.ApiContract.stepScopeAddMatch st loc g =
+                        Except.error OGMR.ApiStatus.invalidState ∧
+                      OGMR.ApiContract.stepScopeClose st =
+                          Except.error OGMR.ApiStatus.invalidState ∧
+                        OGMR.ApiContract.locusSinkWrite lt loc =
+                          Except.error OGMR.ApiStatus.invalidState) ∧
+      (∀ (ot : OGMR.ApiContract.OpenScopeToken Locus)
+          (st : OGMR.ApiContract.StepScopeToken Locus) (loc : Locus) (g : Rat),
+          ot.role = OGMR.ApiContract.CallbackChannelRole.outNone →
+            st.role = OGMR.ApiContract.CallbackChannelRole.outNone →
+              OGMR.ApiContract.openScopeSetLocus ot loc =
+                  Except.error OGMR.ApiStatus.invalidState ∧
+                OGMR.ApiContract.openScopeClose ot =
+                    Except.error OGMR.ApiStatus.invalidState ∧
+                  OGMR.ApiContract.stepScopeSetLocus st loc =
+                      Except.error OGMR.ApiStatus.invalidState ∧
+                    OGMR.ApiContract.stepScopeAddMatch st loc g =
+                        Except.error OGMR.ApiStatus.invalidState ∧
+                      OGMR.ApiContract.stepScopeClose st =
+                        Except.error OGMR.ApiStatus.invalidState) ∧
+        (∀ (ot : OGMR.ApiContract.OpenScopeToken Locus)
+            (st : OGMR.ApiContract.StepScopeToken Locus) (loc : Locus) (g : Rat),
+            ot.active = true →
+              ot.role = OGMR.ApiContract.CallbackChannelRole.inCh →
+                st.active = true →
+                  st.role = OGMR.ApiContract.CallbackChannelRole.inCh →
+                    OGMR.ApiContract.openScopeSetLocus ot loc =
+                        Except.ok
+                          { active := ot.active, role := ot.role, locus := some loc,
+                            shouldClose := ot.shouldClose } ∧
+                      OGMR.ApiContract.openScopeClose ot =
+                          Except.ok
+                            { active := ot.active, role := ot.role, locus := ot.locus,
+                              shouldClose := true } ∧
+                        OGMR.ApiContract.stepScopeSetLocus st loc =
+                            Except.ok
+                              { active := st.active, role := st.role, locus := some loc,
+                                matchReports := st.matchReports,
+                                shouldClose := st.shouldClose } ∧
+                          OGMR.ApiContract.stepScopeAddMatch st loc g =
+                              Except.error OGMR.ApiStatus.invalidState ∧
+                            OGMR.ApiContract.stepScopeClose st =
+                              Except.ok
+                                { active := st.active, role := st.role, locus := st.locus,
+                                  matchReports := st.matchReports,
+                                  shouldClose := true }) ∧
+          (∀ (ot : OGMR.ApiContract.OpenScopeToken Locus)
+              (st : OGMR.ApiContract.StepScopeToken Locus) (loc : Locus) (g : Rat),
+              ot.active = true →
+                ot.role = OGMR.ApiContract.CallbackChannelRole.outConcept →
+                  st.active = true →
+                    st.role = OGMR.ApiContract.CallbackChannelRole.outConcept →
+                      OGMR.ApiContract.openScopeSetLocus ot loc =
+                          Except.ok
+                            { active := ot.active, role := ot.role, locus := some loc,
+                              shouldClose := ot.shouldClose } ∧
+                        OGMR.ApiContract.openScopeClose ot =
+                            Except.ok
+                              { active := ot.active, role := ot.role, locus := ot.locus,
+                                shouldClose := true } ∧
+                          OGMR.ApiContract.stepScopeSetLocus st loc =
+                              Except.ok
+                                { active := st.active, role := st.role, locus := some loc,
+                                  matchReports := st.matchReports,
+                                  shouldClose := st.shouldClose } ∧
+                            OGMR.ApiContract.stepScopeClose st =
+                                Except.ok
+                                  { active := st.active, role := st.role,
+                                    locus := st.locus, matchReports := st.matchReports,
+                                    shouldClose := true } ∧
+                              (g < 0 →
+                                  OGMR.ApiContract.stepScopeAddMatch st loc g =
+                                    Except.error OGMR.ApiStatus.invalidArgument) ∧
+                                (¬g < 0 →
+                                  OGMR.ApiContract.stepScopeAddMatch st loc g =
+                                    Except.ok
+                                      { active := st.active, role := st.role,
+                                        locus := st.locus,
+                                        matchReports :=
+                                          st.matchReports ++
+                                            [{ hitLocus := loc, gain := g }],
+                                        shouldClose := st.shouldClose })) ∧
+            ∀ (lt : OGMR.ApiContract.LocusSinkToken Locus) (loc : Locus),
+              lt.active = true →
+                OGMR.ApiContract.locusSinkWrite lt loc =
+                  Except.ok { active := lt.active, written := some loc }
 ```
 
 </details>
 
 #### Arena-Safe Closed and Terminal-Sink Channel Rejection
 
-Because every `Channel` is allocated inside its owning `Run`'s arena, handles for closed
-channels and terminal `OUT(NONE)` sinks remain memory-valid until `Run.Release`. Calling
-`Channel.Wake` on a closed channel, a terminal `OUT(NONE)` sink, or a `Run` that is no longer
-`ACTIVE` safely returns `INVALID_STATE` with zero use-after-free risk.
+**Arena Lifetime (Host-Binding ABI Obligation) & `Channel.Wake` Guard Precedence**:
+In concrete raw-pointer bindings, every `Channel` is allocated inside its owning `Run`'s arena so
+closed channels and terminal `OUT(NONE)` sinks remain memory-valid until `Run.Release` (callers must
+NOT dereference a `Channel` handle after its owning `Run` has been released). In the formal handle
+model `ctxChannelWake`, error precedence is checked in strict order:
+1. Sentinel `none` or `ch.slotId = 0` returns `INVALID_ARGUMENT`;
+2. Otherwise, if `ch.runId ∈ ctx.activeCallbackRuns`, returns `REENTRANT_CALL` *before* inspecting
+   whether the owning `Run` or target channel is live/active/wakeable;
+3. Otherwise (`ch.slotId ≠ 0` and `ch.runId ∉ ctx.activeCallbackRuns`), an absent/released `Run` ID,
+   a non-`ACTIVE` `Run`, a closed channel, or a terminal `OUT(NONE)` sink returns `INVALID_STATE`.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState</code>)</summary>
 
 ```lean
 theorem OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (ctx : OGMR.ApiContract.MultiRunContext cg W Locus) (ch : OGMR.ChannelHandle)
-    (e : OGMR.ApiContract.RunEntry cg Locus),
-    ch.slotId ≠ 0 →
-      ctx.inCallbackRunId ≠ some ch.runId →
-        OGMR.ApiContract.ctxFindLiveRun ctx ch.runId = some e →
-          e.state.status ≠ OGMR.RunStatus.active ∨
-              OGMR.isOpenWakeTarget e.state ch.slotId = false →
+  ∀ {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus),
+    OGMR.ApiContract.ctxChannelWake ctx none =
+        Except.error OGMR.ApiStatus.invalidArgument ∧
+      (∀ (ch : OGMR.ChannelHandle),
+          ch.slotId = 0 →
             OGMR.ApiContract.ctxChannelWake ctx (some ch) =
-              Except.error OGMR.ApiStatus.invalidState
+              Except.error OGMR.ApiStatus.invalidArgument) ∧
+        (∀ (ch : OGMR.ChannelHandle),
+            ch.slotId ≠ 0 →
+              ch.runId ∈ ctx.activeCallbackRuns →
+                OGMR.ApiContract.ctxChannelWake ctx (some ch) =
+                  Except.error OGMR.ApiStatus.reentrantCall) ∧
+          (∀ (ch : OGMR.ChannelHandle),
+              ch.slotId ≠ 0 →
+                ¬ch.runId ∈ ctx.activeCallbackRuns →
+                  OGMR.ApiContract.ctxFindLiveRun ctx ch.runId = none →
+                    OGMR.ApiContract.ctxChannelWake ctx (some ch) =
+                      Except.error OGMR.ApiStatus.invalidState) ∧
+            ∀ (ch : OGMR.ChannelHandle) (e : OGMR.ApiContract.RunEntry W Locus),
+              ch.slotId ≠ 0 →
+                ¬ch.runId ∈ ctx.activeCallbackRuns →
+                  OGMR.ApiContract.ctxFindLiveRun ctx ch.runId = some e →
+                    e.state.status ≠ OGMR.RunStatus.active ∨
+                        OGMR.isOpenWakeTarget e.state ch.slotId = false →
+                      OGMR.ApiContract.ctxChannelWake ctx (some ch) =
+                        Except.error OGMR.ApiStatus.invalidState
 ```
 
 </details>

@@ -2,7 +2,7 @@
 
 > Tier 3（C11 绑定投影）——`native/include/ogmr/ogmr.h` 权威接口契约与 64 位标准布局 ABI
 
-本文档是 [interface.zh-CN.md](interface.zh-CN.md) 向 C11 头文件 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（`v0.9.0`）的权威机械投影，完整规定 12 个不透明句柄、4 个值标识符、C11 回调防火墙映射、7 个 32 位定宽枚举、16 个 64 位已证标准布局结构体及全部 38 个导出函数。
+本文档是 [interface.zh-CN.md](interface.zh-CN.md) 向 C11 头文件 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（`v0.9.0`）的权威机械投影，完整规定 12 个不透明句柄、4 个值标识符、C11 回调防火墙映射、7 个 32 位定宽枚举、16 个 64 位已证标准布局结构体及全部 36 个核心导出函数。
 
 协议数学本质见 [theory.zh-CN.md](theory.zh-CN.md)，运行时世界协作见 [runtime.zh-CN.md](runtime.zh-CN.md)，语言无关接口与形式化隔离定理见 [interface.zh-CN.md](interface.zh-CN.md)。
 
@@ -14,14 +14,14 @@
 - [3. C11 回调作用域矩阵与 IEEE-754 防火墙映射](#3-c11-回调作用域矩阵与-ieee-754-防火墙映射)
 - [4. 权威枚举定义（7 个 `*_FORCE32` 4 字节枚举）](#4-权威枚举定义7-个-_force32-4-字节枚举)
 - [5. 标准布局结构体与已验证 64 位二进制 ABI（16 个结构体）](#5-标准布局结构体与已验证-64-位二进制-abi16-个结构体)
-- [6. 完整导出函数参考（共 38 个函数）](#6-完整导出函数参考共-38-个函数)
+- [6. 完整核心导出函数参考（共 36 个函数）](#6-完整核心导出函数参考共-36-个函数)
 - [7. 最小完整 C11 调用示例](#7-最小完整-c11-调用示例)
 
 ## 形式化验证摘要
 
 | 验证维度 | 内核反射实测结果 |
 |---|---|
-| 导出 C11 函数数量 | `38` |
+| 导出 C11 函数数量 | `36` |
 | 不透明句柄 / 值标识符 | `12` / `4` |
 | 定宽 4 字节枚举（`*_FORCE32`） | `7` (`sizeof == 4`) |
 | 标准布局结构体（64 位 `sizeof`/`offsetof` 已证） | `16` |
@@ -115,7 +115,7 @@
 
 ### `OgmrStatus`
 
-覆盖构建、符号查询、作用域回调及运行时的统一 C11 状态码。
+覆盖构建、作用域回调及运行时的统一 C11 状态码。
 
 | 枚举成员 | 整型值 | 规范语义 |
 |---|---|---|
@@ -125,7 +125,7 @@
 | `OGMR_STATUS_VALIDATION_FAILED` | `3` | 词典存在套利环、次马尔可夫权重和 > 1、测度转换不可达、非压缩无穷带宽环，或缺少自动 IN 入口。 |
 | `OGMR_STATUS_ALREADY_EXISTS` | `4` | 同一词典命名空间内测度/概念重名，或导入时不同 ID 发生同名冲突。 |
 | `OGMR_STATUS_REENTRANT_CALL` | `5` | 在某 Run 的适配器回调执行期间对其自身发起了重入运行时调用。 |
-| `OGMR_STATUS_NOT_FOUND` | `6` | 未知非零测度/概念/节点/实例 ID，或词典中不存在指定符号名称。 |
+| `OGMR_STATUS_NOT_FOUND` | `6` | 未知非零测度/概念/节点/实例 ID。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | `7` | 内存分配失败（分配器返回 NULL）。 |
 | `OGMR_STATUS_FORCE32` | `0x7FFFFFFF` | 强制 32 位枚举宽度。 |
 
@@ -148,7 +148,7 @@
 | 枚举成员 | 整型值 | 规范语义 |
 |---|---|---|
 | `OGMR_STEP_MODE_FIXED` | `0` | 单步先注水后切片模式（连续信道满足严格半群不变性）。 |
-| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | 步内 LIF 跨阈按精确时刻 tau0 切分并向下游传递 remDt = dTau - tau0。 |
+| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | 对 gamma <= 0 精确解析求解步内 LIF 跨阈时刻 tau0，对 dTau > 0、amt > 0、gamma > 0 且满足 evalAt(0) < theta <= evalAt(dTau) 在所配置衰减模型上给出 32 步有理数求值器端点夹逼区间（宽度 dTau / 2^32），并向下游传播剩余时长 remDt = dTau - tau0。 |
 | `OGMR_STEP_MODE_FORCE32` | `0x7FFFFFFF` | 强制 32 位枚举宽度。 |
 
 ### `OgmrRunState`
@@ -418,9 +418,9 @@
 
 ---
 
-## 6. 完整导出函数参考（共 38 个函数）
+## 6. 完整核心导出函数参考（共 36 个函数）
 
-以下按功能分组列出 `ogmr.h` 全部 38 个导出 C11 函数的精确原型、前置条件、语义契约与 `OgmrStatus` 返回矩阵（注：`ogmrLexiconFindMeasure` 与 `ogmrLexiconFindConcept` 属非核心只读查询辅助函数，未来查询扩展将统一按非核心扩展演进）。
+以下按功能分组列出 `ogmr.h` 全部 36 个核心导出 C11 函数的精确原型、前置条件、语义契约与 `OgmrStatus` 返回矩阵（只读符号自省查询与 JSON 辅助头均属非核心搁置扩展）。
 
 ### 上下文管理（Context） (2)
 
@@ -461,7 +461,7 @@ OGMR_API void OGMR_CALL ogmrContextRelease(OgmrContext context);
 
 **返回值**：非 `OgmrStatus` 函数（见函数原型与上述说明）。
 
-### 词典构建与符号查询（Lexicon） (10)
+### 词典构建与生命周期（Lexicon） (8)
 
 #### `ogmrLexiconBuilderCreate`
 
@@ -606,48 +606,6 @@ OGMR_API void OGMR_CALL ogmrLexiconBuilderRelease(OgmrLexiconBuilder builder);
 - `builder` 可为 `NULL`。
 
 **返回值**：非 `OgmrStatus` 函数（见函数原型与上述说明）。
-
-#### `ogmrLexiconFindMeasure`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrLexiconFindMeasure(OgmrLexicon lexicon, OgmrStringView name, OgmrMeasureId* outMeasureId);
-```
-
-在已编译 `lexicon` 中按精确 UTF-8 名称解析已注册测度的上下文唯一 `OgmrMeasureId`。
-
-**前置条件**
-
-- `lexicon` 与 `outMeasureId` 必须非 `NULL`（入口处 `*outMeasureId` 清零为 `0`）。
-- `name` 必须非空。
-
-**返回状态码矩阵**
-
-| 状态码 | 触发条件 |
-|---|---|
-| `OGMR_STATUS_OK` | 找到对应测度并将 ID 写入 `*outMeasureId`。 |
-| `OGMR_STATUS_INVALID_ARGUMENT` | 空句柄/输出指针，或 `name` 为空/非法。 |
-| `OGMR_STATUS_NOT_FOUND` | `lexicon` 中不存在该精确 UTF-8 名称的测度。 |
-
-#### `ogmrLexiconFindConcept`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrLexiconFindConcept(OgmrLexicon lexicon, OgmrStringView name, OgmrConceptId* outConceptId);
-```
-
-在已编译 `lexicon` 中按精确 UTF-8 名称解析已注册概念的上下文唯一 `OgmrConceptId`。
-
-**前置条件**
-
-- `lexicon` 与 `outConceptId` 必须非 `NULL`（入口处 `*outConceptId` 清零为 `0`）。
-- `name` 必须非空。
-
-**返回状态码矩阵**
-
-| 状态码 | 触发条件 |
-|---|---|
-| `OGMR_STATUS_OK` | 找到对应概念并将 ID 写入 `*outConceptId`。 |
-| `OGMR_STATUS_INVALID_ARGUMENT` | 空句柄/输出指针，或 `name` 为空/非法。 |
-| `OGMR_STATUS_NOT_FOUND` | `lexicon` 中不存在该精确 UTF-8 名称的概念。 |
 
 #### `ogmrLexiconRelease`
 

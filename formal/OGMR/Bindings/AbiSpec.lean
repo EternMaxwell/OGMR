@@ -1,17 +1,26 @@
+import OGMR.Runtime.Adapter
+import OGMR.Runtime.Graph
+import OGMR.Runtime.Engine.State
+import OGMR.Interface.InterfaceSpec
+
 /-!
-  # OGMR.AbiSpec — Authoritative C11 Surface API & Binary ABI Specification (v0.9.0)
+  # OGMR.Bindings.AbiSpec — Authoritative C11 Surface API & Binary ABI Specification (v0.9.0)
 
   Single source of truth for `native/include/ogmr/ogmr.h` (v0.9.0):
   - 12 opaque pointer handles (including first-class arena-owned `OgmrChannel`) and 4 value IDs
-  - 7 `*_FORCE32` 4-byte enumerations with per-enumerator contracts
+  - 7 `*_FORCE32` 4-byte enumerations mechanically linked via kernel-checked total bijections to
+    their exact Lean semantic types (`ApiStatus`, `Option ExitKind`, `StepMode`, `RunStatus`,
+    `ChannelDirection`, `CloseReason`, `Option DiagnosticCode`)
   - 16 standard-layout structures with kernel-checked 64-bit `sizeof`, `alignof`, `offsetof`, and padding
-  - 38 exported C11 functions with complete parameter preconditions, behavioral contracts, and `OgmrStatus` matrices
-  - API-level Adapter restriction tables (scoped callback validity matrix, IEEE-754 clamping & diagnostics,
-    allocator rules, general ABI contracts, and minimal C11 usage example)
+  - 36 exported core C11 functions with complete parameter preconditions, behavioral contracts,
+    and `OgmrStatus` matrices (read-only symbol lookups & JSON helpers are deferred non-core profiles)
+  - API-level Adapter restriction tables keyed in mechanical lockstep with `OGMR.Interface.Spec`
   - Automated freestanding C11 `_Static_assert` ABI conformance test generator (`emitAbiVerifyC`).
 -/
 
 namespace OGMR.AbiSpec
+
+open OGMR
 
 def versionMajor : Nat := 0
 def versionMinor : Nat := 9
@@ -115,17 +124,9 @@ inductive CFuncGroup where
   | runtimeChannel
   deriving DecidableEq, Repr
 
-def CFuncGroup.key : CFuncGroup → String
-  | .context          => "context"
-  | .lexicon          => "lexicon"
-  | .pattern          => "pattern"
-  | .compositionGraph => "compositionGraph"
-  | .scopedCallbacks  => "scopedCallbacks"
-  | .runtimeChannel   => "runtimeChannel"
-
 def CFuncGroup.labelEn : CFuncGroup → String
   | .context          => "Context Management"
-  | .lexicon          => "Lexicon Authoring & Symbol Lookup"
+  | .lexicon          => "Lexicon Authoring & Lifecycle"
   | .pattern          => "Pattern Authoring & Direct Compilation"
   | .compositionGraph => "Modular Composition & Graph Lifecycle"
   | .scopedCallbacks  => "Scoped Callback Context Actions"
@@ -208,7 +209,7 @@ def clampingFirewallTable : List (String × String × String × String × String
 
 def allEnums : List CEnumSpec := [
   { name := "OgmrStatus"
-  , doc := "Uniform C11 status codes across authoring, symbol lookup, scoped callback, and runtime APIs."
+  , doc := "Uniform C11 status codes across authoring, scoped callback, and runtime APIs."
   , items := [
       { name := "OGMR_STATUS_OK",                value := 0,          doc := "Operation succeeded." },
       { name := "OGMR_STATUS_INVALID_ARGUMENT",  value := 1,          doc := "NULL pointer, empty name, NaN/invalid float, invalid range or arity, B <= 0, negative/non-finite dTau, cross-Context asset, or 0 sentinel ID." },
@@ -216,7 +217,7 @@ def allEnums : List CEnumSpec := [
       { name := "OGMR_STATUS_VALIDATION_FAILED", value := 3,          doc := "Lexicon arbitrage cycle, sub-Markov weight sum > 1, unreachable measure conversion, non-contractive infinite-bandwidth cycle, or zero auto-IN entries." },
       { name := "OGMR_STATUS_ALREADY_EXISTS",    value := 4,          doc := "Duplicate measure/concept name within a Lexicon namespace or conflicting Import distinct-ID name collision." },
       { name := "OGMR_STATUS_REENTRANT_CALL",    value := 5,          doc := "Runtime call targeting a Run currently executing an Adapter callback." },
-      { name := "OGMR_STATUS_NOT_FOUND",         value := 6,          doc := "Unknown non-zero measure/concept/node/instance ID or absent Lexicon symbol name." },
+      { name := "OGMR_STATUS_NOT_FOUND",         value := 6,          doc := "Unknown non-zero measure/concept/node/instance ID." },
       { name := "OGMR_STATUS_OUT_OF_MEMORY",     value := 7,          doc := "Memory allocation failed (allocator returned NULL)." },
       { name := "OGMR_STATUS_FORCE32",           value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
     ] },
@@ -233,7 +234,7 @@ def allEnums : List CEnumSpec := [
   , doc := "Intra-step LIF threshold-crossing timing mode."
   , items := [
       { name := "OGMR_STEP_MODE_FIXED",         value := 0,          doc := "Single-step Refill-Then-Slice execution (exact semigroup invariance for continuous channels)." },
-      { name := "OGMR_STEP_MODE_EXACT_SUBSTEP", value := 1,          doc := "Intra-step LIF threshold crossing splits at tau0 and propagates exact remDt = dTau - tau0 downstream." },
+      { name := "OGMR_STEP_MODE_EXACT_SUBSTEP", value := 1,          doc := "Intra-step LIF threshold crossing splits at tau0 (exact linear root for gamma <= 0; 32-step rational evaluator endpoint bracket of width dTau / 2^32 on the configured DecayModel when dTau > 0, amt > 0, gamma > 0, and evalAt(0) < theta <= evalAt(dTau)) and propagates remDt = dTau - tau0 downstream." },
       { name := "OGMR_STEP_MODE_FORCE32",       value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
     ] },
   { name := "OgmrRunState"
@@ -439,7 +440,7 @@ def allStructs : List CStructSpec := [
   structChannelClose, structLocusMergeEntry, structDiagnostic, structAdapter
 ]
 
-/-! ## 5. Complete 38-Function Export Table with Preconditions & Status Matrices -/
+/-! ## 5. Complete 36-Function Core Export Table with Preconditions & Status Matrices -/
 
 def allFunctions : List CFuncSpec := [
   -- Context (2)
@@ -458,7 +459,7 @@ def allFunctions : List CFuncSpec := [
     preconditions := ["`context` may be `NULL`."],
     statusMatrix := [] },
 
-  -- Lexicon (10)
+  -- Lexicon (8)
   { name := "ogmrLexiconBuilderCreate", group := .lexicon, retType := "OgmrStatus",
     params := [{ cType := "OgmrContext", name := "context" }, { cType := "OgmrLexiconBuilder*", name := "outBuilder" }],
     doc := "Creates a mutable `OgmrLexiconBuilder` associated with `context`.",
@@ -524,24 +525,6 @@ def allFunctions : List CFuncSpec := [
     doc := "Releases a mutable `OgmrLexiconBuilder` (`NULL`-safe no-op).",
     preconditions := ["`builder` may be `NULL`."],
     statusMatrix := [] },
-  { name := "ogmrLexiconFindMeasure", group := .lexicon, retType := "OgmrStatus",
-    params := [{ cType := "OgmrLexicon", name := "lexicon" }, { cType := "OgmrStringView", name := "name" }, { cType := "OgmrMeasureId*", name := "outMeasureId" }],
-    doc := "Resolves a registered measure's Context-unique `OgmrMeasureId` by exact UTF-8 name within `lexicon`.",
-    preconditions := ["`lexicon` and `outMeasureId` MUST be non-NULL (`*outMeasureId` cleared to `0` on entry).", "`name` MUST be non-empty."],
-    statusMatrix := [
-      ("OGMR_STATUS_OK", "Matching measure ID written to `*outMeasureId`."),
-      ("OGMR_STATUS_INVALID_ARGUMENT", "NULL handle/output or empty/invalid `name`."),
-      ("OGMR_STATUS_NOT_FOUND", "No measure with exact UTF-8 `name` exists in `lexicon`.")
-    ] },
-  { name := "ogmrLexiconFindConcept", group := .lexicon, retType := "OgmrStatus",
-    params := [{ cType := "OgmrLexicon", name := "lexicon" }, { cType := "OgmrStringView", name := "name" }, { cType := "OgmrConceptId*", name := "outConceptId" }],
-    doc := "Resolves a registered concept's Context-unique `OgmrConceptId` by exact UTF-8 name within `lexicon`.",
-    preconditions := ["`lexicon` and `outConceptId` MUST be non-NULL (`*outConceptId` cleared to `0` on entry).", "`name` MUST be non-empty."],
-    statusMatrix := [
-      ("OGMR_STATUS_OK", "Matching concept ID written to `*outConceptId`."),
-      ("OGMR_STATUS_INVALID_ARGUMENT", "NULL handle/output or empty/invalid `name`."),
-      ("OGMR_STATUS_NOT_FOUND", "No concept with exact UTF-8 `name` exists in `lexicon`.")
-    ] },
   { name := "ogmrLexiconRelease", group := .lexicon, retType := "void",
     params := [{ cType := "OgmrLexicon", name := "lexicon" }],
     doc := "Releases an immutable `OgmrLexicon` (`NULL`-safe no-op; retained internally by dependent Patterns, Graphs, and Builders).",
@@ -852,9 +835,9 @@ void run_example(void) {
 }
 ```"
 
-/-! ## 7. Kernel-Checked ABI Consistency & Binary Layout Theorems -/
+/-! ## 7. Kernel-Checked ABI Consistency, Lean↔C11 Enum Bijections & All-16 Struct Layouts -/
 
-theorem abi_function_count_eq_38 : allFunctions.length = 38 := rfl
+theorem abi_function_count_eq_36 : allFunctions.length = 36 := rfl
 
 theorem abi_handle_count_eq_12 : opaqueHandles.length = 12 := rfl
 
@@ -870,18 +853,121 @@ theorem abi_names_all_unique :
     (allEnums.map CEnumSpec.name).Nodup := by
   decide +kernel
 
-theorem abi_key_struct_layouts_verified :
-    structChannelOpen.sizeOf = 64 ∧ structChannelOpen.paddingBytes = 0 ∧
-    structChannelStep.sizeOf = 72 ∧ structChannelStep.paddingBytes = 0 ∧
-    structChannelClose.sizeOf = 64 ∧
-    structConceptDesc.sizeOf = 32 ∧ structConceptDesc.paddingBytes = 0 ∧
-    structNodeDesc.sizeOf = 40 ∧
-    structChannelDesc.sizeOf = 32 ∧
-    structWireDesc.sizeOf = 40 ∧
-    structRunDesc.sizeOf = 32 ∧
-    structLocusMergeEntry.sizeOf = 24 ∧ structLocusMergeEntry.paddingBytes = 0 ∧
-    structDiagnostic.sizeOf = 32 ∧
-    structAdapter.sizeOf = 48 ∧ structAdapter.paddingBytes = 0 := by
+/-! ### Mechanical Bijections Between All 7 Lean Semantic Enums and C11 `Ogmr*` Enumerations -/
+
+def apiStatusToC : ApiStatus → String × Nat
+  | .ok               => ("OGMR_STATUS_OK", 0)
+  | .invalidArgument  => ("OGMR_STATUS_INVALID_ARGUMENT", 1)
+  | .invalidState     => ("OGMR_STATUS_INVALID_STATE", 2)
+  | .validationFailed => ("OGMR_STATUS_VALIDATION_FAILED", 3)
+  | .alreadyExists    => ("OGMR_STATUS_ALREADY_EXISTS", 4)
+  | .reentrantCall    => ("OGMR_STATUS_REENTRANT_CALL", 5)
+  | .notFound         => ("OGMR_STATUS_NOT_FOUND", 6)
+  | .outOfMemory      => ("OGMR_STATUS_OUT_OF_MEMORY", 7)
+
+def exitKindToC : Option ExitKind → String × Nat
+  | none          => ("OGMR_EXIT_KIND_NONE", 0)
+  | some .flow    => ("OGMR_EXIT_KIND_FLOW", 1)
+  | some .match_  => ("OGMR_EXIT_KIND_MATCH", 2)
+  | some .rest    => ("OGMR_EXIT_KIND_REST", 3)
+
+def stepModeToC : StepMode → String × Nat
+  | .fixed        => ("OGMR_STEP_MODE_FIXED", 0)
+  | .exactSubstep => ("OGMR_STEP_MODE_EXACT_SUBSTEP", 1)
+
+/-- Explicit 0/1 swap lock: C11 maps `OGMR_RUN_STATE_FINISHED = 0` (zero-init safety) and
+    `OGMR_RUN_STATE_ACTIVE = 1`, whereas Lean `RunStatus` lists `active | finished | cancelled`. -/
+def runStatusToC : RunStatus → String × Nat
+  | .finished  => ("OGMR_RUN_STATE_FINISHED", 0)
+  | .active    => ("OGMR_RUN_STATE_ACTIVE", 1)
+  | .cancelled => ("OGMR_RUN_STATE_CANCELLED", 2)
+
+def channelDirToC : ChannelDirection → String × Nat
+  | .inp => ("OGMR_CHANNEL_DIRECTION_IN", 0)
+  | .out => ("OGMR_CHANNEL_DIRECTION_OUT", 1)
+
+def closeReasonToC : CloseReason → String × Nat
+  | .depleted  => ("OGMR_CLOSE_REASON_DEPLETED", 0)
+  | .byWorld   => ("OGMR_CLOSE_REASON_BY_WORLD", 1)
+  | .cancelled => ("OGMR_CLOSE_REASON_CANCELLED", 2)
+
+def diagCodeToC : Option DiagnosticCode → String × Nat
+  | none                     => ("OGMR_DIAGNOSTIC_CODE_NONE", 0)
+  | some .bandwidthClamped   => ("OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED", 1)
+  | some .suppliedClamped    => ("OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED", 2)
+  | some .consumedClamped    => ("OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED", 3)
+  | some .matchGainClamped   => ("OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED", 4)
+  | some .activationLimitHit => ("OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT", 5)
+
+def enumItemsWithoutForce32 (name : String) : List (String × Nat) :=
+  match allEnums.find? (fun e => e.name == name) with
+  | none => []
+  | some e => (e.items.filter (fun it => it.value != 0x7FFFFFFF)).map (fun it => (it.name, it.value))
+
+/-- Kernel-checked total bijection between ALL 7 Lean semantic types and ALL 7 C11 `*_FORCE32`
+    enumerations in `allEnums` (including the explicit `RunStatus` ↔ `OgmrRunState` 0/1 mapping!). -/
+theorem abi_all_7_enums_bijective_to_lean :
+    (∀ s1 s2 : ApiStatus, apiStatusToC s1 = apiStatusToC s2 → s1 = s2) ∧
+    (∀ e1 e2 : Option ExitKind, exitKindToC e1 = exitKindToC e2 → e1 = e2) ∧
+    (∀ m1 m2 : StepMode, stepModeToC m1 = stepModeToC m2 → m1 = m2) ∧
+    (∀ r1 r2 : RunStatus, runStatusToC r1 = runStatusToC r2 → r1 = r2) ∧
+    (∀ d1 d2 : ChannelDirection, channelDirToC d1 = channelDirToC d2 → d1 = d2) ∧
+    (∀ c1 c2 : CloseReason, closeReasonToC c1 = closeReasonToC c2 → c1 = c2) ∧
+    (∀ g1 g2 : Option DiagnosticCode, diagCodeToC g1 = diagCodeToC g2 → g1 = g2) ∧
+    enumItemsWithoutForce32 "OgmrStatus" =
+      [.ok, .invalidArgument, .invalidState, .validationFailed, .alreadyExists, .reentrantCall, .notFound, .outOfMemory].map apiStatusToC ∧
+    enumItemsWithoutForce32 "OgmrExitKind" =
+      [none, some .flow, some .match_, some .rest].map exitKindToC ∧
+    enumItemsWithoutForce32 "OgmrStepMode" =
+      [.fixed, .exactSubstep].map stepModeToC ∧
+    enumItemsWithoutForce32 "OgmrRunState" =
+      [.finished, .active, .cancelled].map runStatusToC ∧
+    enumItemsWithoutForce32 "OgmrChannelDirection" =
+      [.inp, .out].map channelDirToC ∧
+    enumItemsWithoutForce32 "OgmrCloseReason" =
+      [.depleted, .byWorld, .cancelled].map closeReasonToC ∧
+    enumItemsWithoutForce32 "OgmrDiagnosticCode" =
+      [none, some .bandwidthClamped, some .suppliedClamped, some .consumedClamped, some .matchGainClamped, some .activationLimitHit].map diagCodeToC := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide +kernel, by decide +kernel, by decide +kernel,
+          by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+  · intro a b h; cases a <;> cases b <;> first | rfl | (simp [apiStatusToC] at h)
+  · intro a b h; cases a with
+    | none => cases b with | none => rfl | some b => cases b <;> simp [exitKindToC] at h
+    | some a => cases b with | none => cases a <;> simp [exitKindToC] at h | some b => cases a <;> cases b <;> first | rfl | simp [exitKindToC] at h
+  · intro a b h; cases a <;> cases b <;> first | rfl | (simp [stepModeToC] at h)
+  · intro a b h; cases a <;> cases b <;> first | rfl | (simp [runStatusToC] at h)
+  · intro a b h; cases a <;> cases b <;> first | rfl | (simp [channelDirToC] at h)
+  · intro a b h; cases a <;> cases b <;> first | rfl | (simp [closeReasonToC] at h)
+  · intro a b h; cases a with
+    | none => cases b with | none => rfl | some b => cases b <;> simp [diagCodeToC] at h
+    | some a => cases b with | none => cases a <;> simp [diagCodeToC] at h | some b => cases a <;> cases b <;> first | rfl | simp [diagCodeToC] at h
+
+/-- Mechanical lockstep between Tier-2 `OGMR.Interface.Spec` tables and Tier-3 C11 `AbiSpec` tables:
+    identical key order for the Scoped Callback Matrix, Sanitization Firewall, and 8 Status codes. -/
+theorem abi_tables_lockstep_with_interface_spec :
+    (scopedContextMatrix.map (·.1)) = (OGMR.Interface.Spec.abstractScopedMatrix.map (·.1)) ∧
+    (clampingFirewallTable.map (·.1)) = (OGMR.Interface.Spec.abstractSanitizationFirewall.map (·.1)) ∧
+    OGMR.Interface.Spec.abstractStatuses.length = (enumItemsWithoutForce32 "OgmrStatus").length := by
+  decide +kernel
+
+/-- Kernel-checked 64-bit `sizeof`, `alignof`, and `paddingBytes` verification for ALL 16 structs! -/
+theorem abi_all_16_struct_layouts_verified :
+    structBytesView.sizeOf = 16 ∧ structBytesView.alignOf = 8 ∧ structBytesView.paddingBytes = 0 ∧
+    structStringView.sizeOf = 16 ∧ structStringView.alignOf = 8 ∧ structStringView.paddingBytes = 0 ∧
+    structRange.sizeOf = 16 ∧ structRange.alignOf = 8 ∧ structRange.paddingBytes = 0 ∧
+    structAllocator.sizeOf = 32 ∧ structAllocator.alignOf = 8 ∧ structAllocator.paddingBytes = 0 ∧
+    structContextDesc.sizeOf = 24 ∧ structContextDesc.alignOf = 8 ∧ structContextDesc.paddingBytes = 4 ∧
+    structConceptDesc.sizeOf = 32 ∧ structConceptDesc.alignOf = 8 ∧ structConceptDesc.paddingBytes = 0 ∧
+    structNodeDesc.sizeOf = 40 ∧ structNodeDesc.alignOf = 8 ∧ structNodeDesc.paddingBytes = 4 ∧
+    structChannelDesc.sizeOf = 32 ∧ structChannelDesc.alignOf = 8 ∧ structChannelDesc.paddingBytes = 4 ∧
+    structWireDesc.sizeOf = 40 ∧ structWireDesc.alignOf = 8 ∧ structWireDesc.paddingBytes = 4 ∧
+    structRunDesc.sizeOf = 32 ∧ structRunDesc.alignOf = 8 ∧ structRunDesc.paddingBytes = 4 ∧
+    structChannelOpen.sizeOf = 64 ∧ structChannelOpen.alignOf = 8 ∧ structChannelOpen.paddingBytes = 0 ∧
+    structChannelStep.sizeOf = 72 ∧ structChannelStep.alignOf = 8 ∧ structChannelStep.paddingBytes = 0 ∧
+    structChannelClose.sizeOf = 64 ∧ structChannelClose.alignOf = 8 ∧ structChannelClose.paddingBytes = 4 ∧
+    structLocusMergeEntry.sizeOf = 24 ∧ structLocusMergeEntry.alignOf = 8 ∧ structLocusMergeEntry.paddingBytes = 0 ∧
+    structDiagnostic.sizeOf = 32 ∧ structDiagnostic.alignOf = 8 ∧ structDiagnostic.paddingBytes = 4 ∧
+    structAdapter.sizeOf = 48 ∧ structAdapter.alignOf = 8 ∧ structAdapter.paddingBytes = 0 := by
   decide +kernel
 
 /-! ## 8. Automated C11 `_Static_assert` ABI Conformance Test Generator -/
@@ -894,11 +980,12 @@ def emitParamList (ps : List CParamSpec) : String :=
   else String.intercalate ", " (ps.map (fun p => s!"{p.cType} {p.name}"))
 
 /-- Emits a freestanding C11 conformance test checking 1:1 agreement between Lean `AbiSpec`
-    and `native/include/ogmr/ogmr.h` (version macros, all 7 enums, all 16 struct sizes/alignments/
-    field offsets, and exact C11 function-pointer signatures for all 38 exported functions). -/
+    and `native/include/ogmr/ogmr.h` (version macros, constants/sentinels, all 12 opaque handles,
+    all 4 value IDs, all 7 enums, all 16 struct sizes/alignments/field offsets, and exact C11
+    function-pointer signatures for all 36 exported core functions). -/
 def emitAbiVerifyC : String :=
   let headerLines : List String := [
-    "/* AUTO-GENERATED FROM LEAN 4 (formal/OGMR/AbiSpec.lean via ogmr_spec_gen) -- DO NOT EDIT MANUALLY */",
+    "/* AUTO-GENERATED FROM LEAN 4 (formal/OGMR/Bindings/AbiSpec.lean via ogmr_spec_gen) -- DO NOT EDIT MANUALLY */",
     "#include <stdalign.h>",
     "#include <stddef.h>",
     "#include <stdint.h>",
@@ -908,9 +995,25 @@ def emitAbiVerifyC : String :=
     s!"_Static_assert(OGMR_VERSION_MINOR == {versionMinor}u, \"OGMR_VERSION_MINOR mismatch\");",
     s!"_Static_assert(OGMR_VERSION_PATCH == {versionPatch}u, \"OGMR_VERSION_PATCH mismatch\");",
     "_Static_assert(sizeof(OgmrBool) == 4, \"OgmrBool must be 4 bytes\");",
-    "_Static_assert(sizeof(OgmrChannel) == sizeof(void*), \"OgmrChannel must be an opaque pointer handle\");",
+    "_Static_assert(OGMR_FALSE == 0u, \"OGMR_FALSE must be 0\");",
+    "_Static_assert(OGMR_TRUE == 1u, \"OGMR_TRUE must be 1\");",
+    "_Static_assert(OGMR_STRLEN == SIZE_MAX, \"OGMR_STRLEN must equal SIZE_MAX\");",
+    "_Static_assert(OGMR_MEASURE_ID_NONE == 0u, \"OGMR_MEASURE_ID_NONE must be 0\");",
+    "_Static_assert(OGMR_CONCEPT_ID_NONE == 0u, \"OGMR_CONCEPT_ID_NONE must be 0\");",
+    "_Static_assert(OGMR_NODE_ID_NONE == 0u, \"OGMR_NODE_ID_NONE must be 0\");",
+    "_Static_assert(OGMR_INSTANCE_ID_NONE == 0u, \"OGMR_INSTANCE_ID_NONE must be 0\");",
     ""
   ]
+  let handleLines : List String :=
+    "/* All 12 opaque pointer handles */" ::
+    (opaqueHandles.map (fun (h, _, _) =>
+      s!"_Static_assert(sizeof({h}) == sizeof(void*), \"{h} must be an opaque pointer handle\");")) ++
+    [ "" ]
+  let idLines : List String :=
+    "/* All 4 32-bit value IDs */" ::
+    (valueIds.map (fun (idName, _, _) =>
+      s!"_Static_assert(sizeof({idName}) == 4, \"{idName} must be 4 bytes\");")) ++
+    [ "" ]
   let enumLines : List String := allEnums.flatMap (fun e =>
     let head := s!"_Static_assert(sizeof({e.name}) == 4, \"{e.name} must be 4 bytes\");"
     let vals := e.items.map (fun it =>
@@ -923,7 +1026,7 @@ def emitAbiVerifyC : String :=
       s!"_Static_assert(offsetof({s.name}, {fname}) == {off}, \"offsetof({s.name}, {fname}) != {off}\");")
     sz :: al :: offs ++ [""])
   let fnLines : List String :=
-    "/* Exact C11 function-pointer signature checks for all 38 exported API functions */" ::
+    s!"/* Exact C11 function-pointer signature checks for all {allFunctions.length} exported core API functions */" ::
     (allFunctions.map (fun f =>
       s!"typedef {f.retType} (OGMR_CALL *CheckFn_{f.name})({emitParamList f.params});")) ++
     [ "",
@@ -932,6 +1035,6 @@ def emitAbiVerifyC : String :=
     (allFunctions.map (fun f =>
       s!"    CheckFn_{f.name} p_{f.name} = &{f.name}; (void)p_{f.name};")) ++
     [ "}" ]
-  joinLines (headerLines ++ enumLines ++ structLines ++ fnLines)
+  joinLines (headerLines ++ handleLines ++ idLines ++ enumLines ++ structLines ++ fnLines)
 
 end OGMR.AbiSpec

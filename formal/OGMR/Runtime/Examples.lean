@@ -835,15 +835,17 @@ def runEx5 :=
     [(id, [], 0)] ++ List.replicate 10 (id, [], (1:Rat)/2)
   runSteps clex graph echoAdapter {} vr0 sched
 
-/-- **Topology & Mechanics**: A contractive feedback loop routes an action node's `REST` exit back
-through an internal finite-bandwidth pipe into a thresholded accumulator ($\Theta = 5$), creating a
-train of decaying echoes from an initial `100` mana pulse.
+/-- **Topology & Mechanics**: An auto-`IN` router (`N_In`) feeds a contractive feedback splitter
+(`N_A`), which splits half its measure (`w = 1/2, B = +∞`) to a pulse action node (`N_Pulse`,
+`concept = pulse`) and half (`w = 1/2, B = 20`) through a finite-bandwidth pipe into a zero-leak
+LIF accumulator (`N_B`, $\Theta = 10, \gamma = 0$) that feeds back (`w = 1, B = +∞`) to `N_A`,
+producing a decaying train of echoes from an initial `100` mana pulse.
 
 **Verified Properties**:
 - Emits deterministic pulses `[50, 5, 5, 5, 5, 5, 5, 5, 5, 5]` (`absorbed = 95`);
-- Once the remaining sub-threshold energy (`5` units, below $\Theta$ after final pulse) can no longer
-  fire and no upstream source remains live, Stage 3 flushes the dead-state remainder (`unhandled = 5`,
-  `held = 0`) and terminates cleanly (`status = FINISHED`). -/
+- Once the remaining sub-threshold energy (`5` units, below $\Theta = 10$ after the final firing)
+  can no longer fire and no upstream source remains live, Stage 3 flushes the dead-state remainder
+  (`unhandled = 5`, `held = 0`) and terminates cleanly (`status = FINISHED`). -/
 @[ogmr_spec runtimeScenarios 50 "Scenario 5: Contractive Feedback Echo Loop and Dead-State Flush"]
 theorem ex5_echo_feedback_verified :
     runEx5.run.status = .finished ∧
@@ -1705,7 +1707,7 @@ def decayAdapter : Adapter 1 1 DecayWorld String where
 
 def runDecayTerm :=
   let vr0 := createRun clex1 decayTermGraph ({} : DecayWorld) "p"
-  runSteps clex1 decayTermGraph decayAdapter {} vr0 [(id, [], 0), (id, [], 100)]
+  runSteps clex1 decayTermGraph decayAdapter { quantumEpsilon := (1 : Rat) / 1000000 } vr0 [(id, [], 0), (id, [], 100)]
 
 theorem pade03_quantumEpsilon_finite_termination_verified :
     (defaultDecayModel.eval 2 100).1 ≤ (1 : Rat) / 1000000 ∧
@@ -1805,7 +1807,7 @@ def runCompResult : Option (CompWorld × RunStatus) :=
   | none => none
   | some cg =>
     let vr0 := createRunCore cg ({} : CompWorld) "comp" 42
-    let vr1 := stepRunCore clex1 cg compAdapter { sourceTag := 42 } vr0 1
+    let vr1 := stepRunCore clex1 cg compAdapter {} vr0 1
     some (vr1.world, vr1.run.status)
 
 def diamondMergeCounts : Nat × Nat × Nat :=
@@ -1902,7 +1904,7 @@ def runE1WorldOutFlowCycle :=
 def runE1DagTinySlice :=
   let tiny : Rat := (1 : Rat) / 10000000 -- strictly `< quantumEpsilon = 1 / 1000000`!
   let vr0 := createRun clex1 acyclicDag3HopGraph ({} : E1World) "e1"
-  stepRun clex1 acyclicDag3HopGraph (e1Adapter .infinite tiny true) {} vr0 1
+  stepRun clex1 acyclicDag3HopGraph (e1Adapter .infinite tiny true) { quantumEpsilon := (1 : Rat) / 1000000 } vr0 1
 
 theorem e1_contractive_zero_latency_cycle_stream_and_dag_tiny_slice_verified :
     validateGraph clex1 routerCycleGraph = true ∧
@@ -2198,12 +2200,12 @@ def substepSlotAdapter (directIn15 : Bool) : Adapter 1 1 SubstepSlotWorld String
 
 def runSubstepDirect :=
   let vr0 := createRun clexParam directSubstepGraph ({} : SubstepSlotWorld) "sub" 77
-  runSteps clexParam directSubstepGraph (substepSlotAdapter true) { stepMode := .exactSubstep, sourceTag := 77 } vr0
+  runSteps clexParam directSubstepGraph (substepSlotAdapter true) { stepMode := .exactSubstep } vr0
     [(id, [], 1), (id, [], 1), (id, [], 1)]
 
 def runSubstepPiped :=
   let vr0 := createRun clexParam pipedSubstepGraph ({} : SubstepSlotWorld) "sub" 77
-  runSteps clexParam pipedSubstepGraph (substepSlotAdapter false) { stepMode := .exactSubstep, sourceTag := 77 } vr0
+  runSteps clexParam pipedSubstepGraph (substepSlotAdapter false) { stepMode := .exactSubstep } vr0
     [(id, [], 1), (id, [], 1), (id, [], 1)]
 
 def multiMatchUnwiredGraph : FlowGraph 1 1 2 where
@@ -2233,7 +2235,7 @@ def multiMatchAdapter : Adapter 1 1 SubstepSlotWorld String where
 
 def runMultiMatchSlot :=
   let vr0 := createRun clexParam multiMatchUnwiredGraph ({} : SubstepSlotWorld) "beam" 77
-  stepRun clexParam multiMatchUnwiredGraph multiMatchAdapter { sourceTag := 77 } vr0 1
+  stepRun clexParam multiMatchUnwiredGraph multiMatchAdapter {} vr0 1
 
 theorem audit_stage2_substep_unhandled_slot_and_step_params_verified :
     -- 1. `IN(B=15) → .lif` and `IN(B=∞) → IntBuf(B=15) → .lif` cross `Θ=20` at the EXACT same `τ₀` & `remDt`!

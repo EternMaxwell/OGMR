@@ -106,31 +106,46 @@ theorem OGMR.theorem2_multihop_lyapunov_monotone :
 
 ### Canonical 4-Tuple All-Pairs Conversion Routing
 
-Once a Lexicon passes the global no-arbitrage check, Core precomputes a canonical optimal
-conversion route between every reachable ordered pair of measures $(u, v)$ by maximizing the
-4-tuple lexicographic objective over all directed walks:
+For every valid conversion graph (`validateConversions edges = true`), the exact-rational
+All-Pairs Shortest-Path compiler `compileApsp` guarantees:
 
-1. **Maximum cumulative conversion rate** $\prod_e \text{rate}(e)$ (primary);
-2. **Minimum total dissipation loss** — equivalently, maximum cumulative retention $\prod_e (1 - \text{loss}(e))$;
-3. **Minimum hop count** $|w|$;
-4. **Lexicographically smallest measure-ID vertex sequence** (guaranteeing import-order-independent
-   determinism when metrics tie).
-
-Self-routes $(m, m)$ are always the zero-hop identity (`rateProd = 1`, `retentionProd = 1`, `hops = 0`).
+1. **Completeness & Global 4-Tuple Optimality**: a route exists from $u$ to $v$ iff a directed walk
+   exists, and the selected route is globally optimal under the 4-tuple lexicographic objective:
+   (1) max $\prod \text{rate}$, (2) max $\prod (1 - \text{loss})$, (3) min hops, (4) lexicographically
+   smallest measure-ID vertex sequence;
+2. **Full Canonical Uniqueness**: any two globally optimal walks between $(u, v)$ produce the
+   **identically equal** `ConvRoute` (including exact edge list, even under parallel edges);
+3. **Exact Self-Identity**: every self-route $(u, u)$ is the zero-hop identity (`rateProd = 1`,
+   `retentionProd = 1`, `hops = 0`, `edges = []`);
+4. **Edge-Order Permutation Invariance**: any permutation of `edges` passes validation identically
+   and compiles to the **identically equal** routing table.
 
 <details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.compileApsp_complete_and_optimal</code>)</summary>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.compileApsp_canonical_optimal_and_invariant</code>)</summary>
 
 ```lean
-theorem OGMR.compileApsp_complete_and_optimal :
+theorem OGMR.compileApsp_canonical_optimal_and_invariant :
   ∀ {nM : Nat} (edges : List (OGMR.ConvEdge nM Rat)),
     OGMR.validateConversions edges = true →
-      ∀ (u v : Fin nM),
-        ((OGMR.compileApsp edges u v).isSome = true ↔ Nonempty (OGMR.Walk edges u v)) ∧
-          ∀ (w : OGMR.Walk edges u v),
-            ∃ rt,
-              OGMR.compileApsp edges u v = some rt ∧
-                OGMR.routeBetter (OGMR.routeOfWalk w) rt = false
+      (∀ (u v : Fin nM),
+          ((OGMR.compileApsp edges u v).isSome = true ↔ Nonempty (OGMR.Walk edges u v)) ∧
+            ∀ (w : OGMR.Walk edges u v),
+              ∃ rt,
+                OGMR.compileApsp edges u v = some rt ∧
+                  OGMR.routeBetter (OGMR.routeOfWalk w) rt = false) ∧
+        (∀ {u v : Fin nM} (w1 w2 : OGMR.Walk edges u v),
+            (∀ (w : OGMR.Walk edges u v),
+                OGMR.routeBetter (OGMR.routeOfWalk w) (OGMR.routeOfWalk w1) = false) →
+              (∀ (w : OGMR.Walk edges u v),
+                  OGMR.routeBetter (OGMR.routeOfWalk w) (OGMR.routeOfWalk w2) = false) →
+                OGMR.routeOfWalk w1 = OGMR.routeOfWalk w2) ∧
+          (∀ (u : Fin nM),
+              OGMR.compileApsp edges u u =
+                some { rateProd := 1, retentionProd := 1, hops := 0, edges := [] }) ∧
+            ∀ (edges2 : List (OGMR.ConvEdge nM Rat)),
+              edges.Perm edges2 →
+                OGMR.validateConversions edges2 = true ∧
+                  OGMR.compileApsp edges = OGMR.compileApsp edges2
 ```
 
 </details>
@@ -206,24 +221,35 @@ structure OGMR.Theory.IsSkorokhodSolution {α : Type} [F : OGMR.LinearOrderedFie
 ### Uniqueness and Capacity Monotonicity of Continuous Conduits
 
 For any initial buffer $Q_0 \ge 0$, any cumulative inflow trajectory $A_{\text{in}}$ (continuous or
-impulsive), and any capacity $B \in [0, +\infty]$, the Continuous Skorokhod Solution $(Q, \Phi)$ is
-**strictly unique** at every time $t \ge 0$. Moreover, increasing capacity $B_1 \le B_2$ never
-decreases cumulative outflow ($\Phi_1(t) \le \Phi_2(t)$) and never increases stored buffer
-($Q_2(t) \le Q_1(t)$).
+impulsive), and any capacity $B \in [0, +\infty]$:
+
+1. **Strict Uniqueness**: any two Continuous Skorokhod Solutions $(Q_1, \Phi_1)$ and $(Q_2, \Phi_2)$
+   for the same $(Q_0, A_{\text{in}}, B)$ agree identically at every $t \ge 0$;
+2. **Capacity Monotonicity**: for all $B_1 \le B_2$ in $[0, +\infty]$ (both finite-to-finite and
+   finite-to-infinite), increasing capacity never decreases cumulative outflow ($\Phi_1(t) \le \Phi_2(t)$)
+   and never increases stored buffer ($Q_2(t) \le Q_1(t)$).
 
 <details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.Theory.continuous_skorokhod_unique</code>)</summary>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.Theory.continuous_skorokhod_unique_and_monotone</code>)</summary>
 
 ```lean
-theorem OGMR.Theory.continuous_skorokhod_unique :
-  ∀ {α : Type} [F : OGMR.LinearOrderedField α] {Q0 : α}
-    {Ain : OGMR.Theory.CumulativeFlux α} {B : OGMR.Bandwidth α} {Q1 Q2 : α → α}
-    {Φ1 Φ2 : OGMR.Theory.CumulativeFlux α},
-    OGMR.Theory.IsSkorokhodSolution Q0 Ain B Q1 Φ1 →
-      OGMR.Theory.IsSkorokhodSolution Q0 Ain B Q2 Φ2 →
-        ∀ {t : α},
-          OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
-            Φ1.val t = Φ2.val t ∧ Q1 t = Q2 t
+theorem OGMR.Theory.continuous_skorokhod_unique_and_monotone :
+  ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q0 : α)
+    (Ain : OGMR.Theory.CumulativeFlux α),
+    (∀ (B : OGMR.Bandwidth α) (Q1 Q2 : α → α) (Φ1 Φ2 : OGMR.Theory.CumulativeFlux α),
+        OGMR.Theory.IsSkorokhodSolution Q0 Ain B Q1 Φ1 →
+          OGMR.Theory.IsSkorokhodSolution Q0 Ain B Q2 Φ2 →
+            ∀ {t : α},
+              OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
+                Φ1.val t = Φ2.val t ∧ Q1 t = Q2 t) ∧
+      ∀ (B1 B2 : OGMR.Bandwidth α) (Q1 Q2 : α → α) (Φ1 Φ2 : OGMR.Theory.CumulativeFlux α),
+        B1.le B2 →
+          OGMR.Theory.IsSkorokhodSolution Q0 Ain B1 Q1 Φ1 →
+            OGMR.Theory.IsSkorokhodSolution Q0 Ain B2 Q2 Φ2 →
+              ∀ {t : α},
+                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
+                  OGMR.LinearOrderedField.le (Φ1.val t) (Φ2.val t) ∧
+                    OGMR.LinearOrderedField.le (Q2 t) (Q1 t)
 ```
 
 </details>
@@ -260,10 +286,15 @@ theorem OGMR.Theory.continuous_skorokhod_const_inflow_closed_form :
 
 Consider the zero-latency subgraph $G_0$ consisting of all positive-weight edges with
 $B = +\infty$ leaving internal nodes (or `FLOW` exits of world-action nodes). Static validation
-enforces via strongly connected component spectral analysis that **every** non-empty directed cycle
-in $G_0$ is strictly contractive (cumulative weight $\times$ conversion-rate product strictly $< 1$).
-Consequently, lossless infinite-bandwidth feedback loops are rejected at compile time, and all
-permitted zero-latency feedback cycles converge geometrically to zero.
+enforces via strongly connected component reachability and slack checks that:
+
+1. **Strict per-walk contraction**: whenever `validateGraph clex g = true`, **every** non-empty
+   closed walk $c$ in $G_0$ satisfies $\text{zeroWalkGain}(c) < 1$ (cumulative edge-weight $\times$
+   conversion-rate product strictly below $1$), rejecting lossless infinite-bandwidth loops at
+   compile time;
+2. **Acyclic completeness & walk-length bound**: whenever $G_0$ is a DAG
+   ($\forall u,\, \text{reach}_{G_0}(u, u) = \text{false}$), Rule 4 unconditionally accepts the
+   graph and every directed walk in $G_0$ has strictly bounded length $< |V|$.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.validateGraph_zeroLatencyCycles_contractive</code>)</summary>
@@ -271,9 +302,13 @@ permitted zero-latency feedback cycles converge geometrically to zero.
 ```lean
 theorem OGMR.validateGraph_zeroLatencyCycles_contractive :
   ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC) (g : OGMR.FlowGraph nM nC nV),
-    OGMR.validateGraph clex g = true →
-      ∀ {u : Fin nV} (c : OGMR.ZeroWalk clex g u u),
-        1 ≤ OGMR.zeroWalkLen c → OGMR.zeroWalkGain c < 1
+    (OGMR.validateGraph clex g = true →
+        ∀ {u : Fin nV} (c : OGMR.ZeroWalk clex g u u),
+          1 ≤ OGMR.zeroWalkLen c → OGMR.zeroWalkGain c < 1) ∧
+      ((∀ (u : Fin nV), OGMR.rule4Reach (OGMR.rule4ZeroEdges clex g) u u = false) →
+        OGMR.validateRule4ZeroLatencyCycles clex g = true ∧
+          ∀ (u v : Fin nV) (w : OGMR.DirWalk (OGMR.rule4ZeroEdges clex g) u v),
+            OGMR.dirWalkLen w < nV)
 ```
 
 </details>
@@ -312,10 +347,6 @@ class OGMR.ExpSemigroup (α : Type) [F : OGMR.LinearOrderedField α] where
   decay_pos : ∀ (x : α),
       OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero x →
         OGMR.flt OGMR.LinearOrderedField.zero (OGMR.ExpSemigroup.decay x)
-  decay_le_one : ∀ (x : α),
-      OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero x →
-        OGMR.LinearOrderedField.le (OGMR.ExpSemigroup.decay x)
-          OGMR.LinearOrderedField.one
   decay_mul_taylor3_le_one : ∀ (x : α),
       OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero x →
         OGMR.LinearOrderedField.le
@@ -374,13 +405,19 @@ theorem OGMR.Theory.continuous_lif_properties :
 
 </details>
 
-### Continuous LIF First-Passage Threshold Split
+### Continuous LIF First-Passage Uniqueness, Lower Bound, and Threshold Split
 
 Whenever continuous LIF accumulation crosses threshold $\Theta$ at first-passage time
-$\tau_0 \in [0, \tau_0 + \delta]$, splitting the continuous evolution at $\tau_0$ and emitting the
-instantaneous quantum $\Theta$ conserves total measure identically across both sub-intervals:
+$\tau_0 \ge 0$ (with $\gamma > 0$, $I \ge 0$, $A_0 \ge 0$):
 
-$$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$
+1. **Exact Threshold-Split Conservation**: splitting the continuous evolution at $\tau_0$ and emitting
+   quantum $\Theta$ conserves total measure identically across $[0, \tau_0]$ and $[\tau_0, \tau_0 + \delta]$:
+   $$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$
+2. **Leakage Non-Negativity & Analytical Lower Bound**: cumulative leak satisfies $L_{\text{LIF}}(\tau_0) \ge 0$,
+   so for any $I > 0$ the crossing time strictly obeys $\frac{\Theta - A_0}{I} \le \tau_0$;
+3. **Strict First-Passage Uniqueness**: whenever $A_0 < I / \gamma$, $A_{\text{LIF}}(t)$ is strictly
+   increasing in $t \ge 0$, so any two crossing times $\tau_1, \tau_2 \ge 0$ with
+   $A_{\text{LIF}}(\tau_1) = \Theta = A_{\text{LIF}}(\tau_2)$ satisfy $\tau_1 = \tau_2$.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.Theory.continuous_lif_threshold_split</code>)</summary>
@@ -394,10 +431,25 @@ theorem OGMR.Theory.continuous_lif_threshold_split :
       have Aend := OGMR.Theory.contLifState gamma I OGMR.LinearOrderedField.zero delta;
       have leak2 := OGMR.Theory.contLifLeak gamma I OGMR.LinearOrderedField.zero delta;
       OGMR.LinearOrderedField.add
-          (OGMR.LinearOrderedField.add (OGMR.LinearOrderedField.add leak1 Theta) leak2)
-          Aend =
-        OGMR.LinearOrderedField.add A0
-          (OGMR.LinearOrderedField.mul I (OGMR.LinearOrderedField.add tau0 delta))
+            (OGMR.LinearOrderedField.add (OGMR.LinearOrderedField.add leak1 Theta) leak2)
+            Aend =
+          OGMR.LinearOrderedField.add A0
+            (OGMR.LinearOrderedField.mul I (OGMR.LinearOrderedField.add tau0 delta)) ∧
+        (OGMR.flt OGMR.LinearOrderedField.zero gamma →
+            OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero I →
+              OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero A0 →
+                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero tau0 →
+                  OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero leak1 ∧
+                    (OGMR.flt OGMR.LinearOrderedField.zero I →
+                      OGMR.LinearOrderedField.le
+                        (OGMR.fdiv (OGMR.LinearOrderedField.sub Theta A0) I) tau0)) ∧
+          (OGMR.flt OGMR.LinearOrderedField.zero gamma →
+            OGMR.flt A0 (OGMR.fdiv I gamma) →
+              ∀ (tau1 tau2 : α),
+                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero tau1 →
+                  OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero tau2 →
+                    OGMR.Theory.contLifState gamma I A0 tau1 = Theta →
+                      OGMR.Theory.contLifState gamma I A0 tau2 = Theta → tau1 = tau2)
 ```
 
 </details>
@@ -468,75 +520,88 @@ theorem OGMR.theorem1_conservation :
 ### Finite-to-Infinite Capacity Continuity and Lipschitz Stability
 
 Finite and infinite capacities form one continuous algebraic family with no semantic chasm:
-whenever $b \cdot \Delta\tau \ge Q$, finite capacity $b$ yields the **identically equal** boundary
-partition as $B = +\infty$. For smaller finite capacities, $\Delta q(b)$ is monotonically
-non-decreasing and Lipschitz continuous with $|\Delta q(b_2) - \Delta q(b_1)| \le |b_2 - b_1|\cdot\Delta\tau$.
-Unconditional open-phase sealing of $q_{\text{after}}$ prevents any jump discontinuity at $b = Q/\Delta\tau$.
+1. Whenever $b \cdot \Delta\tau \ge Q$, finite capacity $b$ yields the **identically equal** boundary
+   partition as $B = +\infty$;
+2. For all finite capacities $b_1 \le b_2$ and $\Delta\tau \ge 0$, $\Delta q(b)$ is monotonically
+   non-decreasing and Lipschitz continuous: $0 \le \Delta q(b_2) - \Delta q(b_1) \le (b_2 - b_1)\cdot\Delta\tau$.
 
 <details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.theorem1_exact_limit_at_large_B</code>)</summary>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.theorem1_capacity_continuity_and_lipschitz</code>)</summary>
 
 ```lean
-theorem OGMR.theorem1_exact_limit_at_large_B :
+theorem OGMR.theorem1_capacity_continuity_and_lipschitz :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q dt w_flow consumed : α) (gains : List α)
-    (b : α) (closing : Bool),
-    OGMR.LinearOrderedField.le Q (OGMR.LinearOrderedField.mul b dt) →
-      OGMR.channelStep Q dt w_flow consumed gains (OGMR.Bandwidth.finite b) closing =
-        OGMR.channelStep Q dt w_flow consumed gains OGMR.Bandwidth.infinite closing
+    (b b₁ b₂ : α) (closing : Bool),
+    (OGMR.LinearOrderedField.le Q (OGMR.LinearOrderedField.mul b dt) →
+        OGMR.channelStep Q dt w_flow consumed gains (OGMR.Bandwidth.finite b) closing =
+          OGMR.channelStep Q dt w_flow consumed gains OGMR.Bandwidth.infinite closing) ∧
+      (OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero dt →
+        OGMR.LinearOrderedField.le b₁ b₂ →
+          OGMR.LinearOrderedField.le (OGMR.sliceQty Q dt (OGMR.Bandwidth.finite b₁))
+              (OGMR.sliceQty Q dt (OGMR.Bandwidth.finite b₂)) ∧
+            OGMR.LinearOrderedField.le
+              (OGMR.LinearOrderedField.sub (OGMR.sliceQty Q dt (OGMR.Bandwidth.finite b₂))
+                (OGMR.sliceQty Q dt (OGMR.Bandwidth.finite b₁)))
+              (OGMR.LinearOrderedField.mul (OGMR.LinearOrderedField.sub b₂ b₁) dt))
 ```
 
 </details>
 
 ### Adversarial Boundary Sanitization Firewall
 
-Even under arbitrary or adversarial external inputs (out-of-range bandwidth, negative or
-excessive consumption, or cumulative contact gains exceeding $1$), unconditional boundary
+Even under arbitrary or adversarial external inputs (out-of-range finite or infinite bandwidth,
+negative or excessive consumption, or cumulative contact gains exceeding $1$) in **both** open
+(`closing = false`) and terminal closure (`closing = true`) phases, unconditional boundary
 sanitization (clamping $b \ge 0$, $\Delta\tau \ge 0$, $W_{\text{flow}} \in [0, 1]$,
 $c \in [0, \text{budget}]$, and proportionally normalizing gains whenever $\sum_k \max(0, g_k) > 1$)
 unconditionally guarantees:
 
 1. Non-negativity of every output component;
 2. Exact boundary conservation ($\mu_{\text{flow}} + c' + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$);
-3. Strict open-phase capacity cap $\le \max(0, b)\cdot\max(0, \Delta\tau)$ and exact buffer sealing $q_{\text{next}} = q_{\text{after}}$.
+3. In open phase (`closing = false`): exact buffer sealing ($q_{\text{next}} = q_{\text{after}}$) and
+   strict finite capacity cap $\le \max(0, b)\cdot\max(0, \Delta\tau)$; in closure phase
+   (`closing = true`): complete buffer flush ($q_{\text{next}} = 0$).
 
 <details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.theorem1_adversarial_open_safety</code>)</summary>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.theorem1_adversarial_safety</code>)</summary>
 
 ```lean
-theorem OGMR.theorem1_adversarial_open_safety :
-  ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q dt rawWFlow rawConsumed b : α)
-    (rawGains : List α),
-    OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero Q →
-      have res :=
-        OGMR.sanitizedChannelStep Q dt rawWFlow rawConsumed rawGains
-          (OGMR.Bandwidth.finite b) false;
-      have out := res.fst;
-      have c' := res.snd;
-      have cap :=
-        OGMR.LinearOrderedField.mul (OGMR.fclampNonneg b) (OGMR.fclampNonneg dt);
-      OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.mu_flow ∧
-        OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero c' ∧
-          (∀ (m : α),
-              m ∈ out.mu_matches →
-                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero m) ∧
-            OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.mu_rest ∧
-              OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.q_next ∧
-                OGMR.LinearOrderedField.le
+theorem OGMR.theorem1_adversarial_safety :
+  ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q dt rawWFlow rawConsumed : α)
+    (rawGains : List α) (rawB : OGMR.Bandwidth α) (closing : Bool)
+    (hQ : OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero Q),
+    have res := OGMR.sanitizedChannelStep Q dt rawWFlow rawConsumed rawGains rawB closing;
+    have out := res.fst;
+    have c' := res.snd;
+    OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.mu_flow ∧
+      OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero c' ∧
+        (∀ (m : α),
+            m ∈ out.mu_matches →
+              OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero m) ∧
+          OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.mu_rest ∧
+            OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.q_next ∧
+              OGMR.LinearOrderedField.add
                     (OGMR.LinearOrderedField.add
                       (OGMR.LinearOrderedField.add
                         (OGMR.LinearOrderedField.add out.mu_flow c')
                         (OGMR.sumList out.mu_matches))
                       out.mu_rest)
-                    cap ∧
-                  OGMR.LinearOrderedField.add
-                        (OGMR.LinearOrderedField.add
+                    out.q_next =
+                  Q ∧
+                (closing = false →
+                    out.q_next = out.q_after ∧
+                      match rawB, hQ with
+                      | OGMR.Bandwidth.finite b, hQ =>
+                        OGMR.LinearOrderedField.le
                           (OGMR.LinearOrderedField.add
-                            (OGMR.LinearOrderedField.add out.mu_flow c')
-                            (OGMR.sumList out.mu_matches))
-                          out.mu_rest)
-                        out.q_next =
-                      Q ∧
-                    out.q_next = out.q_after
+                            (OGMR.LinearOrderedField.add
+                              (OGMR.LinearOrderedField.add out.mu_flow c')
+                              (OGMR.sumList out.mu_matches))
+                            out.mu_rest)
+                          (OGMR.LinearOrderedField.mul (OGMR.fclampNonneg b)
+                            (OGMR.fclampNonneg dt))
+                      | OGMR.Bandwidth.infinite, hQ => True) ∧
+                  (closing = true → out.q_next = OGMR.LinearOrderedField.zero)
 ```
 
 </details>
@@ -589,15 +654,11 @@ theorem OGMR.channelStep_scale_homogeneous :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] (lam Q dt w_flow consumed : α)
     (gains : List α) (B : OGMR.Bandwidth α) (closing : Bool),
     OGMR.flt OGMR.LinearOrderedField.zero lam →
-      have scaleB := fun x =>
-        match x with
-        | OGMR.Bandwidth.finite b =>
-          OGMR.Bandwidth.finite (OGMR.LinearOrderedField.mul lam b)
-        | OGMR.Bandwidth.infinite => OGMR.Bandwidth.infinite;
       have out := OGMR.channelStep Q dt w_flow consumed gains B closing;
       have outS :=
         OGMR.channelStep (OGMR.LinearOrderedField.mul lam Q) dt w_flow
-          (OGMR.LinearOrderedField.mul lam consumed) gains (scaleB B) closing;
+          (OGMR.LinearOrderedField.mul lam consumed) gains (OGMR.Bandwidth.scale lam B)
+          closing;
       outS.dq = OGMR.LinearOrderedField.mul lam out.dq ∧
         outS.q_after = OGMR.LinearOrderedField.mul lam out.q_after ∧
           outS.mu_flow = OGMR.LinearOrderedField.mul lam out.mu_flow ∧
@@ -665,12 +726,13 @@ When a continuous inflow trajectory $A_{\text{in}}(t)$ is non-constant on $[0, \
 rate envelope $I_{\min} \cdot t \le A_{\text{in}}(t) \le I_{\max} \cdot t$ ($0 \le I_{\min} \le I_{\max}$),
 the true Continuous Skorokhod outflow $\Phi(\Delta\tau)$ and the single-step discrete
 Refill-Then-Slice approximation $\Phi_{\text{disc}}(\Delta\tau) = \min(Q_0 + A_{\text{in}}(\Delta\tau), b\Delta\tau)$
-satisfy the exact quantitative sandwich bound:
+satisfy the exact single-step quantitative sandwich bound:
 
 $$0 \;\le\; \Phi_{\text{disc}}(\Delta\tau) - \Phi(\Delta\tau) \;\le\; (I_{\max} - I_{\min}) \cdot \Delta\tau$$
 
-Consequently, for any Lipschitz inflow rate ($I_{\max} - I_{\min} \le L\cdot\Delta\tau$), single-step
-error is $O(\Delta\tau^2)$ and cumulative error over horizon $T$ converges as $O(\Delta\tau) \to 0$.
+In particular, whenever the inflow rate spread on $[0, \Delta\tau]$ shrinks as $I_{\max} - I_{\min} \to 0$,
+the single-step discretization error vanishes faster than $\Delta\tau$ (and for $I_{\min} = I_{\max}$
+reduces to exact zero error).
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound</code>)</summary>
@@ -734,19 +796,20 @@ theorem OGMR.Theory.bridge_lif_exact_semigroup :
 
 </details>
 
-### Padé [0/3] Fourth-Order Accuracy and L-Stability
+### Padé [0/3] Fourth-Order Accuracy, LIF State Error Bound, and L-Stability
 
 For every dimensionless stiffness $x = \gamma\Delta\tau \ge 0$ over any linearly ordered field
 with `ExpSemigroup α`, the rational Padé `[0/3]` kernel $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$
 satisfies:
 
-1. **Universal Fourth-Order Local Error Bound**:
+1. **Universal Fourth-Order Local Decay Error Bound**:
    $$0 \;\le\; \alpha_{\text{Padé}}(x) - \text{decay}(x) \;\le\; \frac{x^4}{24}$$
-2. **Strict L-Stability and Zero Oscillation** (for all $x > 0$):
+2. **Full LIF State Fourth-Order Convergence Bound**: for any $\gamma > 0$, $\Delta\tau \ge 0$, $I$, $A_0$,
+   and deviation bound $|A_0 - I/\gamma| \le d$ ($d \ge 0$),
+   $$\left|\text{lifNext}\!\left(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)\right) - A_{\text{LIF}}(\Delta\tau)\right| \;\le\; \frac{(\gamma\Delta\tau)^4}{24}\,d$$
+3. **Strict L-Stability and Zero Oscillation** (for all $x > 0$):
    $$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
-
-ensuring $O((\gamma\Delta\tau)^4)$ accuracy for small steps and strictly non-oscillatory decay to $0$
-for arbitrarily stiff steps $x \to +\infty$.
+   and $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.Theory.bridge_pade03_fourth_order_and_l_stable</code>)</summary>
@@ -765,11 +828,45 @@ theorem OGMR.Theory.bridge_pade03_fourth_order_and_l_stable :
               (OGMR.LinearOrderedField.mul (OGMR.LinearOrderedField.mul x x)
                 (OGMR.LinearOrderedField.mul x x))
               (OGMR.natCast 24)) ∧
-          (OGMR.flt OGMR.LinearOrderedField.zero x →
-            OGMR.flt OGMR.LinearOrderedField.zero (OGMR.Theory.pade03AlphaField x) ∧
-              OGMR.flt (OGMR.Theory.pade03AlphaField x)
-                (OGMR.fdiv OGMR.LinearOrderedField.one
-                  (OGMR.LinearOrderedField.add OGMR.LinearOrderedField.one x)))
+          (∀ (gamma dt I A0 d : α),
+              OGMR.flt OGMR.LinearOrderedField.zero gamma →
+                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero dt →
+                  OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero d →
+                    OGMR.LinearOrderedField.le (OGMR.LinearOrderedField.neg d)
+                        (OGMR.LinearOrderedField.sub A0 (OGMR.fdiv I gamma)) →
+                      OGMR.LinearOrderedField.le
+                          (OGMR.LinearOrderedField.sub A0 (OGMR.fdiv I gamma)) d →
+                        have gdt := OGMR.LinearOrderedField.mul gamma dt;
+                        have err :=
+                          OGMR.LinearOrderedField.mul
+                            (OGMR.fdiv
+                              (OGMR.LinearOrderedField.mul
+                                (OGMR.LinearOrderedField.mul gdt gdt)
+                                (OGMR.LinearOrderedField.mul gdt gdt))
+                              (OGMR.natCast 24))
+                            d;
+                        have diff :=
+                          OGMR.LinearOrderedField.sub
+                            (OGMR.Theory.lifNext gamma I A0
+                              (OGMR.Theory.pade03AlphaField gdt))
+                            (OGMR.Theory.contLifState gamma I A0 dt);
+                        OGMR.LinearOrderedField.le (OGMR.LinearOrderedField.neg err)
+                            diff ∧
+                          OGMR.LinearOrderedField.le diff err) ∧
+            (OGMR.flt OGMR.LinearOrderedField.zero x →
+              OGMR.flt OGMR.LinearOrderedField.zero (OGMR.Theory.pade03AlphaField x) ∧
+                OGMR.flt (OGMR.Theory.pade03AlphaField x)
+                    (OGMR.fdiv OGMR.LinearOrderedField.one
+                      (OGMR.LinearOrderedField.add OGMR.LinearOrderedField.one x)) ∧
+                  OGMR.Theory.pade03BetaField x =
+                      OGMR.fdiv
+                        (OGMR.LinearOrderedField.sub OGMR.LinearOrderedField.one
+                          (OGMR.Theory.pade03AlphaField x))
+                        x ∧
+                    OGMR.flt OGMR.LinearOrderedField.zero
+                        (OGMR.Theory.pade03BetaField x) ∧
+                      OGMR.LinearOrderedField.le (OGMR.Theory.pade03BetaField x)
+                        OGMR.LinearOrderedField.one)
 ```
 
 </details>
@@ -778,12 +875,12 @@ theorem OGMR.Theory.bridge_pade03_fourth_order_and_l_stable :
 
 When an open finite-capacity boundary closes mid-flight upon an external collision event
 (`closing = true`, $g = 1$), the discrete excess measure released into the collision pool
-$P = r_{\text{slice}} + q_{\text{after}}$ above the instantaneous remaining buffer $q_{\text{after}}$
+$P = r_{\text{slice}} + q_{\text{after}}$ above the discrete post-slice remainder $q_{\text{after}}$
 satisfies:
 
 $$0 \;\le\; P - q_{\text{after}} \;\le\; (1 - W_{\text{flow}}) \cdot b \cdot \Delta\tau$$
 
-guaranteeing $O(\Delta\tau) \to 0$ convergence to the continuous collision limit.
+bounding the extra slice-period contribution inside the closing tick by $O(\Delta\tau)$ as $\Delta\tau \to 0$.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.Theory.bridge_collision_close_discretization_bound</code>)</summary>

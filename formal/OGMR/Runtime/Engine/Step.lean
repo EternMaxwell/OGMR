@@ -925,7 +925,7 @@ def vrFeedHeadToOutChWorldRun {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Lo
     let w1 :=
       match reply.effectiveB with
       | .finite b =>
-        if b < 0 then adp.onDiagnostic w1raw { code := .bandwidthClamped, channel := some chHandle }
+        if b < 0 then adp.onDiagnostic w1raw { code := .bandwidthClamped, channel := some chHandle, reported := b, clamped := 0 }
         else w1raw
       | .infinite => w1raw
     let effB := clampBandwidth reply.effectiveB
@@ -1014,7 +1014,7 @@ private theorem vrFeedHeadToOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph 
     let w1 :=
       match reply.effectiveB with
       | .finite b =>
-        if b < 0 then adp.onDiagnostic w1raw { code := .bandwidthClamped, channel := some chHandle }
+        if b < 0 then adp.onDiagnostic w1raw { code := .bandwidthClamped, channel := some chHandle, reported := b, clamped := 0 }
         else w1raw
       | .infinite => w1raw
     let effB := clampBandwidth reply.effectiveB
@@ -1139,6 +1139,7 @@ def vrFeedHeadToOutCh {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Ty
 
 def routeMatchList {nM nC nCV : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W)
+    (originChId : Nat)
     (m0 : Fin nM) (isCont : Bool) (sk : StreamKey) (remDt : Rat) (matchEdges : List (CoreEdge nCV))
     (items : List (MatchReport Locus × Rat))
     (bufs : List (IntBuf nM nCV Locus)) (toks : List (Token nM nCV Locus))
@@ -1148,18 +1149,19 @@ def routeMatchList {nM nC nCV : Nat} {W Locus : Type}
   | [] => (w, bufs, toks, [], 0)
   | (rep, mu) :: rest =>
     let al := allocateEdges matchEdges mu
-    let slotSk := StreamKey.matchSlot sk slotIdx
+    let slotSk := StreamKey.matchSlot originChId sk slotIdx
     let rt := routeAllocated adp w m0 rep.hitLocus isCont slotSk remDt al.1 bufs [] nextZeroHops refScale
-    let rm := routeMatchList adp rt.1 m0 isCont sk remDt matchEdges rest rt.2.1 toks (slotIdx + 1) nextZeroHops refScale
+    let rm := routeMatchList adp rt.1 originChId m0 isCont sk remDt matchEdges rest rt.2.1 toks (slotIdx + 1) nextZeroHops refScale
     (rm.1, rm.2.1, rt.2.2 ++ rm.2.2.1, (rep.hitLocus, al.2) :: rm.2.2.2.1, al.2 + rm.2.2.2.2)
 
 theorem routeMatchList_sum {nM nC nCV : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W)
+    (originChId : Nat)
     (m0 : Fin nM) (isCont : Bool) (sk : StreamKey) (remDt : Rat) (matchEdges : List (CoreEdge nCV))
     (items : List (MatchReport Locus × Rat))
     (bufs : List (IntBuf nM nCV Locus)) (toks : List (Token nM nCV Locus))
     (m : Fin nM) (slotIdx : Nat := 0) (nextZeroHops : Nat := 0) (refScale : Rat := 0) :
-    let res := routeMatchList adp w m0 isCont sk remDt matchEdges items bufs toks slotIdx nextZeroHops refScale
+    let res := routeMatchList adp w originChId m0 isCont sk remDt matchEdges items bufs toks slotIdx nextZeroHops refScale
     sumIntBufs res.2.1 m + sumTokens res.2.2.1 m + (if m0 = m then res.2.2.2.2 else 0) =
     sumIntBufs bufs m + sumTokens toks m + (if m0 = m then sumList (items.map (·.2)) else 0) := by
   induction items generalizing w bufs toks slotIdx with
@@ -1168,15 +1170,15 @@ theorem routeMatchList_sum {nM nC nCV : Nat} {W Locus : Type}
     rcases item with ⟨rep, mu⟩
     simp only [routeMatchList, List.map_cons, sumList, sumTokens_append]
     have halloc := allocateEdges_sum matchEdges mu
-    have hroute := routeAllocated_sum adp w m0 rep.hitLocus isCont (.matchSlot sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] m nextZeroHops refScale
+    have hroute := routeAllocated_sum adp w m0 rep.hitLocus isCont (.matchSlot originChId sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] m nextZeroHops refScale
     have hnil : sumTokens ([] : List (Token nM nCV Locus)) m = 0 := rfl
     rw [hnil, Rat.add_zero] at hroute
-    have hih := ih (routeAllocated adp w m0 rep.hitLocus isCont (.matchSlot sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] nextZeroHops refScale).1
-                   (routeAllocated adp w m0 rep.hitLocus isCont (.matchSlot sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] nextZeroHops refScale).2.1
+    have hih := ih (routeAllocated adp w m0 rep.hitLocus isCont (.matchSlot originChId sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] nextZeroHops refScale).1
+                   (routeAllocated adp w m0 rep.hitLocus isCont (.matchSlot originChId sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] nextZeroHops refScale).2.1
                    toks (slotIdx + 1)
     dsimp only at halloc hroute hih
-    let rt := routeAllocated adp w m0 rep.hitLocus isCont (.matchSlot sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] nextZeroHops refScale
-    let R := routeMatchList adp rt.1 m0 isCont sk remDt matchEdges rest rt.2.1 toks (slotIdx + 1) nextZeroHops refScale
+    let rt := routeAllocated adp w m0 rep.hitLocus isCont (.matchSlot originChId sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] nextZeroHops refScale
+    let R := routeMatchList adp rt.1 originChId m0 isCont sk remDt matchEdges rest rt.2.1 toks (slotIdx + 1) nextZeroHops refScale
     by_cases hm : m0 = m
     · subst hm
       simp only [↓reduceIte] at hroute hih ⊢
@@ -1213,12 +1215,13 @@ theorem routeMatchList_sum {nM nC nCV : Nat} {W Locus : Type}
 
 theorem routeMatchList_nonneg {nM nC nCV : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W)
+    (originChId : Nat)
     (m0 : Fin nM) (isCont : Bool) (sk : StreamKey) (remDt : Rat) (matchEdges : List (CoreEdge nCV))
     (items : List (MatchReport Locus × Rat)) (hit0 : ∀ p ∈ items, (0 : Rat) ≤ p.2)
     (bufs : List (IntBuf nM nCV Locus)) (hb0 : ∀ b ∈ bufs, (0 : Rat) ≤ b.q)
     (toks : List (Token nM nCV Locus)) (ht0 : ∀ t ∈ toks, (0 : Rat) ≤ t.amount)
     (slotIdx : Nat := 0) (nextZeroHops : Nat := 0) (refScale : Rat := 0) :
-    let res := routeMatchList adp w m0 isCont sk remDt matchEdges items bufs toks slotIdx nextZeroHops refScale
+    let res := routeMatchList adp w originChId m0 isCont sk remDt matchEdges items bufs toks slotIdx nextZeroHops refScale
     (∀ b ∈ res.2.1, (0 : Rat) ≤ b.q) ∧ (∀ t ∈ res.2.2.1, (0 : Rat) ≤ t.amount) ∧ (0 : Rat) ≤ res.2.2.2.2 := by
   induction items generalizing w bufs toks slotIdx with
   | nil => exact ⟨hb0, ht0, Rat.le_refl⟩
@@ -1226,8 +1229,8 @@ theorem routeMatchList_nonneg {nM nC nCV : Nat} {W Locus : Type}
     rcases item with ⟨rep, mu⟩
     have hmu0 : (0 : Rat) ≤ mu := hit0 (rep, mu) (List.Mem.head _)
     have hal := allocateEdges_nonneg matchEdges hmu0
-    let rt := routeAllocated adp w m0 rep.hitLocus isCont (.matchSlot sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] nextZeroHops refScale
-    have hrt := routeAllocated_nonneg adp w m0 rep.hitLocus isCont (.matchSlot sk slotIdx) remDt (allocateEdges matchEdges mu).1 hal.1
+    let rt := routeAllocated adp w m0 rep.hitLocus isCont (.matchSlot originChId sk slotIdx) remDt (allocateEdges matchEdges mu).1 bufs [] nextZeroHops refScale
+    have hrt := routeAllocated_nonneg adp w m0 rep.hitLocus isCont (.matchSlot originChId sk slotIdx) remDt (allocateEdges matchEdges mu).1 hal.1
       bufs hb0 [] (fun _ h => by cases h) nextZeroHops refScale
     have hih := ih rt.1 (fun q hq => hit0 q (List.Mem.tail _ hq)) rt.2.1 hrt.1 toks ht0 (slotIdx + 1)
     refine ⟨hih.1, ?_, r_add_nonneg hal.2 hih.2.2⟩
@@ -1346,11 +1349,11 @@ def hasReadyLifNode {nM nC nCV : Nat} {Locus : Type}
     | .lif _ theta _ => decide (theta > 0 ∧ r.nodeAcc v ≥ theta)
     | _ => false)
 
-private def indexFrom {α : Type} : Nat → List α → List (Nat × α)
+def indexFrom {α : Type} : Nat → List α → List (Nat × α)
   | _, [] => []
   | i, x :: xs => (i, x) :: indexFrom (i + 1) xs
 
-private def vrCallOutStep {nM nC : Nat} {W Locus : Type}
+def vrCallOutStep {nM nC : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (isWakeAtZero : Bool)
     (runId cid : Nat) (m0 : Fin nM) (cId : Fin nC) (params : List Rat)
     (dtActual dq budget : Rat) (loc : Locus) (srcTag : Nat) :
@@ -1366,13 +1369,15 @@ private def vrCallOutStep {nM nC : Nat} {W Locus : Type}
     let stepRep := stRes.2
     let w1a :=
       if decide (stepRep.amount < 0) || decide (stepRep.amount > budget) then
-        adp.onDiagnostic stRes.1 { code := .consumedClamped, channel := some chHandle }
+        adp.onDiagnostic stRes.1 { code := .consumedClamped, channel := some chHandle
+                                 , reported := stepRep.amount, clamped := fclamp stepRep.amount 0 budget }
       else stRes.1
     let matchHasNeg := stepRep.matchList.any (fun r => decide (r.gain < 0))
     let matchPosSum := sumList (stepRep.matchList.map (fun r => clampNonneg r.gain))
     let w1 :=
       if matchHasNeg || decide (matchPosSum > 1) then
-        adp.onDiagnostic w1a { code := .matchGainClamped, channel := some chHandle }
+        adp.onDiagnostic w1a { code := .matchGainClamped, channel := some chHandle
+                             , reported := matchPosSum, clamped := fclamp matchPosSum 0 1 }
       else w1a
     (w1, stepRep)
 
@@ -1441,7 +1446,7 @@ def vrSettleOutChWorldRun {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus 
     let w2 := rt1.1; let bufs1 := rt1.2.1; let toks1 := rt1.2.2
     let matchCont := (!closing) || ((q_after = 0) && ch.streamKey.isSome)
     let matchPairs := normMatches.zip out.mu_matches
-    letIn (routeMatchList adp w2 m0 matchCont sk exitRemDt matchEdges matchPairs bufs1 toks1 0 exitZeroHops outRef) fun rm2 =>
+    letIn (routeMatchList adp w2 ch.channelId m0 matchCont sk exitRemDt matchEdges matchPairs bufs1 toks1 0 exitZeroHops outRef) fun rm2 =>
     let w3 := rm2.1; let bufs2 := rm2.2.1; let toks2 := rm2.2.2.1
     let matchUnhList := rm2.2.2.2.1; let matchUnhSum := rm2.2.2.2.2
     let restCont := (!closing) || ((q_after = 0) && ch.streamKey.isSome)
@@ -1466,7 +1471,7 @@ def vrSettleOutChWorldRun {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus 
       else eu3.1
     let ch' : OutChState nM nC nCV Locus :=
       { ch with q := out.q_next, locus := finalLoc, closed := closing
-              , steppedThisTick := ch.steppedThisTick || !isWakeAtZero
+              , steppedThisTick := ch.steppedThisTick || (!isWakeAtZero && decide (ch.effB ≠ .infinite))
               , woken := false }
     let unh := matchUnhSum + restRem
     let r' : RunState nM nC nCV Locus :=
@@ -1552,7 +1557,7 @@ private theorem vrSettleOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph nM n
         let w4 := rt3.1; let bufs3 := rt3.2.1; let toks3 := rt3.2.2
         let ch' : OutChState nM nC nCV Locus :=
           { ch with q := out.q_next, locus := finalLoc, closed := closing
-                  , steppedThisTick := ch.steppedThisTick || !isWakeAtZero
+                  , steppedThisTick := ch.steppedThisTick || (!isWakeAtZero && decide (ch.effB ≠ .infinite))
                   , woken := false }
         let keptRot : Rat := flowAllocs.foldl (fun a p => a + p.2) 0 +
                              (sumList out.mu_matches - matchUnhSum) +
@@ -1591,7 +1596,7 @@ private theorem vrSettleOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph nM n
             if m = m0 then (physicalHeld cg vr.run m - Q) + kept else physicalHeld cg vr.run m := by
           intro m
           have hrout1 := routeAllocated_sum adp w1 m0 loc1 flowCont sk dtStream flowAllocs vr.run.intBufs vr.run.pendingTokens m (ch.zeroHops + 1) outRef
-          have hrout2 := routeMatchList_sum adp w2 m0 matchCont sk exitRemDt matchEdges matchPairs bufs1 toks1 m 0 exitZeroHops outRef
+          have hrout2 := routeMatchList_sum adp w2 ch.channelId m0 matchCont sk exitRemDt matchEdges matchPairs bufs1 toks1 m 0 exitZeroHops outRef
           have hrout3 := routeAllocated_sum adp w3 m0 finalLoc restCont sk exitRemDt restAllocs bufs2 toks2 m exitZeroHops outRef
           rw [← hrt1] at hrout1
           rw [← hrm2] at hrout2
@@ -1698,7 +1703,7 @@ private theorem vrSettleOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph nM n
         rw [← hrt1] at hrt1_nn
         have hmp_nn : ∀ p ∈ matchPairs, (0 : Rat) ≤ p.2 :=
           fun p hp => ht1.2.2.2.2.2.1 p.2 (zip_snd_mem _ _ hp)
-        have hrm2_nn := routeMatchList_nonneg adp w2 m0 matchCont sk exitRemDt matchEdges matchPairs hmp_nn
+        have hrm2_nn := routeMatchList_nonneg adp w2 ch.channelId m0 matchCont sk exitRemDt matchEdges matchPairs hmp_nn
           bufs1 hrt1_nn.1 toks1 hrt1_nn.2 0 exitZeroHops outRef
         rw [← hrm2] at hrm2_nn
         have hrest_nn := allocateEdges_nonneg restEdges ht1.2.2.2.2.2.2.1
@@ -1912,7 +1917,7 @@ def vrEnsureInEntriesOpened {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locu
       let w1 :=
         match rep.effectiveB with
         | .finite b =>
-          if b < 0 then adp.onDiagnostic w1raw { code := .bandwidthClamped, channel := some chHandle }
+          if b < 0 then adp.onDiagnostic w1raw { code := .bandwidthClamped, channel := some chHandle, reported := b, clamped := 0 }
           else w1raw
         | .infinite => w1raw
       let effB := clampBandwidth rep.effectiveB
@@ -1976,7 +1981,7 @@ def vrWakeInChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
         , conceptId := none, params := [], dTau := 0, budget := .finite 0
         , locus := ch.locus, sourceTag := cur.run.sourceTag }
       let w1 :=
-        if rep.amount ≠ 0 then adp.onDiagnostic w1raw { code := .suppliedClamped, channel := some chHandle }
+        if rep.amount ≠ 0 then adp.onDiagnostic w1raw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 }
         else w1raw
       let loc1 := rep.newLocus.getD ch.locus
       let isClosing := rep.shouldClose
@@ -2018,7 +2023,7 @@ def vrStepInChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
             , conceptId := none, params := [], dTau := dt, budget := .infinite
             , locus := ch.locus, sourceTag := cur.run.sourceTag }
           let w' :=
-            if rep.amount < 0 then adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle }
+            if rep.amount < 0 then adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 }
             else wRaw
           (w', clampNonneg rep.amount, rep.newLocus.getD ch.locus, rep.shouldClose)
         | .finite b =>
@@ -2030,7 +2035,8 @@ def vrStepInChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
               , locus := ch.locus, sourceTag := cur.run.sourceTag }
             let w' :=
               if rep.amount < 0 ∨ rep.amount > cap then
-                adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle }
+                adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle
+                                      , reported := rep.amount, clamped := fclamp rep.amount 0 cap }
               else wRaw
             (w', fclamp rep.amount 0 cap, rep.newLocus.getD ch.locus, rep.shouldClose)
           else (cur.world, 0, ch.locus, false)
@@ -2178,7 +2184,7 @@ def vrSplitHeadToken {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
 /-- 32-step rational bisection for `StepMode.exactSubstep` `.lif` threshold crossing `τ₀ ∈ [0, dTau]`. -/
 def bisectLifCrossing (decay : DecayModel) (availDecay : Rat)
     (theta gamma a0 amt dTau : Rat) : Rat :=
-  if dTau ≤ 0 ∨ amt ≤ 0 then dTau
+  if dTau ≤ 0 ∨ amt ≤ 0 then 0
   else if gamma ≤ 0 then
     fclamp (((theta - a0) * dTau) / amt) 0 dTau
   else
@@ -2207,14 +2213,14 @@ def vrFireWhileReady {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
 
 /-! ### Two-Phase Cascade Helpers (`vrPromotePassThrough` + `vrCoalesceWithHead`) -/
 
-private def isPassThroughToken {nM nC nCV : Nat} {Locus : Type}
+def isPassThroughToken {nM nC nCV : Nat} {Locus : Type}
     (cg : CoreGraph nM nC nCV) (t : Token nM nCV Locus) : Bool :=
   decide (t.measureId ≠ (cg.nodes t.targetNode).measure) ||
   match cg.nodes t.targetNode with
   | .router _ => true
   | _ => false
 
-private def extractFirst {α : Type} (p : α → Bool) : List α → Option (α × List α)
+def extractFirst {α : Type} (p : α → Bool) : List α → Option (α × List α)
   | [] => none
   | x :: xs =>
     if p x then some (x, xs)
@@ -2282,7 +2288,7 @@ def vrPromotePassThrough {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) {W Locus :
                ⟨vr.inv.2.1.1, vr.inv.2.1.2.1, vr.inv.2.1.2.2.1, hT', vr.inv.2.1.2.2.2.2⟩,
                vr.inv.2.2.1, vr.inv.2.2.2⟩ }
 
-private def canCoalesceToken {nM nC nCV : Nat} {Locus : Type}
+def canCoalesceToken {nM nC nCV : Nat} {Locus : Type}
     (cg : CoreGraph nM nC nCV) (t t2 : Token nM nCV Locus) : Bool :=
   match cg.nodes t.targetNode with
   | .lif _ _ _ =>
@@ -2304,7 +2310,7 @@ private theorem canCoalesceToken_measure {nM nC nCV : Nat} {Locus : Type}
   | worldOut _ _ _ _ =>
     rw [hnd] at h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; exact h.2.2.1
 
-private def splitCoalesce {nM nCV : Nat} {Locus : Type}
+def splitCoalesce {nM nCV : Nat} {Locus : Type}
     (pred : Token nM nCV Locus → Bool) :
     List (Token nM nCV Locus) → List (Token nM nCV Locus) × List (Token nM nCV Locus)
   | [] => ([], [])
@@ -2365,12 +2371,12 @@ private theorem splitCoalesce_nonneg {nM nCV : Nat} {Locus : Type}
       | head => exact hx0
       | tail _ hmem => exact hih.2 y hmem
 
-private def rawTokenLoci {nM nCV : Nat} {Locus : Type} (t : Token nM nCV Locus) : List (Locus × Rat) :=
+def rawTokenLoci {nM nCV : Nat} {Locus : Type} (t : Token nM nCV Locus) : List (Locus × Rat) :=
   match t.lociWeights with
   | [] => [(t.locus, t.amount)]
   | ws => ws
 
-private def coalesceHeadTokens {nM nC nCV : Nat} {Locus : Type}
+def coalesceHeadTokens {nM nC nCV : Nat} {Locus : Type}
     (cg : CoreGraph nM nC nCV) (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) :
     Token nM nCV Locus × List (Token nM nCV Locus) :=
   let sp := splitCoalesce (canCoalesceToken cg t) ts
@@ -2451,7 +2457,7 @@ def vrCoalesceWithHead {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) {W Locus : T
              vr.inv.2.2.1, vr.inv.2.2.2⟩ }
 
 /-- Helper: drop head token to unhandled sink preserving unified `RunInv`. -/
-private def vrDropHeadUnhandled {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+def vrDropHeadUnhandled {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
     (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus))
     (h : vr.run.pendingTokens = t :: ts) (pKey : Option UnhandledKey) : VerifiedRun cg W Locus :=
@@ -2539,42 +2545,56 @@ def vrResolveCascade {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
             vrResolveCascade clex adp cfg fireRes.1 tickDt (min fireRes.2 fuel')
           | .exactSubstep =>
             let a0 := vrC.run.nodeAcc v
-            let availDecay := clampNonneg (tickDt - vrC.run.nodeDecayedDt v)
-            let effFullDecay := fmin (clampNonneg tC.remDt) availDecay
-            if tC.isContinuous && decide (theta > 0) && decide (a0 < theta) && decide (tC.remDt > 0) && decide (tC.amount > 0) then
-              let aFull := if decide (effFullDecay > 0) && decide (gamma > 0) then fclamp (cfg.decayModel.eval gamma effFullDecay).1 0 1 else 1
-              let bFull := if decide (gamma > 0) then fclamp (cfg.decayModel.eval gamma tC.remDt).2 0 1 else 1
-              let aEnd := aFull * a0 + bFull * tC.amount
-              if aEnd ≥ theta then
-                let tau0 := bisectLifCrossing cfg.decayModel availDecay theta gamma a0 tC.amount tC.remDt
-                let remAfter := clampNonneg (tC.remDt - tau0)
-                let amt1 := tC.amount * (tau0 / tC.remDt)
-                let vrSp := vrSplitHeadToken vrC amt1 tau0 remAfter ⟨tC, tsC, hC⟩
-                let vrDec := vrDecaySingleLifNode adp cfg vrSp v theta gamma tau0 tickDt
-                match hsp2 : vrDec.run.pendingTokens with
-                | [] => vrResolveCascade clex adp cfg vrDec tickDt fuel'
-                | t1 :: ts1 =>
-                  if hm1 : t1.measureId = (cg.nodes t1.targetNode).measure then
-                    let vrAcc := vrAccumulateHeadToNode adp cfg.decayModel vrDec gamma ⟨t1, ts1, hsp2, hm1⟩
-                    let fireRes := vrFireWhileReady adp v theta remAfter vrAcc fuel'
-                    vrResolveCascade clex adp cfg fireRes.1 tickDt (min fireRes.2 fuel')
-                  else
-                    vrResolveCascade clex adp cfg vrDec tickDt fuel'
-              else
-                let vrDec := vrDecaySingleLifNode adp cfg vrC v theta gamma tC.remDt tickDt
-                match hdec : vrDec.run.pendingTokens with
-                | [] => vrResolveCascade clex adp cfg vrDec tickDt fuel'
-                | t1 :: ts1 =>
-                  if hm1 : t1.measureId = (cg.nodes t1.targetNode).measure then
-                    let vrAcc := vrAccumulateHeadToNode adp cfg.decayModel vrDec gamma ⟨t1, ts1, hdec, hm1⟩
-                    let fireRes := vrFireWhileReady adp v theta tC.remDt vrAcc fuel'
-                    vrResolveCascade clex adp cfg fireRes.1 tickDt (min fireRes.2 fuel')
-                  else
-                    vrResolveCascade clex adp cfg vrDec tickDt fuel'
-            else
-              let vr1 := vrAccumulateHeadToNode adp cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
-              let fireRes := vrFireWhileReady adp v theta tC.remDt vr1 fuel'
+            if decide (theta > 0) && decide (a0 ≥ theta) then
+              let fireRes := vrFireWhileReady adp v theta tC.remDt vrC fuel'
               vrResolveCascade clex adp cfg fireRes.1 tickDt (min fireRes.2 fuel')
+            else
+              let tStart := clampNonneg (tickDt - clampNonneg tC.remDt)
+              let preDecay := clampNonneg (tStart - vrC.run.nodeDecayedDt v)
+              let vrPre := vrDecaySingleLifNode adp cfg vrC v theta gamma preDecay tickDt
+              match hpre : vrPre.run.pendingTokens with
+              | [] => vrResolveCascade clex adp cfg vrPre tickDt fuel'
+              | tP :: tsP =>
+                if hmP : tP.measureId = (cg.nodes tP.targetNode).measure then
+                  let aPre := vrPre.run.nodeAcc v
+                  let availDecay := clampNonneg (tickDt - vrPre.run.nodeDecayedDt v)
+                  let effFullDecay := fmin (clampNonneg tP.remDt) availDecay
+                  if tP.isContinuous && decide (theta > 0) && decide (aPre < theta) && decide (tP.remDt > 0) && decide (tP.amount > 0) then
+                    let aFull := if decide (effFullDecay > 0) && decide (gamma > 0) then fclamp (cfg.decayModel.eval gamma effFullDecay).1 0 1 else 1
+                    let bFull := if decide (gamma > 0) then fclamp (cfg.decayModel.eval gamma tP.remDt).2 0 1 else 1
+                    let aEnd := aFull * aPre + bFull * tP.amount
+                    if aEnd ≥ theta then
+                      let tau0 := bisectLifCrossing cfg.decayModel availDecay theta gamma aPre tP.amount tP.remDt
+                      let remAfter := clampNonneg (tP.remDt - tau0)
+                      let amt1 := tP.amount * (tau0 / tP.remDt)
+                      let vrSp := vrSplitHeadToken vrPre amt1 tau0 remAfter ⟨tP, tsP, hpre⟩
+                      let vrDec := vrDecaySingleLifNode adp cfg vrSp v theta gamma tau0 tickDt
+                      match hsp2 : vrDec.run.pendingTokens with
+                      | [] => vrResolveCascade clex adp cfg vrDec tickDt fuel'
+                      | t1 :: ts1 =>
+                        if hm1 : t1.measureId = (cg.nodes t1.targetNode).measure then
+                          let vrAcc := vrAccumulateHeadToNode adp cfg.decayModel vrDec gamma ⟨t1, ts1, hsp2, hm1⟩
+                          let fireRes := vrFireWhileReady adp v theta remAfter vrAcc fuel'
+                          vrResolveCascade clex adp cfg fireRes.1 tickDt (min fireRes.2 fuel')
+                        else
+                          vrResolveCascade clex adp cfg vrDec tickDt fuel'
+                    else
+                      let vrDec := vrDecaySingleLifNode adp cfg vrPre v theta gamma tP.remDt tickDt
+                      match hdec : vrDec.run.pendingTokens with
+                      | [] => vrResolveCascade clex adp cfg vrDec tickDt fuel'
+                      | t1 :: ts1 =>
+                        if hm1 : t1.measureId = (cg.nodes t1.targetNode).measure then
+                          let vrAcc := vrAccumulateHeadToNode adp cfg.decayModel vrDec gamma ⟨t1, ts1, hdec, hm1⟩
+                          let fireRes := vrFireWhileReady adp v theta tP.remDt vrAcc fuel'
+                          vrResolveCascade clex adp cfg fireRes.1 tickDt (min fireRes.2 fuel')
+                        else
+                          vrResolveCascade clex adp cfg vrDec tickDt fuel'
+                  else
+                    let vr1 := vrAccumulateHeadToNode adp cfg.decayModel vrPre gamma ⟨tP, tsP, hpre, hmP⟩
+                    let fireRes := vrFireWhileReady adp v theta tP.remDt vr1 fuel'
+                    vrResolveCascade clex adp cfg fireRes.1 tickDt (min fireRes.2 fuel')
+                else
+                  vrResolveCascade clex adp cfg vrPre tickDt fuel'
         | .worldOut _ conceptId params topoB =>
           let vrC := vrCoalesceWithHead cg vrP t ts h
           let tC := (coalesceHeadTokens cg t ts).1
@@ -2597,7 +2617,7 @@ inductive Stage2Choice where
   | outCh  (channelId : Nat)
   deriving DecidableEq, Repr
 
-private def stage2KeyLt (k1 k2 : Nat × Nat) : Bool :=
+def stage2KeyLt (k1 k2 : Nat × Nat) : Bool :=
   decide (k1.1 < k2.1 ∨ (k1.1 = k2.1 ∧ k1.2 < k2.2))
 
 def pickNextStage2Item {nM nC nCV : Nat} {Locus : Type}
@@ -2671,15 +2691,15 @@ def vrFlushPersistentUnhandled {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W L
                     vr.run.unhandledChs vr.world [])
               vr.inv.2.2.2⟩ }
 
-/-- Close genuinely drained channels (guarding against `hasPending || hasReadyLif` fuel truncation). -/
+/-- Close genuinely drained channels (guarding against `hitLimit || hasPending || hasReadyLif` fuel truncation). -/
 def vrCloseDrainedChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (dt : Rat) : VerifiedRun cg W Locus :=
+    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (dt : Rat) (hitLimit : Bool := false) : VerifiedRun cg W Locus :=
   let hasOpenIn := vr.run.inChannels.any (fun c => !c.closed)
   let hasIntBuf := vr.run.intBufs.any (fun b => b.q > 0)
   let hasActiveOutQ := vr.run.outChannels.any (fun c => !c.closed && decide (c.q > 0))
   let hasPending := !vr.run.pendingTokens.isEmpty
   let hasReadyLif := hasReadyLifNode cg vr.run
-  let truncatedUpstream := hasPending || hasReadyLif
+  let truncatedUpstream := hitLimit || hasPending || hasReadyLif
   let canFeedMore := hasOpenIn || hasIntBuf || hasActiveOutQ || truncatedUpstream
   let timeElapsed := decide (dt > 0)
   let toCloseIds := vr.run.outChannels.filterMap (fun c =>
@@ -2692,7 +2712,7 @@ def vrCloseDrainedChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus
   let hasIntBuf1 := vr1.run.intBufs.any (fun b => b.q > 0)
   let hasPending1 := !vr1.run.pendingTokens.isEmpty
   let hasReadyLif1 := hasReadyLifNode cg vr1.run
-  let truncated1 := hasPending1 || hasReadyLif1
+  let truncated1 := hitLimit || hasPending1 || hasReadyLif1
   let hasLeaking1 := (List.finRange nCV).any (fun v =>
     match cg.nodes v with
     | .lif _ _ gamma => decide (gamma > 0 ∧ vr1.run.nodeAcc v > 0)
@@ -2808,8 +2828,8 @@ def vrWakeOutChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Ty
   wokenOutIds.foldl (fun cur cid => vrSettleOutChAt adp cur cid 0 false true dt) vr
 
 def vrEmitMaxActDiag {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (steppedEdges : List Nat) (fuelFinal : Nat)
-    (vr6raw : VerifiedRun cg W Locus) : VerifiedRun cg W Locus :=
+    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (steppedEdges : List Nat) (fuelFinal : Nat)
+    (vr6raw : VerifiedRun cg W Locus) : VerifiedRun cg W Locus × Bool :=
   let hasUnfinishedWave :=
     (!vr6raw.run.pendingTokens.isEmpty) ||
     hasReadyLifNode cg vr6raw.run ||
@@ -2817,8 +2837,10 @@ def vrEmitMaxActDiag {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
     (vr6raw.run.outChannels.any (fun c => !c.closed && !c.steppedThisTick &&
       decide (c.q > 0) && (decide (c.effB = .infinite) || (decide (c.availDt > 0) && decide (c.effB ≠ .finite 0)))))
   if fuelFinal = 0 && hasUnfinishedWave then
-    { vr6raw with world := adp.onDiagnostic vr6raw.world { code := .activationLimitHit, channel := none } }
-  else vr6raw
+    let lim : Rat := cfg.maxActivationsPerStep
+    let diag : Diagnostic := { code := .activationLimitHit, channel := none, reported := lim, clamped := lim }
+    ({ vr6raw with world := adp.onDiagnostic vr6raw.world diag }, true)
+  else (vr6raw, false)
 
 def stepRunStage0 {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV}
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -2842,8 +2864,8 @@ def stepRunStage1 {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) {cg : CoreGra
 
 def stepRunStage2 {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV}
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
-    (p1 : VerifiedRun cg W Locus × Nat) (dt : Rat) : VerifiedRun cg W Locus :=
-  let waveBound := cg.edges.length + p1.2 + 16
+    (p1 : VerifiedRun cg W Locus × Nat) (dt : Rat) : VerifiedRun cg W Locus × Bool :=
+  let waveBound := p1.1.run.intBufs.length + cg.edges.length + p1.2 + 16
   match vrRunStage2Wave clex adp cfg p1.1 dt [] p1.2 waveBound with
   | (vr5, fuel3, steppedEdges) =>
     match vrResolveCascade clex adp cfg vr5 dt fuel3 with
@@ -2853,7 +2875,7 @@ def stepRunStage2 {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) {cg : CoreGra
         | .fixed => vr6a
         | .exactSubstep => vrDecayAllNodes adp cfg vr6a dt true
       let vr6flushed := vrFlushPersistentUnhandled adp vr6dec
-      vrEmitMaxActDiag adp steppedEdges fuelFinal vr6flushed
+      vrEmitMaxActDiag adp cfg steppedEdges fuelFinal vr6flushed
 
 def stepRunCore {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -2862,8 +2884,8 @@ def stepRunCore {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : CoreGraph
   if vr.run.status ≠ .active then vr
   else
     let dt := clampNonneg dTau
-    let vr6 := stepRunStage2 clex adp cfg (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr dt) dt) dt
-    vrCheckTerminationAndFlush adp (vrCloseDrainedChannels adp vr6 dt)
+    letIn (stepRunStage2 clex adp cfg (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr dt) dt) dt) fun st2 =>
+    vrCheckTerminationAndFlush adp (vrCloseDrainedChannels adp st2.1 dt st2.2)
 
 def stepRunChecked {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)

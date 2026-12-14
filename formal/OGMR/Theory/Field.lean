@@ -312,6 +312,91 @@ theorem inv_lt_inv_of_lt {a b : α} (ha : 𝟘 ≺ a) (hab : a ≺ b) :
   rw [F.mul_assoc, inv_mul_cancel a ha0, mul_one] at h2
   exact hab.2 h2
 
+theorem neg_zero : ⊝(𝟘 : α) = 𝟘 := by
+  have h := F.add_neg_cancel (𝟘 : α)
+  rwa [F.zero_add] at h
+
+theorem sub_zero (a : α) : a ⊟ 𝟘 = a := by
+  rw [F.sub_eq_add_neg, neg_zero, add_zero]
+
+theorem add_sub_add_left (c a b : α) : (c ⊞ a) ⊟ (c ⊞ b) = a ⊟ b := by
+  have h : ((c ⊞ a) ⊟ (c ⊞ b)) ⊞ (c ⊞ b) = (a ⊟ b) ⊞ (c ⊞ b) := by
+    rw [sub_add_cancel]
+    symm
+    calc (a ⊟ b) ⊞ (c ⊞ b)
+        = (a ⊟ b) ⊞ (b ⊞ c) := by rw [F.add_comm c b]
+      _ = ((a ⊟ b) ⊞ b) ⊞ c := (F.add_assoc _ _ _).symm
+      _ = a ⊞ c := by rw [sub_add_cancel]
+      _ = c ⊞ a := F.add_comm a c
+  rw [F.add_comm _ (c ⊞ b), F.add_comm (a ⊟ b) (c ⊞ b)] at h
+  exact add_left_cancel h
+
+theorem lt_irrefl (a : α) : ¬ (a ≺ a) :=
+  fun h => h.2 rfl
+
+theorem lt_of_lt_of_le {a b c : α} (h1 : a ≺ b) (h2 : b ≼ c) : a ≺ c :=
+  ⟨F.le_trans h1.1 h2, fun hac => h1.2 (F.le_antisymm h1.1 (hac ▸ h2))⟩
+
+theorem lt_of_le_of_lt {a b c : α} (h1 : a ≼ b) (h2 : b ≺ c) : a ≺ c :=
+  ⟨F.le_trans h1 h2.1, fun hac => h2.2 (F.le_antisymm h2.1 (hac ▸ h1))⟩
+
+theorem lt_trans {a b c : α} (h1 : a ≺ b) (h2 : b ≺ c) : a ≺ c :=
+  lt_of_lt_of_le h1 h2.1
+
+theorem sub_pos_of_lt {a b : α} (h : a ≺ b) : 𝟘 ≺ (b ⊟ a) := by
+  refine ⟨sub_nonneg_of_le h.1, ?_⟩
+  intro h0
+  have h1 := sub_add_cancel b a
+  rw [← h0, F.zero_add] at h1
+  exact h.2 h1
+
+theorem mul_lt_mul_of_pos_right {a b c : α} (h : a ≺ b) (hc : 𝟘 ≺ c) : (a ⊠ c) ≺ (b ⊠ c) := by
+  have hsub : 𝟘 ≺ ((b ⊟ a) ⊠ c) := mul_pos (sub_pos_of_lt h) hc
+  rw [sub_mul] at hsub
+  refine ⟨le_of_sub_nonneg hsub.1, ?_⟩
+  intro heq
+  rw [heq, sub_self] at hsub
+  exact hsub.2 rfl
+
+theorem mul_lt_mul_of_pos_left {a b c : α} (h : a ≺ b) (hc : 𝟘 ≺ c) : (c ⊠ a) ≺ (c ⊠ b) := by
+  rw [F.mul_comm c a, F.mul_comm c b]
+  exact mul_lt_mul_of_pos_right h hc
+
+theorem natCast_add (m n : Nat) : (natCast (m + n) : α) = natCast m ⊞ natCast n := by
+  induction n with
+  | zero => simp [natCast, add_zero]
+  | succ k ih =>
+    change natCast ((m + k) + 1) = natCast m ⊞ (natCast k ⊞ 𝟙)
+    simp only [natCast, ih, F.add_assoc]
+
+theorem natCast_mul (m n : Nat) : (natCast (m * n) : α) = natCast m ⊠ natCast n := by
+  induction n with
+  | zero => simp [natCast, mul_zero]
+  | succ k ih =>
+    rw [Nat.mul_succ, natCast_add, ih]
+    simp only [natCast, F.mul_add, mul_one]
+
+theorem div_add_div_same (a b c : α) : (a ⊘ c) ⊞ (b ⊘ c) = (a ⊞ b) ⊘ c := by
+  unfold fdiv; rw [← add_mul]
+
+theorem div_sub_div_same (a b c : α) : (a ⊘ c) ⊟ (b ⊘ c) = (a ⊟ b) ⊘ c := by
+  unfold fdiv; rw [← sub_mul]
+
+theorem mul_div_mul_right (a b c : α) (hb : b ≠ 𝟘) (hc : c ≠ 𝟘) : (a ⊠ c) ⊘ (b ⊠ c) = a ⊘ b := by
+  unfold fdiv
+  have hbc : b ⊠ c ≠ 𝟘 := by
+    intro h0
+    have h1 : LinearOrderedField.inv b ⊠ (b ⊠ c) = LinearOrderedField.inv b ⊠ 𝟘 := congrArg _ h0
+    rw [← F.mul_assoc, inv_mul_cancel b hb, F.one_mul, mul_zero] at h1
+    exact hc h1
+  have hinv : LinearOrderedField.inv (b ⊠ c) = LinearOrderedField.inv c ⊠ LinearOrderedField.inv b := by
+    have hmul : (b ⊠ c) ⊠ (LinearOrderedField.inv c ⊠ LinearOrderedField.inv b) = 𝟙 := by
+      rw [F.mul_assoc b c, ← F.mul_assoc c, F.mul_inv_cancel c hc, F.one_mul, F.mul_inv_cancel b hb]
+    have h2 := congrArg (fun x => LinearOrderedField.inv (b ⊠ c) ⊠ x) hmul
+    rw [← F.mul_assoc, inv_mul_cancel (b ⊠ c) hbc, F.one_mul, mul_one] at h2
+    exact h2.symm
+  rw [hinv, F.mul_assoc a c, ← F.mul_assoc c, F.mul_inv_cancel c hc, F.one_mul]
+
 theorem fmin_le_left (a b : α) : fmin a b ≼ a := by
   unfold fmin
   split
@@ -397,6 +482,17 @@ theorem fclamp_eq_self {x lo hi : α} (h1 : lo ≼ x) (h2 : x ≼ hi) :
   unfold fclamp
   rw [fmax_eq_right h1, fmin_eq_right h2]
 
+def fclampNonneg (x : α) : α := fmax 𝟘 x
+
+theorem fclampNonneg_nonneg (x : α) : 𝟘 ≼ fclampNonneg x :=
+  le_fmax_left 𝟘 x
+
+theorem fmin_mul_pos_left {lam a b : α} (hlam : 𝟘 ≼ lam) :
+    fmin (lam ⊠ a) (lam ⊠ b) = lam ⊠ fmin a b := by
+  cases F.le_total a b with
+  | inl h => rw [fmin_eq_left h, fmin_eq_left (mul_le_mul_of_nonneg_left h hlam)]
+  | inr h => rw [fmin_eq_right h, fmin_eq_right (mul_le_mul_of_nonneg_left h hlam)]
+
 def sumList : List α → α
   | [] => 𝟘
   | x :: xs => x ⊞ sumList xs
@@ -439,7 +535,6 @@ class ExpSemigroup (α : Type) [F : LinearOrderedField α] where
   decay_zero                 : decay 𝟘 = 𝟙
   decay_add                  : ∀ x y : α, 𝟘 ≼ x → 𝟘 ≼ y → decay (x ⊞ y) = decay x ⊠ decay y
   decay_pos                  : ∀ x : α, 𝟘 ≼ x → 𝟘 ≺ decay x
-  decay_le_one               : ∀ x : α, 𝟘 ≼ x → decay x ≼ 𝟙
   decay_mul_taylor3_le_one   : ∀ x : α, 𝟘 ≼ x → decay x ⊠ expTaylor3 x ≼ 𝟙
   one_sub_decay_mul_taylor3  : ∀ x : α, 𝟘 ≼ x →
     𝟙 ⊟ (decay x ⊠ expTaylor3 x) ≼ (((x ⊠ x) ⊠ (x ⊠ x)) ⊘ natCast 24)
@@ -462,17 +557,169 @@ theorem expTaylor3_ge_one {x : α} (hx : 𝟘 ≼ x) : (𝟙 : α) ≼ expTaylor
     rwa [add_zero] at this
   exact F.le_trans h1 (expTaylor3_ge_one_add hx)
 
+theorem expTaylor3_gt_one {x : α} (hx : 𝟘 ≺ x) : (𝟙 : α) ≺ expTaylor3 x := by
+  have h1 : (𝟙 : α) ≺ 𝟙 ⊞ x := by
+    refine ⟨by have := F.add_le_add_left (𝟙 : α) hx.1; rwa [add_zero] at this, ?_⟩
+    intro h
+    have h0 : 𝟙 ⊞ 𝟘 = 𝟙 ⊞ x := by rw [add_zero]; exact h
+    exact hx.2 (add_left_cancel h0)
+  exact lt_of_lt_of_le h1 (expTaylor3_ge_one_add hx.1)
+
 theorem expTaylor3_pos {x : α} (hx : 𝟘 ≼ x) : (𝟘 : α) ≺ expTaylor3 x := by
   have hge := expTaylor3_ge_one hx
   exact ⟨F.le_trans zero_le_one hge, fun h0 => zero_lt_one.2 (F.le_antisymm zero_le_one (h0 ▸ hge))⟩
+
+theorem decay_le_one [E : ExpSemigroup α] {x : α} (hx : 𝟘 ≼ x) : E.decay x ≼ 𝟙 := by
+  have h1 : E.decay x ≼ E.decay x ⊠ expTaylor3 x := by
+    have := mul_le_mul_of_nonneg_left (expTaylor3_ge_one hx) (E.decay_pos x hx).1
+    rwa [mul_one] at this
+  exact F.le_trans h1 (E.decay_mul_taylor3_le_one x hx)
+
+theorem decay_lt_one [E : ExpSemigroup α] {x : α} (hx : 𝟘 ≺ x) : E.decay x ≺ 𝟙 := by
+  have h1 : E.decay x ≺ E.decay x ⊠ expTaylor3 x := by
+    have := mul_lt_mul_of_pos_left (expTaylor3_gt_one hx) (E.decay_pos x hx.1)
+    rwa [mul_one] at this
+  exact lt_of_lt_of_le h1 (E.decay_mul_taylor3_le_one x hx.1)
 
 theorem decay_antitone [E : ExpSemigroup α] {x y : α} (hx : 𝟘 ≼ x) (hxy : x ≼ y) :
     E.decay y ≼ E.decay x := by
   have hd : 𝟘 ≼ y ⊟ x := sub_nonneg_of_le hxy
   have hy : y = x ⊞ (y ⊟ x) := by rw [F.add_comm, sub_add_cancel]
   rw [hy, E.decay_add x (y ⊟ x) hx hd]
-  have := mul_le_mul_of_nonneg_left (E.decay_le_one (y ⊟ x) hd) (E.decay_pos x hx).1
+  have := mul_le_mul_of_nonneg_left (decay_le_one hd) (E.decay_pos x hx).1
   rwa [mul_one] at this
+
+theorem decay_strictAnti [E : ExpSemigroup α] {x y : α} (hx : 𝟘 ≼ x) (hxy : x ≺ y) :
+    E.decay y ≺ E.decay x := by
+  have hd : 𝟘 ≺ y ⊟ x := sub_pos_of_lt hxy
+  have hy : y = x ⊞ (y ⊟ x) := by rw [F.add_comm, sub_add_cancel]
+  rw [hy, E.decay_add x (y ⊟ x) hx hd.1]
+  have := mul_lt_mul_of_pos_left (decay_lt_one hd) (E.decay_pos x hx)
+  rwa [mul_one] at this
+
+/-- Universal linear lower bound $1 - x \le \text{decay}(x)$ for all $x \ge 0$, derived algebraically
+    from the 3rd-order Taylor envelope without any extra axiom. -/
+theorem one_sub_le_decay [E : ExpSemigroup α] {x : α} (hx : 𝟘 ≼ x) :
+    (𝟙 ⊟ x) ≼ E.decay x := by
+  have h2pos : (𝟘 : α) ≺ natCast 2 := natCast_succ_pos 1
+  have h3pos : (𝟘 : α) ≺ natCast 3 := natCast_succ_pos 2
+  have h4pos : (𝟘 : α) ≺ natCast 4 := natCast_succ_pos 3
+  have h6pos : (𝟘 : α) ≺ natCast 6 := natCast_succ_pos 5
+  have h8pos : (𝟘 : α) ≺ natCast 8 := natCast_succ_pos 7
+  have h24pos : (𝟘 : α) ≺ natCast 24 := natCast_succ_pos 23
+  have h2ne : (natCast 2 : α) ≠ 𝟘 := fun h => h2pos.2 h.symm
+  have h3ne : (natCast 3 : α) ≠ 𝟘 := fun h => h3pos.2 h.symm
+  have h4ne : (natCast 4 : α) ≠ 𝟘 := fun h => h4pos.2 h.symm
+  have h6ne : (natCast 6 : α) ≠ 𝟘 := fun h => h6pos.2 h.symm
+  have h8ne : (natCast 8 : α) ≠ 𝟘 := fun h => h8pos.2 h.symm
+  have h24ne : (natCast 24 : α) ≠ 𝟘 := fun h => h24pos.2 h.symm
+  have hx2 : 𝟘 ≼ x ⊠ x := F.mul_nonneg hx hx
+  have hx3 : 𝟘 ≼ (x ⊠ x) ⊠ x := F.mul_nonneg hx2 hx
+  have hx4 : 𝟘 ≼ (x ⊠ x) ⊠ (x ⊠ x) := F.mul_nonneg hx2 hx2
+  let x2 := x ⊠ x
+  let x3 := x2 ⊠ x
+  let x4 := x2 ⊠ x2
+  have hx3_eq : x ⊠ x2 = x3 := F.mul_comm x x2
+  have hx4_eq : x ⊠ x3 = x4 := by
+    change x ⊠ ((x ⊠ x) ⊠ x) = (x ⊠ x) ⊠ (x ⊠ x)
+    rw [F.mul_comm x, F.mul_assoc (x ⊠ x) x x]
+  have h24_6 : x3 ⊘ natCast 6 = (x3 ⊠ natCast 4) ⊘ natCast 24 := by
+    have h24 : (natCast 24 : α) = natCast 6 ⊠ natCast 4 := natCast_mul 6 4
+    rw [h24, mul_div_mul_right _ _ _ h6ne h4ne]
+  have h24_3 : x3 ⊘ natCast 3 = (x3 ⊠ natCast 8) ⊘ natCast 24 := by
+    have h24 : (natCast 24 : α) = natCast 3 ⊠ natCast 8 := natCast_mul 3 8
+    rw [h24, mul_div_mul_right _ _ _ h3ne h8ne]
+  have h24_8 : x4 ⊘ natCast 8 = (x4 ⊠ natCast 3) ⊘ natCast 24 := by
+    have h24 : (natCast 24 : α) = natCast 8 ⊠ natCast 3 := natCast_mul 8 3
+    rw [h24, mul_div_mul_right _ _ _ h8ne h3ne]
+  have h24_6x4 : x4 ⊘ natCast 6 = (x4 ⊠ natCast 4) ⊘ natCast 24 := by
+    have h24 : (natCast 24 : α) = natCast 6 ⊠ natCast 4 := natCast_mul 6 4
+    rw [h24, mul_div_mul_right _ _ _ h6ne h4ne]
+  have h24_2x3 : x3 ⊘ natCast 2 = (x3 ⊠ natCast 12) ⊘ natCast 24 := by
+    have h12 : (natCast 12 : α) ≠ 𝟘 := fun h => (natCast_succ_pos 11).2 h.symm
+    have h24 : (natCast 24 : α) = natCast 2 ⊠ natCast 12 := natCast_mul 2 12
+    rw [h24, mul_div_mul_right _ _ _ h2ne h12]
+  have hhalf_add : (x2 ⊘ natCast 2) ⊞ (x2 ⊘ natCast 2) = x2 := by
+    rw [div_add_div_same]
+    have h2eq : (𝟙 : α) ⊞ 𝟙 = natCast 2 := by simp [natCast, F.zero_add]
+    have hx2_sum : x2 ⊞ x2 = x2 ⊠ natCast 2 := by
+      calc x2 ⊞ x2 = (x2 ⊠ 𝟙) ⊞ (x2 ⊠ 𝟙) := by rw [mul_one]
+        _ = x2 ⊠ (𝟙 ⊞ 𝟙) := (F.mul_add x2 𝟙 𝟙).symm
+        _ = x2 ⊠ natCast 2 := by rw [h2eq]
+    rw [hx2_sum, mul_div_cancel x2 (natCast 2) h2ne]
+  have h6_3_2 : (x3 ⊘ natCast 6) ⊞ (x3 ⊘ natCast 3) = x3 ⊘ natCast 2 := by
+    rw [h24_6, h24_3, h24_2x3, div_add_div_same, ← F.mul_add, ← natCast_add]
+  have h8_24_6 : (x4 ⊘ natCast 8) ⊞ (x4 ⊘ natCast 24) = x4 ⊘ natCast 6 := by
+    rw [h24_8, h24_6x4, div_add_div_same]
+    have hx4_1 : x4 = x4 ⊠ natCast 1 := by simp [natCast, F.zero_add, mul_one]
+    conv => lhs; arg 1; arg 2; rw [hx4_1]
+    rw [← F.mul_add, ← natCast_add]
+  have hmul_div : ∀ a b : α, x ⊠ (a ⊘ b) = (x ⊠ a) ⊘ b := fun a b => by
+    unfold fdiv; rw [← F.mul_assoc]
+  have hid : ((𝟙 ⊟ x) ⊠ expTaylor3 x) ⊞ ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ (x4 ⊘ natCast 8)) =
+             𝟙 ⊟ (x4 ⊘ natCast 24) := by
+    have hstep1 : (𝟙 ⊟ x) ⊠ expTaylor3 x = expTaylor3 x ⊟ (x ⊠ expTaylor3 x) := by
+      rw [sub_mul, F.one_mul]
+    rw [hstep1]
+    have hadd_eq : (expTaylor3 x ⊟ (x ⊠ expTaylor3 x)) ⊞ ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ (x4 ⊘ natCast 8)) ⊞
+                   ((x ⊠ expTaylor3 x) ⊞ (x4 ⊘ natCast 24)) =
+                   (𝟙 ⊟ (x4 ⊘ natCast 24)) ⊞ ((x ⊠ expTaylor3 x) ⊞ (x4 ⊘ natCast 24)) := by
+      have hrhs : (𝟙 ⊟ (x4 ⊘ natCast 24)) ⊞ ((x ⊠ expTaylor3 x) ⊞ (x4 ⊘ natCast 24)) =
+                  𝟙 ⊞ (x ⊠ expTaylor3 x) := by
+        rw [F.add_comm (x ⊠ expTaylor3 x), ← F.add_assoc, sub_add_cancel]
+      have hlhs : (expTaylor3 x ⊟ (x ⊠ expTaylor3 x)) ⊞ ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ (x4 ⊘ natCast 8)) ⊞
+                  ((x ⊠ expTaylor3 x) ⊞ (x4 ⊘ natCast 24)) =
+                  expTaylor3 x ⊞ ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ ((x4 ⊘ natCast 8) ⊞ (x4 ⊘ natCast 24))) := by
+        calc (expTaylor3 x ⊟ (x ⊠ expTaylor3 x)) ⊞ ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ (x4 ⊘ natCast 8)) ⊞
+             ((x ⊠ expTaylor3 x) ⊞ (x4 ⊘ natCast 24))
+            = ((expTaylor3 x ⊟ (x ⊠ expTaylor3 x)) ⊞ (x ⊠ expTaylor3 x)) ⊞
+              (((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ (x4 ⊘ natCast 8)) ⊞ (x4 ⊘ natCast 24)) := by
+                rw [F.add_assoc (expTaylor3 x ⊟ (x ⊠ expTaylor3 x)),
+                    ← F.add_assoc ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ (x4 ⊘ natCast 8)) (x ⊠ expTaylor3 x),
+                    F.add_comm ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ (x4 ⊘ natCast 8)) (x ⊠ expTaylor3 x),
+                    F.add_assoc (x ⊠ expTaylor3 x), ← F.add_assoc (expTaylor3 x ⊟ (x ⊠ expTaylor3 x))]
+          _ = expTaylor3 x ⊞ ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ ((x4 ⊘ natCast 8) ⊞ (x4 ⊘ natCast 24))) := by
+                rw [sub_add_cancel, F.add_assoc ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3))]
+      rw [hlhs, hrhs, h8_24_6]
+      unfold expTaylor3
+      rw [F.mul_add, F.mul_add, F.mul_add, mul_one, hmul_div, hmul_div, hx3_eq, hx4_eq]
+      change (((𝟙 ⊞ x) ⊞ (x2 ⊘ natCast 2)) ⊞ (x3 ⊘ natCast 6)) ⊞ (((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3)) ⊞ (x4 ⊘ natCast 6)) =
+             𝟙 ⊞ (((x ⊞ x2) ⊞ (x3 ⊘ natCast 2)) ⊞ (x4 ⊘ natCast 6))
+      calc (((𝟙 ⊞ x) ⊞ (x2 ⊘ natCast 2)) ⊞ (x3 ⊘ natCast 6)) ⊞ (((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3)) ⊞ (x4 ⊘ natCast 6))
+          = ((((𝟙 ⊞ x) ⊞ (x2 ⊘ natCast 2)) ⊞ (x3 ⊘ natCast 6)) ⊞ ((x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3))) ⊞ (x4 ⊘ natCast 6) :=
+              (F.add_assoc _ _ _).symm
+        _ = (((𝟙 ⊞ x) ⊞ ((x2 ⊘ natCast 2) ⊞ (x2 ⊘ natCast 2))) ⊞ ((x3 ⊘ natCast 6) ⊞ (x3 ⊘ natCast 3))) ⊞ (x4 ⊘ natCast 6) := by
+              congr 1
+              rw [F.add_assoc ((𝟙 ⊞ x) ⊞ (x2 ⊘ natCast 2)),
+                  ← F.add_assoc (x3 ⊘ natCast 6) (x2 ⊘ natCast 2) (x3 ⊘ natCast 3),
+                  F.add_comm (x3 ⊘ natCast 6) (x2 ⊘ natCast 2),
+                  F.add_assoc (x2 ⊘ natCast 2) (x3 ⊘ natCast 6) (x3 ⊘ natCast 3),
+                  ← F.add_assoc ((𝟙 ⊞ x) ⊞ (x2 ⊘ natCast 2)) (x2 ⊘ natCast 2),
+                  F.add_assoc (𝟙 ⊞ x) (x2 ⊘ natCast 2) (x2 ⊘ natCast 2)]
+        _ = (((𝟙 ⊞ x) ⊞ x2) ⊞ (x3 ⊘ natCast 2)) ⊞ (x4 ⊘ natCast 6) := by rw [hhalf_add, h6_3_2]
+        _ = 𝟙 ⊞ (((x ⊞ x2) ⊞ (x3 ⊘ natCast 2)) ⊞ (x4 ⊘ natCast 6)) := by
+              rw [F.add_assoc 𝟙 x x2, F.add_assoc 𝟙 (x ⊞ x2), F.add_assoc 𝟙 ((x ⊞ x2) ⊞ (x3 ⊘ natCast 2))]
+    rw [F.add_comm _ ((x ⊠ expTaylor3 x) ⊞ (x4 ⊘ natCast 24)), F.add_comm (𝟙 ⊟ (x4 ⊘ natCast 24))] at hadd_eq
+    exact add_left_cancel hadd_eq
+  have hq_nn : 𝟘 ≼ (x2 ⊘ natCast 2) ⊞ (x3 ⊘ natCast 3) ⊞ (x4 ⊘ natCast 8) := by
+    have h1 := add_le_add (div_nonneg hx2 h2pos) (div_nonneg hx3 h3pos)
+    rw [F.zero_add] at h1
+    have h2 := add_le_add h1 (div_nonneg hx4 h8pos)
+    rwa [F.zero_add] at h2
+  have hle_rhs : (𝟙 ⊟ x) ⊠ expTaylor3 x ≼ 𝟙 ⊟ (x4 ⊘ natCast 24) := by
+    rw [← hid]
+    have := F.add_le_add_left ((𝟙 ⊟ x) ⊠ expTaylor3 x) hq_nn
+    rwa [add_zero] at this
+  have hdec_ge : 𝟙 ⊟ (x4 ⊘ natCast 24) ≼ E.decay x ⊠ expTaylor3 x := by
+    have h0 := sub_le_sub_left (𝟙 : α) (E.one_sub_decay_mul_taylor3 x hx)
+    have h1 : (𝟙 : α) ⊟ (𝟙 ⊟ (E.decay x ⊠ expTaylor3 x)) = E.decay x ⊠ expTaylor3 x := by
+      have ha : ((𝟙 : α) ⊟ (𝟙 ⊟ (E.decay x ⊠ expTaylor3 x))) ⊞ (𝟙 ⊟ (E.decay x ⊠ expTaylor3 x)) =
+                (E.decay x ⊠ expTaylor3 x) ⊞ (𝟙 ⊟ (E.decay x ⊠ expTaylor3 x)) := by
+        rw [sub_add_cancel, F.add_comm (E.decay x ⊠ expTaylor3 x), sub_add_cancel]
+      rw [F.add_comm _ (𝟙 ⊟ (E.decay x ⊠ expTaylor3 x)), F.add_comm (E.decay x ⊠ expTaylor3 x)] at ha
+      exact add_left_cancel ha
+    rwa [h1] at h0
+  exact le_of_mul_le_mul_right (F.le_trans hle_rhs hdec_ge) (expTaylor3_pos hx)
 
 end FieldLemmas
 

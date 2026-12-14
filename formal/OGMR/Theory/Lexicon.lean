@@ -871,8 +871,43 @@ theorem validateConversions_sound {nM : Nat} (edges : List (ConvEdge nM Rat))
     rw [hstab e.v] at hle
     exact (valuation_edge_iff_cost (hE e he) (bf edges nM)).mpr hle
 
-/-- Executable exact-rational Floyd-Warshall APSP compiler (`O(n³)` materialized array!). -/
-def compileApsp {nM : Nat} (edges : List (ConvEdge nM Rat)) : Fin nM → Fin nM → Option (ConvRoute nM) :=
+/-- Formal Completeness Bridge: whenever every edge satisfies `ValidEdge` and a valid valuation exists
+    (equivalently, no arbitrage cycle exists), executable `validateConversions edges` returns `true`. -/
+theorem validateConversions_complete {nM : Nat} (edges : List (ConvEdge nM Rat))
+    (hE : ∀ e ∈ edges, ValidEdge e)
+    (hval : ∃ val : Fin nM → Rat, IsValidValuation edges val) :
+    validateConversions edges = true := by
+  have hnoarb : ∀ {x : Fin nM} (c : Walk edges x x), walkGain c ≼ 𝟙 :=
+    theorem2_necessity hE hval
+  have hdom : edges.all (fun e => decide (0 < e.rate) && decide (0 ≤ e.loss) && decide (e.loss < 1)) = true := by
+    rw [List.all_eq_true]
+    intro e he
+    have hev := hE e he
+    have hr : (0 : Rat) < e.rate := Rat.lt_iff_le_and_ne.mpr ⟨hev.1.1, hev.1.2⟩
+    have hl0 : (0 : Rat) ≤ e.loss := hev.2.1
+    have hl1 : e.loss < 1 := Rat.lt_iff_le_and_ne.mpr ⟨hev.2.2.1, hev.2.2.2⟩
+    simp [hr, hl0, hl1]
+  unfold validateConversions
+  simp only [hdom, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  rw [List.all_eq_true]
+  intro m _
+  simp only [decide_eq_true_eq]
+  have eq0 : (bfMemoVec edges nM).1[m.val]'(by rw [(bfMemoVec edges nM).2]; exact m.isLt) = bf edges nM m :=
+    bfFast_eq_bf edges nM m
+  have eq1 : (bfStepVec edges (bfMemoVec edges nM)).1[m.val]'(by rw [(bfStepVec edges (bfMemoVec edges nM)).2]; exact m.isLt) = bf edges (nM + 1) m :=
+    bfFast_eq_bf edges (nM + 1) m
+  rw [eq0, eq1]
+  exact (bf_stabilizes edges hE hnoarb m).symm
+
+/-- Exact decidability equivalence of executable `validateConversions` and Theorem 2 no-arbitrage. -/
+theorem validateConversions_iff {nM : Nat} (edges : List (ConvEdge nM Rat)) :
+    validateConversions edges = true ↔
+      (∀ e ∈ edges, ValidEdge e) ∧ (∃ val : Fin nM → Rat, IsValidValuation edges val) :=
+  ⟨fun hv => let hs := validateConversions_sound edges hv; ⟨hs.1, bf edges nM, hs.2.1, hs.2.2⟩,
+   fun ⟨hE, hval⟩ => validateConversions_complete edges hE hval⟩
+
+/-- Executable exact-rational Floyd-Warshall APSP matrix (`O(n³)` materialized array). -/
+def compileApspArr {nM : Nat} (edges : List (ConvEdge nM Rat)) : Array (Option (ConvRoute nM)) :=
   let idx (i j : Nat) : Nat := i * nM + j
   let initArr : Array (Option (ConvRoute nM)) :=
     Array.ofFn (n := nM * nM) (fun p =>
@@ -885,18 +920,21 @@ def compileApsp {nM : Nat} (edges : List (ConvEdge nM Rat)) : Fin nM → Fin nM 
           let cand : ConvRoute nM := { rateProd := e.rate, retentionProd := 1 - e.loss, hops := 1, edges := [e] }
           if optRouteBetter cand acc then some cand else acc
         else acc) base)
-  let finalArr : Array (Option (ConvRoute nM)) :=
-    (List.finRange nM).foldl (fun dist k =>
-      Array.ofFn (n := nM * nM) (fun p =>
-        let i := p.val / nM
-        let j := p.val % nM
-        let cur := dist[idx i j]?.join
-        match dist[idx i k.val]?.join, dist[idx k.val j]?.join with
-        | some pik, some pkj =>
-          let cand := composeRoute pik pkj
-          if optRouteBetter cand cur then some cand else cur
-        | _, _ => cur)) initArr
-  fun i j => finalArr[idx i.val j.val]?.join
+  (List.finRange nM).foldl (fun dist k =>
+    Array.ofFn (n := nM * nM) (fun p =>
+      let i := p.val / nM
+      let j := p.val % nM
+      let cur := dist[idx i j]?.join
+      match dist[idx i k.val]?.join, dist[idx k.val j]?.join with
+      | some pik, some pkj =>
+        let cand := composeRoute pik pkj
+        if optRouteBetter cand cur then some cand else cur
+      | _, _ => cur)) initArr
+
+/-- Executable exact-rational Floyd-Warshall APSP compiler (`O(1)` lookup on materialized matrix). -/
+def compileApsp {nM : Nat} (edges : List (ConvEdge nM Rat)) : Fin nM → Fin nM → Option (ConvRoute nM) :=
+  let finalArr := compileApspArr edges
+  fun i j => finalArr[i.val * nM + j.val]?.join
 
 /-- N1 + 2A: non-empty pairwise-distinct names within a namespace. -/
 def allNonEmptyDistinct : List String → Bool
@@ -917,147 +955,33 @@ private theorem rat_mul_pos {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) < b
   have hp := OGMR.mul_pos (α := Rat) ⟨Rat.le_of_lt ha, Rat.ne_of_lt ha⟩ ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩
   exact Rat.lt_iff_le_and_ne.mpr ⟨hp.1, hp.2⟩
 
-theorem compileApsp_rateProd_pos {nM : Nat} (edges : List (ConvEdge nM Rat))
-    (hdom : ∀ e ∈ edges, (0 : Rat) < e.rate) (u v : Fin nM) (rt : ConvRoute nM)
-    (hrt : compileApsp edges u v = some rt) : (0 : Rat) < rt.rateProd := by
-  unfold compileApsp at hrt
-  dsimp only at hrt
-  let idx (i j : Nat) : Nat := i * nM + j
-  let arrPos (arr : Array (Option (ConvRoute nM))) : Prop :=
-    ∀ p : Nat, ∀ r : ConvRoute nM, arr[p]?.join = some r → (0 : Rat) < r.rateProd
-  have hgetElem? : ∀ {α : Type} (n : Nat) (f : Fin n → α) (p : Nat),
-      (Array.ofFn f)[p]? = if h : p < n then some (f ⟨p, h⟩) else none := by
-    intro α n f p
-    by_cases hp : p < n
-    · simp only [hp, ↓reduceDIte]
-      rw [Array.getElem?_eq_getElem (by rw [Array.size_ofFn]; exact hp), Array.getElem_ofFn]
-    · simp only [hp, ↓reduceDIte]
-      exact Array.getElem?_eq_none (by rw [Array.size_ofFn]; omega)
-  have hinit : arrPos (Array.ofFn (n := nM * nM) (fun p =>
-      let i := p.val / nM
-      let j := p.val % nM
-      let base : Option (ConvRoute nM) :=
-        if i = j then some { rateProd := 1, retentionProd := 1, hops := 0, edges := [] } else none
-      edges.foldl (fun acc e =>
-        if e.u.val = i ∧ e.v.val = j then
-          let cand : ConvRoute nM := { rateProd := e.rate, retentionProd := 1 - e.loss, hops := 1, edges := [e] }
-          if optRouteBetter cand acc then some cand else acc
-        else acc) base)) := by
-    intro p r hr
-    rw [hgetElem?] at hr
-    by_cases hp : p < nM * nM
-    · simp only [hp, ↓reduceDIte] at hr
-      replace hr : (edges.foldl (fun acc e =>
-        if e.u.val = p / nM ∧ e.v.val = p % nM then
-          let cand : ConvRoute nM := { rateProd := e.rate, retentionProd := 1 - e.loss, hops := 1, edges := [e] }
-          if optRouteBetter cand acc then some cand else acc
-        else acc) (if p / nM = p % nM then some { rateProd := 1, retentionProd := 1, hops := 0, edges := [] } else none)) = some r := hr
-      have hfold : ∀ (es : List (ConvEdge nM Rat)) (acc : Option (ConvRoute nM)),
-          (∀ e ∈ es, (0 : Rat) < e.rate) →
-          (∀ x, acc = some x → (0 : Rat) < x.rateProd) →
-          ∀ x, es.foldl (fun a e =>
-            if e.u.val = p / nM ∧ e.v.val = p % nM then
-              let cand : ConvRoute nM := { rateProd := e.rate, retentionProd := 1 - e.loss, hops := 1, edges := [e] }
-              if optRouteBetter cand a then some cand else a
-            else a) acc = some x → (0 : Rat) < x.rateProd := by
-        intro es
-        induction es with
-        | nil => intro acc _ hacc x hx; exact hacc x hx
-        | cons e es ih =>
-          intro acc hes hacc x hx
-          simp only [List.foldl_cons] at hx
-          apply ih _ (fun y hy => hes y (List.Mem.tail _ hy)) _ x hx
-          intro y hy
-          split at hy
-          · split at hy
-            · cases hy; exact hes e (List.Mem.head _)
-            · exact hacc y hy
-          · exact hacc y hy
-      apply hfold edges _ hdom _ r hr
-      intro x hx
-      split at hx
-      · cases hx; exact show (0 : Rat) < 1 by decide +kernel
-      · cases hx
-    · simp [hp, Option.join] at hr
-  have hstep : ∀ (ks : List (Fin nM)) (dist : Array (Option (ConvRoute nM))),
-      arrPos dist →
-      arrPos (ks.foldl (fun d k =>
-        Array.ofFn (n := nM * nM) (fun p =>
-          let i := p.val / nM
-          let j := p.val % nM
-          let cur := d[idx i j]?.join
-          match d[idx i k.val]?.join, d[idx k.val j]?.join with
-          | some pik, some pkj =>
-            let cand := composeRoute pik pkj
-            if optRouteBetter cand cur then some cand else cur
-          | _, _ => cur)) dist) := by
-    intro ks
-    induction ks with
-    | nil => intro dist hd; exact hd
-    | cons k ks ih =>
-      intro dist hd
-      simp only [List.foldl_cons]
-      apply ih
-      intro p r hr
-      rw [hgetElem?] at hr
-      by_cases hp : p < nM * nM
-      · simp only [hp, ↓reduceDIte] at hr
-        change (match dist[idx (p / nM) k.val]?.join, dist[idx k.val (p % nM)]?.join with
-          | some pik, some pkj =>
-            let cand := composeRoute pik pkj
-            if optRouteBetter cand (dist[idx (p / nM) (p % nM)]?.join) then some cand else dist[idx (p / nM) (p % nM)]?.join
-          | _, _ => dist[idx (p / nM) (p % nM)]?.join) = some r at hr
-        cases h1 : dist[idx (p / nM) k.val]?.join with
-        | none =>
-          rw [h1] at hr; exact hd _ r hr
-        | some pik =>
-          rw [h1] at hr
-          cases h2 : dist[idx k.val (p % nM)]?.join with
-          | none =>
-            rw [h2] at hr; exact hd _ r hr
-          | some pkj =>
-            rw [h2] at hr
-            dsimp only at hr
-            split at hr
-            · cases hr
-              exact rat_mul_pos (hd _ pik h1) (hd _ pkj h2)
-            · exact hd _ r hr
-      · simp [hp, Option.join] at hr
-  exact hstep (List.finRange nM) _ hinit (idx u.val v.val) rt hrt
-
 /-- Sealed `CompiledLexicon`: private constructor guarantees EVERY instance carries a machine-checked
-    proof `valid : validateLexicon lexicon = true` and exact `compileApsp` routing table! -/
+    proof `valid : validateLexicon lexicon = true` and materialized `O(1)` APSP routing table! -/
 structure CompiledLexicon (nM nC : Nat) where
   private mk ::
   lexicon     : Lexicon nM nC
-  routes      : Fin nM → Fin nM → Option (ConvRoute nM)
+  routesArr   : Array (Option (ConvRoute nM))
   valid       : validateLexicon lexicon = true
-  routes_eq   : routes = compileApsp lexicon.converts
+  routesArr_eq : routesArr = compileApspArr lexicon.converts
+
+@[inline] def CompiledLexicon.routes {nM nC : Nat} (clex : CompiledLexicon nM nC)
+    (i j : Fin nM) : Option (ConvRoute nM) :=
+  clex.routesArr[i.val * nM + j.val]?.join
+
+theorem CompiledLexicon.routes_eq {nM nC : Nat} (clex : CompiledLexicon nM nC) :
+    clex.routes = compileApsp clex.lexicon.converts := by
+  funext i j
+  simp only [CompiledLexicon.routes, compileApsp, clex.routesArr_eq]
 
 def compileLexicon {nM nC : Nat} (lex : Lexicon nM nC) : Option (CompiledLexicon nM nC) :=
   if h : validateLexicon lex = true then
-    some ⟨lex, compileApsp lex.converts, h, rfl⟩
+    some ⟨lex, compileApspArr lex.converts, h, rfl⟩
   else
     none
 
 def compileLexiconChecked {nM nC : Nat} (lex : Lexicon nM nC)
     (h : validateLexicon lex = true := by decide +kernel) : CompiledLexicon nM nC :=
-  ⟨lex, compileApsp lex.converts, h, rfl⟩
-
-theorem CompiledLexicon.route_rateProd_pos {nM nC : Nat} (clex : CompiledLexicon nM nC)
-    (u v : Fin nM) (rt : ConvRoute nM) (hrt : clex.routes u v = some rt) :
-    (0 : Rat) < rt.rateProd := by
-  have hv := clex.valid
-  unfold validateLexicon at hv
-  simp only [Bool.and_eq_true] at hv
-  have hconv := hv.1.2
-  have hsound := (validateConversions_sound clex.lexicon.converts hconv).1
-  have hdom : ∀ e ∈ clex.lexicon.converts, (0 : Rat) < e.rate := by
-    intro e he
-    have hev := hsound e he
-    exact Rat.lt_iff_le_and_ne.mpr ⟨hev.1.1, hev.1.2⟩
-  rw [clex.routes_eq] at hrt
-  exact compileApsp_rateProd_pos clex.lexicon.converts hdom u v rt hrt
+  ⟨lex, compileApspArr lex.converts, h, rfl⟩
 
 /-! ## Formal Soundness of `validateLexicon` (N1 + 2A Dual Namespaces + Param Bounds + Theorem 2) -/
 
@@ -1437,13 +1361,6 @@ private theorem routeOfWalk_wf {nM : Nat} {edges : List (ConvEdge nM Rat)}
          Rat.lt_iff_le_and_ne.mpr ⟨hret.1, hret.2⟩,
          walkEdges_length w⟩
 
-private theorem rat_mul_le_mul_pos {a1 b1 a2 b2 : Rat}
-    (h1 : a1 ≤ b1) (h2 : a2 ≤ b2) (ha1 : (0 : Rat) < a1) (hb2 : (0 : Rat) < b2) :
-    a1 * a2 ≤ b1 * b2 := by
-  have s1 : a1 * a2 ≤ a1 * b2 := mul_le_mul_of_nonneg_left (α := Rat) h2 (Rat.le_of_lt ha1)
-  have s2 : a1 * b2 ≤ b1 * b2 := mul_le_mul_of_nonneg_right (α := Rat) h1 (Rat.le_of_lt hb2)
-  exact Rat.le_trans s1 s2
-
 private theorem rat_mul_lt_of_lt_le_pos {a1 b1 a2 b2 : Rat}
     (h1 : a1 < b1) (h2 : a2 ≤ b2) (ha2 : (0 : Rat) < a2) (hb1 : (0 : Rat) < b1) :
     a1 * a2 < b1 * b2 := by
@@ -1771,7 +1688,7 @@ private theorem cycle_erasure_not_worse {n : Nat} {edges : List (ConvEdge n Rat)
 theorem compileApsp_sound {nM : Nat} (edges : List (ConvEdge nM Rat))
     (u v : Fin nM) (rt : ConvRoute nM) (hrt : compileApsp edges u v = some rt) :
     IsRouteWalk edges u v rt := by
-  unfold compileApsp at hrt
+  unfold compileApsp compileApspArr at hrt
   dsimp only at hrt
   let idx (i j : Nat) : Nat := i * nM + j
   let arrSound (arr : Array (Option (ConvRoute nM))) : Prop :=
@@ -1869,7 +1786,6 @@ conversion route between every reachable ordered pair of measures $(u, v)$ by ma
    determinism when metrics tie).
 
 Self-routes $(m, m)$ are always the zero-hop identity (`rateProd = 1`, `retentionProd = 1`, `hops = 0`). -/
-@[ogmr_spec theoryLexicon 40 "Canonical 4-Tuple All-Pairs Conversion Routing"]
 theorem compileApsp_complete_and_optimal {nM : Nat} (edges : List (ConvEdge nM Rat))
     (hv : validateConversions edges = true) (u v : Fin nM) :
     ((compileApsp edges u v).isSome = true ↔ Nonempty (Walk edges u v)) ∧
@@ -2177,5 +2093,352 @@ where
       subst heq
       exact Rat.ne_of_lt h1 (Rat.le_antisymm (Rat.le_of_lt h1) h2)⟩
 
+theorem compileApsp_rateProd_pos {nM : Nat} (edges : List (ConvEdge nM Rat))
+    (hdom : ∀ e ∈ edges, (0 : Rat) < e.rate) (u v : Fin nM) (rt : ConvRoute nM)
+    (hrt : compileApsp edges u v = some rt) : (0 : Rat) < rt.rateProd := by
+  rcases compileApsp_sound edges u v rt hrt with ⟨w, rfl⟩
+  have hwp : ∀ {s t : Fin nM} (q : Walk edges s t), (0 : Rat) < walkRateProd q := by
+    intro s t q; induction q with
+    | nil _ => exact show (0 : Rat) < 1 by decide +kernel
+    | cons e he _ _ rest ih => exact rat_mul_pos (hdom e he) ih
+  exact hwp w
+
+theorem CompiledLexicon.route_rateProd_pos {nM nC : Nat} (clex : CompiledLexicon nM nC)
+    (u v : Fin nM) (rt : ConvRoute nM) (hrt : clex.routes u v = some rt) :
+    (0 : Rat) < rt.rateProd := by
+  have hv := clex.valid
+  unfold validateLexicon at hv
+  simp only [Bool.and_eq_true] at hv
+  have hsound := (validateConversions_sound clex.lexicon.converts hv.1.2).1
+  have hdom : ∀ e ∈ clex.lexicon.converts, (0 : Rat) < e.rate := fun e he =>
+    let hev := hsound e he; Rat.lt_iff_le_and_ne.mpr ⟨hev.1.1, hev.1.2⟩
+  rw [clex.routes_eq] at hrt
+  exact compileApsp_rateProd_pos clex.lexicon.converts hdom u v rt hrt
+
+/-! ### Full Canonical Uniqueness (Including Parallel Edges) & Edge-Permutation Invariance -/
+
+private theorem routeBetter_of_rate_gt {nM : Nat} {a b : ConvRoute nM} (h : a.rateProd > b.rateProd) :
+    routeBetter a b = true := by
+  unfold routeBetter; simp [h]
+
+private theorem routeBetter_of_ret_gt {nM : Nat} {a b : ConvRoute nM}
+    (hr : a.rateProd = b.rateProd) (ht : a.retentionProd > b.retentionProd) :
+    routeBetter a b = true := by
+  unfold routeBetter
+  simp only [hr, rat_lt_irrefl, ↓reduceIte, ht]
+
+private theorem routeBetter_cons_strict {nM : Nat} {edges : List (ConvEdge nM Rat)}
+    (hE : ∀ e ∈ edges, ValidEdge e) {u mid v : Fin nM}
+    (e : ConvEdge nM Rat) (he : e ∈ edges) (hu : e.u = u) (hv : e.v = mid)
+    (r1 r2 : Walk edges mid v)
+    (hbet : routeBetter (routeOfWalk r1) (routeOfWalk r2) = true) :
+    routeBetter (routeOfWalk (Walk.cons e he hu hv r1)) (routeOfWalk (Walk.cons e he hu hv r2)) = true := by
+  have hev := hE e he
+  have hre : (0 : Rat) < e.rate := Rat.lt_iff_le_and_ne.mpr ⟨hev.1.1, hev.1.2⟩
+  have h1l := one_sub_loss_pos hev
+  have hte : (0 : Rat) < 1 - e.loss := Rat.lt_iff_le_and_ne.mpr ⟨h1l.1, h1l.2⟩
+  have hmul_lt_l : ∀ {a b c : Rat}, (0 : Rat) < c → a < b → c * a < c * b := by
+    intro a b c hc hab
+    have h := OGMR.mul_lt_mul_of_pos_left (α := Rat) ⟨Rat.le_of_lt hab, Rat.ne_of_lt hab⟩ ⟨Rat.le_of_lt hc, Rat.ne_of_lt hc⟩
+    exact Rat.lt_iff_le_and_ne.mpr ⟨h.1, h.2⟩
+  unfold routeBetter at hbet
+  dsimp only [routeOfWalk, routeVertKey] at hbet
+  by_cases hr1 : walkRateProd r1 > walkRateProd r2
+  · exact routeBetter_of_rate_gt (hmul_lt_l hre hr1)
+  · simp only [hr1, ↓reduceIte] at hbet
+    by_cases hr2 : walkRateProd r1 < walkRateProd r2
+    · simp [hr2] at hbet
+    · have hreq : walkRateProd r1 = walkRateProd r2 := rat_eq_of_not_lt hr2 hr1
+      simp only [hr2, ↓reduceIte] at hbet
+      by_cases ht1 : walkRetentionProd r1 > walkRetentionProd r2
+      · exact routeBetter_of_ret_gt (by dsimp only [routeOfWalk, walkRateProd]; rw [hreq]) (hmul_lt_l hte ht1)
+      · simp only [ht1, ↓reduceIte] at hbet
+        by_cases ht2 : walkRetentionProd r1 < walkRetentionProd r2
+        · simp [ht2] at hbet
+        · have hteq : walkRetentionProd r1 = walkRetentionProd r2 := rat_eq_of_not_lt ht2 ht1
+          simp only [ht2, ↓reduceIte] at hbet
+          have hreq' : (routeOfWalk (Walk.cons e he hu hv r1)).rateProd = (routeOfWalk (Walk.cons e he hu hv r2)).rateProd := by
+            dsimp only [routeOfWalk, walkRateProd]; rw [hreq]
+          have hteq' : (routeOfWalk (Walk.cons e he hu hv r1)).retentionProd = (routeOfWalk (Walk.cons e he hu hv r2)).retentionProd := by
+            dsimp only [routeOfWalk, walkRetentionProd]; rw [hteq]
+          unfold routeBetter
+          simp only [hreq', hteq', rat_lt_irrefl, ↓reduceIte]
+          dsimp only [routeOfWalk, walkLen, walkEdges, routeVertKey]
+          by_cases hh1 : walkLen r1 < walkLen r2
+          · have : walkLen r1 + 1 < walkLen r2 + 1 := by omega
+            simp [this]
+          · simp only [hh1, ↓reduceIte] at hbet
+            by_cases hh2 : walkLen r2 < walkLen r1
+            · simp [hh2] at hbet
+            · have hheq : walkLen r1 = walkLen r2 := by omega
+              simp only [hh2, ↓reduceIte] at hbet
+              simp only [hheq, Nat.lt_irrefl, ↓reduceIte, List.map_cons, lexLtNat]
+              exact hbet
+
+/-- Full Canonical Uniqueness (even with arbitrary parallel edges): any two globally optimal walks
+    between `(u, v)` produce the **identically equal** `ConvRoute` (same metrics, hops, AND exact edge list). -/
+theorem compileApsp_unique {nM : Nat} (edges : List (ConvEdge nM Rat))
+    (hE : ∀ e ∈ edges, ValidEdge e) {u v : Fin nM} (w1 w2 : Walk edges u v)
+    (hopt1 : ∀ w : Walk edges u v, routeBetter (routeOfWalk w) (routeOfWalk w1) = false)
+    (hopt2 : ∀ w : Walk edges u v, routeBetter (routeOfWalk w) (routeOfWalk w2) = false) :
+    routeOfWalk w1 = routeOfWalk w2 := by
+  have hkeys : ∀ {s t : Fin nM} (p q : Walk edges s t),
+      routeBetter (routeOfWalk p) (routeOfWalk q) = false →
+      routeBetter (routeOfWalk q) (routeOfWalk p) = false →
+      walkRateProd p = walkRateProd q ∧ walkRetentionProd p = walkRetentionProd q ∧
+      walkLen p = walkLen q ∧ routeVertKey (routeOfWalk p) = routeVertKey (routeOfWalk q) := by
+    intro s t p q h12 h21
+    rcases not_routeBetter_unpack h12 with hr | ⟨hreq, ht⟩ | ⟨hreq, hteq, hh⟩ | ⟨hreq, hteq, hheq, hlex12⟩
+    · rcases not_routeBetter_unpack h21 with hr' | ⟨hreq', _⟩ | ⟨hreq', _, _⟩ | ⟨hreq', _, _, _⟩
+      · exact False.elim (rat_lt_asymm hr hr')
+      · rw [hreq'] at hr; exact False.elim (rat_lt_irrefl _ hr)
+      · rw [hreq'] at hr; exact False.elim (rat_lt_irrefl _ hr)
+      · rw [hreq'] at hr; exact False.elim (rat_lt_irrefl _ hr)
+    · rcases not_routeBetter_unpack h21 with hr' | ⟨_, ht'⟩ | ⟨_, hteq', _⟩ | ⟨_, hteq', _, _⟩
+      · rw [hreq] at hr'; exact False.elim (rat_lt_irrefl _ hr')
+      · exact False.elim (rat_lt_asymm ht ht')
+      · rw [hteq'] at ht; exact False.elim (rat_lt_irrefl _ ht)
+      · rw [hteq'] at ht; exact False.elim (rat_lt_irrefl _ ht)
+    · rcases not_routeBetter_unpack h21 with hr' | ⟨_, ht'⟩ | ⟨_, _, hh'⟩ | ⟨_, _, hheq', _⟩
+      · rw [hreq] at hr'; exact False.elim (rat_lt_irrefl _ hr')
+      · rw [hteq] at ht'; exact False.elim (rat_lt_irrefl _ ht')
+      · omega
+      · omega
+    · rcases not_routeBetter_unpack h21 with hr' | ⟨_, ht'⟩ | ⟨_, _, hh'⟩ | ⟨_, _, _, hlex21⟩
+      · rw [hreq] at hr'; exact False.elim (rat_lt_irrefl _ hr')
+      · rw [hteq] at ht'; exact False.elim (rat_lt_irrefl _ ht')
+      · omega
+      · have hlen : (routeVertKey (routeOfWalk p)).length = (routeVertKey (routeOfWalk q)).length := by
+          unfold routeVertKey routeOfWalk; dsimp only
+          rw [List.length_map, List.length_map, walkEdges_length p, walkEdges_length q]
+          exact hheq
+        exact ⟨hreq, hteq, hheq, lexLtNat_eq_of_both_false hlen hlex12 hlex21⟩
+  have hmul_lt_l : ∀ {a b c : Rat}, (0 : Rat) < c → a < b → c * a < c * b := by
+    intro a b c hc hab
+    have h := OGMR.mul_lt_mul_of_pos_left (α := Rat) ⟨Rat.le_of_lt hab, Rat.ne_of_lt hab⟩ ⟨Rat.le_of_lt hc, Rat.ne_of_lt hc⟩
+    exact Rat.lt_iff_le_and_ne.mpr ⟨h.1, h.2⟩
+  have hmul_lt_r : ∀ {a b c : Rat}, (0 : Rat) < c → a < b → a * c < b * c := by
+    intro a b c hc hab
+    have h := OGMR.mul_lt_mul_of_pos_right (α := Rat) ⟨Rat.le_of_lt hab, Rat.ne_of_lt hab⟩ ⟨Rat.le_of_lt hc, Rat.ne_of_lt hc⟩
+    exact Rat.lt_iff_le_and_ne.mpr ⟨h.1, h.2⟩
+  have hind : ∀ {s t : Fin nM} (p q : Walk edges s t),
+      (∀ w : Walk edges s t, routeBetter (routeOfWalk w) (routeOfWalk p) = false) →
+      (∀ w : Walk edges s t, routeBetter (routeOfWalk w) (routeOfWalk q) = false) →
+      walkEdges p = walkEdges q := by
+    intro s t p
+    induction p with
+    | nil s =>
+      intro q hp hq
+      have hk := hkeys (.nil s) q (hq (.nil s)) (hp q)
+      cases q with
+      | nil _ => rfl
+      | cons _ _ _ _ _ => dsimp only [walkLen] at hk; omega
+    | cons e1 he1 hu1 hv1 r1 ih =>
+      rename_i a b c
+      intro q hp hq
+      have hk := hkeys (.cons e1 he1 hu1 hv1 r1) q (hq _) (hp q)
+      cases q with
+      | nil _ => dsimp only [walkLen] at hk; omega
+      | cons e2 he2 hu2 hv2 r2 =>
+        rename_i mid2
+        have hv12_val : e1.v.val = e2.v.val := by
+          have hk4 := hk.2.2.2
+          simp only [routeVertKey, routeOfWalk, walkEdges, List.map_cons] at hk4
+          injection hk4
+        have hv12 : e1.v = e2.v := Fin.ext hv12_val
+        have hmid : b = mid2 := hv1.symm.trans (hv12.trans hv2)
+        subst hmid
+        have he1v := hE e1 he1
+        have he2v := hE e2 he2
+        have hr1_pos : (0 : Rat) < e1.rate := Rat.lt_iff_le_and_ne.mpr ⟨he1v.1.1, he1v.1.2⟩
+        have hr2_pos : (0 : Rat) < e2.rate := Rat.lt_iff_le_and_ne.mpr ⟨he2v.1.1, he2v.1.2⟩
+        have ht1_pos : (0 : Rat) < 1 - e1.loss :=
+          let h := one_sub_loss_pos he1v; Rat.lt_iff_le_and_ne.mpr ⟨h.1, h.2⟩
+        have ht2_pos : (0 : Rat) < 1 - e2.loss :=
+          let h := one_sub_loss_pos he2v; Rat.lt_iff_le_and_ne.mpr ⟨h.1, h.2⟩
+        have hwr1_pos : (0 : Rat) < walkRateProd r1 := (routeOfWalk_wf hE r1).1
+        have hwr2_pos : (0 : Rat) < walkRateProd r2 := (routeOfWalk_wf hE r2).1
+        have hwt1_pos : (0 : Rat) < walkRetentionProd r1 := (routeOfWalk_wf hE r1).2.1
+        have hwt2_pos : (0 : Rat) < walkRetentionProd r2 := (routeOfWalk_wf hE r2).2.1
+        have hreq_prod : e1.rate * walkRateProd r1 = e2.rate * walkRateProd r2 := hk.1
+        have hteq_prod : (1 - e1.loss) * walkRetentionProd r1 = (1 - e2.loss) * walkRetentionProd r2 := hk.2.1
+        have hrate_eq : e1.rate = e2.rate := by
+          by_cases hgt : e2.rate < e1.rate
+          · have hlt : walkRateProd r1 < walkRateProd r2 := by
+              by_cases hle : walkRateProd r2 ≤ walkRateProd r1
+              · have h1 := rat_mul_lt_of_lt_le_pos hgt hle hwr2_pos hr1_pos
+                rw [hreq_prod] at h1; exact False.elim (rat_lt_irrefl _ h1)
+              · exact Rat.not_le.mp hle
+            have hcross : routeBetter (routeOfWalk (Walk.cons e1 he1 hu1 hv1 r2))
+                            (routeOfWalk (Walk.cons e1 he1 hu1 hv1 r1)) = true :=
+              routeBetter_of_rate_gt (hmul_lt_l hr1_pos hlt)
+            have hbad := hp (Walk.cons e1 he1 hu1 hv1 r2)
+            rw [hcross] at hbad; cases hbad
+          · by_cases hlt : e1.rate < e2.rate
+            · have hlt_r : walkRateProd r2 < walkRateProd r1 := by
+                by_cases hle : walkRateProd r1 ≤ walkRateProd r2
+                · have h1 := rat_mul_lt_of_lt_le_pos hlt hle hwr1_pos hr2_pos
+                  rw [hreq_prod] at h1; exact False.elim (rat_lt_irrefl _ h1)
+                · exact Rat.not_le.mp hle
+              have hcross : routeBetter (routeOfWalk (Walk.cons e2 he2 hu2 hv2 r1))
+                              (routeOfWalk (Walk.cons e2 he2 hu2 hv2 r2)) = true :=
+                routeBetter_of_rate_gt (hmul_lt_l hr2_pos hlt_r)
+              have hbad := hq (Walk.cons e2 he2 hu2 hv2 r1)
+              rw [hcross] at hbad; cases hbad
+            · exact rat_eq_of_not_lt hlt hgt
+        have hwr_eq : walkRateProd r1 = walkRateProd r2 := by
+          rw [hrate_eq] at hreq_prod
+          have hne : e2.rate ≠ 0 := (Rat.ne_of_lt hr2_pos).symm
+          have h1 := congrArg (fun z => e2.rate⁻¹ * z) hreq_prod
+          rw [← Rat.mul_assoc, ← Rat.mul_assoc, Rat.inv_mul_cancel e2.rate hne, Rat.one_mul, Rat.one_mul] at h1
+          exact h1
+        have hret_eq : 1 - e1.loss = 1 - e2.loss := by
+          by_cases hgt : 1 - e2.loss < 1 - e1.loss
+          · have hlt : walkRetentionProd r1 < walkRetentionProd r2 := by
+              by_cases hle : walkRetentionProd r2 ≤ walkRetentionProd r1
+              · have h1 := rat_mul_lt_of_lt_le_pos hgt hle hwt2_pos ht1_pos
+                rw [hteq_prod] at h1; exact False.elim (rat_lt_irrefl _ h1)
+              · exact Rat.not_le.mp hle
+            have hcross : routeBetter (routeOfWalk (Walk.cons e1 he1 hu1 hv1 r2))
+                            (routeOfWalk (Walk.cons e1 he1 hu1 hv1 r1)) = true :=
+              routeBetter_of_ret_gt (by dsimp only [routeOfWalk, walkRateProd]; rw [hwr_eq]) (hmul_lt_l ht1_pos hlt)
+            have hbad := hp (Walk.cons e1 he1 hu1 hv1 r2)
+            rw [hcross] at hbad; cases hbad
+          · by_cases hlt : 1 - e1.loss < 1 - e2.loss
+            · have hlt_r : walkRetentionProd r2 < walkRetentionProd r1 := by
+                by_cases hle : walkRetentionProd r1 ≤ walkRetentionProd r2
+                · have h1 := rat_mul_lt_of_lt_le_pos hlt hle hwt1_pos ht2_pos
+                  rw [hteq_prod] at h1; exact False.elim (rat_lt_irrefl _ h1)
+                · exact Rat.not_le.mp hle
+              have hcross : routeBetter (routeOfWalk (Walk.cons e2 he2 hu2 hv2 r1))
+                              (routeOfWalk (Walk.cons e2 he2 hu2 hv2 r2)) = true :=
+                routeBetter_of_ret_gt (by dsimp only [routeOfWalk, walkRateProd]; rw [hwr_eq]) (hmul_lt_l ht2_pos hlt_r)
+              have hbad := hq (Walk.cons e2 he2 hu2 hv2 r1)
+              rw [hcross] at hbad; cases hbad
+            · exact rat_eq_of_not_lt hlt hgt
+        have hloss_eq : e1.loss = e2.loss := by
+          have h1 := congrArg (fun z => (1 : Rat) - z) hret_eq
+          have hinv : ∀ x : Rat, (1 : Rat) - (1 - x) = x := fun x => by
+            have h0 : ((1 : Rat) ⊟ (1 ⊟ x)) ⊞ (1 ⊟ x) = x ⊞ (1 ⊟ x) := by
+              rw [sub_add_cancel (α := Rat), LinearOrderedField.add_comm (α := Rat) x, sub_add_cancel (α := Rat)]
+            rw [LinearOrderedField.add_comm (α := Rat) _ (1 ⊟ x), LinearOrderedField.add_comm (α := Rat) x (1 ⊟ x)] at h0
+            exact add_left_cancel (α := Rat) h0
+          rwa [hinv, hinv] at h1
+        have he_eq : e1 = e2 := by
+          cases e1; cases e2
+          dsimp only at hu1 hu2 hv12 hrate_eq hloss_eq
+          have hu12 : _ = _ := hu1.trans hu2.symm
+          subst hu12; subst hv12; subst hrate_eq; subst hloss_eq; rfl
+        have hr1_opt : ∀ w : Walk edges b c, routeBetter (routeOfWalk w) (routeOfWalk r1) = false := by
+          intro w
+          cases hbw : routeBetter (routeOfWalk w) (routeOfWalk r1)
+          · rfl
+          · have hbad := routeBetter_cons_strict hE e1 he1 hu1 hv1 w r1 hbw
+            rw [hp (Walk.cons e1 he1 hu1 hv1 w)] at hbad; cases hbad
+        have hr2_opt : ∀ w : Walk edges b c, routeBetter (routeOfWalk w) (routeOfWalk r2) = false := by
+          intro w
+          cases hbw : routeBetter (routeOfWalk w) (routeOfWalk r2)
+          · rfl
+          · have hbad := routeBetter_cons_strict hE e2 he2 hu2 hv2 w r2 hbw
+            rw [hq (Walk.cons e2 he2 hu2 hv2 w)] at hbad; cases hbad
+        simp only [walkEdges, he_eq, ih r2 hr1_opt hr2_opt]
+  have hk := hkeys w1 w2 (hopt2 w1) (hopt1 w2)
+  have hedges := hind w1 w2 hopt1 hopt2
+  unfold routeOfWalk
+  rw [hk.1, hk.2.1, hk.2.2.1, hedges]
+
+private def mapWalkSubset {nM : Nat} {e1 e2 : List (ConvEdge nM Rat)}
+    (hsub : ∀ e ∈ e1, e ∈ e2) {s t : Fin nM} : Walk e1 s t → Walk e2 s t
+  | .nil s => .nil s
+  | .cons e he hu hv rest => .cons e (hsub e he) hu hv (mapWalkSubset hsub rest)
+
+private theorem routeOfWalk_mapWalkSubset {nM : Nat} {e1 e2 : List (ConvEdge nM Rat)}
+    (hsub : ∀ e ∈ e1, e ∈ e2) {s t : Fin nM} (w : Walk e1 s t) :
+    routeOfWalk (mapWalkSubset hsub w) = routeOfWalk w := by
+  induction w with
+  | nil _ => rfl
+  | cons e he hu hv rest ih =>
+    unfold routeOfWalk at ih ⊢
+    simp only [mapWalkSubset, walkRateProd, walkRetentionProd, walkLen, walkEdges]
+    have h1 : walkRateProd (mapWalkSubset hsub rest) = walkRateProd rest := congrArg ConvRoute.rateProd ih
+    have h2 : walkRetentionProd (mapWalkSubset hsub rest) = walkRetentionProd rest := congrArg ConvRoute.retentionProd ih
+    have h3 : walkLen (mapWalkSubset hsub rest) = walkLen rest := congrArg ConvRoute.hops ih
+    have h4 : walkEdges (mapWalkSubset hsub rest) = walkEdges rest := congrArg ConvRoute.edges ih
+    rw [h1, h2, h3, h4]
+
+/-- Edge-Order Permutation Invariance: any permutation `List.Perm edges1 edges2` of a valid
+    conversion list passes `validateConversions` identically and produces the **identically equal**
+    APSP routing table `compileApsp edges1 = compileApsp edges2`. -/
+theorem compileApsp_perm_invariant {nM : Nat} {edges1 edges2 : List (ConvEdge nM Rat)}
+    (hperm : List.Perm edges1 edges2) (hv1 : validateConversions edges1 = true) :
+    validateConversions edges2 = true ∧ compileApsp edges1 = compileApsp edges2 := by
+  have hs1 := validateConversions_sound edges1 hv1
+  have hsub12 : ∀ e ∈ edges1, e ∈ edges2 := fun e he => hperm.subset he
+  have hsub21 : ∀ e ∈ edges2, e ∈ edges1 := fun e he => hperm.symm.subset he
+  have hv2 : validateConversions edges2 = true := by
+    apply validateConversions_complete edges2 (fun e he => hs1.1 e (hsub21 e he))
+    exact ⟨bf edges1 nM, hs1.2.1, fun e he => hs1.2.2 e (hsub21 e he)⟩
+  refine ⟨hv2, ?_⟩
+  funext u v
+  cases h1 : compileApsp edges1 u v with
+  | none =>
+    cases h2 : compileApsp edges2 u v with
+    | none => rfl
+    | some r2 =>
+      rcases compileApsp_sound edges2 u v r2 h2 with ⟨w2, _⟩
+      have hsome1 : (compileApsp edges1 u v).isSome = true :=
+        (compileApsp_complete_and_optimal edges1 hv1 u v).1.mpr ⟨mapWalkSubset hsub21 w2⟩
+      rw [h1] at hsome1; cases hsome1
+  | some r1 =>
+    rcases compileApsp_sound edges1 u v r1 h1 with ⟨w1, hr1⟩
+    rcases (compileApsp_complete_and_optimal edges2 hv2 u v).2 (mapWalkSubset hsub12 w1) with ⟨r2, h2, _⟩
+    rcases compileApsp_sound edges2 u v r2 h2 with ⟨w2, hr2⟩
+    have hopt1 : ∀ w : Walk edges1 u v, routeBetter (routeOfWalk w) (routeOfWalk w1) = false := by
+      intro w
+      rcases (compileApsp_complete_and_optimal edges1 hv1 u v).2 w with ⟨r1', h1', hnb⟩
+      rw [h1] at h1'; injection h1' with heq; rw [hr1, heq]; exact hnb
+    have hopt2_in_1 : ∀ w : Walk edges1 u v, routeBetter (routeOfWalk w) (routeOfWalk (mapWalkSubset hsub21 w2)) = false := by
+      intro w
+      rcases (compileApsp_complete_and_optimal edges2 hv2 u v).2 (mapWalkSubset hsub12 w) with ⟨r2', h2', hnb⟩
+      rw [h2] at h2'; injection h2' with heq
+      rw [routeOfWalk_mapWalkSubset hsub12 w, ← heq, ← hr2] at hnb
+      rw [routeOfWalk_mapWalkSubset hsub21 w2]
+      exact hnb
+    have heq_r := compileApsp_unique edges1 hs1.1 w1 (mapWalkSubset hsub21 w2) hopt1 hopt2_in_1
+    rw [routeOfWalk_mapWalkSubset hsub21 w2] at heq_r
+    rw [h2, ← hr1, ← hr2, heq_r]
+
+/-- For every valid conversion graph (`validateConversions edges = true`), the exact-rational
+All-Pairs Shortest-Path compiler `compileApsp` guarantees:
+
+1. **Completeness & Global 4-Tuple Optimality**: a route exists from $u$ to $v$ iff a directed walk
+   exists, and the selected route is globally optimal under the 4-tuple lexicographic objective:
+   (1) max $\prod \text{rate}$, (2) max $\prod (1 - \text{loss})$, (3) min hops, (4) lexicographically
+   smallest measure-ID vertex sequence;
+2. **Full Canonical Uniqueness**: any two globally optimal walks between $(u, v)$ produce the
+   **identically equal** `ConvRoute` (including exact edge list, even under parallel edges);
+3. **Exact Self-Identity**: every self-route $(u, u)$ is the zero-hop identity (`rateProd = 1`,
+   `retentionProd = 1`, `hops = 0`, `edges = []`);
+4. **Edge-Order Permutation Invariance**: any permutation of `edges` passes validation identically
+   and compiles to the **identically equal** routing table. -/
+@[ogmr_spec theoryLexicon 40 "Canonical 4-Tuple All-Pairs Conversion Routing"]
+theorem compileApsp_canonical_optimal_and_invariant {nM : Nat} (edges : List (ConvEdge nM Rat))
+    (hv : validateConversions edges = true) :
+    (∀ u v : Fin nM,
+      ((compileApsp edges u v).isSome = true ↔ Nonempty (Walk edges u v)) ∧
+      (∀ (w : Walk edges u v), ∃ rt, compileApsp edges u v = some rt ∧
+        routeBetter (routeOfWalk w) rt = false)) ∧
+    (∀ {u v : Fin nM} (w1 w2 : Walk edges u v),
+      (∀ w : Walk edges u v, routeBetter (routeOfWalk w) (routeOfWalk w1) = false) →
+      (∀ w : Walk edges u v, routeBetter (routeOfWalk w) (routeOfWalk w2) = false) →
+      routeOfWalk w1 = routeOfWalk w2) ∧
+    (∀ u : Fin nM,
+      compileApsp edges u u = some { rateProd := 1, retentionProd := 1, hops := 0, edges := [] }) ∧
+    (∀ edges2 : List (ConvEdge nM Rat), List.Perm edges edges2 →
+      validateConversions edges2 = true ∧ compileApsp edges = compileApsp edges2) :=
+  ⟨fun u v => compileApsp_complete_and_optimal edges hv u v,
+   fun w1 w2 h1 h2 => compileApsp_unique edges (validateConversions_sound edges hv).1 w1 w2 h1 h2,
+   fun u => compileApsp_self_identity edges hv u,
+   fun _ hperm => compileApsp_perm_invariant hperm hv⟩
 
 end OGMR

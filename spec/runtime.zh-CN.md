@@ -44,8 +44,8 @@
 | 开放系统边界注入通量 $J_{\text{in}}(t)$ | 由无概念且总内部入度为 $0$ 的节点自动推导 `IN` 供给信道，首拍按图同构等变的规范拓扑序开启。 | 适配器每拍供给有限测度 $\le B_{\text{eff}}\Delta\tau$；返回 $B_{\text{eff}} = 0$ 时立即以 `BY_WORLD` 关闭，根除僵尸运行态。 |
 | 开放系统三出口边界算子（$\mu_{\text{flow}}, c, \mu_{\text{match}}, \mu_{\text{rest}}$） | `OUT(concept)` 世界动作信道，携带 `(measureId, conceptId, params, topologyBandwidth, locus, sourceTag)`；开放期密封 $q_{\text{after}}$，支持 $B_{\text{eff}} = 0$ 休眠唤醒。 | 每拍精确守恒；开放期无条件密封消除阈值跳变不连续性；飞行途中碰撞关闭以 $O(\Delta\tau)$ 收敛至连续极限。 |
 | 开放系统守恒补集 / 耗散通量 $\Phi_{\text{diss}}(t)$ | 不可拒绝终端 `OUT(NONE)` 耗散汇（`conceptId = none`），按流来源在 Stage 2 末合并（每信道每拍至多 1 次 `stepChannel`）。 | 保证 `FINISHED` 时严格零持仓闭合（`held = 0`）；适配器依 `locus` 观测并具象化放热/余波/退款，但不可拒绝或拖延。 |
-| 连续 LIF 累积器（$\text{decay}(\gamma t)$ 与首次跨阈 $\tau_0$） | Core IR `.lif` 节点采用精确有理数 Padé `[0/3]` 衰减核，支持 `FIXED` 与 `EXACT_SUBSTEP` 两种步内跨阈模式及相对 `quantumEpsilon` 微尘刷出。 | Padé `[0/3]` 严格 L-稳定且全局截断误差 $\le (\gamma\Delta\tau)^4 / 24$；`EXACT_SUBSTEP` 向下游传播精确余时 $\Delta\tau - \tau_0$；微尘刷出尺度不变。 |
-| 多级连续系统同步耦合演化 | Stage 2 凝聚 DAG 因果秩波推进（`OutCh(u) < IntBuf(u→v) < OutCh(v)`），强连通反馈环采用双缓冲并受 `maxActivationsPerStep` 上限保护。 | 无环级联跨多拍满足严格多级半群不变性；含环反馈确定性推进且杜绝单拍死循环活锁。 |
+| 连续 LIF 累积器（$\text{decay}(\gamma t)$ 与首次跨阈 $\tau_0$） | Core IR `.lif` 节点采用精确有理数 Padé `[0/3]` 衰减核，支持 `FIXED` 与 `EXACT_SUBSTEP` 两种步内跨阈模式及相对 `quantumEpsilon` 微尘刷出。 | Padé `[0/3]` 严格 L-稳定且全局截断误差 $\le (\gamma\Delta\tau)^4 / 24$；`EXACT_SUBSTEP` 对 $\gamma \le 0$ 精确解析求解跨阈，对 $\Delta\tau > 0$、$\text{amt} > 0$、$\gamma > 0$ 且 $\text{evalAt}(0) < \Theta \le \text{evalAt}(\Delta\tau)$ 在所配置 `DecayModel` 上产出 32 步有理数求值器端点夹逼区间（宽度 $\Delta\tau / 2^{32}$），向下游传播 $\Delta\tau_{\text{rem}} = \Delta\tau - \tau_0$；微尘刷出尺度不变。 |
+| 多级连续系统同步耦合演化 | Stage 2 凝聚 DAG 因果秩波推进（`OutCh(u) < IntBuf(u→v) < OutCh(v)`），强连通反馈环采用双缓冲并受 `maxActivationsPerStep` 上限保护。 | 常定流入二级串联管道严格满足半群不变性，跨强连通分量边严格按凝聚 DAG 最小键调度；含环反馈在 `maxActivationsPerStep` 守卫下确定性推进。 |
 
 ---
 
@@ -98,7 +98,11 @@ theorem OGMR.lowerGraph_wellTyped :
 
 ### 自动入口推导与图同构等变开启序
 
-编译可执行图时，每个无概念且总内部入度为 $0$ 的节点自动成为一个 `IN` 输入边界信道。为保证首拍开启顺序确定且与节点/边的编写顺序无关，核心仅依据图拓扑、测度、概念、权重与带宽为各自动 `IN` 节点计算规范拓扑签名并排序。对任意入口签名互异的图同构 $\pi : G_1 \cong G_2$，自动 `IN` 开启序列严格等变（$\text{entries}(G_2) = \pi(\text{entries}(G_1))$），且开启的入口测度序列完全相同。
+编译可执行图时，每个无概念且总内部入度为 $0$ 的节点自动成为一个 `IN` 输入边界信道。核心仅依据图拓扑、测度、概念、权重与带宽为各自动 `IN` 节点计算规范拓扑签名并排序（签名完全相同的入口保持稳定插入顺序）。对任意自动 `IN` 入口拓扑签名**互异**（`((autoInNodes g1).map (topoSig clex g1 nV)).Nodup`）的图同构 $\pi : G_1 \cong G_2$：
+
+1. `canonicalAutoInNodes` 严格 $\pi$-等变（`canonicalAutoInNodes clex g2 = (canonicalAutoInNodes clex g1).map π`）；
+2. 降阶后的 `(lowerGraph clex g).inEntries` 携带**完全相同**的入口测度序列；
+3. 对任意由 `createRunCore` 创建的新建活跃 Run（`inEntriesOpened = false`），Stage 0（`vrEnsureInEntriesOpened`）严格按 `inEntries` 顺序开启 `inChannels`，使 `g1` 与 `g2` 首拍开启的测度序列完全恒等。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.MetaTheorems.autoIn_canonical_order_iso_equivariant</code>)</summary>
@@ -109,7 +113,25 @@ theorem OGMR.MetaTheorems.autoIn_canonical_order_iso_equivariant :
     (π : Fin nV → Fin nV),
     OGMR.FlowGraphIso g1 g2 π →
       (List.map (OGMR.topoSig clex g1 nV) (OGMR.autoInNodes g1)).Nodup →
-        OGMR.canonicalAutoInNodes clex g2 = List.map π (OGMR.canonicalAutoInNodes clex g1)
+        OGMR.canonicalAutoInNodes clex g2 =
+            List.map π (OGMR.canonicalAutoInNodes clex g1) ∧
+          List.map (fun x => x.measure) (OGMR.lowerGraph clex g2).inEntries =
+              List.map (fun x => x.measure) (OGMR.lowerGraph clex g1).inEntries ∧
+            ∀ {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (w0 : W)
+              (initLocus : Locus) (tag runId : Nat),
+              List.map (fun x => x.measureId)
+                    (OGMR.vrEnsureInEntriesOpened adp
+                          (OGMR.createRunCore (OGMR.lowerGraph clex g2) w0 initLocus tag
+                            runId)).run.inChannels =
+                  List.map (fun x => x.measure) (OGMR.lowerGraph clex g2).inEntries ∧
+                List.map (fun x => x.measureId)
+                    (OGMR.vrEnsureInEntriesOpened adp
+                          (OGMR.createRunCore (OGMR.lowerGraph clex g2) w0 initLocus tag
+                            runId)).run.inChannels =
+                  List.map (fun x => x.measureId)
+                    (OGMR.vrEnsureInEntriesOpened adp
+                          (OGMR.createRunCore (OGMR.lowerGraph clex g1) w0 initLocus tag
+                            runId)).run.inChannels
 ```
 
 </details>
@@ -134,58 +156,131 @@ def OGMR.topoInBandwidth :
 
 ### 结构等价重构下的拓扑带宽不变性
 
-不改变有效传输能力的图结构重构严格保持核心推导的 `topologyBandwidth` 不变：
+核心推导的拓扑瓶颈带宽满足以下局部容量恒等式与结构降阶不变性：
 
-- 在入口与动作节点之间插入无状态 `.router` 节点（串联带宽 $b_1$ 与 $b_2$），其入口与出口拓扑瓶颈带宽均恒等于单条直连边 $\min(b_1, b_2)$；
-- 将带阈值的动作语法糖节点 `Node(Θ > 0, γ, concept c)` 显式展开为 `Lif(Θ > 0, γ) →(B = +∞) WorldOut(c)` 后，入口与出口拓扑瓶颈带宽完全恒等。
+1. **任意图过滤局部路由器容量恒等式**：在任意 `CoreGraph` 边列表上，对任意非入口无状态 `.router` 节点 $r$，若其过滤后的正权重入边与出边分别为单元素 `[e1]`（$u \to r$，$w = 1$）与 `[e2]`（$r \to v$，$w = 1$）且三节点同测度，则在同一边列表上计入一跳递归步数后，`bwMin e1.bandwidth (coreDrainCap ... (k + 1) r)` 等于 `bwMin (bwMin e1.bandwidth e2.bandwidth) downV`，且 `bwMin e2.bandwidth (coreSupplyCap ... (k + 1) r)` 等于 `bwMin (bwMin e1.bandwidth e2.bandwidth) (coreSupplyCap ... k u)`；
+2. **任意图阈值+概念语法糖降阶**：在任意规模 `FlowGraph` 中，降阶合并表面节点 `Node(Θ > 0, γ, concept c)` 恒将其展开为 `vLif` 处的 `.lif` 与 `vOut` 处的 `.worldOut`，且 `cg.edges` 中指向 `vOut` 的过滤入边列表精确等于单元素 `[{ edgeId := eid, fromNode := vLif, toNode := vOut, exit := none, weight := 1, bandwidth := .infinite }]`；
+3. **规范参数化图族端到端 `topoInBandwidth` / `topoOutBandwidth` 不变性**：三节点路由器串联管道（`routerSplicedGraph` 与带宽为 $\min(b_1, b_2)$ 的 `directBridgeGraph`）及合并语法糖图（`m1eSugarGraph` 与显式展开图 `m1eExplicitGraph`）均产出完全相等的入口与出口拓扑瓶颈带宽。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.MetaTheorems.stateless_router_splice_topoB_invariant</code>)</summary>
 
 ```lean
 theorem OGMR.MetaTheorems.stateless_router_splice_topoB_invariant :
-  ∀ {nM nC : Nat} (clex : OGMR.CompiledLexicon nM nC) (m : Fin nM) (c : Fin nC)
-    (ps : List Rat) (b1 b2 : OGMR.Bandwidth Rat),
-    OGMR.topoInBandwidth clex (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2) ⟨0, ⋯⟩ =
-        OGMR.topoInBandwidth clex
-          (OGMR.MetaTheorems.directBridgeGraph m c ps (OGMR.bwMin b1 b2)) ⟨0, ⋯⟩ ∧
-      OGMR.topoOutBandwidth clex (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2)
-            ⟨2, ⋯⟩ =
-          OGMR.topoOutBandwidth clex
-            (OGMR.MetaTheorems.directBridgeGraph m c ps (OGMR.bwMin b1 b2)) ⟨1, ⋯⟩ ∧
-        OGMR.topoInBandwidth clex (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2)
-            ⟨0, ⋯⟩ =
-          OGMR.bwMin b1 b2
+  ∀ {nM nC : Nat} (clex : OGMR.CompiledLexicon nM nC),
+    (∀ {nCV : Nat} (slotMeasure : Fin nCV → Fin nM)
+        (isRouter isWorldOutSlot isEntrySlot : Fin nCV → Bool)
+        (edges : List (OGMR.CoreEdge nCV)) (u r v : Fin nCV) (e1 e2 : OGMR.CoreEdge nCV)
+        (k : Nat),
+        isRouter r = true →
+          isEntrySlot r = false →
+            slotMeasure u = slotMeasure r →
+              slotMeasure r = slotMeasure v →
+                e1.fromNode = u →
+                  e1.weight = 1 →
+                    e2.toNode = v →
+                      e2.weight = 1 →
+                        List.filter
+                              (fun ce =>
+                                decide (ce.fromNode = r ∧ 0 < ce.weight) &&
+                                  if isWorldOutSlot r = true then
+                                    decide (ce.exit = some OGMR.ExitKind.flow)
+                                  else true)
+                              edges =
+                            [e2] →
+                          List.filter (fun ce => decide (ce.toNode = r ∧ 0 < ce.weight))
+                                edges =
+                              [e1] →
+                            have downV :=
+                              if isRouter v = true then
+                                OGMR.coreDrainCap clex slotMeasure isRouter isWorldOutSlot
+                                  edges k v
+                              else OGMR.Bandwidth.infinite;
+                            OGMR.bwMin e1.bandwidth
+                                  (OGMR.coreDrainCap clex slotMeasure isRouter
+                                    isWorldOutSlot edges (k + 1) r) =
+                                OGMR.bwMin (OGMR.bwMin e1.bandwidth e2.bandwidth) downV ∧
+                              OGMR.bwMin e2.bandwidth
+                                  (OGMR.coreSupplyCap clex slotMeasure isRouter
+                                    isEntrySlot edges (k + 1) r) =
+                                OGMR.bwMin (OGMR.bwMin e1.bandwidth e2.bandwidth)
+                                  (OGMR.coreSupplyCap clex slotMeasure isRouter
+                                    isEntrySlot edges k u)) ∧
+      (∀ {nV : Nat} (g : OGMR.FlowGraph nM nC nV) (v : Fin nV) (c : Fin nC),
+          (g.nodes v).threshold > 0 →
+            (g.nodes v).conceptId = some c →
+              have cg := OGMR.lowerGraph clex g;
+              have vLif := ⟨↑v, ⋯⟩;
+              have vOut := ⟨nV + ↑v, ⋯⟩;
+              cg.nodes vLif =
+                  OGMR.CoreNode.lif (g.nodes v).measure (g.nodes v).threshold
+                    (g.nodes v).leak ∧
+                (∃ tb,
+                    cg.nodes vOut =
+                      OGMR.CoreNode.worldOut (g.nodes v).measure c
+                        (OGMR.clampParams (clex.lexicon.concepts c).params
+                          (g.nodes v).params)
+                        tb) ∧
+                  ∃ eid,
+                    List.filter (fun ce => decide (ce.toNode = vOut)) cg.edges =
+                      [{ edgeId := eid, fromNode := vLif, toNode := vOut }]) ∧
+        (∀ (m : Fin nM) (c : Fin nC) (ps : List Rat) (b1 b2 : OGMR.Bandwidth Rat),
+            OGMR.topoInBandwidth clex (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2)
+                  ⟨0, ⋯⟩ =
+                OGMR.topoInBandwidth clex
+                  (OGMR.MetaTheorems.directBridgeGraph m c ps (OGMR.bwMin b1 b2)) ⟨0, ⋯⟩ ∧
+              OGMR.topoOutBandwidth clex
+                    (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2) ⟨2, ⋯⟩ =
+                  OGMR.topoOutBandwidth clex
+                    (OGMR.MetaTheorems.directBridgeGraph m c ps (OGMR.bwMin b1 b2))
+                    ⟨1, ⋯⟩ ∧
+                OGMR.topoInBandwidth clex
+                    (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2) ⟨0, ⋯⟩ =
+                  OGMR.bwMin b1 b2) ∧
+          ∀ (m : Fin nM) (c : Fin nC) (ps : List Rat) (theta gamma : Rat),
+            0 < theta →
+              ∀ (bIn : OGMR.Bandwidth Rat),
+                OGMR.topoInBandwidth clex
+                      (OGMR.MetaTheorems.m1eSugarGraph m c ps theta gamma bIn) ⟨0, ⋯⟩ =
+                    OGMR.topoInBandwidth clex
+                      (OGMR.MetaTheorems.m1eExplicitGraph m c ps theta gamma bIn) ⟨0, ⋯⟩ ∧
+                  OGMR.topoOutBandwidth clex
+                      (OGMR.MetaTheorems.m1eSugarGraph m c ps theta gamma bIn) ⟨1, ⋯⟩ =
+                    OGMR.topoOutBandwidth clex
+                      (OGMR.MetaTheorems.m1eExplicitGraph m c ps theta gamma bIn) ⟨2, ⋯⟩
 ```
 
 </details>
 
-### 平行边线性叠加等价性
+### 任意出边列表中的平行边线性叠加等价性
 
-对任意满足 $w_1, w_2 \ge 0$ 且 $w_1 + w_2 \le 1$ 的平行内部边，在内部边分配与 `FLOW` 预分流中，按 $(w_1, w_2)$ 拆分流出的总量 $(w_1 + w_2)\Delta q$ 与剩余量 $(1 - (w_1 + w_2))\Delta q$ 与单条合并边 $w_1 + w_2$ 完全相等。
+在**任意**出边列表 `pre ++ [e1, e2] ++ suf` 中，将两条非负平行边 `e1, e2`（权重 $w_1, w_2 \ge 0$）合并为权重 $w_1 + w_2$ 的单条边 `eMerged` 后，无论总权重处于次马尔可夫区（$\sum w \le 1$）还是归一化区（$\sum w > 1$），总分配量、精确余量、`FLOW` 分配总量、前后全部兄弟边（`pre` 与 `suf`）各自的分配量均完全不变，且 `eMerged` 所得份额严格等于两平行边份额之和（`d1 + d2`）。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.MetaTheorems.parallel_edge_superposition_equiv</code>)</summary>
 
 ```lean
 theorem OGMR.MetaTheorems.parallel_edge_superposition_equiv :
-  ∀ {nCV : Nat} (e1 e2 eMerged : OGMR.CoreEdge nCV) (w1 w2 dq : Rat),
+  ∀ {nCV : Nat} (pre suf : List (OGMR.CoreEdge nCV)) (e1 e2 eMerged : OGMR.CoreEdge nCV)
+    (w1 w2 dq : Rat),
     0 ≤ w1 →
       0 ≤ w2 →
-        w1 + w2 ≤ 1 →
-          e1.weight = w1 →
-            e2.weight = w2 →
-              eMerged.weight = w1 + w2 →
-                List.foldl (fun acc p => acc + p.snd) 0
-                      (OGMR.allocateEdges [e1, e2] dq).fst =
-                    List.foldl (fun acc p => acc + p.snd) 0
-                      (OGMR.allocateEdges [eMerged] dq).fst ∧
-                  (OGMR.allocateEdges [e1, e2] dq).snd =
-                      (OGMR.allocateEdges [eMerged] dq).snd ∧
-                    List.foldl (fun acc p => acc + p.snd) 0
-                        (OGMR.allocateFlow [e1, e2] dq) =
-                      List.foldl (fun acc p => acc + p.snd) 0
-                        (OGMR.allocateFlow [eMerged] dq)
+        e1.weight = w1 →
+          e2.weight = w2 →
+            eMerged.weight = w1 + w2 →
+              have es1 := pre ++ [e1, e2] ++ suf;
+              have es2 := pre ++ [eMerged] ++ suf;
+              List.foldl (fun acc p => acc + p.snd) 0 (OGMR.allocateEdges es1 dq).fst =
+                  List.foldl (fun acc p => acc + p.snd) 0
+                    (OGMR.allocateEdges es2 dq).fst ∧
+                (OGMR.allocateEdges es1 dq).snd = (OGMR.allocateEdges es2 dq).snd ∧
+                  List.foldl (fun acc p => acc + p.snd) 0 (OGMR.allocateFlow es1 dq) =
+                      List.foldl (fun acc p => acc + p.snd) 0 (OGMR.allocateFlow es2 dq) ∧
+                    ∃ preA sufA d1 d2,
+                      (OGMR.allocateEdges es1 dq).fst =
+                          preA ++ [(e1, d1), (e2, d2)] ++ sufA ∧
+                        (OGMR.allocateEdges es2 dq).fst =
+                          preA ++ [(eMerged, d1 + d2)] ++ sufA
 ```
 
 </details>
@@ -219,7 +314,7 @@ inductive OGMR.StreamKey : Type where
   | intEdge : Nat → OGMR.StreamKey
   | outFlow : Nat → OGMR.StreamKey
   | lifPulse : Nat → OGMR.StreamKey
-  | matchSlot : OGMR.StreamKey → Nat → OGMR.StreamKey
+  | matchSlot : Nat → OGMR.StreamKey → Nat → OGMR.StreamKey
 ```
 
 </details>
@@ -429,6 +524,36 @@ def OGMR.RunInv :
 
 </details>
 
+### 端到端可执行引擎全局热力学李雅普诺夫界
+
+对**任意**已编译词典 `clex`、**任意**降阶 Core IR 图 `cg`、**任意**目标世界 $W$、**任意**（哪怕对抗性）适配器 `adp`、**任意**运行配置 `cfg` 以及**任意**有限多拍调度序列（进而对任意前缀同样成立），词典的严格正 Bellman-Ford 估值 $V : M \to \mathbb{Q}_{>0}$ 在执行结果状态上针对实时导出的物理持仓 `held` 强制满足全局热力学李雅普诺夫不等式：
+
+$$\sum_{m \in M} V(m)\,\Big(\text{absorbed}(m) + \text{held}(m) + \text{unhandled}(m)\Big) \;\le\; \sum_{m \in M} V(m)\,\text{inflow}(m)$$
+
+直接将 Tier 0 的 `OGMR.Theory.continuous_global_lyapunov_bound` 完整实例化至可执行运行时引擎。
+
+<details>
+<summary>形式化 Lean 4 声明 (定理 <code>OGMR.engine_runStepsCore_global_lyapunov_bound</code>)</summary>
+
+```lean
+theorem OGMR.engine_runStepsCore_global_lyapunov_bound :
+  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
+    {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig) (w0 : W)
+    (initLocus : Locus) (sourceTag runId : Nat)
+    (sched : List ((W → W) × List OGMR.ChannelHandle × Rat)),
+    have V := OGMR.bf clex.lexicon.converts nM;
+    have r :=
+      (OGMR.runStepsCore clex cg adp cfg
+          (OGMR.createRunCore cg w0 initLocus sourceTag runId) sched).run;
+    (∀ (m : Fin nM), 0 < V m) ∧
+      (OGMR.Theory.sumFin fun m =>
+          V m *
+            ((r.ledger m).absorbed + OGMR.physicalHeld cg r m + (r.ledger m).unhandled)) ≤
+        OGMR.Theory.sumFin fun m => V m * (r.ledger m).inflow
+```
+
+</details>
+
 ### 多级串联管道半群不变性
 
 两条有限带宽 Skorokhod 管道 $Q_1(b_1) \to Q_2(b_2)$ 在常定流入 $I$ 下级联时，在任意步长细分 $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$ 下满足严格的二级半群不变性：两子步后的累计下游输出以及两级最终缓冲状态与整步 $\Delta\tau_1 + \Delta\tau_2$ 执行完全相等。
@@ -458,25 +583,93 @@ theorem OGMR.MetaTheorems.two_stage_skorokhod_semigroup :
 
 </details>
 
-### 凝聚 DAG 因果波推进序
+### 凝聚 DAG 因果波推进序与全局最小键调度
 
-在 Stage 2 中，就绪的内部有限带宽缓冲（`IntBuf`）与开放输出信道（`OutCh`）严格按**凝聚 DAG 因果秩**顺序推进：
+在 Stage 2 中，就绪的内部有限带宽缓冲（`IntBuf`）与开放输出信道（`OutCh`）严格按**凝聚 DAG 因果秩**推进：
 
-$$\text{rank}(\text{OutCh}(u)) = 2\,r(u) \;<\; \text{rank}(\text{IntBuf}(u \to v)) = 2\,r(u) + 1 \;<\; \text{rank}(\text{OutCh}(v)) = 2\,r(v)$$
-
-跨越任意跨强连通分量边 $(u \to v)$ 时，上游阶段总在同一时间拍内先向下游注水，下游再执行切片，从而在保持强连通反馈环双缓冲语义的同时实现跨多拍的严格切步不变性。
+1. **跨强连通分量严格增序**：跨越任意 `CoreGraph` 的任意正权重跨强连通分量边 $(u \to v)$（`coreReach cg v u = false`），`coreTopoRank` 严格递增（$r(u) < r(v)$），故
+   $$\text{rank}(\text{OutCh}(u)) = 2\,r(u) \;<\; \text{rank}(\text{IntBuf}(u \to v)) = 2\,r(u) + 1 \;<\; \text{rank}(\text{OutCh}(v)) = 2\,r(v)$$
+   且从 $v$ 出发的任意下游边严格排在 $\text{IntBuf}(u \to v)$ 之后；
+2. **可执行调度器全局最小键选择**：每当 `pickNextStage2Item` 返回 `some chosen` 时，`chosen` 必属于 `stage2Candidates` 且不存在任何拥有更小 `(rank, priority)` 键的就绪候选，确保就绪上游项严格先于就绪下游项被调度。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.MetaTheorems.stage2_causal_rank_strict_order</code>)</summary>
 
 ```lean
 theorem OGMR.MetaTheorems.stage2_causal_rank_strict_order :
-  ∀ {nM nC nCV : Nat} (cg : OGMR.CoreGraph nM nC nCV) (ce1 ce2 : OGMR.CoreEdge nCV),
-    OGMR.coreTopoRank cg ce1.fromNode < OGMR.coreTopoRank cg ce1.toNode →
-      ce2.fromNode = ce1.toNode →
-        OGMR.coreNodeStage2Rank cg ce1.fromNode < OGMR.coreEdgeStage2Rank cg ce1 ∧
-          OGMR.coreEdgeStage2Rank cg ce1 < OGMR.coreNodeStage2Rank cg ce1.toNode ∧
-            OGMR.coreEdgeStage2Rank cg ce1 < OGMR.coreEdgeStage2Rank cg ce2
+  ∀ {nM nC nCV : Nat} (cg : OGMR.CoreGraph nM nC nCV),
+    (∀ (ce1 ce2 : OGMR.CoreEdge nCV),
+        ce1 ∈ cg.edges →
+          0 < ce1.weight →
+            OGMR.coreReach cg ce1.toNode ce1.fromNode = false →
+              ce2.fromNode = ce1.toNode →
+                OGMR.coreTopoRank cg ce1.fromNode < OGMR.coreTopoRank cg ce1.toNode ∧
+                  OGMR.coreNodeStage2Rank cg ce1.fromNode <
+                      OGMR.coreEdgeStage2Rank cg ce1 ∧
+                    OGMR.coreEdgeStage2Rank cg ce1 <
+                        OGMR.coreNodeStage2Rank cg ce1.toNode ∧
+                      OGMR.coreEdgeStage2Rank cg ce1 < OGMR.coreEdgeStage2Rank cg ce2) ∧
+      ∀ {Locus : Type} (r : OGMR.RunState nM nC nCV Locus) (steppedEdges : List Nat)
+        (chosen : OGMR.Stage2Choice),
+        OGMR.pickNextStage2Item cg r steppedEdges = some chosen →
+          ∃ kChosen,
+            (kChosen, chosen) ∈ OGMR.MetaTheorems.stage2Candidates cg r steppedEdges ∧
+              ∀ (kOther : Nat × Nat) (other : OGMR.Stage2Choice),
+                (kOther, other) ∈ OGMR.MetaTheorems.stage2Candidates cg r steppedEdges →
+                  OGMR.stage2KeyLt kOther kChosen = false
+```
+
+</details>
+
+### 步内 LIF 跨阈精度与二分夹逼契约
+
+`StepMode.exactSubstep` 下的步内跨阈求解器 `bisectLifCrossing` 满足三条精确契约：
+
+1. **全局区间安全**：对**任意**输入参数，所求跨阈时刻恒满足 $0 \le \tau_0 \le \max(0, \Delta\tau)$；
+2. **零漏率（$\gamma \le 0$）精确有理数求解**：只要 $\Delta\tau > 0$、$\text{amt} > 0$、$\gamma \le 0$ 且 $a_0 \le \Theta \le a_0 + \text{amt}$，$\tau_0$ 精确满足线性跨阈方程 $a_0 + \text{amt} \cdot (\tau_0 / \Delta\tau) = \Theta$；
+3. **漏出节点（$\gamma > 0$）32 步有理数求值器端点夹逼**：对**任意** `DecayModel` 求值器（`bisectLifEval`），只要 $\Delta\tau > 0$、$\text{amt} > 0$、$\gamma > 0$ 且 $\text{evalAt}(0) < \Theta \le \text{evalAt}(\Delta\tau)$，$\tau_0$ 必为有效求值器端点夹逼区间 $[\text{lo}, \tau_0] \subseteq [0, \Delta\tau]$ 的上端点，区间宽度精确等于 $\tau_0 - \text{lo} = \Delta\tau / 2^{32}$，且满足 $\text{evalAt}(\text{lo}) < \Theta \le \text{evalAt}(\tau_0)$（刻画所配置离散 `DecayModel` 的端点夹逼，而非连续首次跨阈或解析 $e^{-\gamma t}$ 精确性）。
+
+<details>
+<summary>形式化 Lean 4 声明 (定理 <code>OGMR.bisectLifCrossing_bounds_and_zero_leak_exact</code>)</summary>
+
+```lean
+theorem OGMR.bisectLifCrossing_bounds_and_zero_leak_exact :
+  ∀ (decay : OGMR.DecayModel) (availDecay theta gamma a0 amt dTau : Rat),
+    (0 ≤ OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt dTau ∧
+        OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt dTau ≤
+          OGMR.clampNonneg dTau) ∧
+      (0 < dTau →
+          0 < amt →
+            gamma ≤ 0 →
+              a0 ≤ theta →
+                theta ≤ a0 + amt →
+                  a0 +
+                      amt *
+                        (OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt dTau /
+                          dTau) =
+                    theta) ∧
+        (0 < dTau →
+          0 < amt →
+            0 < gamma →
+              OGMR.bisectLifEval decay availDecay gamma a0 amt dTau 0 < theta →
+                theta ≤ OGMR.bisectLifEval decay availDecay gamma a0 amt dTau dTau →
+                  ∃ lo,
+                    0 ≤ lo ∧
+                      lo ≤
+                          OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt
+                            dTau ∧
+                        OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt dTau ≤
+                            dTau ∧
+                          OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt
+                                  dTau -
+                                lo =
+                              dTau / 2 ^ 32 ∧
+                            OGMR.bisectLifEval decay availDecay gamma a0 amt dTau lo <
+                                theta ∧
+                              theta ≤
+                                OGMR.bisectLifEval decay availDecay gamma a0 amt dTau
+                                  (OGMR.bisectLifCrossing decay availDecay theta gamma a0
+                                    amt dTau))
 ```
 
 </details>
@@ -528,34 +721,70 @@ theorem OGMR.engine_cancelRun_all_closed :
 
 ### 开启即关闭与零带宽入口即时收口
 
-两条即时关闭边界规则用于消除多余回调并根除僵尸运行态：
+两条即时关闭边界规则消除多余回调并根除僵尸运行态：
 
-1. **`OUT(concept)` 开启即关闭**：若适配器在 `openChannel` 期间主动关闭信道（例如目标无效或完全免疫），核心完全跳过 `stepChannel`（零 `FLOW`、零吸收），将到达的测度 $Q$ 直接转交 `REST` 出口（未连边则走耗散），并立即派发 `closeChannel(BY_WORLD)`；
-2. **零带宽 `IN` 入口即时关闭**：若 `openChannel` 对自动 `IN` 入口返回 $B_{\text{eff}} = 0$（包含负值或 `NaN` 钳制后的 `0`），核心立即以 `BY_WORLD` 关闭该 `IN` 信道，避免零容量源头使 Run 永久卡死在 `ACTIVE`（若返回 $B_{\text{eff}} = +\infty$ 且未主动关闭，则保持该入口为持续供给流）。
+1. **`OUT(concept)` 开启即关闭**：若适配器在 `openChannel` 期间主动关闭新建 `OUT(concept)` 信道，核心将该信道标记为关闭（`closed = true`、`q = 0`、`steppedThisTick = true`、`streamKey = none`），保持 `(ledger m).absorbed` 不变，并严格跳过 Stage 2 `stepChannel`（`pickNextStage2Item ≠ some (.outCh cid)` 且 `vrSettleOutChAt` 为严格空操作）；
+2. **零带宽 `IN` 入口即时收口**：任意自动 `IN` 入口若收到有效带宽 $B_{\text{eff}} = 0$（含负值钳制），均立即关闭（`closed = true`）；若全部自动 `IN` 入口的 $B_{\text{eff}} = 0$，首拍 `stepRunCore` 即干净转入 `FINISHED`，满足 `AllBoundaryClosed` 且账本零变动。
 
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.engine_openClose_skips_concept_step</code>)</summary>
+<summary>形式化 Lean 4 声明 (定理 <code>OGMR.engine_immediateClose_and_zeroBwIn_sound</code>)</summary>
 
 ```lean
-theorem OGMR.engine_openClose_skips_concept_step :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : OGMR.Adapter nM nC W Locus) (vr : OGMR.VerifiedRun cg W Locus)
-    (htok : ∃ t ts, vr.run.pendingTokens = t :: ts) (conceptId : Fin nC)
-    (params : List Rat) (topoB : OGMR.Bandwidth Rat) (tickDt : Rat),
-    have res := OGMR.vrFeedHeadToOutCh adp vr htok conceptId params topoB tickDt;
-    have resNoStep :=
-      OGMR.vrFeedHeadToOutCh (OGMR.adapterNoConceptStep adp) vr htok conceptId params
-        topoB tickDt;
-    res.world = resNoStep.world ∧
-      res.run = resNoStep.run ∧
-        ∀ (m : Fin nM), (res.run.ledger m).absorbed = (vr.run.ledger m).absorbed
+theorem OGMR.engine_immediateClose_and_zeroBwIn_sound :
+  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
+    {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig),
+    (∀ (vr : OGMR.VerifiedRun cg W Locus) (t : OGMR.Token nM nCV Locus)
+        (ts : List (OGMR.Token nM nCV Locus)) (htok : vr.run.pendingTokens = t :: ts)
+        (conceptId : Fin nC) (params : List Rat) (topoB : OGMR.Bandwidth Rat)
+        (tickDt : Rat),
+        OGMR.refillOutCh adp vr.world t tickDt vr.run.outChannels = none →
+          (have cid := vr.run.nextChannelId;
+            have pLoc :=
+              OGMR.resolvePoolLocus adp vr.world t.locus none (OGMR.tokenWeightedLoci t);
+            have openInfo :=
+              { channel := OGMR.mkCh vr.run.runId cid,
+                direction := OGMR.ChannelDirection.out, measureId := t.measureId,
+                conceptId := some conceptId, params := params, topologyBandwidth := topoB,
+                locus := pLoc.snd, sourceTag := vr.run.sourceTag };
+            (adp.openChannel pLoc.fst openInfo).snd.shouldClose = true) →
+            have res := OGMR.vrFeedHeadToOutCh adp vr ⋯ conceptId params topoB tickDt;
+            have cid := vr.run.nextChannelId;
+            (∃ closedCh,
+                closedCh ∈ res.run.outChannels ∧
+                  closedCh.channelId = cid ∧
+                    closedCh.closed = true ∧
+                      closedCh.q = 0 ∧
+                        closedCh.steppedThisTick = true ∧ closedCh.streamKey = none) ∧
+              (∀ (se : List Nat),
+                  OGMR.pickNextStage2Item cg res.run se ≠
+                    some (OGMR.Stage2Choice.outCh cid)) ∧
+                (∀ (dTau : Rat) (fc wz : Bool) (crd : Rat),
+                    OGMR.vrSettleOutChAt adp res cid dTau fc wz crd = res) ∧
+                  ∀ (m : Fin nM),
+                    (res.run.ledger m).absorbed = (vr.run.ledger m).absorbed) ∧
+      (∀ (vr : OGMR.VerifiedRun cg W Locus),
+          vr.run.inEntriesOpened = false →
+            ∀ (c : OGMR.InChState nM nCV Locus),
+              c ∈ (OGMR.vrEnsureInEntriesOpened adp vr).run.inChannels →
+                c.effB = OGMR.Bandwidth.finite 0 → c.closed = true) ∧
+        ∀ (w0 : W) (initLocus : Locus) (sourceTag runId : Nat) (dTau : Rat),
+          (∀ (w : W) (info : OGMR.ChannelOpenInfo nM nC Locus),
+              info.direction = OGMR.ChannelDirection.inp →
+                OGMR.clampBandwidth (adp.openChannel w info).snd.effectiveB =
+                  OGMR.Bandwidth.finite 0) →
+            have res :=
+              OGMR.stepRunCore clex cg adp cfg
+                (OGMR.createRunCore cg w0 initLocus sourceTag runId) dTau;
+            res.run.status = OGMR.RunStatus.finished ∧
+              OGMR.AllBoundaryClosed res.run ∧
+                ∀ (m : Fin nM), res.run.ledger m = OGMR.zeroLedger
 ```
 
 </details>
 
 ### 不可拒绝终端耗散汇与单拍单步合并
 
-连续未处理耗散（如 LIF 衰减漏出、连续转换损耗或未连边连续 `MATCH`/`REST` 溢出）按流来源共享持久终端 `OUT(NONE)` 信道。同一时间拍内到达同一持久耗散汇的多次分块通过 `mergeLoci` 合并，并于 Stage 2 末**每信道每拍至多触发一次 `stepChannel`**，不遗留未刷出积压，且适配器无权拒绝或拖延交付。
+连续未处理耗散（如 LIF 衰减漏出、连续转换损耗或未连边连续 `MATCH`/`REST` 溢出）按流来源共享持久终端 `OUT(NONE)` 信道。在 Stage 2 末，`vrFlushPersistentUnhandled` 对每个不同的开放且待刷出量为正的持久耗散信道**每拍至多触发一次 `stepChannel`**（`(flushedUnhandledChannels vr.run).Nodup`）。在非负不变式 `UnhandledNonneg vr.run` 成立的前提下（该不变式在 `createRunCore` 初始成立并由 `stepRunCore` 跨拍归纳保持），`vrFlushPersistentUnhandled` 保持 `UnhandledNonneg` 并在忽略适配器 `stepChannel` 返回值的情况下将每个开放持久信道的待刷出量精确清零（`u.pendingAmt = 0`）。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.MetaTheorems.persistent_unhandled_at_most_one_step_per_tick</code>)</summary>
@@ -565,29 +794,94 @@ theorem OGMR.MetaTheorems.persistent_unhandled_at_most_one_step_per_tick :
   ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
     (adp : OGMR.Adapter nM nC W Locus) (vr : OGMR.VerifiedRun cg W Locus),
     (OGMR.MetaTheorems.flushedUnhandledChannels vr.run).Nodup ∧
-      ∀ (u : OGMR.UnhandledChState nM Locus),
-        u ∈ (OGMR.vrFlushPersistentUnhandled adp vr).run.unhandledChs →
-          (!u.closed) = true → u.pendingAmt ≤ 0
+      (∀ (w0 : W) (initLocus : Locus) (tag runId : Nat),
+          OGMR.UnhandledNonneg (OGMR.createRunCore cg w0 initLocus tag runId).run) ∧
+        (OGMR.UnhandledNonneg vr.run →
+            OGMR.UnhandledNonneg (OGMR.vrFlushPersistentUnhandled adp vr).run ∧
+              ∀ (u : OGMR.UnhandledChState nM Locus),
+                u ∈ (OGMR.vrFlushPersistentUnhandled adp vr).run.unhandledChs →
+                  (!u.closed) = true → u.pendingAmt = 0) ∧
+          ∀ (clex : OGMR.CompiledLexicon nM nC) (cfg : OGMR.RunConfig) (dTau : Rat),
+            OGMR.UnhandledNonneg vr.run →
+              OGMR.UnhandledNonneg (OGMR.stepRunCore clex cg adp cfg vr dTau).run
 ```
 
 </details>
 
-### 尺度不变微尘终止阈值
+### 全引擎单位缩放齐次性与尺度不变微尘终止
 
-核心微尘终止阈值采用纯无量纲相对比率（`quantumEpsilon` $\varepsilon \ge 0$）：
+在任意统一正有理数单位缩放因子 $\lambda > 0$（$m \mapsto \lambda m$）下，核心的相对微尘阈值、分配/边界算子（`allocateEdges`、`allocateFlow`、`channelStep`）、规范缩放适配器桥（`scaleAdapter_pair`）以及可执行运行时算子（`cancelRunCore`、`stepRunCore` 与多拍 `runStepsCore`）均严格满足正一次齐次性：
 
-- **零延迟压缩环**：当 $\text{amount} < \varepsilon \cdot \text{refScale}$ 时刷出微尘；
-- **次阈值 LIF 衰减尾迹**（仅当无可达上游活跃源时）：当 $\text{rem} < \varepsilon \cdot \Theta_v$ 时刷出尾迹。
-
-因不等式两侧在 $m \mapsto \lambda m$（$\lambda > 0$）下同乘 $\lambda$，微尘终止判定在不同物理量级（如焦耳与微焦耳）间严格保持尺度不变。
+1. **尺度不变相对微尘终止**：无量纲 `quantumEpsilon` 阈值（零延迟环 $\text{amount} < \varepsilon \cdot \text{refScale}$ 与次阈值 LIF 尾迹 $\text{rem} < \varepsilon \cdot \Theta_v$）在两侧同乘 $\lambda > 0$ 下严格不变；
+2. **核心分配与边界算子一次齐次**：`allocateEdges`、`allocateFlow` 与 `channelStep` 均按 $\lambda$ 线性缩放；
+3. **通用单位缩放适配器桥**：任意满足 `ScaleInvariantMergeLoci` 的适配器与其规范缩放副本 `scaleAdapter λ adp` 恒构成合法 `AdapterScalePair`；
+4. **全引擎齐次交换性（`cancelRunCore`、`stepRunCore`、`runStepsCore`）**：对任意已编译词典、`CoreGraph`、`RunConfig`（涵盖 `FIXED` 与 `EXACT_SUBSTEP`）、`AdapterScalePair adp1 adp2 λ`、相等初始世界（`vr2.world = vr1.world`）、$\lambda$-缩放初始运行态（`vr2.run = scaleRunState λ vr1.run`）以及任意公共步长 $\Delta\tau$ 或多拍 `(worldUpdate, wakeList, dTau)` 调度，在 `scaleCoreGraph λ cg` 上执行 `cancelRunCore`、`stepRunCore` 与 `runStepsCore` 产出**完全恒等**的最终世界 `World` 与**完全恒等**的 $\lambda$-缩放 `RunState`。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant</code>)</summary>
 
 ```lean
 theorem OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant :
-  ∀ (lam a refScale qEps : Rat),
-    0 < lam → (lam * a < qEps * (lam * refScale) ↔ a < qEps * refScale)
+  ∀ (lam : Rat),
+    0 < lam →
+      (∀ (a refScale qEps : Rat),
+          lam * a < qEps * (lam * refScale) ↔ a < qEps * refScale) ∧
+        (∀ {nCV : Nat} (es : List (OGMR.CoreEdge nCV)) (amt : Rat),
+            (OGMR.allocateEdges es (lam * amt)).fst =
+                List.map (fun p => (p.fst, lam * p.snd)) (OGMR.allocateEdges es amt).fst ∧
+              (OGMR.allocateEdges es (lam * amt)).snd =
+                  lam * (OGMR.allocateEdges es amt).snd ∧
+                OGMR.allocateFlow es (lam * amt) =
+                  List.map (fun p => (p.fst, lam * p.snd)) (OGMR.allocateFlow es amt)) ∧
+          (∀ (Q dt w_flow consumed : Rat) (gains : List Rat) (B : OGMR.Bandwidth Rat)
+              (closing : Bool),
+              have out := OGMR.channelStep Q dt w_flow consumed gains B closing;
+              have outS :=
+                OGMR.channelStep (lam * Q) dt w_flow (lam * consumed) gains
+                  (OGMR.Bandwidth.scale lam B) closing;
+              outS.dq = lam * out.dq ∧
+                outS.q_after = lam * out.q_after ∧
+                  outS.mu_flow = lam * out.mu_flow ∧
+                    outS.budget = lam * out.budget ∧
+                      outS.r_slice = lam * out.r_slice ∧
+                        outS.mu_matches = List.map (fun x => lam * x) out.mu_matches ∧
+                          outS.mu_rest = lam * out.mu_rest ∧
+                            outS.q_next = lam * out.q_next) ∧
+            (∀ {nM nC : Nat} {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus),
+                OGMR.ScaleInvariantMergeLoci adp →
+                  OGMR.AdapterScalePair adp (OGMR.scaleAdapter lam adp) lam) ∧
+              ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC)
+                (cg : OGMR.CoreGraph nM nC nCV) {W Locus : Type}
+                (adp1 adp2 : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig),
+                OGMR.AdapterScalePair adp1 adp2 lam →
+                  ∀ (vr1 : OGMR.VerifiedRun cg W Locus)
+                    (vr2 : OGMR.VerifiedRun (OGMR.scaleCoreGraph lam cg) W Locus),
+                    vr2.world = vr1.world →
+                      vr2.run = OGMR.scaleRunState lam vr1.run →
+                        ((OGMR.cancelRunCore (OGMR.scaleCoreGraph lam cg) adp2
+                                  vr2).world =
+                              (OGMR.cancelRunCore cg adp1 vr1).world ∧
+                            (OGMR.cancelRunCore (OGMR.scaleCoreGraph lam cg) adp2
+                                  vr2).run =
+                              OGMR.scaleRunState lam
+                                (OGMR.cancelRunCore cg adp1 vr1).run) ∧
+                          (∀ (dTau : Rat),
+                              (OGMR.stepRunCore clex (OGMR.scaleCoreGraph lam cg) adp2 cfg
+                                      vr2 dTau).world =
+                                  (OGMR.stepRunCore clex cg adp1 cfg vr1 dTau).world ∧
+                                (OGMR.stepRunCore clex (OGMR.scaleCoreGraph lam cg) adp2
+                                      cfg vr2 dTau).run =
+                                  OGMR.scaleRunState lam
+                                    (OGMR.stepRunCore clex cg adp1 cfg vr1 dTau).run) ∧
+                            ∀ (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
+                              (OGMR.runStepsCore clex (OGMR.scaleCoreGraph lam cg) adp2
+                                      cfg vr2 schedule).world =
+                                  (OGMR.runStepsCore clex cg adp1 cfg vr1
+                                      schedule).world ∧
+                                (OGMR.runStepsCore clex (OGMR.scaleCoreGraph lam cg) adp2
+                                      cfg vr2 schedule).run =
+                                  OGMR.scaleRunState lam
+                                    (OGMR.runStepsCore clex cg adp1 cfg vr1 schedule).run
 ```
 
 </details>
@@ -606,7 +900,7 @@ theorem OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant :
 | **弹道载体、穿透与引爆** | 有限带宽飞行信道（`FLOW` 光环、`MATCH` 穿透、`REST` 引爆/自环） | 裸弹道、多目标穿透、最大射程与部分阈值引爆全量 100 精确守恒。 |
 | **休眠托管与无载荷唤醒** | 共享 LIF 池（$\Theta = 100$）→ 休眠 $B_{\text{eff}} = 0$ 托管 + 1-bit `Wake` | 等待期零轮询；成交（`100`）、取消退款 `(60, 40)`、筹款不足死态刷出（`60`）全验证。 |
 | **蓄能激光与步内跨阈** | `.lif`（$\Theta = 30, \gamma = 0.1$）→ `IntBuf(B = 10)` → `OUT`（`FIXED` vs `EXACT_SUBSTEP`） | 自动推导 `topologyBandwidth = 10`；`IN` 关闭后继续排空；跨空管零开关抖动（`opens = 1`）。 |
-| **压缩反馈回声环** | 动作 `REST` → 有限管道 → LIF（$\Theta = 5$）压缩反馈环 | 确定性回声序列 `[50, 5, ..., 5]`（`absorbed = 95`），Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）。 |
+| **压缩反馈回声环** | 分流路由器 `N_A`（$w = 1/2$ 至 `N_Pulse`，$w = 1/2, B = 20$ 至 LIF `N_B`（$\Theta = 10, \gamma = 0$）并回馈至 `N_A`） | 确定性回声序列 `[50, 5, ..., 5]`（`absorbed = 95`），Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）。 |
 | **可逆护盾、破碎与回滚** | 持续维持费（`10/s`）+ `REST` 破碎反噬 vs `Cancel` 回滚 | 自然耗尽 `DEPLETED`（`0` 反噬）、`Wake` 击碎（`30` 反噬）、`Cancel` 零级联干净回滚（`0` 反噬）。 |
 | **双源符合门与防刷漏出** | 双源（`spirit` + `lifespan`）→ 共享漏积分门（$\Theta = 90, \gamma = 0.5$） | 单源稳态 $I/\gamma < \Theta$ 永不误触发；错峰 $\Delta t = 0.5$ 触发（`90`），$\Delta t = 5$ 漏出归零。 |
 
@@ -740,11 +1034,11 @@ theorem OGMR.Examples.Ex4.ex4_charge_laser_keepalive_verified :
 
 ### 场景 5：压缩反馈回声环与死态刷出
 
-**拓扑与机制**：压缩反馈环将动作节点的 `REST` 出口经有限带宽内部管道回馈至带阈值累积器（$\Theta = 5$），由初始 `100` 魔力脉冲激发逐级衰减的回声序列。
+**拓扑与机制**：自动入口路由器 `N_In` 向压缩反馈分流节点 `N_A` 注入初始 `100` 魔力脉冲；`N_A` 将一半测度（$w = 1/2, B = +\infty$）送往脉冲动作节点 `N_Pulse`（`concept = pulse`），另一半（$w = 1/2, B = 20$）经有限带宽内部管道送入零漏率 LIF 累积器 `N_B`（$\Theta = 10, \gamma = 0$），再由 `N_B`（$w = 1, B = +\infty$）回馈至 `N_A`，激发逐级衰减的回声序列。
 
 **已验证性质**：
 - 确定性输出脉冲序列 `[50, 5, 5, 5, 5, 5, 5, 5, 5, 5]`（`absorbed = 95`）；
-- 当末次脉冲后剩余的次阈值存量（`5` 单位）既无法再触发又无活跃上游源时，Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）并干净终止（`FINISHED`）。
+- 末次发放后剩余的次阈值存量（`5` 单位，低于 $\Theta = 10$）既无法再触发又无活跃上游源，Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）并干净终止（`FINISHED`）。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.Examples.Ex5.ex5_echo_feedback_verified</code>)</summary>

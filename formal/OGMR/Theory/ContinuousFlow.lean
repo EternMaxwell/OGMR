@@ -78,12 +78,6 @@ theorem skorokhod_outflow_le_supply {Q0 : α} {Ain : CumulativeFlux α} {B : Ban
   rw [F.zero_add, h.conservation ht] at h1
   exact h1
 
-/-- For any initial buffer $Q_0 \ge 0$, any cumulative inflow trajectory $A_{\text{in}}$ (continuous or
-impulsive), and any capacity $B \in [0, +\infty]$, the Continuous Skorokhod Solution $(Q, \Phi)$ is
-**strictly unique** at every time $t \ge 0$. Moreover, increasing capacity $B_1 \le B_2$ never
-decreases cumulative outflow ($\Phi_1(t) \le \Phi_2(t)$) and never increases stored buffer
-($Q_2(t) \le Q_1(t)$). -/
-@[ogmr_spec theoryConduit 30 "Uniqueness and Capacity Monotonicity of Continuous Conduits"]
 theorem continuous_skorokhod_unique {Q0 : α} {Ain : CumulativeFlux α} {B : Bandwidth α}
     {Q1 Q2 : α → α} {Φ1 Φ2 : CumulativeFlux α}
     (h1 : IsSkorokhodSolution Q0 Ain B Q1 Φ1)
@@ -100,19 +94,28 @@ theorem continuous_skorokhod_unique {Q0 : α} {Ain : CumulativeFlux α} {B : Ban
     exact add_left_cancel hsum
   exact ⟨hphi, hq⟩
 
-theorem continuous_skorokhod_monotone_in_B {Q0 : α} {Ain : CumulativeFlux α} {b1 b2 : α}
+theorem continuous_skorokhod_monotone_in_B {Q0 : α} {Ain : CumulativeFlux α} {B1 B2 : Bandwidth α}
     {Q1 Q2 : α → α} {Φ1 Φ2 : CumulativeFlux α}
-    (hb : b1 ≼ b2)
-    (h1 : IsSkorokhodSolution Q0 Ain (.finite b1) Q1 Φ1)
-    (h2 : IsSkorokhodSolution Q0 Ain (.finite b2) Q2 Φ2) :
+    (hb : Bandwidth.le B1 B2)
+    (h1 : IsSkorokhodSolution Q0 Ain B1 Q1 Φ1)
+    (h2 : IsSkorokhodSolution Q0 Ain B2 Q2 Φ2) :
     ∀ {t : α}, 𝟘 ≼ t → Φ1.val t ≼ Φ2.val t ∧ Q2 t ≼ Q1 t := by
   intro t ht
-  have hrb1_in_2 : RateBounded Φ1 (.finite b2) := by
-    refine ⟨h1.rateBound.1, ?_⟩
-    intro s u hs hsu
-    have h1lip := h1.rateBound.2 hs hsu
-    have hmul := mul_le_mul_of_nonneg_right hb (sub_nonneg_of_le hsu)
-    exact F.le_trans h1lip hmul
+  have hrb1_in_2 : RateBounded Φ1 B2 := by
+    cases B1 with
+    | infinite =>
+      cases B2 with
+      | infinite => trivial
+      | finite _ => exact False.elim hb
+    | finite b1 =>
+      cases B2 with
+      | infinite => trivial
+      | finite b2 =>
+        refine ⟨h1.rateBound.1, ?_⟩
+        intro s u hs hsu
+        have h1lip := h1.rateBound.2 hs hsu
+        have hmul := mul_le_mul_of_nonneg_right hb (sub_nonneg_of_le hsu)
+        exact F.le_trans h1lip hmul
   have hphi : Φ1.val t ≼ Φ2.val t := h2.maximal Φ1 hrb1_in_2 (fun hs => skorokhod_outflow_le_supply h1 hs) ht
   have hq : Q2 t ≼ Q1 t := by
     have hsub1 : Q1 t = (Q0 ⊞ Ain.val t) ⊟ Φ1.val t := by
@@ -124,6 +127,26 @@ theorem continuous_skorokhod_monotone_in_B {Q0 : α} {Ain : CumulativeFlux α} {
     rw [hsub1, hsub2]
     exact sub_le_sub_left (Q0 ⊞ Ain.val t) hphi
   exact ⟨hphi, hq⟩
+
+/-- For any initial buffer $Q_0 \ge 0$, any cumulative inflow trajectory $A_{\text{in}}$ (continuous or
+impulsive), and any capacity $B \in [0, +\infty]$:
+
+1. **Strict Uniqueness**: any two Continuous Skorokhod Solutions $(Q_1, \Phi_1)$ and $(Q_2, \Phi_2)$
+   for the same $(Q_0, A_{\text{in}}, B)$ agree identically at every $t \ge 0$;
+2. **Capacity Monotonicity**: for all $B_1 \le B_2$ in $[0, +\infty]$ (both finite-to-finite and
+   finite-to-infinite), increasing capacity never decreases cumulative outflow ($\Phi_1(t) \le \Phi_2(t)$)
+   and never increases stored buffer ($Q_2(t) \le Q_1(t)$). -/
+@[ogmr_spec theoryConduit 30 "Uniqueness and Capacity Monotonicity of Continuous Conduits"]
+theorem continuous_skorokhod_unique_and_monotone (Q0 : α) (Ain : CumulativeFlux α) :
+    (∀ (B : Bandwidth α) (Q1 Q2 : α → α) (Φ1 Φ2 : CumulativeFlux α),
+      IsSkorokhodSolution Q0 Ain B Q1 Φ1 → IsSkorokhodSolution Q0 Ain B Q2 Φ2 →
+      ∀ {t : α}, 𝟘 ≼ t → Φ1.val t = Φ2.val t ∧ Q1 t = Q2 t) ∧
+    (∀ (B1 B2 : Bandwidth α) (Q1 Q2 : α → α) (Φ1 Φ2 : CumulativeFlux α),
+      Bandwidth.le B1 B2 →
+      IsSkorokhodSolution Q0 Ain B1 Q1 Φ1 → IsSkorokhodSolution Q0 Ain B2 Q2 Φ2 →
+      ∀ {t : α}, 𝟘 ≼ t → Φ1.val t ≼ Φ2.val t ∧ Q2 t ≼ Q1 t) :=
+  ⟨fun _ _ _ _ _ h1 h2 _ ht => continuous_skorokhod_unique h1 h2 ht,
+   fun _ _ _ _ _ _ hb h1 h2 _ ht => continuous_skorokhod_monotone_in_B hb h1 h2 ht⟩
 
 /-- Infinite-capacity transport ($B = +\infty$) admits the unique continuous Skorokhod solution
 $\Phi(t) = Q_0 + A_{\text{in}}(t)$ and $Q(t) = 0$ for all $t \ge 0$ (instantaneous zero-buffer transport). -/
@@ -184,10 +207,7 @@ theorem continuous_skorokhod_const_inflow_closed_form (Q0 I b : α)
           subst hs0
           rw [mul_zero, mul_zero, add_zero] at hs_le
           have hQ0_0 : Q0 = 𝟘 := F.le_antisymm hs_le hQ0
-          have hneg0 : ⊝(𝟘 : α) = 𝟘 := by
-            have := F.add_neg_cancel (𝟘 : α)
-            rwa [F.zero_add] at this
-          rw [hQ0_0, mul_zero, add_zero, F.sub_eq_add_neg _ 𝟘, F.sub_eq_add_neg t 𝟘, hneg0, add_zero, add_zero]
+          rw [hQ0_0, mul_zero, add_zero, sub_zero, sub_zero]
           exact fmin_le_right (𝟘 ⊞ (I ⊠ t)) (b ⊠ t)
         | isFalse hs_ne =>
           have hs_pos : 𝟘 ≺ s := ⟨hs, fun h => hs_ne h.symm⟩
@@ -199,20 +219,7 @@ theorem continuous_skorokhod_const_inflow_closed_form (Q0 I b : α)
           have hle1 : fmin (Q0 ⊞ (I ⊠ t)) (b ⊠ t) ⊟ (Q0 ⊞ (I ⊠ s)) ≼
                       (Q0 ⊞ (I ⊠ t)) ⊟ (Q0 ⊞ (I ⊠ s)) :=
             sub_le_sub_right _ (fmin_le_left _ _)
-          have hdiff : (Q0 ⊞ (I ⊠ t)) ⊟ (Q0 ⊞ (I ⊠ s)) = I ⊠ (t ⊟ s) := by
-            rw [mul_sub]
-            have h : ((Q0 ⊞ (I ⊠ t)) ⊟ (Q0 ⊞ (I ⊠ s))) ⊞ (Q0 ⊞ (I ⊠ s)) =
-                     ((I ⊠ t) ⊟ (I ⊠ s)) ⊞ (Q0 ⊞ (I ⊠ s)) := by
-              rw [sub_add_cancel]
-              symm
-              calc ((I ⊠ t) ⊟ (I ⊠ s)) ⊞ (Q0 ⊞ (I ⊠ s))
-                  = ((I ⊠ t) ⊟ (I ⊠ s)) ⊞ ((I ⊠ s) ⊞ Q0) := by rw [F.add_comm Q0]
-                _ = (((I ⊠ t) ⊟ (I ⊠ s)) ⊞ (I ⊠ s)) ⊞ Q0 := (F.add_assoc _ _ _).symm
-                _ = (I ⊠ t) ⊞ Q0 := by rw [sub_add_cancel]
-                _ = Q0 ⊞ (I ⊠ t) := F.add_comm _ _
-            rw [F.add_comm _ (Q0 ⊞ (I ⊠ s)), F.add_comm ((I ⊠ t) ⊟ (I ⊠ s))] at h
-            exact add_left_cancel h
-          rw [hdiff] at hle1
+          rw [add_sub_add_left, ← mul_sub] at hle1
           exact F.le_trans hle1 (mul_le_mul_of_nonneg_right hI_le_b (sub_nonneg_of_le hst))
       | inr hs_ge =>
         -- Saturated regime at s: b*s ≤ Q0 + I*s
@@ -224,11 +231,7 @@ theorem continuous_skorokhod_const_inflow_closed_form (Q0 I b : α)
     have h1 : Ψ.val t ≼ Q0 ⊞ (I ⊠ t) := hle ht
     have h2 : Ψ.val t ≼ b ⊠ t := by
       have hlip := hrb.2 (F.le_refl 𝟘) ht
-      rw [hrb.1] at hlip
-      have hneg0 : ⊝(𝟘 : α) = 𝟘 := by
-        have := F.add_neg_cancel (𝟘 : α)
-        rwa [F.zero_add] at this
-      rw [F.sub_eq_add_neg (Ψ.val t) 𝟘, F.sub_eq_add_neg t 𝟘, hneg0, add_zero, add_zero] at hlip
+      rw [hrb.1, sub_zero, sub_zero] at hlip
       exact hlip
     exact le_fmin h1 h2
 
@@ -324,22 +327,145 @@ theorem continuous_lif_properties [E : ExpSemigroup α]
     rw [← add_mul, F.add_comm d, sub_add_cancel, F.one_mul]
   rwa [hsum] at h3
 
-/-- Whenever continuous LIF accumulation crosses threshold $\Theta$ at first-passage time
-$\tau_0 \in [0, \tau_0 + \delta]$, splitting the continuous evolution at $\tau_0$ and emitting the
-instantaneous quantum $\Theta$ conserves total measure identically across both sub-intervals:
+theorem contLifState_nonneg [E : ExpSemigroup α] (gamma I A0 t : α)
+    (hgamma : 𝟘 ≺ gamma) (hI : 𝟘 ≼ I) (hA0 : 𝟘 ≼ A0) (ht : 𝟘 ≼ t) :
+    𝟘 ≼ contLifState gamma I A0 t := by
+  unfold contLifState
+  have hgt : 𝟘 ≼ gamma ⊠ t := F.mul_nonneg hgamma.1 ht
+  have h1 : 𝟘 ≼ E.decay (gamma ⊠ t) ⊠ A0 := F.mul_nonneg (E.decay_pos _ hgt).1 hA0
+  have h2 : 𝟘 ≼ ((𝟙 ⊟ E.decay (gamma ⊠ t)) ⊘ gamma) ⊠ I :=
+    F.mul_nonneg (div_nonneg (sub_nonneg_of_le (decay_le_one hgt)) hgamma) hI
+  have h := add_le_add h1 h2
+  rwa [F.zero_add] at h
 
-$$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$ -/
-@[ogmr_spec theoryLif 30 "Continuous LIF First-Passage Threshold Split"]
+theorem contLifLeak_nonneg [E : ExpSemigroup α] (gamma I A0 t : α)
+    (hgamma : 𝟘 ≺ gamma) (hI : 𝟘 ≼ I) (hA0 : 𝟘 ≼ A0) (ht : 𝟘 ≼ t) :
+    𝟘 ≼ contLifLeak gamma I A0 t := by
+  unfold contLifLeak contLifState
+  have hgt : 𝟘 ≼ gamma ⊠ t := F.mul_nonneg hgamma.1 ht
+  have hg0 : gamma ≠ 𝟘 := fun h => hgamma.2 h.symm
+  have h1 : E.decay (gamma ⊠ t) ⊠ A0 ≼ A0 := by
+    have := mul_le_mul_of_nonneg_right (decay_le_one hgt) hA0
+    rwa [F.one_mul] at this
+  have h2 : ((𝟙 ⊟ E.decay (gamma ⊠ t)) ⊘ gamma) ⊠ I ≼ I ⊠ t := by
+    have hdec : 𝟙 ⊟ E.decay (gamma ⊠ t) ≼ gamma ⊠ t := by
+      have hlow := one_sub_le_decay hgt
+      have hsub := sub_le_sub_left (𝟙 : α) hlow
+      have hsimp : (𝟙 : α) ⊟ (𝟙 ⊟ (gamma ⊠ t)) = gamma ⊠ t := by
+        have ha : ((𝟙 : α) ⊟ (𝟙 ⊟ (gamma ⊠ t))) ⊞ (𝟙 ⊟ (gamma ⊠ t)) =
+                  (gamma ⊠ t) ⊞ (𝟙 ⊟ (gamma ⊠ t)) := by
+          rw [sub_add_cancel, F.add_comm (gamma ⊠ t), sub_add_cancel]
+        rw [F.add_comm _ (𝟙 ⊟ (gamma ⊠ t)), F.add_comm (gamma ⊠ t)] at ha
+        exact add_left_cancel ha
+      rwa [hsimp] at hsub
+    have hdiv : (𝟙 ⊟ E.decay (gamma ⊠ t)) ⊘ gamma ≼ t := by
+      have h' := div_le_div_of_nonneg_right hdec hgamma
+      have hrhs : (gamma ⊠ t) ⊘ gamma = t := by rw [F.mul_comm gamma t, mul_div_cancel t gamma hg0]
+      rwa [hrhs] at h'
+    have hmul := mul_le_mul_of_nonneg_right hdiv hI
+    rwa [F.mul_comm t I] at hmul
+  exact sub_nonneg_of_le (add_le_add h1 h2)
+
+theorem contLifState_strictMono_of_lt_steady [E : ExpSemigroup α] (gamma I A0 t1 t2 : α)
+    (hgamma : 𝟘 ≺ gamma) (hA0 : A0 ≺ I ⊘ gamma) (ht1 : 𝟘 ≼ t1) (ht12 : t1 ≺ t2) :
+    contLifState gamma I A0 t1 ≺ contLifState gamma I A0 t2 := by
+  have hgt1 : 𝟘 ≼ gamma ⊠ t1 := F.mul_nonneg hgamma.1 ht1
+  have hgt12 : gamma ⊠ t1 ≺ gamma ⊠ t2 := mul_lt_mul_of_pos_left ht12 hgamma
+  have hd_lt : E.decay (gamma ⊠ t2) ≺ E.decay (gamma ⊠ t1) := decay_strictAnti hgt1 hgt12
+  have hrew : ∀ t : α, contLifState gamma I A0 t = (I ⊘ gamma) ⊟ (E.decay (gamma ⊠ t) ⊠ ((I ⊘ gamma) ⊟ A0)) := by
+    intro t
+    unfold contLifState
+    have hterm : ((𝟙 ⊟ E.decay (gamma ⊠ t)) ⊘ gamma) ⊠ I = (𝟙 ⊟ E.decay (gamma ⊠ t)) ⊠ (I ⊘ gamma) := by
+      unfold fdiv
+      rw [F.mul_assoc, F.mul_comm (LinearOrderedField.inv gamma) I, ← F.mul_assoc, F.mul_assoc]
+    rw [hterm, sub_mul, F.one_mul, mul_sub]
+    have ha : ((E.decay (gamma ⊠ t) ⊠ A0) ⊞ ((I ⊘ gamma) ⊟ (E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma)))) ⊞
+              ((E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma)) ⊟ (E.decay (gamma ⊠ t) ⊠ A0)) =
+              ((I ⊘ gamma) ⊟ ((E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma)) ⊟ (E.decay (gamma ⊠ t) ⊠ A0))) ⊞
+              ((E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma)) ⊟ (E.decay (gamma ⊠ t) ⊠ A0)) := by
+      rw [sub_add_cancel]
+      calc ((E.decay (gamma ⊠ t) ⊠ A0) ⊞ ((I ⊘ gamma) ⊟ (E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma)))) ⊞
+             ((E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma)) ⊟ (E.decay (gamma ⊠ t) ⊠ A0))
+          = ((I ⊘ gamma) ⊟ (E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma))) ⊞
+              ((E.decay (gamma ⊠ t) ⊠ A0) ⊞ ((E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma)) ⊟ (E.decay (gamma ⊠ t) ⊠ A0))) := by
+              rw [F.add_comm (E.decay (gamma ⊠ t) ⊠ A0) ((I ⊘ gamma) ⊟ _), F.add_assoc]
+        _ = ((I ⊘ gamma) ⊟ (E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma))) ⊞ (E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma)) := by
+              rw [F.add_comm (E.decay (gamma ⊠ t) ⊠ A0), sub_add_cancel]
+        _ = I ⊘ gamma := sub_add_cancel _ _
+    rw [F.add_comm _ ((E.decay (gamma ⊠ t) ⊠ (I ⊘ gamma)) ⊟ (E.decay (gamma ⊠ t) ⊠ A0)),
+        F.add_comm ((I ⊘ gamma) ⊟ _)] at ha
+    exact add_left_cancel ha
+  rw [hrew t1, hrew t2]
+  have hmul : E.decay (gamma ⊠ t2) ⊠ ((I ⊘ gamma) ⊟ A0) ≺ E.decay (gamma ⊠ t1) ⊠ ((I ⊘ gamma) ⊟ A0) :=
+    mul_lt_mul_of_pos_right hd_lt (sub_pos_of_lt hA0)
+  refine ⟨sub_le_sub_left (I ⊘ gamma) hmul.1, ?_⟩
+  intro heq
+  have h1 := congrArg (fun x => (I ⊘ gamma) ⊟ x) heq
+  have hinv : ∀ a b : α, a ⊟ (a ⊟ b) = b := fun a b => by
+    have h0 : (a ⊟ (a ⊟ b)) ⊞ (a ⊟ b) = b ⊞ (a ⊟ b) := by
+      rw [sub_add_cancel, F.add_comm b, sub_add_cancel]
+    rw [F.add_comm _ (a ⊟ b), F.add_comm b (a ⊟ b)] at h0
+    exact add_left_cancel h0
+  rw [hinv, hinv] at h1
+  exact hmul.2 h1.symm
+
+/-- Whenever continuous LIF accumulation crosses threshold $\Theta$ at first-passage time
+$\tau_0 \ge 0$ (with $\gamma > 0$, $I \ge 0$, $A_0 \ge 0$):
+
+1. **Exact Threshold-Split Conservation**: splitting the continuous evolution at $\tau_0$ and emitting
+   quantum $\Theta$ conserves total measure identically across $[0, \tau_0]$ and $[\tau_0, \tau_0 + \delta]$:
+   $$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$
+2. **Leakage Non-Negativity & Analytical Lower Bound**: cumulative leak satisfies $L_{\text{LIF}}(\tau_0) \ge 0$,
+   so for any $I > 0$ the crossing time strictly obeys $\frac{\Theta - A_0}{I} \le \tau_0$;
+3. **Strict First-Passage Uniqueness**: whenever $A_0 < I / \gamma$, $A_{\text{LIF}}(t)$ is strictly
+   increasing in $t \ge 0$, so any two crossing times $\tau_1, \tau_2 \ge 0$ with
+   $A_{\text{LIF}}(\tau_1) = \Theta = A_{\text{LIF}}(\tau_2)$ satisfy $\tau_1 = \tau_2$. -/
+@[ogmr_spec theoryLif 30 "Continuous LIF First-Passage Uniqueness, Lower Bound, and Threshold Split"]
 theorem continuous_lif_threshold_split [E : ExpSemigroup α]
     (gamma I A0 Theta tau0 delta : α)
     (hcross : contLifState gamma I A0 tau0 = Theta) :
     let leak1 := contLifLeak gamma I A0 tau0
     let Aend  := contLifState gamma I 𝟘 delta
     let leak2 := contLifLeak gamma I 𝟘 delta
-    ((leak1 ⊞ Theta) ⊞ leak2) ⊞ Aend = A0 ⊞ (I ⊠ (tau0 ⊞ delta)) := by
-  dsimp only [contLifLeak]
-  rw [hcross, F.zero_add, F.add_assoc ((A0 ⊞ (I ⊠ tau0)) ⊟ Theta ⊞ Theta), sub_add_cancel,
-      sub_add_cancel, F.mul_add, F.add_assoc]
+    (((leak1 ⊞ Theta) ⊞ leak2) ⊞ Aend = A0 ⊞ (I ⊠ (tau0 ⊞ delta))) ∧
+    (𝟘 ≺ gamma → 𝟘 ≼ I → 𝟘 ≼ A0 → 𝟘 ≼ tau0 →
+      𝟘 ≼ leak1 ∧ (𝟘 ≺ I → (Theta ⊟ A0) ⊘ I ≼ tau0)) ∧
+    (𝟘 ≺ gamma → A0 ≺ I ⊘ gamma →
+      ∀ tau1 tau2 : α, 𝟘 ≼ tau1 → 𝟘 ≼ tau2 →
+      contLifState gamma I A0 tau1 = Theta → contLifState gamma I A0 tau2 = Theta → tau1 = tau2) := by
+  refine ⟨?_, ?_, ?_⟩
+  · dsimp only [contLifLeak]
+    rw [hcross, F.zero_add, F.add_assoc ((A0 ⊞ (I ⊠ tau0)) ⊟ Theta ⊞ Theta), sub_add_cancel,
+        sub_add_cancel, F.mul_add, F.add_assoc]
+  · intro hgamma hI hA0 htau0
+    have hleak : 𝟘 ≼ contLifLeak gamma I A0 tau0 := contLifLeak_nonneg gamma I A0 tau0 hgamma hI hA0 htau0
+    refine ⟨hleak, ?_⟩
+    intro hIpos
+    have hle : Theta ≼ A0 ⊞ (I ⊠ tau0) := by
+      have h := le_of_sub_nonneg hleak
+      rwa [hcross] at h
+    have hsub : Theta ⊟ A0 ≼ I ⊠ tau0 := by
+      have h := sub_le_sub_right A0 hle
+      rwa [F.add_comm A0 (I ⊠ tau0), add_sub_cancel] at h
+    have hdiv := div_le_div_of_nonneg_right hsub hIpos
+    have hI0 : I ≠ 𝟘 := fun h => hIpos.2 h.symm
+    rwa [F.mul_comm I tau0, mul_div_cancel tau0 I hI0] at hdiv
+  · intro hgamma hA0 tau1 tau2 ht1 ht2 h1 h2
+    cases F.le_total tau1 tau2 with
+    | inl h12 =>
+      cases LinearOrderedField.decEq tau1 tau2 with
+      | isTrue heq => exact heq
+      | isFalse hne =>
+        have hlt := contLifState_strictMono_of_lt_steady gamma I A0 tau1 tau2 hgamma hA0 ht1 ⟨h12, hne⟩
+        rw [h1, h2] at hlt
+        exact False.elim (lt_irrefl Theta hlt)
+    | inr h21 =>
+      cases LinearOrderedField.decEq tau2 tau1 with
+      | isTrue heq => exact heq.symm
+      | isFalse hne =>
+        have hlt := contLifState_strictMono_of_lt_steady gamma I A0 tau2 tau1 hgamma hA0 ht2 ⟨h21, hne⟩
+        rw [h1, h2] at hlt
+        exact False.elim (lt_irrefl Theta hlt)
 
 /-! ## 3. Continuous Open-System Global Conservation & Thermodynamic Lyapunov Law -/
 

@@ -134,8 +134,10 @@ inductive DiagnosticCode where
   deriving DecidableEq, Repr
 
 structure Diagnostic where
-  code    : DiagnosticCode
-  channel : Option ChannelHandle := none -- none = NULL (e.g. ACTIVATION_LIMIT_HIT)
+  code     : DiagnosticCode
+  channel  : Option ChannelHandle := none -- none = NULL (e.g. ACTIVATION_LIMIT_HIT)
+  reported : Rat := 0
+  clamped  : Rat := 0
   deriving DecidableEq, Repr
 
 /-- C11 default `mergeLoci == NULL` fallback: selects the locus with maximum weight
@@ -151,11 +153,6 @@ theorem maxWeightLocus_mem_and_max {Locus : Type} (fallback : Locus)
     ∃ wBest, (maxWeightLocus fallback (p0 :: ps), wBest) ∈ (p0 :: ps) ∧
       ∀ p ∈ (p0 :: ps), p.2 ≤ wBest := by
   unfold maxWeightLocus
-  have hgen : ∀ (xs : List (Locus × Rat)) (best : Locus × Rat),
-      best ∈ (p0 :: ps) →
-      (∀ q ∈ (p0 :: ps), q ∈ xs ∨ q.2 ≤ best.2) →
-      -- Even simpler direct invariant on `seen`!
-      True := fun _ _ _ _ => trivial
   have hfold : ∀ (xs : List (Locus × Rat)) (seen : List (Locus × Rat)) (best : Locus × Rat),
       best ∈ seen →
       (∀ q ∈ seen, q.2 ≤ best.2) →
@@ -242,10 +239,6 @@ def ScaleInvariantMergeLoci {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC 
   ∀ (w : W) (lam : Rat), (0 : Rat) < lam → ∀ (xs : List (Locus × Rat)),
     adp.mergeLoci w (xs.map (fun p => (p.1, lam * p.2))) = adp.mergeLoci w xs
 
-private def scaleBwAdapter (lam : Rat) : Bandwidth Rat → Bandwidth Rat
-  | .infinite => .infinite
-  | .finite b => .finite (lam * b)
-
 /-- Concepts that do not bind a specific measure (`measure = none`) may be instantiated on nodes
 carrying arbitrary user-defined measures and units. To preserve physical consistency across unit
 rescalings ($m \mapsto \lambda m$, $\lambda > 0$), any Adapter implementing an unbound concept MUST
@@ -261,12 +254,12 @@ def DimensionallySoundUnbound {nM nC : Nat} {W Locus : Type}
   ∀ (c : Fin nC), concepts c = none → ∀ (lam : Rat), (0 : Rat) < lam →
     (∀ (w : W) (info : ChannelOpenInfo nM nC Locus), info.conceptId = some c →
       let (w1, r1) := adp.openChannel w info
-      let (w2, r2) := adp.openChannel w { info with topologyBandwidth := scaleBwAdapter lam info.topologyBandwidth }
-      w2 = w1 ∧ r2.effectiveB = scaleBwAdapter lam r1.effectiveB ∧
+      let (w2, r2) := adp.openChannel w { info with topologyBandwidth := info.topologyBandwidth.scale lam }
+      w2 = w1 ∧ r2.effectiveB = r1.effectiveB.scale lam ∧
       r2.newLocus = r1.newLocus ∧ r2.shouldClose = r1.shouldClose) ∧
     (∀ (w : W) (info : ChannelStepInfo nM nC Locus), info.conceptId = some c →
       let (w1, r1) := adp.stepChannel w info
-      let (w2, r2) := adp.stepChannel w { info with budget := scaleBwAdapter lam info.budget }
+      let (w2, r2) := adp.stepChannel w { info with budget := info.budget.scale lam }
       w2 = w1 ∧ r2.amount = lam * r1.amount ∧
       r2.newLocus = r1.newLocus ∧
       r2.matchList.map (fun m => (m.hitLocus, m.gain)) = r1.matchList.map (fun m => (m.hitLocus, m.gain)) ∧
