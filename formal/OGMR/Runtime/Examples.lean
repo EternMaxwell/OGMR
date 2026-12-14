@@ -4,8 +4,8 @@ import OGMR.Theory.Lexicon
 import OGMR.Runtime.Ledger
 import OGMR.Runtime.Graph
 import OGMR.Runtime.Adapter
-import OGMR.Runtime.Engine
-import OGMR.Interface.Authoring
+import OGMR.Runtime.Engine.Step
+import OGMR.Runtime.Engine.Theorems
 import OGMR.Spec.Attr
 
 /-!
@@ -144,15 +144,17 @@ def runDiscrete (sensorB : Bandwidth Rat) :=
 conversion `fire → mana → ice` (via APSP) feeds a `mana` entry into a world sensor node whose
 `FLOW`, `MATCH`, and `REST` exits drive shock, fire-heat, and ice-nova downstream actions.
 
-**Verified Properties**:
+**Illustrative Outcomes**:
 - Discrete execution at $B = +\infty$ produces **identically equal** world effects (`shock = 56`,
   `heat = 14`, `nova = 3`, `unhandled = (21/2 mana, 3 fire, 1 ice)`) and `held = 0` as large
-  finite bandwidth $B = 10^6$;
-- Continuous execution ($B_{\text{in}} = 10$) maintains single persistent channels across ticks
-  without close/reopen churn;
-- Throttled continuous execution ($B_{\text{sensor}} = 4 < I = 10$) yields identical world state
-  and `held = 6` across $1\times 1.0$, $2\times 0.5$, $4\times 0.25$, and interleaved $\Delta\tau = 0$ schedules. -/
-@[ogmr_spec runtimeScenarios 10 "Scenario 1: Multi-Measure Conversion Diamond and Throttled Sensor"]
+  finite bandwidth $B = 10^6$ (representative theorem below);
+- Companion theorem `Ex1.ex1_continuous_2a1_verified`: continuous execution ($B_{\text{in}} = 10$)
+  maintains single persistent channels across ticks without close/reopen churn;
+- Companion theorems `Ex1.ex1_throttled_sensor_p1_substep_invariant` and
+  `Ex1.ex1_dt_zero_preserves_continuous_channels`: throttled continuous execution
+  ($B_{\text{sensor}} = 4 < I = 10$) yields identical world state and `held = 6` across
+  $1\times 1.0$, $2\times 0.5$, $4\times 0.25$, and interleaved $\Delta\tau = 0$ schedules. -/
+@[ogmr_example runtimeScenarios 10 ex1 "Scenario 1: Multi-Measure Conversion Diamond and Throttled Sensor"]
 theorem ex1_inf_equals_bigB_and_exact :
     let resInf := runDiscrete .infinite
     let resBig := runDiscrete (.finite 1000000)
@@ -422,14 +424,16 @@ def run2B_pierce :=
 flight channel (`propel`) whose `FLOW` exit powers a continuous healing aura, `MATCH` exit routes
 impact energy to pierced enemies, and `REST` exit triggers residual detonation or self-loop continuation.
 
-**Verified Properties**:
-- **Bare projectile**: consumes `9` for propulsion, emits `4` sparks via persistent `OUT(NONE)`, and
-  releases `87` on wall impact (`9 + 4 + 87 = 100`, `status = FINISHED`);
-- **Multi-target pierce (explicit chain & 1-node self-loop)**: sustains `heal = 8`, `propel = 12`,
-  deals `36` to Enemy 1 and `44` to Enemy 2 (`8 + 12 + 36 + 44 = 100`);
-- **Max-range & partial threshold detonation**: respects the sealed-buffer law while in flight and
+**Illustrative Outcomes**:
+- **Multi-target pierce** (representative theorem below, plus companion `Ex2.ex2c_selfloop_piercing_verified`
+  for the 1-node self-loop): sustains `heal = 8`, `propel = 12`, deals `36` to Enemy 1 and `44` to
+  Enemy 2 (`8 + 12 + 36 + 44 = 100`);
+- **Bare projectile** (companion `Ex2.ex2a_bare_fireball_verified`): consumes `9` for propulsion,
+  emits `4` sparks via persistent `OUT(NONE)`, and releases `87` on wall impact (`9 + 4 + 87 = 100`, `status = FINISHED`);
+- **Max-range & partial threshold detonation** (companions `Ex2.ex2b_maxrange_verified`,
+  `Ex2.ex2b_partial_threshold_verified`): respects the sealed-buffer law while in flight and
   releases the full unspent pool cleanly upon channel close. -/
-@[ogmr_spec runtimeScenarios 20 "Scenario 2: Ballistic Projectile Carrier, Multi-Target Pierce, and Detonation"]
+@[ogmr_example runtimeScenarios 20 ex2 "Scenario 2: Ballistic Projectile Carrier, Multi-Target Pierce, and Detonation"]
 theorem ex2b_piercing_verified :
     let res := run2B_pierce
     res.run.status = .finished ∧
@@ -629,12 +633,12 @@ escrow pool ($\Theta = 100$) feeding an `escrow` action node with effective band
 (dormant hold). Because $B_{\text{eff}} = 0$, the channel executes **zero** `stepChannel` ticks while
 waiting and wakes strictly via a payload-free `Wake` signal.
 
-**Verified Properties**:
+**Illustrative Outcomes**:
 - Merged loci carry both depositors' weights in a single `mergeLoci` call (`mergeCalls = 1`, `escrowStepCalls = 0` while waiting);
 - **Deal settled**: waking and matching transfers all `100` to Recipient C (`status = FINISHED`);
 - **Cancelled deal**: waking and closing returns `(60, 40)` proportionally to Depositors A and B;
 - **Underfunded failure**: closing entries below $\Theta$ flushes the unreachable `60` dead-state balance back to Depositor A. -/
-@[ogmr_spec runtimeScenarios 30 "Scenario 3: Dormant Escrow ($B_{\\text{eff}} = 0$) and Payload-Free Channel Wake"]
+@[ogmr_example runtimeScenarios 30 ex3 "Scenario 3: Dormant Escrow ($B_{\\text{eff}} = 0$) and Payload-Free Channel Wake"]
 theorem ex3_all_three_scenarios_verified :
     runFunded.world.mergeCalls = 1 ∧
     runFunded.world.escrowStepCalls = 0 ∧
@@ -715,15 +719,15 @@ def runEx4_t7 :=
 connected via a finite-bandwidth internal pipe $B = 10$ to `N_Laser`) demonstrates automatic
 boundary deduction, transitive `topologyBandwidth`, stream persistence, and intra-step timing.
 
-**Verified Properties**:
+**Illustrative Outcomes**:
 - Core derives `topologyBandwidth = 10` for both entry `IN` and `N_Laser`, while the Adapter
-  authoritatively sets $B_{\text{in}} = 15$;
+  authoritatively sets $B_{\text{in}} = 15$ (representative theorem below);
 - Silencing the caster at Tick 4 closes `IN` while keeping the Run `ACTIVE` until the internal pipe
   fully drains all `30` units (`laserOpens = 1`, zero channel thrash across empty/refill boundaries);
-- In `EXACT_SUBSTEP` mode, intra-step threshold crossing at $\tau_0 \in (0, 1)$ propagates exact
-  `remDt = 1 - τ₀` downstream (`0 < emitted < 10`), contrasting with `FIXED` mode (`emitted = 10`),
-  while preserving exact ledger balance. -/
-@[ogmr_spec runtimeScenarios 40 "Scenario 4: Charge-and-Beam LIF Laser (FIXED vs EXACT_SUBSTEP)"]
+- Companion theorem `Ex4.ex4_n2_substep_fires_early_and_conserves`: in `EXACT_SUBSTEP` mode,
+  intra-step threshold crossing at $\tau_0 \in (0, 1)$ propagates exact `remDt = 1 - τ₀` downstream
+  (`0 < emitted < 10`), contrasting with `FIXED` mode (`emitted = 10`), while preserving exact ledger balance. -/
+@[ogmr_example runtimeScenarios 40 ex4 "Scenario 4: Charge-and-Beam LIF Laser (FIXED vs EXACT_SUBSTEP)"]
 theorem ex4_charge_laser_keepalive_verified :
     runEx4_t7.world.seenInTopoB = some (.finite 10) ∧
     runEx4_t7.world.seenLaserTopoB = some (.finite 10) ∧
@@ -841,12 +845,12 @@ def runEx5 :=
 LIF accumulator (`N_B`, $\Theta = 10, \gamma = 0$) that feeds back (`w = 1, B = +∞`) to `N_A`,
 producing a decaying train of echoes from an initial `100` mana pulse.
 
-**Verified Properties**:
+**Illustrative Outcomes**:
 - Emits deterministic pulses `[50, 5, 5, 5, 5, 5, 5, 5, 5, 5]` (`absorbed = 95`);
 - Once the remaining sub-threshold energy (`5` units, below $\Theta = 10$ after the final firing)
   can no longer fire and no upstream source remains live, Stage 3 flushes the dead-state remainder
   (`unhandled = 5`, `held = 0`) and terminates cleanly (`status = FINISHED`). -/
-@[ogmr_spec runtimeScenarios 50 "Scenario 5: Contractive Feedback Echo Loop and Dead-State Flush"]
+@[ogmr_example runtimeScenarios 50 ex5 "Scenario 5: Contractive Feedback Echo Loop and Dead-State Flush"]
 theorem ex5_echo_feedback_verified :
     runEx5.run.status = .finished ∧
     runEx5.world.pulses = [50, 5, 5, 5, 5, 5, 5, 5, 5, 5] ∧
@@ -948,7 +952,7 @@ def runEx6_cancelled :=
 /-- **Topology & Mechanics**: A reversible magical barrier (`shield`) consumes continuous upkeep
 (`10/s`) from a `50` mana pool while active, with a `REST` exit connected to a recoil shock node.
 
-**Verified Properties**:
+**Illustrative Outcomes**:
 - **Natural expiry**: pays `50` total upkeep, closes with `DEPLETED`, reverts `shieldActive = false`,
   and deals `0` recoil damage;
 - **External shatter via `Wake`**: waking at $t = 2$ (both at $\Delta\tau = 0$ and
@@ -956,7 +960,7 @@ def runEx6_cancelled :=
   routes the sealed `30` remainder into `bossRecoilDmg = 30`;
 - **Explicit `Cancel`**: immediately closes with `CANCELLED`, reverts `shieldActive = false`,
   and triggers `0` recoil (zero `stepChannel` calls, zero downstream cascades). -/
-@[ogmr_spec runtimeScenarios 60 "Scenario 6: Reversible Upkeep Shield, Shatter Recoil, and Cancellation Rollback"]
+@[ogmr_example runtimeScenarios 60 ex6 "Scenario 6: Reversible Upkeep Shield, Shatter Recoil, and Cancellation Rollback"]
 theorem ex6_reversible_modulation_verified :
     runEx6_t2.world.shieldActive = true ∧
     runEx6_t2.world.upkeepPaid = 20 ∧
@@ -1158,13 +1162,14 @@ def runStaggerOutsideWindow :=
 /-- **Topology & Mechanics**: Two distinct measure sources (`spirit` and `lifespan`) convert into a
 shared leaky coincidence gate ($\Theta = 90, \gamma = 0.5$) feeding a `summon` action node.
 
-**Verified Properties**:
-- **Anti-spam resistance**: feeding only `spirit` repeatedly cannot reach $\Theta$ because its
-  steady-state limit $I / \gamma$ remains strictly below $\Theta$ (`summonCount = 0`);
-- **Dual-stream coincidence window**: staggered arrival within the temporal window ($\Delta t = 0.5\text{ s}$)
+**Illustrative Outcomes**:
+- **Dual-stream coincidence window** (representative theorem below): staggered arrival within the temporal window ($\Delta t = 0.5\text{ s}$)
   crosses $\Theta$ and fires `summon` (`energy = 90`, merged provenance `["spirit", "lifespan"]`),
-  whereas arrival outside the window ($\Delta t = 5\text{ s}$) leaks below threshold (`summonCount = 0`). -/
-@[ogmr_spec runtimeScenarios 70 "Scenario 7: Coincidence Gate, Anti-Spam Leak, and Dual-Stream Activation"]
+  whereas arrival outside the window ($\Delta t = 5\text{ s}$) leaks below threshold (`summonCount = 0`);
+- **Anti-spam resistance** (companions `Ex7.ex7_coincidence_join_verified`, `Ex7.ex7_single_source_cheat_impossible`):
+  feeding only `spirit` repeatedly cannot reach $\Theta$ because its steady-state limit $I / \gamma$
+  remains strictly below $\Theta$ (`summonCount = 0`). -/
+@[ogmr_example runtimeScenarios 70 ex7 "Scenario 7: Coincidence Gate, Anti-Spam Leak, and Dual-Stream Activation"]
 theorem ex7_coincidence_summon_verified :
     runStaggerWithinWindow.world.summonCount = 1 ∧
     runStaggerWithinWindow.world.summonEnergy = 90 ∧
@@ -1746,97 +1751,7 @@ def lex2 : Lexicon 1 2 where
 
 def clex2 : CompiledLexicon 1 2 := compileLexiconChecked lex2
 
-/-! ### 1. Diamond `LexiconBuilder` Import & Multi-Pattern `Composition` End-to-End Verification -/
-
-def baseLexB : LexiconBuilderState :=
-  { contextId := 1
-  , measures := [{ id := 1, name := "mana" }]
-  , concepts := [{ id := 1, name := "spark", measure := some 1 }] }
-
-def branchALexB : LexiconBuilderState :=
-  { contextId := 1
-  , measures := [{ id := 1, name := "mana" }, { id := 2, name := "fire" }]
-  , concepts := [{ id := 1, name := "spark", measure := some 1 }]
-  , converts := [{ fromId := 1, toId := 2, rate := 1, loss := 0 }] }
-
-def branchBLexB : LexiconBuilderState :=
-  { contextId := 1
-  , measures := [{ id := 1, name := "mana" }]
-  , concepts := [{ id := 1, name := "spark", measure := some 1 }, { id := 2, name := "beam", measure := some 2 }] }
-
-def patUpstream : Pattern 1 1 2 where
-  nodes := fun i => match i.val with
-    | 0 => { measure := m0, conceptId := none }
-    | _ => { measure := m0, conceptId := none }
-  edges := [{ fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite }]
-
-def patDownstream : Pattern 1 1 2 where
-  nodes := fun i => match i.val with
-    | 0 => { measure := m0, conceptId := none }
-    | _ => { measure := m0, conceptId := some c0 }
-  edges := [{ fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite }]
-
-def twoPatternComp : Composition 1 1 where
-  instances := [{ nV := 2, pattern := patUpstream }, { nV := 2, pattern := patDownstream }]
-  wires := [{ fromInstanceId := 1, fromNodeId := 2, toInstanceId := 2, toNodeId := 1, weight := 1, bandwidth := .infinite }]
-
-structure CompWorld where
-  seenInTag  : Nat := 0
-  seenOutTag : Nat := 0
-  delivered  : Rat := 0
-  deriving DecidableEq, Repr
-
-def compAdapter : Adapter 1 1 CompWorld String where
-  openChannel := fun w info =>
-    match info.direction, info.conceptId with
-    | .inp, _ =>
-      ({ w with seenInTag := info.sourceTag }, { effectiveB := .infinite })
-    | .out, some _ =>
-      ({ w with seenOutTag := info.sourceTag }, { effectiveB := .infinite })
-    | .out, none => (w, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    match info.direction, info.conceptId with
-    | .inp, _ => (w, { amount := 80, shouldClose := true })
-    | .out, some _ => ({ w with delivered := w.delivered + info.finiteBudget }, { amount := info.finiteBudget })
-    | .out, none => (w, {})
-  closeChannel := fun w _ => w
-  mergeLoci := fun w _ => (w, "comp")
-
-def runCompResult : Option (CompWorld × RunStatus) :=
-  match compileComposition clex1 twoPatternComp with
-  | none => none
-  | some cg =>
-    let vr0 := createRunCore cg ({} : CompWorld) "comp" 42
-    let vr1 := stepRunCore clex1 cg compAdapter {} vr0 1
-    some (vr1.world, vr1.run.status)
-
-def diamondMergeCounts : Nat × Nat × Nat :=
-  match do let m1 ← lexiconBuilderImport branchALexB branchBLexB
-           lexiconBuilderImport m1 baseLexB with
-  | .ok s => (s.measures.length, s.concepts.length, s.converts.length)
-  | .error _ => (0, 0, 0)
-
-def importErrOf (r : Except ApiStatus LexiconBuilderState) : Option ApiStatus :=
-  match r with
-  | .error e => some e
-  | .ok _ => none
-
-theorem modularity_composition_and_diamond_import_verified :
-    diamondMergeCounts = (2, 2, 1) ∧
-    importErrOf (lexiconBuilderImport baseLexB { contextId := 1, measures := [{ id := 9, name := "mana" }] }) = some .alreadyExists ∧
-    importErrOf (lexiconBuilderImport baseLexB { contextId := 2 }) = some .invalidArgument ∧
-    validateModularPattern clex1 patUpstream = true ∧
-    validateModularPattern clex1 patDownstream = true ∧
-    compileComposition clex1 { instances := [{ nV := 2, pattern := patDownstream }], wires := [] } =
-      some (lowerGraph clex1 patDownstream.toFlowGraph) ∧
-    runCompResult = some ({ seenInTag := 42, seenOutTag := 42, delivered := 80 }, .finished) := by
-  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, ?_, by decide +kernel⟩
-  rw [compileComposition_singleton_eq]
-  have hv : validateGraph clex1 patDownstream.toFlowGraph = true := by decide +kernel
-  simp only [hv, ↓reduceIte]
-  rfl
-
-/-! ### 2. E1 Regression: Contractive Zero-Latency Cycles (`.router` & `.worldOut` `FLOW`) vs Acyclic DAG Tiny Slice -/
+/-! ### 1. E1 Regression: Contractive Zero-Latency Cycles (`.router` & `.worldOut` `FLOW`) vs Acyclic DAG Tiny Slice -/
 
 def routerCycleGraph : FlowGraph 1 1 4 where
   nodes := fun i => match i.val with

@@ -27,6 +27,10 @@ theorem engine_wakeChannel_inv {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     RunInv (lowerGraph clex g) (wakeChannel clex g vr ch).run :=
   (wakeChannel clex g vr ch).inv
 
+/-- Every `stepRun` tick inductively preserves the unified runtime invariant `RunInv`:
+exact per-measure open-system conservation against derived physical `held`, universal non-negativity
+(including `UnhandledNonneg`), `ClosedOutZeroQ`, and 1-based collision-free `ChannelIdInv`. -/
+@[ogmr_prop lifecycle_ledger 10 "Inductive RunInv Preservation Across Steps"]
 theorem engine_stepRun_preserves_inv {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g : FlowGraph nM nC nV) {W Locus : Type} (adp : Adapter nM nC W Locus)
     (cfg : RunConfig) (vr : VerifiedRun (lowerGraph clex g) W Locus) (dTau : Rat) :
@@ -64,12 +68,8 @@ theorem engine_lifecycle_preserves_channelIdInv {nM nC nCV : Nat}
 
 /-! ## Cancellation & Termination Boundary Closure -/
 
-/-- Explicitly cancelling an active Run transitions it immediately to `CANCELLED` and delivers
-`closeChannel(CANCELLED)` with each channel's live locus to **every** open `IN`, `OUT(concept)`,
-and `OUT(NONE)` channel. Cancellation executes zero `stepChannel` callbacks and zero downstream
-cascades, allowing paired reversible world modulations to roll back cleanly while preserving exact
-accounting of any frozen held measure. -/
-@[ogmr_spec runtimeLifecycle 60 "Immediate Cancellation and Reversible Rollback"]
+/-- Explicitly cancelling an active Run transitions it immediately to `CANCELLED` and closes
+every open `IN`, `OUT(concept)`, and `OUT(NONE)` channel (`AllBoundaryClosed`). -/
 theorem engine_cancelRun_all_closed {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus)
     (vr : VerifiedRun cg W Locus) (hact : vr.run.status = .active) :
@@ -222,34 +222,13 @@ theorem engine_finished_all_closed {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} 
 
 /-! ## Padé `[0/3]` Positivity, L-Stability & Monotonicity (Instantiated from `OGMR.Theory.Bridge`) -/
 
-private theorem rat_lt_of_fpos {a b : Rat} (h : a ≺ b) : a < b :=
-  Rat.lt_iff_le_and_ne.mpr ⟨h.1, h.2⟩
-
-private theorem rat_fpos_of_lt {a b : Rat} (h : a < b) : a ≺ b :=
-  ⟨Rat.le_of_lt h, Rat.ne_of_lt h⟩
-
-private theorem pade03Den_eq_expTaylor3 (x : Rat) : pade03Den x = OGMR.expTaylor3 x := by
-  have h2 : (natCast 2 : Rat) = 2 := by decide +kernel
-  have h6 : (natCast 6 : Rat) = 6 := by decide +kernel
-  change 1 + x + (x * x) / 2 + (x * x * x) / 6 =
-    1 + x + (x * x) / (natCast 2 : Rat) + ((x * x) * x) / (natCast 6 : Rat)
-  rw [h2, h6]
-
-private theorem pade03PolyP_eq_field (x : Rat) : pade03PolyP x = OGMR.Theory.pade03PolyPField x := by
-  have h2 : (natCast 2 : Rat) = 2 := by decide +kernel
-  have h6 : (natCast 6 : Rat) = 6 := by decide +kernel
-  change 1 + x / 2 + (x * x) / 6 = 1 + x / (natCast 2 : Rat) + (x * x) / (natCast 6 : Rat)
-  rw [h2, h6]
-
 private theorem pade03Alpha_eq_field {x : Rat} (hx : (0 : Rat) < x) :
     pade03Alpha x = OGMR.Theory.pade03AlphaField x := by
-  unfold pade03Alpha OGMR.Theory.pade03AlphaField
-  simp only [Rat.not_le.mpr hx, ↓reduceIte, pade03Den_eq_expTaylor3]
-  rfl
+  unfold pade03Alpha; simp only [Rat.not_le.mpr hx, ↓reduceIte]
 
 private theorem pade03Den_eq_one_add_mul_P (x : Rat) :
     pade03Den x = 1 + x * pade03PolyP x := by
-  unfold pade03Den pade03PolyP
+  rw [pade03Den_rat, pade03PolyP_rat]
   have h2 : x * (x / 2) = (x * x) / 2 := by rw [Rat.div_def, Rat.div_def, ← Rat.mul_assoc]
   have h6 : x * ((x * x) / 6) = (x * x * x) / 6 := by
     rw [Rat.div_def, Rat.div_def, ← Rat.mul_assoc, ← Rat.mul_assoc]
@@ -257,19 +236,13 @@ private theorem pade03Den_eq_one_add_mul_P (x : Rat) :
 
 theorem pade03Beta_eq_polyP_div_den {x : Rat} (hx : (0 : Rat) < x) :
     pade03Beta x = pade03PolyP x / pade03Den x := by
-  unfold pade03Beta
-  simp only [Rat.not_le.mpr hx, ↓reduceIte]
+  unfold pade03Beta; simp only [Rat.not_le.mpr hx, ↓reduceIte]; rfl
 
 theorem pade03Beta_eq_one_sub_alpha_div_x {x : Rat} (hx : (0 : Rat) < x) :
     pade03Beta x = (1 - pade03Alpha x) / x := by
   have hp := (OGMR.Theory.pade03_pure_field_properties (α := Rat) x x).2.1 (rat_fpos_of_lt hx)
   rw [pade03Beta_eq_polyP_div_den hx, pade03Alpha_eq_field hx]
-  have h1 := hp.2.2
-  change OGMR.Theory.pade03BetaField x = (1 - OGMR.Theory.pade03AlphaField x) / x at h1
-  rw [← h1]
-  unfold OGMR.Theory.pade03BetaField
-  rw [← pade03PolyP_eq_field, ← pade03Den_eq_expTaylor3]
-  rfl
+  exact hp.2.2
 
 theorem pade03_l_stable {x : Rat} (hx : (0 : Rat) < x) :
     pade03Alpha x < 1 / (1 + x) := by
@@ -278,7 +251,7 @@ theorem pade03_l_stable {x : Rat} (hx : (0 : Rat) < x) :
 
 theorem pade03Alpha_strictAnti {x y : Rat} (hx : (0 : Rat) < x) (hxy : x < y) :
     pade03Alpha y < pade03Alpha x := by
-  have hy : (0 : Rat) < y := rat_lt_of_fpos (OGMR.lt_trans (α := Rat) (rat_fpos_of_lt hx) (rat_fpos_of_lt hxy))
+  have hy : (0 : Rat) < y := rat_lt_trans hx hxy
   rw [pade03Alpha_eq_field hx, pade03Alpha_eq_field hy]
   exact rat_lt_of_fpos ((OGMR.Theory.pade03_pure_field_properties (α := Rat) x y).2.2
     (Rat.le_of_lt hx) (rat_fpos_of_lt hxy))
@@ -293,21 +266,20 @@ theorem pade03_bounds {x : Rat} (hx : (0 : Rat) < x) :
     have hlt1 : (1 : Rat) / (1 + x) < 1 := by
       have h1x : (1 : Rat) < 1 + x := by
         have h := (Rat.add_lt_add_left (c := 1)).mpr hx; rwa [Rat.add_zero] at h
-      have h1x_pos : (0 : Rat) < 1 + x := rat_lt_of_fpos (OGMR.lt_trans (α := Rat) (rat_fpos_of_lt (by decide +kernel)) (rat_fpos_of_lt h1x))
+      have h1x_pos : (0 : Rat) < 1 + x := rat_lt_trans (by decide +kernel) h1x
       have hmul := OGMR.mul_lt_mul_of_pos_right (α := Rat) (rat_fpos_of_lt h1x) (OGMR.inv_pos (α := Rat) (rat_fpos_of_lt h1x_pos))
       change (1 : Rat) * (1 + x)⁻¹ ≺ (1 + x) * (1 + x)⁻¹ at hmul
       rw [Rat.mul_inv_cancel _ (Rat.ne_of_gt h1x_pos), ← Rat.div_def] at hmul
       exact rat_lt_of_fpos hmul
-    exact rat_lt_of_fpos (OGMR.lt_trans (α := Rat) (rat_fpos_of_lt (pade03_l_stable hx)) (rat_fpos_of_lt hlt1))
+    exact rat_lt_trans (pade03_l_stable hx) hlt1
   have hb_eq : pade03Beta x = OGMR.Theory.pade03BetaField x := by
-    rw [pade03Beta_eq_polyP_div_den hx, pade03PolyP_eq_field, pade03Den_eq_expTaylor3]; rfl
+    rw [pade03Beta_eq_polyP_div_den hx]; rfl
   have hb_lt_one : pade03Beta x < 1 := by
     rw [pade03Beta_eq_polyP_div_den hx]
-    have hden_pos : (0 : Rat) < pade03Den x := by
-      rw [pade03Den_eq_expTaylor3]
-      exact rat_lt_of_fpos (OGMR.expTaylor3_pos (α := Rat) (Rat.le_of_lt hx))
+    have hden_pos : (0 : Rat) < pade03Den x :=
+      rat_lt_of_fpos (OGMR.expTaylor3_pos (α := Rat) (Rat.le_of_lt hx))
     have hdiff_eq : pade03Den x = pade03PolyP x + (x / 2 + (x * x) / 3 + (x * x * x) / 6) := by
-      unfold pade03Den pade03PolyP
+      rw [pade03Den_rat, pade03PolyP_rat]
       have hhalf : x = x / 2 + x / 2 := by
         have h : ((1 : Rat) / 2 + (1 : Rat) / 2) * x = 1 * x := by congr 1; decide +kernel
         rw [Rat.one_mul, Rat.add_mul] at h
@@ -344,12 +316,6 @@ theorem pade03_bounds {x : Rat} (hx : (0 : Rat) < x) :
   exact ⟨by rw [pade03Alpha_eq_field hx]; exact rat_lt_of_fpos h1.1, ha_lt_one,
          by rw [hb_eq]; exact rat_lt_of_fpos h1.2.2.1, hb_lt_one⟩
 
-private theorem rat_mul_pos_e {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) < b) : (0 : Rat) < a * b :=
-  rat_lt_of_fpos (OGMR.mul_pos (α := Rat) (rat_fpos_of_lt ha) (rat_fpos_of_lt hb))
-
-private theorem rat_div_pos_e {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) < b) : (0 : Rat) < a / b :=
-  rat_lt_of_fpos (OGMR.div_pos (α := Rat) (rat_fpos_of_lt ha) (rat_fpos_of_lt hb))
-
 private theorem rat_add_pos_of_pos_of_nonneg {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) ≤ b) : (0 : Rat) < a + b :=
   rat_lt_of_fpos (OGMR.add_pos_of_pos_of_nonneg (α := Rat) (rat_fpos_of_lt ha) hb)
 
@@ -376,27 +342,23 @@ private theorem rat_div_lt_div_iff_pos {a b c d : Rat}
   rw [had, hcb] at hmul
   exact rat_lt_of_fpos hmul
 
-private theorem rat_lt_of_le_ne' {a b : Rat} (hle : a ≤ b) (hne : a ≠ b) : a < b :=
-  Rat.lt_iff_le_and_ne.mpr ⟨hle, hne⟩
-
-private theorem pade03Den_pos {x : Rat} (hx : (0 : Rat) < x) : (0 : Rat) < pade03Den x := by
-  rw [pade03Den_eq_expTaylor3]
-  exact rat_lt_of_fpos (OGMR.expTaylor3_pos (α := Rat) (Rat.le_of_lt hx))
+private theorem pade03Den_pos {x : Rat} (hx : (0 : Rat) < x) : (0 : Rat) < pade03Den x :=
+  rat_lt_of_fpos (OGMR.expTaylor3_pos (α := Rat) (Rat.le_of_lt hx))
 
 theorem pade03Beta_strictAnti {x y : Rat} (hx : (0 : Rat) < x) (hxy : x < y) :
     pade03Beta y < pade03Beta x := by
-  have hy : (0 : Rat) < y := rat_lt_of_fpos (OGMR.lt_trans (α := Rat) (rat_fpos_of_lt hx) (rat_fpos_of_lt hxy))
+  have hy : (0 : Rat) < y := rat_lt_trans hx hxy
   rw [pade03Beta_eq_polyP_div_den hy, pade03Beta_eq_polyP_div_den hx]
   have hdx0 : (0 : Rat) < pade03Den x := pade03Den_pos hx
   have hdy0 : (0 : Rat) < pade03Den y := pade03Den_pos hy
   apply rat_div_lt_div_iff_pos hdy0 hdx0
   rw [pade03Den_eq_one_add_mul_P x, pade03Den_eq_one_add_mul_P y]
   have hyx_pos : (0 : Rat) < y - x :=
-    rat_lt_of_le_ne' (r_sub_nonneg (Rat.le_of_lt hxy)) (fun h => Rat.ne_of_lt hxy (by
+    rat_lt_of_le_ne (r_sub_nonneg (Rat.le_of_lt hxy)) (fun h => Rat.ne_of_lt hxy (by
       have := congrArg (· + x) h
       rw [Rat.zero_add, r_sub_add_cancel] at this; exact this))
   have hPdiff : pade03PolyP y - pade03PolyP x = (y - x) * ((1 : Rat) / 2 + (y + x) / 6) := by
-    unfold pade03PolyP
+    rw [pade03PolyP_rat, pade03PolyP_rat]
     have hlin : (1 + y / 2) - (1 + x / 2) = (y - x) * ((1 : Rat) / 2) := by
       calc (1 + y / 2) - (1 + x / 2)
           = (y / 2 + 1) + (-1 + -(x / 2)) := by
@@ -430,20 +392,20 @@ theorem pade03Beta_strictAnti {x y : Rat} (hx : (0 : Rat) < x) (hxy : x < y) :
           ← Rat.add_assoc A (-C) (B + -D), ← Rat.sub_eq_add_neg, ← Rat.sub_eq_add_neg]
     rw [hsplit, hlin, hquad, ← Rat.mul_add]
   have hPx_ge : 1 + x / 2 ≤ pade03PolyP x := by
-    unfold pade03PolyP
-    have hsq0 : (0 : Rat) ≤ (x * x) / 6 := Rat.le_of_lt (rat_div_pos_e (rat_mul_pos_e hx hx) (by decide +kernel))
+    rw [pade03PolyP_rat]
+    have hsq0 : (0 : Rat) ≤ (x * x) / 6 := Rat.le_of_lt (rat_div_pos (rat_mul_pos hx hx) (by decide +kernel))
     have h := (Rat.add_le_add_left (c := 1 + x / 2)).mpr hsq0
     rwa [Rat.add_zero] at h
   have hPy_ge : 1 + y / 2 ≤ pade03PolyP y := by
-    unfold pade03PolyP
-    have hsq0 : (0 : Rat) ≤ (y * y) / 6 := Rat.le_of_lt (rat_div_pos_e (rat_mul_pos_e hy hy) (by decide +kernel))
+    rw [pade03PolyP_rat]
+    have hsq0 : (0 : Rat) ≤ (y * y) / 6 := Rat.le_of_lt (rat_div_pos (rat_mul_pos hy hy) (by decide +kernel))
     have h := (Rat.add_le_add_left (c := 1 + y / 2)).mpr hsq0
     rwa [Rat.add_zero] at h
   have hProd_gt : (1 : Rat) / 2 + (y + x) / 6 < pade03PolyP x * pade03PolyP y := by
     have h1x_pos : (0 : Rat) ≤ 1 + x / 2 :=
-      Rat.le_of_lt (rat_add_pos_of_pos_of_nonneg (by decide +kernel) (Rat.le_of_lt (rat_div_pos_e hx (by decide +kernel))))
+      Rat.le_of_lt (rat_add_pos_of_pos_of_nonneg (by decide +kernel) (Rat.le_of_lt (rat_div_pos hx (by decide +kernel))))
     have hPy_pos : (0 : Rat) ≤ pade03PolyP y := Rat.le_trans
-      (Rat.le_of_lt (rat_add_pos_of_pos_of_nonneg (by decide +kernel) (Rat.le_of_lt (rat_div_pos_e hy (by decide +kernel)))))
+      (Rat.le_of_lt (rat_add_pos_of_pos_of_nonneg (by decide +kernel) (Rat.le_of_lt (rat_div_pos hy (by decide +kernel)))))
       hPy_ge
     have hm1 : (1 + x / 2) * (1 + y / 2) ≤ pade03PolyP x * pade03PolyP y :=
       Rat.le_trans (mul_le_mul_of_nonneg_left (α := Rat) hPy_ge h1x_pos)
@@ -451,7 +413,7 @@ theorem pade03Beta_strictAnti {x y : Rat} (hx : (0 : Rat) < x) (hxy : x < y) :
     have hm2 : 1 + (y + x) / 2 ≤ (1 + x / 2) * (1 + y / 2) := by
       rw [Rat.mul_add, Rat.mul_one, Rat.add_mul, Rat.one_mul, ← Rat.add_assoc]
       have hxy4 : (0 : Rat) ≤ (x / 2) * (y / 2) :=
-        Rat.le_of_lt (rat_mul_pos_e (rat_div_pos_e hx (by decide +kernel)) (rat_div_pos_e hy (by decide +kernel)))
+        Rat.le_of_lt (rat_mul_pos (rat_div_pos hx (by decide +kernel)) (rat_div_pos hy (by decide +kernel)))
       have hsum_half : 1 + x / 2 + y / 2 = 1 + (y + x) / 2 := by
         rw [Rat.add_assoc 1 (x / 2) (y / 2), Rat.add_comm (x / 2) (y / 2),
             Rat.div_def y, Rat.div_def x, ← Rat.add_mul, ← Rat.div_def]
@@ -465,12 +427,12 @@ theorem pade03Beta_strictAnti {x y : Rat} (hx : (0 : Rat) < x) (hxy : x < y) :
         exact mul_le_mul_of_nonneg_left (α := Rat) (show ((6 : Rat)⁻¹ : Rat) ≤ (2 : Rat)⁻¹ by decide +kernel)
           (Rat.le_of_lt (rat_add_pos_of_pos_of_nonneg hy (Rat.le_of_lt hx)))
       exact rat_add_lt_add_of_lt_of_le h12 h62
-    exact rat_lt_of_le_ne' (Rat.le_trans (Rat.le_of_lt hlt_lin) (Rat.le_trans hm2 hm1))
+    exact rat_lt_of_le_ne (Rat.le_trans (Rat.le_of_lt hlt_lin) (Rat.le_trans hm2 hm1))
       (fun heq => Rat.ne_of_lt hlt_lin (Rat.le_antisymm (Rat.le_of_lt hlt_lin) (heq ▸ Rat.le_trans hm2 hm1)))
   have hmul_lt : pade03PolyP y - pade03PolyP x < (y - x) * (pade03PolyP x * pade03PolyP y) := by
     rw [hPdiff]
     have hd_pos : (0 : Rat) < (y - x) * (pade03PolyP x * pade03PolyP y - ((1 : Rat) / 2 + (y + x) / 6)) :=
-      rat_mul_pos_e hyx_pos (rat_lt_of_le_ne' (r_sub_nonneg (Rat.le_of_lt hProd_gt))
+      rat_mul_pos hyx_pos (rat_lt_of_le_ne (r_sub_nonneg (Rat.le_of_lt hProd_gt))
         (fun h => Rat.ne_of_lt hProd_gt (by
           have := congrArg (· + ((1 : Rat) / 2 + (y + x) / 6)) h
           rw [Rat.zero_add, r_sub_add_cancel] at this; exact this)))
@@ -517,10 +479,7 @@ theorem normalizeMatches_eq_self {Locus : Type} (ms : List (MatchReport Locus))
     | nil => rfl
     | cons r rs ih =>
       have hr0 : (0 : Rat) ≤ r.gain := hnn r (List.Mem.head _)
-      have hrc : clampNonneg r.gain = r.gain := by
-        unfold clampNonneg
-        have hnotlt : ¬ (r.gain < 0) := Rat.not_lt.mpr hr0
-        simp [hnotlt]
+      have hrc : clampNonneg r.gain = r.gain := clampNonneg_of_nonneg hr0
       simp only [List.map_cons, hrc]
       congr 1
       exact ih (fun x hx => hnn x (List.Mem.tail _ hx))
@@ -813,6 +772,27 @@ private theorem vrFlushPersistentUnhandled_status {nM nC nCV : Nat} {cg : CoreGr
     (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) :
     (vrFlushPersistentUnhandled adp cur).run.status = cur.run.status := rfl
 
+private theorem vrResolveLifExactStep_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (vrC : VerifiedRun cg W Locus)
+    (v : Fin nCV) (theta gamma tickDt : Rat) (tC : Token nM nCV Locus) (tsC : List (Token nM nCV Locus))
+    (hC : vrC.run.pendingTokens = tC :: tsC) (hmC : tC.measureId = (cg.nodes tC.targetNode).measure)
+    (fl' : Nat) :
+    (vrResolveLifExactStep adp cfg vrC v theta gamma tickDt tC tsC hC hmC fl').1.run.status =
+      vrC.run.status := by
+  have hite : ∀ {α : Type} (P : α → Prop) (c : Prop) [Decidable c] (a b : α),
+      P a → P b → P (if c then a else b) := by
+    intro α P c _ a b ha hb; by_cases hc : c <;> simp [hc, ha, hb]
+  unfold vrResolveLifExactStep; dsimp only
+  apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = vrC.run.status)
+  · exact vrFireWhileReady_status adp _ _ _ _ _
+  · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = vrC.run.status)
+    · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = vrC.run.status)
+      · rw [vrFireWhileReady_status, vrAccumulateHeadToNode_status, vrDecaySingleLifNode_status,
+            vrSplitHeadToken_status, vrDecaySingleLifNode_status]
+      · rw [vrFireWhileReady_status, vrAccumulateHeadToNode_status, vrDecaySingleLifNode_status,
+            vrDecaySingleLifNode_status]
+    · rw [vrFireWhileReady_status, vrAccumulateHeadToNode_status, vrDecaySingleLifNode_status]
+
 private theorem vrResolveCascade_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (clex : CompiledLexicon nM nC) (adp : Adapter nM nC W Locus) (cfg : RunConfig)
     (fl : Nat) (cur : VerifiedRun cg W Locus) (tdt : Rat) :
@@ -823,66 +803,41 @@ private theorem vrResolveCascade_status {nM nC nCV : Nat} {cg : CoreGraph nM nC 
     | zero => unfold vrResolveCascade; rfl
     | succ fl' =>
       unfold vrResolveCascade
-      dsimp only
       have hpst : (vrPromotePassThrough cg cur).run.status = cur.run.status :=
         vrPromotePassThrough_status cg cur
-      split
-      · split
-        · exact hpst
+      let P : Sum (VerifiedRun cg W Locus) (VerifiedRun cg W Locus × Nat) → Prop :=
+        fun x => match x with | .inl d => d.run.status = cur.run.status | .inr (n, _) => n.run.status = cur.run.status
+      have hstep : P (vrResolveCascadeStep clex adp cfg cur tdt fl') := by
+        unfold vrResolveCascadeStep; dsimp only
+        split
         · split
-          · split
-            · rw [ih fl' (Nat.lt_succ_self _)]; exact hpst
-            · exact hpst
           · exact hpst
-      · split
-        · split
-          · rw [ih fl' (Nat.lt_succ_self _), vrConvertHeadAlong_status]; exact hpst
-          · rw [ih fl' (Nat.lt_succ_self _)]; exact hpst
-        · split
-          · rw [ih fl' (Nat.lt_succ_self _), vrRouteHeadInternal_status]; exact hpst
-          · cases cfg.stepMode with
-            | fixed =>
-              rw [ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)), vrFireWhileReady_status,
-                  vrAccumulateHeadToNode_status, vrCoalesceWithHead_status]
-              exact hpst
-            | exactSubstep =>
-              have hite : ∀ {α : Type} (P : α → Prop) (c : Prop) [Decidable c] (a b : α),
-                  P a → P b → P (if c then a else b) := by
-                intro α P c _ a b ha hb; by_cases hc : c <;> simp [hc, ha, hb]
-              dsimp only
-              apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = cur.run.status)
-              · rw [ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)), vrFireWhileReady_status,
-                    vrCoalesceWithHead_status]
-                exact hpst
-              · split
-                · rw [ih fl' (Nat.lt_succ_self _), vrDecaySingleLifNode_status, vrCoalesceWithHead_status]; exact hpst
-                · split
-                  · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = cur.run.status)
-                    · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = cur.run.status)
-                      · split
-                        · rw [ih fl' (Nat.lt_succ_self _), vrDecaySingleLifNode_status, vrSplitHeadToken_status,
-                              vrDecaySingleLifNode_status, vrCoalesceWithHead_status]; exact hpst
-                        · split
-                          · rw [ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)), vrFireWhileReady_status,
-                                vrAccumulateHeadToNode_status, vrDecaySingleLifNode_status, vrSplitHeadToken_status,
-                                vrDecaySingleLifNode_status, vrCoalesceWithHead_status]; exact hpst
-                          · rw [ih fl' (Nat.lt_succ_self _), vrDecaySingleLifNode_status, vrSplitHeadToken_status,
-                                vrDecaySingleLifNode_status, vrCoalesceWithHead_status]; exact hpst
-                      · split
-                        · rw [ih fl' (Nat.lt_succ_self _), vrDecaySingleLifNode_status,
-                              vrDecaySingleLifNode_status, vrCoalesceWithHead_status]; exact hpst
-                        · split
-                          · rw [ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)), vrFireWhileReady_status,
-                                vrAccumulateHeadToNode_status, vrDecaySingleLifNode_status,
-                                vrDecaySingleLifNode_status, vrCoalesceWithHead_status]; exact hpst
-                          · rw [ih fl' (Nat.lt_succ_self _), vrDecaySingleLifNode_status,
-                                vrDecaySingleLifNode_status, vrCoalesceWithHead_status]; exact hpst
-                    · rw [ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)), vrFireWhileReady_status,
-                          vrAccumulateHeadToNode_status, vrDecaySingleLifNode_status, vrCoalesceWithHead_status]; exact hpst
-                  · rw [ih fl' (Nat.lt_succ_self _), vrDecaySingleLifNode_status, vrCoalesceWithHead_status]; exact hpst
           · split
-            · rw [ih fl' (Nat.lt_succ_self _)]; exact hpst
-            · rw [ih fl' (Nat.lt_succ_self _), vrFeedHeadToOutCh_status, vrCoalesceWithHead_status]; exact hpst
+            · split
+              · exact hpst
+              · exact hpst
+            · exact hpst
+        · split
+          · split
+            · dsimp only [P]; rw [vrConvertHeadAlong_status]; exact hpst
+            · exact hpst
+          · split
+            · dsimp only [P]; rw [vrRouteHeadInternal_status]; exact hpst
+            · cases cfg.stepMode with
+              | fixed =>
+                dsimp only [P]; rw [vrFireWhileReady_status, vrAccumulateHeadToNode_status, vrCoalesceWithHead_status]
+                exact hpst
+              | exactSubstep =>
+                dsimp only [P]; rw [vrResolveLifExactStep_status, vrCoalesceWithHead_status]; exact hpst
+            · split
+              · exact hpst
+              · dsimp only [P]; rw [vrFeedHeadToOutCh_status, vrCoalesceWithHead_status]; exact hpst
+      cases hres : vrResolveCascadeStep clex adp cfg cur tdt fl' with
+      | inl vrDone => rw [hres] at hstep; exact hstep
+      | inr p =>
+        rw [hres] at hstep; dsimp only [P] at hstep ⊢
+        rw [ih (min p.2 fl') (Nat.lt_succ_of_le (Nat.min_le_right _ _))]
+        exact hstep
 
 private theorem vrRunStage2Wave_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (clex : CompiledLexicon nM nC) (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -1025,7 +980,7 @@ strictly empty (`held = 0`), and the open-system ledger closes with zero residua
 $$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{unhandled}(m) + \text{convOut}(m)$$
 
 for every measure $m$ in the Lexicon. -/
-@[ogmr_spec runtimeLifecycle 50 "Normal Termination, Dead-State Flush, and Zero Held Measure"]
+@[ogmr_unit runtimeLifecycle 30 lifecycle_termination "Normal Termination, Keep-Alive, Trickle Protection, and Cycle Cutoff"]
 theorem engine_stepRunCore_finished_exact_conservation
     {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -1069,6 +1024,10 @@ theorem engine_terminal_state_rejects_invalid_state {nM nC nCV : Nat}
   · unfold wakeChannelCore; simp [hterm]
   · unfold cancelRunCore; simp [hterm]
 
+/-- Creating a fresh Run via `createRunCore` invokes zero Adapter callbacks (`world = w0`),
+initializes `status = .active`, `inEntriesOpened = false`, `nextChannelId = 1`, records `runId`
+and `sourceTag`, and sets every measure's ledger to `zeroLedger`. -/
+@[ogmr_prop lifecycle_ledger 40 "Zero-Callback Run Creation and Initial State"]
 theorem engine_createRunCore_zero_callbacks {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (w0 : W) (initLocus : Locus) (tag : Nat := 0) (runId : Nat := 1) :
     let vr0 := createRunCore cg w0 initLocus tag runId
@@ -1081,13 +1040,11 @@ theorem engine_createRunCore_zero_callbacks {nM nC nCV : Nat} (cg : CoreGraph nM
     (∀ m : Fin nM, vr0.run.ledger m = zeroLedger) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
 
-/-- Terminal `OUT(NONE)` channels (`conceptId = none`) form an **unrefusable dissipation firewall**:
-regardless of what raw bandwidth, amount, locus update, match reports, or close requests an Adapter
-produces during `openChannel` or `stepChannel` on a terminal sink, the Core ignores them completely
-and routes the full dissipated measure to `ledger.unhandled`. At the interface level, calling
-`OpenScope.SetLocus`, `OpenScope.Close`, `StepScope.SetLocus`, `StepScope.AddMatch`,
-`StepScope.Close`, or `Channel.Wake` on a terminal `OUT(NONE)` sink returns `INVALID_STATE`. -/
-@[ogmr_spec interfaceFirewall 40 "Unrefusable Terminal Sink Callback Firewall"]
+/-- Terminal `OUT(NONE)` channels (`conceptId = none`) form an unrefusable dissipation firewall:
+regardless of what raw bandwidth, amount, locus update, match reports, or close requests any two
+Adapters return during `emitUnhandled`, the Core's channel slot counter and `unhandledChs` state
+(IDs, keys, measures, closed flags, and pending amounts) are identically invariant. -/
+@[ogmr_prop lifecycle_firewall 10 "Unrefusable emitUnhandled Reply Independence"]
 theorem engine_unhandled_unrefusable_firewall {nM nC : Nat} {W1 W2 Locus : Type}
     (adp1 : Adapter nM nC W1 Locus) (w1 : W1)
     (adp2 : Adapter nM nC W2 Locus) (w2 : W2)
@@ -1114,16 +1071,94 @@ theorem engine_unhandled_unrefusable_firewall {nM nC : Nat} {W1 W2 Locus : Type}
         split <;> rfl
       · exact ⟨rfl, rfl⟩
 
+private theorem mem_map_nodup_unique {α β : Type} (f : α → β) {xs : List α} (hnd : (xs.map f).Nodup)
+    {a b : α} (ha : a ∈ xs) (hb : b ∈ xs) (heq : f a = f b) : a = b := by
+  induction xs with
+  | nil => cases ha
+  | cons x xs ih =>
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    rcases hnd with ⟨hnot, htail⟩
+    cases ha with
+    | head =>
+      cases hb with
+      | head => rfl
+      | tail _ hbm => exact False.elim (hnot ⟨b, hbm, heq.symm⟩)
+    | tail _ ham =>
+      cases hb with
+      | head => exact False.elim (hnot ⟨a, ham, heq⟩)
+      | tail _ hbm => exact ih htail ham hbm
+
+/-- Under `ChannelIdInv`, any closed `IN` channel, any closed `OUT(concept)` channel, and **any**
+terminal `OUT(NONE)` channel (whether open or closed) satisfies `isOpenWakeTarget r cid = false`,
+guaranteeing strict rejection by `Channel.Wake`. -/
+@[ogmr_prop lifecycle_firewall 60 "Closed and Terminal-Sink Channel Wake Exclusion"]
+theorem isOpenWakeTarget_false_of_closed_or_unhandled {nM nC nCV : Nat} {Locus : Type}
+    (r : RunState nM nC nCV Locus) (hcid : ChannelIdInv r) :
+    (∀ c ∈ r.inChannels, c.closed = true → isOpenWakeTarget r c.channelId = false) ∧
+    (∀ c ∈ r.outChannels, c.closed = true → isOpenWakeTarget r c.channelId = false) ∧
+    (∀ u ∈ r.unhandledChs, isOpenWakeTarget r u.channelId = false) := by
+  have hnd := hcid.2.2
+  unfold allRunChannelIds at hnd
+  rw [List.nodup_append] at hnd
+  rcases hnd with ⟨hInOut, _, hDisjUnh⟩
+  rw [List.nodup_append] at hInOut
+  rcases hInOut with ⟨hInNd, hOutNd, hDisjInOut⟩
+  refine ⟨?_, ?_, ?_⟩
+  · intro c hc hcl
+    unfold isOpenWakeTarget
+    simp only [Bool.or_eq_false_iff, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
+               Bool.not_eq_true', not_and]
+    refine ⟨?_, ?_⟩
+    · intro x hx heq
+      have hxc : x = c := mem_map_nodup_unique InChState.channelId hInNd hx hc heq
+      subst hxc; simp [hcl]
+    · intro x hx heq
+      have h1 : x.channelId ∈ r.inChannels.map InChState.channelId :=
+        List.mem_map.mpr ⟨c, hc, heq.symm⟩
+      have h2 : x.channelId ∈ r.outChannels.map OutChState.channelId :=
+        List.mem_map.mpr ⟨x, hx, rfl⟩
+      exact False.elim (hDisjInOut x.channelId h1 x.channelId h2 rfl)
+  · intro c hc hcl
+    unfold isOpenWakeTarget
+    simp only [Bool.or_eq_false_iff, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
+               Bool.not_eq_true', not_and]
+    refine ⟨?_, ?_⟩
+    · intro x hx heq
+      have h1 : x.channelId ∈ r.inChannels.map InChState.channelId :=
+        List.mem_map.mpr ⟨x, hx, rfl⟩
+      have h2 : x.channelId ∈ r.outChannels.map OutChState.channelId :=
+        List.mem_map.mpr ⟨c, hc, heq.symm⟩
+      exact False.elim (hDisjInOut x.channelId h1 x.channelId h2 rfl)
+    · intro x hx heq
+      have hxc : x = c := mem_map_nodup_unique OutChState.channelId hOutNd hx hc heq
+      subst hxc; simp [hcl]
+  · intro u hu
+    unfold isOpenWakeTarget
+    simp only [Bool.or_eq_false_iff, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
+               Bool.not_eq_true', not_and]
+    have huMem : u.channelId ∈ r.unhandledChs.map UnhandledChState.channelId :=
+      List.mem_map.mpr ⟨u, hu, rfl⟩
+    refine ⟨?_, ?_⟩
+    · intro x hx heq
+      have hxMem : x.channelId ∈ r.inChannels.map InChState.channelId ++ r.outChannels.map OutChState.channelId :=
+        List.mem_append_left _ (List.mem_map.mpr ⟨x, hx, rfl⟩)
+      exact False.elim (hDisjUnh x.channelId hxMem u.channelId huMem heq)
+    · intro x hx heq
+      have hxMem : x.channelId ∈ r.inChannels.map InChState.channelId ++ r.outChannels.map OutChState.channelId :=
+        List.mem_append_right _ (List.mem_map.mpr ⟨x, hx, rfl⟩)
+      exact False.elim (hDisjUnh x.channelId hxMem u.channelId huMem heq)
+
 /-- Runtime entry points enforce strict status discrimination before mutating any state or invoking
 any Adapter callback:
 
-- Passing an invalid time increment ($\Delta\tau < 0$ or non-finite scalar) to `Step`,
-  or passing a null / foreign handle to `Wake`, returns `INVALID_ARGUMENT`.
-- Calling `Step`, `Cancel`, or `Wake` on a Run that has already reached
-  `FINISHED` or `CANCELLED` returns `INVALID_STATE` with zero side effects.
-- Calling `Wake` on an `ACTIVE` Run succeeds if and only if the target handle refers to
-  an open `IN` or `OUT(concept)` channel; otherwise it returns `INVALID_STATE`. -/
-@[ogmr_spec interfaceFirewall 20 "Status Validation and Terminal-Run Rejection"]
+- Passing a negative time increment ($\Delta\tau < 0$) to `stepRunChecked`, or passing `none`, a
+  sentinel-zero `slotId = 0`, or a foreign-Run handle (`runId ≠ r.runId`) to `wakeChannelChecked`,
+  returns `INVALID_ARGUMENT`.
+- Calling `stepRunChecked`, `cancelRunChecked`, or `wakeChannelChecked` on a Run in `FINISHED` or
+  `CANCELLED` returns `INVALID_STATE` with zero side effects.
+- Calling `wakeChannelChecked` on an `ACTIVE` Run succeeds if and only if `isOpenWakeTarget` holds;
+  otherwise it returns `INVALID_STATE`. -/
+@[ogmr_prop lifecycle_firewall 50 "Runtime Status Validation and Terminal-Run Rejection"]
 theorem engine_status_checks_exact {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -1138,10 +1173,12 @@ theorem engine_status_checks_exact {nM nC nCV : Nat}
       (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.runId = vr.run.runId →
         wakeChannelChecked vr (some ch) = .error .invalidState)) ∧
     (wakeChannelChecked vr none = .error .invalidArgument) ∧
+    (∀ ch : ChannelHandle, (ch.slotId = 0 ∨ ch.runId ≠ vr.run.runId) →
+      wakeChannelChecked vr (some ch) = .error .invalidArgument) ∧
     (vr.run.status = .active → ∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.runId = vr.run.runId →
       wakeChannelChecked vr (some ch) =
         if isOpenWakeTarget vr.run ch.slotId then .ok (wakeChannelCore vr ch) else .error .invalidState) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro dTau hneg; unfold stepRunChecked; simp [hneg]
   · intro hact dTau hnn; unfold stepRunChecked; simp [Rat.not_lt.mpr hnn, hact]
   · intro hact; unfold cancelRunChecked; simp [hact]
@@ -1151,6 +1188,10 @@ theorem engine_status_checks_exact {nM nC nCV : Nat}
     · unfold cancelRunChecked; simp [hterm]
     · intro ch hslot hrun; unfold wakeChannelChecked; simp [hslot, hrun, hterm]
   · rfl
+  · intro ch hbad; unfold wakeChannelChecked
+    cases hbad with
+    | inl hz => simp [hz]
+    | inr hne => simp [hne]
   · intro hact ch hslot hrun; unfold wakeChannelChecked; simp [hslot, hrun, hact]
     cases isOpenWakeTarget vr.run ch.slotId <;> rfl
 

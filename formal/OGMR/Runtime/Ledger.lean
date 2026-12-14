@@ -19,11 +19,8 @@ The instantaneous `held` quantity is **never** duplicated as an independent muta
 it is derived directly as the exact sum of measure currently residing in node accumulators, internal
 finite-bandwidth buffers, open external output buffers, and in-flight tokens:
 
-$$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{held}(m) + \text{unhandled}(m) + \text{convOut}(m)$$
-
-This conservation identity holds inductively after every atomic transition (inflow, conversion hop,
-leakage, routing, world settlement, and termination). -/
-@[ogmr_spec runtimeLifecycle 10 "Open-System Conservation Ledger"]
+$$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{held}(m) + \text{unhandled}(m) + \text{convOut}(m)$$ -/
+@[ogmr_def runtimeLifecycle 10 lifecycle_ledger "Open-System Conservation Ledger and Inductive Run Invariant"]
 structure MeasureLedger (α : Type) where
   inflow    : α
   convIn    : α

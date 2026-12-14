@@ -1,5 +1,6 @@
 import OGMR.Theory.Field
 import OGMR.Theory.Boundary
+import OGMR.Theory.Bridge
 import OGMR.Theory.Lexicon
 import OGMR.Runtime.Ledger
 import OGMR.Runtime.Graph
@@ -32,13 +33,7 @@ inductive StepMode where
 /-- Every continuous measure stream carries an algebraic `StreamKey` distinguishing its causal
 origin: an open entry `IN` channel (`inCh`), a finite-bandwidth internal pipe (`intEdge`), a
 world-out `FLOW` stream (`outFlow`), a discrete LIF threshold pulse (`lifPulse`), or an isolated
-simultaneous `MATCH` hit slot (`matchSlot`).
-
-Continuous tokens sharing `(nodeId, measureId, streamKey)` automatically refill the same active
-`OUT` channel across ticks without spurious close/re-open churn (even if an upstream internal
-buffer drains to zero and refills on a later pulse), while distinct `MATCH` hits emitted in the
-same step receive independent downstream channels. -/
-@[ogmr_spec runtimeAdapter 10 "Continuous Stream Identity and Channel Persistence"]
+simultaneous `MATCH` hit slot (`matchSlot`). -/
 inductive StreamKey where
   | inCh      (channelId : Nat)
   | intEdge   (edgeId : Nat)
@@ -54,17 +49,36 @@ inductive StreamKey where
 structure DecayModel where
   eval : Rat → Rat → Rat × Rat
 
-def pade03Den (x : Rat) : Rat :=
-  1 + x + (x * x) / 2 + (x * x * x) / 6
+/-- Direct Tier-0 reuse of `OGMR.expTaylor3 (α := Rat)` as the Padé `[0/3]` denominator. -/
+abbrev pade03Den (x : Rat) : Rat :=
+  OGMR.expTaylor3 x
 
-def pade03PolyP (x : Rat) : Rat :=
-  1 + x / 2 + (x * x) / 6
+/-- Direct Tier-0 reuse of `OGMR.Theory.pade03PolyPField (α := Rat)`. -/
+abbrev pade03PolyP (x : Rat) : Rat :=
+  OGMR.Theory.pade03PolyPField x
 
+/-- Clamped rational Padé `[0/3]` decay factor reusing `OGMR.Theory.pade03AlphaField`. -/
 def pade03Alpha (x : Rat) : Rat :=
-  if x ≤ 0 then 1 else 1 / pade03Den x
+  if x ≤ 0 then 1 else OGMR.Theory.pade03AlphaField x
 
+/-- Clamped rational Padé `[0/3]` averaging factor reusing `OGMR.Theory.pade03BetaField` (`1` for `x ≤ 0`). -/
 def pade03Beta (x : Rat) : Rat :=
-  if x ≤ 0 then 1 else pade03PolyP x / pade03Den x
+  if x ≤ 0 then 1 else OGMR.Theory.pade03BetaField x
+
+theorem pade03Den_rat (x : Rat) :
+    pade03Den x = 1 + x + (x * x) / 2 + (x * x * x) / 6 := by
+  have h2 : (natCast 2 : Rat) = 2 := by decide +kernel
+  have h6 : (natCast 6 : Rat) = 6 := by decide +kernel
+  change 1 + x + (x * x) / (natCast 2 : Rat) + ((x * x) * x) / (natCast 6 : Rat) =
+         1 + x + (x * x) / 2 + (x * x * x) / 6
+  rw [h2, h6]
+
+theorem pade03PolyP_rat (x : Rat) :
+    pade03PolyP x = 1 + x / 2 + (x * x) / 6 := by
+  have h2 : (natCast 2 : Rat) = 2 := by decide +kernel
+  have h6 : (natCast 6 : Rat) = 6 := by decide +kernel
+  change 1 + x / (natCast 2 : Rat) + (x * x) / (natCast 6 : Rat) = 1 + x / 2 + (x * x) / 6
+  rw [h2, h6]
 
 /-- Monotone L-stable Padé `[0/3]` decay model for `e^{-x}`:
     `α(x) = 1 / (1 + x + x²/2 + x³/6) ∈ (0, 1]`, strictly decreasing to `0` as `x → ∞`. -/
@@ -208,13 +222,19 @@ def LedgerNonneg (L : MeasureLedger Rat) : Prop :=
   (0 : Rat) ≤ L.inflow ∧ (0 : Rat) ≤ L.convIn ∧ (0 : Rat) ≤ L.convOut ∧
   (0 : Rat) ≤ L.absorbed ∧ (0 : Rat) ≤ L.unhandled
 
+/-- Every buffered persistent `OUT(NONE)` channel carries non-negative pending amount and duration. -/
+def UnhandledNonneg {nM nC nCV : Nat} {Locus : Type}
+    (r : RunState nM nC nCV Locus) : Prop :=
+  ∀ u ∈ r.unhandledChs, (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt
+
 def RunNonneg {nM nC nCV : Nat} {Locus : Type}
     (r : RunState nM nC nCV Locus) : Prop :=
   (∀ v : Fin nCV, (0 : Rat) ≤ r.nodeAcc v) ∧
   (∀ b ∈ r.intBufs, (0 : Rat) ≤ b.q) ∧
   (∀ c ∈ r.outChannels, (0 : Rat) ≤ c.q) ∧
   (∀ t ∈ r.pendingTokens, (0 : Rat) ≤ t.amount) ∧
-  (∀ m : Fin nM, LedgerNonneg (r.ledger m))
+  (∀ m : Fin nM, LedgerNonneg (r.ledger m)) ∧
+  UnhandledNonneg r
 
 def ClosedOutZeroQ {nM nC nCV : Nat} {Locus : Type}
     (r : RunState nM nC nCV Locus) : Prop :=
@@ -228,18 +248,19 @@ def ClosedOutZeroQ {nM nC nCV : Nat} {Locus : Type}
 - **Stage 1 (Inflow & Synchronous Cascade)**: Steps open `IN` channels enforcing
   $0 \le \text{supplied} \le B_{\text{eff}} \cdot \Delta\tau$, decays sub-threshold LIF nodes
   (in `FIXED` mode), and resolves zero-latency conversions, routers, and threshold fires.
-- **Stage 2 (Condensation-DAG Causal Wave & Terminal Flush)**: Advances ready internal buffers and
-  open `OUT` channels in condensation-DAG causal rank order (at most once per item per tick),
-  applies remaining sub-interval decay (in `EXACT_SUBSTEP` mode), and flushes coalesced persistent
+  - **Stage 2 (Condensation-DAG Causal Wave & Terminal Flush)**: Advances ready internal buffers and
+  open finite-bandwidth `OUT` channels in condensation-DAG causal rank order (at most once per item
+  per tick, while infinite-bandwidth `OUT` channels settle immediately at priority `0`), applies
+  remaining sub-interval decay (in `EXACT_SUBSTEP` mode), and flushes coalesced persistent
   `OUT(NONE)` sinks.
 - **Stage 3 (Drain Close & Termination)**: Closes genuinely depleted boundary channels; if no open
   channels, buffered measure, ready LIF nodes, or active decaying accumulators remain, flushes any
   unreachable non-leaking dead-state accumulators to `OUT(NONE)` and transitions to `FINISHED`.
 
 Every primitive and stage inductively preserves the complete unified `RunInv`: exact open-system
-ledger conservation against derived physical `held`, universal non-negativity, `ClosedOutZeroQ`,
-and 1-based monotonic collision-free channel slot allocation (`ChannelIdInv`). -/
-@[ogmr_spec runtimeLifecycle 20 "Four-Stage Deterministic Step Pipeline and Inductive Invariant"]
+ledger conservation against derived physical `held`, universal non-negativity (including
+`UnhandledNonneg`), `ClosedOutZeroQ`, and 1-based monotonic collision-free channel slot allocation
+(`ChannelIdInv`). -/
 def RunInv {nM nC nCV : Nat} {Locus : Type} (cg : CoreGraph nM nC nCV)
     (r : RunState nM nC nCV Locus) : Prop :=
   (∀ m : Fin nM, LedgerBalanced (r.ledger m) (physicalHeld cg r m)) ∧
@@ -450,21 +471,19 @@ theorem sumNodesAcc_update {nM nC nCV : Nat}
 
 /-! ## Safe Clamping, Flow/Edge Allocation & Pure Ledger Non-Negativity -/
 
-def clampNonneg (x : Rat) : Rat := if x < 0 then 0 else x
+abbrev clampNonneg (x : Rat) : Rat := fclampNonneg x
 
-theorem clampNonneg_nonneg (x : Rat) : (0 : Rat) ≤ clampNonneg x := by
-  unfold clampNonneg
-  split
-  · exact Rat.le_refl
-  · rename_i hnot
-    exact Rat.not_lt.mp hnot
+theorem clampNonneg_nonneg (x : Rat) : (0 : Rat) ≤ clampNonneg x :=
+  le_fmax_left (α := Rat) 0 x
 
-theorem r_fclamp_bounds {x lo hi : Rat} (h : lo ≤ hi) : lo ≤ fclamp x lo hi ∧ fclamp x lo hi ≤ hi := by
-  unfold fclamp
-  refine ⟨?_, fmin_le_left (α := Rat) hi (fmax lo x)⟩
-  cases Rat.le_total (a := hi) (b := fmax lo x) with
-  | inl h1 => rw [fmin_eq_left (α := Rat) h1]; exact h
-  | inr h1 => rw [fmin_eq_right (α := Rat) h1]; exact le_fmax_left (α := Rat) lo x
+theorem clampNonneg_of_nonneg {x : Rat} (h : (0 : Rat) ≤ x) : clampNonneg x = x :=
+  fmax_eq_right (α := Rat) h
+
+theorem clampNonneg_of_nonpos {x : Rat} (h : x ≤ 0) : clampNonneg x = 0 :=
+  fmax_eq_left (α := Rat) h
+
+theorem r_fclamp_bounds {x lo hi : Rat} (h : lo ≤ hi) : lo ≤ fclamp x lo hi ∧ fclamp x lo hi ≤ hi :=
+  fclamp_bounds (α := Rat) h
 
 def clampBandwidth (B : Bandwidth Rat) : Bandwidth Rat :=
   match B with

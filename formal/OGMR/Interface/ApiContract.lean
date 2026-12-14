@@ -1,5 +1,6 @@
 import OGMR.Runtime.Adapter
-import OGMR.Runtime.Engine
+import OGMR.Runtime.Engine.Step
+import OGMR.Runtime.Engine.Theorems
 import OGMR.Spec.Attr
 
 /-!
@@ -48,12 +49,11 @@ structure RunEntry (W Locus : Type) where
   inv      : RunInv cg state
   released : Bool := false
 
-/-- A single `Context` may host arbitrarily many heterogeneous concurrent `Run` instances
+/-- A single `Context` hosts arbitrarily many heterogeneous concurrent `Run` instances
 (with distinct Lexicons, Graphs, Adapters, and configurations) sharing one mutable host World $W$.
-Each `Run` owns an independent execution state, its own monotonic collision-free `Channel` arena,
-and its own verified `RunInv`. Mutable operations on one `Run` never corrupt or inspect the
-internal state of any other concurrent `Run`. -/
-@[ogmr_spec interfaceModel 20 "Multi-Run Context and Concurrent Isolation"]
+Each `Run` carries an independent execution state, its own monotonic collision-free `Channel` arena,
+and its own verified `RunInv`, alongside an active callback call stack `activeCallbackRuns`. -/
+@[ogmr_def interfaceModel 10 iface_multirun "Multi-Run Context and Concurrent Isolation"]
 structure MultiRunContext (W Locus : Type) where
   world              : W
   nextRunId          : Nat := 1
@@ -272,6 +272,10 @@ theorem api_multiRun_channelHandles_disjoint (r1 r2 slot1 slot2 : Nat) (hne : r1
     mkCh r1 slot1 ≠ mkCh r2 slot2 :=
   channelHandle_disjoint_across_runs (mkCh r1 slot1) (mkCh r2 slot2) hne
 
+/-- `Channel.GetRun` returns `none` for sentinel `none` and projects any valid channel handle's
+owning `runId` directly from the handle without scanning the Context (concrete host bindings enforce
+constant-time $O(1)$ lookup and arena validity as an audited TCB obligation). -/
+@[ogmr_prop iface_multirun 40 "Direct Owning-Run Projection via Channel.GetRun"]
 theorem api_channelGetRun_exact (ch : ChannelHandle) :
     ctxChannelGetRun none = none ∧ ctxChannelGetRun (some ch) = some ch.runId :=
   ⟨rfl, rfl⟩
@@ -327,7 +331,7 @@ Creating a heterogeneous `Run` allocates a fresh collision-free `runId` while pr
 all other concurrent Runs untouched. Automatic `IN` channels open deterministically on the first
 `Run.Step` call; callers wishing explicit `CANCELLED` close callbacks must call `Run.Cancel` prior
 to `Run.Release`. -/
-@[ogmr_spec interfaceModel 30 "Zero-Callback Run Creation and Release"]
+@[ogmr_prop iface_multirun 10 "Zero-Callback Run Creation and Release"]
 theorem api_createRun_and_releaseRun_zero_callbacks {nM nC nCV : Nat} {W Locus : Type}
     (ctx : MultiRunContext W Locus)
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
@@ -342,6 +346,9 @@ theorem api_createRun_and_releaseRun_zero_callbacks {nM nC nCV : Nat} {W Locus :
   unfold ctxReleaseRun
   split <;> rfl
 
+/-- `Run.GetState` returns `FINISHED` for sentinel `0` or any absent/released `Run` ID, and
+returns the exact live lifecycle status (`ACTIVE`, `FINISHED`, or `CANCELLED`) for every live `Run`. -/
+@[ogmr_prop iface_multirun 30 "Exact Run.GetState Semantics Across Sentinel, Released, and Live Runs"]
 theorem api_runGetState_exact {W Locus : Type} (ctx : MultiRunContext W Locus) :
     ctxRunGetState ctx 0 = .finished ∧
     (∀ rid, ctxFindLiveRun ctx rid = none → ctxRunGetState ctx rid = .finished) ∧
@@ -514,7 +521,7 @@ preserves context-wide invariants (`ContextInv`) and every `Run`'s `RunInv`, lea
 every distinct concurrent `Run` (`otherId ≠ targetRunId`) strictly untouched, keeps `world`
 unchanged on `Wake`, transitions `Run.GetState` to `CANCELLED` on `Cancel`, and rejects
 `Step`/`Cancel` on any terminal (`FINISHED` / `CANCELLED`) Run with `INVALID_STATE`. -/
-@[ogmr_spec interfaceModel 40 "Cross-Run State Isolation and Terminal-State Guards"]
+@[ogmr_prop iface_multirun 20 "Cross-Run State Isolation and Terminal-State Guards"]
 theorem api_stepRun_preserves_all_runInv_and_contextInv {W Locus : Type} :
     (∀ (ctx ctx' : MultiRunContext W Locus) (runId : Nat) (dTau : Rat),
       ContextInv ctx → ctxStepRun ctx runId dTau = .ok ctx' →
@@ -552,7 +559,7 @@ managed by `withCallbackGuard`):
    by `REENTRANT_CALL` and remains independently controllable;
 3. **Exact stack restoration**: exiting `withCallbackGuard` unconditionally restores the enclosing
    `activeCallbackRuns` stack. -/
-@[ogmr_spec interfaceFirewall 10 "Per-Run Non-Reentrancy Guard"]
+@[ogmr_unit interfaceFirewall 10 iface_reentrancy "Per-Run Non-Reentrancy Guard and Guarded Callback Dispatch"]
 theorem api_perRun_nonReentrancy_guard {W Locus : Type} (ctx : MultiRunContext W Locus)
     (activeRunId : Nat) (body : MultiRunContext W Locus → MultiRunContext W Locus) :
     (∀ targetId : Nat, targetId ∈ ctx.activeCallbackRuns →
@@ -697,7 +704,7 @@ def locusSinkWrite {Locus : Type} (tok : LocusSinkToken Locus) (loc : Locus) :
 4. **`OUT(concept)` Action Channels**: permit `SetLocus` and `Close` during open and step frames,
    and permit `StepScope.AddMatch` iff `0 ≤ gain` (rejecting negative gains with `INVALID_ARGUMENT`);
 5. **`LocusSink.Write`**: succeeds iff invoked inside an active `mergeLoci` frame (`active = true`). -/
-@[ogmr_spec interfaceFirewall 25 "Scoped Callback Token Firewall and Channel-Role Permissions"]
+@[ogmr_unit interfaceFirewall 20 iface_scoped_tokens "Scoped Callback Token Firewall and Channel-Role Permissions"]
 theorem scoped_callback_firewall_exact {Locus : Type} :
     -- (1) Out-of-scope (`active = false`) rejects ALL 6 actions with `INVALID_STATE`
     (∀ (ot : OpenScopeToken Locus) (st : StepScopeToken Locus) (lt : LocusSinkToken Locus)
@@ -766,7 +773,7 @@ model `ctxChannelWake`, error precedence is checked in strict order:
    whether the owning `Run` or target channel is live/active/wakeable;
 3. Otherwise (`ch.slotId ≠ 0` and `ch.runId ∉ ctx.activeCallbackRuns`), an absent/released `Run` ID,
    a non-`ACTIVE` `Run`, a closed channel, or a terminal `OUT(NONE)` sink returns `INVALID_STATE`. -/
-@[ogmr_spec interfaceFirewall 30 "Arena-Safe Closed and Terminal-Sink Channel Rejection"]
+@[ogmr_unit interfaceFirewall 30 iface_wake_exclusion "Arena-Safe Closed and Terminal-Sink Channel Rejection"]
 theorem api_channelWake_closed_or_unhandled_returns_invalidState {W Locus : Type}
     (ctx : MultiRunContext W Locus) :
     ctxChannelWake ctx none = .error .invalidArgument ∧
@@ -792,5 +799,172 @@ theorem api_channelWake_closed_or_unhandled_returns_invalidState {W Locus : Type
     cases hbad with
     | inl hst => simp [hst]
     | inr hwt => simp [hwt]
+
+/-! ==========================================================================
+    SECTION 3: GUARDED CALLBACK DISPATCH & CONCRETE CLOSED/UNHANDLED WAKE EXCLUSION
+    ========================================================================== -/
+
+/-- Guarded execution frame for an `openChannel` callback: pushes `runId` onto
+    `activeCallbackRuns`, allocates an active `OpenScopeToken` for `role`, invokes the callback
+    body, restores the enclosing `activeCallbackRuns` stack, and returns the **expired**
+    (`active := false`) post-return token along with the extracted `OpenReply`. -/
+def dispatchOpenFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (runId : Nat)
+    (role : CallbackChannelRole)
+    (body : MultiRunContext W Locus → OpenScopeToken Locus →
+            MultiRunContext W Locus × OpenScopeToken Locus × Bandwidth Rat) :
+    MultiRunContext W Locus × OpenReply Locus × OpenScopeToken Locus :=
+  let ctxEntered := { ctx with activeCallbackRuns := runId :: ctx.activeCallbackRuns }
+  let tokIn : OpenScopeToken Locus := { active := true, role := role }
+  let (ctxOut, tokOut, effB) := body ctxEntered tokIn
+  let ctxRestored := { ctxOut with activeCallbackRuns := ctx.activeCallbackRuns }
+  let reply : OpenReply Locus :=
+    { effectiveB := effB, newLocus := tokOut.locus, shouldClose := tokOut.shouldClose }
+  (ctxRestored, reply, { tokOut with active := false })
+
+/-- Guarded execution frame for a `stepChannel` callback: pushes `runId` onto
+    `activeCallbackRuns`, allocates an active `StepScopeToken` for `role`, invokes the callback
+    body, restores the enclosing `activeCallbackRuns` stack, and returns the **expired**
+    (`active := false`) post-return token along with the extracted `StepReply`. -/
+def dispatchStepFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (runId : Nat)
+    (role : CallbackChannelRole)
+    (body : MultiRunContext W Locus → StepScopeToken Locus →
+            MultiRunContext W Locus × StepScopeToken Locus × Rat) :
+    MultiRunContext W Locus × StepReply Locus × StepScopeToken Locus :=
+  let ctxEntered := { ctx with activeCallbackRuns := runId :: ctx.activeCallbackRuns }
+  let tokIn : StepScopeToken Locus := { active := true, role := role }
+  let (ctxOut, tokOut, amt) := body ctxEntered tokIn
+  let ctxRestored := { ctxOut with activeCallbackRuns := ctx.activeCallbackRuns }
+  let reply : StepReply Locus :=
+    { amount := amt, newLocus := tokOut.locus
+    , matchList := tokOut.matchReports, shouldClose := tokOut.shouldClose }
+  (ctxRestored, reply, { tokOut with active := false })
+
+/-- Guarded execution frame for a `mergeLoci` callback: pushes `runId` onto
+    `activeCallbackRuns`, allocates an active `LocusSinkToken`, invokes the callback body,
+    restores the enclosing `activeCallbackRuns` stack, and returns the **expired**
+    (`active := false`) post-return token along with the written locus option. -/
+def dispatchMergeFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (runId : Nat)
+    (body : MultiRunContext W Locus → LocusSinkToken Locus →
+            MultiRunContext W Locus × LocusSinkToken Locus) :
+    MultiRunContext W Locus × Option Locus × LocusSinkToken Locus :=
+  let ctxEntered := { ctx with activeCallbackRuns := runId :: ctx.activeCallbackRuns }
+  let tokIn : LocusSinkToken Locus := { active := true }
+  let (ctxOut, tokOut) := body ctxEntered tokIn
+  let ctxRestored := { ctxOut with activeCallbackRuns := ctx.activeCallbackRuns }
+  (ctxRestored, tokOut.written, { tokOut with active := false })
+
+/-- Guarded callback dispatch (`dispatchOpenFrame`, `dispatchStepFrame`, `dispatchMergeFrame`)
+restores `activeCallbackRuns` on exit, expires every returned scope token (`active = false`) so
+retained tokens reject all scoped operations with `INVALID_STATE`, and enforces arbitrary-depth
+nested cross-run reentrancy (`A → B → A`) blocking both `A` and `B` while leaving distinct `C` free. -/
+@[ogmr_prop iface_reentrancy 10 "Arbitrary-Depth Nested Reentrancy (A -> B -> A) and Post-Return Token Expiration"]
+theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type}
+    (ctx : MultiRunContext W Locus) (runA runB : Nat) (role : CallbackChannelRole) :
+    -- (1) Post-return stack restoration & token expiration for open/step/merge frames
+    (∀ body (loc : Locus),
+      let resO := dispatchOpenFrame ctx runA role body
+      resO.1.activeCallbackRuns = ctx.activeCallbackRuns ∧
+      resO.2.2.active = false ∧
+      openScopeSetLocus resO.2.2 loc = .error .invalidState ∧
+      openScopeClose resO.2.2 = .error .invalidState) ∧
+    (∀ body (loc : Locus) (g : Rat),
+      let resS := dispatchStepFrame ctx runA role body
+      resS.1.activeCallbackRuns = ctx.activeCallbackRuns ∧
+      resS.2.2.active = false ∧
+      stepScopeSetLocus resS.2.2 loc = .error .invalidState ∧
+      stepScopeAddMatch resS.2.2 loc g = .error .invalidState ∧
+      stepScopeClose resS.2.2 = .error .invalidState) ∧
+    (∀ body (loc : Locus),
+      let resM := dispatchMergeFrame ctx runA body
+      resM.1.activeCallbackRuns = ctx.activeCallbackRuns ∧
+      resM.2.2.active = false ∧
+      locusSinkWrite resM.2.2 loc = .error .invalidState) ∧
+    -- (2) Nested A -> B -> A callback stack blocks both A and B while leaving distinct C unblocked
+    (let ctxA := { ctx with activeCallbackRuns := runA :: ctx.activeCallbackRuns }
+     let ctxAB := { ctxA with activeCallbackRuns := runB :: ctxA.activeCallbackRuns }
+     (runA ≠ 0 → ∀ dTau : Rat, ctxStepRun ctxAB runA dTau = .error .reentrantCall) ∧
+     (runA ≠ 0 → ctxCancelRun ctxAB runA = .error .reentrantCall) ∧
+     (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.runId = runA →
+       ctxChannelWake ctxAB (some ch) = .error .reentrantCall) ∧
+     ctxReleaseRun ctxAB runA = ctxAB ∧
+     (runB ≠ 0 → ∀ dTau : Rat, ctxStepRun ctxAB runB dTau = .error .reentrantCall) ∧
+     (∀ runC : Nat, runC ≠ runA → runC ≠ runB → runC ∉ ctx.activeCallbackRuns →
+       (∀ dTau : Rat, ctxStepRun ctxAB runC dTau ≠ .error .reentrantCall) ∧
+       ctxCancelRun ctxAB runC ≠ .error .reentrantCall)) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro body loc
+    dsimp only [dispatchOpenFrame]
+    exact ⟨rfl, rfl, by simp [openScopeSetLocus], by simp [openScopeClose]⟩
+  · intro body loc g
+    dsimp only [dispatchStepFrame]
+    exact ⟨rfl, rfl, by simp [stepScopeSetLocus], by simp [stepScopeAddMatch], by simp [stepScopeClose]⟩
+  · intro body loc
+    dsimp only [dispatchMergeFrame]
+    exact ⟨rfl, rfl, by simp [locusSinkWrite]⟩
+  · dsimp only
+    let ctxA := { ctx with activeCallbackRuns := runA :: ctx.activeCallbackRuns }
+    let ctxAB := { ctxA with activeCallbackRuns := runB :: ctxA.activeCallbackRuns }
+    have hA_mem : runA ∈ ctxAB.activeCallbackRuns := List.Mem.tail _ (List.Mem.head _)
+    have hB_mem : runB ∈ ctxAB.activeCallbackRuns := List.Mem.head _
+    have hGuard := api_perRun_nonReentrancy_guard ctxAB runA id
+    refine ⟨(hGuard.1 runA hA_mem).1, (hGuard.1 runA hA_mem).2.1,
+            (hGuard.1 runA hA_mem).2.2.1, (hGuard.1 runA hA_mem).2.2.2,
+            (hGuard.1 runB hB_mem).1, ?_⟩
+    intro runC hCA hCB hCnot
+    have hCnotAB : runC ∉ ctxAB.activeCallbackRuns := by
+      intro hm
+      simp only [ctxAB, ctxA, List.mem_cons] at hm
+      rcases hm with rfl | rfl | hrest
+      · exact hCB rfl
+      · exact hCA rfl
+      · exact hCnot hrest
+    exact ⟨(hGuard.2.2.1 runC hCnotAB).1, (hGuard.2.2.1 runC hCnotAB).2.1⟩
+
+/-- For any live `RunEntry e` whose `runId` is not reentrant, calling `ctxChannelWake` on any
+closed `IN` channel, any closed `OUT(concept)` channel, or any terminal `OUT(NONE)` channel (open
+or closed) stored inside `e` unconditionally returns `INVALID_STATE` via `ChannelIdInv`. -/
+@[ogmr_prop iface_wake_exclusion 10 "Concrete ChannelIdInv-Backed Rejection of Closed and OUT(NONE) Channels"]
+theorem api_channelWake_rejects_closed_and_unhandled_concrete {W Locus : Type}
+    (ctx : MultiRunContext W Locus) (e : RunEntry W Locus)
+    (hfind : ctxFindLiveRun ctx e.runId = some e)
+    (hnre : e.runId ∉ ctx.activeCallbackRuns) :
+    (∀ c ∈ e.state.inChannels, c.closed = true → c.channelId ≠ 0 →
+      ctxChannelWake ctx (some (mkCh e.runId c.channelId)) = .error .invalidState) ∧
+    (∀ c ∈ e.state.outChannels, c.closed = true → c.channelId ≠ 0 →
+      ctxChannelWake ctx (some (mkCh e.runId c.channelId)) = .error .invalidState) ∧
+    (∀ u ∈ e.state.unhandledChs, u.channelId ≠ 0 →
+      ctxChannelWake ctx (some (mkCh e.runId u.channelId)) = .error .invalidState) := by
+  have hex := isOpenWakeTarget_false_of_closed_or_unhandled e.state e.inv.2.2.2
+  have hbase := (api_channelWake_closed_or_unhandled_returns_invalidState ctx).2.2.2.2
+  refine ⟨?_, ?_, ?_⟩
+  · intro c hc hcl hnz
+    exact hbase (mkCh e.runId c.channelId) e hnz hnre hfind (Or.inr (hex.1 c hc hcl))
+  · intro c hc hcl hnz
+    exact hbase (mkCh e.runId c.channelId) e hnz hnre hfind (Or.inr (hex.2.1 c hc hcl))
+  · intro u hu hnz
+    exact hbase (mkCh e.runId u.channelId) e hnz hnre hfind (Or.inr (hex.2.2 u hu))
+
+/-- Complete argument-error and missing-Run guards on `ctxStepRun` and `ctxCancelRun`:
+sentinel `0` returns `INVALID_ARGUMENT`; negative $\Delta\tau$ (when not reentrant) returns
+`INVALID_ARGUMENT`; any absent or released `Run` ID returns `INVALID_STATE`. -/
+@[ogmr_prop iface_multirun 50 "Sentinel-Zero, Negative-dTau, and Missing-Run Control Guards"]
+theorem api_stepRun_cancelRun_guards_complete {W Locus : Type}
+    (ctx : MultiRunContext W Locus) :
+    (∀ dTau : Rat, ctxStepRun ctx 0 dTau = .error .invalidArgument) ∧
+    (ctxCancelRun ctx 0 = .error .invalidArgument) ∧
+    (∀ (runId : Nat) (dTau : Rat), runId ≠ 0 → runId ∉ ctx.activeCallbackRuns → dTau < 0 →
+      ctxStepRun ctx runId dTau = .error .invalidArgument) ∧
+    (∀ (runId : Nat) (dTau : Rat), runId ≠ 0 → runId ∉ ctx.activeCallbackRuns → ¬ dTau < 0 →
+      ctxFindLiveRun ctx runId = none →
+      ctxStepRun ctx runId dTau = .error .invalidState ∧ ctxCancelRun ctx runId = .error .invalidState) := by
+  refine ⟨?_, rfl, ?_, ?_⟩
+  · intro dTau; rfl
+  · intro runId dTau hnz hnre hneg
+    unfold ctxStepRun checkRunControlGuard
+    simp [hnz, hnre, hneg]
+  · intro runId dTau hnz hnre hnn hnone
+    refine ⟨?_, ?_⟩
+    · unfold ctxStepRun checkRunControlGuard; simp [hnz, hnre, hnn, hnone]
+    · unfold ctxCancelRun checkRunControlGuard; simp [hnz, hnre, hnone]
 
 end OGMR.ApiContract

@@ -294,7 +294,7 @@ never exceeds the initial valued input at $s$:
 $$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
 
 Thus measure conversions act as a strict Lyapunov monotone functional over the Lexicon. -/
-@[ogmr_spec theoryLexicon 30 "Multi-Hop Conversion Lyapunov Monotonicity"]
+@[ogmr_prop lexicon_no_arb 20 "Multi-Hop Conversion Lyapunov Monotonicity"]
 theorem theorem2_multihop_lyapunov_monotone {n : Nat} {edges : List (ConvEdge n α)}
     {val : Fin n → α} (hval : IsValidValuation edges val)
     {s t : Fin n} (p : Walk edges s t) (mu : α) (hmu : 𝟘 ≼ mu)
@@ -652,7 +652,7 @@ $$\prod_{e \in c} \frac{\text{rate}(e)}{1 - \text{loss}(e)} \le 1$$
 Because every factor $1 - \text{loss}(e) \in (0, 1]$, this implies $\prod_{e \in c} \text{rate}(e) \le \prod_{e \in c} (1 - \text{loss}(e)) \le 1$,
 so no cyclic sequence of conversions can create measure out of nothing. Core decides this condition
 globally at Lexicon build time via Bellman-Ford relaxation. -/
-@[ogmr_spec theoryLexicon 20 "Global No-Arbitrage Equivalence"]
+@[ogmr_unit theoryLexicon 20 lexicon_no_arb "Global No-Arbitrage and Lyapunov Conversion Laws"]
 theorem theorem2_no_arbitrage_iff {n : Nat} (edges : List (ConvEdge n α))
     (hE : ∀ e ∈ edges, ValidEdge e) :
     (∃ val : Fin n → α, IsValidValuation edges val) ↔
@@ -667,7 +667,6 @@ end LexiconTheorems
 allowing single-sided or double-sided unbounded endpoints (`none` denotes $-\infty$ on `lo` and $+\infty$
 on `hi`). Whenever a graph node supplies finite parameter values, Core clamps each parameter into its
 concept's validated `ParamRange` during graph compilation. -/
-@[ogmr_spec interfaceAuthoring 10 "Parameter Ranges and Clamping"]
 structure ParamRange where
   lo : Option Rat := none
   hi : Option Rat := none
@@ -686,6 +685,9 @@ def ParamRange.clamp (r : ParamRange) (v : Rat) : Rat :=
   let v1 := match r.lo with | some a => if v < a then a else v | none => v
   match r.hi with | some b => if v1 > b then b else v1 | none => v1
 
+/-- Clamping any rational value $v$ into a validated closed interval $r = [\text{lo}, \text{hi}]$
+(`r.valid = true`) always lands inside $r$ (`r.contains (r.clamp v)`). -/
+@[ogmr_prop lexicon_vocab 20 "Parameter Clamping Range Inclusion"]
 theorem ParamRange.clamp_contains (r : ParamRange) (v : Rat) (hv : r.valid = true) :
     r.contains (r.clamp v) := by
   unfold ParamRange.valid at hv
@@ -724,22 +726,54 @@ theorem ParamRange.clamp_contains (r : ParamRange) (v : Rat) (hv : r.valid = tru
         · simp only [h2, ↓reduceIte]
           exact ⟨hav, Rat.not_lt.mp h2⟩
 
+/-- Any parameter value $v$ already inside a `ParamRange` $r$ is preserved identically by clamping (`r.clamp v = v`). -/
+@[ogmr_prop lexicon_vocab 30 "In-Range Parameter Identity"]
+theorem ParamRange.clamp_eq_of_contains (r : ParamRange) (v : Rat) (hc : r.contains v) :
+    r.clamp v = v := by
+  unfold ParamRange.contains at hc
+  unfold ParamRange.clamp
+  cases hlo : r.lo with
+  | none =>
+    cases hhi : r.hi with
+    | none => rfl
+    | some b =>
+      simp only [hlo, hhi] at hc
+      have hnot : ¬ (v > b) := Rat.not_lt.mpr hc.2
+      simp [hnot]
+  | some a =>
+    cases hhi : r.hi with
+    | none =>
+      simp only [hlo, hhi] at hc
+      have hnot : ¬ (v < a) := Rat.not_lt.mpr hc.1
+      simp [hnot]
+    | some b =>
+      simp only [hlo, hhi] at hc
+      have hnot1 : ¬ (v < a) := Rat.not_lt.mpr hc.1
+      have hnot2 : ¬ (v > b) := Rat.not_lt.mpr hc.2
+      simp [hnot1, hnot2]
+
+/-- Parameter clamping into any validated `ParamRange` is strictly idempotent (`r.clamp (r.clamp v) = r.clamp v`). -/
+@[ogmr_prop lexicon_vocab 40 "Parameter Clamping Idempotence"]
+theorem ParamRange.clamp_idempotent (r : ParamRange) (v : Rat) (hv : r.valid = true) :
+    r.clamp (r.clamp v) = r.clamp v :=
+  ParamRange.clamp_eq_of_contains r (r.clamp v) (ParamRange.clamp_contains r v hv)
+
 structure ConceptDef (nM : Nat) where
   name    : String
   measure : Option (Fin nM) := none
   params  : List ParamRange := []
   deriving DecidableEq, Repr
 
-/-- A Lexicon defines the closed vocabulary of scalar **Measures** (each with a unique non-empty
-UTF-8 name within the Measure namespace), **Concepts** (each with a unique non-empty UTF-8 name
-within the separate Concept namespace, an optional bound Measure, and an ordered list of parameter
-ranges), and directed **Conversions** `(u → v, rate > 0, 0 ≤ loss < 1)`.
+/-- A Lexicon defines the closed vocabulary of scalar **Measures** (each named within the Measure
+namespace), **Concepts** (each named within the separate Concept namespace, with an optional bound
+Measure and an ordered list of closed parameter intervals `ParamRange`), and directed **Conversions**
+`(u → v, rate, loss)`.
 
 When a conversion hop transfers $\mu$ units of $u$ to $v$:
 - $(1 - \text{loss}) \cdot \mu$ leaves $u$ via `convOut(u)`;
 - $\text{loss} \cdot \mu$ dissipates directly as open-system slack/dissipation of $u$ (`diss(u)`);
 - $\text{rate} \cdot \mu$ enters $v$ via `convIn(v)`. -/
-@[ogmr_spec theoryLexicon 10 "Measures, Concepts, and Conversion Edges"]
+@[ogmr_def theoryLexicon 10 lexicon_vocab "Measures, Concepts, Parameter Ranges, and Conversion Edges"]
 structure Lexicon (nM nC : Nat) where
   measureNames : Fin nM → String
   converts     : List (ConvEdge nM Rat)
@@ -822,10 +856,31 @@ theorem bfFast_eq_bf {n : Nat} (edges : List (ConvEdge n Rat)) :
       exact ih u
     exact congrArg (fun f => relaxNode edges f m) hfn
 
+/-- Shared Tier 0 decidable edge-parameter domain validator (`rate > 0`, `0 ≤ loss < 1`),
+    reused identically by `validateConversions` and Tier 2 authoring builders. -/
+def validConvEdgeParams (rate loss : Rat) : Bool :=
+  decide (0 < rate) && decide (0 ≤ loss) && decide (loss < 1)
+
+/-- The decidable scalar domain predicate `validConvEdgeParams` (shared identically by Tier 0
+validation and Tier 2 authoring builders) holds iff the edge satisfies the algebraic `ValidEdge`
+domain ($\text{rate} > 0 \land 0 \le \text{loss} < 1$). -/
+@[ogmr_prop lexicon_vocab 50 "Conversion Edge Domain Equivalence"]
+theorem validConvEdgeParams_iff {nM : Nat} (e : ConvEdge nM Rat) :
+    validConvEdgeParams e.rate e.loss = true ↔ ValidEdge e := by
+  unfold validConvEdgeParams ValidEdge
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro ⟨⟨hr, hl0⟩, hl1⟩
+    exact ⟨⟨Rat.le_of_lt hr, fun h => Rat.ne_of_lt hr h⟩, hl0,
+           ⟨Rat.le_of_lt hl1, fun h => Rat.ne_of_lt hl1 h⟩⟩
+  · rintro ⟨hr, hl0, hl1⟩
+    exact ⟨⟨Rat.lt_iff_le_and_ne.mpr ⟨hr.1, hr.2⟩, hl0⟩,
+           Rat.lt_iff_le_and_ne.mpr ⟨hl1.1, hl1.2⟩⟩
+
 /-- Executable registration validator: checks edge domain (`r > 0, 0 ≤ l < 1`)
     and `O(nM · |E|)` memoized multiplicative Bellman-Ford stabilization (`bf (nM+1) == bf nM`)! -/
 def validateConversions {nM : Nat} (edges : List (ConvEdge nM Rat)) : Bool :=
-  let domainOk := edges.all (fun e => decide (0 < e.rate) && decide (0 ≤ e.loss) && decide (e.loss < 1))
+  let domainOk := edges.all (fun e => validConvEdgeParams e.rate e.loss)
   if !domainOk then false
   else
     let vnArr := bfMemoVec edges nM
@@ -845,15 +900,11 @@ theorem validateConversions_sound {nM : Nat} (edges : List (ConvEdge nM Rat))
     (∀ e ∈ edges, (e.loss ⊠ bf edges nM e.u) ⊞ (e.rate ⊠ bf edges nM e.v) ≼ bf edges nM e.u) := by
   unfold validateConversions at hv
   dsimp only at hv
-  cases hdom : edges.all (fun e => decide (0 < e.rate) && decide (0 ≤ e.loss) && decide (e.loss < 1))
+  cases hdom : edges.all (fun e => validConvEdgeParams e.rate e.loss)
   · simp [hdom] at hv
   · simp only [hdom, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hv
-    have hE : ∀ e ∈ edges, ValidEdge e := by
-      intro e he
-      have hall := List.all_eq_true.mp hdom e he
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hall
-      rcases hall with ⟨⟨hr, hl0⟩, hl1⟩
-      exact ⟨⟨Rat.le_of_lt hr, fun h => Rat.ne_of_lt hr h⟩, hl0, ⟨Rat.le_of_lt hl1, fun h => Rat.ne_of_lt hl1 h⟩⟩
+    have hE : ∀ e ∈ edges, ValidEdge e := fun e he =>
+      (validConvEdgeParams_iff e).mp (List.all_eq_true.mp hdom e he)
     have hstab : ∀ m : Fin nM, bf edges (nM + 1) m = bf edges nM m := by
       intro m
       have hfin := List.all_eq_true.mp hv m (List.mem_finRange m)
@@ -879,14 +930,10 @@ theorem validateConversions_complete {nM : Nat} (edges : List (ConvEdge nM Rat))
     validateConversions edges = true := by
   have hnoarb : ∀ {x : Fin nM} (c : Walk edges x x), walkGain c ≼ 𝟙 :=
     theorem2_necessity hE hval
-  have hdom : edges.all (fun e => decide (0 < e.rate) && decide (0 ≤ e.loss) && decide (e.loss < 1)) = true := by
+  have hdom : edges.all (fun e => validConvEdgeParams e.rate e.loss) = true := by
     rw [List.all_eq_true]
     intro e he
-    have hev := hE e he
-    have hr : (0 : Rat) < e.rate := Rat.lt_iff_le_and_ne.mpr ⟨hev.1.1, hev.1.2⟩
-    have hl0 : (0 : Rat) ≤ e.loss := hev.2.1
-    have hl1 : e.loss < 1 := Rat.lt_iff_le_and_ne.mpr ⟨hev.2.2.1, hev.2.2.2⟩
-    simp [hr, hl0, hl1]
+    exact (validConvEdgeParams_iff e).mpr (hE e he)
   unfold validateConversions
   simp only [hdom, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   rw [List.all_eq_true]
@@ -899,7 +946,10 @@ theorem validateConversions_complete {nM : Nat} (edges : List (ConvEdge nM Rat))
   rw [eq0, eq1]
   exact (bf_stabilizes edges hE hnoarb m).symm
 
-/-- Exact decidability equivalence of executable `validateConversions` and Theorem 2 no-arbitrage. -/
+/-- Executable Bellman-Ford validation `validateConversions edges = true` is both sound and complete:
+it holds if and only if every edge satisfies `ValidEdge` and there exists a strictly positive
+unit-consistent Lyapunov valuation `IsValidValuation`. -/
+@[ogmr_prop lexicon_no_arb 10 "Bellman-Ford Decidability Equivalence"]
 theorem validateConversions_iff {nM : Nat} (edges : List (ConvEdge nM Rat)) :
     validateConversions edges = true ↔
       (∀ e ∈ edges, ValidEdge e) ∧ (∃ val : Fin nM → Rat, IsValidValuation edges val) :=
@@ -950,10 +1000,6 @@ def validateLexicon {nM nC : Nat} (lex : Lexicon nM nC) : Bool :=
   allNonEmptyDistinct cNames &&
   validateConversions lex.converts &&
   (List.finRange nC).all (fun c => (lex.concepts c).params.all ParamRange.valid)
-
-private theorem rat_mul_pos {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) < b) : (0 : Rat) < a * b := by
-  have hp := OGMR.mul_pos (α := Rat) ⟨Rat.le_of_lt ha, Rat.ne_of_lt ha⟩ ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩
-  exact Rat.lt_iff_le_and_ne.mpr ⟨hp.1, hp.2⟩
 
 /-- Sealed `CompiledLexicon`: private constructor guarantees EVERY instance carries a machine-checked
     proof `valid : validateLexicon lexicon = true` and materialized `O(1)` APSP routing table! -/
@@ -1028,6 +1074,10 @@ private theorem nodup_map_finRange_injective {n : Nat} {β : Type} (f : Fin n �
   intro x y hxy
   exact hgen (List.finRange n) hnd x (List.mem_finRange x) y (List.mem_finRange y) hxy
 
+/-- Every Lexicon accepted by `validateLexicon` has non-empty injective Measure names, non-empty
+injective Concept names, validated `ParamRange` bounds (`lo ≤ hi`) on every Concept parameter,
+valid conversion edges, and a strictly positive Bellman-Ford Lyapunov valuation. -/
+@[ogmr_prop lexicon_vocab 10 "Dual-Namespace Uniqueness, Parameter Validity, and Valuation Soundness"]
 theorem validateLexicon_sound {nM nC : Nat} (lex : Lexicon nM nC)
     (hv : validateLexicon lex = true) :
     (∀ m : Fin nM, lex.measureNames m ≠ "") ∧
@@ -1227,11 +1277,6 @@ theorem lexLtNat_append_not_true {a1 b1 a2 b2 : List Nat} (hlen1 : a1.length = b
 private theorem rat_lt_irrefl (x : Rat) : ¬ (x < x) := fun h => Rat.ne_of_lt h rfl
 private theorem rat_lt_asymm {x y : Rat} (h : x < y) : ¬ (y < x) :=
   fun hyx => Rat.ne_of_lt h (Rat.le_antisymm (Rat.le_of_lt h) (Rat.le_of_lt hyx))
-private theorem rat_lt_trans {x y z : Rat} (h1 : x < y) (h2 : y < z) : x < z := by
-  have hle : x ≤ z := Rat.le_trans (Rat.le_of_lt h1) (Rat.le_of_lt h2)
-  exact Rat.lt_iff_le_and_ne.mpr ⟨hle, fun heq => by
-    subst heq
-    exact Rat.ne_of_lt h1 (Rat.le_antisymm (Rat.le_of_lt h1) (Rat.le_of_lt h2))⟩
 private theorem rat_eq_of_not_lt {x y : Rat} (h1 : ¬ (x < y)) (h2 : ¬ (y < x)) : x = y :=
   Rat.le_antisymm (Rat.not_lt.mp h2) (Rat.not_lt.mp h1)
 
@@ -2060,8 +2105,9 @@ theorem compileApsp_complete_and_optimal {nM : Nat} (edges : List (ConvEdge nM R
     rcases hopt w with ⟨rt, hrt, _⟩
     rw [hrt]; rfl
 
-/-- Self-Conversion Identity Theorem: under `validateConversions edges = true`,
-    every measure `u` routes to itself in `0` hops with `rateProd = 1, retentionProd = 1, edges = []`! -/
+/-- Under `validateConversions edges = true`, every self-route $(u, u)$ compiles identically to the
+zero-hop identity (`rateProd = 1`, `retentionProd = 1`, `hops = 0`, `edges = []`). -/
+@[ogmr_prop lexicon_apsp 10 "Zero-Hop Self-Conversion Identity"]
 theorem compileApsp_self_identity {nM : Nat} (edges : List (ConvEdge nM Rat))
     (hv : validateConversions edges = true) (u : Fin nM) :
     compileApsp edges u u = some { rateProd := 1, retentionProd := 1, hops := 0, edges := [] } := by
@@ -2103,6 +2149,9 @@ theorem compileApsp_rateProd_pos {nM : Nat} (edges : List (ConvEdge nM Rat))
     | cons e he _ _ rest ih => exact rat_mul_pos (hdom e he) ih
   exact hwp w
 
+/-- Every compiled APSP conversion route in a `CompiledLexicon` carries a strictly positive
+cumulative conversion rate (`0 < rt.rateProd`). -/
+@[ogmr_prop lexicon_apsp 20 "Strict Positivity of Compiled Route Rates"]
 theorem CompiledLexicon.route_rateProd_pos {nM nC : Nat} (clex : CompiledLexicon nM nC)
     (u v : Fin nM) (rt : ConvRoute nM) (hrt : clex.routes u v = some rt) :
     (0 : Rat) < rt.rateProd := by
@@ -2421,7 +2470,7 @@ All-Pairs Shortest-Path compiler `compileApsp` guarantees:
    `retentionProd = 1`, `hops = 0`, `edges = []`);
 4. **Edge-Order Permutation Invariance**: any permutation of `edges` passes validation identically
    and compiles to the **identically equal** routing table. -/
-@[ogmr_spec theoryLexicon 40 "Canonical 4-Tuple All-Pairs Conversion Routing"]
+@[ogmr_unit theoryLexicon 30 lexicon_apsp "Canonical 4-Tuple All-Pairs Conversion Routing"]
 theorem compileApsp_canonical_optimal_and_invariant {nM : Nat} (edges : List (ConvEdge nM Rat))
     (hv : validateConversions edges = true) :
     (∀ u v : Fin nM,

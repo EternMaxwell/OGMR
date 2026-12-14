@@ -1,17 +1,17 @@
-# OGMR 纯连续核心理论规范（v0.9.0）
+# OGMR 纯连续核心理论规范（v0.9）
 
-> Tier 0（1.0 后冻结）——纯连续测度流代数、Skorokhod 反射、连续 LIF 与离散逼近桥接定理
+> Tier 0（1.0 后冻结 · 纯内核证明）——纯连续测度流代数、Skorokhod 反射、连续 LIF 与离散逼近桥接定理
 
-本文档定义 OGMR 内核的**纯连续数学本质**。全部核心性质均首先在连续时间 $t \ge 0$ 与任意线性有序域上声明并证明成立，随后在第 5 节严格建立离散步进模拟的精确性与收敛界桥接。
+本文档定义 OGMR 内核的**纯连续数学本质**。全部核心性质均首先在连续时间 $t \ge 0$ 与任意线性有序域上声明并证明成立（零外部信任假设），随后在第 5 节严格建立离散步进模拟的精确性与收敛界桥接。
 
-如需了解如何在真实离散世界中按 `IN` / `OUT(concept)` / `OUT(NONE)` 信道角色与适配器协作，请参阅 [runtime.zh-CN.md](runtime.zh-CN.md)。
+如需了解图拓扑静态校验、Core IR 降阶与 `IN` / `OUT(concept)` / `OUT(NONE)` 信道协作语义，请参阅 [runtime.zh-CN.md](runtime.zh-CN.md)。
 
-> **最小数学原语边界**：在纯理论层，OGMR 仅包含两类不可再简化的数学对象——**内部保守传输管**（Skorokhod 容量反射 + 词典无套利转换）与**开放系统三出口边界算子**（边界注入与三出口守恒划分）。运行期工程分类（`IN`、`OUT(concept)`、`OUT(NONE)`、`StreamKey`、`Stage 0..3`）与作者层语法糖（`Pattern`、`Composition`、`Import`）均不属于本层。
+> **最小数学原语边界（纯内核证明）**：在纯理论层，OGMR 仅包含两类不可再简化的数学对象——**内部保守传输管**（Skorokhod 容量反射 + 词典无套利转换）与**开放系统三出口边界算子**（边界注入与三出口守恒划分）。表面图结构、运行期工程分类（`IN`、`OUT(concept)`、`OUT(NONE)`、`StreamKey`、`Stage 0..3`）与作者层语法糖（`Pattern`、`Composition`、`Import`）均严格位于下游层级。
 
 ## 目录
 
 - [1. 封闭测度词典与李雅普诺夫估值理论](#1-封闭测度词典与李雅普诺夫估值理论)
-- [2. 纯流网络与连续保守传输管](#2-纯流网络与连续保守传输管)
+- [2. 连续保守传输管与 Skorokhod 反射变分理论](#2-连续保守传输管与-skorokhod-反射变分理论)
 - [3. 连续漏积分发放（LIF）动力学](#3-连续漏积分发放lif动力学)
 - [4. 开放系统三出口边界算子与全局热力学定律](#4-开放系统三出口边界算子与全局热力学定律)
 - [5. 连续到离散的精确性与收敛桥接定理](#5-连续到离散的精确性与收敛桥接定理)
@@ -20,19 +20,27 @@
 
 ## 1. 封闭测度词典与李雅普诺夫估值理论
 
-封闭词典刻画运行时允许出现的所有标量测度及有向耗散转换网络，通过全局无套利充要条件保证跨测度转换严格单调耗散，并确定唯一规范的全源最优路由。
+封闭词典刻画运行时允许出现的所有标量测度、参数区间与有向耗散转换网络，通过全局无套利充要条件保证跨测度转换严格单调耗散，并确定唯一规范的全源最优路由。
 
-### 封闭测度词典、概念与有向转换边
+### 测度、概念、参数区间与有向转换边
 
-词典（`Lexicon`）定义封闭的标量**测度（Measure）**集合（每个测度在测度命名空间内拥有唯一的非空 UTF-8 名称）、**概念（Concept）**集合（每个概念在独立的概念命名空间内拥有唯一的非空 UTF-8 名称、可选绑定测度及有序参数区间列表），以及有向**转换边（Conversion）** $(u \to v,\; \text{rate} > 0,\; 0 \le \text{loss} < 1)$。
+词典（`Lexicon`）定义封闭的标量**测度（Measure）**集合（每个测度在测度命名空间内命名）、**概念（Concept）**集合（每个概念在独立的概念命名空间内命名，含可选绑定测度及有序闭参数区间 `ParamRange` 列表），以及有向**转换边（Conversion）** `(u → v, rate, loss)`。
 
 当单跳转换将 $\mu$ 单位测度 $u$ 转换为 $v$ 时：
 - $(1 - \text{loss}) \cdot \mu$ 通过 `convOut(u)` 流出测度 $u$；
-- $\text{loss} \cdot \mu$ 作为未处理耗散直接计入 `diss(u)`；
+- $\text{loss} \cdot \mu$ 作为开放系统耗散直接计入 `diss(u)`；
 - $\text{rate} \cdot \mu$ 通过 `convIn(v)` 流入测度 $v$。
 
+**已验证性质（Lean 4 定理）**
+
+- **双命名空间唯一性、参数区间合法性与估值完备性** (`OGMR.validateLexicon_sound`)：任何通过 `validateLexicon` 校验的词典均满足：测度名非空且单射、概念名非空且单射、每个概念参数区间满足 `lo ≤ hi`、所有转换边满足合法域，并存在严格正的 Bellman-Ford 李雅普诺夫估值。
+- **参数钳制区间包含性** (`OGMR.ParamRange.clamp_contains`)：将任意有理数值 $v$ 钳制到任意合法闭区间 $r = [\text{lo}, \text{hi}]$（`r.valid = true`）后，结果必然落入该区间内（`r.contains (r.clamp v)`）。
+- **区间内参数恒等性** (`OGMR.ParamRange.clamp_eq_of_contains`)：凡已落于 `ParamRange` $r$ 内的参数值 $v$，经钳制后保持严格恒等（`r.clamp v = v`）。
+- **参数钳制幂等性** (`OGMR.ParamRange.clamp_idempotent`)：向任意合法 `ParamRange` 的参数钳制算子严格幂等（`r.clamp (r.clamp v) = r.clamp v`）。
+- **转换边参数域判定等价性** (`OGMR.validConvEdgeParams_iff`)：由 Tier 0 校验与 Tier 2 构建器共同复用的可判定标量域谓词 `validConvEdgeParams` 成立，当且仅当转换边满足代数合法域 `ValidEdge`（$\text{rate} > 0 \land 0 \le \text{loss} < 1$）。
+
 <details>
-<summary>形式化 Lean 4 声明 (结构 <code>OGMR.Lexicon</code>)</summary>
+<summary>形式化 Lean 4 规范（结构 <code>OGMR.Lexicon</code> + 5 条已证明性质定理）</summary>
 
 ```lean
 structure OGMR.Lexicon (nM : Nat) (nC : Nat) where
@@ -41,9 +49,44 @@ structure OGMR.Lexicon (nM : Nat) (nC : Nat) where
   concepts : Fin nC → OGMR.ConceptDef nM
 ```
 
+```lean
+theorem OGMR.validateLexicon_sound :
+  ∀ {nM nC : Nat} (lex : OGMR.Lexicon nM nC),
+    OGMR.validateLexicon lex = true →
+      (∀ (m : Fin nM), lex.measureNames m ≠ "") ∧
+        Function.Injective lex.measureNames ∧
+          (∀ (c : Fin nC), (lex.concepts c).name ≠ "") ∧
+            (Function.Injective fun c => (lex.concepts c).name) ∧
+              (∀ (c : Fin nC) (r : OGMR.ParamRange),
+                  r ∈ (lex.concepts c).params → r.valid = true) ∧
+                (∀ (e : OGMR.ConvEdge nM Rat), e ∈ lex.converts → OGMR.ValidEdge e) ∧
+                  OGMR.IsValidValuation lex.converts (OGMR.bf lex.converts nM)
+```
+
+```lean
+theorem OGMR.ParamRange.clamp_contains :
+  ∀ (r : OGMR.ParamRange) (v : Rat), r.valid = true → r.contains (r.clamp v)
+```
+
+```lean
+theorem OGMR.ParamRange.clamp_eq_of_contains :
+  ∀ (r : OGMR.ParamRange) (v : Rat), r.contains v → r.clamp v = v
+```
+
+```lean
+theorem OGMR.ParamRange.clamp_idempotent :
+  ∀ (r : OGMR.ParamRange) (v : Rat), r.valid = true → r.clamp (r.clamp v) = r.clamp v
+```
+
+```lean
+theorem OGMR.validConvEdgeParams_iff :
+  ∀ {nM : Nat} (e : OGMR.ConvEdge nM Rat),
+    OGMR.validConvEdgeParams e.rate e.loss = true ↔ OGMR.ValidEdge e
+```
+
 </details>
 
-### 全局无套利充要等价定理
+### 全局无套利与李雅普诺夫转换律
 
 **全局无套利充要定理**：词典转换图存在严格正的单位一致测度估值 $V : M \to \mathbb{R}_{>0}$，使得每条有向转换边 $e = (u \to v)$（满足 $\text{rate}(e) > 0$ 且 $0 \le \text{loss}(e) < 1$）均满足 $V(v) \cdot \text{rate}(e) \le (1 - \text{loss}(e)) \cdot V(u)$，**当且仅当**任意有向环 $c$ 均满足：
 
@@ -51,8 +94,19 @@ $$\prod_{e \in c} \frac{\text{rate}(e)}{1 - \text{loss}(e)} \le 1$$
 
 由于每个因子满足 $1 - \text{loss}(e) \in (0, 1]$，上述条件必然蕴含 $\prod_{e \in c} \text{rate}(e) \le \prod_{e \in c} (1 - \text{loss}(e)) \le 1$，从根本上杜绝任何循环转换凭空增殖测度。核心在词典构建期通过全局 Bellman-Ford 松弛严格判定该条件。
 
+*主定理：`OGMR.theorem2_no_arbitrage_iff`*
+
+**已验证性质（Lean 4 定理）**
+
+- **Bellman-Ford 可判定性充要等价** (`OGMR.validateConversions_iff`)：可执行 Bellman-Ford 校验 `validateConversions edges = true` 兼具健全性与完备性：它成立当且仅当所有边均满足 `ValidEdge` 且存在严格正的单位一致李雅普诺夫估值 `IsValidValuation`。
+- **多跳转换李雅普诺夫单调性** (`OGMR.theorem2_multihop_lyapunov_monotone`)：沿任意合法多跳测度转换路径 $p : s \leadsto t$，沿途累计耗散的估值总和与终点输出测度估值之和永不超过起点输入估值：
+
+$$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
+
+因此，测度转换网络构成词典上的严格李雅普诺夫（Lyapunov）单调耗散泛函。
+
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.theorem2_no_arbitrage_iff</code>)</summary>
+<summary>形式化 Lean 4 证明（主定理 <code>OGMR.theorem2_no_arbitrage_iff</code> + 2 条附属性质定理）</summary>
 
 ```lean
 theorem OGMR.theorem2_no_arbitrage_iff :
@@ -64,18 +118,13 @@ theorem OGMR.theorem2_no_arbitrage_iff :
           OGMR.LinearOrderedField.le (OGMR.walkGain c) OGMR.LinearOrderedField.one)
 ```
 
-</details>
-
-### 多跳转换李雅普诺夫单调性
-
-沿任意合法多跳测度转换路径 $p : s \leadsto t$，沿途累计耗散的估值总和与终点输出测度估值之和永不超过起点输入估值：
-
-$$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
-
-因此，测度转换网络构成词典上的严格李雅普诺夫（Lyapunov）单调耗散泛函。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.theorem2_multihop_lyapunov_monotone</code>)</summary>
+```lean
+theorem OGMR.validateConversions_iff :
+  ∀ {nM : Nat} (edges : List (OGMR.ConvEdge nM Rat)),
+    OGMR.validateConversions edges = true ↔
+      (∀ (e : OGMR.ConvEdge nM Rat), e ∈ edges → OGMR.ValidEdge e) ∧
+        ∃ val, OGMR.IsValidValuation edges val
+```
 
 ```lean
 theorem OGMR.theorem2_multihop_lyapunov_monotone :
@@ -102,8 +151,15 @@ theorem OGMR.theorem2_multihop_lyapunov_monotone :
 3. **严格自恒等路由**：任意同测度自路由 $(u, u)$ 恒为零跳恒等路径（`rateProd = 1`、`retentionProd = 1`、`hops = 0`、`edges = []`）；
 4. **边序置换不变性**：对 `edges` 执行任意排列置换均保持校验结果一致且编译出**完全恒等**的路由表。
 
+*主定理：`OGMR.compileApsp_canonical_optimal_and_invariant`*
+
+**已验证性质（Lean 4 定理）**
+
+- **零跳自转换恒等路由** (`OGMR.compileApsp_self_identity`)：在 `validateConversions edges = true` 下，任意同测度自路由 $(u, u)$ 恒编译为零跳恒等路径（`rateProd = 1`、`retentionProd = 1`、`hops = 0`、`edges = []`）。
+- **已编译路由累计转换率严格为正** (`OGMR.CompiledLexicon.route_rateProd_pos`)：`CompiledLexicon` 中的每一条已编译全源最优转换路由均具有严格为正的累计转换率（`0 < rt.rateProd`）。
+
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.compileApsp_canonical_optimal_and_invariant</code>)</summary>
+<summary>形式化 Lean 4 证明（主定理 <code>OGMR.compileApsp_canonical_optimal_and_invariant</code> + 2 条附属性质定理）</summary>
 
 ```lean
 theorem OGMR.compileApsp_canonical_optimal_and_invariant :
@@ -130,34 +186,30 @@ theorem OGMR.compileApsp_canonical_optimal_and_invariant :
                   OGMR.compileApsp edges = OGMR.compileApsp edges2
 ```
 
-</details>
-
----
-
-## 2. 纯流网络与连续保守传输管
-
-流网络采用无端口纯图 $G = (V, E)$；每条内部边在连续时间上由 Skorokhod 反射变分公理唯一刻画，同时统一光滑连续流与瞬时 Dirac 脉冲，并通过零延迟子图谱压缩性杜绝瞬时死循环。
-
-### 纯 $G = (V, E)$ 流网络与出口划分
-
-纯流网络采用有向多重图 $G = (V, E)$，不包含任何显式端口声明、虚拟 `WORLD` 哨兵边或边界容量字段：
-
-- 每个节点携带 `(measure, threshold Θ ≥ 0, leak γ ≥ 0, conceptId?, params[])`；
-- 每条内部传输管 `(fromNode, toNode, exit?, weight ∈ [0, 1], B ∈ (0, +∞])` 严格连接 $V$ 内两个节点且容量严格为正（$B > 0$）；
-- **出口约束**：无概念内部节点的出边标记 `exit = none`；绑定概念的外部边界节点将出边划分为三个互斥出口：`flow`（静态预分流）、`match_`（接触耦合）与 `rest`（余量补集）。
-
-<details>
-<summary>形式化 Lean 4 声明 (结构 <code>OGMR.FlowGraph</code>)</summary>
+```lean
+theorem OGMR.compileApsp_self_identity :
+  ∀ {nM : Nat} (edges : List (OGMR.ConvEdge nM Rat)),
+    OGMR.validateConversions edges = true →
+      ∀ (u : Fin nM),
+        OGMR.compileApsp edges u u =
+          some { rateProd := 1, retentionProd := 1, hops := 0, edges := [] }
+```
 
 ```lean
-structure OGMR.FlowGraph (nM : Nat) (nC : Nat) (nV : Nat) where
-  nodes : Fin nV → OGMR.NodeDef nM nC
-  edges : List (OGMR.EdgeDef nV)
+theorem OGMR.CompiledLexicon.route_rateProd_pos :
+  ∀ {nM nC : Nat} (clex : OGMR.CompiledLexicon nM nC) (u v : Fin nM)
+    (rt : OGMR.ConvRoute nM), clex.routes u v = some rt → 0 < rt.rateProd
 ```
 
 </details>
 
-### 连续时间 Skorokhod 反射变分刻画
+---
+
+## 2. 连续保守传输管与 Skorokhod 反射变分理论
+
+每条内部保守传输管在连续时间上由 Skorokhod 反射变分公理唯一刻画，同时统一光滑连续流与瞬时 Dirac 脉冲，并保证严格唯一性、容量单调性与常定流入闭式解。
+
+### 连续时间 Skorokhod 反射传输管
 
 对任意初始缓冲 $Q_0 \ge 0$、任意单调非负累积流入轨迹 $A_{\text{in}}(t)$（统一涵盖光滑连续流与瞬时 Dirac 脉冲）以及传输容量 $B \in [0, +\infty]$，连续轨迹对 $(Q, \Phi)$ 构成**连续 Skorokhod 解**，当且仅当满足四条变分公理：
 
@@ -166,8 +218,17 @@ structure OGMR.FlowGraph (nM : Nat) (nC : Nat) (nV : Nat) where
 3. **容量可行性**：有限容量 $B = b$ 下 $\Phi(0) = 0$ 且 $\Phi$ 为 $b$-Lipschitz 连续（$\Phi(t) - \Phi(s) \le b(t - s)$）；无穷容量 $B = +\infty$ 下允许瞬时传输；
 4. **功守恒极大性（互补原理）**：对任意可行累积流出 $\Psi$（满足 `RateBounded Ψ B` 且 $\Psi(t) \le Q_0 + A_{\text{in}}(t)$），恒有 $\forall t \ge 0,\; \Psi(t) \le \Phi(t)$。
 
+**已验证性质（Lean 4 定理）**
+
+- **唯一性与容量单调性** (`OGMR.Theory.continuous_skorokhod_unique_and_monotone`)：对任意初始缓冲 $Q_0 \ge 0$、任意累积流入轨迹 $A_{\text{in}}$（连续或脉冲）以及任意容量 $B \in [0, +\infty]$，连续 Skorokhod 反射解 $(Q, \Phi)$ 在任意时刻 $t \ge 0$ 均**严格唯一**。此外，提升容量 $B_1 \le B_2$ 永不减少累积流出（$\Phi_1(t) \le \Phi_2(t)$）且永不增加内部滞留缓冲（$Q_2(t) \le Q_1(t)$）。
+- **常定流入闭式轨迹** (`OGMR.Theory.continuous_skorokhod_const_inflow_closed_form`)：对任意初始缓冲 $Q_0 \ge 0$、常定流入速率 $I \ge 0$ 及有限容量 $b \ge 0$（同时统一饱和态 $I \ge b$ 与排空态 $I < b$），闭式连续轨迹：
+
+$$\Phi^*(t) = \min(Q_0 + I t,\; b t), \qquad Q^*(t) = (Q_0 + I t) - \Phi^*(t)$$
+
+在全部连续时间 $t \ge 0$ 上构成**唯一的连续 Skorokhod 解**。
+
 <details>
-<summary>形式化 Lean 4 声明 (结构 <code>OGMR.Theory.IsSkorokhodSolution</code>)</summary>
+<summary>形式化 Lean 4 规范（结构 <code>OGMR.Theory.IsSkorokhodSolution</code> + 2 条已证明性质定理）</summary>
 
 ```lean
 structure OGMR.Theory.IsSkorokhodSolution {α : Type} [F : OGMR.LinearOrderedField α] (Q0 : α) (Ain : OGMR.Theory.CumulativeFlux α) (B : OGMR.Bandwidth α) (Q : α → α) (Φ : OGMR.Theory.CumulativeFlux α) where
@@ -190,15 +251,6 @@ structure OGMR.Theory.IsSkorokhodSolution {α : Type} [F : OGMR.LinearOrderedFie
               OGMR.LinearOrderedField.le (Ψ.val t) (Φ.val t)
 ```
 
-</details>
-
-### 连续传输管的唯一性与容量单调性
-
-对任意初始缓冲 $Q_0 \ge 0$、任意累积流入轨迹 $A_{\text{in}}$（连续或脉冲）以及任意容量 $B \in [0, +\infty]$，连续 Skorokhod 反射解 $(Q, \Phi)$ 在任意时刻 $t \ge 0$ 均**严格唯一**。此外，提升容量 $B_1 \le B_2$ 永不减少累积流出（$\Phi_1(t) \le \Phi_2(t)$）且永不增加内部滞留缓冲（$Q_2(t) \le Q_1(t)$）。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.continuous_skorokhod_unique_and_monotone</code>)</summary>
-
 ```lean
 theorem OGMR.Theory.continuous_skorokhod_unique_and_monotone :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q0 : α)
@@ -219,19 +271,6 @@ theorem OGMR.Theory.continuous_skorokhod_unique_and_monotone :
                     OGMR.LinearOrderedField.le (Q2 t) (Q1 t)
 ```
 
-</details>
-
-### 常定流入下的闭式连续 Skorokhod 轨迹
-
-对任意初始缓冲 $Q_0 \ge 0$、常定流入速率 $I \ge 0$ 及有限容量 $b \ge 0$（同时统一饱和态 $I \ge b$ 与排空态 $I < b$），闭式连续轨迹：
-
-$$\Phi^*(t) = \min(Q_0 + I t,\; b t), \qquad Q^*(t) = (Q_0 + I t) - \Phi^*(t)$$
-
-在全部连续时间 $t \ge 0$ 上构成**唯一的连续 Skorokhod 解**。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.continuous_skorokhod_const_inflow_closed_form</code>)</summary>
-
 ```lean
 theorem OGMR.Theory.continuous_skorokhod_const_inflow_closed_form :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q0 I b : α)
@@ -248,46 +287,36 @@ theorem OGMR.Theory.continuous_skorokhod_const_inflow_closed_form :
 
 </details>
 
-### 零延迟子图严格压缩保证
-
-考虑由所有离开内部节点（或边界节点 `FLOW` 出口）且满足 $B = +\infty, w > 0$ 的边构成的零延迟子图 $G_0$：
-
-1. **逐环严格压缩安全性**：只要图通过静态校验（`validateGraph clex g = true`），$G_0$ 中的**每一条**非空有向闭合路径（`1 ≤ zeroWalkLen c`）均满足严格压缩（`zeroWalkGain c < 1`，即路径上边权重与转换率乘积严格小于 $1$），在编译期彻底拒绝无损无穷容量死循环；
-2. **无环完备性与路径长度上界**：只要 $G_0$ 为有向无环图（$\forall u,\; \text{reach}_{G_0}(u, u) = \text{false}$），规则 4 无条件放行且 $G_0$ 中每条有向路径长度严格受限于 $< |V|$。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.validateGraph_zeroLatencyCycles_contractive</code>)</summary>
-
-```lean
-theorem OGMR.validateGraph_zeroLatencyCycles_contractive :
-  ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC) (g : OGMR.FlowGraph nM nC nV),
-    (OGMR.validateGraph clex g = true →
-        ∀ {u : Fin nV} (c : OGMR.ZeroWalk clex g u u),
-          1 ≤ OGMR.zeroWalkLen c → OGMR.zeroWalkGain c < 1) ∧
-      ((∀ (u : Fin nV), OGMR.rule4Reach (OGMR.rule4ZeroEdges clex g) u u = false) →
-        OGMR.validateRule4ZeroLatencyCycles clex g = true ∧
-          ∀ (u v : Fin nV) (w : OGMR.DirWalk (OGMR.rule4ZeroEdges clex g) u v),
-            OGMR.dirWalkLen w < nV)
-```
-
-</details>
-
 ---
 
 ## 3. 连续漏积分发放（LIF）动力学
 
 基于连续指数衰减半群 `ExpSemigroup`，连续 LIF 累积器在全部 $t \ge 0$ 上满足精确守恒、乘法半群律、稳态防刷上限 $I / \gamma$ 以及首次跨阈 $\tau_0$ 瞬时切分守恒。
 
-### 连续指数衰减半群公理
+### 连续指数衰减半群与 LIF 动力学
 
 任意线性有序域 $\alpha$ 上 $x \ge 0$ 的连续指数衰减半群 $\text{decay}(x) = e^{-x}$，以零外部依赖的方式精确刻画连续指数衰减的分析性质：
 
 - **乘法半群律**：$\text{decay}(0) = 1$ 且 $\text{decay}(x + y) = \text{decay}(x)\,\text{decay}(y)$；
-- **正性与压缩性**：$0 < \text{decay}(x) \le 1$（由此推出严格单调非增）；
+- **正性与压缩性**：$0 < \text{decay}(x) \le 1$；
 - **三阶泰勒包络**：对全部 $x \ge 0$ 满足 $0 \le 1 - \text{decay}(x)\,P_3(x) \le \frac{x^4}{24}$，其中 $P_3(x) = 1 + x + \frac{x^2}{2} + \frac{x^3}{6}$。
 
+**已验证性质（Lean 4 定理）**
+
+- **连续 LIF 守恒律、半群复合与稳态上限** (`OGMR.Theory.continuous_lif_properties`)：对任意连续时间 $t, t_1, t_2 \ge 0$、漏率 $\gamma > 0$、初始累积量 $A_0 \ge 0$ 及常定流入 $I \ge 0$，连续漏积分发放（LIF）演化与累积漏出满足：
+
+1. **连续精确守恒**：$A_{\text{LIF}}(t) + L_{\text{LIF}}(t) = A_0 + I t$；
+2. **连续时间半群律**：先演化 $[0, t_1]$ 再演化 $[t_1, t_1 + t_2]$ 所得状态与累积漏出与整段 $[0, t_1 + t_2]$ 完全恒等；
+3. **稳态防刷上限**：若 $A_0 \le I / \gamma$，则对**一切**连续时刻 $t \ge 0$ 恒有 $A_{\text{LIF}}(t) \le I / \gamma$（故单源 $I / \gamma < \Theta$ 永不可能跨阈）。
+- **首次跨阈唯一性、下界与精确切分守恒** (`OGMR.Theory.continuous_lif_threshold_split`)：当连续 LIF 累积在首次跨阈时刻 $\tau_0 \ge 0$（$\gamma > 0, I \ge 0, A_0 \ge 0$）达到阈值 $\Theta$ 时：
+
+1. **首次跨阈切分精确守恒**：在 $\tau_0$ 处切分连续演化并发射量子 $\Theta$，两段连续区间 $[0, \tau_0]$ 与 $[\tau_0, \tau_0 + \delta]$ 严格守恒：
+   $$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$
+2. **漏出非负与解析下界**：累积漏出满足 $L_{\text{LIF}}(\tau_0) \ge 0$，故对任意 $I > 0$ 跨阈时刻满足 $\frac{\Theta - A_0}{I} \le \tau_0$；
+3. **首次跨阈严格唯一性**：只要 $A_0 < I / \gamma$，$A_{\text{LIF}}(t)$ 在 $t \ge 0$ 上严格递增，故任意满足 $A_{\text{LIF}}(\tau_1) = \Theta = A_{\text{LIF}}(\tau_2)$ 的 $\tau_1, \tau_2 \ge 0$ 必有 $\tau_1 = \tau_2$。
+
 <details>
-<summary>形式化 Lean 4 声明 (类型类 <code>OGMR.ExpSemigroup</code>)</summary>
+<summary>形式化 Lean 4 规范（类型类 <code>OGMR.ExpSemigroup</code> + 2 条已证明性质定理）</summary>
 
 ```lean
 class OGMR.ExpSemigroup (α : Type) [F : OGMR.LinearOrderedField α] where
@@ -321,19 +350,6 @@ class OGMR.ExpSemigroup (α : Type) [F : OGMR.LinearOrderedField α] where
             (OGMR.natCast 24))
 ```
 
-</details>
-
-### 连续 LIF 守恒律、半群律与稳态上限
-
-对任意连续时间 $t, t_1, t_2 \ge 0$、漏率 $\gamma > 0$、初始累积量 $A_0 \ge 0$ 及常定流入 $I \ge 0$，连续漏积分发放（LIF）演化 $A_{\text{LIF}}(t) = \text{decay}(\gamma t) A_0 + \frac{1 - \text{decay}(\gamma t)}{\gamma} I$ 与累积漏出 $L_{\text{LIF}}(t) = (A_0 + I t) - A_{\text{LIF}}(t)$ 满足：
-
-1. **连续精确守恒**：$A_{\text{LIF}}(t) + L_{\text{LIF}}(t) = A_0 + I t$；
-2. **连续时间半群律**：先演化 $[0, t_1]$ 再演化 $[t_1, t_1 + t_2]$ 所得状态与累积漏出与整段 $[0, t_1 + t_2]$ 完全恒等；
-3. **稳态防刷上限**：若 $A_0 \le I / \gamma$，则对**一切**连续时刻 $t \ge 0$ 恒有 $A_{\text{LIF}}(t) \le I / \gamma$（故当单源 $I / \gamma < \Theta$ 时永不可能跨阈）。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.continuous_lif_properties</code>)</summary>
-
 ```lean
 theorem OGMR.Theory.continuous_lif_properties :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] [E : OGMR.ExpSemigroup α]
@@ -354,20 +370,6 @@ theorem OGMR.Theory.continuous_lif_properties :
                   OGMR.LinearOrderedField.le (OGMR.Theory.contLifState gamma I A0 t1)
                     (OGMR.fdiv I gamma))
 ```
-
-</details>
-
-### 连续 LIF 首次跨阈唯一性、下界与切分守恒
-
-当连续 LIF 累积在首次跨阈时刻 $\tau_0 \ge 0$（$\gamma > 0, I \ge 0, A_0 \ge 0$）达到阈值 $\Theta$ 时：
-
-1. **首次跨阈切分精确守恒**：在 $\tau_0$ 处切分连续演化并发射量子 $\Theta$，两段连续区间 $[0, \tau_0]$ 与 $[\tau_0, \tau_0 + \delta]$ 严格守恒：
-   $$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$
-2. **漏出非负与解析下界**：累积漏出满足 $L_{\text{LIF}}(\tau_0) \ge 0$，故对任意 $I > 0$ 跨阈时刻满足 $\frac{\Theta - A_0}{I} \le \tau_0$；
-3. **首次跨阈严格唯一性**：只要 $A_0 < I / \gamma$，$A_{\text{LIF}}(t)$ 在 $t \ge 0$ 上严格递增，故任意满足 $A_{\text{LIF}}(\tau_1) = \Theta = A_{\text{LIF}}(\tau_2)$ 的 $\tau_1, \tau_2 \ge 0$ 必有 $\tau_1 = \tau_2$。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.continuous_lif_threshold_split</code>)</summary>
 
 ```lean
 theorem OGMR.Theory.continuous_lif_threshold_split :
@@ -416,10 +418,28 @@ $$\mu_{\text{flow}} = W_{\text{flow}} \cdot \Delta q, \qquad \text{budget} = (1 
 $$P = \begin{cases} r_{\text{slice}} & \text{当 } \neg\text{closing}\; (q_{\text{after}} \text{ 严格密封}) \\ r_{\text{slice}} + q_{\text{after}} & \text{当 } \text{closing}\; (q_{\text{next}} = 0) \end{cases}$$
 $$\mu_{\text{match}, k} = g_k \cdot P, \qquad \mu_{\text{rest}} = \left(1 - \sum_k g_k\right) \cdot P, \qquad q_{\text{next}} = \begin{cases} q_{\text{after}} & \text{当 } \neg\text{closing} \\ 0 & \text{当 } \text{closing} \end{cases}$$
 
-边界开放期间，未切片缓冲 $q_{\text{after}}$ 对外部消耗及全部下游出口严格密封；仅在关闭相位时才解封并入分配池 $P$。
+**已验证性质（Lean 4 定理）**
+
+- **边界算子精确守恒恒等式** (`OGMR.theorem1_conservation`)：无论处于开放相位还是关闭相位，统一三出口边界算子均严格满足测度守恒：
+
+$$\mu_{\text{flow}} + c + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$$
+
+`MATCH` 或 `REST` 出口上任意未分配的次马尔可夫余量（$1 - W_{\text{match}}$ 或 $1 - W_{\text{rest}}$）直接进入开放系统耗散补集，绝不产生双重花费。
+- **有限容量到无穷容量的连续极限与 Lipschitz 稳定性** (`OGMR.theorem1_capacity_continuity_and_lipschitz`)：有限容量与无穷容量构成单一连续代数族，不存在语义割裂：
+
+1. 只要 $b \cdot \Delta\tau \ge Q$，有限容量 $b$ 下的边界划分与 $B = +\infty$ **完全恒等**；
+2. 对全部有限容量 $b_1 \le b_2$ 与 $\Delta\tau \ge 0$，切片量 $\Delta q(b)$ 随 $b$ 单调非降且满足 Lipschitz 连续性：$0 \le \Delta q(b_2) - \Delta q(b_1) \le (b_2 - b_1) \cdot \Delta\tau$。
+- **零带宽开放态密封保持** (`OGMR.channelStep_zero_bandwidth_open`)：零带宽（$B = 0$）且处于开放相位（`closing = false`）时，切片量、流出口与预算均严格为零（$\Delta q = \mu_{\text{flow}} = \text{budget} = 0$），全部缓冲测度原封不动保持密封（$q_{\text{next}} = Q$）。
+- **零带宽关闭态完整解封** (`OGMR.channelStep_zero_bandwidth_close`)：零带宽（$B = 0$）且进入关闭相位（`closing = true`）时，$\Delta q = \mu_{\text{flow}} = \text{budget} = 0$，全部密封缓冲 $Q$ 完整解封进入 $\sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} = Q$，且 $q_{\text{next}} = 0$。
+- **对抗性边界输入消毒防火墙** (`OGMR.theorem1_adversarial_safety`)：即便外部世界在开放相位（`closing = false`）或关闭相位（`closing = true`）下返回任意越界有限或无穷带宽、负值或超额消耗，或累计接触增益之和超过 $1$，无条件边界消毒仍绝对保证：
+
+1. 全部输出分量严格非负；
+2. 精确边界守恒恒成立（$\mu_{\text{flow}} + c' + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$）；
+3. 开放相位严格密封缓冲（$q_{\text{next}} = q_{\text{after}}$）且有限容量总流出 $\le \max(0, b)\cdot\max(0, \Delta\tau)$；关闭相位完全刷空缓冲（$q_{\text{next}} = 0$）。
+- **单位缩放下的正一次齐次性** (`OGMR.channelStep_scale_homogeneous`)：边界算子对任意正单位缩放 $m \mapsto \lambda m$（$\lambda > 0$）满足严格的正一次齐次性：将 $(Q, c, B)$ 同乘 $\lambda$，全部测度输出分量均严格按 $\lambda$ 线性缩放。
 
 <details>
-<summary>形式化 Lean 4 声明 (定义 <code>OGMR.channelStep</code>)</summary>
+<summary>形式化 Lean 4 规范（定义 <code>OGMR.channelStep</code> + 6 条已证明性质定理）</summary>
 
 ```lean
 def OGMR.channelStep :
@@ -427,19 +447,6 @@ def OGMR.channelStep :
     [F : OGMR.LinearOrderedField α] →
       α → α → α → α → List α → OGMR.Bandwidth α → Bool → OGMR.ChannelStepOut α
 ```
-
-</details>
-
-### 边界算子精确守恒恒等式
-
-无论处于开放相位还是关闭相位，统一三出口边界算子均严格满足测度守恒：
-
-$$\mu_{\text{flow}} + c + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$$
-
-`MATCH` 或 `REST` 出口上任意未分配的次马尔可夫余量（$1 - W_{\text{match}}$ 或 $1 - W_{\text{rest}}$）直接进入开放系统耗散补集，绝不产生双重花费。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.theorem1_conservation</code>)</summary>
 
 ```lean
 theorem OGMR.theorem1_conservation :
@@ -454,18 +461,6 @@ theorem OGMR.theorem1_conservation :
         out.q_next =
       Q
 ```
-
-</details>
-
-### 有限容量到无穷容量的连续极限与 Lipschitz 稳定性
-
-有限容量与无穷容量构成单一连续代数族，不存在语义割裂：
-
-1. 只要 $b \cdot \Delta\tau \ge Q$，有限容量 $b$ 下的边界划分与 $B = +\infty$ **完全恒等**；
-2. 对全部有限容量 $b_1 \le b_2$ 与 $\Delta\tau \ge 0$，切片量 $\Delta q(b)$ 随 $b$ 单调非降且满足 Lipschitz 连续性：$0 \le \Delta q(b_2) - \Delta q(b_1) \le (b_2 - b_1) \cdot \Delta\tau$。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.theorem1_capacity_continuity_and_lipschitz</code>)</summary>
 
 ```lean
 theorem OGMR.theorem1_capacity_continuity_and_lipschitz :
@@ -484,18 +479,31 @@ theorem OGMR.theorem1_capacity_continuity_and_lipschitz :
               (OGMR.LinearOrderedField.mul (OGMR.LinearOrderedField.sub b₂ b₁) dt))
 ```
 
-</details>
+```lean
+theorem OGMR.channelStep_zero_bandwidth_open :
+  ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q dt w_flow : α) (gains : List α),
+    OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero Q →
+      have out :=
+        OGMR.channelStep Q dt w_flow OGMR.LinearOrderedField.zero gains
+          (OGMR.Bandwidth.finite OGMR.LinearOrderedField.zero) false;
+      out.dq = OGMR.LinearOrderedField.zero ∧
+        out.mu_flow = OGMR.LinearOrderedField.zero ∧
+          out.budget = OGMR.LinearOrderedField.zero ∧ out.q_after = Q ∧ out.q_next = Q
+```
 
-### 对抗性边界输入消毒防火墙
-
-即便外部世界在开放相位（`closing = false`）或关闭相位（`closing = true`）下返回任意越界有限或无穷带宽、负值或超额消耗，或累计接触增益之和超过 $1$，无条件边界消毒（钳制 $b \ge 0$、$\Delta\tau \ge 0$、$W_{\text{flow}} \in [0, 1]$、$c \in [0, \text{budget}]$，并在 $\sum_k \max(0, g_k) > 1$ 时按比例归一化增益）仍绝对保证：
-
-1. 全部输出分量严格非负；
-2. 精确边界守恒恒成立（$\mu_{\text{flow}} + c' + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$）；
-3. 开放相位（`closing = false`）严格密封缓冲（$q_{\text{next}} = q_{\text{after}}$）且有限容量总流出 $\le \max(0, b)\cdot\max(0, \Delta\tau)$；关闭相位（`closing = true`）完全刷空缓冲（$q_{\text{next}} = 0$）。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.theorem1_adversarial_safety</code>)</summary>
+```lean
+theorem OGMR.channelStep_zero_bandwidth_close :
+  ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q dt w_flow : α) (gains : List α),
+    OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero Q →
+      have out :=
+        OGMR.channelStep Q dt w_flow OGMR.LinearOrderedField.zero gains
+          (OGMR.Bandwidth.finite OGMR.LinearOrderedField.zero) true;
+      out.dq = OGMR.LinearOrderedField.zero ∧
+        out.mu_flow = OGMR.LinearOrderedField.zero ∧
+          out.budget = OGMR.LinearOrderedField.zero ∧
+            out.q_next = OGMR.LinearOrderedField.zero ∧
+              OGMR.LinearOrderedField.add (OGMR.sumList out.mu_matches) out.mu_rest = Q
+```
 
 ```lean
 theorem OGMR.theorem1_adversarial_safety :
@@ -536,46 +544,6 @@ theorem OGMR.theorem1_adversarial_safety :
                   (closing = true → out.q_next = OGMR.LinearOrderedField.zero)
 ```
 
-</details>
-
-### 连续开放系统全局热力学定律（第一与第二定律统一）
-
-将逐测度的连续开放系统守恒方程（$\Phi_{\text{in}, m}(t) + \Phi_{\text{convIn}, m}(t) = \Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t) + \Phi_{\text{convOut}, m}(t)$）与任意合法无套利词典估值 $V : M \to \alpha_{>0}$ 结合，即得任意连续时刻 $t \ge 0$ 的全局李雅普诺夫不等式：
-
-$$\sum_{m \in M} V(m)\,\Big(\Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t)\Big) \;\le\; \sum_{m \in M} V(m)\,\Phi_{\text{in}, m}(t)$$
-
-任何网络拓扑、测度转换环或世界边界交互在任意连续时刻均不可能凭空创造净估值测度。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.continuous_global_lyapunov_bound</code>)</summary>
-
-```lean
-theorem OGMR.Theory.continuous_global_lyapunov_bound :
-  ∀ {α : Type} [F : OGMR.LinearOrderedField α] {nM : Nat}
-    (bal : OGMR.Theory.ContinuousOpenBalance nM α) (V : Fin nM → α) (t : α),
-    OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
-      OGMR.LinearOrderedField.le
-          (OGMR.Theory.sumFin fun m => OGMR.LinearOrderedField.mul (V m) (bal.convIn m t))
-          (OGMR.Theory.sumFin fun m =>
-            OGMR.LinearOrderedField.mul (V m) (bal.convOut m t)) →
-        OGMR.LinearOrderedField.le
-          (OGMR.Theory.sumFin fun m =>
-            OGMR.LinearOrderedField.mul (V m)
-              (OGMR.LinearOrderedField.add
-                (OGMR.LinearOrderedField.add (bal.absorbed m t) (bal.held m t))
-                (bal.diss m t)))
-          (OGMR.Theory.sumFin fun m => OGMR.LinearOrderedField.mul (V m) (bal.inflow m t))
-```
-
-</details>
-
-### 单位缩放下的正一次齐次性
-
-边界算子对任意正单位缩放 $m \mapsto \lambda m$（$\lambda > 0$）满足严格的正一次齐次性：将 $(Q, c, B)$ 同乘 $\lambda$，全部测度输出分量（$\Delta q, q_{\text{after}}, \mu_{\text{flow}}, \text{budget}, r_{\text{slice}}, \mu_{\text{match}, k}, \mu_{\text{rest}}, q_{\text{next}}$）均严格按 $\lambda$ 线性缩放。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.channelStep_scale_homogeneous</code>)</summary>
-
 ```lean
 theorem OGMR.channelStep_scale_homogeneous :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] (lam Q dt w_flow consumed : α)
@@ -599,21 +567,62 @@ theorem OGMR.channelStep_scale_homogeneous :
 
 </details>
 
+### 连续开放系统全局热力学定律
+
+将逐测度的连续开放系统守恒方程（$\Phi_{\text{in}, m}(t) + \Phi_{\text{convIn}, m}(t) = \Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t) + \Phi_{\text{convOut}, m}(t)$）与任意合法无套利词典估值 $V : M \to \alpha_{>0}$ 结合，即得任意连续时刻 $t \ge 0$ 的全局李雅普诺夫不等式：
+
+$$\sum_{m \in M} V(m)\,\Big(\Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t)\Big) \;\le\; \sum_{m \in M} V(m)\,\Phi_{\text{in}, m}(t)$$
+
+任何网络拓扑、测度转换环或世界边界交互在任意连续时刻均不可能凭空创造净估值测度。
+
+*主定理：`OGMR.Theory.continuous_global_lyapunov_bound`*
+
+<details>
+<summary>形式化 Lean 4 证明（定理 <code>OGMR.Theory.continuous_global_lyapunov_bound</code>）</summary>
+
+```lean
+theorem OGMR.Theory.continuous_global_lyapunov_bound :
+  ∀ {α : Type} [F : OGMR.LinearOrderedField α] {nM : Nat}
+    (bal : OGMR.Theory.ContinuousOpenBalance nM α) (V : Fin nM → α) (t : α),
+    OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
+      OGMR.LinearOrderedField.le
+          (OGMR.Theory.sumFin fun m => OGMR.LinearOrderedField.mul (V m) (bal.convIn m t))
+          (OGMR.Theory.sumFin fun m =>
+            OGMR.LinearOrderedField.mul (V m) (bal.convOut m t)) →
+        OGMR.LinearOrderedField.le
+          (OGMR.Theory.sumFin fun m =>
+            OGMR.LinearOrderedField.mul (V m)
+              (OGMR.LinearOrderedField.add
+                (OGMR.LinearOrderedField.add (bal.absorbed m t) (bal.held m t))
+                (bal.diss m t)))
+          (OGMR.Theory.sumFin fun m => OGMR.LinearOrderedField.mul (V m) (bal.inflow m t))
+```
+
+</details>
+
 ---
 
 ## 5. 连续到离散的精确性与收敛桥接定理
 
-以下五条桥接定理严格界定离散步进模拟（步长 $\Delta\tau \ge 0$）与连续核心理论之间的关系：哪些情形完全零误差恒等，哪些情形满足定量 $O(\Delta\tau)$ 或 $O((\gamma\Delta\tau)^4)$ 收敛界。
+以下桥接定理严格界定离散步进模拟（步长 $\Delta\tau \ge 0$）与连续核心理论之间的关系：涵盖先注水后切片精确性、变速率流入夹逼界、Padé `[0/3]` 四阶收敛与 L-稳定性，以及碰撞关闭步的 $O(\Delta\tau)$ 收敛界。
 
-### Skorokhod 精确采样与先注水后切片半群定理
+### Skorokhod 精确采样与变速率流入收敛界
 
 对任意初始缓冲 $Q_0 \ge 0$、常定流入速率 $I \ge 0$、有限容量 $b \ge 0$ 与时间步长 $\Delta\tau_1, \Delta\tau_2 \ge 0$：
 
 1. 单步离散**先注水后切片（Refill-Then-Slice）**（$\Delta q = \min(Q_0 + I\Delta\tau, b\Delta\tau)$）与**唯一连续 Skorokhod 解** $(\Phi^*(\Delta\tau), Q^*(\Delta\tau))$ **完全恒等（零离散误差）**；
 2. 任意时间细分 $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$ 所得累计流出（$\Delta q_1 + \Delta q_2 = \Delta q_T$）与最终缓冲（$q_2 = q_T$）与整步执行严格相等。
 
+*主定理：`OGMR.Theory.bridge_skorokhod_refill_then_slice_exact`*
+
+**已验证性质（Lean 4 定理）**
+
+- **变速率流入单步离散夹逼界** (`OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound`)：当连续流入轨迹 $A_{\text{in}}(t)$ 在 $[0, \Delta\tau]$ 上满足速率包络 $I_{\min} \cdot t \le A_{\text{in}}(t) \le I_{\max} \cdot t$（$0 \le I_{\min} \le I_{\max}$）时，真实连续 Skorokhod 流出 $\Phi(\Delta\tau)$ 与单步离散先注水后切片近似 $\Phi_{\text{disc}}(\Delta\tau)$ 满足精确单步夹逼界：
+
+$$0 \;\le\; \Phi_{\text{disc}}(\Delta\tau) - \Phi(\Delta\tau) \;\le\; (I_{\max} - I_{\min}) \cdot \Delta\tau$$
+
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.bridge_skorokhod_refill_then_slice_exact</code>)</summary>
+<summary>形式化 Lean 4 证明（主定理 <code>OGMR.Theory.bridge_skorokhod_refill_then_slice_exact</code> + 1 条附属性质定理）</summary>
 
 ```lean
 theorem OGMR.Theory.bridge_skorokhod_refill_then_slice_exact :
@@ -641,19 +650,6 @@ theorem OGMR.Theory.bridge_skorokhod_refill_then_slice_exact :
           dqTot = Φc.val (OGMR.LinearOrderedField.add dt₁ dt₂) ∧
             OGMR.LinearOrderedField.add dq1 dq2 = dqTot ∧ q2 = qTot
 ```
-
-</details>
-
-### 非恒定连续流入的单步定量夹逼界
-
-当连续流入轨迹 $A_{\text{in}}(t)$ 在 $[0, \Delta\tau]$ 上非恒定、但满足速率包络 $I_{\min} \cdot t \le A_{\text{in}}(t) \le I_{\max} \cdot t$（$0 \le I_{\min} \le I_{\max}$）时，真实连续 Skorokhod 流出 $\Phi(\Delta\tau)$ 与单步离散先注水后切片近似 $\Phi_{\text{disc}}(\Delta\tau) = \min(Q_0 + A_{\text{in}}(\Delta\tau), b\Delta\tau)$ 严格满足精确单步双向夹逼界：
-
-$$0 \;\le\; \Phi_{\text{disc}}(\Delta\tau) - \Phi(\Delta\tau) \;\le\; (I_{\max} - I_{\min}) \cdot \Delta\tau$$
-
-特别地，当 $[0, \Delta\tau]$ 上流入速率展宽 $I_{\max} - I_{\min} \to 0$ 时，单步离散误差快于 $\Delta\tau$ 趋零（当 $I_{\min} = I_{\max}$ 时退化为精确零误差）。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound</code>)</summary>
 
 ```lean
 theorem OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound :
@@ -683,12 +679,22 @@ theorem OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound :
 
 </details>
 
-### 离散 LIF 精确半群采样
+### 离散 LIF 采样与 Padé [0/3] 四阶收敛
 
 以精确指数衰减因子 $\alpha(\Delta\tau) = \text{decay}(\gamma\Delta\tau)$ 驱动离散 LIF 更新（`lifNext`、`lifLeak`）时，离散轨迹在任意步长细分 $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$ 下与连续 LIF 解完全恒等。
 
+*主定理：`OGMR.Theory.bridge_lif_exact_semigroup`*
+
+**已验证性质（Lean 4 定理）**
+
+- **Padé [0/3] 四阶精度、LIF 状态误差界与 L-稳定性** (`OGMR.Theory.bridge_pade03_fourth_order_and_l_stable`)：对任意线性有序域及 `ExpSemigroup α` 上的全部无量纲刚度 $x = \gamma\Delta\tau \ge 0$，精确有理数 Padé `[0/3]` 衰减核 $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$ 严格满足：
+
+1. **全局四阶局部衰减误差界**：$0 \le \alpha_{\text{Padé}}(x) - \text{decay}(x) \le \frac{x^4}{24}$；
+2. **完整 LIF 状态四阶收敛界**：对任意 $|A_0 - I/\gamma| \le d$（$d \ge 0$），$|\text{lifNext}(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)) - A_{\text{LIF}}(\Delta\tau)| \le \frac{(\gamma\Delta\tau)^4}{24}\,d$；
+3. **严格 L-稳定与零振荡**（对一切 $x > 0$）：$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$ 且 $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$。
+
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.bridge_lif_exact_semigroup</code>)</summary>
+<summary>形式化 Lean 4 证明（主定理 <code>OGMR.Theory.bridge_lif_exact_semigroup</code> + 1 条附属性质定理）</summary>
 
 ```lean
 theorem OGMR.Theory.bridge_lif_exact_semigroup :
@@ -710,23 +716,6 @@ theorem OGMR.Theory.bridge_lif_exact_semigroup :
               OGMR.LinearOrderedField.add L1 L2 =
                 OGMR.Theory.contLifLeak gamma I A0 (OGMR.LinearOrderedField.add dt₁ dt₂)
 ```
-
-</details>
-
-### Padé [0/3] 四阶精度、LIF 状态误差界与 L-稳定性
-
-对任意线性有序域及 `ExpSemigroup α` 上的全部无量纲刚度 $x = \gamma\Delta\tau \ge 0$，精确有理数 Padé `[0/3]` 衰减核 $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$ 严格满足：
-
-1. **全局四阶局部衰减误差界**：
-   $$0 \;\le\; \alpha_{\text{Padé}}(x) - \text{decay}(x) \;\le\; \frac{x^4}{24}$$
-2. **完整 LIF 状态四阶收敛界**：对任意 $\gamma > 0$、$\Delta\tau \ge 0$、$I$、$A_0$ 及稳态偏离界 $|A_0 - I/\gamma| \le d$（$d \ge 0$），
-   $$\left|\text{lifNext}\!\left(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)\right) - A_{\text{LIF}}(\Delta\tau)\right| \;\le\; \frac{(\gamma\Delta\tau)^4}{24}\,d$$
-3. **严格 L-稳定与零振荡**（对一切 $x > 0$）：
-   $$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
-   且 $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.bridge_pade03_fourth_order_and_l_stable</code>)</summary>
 
 ```lean
 theorem OGMR.Theory.bridge_pade03_fourth_order_and_l_stable :
@@ -785,7 +774,7 @@ theorem OGMR.Theory.bridge_pade03_fourth_order_and_l_stable :
 
 </details>
 
-### 碰撞关闭步的 $O(\Delta\tau)$ 离散超额界
+### 飞行途中碰撞关闭步的 $O(\Delta\tau)$ 离散收敛界
 
 当有限容量边界在飞行途中因外部碰撞事件关闭（`closing = true`，$g = 1$）时，释放至碰撞分配池 $P = r_{\text{slice}} + q_{\text{after}}$ 超出离散切片余量 $q_{\text{after}}$ 的附加量严格满足：
 
@@ -793,8 +782,10 @@ $$0 \;\le\; P - q_{\text{after}} \;\le\; (1 - W_{\text{flow}}) \cdot b \cdot \De
 
 将关闭步内切片周期带来的额外释放量严格限制在 $O(\Delta\tau)$ 范围内。
 
+*主定理：`OGMR.Theory.bridge_collision_close_discretization_bound`*
+
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.bridge_collision_close_discretization_bound</code>)</summary>
+<summary>形式化 Lean 4 证明（定理 <code>OGMR.Theory.bridge_collision_close_discretization_bound</code>）</summary>
 
 ```lean
 theorem OGMR.Theory.bridge_collision_close_discretization_bound :
@@ -824,4 +815,4 @@ theorem OGMR.Theory.bridge_collision_close_discretization_bound :
 
 ---
 
-*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`）直接反射已编译的 Lean 4 四层内核环境自动生成（基础公理集合：`propext`, `Classical.choice`, `Quot.sound`）。*
+*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v0.9.0`）直接反射已编译的 Lean 4 四层内核环境自动生成（基础公理集合：`propext`, `Classical.choice`, `Quot.sound`）。*
