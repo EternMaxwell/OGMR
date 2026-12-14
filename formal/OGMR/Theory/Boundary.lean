@@ -1,0 +1,384 @@
+import OGMR.Theory.Field
+import OGMR.Spec.Attr
+
+/-!
+  # OGMR.Theory.Boundary — Open-System 3-Exit Boundary Operator & Safety Firewall
+
+  Pure mathematical formulation of OGMR's open-system boundary operator:
+  - Unified finite/infinite capacity algebra (`Bandwidth α`, `sliceQty`);
+  - Unified 3-exit boundary partition (`channelStep`) with sealed remaining buffer while open;
+  - Exact single-step conservation (`theorem1_conservation`);
+  - Continuous finite-to-infinite limit (`theorem1_exact_limit_at_large_B`) and Lipschitz stability
+    in bandwidth (`theorem1_lipschitz_in_B`);
+  - Adversarial input sanitization safety (`theorem1_adversarial_open_safety`);
+  - Positive 1-homogeneity under unit rescaling (`channelStep_scale_homogeneous`).
+-/
+
+namespace OGMR
+open scoped FieldOps
+
+inductive Bandwidth (α : Type) where
+  | finite (b : α)
+  | infinite
+  deriving DecidableEq, Repr
+
+structure ChannelStepOut (α : Type) where
+  dq         : α
+  q_after    : α
+  mu_flow    : α
+  budget     : α
+  r_slice    : α
+  mu_matches : List α
+  mu_rest    : α
+  q_next     : α
+  deriving DecidableEq, Repr
+
+section BoundaryTheorems
+
+variable {α : Type} [F : LinearOrderedField α]
+
+def sliceQty (Q dt : α) : Bandwidth α → α
+  | .finite b => fmin Q (b ⊠ dt)
+  | .infinite => Q
+
+/-- At any open-system boundary interaction with buffered measure $Q \ge 0$, active duration
+$\Delta\tau \ge 0$, static pre-split fraction $W_{\text{flow}} \in [0, 1]$, world consumption
+$c \in [0, (1 - W_{\text{flow}})\Delta q]$, normalized contact coupling shares $g_k \ge 0$
+($\sum_k g_k \le 1$), effective capacity $B \in [0, +\infty]$, and closure phase
+$\text{closing} \in \{\text{false}, \text{true}\}$, the unified 3-exit boundary operator computes:
+
+$$\Delta q = \begin{cases} \min(Q, B \cdot \Delta\tau) & B < +\infty \\ Q & B = +\infty \end{cases}, \qquad q_{\text{after}} = Q - \Delta q$$
+$$\mu_{\text{flow}} = W_{\text{flow}} \cdot \Delta q, \qquad \text{budget} = (1 - W_{\text{flow}}) \cdot \Delta q, \qquad r_{\text{slice}} = \text{budget} - c$$
+$$P = \begin{cases} r_{\text{slice}} & \text{if } \neg\text{closing}\; (q_{\text{after}} \text{ strictly sealed}) \\ r_{\text{slice}} + q_{\text{after}} & \text{if } \text{closing}\; (q_{\text{next}} = 0) \end{cases}$$
+$$\mu_{\text{match}, k} = g_k \cdot P, \qquad \mu_{\text{rest}} = \left(1 - \sum_k g_k\right) \cdot P, \qquad q_{\text{next}} = \begin{cases} q_{\text{after}} & \text{if } \neg\text{closing} \\ 0 & \text{if } \text{closing} \end{cases}$$
+
+While the boundary stays open, the un-sliced buffer $q_{\text{after}}$ is strictly sealed from
+external consumption and downstream exits; only upon closure is $q_{\text{after}}$ unsealed into $P$. -/
+@[ogmr_spec theoryBoundary 10 "Unified 3-Exit Boundary Operator and Sealed-Buffer Law"]
+def channelStep (Q dt w_flow consumed : α) (gains : List α)
+    (B : Bandwidth α) (closing : Bool) : ChannelStepOut α :=
+  let dq      := sliceQty Q dt B
+  let q_after := Q ⊟ dq
+  let mu_flow := w_flow ⊠ dq
+  let budget  := (𝟙 ⊟ w_flow) ⊠ dq
+  let r_slice := budget ⊟ consumed
+  let pool    := if closing then r_slice ⊞ q_after else r_slice
+  let q_next  := if closing then 𝟘 else q_after
+  let G       := sumList gains
+  let mu_m    := gains.map (fun g => g ⊠ pool)
+  let mu_r    := (𝟙 ⊟ G) ⊠ pool
+  { dq := dq, q_after := q_after, mu_flow := mu_flow, budget := budget,
+    r_slice := r_slice, mu_matches := mu_m, mu_rest := mu_r, q_next := q_next }
+
+private theorem pool_partition_identity (pool : α) (gains : List α) :
+    sumList (gains.map (fun g => g ⊠ pool)) ⊞ ((𝟙 ⊟ sumList gains) ⊠ pool) = pool := by
+  rw [sumList_map_mul, ← add_mul, F.add_comm (sumList gains), sub_add_cancel, F.one_mul]
+
+/-- The unified 3-exit boundary operator conserves measure identically in both open and terminal
+closure phases:
+
+$$\mu_{\text{flow}} + c + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$$
+
+Any unallocated sub-Markovian exit deficit ($1 - W_{\text{match}}$ or $1 - W_{\text{rest}}$)
+flows directly into the open-system dissipation complement without double-spending measure. -/
+@[ogmr_spec theoryBoundary 20 "Exact Boundary Conservation Identity"]
+theorem theorem1_conservation (Q dt w_flow consumed : α) (gains : List α)
+    (B : Bandwidth α) (closing : Bool) :
+    let out := channelStep Q dt w_flow consumed gains B closing
+    (((out.mu_flow ⊞ consumed) ⊞ sumList out.mu_matches) ⊞ out.mu_rest) ⊞ out.q_next = Q := by
+  dsimp only [channelStep]
+  let dq := sliceQty Q dt B
+  let q_after := Q ⊟ dq
+  let r_slice := ((𝟙 ⊟ w_flow) ⊠ dq) ⊟ consumed
+  have h1 : (w_flow ⊠ dq) ⊞ (consumed ⊞ r_slice) = dq := by
+    have hr : consumed ⊞ r_slice = (𝟙 ⊟ w_flow) ⊠ dq := by
+      dsimp only [r_slice]; rw [F.add_comm, sub_add_cancel]
+    rw [hr, ← add_mul, F.add_comm w_flow, sub_add_cancel, F.one_mul]
+  cases closing with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    have hp := pool_partition_identity r_slice gains
+    calc ((((w_flow ⊠ dq) ⊞ consumed) ⊞ sumList (gains.map (fun g => g ⊠ r_slice))) ⊞
+           ((𝟙 ⊟ sumList gains) ⊠ r_slice)) ⊞ q_after
+        = (((w_flow ⊠ dq) ⊞ consumed) ⊞
+           (sumList (gains.map (fun g => g ⊠ r_slice)) ⊞ ((𝟙 ⊟ sumList gains) ⊠ r_slice))) ⊞ q_after := by
+            rw [F.add_assoc ((w_flow ⊠ dq) ⊞ consumed)]
+      _ = (((w_flow ⊠ dq) ⊞ consumed) ⊞ r_slice) ⊞ q_after := by rw [hp]
+      _ = ((w_flow ⊠ dq) ⊞ (consumed ⊞ r_slice)) ⊞ q_after := by rw [F.add_assoc (w_flow ⊠ dq)]
+      _ = dq ⊞ q_after := by rw [h1]
+      _ = Q := by dsimp only [q_after]; rw [F.add_comm, sub_add_cancel]
+  | true =>
+    simp only [↓reduceIte, add_zero]
+    have hp := pool_partition_identity (r_slice ⊞ q_after) gains
+    calc (((w_flow ⊠ dq) ⊞ consumed) ⊞ sumList (gains.map (fun g => g ⊠ (r_slice ⊞ q_after)))) ⊞
+           ((𝟙 ⊟ sumList gains) ⊠ (r_slice ⊞ q_after))
+        = ((w_flow ⊠ dq) ⊞ consumed) ⊞
+           (sumList (gains.map (fun g => g ⊠ (r_slice ⊞ q_after))) ⊞
+            ((𝟙 ⊟ sumList gains) ⊠ (r_slice ⊞ q_after))) := by
+            rw [F.add_assoc ((w_flow ⊠ dq) ⊞ consumed)]
+      _ = ((w_flow ⊠ dq) ⊞ consumed) ⊞ (r_slice ⊞ q_after) := by rw [hp]
+      _ = (((w_flow ⊠ dq) ⊞ consumed) ⊞ r_slice) ⊞ q_after := by rw [← F.add_assoc]
+      _ = ((w_flow ⊠ dq) ⊞ (consumed ⊞ r_slice)) ⊞ q_after := by rw [F.add_assoc (w_flow ⊠ dq)]
+      _ = dq ⊞ q_after := by rw [h1]
+      _ = Q := by dsimp only [q_after]; rw [F.add_comm, sub_add_cancel]
+
+theorem theorem1_nonneg (Q dt w_flow consumed : α) (gains : List α)
+    (B : Bandwidth α) (closing : Bool)
+    (hQ : 𝟘 ≼ Q) (hdt : 𝟘 ≼ dt)
+    (hB : match B with | .finite b => 𝟘 ≼ b | .infinite => True)
+    (hw0 : 𝟘 ≼ w_flow) (hw1 : w_flow ≼ 𝟙)
+    (_hc0 : 𝟘 ≼ consumed) (hcb : consumed ≼ (𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B)
+    (hg0 : ∀ g ∈ gains, 𝟘 ≼ g) (hG1 : sumList gains ≼ 𝟙) :
+    let out := channelStep Q dt w_flow consumed gains B closing
+    (𝟘 ≼ out.dq) ∧ (𝟘 ≼ out.q_after) ∧ (𝟘 ≼ out.mu_flow) ∧
+    (𝟘 ≼ out.budget) ∧ (𝟘 ≼ out.r_slice) ∧
+    (∀ m ∈ out.mu_matches, 𝟘 ≼ m) ∧ (𝟘 ≼ out.mu_rest) ∧ (𝟘 ≼ out.q_next) := by
+  dsimp only [channelStep]
+  have hdq0 : 𝟘 ≼ sliceQty Q dt B := by
+    cases B with
+    | infinite => exact hQ
+    | finite b => exact le_fmin hQ (F.mul_nonneg hB hdt)
+  have hdqQ : sliceQty Q dt B ≼ Q := by
+    cases B with
+    | infinite => exact F.le_refl Q
+    | finite b => exact fmin_le_left Q (b ⊠ dt)
+  have hqa0 : 𝟘 ≼ Q ⊟ sliceQty Q dt B := sub_nonneg_of_le hdqQ
+  have hflow0 : 𝟘 ≼ w_flow ⊠ sliceQty Q dt B := F.mul_nonneg hw0 hdq0
+  have h1mw : 𝟘 ≼ 𝟙 ⊟ w_flow := sub_nonneg_of_le hw1
+  have hbud0 : 𝟘 ≼ (𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B := F.mul_nonneg h1mw hdq0
+  have hr0 : 𝟘 ≼ ((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) ⊟ consumed := sub_nonneg_of_le hcb
+  have h1mG : 𝟘 ≼ 𝟙 ⊟ sumList gains := sub_nonneg_of_le hG1
+  have hpool0 : 𝟘 ≼ (if closing then (((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) ⊟ consumed) ⊞ (Q ⊟ sliceQty Q dt B)
+                     else ((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) ⊟ consumed) := by
+    cases closing with
+    | false => exact hr0
+    | true =>
+      have := add_le_add hr0 hqa0
+      rwa [F.zero_add] at this
+  have hqn0 : 𝟘 ≼ (if closing then 𝟘 else Q ⊟ sliceQty Q dt B) := by
+    cases closing with
+    | false => exact hqa0
+    | true => exact F.le_refl 𝟘
+  refine ⟨hdq0, hqa0, hflow0, hbud0, hr0, ?_, F.mul_nonneg h1mG hpool0, hqn0⟩
+  intro m hm
+  rw [List.mem_map] at hm
+  rcases hm with ⟨g, hg, rfl⟩
+  exact F.mul_nonneg (hg0 g hg) hpool0
+
+/-- Finite and infinite capacities form one continuous algebraic family with no semantic chasm:
+whenever $b \cdot \Delta\tau \ge Q$, finite capacity $b$ yields the **identically equal** boundary
+partition as $B = +\infty$. For smaller finite capacities, $\Delta q(b)$ is monotonically
+non-decreasing and Lipschitz continuous with $|\Delta q(b_2) - \Delta q(b_1)| \le |b_2 - b_1|\cdot\Delta\tau$.
+Unconditional open-phase sealing of $q_{\text{after}}$ prevents any jump discontinuity at $b = Q/\Delta\tau$. -/
+@[ogmr_spec theoryBoundary 30 "Finite-to-Infinite Capacity Continuity and Lipschitz Stability"]
+theorem theorem1_exact_limit_at_large_B (Q dt w_flow consumed : α) (gains : List α)
+    (b : α) (closing : Bool) (hlarge : Q ≼ b ⊠ dt) :
+    channelStep Q dt w_flow consumed gains (.finite b) closing =
+    channelStep Q dt w_flow consumed gains .infinite closing := by
+  dsimp only [channelStep, sliceQty]
+  rw [fmin_eq_left hlarge]
+
+theorem theorem1_lipschitz_in_B (Q dt b₁ b₂ : α) (hdt : 𝟘 ≼ dt) (hb : b₁ ≼ b₂) :
+    (sliceQty Q dt (.finite b₁) ≼ sliceQty Q dt (.finite b₂)) ∧
+    ((sliceQty Q dt (.finite b₂) ⊟ sliceQty Q dt (.finite b₁)) ≼ (b₂ ⊟ b₁) ⊠ dt) := by
+  dsimp only [sliceQty]
+  have hmul : b₁ ⊠ dt ≼ b₂ ⊠ dt := mul_le_mul_of_nonneg_right hb hdt
+  refine ⟨fmin_le_fmin (F.le_refl Q) hmul, ?_⟩
+  cases F.le_total Q (b₁ ⊠ dt) with
+  | inl hQ1 =>
+    have hQ2 : Q ≼ b₂ ⊠ dt := F.le_trans hQ1 hmul
+    rw [fmin_eq_left hQ1, fmin_eq_left hQ2, sub_self]
+    exact F.mul_nonneg (sub_nonneg_of_le hb) hdt
+  | inr h1Q =>
+    rw [fmin_eq_right h1Q]
+    have hle : fmin Q (b₂ ⊠ dt) ≼ b₂ ⊠ dt := fmin_le_right Q (b₂ ⊠ dt)
+    have hsub := sub_le_sub_right (b₁ ⊠ dt) hle
+    rwa [← sub_mul] at hsub
+
+theorem theorem1_open_bandwidth_cap (Q dt w_flow consumed b : α) (gains : List α) :
+    let out := channelStep Q dt w_flow consumed gains (.finite b) false
+    (((out.mu_flow ⊞ consumed) ⊞ sumList out.mu_matches) ⊞ out.mu_rest = out.dq) ∧
+    (((out.mu_flow ⊞ consumed) ⊞ sumList out.mu_matches) ⊞ out.mu_rest ≼ b ⊠ dt) ∧
+    (((out.mu_flow ⊞ consumed) ⊞ sumList out.mu_matches) ⊞ out.mu_rest ≼ Q) ∧
+    (out.q_next = out.q_after) := by
+  have hcons := theorem1_conservation Q dt w_flow consumed gains (.finite b) false
+  dsimp only [channelStep] at hcons ⊢
+  simp only [Bool.false_eq_true, ↓reduceIte] at hcons ⊢
+  let dq := sliceQty Q dt (.finite b)
+  let q_after := Q ⊟ dq
+  let tot := (((w_flow ⊠ dq) ⊞ consumed) ⊞ sumList (gains.map (fun g => g ⊠ (((𝟙 ⊟ w_flow) ⊠ dq) ⊟ consumed)))) ⊞
+             ((𝟙 ⊟ sumList gains) ⊠ (((𝟙 ⊟ w_flow) ⊠ dq) ⊟ consumed))
+  have htot : tot = dq := by
+    have h1 : tot ⊞ q_after = dq ⊞ q_after := by
+      calc tot ⊞ q_after = Q := hcons
+        _ = dq ⊞ q_after := by dsimp only [q_after]; rw [F.add_comm, sub_add_cancel]
+    rw [F.add_comm tot q_after, F.add_comm dq q_after] at h1
+    exact add_left_cancel h1
+  refine ⟨htot, ?_, ?_, trivial⟩
+  · change tot ≼ b ⊠ dt; rw [htot]; exact fmin_le_right Q (b ⊠ dt)
+  · change tot ≼ Q; rw [htot]; exact fmin_le_left Q (b ⊠ dt)
+
+/-! ### Adversarial Sanitization Firewall -/
+
+def fclampNonneg (x : α) : α := fmax 𝟘 x
+
+theorem fclampNonneg_nonneg (x : α) : 𝟘 ≼ fclampNonneg x :=
+  le_fmax_left 𝟘 x
+
+def normalizeGains (rawGains : List α) : List α :=
+  let clamped := rawGains.map fclampNonneg
+  let S := sumList clamped
+  @ite _ (S ≼ 𝟙) (LinearOrderedField.decLe S 𝟙) clamped (clamped.map (fun g => g ⊘ S))
+
+theorem normalizeGains_bounds (rawGains : List α) :
+    (∀ g ∈ normalizeGains rawGains, 𝟘 ≼ g) ∧ (sumList (normalizeGains rawGains) ≼ 𝟙) := by
+  dsimp only [normalizeGains]
+  let clamped := rawGains.map fclampNonneg
+  have hcl0 : ∀ g ∈ clamped, 𝟘 ≼ g := by
+    intro g hg
+    rw [List.mem_map] at hg
+    rcases hg with ⟨r, _, rfl⟩
+    exact fclampNonneg_nonneg r
+  have hS0 : 𝟘 ≼ sumList clamped := sumList_nonneg clamped hcl0
+  split
+  · rename_i hSle1
+    exact ⟨hcl0, hSle1⟩
+  · rename_i hnot
+    have h1ltS : 𝟙 ≼ sumList clamped := by
+      cases F.le_total (sumList clamped) 𝟙 with
+      | inl h => exact False.elim (hnot h)
+      | inr h => exact h
+    have hSpos : 𝟘 ≺ sumList clamped := by
+      refine ⟨hS0, ?_⟩
+      intro h0
+      have h10 : (𝟙 : α) ≼ 𝟘 := h0 ▸ h1ltS
+      exact F.zero_ne_one (F.le_antisymm zero_le_one h10)
+    have hinv0 : 𝟘 ≼ LinearOrderedField.inv (sumList clamped) := (inv_pos hSpos).1
+    have hS0ne : sumList clamped ≠ 𝟘 := fun h => hSpos.2 h.symm
+    refine ⟨?_, ?_⟩
+    · intro g hg
+      rw [List.mem_map] at hg
+      rcases hg with ⟨c, hc, rfl⟩
+      exact F.mul_nonneg (hcl0 c hc) hinv0
+    · have hsum : sumList (clamped.map (fun g => g ⊘ sumList clamped)) = 𝟙 := by
+        unfold fdiv
+        rw [sumList_map_mul, F.mul_inv_cancel (sumList clamped) hS0ne]
+      rw [hsum]
+      exact F.le_refl 𝟙
+
+def sanitizedChannelStep (Q dt rawWFlow rawConsumed : α) (rawGains : List α)
+    (rawB : Bandwidth α) (closing : Bool) : ChannelStepOut α × α :=
+  let B'  := match rawB with | .finite b => Bandwidth.finite (fclampNonneg b) | .infinite => .infinite
+  let dt' := fclampNonneg dt
+  let w'  := fclamp rawWFlow 𝟘 𝟙
+  let dq  := sliceQty Q dt' B'
+  let bud := (𝟙 ⊟ w') ⊠ dq
+  let c'  := fclamp rawConsumed 𝟘 bud
+  let gs' := normalizeGains rawGains
+  (channelStep Q dt' w' c' gs' B' closing, c')
+
+/-- Even under arbitrary or adversarial external inputs (out-of-range bandwidth, negative or
+excessive consumption, or cumulative contact gains exceeding $1$), unconditional boundary
+sanitization (clamping $b \ge 0$, $\Delta\tau \ge 0$, $W_{\text{flow}} \in [0, 1]$,
+$c \in [0, \text{budget}]$, and proportionally normalizing gains whenever $\sum_k \max(0, g_k) > 1$)
+unconditionally guarantees:
+
+1. Non-negativity of every output component;
+2. Exact boundary conservation ($\mu_{\text{flow}} + c' + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$);
+3. Strict open-phase capacity cap $\le \max(0, b)\cdot\max(0, \Delta\tau)$ and exact buffer sealing $q_{\text{next}} = q_{\text{after}}$. -/
+@[ogmr_spec theoryBoundary 40 "Adversarial Boundary Sanitization Firewall"]
+theorem theorem1_adversarial_open_safety (Q dt rawWFlow rawConsumed b : α)
+    (rawGains : List α) (hQ : 𝟘 ≼ Q) :
+    let res := sanitizedChannelStep Q dt rawWFlow rawConsumed rawGains (.finite b) false
+    let out := res.1
+    let c' := res.2
+    let cap := fclampNonneg b ⊠ fclampNonneg dt
+    (𝟘 ≼ out.mu_flow) ∧ (𝟘 ≼ c') ∧ (∀ m ∈ out.mu_matches, 𝟘 ≼ m) ∧
+    (𝟘 ≼ out.mu_rest) ∧ (𝟘 ≼ out.q_next) ∧
+    ((((out.mu_flow ⊞ c') ⊞ sumList out.mu_matches) ⊞ out.mu_rest) ≼ cap) ∧
+    ((((out.mu_flow ⊞ c') ⊞ sumList out.mu_matches) ⊞ out.mu_rest) ⊞ out.q_next = Q) ∧
+    (out.q_next = out.q_after) := by
+  dsimp only [sanitizedChannelStep]
+  let b' := fclampNonneg b
+  let dt' := fclampNonneg dt
+  let w' := fclamp rawWFlow 𝟘 𝟙
+  let dq := sliceQty Q dt' (.finite b')
+  let bud := (𝟙 ⊟ w') ⊠ dq
+  let c' := fclamp rawConsumed 𝟘 bud
+  let gs' := normalizeGains rawGains
+  have hb' : 𝟘 ≼ b' := fclampNonneg_nonneg b
+  have hdt' : 𝟘 ≼ dt' := fclampNonneg_nonneg dt
+  have hw' := fclamp_bounds (x := rawWFlow) (zero_le_one (α := α))
+  have hdq0 : 𝟘 ≼ dq := le_fmin hQ (F.mul_nonneg hb' hdt')
+  have hbud0 : 𝟘 ≼ bud := F.mul_nonneg (sub_nonneg_of_le hw'.2) hdq0
+  have hc' := fclamp_bounds (x := rawConsumed) hbud0
+  have hgs' := normalizeGains_bounds rawGains
+  have hnn := theorem1_nonneg Q dt' w' c' gs' (.finite b') false
+    hQ hdt' hb' hw'.1 hw'.2 hc'.1 hc'.2 hgs'.1 hgs'.2
+  have hcap := theorem1_open_bandwidth_cap Q dt' w' c' b' gs'
+  have hcons := theorem1_conservation Q dt' w' c' gs' (.finite b') false
+  exact ⟨hnn.2.2.1, hc'.1, hnn.2.2.2.2.2.1, hnn.2.2.2.2.2.2.1, hnn.2.2.2.2.2.2.2,
+         hcap.2.1, hcons, hcap.2.2.2⟩
+
+/-- Positive 1-homogeneity of the boundary operator under unit rescaling $m \mapsto \lambda m$ ($\lambda > 0$):
+scaling $(Q, c, B)$ by $\lambda$ scales every measure output $(\Delta q, q_{\text{after}}, \mu_{\text{flow}},
+\text{budget}, r_{\text{slice}}, \mu_{\text{match}, k}, \mu_{\text{rest}}, q_{\text{next}})$ linearly by $\lambda$. -/
+@[ogmr_spec theoryBoundary 60 "Positive 1-Homogeneity Under Unit Rescaling"]
+theorem channelStep_scale_homogeneous (lam Q dt w_flow consumed : α) (gains : List α)
+    (B : Bandwidth α) (closing : Bool) (hlam : 𝟘 ≺ lam) :
+    let scaleB : Bandwidth α → Bandwidth α
+      | .finite b => .finite (lam ⊠ b)
+      | .infinite => .infinite
+    let out := channelStep Q dt w_flow consumed gains B closing
+    let outS := channelStep (lam ⊠ Q) dt w_flow (lam ⊠ consumed) gains (scaleB B) closing
+    outS.dq = lam ⊠ out.dq ∧
+    outS.q_after = lam ⊠ out.q_after ∧
+    outS.mu_flow = lam ⊠ out.mu_flow ∧
+    outS.budget = lam ⊠ out.budget ∧
+    outS.r_slice = lam ⊠ out.r_slice ∧
+    outS.mu_matches = out.mu_matches.map (fun x => lam ⊠ x) ∧
+    outS.mu_rest = lam ⊠ out.mu_rest ∧
+    outS.q_next = lam ⊠ out.q_next := by
+  have hdq : sliceQty (lam ⊠ Q) dt (match B with | .finite b => .finite (lam ⊠ b) | .infinite => .infinite) =
+             lam ⊠ sliceQty Q dt B := by
+    cases B with
+    | infinite => rfl
+    | finite b =>
+      dsimp only [sliceQty]
+      rw [F.mul_assoc lam b dt]
+      cases F.le_total Q (b ⊠ dt) with
+      | inl h =>
+        rw [fmin_eq_left h, fmin_eq_left (mul_le_mul_of_nonneg_left h hlam.1)]
+      | inr h =>
+        rw [fmin_eq_right h, fmin_eq_right (mul_le_mul_of_nonneg_left h hlam.1)]
+  dsimp only [channelStep]
+  rw [hdq]
+  have hqa : (lam ⊠ Q) ⊟ (lam ⊠ sliceQty Q dt B) = lam ⊠ (Q ⊟ sliceQty Q dt B) := (mul_sub lam Q _).symm
+  have hfl : w_flow ⊠ (lam ⊠ sliceQty Q dt B) = lam ⊠ (w_flow ⊠ sliceQty Q dt B) := by
+    rw [← F.mul_assoc, F.mul_comm w_flow lam, F.mul_assoc]
+  have hbud : (𝟙 ⊟ w_flow) ⊠ (lam ⊠ sliceQty Q dt B) = lam ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) := by
+    rw [← F.mul_assoc, F.mul_comm (𝟙 ⊟ w_flow) lam, F.mul_assoc]
+  have hr : ((𝟙 ⊟ w_flow) ⊠ (lam ⊠ sliceQty Q dt B)) ⊟ (lam ⊠ consumed) =
+            lam ⊠ (((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) ⊟ consumed) := by
+    rw [hbud, ← mul_sub]
+  have hpool : (if closing then (((𝟙 ⊟ w_flow) ⊠ (lam ⊠ sliceQty Q dt B)) ⊟ (lam ⊠ consumed)) ⊞
+                                ((lam ⊠ Q) ⊟ (lam ⊠ sliceQty Q dt B))
+                else ((𝟙 ⊟ w_flow) ⊠ (lam ⊠ sliceQty Q dt B)) ⊟ (lam ⊠ consumed)) =
+               lam ⊠ (if closing then (((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) ⊟ consumed) ⊞ (Q ⊟ sliceQty Q dt B)
+                      else ((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) ⊟ consumed) := by
+    cases closing with
+    | false => exact hr
+    | true => simp only [↓reduceIte, hr, hqa, ← F.mul_add]
+  refine ⟨rfl, hqa, hfl, hbud, hr, ?_, ?_, ?_⟩
+  · rw [hpool, List.map_map]
+    apply List.map_congr_left
+    intro g _
+    dsimp only [Function.comp]
+    rw [← F.mul_assoc, F.mul_comm g lam, F.mul_assoc]
+  · rw [hpool, ← F.mul_assoc, F.mul_comm (𝟙 ⊟ sumList gains) lam, F.mul_assoc]
+  · cases closing with
+    | false => exact hqa
+    | true => simp only [↓reduceIte, mul_zero]
+
+end BoundaryTheorems
+end OGMR

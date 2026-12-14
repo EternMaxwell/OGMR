@@ -1,32 +1,28 @@
-import OGMR.AbiSpec
+import OGMR.Bindings.AbiSpec
 
 /-!
-  # OGMR.SpecI18nZh — Isolated Chinese (`zh-CN`) Translation Registry (100% Coverage Enforced)
+  # OGMR.Spec.I18nZh — Isolated Chinese (`zh-CN`) Translation Registry (100% Coverage Enforced)
 
-  This is the ONLY file in `formal/` containing Chinese prose, keeping all core proof modules and
-  `AbiSpec.lean` strictly English. `ogmr_spec_gen` requires 100% lookup coverage for every
-  `@[ogmr_spec]` Lean declaration and every `AbiSpec` handle, value ID, enum, enumerator,
-  struct, field, restriction row, and exported function, failing with a non-zero exit code if
-  any entry is untranslated.
+  This is the ONLY file in `formal/` containing Chinese prose, keeping all core proof modules,
+  `InterfaceSpec.lean`, `AbiSpec.lean`, and `SpecGen.lean` strictly English (zero CJK).
+  `ogmr_spec_gen` requires 100% lookup coverage for EVERY `@[ogmr_spec]` Lean declaration,
+  EVERY `InterfaceSpec` table row, and EVERY `AbiSpec` entry, failing hard if any key is missing.
 -/
 
-namespace OGMR.SpecI18nZh
+namespace OGMR.Spec.I18nZh
 
 open OGMR.AbiSpec
 
-/-! ## 1. Chinese Translations for All `@[ogmr_spec]` Declarations (Keyed by Exact Lean Name) -/
+/-! ## 1. Chinese Translations for All 63 `@[ogmr_spec]` Declarations -/
 
 def declZh : String → Option (String × String)
-  -- Part I, §1.1 Core Lexicon
-  | "OGMR.ParamRange" => some (
-      "参数区间与钳制语义",
-      "概念参数的值域为闭非空实数区间 $[\\text{lo}, \\text{hi}] \\subseteq [-\\infty, +\\infty]$，允许单侧或双侧无界端点（在 C11 `OgmrRange` 中使用 `-INFINITY` / `+INFINITY`，在 JSON 中通过省略字段或 `null` 表示）。当图节点传入有限参数值时，核心在图编译阶段将每个参数值确定性地钳制至对应概念已校验的 `ParamRange` 内。")
+  -- ==========================================================================
+  -- TIER 0: spec/theory.zh-CN.md (Pure Continuous Core Theory & Bridge)
+  -- ==========================================================================
+  -- §1 Closed Measure Lexicon
   | "OGMR.Lexicon" => some (
-      "测度、概念与有向转换边",
-      "词典（`Lexicon`）定义封闭的标量**测度（Measure）**集合（每个测度在测度命名空间内拥有唯一的非空 UTF-8 名称）、**概念（Concept）**集合（每个概念在独立的概念命名空间内拥有唯一的非空 UTF-8 名称、可选绑定测度及有序参数区间列表），以及有向**转换边（Conversion）** $(u \\to v,\\; \\text{rate} > 0,\\; 0 \\le \\text{loss} < 1)$。\n\n当单跳转换将 $\\mu$ 单位测度 $u$ 转换为 $v$ 时：\n- $(1 - \\text{loss}) \\cdot \\mu$ 通过 `convOut(u)` 流出测度 $u$；\n- $\\text{loss} \\cdot \\mu$ 作为未处理耗散直接计入 `unhandled(u)`；\n- $\\text{rate} \\cdot \\mu$ 通过 `convIn(v)` 流入测度 $v$。")
-  | "OGMR.lexiconBuilderImport_diamond_idempotent" => some (
-      "多源词典导入与符号解析",
-      "跨领域词典组合通过将同一 `OgmrContext` 下的已有词典导入合并词典构建器，再补充桥接转换边来完成：\n\n- **菱形导入幂等**：通过多条依赖路径重复导入同一词典（因而携带相同上下文唯一 ID）为严格幂等合并；\n- **命名冲突原子拒绝**：同一命名空间（测度或概念）内若出现不同 ID 占用相同名称，导入原子失败并返回 `ALREADY_EXISTS`，构建器保持原状不变；\n- **唯一名称精确解析**：由于每个命名空间内名称严格唯一，精确 UTF-8 符号查询（`ogmrLexiconFindMeasure` / `ogmrLexiconFindConcept`）可唯一解析任意已注册符号。")
+      "封闭测度词典、概念与有向转换边",
+      "词典（`Lexicon`）定义封闭的标量**测度（Measure）**集合（每个测度在测度命名空间内拥有唯一的非空 UTF-8 名称）、**概念（Concept）**集合（每个概念在独立的概念命名空间内拥有唯一的非空 UTF-8 名称、可选绑定测度及有序参数区间列表），以及有向**转换边（Conversion）** $(u \\to v,\\; \\text{rate} > 0,\\; 0 \\le \\text{loss} < 1)$。\n\n当单跳转换将 $\\mu$ 单位测度 $u$ 转换为 $v$ 时：\n- $(1 - \\text{loss}) \\cdot \\mu$ 通过 `convOut(u)` 流出测度 $u$；\n- $\\text{loss} \\cdot \\mu$ 作为未处理耗散直接计入 `diss(u)`；\n- $\\text{rate} \\cdot \\mu$ 通过 `convIn(v)` 流入测度 $v$。")
   | "OGMR.theorem2_no_arbitrage_iff" => some (
       "全局无套利充要等价定理",
       "**全局无套利充要定理**：词典转换图存在严格正的单位一致测度估值 $V : M \\to \\mathbb{R}_{>0}$，使得每条有向转换边 $e = (u \\to v)$（满足 $\\text{rate}(e) > 0$ 且 $0 \\le \\text{loss}(e) < 1$）均满足 $V(v) \\cdot \\text{rate}(e) \\le (1 - \\text{loss}(e)) \\cdot V(u)$，**当且仅当**任意有向环 $c$ 均满足：\n\n$$\\prod_{e \\in c} \\frac{\\text{rate}(e)}{1 - \\text{loss}(e)} \\le 1$$\n\n由于每个因子满足 $1 - \\text{loss}(e) \\in (0, 1]$，上述条件必然蕴含 $\\prod_{e \\in c} \\text{rate}(e) \\le \\prod_{e \\in c} (1 - \\text{loss}(e)) \\le 1$，从根本上杜绝任何循环转换凭空增殖测度。核心在词典构建期通过全局 Bellman-Ford 松弛严格判定该条件。")
@@ -35,46 +31,83 @@ def declZh : String → Option (String × String)
       "沿任意合法多跳测度转换路径 $p : s \\leadsto t$，沿途累计耗散的估值总和与终点输出测度估值之和永不超过起点输入估值：\n\n$$\\text{waste}_V(p, \\mu) + V(t) \\cdot \\mu_{\\text{out}} \\le V(s) \\cdot \\mu$$\n\n因此，测度转换网络构成词典上的严格李雅普诺夫（Lyapunov）单调耗散泛函。")
   | "OGMR.compileApsp_complete_and_optimal" => some (
       "规范四元字典序全源最优转换路由",
-      "词典通过全局无套利校验后，核心为所有可达的有序测度对 $(u, v)$ 预计算唯一规范的最优转换路由，在全部有向路径上按如下四元字典序最大化目标：\n\n1. **最大化累计转换率** $\\prod_e \\text{rate}(e)$（主序）；\n2. **最小化累计耗散损耗**——等价于最大化累计保留率 $\\prod_e (1 - \\text{loss}(e))$；\n3. **最小化跳数** $|w|$；\n4. **字典序最小的测度 ID 顶点序列**（当上述三项完全相等时，保证结果严格独立于导入与注册顺序）。\n\n同测度自路由 $(m, m)$ 恒为零跳恒等路径（`rateProd = 1`、`retentionProd = 1`、`hops = 0`）。")
+      "词典通过全局无套利校验后，核心为所有可达的有序测度对 $(u, v)$ 预计算唯一规范的最优转换路由，在全部有向路径上按如下四元字典序最大化目标：\n\n1. **最大化累计转换率** $\\prod_e \\text{rate}(e)$（主序）；\n2. **最小化累计耗散损耗**——等价于最大化累计保留率 $\\prod_e (1 - \\text{loss}(e))$；\n3. **最小化跳数** $|w|$；\n4. **字典序最小的测度 ID 顶点序列**（当上述三项完全相等时，保证结果严格独立于注册顺序）。\n\n同测度自路由 $(m, m)$ 恒为零跳恒等路径（`rateProd = 1`、`retentionProd = 1`、`hops = 0`）。")
 
-  -- Part I, §1.2 Core Graph
+  -- §2 Pure Flow Network & Continuous Conservative Transport Conduit
   | "OGMR.FlowGraph" => some (
-      "纯 $G = (V, E)$ 图表面模型与出口约束",
-      "表面流图采用纯粹的有向多重图 $G = (V, E)$，不包含任何显式端口（Port）声明、虚拟 `WORLD` 哨兵边或边界带宽字段。\n\n- 每个节点携带 `(measure, threshold Θ ≥ 0, leak γ ≥ 0, conceptId?, params[])`；\n- 每条内部信道 `(fromNode, toNode, exit?, weight ∈ [0, 1], B ∈ (0, +∞])` 严格连接 $V$ 内两个节点，且带宽严格为正（$B > 0$）；\n- **出口约束（Exit Discipline）**：无概念内部节点（`conceptId = none`）的出边必须标记为 `exit = none`；绑定概念的外部动作节点（`conceptId = some c`）的出边划分为三个互斥出口：`flow`（静态预分流）、`match_`（目标接触/命中耦合）与 `rest`（余量补集）。")
+      "纯 $G = (V, E)$ 流网络与出口划分",
+      "纯流网络采用有向多重图 $G = (V, E)$，不包含任何显式端口声明、虚拟 `WORLD` 哨兵边或边界容量字段：\n\n- 每个节点携带 `(measure, threshold Θ ≥ 0, leak γ ≥ 0, conceptId?, params[])`；\n- 每条内部传输管 `(fromNode, toNode, exit?, weight ∈ [0, 1], B ∈ (0, +∞])` 严格连接 $V$ 内两个节点且容量严格为正（$B > 0$）；\n- **出口约束**：无概念内部节点的出边标记 `exit = none`；绑定概念的外部边界节点将出边划分为三个互斥出口：`flow`（静态预分流）、`match_`（接触耦合）与 `rest`（余量补集）。")
+  | "OGMR.Theory.IsSkorokhodSolution" => some (
+      "连续时间 Skorokhod 反射变分刻画",
+      "对任意初始缓冲 $Q_0 \\ge 0$、任意单调非负累积流入轨迹 $A_{\\text{in}}(t)$（统一涵盖光滑连续流与瞬时 Dirac 脉冲）以及传输容量 $B \\in [0, +\\infty]$，连续轨迹对 $(Q, \\Phi)$ 构成**连续 Skorokhod 解**，当且仅当满足四条变分公理：\n\n1. **连续精确守恒**：$\\forall t \\ge 0,\\; Q(t) + \\Phi(t) = Q_0 + A_{\\text{in}}(t)$；\n2. **缓冲非负**：$\\forall t \\ge 0,\\; Q(t) \\ge 0$；\n3. **容量可行性**：有限容量 $B = b$ 下 $\\Phi(0) = 0$ 且 $\\Phi$ 为 $b$-Lipschitz 连续（$\\Phi(t) - \\Phi(s) \\le b(t - s)$）；无穷容量 $B = +\\infty$ 下允许瞬时传输；\n4. **功守恒极大性（互补原理）**：对任意可行累积流出 $\\Psi$（满足 `RateBounded Ψ B` 且 $\\Psi(t) \\le Q_0 + A_{\\text{in}}(t)$），恒有 $\\forall t \\ge 0,\\; \\Psi(t) \\le \\Phi(t)$。")
+  | "OGMR.Theory.continuous_skorokhod_unique" => some (
+      "连续传输管的唯一性与容量单调性",
+      "对任意初始缓冲 $Q_0 \\ge 0$、任意累积流入轨迹 $A_{\\text{in}}$（连续或脉冲）以及任意容量 $B \\in [0, +\\infty]$，连续 Skorokhod 反射解 $(Q, \\Phi)$ 在任意时刻 $t \\ge 0$ 均**严格唯一**。此外，提升容量 $B_1 \\le B_2$ 永不减少累积流出（$\\Phi_1(t) \\le \\Phi_2(t)$）且永不增加内部滞留缓冲（$Q_2(t) \\le Q_1(t)$）。")
+  | "OGMR.Theory.continuous_skorokhod_const_inflow_closed_form" => some (
+      "常定流入下的闭式连续 Skorokhod 轨迹",
+      "对任意初始缓冲 $Q_0 \\ge 0$、常定流入速率 $I \\ge 0$ 及有限容量 $b \\ge 0$（同时统一饱和态 $I \\ge b$ 与排空态 $I < b$），闭式连续轨迹：\n\n$$\\Phi^*(t) = \\min(Q_0 + I t,\\; b t), \\qquad Q^*(t) = (Q_0 + I t) - \\Phi^*(t)$$\n\n在全部连续时间 $t \\ge 0$ 上构成**唯一的连续 Skorokhod 解**。")
+  | "OGMR.validateGraph_zeroLatencyCycles_contractive" => some (
+      "零延迟子图严格压缩保证",
+      "考虑由所有离开内部节点（或边界节点 `FLOW` 出口）且满足 $B = +\\infty, w > 0$ 的边构成的零延迟子图 $G_0$。静态校验通过强连通分量谱分析强制要求：$G_0$ 中的**每一个**非空有向环均为严格压缩环（环上边权重与测度转换率之乘积严格 $< 1$）。因此，无损无穷容量死循环在编译期即被拒绝，所有合法零延迟反馈环均以几何级数收敛至零。")
+
+  -- §3 Continuous LIF Dynamics
+  | "OGMR.ExpSemigroup" => some (
+      "连续指数衰减半群公理",
+      "任意线性有序域 $\\alpha$ 上 $x \\ge 0$ 的连续指数衰减半群 $\\text{decay}(x) = e^{-x}$，以零外部依赖的方式精确刻画连续指数衰减的分析性质：\n\n- **乘法半群律**：$\\text{decay}(0) = 1$ 且 $\\text{decay}(x + y) = \\text{decay}(x)\\,\\text{decay}(y)$；\n- **正性与压缩性**：$0 < \\text{decay}(x) \\le 1$（由此推出严格单调非增）；\n- **三阶泰勒包络**：对全部 $x \\ge 0$ 满足 $0 \\le 1 - \\text{decay}(x)\\,P_3(x) \\le \\frac{x^4}{24}$，其中 $P_3(x) = 1 + x + \\frac{x^2}{2} + \\frac{x^3}{6}$。")
+  | "OGMR.Theory.continuous_lif_properties" => some (
+      "连续 LIF 守恒律、半群律与稳态上限",
+      "对任意连续时间 $t, t_1, t_2 \\ge 0$、漏率 $\\gamma > 0$、初始累积量 $A_0 \\ge 0$ 及常定流入 $I \\ge 0$，连续漏积分发放（LIF）演化 $A_{\\text{LIF}}(t) = \\text{decay}(\\gamma t) A_0 + \\frac{1 - \\text{decay}(\\gamma t)}{\\gamma} I$ 与累积漏出 $L_{\\text{LIF}}(t) = (A_0 + I t) - A_{\\text{LIF}}(t)$ 满足：\n\n1. **连续精确守恒**：$A_{\\text{LIF}}(t) + L_{\\text{LIF}}(t) = A_0 + I t$；\n2. **连续时间半群律**：先演化 $[0, t_1]$ 再演化 $[t_1, t_1 + t_2]$ 所得状态与累积漏出与整段 $[0, t_1 + t_2]$ 完全恒等；\n3. **稳态防刷上限**：若 $A_0 \\le I / \\gamma$，则对**一切**连续时刻 $t \\ge 0$ 恒有 $A_{\\text{LIF}}(t) \\le I / \\gamma$（故当单源 $I / \\gamma < \\Theta$ 时永不可能跨阈）。")
+  | "OGMR.Theory.continuous_lif_threshold_split" => some (
+      "连续 LIF 首次跨阈切分守恒",
+      "当连续 LIF 累积在首次跨阈时刻 $\\tau_0 \\in [0, \\tau_0 + \\delta]$ 达到阈值 $\\Theta$ 时，于 $\\tau_0$ 处切分连续区间并瞬时发射量子 $\\Theta$，两段连续子区间严格守恒：\n\n$$L_{\\text{LIF}}(\\tau_0) + \\Theta + L_{\\text{LIF}}^{\\text{post}}(\\delta) + A_{\\text{LIF}}^{\\text{post}}(\\delta) = A_0 + I(\\tau_0 + \\delta)$$")
+
+  -- §4 Open-System 3-Exit Boundary Operator & Global Thermodynamic Law
+  | "OGMR.channelStep" => some (
+      "统一三出口边界算子与密封缓冲律",
+      "在任意开放系统边界交互处，给定缓冲测度 $Q \\ge 0$、生效时长 $\\Delta\\tau \\ge 0$、静态预分流比例 $W_{\\text{flow}} \\in [0, 1]$、世界消耗 $c \\in [0, (1 - W_{\\text{flow}})\\Delta q]$、归一化接触耦合比例 $g_k \\ge 0$（$\\sum_k g_k \\le 1$）、有效容量 $B \\in [0, +\\infty]$ 与关闭相位 $\\text{closing} \\in \\{\\text{false}, \\text{true}\\}$，统一三出口边界算子定义为：\n\n$$\\Delta q = \\begin{cases} \\min(Q, B \\cdot \\Delta\\tau) & B < +\\infty \\\\ Q & B = +\\infty \\end{cases}, \\qquad q_{\\text{after}} = Q - \\Delta q$$\n$$\\mu_{\\text{flow}} = W_{\\text{flow}} \\cdot \\Delta q, \\qquad \\text{budget} = (1 - W_{\\text{flow}}) \\cdot \\Delta q, \\qquad r_{\\text{slice}} = \\text{budget} - c$$\n$$P = \\begin{cases} r_{\\text{slice}} & \\text{当 } \\neg\\text{closing}\\; (q_{\\text{after}} \\text{ 严格密封}) \\\\ r_{\\text{slice}} + q_{\\text{after}} & \\text{当 } \\text{closing}\\; (q_{\\text{next}} = 0) \\end{cases}$$\n$$\\mu_{\\text{match}, k} = g_k \\cdot P, \\qquad \\mu_{\\text{rest}} = \\left(1 - \\sum_k g_k\\right) \\cdot P, \\qquad q_{\\text{next}} = \\begin{cases} q_{\\text{after}} & \\text{当 } \\neg\\text{closing} \\\\ 0 & \\text{当 } \\text{closing} \\end{cases}$$\n\n边界开放期间，未切片缓冲 $q_{\\text{after}}$ 对外部消耗及全部下游出口严格密封；仅在关闭相位时才解封并入分配池 $P$。")
+  | "OGMR.theorem1_conservation" => some (
+      "边界算子精确守恒恒等式",
+      "无论处于开放相位还是关闭相位，统一三出口边界算子均严格满足测度守恒：\n\n$$\\mu_{\\text{flow}} + c + \\sum_k \\mu_{\\text{match}, k} + \\mu_{\\text{rest}} + q_{\\text{next}} = Q$$\n\n`MATCH` 或 `REST` 出口上任意未分配的次马尔可夫余量（$1 - W_{\\text{match}}$ 或 $1 - W_{\\text{rest}}$）直接进入开放系统耗散补集，绝不产生双重花费。")
+  | "OGMR.theorem1_exact_limit_at_large_B" => some (
+      "有限容量到无穷容量的连续极限与 Lipschitz 稳定性",
+      "有限容量与无穷容量构成单一连续代数族，不存在语义割裂：只要 $b \\cdot \\Delta\\tau \\ge Q$，有限容量 $b$ 下的边界划分与 $B = +\\infty$ **完全恒等**。对更小的有限容量，切片量 $\\Delta q(b)$ 随 $b$ 单调非降且满足 Lipschitz 连续性 $|\\Delta q(b_2) - \\Delta q(b_1)| \\le |b_2 - b_1| \\cdot \\Delta\\tau$；开放期无条件密封 $q_{\\text{after}}$ 彻底消除了 $b = Q/\\Delta\\tau$ 处的跳变不连续性。")
+  | "OGMR.theorem1_adversarial_open_safety" => some (
+      "对抗性边界输入消毒防火墙",
+      "即便外部世界返回任意越界容量、负值或超额消耗，或累计接触增益之和超过 $1$，无条件边界消毒（钳制 $b \\ge 0$、$\\Delta\\tau \\ge 0$、$W_{\\text{flow}} \\in [0, 1]$、$c \\in [0, \\text{budget}]$，并在 $\\sum_k \\max(0, g_k) > 1$ 时按比例归一化增益）仍绝对保证：\n\n1. 全部输出分量严格非负；\n2. 精确守恒恒成立；\n3. 开放相位总流出严格受限于 $\\max(0, b)\\cdot\\max(0, \\Delta\\tau)$ 且 $q_{\\text{next}} = q_{\\text{after}}$。")
+  | "OGMR.Theory.continuous_global_lyapunov_bound" => some (
+      "连续开放系统全局热力学定律（第一与第二定律统一）",
+      "将逐测度的连续开放系统守恒方程（$\\Phi_{\\text{in}, m}(t) + \\Phi_{\\text{convIn}, m}(t) = \\Phi_{\\text{abs}, m}(t) + H_m(t) + \\Phi_{\\text{diss}, m}(t) + \\Phi_{\\text{convOut}, m}(t)$）与任意合法无套利词典估值 $V : M \\to \\alpha_{>0}$ 结合，即得任意连续时刻 $t \\ge 0$ 的全局李雅普诺夫不等式：\n\n$$\\sum_{m \\in M} V(m)\\,\\Big(\\Phi_{\\text{abs}, m}(t) + H_m(t) + \\Phi_{\\text{diss}, m}(t)\\Big) \\;\\le\\; \\sum_{m \\in M} V(m)\\,\\Phi_{\\text{in}, m}(t)$$\n\n任何网络拓扑、测度转换环或世界边界交互在任意连续时刻均不可能凭空创造净估值测度。")
+  | "OGMR.channelStep_scale_homogeneous" => some (
+      "单位缩放下的正一次齐次性",
+      "边界算子对任意正单位缩放 $m \\mapsto \\lambda m$（$\\lambda > 0$）满足严格的正一次齐次性：将 $(Q, c, B)$ 同乘 $\\lambda$，全部测度输出分量（$\\Delta q, q_{\\text{after}}, \\mu_{\\text{flow}}, \\text{budget}, r_{\\text{slice}}, \\mu_{\\text{match}, k}, \\mu_{\\text{rest}}, q_{\\text{next}}$）均严格按 $\\lambda$ 线性缩放。")
+
+  -- §5 Continuous-to-Discrete Exactness & Convergence Bridge
+  | "OGMR.Theory.bridge_skorokhod_refill_then_slice_exact" => some (
+      "Skorokhod 精确采样与先注水后切片半群定理",
+      "对任意初始缓冲 $Q_0 \\ge 0$、常定流入速率 $I \\ge 0$、有限容量 $b \\ge 0$ 与时间步长 $\\Delta\\tau_1, \\Delta\\tau_2 \\ge 0$：\n\n1. 单步离散**先注水后切片（Refill-Then-Slice）**（$\\Delta q = \\min(Q_0 + I\\Delta\\tau, b\\Delta\\tau)$）与**唯一连续 Skorokhod 解** $(\\Phi^*(\\Delta\\tau), Q^*(\\Delta\\tau))$ **完全恒等（零离散误差）**；\n2. 任意时间细分 $\\Delta\\tau = \\Delta\\tau_1 + \\Delta\\tau_2$ 所得累计流出（$\\Delta q_1 + \\Delta q_2 = \\Delta q_T$）与最终缓冲（$q_2 = q_T$）与整步执行严格相等。")
+  | "OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound" => some (
+      "非恒定连续流入的定量离散收敛界",
+      "当连续流入轨迹 $A_{\\text{in}}(t)$ 在 $[0, \\Delta\\tau]$ 上非恒定、但满足速率包络 $I_{\\min} \\cdot t \\le A_{\\text{in}}(t) \\le I_{\\max} \\cdot t$（$0 \\le I_{\\min} \\le I_{\\max}$）时，真实连续 Skorokhod 流出 $\\Phi(\\Delta\\tau)$ 与单步离散近似 $\\Phi_{\\text{disc}}(\\Delta\\tau) = \\min(Q_0 + A_{\\text{in}}(\\Delta\\tau), b\\Delta\\tau)$ 严格满足双向夹逼界：\n\n$$0 \\;\\le\\; \\Phi_{\\text{disc}}(\\Delta\\tau) - \\Phi(\\Delta\\tau) \\;\\le\\; (I_{\\max} - I_{\\min}) \\cdot \\Delta\\tau$$\n\n因此，对任意 Lipschitz 连续流入速率（$I_{\\max} - I_{\\min} \\le L\\cdot\\Delta\\tau$），单步误差为 $O(\\Delta\\tau^2)$，有限时域 $T$ 上的累计误差以 $O(\\Delta\\tau) \\to 0$ 收敛。")
+  | "OGMR.Theory.bridge_lif_exact_semigroup" => some (
+      "离散 LIF 精确半群采样",
+      "以精确指数衰减因子 $\\alpha(\\Delta\\tau) = \\text{decay}(\\gamma\\Delta\\tau)$ 驱动离散 LIF 更新（`lifNext`、`lifLeak`）时，离散轨迹在任意步长细分 $\\Delta\\tau = \\Delta\\tau_1 + \\Delta\\tau_2$ 下与连续 LIF 解完全恒等。")
+  | "OGMR.Theory.bridge_pade03_fourth_order_and_l_stable" => some (
+      "Padé [0/3] 四阶精度误差界与 L-稳定性",
+      "对任意线性有序域及 `ExpSemigroup α` 上的全部无量纲刚度 $x = \\gamma\\Delta\\tau \\ge 0$，精确有理数 Padé `[0/3]` 衰减核 $\\alpha_{\\text{Padé}}(x) = \\frac{1}{1 + x + \\frac{x^2}{2} + \\frac{x^3}{6}}$ 严格满足：\n\n1. **全局四阶截断误差界**：\n\n$$0 \\;\\le\\; \\alpha_{\\text{Padé}}(x) - \\text{decay}(x) \\;\\le\\; \\frac{x^4}{24}$$\n\n2. **严格 L-稳定与零振荡**（对一切 $x > 0$）：\n\n$$0 < \\alpha_{\\text{Padé}}(x) < \\frac{1}{1 + x} < 1$$\n\n兼具小步长 $O((\\gamma\\Delta\\tau)^4)$ 高精度与任意大刚度 $x \\to +\\infty$ 下的无振荡单调归零特性。")
+  | "OGMR.Theory.bridge_collision_close_discretization_bound" => some (
+      "碰撞关闭步的 $O(\\Delta\\tau)$ 离散收敛界",
+      "当有限容量边界在飞行途中因外部碰撞事件关闭（`closing = true`，$g = 1$）时，释放至碰撞分配池 $P = r_{\\text{slice}} + q_{\\text{after}}$ 超出瞬时剩余缓冲 $q_{\\text{after}}$ 的离散误差严格满足：\n\n$$0 \\;\\le\\; P - q_{\\text{after}} \\;\\le\\; (1 - W_{\\text{flow}}) \\cdot b \\cdot \\Delta\\tau$$\n\n保证随 $\\Delta\\tau \\to 0$ 以 $O(\\Delta\\tau)$ 速率严格收敛至连续碰撞极限。")
+
+  -- ==========================================================================
+  -- TIER 1: spec/runtime.zh-CN.md (Operational Runtime & World-Adapter Guide)
+  -- ==========================================================================
+  -- §2 Core IR Lowering & Structural Compilation
   | "OGMR.CoreNode" => some (
-      "代数纯净核心中间表示（Core IR）与确定性降阶",
+      "三变体 Core IR 与确定性降阶",
       "编译阶段将每张通过静态校验的表面 `FlowGraph` 确定性降阶为仅含三种正交变体的核心中间表示 `CoreGraph`，在执行前彻底消除表面语法糖：\n\n1. **`.router (measure)`**：无状态零阈值内部路由器（$\\Theta = 0$，无概念）；\n2. **`.lif (measure, threshold, leak)`**：有状态漏积分发放（LIF）标量累积器（$\\Theta > 0, \\gamma \\ge 0$）；\n3. **`.worldOut (measure, conceptId, params, topoB)`**：零阈值世界动作输出节点，携带已钳制参数与核心推导的拓扑瓶颈带宽。\n\n任何同时配置阈值累积（$\\Theta > 0$）与世界概念（`conceptId = some c`）的表面节点，均会被确定性展开为两个相连的 Core IR 节点：`.lif →(weight = 1, B = +∞) .worldOut`。")
   | "OGMR.lowerGraph_wellTyped" => some (
       "静态校验与良类型降阶完备性",
       "静态图校验保证在创建任何运行时实例前，降阶得到的 `CoreGraph` 满足以下全部结构与类型不变式：\n\n1. 每条内部边具有严格正带宽 $B \\in (0, +\\infty]$、非负权重，且两端点测度之间存在词典全源可达的转换路由；\n2. 每个节点的出边权重和满足次马尔可夫约束（$\\le 1$；世界动作节点按 `FLOW` / `MATCH` / `REST` 三个出口分别 $\\le 1$）；\n3. 每个世界动作节点与所引用概念的绑定测度一致，且参数数量严格匹配并已钳制在概念的 `[lo, hi]` 区间内；\n4. 每张可执行图至少包含一个自动 `IN` 入口，且所有内部边具有严格唯一的 `edgeId`。")
-  | "OGMR.validateGraph_zeroLatencyCycles_contractive" => some (
-      "零延迟子图严格压缩保证",
-      "考虑由所有离开内部节点（或世界动作节点 `FLOW` 出口）且满足 $B = +\\infty, w > 0$ 的边构成的零延迟子图 $G_0$。静态校验通过强连通分量谱分析强制要求：$G_0$ 中的**每一个**非空有向环均为严格压缩环（环上边权重与测度转换率之乘积严格 $< 1$）。因此，无损无穷带宽死循环在编译期即被拒绝，而所有合法的零延迟反馈环均以几何级数收敛至零。")
-  | "OGMR.MetaTheorems.composition_single_instance_runtime_equiv" => some (
-      "模块化模式与组合的无损展平透明性",
-      "可复用的模块化子图（`Pattern`，允许零个自动 `IN` 入口）与多实例组合（`Composition`）在编译期无损展平为一张纯 Core IR 图，运行期零额外开销、零来源标识（`instanceId`/`nodeId`）泄露。将任意独立 `Pattern` 包装为单实例无连线 `Composition` 后，所得 Core IR 与任意世界、适配器、配置及调度下的运行轨迹完全恒等。")
-  | "OGMR.MetaTheorems.parallel_edge_superposition_equiv" => some (
-      "平行边线性叠加等价性",
-      "对任意满足 $w_1, w_2 \\ge 0$ 且 $w_1 + w_2 \\le 1$ 的平行内部边，在内部边分配与 `FLOW` 预分流中，按 $(w_1, w_2)$ 拆分流出的总量 $(w_1 + w_2)\\Delta q$ 与剩余量 $(1 - (w_1 + w_2))\\Delta q$ 与单条合并边 $w_1 + w_2$ 完全相等。")
-
-  -- Part I, §1.3 Core Dynamics
-  | "OGMR.Continuity.theorem_open_queue_semigroup_invariance" => some (
-      "Skorokhod 有限带宽队列半群不变性",
-      "对任意持续供给的有限带宽 Skorokhod 管道（任意初始缓冲 $Q_0 \\ge 0$、常定流入速率 $I \\ge 0$、有限带宽 $b \\ge 0$，同时涵盖饱和态 $I \\ge b$ 与排空态 $I < b$），执行**先注水后切片（Refill-Then-Slice）**（$Q_{\\text{in}} = Q + I\\Delta\\tau$，$\\Delta q = \\min(Q_{\\text{in}}, b\\Delta\\tau)$，$q' = Q_{\\text{in}} - \\Delta q$）时，将任意时间步细分为 $\\Delta\\tau = \\Delta\\tau_1 + \\Delta\\tau_2$ 所得累计输出（$\\Delta q_1 + \\Delta q_2 = \\Delta q_T$）与最终缓冲（$q_2 = q_T$）与整步执行完全恒等。")
-  | "OGMR.MetaTheorems.two_stage_skorokhod_semigroup" => some (
-      "多级串联管道半群不变性",
-      "两条有限带宽 Skorokhod 管道 $Q_1(b_1) \\to Q_2(b_2)$ 在常定流入 $I$ 下级联时，在任意步长细分 $\\Delta\\tau = \\Delta\\tau_1 + \\Delta\\tau_2$ 下满足严格的二级半群不变性：两子步后的累计下游输出以及两级最终缓冲状态与整步 $\\Delta\\tau_1 + \\Delta\\tau_2$ 执行完全相等。")
-  | "OGMR.Continuity.theorem_lif_semigroup_invariance" => some (
-      "连续漏积分发放（LIF）动力学与步内跨阈切分",
-      "带有阈值 $\\Theta > 0$ 与漏率 $\\gamma \\ge 0$ 的次阈值累积节点遵循连续漏积分发放（LIF）常微分方程：\n\n$$\\frac{dA}{d\\tau} = I - \\gamma A, \\qquad A(\\Delta\\tau) = \\alpha(\\gamma\\Delta\\tau)\\,A(0) + \\beta(\\gamma\\Delta\\tau)\\,I\\,\\Delta\\tau$$\n\n其中 $\\alpha(x) = e^{-x}$、$\\beta(x) = \\frac{1 - \\alpha(x)}{x}$（且 $\\alpha(0) = \\beta(0) = 1$）。对任意满足乘法半群律 $\\alpha_1 \\cdot \\alpha_2 = \\alpha_{1+2}$ 的衰减因子，状态更新与积分漏出在任意步长拆分 $\\Delta\\tau = \\Delta\\tau_1 + \\Delta\\tau_2$ 下严格不变。在 `EXACT_SUBSTEP` 模式下，当连续流入使 $A(\\tau)$ 于步内时刻 $\\tau_0 \\in [0, \\Delta\\tau]$ 跨过 $\\Theta$ 时，引擎在 $\\tau_0$ 处切分区间，以精确余时 $\\Delta\\tau_{\\text{rem}} = \\Delta\\tau - \\tau_0$ 向下游发射离散量子 $\\Theta$，并保证两段子区间严格守恒。")
-  | "OGMR.pade03_l_stable" => some (
-      "单调 L-稳定 Padé [0/3] 衰减核",
-      "核心默认的精确有理数 LIF 衰减核采用 $e^{-x}$ 的 `[0/3]` Padé 逼近：\n\n$$\\alpha(x) = \\frac{1}{1 + x + \\frac{x^2}{2} + \\frac{x^3}{6}}, \\qquad \\beta(x) = \\frac{1 - \\alpha(x)}{x} = \\frac{1 + \\frac{x}{2} + \\frac{x^2}{6}}{1 + x + \\frac{x^2}{2} + \\frac{x^3}{6}}$$\n\n对任意 $x = \\gamma\\Delta\\tau > 0$，$\\alpha(x)$ 与 $\\beta(x)$ 均严格位于 $(0, 1)$ 内且随 $x$ 严格单调递减，满足 L-稳定上界 $\\alpha(x) < \\frac{1}{1+x} \\to 0$（$x \\to +\\infty$），完全消除振荡与负值反弹。")
-  | "OGMR.MetaTheorems.stage2_causal_rank_strict_order" => some (
-      "凝聚 DAG 因果波推进序",
-      "在 Stage 2 中，就绪的内部有限带宽缓冲（`IntBuf`）与开放输出信道（`OutCh`）严格按**凝聚 DAG 因果秩**顺序推进：\n\n$$\\text{rank}(\\text{OutCh}(u)) = 2\\,r(u) \\;<\\; \\text{rank}(\\text{IntBuf}(u \\to v)) = 2\\,r(u) + 1 \\;<\\; \\text{rank}(\\text{OutCh}(v)) = 2\\,r(v)$$\n\n跨越任意跨强连通分量边 $(u \\to v)$ 时，上游阶段总在同一时间拍内先向下游注水，下游再执行切片，从而在保持强连通反馈环双缓冲语义的同时实现跨多拍的严格切步不变性。")
-
-  -- Part II, §2.1 Coupling Boundary
   | "OGMR.MetaTheorems.autoIn_canonical_order_iso_equivariant" => some (
       "自动入口推导与图同构等变开启序",
       "编译可执行图时，每个无概念且总内部入度为 $0$ 的节点自动成为一个 `IN` 输入边界信道。为保证首拍开启顺序确定且与节点/边的编写顺序无关，核心仅依据图拓扑、测度、概念、权重与带宽为各自动 `IN` 节点计算规范拓扑签名并排序。对任意入口签名互异的图同构 $\\pi : G_1 \\cong G_2$，自动 `IN` 开启序列严格等变（$\\text{entries}(G_2) = \\pi(\\text{entries}(G_1))$），且开启的入口测度序列完全相同。")
@@ -84,34 +117,43 @@ def declZh : String → Option (String × String)
   | "OGMR.MetaTheorems.stateless_router_splice_topoB_invariant" => some (
       "结构等价重构下的拓扑带宽不变性",
       "不改变有效传输能力的图结构重构严格保持核心推导的 `topologyBandwidth` 不变：\n\n- 在入口与动作节点之间插入无状态 `.router` 节点（串联带宽 $b_1$ 与 $b_2$），其入口与出口拓扑瓶颈带宽均恒等于单条直连边 $\\min(b_1, b_2)$；\n- 将带阈值的动作语法糖节点 `Node(Θ > 0, γ, concept c)` 显式展开为 `Lif(Θ > 0, γ) →(B = +∞) WorldOut(c)` 后，入口与出口拓扑瓶颈带宽完全恒等。")
+  | "OGMR.MetaTheorems.parallel_edge_superposition_equiv" => some (
+      "平行边线性叠加等价性",
+      "对任意满足 $w_1, w_2 \\ge 0$ 且 $w_1 + w_2 \\le 1$ 的平行内部边，在内部边分配与 `FLOW` 预分流中，按 $(w_1, w_2)$ 拆分流出的总量 $(w_1 + w_2)\\Delta q$ 与剩余量 $(1 - (w_1 + w_2))\\Delta q$ 与单条合并边 $w_1 + w_2$ 完全相等。")
+
+  -- §3 Operational Channel Roles & World-Adapter Collaboration
   | "OGMR.StreamKey" => some (
       "连续流代数标识与单信道持久复用",
       "每条连续测度流均携带代数流标识 `StreamKey`，精确区分其因果来源：开放入口信道（`inCh`）、内部有限带宽管道（`intEdge`）、外部输出 `FLOW` 流（`outFlow`）、离散 LIF 脉冲（`lifPulse`）以及同拍多命中槽位（`matchSlot`）。\n\n共享同一 `(nodeId, measureId, streamKey)` 的连续令牌在多拍间自动续充同一活跃 `OUT` 信道，杜绝反复开关抖动（即使上游 `IntBuf` 在某拍排空并于后续脉冲重新注入）；同拍内触发的多个不同 `MATCH` 目标则通过 `matchSlot` 自动隔离为互不干扰的下游信道。")
+  | "OGMR.Adapter" => some (
+      "世界—适配器边界与图正交性",
+      "概念适配器将纯粹的 OGMR 核心耦合至任意目标世界 $W$ 与上下文空间 `Locus`（$x$）。核心绝不向适配器暴露图拓扑、模式实例 ID 或节点 ID；一切世界行为仅由 `(direction, measureId, conceptId, params, topologyBandwidth, locus, sourceTag)` 决定。\n\n- **不可逆转移**：永久性世界效应（如能量消耗、伤害、冲量）在 `stepChannel` 中按吸收测度成比例生效；\n- **成对可逆调制**：持续性状态效应（如护盾、增益、力场）在 `openChannel` / `stepChannel` 中施加，并在必然送达的 `closeChannel` 回调中干净撤销（无论原因为 `DEPLETED`、`BY_WORLD` 还是 `CANCELLED`）；\n- **不可拒绝终端耗散**：`conceptId = none`（`OUT(NONE)`）的信道代表返还环境的未处理测度（放热、余波、溢出、退款）；适配器可依 `locus` 观测并具象化其效应，但不可拒绝或截留交付。")
+  | "OGMR.SymmetricMergeLoci" => some (
+      "凸上下文空间（Locus）与重心合并律",
+      "当多条测度流汇聚至同一共享标量池（带阈值 `.lif` 累积器、有限带宽内部管道或活跃连续 `OUT` 信道）时，核心携原始正标量测度权重 $\\{(x_i, w_i)\\}_{i=1}^N$ 调用适配器的 $N$ 元重心算子 `mergeLoci`。\n\n良态适配器应满足两条凸空间公理：\n1. **置换对称性（`SymmetricMergeLoci`）**：合并结果与输入分支的排列顺序无关；\n2. **正一次齐次性（`ScaleInvariantMergeLoci`）**：所有权重同乘任意 $\\lambda > 0$ 时合并后的 `Locus` 保持不变。\n\n当未提供自定义 `mergeLoci` 回调时，核心采用权重最大分支作为规范回退（`maxWeightLocus`，同权按确定顺序打破平局），该回退自身已证明严格满足正缩放不变性。")
+  | "OGMR.DimensionallySoundUnbound" => some (
+      "未绑定测度概念的量纲一致性契约",
+      "未绑定特定测度的概念（`measure = none`）可挂载在携带任意用户自定义测度及单位的图节点上。为在单位缩放（$m \\mapsto \\lambda m$，$\\lambda > 0$）下维持物理一致性，实现未绑定概念的适配器**必须**将其视为**无量纲 / 正一次齐次算子**：\n\n- `openChannel` 返回的有效带宽只能为 $0$、$+\\infty$，或与 `topologyBandwidth` 成线性比例（随 $\\lambda$ 线性缩放）；\n- `stepChannel` 返回的消耗只能为 $0$，或与 `budget` 成比例（随 $\\lambda$ 线性缩放）；\n- `matchList` 增益及位置/关闭决策在 $\\lambda$ 缩放下保持不变。")
+  | "OGMR.theorem_coupled_continuous_system_invariance" => some (
+      "耦合连续世界半群不变性",
+      "当任意连续目标世界 $W$ 按二元半群流 $\\text{step}_W(\\Delta\\tau_1 + \\Delta\\tau_2, c_1 + c_2, w) = \\text{step}_W(\\Delta\\tau_2, c_2, \\text{step}_W(\\Delta\\tau_1, c_1, w))$ 演化，并与带有稳态消耗比例 $c_{\\text{ratio}} \\in [0, 1]$ 及任意归一化命中增益的开放密封缓冲信道耦合时，任意步长切分 $\\Delta\\tau = \\Delta\\tau_1 + \\Delta\\tau_2$ 均满足：\n\n1. 最终世界状态完全一致（$w_2 = w_T$），最终信道缓冲完全一致（$q_2 = q_T$）；\n2. 累计 `FLOW`、已消耗量、逐目标 `MATCH` 向量与 `REST` 完全一致；\n3. 每个子步均严格遵守带宽上限（$\\le b \\cdot \\Delta\\tau_i$）与开放系统精确守恒。")
+  | "OGMR.MetaTheorems.contract_joint_satisfiability_witnesses" => some (
+      "核心与世界契约联合可满足性见证",
+      "通过构造性实例证明全部静态词典与图规则（`validateLexicon`、`validateGraph`、`CoreGraphValid`、`CoreGraphWellTyped`）、动态运行不变式（`RunInv`、`ChannelIdInv`）以及概念世界—适配器契约（`SymmetricMergeLoci`、`ScaleInvariantMergeLoci`、`DimensionallySoundUnbound`）可同时满足，从根本上排除条件空真或相互矛盾的规范条款。")
 
-  -- Part II, §2.2 Three-Exit Equation
-  | "OGMR.channelStep" => some (
-      "统一三出口方程与密封缓冲律",
-      "对任意缓冲存量 $Q \\ge 0$、时间步长 $\\Delta\\tau \\ge 0$、静态预分流比例 $W_{\\text{flow}} \\in [0, 1]$、实际消耗 $c \\in [0, (1 - W_{\\text{flow}})\\Delta q]$、归一化命中增益 $g_k \\ge 0$（$\\sum_k g_k \\le 1$）、有效带宽 $B \\in [0, +\\infty]$ 及关闭标志 $\\text{closing} \\in \\{\\text{false}, \\text{true}\\}$，单拍边界信道结算遵循统一三出口方程：\n\n$$\\Delta q = \\begin{cases} \\min(Q, B \\cdot \\Delta\\tau) & B < +\\infty \\\\ Q & B = +\\infty \\end{cases}, \\qquad q_{\\text{after}} = Q - \\Delta q$$\n$$\\mu_{\\text{flow}} = W_{\\text{flow}} \\cdot \\Delta q, \\qquad \\text{budget} = (1 - W_{\\text{flow}}) \\cdot \\Delta q, \\qquad r_{\\text{slice}} = \\text{budget} - c$$\n$$P = \\begin{cases} r_{\\text{slice}} & \\text{当 } \\neg\\text{closing}\\; (q_{\\text{after}} \\text{ 严格密封}) \\\\ r_{\\text{slice}} + q_{\\text{after}} & \\text{当 } \\text{closing}\\; (q_{\\text{next}} = 0) \\end{cases}$$\n$$\\mu_{\\text{match}, k} = g_k \\cdot P, \\qquad \\mu_{\\text{rest}} = \\left(1 - \\sum_k g_k\\right) \\cdot P, \\qquad q_{\\text{next}} = \\begin{cases} q_{\\text{after}} & \\text{当 } \\neg\\text{closing} \\\\ 0 & \\text{当 } \\text{closing} \\end{cases}$$\n\n信道保持开放期间，余量缓冲 $q_{\\text{after}}$ 对适配器及全部下游出口严格密封；仅当信道关闭时，$q_{\\text{after}}$ 才并入出口分配池 $P$。")
-  | "OGMR.theorem1_conservation" => some (
-      "单步精确守恒与未连边耗散路由",
-      "无论处于开放步还是关闭步，统一三出口方程均严格满足单步精确守恒：\n\n$$\\mu_{\\text{flow}} + c + \\sum_k \\mu_{\\text{match}, k} + \\mu_{\\text{rest}} + q_{\\text{next}} = Q$$\n\n此外，`MATCH` 或 `REST` 出口上任意未被连边权重覆盖的次马尔可夫余量（$1 - W_{\\text{match}}$ 或 $1 - W_{\\text{rest}}$）直接进入终端未处理耗散信道，绝不篡改 `FLOW` 分配，亦不存在双重花费。")
-  | "OGMR.theorem1_exact_limit_at_large_B" => some (
-      "有限带宽到无穷带宽的连续极限与 Lipschitz 稳定性",
-      "有限带宽与无穷带宽构成连续统一的代数族，二者之间不存在语义割裂：只要有限带宽满足 $b \\cdot \\Delta\\tau \\ge Q$，有限带宽 $b$ 下的 `channelStep` 输出与 $B = +\\infty$ **完全恒等**。在更小带宽下，切片量 $\\Delta q(b)$ 随 $b$ 单调非降且满足 Lipschitz 连续性 $|\\Delta q(b_2) - \\Delta q(b_1)| \\le |b_2 - b_1| \\cdot \\Delta\\tau$。同时，开放期无条件密封 $q_{\\text{after}}$ 消除了基于 $q_{\\text{after}} = 0$ 分支所必然引发的阈值跳变不连续性。")
-  | "OGMR.theorem1_adversarial_open_safety" => some (
-      "对抗性输入安全防火墙与比例增益归一化",
-      "即便任意或对抗性适配器返回越界带宽、负值或超额消耗，或单步累计命中增益之和超过 $1$，核心执行的无条件消毒（钳制 $b \\ge 0$、$\\Delta\\tau \\ge 0$、$W_{\\text{flow}} \\in [0, 1]$、$c \\in [0, \\text{budget}]$，并在 $\\sum_k \\max(0, g_k) > 1$ 时按比例归一化增益同时保持两两比值不变）仍可绝对保证：\n\n1. 全部输出分量严格非负（$\\mu_{\\text{flow}}, c', \\mu_{\\text{match}, k}, \\mu_{\\text{rest}}, q_{\\text{next}} \\ge 0$）；\n2. 精确守恒恒成立；\n3. 开放步总流出量严格受限于 $\\max(0, b) \\cdot \\max(0, \\Delta\\tau)$ 且 $q_{\\text{next}} = q_{\\text{after}}$。")
-  | "OGMR.Continuity.theorem_collision_step_discretization_bound" => some (
-      "碰撞关闭步的 $O(\\Delta\\tau)$ 离散收敛界",
-      "当有限带宽信道在飞行途中因外部碰撞事件关闭（`closing = true`，$g = 1$）时，释放至碰撞分配池 $P = r_{\\text{slice}} + q_{\\text{after}}$ 超出瞬时剩余缓冲 $q_{\\text{after}}$ 的离散误差严格满足：\n\n$$0 \\le P - q_{\\text{after}} \\le (1 - W_{\\text{flow}}) \\cdot b \\cdot \\Delta\\tau$$\n\n保证随 $\\Delta\\tau \\to 0$ 以 $O(\\Delta\\tau)$ 速率严格收敛至连续碰撞极限。")
-
-  -- Part II, §2.3 Runtime Semantics
+  -- §4 Deterministic Four-Stage Tick Pipeline & Lifecycle
   | "OGMR.MeasureLedger" => some (
-      "开放系统全局守恒账本",
+      "衍生持仓开放系统守恒账本",
       "运行时为已编译词典中的每种测度 $m$ 维护五个累计非负的边界与转换列（`inflow`、`convIn`、`convOut`、`absorbed`、`unhandled`）。瞬时持仓 `held` **绝不**作为独立可变计数器重复存储，而是直接由节点累积器、内部有限带宽缓冲、开放外部输出缓冲及在途令牌中的物理存量实时求和导出：\n\n$$\\text{inflow}(m) + \\text{convIn}(m) = \\text{absorbed}(m) + \\text{held}(m) + \\text{unhandled}(m) + \\text{convOut}(m)$$\n\n该守恒等式在每一次原子状态迁移（流入、单跳转换、漏出、路由、世界结算与终止）后均严格保持。")
   | "OGMR.RunInv" => some (
       "四阶段确定性步进流水线与归纳不变式",
       "每次步进将活跃 Run 确定性地推进四个阶段：\n\n- **Stage 0（开启、重置与唤醒）**：首拍按规范拓扑序开启全部自动 `IN` 信道；重置本拍标志位；以 $\\Delta\\tau = 0, \\text{budget} = 0$ 结算所有被唤醒的 `IN`/`OUT` 信道并解算直接级联；\n- **Stage 1（流入与同步级联）**：步进全部开放 `IN` 信道（强制 $0 \\le \\text{supplied} \\le B_{\\text{eff}} \\cdot \\Delta\\tau$），在 `FIXED` 模式下执行次阈值 LIF 衰减，并推进零延迟转换、路由与阈值发放；\n- **Stage 2（凝聚 DAG 因果波与持久耗散刷出）**：按凝聚 DAG 因果秩顺序推进就绪 `IntBuf` 与开放 `OUT` 信道（每项每拍至多一次），在 `EXACT_SUBSTEP` 模式下补齐节点剩余衰减，并统一刷出合并后的持久 `OUT(NONE)` 耗散信道；\n- **Stage 3（排空关闭与终止判定）**：关闭已自然排空的边界信道；若无开放信道、缓冲存量、就绪 LIF 节点或持续衰减累积器，则将不可达的非漏出死态存量刷入 `OUT(NONE)` 并转入 `FINISHED`。\n\n每一个原语与阶段均归纳保持统一强不变式 `RunInv`：开放系统账本守恒（以物理 `held` 导出）、全量非负性、`ClosedOutZeroQ` 以及 1-based 单调无碰撞信道槽位不变式（`ChannelIdInv`）。")
+  | "OGMR.MetaTheorems.two_stage_skorokhod_semigroup" => some (
+      "多级串联管道半群不变性",
+      "两条有限带宽 Skorokhod 管道 $Q_1(b_1) \\to Q_2(b_2)$ 在常定流入 $I$ 下级联时，在任意步长细分 $\\Delta\\tau = \\Delta\\tau_1 + \\Delta\\tau_2$ 下满足严格的二级半群不变性：两子步后的累计下游输出以及两级最终缓冲状态与整步 $\\Delta\\tau_1 + \\Delta\\tau_2$ 执行完全相等。")
+  | "OGMR.MetaTheorems.stage2_causal_rank_strict_order" => some (
+      "凝聚 DAG 因果波推进序",
+      "在 Stage 2 中，就绪的内部有限带宽缓冲（`IntBuf`）与开放输出信道（`OutCh`）严格按**凝聚 DAG 因果秩**顺序推进：\n\n$$\\text{rank}(\\text{OutCh}(u)) = 2\\,r(u) \\;<\\; \\text{rank}(\\text{IntBuf}(u \\to v)) = 2\\,r(u) + 1 \\;<\\; \\text{rank}(\\text{OutCh}(v)) = 2\\,r(v)$$\n\n跨越任意跨强连通分量边 $(u \\to v)$ 时，上游阶段总在同一时间拍内先向下游注水，下游再执行切片，从而在保持强连通反馈环双缓冲语义的同时实现跨多拍的严格切步不变性。")
   | "OGMR.engine_stepRunCore_finished_exact_conservation" => some (
       "正常终止、死态刷出与零持仓精确闭合",
       "只要活跃 Run 自然转入终止态（`status = .finished`），**所有**边界信道（`IN`、`OUT(concept)` 与 `OUT(NONE)`）均已关闭，全部物理缓冲与节点累积器严格归零（`held = 0`），且每种测度 $m$ 的开放系统账本均零残差闭合：\n\n$$\\text{inflow}(m) + \\text{convIn}(m) = \\text{absorbed}(m) + \\text{unhandled}(m) + \\text{convOut}(m)$$")
@@ -125,27 +167,10 @@ def declZh : String → Option (String × String)
       "不可拒绝终端耗散汇与单拍单步合并",
       "连续未处理耗散（如 LIF 衰减漏出、连续转换损耗或未连边连续 `MATCH`/`REST` 溢出）按流来源共享持久终端 `OUT(NONE)` 信道。同一时间拍内到达同一持久耗散汇的多次分块通过 `mergeLoci` 合并，并于 Stage 2 末**每信道每拍至多触发一次 `stepChannel`**，不遗留未刷出积压，且适配器无权拒绝或拖延交付。")
   | "OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant" => some (
-      "多测度单位缩放齐次性与尺度不变微尘终止",
-      "核心全部数值算子对任意正单位缩放 $m \\mapsto \\lambda m$（$\\lambda > 0$）均满足正一次齐次性：`sliceQty`、`channelStep`、`allocateEdges` 与 `allocateFlow` 均随 $\\lambda$ 线性缩放。同时，微尘终止阈值采用纯无量纲相对比率（`quantumEpsilon` $\\varepsilon \\ge 0$）：\n\n- **零延迟压缩环**：当 $\\text{amount} < \\varepsilon \\cdot \\text{refScale}$ 时刷出微尘；\n- **次阈值 LIF 衰减尾迹**（仅当无可达上游活跃源时）：当 $\\text{rem} < \\varepsilon \\cdot \\Theta_v$ 时刷出尾迹。\n\n因不等式两侧同乘 $\\lambda$，微尘终止判定在不同物理量级（如焦耳与微焦耳）间严格保持尺度不变。")
+      "尺度不变微尘终止阈值",
+      "核心微尘终止阈值采用纯无量纲相对比率（`quantumEpsilon` $\\varepsilon \\ge 0$）：\n\n- **零延迟压缩环**：当 $\\text{amount} < \\varepsilon \\cdot \\text{refScale}$ 时刷出微尘；\n- **次阈值 LIF 衰减尾迹**（仅当无可达上游活跃源时）：当 $\\text{rem} < \\varepsilon \\cdot \\Theta_v$ 时刷出尾迹。\n\n因不等式两侧在 $m \\mapsto \\lambda m$（$\\lambda > 0$）下同乘 $\\lambda$，微尘终止判定在不同物理量级（如焦耳与微焦耳）间严格保持尺度不变。")
 
-  -- Part III, World & Adapter Model
-  | "OGMR.Adapter" => some (
-      "概念世界—适配器边界与图正交性",
-      "概念适配器将纯粹的 OGMR 核心耦合至任意目标世界 $W$ 与上下文空间 `Locus`（$x$）。核心绝不向适配器暴露图拓扑、模式实例 ID 或节点 ID；一切世界行为仅由 `(direction, measureId, conceptId, params, topologyBandwidth, locus, sourceTag)` 决定。\n\n- **不可逆转移**：永久性世界效应（如能量消耗、伤害、冲量）在 `stepChannel` 中按吸收测度成比例生效；\n- **成对可逆调制**：持续性状态效应（如护盾、增益、力场）在 `openChannel` / `stepChannel` 中施加，并在必然送达的 `closeChannel` 回调中干净撤销（无论原因为 `DEPLETED`、`BY_WORLD` 还是 `CANCELLED`）；\n- **不可拒绝终端耗散**：`conceptId = none`（`OUT(NONE)`）的信道代表返还环境的未处理测度（放热、余波、溢出、退款）；适配器可依 `locus` 观测并具象化其效应，但不可拒绝或截留交付。")
-  | "OGMR.SymmetricMergeLoci" => some (
-      "凸上下文空间（Locus）与重心合并律",
-      "当多条测度流汇聚至同一共享标量池（带阈值 `.lif` 累积器、有限带宽内部管道或活跃连续 `OUT` 信道）时，核心携原始正标量测度权重 $\\{(x_i, w_i)\\}_{i=1}^N$ 调用适配器的 $N$ 元重心算子 `mergeLoci`。\n\n良态适配器应满足两条凸空间公理：\n1. **置换对称性（`SymmetricMergeLoci`）**：合并结果与输入分支的排列顺序无关；\n2. **正一次齐次性（`ScaleInvariantMergeLoci`）**：所有权重同乘任意 $\\lambda > 0$ 时合并后的 `Locus` 保持不变。\n\n当未提供自定义 `mergeLoci` 回调时，核心采用权重最大分支作为规范回退（`maxWeightLocus`，同权按确定顺序打破平局），该回退自身已证明严格满足正缩放不变性。")
-  | "OGMR.DimensionallySoundUnbound" => some (
-      "未绑定测度概念的量纲一致性契约",
-      "未绑定特定测度的概念（`measure = none`）可挂载在携带任意用户自定义测度及单位的图节点上。为在单位缩放（$m \\mapsto \\lambda m$，$\\lambda > 0$）下维持物理一致性，实现未绑定概念的适配器**必须**将其视为**无量纲 / 正一次齐次算子**：\n\n- `openChannel` 返回的有效带宽只能为 $0$、$+\\infty$，或与 `topologyBandwidth` 成线性比例（随 $\\lambda$ 线性缩放）；\n- `stepChannel` 返回的消耗只能为 $0$，或与 `budget` 成比例（随 $\\lambda$ 线性缩放）；\n- `matchList` 增益及位置/关闭决策在 $\\lambda$ 缩放下保持不变。")
-  | "OGMR.Continuity.theorem_coupled_continuous_system_invariance" => some (
-      "耦合连续世界半群不变性",
-      "当任意连续目标世界 $W$ 按二元半群流 $\\text{step}_W(\\Delta\\tau_1 + \\Delta\\tau_2, c_1 + c_2, w) = \\text{step}_W(\\Delta\\tau_2, c_2, \\text{step}_W(\\Delta\\tau_1, c_1, w))$ 演化，并与带有稳态消耗比例 $c_{\\text{ratio}} \\in [0, 1]$ 及任意归一化命中增益的开放密封缓冲信道耦合时，任意步长切分 $\\Delta\\tau = \\Delta\\tau_1 + \\Delta\\tau_2$ 均满足：\n\n1. 最终世界状态完全一致（$w_2 = w_T$），最终信道缓冲完全一致（$q_2 = q_T$）；\n2. 累计 `FLOW`、已消耗量、逐目标 `MATCH` 向量与 `REST` 完全一致；\n3. 每个子步均严格遵守带宽上限（$\\le b \\cdot \\Delta\\tau_i$）与开放系统精确守恒。")
-  | "OGMR.MetaTheorems.contract_joint_satisfiability_witnesses" => some (
-      "核心与世界契约联合可满足性见证",
-      "通过构造性实例证明全部静态词典与图规则（`validateLexicon`、`validateGraph`、`CoreGraphValid`、`CoreGraphWellTyped`）、动态运行不变式（`RunInv`、`ChannelIdInv`）以及概念世界—适配器契约（`SymmetricMergeLoci`、`ScaleInvariantMergeLoci`、`DimensionallySoundUnbound`）可同时满足，从根本上排除条件空真或相互矛盾的规范条款。")
-
-  -- Part IV, Scenarios
+  -- §5 Reference World Patterns (7 Verified Scenarios)
   | "OGMR.Examples.Ex1.ex1_inf_equals_bigB_and_exact" => some (
       "场景 1：多测度转换菱形与限流连续传感",
       "**拓扑与机制**：三测度魔法词典（`mana`、`fire`、`ice`）经由全源最优转换路径 `fire → mana → ice` 驱动世界传感节点，其 `FLOW`、`MATCH`、`REST` 分别连接电击、炽热与冰霜新星动作。\n\n**已验证性质**：\n- $B = +\\infty$ 离散执行与大有限带宽 $B = 10^6$ 的世界结果**完全一致**（`shock = 56`、`heat = 14`、`nova = 3`、`unhandled = (21/2 mana, 3 fire, 1 ice)`，`held = 0`）；\n- 连续流（$B_{\\text{in}} = 10$）跨拍保持单一持久信道，无反复开关抖动；\n- 限流连续流（$B_{\\text{sensor}} = 4 < I = 10$）在 $1\\times 1.0$、$2\\times 0.5$、$4\\times 0.25$ 及穿插 $\\Delta\\tau = 0$ 调度下产出完全恒等的世界状态与 `held = 6`。")
@@ -154,7 +179,7 @@ def declZh : String → Option (String × String)
       "**拓扑与机制**：火球弹道载体通过有限带宽推进信道（`propel`）建模，其 `FLOW` 出口维持持续治疗光环，`MATCH` 出口将撞击能量传递至穿透目标，`REST` 出口触发余量自爆或自环续飞。\n\n**已验证性质**：\n- **裸弹道火球**：推进消耗 `9`、持久 `OUT(NONE)` 尾迹火花 `4`、撞墙释放 `87`（$9 + 4 + 87 = 100$，正常 `FINISHED`）；\n- **多目标穿透（显式链与单节点自环）**：维持 `heal = 8`、`propel = 12`，对目标 1 与目标 2 分别造成 `36` 与 `44` 伤害（$8 + 12 + 36 + 44 = 100$）；\n- **最大射程与部分阈值引爆**：飞行期间严格密封余量缓冲，关闭时完整释放剩余能量。")
   | "OGMR.Examples.Ex3.ex3_all_three_scenarios_verified" => some (
       "场景 3：零带宽休眠托管（$B_{\\text{eff}} = 0$）与无载荷唤醒",
-      "**拓扑与机制**：两个独立出资方 `IN` 入口汇聚至共享阈值托管池（$\\Theta = 100$），随后进入有效带宽 $B_{\\text{eff}} = 0$ 的休眠托管动作节点。因 $B_{\\text{eff}} = 0$，等待期间执行**零次** `stepChannel` 轮询，仅通过无载荷 `ogmrChannelWake` 信号唤醒。\n\n**已验证性质**：\n- 两路出资经单次 `mergeLoci` 合并位置权重（`mergeCalls = 1`、休眠期 `escrowStepCalls = 0`）；\n- **成交结算**：唤醒并匹配后将全部 `100` 支付给收款方 C（`FINISHED`）；\n- **取消退还**：唤醒并关闭后按 `(60, 40)` 原路退还出资方 A 与 B；\n- **筹款不足失败**：入口关闭后未达阈值的死态余额 `60` 自动刷回出资方 A。")
+      "**拓扑与机制**：两个独立出资方 `IN` 入口汇聚至共享阈值托管池（$\\Theta = 100$），随后进入有效带宽 $B_{\\text{eff}} = 0$ 的休眠托管动作节点。因 $B_{\\text{eff}} = 0$，等待期间执行**零次** `stepChannel` 轮询，仅通过无载荷 `Wake` 信号唤醒。\n\n**已验证性质**：\n- 两路出资经单次 `mergeLoci` 合并位置权重（`mergeCalls = 1`、休眠期 `escrowStepCalls = 0`）；\n- **成交结算**：唤醒并匹配后将全部 `100` 支付给收款方 C（`FINISHED`）；\n- **取消退还**：唤醒并关闭后按 `(60, 40)` 原路退还出资方 A 与 B；\n- **筹款不足失败**：入口关闭后未达阈值的死态余额 `60` 自动刷回出资方 A。")
   | "OGMR.Examples.Ex4.ex4_charge_laser_keepalive_verified" => some (
       "场景 4：蓄能激光（`FIXED` 与 `EXACT_SUBSTEP` 对比）",
       "**拓扑与机制**：极简二节点图（`N_Charge` 具 $\\Theta = 30, \\gamma = 0.1$，经有限带宽内部管道 $B = 10$ 连至 `N_Laser`）演示自动边界推导、传递式 `topologyBandwidth`、跨空管续流与步内跨阈。\n\n**已验证性质**：\n- 核心为入口 `IN` 与 `N_Laser` 均推导出 `topologyBandwidth = 10`，而适配器自主裁定 $B_{\\text{in}} = 15$；\n- 第 4 拍施法者被沉默关闭 `IN` 后，Run 仍保持 `ACTIVE` 直至内部管道排空全部 `30` 单位能量（`laserOpens = 1`，跨拍空管续注零抖动）；\n- `EXACT_SUBSTEP` 模式下，步内跨阈时刻 $\\tau_0 \\in (0, 1)$ 将精确余时 `remDt = 1 - τ₀` 向下游传播（$0 < \\text{emitted} < 10$），与 `FIXED` 模式（`emitted = 10`）形成精确对比并保持严格账本守恒。")
@@ -163,38 +188,55 @@ def declZh : String → Option (String × String)
       "**拓扑与机制**：压缩反馈环将动作节点的 `REST` 出口经有限带宽内部管道回馈至带阈值累积器（$\\Theta = 5$），由初始 `100` 魔力脉冲激发逐级衰减的回声序列。\n\n**已验证性质**：\n- 确定性输出脉冲序列 `[50, 5, 5, 5, 5, 5, 5, 5, 5, 5]`（`absorbed = 95`）；\n- 当末次脉冲后剩余的次阈值存量（`5` 单位）既无法再触发又无活跃上游源时，Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）并干净终止（`FINISHED`）。")
   | "OGMR.Examples.Ex6.ex6_reversible_modulation_verified" => some (
       "场景 6：可逆维持护盾、破碎反噬与取消回滚",
-      "**拓扑与机制**：可逆魔法护盾（`shield`）从 `50` 魔力缓冲中以 `10/s` 速率持续支付维持费，其 `REST` 出口连接反噬冲击节点。\n\n**已验证性质**：\n- **自然耗尽**：支付全部 `50` 维持费，以 `DEPLETED` 关闭并撤销护盾状态，触发 `0` 反噬伤害；\n- **经 `ogmrChannelWake` 外部击碎**：在 $t = 2$ 唤醒关闭（无论 $\\Delta\\tau = 0$ 还是 $\\Delta\\tau = 1$）均支付 `20` 维持费，以 `BY_WORLD` 关闭撤销护盾，并将密封余量 `30` 导向 `bossRecoilDmg = 30`；\n- **显式 `ogmrRunCancel`**：立即以 `CANCELLED` 关闭撤销护盾，且不触发任何反噬（零 `stepChannel`、零级联）。")
+      "**拓扑与机制**：可逆魔法护盾（`shield`）从 `50` 魔力缓冲中以 `10/s` 速率持续支付维持费，其 `REST` 出口连接反噬冲击节点。\n\n**已验证性质**：\n- **自然耗尽**：支付全部 `50` 维持费，以 `DEPLETED` 关闭并撤销护盾状态，触发 `0` 反噬伤害；\n- **经 `Wake` 外部击碎**：在 $t = 2$ 唤醒关闭（无论 $\\Delta\\tau = 0$ 还是 $\\Delta\\tau = 1$）均支付 `20` 维持费，以 `BY_WORLD` 关闭撤销护盾，并将密封余量 `30` 导向 `bossRecoilDmg = 30`；\n- **显式 `Cancel`**：立即以 `CANCELLED` 关闭撤销护盾，且不触发任何反噬（零 `stepChannel`、零级联）。")
   | "OGMR.Examples.Ex7.ex7_coincidence_summon_verified" => some (
       "场景 7：双源符合门、防刷漏出与时间窗激活",
       "**拓扑与机制**：两条独立测度来源（`spirit` 与 `lifespan`）转换汇聚至共享漏积分符合门（$\\Theta = 90, \\gamma = 0.5$）并驱动召唤节点。\n\n**已验证性质**：\n- **单源防刷**：仅反复灌注 `spirit` 时，其稳态极限 $I / \\gamma$ 严格低于 $\\Theta$，永不误触发（`summonCount = 0`）；\n- **双源符合时间窗**：两路在时间窗内错峰到达（$\\Delta t = 0.5\\text{ s}$）可跨阈触发召唤（`energy = 90`，合并溯源 `[\"spirit\", \"lifespan\"]`），而间隔过宽（$\\Delta t = 5\\text{ s}$）则衰减至阈值以下（`summonCount = 0`）。")
 
-  -- C11 API §2 Object Model
+  -- ==========================================================================
+  -- TIER 2: spec/interface.zh-CN.md (Language-Agnostic Abstract Interface)
+  -- ==========================================================================
+  -- §2 Object Model & Multi-Run Concurrency
   | "OGMR.ChannelHandle" => some (
-      "一等内存池归属 `OgmrChannel` 句柄",
-      "`OgmrChannel` 为由所属 `OgmrRun` 内存池持有的一等不透明指针句柄（`NULL` 表示空句柄，无独立引用计数）。句柄在整个所属 `OgmrRun` 存活期间（直至调用 `ogmrRunRelease`）始终保持内存有效；`ogmrChannelGetRun` 以 $O(1)$ 解析其所属 `OgmrRun`（`NULL → NULL`），且不同并发 Run 分配的信道句柄永不冲突。")
+      "一等内存池归属信道句柄",
+      "边界信道的一等不透明身份（`none` / `NULL` 表示空句柄，无独立引用计数）。每个边界信道分配在所属 `Run` 的内存池中，在所属 `Run` 被释放之前始终保持有效；`GetRun` 以 $O(1)$ 解析所属 `Run`，且不同并发 `Run` 分配的信道句柄永不冲突。")
   | "OGMR.ApiContract.MultiRunContext" => some (
       "多 Run 上下文与并发隔离",
-      "单个 `OgmrContext` 可同时承载任意多个共享同一可变宿主世界 $W$ 的并发 `OgmrRun` 实例。每个 Run 拥有独立执行状态、单调无碰撞的专属 `OgmrChannel` 内存池及各自的 `RunInv`。针对某一 Run 的步进或唤醒操作绝不会读写或干扰任何其他并发 Run 的内部状态。")
+      "单个 `Context` 可同时承载任意多个共享同一可变宿主世界 $W$ 的并发 `Run` 实例。每个 `Run` 拥有独立执行状态、单调无碰撞的专属信道内存池及各自的 `RunInv`。针对某一 `Run` 的步进或唤醒操作绝不会读写或干扰任何其他并发 `Run` 的内部状态。")
   | "OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks" => some (
       "零回调 Run 创建与销毁",
-      "`ogmrRunCreate` 与 `ogmrRunRelease` **绝不**调用任何适配器回调（包括 `openChannel`、`stepChannel`、`closeChannel`、`mergeLoci` 或 `onDiagnostic`），亦不解引用 `adapter.userdata`。自动 `IN` 信道于首次 `ogmrRunStep` 调用时按规范拓扑序开启；若需在销毁前向开放信道派发 `CANCELLED` 关闭通知，调用方应在 `ogmrRunRelease` 前显式调用 `ogmrRunCancel`。该契约彻底消除构造/析构顺序相关的重入与悬垂指针风险。")
+      "`Run.Create` 与 `Run.Release` **绝不**调用任何适配器回调（包括 `openChannel`、`stepChannel`、`closeChannel`、`mergeLoci` 或 `onDiagnostic`），亦不解引用适配器上下文指针。自动 `IN` 信道于首次 `Run.Step` 时按规范拓扑序开启；若需在销毁前向开放信道派发 `CANCELLED` 关闭通知，调用方应在释放前显式调用 `Run.Cancel`。该契约彻底消除构造/析构顺序相关的重入与悬垂引用风险。")
   | "OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv" => some (
       "步进与唤醒的跨 Run 严格状态隔离",
-      "在多 Run 上下文中对任一活跃 Run 执行 `ogmrRunStep` 或 `ogmrChannelWake` 时，上下文级不变式（`ContextInv`）与每个 Run 自身的 `RunInv` 均严格保持，且所有其他并发 Run（`otherId ≠ targetRunId`）的状态完全不受影响。")
+      "在多 `Run` 上下文中对任一活跃 `Run` 执行 `Step` 或 `Wake` 时，上下文级不变式（`ContextInv`）与每个 `Run` 自身的 `RunInv` 均严格保持，且所有其他并发 `Run`（`otherId ≠ targetRunId`）的状态完全不受影响。")
 
-  -- C11 API §3 Callback Firewall
+  -- §3 Authoring Abstractions & Extension Lowering Soundness
+  | "OGMR.ParamRange" => some (
+      "概念参数区间与编译期钳制",
+      "概念参数的值域为闭非空实数区间 $[\\text{lo}, \\text{hi}] \\subseteq [-\\infty, +\\infty]$，允许单侧或双侧无界端点。当图节点传入有限参数值时，构建/编译阶段将每个参数值确定性地钳制至对应概念已校验的 `ParamRange` 内。")
+  | "OGMR.lexiconBuilderImport_diamond_idempotent" => some (
+      "多源词典导入与菱形幂等合并",
+      "跨领域词典作者层通过将同一 `Context` 下的独立词典导入合并构建器并补充桥接转换边来完成组合：\n\n- **菱形导入幂等**：经由多条依赖分支重复导入同一词典（因而携带相同上下文唯一 ID）为严格幂等合并；\n- **命名冲突原子拒绝**：同一命名空间（测度或概念）内若出现不同 ID 占用相同 UTF-8 名称，导入原子失败并返回 `ALREADY_EXISTS`，构建器保持原状不变；\n- **跨上下文隔离**：导入不同 `Context` 的词典明确返回 `INVALID_ARGUMENT`。")
+  | "OGMR.composition_single_instance_runtime_equiv" => some (
+      "模块化模式与组合的无损展平透明性",
+      "可复用模块化子图（`Pattern`，允许零个自动 `IN` 入口）与多实例组合（`Composition`）属于纯作者层抽象，在编译期无损展平为一张纯 Core IR 图，运行期零额外开销、零来源标识（`instanceId`/`nodeId`）泄露。将任意独立 `Pattern` 包装为单实例无连线 `Composition` 后，所得 Core IR 与任意世界、适配器、配置及调度下的运行轨迹完全恒等。")
+  | "OGMR.extension_lowering_soundness" => some (
+      "扩展与语法糖 API 降阶完备性契约",
+      "任何更高层的作者抽象、领域语法糖或未来的数据交换加载器，只要将其外部表示 `ext` 降阶为通过 `validateGraph` 校验的表面流图 `FlowGraph`，即自动继承全部 Core IR 结构不变式（`CoreGraphValid`、`CoreGraphWellTyped`）与全部运行时守恒及信道不变式（`RunInv`、`ChannelIdInv`），在任意世界、适配器、配置与调度下均零来源 ID 泄露，且无需修改已冻结的核心数学层。")
+
+  -- §4 Callback Firewall, Non-Reentrancy & Sanitization Contract
   | "OGMR.ApiContract.api_channelWake_reentrant_sameRun_rejected" => some (
-      "按 `OgmrRun` 作用域的非重入防护",
-      "非重入限制按单个 `OgmrRun` 实例强制执行：在某 Run 正在执行适配器回调期间，若回调内部针对**同一个** `OgmrRun` 调用 `ogmrRunStep`、`ogmrRunCancel` 或 `ogmrChannelWake`，核心无条件返回 `OGMR_STATUS_REENTRANT_CALL` 且不修改任何状态；针对**其他不同** `OgmrRun` 的调用完全独立。")
+      "按 `Run` 作用域的非重入防护",
+      "非重入限制按单个 `Run` 实例强制执行：在某 `Run` 正在执行适配器回调期间，若回调内部针对**同一个** `Run` 调用 `Step`、`Cancel` 或 `Wake`，核心无条件返回 `REENTRANT_CALL` 且不修改任何状态；针对**其他不同** `Run` 的调用完全独立。")
   | "OGMR.engine_status_checks_exact" => some (
-      "运行时参数校验与终态拒绝契约",
-      "全部运行时入口在修改状态或触发任何适配器回调前执行严格状态码判别：\n\n- 传入非法步长（$\\Delta\\tau < 0$，或 C11 中的 `NaN` / $\\pm\\infty$）或空/非法句柄，返回 `OGMR_STATUS_INVALID_ARGUMENT`；\n- 对已进入 `FINISHED` 或 `CANCELLED` 的终态 Run 调用 `ogmrRunStep`、`ogmrRunCancel` 或 `ogmrChannelWake`，无副作用地返回 `OGMR_STATUS_INVALID_STATE`；\n- 在 `ACTIVE` Run 上调用 `ogmrChannelWake`，当且仅当目标句柄对应尚未关闭的 `IN` 或 `OUT(concept)` 信道时成功，否则返回 `OGMR_STATUS_INVALID_STATE`。")
+      "运行时状态校验与终态拒绝契约",
+      "全部运行时入口在修改状态或触发任何适配器回调前执行严格状态码判别：\n\n- 传入非法步长（$\\Delta\\tau < 0$、非有限浮点）或空/非法句柄，返回 `INVALID_ARGUMENT`；\n- 对已进入 `FINISHED` 或 `CANCELLED` 的终态 `Run` 调用 `Step`、`Cancel` 或 `Wake`，无副作用地返回 `INVALID_STATE`；\n- 在 `ACTIVE` `Run` 上调用 `Wake`，当且仅当目标句柄对应尚未关闭的 `IN` 或 `OUT(concept)` 信道时成功，否则返回 `INVALID_STATE`。")
   | "OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState" => some (
       "已关闭信道与终端耗散汇的内存池安全拒绝",
-      "由于每个 `OgmrChannel` 均分配在其所属 `OgmrRun` 的内存池中，已关闭信道与终端 `OUT(NONE)` 耗散汇的句柄在 `ogmrRunRelease` 之前始终保持内存可读。对其调用 `ogmrChannelWake` 安全返回 `OGMR_STATUS_INVALID_STATE`，绝不产生释放后使用（UAF）未定义行为。")
+      "由于每个 `Channel` 均分配在所属 `Run` 的内存池中，已关闭信道与终端 `OUT(NONE)` 耗散汇的句柄在 `Run` 释放前始终保持有效。对其调用 `Wake` 安全返回 `INVALID_STATE`，绝不产生释放后使用（UAF）未定义行为。")
   | "OGMR.engine_unhandled_unrefusable_firewall" => some (
       "不可拒绝终端耗散汇回调防火墙",
-      "终端 `OUT(NONE)` 信道（`conceptId == OGMR_CONCEPT_ID_NONE`）构成**不可拒绝的耗散防火墙**：核心完全忽略适配器在 `openChannel` 或 `stepChannel` 中返回的任意原始数值，将全部耗散测度计入 `unhandled`；在 C11 API 层面，针对终端 `OUT(NONE)` 信道调用 `ogmrOpenContextSetLocus`、`ogmrOpenContextClose`、`ogmrStepContextSetLocus`、`ogmrStepContextAddMatch`、`ogmrStepContextClose` 或 `ogmrChannelWake` 均严格返回 `OGMR_STATUS_INVALID_STATE`。")
+      "终端 `OUT(NONE)` 信道（`conceptId = none`）构成**不可拒绝的耗散防火墙**：核心完全忽略适配器在 `openChannel` 或 `stepChannel` 中返回的任意原始数值，将全部耗散测度计入未处理账本；在接口层面，针对终端 `OUT(NONE)` 信道调用 `OpenScope.SetLocus`、`OpenScope.Close`、`StepScope.SetLocus`、`StepScope.AddMatch`、`StepScope.Close` 或 `Channel.Wake` 均严格返回 `INVALID_STATE`。")
   | _ => none
 
 /-! ## 2. Chinese Translations for `AbiSpec` Handles, IDs, Contracts & Firewall Tables -/
@@ -244,18 +286,18 @@ def allocatorContractZh : String → Option String
   | _ => none
 
 def scopedMatrixRowZh : String → Option (String × String × String × String)
-  | "openSetLocus" => some ("允许", "允许", "INVALID_STATE", "INVALID_STATE")
-  | "openClose"    => some ("允许（以 BY_WORLD 关闭）", "允许（跳过 step 直交 REST）", "INVALID_STATE", "INVALID_STATE")
-  | "stepSetLocus" => some ("允许", "允许", "INVALID_STATE", "INVALID_STATE")
-  | "stepAddMatch" => some ("INVALID_STATE", "允许（有限增益 ≥ 0）", "INVALID_STATE", "INVALID_STATE")
-  | "stepClose"    => some ("允许（以 BY_WORLD 关闭）", "允许（解封 q_after）", "INVALID_STATE", "INVALID_STATE")
-  | "locusWrite"   => some ("不适用（仅 mergeLoci）", "不适用（仅 mergeLoci）", "不适用（仅 mergeLoci）", "INVALID_STATE")
+  | "openSetLocus" => some ("允许", "允许", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "openClose"    => some ("允许（以 `BY_WORLD` 关闭）", "允许（跳过 step 直交 `REST`）", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "stepSetLocus" => some ("允许", "允许", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "stepAddMatch" => some ("`INVALID_STATE`", "允许（有限增益 $\\ge 0$）", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "stepClose"    => some ("允许（以 `BY_WORLD` 关闭）", "允许（解封 $q_{\\text{after}}$）", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "locusWrite"   => some ("不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "`INVALID_STATE`")
   | _ => none
 
 def firewallRowZh : String → Option (String × String × String)
-  | "bwClamped"   => some ("openChannel 返回值（`B_eff`）", "`NaN` 或 `< 0.0`", "钳制为 `0.0`（自动 `IN` 立即以 `BY_WORLD` 关闭）")
-  | "supClamped"  => some ("IN stepChannel 返回值（`supplied`）", "`NaN`、`+-INFINITY`、`< 0.0` 或 `> budget`", "非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget`")
-  | "consClamped" => some ("OUT(concept) stepChannel 返回值", "`NaN`、`+-INFINITY`、`< 0.0` 或 `> budget`", "非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget`")
+  | "bwClamped"   => some ("`openChannel` 返回值（`B_eff`）", "`NaN` 或 `< 0.0`", "钳制为 `0.0`（自动 `IN` 立即以 `BY_WORLD` 关闭）")
+  | "supClamped"  => some ("`IN` `stepChannel` 返回值（`supplied`）", "`NaN`、`+-INFINITY`、`< 0.0` 或 `> budget`", "非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget`")
+  | "consClamped" => some ("`OUT(concept)` `stepChannel` 返回值", "`NaN`、`+-INFINITY`、`< 0.0` 或 `> budget`", "非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget`")
   | "matchClamp"  => some ("单步累计 `AddMatch` 增益", "同拍增益之和 `> 1.0`", "按比例归一化使总和等于 `1.0`，保持两两比值不变")
   | "actLimit"    => some ("同步级联 / 波推进上限", "激活次数达到 `maxActivationsPerStep`", "剩余就绪令牌与 LIF 节点完好保留至下一拍 `ogmrRunStep`")
   | _ => none
@@ -712,7 +754,126 @@ def funcSpecZh : String → Option (String × List String × List (String × Str
        ("OGMR_STATUS_REENTRANT_CALL", "在所属 `OgmrRun` 当前回调栈内发生重入调用。")])
   | _ => none
 
-/-! ## 6. Localized Document Chrome & Structural Headings (`SpecDocStrings`) -/
+/-! ## 6. Chinese Translations for `OGMR.Interface.Spec` Tables -/
+
+def stabilityTierZh : String → Option (String × String × String × String)
+  | "tier0" => some ("Tier 0（1.0 后冻结）",  "`theory.zh-CN.md`",    "理论研究者、形式化验证者、内核架构师", "纯连续数学核心与离散逼近桥接定理；数学形式化定型并发布 1.0 后基本不再变更。")
+  | "tier1" => some ("Tier 1（高度稳定）",    "`runtime.zh-CN.md`",   "世界设计者、适配器作者、运行时使用者", "离散操作语义、信道角色分类与世界协作指南；严格保持全部 Tier 0 定律。")
+  | "tier2" => some ("Tier 2（核心稳/可扩展）", "`interface.zh-CN.md`", "各语言绑定作者与上层扩展设计者",       "语言无关最小核心接口 + 经 Lean 降阶证明的作者层/语法糖扩展准入规范。")
+  | "tier3" => some ("Tier 3（语言绑定 ABI）", "`c-api.zh-CN.md`",     "C11 / FFI 集成开发者",               "抽象接口向 `ogmr.h` 与 64 位 ABI `_Static_assert` 的机械投影；可随次版本平滑扩展。")
+  | _ => none
+
+def theoryToRuntimeZh : String → Option (String × String × String)
+  | "conduit" => some (
+      "内部保守传输管（$B \\in (0, +\\infty]$）",
+      "零延迟边（$B = +\\infty$）在 Stage 1 同步解算；有限带宽内部管道（`IntBuf`，$B < +\\infty$）在 Stage 2 按因果秩推进。",
+      "常定流入下与连续解完全恒等（`Refill-Then-Slice`）；变速率流入满足 $(I_{\\max} - I_{\\min})\\Delta\\tau$ 误差界；零延迟环要求严格压缩（$< 1$）。")
+  | "boundaryIn" => some (
+      "开放系统边界注入通量 $J_{\\text{in}}(t)$",
+      "由无概念且总内部入度为 $0$ 的节点自动推导 `IN` 供给信道，首拍按图同构等变的规范拓扑序开启。",
+      "适配器每拍供给有限测度 $\\le B_{\\text{eff}}\\Delta\\tau$；返回 $B_{\\text{eff}} = 0$ 时立即以 `BY_WORLD` 关闭，根除僵尸运行态。")
+  | "boundaryOut" => some (
+      "开放系统三出口边界算子（$\\mu_{\\text{flow}}, c, \\mu_{\\text{match}}, \\mu_{\\text{rest}}$）",
+      "`OUT(concept)` 世界动作信道，携带 `(measureId, conceptId, params, topologyBandwidth, locus, sourceTag)`；开放期密封 $q_{\\text{after}}$，支持 $B_{\\text{eff}} = 0$ 休眠唤醒。",
+      "每拍精确守恒；开放期无条件密封消除阈值跳变不连续性；飞行途中碰撞关闭以 $O(\\Delta\\tau)$ 收敛至连续极限。")
+  | "dissipation" => some (
+      "开放系统守恒补集 / 耗散通量 $\\Phi_{\\text{diss}}(t)$",
+      "不可拒绝终端 `OUT(NONE)` 耗散汇（`conceptId = none`），按流来源在 Stage 2 末合并（每信道每拍至多 1 次 `stepChannel`）。",
+      "保证 `FINISHED` 时严格零持仓闭合（`held = 0`）；适配器依 `locus` 观测并具象化放热/余波/退款，但不可拒绝或拖延。")
+  | "lif" => some (
+      "连续 LIF 累积器（$\\text{decay}(\\gamma t)$ 与首次跨阈 $\\tau_0$）",
+      "Core IR `.lif` 节点采用精确有理数 Padé `[0/3]` 衰减核，支持 `FIXED` 与 `EXACT_SUBSTEP` 两种步内跨阈模式及相对 `quantumEpsilon` 微尘刷出。",
+      "Padé `[0/3]` 严格 L-稳定且全局截断误差 $\\le (\\gamma\\Delta\\tau)^4 / 24$；`EXACT_SUBSTEP` 向下游传播精确余时 $\\Delta\\tau - \\tau_0$；微尘刷出尺度不变。")
+  | "causalWave" => some (
+      "多级连续系统同步耦合演化",
+      "Stage 2 凝聚 DAG 因果秩波推进（`OutCh(u) < IntBuf(u→v) < OutCh(v)`），强连通反馈环采用双缓冲并受 `maxActivationsPerStep` 上限保护。",
+      "无环级联跨多拍满足严格多级半群不变性；含环反馈确定性推进且杜绝单拍死循环活锁。")
+  | _ => none
+
+def operationalRoleZh : String → Option (String × String × String)
+  | "roleIn" => some (
+      "`IN` 供给信道（`conceptId = none`）",
+      "首拍按规范拓扑序自动开启，持续向流图注入外部测度直至关闭。",
+      "自主裁定 $B_{\\text{eff}} \\in [0, +\\infty]$（$0$ 立即关闭）；供给 $[0, B_{\\text{eff}}\\Delta\\tau]$；可更新 `locus` 或关闭。")
+  | "roleOutConcept" => some (
+      "`OUT(concept)` 世界动作信道（`conceptId = some c`）",
+      "测度抵达世界动作节点时开启，借助 `StreamKey` 跨拍持久复用；承载不可逆转移、成对可逆调制或 $B_{\\text{eff}} = 0$ 休眠托管。",
+      "裁定 $B_{\\text{eff}} \\in [0, +\\infty]$；消耗 $[0, \\text{budget}]$；报告 $0..N$ 条无量纲 `match` 增益；可更新 `locus`、关闭（解封 $q_{\\text{after}}$）或经 1-bit 信号唤醒。")
+  | "roleOutNone" => some (
+      "终端 `OUT(NONE)` 耗散汇（`conceptId = none`）",
+      "承接次马尔可夫余量、转换损耗、LIF 漏出、未连边 `MATCH`/`REST` 溢出与死态刷出；每拍每汇至多合并步进 1 次。",
+      "只读观测与环境具象化（放热、火花、溢出、退款）；**不可**设定带宽、拒绝、添加命中、修改位置、唤醒或关闭。")
+  | _ => none
+
+def interfaceProfileZh : String → Option (String × String × String)
+  | "coreMinimal" => some (
+      "核心最小接口（Core Minimal）",
+      "`Context`、`Lexicon` 注册与无套利构建、直接 `FlowGraph` 编译、`Run` 生命周期（`Create`、`Step`、`Cancel`、`Release`、`GetState`）、一等 `Channel`（`GetRun`、`Wake`）以及 `Adapter` 回调与作用域令牌。",
+      "所有语言绑定必须实现的规范核心；进入 1.0 后保持长期稳定。")
+  | "stdAuthoring" => some (
+      "标准作者层扩展（Standard Authoring）",
+      "多源 `LexiconImport`（菱形幂等）、可复用 `Pattern` 子图（允许 0 个自动 `IN`）与多实例 `Composition` 连线组合。",
+      "经 Lean（`OGMR.Interface.Authoring`）证明无损降阶至 Core IR，运行期零来源 ID 泄露。")
+  | "futureSugar" => some (
+      "未来便利与领域语法糖（Future Sugar）",
+      "更高层构建器、批处理辅助、强类型封装及各语言惯用简化 API。",
+      "准入前必须在 Lean 中实例化 `extension_lowering_soundness` 证明降阶完备性。")
+  | "deferredNonCore" => some (
+      "搁置的非核心扩展（JSON 与只读查询）",
+      "JSON 数据交换 Schema/辅助库（`ogmr_json.h`、`spec/schemas/*.json`、`spec/vectors/*.json`）以及词典/图的只读反射查询接口（如按名查 ID 与结构自省）。",
+      "明确不属于形式化核心；待核心定型后再以同等优先级独立纳入 Lean 形式化与生成流水线。")
+  | _ => none
+
+def abstractObjectZh : String → Option (String × String × String)
+  | "Context"        => some ("Context", "核心", "持有分配器策略、`maxActivationsPerStep`/`quantumEpsilon` 守卫及上下文全局测度/概念 ID 命名空间。")
+  | "Lexicon"        => some ("Lexicon", "核心", "不可变无套利词典，内置规范四元全源最优转换路由；支持多线程无锁共享读取。")
+  | "Graph"          => some ("Graph",   "核心", "不可变已编译 Core IR 可执行图（$\\ge 1$ 自动 `IN` 入口）；支持多线程无锁共享读取，由活跃 Run 内部保活。")
+  | "Run"            => some ("Run",     "核心", "单持有者可变运行时实例；零回调 `Create`/`Release`；严格按 Run 非重入。")
+  | "Channel"        => some ("Channel", "核心", "所属 `Run` 内存池持有的一等边界信道身份（`Run` 释放前始终有效；$O(1)$ 查所属 `Run`；无独立引用计数）。")
+  | "CallbackTokens" => some ("OpenScope / StepScope / LocusSink", "核心", "仅在所属适配器回调栈帧内有效的非拥有作用域操作令牌。")
+  | "Pattern"        => some ("Pattern", "作者扩展", "不可变可复用纯子图 $G = (V, E)$（允许 0 个自动 `IN` 入口）；支持多线程无锁共享读取。")
+  | "Builders"       => some ("Lexicon / Pattern / Composition Builders", "作者扩展", "单持有者可变暂存构建器，Build 后保持完整可继续复用；跨线程共享需外部同步。")
+  | _ => none
+
+def abstractStatusZh : String → Option String
+  | "ok"               => some "操作成功。"
+  | "invalidArgument"  => some "缺少必填输入、空名称、越界或非有限标量、$B \\le 0$、负/非有限 $\\Delta\\tau$、跨上下文资产或哨兵 0 ID。"
+  | "invalidState"     => some "回调令牌已过期、终态 `Run`（`FINISHED`/`CANCELLED`）、信道已关闭，或在 `IN` / 终端 `OUT(NONE)` 上调用受限操作。"
+  | "validationFailed" => some "词典存在套利环、次马尔可夫权重和 $> 1$、测度转换不可达、非压缩零延迟环，或缺少自动 `IN` 入口。"
+  | "alreadyExists"    => some "同一词典命名空间内名称重复，或原子 `Import` 中不同 ID 占用相同名称。"
+  | "reentrantCall"    => some "在某 `Run` 正在执行适配器回调期间对其自身发起 `Step`、`Cancel` 或 `Wake`。"
+  | "notFound"         => some "未知非零测度、概念、节点或实例 ID（或查询扩展中未找到符号）。"
+  | "outOfMemory"      => some "底层内存分配器无法满足内存分配请求。"
+  | _ => none
+
+def abstractScopedZh : String → Option (String × String × String × String)
+  | "openSetLocus" => some ("允许", "允许", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "openClose"    => some ("允许（以 `BY_WORLD` 关闭）", "允许（跳过 step 直交 `REST`）", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "stepSetLocus" => some ("允许", "允许", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "stepAddMatch" => some ("`INVALID_STATE`", "允许（有限增益 $\\ge 0$）", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "stepClose"    => some ("允许（以 `BY_WORLD` 关闭）", "允许（解封 $q_{\\text{after}}$）", "`INVALID_STATE`", "`INVALID_STATE`")
+  | "locusWrite"   => some ("不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "`INVALID_STATE`")
+  | _ => none
+
+def abstractFirewallZh : String → Option (String × String × String)
+  | "bwClamped"   => some ("`openChannel` 返回有效带宽 $B_{\\text{eff}}$", "`NaN` 或 $< 0$", "钳制为 $0$（自动 `IN` 立即以 `BY_WORLD` 关闭）")
+  | "supClamped"  => some ("`IN` `stepChannel` 返回供给量", "`NaN`、$\\pm\\infty$、$< 0$ 或 $> \\text{budget}$", "非有限或 $< 0 \\to 0$；$> \\text{budget} \\to \\text{budget}$")
+  | "consClamped" => some ("`OUT(concept)` `stepChannel` 返回消耗量", "`NaN`、$\\pm\\infty$、$< 0$ 或 $> \\text{budget}$", "非有限或 $< 0 \\to 0$；$> \\text{budget} \\to \\text{budget}$")
+  | "matchClamp"  => some ("单步累计 `AddMatch` 增益", "同拍增益和 $\\sum g_k > 1$", "按比例归一化使总和为 $1$，保持两两比值不变")
+  | "actLimit"    => some ("同步级联 / 波推进激活次数", "达到 `maxActivationsPerStep` 上限", "剩余就绪令牌与 LIF 节点完好顺延至下一拍")
+  | _ => none
+
+def worldPatternCardZh : String → Option (String × String × String)
+  | "sc1" => some ("转换菱形与限流传感", "全源最优 `fire → mana → ice`、持久 `StreamKey`、限流 $B < I$", "$B = +\\infty$ 与 $B = 10^6$ 完全一致；$1\\times 1, 2\\times 0.5, 4\\times 0.25$ 及 $\\Delta\\tau = 0$ 切步恒等。")
+  | "sc2" => some ("弹道载体、穿透与引爆", "有限带宽飞行信道（`FLOW` 光环、`MATCH` 穿透、`REST` 引爆/自环）", "裸弹道、多目标穿透、最大射程与部分阈值引爆全量 100 精确守恒。")
+  | "sc3" => some ("休眠托管与无载荷唤醒", "共享 LIF 池（$\\Theta = 100$）→ 休眠 $B_{\\text{eff}} = 0$ 托管 + 1-bit `Wake`", "等待期零轮询；成交（`100`）、取消退款 `(60, 40)`、筹款不足死态刷出（`60`）全验证。")
+  | "sc4" => some ("蓄能激光与步内跨阈", "`.lif`（$\\Theta = 30, \\gamma = 0.1$）→ `IntBuf(B = 10)` → `OUT`（`FIXED` vs `EXACT_SUBSTEP`）", "自动推导 `topologyBandwidth = 10`；`IN` 关闭后继续排空；跨空管零开关抖动（`opens = 1`）。")
+  | "sc5" => some ("压缩反馈回声环", "动作 `REST` → 有限管道 → LIF（$\\Theta = 5$）压缩反馈环", "确定性回声序列 `[50, 5, ..., 5]`（`absorbed = 95`），Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）。")
+  | "sc6" => some ("可逆护盾、破碎与回滚", "持续维持费（`10/s`）+ `REST` 破碎反噬 vs `Cancel` 回滚", "自然耗尽 `DEPLETED`（`0` 反噬）、`Wake` 击碎（`30` 反噬）、`Cancel` 零级联干净回滚（`0` 反噬）。")
+  | "sc7" => some ("双源符合门与防刷漏出", "双源（`spirit` + `lifespan`）→ 共享漏积分门（$\\Theta = 90, \\gamma = 0.5$）", "单源稳态 $I/\\gamma < \\Theta$ 永不误触发；错峰 $\\Delta t = 0.5$ 触发（`90`），$\\Delta t = 5$ 漏出归零。")
+  | _ => none
+
+/-! ## 7. Localized Chrome & Structural Headings for All 5 Documents (`SpecDocStrings`) -/
 
 structure SpecDocStrings where
   -- Shared
@@ -722,53 +883,104 @@ structure SpecDocStrings where
   kindInductive         : String
   kindTheorem           : String
   kindDef               : String
+  kindClass             : String
   verifHeading          : String
   verifColMetric        : String
   verifColValue         : String
   verifSpecDecls        : String
+  verifTierBreakdown    : String
   verifUserThms         : String
   verifAxioms           : String
   verifAxiomsNone       : String
-  verifVectors          : String
-  verifVectorsVal       : String
   verifAbiCheck         : String
   verifAbiCheckVal      : String
   autoGenFooter         : String
-  -- ogmr.md
-  ogmrTitle             : String
-  ogmrSubtitle          : String
-  ogmrIntro             : String
-  ogmrArchHeading       : String
-  ogmrArchIntro         : String
-  ogmrArchMermaid       : String
-  ogmrArchNote          : String
-  part1Heading          : String
-  part1Intro            : String
-  sec11Heading          : String
-  sec11Intro            : String
-  sec12Heading          : String
-  sec12Intro            : String
-  sec13Heading          : String
-  sec13Intro            : String
-  part2Heading          : String
-  part2Intro            : String
-  sec21Heading          : String
-  sec21Intro            : String
-  sec22Heading          : String
-  sec22Intro            : String
-  sec23Heading          : String
-  sec23Intro            : String
-  part3Heading          : String
-  part3Intro            : String
-  sec31Heading          : String
-  sec31Intro            : String
-  part4Heading          : String
-  part4Intro            : String
-  sec41Heading          : String
-  sec41Intro            : String
-  sec42Heading          : String
-  sec42Body             : String
-  -- c-api.md
+  fmtFooterWithAxioms   : String → String
+  colonSep              : String
+  fmtSpecDeclSummary    : Nat → Nat → String
+  fmtTierBreakdown      : Nat → Nat → Nat → String
+  fmtStructSubtitle     : String → Nat → Nat → Nat → String
+  -- 1. spec/README.md
+  readmeTitle           : String
+  readmeSubtitle        : String
+  readmeIntro           : String
+  readmeMapHeading      : String
+  readmeDiagram         : String
+  readmeTiersHeading    : String
+  colTier               : String
+  colDocument           : String
+  colAudience           : String
+  colFreezePolicy       : String
+  readmeNonCoreHeading  : String
+  readmeNonCoreBody     : String
+  -- 2. spec/theory.md (Tier 0)
+  theoryTitle           : String
+  theorySubtitle        : String
+  theoryIntro           : String
+  theoryScopeNote       : String
+  theorySec1Heading     : String
+  theorySec1Intro       : String
+  theorySec2Heading     : String
+  theorySec2Intro       : String
+  theorySec3Heading     : String
+  theorySec3Intro       : String
+  theorySec4Heading     : String
+  theorySec4Intro       : String
+  theorySec5Heading     : String
+  theorySec5Intro       : String
+  -- 3. spec/runtime.md (Tier 1)
+  runtimeTitle          : String
+  runtimeSubtitle       : String
+  runtimeIntro          : String
+  runtimeSec1Heading    : String
+  runtimeSec1Intro      : String
+  runtimeDiagram        : String
+  runtimeCorrHeading    : String
+  colContPrim           : String
+  colRuntimeReal        : String
+  colExactDev           : String
+  runtimeSec2Heading    : String
+  runtimeSec2Intro      : String
+  runtimeSec3Heading    : String
+  runtimeSec3Intro      : String
+  runtimeRolesHeading   : String
+  colChannelRole        : String
+  colLifecycleSem       : String
+  colAdapterAuth        : String
+  runtimeSec4Heading    : String
+  runtimeSec4Intro      : String
+  runtimeSec5Heading    : String
+  runtimeSec5Intro      : String
+  runtimePatternsHead   : String
+  colPatternName        : String
+  colCoreMech           : String
+  colVerifiedOut        : String
+  -- 4. spec/interface.md (Tier 2)
+  ifaceTitle            : String
+  ifaceSubtitle         : String
+  ifaceIntro            : String
+  ifaceSec1Heading      : String
+  ifaceSec1Intro        : String
+  colProfileClass       : String
+  colProfileScope       : String
+  colProfileStatus      : String
+  ifaceSec2Heading      : String
+  ifaceSec2ObjectsHead  : String
+  colObjName            : String
+  colObjTier            : String
+  colObjOwner           : String
+  ifaceSec2FormalHead   : String
+  ifaceSec3Heading      : String
+  ifaceSec3Intro        : String
+  ifaceSec4Heading      : String
+  ifaceSec4Intro        : String
+  ifaceSec4StatusHead   : String
+  ifaceSec4MatrixHead   : String
+  ifaceSec4FirewallHead : String
+  ifaceSec4FormalHead   : String
+  ifaceSec5Heading      : String
+  ifaceSec5Body         : String
+  -- 5. spec/c-api.md (Tier 3)
   capiTitle             : String
   capiSubtitle          : String
   capiIntro             : String
@@ -776,7 +988,6 @@ structure SpecDocStrings where
   capiVerifHandles      : String
   capiVerifEnums        : String
   capiVerifStructs      : String
-  capiVerifFormal       : String
   capiSec1Heading       : String
   capiSec1HeaderBody    : String
   capiSec1GeneralHead   : String
@@ -784,10 +995,8 @@ structure SpecDocStrings where
   capiSec2Heading       : String
   capiSec2HandlesHead   : String
   capiSec2ValueIdsHead  : String
-  capiSec2FormalHead    : String
   capiSec3Heading       : String
   capiSec3Intro         : String
-  capiSec3FormalHead    : String
   capiSec3MatrixHead    : String
   capiSec3FirewallHead  : String
   capiSec4Heading       : String
@@ -806,6 +1015,7 @@ structure SpecDocStrings where
   colRole               : String
   colType               : String
   colUnderlying         : String
+  colAction             : String
   colFunction           : String
   colInCh               : String
   colOutConcept         : String
@@ -814,6 +1024,7 @@ structure SpecDocStrings where
   colSource             : String
   colInvalidInput       : String
   colCoreAction         : String
+  colDiagEvent          : String
   colDiagCode           : String
   colEnumerator         : String
   colValue              : String
@@ -833,10 +1044,6 @@ structure SpecDocStrings where
   colStatus             : String
   colCondition          : String
   lblNoStatusReturn     : String
-  lblLayoutMeta         : String
-  colonSep              : String
-  fmtSpecDeclSummary    : Nat → Nat → String
-  fmtStructSubtitle     : String → Nat → Nat → Nat → String
 
 def zhStrings : SpecDocStrings :=
   { tocHeading           := "目录"
@@ -845,74 +1052,122 @@ def zhStrings : SpecDocStrings :=
   , kindInductive        := "归纳类型"
   , kindTheorem          := "定理"
   , kindDef              := "定义"
+  , kindClass            := "类型类"
   , verifHeading         := "形式化验证摘要"
   , verifColMetric       := "验证维度"
   , verifColValue        := "内核反射实测结果"
-  , verifSpecDecls       := "规范声明条目（`@[ogmr_spec]`）"
+  , verifSpecDecls       := "规范声明总计（`@[ogmr_spec]`）"
+  , verifTierBreakdown   := "分层声明分布（Theory / Runtime / Interface）"
   , verifUserThms        := "已证明用户定理（公开 / 全部）"
   , verifAxioms          := "基础公理集合"
   , verifAxiomsNone      := "仅标准逻辑内核（无额外公理）"
-  , verifVectors         := "JSON Schema 与一致性测试向量"
-  , verifVectorsVal      := "4 份 Draft 2020-12 Schema，63 组一致性向量（词典 15 + 图 19 + 运行时 29）"
   , verifAbiCheck        := "C11 二进制 ABI 校验"
-  , verifAbiCheckVal     := "38 个导出函数签名、7 个 32 位枚举与 16 个 64 位结构体布局经 `_Static_assert` 静态验证"
-  , autoGenFooter        := "本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`）直接反射已编译的 Lean 4 内核环境与 `OGMR.AbiSpec` 自动生成。"
-  -- ogmr.zh-CN.md
-  , ogmrTitle            := "OGMR 核心协议与数学规范（v0.9.0）"
-  , ogmrSubtitle         := "> 开放图测度运行时（Open Graph Measure Runtime）——协议代数、边界耦合与概念世界模型权威规范"
-  , ogmrIntro            := "OGMR 是一种**开放系统连续与离散混合测度流运行时**，用于将与世界无关的守恒流图代数与任意外部物理、魔法、经济或仿真世界解耦。规范分为四个层次清晰的部分：**第一部分**仅刻画纯核心引擎内部代数与动力学；**第二部分**定义核心与外部世界之间的边界耦合、三出口方程与确定性步进运行时；**第三部分**给出纯概念层的世界—适配器数学模型；**第四部分**提供经机器验证的端到端参考场景及 JSON 交换约定。\n\n具体 C11 函数签名、内存管理、结构体 64 位二进制布局以及 **API 层面适配器回调约束**，请参阅配套规范 [c-api.zh-CN.md](c-api.zh-CN.md)。"
-  , ogmrArchHeading      := "架构边界总览"
-  , ogmrArchIntro        := "规范严格区分三类关注点：**纯核心内部动力学**（与任何外部世界无关）、**核心 ↔ 世界边界耦合**（单向测度通道、统一三出口方程与全局开放系统守恒账本），以及**纯概念世界—适配器模型**（凸位置空间、量纲一致性与连续世界半群演化）。"
-  , ogmrArchMermaid      := "```mermaid\nflowchart LR\n  subgraph Core[\"第一部分：纯核心引擎内部\"]\n    Lex[\"词典代数与全源最优路由\"]\n    IR[\"表面流图 -> Core IR 降阶\"]\n    Dyn[\"Skorokhod 管道与 LIF 动力学\"]\n    Lex --> IR --> Dyn\n  end\n  subgraph Coupling[\"第二部分：核心 <-> 世界边界耦合\"]\n    Bnd[\"自动 IN 推导与拓扑带宽\"]\n    Exit[\"统一三出口方程与对抗防火墙\"]\n    Run[\"开放系统账本与 Stage 0..3 运行时\"]\n    Bnd --> Exit --> Run\n  end\n  subgraph World[\"第三部分：概念世界与适配器模型\"]\n    Adp[\"图正交概念适配器\"]\n    Loc[\"凸 Locus 空间与重心合并\"]\n    Cont[\"连续世界半群耦合\"]\n    Adp --- Loc --- Cont\n  end\n  Core <--> Coupling <--> World\n```"
-  , ogmrArchNote         := "> **与 C11 API 规范的分界**：本文档聚焦协议不变量、数学动力学与概念世界模型，不绑定特定宿主编程语言；所有 C11 句柄生命周期、回调栈帧作用域拒绝码、非重入状态码与 IEEE-754 浮点消毒规则均规范于 [c-api.zh-CN.md](c-api.zh-CN.md)。"
-  , part1Heading         := "第一部分：纯核心引擎代数与内部动力学"
-  , part1Intro           := "本部分完整刻画 OGMR 内核不依赖任何外部世界或适配器语义的纯数学对象：封闭测度词典、纯有向流图到 Core IR 的降阶规则，以及有限带宽管道与漏积分发放（LIF）节点的连续半群动力学。"
-  , sec11Heading         := "1.1 词典代数与规范全源转换路由"
-  , sec11Intro           := "词典定义了运行时允许出现的所有标量测度、概念签名及其间的有向耗散转换网络，并在构建期静态排除一切套利增殖环。"
-  , sec12Heading         := "1.2 纯表面流图、Core IR 降阶与结构不变式"
-  , sec12Intro           := "作者层使用极简纯图 $G = (V, E)$ 描述流拓扑；编译器在运行前将其无损降阶为仅含三种正交节点的 Core IR，并通过谱校验消除所有非压缩零延迟环。"
-  , sec13Heading         := "1.3 连续内部动力学与因果波推进序"
-  , sec13Intro           := "内部有限带宽边与带阈值累积节点共享统一的连续时间数学基础，确保步长细化下的半群一致性与无振荡数值稳定性。"
-  , part2Heading         := "第二部分：核心与世界边界耦合及运行时语义"
-  , part2Intro           := "本部分定义纯核心图如何通过单向测度边界信道与外部世界交换测度，包括自动入口推导、流连续性、统一三出口方程、对抗输入防火墙、开放系统全局守恒账本以及确定性四阶段步进流水线。"
-  , sec21Heading         := "2.1 边界推导、拓扑瓶颈带宽与流标识连续性"
-  , sec21Intro           := "边界信道无需手工端口声明：自动 `IN` 入口与传递式拓扑带宽均由图结构确定性导出，而代数 `StreamKey` 保证连续流跨拍复用同一活跃信道。"
-  , sec22Heading         := "2.2 统一三出口方程与对抗性安全防火墙"
-  , sec22Intro           := "每个开放边界信道在单拍内通过同一套闭式代数方程完成 `FLOW`、`absorbed`、`MATCH`、`REST` 与密封余量 $q_{\\text{after}}$ 的守恒切分，并对任意越界外部输入提供无条件安全隔离。"
-  , sec23Heading         := "2.3 开放系统守恒账本与确定性运行时生命周期"
-  , sec23Intro           := "运行时以实时导出的物理持仓 `held` 锚定全系统开放账本，并通过 Stage 0..3 确定性推进全部流入、级联、因果波、持久耗散汇与终止闭合。"
-  , part3Heading         := "第三部分：概念世界与适配器模型"
-  , part3Intro           := "本部分从纯数学与概念视角定义目标世界 $W$、凸上下文空间 `Locus` 以及概念适配器的语义职责。本部分讨论的是**概念层适配器**；关于 C11 回调指针、栈帧作用域令牌与错误码约束，请参阅 [c-api.zh-CN.md](c-api.zh-CN.md)。"
-  , sec31Heading         := "3.1 概念适配器契约、凸位置空间与耦合连续性"
-  , sec31Intro           := "概念适配器仅凭边界信道携带的局部语义信息驱动世界变化，与图内部拓扑完全正交；良态适配器配合连续世界半群演化即可获得全系统步长切分不变性。"
-  , part4Heading         := "第四部分：参考场景与 JSON 交换约定"
-  , part4Intro           := "本部分汇总七组经 Lean 4 机器证明覆盖核心机制的端到端场景，以及与协议完全对齐的 JSON Schema 与一致性测试向量说明。"
-  , sec41Heading         := "4.1 经形式化验证的端到端参考场景"
-  , sec41Intro           := "以下七组场景在 Lean 4 内核中构造了完整词典、流图、概念适配器与多步调度，并通过无公理残余定理验证了全部数值输出、信道开关次数与零残差守恒闭合。"
-  , sec42Heading         := "4.2 JSON 交换模式与一致性测试套件"
-  , sec42Body            := "OGMR 提供四份 Draft 2020-12 JSON Schema（位于 `spec/schemas/`）及三组共 **63 条**规范一致性测试向量（位于 `spec/vectors/`），用于独立校验跨语言实现：\n\n| 工件路径 | Schema `$id` / 覆盖范围 | 规模与用途 |\n|---|---|---|\n| `spec/schemas/lexicon.schema.json` | `urn:ogmr:schema:lexicon:0.9.0` | 测度、概念（含参数区间）与有向转换边交换格式 |\n| `spec/schemas/pattern.schema.json` | `urn:ogmr:schema:pattern:0.9.0` | 可复用纯子图 $G = (V, E)$ 交换格式（允许 0 个自动 `IN` 入口） |\n| `spec/schemas/composition.schema.json` | `urn:ogmr:schema:composition:0.9.0` | 多实例模式组合与跨实例连线交换格式 |\n| `spec/schemas/vectors.schema.json` | `urn:ogmr:schema:vectors:0.9.0` | 一致性向量套件自身的结构校验 Schema |\n| `spec/vectors/lexicon.json` | 词典静态校验与全源最优路由 | 15 条向量（6 正例 + 9 反例） |\n| `spec/vectors/graph.json` | 模式、组合、降阶、拓扑带宽与谱校验 | 19 条向量（7 正例 + 12 反例） |\n| `spec/vectors/runtime.json` | 三出口方程、LIF 衰减、因果波、唤醒与取消 | 29 条向量 |\n\n**JSON 数值编码约定**：\n- `ParamRange` 中省略 `lo`/`hi` 或显式置为 `null` 分别表示 $-\\infty$ 与 $+\\infty$；\n- 内部信道或组合连线中 `bandwidth: null` 表示无穷带宽 $B = +\\infty$，有限值必须严格满足 $B > 0$；\n- 所有 JSON 数值字段均要求有限十进制数（不允许 `NaN` 或非标准字面量）。"
-  -- c-api.zh-CN.md
+  , verifAbiCheckVal     := "38 个导出函数签名、7 个 32 位枚举与 16 个 64 位结构体布局经 `_Static_assert` 静态锁定"
+  , autoGenFooter        := "本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`）直接反射已编译的 Lean 4 四层内核环境自动生成。"
+  , fmtFooterWithAxioms  := fun ax => s!"本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`）直接反射已编译的 Lean 4 四层内核环境自动生成（基础公理集合：{ax}）。"
+  , colonSep             := "："
+  , fmtSpecDeclSummary   := fun total thms => s!"`{total}`（含 `{thms}` 条定理）"
+  , fmtTierBreakdown     := fun t r i => s!"`{t}` / `{r}` / `{i}`"
+  , fmtStructSubtitle    := fun doc sz al pad => s!"{doc} 64 位二进制布局：`sizeof = {sz}`、`alignof = {al}`、填充字节 = `{pad}`。"
+  -- 1. spec/README.zh-CN.md
+  , readmeTitle          := "OGMR 规范体系导读（v0.9.0）"
+  , readmeSubtitle       := "> 开放图测度运行时（Open Graph Measure Runtime）——连续优先理论、离散运行时、抽象接口与 C11 ABI 四层规范总览"
+  , readmeIntro          := "OGMR 将**纯连续数学核心**、**面向使用者的离散运行时与世界协作模型**、**语言无关抽象接口与扩展准入契约**以及**具体 C11 二进制 ABI** 清晰分离为四层规范。每层均以 Lean 4 形式化模块为单一真值源并由 `ogmr_spec_gen` 自动生成。"
+  , readmeMapHeading     := "四层架构与演进边界"
+  , readmeDiagram        := "```text\n┌── Tier 0: theory.zh-CN.md ──────────────────────────── [1.0 后冻结]\n│   纯连续核心理论与离散逼近桥接（传输管 + 三出口边界算子）\n└─────────────────────────┬──────────────────────────────────────────────\n                          │  连续 → 离散采样与收敛桥接\n                          ▼\n┌── Tier 1: runtime.zh-CN.md ─────────────────────────── [高度稳定]\n│   离散运行时、信道角色（IN / OUT(concept) / OUT(NONE)）与世界协作指南\n└─────────────────────────┬──────────────────────────────────────────────\n                          │  语言无关抽象接口与扩展降阶契约\n                          ▼\n┌── Tier 2: interface.zh-CN.md ───────────────────────── [核心稳 / 可扩展]\n│   最小核心接口、Pattern/Composition 与扩展准入定理\n└─────────────────────────┬──────────────────────────────────────────────\n                          │  C11 头文件与 64 位二进制 ABI 机械投影\n                          ▼\n┌── Tier 3: c-api.zh-CN.md ───────────────────────────── [C11 绑定 ABI]\n│   C11 表面 API（ogmr.h）与 _Static_assert 静态锁定布局\n└────────────────────────────────────────────────────────────────────────\n```"
+  , readmeTiersHeading   := "按读者角色选择阅读入口"
+  , colTier              := "稳定性层级"
+  , colDocument          := "规范文档"
+  , colAudience          := "目标读者"
+  , colFreezePolicy      := "定位与演进边界"
+  , readmeNonCoreHeading := "非核心搁置模块说明"
+  , readmeNonCoreBody    := "- **JSON 数据交换（Schema / 测试向量 / `ogmr_json.h`）** 与 **词典/图只读自省查询接口** 均不属于形式化核心，待核心体系定型后将以同等优先级独立纳入 Lean 验证与自动生成流水线。\n- 现存草稿级 Draft 2020-12 Schema 与 63 组一致性向量位于 `spec/schemas/` 与 `spec/vectors/`，供回归验证使用。"
+  -- 2. spec/theory.zh-CN.md
+  , theoryTitle          := "OGMR 纯连续核心理论规范（v0.9.0）"
+  , theorySubtitle       := "> Tier 0（1.0 后冻结）——纯连续测度流代数、Skorokhod 反射、连续 LIF 与离散逼近桥接定理"
+  , theoryIntro          := "本文档定义 OGMR 内核的**纯连续数学本质**。全部核心性质均首先在连续时间 $t \\ge 0$ 与任意线性有序域上声明并证明成立，随后在第 5 节严格建立离散步进模拟的精确性与收敛界桥接。\n\n如需了解如何在真实离散世界中按 `IN` / `OUT(concept)` / `OUT(NONE)` 信道角色与适配器协作，请参阅 [runtime.zh-CN.md](runtime.zh-CN.md)。"
+  , theoryScopeNote      := "> **最小数学原语边界**：在纯理论层，OGMR 仅包含两类不可再简化的数学对象——**内部保守传输管**（Skorokhod 容量反射 + 词典无套利转换）与**开放系统三出口边界算子**（边界注入与三出口守恒划分）。运行期工程分类（`IN`、`OUT(concept)`、`OUT(NONE)`、`StreamKey`、`Stage 0..3`）与作者层语法糖（`Pattern`、`Composition`、`Import`）均不属于本层。"
+  , theorySec1Heading    := "1. 封闭测度词典与李雅普诺夫估值理论"
+  , theorySec1Intro      := "封闭词典刻画运行时允许出现的所有标量测度及有向耗散转换网络，通过全局无套利充要条件保证跨测度转换严格单调耗散，并确定唯一规范的全源最优路由。"
+  , theorySec2Heading    := "2. 纯流网络与连续保守传输管"
+  , theorySec2Intro      := "流网络采用无端口纯图 $G = (V, E)$；每条内部边在连续时间上由 Skorokhod 反射变分公理唯一刻画，同时统一光滑连续流与瞬时 Dirac 脉冲，并通过零延迟子图谱压缩性杜绝瞬时死循环。"
+  , theorySec3Heading    := "3. 连续漏积分发放（LIF）动力学"
+  , theorySec3Intro      := "基于连续指数衰减半群 `ExpSemigroup`，连续 LIF 累积器在全部 $t \\ge 0$ 上满足精确守恒、乘法半群律、稳态防刷上限 $I / \\gamma$ 以及首次跨阈 $\\tau_0$ 瞬时切分守恒。"
+  , theorySec4Heading    := "4. 开放系统三出口边界算子与全局热力学定律"
+  , theorySec4Intro      := "开放系统与外部世界的一切测度交换均遵循统一三出口边界方程与密封缓冲律；与无套利估值联合后，在任意连续时刻推出全系统全局热力学第一+第二定律。"
+  , theorySec5Heading    := "5. 连续到离散的精确性与收敛桥接定理"
+  , theorySec5Intro      := "以下五条桥接定理严格界定离散步进模拟（步长 $\\Delta\\tau \\ge 0$）与连续核心理论之间的关系：哪些情形完全零误差恒等，哪些情形满足定量 $O(\\Delta\\tau)$ 或 $O((\\gamma\\Delta\\tau)^4)$ 收敛界。"
+  -- 3. spec/runtime.zh-CN.md
+  , runtimeTitle         := "OGMR 运行时语义与世界协作指南（v0.9.0）"
+  , runtimeSubtitle      := "> Tier 1（面向使用者与世界/适配器作者）——离散步进模型、信道角色分类、连续-离散对照与验证场景"
+  , runtimeIntro         := "本文档面向**世界设计者、适配器开发者与运行时使用者**，说明如何将 [theory.zh-CN.md](theory.zh-CN.md) 中的连续数学核心落地到离散帧步进引擎中，以及宿主世界如何通过概念适配器安全、正交地与内核协作。\n\n如需了解跨语言抽象接口与扩展准入规则，请参阅 [interface.zh-CN.md](interface.zh-CN.md)；C11 头文件绑定请参阅 [c-api.zh-CN.md](c-api.zh-CN.md)。"
+  , runtimeSec1Heading   := "1. 运行时心智模型与连续—离散对照"
+  , runtimeSec1Intro     := "真实仿真与游戏世界按离散时间步 $\\Delta\\tau$ 推进，且外部事件（命中、击碎、取消）发生在有限帧边界上。为便于使用者理解并清晰标明与连续理想的偏移，运行时将理论层的两个数学原语展开为清晰的信道角色与四阶段确定性流水线。"
+  , runtimeDiagram       := "```text\n        ┌── 宿主世界 W\n        │\n        │  Stage 1: IN 供给（0 <= amt <= B_eff * dTau）\n        ▼\n  ┌ ··▶ ├── Core IR（.router / .lif / .worldOut）\n  ·     │\n  ·     ├── Stage 2 末合并（每拍至多 1 次）· OUT(NONE)\n  ·     │     └──▶ 不可拒绝耗散汇（放热 / 火花 / 溢出 / 退款）\n  ·     │\n  ·     └── Stage 2: 因果秩波 · OUT(concept)\n  ·           └──▶ 世界动作 / 可逆调制（open / step / match / close）\n  ·                 │\n  └·················┘  1-bit Wake（下拍 Stage 0 以 dTau = 0 结算）\n```"
+  , runtimeCorrHeading   := "1.1 连续核心理论与离散运行时对照表"
+  , colContPrim          := "Tier 0 连续理论原语"
+  , colRuntimeReal       := "Tier 1 离散运行时实现"
+  , colExactDev          := "精确一致性与离散偏移"
+  , runtimeSec2Heading   := "2. Core IR 降阶、自动边界推导与拓扑带宽"
+  , runtimeSec2Intro     := "编译期将表面纯图无损降阶为三变体 Core IR，自动识别入口与动作边界，并推导传递式单位一致拓扑瓶颈带宽供适配器参考。"
+  , runtimeSec3Heading   := "3. 操作信道角色与世界—适配器协作模型"
+  , runtimeSec3Intro     := "面向使用者时，所有边界交互清晰划分为三类角色：`IN` 供给信道、`OUT(concept)` 动作信道与 `OUT(NONE)` 不可拒绝耗散汇。适配器完全不感知图拓扑，仅凭信道局部元数据驱动世界状态演化。"
+  , runtimeRolesHeading  := "3.1 三类边界信道操作角色总览"
+  , colChannelRole       := "信道角色"
+  , colLifecycleSem      := "生命周期与职责"
+  , colAdapterAuth       := "适配器权限边界"
+  , runtimeSec4Heading   := "4. 确定性四阶段步进流水线与账本生命周期"
+  , runtimeSec4Intro     := "每次步进通过 Stage 0..3 确定性推进全部唤醒、流入、同步级联、凝聚 DAG 因果波、持久耗散合并与排空终止，全程保持衍生持仓账本零残差守恒。"
+  , runtimeSec5Heading   := "5. 常见世界建模范式与七组验证场景"
+  , runtimeSec5Intro     := "以下七组端到端世界场景覆盖了多测度转换、弹道载体与穿透、休眠托管、蓄能激光、压缩反馈回声、可逆护盾与双源符合门，全部已在 Lean 4 内核中机器证毕。"
+  , runtimePatternsHead  := "5.1 七大世界建模范式速查表"
+  , colPatternName       := "建模范式"
+  , colCoreMech          := "核心图与信道机制"
+  , colVerifiedOut       := "已验证运行结论"
+  -- 4. spec/interface.zh-CN.md
+  , ifaceTitle           := "OGMR 抽象接口与扩展规范（v0.9.0）"
+  , ifaceSubtitle        := "> Tier 2（语言无关接口规范）——对象模型、作者层抽象、回调防火墙与扩展 API 降阶准则"
+  , ifaceIntro           := "本文档定义**语言无关**的 OGMR 抽象接口规范，用于指导 C11、C++23、Rust、Python 等具体语言绑定以及未来各类简化/语法糖扩展 API 的设计与验证。\n\n具体 C11 头文件签名与 64 位二进制 ABI 投影请参阅 [c-api.zh-CN.md](c-api.zh-CN.md)。"
+  , ifaceSec1Heading     := "1. 核心最小接口、作者层扩展与非核心模块划分"
+  , ifaceSec1Intro       := "许多面向工程便利的抽象（如 `Pattern`、`Composition`、`LexiconImport` 及未来语法糖）在纯数学核心理论中并不存在。本节清晰划分最小核心接口、经 Lean 证明的标准作者扩展、未来语法糖准入准则，以及暂缓的 JSON 与只读查询扩展。"
+  , colProfileClass      := "接口层级"
+  , colProfileScope      := "覆盖能力"
+  , colProfileStatus     := "稳定性与 Lean 验证要求"
+  , ifaceSec2Heading     := "2. 抽象对象模型、所有权与多 Run 并发隔离"
+  , ifaceSec2ObjectsHead := "2.1 抽象对象分类与并发所有权"
+  , colObjName           := "抽象对象"
+  , colObjTier           := "所属层"
+  , colObjOwner          := "生命周期与并发语义"
+  , ifaceSec2FormalHead  := "2.2 形式化对象模型与多 Run 隔离契约"
+  , ifaceSec3Heading     := "3. 作者层抽象与扩展 API 降阶完备性"
+  , ifaceSec3Intro       := "所有高于核心流图的作者层构造与未来便利 API 必须满足同一黄金法则：**在编译/构建期无损降阶为通过静态校验的表面流图，运行期零来源 ID 泄露，自动继承全部 Tier 0 与 Tier 1 守恒性质**。"
+  , ifaceSec4Heading     := "4. 抽象状态码、回调防火墙与数值消毒契约"
+  , ifaceSec4Intro       := "任何语言绑定在向宿主适配器暴露回调入口时，均必须强制实施以下状态码判别、按 Run 非重入保护、作用域权限矩阵、不可拒绝 `OUT(NONE)` 防火墙以及非有限/越界数值消毒。"
+  , ifaceSec4StatusHead  := "4.1 语言无关状态结果集"
+  , ifaceSec4MatrixHead  := "4.2 回调栈帧作用域权限矩阵"
+  , ifaceSec4FirewallHead := "4.3 数值消毒与诊断事件防火墙"
+  , ifaceSec4FormalHead  := "4.4 形式化非重入与防火墙定理"
+  , ifaceSec5Heading     := "5. 语言绑定投影准则"
+  , ifaceSec5Body        := "编写任意宿主语言绑定（如 C11、C++23、Rust 或 Python）时必须遵守以下投影准则：\n\n1. **忠实投影核心最小接口**：保留零回调 `Run.Create`/`Release`、一等内存池归属 `Channel`、按 `Run` 非重入与全部 8 个抽象状态结果；\n2. **严守图正交性**：禁止向适配器回调暴露 `Pattern` 实例 ID、节点 ID 或图拓扑结构；\n3. **扩展先证后加**：新增任何简化构建器、批处理语法糖或数据加载器时，先在 `formal/OGMR/Interface/` 证明其降阶满足 `extension_lowering_soundness`，再同步投影到绑定层；\n4. **参考绑定**：C11 权威参考绑定与 64 位二进制 ABI 见 [c-api.zh-CN.md](c-api.zh-CN.md)。JSON 数据交换与只读词典/图查询接口暂缓，待核心锁定后作为独立扩展规范纳入 Lean 验证。"
+  -- 5. spec/c-api.zh-CN.md
   , capiTitle            := "OGMR C11 表面 API 与二进制 ABI 规范（v0.9.0）"
-  , capiSubtitle         := "> `native/include/ogmr/ogmr.h` 权威接口契约、API 层适配器约束与 64 位标准布局 ABI"
-  , capiIntro            := "本文档是 OGMR C11 头文件 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（`v0.9.0`）的唯一权威接口与二进制 ABI 规范，涵盖全部 12 个不透明句柄、4 个值标识符、**API 层面适配器回调限制与安全防火墙**、7 个 32 位定宽枚举、16 个 64 位标准布局结构体以及全部 38 个导出函数。\n\n协议底层的数学守恒定理、Core IR 降阶与概念世界模型请参阅 [ogmr.zh-CN.md](ogmr.zh-CN.md)。"
+  , capiSubtitle         := "> Tier 3（C11 绑定投影）——`native/include/ogmr/ogmr.h` 权威接口契约与 64 位标准布局 ABI"
+  , capiIntro            := "本文档是 [interface.zh-CN.md](interface.zh-CN.md) 向 C11 头文件 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（`v0.9.0`）的权威机械投影，完整规定 12 个不透明句柄、4 个值标识符、C11 回调防火墙映射、7 个 32 位定宽枚举、16 个 64 位已证标准布局结构体及全部 38 个导出函数。\n\n协议数学本质见 [theory.zh-CN.md](theory.zh-CN.md)，运行时世界协作见 [runtime.zh-CN.md](runtime.zh-CN.md)，语言无关接口与形式化隔离定理见 [interface.zh-CN.md](interface.zh-CN.md)。"
   , capiVerifFunctions   := "导出 C11 函数数量"
   , capiVerifHandles     := "不透明句柄 / 值标识符"
   , capiVerifEnums       := "定宽 4 字节枚举（`*_FORCE32`）"
   , capiVerifStructs     := "标准布局结构体（64 位 `sizeof`/`offsetof` 已证）"
-  , capiVerifFormal      := "反射的 C11 API 契约声明（`@[ogmr_spec]`）"
   , capiSec1Heading      := "1. 头文件约定、通用 ABI 契约与自定义分配器"
   , capiSec1HeaderBody   := "- **版本宏**：`OGMR_VERSION_MAJOR = 0`、`OGMR_VERSION_MINOR = 9`、`OGMR_VERSION_PATCH = 0`；\n- **调用与可见性宏**：导出函数统一声明为 `OGMR_API <ret> OGMR_CALL <name>(...)`；\n- **基础标量与哨兵**：`OgmrBool` 为 4 字节 `uint32_t`（`OGMR_FALSE = 0`、`OGMR_TRUE = 1`）；`OGMR_STRLEN = SIZE_MAX` 用于指示 `OgmrStringView` 按以 `\\0` 结尾的 C 字符串自动测长。"
   , capiSec1GeneralHead  := "1.1 通用 ABI 契约"
   , capiSec1AllocHead    := "1.2 自定义内存分配器契约（`OgmrAllocator`）"
-  , capiSec2Heading      := "2. 不透明句柄模型、值标识符与多 Run 并发隔离"
+  , capiSec2Heading      := "2. 不透明句柄与值标识符映射"
   , capiSec2HandlesHead  := "2.1 不透明指针句柄（12 个）"
   , capiSec2ValueIdsHead := "2.2 值标识符类型（4 个）"
-  , capiSec2FormalHead   := "2.3 形式化对象模型与多 Run 隔离契约"
-  , capiSec3Heading      := "3. API 层适配器限制与运行时安全防火墙"
-  , capiSec3Intro        := "概念适配器向核心暴露三个必填回调（`openChannel`、`stepChannel`、`closeChannel`）和两个可选回调（`mergeLoci`、`onDiagnostic`）。在 C11 API 层，核心通过按 Run 非重入锁、栈帧作用域令牌矩阵、终端 `OUT(NONE)` 不可拒绝防火墙及 IEEE-754 数值消毒，在宿主适配器存在误用或越界返回时依然强制维系核心守恒与内存安全。"
-  , capiSec3FormalHead   := "3.1 形式化非重入、状态校验与耗散防火墙定理"
-  , capiSec3MatrixHead   := "3.2 回调栈帧作用域操作权限矩阵"
-  , capiSec3FirewallHead := "3.3 IEEE-754 数值消毒与诊断防火墙表"
+  , capiSec3Heading      := "3. C11 回调作用域矩阵与 IEEE-754 防火墙映射"
+  , capiSec3Intro        := "下表将 [interface.zh-CN.md](interface.zh-CN.md) §4 的抽象回调权限与数值消毒契约精确映射为 C11 函数名、状态码与 `OgmrDiagnosticCode` 枚举值（形式化非重入与防火墙定理详见 [interface.zh-CN.md](interface.zh-CN.md) §4.4）。"
+  , capiSec3MatrixHead   := "3.1 C11 回调栈帧作用域权限矩阵"
+  , capiSec3FirewallHead := "3.2 C11 IEEE-754 数值消毒与诊断防火墙表"
   , capiSec4Heading      := "4. 权威枚举定义（7 个 `*_FORCE32` 4 字节枚举）"
   , capiSec4Intro        := "所有枚举均包含 `0x7FFFFFFF` 哨兵成员以确保在主流 C11/C++ ABI 下固定占用 4 字节（`sizeof == 4`）。"
   , capiSec5Heading      := "5. 标准布局结构体与已验证 64 位二进制 ABI（16 个结构体）"
@@ -920,7 +1175,7 @@ def zhStrings : SpecDocStrings :=
   , capiSec5SummaryHead  := "5.1 64 位布局总览"
   , capiSec5DetailHead   := "5.2 逐结构体字段与偏移定义"
   , capiSec6Heading      := "6. 完整导出函数参考（共 38 个函数）"
-  , capiSec6Intro        := "以下按功能分组列出 `ogmr.h` 全部 38 个导出 C11 函数的精确原型、前置条件、语义契约与 `OgmrStatus` 返回矩阵。"
+  , capiSec6Intro        := "以下按功能分组列出 `ogmr.h` 全部 38 个导出 C11 函数的精确原型、前置条件、语义契约与 `OgmrStatus` 返回矩阵（注：`ogmrLexiconFindMeasure` 与 `ogmrLexiconFindConcept` 属非核心只读查询辅助函数，未来查询扩展将统一按非核心扩展演进）。"
   , capiSec7Heading      := "7. 最小完整 C11 调用示例"
   , capiSec7Intro        := "以下片段演示从创建 `OgmrContext`、注册词典、构建二节点图、运行单脉冲步进循环到按序释放资源的完整最小流程。"
   -- Table column headers & labels
@@ -929,6 +1184,7 @@ def zhStrings : SpecDocStrings :=
   , colRole              := "语义职责与生命周期"
   , colType              := "类型名"
   , colUnderlying        := "底层 C 类型"
+  , colAction            := "抽象操作"
   , colFunction          := "函数"
   , colInCh              := "`IN` 信道"
   , colOutConcept        := "`OUT(concept)` 信道"
@@ -937,7 +1193,8 @@ def zhStrings : SpecDocStrings :=
   , colSource            := "外部输入来源"
   , colInvalidInput      := "越界 / 非法值"
   , colCoreAction        := "核心强制动作"
-  , colDiagCode          := "触发诊断码"
+  , colDiagEvent         := "抽象诊断事件"
+  , colDiagCode          := "C11 诊断码"
   , colEnumerator        := "枚举成员"
   , colValue             := "整型值"
   , colSemantics         := "规范语义"
@@ -956,10 +1213,6 @@ def zhStrings : SpecDocStrings :=
   , colStatus            := "状态码"
   , colCondition         := "触发条件"
   , lblNoStatusReturn    := "**返回值**：非 `OgmrStatus` 函数（见函数原型与上述说明）。"
-  , lblLayoutMeta        := "64 位二进制布局"
-  , colonSep             := "："
-  , fmtSpecDeclSummary   := fun total thms => s!"`{total}`（含 `{thms}` 条定理）"
-  , fmtStructSubtitle    := fun doc sz al pad => s!"{doc} 64 位二进制布局：`sizeof = {sz}`、`alignof = {al}`、填充字节 = `{pad}`。"
   }
 
-end OGMR.SpecI18nZh
+end OGMR.Spec.I18nZh

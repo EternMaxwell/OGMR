@@ -1,6 +1,6 @@
-import OGMR.Channel
-import OGMR.Lexicon
-import OGMR.SpecAttr
+import OGMR.Theory.Boundary
+import OGMR.Theory.Lexicon
+import OGMR.Spec.Attr
 
 /-!
   # OGMR.Graph — Pure `G = (V, E)` Authoring Graph, Auto-Boundaries, B-Pure T2 `topoB` & Algebraic `CoreGraph` IR (v0.9.0)
@@ -60,7 +60,7 @@ declarations, zero sentinel `WORLD` edges, and zero boundary bandwidth fields.
 - **Exit Discipline**: nodes without a concept (`conceptId = none`) emit edges with `exit = none`;
   nodes with a concept (`conceptId = some c`) partition outgoing edges across three disjoint exits:
   `flow` (static pre-split), `match_` (contact/target coupling), and `rest` (residual complement). -/
-@[ogmr_spec coreGraph 10 "Pure G = (V, E) Graph Surface and Exit Discipline"]
+@[ogmr_spec theoryConduit 10 "Pure G = (V, E) Graph Surface and Exit Discipline"]
 structure FlowGraph (nM nC nV : Nat) where
   nodes : Fin nV → NodeDef nM nC
   edges : List (EdgeDef nV)
@@ -723,7 +723,7 @@ pure 3-variant Core IR (`CoreGraph`), eliminating surface sugar before execution
 
 Any surface node combining both accumulation ($\Theta > 0$) and a world concept (`conceptId = some c`)
 is lowered cleanly into two connected Core IR nodes: `.lif →(weight = 1, B = +∞) .worldOut`. -/
-@[ogmr_spec coreGraph 20 "Algebraically Pure Core IR and Deterministic Lowering"]
+@[ogmr_spec runtimeCoreIR 10 "Algebraically Pure Core IR and Deterministic Lowering"]
 inductive CoreNode (nM nC : Nat) where
   | router   (measure : Fin nM)
   | lif      (measure : Fin nM) (threshold : Rat) (leak : Rat)
@@ -912,7 +912,7 @@ $B_{\text{eff}} \in [0, +\infty]$):
 - **Action `OUT` node**: $\min(\text{transitive supply cap}, \text{transitive FLOW drain cap})$,
   where supply sums incoming active edge capacities converted into the node's own measure units
   $\sum B_e \cdot R^*(m_u \to m_v)$ (with $+\infty$ when unthrottled). -/
-@[ogmr_spec couplingBoundary 20 "Transitive Unit-Consistent Topological Bandwidth"]
+@[ogmr_spec runtimeCoreIR 40 "Transitive Unit-Consistent Topological Bandwidth"]
 def topoInBandwidth {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) (v : Fin nV) :
     Bandwidth Rat :=
   let cg := lowerGraph clex g
@@ -1355,7 +1355,7 @@ valid before any Run can be created:
 3. Every world-out node agrees with its concept's bound measure (if any) and carries exact-arity
    parameters clamped inside the Lexicon's `[lo, hi]` parameter ranges;
 4. Every runnable graph has at least one automatic `IN` entry and strictly unique internal `edgeId`s. -/
-@[ogmr_spec coreGraph 30 "Static Validation and Well-Typed Lowering Soundness"]
+@[ogmr_spec runtimeCoreIR 20 "Static Validation and Well-Typed Lowering Soundness"]
 theorem lowerGraph_wellTyped {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validateGraph clex g = true) :
@@ -2526,7 +2526,7 @@ enforces via strongly connected component spectral analysis that **every** non-e
 in $G_0$ is strictly contractive (cumulative weight $\times$ conversion-rate product strictly $< 1$).
 Consequently, lossless infinite-bandwidth feedback loops are rejected at compile time, and all
 permitted zero-latency feedback cycles converge geometrically to zero. -/
-@[ogmr_spec coreGraph 40 "Contractive Zero-Latency Subgraph Guarantee"]
+@[ogmr_spec theoryConduit 50 "Contractive Zero-Latency Subgraph Guarantee"]
 theorem validateGraph_zeroLatencyCycles_contractive {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validateGraph clex g = true)
@@ -2535,222 +2535,6 @@ theorem validateGraph_zeroLatencyCycles_contractive {nM nC nV : Nat}
   rw [validateGraph_eq_validatePattern_and_hasEntry, Bool.and_eq_true] at hv
   exact validateRule4ZeroLatencyCycles_sound clex g hv.2 c hc_pos
 
-/-! ## 8. Two-Layer Modularity: `Pattern`, `Composition`, `flattenComposition` & `compileComposition` -/
-
-/-- Reusable modular `Pattern` (`OgmrPattern` in C11 v0.9.0): pure `G = (V, E)` with ZERO explicit ports! -/
-structure Pattern (nM nC nV : Nat) where
-  nodes : Fin nV → NodeDef nM nC
-  edges : List (EdgeDef nV)
-
-def Pattern.toFlowGraph {nM nC nV : Nat} (p : Pattern nM nC nV) : FlowGraph nM nC nV :=
-  { nodes := p.nodes, edges := p.edges }
-
-def validateModularPattern {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (p : Pattern nM nC nV) : Bool :=
-  validatePattern clex p.toFlowGraph
-
-/-- Heterogeneous pattern instance inside a `Composition` (`ogmrCompositionBuilderAddInstance`). -/
-structure PatternInstance (nM nC : Nat) where
-  nV      : Nat
-  pattern : Pattern nM nC nV
-
-/-- Inter-instance wire (`OgmrWireDesc` in C11 v0.9.0, 1-based `(instanceId, nodeId)` endpoints). -/
-structure WireDesc where
-  fromInstanceId : Nat
-  fromNodeId     : Nat
-  exitKind       : Option ExitKind := none
-  toInstanceId   : Nat
-  toNodeId       : Nat
-  weight         : Rat := 1
-  bandwidth      : Bandwidth Rat := .infinite
-  deriving DecidableEq, Repr
-
-structure Composition (nM nC : Nat) where
-  instances : List (PatternInstance nM nC)
-  wires     : List WireDesc
-
-def compTotalNodes {nM nC : Nat} : List (PatternInstance nM nC) → Nat
-  | [] => 0
-  | inst :: rest => inst.nV + compTotalNodes rest
-
-def compLookupNode {nM nC : Nat} :
-    (insts : List (PatternInstance nM nC)) → Fin (compTotalNodes insts) → NodeDef nM nC
-  | [], idx => False.elim (Nat.not_lt_zero _ idx.isLt)
-  | inst :: rest, idx =>
-    if h : idx.val < inst.nV then
-      inst.pattern.nodes ⟨idx.val, h⟩
-    else
-      compLookupNode rest ⟨idx.val - inst.nV, by have hlt := idx.isLt; simp only [compTotalNodes] at hlt; omega⟩
-
-def compResolveEndpoint {nM nC : Nat} :
-    (insts : List (PatternInstance nM nC)) → (instId nodeId : Nat) → Option (Fin (compTotalNodes insts))
-  | [], _, _ => none
-  | _, 0, _ => none
-  | _, _, 0 => none
-  | inst :: rest, 1, k + 1 =>
-    if h : k < inst.nV then
-      some ⟨k, by simp only [compTotalNodes]; omega⟩
-    else none
-  | inst :: rest, i + 2, k + 1 =>
-    match compResolveEndpoint rest (i + 1) (k + 1) with
-    | some sub => some ⟨inst.nV + sub.val, by have hs := sub.isLt; simp only [compTotalNodes]; omega⟩
-    | none => none
-
-def compLiftInternalEdges {nM nC : Nat} :
-    (insts : List (PatternInstance nM nC)) → List (EdgeDef (compTotalNodes insts))
-  | [] => []
-  | inst :: rest =>
-    let localEdges := inst.pattern.edges.map (fun e =>
-      { fromNode  := ⟨e.fromNode.val, by have hf := e.fromNode.isLt; simp only [compTotalNodes]; omega⟩
-      , toNode    := ⟨e.toNode.val, by have ht := e.toNode.isLt; simp only [compTotalNodes]; omega⟩
-      , exit      := e.exit
-      , weight    := e.weight
-      , bandwidth := e.bandwidth })
-    let tailEdges := (compLiftInternalEdges rest).map (fun e =>
-      { fromNode  := ⟨inst.nV + e.fromNode.val, by have hf := e.fromNode.isLt; simp only [compTotalNodes]; omega⟩
-      , toNode    := ⟨inst.nV + e.toNode.val, by have ht := e.toNode.isLt; simp only [compTotalNodes]; omega⟩
-      , exit      := e.exit
-      , weight    := e.weight
-      , bandwidth := e.bandwidth })
-    localEdges ++ tailEdges
-
-def compResolveWires {nM nC : Nat} (insts : List (PatternInstance nM nC)) :
-    List WireDesc → Option (List (EdgeDef (compTotalNodes insts)))
-  | [] => some []
-  | w :: ws =>
-    match compResolveEndpoint insts w.fromInstanceId w.fromNodeId,
-          compResolveEndpoint insts w.toInstanceId w.toNodeId,
-          compResolveWires insts ws with
-    | some u, some v, some tail =>
-      some ({ fromNode := u, toNode := v, exit := w.exitKind, weight := w.weight, bandwidth := w.bandwidth } :: tail)
-    | _, _, _ => none
-
-/-- Flattens a multi-instance `Composition` into a pure `FlowGraph` with zero origin leakage! -/
-def flattenComposition {nM nC : Nat} (comp : Composition nM nC) :
-    Option (FlowGraph nM nC (compTotalNodes comp.instances)) :=
-  match compResolveWires comp.instances comp.wires with
-  | some wireEdges =>
-    some { nodes := compLookupNode comp.instances
-         , edges := compLiftInternalEdges comp.instances ++ wireEdges }
-  | none => none
-
-/-- Full `ogmrCompositionBuilderBuildGraph` formal compiler: flattens, deduces auto-`IN`/`OUT` boundaries,
-    validates all static rules (including cross-pattern Perron–Frobenius Rule 4!), and lowers to `CoreGraph`! -/
-def compileComposition {nM nC : Nat} (clex : CompiledLexicon nM nC) (comp : Composition nM nC) :
-    Option (CoreGraph nM nC (2 * compTotalNodes comp.instances)) :=
-  match flattenComposition comp with
-  | some fg =>
-    if validateGraph clex fg then some (lowerGraph clex fg) else none
-  | none => none
-
-/-- Meta-Theorem (Flattening Transparency): Because `FlowGraph`, `CoreGraph`, and `ChannelOpenInfo`
-    leak zero `(instanceId, nodeId)` authoring provenance, wrapping any standalone `Pattern` `p`
-    in a 1-instance wire-free `Composition` flattens to the **exact same `FlowGraph` (`=`)**! -/
-theorem flattenComposition_singleton_eq {nM nC nV : Nat} (p : Pattern nM nC nV) :
-    flattenComposition ({ instances := [{ nV := nV, pattern := p }], wires := [] } : Composition nM nC) =
-    some p.toFlowGraph := by
-  unfold flattenComposition compResolveWires Pattern.toFlowGraph
-  dsimp only
-  simp only [List.append_nil]
-  have hnodes : compLookupNode [{ nV := nV, pattern := p }] = p.nodes := by
-    funext idx
-    have hlt : idx.val < nV := idx.isLt
-    simp only [compLookupNode, hlt, ↓reduceDIte]
-    rfl
-  have hedges : compLiftInternalEdges [{ nV := nV, pattern := p }] = p.edges := by
-    simp only [compLiftInternalEdges, List.map_nil, List.append_nil]
-    induction p.edges with
-    | nil => rfl
-    | cons e es ih =>
-      simp only [List.map_cons, ih]
-      rfl
-  cases p
-  dsimp only at hnodes hedges ⊢
-  rw [hnodes, hedges]
-  rfl
-
-/-- Meta-Theorem (Compilation Transparency): `compileComposition` on a 1-instance wire-free `Composition`
-    produces the **exact same `CoreGraph` (`=`)** (hence identical runtime trajectories for ALL Worlds
-    and ALL Adapters!) as direct `PatternBuilderBuildGraph` (`validateGraph` + `lowerGraph`)! -/
-theorem compileComposition_singleton_eq {nM nC nV : Nat}
-    (clex : CompiledLexicon nM nC) (p : Pattern nM nC nV) :
-    compileComposition clex ({ instances := [{ nV := nV, pattern := p }], wires := [] } : Composition nM nC) =
-    (if validateGraph clex p.toFlowGraph then some (lowerGraph clex p.toFlowGraph) else none) := by
-  unfold compileComposition
-  rw [flattenComposition_singleton_eq]
-  rfl
-
-/-- Theorem: Any target node `(toInstanceId, toNodeId)` receiving an inter-pattern wire in `comp.wires`
-    has positive in-degree in `flattenComposition comp` and is **automatically suppressed from auto-`IN`**! -/
-theorem flattenComposition_wired_target_no_autoIn {nM nC : Nat} (comp : Composition nM nC)
-    (fg : FlowGraph nM nC (compTotalNodes comp.instances))
-    (hflat : flattenComposition comp = some fg)
-    (w : WireDesc) (hw_mem : w ∈ comp.wires)
-    (v : Fin (compTotalNodes comp.instances))
-    (hv : compResolveEndpoint comp.instances w.toInstanceId w.toNodeId = some v) :
-    v ∉ autoInNodes fg := by
-  unfold flattenComposition at hflat
-  cases hrw : compResolveWires comp.instances comp.wires with
-  | none => simp [hrw] at hflat
-  | some wireEdges =>
-    simp only [hrw, Option.some.injEq] at hflat
-    subst hflat
-    have hwire_in : ∀ (ws : List WireDesc) (es : List (EdgeDef (compTotalNodes comp.instances))),
-        compResolveWires comp.instances ws = some es → w ∈ ws →
-        ∃ e ∈ es, e.toNode = v := by
-      intro ws; induction ws with
-      | nil => intro _ _ hm; cases hm
-      | cons w0 ws ih =>
-        intro es hes hm
-        simp only [compResolveWires] at hes
-        cases hu0 : compResolveEndpoint comp.instances w0.fromInstanceId w0.fromNodeId with
-        | none => simp [hu0] at hes
-        | some u0 =>
-          cases hv0 : compResolveEndpoint comp.instances w0.toInstanceId w0.toNodeId with
-          | none => simp [hu0, hv0] at hes
-          | some v0 =>
-            cases ht : compResolveWires comp.instances ws with
-            | none => simp [hu0, hv0, ht] at hes
-            | some tail =>
-              simp only [hu0, hv0, ht, Option.some.injEq] at hes
-              subst hes
-              cases hm with
-              | head =>
-                rw [hv] at hv0
-                injection hv0 with hv_eq
-                exact ⟨_, List.Mem.head _, hv_eq.symm⟩
-              | tail _ hrest =>
-                rcases ih tail ht hrest with ⟨e, he, hto⟩
-                exact ⟨e, List.Mem.tail _ he, hto⟩
-    rcases hwire_in comp.wires wireEdges hrw hw_mem with ⟨e, he_wire, hto⟩
-    intro hauto
-    unfold autoInNodes at hauto
-    rw [List.mem_filter] at hauto
-    simp only [Bool.and_eq_true, List.isEmpty_iff] at hauto
-    have he_in : e ∈ inEdges { nodes := compLookupNode comp.instances
-                             , edges := compLiftInternalEdges comp.instances ++ wireEdges } v := by
-      unfold inEdges
-      rw [List.mem_filter]
-      exact ⟨List.mem_append_right _ he_wire, decide_eq_true hto⟩
-    rw [hauto.2.2] at he_in
-    cases he_in
-
-/-- Theorem: `compileComposition` produces a valid, well-typed `CoreGraph` whose cross-pattern
-    zero-latency cycles are all strictly contractive! -/
-theorem compileComposition_sound {nM nC : Nat}
-    (clex : CompiledLexicon nM nC) (comp : Composition nM nC)
-    (cg : CoreGraph nM nC (2 * compTotalNodes comp.instances))
-    (hcomp : compileComposition clex comp = some cg) :
-    CoreGraphValid cg ∧ CoreGraphWellTyped clex cg := by
-  unfold compileComposition at hcomp
-  cases hflat : flattenComposition comp with
-  | none => simp [hflat] at hcomp
-  | some fg =>
-    simp only [hflat] at hcomp
-    by_cases hv : validateGraph clex fg = true
-    · simp only [hv, ↓reduceIte, Option.some.injEq] at hcomp
-      subst hcomp
-      exact ⟨lowerGraph_preserves_valid clex fg hv, lowerGraph_wellTyped clex fg hv⟩
-    · simp [hv] at hcomp
 
 /-! ## 9. Condensation-DAG Strict Topological Rank (`coreReach` & `coreTopoRank`) -/
 

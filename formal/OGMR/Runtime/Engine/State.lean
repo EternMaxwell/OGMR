@@ -1,10 +1,10 @@
-import OGMR.Field
-import OGMR.Channel
-import OGMR.Lexicon
-import OGMR.Ledger
-import OGMR.Graph
-import OGMR.Adapter
-import OGMR.SpecAttr
+import OGMR.Theory.Field
+import OGMR.Theory.Boundary
+import OGMR.Theory.Lexicon
+import OGMR.Runtime.Ledger
+import OGMR.Runtime.Graph
+import OGMR.Runtime.Adapter
+import OGMR.Spec.Attr
 
 /-!
   # OGMR.Engine.State — Runtime State, Physical Accounting & Unified `RunInv`
@@ -38,7 +38,7 @@ Continuous tokens sharing `(nodeId, measureId, streamKey)` automatically refill 
 `OUT` channel across ticks without spurious close/re-open churn (even if an upstream internal
 buffer drains to zero and refills on a later pulse), while distinct `MATCH` hits emitted in the
 same step receive independent downstream channels. -/
-@[ogmr_spec couplingBoundary 40 "Continuous Stream Identity and Channel Persistence"]
+@[ogmr_spec runtimeAdapter 10 "Continuous Stream Identity and Channel Persistence"]
 inductive StreamKey where
   | inCh      (channelId : Nat)
   | intEdge   (edgeId : Nat)
@@ -250,7 +250,7 @@ def ClosedOutZeroQ {nM nC nCV : Nat} {Locus : Type}
 Every primitive and stage inductively preserves the complete unified `RunInv`: exact open-system
 ledger conservation against derived physical `held`, universal non-negativity, `ClosedOutZeroQ`,
 and 1-based monotonic collision-free channel slot allocation (`ChannelIdInv`). -/
-@[ogmr_spec couplingRuntime 20 "Four-Stage Deterministic Step Pipeline and Inductive Invariant"]
+@[ogmr_spec runtimeLifecycle 20 "Four-Stage Deterministic Step Pipeline and Inductive Invariant"]
 def RunInv {nM nC nCV : Nat} {Locus : Type} (cg : CoreGraph nM nC nCV)
     (r : RunState nM nC nCV Locus) : Prop :=
   (∀ m : Fin nM, LedgerBalanced (r.ledger m) (physicalHeld cg r m)) ∧

@@ -1,5 +1,6 @@
-import OGMR.Channel
-import OGMR.SpecAttr
+import OGMR.Theory.Boundary
+import OGMR.Theory.Bridge
+import OGMR.Spec.Attr
 
 /-!
   # OGMR.Adapter — Layer 2: World-Adapter Coupling Contract & First-Class `ChannelHandle` (v0.9.0)
@@ -22,11 +23,22 @@ import OGMR.SpecAttr
 
 namespace OGMR
 
-/-- First-class opaque boundary channel identity (`OgmrChannel` in C11). Every boundary channel
-is allocated inside its owning `OgmrRun` arena and remains memory-valid until `ogmrRunRelease`
-(with `NULL` reserved as the sentinel for none). `getRun` resolves the owning Run in $O(1)$, and
-handles belonging to distinct concurrent Runs never collide even when local slot indices match. -/
-@[ogmr_spec capiModel 10 "First-Class Arena-Owned Channel Handles"]
+inductive ApiStatus where
+  | ok
+  | invalidArgument
+  | invalidState
+  | validationFailed
+  | alreadyExists
+  | reentrantCall
+  | notFound
+  | outOfMemory
+  deriving DecidableEq, Repr
+
+/-- First-class opaque boundary channel identity (`none` / null sentinel denotes absence, with no
+independent reference count). Every boundary channel is allocated inside its owning `Run` arena and
+remains memory-valid until `Run.Release`. `GetRun` resolves the owning Run in $O(1)$, and handles
+belonging to distinct concurrent Runs never collide even when local slot indices match. -/
+@[ogmr_spec interfaceModel 10 "First-Class Arena-Owned Channel Handles"]
 structure ChannelHandle where
   runId  : Nat := 1
   slotId : Nat
@@ -197,7 +209,7 @@ or node IDs to the Adapter; every world interaction is determined solely by
 - **Irrefusable Terminal Dissipation**: channels with `conceptId = none` (`OUT(NONE)`) represent
   unhandled measure returning to the environment (heat, waste, overflow, refunds); the Adapter
   observes and realizes the effect according to `locus`, but cannot refuse or delay delivery. -/
-@[ogmr_spec worldAdapter 10 "Conceptual World-Adapter Boundary and Graph Orthogonality"]
+@[ogmr_spec runtimeAdapter 20 "Conceptual World-Adapter Boundary and Graph Orthogonality"]
 structure Adapter (nM nC : Nat) (W Locus : Type) where
   openChannel  : W → ChannelOpenInfo nM nC Locus → W × OpenReply Locus
   stepChannel  : W → ChannelStepInfo nM nC Locus → W × StepReply Locus
@@ -221,7 +233,7 @@ Well-behaved Adapters should satisfy two convex-space laws:
 When no custom `mergeLoci` callback is provided, the Core uses `maxWeightLocus` (selecting the
 branch with maximum weight, breaking ties deterministically), which is itself provably invariant
 under positive weight scaling. -/
-@[ogmr_spec worldAdapter 20 "Convex Context Locus Space and Barycenter Laws"]
+@[ogmr_spec runtimeAdapter 30 "Convex Context Locus Space and Barycenter Laws"]
 def SymmetricMergeLoci {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Locus) : Prop :=
   ∀ (w : W) (xs ys : List (Locus × Rat)), List.Perm xs ys → adp.mergeLoci w xs = adp.mergeLoci w ys
 
@@ -243,7 +255,7 @@ treat it as a **dimensionless / positively 1-homogeneous operator**:
   that scales linearly with $\lambda$;
 - `stepChannel` returns consumption $0$ or a fraction of `budget` that scales linearly with $\lambda$;
 - `matchList` gains and locus/close decisions remain invariant under $\lambda$-scaling. -/
-@[ogmr_spec worldAdapter 30 "Dimensional Soundness of Unbound Concepts"]
+@[ogmr_spec runtimeAdapter 40 "Dimensional Soundness of Unbound Concepts"]
 def DimensionallySoundUnbound {nM nC : Nat} {W Locus : Type}
     (concepts : Fin nC → Option (Fin nM)) (adp : Adapter nM nC W Locus) : Prop :=
   ∀ (c : Fin nC), concepts c = none → ∀ (lam : Rat), (0 : Rat) < lam →
@@ -316,5 +328,188 @@ theorem maxWeightLocus_scale_invariant {Locus : Type} (fallback : Locus)
           simp only [h, hm, ↓reduceIte]
           exact ih best
     rw [hfold ps p0]
+
+
+/-! ## Continuous World Adapter Semigroup Coupling -/
+
+section ContinuousWorldCoupling
+open scoped FieldOps
+variable {α : Type} [F : LinearOrderedField α]
+
+private theorem zipWith_add_map_mul (gains : List α) (r₁ r₂ : α) :
+    List.zipWith (· ⊞ ·) (gains.map (fun g => g ⊠ r₁)) (gains.map (fun g => g ⊠ r₂)) =
+    gains.map (fun g => g ⊠ (r₁ ⊞ r₂)) := by
+  induction gains with
+  | nil => rfl
+  | cons g gs ih =>
+    simp only [List.map_cons, List.zipWith_cons_cons, ih, F.mul_add]
+
+
+/-! ## 3. P1 Continuous Adapter + Core 3-Exit Substep Invariance (ARBITRARY `gains : List α`!) -/
+
+/-- Under Option P1 (`closing = false` seals `q_after`), coupling ANY rate-homogeneous continuous
+    Adapter (`consumed = c_ratio * budget`, **ARBITRARY** `gains : List α`!) to an open
+    Skorokhod channel (`Q0 ≥ 0`, continuous inflow `I ≥ 0`, finite bandwidth `b ≥ 0`) across ANY
+    step split `dt₁ + dt₂` produces:
+    1. IDENTICAL cumulative `FLOW`,
+    2. IDENTICAL cumulative `consumed`,
+    3. IDENTICAL per-target `MATCH` vector (`List.zipWith (·+·)`) AND total `sumList mu_matches`,
+    4. IDENTICAL cumulative `REST`,
+    5. IDENTICAL final buffer `q_next`! -/
+theorem theorem_continuous_adapter_substep_invariance
+    (Q0 I b dt₁ dt₂ w_flow c_ratio : α) (gains : List α)
+    (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 𝟘 ≼ b) (h1 : 𝟘 ≼ dt₁) (h2 : 𝟘 ≼ dt₂) :
+    let Q1in := Q0 ⊞ (I ⊠ dt₁)
+    let dq1  := sliceQty Q1in dt₁ (.finite b)
+    let c1   := c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ dq1)
+    let out1 := channelStep Q1in dt₁ w_flow c1 gains (.finite b) false
+    let Q2in := out1.q_next ⊞ (I ⊠ dt₂)
+    let dq2  := sliceQty Q2in dt₂ (.finite b)
+    let c2   := c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ dq2)
+    let out2 := channelStep Q2in dt₂ w_flow c2 gains (.finite b) false
+    let QTin := Q0 ⊞ (I ⊠ (dt₁ ⊞ dt₂))
+    let dqT  := sliceQty QTin (dt₁ ⊞ dt₂) (.finite b)
+    let cT   := c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ dqT)
+    let outT := channelStep QTin (dt₁ ⊞ dt₂) w_flow cT gains (.finite b) false
+    (out1.mu_flow ⊞ out2.mu_flow = outT.mu_flow) ∧
+    (c1 ⊞ c2 = cT) ∧
+    (List.zipWith (· ⊞ ·) out1.mu_matches out2.mu_matches = outT.mu_matches) ∧
+    (sumList out1.mu_matches ⊞ sumList out2.mu_matches = sumList outT.mu_matches) ∧
+    (out1.mu_rest ⊞ out2.mu_rest = outT.mu_rest) ∧
+    (out2.q_next = outT.q_next) := by
+  have hsk := (OGMR.Theory.bridge_skorokhod_refill_then_slice_exact Q0 I b dt₁ dt₂ hQ0 hI hb h1 h2).2.2
+  rcases hsk with ⟨hdq_sum, hq_eq⟩
+  have hq1_eq : (channelStep (Q0 ⊞ (I ⊠ dt₁)) dt₁ w_flow
+                  (c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)))
+                  gains (.finite b) false).q_next =
+                (Q0 ⊞ (I ⊠ dt₁)) ⊟ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b) := by
+    simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+  have hr_factor : ∀ (x : α), ((𝟙 ⊟ w_flow) ⊠ x) ⊟ (c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ x)) =
+                              (𝟙 ⊟ c_ratio) ⊠ ((𝟙 ⊟ w_flow) ⊠ x) := fun x => by
+    rw [sub_mul (𝟙 : α) c_ratio ((𝟙 ⊟ w_flow) ⊠ x), F.one_mul]
+  let dq1 := sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)
+  let q1  := (Q0 ⊞ (I ⊠ dt₁)) ⊟ dq1
+  let dq2 := sliceQty (q1 ⊞ (I ⊠ dt₂)) dt₂ (.finite b)
+  let dqT := sliceQty (Q0 ⊞ (I ⊠ (dt₁ ⊞ dt₂))) (dt₁ ⊞ dt₂) (.finite b)
+  have hr_sum :
+      (((𝟙 ⊟ w_flow) ⊠ dq1) ⊟ (c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ dq1))) ⊞
+      (((𝟙 ⊟ w_flow) ⊠ dq2) ⊟ (c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ dq2))) =
+      (((𝟙 ⊟ w_flow) ⊠ dqT) ⊟ (c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ dqT))) := by
+    rw [hr_factor, hr_factor, hr_factor, ← F.mul_add, ← F.mul_add, hdq_sum]
+  dsimp only
+  rw [hq1_eq]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · simp only [channelStep]; rw [← F.mul_add, hdq_sum]
+  · rw [← F.mul_add, ← F.mul_add, hdq_sum]
+  · simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+    rw [zipWith_add_map_mul, hr_sum]
+  · simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+    rw [sumList_map_mul, sumList_map_mul, sumList_map_mul, ← F.mul_add, hr_sum]
+  · simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+    rw [← F.mul_add, hr_sum]
+  · simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+    exact hq_eq
+
+/-! ## 4. Coupled Continuous World Adapter ⋈ Channel ⋈ Core Semigroup Theorem -/
+
+/-- Abstract Continuous World Adapter over ANY world state space `W` and field `α`:
+    evolves `W` via a continuous 2-parameter semigroup flow `stepW dt consumed w`
+    (representing coupled physical time evolution + absorbed measure integral) while
+    reporting stationary continuous consumption fraction `c_ratio ∈ [0, 1]` and
+    arbitrary match gains `gains` (`∑ gains ≤ 1`). -/
+structure ContinuousWorldAdapter (W α : Type) [LinearOrderedField α] where
+  stepW     : α → α → W → W
+  stepW_add : ∀ dt₁ dt₂ c₁ c₂ w,
+    𝟘 ≼ dt₁ → 𝟘 ≼ dt₂ → 𝟘 ≼ c₁ → 𝟘 ≼ c₂ →
+    stepW (dt₁ ⊞ dt₂) (c₁ ⊞ c₂) w = stepW dt₂ c₂ (stepW dt₁ c₁ w)
+  c_ratio   : α
+  gains     : List α
+  hc0       : 𝟘 ≼ c_ratio
+  hc1       : c_ratio ≼ 𝟙
+  hg0       : ∀ g ∈ gains, 𝟘 ≼ g
+  hG1       : sumList gains ≼ 𝟙
+
+/-- One coupled open-channel tick (`Refill → P1 ChannelStep → ContinuousWorldAdapter.stepW`). -/
+def coupledContinuousStep {W : Type} (adp : ContinuousWorldAdapter W α)
+    (I b w_flow : α) (dt : α) (st : W × α) : W × ChannelStepOut α × α :=
+  let (w, q0) := st
+  let qIn := q0 ⊞ (I ⊠ dt)
+  let dq := sliceQty qIn dt (.finite b)
+  let c := adp.c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ dq)
+  let out := channelStep qIn dt w_flow c adp.gains (.finite b) false
+  let w' := adp.stepW dt c w
+  (w', out, c)
+
+/-- When an arbitrary continuous Target World $W$ evolves via a two-parameter semigroup flow
+$\text{step}_W(\Delta\tau_1 + \Delta\tau_2, c_1 + c_2, w) = \text{step}_W(\Delta\tau_2, c_2, \text{step}_W(\Delta\tau_1, c_1, w))$
+coupled to an open bandwidth-sealed channel with stationary consumption fraction $c_{\text{ratio}} \in [0, 1]$
+and arbitrary normalized match gains, splitting any interval $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$
+yields:
+
+1. Identical final world state ($w_2 = w_T$) and identical final channel buffer ($q_2 = q_T$);
+2. Identical cumulative `FLOW`, consumed measure, per-target `MATCH` vector, and `REST`;
+3. Strict per-substep bandwidth compliance ($\le b \cdot \Delta\tau_i$) and exact open-system conservation. -/
+@[ogmr_spec runtimeAdapter 50 "Coupled Continuous World Semigroup Invariance"]
+theorem theorem_coupled_continuous_system_invariance {W : Type}
+    (adp : ContinuousWorldAdapter W α)
+    (w0 : W) (Q0 I b w_flow dt₁ dt₂ : α)
+    (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 𝟘 ≼ b)
+    (_hw0 : 𝟘 ≼ w_flow) (hw1 : w_flow ≼ 𝟙)
+    (h1 : 𝟘 ≼ dt₁) (h2 : 𝟘 ≼ dt₂) :
+    let r1 := coupledContinuousStep adp I b w_flow dt₁ (w0, Q0)
+    let r2 := coupledContinuousStep adp I b w_flow dt₂ (r1.1, r1.2.1.q_next)
+    let rT := coupledContinuousStep adp I b w_flow (dt₁ ⊞ dt₂) (w0, Q0)
+    (r2.1 = rT.1) ∧
+    (r2.2.1.q_next = rT.2.1.q_next) ∧
+    (r1.2.1.mu_flow ⊞ r2.2.1.mu_flow = rT.2.1.mu_flow) ∧
+    (r1.2.2 ⊞ r2.2.2 = rT.2.2) ∧
+    (List.zipWith (· ⊞ ·) r1.2.1.mu_matches r2.2.1.mu_matches = rT.2.1.mu_matches) ∧
+    (r1.2.1.mu_rest ⊞ r2.2.1.mu_rest = rT.2.1.mu_rest) ∧
+    ((((r1.2.1.mu_flow ⊞ r1.2.2) ⊞ sumList r1.2.1.mu_matches) ⊞ r1.2.1.mu_rest) ≼ b ⊠ dt₁) ∧
+    ((((r2.2.1.mu_flow ⊞ r2.2.2) ⊞ sumList r2.2.1.mu_matches) ⊞ r2.2.1.mu_rest) ≼ b ⊠ dt₂) ∧
+    ((((rT.2.1.mu_flow ⊞ rT.2.2) ⊞ sumList rT.2.1.mu_matches) ⊞ rT.2.1.mu_rest) ⊞ rT.2.1.q_next =
+      Q0 ⊞ (I ⊠ (dt₁ ⊞ dt₂))) := by
+  have hinv := theorem_continuous_adapter_substep_invariance Q0 I b dt₁ dt₂ w_flow adp.c_ratio adp.gains hQ0 hI hb h1 h2
+  dsimp only at hinv
+  rcases hinv with ⟨hflow, hc_sum, hmatch_zip, _hmatch_sum, hrest, hq_eq⟩
+  have h1mw : 𝟘 ≼ 𝟙 ⊟ w_flow := sub_nonneg_of_le hw1
+  have hQ1in0 : 𝟘 ≼ Q0 ⊞ (I ⊠ dt₁) := by
+    have := add_le_add hQ0 (F.mul_nonneg hI h1)
+    rwa [F.zero_add] at this
+  have hdq1_0 : 𝟘 ≼ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b) :=
+    le_fmin hQ1in0 (F.mul_nonneg hb h1)
+  have hc1_0 : 𝟘 ≼ adp.c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)) :=
+    F.mul_nonneg adp.hc0 (F.mul_nonneg h1mw hdq1_0)
+  have hq1_0 : 𝟘 ≼ (Q0 ⊞ (I ⊠ dt₁)) ⊟ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b) :=
+    sub_nonneg_of_le (fmin_le_left (Q0 ⊞ (I ⊠ dt₁)) (b ⊠ dt₁))
+  have hq1_eq : (channelStep (Q0 ⊞ (I ⊠ dt₁)) dt₁ w_flow
+                  (adp.c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)))
+                  adp.gains (.finite b) false).q_next =
+                (Q0 ⊞ (I ⊠ dt₁)) ⊟ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b) := by
+    simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+  have hQ2in0 : 𝟘 ≼ ((Q0 ⊞ (I ⊠ dt₁)) ⊟ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)) ⊞ (I ⊠ dt₂) := by
+    have := add_le_add hq1_0 (F.mul_nonneg hI h2)
+    rwa [F.zero_add] at this
+  have hdq2_0 : 𝟘 ≼ sliceQty (((Q0 ⊞ (I ⊠ dt₁)) ⊟ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)) ⊞ (I ⊠ dt₂)) dt₂ (.finite b) :=
+    le_fmin hQ2in0 (F.mul_nonneg hb h2)
+  have hc2_0 : 𝟘 ≼ adp.c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠
+      sliceQty (((Q0 ⊞ (I ⊠ dt₁)) ⊟ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)) ⊞ (I ⊠ dt₂)) dt₂ (.finite b)) :=
+    F.mul_nonneg adp.hc0 (F.mul_nonneg h1mw hdq2_0)
+  dsimp only [coupledContinuousStep]
+  refine ⟨?_, hq_eq, hflow, hc_sum, hmatch_zip, hrest, ?_, ?_, ?_⟩
+  · rw [← hc_sum]
+    have hstep := adp.stepW_add dt₁ dt₂
+      (adp.c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)))
+      (adp.c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty ((channelStep (Q0 ⊞ (I ⊠ dt₁)) dt₁ w_flow
+        (adp.c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)))
+        adp.gains (.finite b) false).q_next ⊞ (I ⊠ dt₂)) dt₂ (.finite b)))
+      w0 h1 h2 hc1_0 (by rw [hq1_eq]; exact hc2_0)
+    exact hstep.symm
+  · exact (theorem1_open_bandwidth_cap (Q0 ⊞ (I ⊠ dt₁)) dt₁ w_flow _ b adp.gains).2.1
+  · exact (theorem1_open_bandwidth_cap _ dt₂ w_flow _ b adp.gains).2.1
+  · exact theorem1_conservation (Q0 ⊞ (I ⊠ (dt₁ ⊞ dt₂))) (dt₁ ⊞ dt₂) w_flow _ adp.gains (.finite b) false
+
+
+end ContinuousWorldCoupling
 
 end OGMR

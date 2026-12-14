@@ -1,9 +1,15 @@
 import Init.Data.Rat
+import OGMR.Spec.Attr
 
 /-!
-  # OGMR.Field — Linearly Ordered Field Typeclass & Built-in `Rat` Soundness Witness
+  # OGMR.Theory.Field — Linearly Ordered Field & Continuous Exponential Semigroup
 
   Zero external dependencies, zero `sorry`, zero extra axioms.
+  Provides:
+  1. `LinearOrderedField α` with built-in exact `Rat` soundness witness;
+  2. `natCast` and order/algebra lemmas for exact rational and continuous-field reasoning;
+  3. `ExpSemigroup α` axiomatizing the continuous exponential decay semigroup `α(x) = exp(-x)`
+     on `x ≥ 0` together with the exact third-order Taylor / Padé `[0/3]` inequalities.
 -/
 
 namespace OGMR
@@ -52,6 +58,10 @@ def fmax {α : Type} [LinearOrderedField α] (a b : α) : α :=
 def fclamp {α : Type} [LinearOrderedField α] (x lo hi : α) : α :=
   fmin hi (fmax lo x)
 
+def natCast {α : Type} [LinearOrderedField α] : Nat → α
+  | 0 => LinearOrderedField.zero
+  | n + 1 => LinearOrderedField.add (natCast n) LinearOrderedField.one
+
 namespace FieldOps
 scoped notation "𝟘" => LinearOrderedField.zero
 scoped notation "𝟙" => LinearOrderedField.one
@@ -98,6 +108,12 @@ theorem add_left_cancel {a b c : α} (h : c ⊞ a = c ⊞ b) : a = b := by
   have h1 : (⊝c) ⊞ (c ⊞ a) = (⊝c) ⊞ (c ⊞ b) := congrArg (fun x => (⊝c) ⊞ x) h
   rw [← F.add_assoc, ← F.add_assoc, neg_add_cancel, F.zero_add, F.zero_add] at h1
   exact h1
+
+theorem sub_sub_eq_sub_add (x y z : α) : (x ⊟ y) ⊟ z = x ⊟ (y ⊞ z) := by
+  have hadd : ((x ⊟ y) ⊟ z) ⊞ (y ⊞ z) = (x ⊟ (y ⊞ z)) ⊞ (y ⊞ z) := by
+    rw [sub_add_cancel, F.add_comm y z, ← F.add_assoc, sub_add_cancel, sub_add_cancel]
+  rw [F.add_comm _ (y ⊞ z), F.add_comm (x ⊟ (y ⊞ z)) (y ⊞ z)] at hadd
+  exact add_left_cancel hadd
 
 theorem mul_zero (a : α) : a ⊠ 𝟘 = 𝟘 := by
   have h : (a ⊠ 𝟘) ⊞ (a ⊠ 𝟘) = (a ⊠ 𝟘) ⊞ 𝟘 := by
@@ -153,6 +169,15 @@ theorem sub_le_sub_right {a b : α} (c : α) (h : a ≼ b) : (a ⊟ c) ≼ (b �
   rw [F.sub_eq_add_neg, F.sub_eq_add_neg]
   exact add_le_add_right (⊝c) h
 
+theorem sub_le_sub_left {a b : α} (c : α) (h : a ≼ b) : (c ⊟ b) ≼ (c ⊟ a) := by
+  have h1 : 𝟘 ≼ (b ⊟ a) := sub_nonneg_of_le h
+  have h2 := F.add_le_add_left (c ⊟ b) h1
+  rw [add_zero] at h2
+  have heq : (c ⊟ b) ⊞ (b ⊟ a) = c ⊟ a := by
+    rw [F.sub_eq_add_neg c b, F.sub_eq_add_neg b a, F.add_assoc, ← F.add_assoc (⊝b) b,
+        neg_add_cancel, F.zero_add, ← F.sub_eq_add_neg]
+  rwa [heq] at h2
+
 theorem neg_nonneg_of_nonpos {a : α} (h : a ≼ 𝟘) : 𝟘 ≼ (⊝a) := by
   have h1 := sub_nonneg_of_le h
   rw [F.sub_eq_add_neg, F.zero_add] at h1
@@ -176,6 +201,33 @@ theorem zero_le_one : (𝟘 : α) ≼ 𝟙 := by
     exact hsq
 
 theorem zero_lt_one : (𝟘 : α) ≺ 𝟙 := ⟨zero_le_one, F.zero_ne_one⟩
+
+theorem add_pos_of_nonneg_of_pos {a b : α} (ha : 𝟘 ≼ a) (hb : 𝟘 ≺ b) : 𝟘 ≺ (a ⊞ b) := by
+  have hle : 𝟘 ≼ a ⊞ b := by
+    have := add_le_add ha hb.1
+    rwa [F.zero_add] at this
+  refine ⟨hle, ?_⟩
+  intro h0
+  have hb_le0 : b ≼ 𝟘 := by
+    have h1 := add_le_add_right b ha
+    rw [F.zero_add, ← h0] at h1
+    exact h1
+  exact hb.2 (F.le_antisymm hb.1 hb_le0)
+
+theorem add_pos_of_pos_of_nonneg {a b : α} (ha : 𝟘 ≺ a) (hb : 𝟘 ≼ b) : 𝟘 ≺ (a ⊞ b) := by
+  rw [F.add_comm]
+  exact add_pos_of_nonneg_of_pos hb ha
+
+theorem natCast_nonneg (n : Nat) : (𝟘 : α) ≼ natCast n := by
+  induction n with
+  | zero => exact F.le_refl 𝟘
+  | succ k ih =>
+    simp only [natCast]
+    have := add_le_add ih zero_le_one
+    rwa [F.zero_add] at this
+
+theorem natCast_succ_pos (n : Nat) : (𝟘 : α) ≺ natCast (n + 1) :=
+  add_pos_of_nonneg_of_pos (natCast_nonneg n) zero_lt_one
 
 theorem mul_le_mul_of_nonneg_right {a b c : α} (h : a ≼ b) (hc : 𝟘 ≼ c) : (a ⊠ c) ≼ (b ⊠ c) := by
   have hsub : 𝟘 ≼ ((b ⊟ a) ⊠ c) := F.mul_nonneg (sub_nonneg_of_le h) hc
@@ -219,12 +271,46 @@ theorem inv_pos {a : α} (ha : 𝟘 ≺ a) : 𝟘 ≺ LinearOrderedField.inv a :
 theorem div_pos {a b : α} (ha : 𝟘 ≺ a) (hb : 𝟘 ≺ b) : 𝟘 ≺ (a ⊘ b) :=
   mul_pos ha (inv_pos hb)
 
+theorem div_nonneg {a b : α} (ha : 𝟘 ≼ a) (hb : 𝟘 ≺ b) : 𝟘 ≼ (a ⊘ b) :=
+  F.mul_nonneg ha (inv_pos hb).1
+
 theorem le_of_mul_le_mul_right {a b c : α} (h : (a ⊠ c) ≼ (b ⊠ c)) (hc : 𝟘 ≺ c) : a ≼ b := by
   have hc0 : c ≠ 𝟘 := fun he => hc.2 he.symm
   have hinv := inv_pos hc
   have h1 := mul_le_mul_of_nonneg_right h hinv.1
   rw [F.mul_assoc, F.mul_assoc, F.mul_inv_cancel c hc0, mul_one, mul_one] at h1
   exact h1
+
+theorem div_le_div_of_nonneg_right {a b c : α} (h : a ≼ b) (hc : 𝟘 ≺ c) : (a ⊘ c) ≼ (b ⊘ c) :=
+  mul_le_mul_of_nonneg_right h (inv_pos hc).1
+
+theorem div_le_self_of_ge_one {a c : α} (ha : 𝟘 ≼ a) (hc : 𝟙 ≼ c) : (a ⊘ c) ≼ a := by
+  have hcpos : 𝟘 ≺ c := ⟨F.le_trans zero_le_one hc, fun h0 => zero_lt_one.2 (F.le_antisymm zero_le_one (h0 ▸ hc))⟩
+  have hmul : (a ⊘ c) ⊠ c ≼ a ⊠ c := by
+    rw [div_mul_cancel a c (fun h => hcpos.2 h.symm)]
+    have := mul_le_mul_of_nonneg_left hc ha
+    rwa [mul_one] at this
+  exact le_of_mul_le_mul_right hmul hcpos
+
+theorem inv_lt_inv_of_lt {a b : α} (ha : 𝟘 ≺ a) (hab : a ≺ b) :
+    LinearOrderedField.inv b ≺ LinearOrderedField.inv a := by
+  have hb : 𝟘 ≺ b := ⟨F.le_trans ha.1 hab.1, fun h0 => ha.2 (F.le_antisymm ha.1 (h0 ▸ hab.1))⟩
+  have ha0 : a ≠ 𝟘 := fun h => ha.2 h.symm
+  have hb0 : b ≠ 𝟘 := fun h => hb.2 h.symm
+  have hle : LinearOrderedField.inv b ≼ LinearOrderedField.inv a := by
+    have h1 : LinearOrderedField.inv b ⊠ (a ⊠ LinearOrderedField.inv a) ≼
+              LinearOrderedField.inv b ⊠ (b ⊠ LinearOrderedField.inv a) := by
+      apply mul_le_mul_of_nonneg_left _ (inv_pos hb).1
+      exact mul_le_mul_of_nonneg_right hab.1 (inv_pos ha).1
+    rw [F.mul_inv_cancel a ha0, mul_one, ← F.mul_assoc, inv_mul_cancel b hb0, F.one_mul] at h1
+    exact h1
+  refine ⟨hle, ?_⟩
+  intro heq
+  have h1 : b ⊠ LinearOrderedField.inv b = b ⊠ LinearOrderedField.inv a := congrArg (fun x => b ⊠ x) heq
+  rw [F.mul_inv_cancel b hb0] at h1
+  have h2 : a = (b ⊠ LinearOrderedField.inv a) ⊠ a := by rw [← h1, F.one_mul]
+  rw [F.mul_assoc, inv_mul_cancel a ha0, mul_one] at h2
+  exact hab.2 h2
 
 theorem fmin_le_left (a b : α) : fmin a b ≼ a := by
   unfold fmin
@@ -262,6 +348,17 @@ theorem fmin_eq_right {a b : α} (h : b ≼ a) : fmin a b = b := by
 theorem fmin_le_fmin {a₁ a₂ b₁ b₂ : α} (ha : a₁ ≼ a₂) (hb : b₁ ≼ b₂) :
     fmin a₁ b₁ ≼ fmin a₂ b₂ :=
   le_fmin (F.le_trans (fmin_le_left a₁ b₁) ha) (F.le_trans (fmin_le_right a₁ b₁) hb)
+
+theorem fmin_sub_fmin_le {a₁ a₂ b : α} (h : a₁ ≼ a₂) :
+    fmin a₂ b ⊟ fmin a₁ b ≼ a₂ ⊟ a₁ := by
+  cases F.le_total a₁ b with
+  | inl ha1b =>
+    rw [fmin_eq_left ha1b]
+    exact sub_le_sub_right a₁ (fmin_le_left a₂ b)
+  | inr hba1 =>
+    have hba2 : b ≼ a₂ := F.le_trans hba1 h
+    rw [fmin_eq_right hba1, fmin_eq_right hba2, sub_self]
+    exact sub_nonneg_of_le h
 
 theorem le_fmax_left (a b : α) : a ≼ fmax a b := by
   unfold fmax
@@ -321,6 +418,61 @@ theorem sumList_nonneg (xs : List α) (h : ∀ x ∈ xs, 𝟘 ≼ x) : 𝟘 ≼ 
     have hxs : 𝟘 ≼ sumList xs := ih (fun y hy => h y (List.Mem.tail _ hy))
     have := add_le_add hx hxs
     rwa [F.zero_add] at this
+
+/-! ## Continuous Exponential Decay Semigroup (`ExpSemigroup`) -/
+
+/-- Third-order Taylor polynomial of `exp(x)`: `P₃(x) = 1 + x + x²/2 + x³/6`. -/
+def expTaylor3 (x : α) : α :=
+  𝟙 ⊞ x ⊞ ((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6)
+
+/-- Continuous exponential decay semigroup `decay(x) = e^{-x}` over any linearly ordered field
+`α` for $x \ge 0$, capturing the exact analytical properties of exponential decay without requiring
+external real-analysis dependencies:
+
+- Multiplicative semigroup law: $\text{decay}(0) = 1$ and $\text{decay}(x + y) = \text{decay}(x)\,\text{decay}(y)$;
+- Positivity and contraction: $0 < \text{decay}(x) \le 1$;
+- Exact third-order Taylor envelope: $0 \le 1 - \text{decay}(x)\,P_3(x) \le \frac{x^4}{24}$ for all $x \ge 0$,
+  where $P_3(x) = 1 + x + \frac{x^2}{2} + \frac{x^3}{6}$. -/
+@[ogmr_spec theoryLif 10 "Continuous Exponential Decay Semigroup"]
+class ExpSemigroup (α : Type) [F : LinearOrderedField α] where
+  decay                      : α → α
+  decay_zero                 : decay 𝟘 = 𝟙
+  decay_add                  : ∀ x y : α, 𝟘 ≼ x → 𝟘 ≼ y → decay (x ⊞ y) = decay x ⊠ decay y
+  decay_pos                  : ∀ x : α, 𝟘 ≼ x → 𝟘 ≺ decay x
+  decay_le_one               : ∀ x : α, 𝟘 ≼ x → decay x ≼ 𝟙
+  decay_mul_taylor3_le_one   : ∀ x : α, 𝟘 ≼ x → decay x ⊠ expTaylor3 x ≼ 𝟙
+  one_sub_decay_mul_taylor3  : ∀ x : α, 𝟘 ≼ x →
+    𝟙 ⊟ (decay x ⊠ expTaylor3 x) ≼ (((x ⊠ x) ⊠ (x ⊠ x)) ⊘ natCast 24)
+
+theorem expTaylor3_ge_one_add {x : α} (hx : 𝟘 ≼ x) : (𝟙 ⊞ x) ≼ expTaylor3 x := by
+  unfold expTaylor3
+  have h2 : 𝟘 ≼ (x ⊠ x) ⊘ natCast 2 := div_nonneg (F.mul_nonneg hx hx) (natCast_succ_pos 1)
+  have h3 : 𝟘 ≼ ((x ⊠ x) ⊠ x) ⊘ natCast 6 := div_nonneg (F.mul_nonneg (F.mul_nonneg hx hx) hx) (natCast_succ_pos 5)
+  have h12 : 𝟙 ⊞ x ≼ (𝟙 ⊞ x) ⊞ ((x ⊠ x) ⊘ natCast 2) := by
+    have := F.add_le_add_left (𝟙 ⊞ x) h2
+    rwa [add_zero] at this
+  have h123 : (𝟙 ⊞ x) ⊞ ((x ⊠ x) ⊘ natCast 2) ≼ ((𝟙 ⊞ x) ⊞ ((x ⊠ x) ⊘ natCast 2)) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6) := by
+    have := F.add_le_add_left ((𝟙 ⊞ x) ⊞ ((x ⊠ x) ⊘ natCast 2)) h3
+    rwa [add_zero] at this
+  exact F.le_trans h12 h123
+
+theorem expTaylor3_ge_one {x : α} (hx : 𝟘 ≼ x) : (𝟙 : α) ≼ expTaylor3 x := by
+  have h1 : (𝟙 : α) ≼ 𝟙 ⊞ x := by
+    have := F.add_le_add_left (𝟙 : α) hx
+    rwa [add_zero] at this
+  exact F.le_trans h1 (expTaylor3_ge_one_add hx)
+
+theorem expTaylor3_pos {x : α} (hx : 𝟘 ≼ x) : (𝟘 : α) ≺ expTaylor3 x := by
+  have hge := expTaylor3_ge_one hx
+  exact ⟨F.le_trans zero_le_one hge, fun h0 => zero_lt_one.2 (F.le_antisymm zero_le_one (h0 ▸ hge))⟩
+
+theorem decay_antitone [E : ExpSemigroup α] {x y : α} (hx : 𝟘 ≼ x) (hxy : x ≼ y) :
+    E.decay y ≼ E.decay x := by
+  have hd : 𝟘 ≼ y ⊟ x := sub_nonneg_of_le hxy
+  have hy : y = x ⊞ (y ⊟ x) := by rw [F.add_comm, sub_add_cancel]
+  rw [hy, E.decay_add x (y ⊟ x) hx hd]
+  have := mul_le_mul_of_nonneg_left (E.decay_le_one (y ⊟ x) hd) (E.decay_pos x hx).1
+  rwa [mul_one] at this
 
 end FieldLemmas
 

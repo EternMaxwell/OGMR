@@ -187,21 +187,21 @@ def allocatorContract : List (String × String) := [
 
 /-- Scoped callback validity matrix: (key, function, IN, OUT(concept), OUT(NONE), outOfScope). -/
 def scopedContextMatrix : List (String × String × String × String × String × String) := [
-  ("openSetLocus",  "ogmrOpenContextSetLocus",  "Allowed",                    "Allowed",                   "INVALID_STATE", "INVALID_STATE"),
-  ("openClose",     "ogmrOpenContextClose",     "Allowed (closes BY_WORLD)",  "Allowed (skips step -> REST)", "INVALID_STATE", "INVALID_STATE"),
-  ("stepSetLocus",  "ogmrStepContextSetLocus",  "Allowed",                    "Allowed",                   "INVALID_STATE", "INVALID_STATE"),
-  ("stepAddMatch",  "ogmrStepContextAddMatch",  "INVALID_STATE",              "Allowed (gain >= 0 finite)", "INVALID_STATE", "INVALID_STATE"),
-  ("stepClose",     "ogmrStepContextClose",     "Allowed (closes BY_WORLD)",  "Allowed (unseals q_after)", "INVALID_STATE", "INVALID_STATE"),
-  ("locusWrite",    "ogmrLocusSinkWrite",       "N/A (mergeLoci only)",       "N/A (mergeLoci only)",      "N/A (mergeLoci only)", "INVALID_STATE")
+  ("openSetLocus",  "ogmrOpenContextSetLocus",  "Allowed",                      "Allowed",                               "`INVALID_STATE`", "`INVALID_STATE`"),
+  ("openClose",     "ogmrOpenContextClose",     "Allowed (closes `BY_WORLD`)",  "Allowed (skips step → `REST`)",         "`INVALID_STATE`", "`INVALID_STATE`"),
+  ("stepSetLocus",  "ogmrStepContextSetLocus",  "Allowed",                      "Allowed",                               "`INVALID_STATE`", "`INVALID_STATE`"),
+  ("stepAddMatch",  "ogmrStepContextAddMatch",  "`INVALID_STATE`",              "Allowed (`gain >= 0.0` finite)",        "`INVALID_STATE`", "`INVALID_STATE`"),
+  ("stepClose",     "ogmrStepContextClose",     "Allowed (closes `BY_WORLD`)",  "Allowed (unseals $q_{\\text{after}}$)", "`INVALID_STATE`", "`INVALID_STATE`"),
+  ("locusWrite",    "ogmrLocusSinkWrite",       "N/A (`mergeLoci` only)",       "N/A (`mergeLoci` only)",                "N/A (`mergeLoci` only)", "`INVALID_STATE`")
 ]
 
 /-- IEEE-754 sanitization & runtime diagnostic firewall table: (key, source, invalidInput, coreAction, diagCode). -/
 def clampingFirewallTable : List (String × String × String × String × String) := [
-  ("bwClamped",   "openChannel return (`B_eff`)",      "`NaN` or `< 0.0`",                             "Clamped to `0.0` (auto-`IN` closes immediately with `BY_WORLD`)", "OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED"),
-  ("supClamped",  "IN stepChannel return (`supplied`)", "`NaN`, `+-INFINITY`, `< 0.0`, or `> budget`", "Non-finite / `< 0.0` -> `0.0`; `> budget` -> `budget`",            "OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED"),
-  ("consClamped", "OUT(concept) stepChannel return",    "`NaN`, `+-INFINITY`, `< 0.0`, or `> budget`", "Non-finite / `< 0.0` -> `0.0`; `> budget` -> `budget`",            "OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED"),
-  ("matchClamp",  "Cumulative `AddMatch` gains",        "`sum(gain) > 1.0` across a step",             "Proportionally normalized to sum to `1.0` preserving ratios",      "OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED"),
-  ("actLimit",    "Synchronous cascade / wave budget",  "Activations reach `maxActivationsPerStep`",   "Remaining ready tokens/LIF deferred intact to next `ogmrRunStep`", "OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT")
+  ("bwClamped",   "`openChannel` return (`B_eff`)",        "`NaN` or `< 0.0`",                             "Clamped to `0.0` (auto-`IN` closes immediately with `BY_WORLD`)", "OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED"),
+  ("supClamped",  "`IN` `stepChannel` return (`supplied`)", "`NaN`, `+-INFINITY`, `< 0.0`, or `> budget`", "Non-finite / `< 0.0` → `0.0`; `> budget` → `budget`",            "OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED"),
+  ("consClamped", "`OUT(concept)` `stepChannel` return",   "`NaN`, `+-INFINITY`, `< 0.0`, or `> budget`",  "Non-finite / `< 0.0` → `0.0`; `> budget` → `budget`",            "OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED"),
+  ("matchClamp",  "Cumulative `AddMatch` gains",           "`sum(gain) > 1.0` across a step",              "Proportionally normalized to sum to `1.0` preserving ratios",     "OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED"),
+  ("actLimit",    "Synchronous cascade / wave budget",     "Activations reach `maxActivationsPerStep`",    "Remaining ready tokens/LIF deferred intact to next `ogmrRunStep`", "OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT")
 ]
 
 /-! ## 3. Authoritative Enumerations (All 7 `*_FORCE32` 4-Byte Enums) -/

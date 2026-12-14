@@ -1,5 +1,5 @@
-import OGMR.Engine.Step
-import OGMR.SpecAttr
+import OGMR.Runtime.Engine.Step
+import OGMR.Spec.Attr
 
 /-!
   # OGMR.Engine.Theorems — Universal Safety, Conservation & Lifecycle Theorems
@@ -69,7 +69,7 @@ theorem engine_lifecycle_preserves_channelIdInv {nM nC nCV : Nat}
 and `OUT(NONE)` channel. Cancellation executes zero `stepChannel` callbacks and zero downstream
 cascades, allowing paired reversible world modulations to roll back cleanly while preserving exact
 accounting of any frozen held measure. -/
-@[ogmr_spec couplingRuntime 40 "Immediate Cancellation and Reversible Rollback"]
+@[ogmr_spec runtimeLifecycle 60 "Immediate Cancellation and Reversible Rollback"]
 theorem engine_cancelRun_all_closed {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus)
     (vr : VerifiedRun cg W Locus) (hact : vr.run.status = .active) :
@@ -405,7 +405,6 @@ $$\alpha(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}, \qquad \beta(x) =
 For every $x = \gamma\Delta\tau > 0$, both $\alpha(x)$ and $\beta(x)$ lie strictly in $(0, 1)$,
 are strictly decreasing in $x$, and satisfy the L-stability bound $\alpha(x) < \frac{1}{1+x} \to 0$
 as $x \to +\infty$ with zero oscillation or sign-flip rebound. -/
-@[ogmr_spec coreDynamics 40 "Monotone L-Stable Padé [0/3] Decay Kernel"]
 theorem pade03_l_stable {x : Rat} (hx : (0 : Rat) < x) :
     pade03Alpha x < 1 / (1 + x) := by
   have hnotle : ¬ (x ≤ 0) := Rat.not_le.mpr hx
@@ -1086,7 +1085,7 @@ strictly empty (`held = 0`), and the open-system ledger closes with zero residua
 $$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{unhandled}(m) + \text{convOut}(m)$$
 
 for every measure $m$ in the Lexicon. -/
-@[ogmr_spec couplingRuntime 30 "Normal Termination, Dead-State Flush, and Zero Held Measure"]
+@[ogmr_spec runtimeLifecycle 50 "Normal Termination, Dead-State Flush, and Zero Held Measure"]
 theorem engine_stepRunCore_finished_exact_conservation
     {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -1146,11 +1145,10 @@ theorem engine_createRunCore_zero_callbacks {nM nC nCV : Nat} (cg : CoreGraph nM
 /-- Terminal `OUT(NONE)` channels (`conceptId = none`) form an **unrefusable dissipation firewall**:
 regardless of what raw bandwidth, amount, locus update, match reports, or close requests an Adapter
 produces during `openChannel` or `stepChannel` on a terminal sink, the Core ignores them completely
-and routes the full dissipated measure to `ledger.unhandled`. At the C11 API level, calling
-`ogmrOpenContextSetLocus`, `ogmrOpenContextClose`, `ogmrStepContextSetLocus`, `ogmrStepContextAddMatch`,
-`ogmrStepContextClose`, or `ogmrChannelWake` on a terminal `OUT(NONE)` sink returns
-`OGMR_STATUS_INVALID_STATE`. -/
-@[ogmr_spec capiFirewall 40 "Unrefusable Terminal Sink Callback Firewall"]
+and routes the full dissipated measure to `ledger.unhandled`. At the interface level, calling
+`OpenScope.SetLocus`, `OpenScope.Close`, `StepScope.SetLocus`, `StepScope.AddMatch`,
+`StepScope.Close`, or `Channel.Wake` on a terminal `OUT(NONE)` sink returns `INVALID_STATE`. -/
+@[ogmr_spec interfaceFirewall 40 "Unrefusable Terminal Sink Callback Firewall"]
 theorem engine_unhandled_unrefusable_firewall {nM nC : Nat} {W1 W2 Locus : Type}
     (adp1 : Adapter nM nC W1 Locus) (w1 : W1)
     (adp2 : Adapter nM nC W2 Locus) (w2 : W2)
@@ -1180,13 +1178,13 @@ theorem engine_unhandled_unrefusable_firewall {nM nC : Nat} {W1 W2 Locus : Type}
 /-- Runtime entry points enforce strict status discrimination before mutating any state or invoking
 any Adapter callback:
 
-- Passing a negative time increment ($\Delta\tau < 0$, or `NaN` / $\pm\infty$ in C11) to step,
-  or passing a `NULL` / foreign handle to wake, returns `OGMR_STATUS_INVALID_ARGUMENT`.
-- Calling `ogmrRunStep`, `ogmrRunCancel`, or `ogmrChannelWake` on a Run that has already reached
-  `FINISHED` or `CANCELLED` returns `OGMR_STATUS_INVALID_STATE` with zero side effects.
-- Calling `ogmrChannelWake` on an `ACTIVE` Run succeeds if and only if the target handle refers to
-  an open `IN` or `OUT(concept)` channel; otherwise it returns `OGMR_STATUS_INVALID_STATE`. -/
-@[ogmr_spec capiFirewall 20 "Status Validation and Terminal-Run Rejection"]
+- Passing an invalid time increment ($\Delta\tau < 0$ or non-finite scalar) to `Step`,
+  or passing a null / foreign handle to `Wake`, returns `INVALID_ARGUMENT`.
+- Calling `Step`, `Cancel`, or `Wake` on a Run that has already reached
+  `FINISHED` or `CANCELLED` returns `INVALID_STATE` with zero side effects.
+- Calling `Wake` on an `ACTIVE` Run succeeds if and only if the target handle refers to
+  an open `IN` or `OUT(concept)` channel; otherwise it returns `INVALID_STATE`. -/
+@[ogmr_spec interfaceFirewall 20 "Status Validation and Terminal-Run Rejection"]
 theorem engine_status_checks_exact {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -1235,7 +1233,7 @@ def adapterNoConceptStep {nM nC : Nat} {W Locus : Type}
    Core immediately closes that `IN` channel with `BY_WORLD` so a zero-capacity source never leaves
    the Run stranded in `ACTIVE` forever. (Returning $B_{\text{eff}} = +\infty$ without closing keeps
    an entry stream open as a continuous supply.) -/
-@[ogmr_spec couplingRuntime 50 "Immediate Rejection on Open and Zero-Bandwidth Entry Closure"]
+@[ogmr_spec runtimeLifecycle 70 "Immediate Rejection on Open and Zero-Bandwidth Entry Closure"]
 theorem engine_openClose_skips_concept_step {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus)

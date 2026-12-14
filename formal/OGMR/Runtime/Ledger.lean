@@ -1,5 +1,5 @@
-import OGMR.Channel
-import OGMR.SpecAttr
+import OGMR.Theory.Boundary
+import OGMR.Spec.Attr
 
 /-!
   # OGMR.Ledger — Theorem 3: Global Open-System Measure Ledger Conservation
@@ -23,7 +23,7 @@ $$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{held}(m) + \t
 
 This conservation identity holds inductively after every atomic transition (inflow, conversion hop,
 leakage, routing, world settlement, and termination). -/
-@[ogmr_spec couplingRuntime 10 "Open-System Conservation Ledger"]
+@[ogmr_spec runtimeLifecycle 10 "Open-System Conservation Ledger"]
 structure MeasureLedger (α : Type) where
   inflow    : α
   convIn    : α
