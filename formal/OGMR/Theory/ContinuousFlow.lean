@@ -1,5 +1,6 @@
 import OGMR.Theory.Field
 import OGMR.Theory.Boundary
+import OGMR.Theory.Lexicon
 import OGMR.Spec.Attr
 
 /-!
@@ -59,7 +60,7 @@ is a **Continuous Skorokhod Solution** if and only if:
 4. **Work-Conserving Maximality (Complementarity)**: for every feasible cumulative outflow $\Psi$
    with `RateBounded Ψ B` and $\forall t \ge 0,\; \Psi(t) \le Q_0 + A_{\text{in}}(t)$, we have
    $\forall t \ge 0,\; \Psi(t) \le \Phi(t)$. -/
-@[ogmr_spec theoryConduit 20 "Continuous-Time Skorokhod Reflection Law"]
+@[ogmr_def theoryConduit 10 conduit_skorokhod "Continuous-Time Skorokhod Reflection Conduit"]
 structure IsSkorokhodSolution (Q0 : α) (Ain : CumulativeFlux α) (B : Bandwidth α)
     (Q : α → α) (Φ : CumulativeFlux α) : Prop where
   conservation : ∀ {t : α}, 𝟘 ≼ t → Q t ⊞ Φ.val t = Q0 ⊞ Ain.val t
@@ -136,7 +137,7 @@ impulsive), and any capacity $B \in [0, +\infty]$:
 2. **Capacity Monotonicity**: for all $B_1 \le B_2$ in $[0, +\infty]$ (both finite-to-finite and
    finite-to-infinite), increasing capacity never decreases cumulative outflow ($\Phi_1(t) \le \Phi_2(t)$)
    and never increases stored buffer ($Q_2(t) \le Q_1(t)$). -/
-@[ogmr_spec theoryConduit 30 "Uniqueness and Capacity Monotonicity of Continuous Conduits"]
+@[ogmr_prop conduit_skorokhod 10 "Uniqueness and Capacity Monotonicity"]
 theorem continuous_skorokhod_unique_and_monotone (Q0 : α) (Ain : CumulativeFlux α) :
     (∀ (B : Bandwidth α) (Q1 Q2 : α → α) (Φ1 Φ2 : CumulativeFlux α),
       IsSkorokhodSolution Q0 Ain B Q1 Φ1 → IsSkorokhodSolution Q0 Ain B Q2 Φ2 →
@@ -179,7 +180,7 @@ def constSkorokhodOut (Q0 I b : α) (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 
 $$\Phi^*(t) = \min(Q_0 + I t,\; b t), \qquad Q^*(t) = (Q_0 + I t) - \Phi^*(t)$$
 
 is the **unique Continuous Skorokhod Solution** on all $t \ge 0$. -/
-@[ogmr_spec theoryConduit 40 "Closed-Form Continuous Skorokhod Trajectory"]
+@[ogmr_prop conduit_skorokhod 20 "Closed-Form Constant-Inflow Trajectory"]
 theorem continuous_skorokhod_const_inflow_closed_form (Q0 I b : α)
     (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 𝟘 ≼ b) :
     let Ain := constInflowFlux I hI
@@ -256,7 +257,7 @@ and constant inflow rate $I \ge 0$:
 3. **Steady-State Anti-Spam Ceiling**: if $A_0 \le I / \gamma$, then $A_{\text{LIF}}(t) \le I / \gamma$
    for **every** continuous time $t \ge 0$ (so any single source with $I / \gamma < \Theta$ can never
    cross threshold $\Theta$). -/
-@[ogmr_spec theoryLif 20 "Continuous LIF Conservation, Semigroup, and Steady-State Ceiling"]
+@[ogmr_prop lif_semigroup 10 "Continuous LIF Conservation, Semigroup Composition, and Steady-State Ceiling"]
 theorem continuous_lif_properties [E : ExpSemigroup α]
     (gamma I A0 t1 t2 : α) (hgamma : 𝟘 ≺ gamma) (ht1 : 𝟘 ≼ t1) (ht2 : 𝟘 ≼ t2) :
     (contLifState gamma I A0 t1 ⊞ contLifLeak gamma I A0 t1 = A0 ⊞ (I ⊠ t1)) ∧
@@ -420,7 +421,7 @@ $\tau_0 \ge 0$ (with $\gamma > 0$, $I \ge 0$, $A_0 \ge 0$):
 3. **Strict First-Passage Uniqueness**: whenever $A_0 < I / \gamma$, $A_{\text{LIF}}(t)$ is strictly
    increasing in $t \ge 0$, so any two crossing times $\tau_1, \tau_2 \ge 0$ with
    $A_{\text{LIF}}(\tau_1) = \Theta = A_{\text{LIF}}(\tau_2)$ satisfy $\tau_1 = \tau_2$. -/
-@[ogmr_spec theoryLif 30 "Continuous LIF First-Passage Uniqueness, Lower Bound, and Threshold Split"]
+@[ogmr_prop lif_semigroup 20 "First-Passage Uniqueness, Lower Bound, and Exact Threshold Split"]
 theorem continuous_lif_threshold_split [E : ExpSemigroup α]
     (gamma I A0 Theta tau0 delta : α)
     (hcross : contLifState gamma I A0 tau0 = Theta) :
@@ -511,7 +512,7 @@ $$\sum_{m \in M} V(m)\,\Big(\Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}
 
 No network topology, conversion cycle, or world-boundary interaction can create net valued measure
 out of nothing at any continuous instant. -/
-@[ogmr_spec theoryBoundary 50 "Continuous Open-System Global Thermodynamic Law"]
+@[ogmr_unit theoryBoundary 20 boundary_thermo "Continuous Open-System Global Thermodynamic Law"]
 theorem continuous_global_lyapunov_bound {nM : Nat}
     (bal : ContinuousOpenBalance nM α) (V : Fin nM → α)
     (t : α) (ht : 𝟘 ≼ t)
@@ -542,6 +543,114 @@ theorem continuous_global_lyapunov_bound {nM : Nat}
   have hsub := add_le_add_right (⊝sumFin (fun m => V m ⊠ bal.convOut m t)) hle
   rw [F.add_assoc, F.add_assoc, F.add_neg_cancel, add_zero, add_zero] at hsub
   exact hsub
+
+/-- Cumulative continuous conversion-inflow flux for measure `m` across a list of `ConvEdge`s
+    driven by non-negative cumulative edge flows `edgeFlux` (`∑_{e.v = m} e.rate · Φ_e`). -/
+def convEdgesInFlux {nM : Nat} (edges : List (ConvEdge nM α × α)) (m : Fin nM) : α :=
+  sumList (edges.map (fun ef => if ef.1.v = m then ef.1.rate ⊠ ef.2 else 𝟘))
+
+/-- Cumulative continuous conversion-outflow flux for measure `m` across a list of `ConvEdge`s
+    driven by non-negative cumulative edge flows `edgeFlux` (`∑_{e.u = m} (1 - e.loss) · Φ_e`). -/
+def convEdgesOutFlux {nM : Nat} (edges : List (ConvEdge nM α × α)) (m : Fin nM) : α :=
+  sumList (edges.map (fun ef => if ef.1.u = m then (𝟙 ⊟ ef.1.loss) ⊠ ef.2 else 𝟘))
+
+private theorem sumFin_ite_eq {nM : Nat} (k : Fin nM) (v : α) :
+    sumFin (fun m : Fin nM => if k = m then v else 𝟘) = v := by
+  unfold sumFin
+  have hgen : ∀ (l : List (Fin nM)), l.Nodup →
+      sumList (l.map (fun m => if k = m then v else 𝟘)) = if k ∈ l then v else 𝟘 := by
+    intro l; induction l with
+    | nil => intro _; rfl
+    | cons x xs ih =>
+      intro hnd
+      rw [List.nodup_cons] at hnd
+      simp only [List.map_cons, sumList, ih hnd.2]
+      by_cases hkx : k = x
+      · subst hkx
+        have hnot : k ∉ xs := hnd.1
+        simp only [↓reduceIte, hnot, List.mem_cons, true_or, add_zero]
+      · simp only [hkx, ↓reduceIte, F.zero_add, List.mem_cons, false_or]
+  have h := hgen (List.finRange nM) (List.nodup_finRange nM)
+  simpa only [List.mem_finRange, ↓reduceIte] using h
+
+private theorem sumFin_mul_ite {nM : Nat} (V : Fin nM → α) (k : Fin nM) (w : α) :
+    sumFin (fun m : Fin nM => V m ⊠ (if k = m then w else 𝟘)) = V k ⊠ w := by
+  have heq : (fun m : Fin nM => V m ⊠ (if k = m then w else 𝟘)) =
+             (fun m : Fin nM => if k = m then V k ⊠ w else 𝟘) := by
+    funext m; by_cases h : k = m
+    · subst h; simp only [↓reduceIte]
+    · simp only [h, ↓reduceIte, mul_zero]
+  rw [heq]; exact sumFin_ite_eq k (V k ⊠ w)
+
+/-- **Tier 0 Lexicon → ContinuousFlow Direct Coupling**:
+    For ANY no-arbitrage Lexicon valuation `IsValidValuation lexEdges V` (`OGMR.Theory.Lexicon`)
+    and ANY non-negative continuous cumulative conversion edge fluxes `ef ∈ fluxEdges`,
+    total valued conversion inflow is universally bounded by total valued conversion outflow:
+    `∑_m V(m) · convEdgesInFlux(m) ≤ ∑_m V(m) · convEdgesOutFlux(m)`. -/
+theorem continuous_lexicon_conv_dissipative {nM : Nat}
+    (lexEdges : List (ConvEdge nM α)) (V : Fin nM → α)
+    (hval : IsValidValuation lexEdges V)
+    (fluxEdges : List (ConvEdge nM α × α))
+    (hmem : ∀ ef ∈ fluxEdges, ef.1 ∈ lexEdges)
+    (hnn : ∀ ef ∈ fluxEdges, 𝟘 ≼ ef.2) :
+    sumFin (fun m => V m ⊠ convEdgesInFlux fluxEdges m) ≼
+    sumFin (fun m => V m ⊠ convEdgesOutFlux fluxEdges m) := by
+  induction fluxEdges with
+  | nil =>
+    have h0 : ∀ m : Fin nM, V m ⊠ (𝟘 : α) = 𝟘 := fun m => mul_zero (V m)
+    simp only [convEdgesInFlux, convEdgesOutFlux, List.map_nil, sumList, h0]
+    exact F.le_refl _
+  | cons ef rest ih =>
+    have hef_mem : ef.1 ∈ lexEdges := hmem ef (List.Mem.head _)
+    have hef_nn : 𝟘 ≼ ef.2 := hnn ef (List.Mem.head _)
+    have hrest := ih (fun x hx => hmem x (List.Mem.tail _ hx)) (fun x hx => hnn x (List.Mem.tail _ hx))
+    have hstep_in : sumFin (fun m => V m ⊠ convEdgesInFlux (ef :: rest) m) =
+        (V ef.1.v ⊠ (ef.1.rate ⊠ ef.2)) ⊞ sumFin (fun m => V m ⊠ convEdgesInFlux rest m) := by
+      have hfn : (fun m => V m ⊠ convEdgesInFlux (ef :: rest) m) =
+          (fun m => (V m ⊠ (if ef.1.v = m then ef.1.rate ⊠ ef.2 else 𝟘)) ⊞ (V m ⊠ convEdgesInFlux rest m)) := by
+        funext m; simp only [convEdgesInFlux, List.map_cons, sumList, F.mul_add]
+      rw [hfn, sumFin_add, sumFin_mul_ite]
+    have hstep_out : sumFin (fun m => V m ⊠ convEdgesOutFlux (ef :: rest) m) =
+        (V ef.1.u ⊠ ((𝟙 ⊟ ef.1.loss) ⊠ ef.2)) ⊞ sumFin (fun m => V m ⊠ convEdgesOutFlux rest m) := by
+      have hfn : (fun m => V m ⊠ convEdgesOutFlux (ef :: rest) m) =
+          (fun m => (V m ⊠ (if ef.1.u = m then (𝟙 ⊟ ef.1.loss) ⊠ ef.2 else 𝟘)) ⊞ (V m ⊠ convEdgesOutFlux rest m)) := by
+        funext m; simp only [convEdgesOutFlux, List.map_cons, sumList, F.mul_add]
+      rw [hfn, sumFin_add, sumFin_mul_ite]
+    rw [hstep_in, hstep_out]
+    have hval_e : V ef.1.v ⊠ ef.1.rate ≼ V ef.1.u ⊠ (𝟙 ⊟ ef.1.loss) := by
+      have h0 := add_le_add_right (⊝(ef.1.loss ⊠ V ef.1.u)) (hval.2 ef.1 hef_mem)
+      rw [F.add_comm (ef.1.loss ⊠ V ef.1.u) (ef.1.rate ⊠ V ef.1.v),
+          F.add_assoc, F.add_neg_cancel, add_zero, ← F.sub_eq_add_neg,
+          F.mul_comm ef.1.rate (V ef.1.v)] at h0
+      have hrhs : V ef.1.u ⊟ (ef.1.loss ⊠ V ef.1.u) = V ef.1.u ⊠ (𝟙 ⊟ ef.1.loss) := by
+        rw [mul_sub, mul_one, F.mul_comm (V ef.1.u) ef.1.loss]
+      rwa [hrhs] at h0
+    have hedge_le : V ef.1.v ⊠ (ef.1.rate ⊠ ef.2) ≼ V ef.1.u ⊠ ((𝟙 ⊟ ef.1.loss) ⊠ ef.2) := by
+      rw [← F.mul_assoc, ← F.mul_assoc]
+      exact mul_le_mul_of_nonneg_right hval_e hef_nn
+    exact add_le_add hedge_le hrest
+
+/-- Direct Tier-0 instantiation of `continuous_global_lyapunov_bound` from `OGMR.IsValidValuation`:
+    any `ContinuousOpenBalance` whose conversion fluxes arise from non-negative edge fluxes over
+    a no-arbitrage Lexicon (`IsValidValuation lexEdges V`) automatically satisfies the global
+    continuous thermodynamic Lyapunov inequality with ZERO unproved `hconv` axiom. -/
+theorem continuous_lexicon_global_lyapunov_bound {nM : Nat}
+    (lexEdges : List (ConvEdge nM α)) (V : Fin nM → α) (hval : IsValidValuation lexEdges V)
+    (bal : ContinuousOpenBalance nM α) (t : α) (ht : 𝟘 ≼ t)
+    (fluxEdges : List (ConvEdge nM α × α))
+    (hmem : ∀ ef ∈ fluxEdges, ef.1 ∈ lexEdges)
+    (hnn : ∀ ef ∈ fluxEdges, 𝟘 ≼ ef.2)
+    (hin : ∀ m, bal.convIn m t = convEdgesInFlux fluxEdges m)
+    (hout : ∀ m, bal.convOut m t = convEdgesOutFlux fluxEdges m) :
+    sumFin (fun m => V m ⊠ ((bal.absorbed m t ⊞ bal.held m t) ⊞ bal.diss m t)) ≼
+    sumFin (fun m => V m ⊠ bal.inflow m t) := by
+  apply continuous_global_lyapunov_bound bal V t ht
+  have h1 : (fun m => V m ⊠ bal.convIn m t) = (fun m => V m ⊠ convEdgesInFlux fluxEdges m) := by
+    funext m; rw [hin m]
+  have h2 : (fun m => V m ⊠ bal.convOut m t) = (fun m => V m ⊠ convEdgesOutFlux fluxEdges m) := by
+    funext m; rw [hout m]
+  rw [h1, h2]
+  exact continuous_lexicon_conv_dissipative lexEdges V hval fluxEdges hmem hnn
 
 end ContinuousDynamics
 end OGMR.Theory

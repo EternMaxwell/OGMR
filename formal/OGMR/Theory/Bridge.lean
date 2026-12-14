@@ -47,7 +47,7 @@ and time increments $\Delta\tau_1, \Delta\tau_2 \ge 0$:
    equals the **unique Continuous Skorokhod Solution** $(\Phi^*(\Delta\tau), Q^*(\Delta\tau))$ identically;
 2. Subdividing $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$ yields the exact same cumulative outflow
    ($\Delta q_1 + \Delta q_2 = \Delta q_T$) and final buffer ($q_2 = q_T$) as a single step. -/
-@[ogmr_spec theoryBridge 10 "Exact Skorokhod Sampling and Refill-Then-Slice Semigroup"]
+@[ogmr_unit theoryBridge 10 bridge_conduit "Exact Skorokhod Sampling and Non-Constant Inflow Convergence"]
 theorem bridge_skorokhod_refill_then_slice_exact (Q0 I b dt₁ dt₂ : α)
     (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 𝟘 ≼ b) (h1 : 𝟘 ≼ dt₁) (h2 : 𝟘 ≼ dt₂) :
     let Φc    := constSkorokhodOut Q0 I b hQ0 hI hb
@@ -139,7 +139,7 @@ $$0 \;\le\; \Phi_{\text{disc}}(\Delta\tau) - \Phi(\Delta\tau) \;\le\; (I_{\max} 
 In particular, whenever the inflow rate spread on $[0, \Delta\tau]$ shrinks as $I_{\max} - I_{\min} \to 0$,
 the single-step discretization error vanishes faster than $\Delta\tau$ (and for $I_{\min} = I_{\max}$
 reduces to exact zero error). -/
-@[ogmr_spec theoryBridge 20 "Non-Constant Inflow Discretization Convergence Bound"]
+@[ogmr_prop bridge_conduit 10 "Time-Varying Inflow Discretization Bound"]
 theorem bridge_skorokhod_nonconstant_inflow_bound
     (Q0 b dt Imin Imax : α) (Ain : CumulativeFlux α)
     (Q : α → α) (Φ : CumulativeFlux α)
@@ -192,7 +192,7 @@ def lifLeak (gamma I A dt alpha : α) : α :=
 
 /-- Evaluating the discrete LIF update with exact exponential decay factor $\alpha(\Delta\tau) = \text{decay}(\gamma\Delta\tau)$
 reproduces continuous LIF evolution identically across any subdivision $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$. -/
-@[ogmr_spec theoryBridge 30 "Exact Discrete LIF Semigroup Sampling"]
+@[ogmr_unit theoryBridge 20 bridge_lif "Discrete LIF Sampling and Padé [0/3] Fourth-Order Convergence"]
 theorem bridge_lif_exact_semigroup [E : ExpSemigroup α]
     (gamma I A0 dt₁ dt₂ : α) (hgamma : 𝟘 ≺ gamma) (h1 : 𝟘 ≼ dt₁) (h2 : 𝟘 ≼ dt₂) :
     let a1 := E.decay (gamma ⊠ dt₁)
@@ -396,7 +396,7 @@ satisfies:
 3. **Strict L-Stability and Zero Oscillation** (for all $x > 0$):
    $$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
    and $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$. -/
-@[ogmr_spec theoryBridge 40 "Padé [0/3] Fourth-Order Accuracy, LIF State Error Bound, and L-Stability"]
+@[ogmr_prop bridge_lif 10 "Padé [0/3] Fourth-Order Accuracy, LIF Error Bound, and L-Stability"]
 theorem bridge_pade03_fourth_order_and_l_stable [E : ExpSemigroup α] (x : α) (hx : 𝟘 ≼ x) :
     (𝟘 ≼ pade03AlphaField x ⊟ E.decay x) ∧
     (pade03AlphaField x ⊟ E.decay x ≼ (((x ⊠ x) ⊠ (x ⊠ x)) ⊘ natCast 24)) ∧
@@ -471,7 +471,7 @@ satisfies:
 $$0 \;\le\; P - q_{\text{after}} \;\le\; (1 - W_{\text{flow}}) \cdot b \cdot \Delta\tau$$
 
 bounding the extra slice-period contribution inside the closing tick by $O(\Delta\tau)$ as $\Delta\tau \to 0$. -/
-@[ogmr_spec theoryBridge 50 "Collision-Close Discretization Convergence"]
+@[ogmr_unit theoryBridge 30 bridge_collision "Mid-Flight Collision-Close Discretization Convergence"]
 theorem bridge_collision_close_discretization_bound (Q b dt w_flow consumed : α)
     (_hQ : 𝟘 ≼ Q) (_hb : 𝟘 ≼ b) (_hdt : 𝟘 ≼ dt)
     (hw1 : w_flow ≼ 𝟙) (hc0 : 𝟘 ≼ consumed)

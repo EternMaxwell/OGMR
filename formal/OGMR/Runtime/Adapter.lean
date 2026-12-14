@@ -34,11 +34,11 @@ inductive ApiStatus where
   | outOfMemory
   deriving DecidableEq, Repr
 
-/-- First-class opaque boundary channel identity (`none` / null sentinel denotes absence, with no
-independent reference count). Every boundary channel is allocated inside its owning `Run` arena and
-remains memory-valid until `Run.Release`. `GetRun` resolves the owning Run in $O(1)$, and handles
-belonging to distinct concurrent Runs never collide even when local slot indices match. -/
-@[ogmr_spec interfaceModel 10 "First-Class Arena-Owned Channel Handles"]
+/-- First-class opaque boundary channel identity allocated inside its owning `Run` arena
+(`(runId, slotId)`, with `none` denoting absence). Continuous output channels additionally carry a
+stable `StreamKey` `(targetNode, parentChannelId, matchSlot)` so repeated continuous deliveries on the
+same stream reuse an already-open channel instead of churning channel identities across ticks. -/
+@[ogmr_def runtimeAdapter 10 adapter_channel_handle "First-Class Arena-Owned Channel Identity and Stream Persistence"]
 structure ChannelHandle where
   runId  : Nat := 1
   slotId : Nat
@@ -47,6 +47,9 @@ structure ChannelHandle where
 /-- `O(1)` owning-Run projection (`ogmrChannelGetRun` in C11). -/
 def ChannelHandle.getRun (ch : ChannelHandle) : Nat := ch.runId
 
+/-- Handles belonging to distinct concurrent Runs (`c1.getRun ≠ c2.getRun`) never collide even
+when their local per-Run arena `slotId` indices coincide. -/
+@[ogmr_prop adapter_channel_handle 10 "Cross-Run Channel Handle Disjointness"]
 theorem channelHandle_disjoint_across_runs (c1 c2 : ChannelHandle)
     (hrun : c1.getRun ≠ c2.getRun) : c1 ≠ c2 := by
   intro heq
@@ -148,6 +151,9 @@ def maxWeightLocus {Locus : Type} (fallback : Locus) : List (Locus × Rat) → L
     (rest.foldl (fun (best : Locus × Rat) cur =>
       if best.2 < cur.2 then cur else best) (loc0, w0)).1
 
+/-- On any non-empty weighted locus list, `maxWeightLocus` always selects an element belonging to
+the input list whose weight achieves the global maximum across all entries. -/
+@[ogmr_prop adapter_locus 10 "Default Maximum-Weight Locus Maximality"]
 theorem maxWeightLocus_mem_and_max {Locus : Type} (fallback : Locus)
     (p0 : Locus × Rat) (ps : List (Locus × Rat)) :
     ∃ wBest, (maxWeightLocus fallback (p0 :: ps), wBest) ∈ (p0 :: ps) ∧
@@ -193,20 +199,40 @@ theorem maxWeightLocus_mem_and_max {Locus : Type} (fallback : Locus)
   let final := ps.foldl (fun (b : Locus × Rat) cur => if b.2 < cur.2 then cur else b) p0
   exact ⟨final.2, by simpa [final] using hres.1, by simpa [final] using hres.2⟩
 
+/-- Whenever the first entry `(loc0, w0)` attains the maximum weight across all entries
+(`∀ p ∈ ps, p.2 ≤ w0`), `maxWeightLocus` deterministically breaks ties in favor of the first occurrence `loc0`. -/
+@[ogmr_prop adapter_locus 20 "Deterministic First-Occurrence Tie-Break"]
+theorem maxWeightLocus_first_tie_break {Locus : Type} (fallback : Locus)
+    (loc0 : Locus) (w0 : Rat) (ps : List (Locus × Rat))
+    (hmax : ∀ p ∈ ps, p.2 ≤ w0) :
+    maxWeightLocus fallback ((loc0, w0) :: ps) = loc0 := by
+  unfold maxWeightLocus
+  have hfold : ∀ (xs : List (Locus × Rat)), (∀ p ∈ xs, p.2 ≤ w0) →
+      xs.foldl (fun (best : Locus × Rat) cur => if best.2 < cur.2 then cur else best) (loc0, w0) = (loc0, w0) := by
+    intro xs; induction xs with
+    | nil => intro _; rfl
+    | cons cur rest ih =>
+      intro h
+      have hle : cur.2 ≤ w0 := h cur (List.Mem.head _)
+      have hnot : ¬ (w0 < cur.2) := Rat.not_lt.mpr hle
+      simp only [List.foldl_cons, hnot, ↓reduceIte]
+      exact ih (fun p hp => h p (List.Mem.tail _ hp))
+  dsimp only
+  rw [hfold ps hmax]
+
 /-- Conceptual boundary interface coupling the pure OGMR Core to an arbitrary Target World $W$
-and context space `Locus` ($x$). The Core never exposes graph topology, pattern instance IDs,
-or node IDs to the Adapter; every world interaction is determined solely by
-`(direction, measureId, conceptId, params, topologyBandwidth, locus, sourceTag)`.
+and context space `Locus` ($x$). Every world interaction is parameterized strictly by
+`(direction, measureId, conceptId, params, topologyBandwidth, locus, sourceTag)` — independent of
+graph topology, pattern instance IDs, or internal node IDs:
 
 - **Irreversible Transfers**: permanent world effects (e.g., energy expenditure, damage, impulse)
   occur during `stepChannel` proportional to absorbed measure.
 - **Paired Reversible Modulations**: ongoing state effects (e.g., barriers, buffs, fields) apply
-  their modulation on `openChannel` / `stepChannel` and cleanly revert it upon guaranteed `closeChannel`
-  delivery (whether closed by `DEPLETED`, `BY_WORLD`, or `CANCELLED`).
+  their modulation on `openChannel` / `stepChannel` and revert it upon `closeChannel` delivery
+  (`DEPLETED`, `BY_WORLD`, or `CANCELLED`).
 - **Irrefusable Terminal Dissipation**: channels with `conceptId = none` (`OUT(NONE)`) represent
-  unhandled measure returning to the environment (heat, waste, overflow, refunds); the Adapter
-  observes and realizes the effect according to `locus`, but cannot refuse or delay delivery. -/
-@[ogmr_spec runtimeAdapter 20 "Conceptual World-Adapter Boundary and Graph Orthogonality"]
+  unhandled measure returning to the environment (heat, waste, overflow, refunds). -/
+@[ogmr_def runtimeAdapter 20 adapter_boundary "Conceptual World-Adapter Boundary and Graph Orthogonality"]
 structure Adapter (nM nC : Nat) (W Locus : Type) where
   openChannel  : W → ChannelOpenInfo nM nC Locus → W × OpenReply Locus
   stepChannel  : W → ChannelStepInfo nM nC Locus → W × StepReply Locus
@@ -221,16 +247,14 @@ a finite-bandwidth internal pipe, or an active continuous `OUT` channel), the Co
 Adapter's $N$-ary barycenter operator `mergeLoci` with raw positive scalar measure weights
 $\{(x_i, w_i)\}_{i=1}^N$.
 
-Well-behaved Adapters should satisfy two convex-space laws:
+Well-behaved Adapters satisfy two convex-space laws:
 1. **Permutation Symmetry (`SymmetricMergeLoci`)**: the merged locus is invariant under any
    reordering of incoming branches;
 2. **Positive 1-Homogeneity (`ScaleInvariantMergeLoci`)**: scaling all weights by any $\lambda > 0$
    leaves the merged locus unchanged.
 
-When no custom `mergeLoci` callback is provided, the Core uses `maxWeightLocus` (selecting the
-branch with maximum weight, breaking ties deterministically), which is itself provably invariant
-under positive weight scaling. -/
-@[ogmr_spec runtimeAdapter 30 "Convex Context Locus Space and Barycenter Laws"]
+When no custom `mergeLoci` callback is provided, the Core uses `maxWeightLocus`. -/
+@[ogmr_def runtimeAdapter 30 adapter_locus "Convex Context Locus Space and N-ary Barycenter Laws"]
 def SymmetricMergeLoci {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Locus) : Prop :=
   ∀ (w : W) (xs ys : List (Locus × Rat)), List.Perm xs ys → adp.mergeLoci w xs = adp.mergeLoci w ys
 
@@ -241,14 +265,14 @@ def ScaleInvariantMergeLoci {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC 
 
 /-- Concepts that do not bind a specific measure (`measure = none`) may be instantiated on nodes
 carrying arbitrary user-defined measures and units. To preserve physical consistency across unit
-rescalings ($m \mapsto \lambda m$, $\lambda > 0$), any Adapter implementing an unbound concept MUST
-treat it as a **dimensionless / positively 1-homogeneous operator**:
+rescalings ($m \mapsto \lambda m$, $\lambda > 0$), an Adapter implementing an unbound concept obeys
+**positive 1-homogeneity**:
 
 - `openChannel` returns effective bandwidth $0$, $+\infty$, or a multiple of `topologyBandwidth`
-  that scales linearly with $\lambda$;
-- `stepChannel` returns consumption $0$ or a fraction of `budget` that scales linearly with $\lambda$;
+  scaling linearly with $\lambda$;
+- `stepChannel` returns consumption $0$ or a fraction of `budget` scaling linearly with $\lambda$;
 - `matchList` gains and locus/close decisions remain invariant under $\lambda$-scaling. -/
-@[ogmr_spec runtimeAdapter 40 "Dimensional Soundness of Unbound Concepts"]
+@[ogmr_def runtimeAdapter 40 adapter_dimensional "Dimensional Soundness of Unbound Concepts"]
 def DimensionallySoundUnbound {nM nC : Nat} {W Locus : Type}
     (concepts : Fin nC → Option (Fin nM)) (adp : Adapter nM nC W Locus) : Prop :=
   ∀ (c : Fin nC), concepts c = none → ∀ (lam : Rat), (0 : Rat) < lam →
@@ -281,38 +305,8 @@ theorem maxWeightLocus_scale_invariant {Locus : Type} (fallback : Locus)
       | nil => intro _; rfl
       | cons cur rs ih =>
         intro best; simp only [List.map_cons, List.foldl_cons]
-        have hlt_iff : (lam * best.2 < lam * cur.2) ↔ (best.2 < cur.2) := by
-          constructor
-          · intro h
-            by_cases hbc : best.2 < cur.2
-            · exact hbc
-            · have hle : cur.2 ≤ best.2 := Rat.not_lt.mp hbc
-              have hmle : lam * cur.2 ≤ lam * best.2 :=
-                mul_le_mul_of_nonneg_left (α := Rat) hle (Rat.le_of_lt hlam)
-              exact False.elim (Rat.not_lt.mpr hmle h)
-          · intro h
-            have hdiff : (0 : Rat) < cur.2 - best.2 := by
-              have hle : (0 : Rat) ≤ cur.2 - best.2 := sub_nonneg_of_le (α := Rat) (Rat.le_of_lt h)
-              exact Rat.lt_iff_le_and_ne.mpr ⟨hle, fun heq => by
-                have : cur.2 = best.2 := by
-                  have h1 := congrArg (· + best.2) heq.symm
-                  simp only [Rat.zero_add, Rat.sub_eq_add_neg, Rat.add_assoc, Rat.neg_add_cancel, Rat.add_zero] at h1
-                  exact h1
-                exact Rat.ne_of_lt h this.symm⟩
-            have hprod := OGMR.mul_pos (α := Rat) ⟨Rat.le_of_lt hlam, Rat.ne_of_lt hlam⟩ ⟨Rat.le_of_lt hdiff, Rat.ne_of_lt hdiff⟩
-            have hpos : (0 : Rat) < lam * (cur.2 - best.2) := Rat.lt_iff_le_and_ne.mpr hprod
-            have hexp : lam * (cur.2 - best.2) = lam * cur.2 - lam * best.2 := by
-              rw [Rat.sub_eq_add_neg, Rat.mul_add, Rat.mul_neg, ← Rat.sub_eq_add_neg]
-            rw [hexp] at hpos
-            by_cases hm : lam * best.2 < lam * cur.2
-            · exact hm
-            · have hle : lam * cur.2 ≤ lam * best.2 := Rat.not_lt.mp hm
-              have hnonpos : lam * cur.2 - lam * best.2 ≤ 0 := by
-                have h2 : lam * cur.2 + -(lam * best.2) ≤ lam * best.2 + -(lam * best.2) :=
-                  add_le_add (α := Rat) hle (Rat.le_refl (a := -(lam * best.2)))
-                rw [Rat.add_neg_cancel] at h2
-                rwa [Rat.sub_eq_add_neg]
-              exact False.elim (Rat.not_lt.mpr hnonpos hpos)
+        have hlt_iff : (lam * best.2 < lam * cur.2) ↔ (best.2 < cur.2) :=
+          rat_mul_lt_mul_iff_left hlam
         by_cases h : best.2 < cur.2
         · have hm : lam * best.2 < lam * cur.2 := hlt_iff.mpr h
           simp only [h, hm, ↓reduceIte]
@@ -442,7 +436,7 @@ yields:
 1. Identical final world state ($w_2 = w_T$) and identical final channel buffer ($q_2 = q_T$);
 2. Identical cumulative `FLOW`, consumed measure, per-target `MATCH` vector, and `REST`;
 3. Strict per-substep bandwidth compliance ($\le b \cdot \Delta\tau_i$) and exact open-system conservation. -/
-@[ogmr_spec runtimeAdapter 50 "Coupled Continuous World Semigroup Invariance"]
+@[ogmr_prop adapter_boundary 10 "Coupled Continuous World Semigroup Invariance"]
 theorem theorem_coupled_continuous_system_invariance {W : Type}
     (adp : ContinuousWorldAdapter W α)
     (w0 : W) (Q0 I b w_flow dt₁ dt₂ : α)

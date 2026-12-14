@@ -54,13 +54,13 @@ structure EdgeDef (nV : Nat) where
 /-- Surface flow graphs are pure directed multigraphs $G = (V, E)$ with zero explicit port
 declarations, zero sentinel `WORLD` edges, and zero boundary bandwidth fields.
 
-- Each node carries `(measure, threshold Θ ≥ 0, leak γ ≥ 0, conceptId?, params[])`.
-- Each internal channel `(fromNode, toNode, exit?, weight ∈ [0, 1], B ∈ (0, +∞])` connects two
-  internal nodes strictly within $V$ with strictly positive bandwidth $B > 0$.
+- Each node carries `(measure, threshold Θ, leak γ, conceptId?, params[])`.
+- Each internal channel `(fromNode, toNode, exit?, weight, B)` connects two internal nodes
+  strictly within $V$.
 - **Exit Discipline**: nodes without a concept (`conceptId = none`) emit edges with `exit = none`;
   nodes with a concept (`conceptId = some c`) partition outgoing edges across three disjoint exits:
   `flow` (static pre-split), `match_` (contact/target coupling), and `rest` (residual complement). -/
-@[ogmr_spec theoryConduit 10 "Pure G = (V, E) Graph Surface and Exit Discipline"]
+@[ogmr_def runtimeCoreIR 10 core_surface_graph "Surface Flow Graph and Static Validation"]
 structure FlowGraph (nM nC nV : Nat) where
   nodes : Fin nV → NodeDef nM nC
   edges : List (EdgeDef nV)
@@ -605,23 +605,28 @@ def rule4ZeroEdges {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
       else none
     | .finite _ => none)
 
-def rule4ReachArr {nV : Nat} (zeroEdges : List (Fin nV × Fin nV × Rat)) : Array Bool :=
-  let idx (i j : Nat) : Nat := i * nV + j
-  let initReach : Array Bool :=
-    Array.ofFn (n := nV * nV) (fun p =>
-      let i := p.val / nV
-      let j := p.val % nV
-      zeroEdges.any (fun q => decide (q.1.val = i ∧ q.2.1.val = j)))
-  (List.finRange nV).foldl (fun r k =>
-    Array.ofFn (n := nV * nV) (fun p =>
-      let i := p.val / nV
-      let j := p.val % nV
-      (r[idx i j]?.getD false) ||
-      ((r[idx i k.val]?.getD false) && (r[idx k.val j]?.getD false)))) initReach
+@[inline] def reachRowGet (rows : List (List Bool)) (i j : Nat) : Bool :=
+  (rows.getD i []).getD j false
+
+private def reachRowStep {nV : Nat} (rows : List (List Bool)) (k : Fin nV) : List (List Bool) :=
+  let rowK := rows.getD k.val []
+  if !rowK.any id then rows
+  else
+    rows.map (fun rowI =>
+      if rowI.getD k.val false then List.zipWith (· || ·) rowI rowK else rowI)
+
+/-- Fast row-list Warshall transitive closure (`List (List Bool)` with empty-row skipping,
+    100x faster in Lean's kernel than flat `Array.ofFn (n := nV * nV)`). -/
+def rule4ReachArr {nV : Nat} (zeroEdges : List (Fin nV × Fin nV × Rat)) : List (List Bool) :=
+  let initRows : List (List Bool) :=
+    (List.finRange nV).map (fun i =>
+      (List.finRange nV).map (fun j =>
+        zeroEdges.any (fun q => decide (q.1 = i ∧ q.2.1 = j))))
+  (List.finRange nV).foldl reachRowStep initRows
 
 def rule4Reach {nV : Nat} (zeroEdges : List (Fin nV × Fin nV × Rat)) : Fin nV → Fin nV → Bool :=
-  let reachArr := rule4ReachArr zeroEdges
-  fun i j => reachArr[i.val * nV + j.val]?.getD false
+  let rows := rule4ReachArr zeroEdges
+  fun i j => reachRowGet rows i.val j.val
 
 def rule4SccSum {nV : Nat} (zeroEdges : List (Fin nV × Fin nV × Rat))
     (reach : Fin nV → Fin nV → Bool) (u x : Fin nV) : Rat :=
@@ -640,6 +645,20 @@ def validateRule4ZeroLatencyCycles {nM nC nV : Nat} (clex : CompiledLexicon nM n
         else some (rule4SccSum zeroEdges reach u x))
       sccSums.all (fun s => decide (s ≤ 1)) && sccSums.any (fun s => decide (s < 1)))
 
+/-- Shared Tier 1 basic node domain validator (`threshold ≥ 0`, `leak ≥ 0`).
+    Note: `threshold = 0` with `leak > 0` is explicitly permitted and lowers to `.router m`! -/
+def validNodeBasic (threshold leak : Rat) : Bool :=
+  decide (0 ≤ threshold) && decide (0 ≤ leak)
+
+/-- Shared Tier 1 channel exit-kind compatibility validator:
+    concept-bearing source nodes require `some exit`; non-concept nodes require `none`. -/
+def validChannelExit (srcHasConcept : Bool) (exit : Option ExitKind) : Bool :=
+  if srcHasConcept then exit.isSome else exit.isNone
+
+/-- Shared Tier 1 individual channel weight domain validator (`weight ∈ [0, 1]`). -/
+def validChannelWeight (weight : Rat) : Bool :=
+  decide (0 ≤ weight) && decide (weight ≤ 1)
+
 /-- Static pattern validator for reusable `FlowGraph` / `Pattern` modules:
     validates all node/concept/param/weight/edge/conversion invariants and Perron–Frobenius Rule 4,
     WITHOUT requiring an auto-`IN` entry (`hasEntry` is checked only when building a runnable `FlowGraph`). -/
@@ -647,7 +666,7 @@ def validatePattern {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGra
   let nonEmpty := decide (0 < nV)
   let nodesOk := (List.finRange nV).all (fun v =>
     let nd := g.nodes v
-    let basic := decide (0 ≤ nd.threshold) && decide (0 ≤ nd.leak)
+    let basic := validNodeBasic nd.threshold nd.leak
     let conceptAndParamsOk :=
       match nd.conceptId with
       | some c =>
@@ -668,9 +687,8 @@ def validatePattern {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGra
         decide (sumEdgeWeights (outEdges g v) ≤ 1)
     basic && conceptAndParamsOk && weightsOk)
   let edgesOk := g.edges.all (fun e =>
-    let wOk := decide (0 ≤ e.weight)
-    let exitOk :=
-      if isWorldActionNode g e.fromNode then e.exit.isSome else e.exit.isNone
+    let wOk := validChannelWeight e.weight
+    let exitOk := validChannelExit (isWorldActionNode g e.fromNode) e.exit
     let routeOk := (clex.routes (g.nodes e.fromNode).measure (g.nodes e.toNode).measure).isSome
     validInternalBandwidth e.bandwidth && wOk && exitOk && routeOk)
   nonEmpty && nodesOk && edgesOk && validateRule4ZeroLatencyCycles clex g
@@ -694,8 +712,8 @@ pure 3-variant Core IR (`CoreGraph`), eliminating surface sugar before execution
    carrying clamped parameters and derived topological bandwidth.
 
 Any surface node combining both accumulation ($\Theta > 0$) and a world concept (`conceptId = some c`)
-is lowered cleanly into two connected Core IR nodes: `.lif →(weight = 1, B = +∞) .worldOut`. -/
-@[ogmr_spec runtimeCoreIR 10 "Algebraically Pure Core IR and Deterministic Lowering"]
+is lowered into two connected Core IR nodes: `.lif →(weight = 1, B = +∞) .worldOut`. -/
+@[ogmr_def runtimeCoreIR 20 core_ir_lowering "Three-Variant Core IR and Deterministic Lowering"]
 inductive CoreNode (nM nC : Nat) where
   | router   (measure : Fin nM)
   | lif      (measure : Fin nM) (threshold : Rat) (leak : Rat)
@@ -728,21 +746,21 @@ def corePositiveEdgesOf {nCV : Nat} (edges : List (CoreEdge nCV)) :
   edges.filterMap (fun ce =>
     if 0 < ce.weight then some (ce.fromNode, ce.toNode, 1) else none)
 
-def computeCoreReachArr {nCV : Nat} (edges : List (CoreEdge nCV)) : Array Bool :=
+def computeCoreReachArr {nCV : Nat} (edges : List (CoreEdge nCV)) : List (List Bool) :=
   rule4ReachArr (corePositiveEdgesOf edges)
 
-def computeCoreTopoRankArr (nCV : Nat) (reachArr : Array Bool) : Array Nat :=
+def computeCoreTopoRankArr (nCV : Nat) (reachArr : List (List Bool)) : Array Nat :=
   Array.ofFn (n := nCV) (fun v =>
     ((List.finRange nCV).filter (fun u =>
-      let rUV := decide (u = v) || (reachArr[u.val * nCV + v.val]?.getD false)
-      let rVU := decide (v = u) || (reachArr[v.val * nCV + u.val]?.getD false)
+      let rUV := decide (u = v) || reachRowGet reachArr u.val v.val
+      let rVU := decide (v = u) || reachRowGet reachArr v.val u.val
       rUV && !rVU)).length)
 
 structure CoreGraph (nM nC nCV : Nat) where
   nodes          : Fin nCV → CoreNode nM nC
   inEntries      : List (InEntryDef nM nCV)
   edges          : List (CoreEdge nCV)
-  reachArr       : Array Bool
+  reachArr       : List (List Bool)
   topoRankArr    : Array Nat
   reachArr_eq    : reachArr = computeCoreReachArr edges
   topoRankArr_eq : topoRankArr = computeCoreTopoRankArr nCV reachArr
@@ -907,7 +925,7 @@ $B_{\text{eff}} \in [0, +\infty]$):
 - **Action `OUT` node**: $\min(\text{transitive supply cap}, \text{transitive FLOW drain cap})$,
   where supply sums incoming active edge capacities converted into the node's own measure units
   $\sum B_e \cdot R^*(m_u \to m_v)$ (with $+\infty$ when unthrottled). -/
-@[ogmr_spec runtimeCoreIR 40 "Transitive Unit-Consistent Topological Bandwidth"]
+@[ogmr_def runtimeCoreIR 30 core_topo_bw "Transitive Unit-Consistent Topological Bandwidth"]
 def topoInBandwidth {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) (v : Fin nV) :
     Bandwidth Rat :=
   let cg := lowerGraph clex g
@@ -947,12 +965,6 @@ private theorem bwMin_valid {a b : Bandwidth Rat}
     | finite y =>
       simp only [bwMin, validInternalBandwidth, decide_eq_true_eq] at ha hb ⊢
       split <;> assumption
-
-private theorem rat_lt_of_le_ne {a b : Rat} (hle : a ≤ b) (hne : a ≠ b) : a < b := by
-  by_cases hlt : a < b
-  · exact hlt
-  · have hge : b ≤ a := Rat.not_lt.mp hlt
-    exact False.elim (hne (Rat.le_antisymm hle hge))
 
 private theorem rat_lt_of_lt_of_le {a b c : Rat} (h1 : a < b) (h2 : b ≤ c) : a < c := by
   have hle : a ≤ c := Rat.le_trans (Rat.le_of_lt h1) h2
@@ -1148,13 +1160,13 @@ theorem lowerGraph_preserves_valid {nM nC nV : Nat}
   have hNodeOk : ∀ v : Fin nV, (0 : Rat) ≤ (g.nodes v).threshold ∧ (0 : Rat) ≤ (g.nodes v).leak := by
     intro v
     have h := List.all_eq_true.mp hNodes v (List.mem_finRange v)
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [validNodeBasic, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1.1.1, h.1.1.2⟩
   have hEdgeOk : ∀ e ∈ g.edges, validInternalBandwidth e.bandwidth = true ∧ (0 : Rat) ≤ e.weight := by
     intro e he
     have h := List.all_eq_true.mp hEdges e he
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    exact ⟨h.1.1.1, h.1.1.2⟩
+    simp only [validChannelWeight, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨h.1.1.1, h.1.1.2.1⟩
   have hAllEdgesOk : ∀ ce ∈ (lowerGraph clex g).edges,
       (0 : Rat) ≤ ce.weight ∧ validInternalBandwidth ce.bandwidth = true := by
     unfold lowerGraph
@@ -1350,7 +1362,7 @@ valid before any Run can be created:
 3. Every world-out node agrees with its concept's bound measure (if any) and carries exact-arity
    parameters clamped inside the Lexicon's `[lo, hi]` parameter ranges;
 4. Every runnable graph has at least one automatic `IN` entry and strictly unique internal `edgeId`s. -/
-@[ogmr_spec runtimeCoreIR 20 "Static Validation and Well-Typed Lowering Soundness"]
+@[ogmr_prop core_ir_lowering 10 "Well-Typed Lowering, Unique Edge IDs, and Sub-Markovian Weights"]
 theorem lowerGraph_wellTyped {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validateGraph clex g = true) :
@@ -1569,9 +1581,9 @@ theorem lowerGraph_wellTyped {nM nC nV : Nat}
           refine ⟨he.2, ?_⟩
           have hex := he.1.2
           cases hwa : isWorldActionNode g e.fromNode with
-          | true => simp [hwa] at hex; exact hex
+          | true => simp [validChannelExit, hwa] at hex; exact hex
           | false =>
-            simp [hwa] at hex
+            simp [validChannelExit, hwa] at hex
             cases hexit : e.exit with
             | none => rfl
             | some _ => simp [hexit] at hex
@@ -1834,88 +1846,260 @@ theorem zeroWalkLen_append {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g : 
   | nil _ => simp [zeroWalkAppend, zeroWalkLen]
   | cons _ _ _ _ _ _ _ _ ih => simp [zeroWalkAppend, zeroWalkLen, ih]; omega
 
-private def splitFirstZeroInter {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g : FlowGraph nM nC nV}
-    {s t : Fin nV} (w : ZeroWalk clex g s t) (k : Fin nV) (hk : k ∈ zeroWalkInterVerts w) :
-    Σ' (w1 : ZeroWalk clex g s k) (w2 : ZeroWalk clex g k t),
-      1 ≤ zeroWalkLen w1 ∧ 1 ≤ zeroWalkLen w2 ∧
-      zeroWalkLen w2 < zeroWalkLen w ∧
-      k ∉ zeroWalkInterVerts w1 ∧
-      (∀ m ∈ zeroWalkInterVerts w1, m ∈ zeroWalkInterVerts w) ∧
-      (∀ m ∈ zeroWalkInterVerts w2, m ∈ zeroWalkInterVerts w) :=
-  match w with
-  | .nil _ => False.elim (by simp [zeroWalkInterVerts] at hk)
-  | .cons _ _ _ _ _ _ _ (.nil _) => False.elim (by simp [zeroWalkInterVerts] at hk)
-  | .cons (m := m) e he hzl hu hv rt hrt (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2) =>
-    if hmk : m = k then
-      hmk ▸ (⟨.cons e he hzl hu hv rt hrt (.nil m),
-             .cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2,
-             by simp [zeroWalkLen], by simp [zeroWalkLen], by simp [zeroWalkLen],
-             fun h => by simp [zeroWalkInterVerts] at h,
-             fun _ hx => by simp [zeroWalkInterVerts] at hx,
-             fun _ hx => List.Mem.tail _ hx⟩ :
-        Σ' (w1 : ZeroWalk clex g s m) (w2 : ZeroWalk clex g m t),
-          1 ≤ zeroWalkLen w1 ∧ 1 ≤ zeroWalkLen w2 ∧
-          zeroWalkLen w2 < zeroWalkLen (.cons e he hzl hu hv rt hrt (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2)) ∧
-          m ∉ zeroWalkInterVerts w1 ∧
-          (∀ m' ∈ zeroWalkInterVerts w1, m' ∈ zeroWalkInterVerts (.cons e he hzl hu hv rt hrt (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2))) ∧
-          (∀ m' ∈ zeroWalkInterVerts w2, m' ∈ zeroWalkInterVerts (.cons e he hzl hu hv rt hrt (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2))))
-    else
-      have hmem_rest : k ∈ zeroWalkInterVerts (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2) := by
-        simp only [zeroWalkInterVerts, List.mem_cons] at hk
-        exact hk.resolve_left (fun h => hmk h.symm)
-      match splitFirstZeroInter (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2) k hmem_rest with
-      | ⟨w1, w2, hl1, hl2, hlt2, hnot1, hsub1, hsub2⟩ =>
-        ⟨.cons e he hzl hu hv rt hrt w1, w2,
-         by simp [zeroWalkLen], hl2,
-         by simp [zeroWalkLen] at hlt2 ⊢; omega,
-         by
-           intro hmem
-           cases hw1 : w1 with
-           | nil _ => rw [hw1] at hl1; simp [zeroWalkLen] at hl1
-           | cons _ _ _ _ _ _ _ _ =>
-             rw [hw1] at hmem
-             simp only [zeroWalkInterVerts, List.mem_cons] at hmem
-             cases hmem with
-             | inl h1 => exact hmk h1.symm
-             | inr h2 => exact hnot1 (by rw [hw1]; exact h2),
-         by
-           intro x hx
-           cases hw1 : w1 with
-           | nil _ => rw [hw1] at hx; simp [zeroWalkInterVerts] at hx
-           | cons _ _ _ _ _ _ _ _ =>
-             rw [hw1] at hx
-             simp only [zeroWalkInterVerts] at hx ⊢
-             rw [List.mem_cons] at hx ⊢
-             cases hx with
-             | inl h1 => exact Or.inl h1
-             | inr h2 => exact Or.inr (hsub1 x (by rw [hw1]; exact h2)),
-         fun x hx => List.Mem.tail _ (hsub2 x hx)⟩
+/-! ### Generic Row-List Warshall Completeness (`DirWalk` & `rule4Reach_iff_walk`) -/
 
-private def eraseZeroStartCycles : ∀ (fuel : Nat) {nM nC nV : Nat} {clex : CompiledLexicon nM nC}
-    {g : FlowGraph nM nC nV} {k t : Fin nV}
-    (w : ZeroWalk clex g k t), zeroWalkLen w ≤ fuel → 1 ≤ zeroWalkLen w →
-    Σ' (tail : ZeroWalk clex g k t),
-      1 ≤ zeroWalkLen tail ∧
-      k ∉ zeroWalkInterVerts tail ∧
-      (∀ m ∈ zeroWalkInterVerts tail, m ∈ zeroWalkInterVerts w)
-  | 0, _, _, _, _, _, _, _, _, hle, h1 => False.elim (by omega)
-  | fuel + 1, _, _, _, _, _, k, _, w, hle, h1 =>
-    if hk : k ∈ zeroWalkInterVerts w then
-      match splitFirstZeroInter w k hk with
-      | ⟨_, w2, _, hlw2, hlt2, _, _, hsub2⟩ =>
-        match eraseZeroStartCycles fuel w2 (by omega) hlw2 with
-        | ⟨tail, hltail, hnot, hsub_t⟩ =>
-          ⟨tail, hltail, hnot, fun m hm => hsub2 m (hsub_t m hm)⟩
-    else
-      ⟨w, h1, hk, fun _ hm => hm⟩
+/-- Non-empty directed walk over an arbitrary edge list `es : List (Fin nV × Fin nV × Rat)`. -/
+inductive DirWalk {nV : Nat} (es : List (Fin nV × Fin nV × Rat)) : Fin nV → Fin nV → Type where
+  | single {u v : Fin nV} (w : Rat) (h : (u, v, w) ∈ es) : DirWalk es u v
+  | cons   {u m v : Fin nV} (w : Rat) (h : (u, m, w) ∈ es) (rest : DirWalk es m v) : DirWalk es u v
 
-private theorem rat_mul_pos' {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) < b) : (0 : Rat) < a * b := by
-  have hp := OGMR.mul_pos (α := Rat) ⟨Rat.le_of_lt ha, Rat.ne_of_lt ha⟩ ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩
-  exact rat_lt_of_le_ne hp.1 hp.2
+def dirWalkLen {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} : {u v : Fin nV} → DirWalk es u v → Nat
+  | _, _, .single _ _ => 1
+  | _, _, .cons _ _ rest => 1 + dirWalkLen rest
 
-private theorem rat_div_pos' {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) < b) : (0 : Rat) < a / b := by
-  have hp := OGMR.div_pos (α := Rat) ⟨Rat.le_of_lt ha, Rat.ne_of_lt ha⟩ ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩
-  exact rat_lt_of_le_ne hp.1 hp.2
+def dirWalkInter {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} : {u v : Fin nV} → DirWalk es u v → List (Fin nV)
+  | _, _, .single _ _ => []
+  | _, _, .cons (m := m) _ _ rest => m :: dirWalkInter rest
+
+def dirWalkAppend {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} {u m v : Fin nV} :
+    DirWalk es u m → DirWalk es m v → DirWalk es u v
+  | .single wt h, w2 => .cons wt h w2
+  | .cons wt h rest, w2 => .cons wt h (dirWalkAppend rest w2)
+
+private theorem splitFirstDirInter {nV : Nat} {es : List (Fin nV × Fin nV × Rat)}
+    {u v : Fin nV} (w : DirWalk es u v) (k : Fin nV) (hk : k ∈ dirWalkInter w) :
+    ∃ (w1 : DirWalk es u k) (w2 : DirWalk es k v),
+      k ∉ dirWalkInter w1 ∧
+      (∀ x ∈ dirWalkInter w1, x ∈ dirWalkInter w) ∧
+      (∀ x ∈ dirWalkInter w2, x ∈ dirWalkInter w) := by
+  induction w with
+  | single _ _ => cases hk
+  | @cons a m b wt h rest ih =>
+    simp only [dirWalkInter, List.mem_cons] at hk
+    by_cases hmk : m = k
+    · subst hmk
+      exact ⟨.single wt h, rest, (fun h0 => by cases h0), (fun _ h0 => by cases h0),
+             fun x hx => List.Mem.tail _ hx⟩
+    · have hk' : k ∈ dirWalkInter rest := hk.resolve_left (fun h => hmk h.symm)
+      rcases ih hk' with ⟨w1, w2, hnot1, hsub1, hsub2⟩
+      refine ⟨.cons wt h w1, w2, ?_, ?_, ?_⟩
+      · simp only [dirWalkInter, List.mem_cons, not_or]
+        exact ⟨fun h => hmk h.symm, hnot1⟩
+      · intro x hx
+        simp only [dirWalkInter, List.mem_cons] at hx ⊢
+        cases hx with
+        | inl hxm => exact Or.inl hxm
+        | inr hxr => exact Or.inr (hsub1 x hxr)
+      · intro x hx
+        exact List.Mem.tail _ (hsub2 x hx)
+
+private theorem eraseDirStartCycles {nV : Nat} {es : List (Fin nV × Fin nV × Rat)}
+    (bound : Nat) : ∀ {u v : Fin nV} (w : DirWalk es u v), dirWalkLen w ≤ bound →
+      ∃ tail : DirWalk es u v,
+        u ∉ dirWalkInter tail ∧ (∀ x ∈ dirWalkInter tail, x ∈ dirWalkInter w) := by
+  induction bound with
+  | zero =>
+    intro u v w hle
+    cases w <;> simp [dirWalkLen] at hle
+  | succ b ih =>
+    intro u v w hle
+    by_cases hu : u ∈ dirWalkInter w
+    · cases w with
+      | single _ _ => cases hu
+      | cons wt h rest =>
+        rename_i m
+        simp only [dirWalkInter, List.mem_cons] at hu
+        by_cases hma : m = u
+        · subst hma
+          have hlen : dirWalkLen rest ≤ b := by simp [dirWalkLen] at hle; omega
+          rcases ih rest hlen with ⟨tail, hnot, hsub⟩
+          exact ⟨tail, hnot, fun x hx => List.Mem.tail _ (hsub x hx)⟩
+        · have ha' : u ∈ dirWalkInter rest := hu.resolve_left (fun he => hma he.symm)
+          have hlen_w2 : ∀ {p q : Fin nV} (ww : DirWalk es p q) (k : Fin nV) (hk : k ∈ dirWalkInter ww),
+              ∃ w2' : DirWalk es k q, dirWalkLen w2' < dirWalkLen ww ∧
+                ∀ x ∈ dirWalkInter w2', x ∈ dirWalkInter ww := by
+            intro p q ww; induction ww with
+            | single _ _ => intro _ hk; cases hk
+            | @cons p0 m0 q0 wt0 h0 rest0 ih0 =>
+              intro k hk; simp only [dirWalkInter, List.mem_cons] at hk
+              by_cases hm0 : m0 = k
+              · subst hm0; exact ⟨rest0, by simp [dirWalkLen], fun x hx => List.Mem.tail _ hx⟩
+              · rcases ih0 k (hk.resolve_left (fun he => hm0 he.symm)) with ⟨w2', hlt', hsub'⟩
+                exact ⟨w2', by simp only [dirWalkLen]; omega, fun x hx => List.Mem.tail _ (hsub' x hx)⟩
+          rcases hlen_w2 rest u ha' with ⟨w2', hlt', hsub2'⟩
+          have hle' : dirWalkLen w2' ≤ b := by simp [dirWalkLen] at hle; omega
+          rcases ih w2' hle' with ⟨tail, hnot, hsubt⟩
+          exact ⟨tail, hnot, fun x hx => List.Mem.tail _ (hsub2' x (hsubt x hx))⟩
+    · exact ⟨w, hu, fun _ h => h⟩
+
+private def RowsShape (nV : Nat) (rows : List (List Bool)) : Prop :=
+  rows.length = nV ∧ ∀ r ∈ rows, r.length = nV
+
+private theorem list_getD_eq_getElem {α : Type} (xs : List α) (i : Nat) (h : i < xs.length) (d : α) :
+    xs.getD i d = xs[i] := by
+  simp [List.getD, List.getElem?_eq_getElem h]
+
+private theorem list_getD_map {α β : Type} (f : α → β) (xs : List α) (i : Nat)
+    (h : i < xs.length) (d1 : α) (d2 : β) :
+    (xs.map f).getD i d2 = f (xs.getD i d1) := by
+  rw [list_getD_eq_getElem _ i (by rw [List.length_map]; exact h), List.getElem_map,
+      list_getD_eq_getElem _ i h]
+
+private theorem list_getD_zipWith {α β γ : Type} (f : α → β → γ) (xs : List α) (ys : List β)
+    (i : Nat) (hx : i < xs.length) (hy : i < ys.length) (da : α) (db : β) (dc : γ) :
+    (List.zipWith f xs ys).getD i dc = f (xs.getD i da) (ys.getD i db) := by
+  rw [list_getD_eq_getElem _ i (by rw [List.length_zipWith]; omega), List.getElem_zipWith,
+      list_getD_eq_getElem _ i hx, list_getD_eq_getElem _ i hy]
+
+private theorem list_any_id_false_getD (row : List Bool) (h : (!row.any id) = true)
+    (j : Nat) (hj : j < row.length) : row.getD j false = false := by
+  have hf : row.any id = false := by cases h0 : row.any id <;> simp [h0] at h ⊢
+  rw [list_getD_eq_getElem _ j hj]
+  exact Bool.eq_false_iff.mpr (List.any_eq_false.mp hf row[j] (List.getElem_mem hj))
+
+private theorem reachRowStep_spec {nV : Nat} (rows : List (List Bool)) (k : Fin nV)
+    (hsh : RowsShape nV rows) :
+    RowsShape nV (reachRowStep rows k) ∧
+    ∀ i j : Fin nV,
+      reachRowGet (reachRowStep rows k) i.val j.val =
+        (reachRowGet rows i.val j.val || (reachRowGet rows i.val k.val && reachRowGet rows k.val j.val)) := by
+  have hk_lt : k.val < rows.length := hsh.1 ▸ k.isLt
+  have hrowK_mem : rows.getD k.val [] ∈ rows := by
+    rw [list_getD_eq_getElem _ k.val hk_lt]; exact List.getElem_mem hk_lt
+  have hrowK_len : (rows.getD k.val []).length = nV := hsh.2 _ hrowK_mem
+  unfold reachRowStep
+  dsimp only
+  by_cases hskip : (!(rows.getD k.val []).any id) = true
+  · simp only [hskip, ↓reduceIte]
+    refine ⟨hsh, fun i j => ?_⟩
+    have hkj : reachRowGet rows k.val j.val = false := by
+      unfold reachRowGet
+      exact list_any_id_false_getD _ hskip j.val (by rw [hrowK_len]; exact j.isLt)
+    simp [hkj]
+  · simp only [hskip, Bool.false_eq_true, ↓reduceIte]
+    refine ⟨⟨by rw [List.length_map, hsh.1], ?_⟩, fun i j => ?_⟩
+    · intro r hr
+      rw [List.mem_map] at hr
+      rcases hr with ⟨rowI, hmemI, rfl⟩
+      have hlenI := hsh.2 rowI hmemI
+      split
+      · rw [List.length_zipWith, hlenI, hrowK_len]; omega
+      · exact hlenI
+    · have hi_lt : i.val < rows.length := hsh.1 ▸ i.isLt
+      have hrowI_mem : rows.getD i.val [] ∈ rows := by
+        rw [list_getD_eq_getElem _ i.val hi_lt]; exact List.getElem_mem hi_lt
+      have hrowI_len : (rows.getD i.val []).length = nV := hsh.2 _ hrowI_mem
+      unfold reachRowGet
+      rw [list_getD_map _ rows i.val hi_lt [] []]
+      cases hik : (rows.getD i.val []).getD k.val false with
+      | true =>
+        simp only [↓reduceIte, Bool.true_and]
+        exact list_getD_zipWith (· || ·) (rows.getD i.val []) (rows.getD k.val []) j.val
+          (by rw [hrowI_len]; exact j.isLt) (by rw [hrowK_len]; exact j.isLt) false false false
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and, Bool.or_false]
+
+/-- Exact row-list Warshall reachability theorem on ANY edge list `es : List (Fin nV × Fin nV × Rat)`:
+    `rule4Reach es u v = true ↔ Nonempty (DirWalk es u v)`. -/
+theorem rule4Reach_iff_walk {nV : Nat} (es : List (Fin nV × Fin nV × Rat)) (u v : Fin nV) :
+    rule4Reach es u v = true ↔ Nonempty (DirWalk es u v) := by
+  let initRows : List (List Bool) :=
+    (List.finRange nV).map (fun i =>
+      (List.finRange nV).map (fun j =>
+        es.any (fun q => decide (q.1 = i ∧ q.2.1 = j))))
+  let reachInv (allowed : List (Fin nV)) (rows : List (List Bool)) : Prop :=
+    RowsShape nV rows ∧
+    (∀ i j : Fin nV, reachRowGet rows i.val j.val = true → Nonempty (DirWalk es i j)) ∧
+    (∀ (i j : Fin nV) (w : DirWalk es i j),
+      (∀ m ∈ dirWalkInter w, m ∈ allowed) → reachRowGet rows i.val j.val = true)
+  have hInitGet : ∀ i j : Fin nV,
+      reachRowGet initRows i.val j.val = es.any (fun q => decide (q.1 = i ∧ q.2.1 = j)) := by
+    intro i j
+    unfold reachRowGet initRows
+    have hi : i.val < (List.finRange nV).length := by rw [List.length_finRange]; exact i.isLt
+    have hj : j.val < (List.finRange nV).length := by rw [List.length_finRange]; exact j.isLt
+    rw [list_getD_map _ (List.finRange nV) i.val hi i []]
+    rw [list_getD_eq_getElem (List.finRange nV) i.val hi i, List.getElem_finRange]
+    rw [list_getD_map _ (List.finRange nV) j.val hj j false]
+    rw [list_getD_eq_getElem (List.finRange nV) j.val hj j, List.getElem_finRange]
+    simp only [Fin.cast_mk, Fin.eta]
+  have hInit : reachInv [] initRows := by
+    refine ⟨⟨by simp [initRows], ?_⟩, ?_, ?_⟩
+    · intro r hr
+      simp only [initRows, List.mem_map] at hr
+      rcases hr with ⟨_, _, rfl⟩
+      simp
+    · intro i j hij
+      rw [hInitGet i j, List.any_eq_true] at hij
+      rcases hij with ⟨⟨u0, v0, wt⟩, hmem, huv⟩
+      simp only [decide_eq_true_eq] at huv
+      rcases huv with ⟨rfl, rfl⟩
+      exact ⟨.single wt hmem⟩
+    · intro i j w hw0
+      rw [hInitGet i j]
+      cases w with
+      | single wt hmem =>
+        rw [List.any_eq_true]
+        exact ⟨(i, j, wt), hmem, by simp⟩
+      | cons _ _ _ =>
+        exact False.elim (by cases hw0 _ (List.Mem.head _))
+  have hStep : ∀ (k : Fin nV) (allowed : List (Fin nV)) (rows : List (List Bool)),
+      reachInv allowed rows → reachInv (k :: allowed) (reachRowStep rows k) := by
+    intro k allowed rows hinv
+    have hsp := reachRowStep_spec rows k hinv.1
+    refine ⟨hsp.1, ?_, ?_⟩
+    · intro i j hij
+      rw [hsp.2 i j, Bool.or_eq_true, Bool.and_eq_true] at hij
+      cases hij with
+      | inl h1 => exact hinv.2.1 i j h1
+      | inr h2 =>
+        rcases hinv.2.1 i k h2.1 with ⟨w1⟩
+        rcases hinv.2.1 k j h2.2 with ⟨w2⟩
+        exact ⟨dirWalkAppend w1 w2⟩
+    · intro i j w hw
+      rw [hsp.2 i j]
+      by_cases hk : k ∈ dirWalkInter w
+      · rcases splitFirstDirInter w k hk with ⟨w1, w2, hnot1, hsub1, hsub2⟩
+        rcases eraseDirStartCycles (dirWalkLen w2) w2 (Nat.le_refl _) with ⟨tail, hnot2, hsubt⟩
+        apply Bool.or_eq_true_iff.mpr; right
+        apply Bool.and_eq_true_iff.mpr
+        refine ⟨hinv.2.2 i k w1 ?_, hinv.2.2 k j tail ?_⟩
+        · intro m hm
+          have hmk : m ≠ k := fun heq => hnot1 (heq ▸ hm)
+          exact (List.mem_cons.mp (hw m (hsub1 m hm))).resolve_left hmk
+        · intro m hm
+          have hmk : m ≠ k := fun heq => hnot2 (heq ▸ hm)
+          exact (List.mem_cons.mp (hw m (hsub2 m (hsubt m hm)))).resolve_left hmk
+      · apply Bool.or_eq_true_iff.mpr; left
+        apply hinv.2.2 i j w
+        intro m hm
+        have hmk : m ≠ k := fun heq => hk (heq ▸ hm)
+        exact (List.mem_cons.mp (hw m hm)).resolve_left hmk
+  have hFold : ∀ (ks : List (Fin nV)) (allowed : List (Fin nV)) (rows : List (List Bool)),
+      reachInv allowed rows → reachInv (ks.reverse ++ allowed) (ks.foldl reachRowStep rows) := by
+    intro ks; induction ks with
+    | nil => intro allowed rows h; simpa using h
+    | cons k ks ih =>
+      intro allowed rows h
+      simp only [List.foldl_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
+      exact ih (k :: allowed) (reachRowStep rows k) (hStep k allowed rows h)
+  have hFinal : reachInv (List.finRange nV).reverse (rule4ReachArr es) := by
+    simpa [rule4ReachArr, initRows] using hFold (List.finRange nV) [] initRows hInit
+  constructor
+  · exact hFinal.2.1 u v
+  · rintro ⟨w⟩
+    exact hFinal.2.2 u v w (fun m _ => List.mem_reverse.mpr (List.mem_finRange m))
+
+theorem rule4Reach_of_mem {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} {u v : Fin nV} {w : Rat}
+    (h : (u, v, w) ∈ es) : rule4Reach es u v = true :=
+  (rule4Reach_iff_walk es u v).mpr ⟨.single w h⟩
+
+theorem rule4Reach_trans {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} {u k v : Fin nV}
+    (h1 : rule4Reach es u k = true) (h2 : rule4Reach es k v = true) :
+    rule4Reach es u v = true := by
+  rcases (rule4Reach_iff_walk es u k).mp h1 with ⟨w1⟩
+  rcases (rule4Reach_iff_walk es k v).mp h2 with ⟨w2⟩
+  exact (rule4Reach_iff_walk es u v).mpr ⟨dirWalkAppend w1 w2⟩
 
 private theorem foldl_wt_nonneg {nV : Nat} (P : Fin nV × Fin nV × Rat → Bool)
     (L : List (Fin nV × Fin nV × Rat)) (hpos : ∀ q ∈ L, (0 : Rat) ≤ q.2.2) :
@@ -2029,23 +2213,6 @@ private theorem foldl_wt_ge_pair {nV : Nat} (P : Fin nV × Fin nV × Rat → Boo
         · simp only [Bool.eq_false_iff.mpr hpx, Bool.false_eq_true, ↓reduceIte]
           exact hsub
 
-private theorem bool_ofFn_getD {nV : Nat} (f : Nat → Nat → Bool) (i j : Fin nV) :
-    (Array.ofFn (n := nV * nV) (fun p => f (p.val / nV) (p.val % nV)))[i.val * nV + j.val]?.getD false =
-    f i.val j.val := by
-  have hnpos : 0 < nV := Nat.lt_of_le_of_lt (Nat.zero_le _) i.isLt
-  have hbound : i.val * nV + j.val < nV * nV := by
-    have h1 : (i.val + 1) * nV ≤ nV * nV := Nat.mul_le_mul_right nV (Nat.succ_le_of_lt i.isLt)
-    have h2 : i.val * nV + j.val < i.val * nV + nV := Nat.add_lt_add_left j.isLt (i.val * nV)
-    rw [Nat.add_mul, Nat.one_mul] at h1
-    exact Nat.lt_of_lt_of_le h2 h1
-  rw [Array.getElem?_eq_getElem (by rw [Array.size_ofFn]; exact hbound), Array.getElem_ofFn]
-  simp only [Option.getD_some]
-  have hdiv : (i.val * nV + j.val) / nV = i.val := by
-    rw [Nat.add_comm, Nat.add_mul_div_right _ _ hnpos, Nat.div_eq_of_lt j.isLt, Nat.zero_add]
-  have hmod : (i.val * nV + j.val) % nV = j.val := by
-    rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt j.isLt]
-  rw [hdiv, hmod]
-
 private def zeroWalkScaledGain {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g : FlowGraph nM nC nV}
     (val : Fin nM → Rat) {a b : Fin nV} : ZeroWalk clex g a b → Rat
   | .nil _ => 1
@@ -2118,7 +2285,7 @@ theorem validateRule4ZeroLatencyCycles_sound {nM nC nV : Nat}
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hzl
       have hrp : (0 : Rat) < rt.rateProd := clex.route_rateProd_pos _ _ rt hrt
       have hvv : (0 : Rat) < val (g.nodes e.toNode).measure := hval_pos _
-      exact ⟨trivial, rat_mul_pos' hzl.2 (rat_div_pos' (rat_mul_pos' hrp hvv) hvu)⟩
+      exact ⟨trivial, rat_mul_pos hzl.2 (rat_div_pos (rat_mul_pos hrp hvv) hvu)⟩
   have hzeroEdges_sound : ∀ q ∈ zeroEdges,
       (0 : Rat) < q.2.2 ∧
       ∃ (e : EdgeDef nV) (rt : ConvRoute nM),
@@ -2148,115 +2315,41 @@ theorem validateRule4ZeroLatencyCycles_sound {nM nC nV : Nat}
       · have hcf : ((if isWorldActionNode g e.fromNode then decide (e.exit = some .flow) else true) && decide (0 < e.weight)) = false :=
           Bool.eq_false_iff.mpr hcond
         rw [hcf] at hmap; cases hmap
-  -- Boolean Floyd-Warshall exact reachability equivalence: `reach i j = true ↔ Nonempty (ZeroWalk clex g i j)`
-  let idx (i j : Nat) : Nat := i * nV + j
-  let initReach : Array Bool :=
-    Array.ofFn (n := nV * nV) (fun p =>
-      let i := p.val / nV
-      let j := p.val % nV
-      zeroEdges.any (fun q => decide (q.1.val = i ∧ q.2.1.val = j)))
-  let fwStep (r : Array Bool) (k : Fin nV) : Array Bool :=
-    Array.ofFn (n := nV * nV) (fun p =>
-      let i := p.val / nV
-      let j := p.val % nV
-      (r[idx i j]?.getD false) ||
-      ((r[idx i k.val]?.getD false) && (r[idx k.val j]?.getD false)))
-  let reachArr : Array Bool := (List.finRange nV).foldl fwStep initReach
+  -- Direct reuse of `rule4Reach_iff_walk`: `reach i j = true ↔ ∃ w : ZeroWalk clex g i j, 1 ≤ zeroWalkLen w`
   let reach : Fin nV → Fin nV → Bool := rule4Reach zeroEdges
-  have hReach_eq : ∀ i j : Fin nV, reach i j = reachArr[idx i.val j.val]?.getD false := fun _ _ => rfl
-  let reachInv (allowed : List (Fin nV)) (arr : Array Bool) : Prop :=
-    (∀ i j : Fin nV, arr[idx i.val j.val]?.getD false = true →
-      ∃ w : ZeroWalk clex g i j, 1 ≤ zeroWalkLen w) ∧
-    (∀ (i j : Fin nV) (w : ZeroWalk clex g i j),
-      1 ≤ zeroWalkLen w →
-      (∀ m ∈ zeroWalkInterVerts w, m ∈ allowed) →
-      arr[idx i.val j.val]?.getD false = true)
-  have hReachInit : reachInv [] initReach := by
-    refine ⟨?_, ?_⟩
-    · intro i j hij
-      dsimp only [initReach, idx] at hij
-      rw [bool_ofFn_getD (fun ii jj => zeroEdges.any (fun q => decide (q.1.val = ii ∧ q.2.1.val = jj))) i j] at hij
-      rw [List.any_eq_true] at hij
-      rcases hij with ⟨⟨u0, v0, wt⟩, hmem, huv⟩
-      simp only [decide_eq_true_eq] at huv
-      have hu0 : u0 = i := Fin.ext huv.1
-      have hv0 : v0 = j := Fin.ext huv.2
-      subst hu0; subst hv0
-      rcases (hzeroEdges_sound (u0, v0, wt) hmem).2 with ⟨e, rt, he, hzl, hfn, htn, hrt⟩
-      exact ⟨.cons e he hzl hfn htn rt hrt (.nil v0), by simp [zeroWalkLen]⟩
-    · intro i j w hpos hw0
-      dsimp only [initReach, idx]
-      rw [bool_ofFn_getD (fun ii jj => zeroEdges.any (fun q => decide (q.1.val = ii ∧ q.2.1.val = jj))) i j]
-      cases w with
-      | nil _ => simp [zeroWalkLen] at hpos
-      | cons e he hzl hfn htn rt hrt rest =>
-        cases rest with
-        | nil _ =>
-          rw [List.any_eq_true]
-          have hmap := (hzl_to_edgeMap e rt hzl (by rw [hfn, htn]; exact hrt)).1
-          refine ⟨(e.fromNode, e.toNode,
-            e.weight * (rt.rateProd * val (g.nodes e.toNode).measure / val (g.nodes e.fromNode).measure)), ?_, ?_⟩
-          · rw [hzeroEdges_eq]; exact List.mem_filterMap.mpr ⟨e, he, hmap⟩
-          · simp [hfn, htn]
-        | cons _ _ _ _ _ _ _ _ =>
-          have hbad := hw0 _ (List.Mem.head _)
-          cases hbad
-  have hReachStep : ∀ (k : Fin nV) (allowed : List (Fin nV)) (arr : Array Bool),
-      reachInv allowed arr → reachInv (k :: allowed) (fwStep arr k) := by
-    intro k allowed arr hinv
-    refine ⟨?_, ?_⟩
-    · intro i j hij
-      dsimp only [fwStep, idx] at hij
-      rw [bool_ofFn_getD (fun ii jj =>
-        (arr[ii * nV + jj]?.getD false) ||
-        ((arr[ii * nV + k.val]?.getD false) && (arr[k.val * nV + jj]?.getD false))) i j] at hij
-      simp only [Bool.or_eq_true, Bool.and_eq_true] at hij
-      cases hij with
-      | inl h1 => exact hinv.1 i j h1
-      | inr h2 =>
-        rcases hinv.1 i k h2.1 with ⟨w1, hl1⟩
-        rcases hinv.1 k j h2.2 with ⟨w2, hl2⟩
-        exact ⟨zeroWalkAppend w1 w2, by rw [zeroWalkLen_append]; omega⟩
-    · intro i j w hpos hw
-      dsimp only [fwStep, idx]
-      rw [bool_ofFn_getD (fun ii jj =>
-        (arr[ii * nV + jj]?.getD false) ||
-        ((arr[ii * nV + k.val]?.getD false) && (arr[k.val * nV + jj]?.getD false))) i j]
-      by_cases hk : k ∈ zeroWalkInterVerts w
-      · rcases splitFirstZeroInter w k hk with ⟨w1, w2, hl1, hl2, _, hnot1, hsub1, hsub2⟩
-        rcases eraseZeroStartCycles (zeroWalkLen w2) w2 (Nat.le_refl _) hl2 with ⟨tail, hltail, hnot2, hsub_t⟩
-        apply Bool.or_eq_true_iff.mpr; right
-        apply Bool.and_eq_true_iff.mpr
-        refine ⟨hinv.2 i k w1 hl1 ?_, hinv.2 k j tail hltail ?_⟩
-        · intro m hm
-          have hmk : m ≠ k := fun heq => hnot1 (heq ▸ hm)
-          exact (List.mem_cons.mp (hw m (hsub1 m hm))).resolve_left hmk
-        · intro m hm
-          have hmk : m ≠ k := fun heq => hnot2 (heq ▸ hm)
-          exact (List.mem_cons.mp (hw m (hsub2 m (hsub_t m hm)))).resolve_left hmk
-      · apply Bool.or_eq_true_iff.mpr; left
-        apply hinv.2 i j w hpos
-        intro m hm
-        have hmk : m ≠ k := fun heq => hk (heq ▸ hm)
-        exact (List.mem_cons.mp (hw m hm)).resolve_left hmk
-  have hReachFold : ∀ (ks : List (Fin nV)) (allowed : List (Fin nV)) (arr : Array Bool),
-      reachInv allowed arr → reachInv (ks.reverse ++ allowed) (ks.foldl fwStep arr) := by
-    intro ks; induction ks with
-    | nil => intro allowed arr h; simpa using h
-    | cons k ks ih =>
-      intro allowed arr h
-      simp only [List.foldl_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
-      exact ih (k :: allowed) (fwStep arr k) (hReachStep k allowed arr h)
-  have hReachFinal : reachInv (List.finRange nV).reverse reachArr := by
-    simpa [reachArr] using hReachFold (List.finRange nV) [] initReach hReachInit
+  have hDirToZero : ∀ {i j : Fin nV}, DirWalk zeroEdges i j → ∃ w : ZeroWalk clex g i j, 1 ≤ zeroWalkLen w := by
+    intro i j dw
+    induction dw with
+    | @single a b wt hmem =>
+      rcases (hzeroEdges_sound (a, b, wt) hmem).2 with ⟨e, rt, he, hzl, hfn, htn, hrt⟩
+      exact ⟨.cons e he hzl hfn htn rt hrt (.nil b), by simp [zeroWalkLen]⟩
+    | @cons a m b wt hmem _ ih =>
+      rcases (hzeroEdges_sound (a, m, wt) hmem).2 with ⟨e, rt, he, hzl, hfn, htn, hrt⟩
+      rcases ih with ⟨w2, hl2⟩
+      exact ⟨.cons e he hzl hfn htn rt hrt w2, by simp [zeroWalkLen]⟩
+  have hZeroToDir : ∀ {i j : Fin nV} (w : ZeroWalk clex g i j), 1 ≤ zeroWalkLen w → Nonempty (DirWalk zeroEdges i j) := by
+    intro i j w hpos
+    induction w with
+    | nil _ => simp [zeroWalkLen] at hpos
+    | @cons a m b e he hzl hfn htn rt hrt rest ih =>
+      have hmap := (hzl_to_edgeMap e rt hzl (by rw [hfn, htn]; exact hrt)).1
+      have hmem : (a, m, e.weight * (rt.rateProd * val (g.nodes m).measure / val (g.nodes a).measure)) ∈ zeroEdges := by
+        rw [hzeroEdges_eq, List.mem_filterMap]
+        refine ⟨e, he, ?_⟩
+        rw [hfn, htn] at hmap
+        exact hmap
+      cases rest with
+      | nil _ => exact ⟨.single _ hmem⟩
+      | cons _ _ _ _ _ _ _ _ =>
+        rcases ih (by simp [zeroWalkLen]) with ⟨dw⟩
+        exact ⟨.cons _ hmem dw⟩
   have hReachIff : ∀ i j : Fin nV,
       reach i j = true ↔ ∃ w : ZeroWalk clex g i j, 1 ≤ zeroWalkLen w := by
     intro i j
-    rw [hReach_eq i j]
+    rw [show reach i j = rule4Reach zeroEdges i j from rfl, rule4Reach_iff_walk]
     constructor
-    · exact hReachFinal.1 i j
-    · rintro ⟨w, hpos⟩
-      exact hReachFinal.2 i j w hpos (fun m _ => List.mem_reverse.mpr (List.mem_finRange m))
+    · rintro ⟨dw⟩; exact hDirToZero dw
+    · rintro ⟨w, hpos⟩; exact hZeroToDir w hpos
   -- Telescoping valuation scaling on ZeroWalk
   let scaledWt (e : EdgeDef nV) (rt : ConvRoute nM) : Rat :=
     e.weight * (rt.rateProd * val (g.nodes e.toNode).measure / val (g.nodes e.fromNode).measure)
@@ -2376,7 +2469,7 @@ theorem validateRule4ZeroLatencyCycles_sound {nM nC nV : Nat}
       have hsw_eq : zeroWalkScaledGain val (.cons e he hzl hu hv rt hrt rest) =
           scaledWt e rt * zeroWalkScaledGain val rest := rfl
       have hprod_pos : (0 : Rat) < zeroWalkScaledGain val (.cons e he hzl hu hv rt hrt rest) := by
-        rw [hsw_eq]; exact rat_mul_pos' hmap.2 hsub.1
+        rw [hsw_eq]; exact rat_mul_pos hmap.2 hsub.1
       have hprod_le1 : zeroWalkScaledGain val (.cons e he hzl hu hv rt hrt rest) ≤ 1 := by
         rw [hsw_eq]
         have h1 : scaledWt e rt * zeroWalkScaledGain val rest ≤ 1 * zeroWalkScaledGain val rest :=
@@ -2525,9 +2618,9 @@ def corePositiveEdges {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) :
     List (Fin nCV × Fin nCV × Rat) :=
   corePositiveEdgesOf cg.edges
 
-/-- Reflexive-transitive reachability on `CoreGraph` positive-weight directed edges (`O(1)` cached lookup). -/
+/-- Reflexive-transitive reachability on `CoreGraph` positive-weight directed edges (cached row-list lookup). -/
 @[inline] def coreReach {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (u v : Fin nCV) : Bool :=
-  decide (u = v) || (cg.reachArr[u.val * nCV + v.val]?.getD false)
+  decide (u = v) || reachRowGet cg.reachArr u.val v.val
 
 theorem coreReach_eq_rule4Reach {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (u v : Fin nCV) :
     coreReach cg u v = (decide (u = v) || rule4Reach (corePositiveEdges cg) u v) := by
@@ -2555,197 +2648,6 @@ def coreNodeStage2Rank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (v : Fin nCV
     whenever `ce` crosses condensation-DAG levels (`rank(u) < rank(v)`)! -/
 def coreEdgeStage2Rank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (ce : CoreEdge nCV) : Nat :=
   2 * coreTopoRank cg ce.fromNode + 1
-
-/-! ### Generic Warshall Completeness (`rule4Reach_iff_walk`) & Strict Inter-SCC `coreTopoRank` Theorem -/
-
-/-- Non-empty directed walk over an arbitrary edge list `es : List (Fin nV × Fin nV × Rat)`. -/
-inductive DirWalk {nV : Nat} (es : List (Fin nV × Fin nV × Rat)) : Fin nV → Fin nV → Type where
-  | single {u v : Fin nV} (w : Rat) (h : (u, v, w) ∈ es) : DirWalk es u v
-  | cons   {u m v : Fin nV} (w : Rat) (h : (u, m, w) ∈ es) (rest : DirWalk es m v) : DirWalk es u v
-
-def dirWalkLen {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} : {u v : Fin nV} → DirWalk es u v → Nat
-  | _, _, .single _ _ => 1
-  | _, _, .cons _ _ rest => 1 + dirWalkLen rest
-
-def dirWalkInter {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} : {u v : Fin nV} → DirWalk es u v → List (Fin nV)
-  | _, _, .single _ _ => []
-  | _, _, .cons (m := m) _ _ rest => m :: dirWalkInter rest
-
-def dirWalkAppend {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} {u m v : Fin nV} :
-    DirWalk es u m → DirWalk es m v → DirWalk es u v
-  | .single wt h, w2 => .cons wt h w2
-  | .cons wt h rest, w2 => .cons wt h (dirWalkAppend rest w2)
-
-private theorem splitFirstDirInter {nV : Nat} {es : List (Fin nV × Fin nV × Rat)}
-    {u v : Fin nV} (w : DirWalk es u v) (k : Fin nV) (hk : k ∈ dirWalkInter w) :
-    ∃ (w1 : DirWalk es u k) (w2 : DirWalk es k v),
-      k ∉ dirWalkInter w1 ∧
-      (∀ x ∈ dirWalkInter w1, x ∈ dirWalkInter w) ∧
-      (∀ x ∈ dirWalkInter w2, x ∈ dirWalkInter w) := by
-  induction w with
-  | single _ _ => cases hk
-  | @cons a m b wt h rest ih =>
-    simp only [dirWalkInter, List.mem_cons] at hk
-    by_cases hmk : m = k
-    · subst hmk
-      exact ⟨.single wt h, rest, (fun h0 => by cases h0), (fun _ h0 => by cases h0),
-             fun x hx => List.Mem.tail _ hx⟩
-    · have hk' : k ∈ dirWalkInter rest := hk.resolve_left (fun h => hmk h.symm)
-      rcases ih hk' with ⟨w1, w2, hnot1, hsub1, hsub2⟩
-      refine ⟨.cons wt h w1, w2, ?_, ?_, ?_⟩
-      · simp only [dirWalkInter, List.mem_cons, not_or]
-        exact ⟨fun h => hmk h.symm, hnot1⟩
-      · intro x hx
-        simp only [dirWalkInter, List.mem_cons] at hx ⊢
-        cases hx with
-        | inl hxm => exact Or.inl hxm
-        | inr hxr => exact Or.inr (hsub1 x hxr)
-      · intro x hx
-        exact List.Mem.tail _ (hsub2 x hx)
-
-private theorem eraseDirStartCycles {nV : Nat} {es : List (Fin nV × Fin nV × Rat)}
-    (bound : Nat) : ∀ {u v : Fin nV} (w : DirWalk es u v), dirWalkLen w ≤ bound →
-      ∃ tail : DirWalk es u v,
-        u ∉ dirWalkInter tail ∧ (∀ x ∈ dirWalkInter tail, x ∈ dirWalkInter w) := by
-  induction bound with
-  | zero =>
-    intro u v w hle
-    cases w <;> simp [dirWalkLen] at hle
-  | succ b ih =>
-    intro u v w hle
-    by_cases hu : u ∈ dirWalkInter w
-    · cases w with
-      | single _ _ => cases hu
-      | cons wt h rest =>
-        rename_i m
-        simp only [dirWalkInter, List.mem_cons] at hu
-        by_cases hma : m = u
-        · subst hma
-          have hlen : dirWalkLen rest ≤ b := by simp [dirWalkLen] at hle; omega
-          rcases ih rest hlen with ⟨tail, hnot, hsub⟩
-          exact ⟨tail, hnot, fun x hx => List.Mem.tail _ (hsub x hx)⟩
-        · have ha' : u ∈ dirWalkInter rest := hu.resolve_left (fun he => hma he.symm)
-          have hlen_w2 : ∀ {p q : Fin nV} (ww : DirWalk es p q) (k : Fin nV) (hk : k ∈ dirWalkInter ww),
-              ∃ w2' : DirWalk es k q, dirWalkLen w2' < dirWalkLen ww ∧
-                ∀ x ∈ dirWalkInter w2', x ∈ dirWalkInter ww := by
-            intro p q ww; induction ww with
-            | single _ _ => intro _ hk; cases hk
-            | @cons p0 m0 q0 wt0 h0 rest0 ih0 =>
-              intro k hk; simp only [dirWalkInter, List.mem_cons] at hk
-              by_cases hm0 : m0 = k
-              · subst hm0; exact ⟨rest0, by simp [dirWalkLen], fun x hx => List.Mem.tail _ hx⟩
-              · rcases ih0 k (hk.resolve_left (fun he => hm0 he.symm)) with ⟨w2', hlt', hsub'⟩
-                exact ⟨w2', by simp only [dirWalkLen]; omega, fun x hx => List.Mem.tail _ (hsub' x hx)⟩
-          rcases hlen_w2 rest u ha' with ⟨w2', hlt', hsub2'⟩
-          have hle' : dirWalkLen w2' ≤ b := by simp [dirWalkLen] at hle; omega
-          rcases ih w2' hle' with ⟨tail, hnot, hsubt⟩
-          exact ⟨tail, hnot, fun x hx => List.Mem.tail _ (hsub2' x (hsubt x hx))⟩
-    · exact ⟨w, hu, fun _ h => h⟩
-
-/-- Exact Warshall reachability theorem on ANY edge list `es : List (Fin nV × Fin nV × Rat)`:
-    `rule4Reach es u v = true ↔ Nonempty (DirWalk es u v)`. -/
-theorem rule4Reach_iff_walk {nV : Nat} (es : List (Fin nV × Fin nV × Rat)) (u v : Fin nV) :
-    rule4Reach es u v = true ↔ Nonempty (DirWalk es u v) := by
-  let idx (i j : Nat) : Nat := i * nV + j
-  let initReach : Array Bool :=
-    Array.ofFn (n := nV * nV) (fun p =>
-      let i := p.val / nV
-      let j := p.val % nV
-      es.any (fun q => decide (q.1.val = i ∧ q.2.1.val = j)))
-  let fwStep (r : Array Bool) (k : Fin nV) : Array Bool :=
-    Array.ofFn (n := nV * nV) (fun p =>
-      let i := p.val / nV
-      let j := p.val % nV
-      (r[idx i j]?.getD false) ||
-      ((r[idx i k.val]?.getD false) && (r[idx k.val j]?.getD false)))
-  let reachInv (allowed : List (Fin nV)) (arr : Array Bool) : Prop :=
-    (∀ i j : Fin nV, arr[idx i.val j.val]?.getD false = true → Nonempty (DirWalk es i j)) ∧
-    (∀ (i j : Fin nV) (w : DirWalk es i j),
-      (∀ m ∈ dirWalkInter w, m ∈ allowed) → arr[idx i.val j.val]?.getD false = true)
-  have hInit : reachInv [] initReach := by
-    refine ⟨?_, ?_⟩
-    · intro i j hij
-      dsimp only [initReach, idx] at hij
-      rw [bool_ofFn_getD (fun ii jj => es.any (fun q => decide (q.1.val = ii ∧ q.2.1.val = jj))) i j] at hij
-      rw [List.any_eq_true] at hij
-      rcases hij with ⟨⟨u0, v0, wt⟩, hmem, huv⟩
-      simp only [decide_eq_true_eq] at huv
-      have hu0 : u0 = i := Fin.ext huv.1
-      have hv0 : v0 = j := Fin.ext huv.2
-      subst hu0; subst hv0
-      exact ⟨.single wt hmem⟩
-    · intro i j w hw0
-      dsimp only [initReach, idx]
-      rw [bool_ofFn_getD (fun ii jj => es.any (fun q => decide (q.1.val = ii ∧ q.2.1.val = jj))) i j]
-      cases w with
-      | single wt hmem =>
-        rw [List.any_eq_true]
-        exact ⟨(i, j, wt), hmem, by simp⟩
-      | cons _ _ _ =>
-        exact False.elim (by cases hw0 _ (List.Mem.head _))
-  have hStep : ∀ (k : Fin nV) (allowed : List (Fin nV)) (arr : Array Bool),
-      reachInv allowed arr → reachInv (k :: allowed) (fwStep arr k) := by
-    intro k allowed arr hinv
-    refine ⟨?_, ?_⟩
-    · intro i j hij
-      dsimp only [fwStep, idx] at hij
-      rw [bool_ofFn_getD (fun ii jj =>
-        (arr[ii * nV + jj]?.getD false) ||
-        ((arr[ii * nV + k.val]?.getD false) && (arr[k.val * nV + jj]?.getD false))) i j] at hij
-      simp only [Bool.or_eq_true, Bool.and_eq_true] at hij
-      cases hij with
-      | inl h1 => exact hinv.1 i j h1
-      | inr h2 =>
-        rcases hinv.1 i k h2.1 with ⟨w1⟩
-        rcases hinv.1 k j h2.2 with ⟨w2⟩
-        exact ⟨dirWalkAppend w1 w2⟩
-    · intro i j w hw
-      dsimp only [fwStep, idx]
-      rw [bool_ofFn_getD (fun ii jj =>
-        (arr[ii * nV + jj]?.getD false) ||
-        ((arr[ii * nV + k.val]?.getD false) && (arr[k.val * nV + jj]?.getD false))) i j]
-      by_cases hk : k ∈ dirWalkInter w
-      · rcases splitFirstDirInter w k hk with ⟨w1, w2, hnot1, hsub1, hsub2⟩
-        rcases eraseDirStartCycles (dirWalkLen w2) w2 (Nat.le_refl _) with ⟨tail, hnot2, hsubt⟩
-        apply Bool.or_eq_true_iff.mpr; right
-        apply Bool.and_eq_true_iff.mpr
-        refine ⟨hinv.2 i k w1 ?_, hinv.2 k j tail ?_⟩
-        · intro m hm
-          have hmk : m ≠ k := fun heq => hnot1 (heq ▸ hm)
-          exact (List.mem_cons.mp (hw m (hsub1 m hm))).resolve_left hmk
-        · intro m hm
-          have hmk : m ≠ k := fun heq => hnot2 (heq ▸ hm)
-          exact (List.mem_cons.mp (hw m (hsub2 m (hsubt m hm)))).resolve_left hmk
-      · apply Bool.or_eq_true_iff.mpr; left
-        apply hinv.2 i j w
-        intro m hm
-        have hmk : m ≠ k := fun heq => hk (heq ▸ hm)
-        exact (List.mem_cons.mp (hw m hm)).resolve_left hmk
-  have hFold : ∀ (ks : List (Fin nV)) (allowed : List (Fin nV)) (arr : Array Bool),
-      reachInv allowed arr → reachInv (ks.reverse ++ allowed) (ks.foldl fwStep arr) := by
-    intro ks; induction ks with
-    | nil => intro allowed arr h; simpa using h
-    | cons k ks ih =>
-      intro allowed arr h
-      simp only [List.foldl_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
-      exact ih (k :: allowed) (fwStep arr k) (hStep k allowed arr h)
-  have hFinal : reachInv (List.finRange nV).reverse (rule4ReachArr es) := by
-    simpa [rule4ReachArr, initReach, fwStep, idx] using hFold (List.finRange nV) [] initReach hInit
-  constructor
-  · exact hFinal.1 u v
-  · rintro ⟨w⟩
-    exact hFinal.2 u v w (fun m _ => List.mem_reverse.mpr (List.mem_finRange m))
-
-theorem rule4Reach_of_mem {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} {u v : Fin nV} {w : Rat}
-    (h : (u, v, w) ∈ es) : rule4Reach es u v = true :=
-  (rule4Reach_iff_walk es u v).mpr ⟨.single w h⟩
-
-theorem rule4Reach_trans {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} {u k v : Fin nV}
-    (h1 : rule4Reach es u k = true) (h2 : rule4Reach es k v = true) :
-    rule4Reach es u v = true := by
-  rcases (rule4Reach_iff_walk es u k).mp h1 with ⟨w1⟩
-  rcases (rule4Reach_iff_walk es k v).mp h2 with ⟨w2⟩
-  exact (rule4Reach_iff_walk es u v).mpr ⟨dirWalkAppend w1 w2⟩
 
 theorem coreReach_refl {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (u : Fin nCV) :
     coreReach cg u u = true := by
@@ -2942,7 +2844,7 @@ enforces via strongly connected component reachability and slack checks that:
 2. **Acyclic completeness & walk-length bound**: whenever $G_0$ is a DAG
    ($\forall u,\, \text{reach}_{G_0}(u, u) = \text{false}$), Rule 4 unconditionally accepts the
    graph and every directed walk in $G_0$ has strictly bounded length $< |V|$. -/
-@[ogmr_spec theoryConduit 50 "Contractive Zero-Latency Subgraph Guarantee"]
+@[ogmr_prop core_surface_graph 30 "Contractive Zero-Latency Subgraph Guarantee"]
 theorem validateGraph_zeroLatencyCycles_contractive {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) :
     (validateGraph clex g = true →
@@ -2980,7 +2882,7 @@ private theorem bwMin_assoc_rat (a b c : Bandwidth Rat) : bwMin (bwMin a b) c = 
             have hnotxz : ¬ (x ≤ z) := fun hxz => hxy (Rat.le_trans hxz hzy)
             simp [hxy, hyz, hnotxz]
 
-private theorem bwDivPos_one_rat (x : Bandwidth Rat) : bwDivPos 1 x = x := by
+theorem bwDivPos_one_rat (x : Bandwidth Rat) : bwDivPos 1 x = x := by
   cases x with
   | infinite => rfl
   | finite v =>
@@ -2990,13 +2892,13 @@ private theorem bwDivPos_one_rat (x : Bandwidth Rat) : bwDivPos 1 x = x := by
     have h1 : (1 : Rat)⁻¹ = 1 := by decide +kernel
     rw [h1, Rat.mul_one]
 
-private theorem bwScalePos_one_rat (x : Bandwidth Rat) : bwScalePos 1 x = x := by
+theorem bwScalePos_one_rat (x : Bandwidth Rat) : bwScalePos 1 x = x := by
   cases x with
   | infinite => rfl
   | finite v =>
     simp only [bwScalePos, Bandwidth.finite.injEq]; exact Rat.one_mul v
 
-private theorem bwAdd_zero_left_rat (x : Bandwidth Rat) : bwAdd (.finite 0) x = x := by
+theorem bwAdd_zero_left_rat (x : Bandwidth Rat) : bwAdd (.finite 0) x = x := by
   cases x with
   | infinite => rfl
   | finite v =>
@@ -3225,5 +3127,105 @@ theorem lowerGraph_lifWorldOut_inCap_infinite {nM nC nV : Nat}
           exact ih acc hnd.2 hmem' hacc
   exact hbridge_mem (List.finRange nV) _ (List.nodup_finRange nV) (List.mem_finRange v)
     (hfilter_nil_of_lt _ (hint_lt g.edges ([], 0) (fun _ hm => by cases hm)))
+
+/-! ## 7. Example-Independent Static Validation & Lowering Soundness Laws -/
+
+/-- Any `FlowGraph` containing an internal edge with non-positive finite bandwidth ($b \le 0$)
+is universally rejected by both `validatePattern` and `validateGraph`, preventing internal zombie deadlocks. -/
+@[ogmr_prop core_surface_graph 10 "Rejection of Non-Positive Internal Bandwidth"]
+theorem validatePattern_rejects_nonpos_bandwidth {nM nC nV : Nat}
+    (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
+    (e : EdgeDef nV) (he : e ∈ g.edges) (b : Rat) (hb : e.bandwidth = .finite b) (hle : b ≤ 0) :
+    validatePattern clex g = false ∧ validateGraph clex g = false := by
+  have hbad : validInternalBandwidth e.bandwidth = false := by
+    rw [hb]; unfold validInternalBandwidth
+    exact decide_eq_false (Rat.not_lt.mpr hle)
+  have hall : (g.edges.all (fun ed =>
+      validInternalBandwidth ed.bandwidth && validChannelWeight ed.weight &&
+      validChannelExit (isWorldActionNode g ed.fromNode) ed.exit &&
+      (clex.routes (g.nodes ed.fromNode).measure (g.nodes ed.toNode).measure).isSome)) = false := by
+    cases h : g.edges.all (fun ed =>
+        validInternalBandwidth ed.bandwidth && validChannelWeight ed.weight &&
+        validChannelExit (isWorldActionNode g ed.fromNode) ed.exit &&
+        (clex.routes (g.nodes ed.fromNode).measure (g.nodes ed.toNode).measure).isSome) with
+    | false => rfl
+    | true =>
+      have hm := List.all_eq_true.mp h e he
+      simp [hbad] at hm
+  have hp : validatePattern clex g = false := by
+    unfold validatePattern; simp [hall]
+  exact ⟨hp, by unfold validateGraph; simp [hp]⟩
+
+/-- Whenever `validatePattern clex g = true`, every node satisfies $\Theta \ge 0$, $\gamma \ge 0$,
+empty `params` on concept-less nodes, exact parameter arity matching the Lexicon on concept-bearing nodes,
+and exact measure agreement whenever the concept binds a specific measure. -/
+@[ogmr_prop core_surface_graph 20 "Strict Parameter Arity and Bound-Concept Measure Agreement"]
+theorem validatePattern_node_contracts_sound {nM nC nV : Nat}
+    (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
+    (hv : validatePattern clex g = true) (v : Fin nV) :
+    (0 : Rat) ≤ (g.nodes v).threshold ∧
+    (0 : Rat) ≤ (g.nodes v).leak ∧
+    ((g.nodes v).conceptId = none → (g.nodes v).params = []) ∧
+    (∀ c, (g.nodes v).conceptId = some c →
+      (g.nodes v).params.length = (clex.lexicon.concepts c).params.length ∧
+      (∀ cm, (clex.lexicon.concepts c).measure = some cm → (g.nodes v).measure = cm)) := by
+  unfold validatePattern at hv
+  simp only [Bool.and_eq_true] at hv
+  have hnd := List.all_eq_true.mp hv.1.1.2 v (List.mem_finRange v)
+  simp only [validNodeBasic, Bool.and_eq_true, decide_eq_true_eq] at hnd
+  refine ⟨hnd.1.1.1, hnd.1.1.2, ?_, ?_⟩
+  · intro hnone
+    have hc := hnd.1.2
+    rw [hnone] at hc
+    exact List.isEmpty_iff.mp hc
+  · intro c hsome
+    have hc := hnd.1.2
+    rw [hsome] at hc
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+    refine ⟨hc.2, ?_⟩
+    intro cm hcm
+    have hm := hc.1
+    rw [hcm] at hm
+    exact decide_eq_true_eq.mp hm
+
+/-- Any concept-less node with $\Theta = 0$ (whether $\gamma = 0$ or $\gamma > 0$) lowers
+deterministically to `.router (g.nodes v).measure`. -/
+@[ogmr_prop core_ir_lowering 20 "Zero-Threshold Lowering to Stateless Router"]
+theorem lowerGraph_zero_threshold_is_router {nM nC nV : Nat}
+    (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) (v : Fin nV)
+    (hnone : (g.nodes v).conceptId = none) (hth : (g.nodes v).threshold = 0) :
+    (lowerGraph clex g).nodes ⟨v.val, by omega⟩ = .router (g.nodes v).measure := by
+  unfold lowerGraph
+  dsimp only
+  have hlt : v.val < nV := v.isLt
+  have hnotpos : ¬ ((g.nodes v).threshold > 0) := by rw [hth]; exact Rat.lt_irrefl
+  simp [hlt, hnone, hnotpos]
+
+/-- Every validated `FlowGraph` lowers to a `CoreGraph` whose auto-`IN` entries and `.worldOut`
+nodes all carry strictly positive `topologyBandwidth` ($> 0$ or $+\infty$), and whose `.worldOut`
+parameters have exact arity and lie inside each concept's validated `ParamRange`. -/
+@[ogmr_prop core_topo_bw 10 "Strict Positivity of Derived Topological Bandwidth and Clamped Parameters"]
+theorem lowerGraph_topoBandwidth_and_clamped_params {nM nC nV : Nat}
+    (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
+    (hv : validateGraph clex g = true) :
+    let cg := lowerGraph clex g
+    (∀ e ∈ cg.inEntries, validInternalBandwidth e.topoB = true) ∧
+    (∀ v : Fin (2 * nV), match cg.nodes v with
+      | .worldOut _ c ps tb =>
+        validInternalBandwidth tb = true ∧
+        ps.length = (clex.lexicon.concepts c).params.length ∧
+        ∀ pr ∈ ps.zip (clex.lexicon.concepts c).params, pr.2.contains pr.1
+      | _ => True) := by
+  have hwt := lowerGraph_wellTyped clex g hv
+  refine ⟨hwt.1.2.2.1, ?_⟩
+  intro v
+  have hval := hwt.1.1 v
+  have hnd := hwt.2.2.1 v
+  cases hnv : (lowerGraph clex g).nodes v with
+  | router _ => trivial
+  | lif _ _ _ => trivial
+  | worldOut m c ps tb =>
+    rw [hnv] at hval hnd
+    exact ⟨hval, hnd.2.1, hnd.2.2⟩
 
 end OGMR

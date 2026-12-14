@@ -61,11 +61,8 @@ $\text{closing} \in \{\text{false}, \text{true}\}$, the unified 3-exit boundary 
 $$\Delta q = \begin{cases} \min(Q, B \cdot \Delta\tau) & B < +\infty \\ Q & B = +\infty \end{cases}, \qquad q_{\text{after}} = Q - \Delta q$$
 $$\mu_{\text{flow}} = W_{\text{flow}} \cdot \Delta q, \qquad \text{budget} = (1 - W_{\text{flow}}) \cdot \Delta q, \qquad r_{\text{slice}} = \text{budget} - c$$
 $$P = \begin{cases} r_{\text{slice}} & \text{if } \neg\text{closing}\; (q_{\text{after}} \text{ strictly sealed}) \\ r_{\text{slice}} + q_{\text{after}} & \text{if } \text{closing}\; (q_{\text{next}} = 0) \end{cases}$$
-$$\mu_{\text{match}, k} = g_k \cdot P, \qquad \mu_{\text{rest}} = \left(1 - \sum_k g_k\right) \cdot P, \qquad q_{\text{next}} = \begin{cases} q_{\text{after}} & \text{if } \neg\text{closing} \\ 0 & \text{if } \text{closing} \end{cases}$$
-
-While the boundary stays open, the un-sliced buffer $q_{\text{after}}$ is strictly sealed from
-external consumption and downstream exits; only upon closure is $q_{\text{after}}$ unsealed into $P$. -/
-@[ogmr_spec theoryBoundary 10 "Unified 3-Exit Boundary Operator and Sealed-Buffer Law"]
+$$\mu_{\text{match}, k} = g_k \cdot P, \qquad \mu_{\text{rest}} = \left(1 - \sum_k g_k\right) \cdot P, \qquad q_{\text{next}} = \begin{cases} q_{\text{after}} & \text{if } \neg\text{closing} \\ 0 & \text{if } \text{closing} \end{cases}$$ -/
+@[ogmr_def theoryBoundary 10 boundary_op "Unified 3-Exit Boundary Operator and Sealed-Buffer Law"]
 def channelStep (Q dt w_flow consumed : α) (gains : List α)
     (B : Bandwidth α) (closing : Bool) : ChannelStepOut α :=
   let dq      := sliceQty Q dt B
@@ -92,7 +89,7 @@ $$\mu_{\text{flow}} + c + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{
 
 Any unallocated sub-Markovian exit deficit ($1 - W_{\text{match}}$ or $1 - W_{\text{rest}}$)
 flows directly into the open-system dissipation complement without double-spending measure. -/
-@[ogmr_spec theoryBoundary 20 "Exact Boundary Conservation Identity"]
+@[ogmr_prop boundary_op 10 "Exact Boundary Conservation Identity"]
 theorem theorem1_conservation (Q dt w_flow consumed : α) (gains : List α)
     (B : Bandwidth α) (closing : Bool) :
     let out := channelStep Q dt w_flow consumed gains B closing
@@ -205,7 +202,7 @@ theorem theorem1_lipschitz_in_B (Q dt b₁ b₂ : α) (hdt : 𝟘 ≼ dt) (hb : 
    partition as $B = +\infty$;
 2. For all finite capacities $b_1 \le b_2$ and $\Delta\tau \ge 0$, $\Delta q(b)$ is monotonically
    non-decreasing and Lipschitz continuous: $0 \le \Delta q(b_2) - \Delta q(b_1) \le (b_2 - b_1)\cdot\Delta\tau$. -/
-@[ogmr_spec theoryBoundary 30 "Finite-to-Infinite Capacity Continuity and Lipschitz Stability"]
+@[ogmr_prop boundary_op 20 "Finite-to-Infinite Capacity Continuity and Lipschitz Stability"]
 theorem theorem1_capacity_continuity_and_lipschitz (Q dt w_flow consumed : α) (gains : List α)
     (b b₁ b₂ : α) (closing : Bool) :
     (Q ≼ b ⊠ dt →
@@ -217,6 +214,9 @@ theorem theorem1_capacity_continuity_and_lipschitz (Q dt w_flow consumed : α) (
   ⟨fun hlarge => theorem1_exact_limit_at_large_B Q dt w_flow consumed gains b closing hlarge,
    fun hdt hb => theorem1_lipschitz_in_B Q dt b₁ b₂ hdt hb⟩
 
+/-- At zero bandwidth ($B = 0$) while open (`closing = false`), zero measure is sliced
+($\Delta q = \mu_{\text{flow}} = \text{budget} = 0$) and the entire buffer remains strictly sealed ($q_{\text{next}} = Q$). -/
+@[ogmr_prop boundary_op 30 "Dormant Zero-Bandwidth Open Sealing"]
 theorem channelStep_zero_bandwidth_open (Q dt w_flow : α) (gains : List α) (hQ : 𝟘 ≼ Q) :
     let out := channelStep Q dt w_flow 𝟘 gains (.finite 𝟘) false
     out.dq = 𝟘 ∧ out.mu_flow = 𝟘 ∧ out.budget = 𝟘 ∧ out.q_after = Q ∧ out.q_next = Q := by
@@ -224,6 +224,9 @@ theorem channelStep_zero_bandwidth_open (Q dt w_flow : α) (gains : List α) (hQ
   rw [zero_mul, fmin_eq_right hQ, sub_zero, mul_zero, mul_zero]
   exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
+/-- At zero bandwidth ($B = 0$) upon terminal closure (`closing = true`), $\Delta q = \mu_{\text{flow}} = \text{budget} = 0$,
+the entire sealed buffer $Q$ unseals directly into $\sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} = Q$, and $q_{\text{next}} = 0$. -/
+@[ogmr_prop boundary_op 40 "Zero-Bandwidth Closure Unsealing"]
 theorem channelStep_zero_bandwidth_close (Q dt w_flow : α) (gains : List α) (hQ : 𝟘 ≼ Q) :
     let out := channelStep Q dt w_flow 𝟘 gains (.finite 𝟘) true
     out.dq = 𝟘 ∧ out.mu_flow = 𝟘 ∧ out.budget = 𝟘 ∧ out.q_next = 𝟘 ∧
@@ -353,7 +356,7 @@ unconditionally guarantees:
 3. In open phase (`closing = false`): exact buffer sealing ($q_{\text{next}} = q_{\text{after}}$) and
    strict finite capacity cap $\le \max(0, b)\cdot\max(0, \Delta\tau)$; in closure phase
    (`closing = true`): complete buffer flush ($q_{\text{next}} = 0$). -/
-@[ogmr_spec theoryBoundary 40 "Adversarial Boundary Sanitization Firewall"]
+@[ogmr_prop boundary_op 50 "Adversarial Boundary Input Sanitization Firewall"]
 theorem theorem1_adversarial_safety (Q dt rawWFlow rawConsumed : α)
     (rawGains : List α) (rawB : Bandwidth α) (closing : Bool) (hQ : 𝟘 ≼ Q) :
     let res := sanitizedChannelStep Q dt rawWFlow rawConsumed rawGains rawB closing
@@ -417,7 +420,7 @@ theorem theorem1_adversarial_open_safety (Q dt rawWFlow rawConsumed b : α)
 /-- Positive 1-homogeneity of the boundary operator under unit rescaling $m \mapsto \lambda m$ ($\lambda > 0$):
 scaling $(Q, c, B)$ by $\lambda$ scales every measure output $(\Delta q, q_{\text{after}}, \mu_{\text{flow}},
 \text{budget}, r_{\text{slice}}, \mu_{\text{match}, k}, \mu_{\text{rest}}, q_{\text{next}})$ linearly by $\lambda$. -/
-@[ogmr_spec theoryBoundary 60 "Positive 1-Homogeneity Under Unit Rescaling"]
+@[ogmr_prop boundary_op 60 "Positive 1-Homogeneity Under Unit Rescaling"]
 theorem channelStep_scale_homogeneous (lam Q dt w_flow consumed : α) (gains : List α)
     (B : Bandwidth α) (closing : Bool) (hlam : 𝟘 ≺ lam) :
     let out := channelStep Q dt w_flow consumed gains B closing

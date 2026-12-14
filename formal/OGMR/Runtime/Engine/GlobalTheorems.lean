@@ -19,12 +19,6 @@ import OGMR.Spec.Attr
 namespace OGMR
 open scoped FieldOps
 
-private theorem foldl_preserves {α β : Type} (P : α → Prop) (f : α → β → α)
-    (hf : ∀ a b, P a → P (f a b)) : ∀ (l : List β) (a : α), P a → P (l.foldl f a) := by
-  intro l; induction l with
-  | nil => intro a h; exact h
-  | cons x xs ih => intro a h; exact ih (f a x) (hf a x h)
-
 /-! ## 1. End-to-End Global Thermodynamic Lyapunov Bound on `stepRunCore` / `runStepsCore` -/
 
 /-- Global valued conversion-balance invariant over a compiled Lexicon's valuation `V : Fin nM → Rat`:
@@ -87,8 +81,7 @@ theorem ledgerConvertHop_preserves_lyapunov {nM : Nat} {edges : List (ConvEdge n
   have hrate_nn : (0 : Rat) ≤ e.rate := hev.1.1
   have hloss_nn : (0 : Rat) ≤ e.loss := hev.2.1
   have hloss_le1 : e.loss ≤ 1 := hev.2.2.1
-  have hrate_eq : clampNonneg e.rate = e.rate := by
-    unfold clampNonneg; simp [Rat.not_lt.mpr hrate_nn]
+  have hrate_eq : clampNonneg e.rate = e.rate := clampNonneg_of_nonneg hrate_nn
   have hloss_eq : fclamp e.loss 0 1 = e.loss := by
     unfold fclamp; rw [fmax_eq_right (α := Rat) hloss_nn, fmin_eq_right (α := Rat) hloss_le1]
   rw [hrate_eq, hloss_eq]
@@ -355,6 +348,35 @@ private theorem walkEdges_mem {nM : Nat} {edges : List (ConvEdge nM Rat)} {u v :
     | head => exact he
     | tail _ hm => exact ih e' hm
 
+private theorem vrResolveLifExactStep_preserves_lyapunov {nM nC nCV : Nat}
+    (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (vrC : VerifiedRun cg W Locus)
+    (v : Fin nCV) (theta gamma tdt : Rat) (tC : Token nM nCV Locus) (tsC : List (Token nM nCV Locus))
+    (hC : vrC.run.pendingTokens = tC :: tsC) (hmC : tC.measureId = (cg.nodes tC.targetNode).measure)
+    (fl' : Nat) (hlyap : LedgerLyapunov (bf clex.lexicon.converts nM) vrC.run.ledger) :
+    LedgerLyapunov (bf clex.lexicon.converts nM)
+      (vrResolveLifExactStep adp cfg vrC v theta gamma tdt tC tsC hC hmC fl').1.run.ledger := by
+  have hite : ∀ {α : Type} (P : α → Prop) (c : Prop) [Decidable c] (a b : α),
+      P a → P b → P (if c then a else b) := by
+    intro α P c _ a b ha hb; by_cases hc : c <;> simp [hc, ha, hb]
+  unfold vrResolveLifExactStep; dsimp only
+  apply hite (fun (x : VerifiedRun cg W Locus × Nat) => LedgerLyapunov (bf clex.lexicon.converts nM) x.1.run.ledger)
+  · exact vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _ hlyap
+  · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => LedgerLyapunov (bf clex.lexicon.converts nM) x.1.run.ledger)
+    · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => LedgerLyapunov (bf clex.lexicon.converts nM) x.1.run.ledger)
+      · exact vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _
+          (vrAccumulateHeadToNode_preserves_lyapunov _ adp _ _ _ _
+            (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt
+              (vrSplitHeadToken_preserves_lyapunov _ _ _ _ _ _
+                (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hlyap))))
+      · exact vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _
+          (vrAccumulateHeadToNode_preserves_lyapunov _ adp _ _ _ _
+            (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt
+              (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hlyap)))
+    · exact vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _
+        (vrAccumulateHeadToNode_preserves_lyapunov _ adp _ _ _ _
+          (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hlyap))
+
 private theorem vrResolveCascade_preserves_lyapunov {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (cfg : RunConfig) (tdt : Rat) :
@@ -368,88 +390,52 @@ private theorem vrResolveCascade_preserves_lyapunov {nM nC nCV : Nat}
     cases fl with
     | zero => unfold vrResolveCascade; exact hlyap
     | succ fl' =>
-      unfold vrResolveCascade; dsimp only
+      unfold vrResolveCascade
       have hP : LedgerLyapunov (bf clex.lexicon.converts nM) (vrPromotePassThrough cg cur).run.ledger := by
         unfold vrPromotePassThrough; split <;> exact hlyap
-      split
-      · split
-        · exact hP
-        · split
-          · split
-            · exact ih fl' (Nat.lt_succ_self _) _ (ledgerLyapunov_of_conv_eq (vrFireFromNode_conv_eq adp _ _ _ _ _ _ _) hP)
-            · exact hP
-          · exact hP
-      · rename_i t ts htok
+      let P : Sum (VerifiedRun cg W Locus) (VerifiedRun cg W Locus × Nat) → Prop :=
+        fun x => match x with
+          | .inl vrDone => LedgerLyapunov (bf clex.lexicon.converts nM) vrDone.run.ledger
+          | .inr (vrNext, _) => LedgerLyapunov (bf clex.lexicon.converts nM) vrNext.run.ledger
+      have hstep : P (vrResolveCascadeStep clex adp cfg cur tdt fl') := by
+        unfold vrResolveCascadeStep; dsimp only
         split
-        · cases hrt : clex.routes t.measureId (cg.nodes t.targetNode).measure with
-          | none =>
-            exact ih fl' (Nat.lt_succ_self _) _ (ledgerLyapunov_of_conv_eq (ledgerUnhandled_conv_eq _ _ _) hP)
-          | some route =>
-            have hrt_apsp : compileApsp clex.lexicon.converts t.measureId (cg.nodes t.targetNode).measure = some route := by
-              rw [← clex.routes_eq]; exact hrt
-            rcases compileApsp_sound clex.lexicon.converts _ _ route hrt_apsp with ⟨w, hw⟩
-            have hmem : ∀ e ∈ route.edges, e ∈ clex.lexicon.converts := by
-              rw [← hw]; exact walkEdges_mem w
-            exact ih fl' (Nat.lt_succ_self _) _ (vrConvertHeadAlong_preserves_lyapunov clex adp route.edges hmem _ _ hP)
         · split
-          · exact ih fl' (Nat.lt_succ_self _) _ (ledgerLyapunov_of_conv_eq (vrRouteHeadInternal_conv_eq adp _ _ _ _) hP)
-          · cases cfg.stepMode with
-            | fixed =>
-              exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                (vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _
-                  (vrAccumulateHeadToNode_preserves_lyapunov _ adp _ _ _ _ hP))
-            | exactSubstep =>
-              have hite : ∀ {α : Type} (P : α → Prop) (c : Prop) [Decidable c] (a b : α),
-                  P a → P b → P (if c then a else b) := by
-                intro α P c _ a b ha hb; by_cases hc : c <;> simp [hc, ha, hb]
-              dsimp only
-              apply hite (fun (x : VerifiedRun cg W Locus × Nat) => LedgerLyapunov (bf clex.lexicon.converts nM) x.1.run.ledger)
-              · exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                  (vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _ hP)
-              · split
-                · exact ih fl' (Nat.lt_succ_self _) _
-                    (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hP)
-                · split
-                  · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => LedgerLyapunov (bf clex.lexicon.converts nM) x.1.run.ledger)
-                    · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => LedgerLyapunov (bf clex.lexicon.converts nM) x.1.run.ledger)
-                      · split
-                        · exact ih fl' (Nat.lt_succ_self _) _
-                            (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt
-                              (vrSplitHeadToken_preserves_lyapunov _ _ _ _ _ _
-                                (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hP)))
-                        · split
-                          · exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                              (vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _
-                                (vrAccumulateHeadToNode_preserves_lyapunov _ adp _ _ _ _
-                                  (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt
-                                    (vrSplitHeadToken_preserves_lyapunov _ _ _ _ _ _
-                                      (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hP)))))
-                          · exact ih fl' (Nat.lt_succ_self _) _
-                              (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt
-                                (vrSplitHeadToken_preserves_lyapunov _ _ _ _ _ _
-                                  (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hP)))
-                      · split
-                        · exact ih fl' (Nat.lt_succ_self _) _
-                            (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt
-                              (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hP))
-                        · split
-                          · exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                              (vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _
-                                (vrAccumulateHeadToNode_preserves_lyapunov _ adp _ _ _ _
-                                  (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt
-                                    (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hP))))
-                          · exact ih fl' (Nat.lt_succ_self _) _
-                              (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt
-                                (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hP))
-                    · exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                        (vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _
-                          (vrAccumulateHeadToNode_preserves_lyapunov _ adp _ _ _ _
-                            (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hP)))
-                  · exact ih fl' (Nat.lt_succ_self _) _
-                      (vrDecaySingleLifNode_preserves_lyapunov _ adp cfg _ _ _ _ _ tdt hP)
+          · exact hP
           · split
-            · exact ih fl' (Nat.lt_succ_self _) _ (ledgerLyapunov_of_conv_eq (ledgerUnhandled_conv_eq _ _ _) hP)
-            · exact ih fl' (Nat.lt_succ_self _) _ (ledgerLyapunov_of_conv_eq (vrFeedHeadToOutCh_conv_eq adp _ _ _ _ _ _) hP)
+            · split
+              · exact ledgerLyapunov_of_conv_eq (vrFireFromNode_conv_eq adp _ _ _ _ _ _ _) hP
+              · exact hP
+            · exact hP
+        · rename_i t ts htok
+          split
+          · cases hrt : clex.routes t.measureId (cg.nodes t.targetNode).measure with
+            | none => exact ledgerLyapunov_of_conv_eq (ledgerUnhandled_conv_eq _ _ _) hP
+            | some route =>
+              have hrt_apsp : compileApsp clex.lexicon.converts t.measureId (cg.nodes t.targetNode).measure = some route := by
+                rw [← clex.routes_eq]; exact hrt
+              rcases compileApsp_sound clex.lexicon.converts _ _ route hrt_apsp with ⟨w, hw⟩
+              have hmem : ∀ e ∈ route.edges, e ∈ clex.lexicon.converts := by
+                rw [← hw]; exact walkEdges_mem w
+              exact vrConvertHeadAlong_preserves_lyapunov clex adp route.edges hmem _ _ hP
+          · split
+            · exact ledgerLyapunov_of_conv_eq (vrRouteHeadInternal_conv_eq adp _ _ _ _) hP
+            · cases cfg.stepMode with
+              | fixed =>
+                exact vrFireWhileReady_preserves_lyapunov _ adp _ _ _ _ _
+                  (vrAccumulateHeadToNode_preserves_lyapunov _ adp _ _ _ _ hP)
+              | exactSubstep =>
+                dsimp only [P]
+                exact vrResolveLifExactStep_preserves_lyapunov clex adp cfg _ _ _ _ tdt _ _
+                  (vrCoalesceWithHead_pendingTokens cg (vrPromotePassThrough cg cur) t ts htok) _ fl' hP
+            · split
+              · exact ledgerLyapunov_of_conv_eq (ledgerUnhandled_conv_eq _ _ _) hP
+              · exact ledgerLyapunov_of_conv_eq (vrFeedHeadToOutCh_conv_eq adp _ _ _ _ _ _) hP
+      cases hres : vrResolveCascadeStep clex adp cfg cur tdt fl' with
+      | inl vrDone => rw [hres] at hstep; exact hstep
+      | inr p =>
+        rw [hres] at hstep; dsimp only [P] at hstep ⊢
+        exact ih (min p.2 fl') (Nat.lt_succ_of_le (Nat.min_le_right _ _)) p.1 hstep
 
 private theorem vrRunStage2Wave_preserves_lyapunov {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV} {W Locus : Type}
@@ -640,7 +626,7 @@ at the resulting final state against the derived physical `held`:
 $$\sum_{m \in M} V(m)\,\Big(\text{absorbed}(m) + \text{held}(m) + \text{unhandled}(m)\Big) \;\le\; \sum_{m \in M} V(m)\,\text{inflow}(m)$$
 
 directly instantiating Tier 0's `OGMR.Theory.continuous_global_lyapunov_bound` on the executable runtime. -/
-@[ogmr_spec runtimeLifecycle 25 "End-to-End Engine Global Thermodynamic Lyapunov Bound"]
+@[ogmr_prop lifecycle_ledger 20 "End-to-End Global Thermodynamic Lyapunov Bound"]
 theorem engine_runStepsCore_global_lyapunov_bound {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -700,7 +686,7 @@ private theorem pickNextStage2Item_ne_closed {nM nC nCV : Nat} {Locus : Type}
     (hclosed : ∀ c ∈ r.outChannels, c.channelId = cid → c.closed = true) :
     pickNextStage2Item cg r se ≠ some (.outCh cid) := by
   intro heq
-  unfold pickNextStage2Item at heq
+  unfold pickNextStage2Item stage2Candidates at heq
   dsimp only at heq
   let ibCands : List ((Nat × Nat) × Stage2Choice) :=
     r.intBufs.filterMap (fun b =>
@@ -1000,22 +986,23 @@ theorem engine_zeroBwIn_stepRunCore_terminates_finished {nM nC nCV : Nat}
         | lif _ theta _ =>
           simp only [hacc v, decide_eq_true_eq, not_and]
           intro hth hge; exact Rat.not_lt.mpr hge hth
-      dsimp only
-      split
-      · split
-        · exact hP_eq
-        · rename_i v hv
-          have hmem := List.mem_of_find?_eq_some hv
-          have hpred := List.find?_some hv
-          rw [hP_eq] at hpred
-          cases hnd : cg.nodes v with
-          | router _ => rw [hnd] at hpred; cases hpred
-          | worldOut _ _ _ _ => rw [hnd] at hpred; cases hpred
-          | lif _ theta _ =>
-            rw [hnd] at hpred
-            simp only [hacc v, decide_eq_true_eq] at hpred
-            exact False.elim (Rat.not_lt.mpr hpred.2 hpred.1)
-      · rename_i t ts heq; rw [hP_eq, hpt] at heq; cases heq
+      have hstep : vrResolveCascadeStep clex adp cfg cur dt fl' = .inl cur := by
+        unfold vrResolveCascadeStep; dsimp only
+        split
+        · split
+          · exact congrArg Sum.inl hP_eq
+          · rename_i v hv
+            have hpred := List.find?_some hv
+            rw [hP_eq] at hpred
+            cases hnd : cg.nodes v with
+            | router _ => rw [hnd] at hpred; cases hpred
+            | worldOut _ _ _ _ => rw [hnd] at hpred; cases hpred
+            | lif _ theta _ =>
+              rw [hnd] at hpred
+              simp only [hacc v, decide_eq_true_eq] at hpred
+              exact False.elim (Rat.not_lt.mpr hpred.2 hpred.1)
+        · rename_i t ts heq; rw [hP_eq, hpt] at heq; cases heq
+      rw [hstep]
   have h_decay_noop : ∀ (cur : VerifiedRun cg W Locus) (dt : Rat) (ur : Bool),
       (∀ v, cur.run.nodeAcc v = 0) → vrDecayAllNodes adp cfg cur dt ur = cur := by
     intro cur dt ur hacc
@@ -1065,7 +1052,7 @@ theorem engine_zeroBwIn_stepRunCore_terminates_finished {nM nC nCV : Nat}
       unfold vrRunStage2Wave; split
       · rfl
       · have hp : pickNextStage2Item cg cur.run se = none := by
-          unfold pickNextStage2Item; simp [hi, ho]
+          unfold pickNextStage2Item stage2Candidates; simp [hi, ho]
         rw [hp]
   have h_flush_noop : ∀ (cur : VerifiedRun cg W Locus),
       cur.run.unhandledChs = [] → vrFlushPersistentUnhandled adp cur = cur := by
@@ -1220,7 +1207,7 @@ theorem engine_zeroBwIn_stepRunCore_terminates_finished {nM nC nCV : Nat}
    effective bandwidth $B_{\text{eff}} = 0$ (including clamped negative returns) is immediately closed
    (`closed = true`); if every automatic `IN` entry has $B_{\text{eff}} = 0$, the first `stepRunCore`
    tick immediately terminates cleanly in `FINISHED` with `AllBoundaryClosed` and zero ledger activity. -/
-@[ogmr_spec runtimeLifecycle 70 "Immediate Rejection on Open and Zero-Bandwidth Entry Closure"]
+@[ogmr_prop lifecycle_cancel_wake 10 "Immediate OUT Rejection on Open and Zero-Bandwidth IN Closure"]
 theorem engine_immediateClose_and_zeroBwIn_sound {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig) :
@@ -1259,56 +1246,19 @@ theorem engine_immediateClose_and_zeroBwIn_sound {nM nC nCV : Nat}
 
 /-! ## 3. `UnhandledNonneg` & Exact Zero-Backlog Terminal Sink Flush -/
 
-/-- Non-negativity invariant on persistent terminal `OUT(NONE)` per-tick coalesced chunks. -/
-def UnhandledNonneg {nM nC nCV : Nat} {Locus : Type} (r : RunState nM nC nCV Locus) : Prop :=
-  ∀ u ∈ r.unhandledChs, (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt
-
-theorem emitUnhandled_preserves_unhandledNonneg {nM nC : Nat} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (w : W) (nextId : Nat)
-    (chs : List (UnhandledChState nM Locus))
-    (hchs : ∀ u ∈ chs, (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt)
-    (m : Fin nM) (dTau amt : Rat) (locus : Locus)
-    (persistKey : Option UnhandledKey) (srcTag runId : Nat) :
-    ∀ u ∈ (emitUnhandled adp w nextId chs m dTau amt locus persistKey srcTag runId).2.2,
-      (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt := by
-  unfold emitUnhandled
-  split
-  · exact hchs
-  · rename_i hpos
-    have hamt0 : (0 : Rat) ≤ amt := Rat.le_of_lt (Rat.not_le.mp hpos)
-    cases persistKey with
-    | none => exact hchs
-    | some key =>
-      dsimp only
-      split
-      · rename_i existing hex
-        intro u hu
-        rw [List.mem_map] at hu
-        rcases hu with ⟨u0, hu0, rfl⟩
-        have h0 := hchs u0 hu0
-        split
-        · refine ⟨r_add_nonneg h0.1 hamt0, ?_⟩
-          exact Rat.le_trans (clampNonneg_nonneg dTau) (le_fmax_right (α := Rat) existing.pendingDt (clampNonneg dTau))
-        · exact h0
-      · intro u hu
-        rw [List.mem_append, List.mem_singleton] at hu
-        cases hu with
-        | inl h1 => exact hchs u h1
-        | inr h2 => rw [h2]; exact ⟨hamt0, clampNonneg_nonneg dTau⟩
-
-/-- Under `UnhandledNonneg`, `vrFlushPersistentUnhandled` leaves **exact** `u.pendingAmt = 0`
-    on every open persistent `OUT(NONE)` channel (strengthening `≤ 0` to `= 0`). -/
+/-- `vrFlushPersistentUnhandled` preserves `UnhandledNonneg` (carried in `RunNonneg`) and leaves
+    **exact** `u.pendingAmt = 0` on every open persistent `OUT(NONE)` channel. -/
 theorem vrFlushPersistentUnhandled_exact_zero {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
-    (hnn : UnhandledNonneg vr.run) :
+    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) :
     UnhandledNonneg (vrFlushPersistentUnhandled adp vr).run ∧
     ∀ u ∈ (vrFlushPersistentUnhandled adp vr).run.unhandledChs,
       !u.closed → u.pendingAmt = 0 := by
-  unfold vrFlushPersistentUnhandled; dsimp only
+  refine ⟨(vrFlushPersistentUnhandled adp vr).inv.2.1.2.2.2.2.2, ?_⟩
+  unfold vrFlushPersistentUnhandled flushUnhandledStep; dsimp only
   have hfold : ∀ (us : List (UnhandledChState nM Locus)) (wInit : W) (accInit : List (UnhandledChState nM Locus)),
       (∀ u ∈ us, (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) →
-      (∀ x ∈ accInit, ((0 : Rat) ≤ x.pendingAmt ∧ (0 : Rat) ≤ x.pendingDt) ∧ (!x.closed → x.pendingAmt = 0)) →
+      (∀ x ∈ accInit, !x.closed → x.pendingAmt = 0) →
       ∀ x ∈ (us.foldl (fun (acc : W × List (UnhandledChState nM Locus)) u =>
         if !u.closed && decide (u.pendingAmt > (0 : Rat)) then
           let (w1, _) := adp.stepChannel acc.1
@@ -1318,7 +1268,7 @@ theorem vrFlushPersistentUnhandled_exact_zero {nM nC nCV : Nat}
             , locus := u.locus, sourceTag := vr.run.sourceTag }
           (w1, acc.2 ++ [{ u with pendingAmt := 0, pendingDt := 0 }])
         else (acc.1, acc.2 ++ [u])) (wInit, accInit)).2,
-        ((0 : Rat) ≤ x.pendingAmt ∧ (0 : Rat) ≤ x.pendingDt) ∧ (!x.closed → x.pendingAmt = 0) := by
+        !x.closed → x.pendingAmt = 0 := by
     intro us; induction us with
     | nil => intro _ _ _ hacc; exact hacc
     | cons u rest ih =>
@@ -1332,7 +1282,7 @@ theorem vrFlushPersistentUnhandled_exact_zero {nM nC nCV : Nat}
         rw [List.mem_append, List.mem_singleton] at hx
         cases hx with
         | inl h1 => exact hacc x h1
-        | inr h2 => rw [h2]; exact ⟨⟨Rat.le_refl, Rat.le_refl⟩, fun _ => rfl⟩
+        | inr h2 => rw [h2]; exact fun _ => rfl
       · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
         apply ih _ _ (fun y hy => hus y (List.Mem.tail _ hy))
         intro x hx
@@ -1340,7 +1290,7 @@ theorem vrFlushPersistentUnhandled_exact_zero {nM nC nCV : Nat}
         cases hx with
         | inl h1 => exact hacc x h1
         | inr h2 =>
-          rw [h2]; refine ⟨hu0, ?_⟩
+          rw [h2]
           intro hopen
           have hnotgt : ¬ (u.pendingAmt > (0 : Rat)) := by
             intro hgt
@@ -1348,417 +1298,15 @@ theorem vrFlushPersistentUnhandled_exact_zero {nM nC nCV : Nat}
               simp [hopen, hgt]
             exact hcond this
           exact Rat.le_antisymm (Rat.not_lt.mp hnotgt) hu0.1
-  have hres := hfold vr.run.unhandledChs vr.world [] hnn (fun _ h => by cases h)
-  exact ⟨fun u hu => (hres u hu).1, fun u hu => (hres u hu).2⟩
+  exact hfold vr.run.unhandledChs vr.world [] vr.inv.2.1.2.2.2.2.2 (fun _ h => by cases h)
 
-private theorem vrResetTickFlags_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (vr : VerifiedRun cg W Locus) (dt : Rat) :
-    UnhandledNonneg (vrResetTickFlags vr dt).run := by
-  intro u hu
-  unfold vrResetTickFlags at hu; dsimp only at hu
-  rw [List.mem_map] at hu
-  rcases hu with ⟨_, _, rfl⟩
-  exact ⟨Rat.le_refl, Rat.le_refl⟩
-
-private theorem vrSettleOutChAt_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (cid : Nat) (dt : Rat)
-    (fc wz : Bool) (crd : Rat) (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrSettleOutChAt adp vr cid dt fc wz crd).run := by
-  unfold vrSettleOutChAt; split
-  · exact hnn
-  · unfold vrSettleOutChWorldRun; dsimp only [letIn]
-    have hfold : ∀ (l : List (Nat × Locus × Rat)) (acc : W × Nat × List (UnhandledChState nM Locus))
-        (m0 : Fin nM) (edt : Rat) (mc : Bool) (vid : Nat) (sk : StreamKey),
-        (∀ u ∈ acc.2.2, (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) →
-        ∀ u ∈ (l.foldl (fun (a : W × Nat × List (UnhandledChState nM Locus)) ip =>
-          let mpk := if mc then some (.matchSpill vid ip.1 sk) else none
-          emitUnhandled adp a.1 a.2.1 a.2.2 m0 edt ip.2.2 ip.2.1 mpk vr.run.sourceTag vr.run.runId) acc).2.2,
-          (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt := by
-      intro l; induction l with
-      | nil => intro acc _ _ _ _ _ hacc; exact hacc
-      | cons ip rest ih =>
-        intro acc m0 edt mc vid sk hacc
-        simp only [List.foldl_cons]
-        exact ih _ m0 edt mc vid sk (emitUnhandled_preserves_unhandledNonneg adp _ _ acc.2.2 hacc _ _ _ _ _ _ _)
-    apply emitUnhandled_preserves_unhandledNonneg
-    exact hfold _ _ _ _ _ _ _ hnn
-
-private theorem vrLeakNode_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (v : Fin nCV) (d dt : Rat) (p : Bool)
-    (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrLeakNode adp vr v d dt p).run := by
-  unfold vrLeakNode; dsimp only; split
-  · exact hnn
-  · exact emitUnhandled_preserves_unhandledNonneg adp _ _ vr.run.unhandledChs hnn _ _ _ _ _ _ _
-
-private theorem vrFireFromNode_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (v : Fin nCV) (th dt : Rat)
-    (loc : Locus) (es : List (CoreEdge nCV)) (h) (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrFireFromNode adp vr v th dt loc es h).run :=
-  emitUnhandled_preserves_unhandledNonneg adp _ _ vr.run.unhandledChs hnn _ _ _ _ _ _ _
-
-private theorem vrFireWhileReady_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (v : Fin nCV) (th dt : Rat) (fl : Nat) (cur : VerifiedRun cg W Locus)
-    (hnn : UnhandledNonneg cur.run) :
-    UnhandledNonneg (vrFireWhileReady adp v th dt cur fl).1.run := by
-  induction fl generalizing cur with
-  | zero => exact hnn
-  | succ fl' ih =>
-    unfold vrFireWhileReady; split
-    · exact ih _ (vrFireFromNode_preserves_unhandledNonneg adp cur v th dt _ _ _ hnn)
-    · exact hnn
-
-private theorem vrConvertHeadAlong_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (route : List (ConvEdge nM Rat)) (vr : VerifiedRun cg W Locus) (dt : Rat)
-    (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrConvertHeadAlong adp vr route dt).run := by
-  induction route generalizing vr with
-  | nil => exact hnn
-  | cons e es ih =>
-    unfold vrConvertHeadAlong; split
-    · exact hnn
-    · rename_i t ts htok
-      split
-      · apply ih; unfold vrConvertHeadHop; split
-        · rename_i hnil; rw [hnil] at htok; cases htok
-        · exact emitUnhandled_preserves_unhandledNonneg adp _ _ vr.run.unhandledChs hnn _ _ _ _ _ _ _
-      · exact hnn
-
-private theorem vrRouteHeadInternal_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (dt qe : Rat) (htok)
-    (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrRouteHeadInternal adp vr dt qe htok).run := by
-  unfold vrRouteHeadInternal; split
-  · rename_i hnil; rcases htok with ⟨_, _, heq⟩; rw [hnil] at heq; cases heq
-  · dsimp only; split <;> exact emitUnhandled_preserves_unhandledNonneg adp _ _ vr.run.unhandledChs hnn _ _ _ _ _ _ _
-
-private theorem vrAccumulateHeadToNode_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (dm : DecayModel) (vr : VerifiedRun cg W Locus) (gm : Rat) (htok)
-    (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrAccumulateHeadToNode adp dm vr gm htok).run := by
-  unfold vrAccumulateHeadToNode; split
-  · rename_i hnil; rcases htok with ⟨_, _, heq, _⟩; rw [hnil] at heq; cases heq
-  · exact emitUnhandled_preserves_unhandledNonneg adp _ _ vr.run.unhandledChs hnn _ _ _ _ _ _ _
-
-private theorem vrFeedHeadToOutCh_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (htok) (cId : Fin nC)
-    (ps : List Rat) (tb : Bandwidth Rat) (tdt : Rat) (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrFeedHeadToOutCh adp vr htok cId ps tb tdt).run := by
-  unfold vrFeedHeadToOutCh; split
-  · rename_i hnil; rcases htok with ⟨_, _, heq⟩; rw [hnil] at heq; cases heq
-  · unfold vrFeedHeadToOutChWorldRun; dsimp only; split
-    · exact hnn
-    · split
-      · exact emitUnhandled_preserves_unhandledNonneg adp _ _ vr.run.unhandledChs hnn _ _ _ _ _ _ _
-      · exact hnn
-
-private theorem vrDecaySingleLifNode_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (vr : VerifiedRun cg W Locus)
-    (v : Fin nCV) (th gm t0 tdt : Rat) (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrDecaySingleLifNode adp cfg vr v th gm t0 tdt).run := by
-  unfold vrDecaySingleLifNode; dsimp only; split
-  · exact hnn
-  · split
-    · exact vrLeakNode_preserves_unhandledNonneg adp _ v _ _ true hnn
-    · exact hnn
-
-private theorem vrSplitHeadToken_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (vr : VerifiedRun cg W Locus) (a1 t0 r2 : Rat) (ht) (h : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrSplitHeadToken vr a1 t0 r2 ht).run := by
-  intro u hu; rw [(vrSplitHeadToken_ledger_unhandled_eq vr a1 t0 r2 ht).2] at hu; exact h u hu
-
-private theorem vrDecayAllNodes_preserves_unhandledNonneg {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (vr : VerifiedRun cg W Locus)
-    (dt : Rat) (ur : Bool) (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (vrDecayAllNodes adp cfg vr dt ur).run := by
-  unfold vrDecayAllNodes; split
-  · exact hnn
-  · dsimp only
-    apply foldl_preserves (fun (c : VerifiedRun cg W Locus) => UnhandledNonneg c.run)
-    · intro cur v h
-      by_cases heff : (if ur then clampNonneg (dt - cur.run.nodeDecayedDt v) else dt) ≤ 0
-      · simp only [heff, ↓reduceIte]; exact h
-      · simp only [heff, ↓reduceIte]
-        cases cg.nodes v with
-        | router _ => exact h
-        | worldOut _ _ _ _ => exact h
-        | lif _ theta gamma =>
-          dsimp only; split
-          · unfold vrSetNodeDecayedDt; exact vrLeakNode_preserves_unhandledNonneg adp cur v _ _ true h
-          · exact h
-    · exact hnn
-
-private theorem vrStepInChannels_unhandled_eq {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (dt : Rat) :
-    (vrStepInChannels adp vr dt).run.unhandledChs = vr.run.unhandledChs := by
-  unfold vrStepInChannels; dsimp only
-  apply foldl_preserves (fun (c : VerifiedRun cg W Locus) => c.run.unhandledChs = vr.run.unhandledChs)
-  · intro cur cid hcur
-    cases cur.run.inChannels.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true)) with
-    | none => exact hcur
-    | some ch =>
-      dsimp only
-      cases ch.effB with
-      | infinite => dsimp only; split <;> exact hcur
-      | finite b =>
-        dsimp only
-        by_cases hcap : b * clampNonneg dt > 0
-        · simp only [hcap, ↓reduceIte]; split <;> exact hcur
-        · simp only [hcap, ↓reduceIte]; split <;> exact hcur
-  · rfl
-
-private theorem vrResolveCascade_preserves_unhandledNonneg {nM nC nCV : Nat}
-    (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (tdt : Rat) :
-    ∀ (fl : Nat) (cur : VerifiedRun cg W Locus),
-      UnhandledNonneg cur.run →
-      UnhandledNonneg (vrResolveCascade clex adp cfg cur tdt fl).1.run := by
-  intro fl
-  induction fl using Nat.strongRecOn with
-  | ind fl ih =>
-    intro cur hnn
-    cases fl with
-    | zero => unfold vrResolveCascade; exact hnn
-    | succ fl' =>
-      unfold vrResolveCascade; dsimp only
-      have hP : UnhandledNonneg (vrPromotePassThrough cg cur).run := by
-        unfold vrPromotePassThrough; split <;> exact hnn
-      split
-      · split
-        · exact hP
-        · split
-          · split
-            · exact ih fl' (Nat.lt_succ_self _) _ (vrFireFromNode_preserves_unhandledNonneg adp _ _ _ _ _ _ _ hP)
-            · exact hP
-          · exact hP
-      · rename_i t ts htok
-        split
-        · split
-          · exact ih fl' (Nat.lt_succ_self _) _ (vrConvertHeadAlong_preserves_unhandledNonneg adp _ _ _ hP)
-          · exact ih fl' (Nat.lt_succ_self _) _ (emitUnhandled_preserves_unhandledNonneg adp _ _ _ hP _ _ _ _ _ _ _)
-        · split
-          · exact ih fl' (Nat.lt_succ_self _) _ (vrRouteHeadInternal_preserves_unhandledNonneg adp _ _ _ _ hP)
-          · cases cfg.stepMode with
-            | fixed =>
-              exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                (vrFireWhileReady_preserves_unhandledNonneg adp _ _ _ _ _
-                  (vrAccumulateHeadToNode_preserves_unhandledNonneg adp _ _ _ _ hP))
-            | exactSubstep =>
-              have hite : ∀ {α : Type} (P : α → Prop) (c : Prop) [Decidable c] (a b : α),
-                  P a → P b → P (if c then a else b) := by
-                intro α P c _ a b ha hb; by_cases hc : c <;> simp [hc, ha, hb]
-              dsimp only
-              apply hite (fun (x : VerifiedRun cg W Locus × Nat) => UnhandledNonneg x.1.run)
-              · exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                  (vrFireWhileReady_preserves_unhandledNonneg adp _ _ _ _ _ hP)
-              · split
-                · exact ih fl' (Nat.lt_succ_self _) _
-                    (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt hP)
-                · split
-                  · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => UnhandledNonneg x.1.run)
-                    · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => UnhandledNonneg x.1.run)
-                      · split
-                        · exact ih fl' (Nat.lt_succ_self _) _
-                            (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt
-                              (vrSplitHeadToken_preserves_unhandledNonneg _ _ _ _ _
-                                (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt hP)))
-                        · split
-                          · exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                              (vrFireWhileReady_preserves_unhandledNonneg adp _ _ _ _ _
-                                (vrAccumulateHeadToNode_preserves_unhandledNonneg adp _ _ _ _
-                                  (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt
-                                    (vrSplitHeadToken_preserves_unhandledNonneg _ _ _ _ _
-                                      (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt hP)))))
-                          · exact ih fl' (Nat.lt_succ_self _) _
-                              (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt
-                                (vrSplitHeadToken_preserves_unhandledNonneg _ _ _ _ _
-                                  (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt hP)))
-                      · split
-                        · exact ih fl' (Nat.lt_succ_self _) _
-                            (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt
-                              (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt hP))
-                        · split
-                          · exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                              (vrFireWhileReady_preserves_unhandledNonneg adp _ _ _ _ _
-                                (vrAccumulateHeadToNode_preserves_unhandledNonneg adp _ _ _ _
-                                  (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt
-                                    (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt hP))))
-                          · exact ih fl' (Nat.lt_succ_self _) _
-                              (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt
-                                (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt hP))
-                    · exact ih _ (Nat.lt_succ_of_le (Nat.min_le_right _ _)) _
-                        (vrFireWhileReady_preserves_unhandledNonneg adp _ _ _ _ _
-                          (vrAccumulateHeadToNode_preserves_unhandledNonneg adp _ _ _ _
-                            (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt hP)))
-                  · exact ih fl' (Nat.lt_succ_self _) _
-                      (vrDecaySingleLifNode_preserves_unhandledNonneg adp cfg _ _ _ _ _ tdt hP)
-          · split
-            · exact ih fl' (Nat.lt_succ_self _) _ (emitUnhandled_preserves_unhandledNonneg adp _ _ _ hP _ _ _ _ _ _ _)
-            · exact ih fl' (Nat.lt_succ_self _) _ (vrFeedHeadToOutCh_preserves_unhandledNonneg adp _ _ _ _ _ _ hP)
-
-private theorem vrRunStage2Wave_preserves_unhandledNonneg {nM nC nCV : Nat}
-    (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (wf : Nat)
-    (cur : VerifiedRun cg W Locus) (tdt : Rat) (se : List Nat) (fl : Nat)
-    (hnn : UnhandledNonneg cur.run) :
-    UnhandledNonneg (vrRunStage2Wave clex adp cfg cur tdt se fl wf).1.run := by
-  induction wf generalizing cur se fl with
-  | zero => exact hnn
-  | succ wf ih =>
-    unfold vrRunStage2Wave; split
-    · exact hnn
-    · cases pickNextStage2Item cg cur.run se with
-      | none => exact hnn
-      | some choice =>
-        cases choice with
-        | intBuf eid =>
-          exact ih _ _ _ (vrResolveCascade_preserves_unhandledNonneg clex adp cfg tdt fl _ hnn)
-        | outCh cid =>
-          exact ih _ _ _ (vrResolveCascade_preserves_unhandledNonneg clex adp cfg tdt (fl - 1) _
-            (vrSettleOutChAt_preserves_unhandledNonneg adp cur cid _ false false _ hnn))
-
-/-- Full `stepRunCore` preserves `UnhandledNonneg` (whenever the input satisfies `UnhandledNonneg`
-    or is active, since `vrResetTickFlags` resets all persistent pending counters to `0`). -/
+/-- Full `stepRunCore` unconditionally preserves `UnhandledNonneg` (baked into `RunNonneg`). -/
 theorem engine_stepRunCore_preserves_unhandledNonneg {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
-    (vr : VerifiedRun cg W Locus) (dTau : Rat)
-    (hnn : UnhandledNonneg vr.run) :
-    UnhandledNonneg (stepRunCore clex cg adp cfg vr dTau).run := by
-  unfold stepRunCore; split
-  · exact hnn
-  · dsimp only [letIn]
-    have h0 : UnhandledNonneg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)).1.run := by
-      unfold stepRunStage0
-      apply vrResolveCascade_preserves_unhandledNonneg
-      have hfoldOut : ∀ (ids : List Nat) (cur : VerifiedRun cg W Locus),
-          UnhandledNonneg cur.run →
-          UnhandledNonneg (ids.foldl (fun c cid => vrSettleOutChAt adp c cid 0 false true (clampNonneg dTau)) cur).run := by
-        intro ids; induction ids with
-        | nil => intro cur h; exact h
-        | cons cid ids ih => intro cur h; simp only [List.foldl_cons]; exact ih _ (vrSettleOutChAt_preserves_unhandledNonneg adp cur cid 0 false true _ h)
-      unfold vrWakeOutChannels; apply hfoldOut
-      unfold vrWakeInChannels
-      have hWakeIn : ∀ (ids : List Nat) (cur : VerifiedRun cg W Locus),
-          UnhandledNonneg cur.run →
-          UnhandledNonneg (ids.foldl (fun c cid =>
-            match c.run.inChannels.find? (fun x => x.channelId = cid ∧ !x.closed) with
-            | none => c
-            | some ch =>
-              let chHandle := mkCh c.run.runId ch.channelId
-              let (w1raw, rep) := adp.stepChannel c.world
-                { channel := chHandle, direction := .inp, measureId := ch.measureId
-                , conceptId := none, params := [], dTau := 0, budget := .finite 0
-                , locus := ch.locus, sourceTag := c.run.sourceTag }
-              let w1 := if rep.amount ≠ 0 then adp.onDiagnostic w1raw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 } else w1raw
-              let loc1 := rep.newLocus.getD ch.locus
-              let isClosing := rep.shouldClose
-              let w2 := if isClosing then adp.closeChannel w1
-                { channel := chHandle, direction := .inp, measureId := ch.measureId
-                , conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := c.run.sourceTag } else w1
-              let r' : RunState nM nC nCV Locus :=
-                { c.run with inChannels := c.run.inChannels.map (fun x =>
-                    if x.channelId = cid then { x with locus := loc1, closed := isClosing, woken := false } else x) }
-              { world := w2, run := r'
-              , inv := ⟨c.inv.1, c.inv.2.1, c.inv.2.2.1,
-                        channelIdInv_of_same_ids c.run r' rfl
-                          (by dsimp only [r']; rw [List.map_map]; apply List.map_congr_left; intro x _; dsimp only [Function.comp]; split <;> rfl)
-                          rfl rfl c.inv.2.2.2⟩ }) cur).run := by
-        intro ids; induction ids with
-        | nil => intro cur h; exact h
-        | cons cid ids ih =>
-          intro cur h; simp only [List.foldl_cons]; apply ih
-          cases cur.run.inChannels.find? (fun x => x.channelId = cid ∧ !x.closed) with
-          | none => exact h
-          | some _ => exact h
-      exact hWakeIn _ _ (vrResetTickFlags_unhandledNonneg _ _)
-    have h1 : UnhandledNonneg (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)) (clampNonneg dTau)).1.run := by
-      unfold stepRunStage1
-      have h1in : UnhandledNonneg (vrStepInChannels adp (stepRunStage0 clex adp cfg vr (clampNonneg dTau)).1 (clampNonneg dTau)).run := by
-        intro u hu; rw [vrStepInChannels_unhandled_eq] at hu; exact h0 u hu
-      cases cfg.stepMode with
-      | fixed =>
-        exact vrResolveCascade_preserves_unhandledNonneg clex adp cfg _ _ _
-          (vrDecayAllNodes_preserves_unhandledNonneg adp cfg _ _ false h1in)
-      | exactSubstep =>
-        exact vrResolveCascade_preserves_unhandledNonneg clex adp cfg _ _ _ h1in
-    have h2 : UnhandledNonneg (stepRunStage2 clex adp cfg (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).1.run := by
-      unfold stepRunStage2; dsimp only
-      have hEmit : ∀ se ff (vraw : VerifiedRun cg W Locus),
-          UnhandledNonneg vraw.run → UnhandledNonneg (vrEmitMaxActDiag adp cfg se ff vraw).1.run := by
-        intro se ff vraw hv; unfold vrEmitMaxActDiag; dsimp only; split <;> exact hv
-      have hWave := vrRunStage2Wave_preserves_unhandledNonneg clex adp cfg
-        ((stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)) (clampNonneg dTau)).1.run.intBufs.length +
-         cg.edges.length +
-         (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)) (clampNonneg dTau)).2 + 16)
-        (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)) (clampNonneg dTau)).1
-        (clampNonneg dTau) []
-        (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)) (clampNonneg dTau)).2
-        h1
-      generalize hW : vrRunStage2Wave clex adp cfg _ (clampNonneg dTau) [] _ _ = wRes at hWave ⊢
-      rcases wRes with ⟨vr5, fuel3, se⟩
-      dsimp only at hWave ⊢
-      have hCas := vrResolveCascade_preserves_unhandledNonneg clex adp cfg (clampNonneg dTau) fuel3 vr5 hWave
-      generalize hC : vrResolveCascade clex adp cfg vr5 (clampNonneg dTau) fuel3 = cRes at hCas ⊢
-      rcases cRes with ⟨vr6a, fuelFinal⟩
-      dsimp only at hCas ⊢
-      apply hEmit
-      apply (vrFlushPersistentUnhandled_exact_zero adp _ _).1
-      cases cfg.stepMode with
-      | fixed => exact hCas
-      | exactSubstep => exact vrDecayAllNodes_preserves_unhandledNonneg adp cfg vr6a (clampNonneg dTau) true hCas
-    have hClose : ∀ (cur : VerifiedRun cg W Locus) (hl : Bool),
-        UnhandledNonneg cur.run → UnhandledNonneg (vrCloseDrainedChannels adp cur (clampNonneg dTau) hl).run := by
-      intro cur hl hcur
-      unfold vrCloseDrainedChannels; dsimp only
-      have hfoldOut : ∀ (ids : List Nat) (c0 : VerifiedRun cg W Locus),
-          UnhandledNonneg c0.run →
-          UnhandledNonneg (ids.foldl (fun c cid => vrSettleOutChAt adp c cid 0 true) c0).run := by
-        intro ids; induction ids with
-        | nil => intro c0 h; exact h
-        | cons cid ids ih => intro c0 h; simp only [List.foldl_cons]; exact ih _ (vrSettleOutChAt_preserves_unhandledNonneg adp c0 cid 0 true false 0 h)
-      have hvr1 := hfoldOut (cur.run.outChannels.filterMap (fun c =>
-        if !c.closed ∧ c.q = 0 ∧ (!(cur.run.inChannels.any (fun c => !c.closed) || cur.run.intBufs.any (fun b => b.q > 0) || cur.run.outChannels.any (fun c => !c.closed && decide (c.q > 0)) || (hl || (!cur.run.pendingTokens.isEmpty) || hasReadyLifNode cg cur.run)) || (decide (clampNonneg dTau > 0) && !c.fedThisTick && !(hl || (!cur.run.pendingTokens.isEmpty) || hasReadyLifNode cg cur.run))) then
-          some c.channelId
-        else none)) cur hcur
-      have hfoldU : ∀ (us : List (UnhandledChState nM Locus)) (wInit : W) (accInit : List (UnhandledChState nM Locus))
-          (fn : W × List (UnhandledChState nM Locus) → UnhandledChState nM Locus → W × List (UnhandledChState nM Locus)),
-          (∀ a u, (∀ x ∈ a.2, (0 : Rat) ≤ x.pendingAmt ∧ (0 : Rat) ≤ x.pendingDt) →
-                  ((0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) →
-                  ∀ x ∈ (fn a u).2, (0 : Rat) ≤ x.pendingAmt ∧ (0 : Rat) ≤ x.pendingDt) →
-          (∀ u ∈ us, (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) →
-          (∀ x ∈ accInit, (0 : Rat) ≤ x.pendingAmt ∧ (0 : Rat) ≤ x.pendingDt) →
-          ∀ x ∈ (us.foldl fn (wInit, accInit)).2, (0 : Rat) ≤ x.pendingAmt ∧ (0 : Rat) ≤ x.pendingDt := by
-        intro us; induction us with
-        | nil => intro _ _ _ _ _ ha; exact ha
-        | cons u rest ih =>
-          intro wInit accInit fn hfn hus ha
-          simp only [List.foldl_cons]
-          exact ih _ _ fn hfn (fun y hy => hus y (List.Mem.tail _ hy)) (hfn (wInit, accInit) u ha (hus u (List.Mem.head _)))
-      apply hfoldU _ _ [] _ _ hvr1 (fun _ h => by cases h)
-      intro a u ha hu x hx; split at hx
-      · rw [List.mem_append, List.mem_singleton] at hx
-        cases hx with | inl h1 => exact ha x h1 | inr h2 => rw [h2]; exact hu
-      · rw [List.mem_append, List.mem_singleton] at hx
-        cases hx with | inl h1 => exact ha x h1 | inr h2 => rw [h2]; exact hu
-    have hTerm : ∀ (cur : VerifiedRun cg W Locus),
-        UnhandledNonneg cur.run → UnhandledNonneg (vrCheckTerminationAndFlush adp cur).run := by
-      intro cur hcur; unfold vrCheckTerminationAndFlush; dsimp only; split
-      · exact hcur
-      · let flushFn : VerifiedRun cg W Locus → Fin nCV → VerifiedRun cg W Locus := fun c v =>
-          let acc := c.run.nodeAcc v
-          if acc > 0 then vrLeakNode adp c v acc 0 false else c
-        have hfold : ∀ (vs : List (Fin nCV)) (c0 : VerifiedRun cg W Locus),
-            UnhandledNonneg c0.run → UnhandledNonneg (vs.foldl flushFn c0).run := by
-          intro vs; induction vs with
-          | nil => intro c0 h; exact h
-          | cons v vs ih =>
-            intro c0 h; simp only [List.foldl_cons]; apply ih
-            dsimp only [flushFn]; split
-            · exact vrLeakNode_preserves_unhandledNonneg adp c0 v _ 0 false h
-            · exact h
-        exact hfold (List.finRange nCV) cur hcur
-    exact hTerm _ (hClose _ _ h2)
+    (vr : VerifiedRun cg W Locus) (dTau : Rat) :
+    UnhandledNonneg (stepRunCore clex cg adp cfg vr dTau).run :=
+  (stepRunCore clex cg adp cfg vr dTau).inv.2.1.2.2.2.2.2
 
 /-! ## 4. Universal `bisectLifCrossing` Bounds, Exact Zero-Leak Crossing & 32-Step Bracket Precision -/
 
@@ -1901,7 +1449,7 @@ private theorem bisectLifCrossing_go_bracket (theta : Rat) (evalAt : Rat → Rat
    of exact width $\tau_0 - \text{lo} = \Delta\tau / 2^{32}$ with
    $\text{evalAt}(\text{lo}) < \Theta \le \text{evalAt}(\tau_0)$ (a discrete `DecayModel` endpoint
    bracket rather than a continuous first-crossing or analytical $e^{-\gamma t}$ exactness claim). -/
-@[ogmr_spec runtimeLifecycle 45 "Intra-Step LIF Crossing Precision and Bracketing"]
+@[ogmr_prop lifecycle_pipeline 30 "Intra-Step LIF Crossing Precision and 32-Step Bracketing"]
 theorem bisectLifCrossing_bounds_and_zero_leak_exact
     (decay : DecayModel) (availDecay theta gamma a0 amt dTau : Rat) :
     ((0 : Rat) ≤ bisectLifCrossing decay availDecay theta gamma a0 amt dTau ∧
@@ -1926,8 +1474,7 @@ theorem bisectLifCrossing_bounds_and_zero_leak_exact
     · simp only [hbad, ↓reduceIte]
       have hdt_pos : (0 : Rat) < dTau := Rat.not_le.mp (fun h => hbad (Or.inl h))
       have hdt_nn : (0 : Rat) ≤ dTau := Rat.le_of_lt hdt_pos
-      have hclamp_eq : clampNonneg dTau = dTau := by
-        unfold clampNonneg; simp [Rat.not_lt.mpr hdt_nn]
+      have hclamp_eq : clampNonneg dTau = dTau := clampNonneg_of_nonneg hdt_nn
       rw [hclamp_eq]
       split
       · exact r_fclamp_bounds hdt_nn
@@ -2018,8 +1565,9 @@ def diagRecorderAdapter {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Lo
   onDiagnostic := fun p d => (adp.onDiagnostic p.1 d, p.2 ++ [d])
 
 /-- Universal exact firing characterization for `ACTIVATION_LIMIT_HIT` (`vrEmitMaxActDiag`):
-    emits `{ code := .activationLimitHit, channel := none, reported := lim, clamped := lim }`
-    if and only if `fuelFinal = 0` AND unfinished wave work remains (`hitLimit = true`). -/
+emits `{ code := .activationLimitHit, channel := none, reported := lim, clamped := lim }`
+if and only if `fuelFinal = 0` AND unfinished wave work remains (`hitLimit = true`). -/
+@[ogmr_prop lifecycle_firewall 90 "Exact ACTIVATION_LIMIT_HIT Diagnostic Condition"]
 theorem engine_diag_activationLimitHit_iff {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (cfg : RunConfig) (se : List Nat) (ff : Nat)
@@ -2037,8 +1585,9 @@ theorem engine_diag_activationLimitHit_iff {nM nC nCV : Nat}
   · exact ⟨(fun h => by cases h), fun _ => rfl⟩
 
 /-- Universal exact firing characterization for `BANDWIDTH_CLAMPED` on `OUT(concept)` open:
-    emits `{ code := .bandwidthClamped, channel := some chHandle, reported := b, clamped := 0 }`
-    if and only if `openChannel` returns `.finite b` with `b < 0`. -/
+emits `{ code := .bandwidthClamped, channel := some chHandle, reported := b, clamped := 0 }`
+if and only if `openChannel` returns `.finite b` with `b < 0`. -/
+@[ogmr_prop lifecycle_firewall 85 "Exact BANDWIDTH_CLAMPED Diagnostic Condition on OUT Open"]
 theorem engine_diag_bandwidthClamped_on_outOpen {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (vr : VerifiedRun cg (W × List Diagnostic) Locus)
@@ -2096,7 +1645,8 @@ theorem engine_diag_bandwidthClamped_on_outOpen {nM nC nCV : Nat}
   | finite b => by_cases hb : b < 0 <;> simp [hb]
 
 /-- Universal exact firing characterization for `CONSUMED_CLAMPED` and `MATCH_GAIN_CLAMPED`
-    directly over `vrCallOutStep` (for any active `OUT(concept)` step with `isWakeAtZero = true ∨ dq > 0`). -/
+directly over `vrCallOutStep` (for any active `OUT(concept)` step with `isWakeAtZero = true ∨ dq > 0`). -/
+@[ogmr_prop lifecycle_firewall 95 "Exact CONSUMED_CLAMPED and MATCH_GAIN_CLAMPED Diagnostic Conditions"]
 theorem engine_diag_outStep_consumed_and_matchGain_exact {nM nC : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (isWakeAtZero : Bool)
     (runId cid : Nat) (m0 : Fin nM) (cId : Fin nC) (params : List Rat)
@@ -2167,7 +1717,8 @@ theorem engine_diag_outStep_consumed_and_matchGain_exact {nM nC : Nat} {W Locus 
   exact haux (adp.stepChannel w info).1 (adp.stepChannel w info).2
 
 /-- Universal exact firing characterization for `SUPPLIED_CLAMPED` on `IN` wake (`budget = 0`):
-    when a single open woken `IN` channel is woken at Stage 0, `SUPPLIED_CLAMPED` fires iff `rep.amount ≠ 0`. -/
+when a single open woken `IN` channel is woken at Stage 0, `SUPPLIED_CLAMPED` fires iff `rep.amount ≠ 0`. -/
+@[ogmr_prop lifecycle_firewall 88 "Exact SUPPLIED_CLAMPED Diagnostic Condition on IN Wake"]
 theorem engine_diag_suppliedClamped_on_inWake {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (vr : VerifiedRun cg (W × List Diagnostic) Locus)
@@ -2197,10 +1748,9 @@ theorem engine_diag_suppliedClamped_on_inWake {nM nC nCV : Nat}
     cases hcl : rep.shouldClose <;> simp [info, rep, hne, hcl]
 
 /-- Universal exact firing characterization for `SUPPLIED_CLAMPED` on Stage-1 `vrStepInChannels`:
-    for a single open `IN` channel, `SUPPLIED_CLAMPED` fires iff:
-    - `effB = .infinite` and `rep.amount < 0` (clamped to `0`); or
-    - `effB = .finite b`, `cap = b * clampNonneg dTau > 0`, and `rep.amount < 0 ∨ rep.amount > cap`
-      (clamped to `fclamp rep.amount 0 cap`). -/
+for a single open `IN` channel, `SUPPLIED_CLAMPED` fires iff `effB = .infinite ∧ rep.amount < 0`
+or `effB = .finite b ∧ b * dt > 0 ∧ (rep.amount < 0 ∨ rep.amount > b * dt)`. -/
+@[ogmr_prop lifecycle_firewall 87 "Exact SUPPLIED_CLAMPED Diagnostic Condition on IN Step"]
 theorem engine_diag_suppliedClamped_on_inStep {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (vr : VerifiedRun cg (W × List Diagnostic) Locus)

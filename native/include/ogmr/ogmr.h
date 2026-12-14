@@ -1,6 +1,6 @@
 /**
  * @file ogmr.h
- * @brief OGMR Core C11 ABI — v0.9.0
+ * @brief OGMR Core C11 ABI — Spec v0.9 (Native Implementation Patch 0 -> 0.9.0)
  *
  * Architectural pillars (36 flat orthogonal C11 functions; zero unions; zero nested pointer arrays):
  *  - Pure G = (V, E) surface graph: Patterns contain ONLY Nodes and internal Channels (B > 0).
@@ -38,6 +38,10 @@
 /* 1. ABI Export, Calling Convention & Version                               */
 /* ========================================================================= */
 
+/* Protocol & ABI compatibility baseline (`MAJOR.MINOR`) is locked to the OGMR
+ * formal specification by Gate 3A `_Static_assert`. `OGMR_VERSION_PATCH` is the
+ * independent native implementation/API patch counter (bug fixes & optimizations
+ * with zero semantic or ABI change) and evolves independently of `formal/`. */
 #define OGMR_VERSION_MAJOR 0u
 #define OGMR_VERSION_MINOR 9u
 #define OGMR_VERSION_PATCH 0u

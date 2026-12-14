@@ -529,7 +529,7 @@ external real-analysis dependencies:
 - Positivity and contraction: $0 < \text{decay}(x) \le 1$;
 - Exact third-order Taylor envelope: $0 \le 1 - \text{decay}(x)\,P_3(x) \le \frac{x^4}{24}$ for all $x \ge 0$,
   where $P_3(x) = 1 + x + \frac{x^2}{2} + \frac{x^3}{6}$. -/
-@[ogmr_spec theoryLif 10 "Continuous Exponential Decay Semigroup"]
+@[ogmr_def theoryLif 10 lif_semigroup "Continuous Exponential Decay Semigroup and LIF Dynamics"]
 class ExpSemigroup (α : Type) [F : LinearOrderedField α] where
   decay                      : α → α
   decay_zero                 : decay 𝟘 = 𝟙
@@ -721,6 +721,34 @@ theorem one_sub_le_decay [E : ExpSemigroup α] {x : α} (hx : 𝟘 ≼ x) :
     rwa [h1] at h0
   exact le_of_mul_le_mul_right (F.le_trans hle_rhs hdec_ge) (expTaylor3_pos hx)
 
+theorem add_right_cancel {a b c : α} (h : a ⊞ c = b ⊞ c) : a = b := by
+  rw [F.add_comm a c, F.add_comm b c] at h
+  exact add_left_cancel h
+
+theorem sub_sub_cancel_left (a b : α) : a ⊟ (a ⊟ b) = b := by
+  apply add_right_cancel (c := a ⊟ b)
+  rw [sub_add_cancel, F.add_comm b (a ⊟ b), sub_add_cancel]
+
+theorem div_mul_comm (a b c : α) : (a ⊘ b) ⊠ c = a ⊠ (c ⊘ b) := by
+  unfold fdiv
+  rw [F.mul_assoc, F.mul_comm (F.inv b) c, ← F.mul_assoc]
+
+theorem inv_mul_rev {a b : α} (ha : a ≠ 𝟘) (hb : b ≠ 𝟘) :
+    F.inv (a ⊠ b) = F.inv b ⊠ F.inv a := by
+  have hab : a ⊠ b ≠ 𝟘 := fun h => by
+    have h0 := congrArg (· ⊠ F.inv b) h
+    rw [F.mul_assoc, F.mul_inv_cancel b hb, mul_one, zero_mul] at h0
+    exact ha h0
+  have h1 : (a ⊠ b) ⊠ (F.inv b ⊠ F.inv a) = 𝟙 := by
+    rw [F.mul_assoc a b (F.inv b ⊠ F.inv a), ← F.mul_assoc b (F.inv b) (F.inv a),
+        F.mul_inv_cancel b hb, F.one_mul, F.mul_inv_cancel a ha]
+  have h2 : (a ⊠ b) ⊠ F.inv (a ⊠ b) = (a ⊠ b) ⊠ (F.inv b ⊠ F.inv a) := by
+    rw [F.mul_inv_cancel _ hab, h1]
+  have h3 := congrArg (F.inv (a ⊠ b) ⊠ ·) h2
+  rw [← F.mul_assoc (F.inv (a ⊠ b)) (a ⊠ b), ← F.mul_assoc (F.inv (a ⊠ b)) (a ⊠ b),
+      F.mul_comm (F.inv (a ⊠ b)) (a ⊠ b), F.mul_inv_cancel _ hab, F.one_mul, F.one_mul] at h3
+  exact h3
+
 end FieldLemmas
 
 /-- Soundness & Non-Vacuity Witness: Built-in exact `Rat` satisfies ALL `LinearOrderedField` axioms! -/
@@ -752,5 +780,74 @@ instance : LinearOrderedField Rat where
   le_total := fun _ _ => Rat.le_total
   add_le_add_left := fun c h => (Rat.add_le_add_left (c := c)).mpr h
   mul_nonneg := fun h1 h2 => Rat.mul_nonneg h1 h2
+
+/-! ## Shared `Rat` & Generic `foldl` Algebraic Helpers (Single Source of Truth) -/
+
+theorem rat_lt_of_fpos {a b : Rat} (h : a ≺ b) : a < b :=
+  Rat.lt_iff_le_and_ne.mpr ⟨h.1, h.2⟩
+
+theorem rat_fpos_of_lt {a b : Rat} (h : a < b) : a ≺ b :=
+  ⟨Rat.le_of_lt h, Rat.ne_of_lt h⟩
+
+theorem rat_lt_of_le_ne {a b : Rat} (hle : a ≤ b) (hne : a ≠ b) : a < b :=
+  Rat.lt_iff_le_and_ne.mpr ⟨hle, hne⟩
+
+theorem rat_lt_trans {a b c : Rat} (h1 : a < b) (h2 : b < c) : a < c :=
+  rat_lt_of_fpos (OGMR.lt_trans (α := Rat) (rat_fpos_of_lt h1) (rat_fpos_of_lt h2))
+
+theorem rat_mul_pos {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) < b) : (0 : Rat) < a * b :=
+  rat_lt_of_fpos (OGMR.mul_pos (α := Rat) (rat_fpos_of_lt ha) (rat_fpos_of_lt hb))
+
+theorem rat_div_pos {a b : Rat} (ha : (0 : Rat) < a) (hb : (0 : Rat) < b) : (0 : Rat) < a / b :=
+  rat_lt_of_fpos (OGMR.div_pos (α := Rat) (rat_fpos_of_lt ha) (rat_fpos_of_lt hb))
+
+theorem rat_mul_lt_mul_iff_left {lam a b : Rat} (hlam : (0 : Rat) < lam) :
+    (lam * a < lam * b) ↔ (a < b) := by
+  constructor
+  · intro h
+    by_cases hab : a < b
+    · exact hab
+    · have hle : b ≤ a := Rat.not_lt.mp hab
+      have hmle : lam * b ≤ lam * a := mul_le_mul_of_nonneg_left (α := Rat) hle (Rat.le_of_lt hlam)
+      exact False.elim (Rat.not_lt.mpr hmle h)
+  · intro h
+    have hpos : a ≺ b := rat_fpos_of_lt h
+    have hlpos : (0 : Rat) ≺ lam := rat_fpos_of_lt hlam
+    have hmul := OGMR.mul_lt_mul_of_pos_right (α := Rat) hpos hlpos
+    change a * lam ≺ b * lam at hmul
+    rw [Rat.mul_comm a lam, Rat.mul_comm b lam] at hmul
+    exact rat_lt_of_fpos hmul
+
+theorem foldl_preserves {α β : Type} (P : α → Prop) (f : α → β → α)
+    (hstep : ∀ acc b, P acc → P (f acc b)) :
+    ∀ (l : List β) (init : α), P init → P (l.foldl f init) := by
+  intro l; induction l with
+  | nil => intro _ h; exact h
+  | cons b bs ih => intro init h; exact ih (f init b) (hstep init b h)
+
+theorem foldl_add_shift_fn {β : Type} (g : β → Rat) :
+    ∀ (l : List β) (init : Rat),
+      l.foldl (fun acc x => acc + g x) init = init + l.foldl (fun acc x => acc + g x) 0 := by
+  intro l; induction l with
+  | nil => intro init; simp [Rat.add_zero]
+  | cons x xs ih =>
+    intro init; simp only [List.foldl_cons, Rat.zero_add]
+    rw [ih (init + g x), ih (g x), Rat.add_assoc]
+
+theorem foldl_add_append_fn {β : Type} (g : β → Rat) (l1 l2 : List β) :
+    (l1 ++ l2).foldl (fun acc x => acc + g x) 0 =
+      l1.foldl (fun acc x => acc + g x) 0 + l2.foldl (fun acc x => acc + g x) 0 := by
+  rw [List.foldl_append, foldl_add_shift_fn]
+
+theorem foldl_add_nonneg_fn {β : Type} (g : β → Rat) :
+    ∀ (l : List β) (init : Rat), (0 : Rat) ≤ init → (∀ x ∈ l, (0 : Rat) ≤ g x) →
+      (0 : Rat) ≤ l.foldl (fun acc x => acc + g x) init := by
+  intro l; induction l with
+  | nil => intro _ hi _; exact hi
+  | cons x xs ih =>
+    intro init hi hnn
+    simp only [List.foldl_cons]
+    exact ih (init + g x) (Rat.add_nonneg hi (hnn x (List.Mem.head _)))
+      (fun y hy => hnn y (List.Mem.tail _ hy))
 
 end OGMR

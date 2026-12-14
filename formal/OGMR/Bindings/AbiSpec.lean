@@ -1,31 +1,35 @@
+import OGMR.Spec.Attr
 import OGMR.Runtime.Adapter
 import OGMR.Runtime.Graph
 import OGMR.Runtime.Engine.State
 import OGMR.Interface.InterfaceSpec
 
 /-!
-  # OGMR.Bindings.AbiSpec — Authoritative C11 Surface API & Binary ABI Specification (v0.9.0)
+  # OGMR.Bindings.AbiSpec — Authoritative C11 Surface API & Binary ABI Specification (v0.9)
 
-  Single source of truth for `native/include/ogmr/ogmr.h` (v0.9.0):
+  Single source of truth for `native/include/ogmr/ogmr.h` (spec baseline `0.9`, `MAJOR.MINOR` locked;
+  `OGMR_VERSION_PATCH` is an independent native implementation patch counter):
   - 12 opaque pointer handles (including first-class arena-owned `OgmrChannel`) and 4 value IDs
   - 7 `*_FORCE32` 4-byte enumerations mechanically linked via kernel-checked total bijections to
     their exact Lean semantic types (`ApiStatus`, `Option ExitKind`, `StepMode`, `RunStatus`,
     `ChannelDirection`, `CloseReason`, `Option DiagnosticCode`)
   - 16 standard-layout structures with kernel-checked 64-bit `sizeof`, `alignof`, `offsetof`, and padding
   - 36 exported core C11 functions with complete parameter preconditions, behavioral contracts,
-    and `OgmrStatus` matrices (read-only symbol lookups & JSON helpers are deferred non-core profiles)
-  - API-level Adapter restriction tables keyed in mechanical lockstep with `OGMR.Interface.Spec`
+    `OgmrStatus` matrices, and explicit CompCert-style `BackingRef` (`.proven` / `.tcb`) witnesses
+  - Scoped callback and sanitization firewall tables **mechanically projected** from Tier 2
+    `OGMR.Interface.Spec` with kernel-checked lockstep theorems
   - Automated freestanding C11 `_Static_assert` ABI conformance test generator (`emitAbiVerifyC`).
 -/
 
 namespace OGMR.AbiSpec
 
 open OGMR
+open OGMR.Spec.Attr
+open OGMR.Interface.Spec
 
-def versionMajor : Nat := 0
-def versionMinor : Nat := 9
-def versionPatch : Nat := 0
-def versionString : String := s!"{versionMajor}.{versionMinor}.{versionPatch}"
+abbrev versionMajor : Nat := specVersionMajor
+abbrev versionMinor : Nat := specVersionMinor
+abbrev versionString : String := specVersionString
 
 inductive CTypeKind where
   | ptr
@@ -143,6 +147,33 @@ structure CFuncSpec where
   doc           : String
   preconditions : List String
   statusMatrix  : List (String × String)
+  backing       : List BackingRef
+  deriving DecidableEq, Repr
+
+structure CContractItem where
+  key     : String
+  doc     : String
+  backing : List BackingRef
+  deriving DecidableEq, Repr
+
+structure CScopedMatrixRow where
+  key        : String
+  funcName   : String
+  inCh       : String
+  outConcept : String
+  outNone    : String
+  outOfScope : String
+  backing    : List BackingRef
+  deriving DecidableEq, Repr
+
+structure CFirewallRow where
+  key          : String
+  source       : String
+  invalidInput : String
+  coreAction   : String
+  diagCode     : OGMR.DiagnosticCode
+  cDiagName    : String
+  backing      : List BackingRef
   deriving DecidableEq, Repr
 
 /-! ## 1. Opaque Pointer Handles (12) & Value IDs (4) -/
@@ -169,41 +200,100 @@ def valueIds : List (String × String × String) := [
   ("OgmrInstanceId", "uint32_t", "1-based local instance identifier within an OgmrComposition (0 = OGMR_INSTANCE_ID_NONE).")
 ]
 
-/-! ## 2. General ABI Contracts & API-Level Adapter Restriction Tables -/
+/-! ## 2. General ABI Contracts & Mechanically Projected Tier-2 → Tier-3 Tables -/
 
-def generalAbiContracts : List (String × String) := [
-  ("outputClearing",    "Every function accepting a non-NULL output handle or ID pointer (`out*`) unconditionally clears it to `NULL` or `0` (`OGMR_*_ID_NONE`) on entry before validating any other arguments."),
-  ("nullSafeRelease",   "All eight `ogmr*Release` functions accept `NULL` as a safe no-op. Compiled immutable assets (`OgmrLexicon`, `OgmrPattern`, `OgmrGraph`) are retained internally by dependent objects and may be released in any order."),
-  ("locusAlignment",    "Every non-empty `OgmrBytesView.data` passed by Core to an Adapter callback is aligned to at least `alignof(max_align_t)` (16 bytes on 64-bit platforms; `data == NULL` when `size == 0`), allowing direct safe casts to standard-layout structs."),
-  ("countBeforePtr",    "All array spans follow the count-before-pointer convention (`count`, `ptr`), requiring `count == 0 || ptr != NULL`."),
-  ("concurrency",       "Compiled immutable assets (`OgmrLexicon`, `OgmrPattern`, `OgmrGraph`) may be shared concurrently across threads without locks. Mutable builders, `OgmrContext` ID allocation, and each `OgmrRun` require external synchronization if shared across threads.")
+def tcbAbi3A : BackingRef :=
+  .tcb .gate3aC11Abi "C11 header signature, enum width, and 64-bit struct layout _Static_assert"
+
+def tcbHostGuard : BackingRef :=
+  .tcb .gate4Conformance "Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling"
+
+def tcbUtf8View : BackingRef :=
+  .tcb .gate4Conformance "UTF-8 OgmrStringView length resolution (OGMR_STRLEN) and non-empty check"
+
+def tcbReleaseSafe : BackingRef :=
+  .tcb .gate4Conformance "NULL-safe release no-ops and order-independent internal refcounting"
+
+def tcbScopePtr : BackingRef :=
+  .tcb .gate4Conformance "Stack-frame C pointer lifetime enforcement for scoped callback contexts"
+
+def tcbChannelArena : BackingRef :=
+  .tcb .gate4Conformance "Raw OgmrChannel arena memory validity until ogmrRunRelease and O(1) owning-Run pointer lookup"
+
+def generalAbiContracts : List CContractItem := [
+  { key := "outputClearing",
+    doc := "Every function accepting a non-NULL output handle or ID pointer (`out*`) unconditionally clears it to `NULL` or `0` (`OGMR_*_ID_NONE`) on entry before validating any other arguments.",
+    backing := [.tcb .gate4Conformance "Output-pointer clearing to NULL / 0 on function entry"] },
+  { key := "nullSafeRelease",
+    doc := "All eight `ogmr*Release` functions accept `NULL` as a safe no-op. Compiled immutable assets (`OgmrLexicon`, `OgmrPattern`, `OgmrGraph`) are retained internally by dependent objects and may be released in any order.",
+    backing := [tcbReleaseSafe] },
+  { key := "locusAlignment",
+    doc := "Every non-empty `OgmrBytesView.data` passed by Core to an Adapter callback is aligned to at least `alignof(max_align_t)` (16 bytes on 64-bit platforms; `data == NULL` when `size == 0`), allowing direct safe casts to standard-layout structs.",
+    backing := [.tcb .gate4Conformance "16-byte alignment (alignof(max_align_t)) of non-empty OgmrBytesView locus slices"] },
+  { key := "countBeforePtr",
+    doc := "All array spans follow the count-before-pointer convention (`count`, `ptr`), requiring `count == 0 || ptr != NULL`.",
+    backing := [.tcb .gate4Conformance "Count-before-pointer span validation (count == 0 || ptr != NULL)"] },
+  { key := "concurrency",
+    doc := "Compiled immutable assets (`OgmrLexicon`, `OgmrPattern`, `OgmrGraph`) may be shared concurrently across threads without locks. Mutable builders, `OgmrContext` ID allocation, and each `OgmrRun` require external synchronization if shared across threads.",
+    backing := [.tcb .gate4Conformance "Host memory allocator & thread-safe immutable handle sharing"] }
 ]
 
-def allocatorContract : List (String × String) := [
-  ("allThreeRequired",  "When `OgmrContextDesc.allocator` is non-NULL, all three callbacks (`allocate`, `reallocate`, `deallocate`) MUST be non-NULL; otherwise `ogmrContextCreate` returns `OGMR_STATUS_INVALID_ARGUMENT`."),
-  ("powerOfTwoAlign",   "Core guarantees `alignment` is always a non-zero power of 2; `size` is NOT guaranteed to be a multiple of `alignment`."),
-  ("nonZeroAndFailure", "`allocate` and `reallocate` are never called with `size == 0` or `newSize == 0`. `reallocate` receives a non-NULL `ptr` with its original `(oldSize, alignment)` and MUST leave `ptr` untouched if it returns `NULL`. `deallocate` is never called with `NULL`."),
-  ("userdataLifetime",  "`allocator.userdata` MUST outlive `OgmrContext` and every Lexicon, Pattern, Graph, Builder, and Run derived from it.")
+def allocatorContract : List CContractItem := [
+  { key := "allThreeRequired",
+    doc := "When `OgmrContextDesc.allocator` is non-NULL, all three callbacks (`allocate`, `reallocate`, `deallocate`) MUST be non-NULL; otherwise `ogmrContextCreate` returns `OGMR_STATUS_INVALID_ARGUMENT`.",
+    backing := [.tcb .gate4Conformance "Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime"] },
+  { key := "powerOfTwoAlign",
+    doc := "Core guarantees `alignment` is always a non-zero power of 2; `size` is NOT guaranteed to be a multiple of `alignment`.",
+    backing := [.tcb .gate4Conformance "Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime"] },
+  { key := "nonZeroAndFailure",
+    doc := "`allocate` and `reallocate` are never called with `size == 0` or `newSize == 0`. `reallocate` receives a non-NULL `ptr` with its original `(oldSize, alignment)` and MUST leave `ptr` untouched if it returns `NULL`. `deallocate` is never called with `NULL`.",
+    backing := [.tcb .gate4Conformance "Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime"] },
+  { key := "userdataLifetime",
+    doc := "`allocator.userdata` MUST outlive `OgmrContext` and every Lexicon, Pattern, Graph, Builder, and Run derived from it.",
+    backing := [.tcb .gate4Conformance "Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime"] }
 ]
 
-/-- Scoped callback validity matrix: (key, function, IN, OUT(concept), OUT(NONE), outOfScope). -/
-def scopedContextMatrix : List (String × String × String × String × String × String) := [
-  ("openSetLocus",  "ogmrOpenContextSetLocus",  "Allowed",                      "Allowed",                               "`INVALID_STATE`", "`INVALID_STATE`"),
-  ("openClose",     "ogmrOpenContextClose",     "Allowed (closes `BY_WORLD`)",  "Allowed (skips step → `REST`)",         "`INVALID_STATE`", "`INVALID_STATE`"),
-  ("stepSetLocus",  "ogmrStepContextSetLocus",  "Allowed",                      "Allowed",                               "`INVALID_STATE`", "`INVALID_STATE`"),
-  ("stepAddMatch",  "ogmrStepContextAddMatch",  "`INVALID_STATE`",              "Allowed (`gain >= 0.0` finite)",        "`INVALID_STATE`", "`INVALID_STATE`"),
-  ("stepClose",     "ogmrStepContextClose",     "Allowed (closes `BY_WORLD`)",  "Allowed (unseals $q_{\\text{after}}$)", "`INVALID_STATE`", "`INVALID_STATE`"),
-  ("locusWrite",    "ogmrLocusSinkWrite",       "N/A (`mergeLoci` only)",       "N/A (`mergeLoci` only)",                "N/A (`mergeLoci` only)", "`INVALID_STATE`")
-]
+/-- Mechanical bijection mapping Tier-2 abstract scoped action keys to C11 export names. -/
+def scopedActionToCFunc : String → String
+  | "openSetLocus" => "ogmrOpenContextSetLocus"
+  | "openClose"    => "ogmrOpenContextClose"
+  | "stepSetLocus" => "ogmrStepContextSetLocus"
+  | "stepAddMatch" => "ogmrStepContextAddMatch"
+  | "stepClose"    => "ogmrStepContextClose"
+  | "locusWrite"   => "ogmrLocusSinkWrite"
+  | other          => other
 
-/-- IEEE-754 sanitization & runtime diagnostic firewall table: (key, source, invalidInput, coreAction, diagCode). -/
-def clampingFirewallTable : List (String × String × String × String × String) := [
-  ("bwClamped",   "`openChannel` return (`B_eff`)",        "`NaN` or `< 0.0`",                             "Clamped to `0.0` (auto-`IN` closes immediately with `BY_WORLD`)", "OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED"),
-  ("supClamped",  "`IN` `stepChannel` return (`supplied`)", "`NaN`, `+-INFINITY`, `< 0.0`, or `> budget`", "Non-finite / `< 0.0` → `0.0`; `> budget` → `budget`",            "OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED"),
-  ("consClamped", "`OUT(concept)` `stepChannel` return",   "`NaN`, `+-INFINITY`, `< 0.0`, or `> budget`",  "Non-finite / `< 0.0` → `0.0`; `> budget` → `budget`",            "OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED"),
-  ("matchClamp",  "Cumulative `AddMatch` gains",           "`sum(gain) > 1.0` across a step",              "Proportionally normalized to sum to `1.0` preserving ratios",     "OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED"),
-  ("actLimit",    "Synchronous cascade / wave budget",     "Activations reach `maxActivationsPerStep`",    "Remaining ready tokens/LIF deferred intact to next `ogmrRunStep`", "OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT")
-]
+/-- Mechanically projected C11 scoped callback validity matrix derived directly from Tier 2
+    `OGMR.Interface.Spec.abstractScopedMatrix` (preserving exact keys, cells, and `BackingRef`s). -/
+def scopedContextMatrix : List CScopedMatrixRow :=
+  OGMR.Interface.Spec.abstractScopedMatrix.map fun r =>
+    { key        := r.key
+    , funcName   := scopedActionToCFunc r.key
+    , inCh       := r.inCh
+    , outConcept := r.outConcept
+    , outNone    := r.outNone
+    , outOfScope := r.outOfScope
+    , backing    := r.backing }
+
+def diagCodeToC : Option DiagnosticCode → String × Nat
+  | none                     => ("OGMR_DIAGNOSTIC_CODE_NONE", 0)
+  | some .bandwidthClamped   => ("OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED", 1)
+  | some .suppliedClamped    => ("OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED", 2)
+  | some .consumedClamped    => ("OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED", 3)
+  | some .matchGainClamped   => ("OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED", 4)
+  | some .activationLimitHit => ("OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT", 5)
+
+/-- Mechanically projected C11 IEEE-754 sanitization & diagnostic firewall table derived directly
+    from Tier 2 `OGMR.Interface.Spec.abstractSanitizationFirewall` + `diagCodeToC`. -/
+def clampingFirewallTable : List CFirewallRow :=
+  OGMR.Interface.Spec.abstractSanitizationFirewall.map fun r =>
+    { key          := r.key
+    , source       := r.source
+    , invalidInput := r.invalidInput
+    , coreAction   := r.coreAction
+    , diagCode     := r.diagCode
+    , cDiagName    := (diagCodeToC (some r.diagCode)).1
+    , backing      := r.backing }
 
 /-! ## 3. Authoritative Enumerations (All 7 `*_FORCE32` 4-Byte Enums) -/
 
@@ -452,12 +542,14 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_OK", "Context created and written to `*outContext`."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "`outContext == NULL`, incomplete custom allocator, or negative/NaN/infinite `quantumEpsilon`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocator failed to allocate the context.")
-    ] },
+    ],
+    backing := [tcbAbi3A, tcbHostGuard, .tcb .gate4Conformance "Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime"] },
   { name := "ogmrContextRelease", group := .context, retType := "void",
     params := [{ cType := "OgmrContext", name := "context" }],
     doc := "Releases an `OgmrContext` handle. Passing `NULL` is a safe no-op; dependent objects internally retain what they need.",
     preconditions := ["`context` may be `NULL`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [tcbAbi3A, tcbReleaseSafe] },
 
   -- Lexicon (8)
   { name := "ogmrLexiconBuilderCreate", group := .lexicon, retType := "OgmrStatus",
@@ -468,7 +560,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_OK", "Builder created."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "`context == NULL` or `outBuilder == NULL`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [tcbAbi3A, tcbHostGuard] },
   { name := "ogmrLexiconBuilderImport", group := .lexicon, retType := "OgmrStatus",
     params := [{ cType := "OgmrLexiconBuilder", name := "builder" }, { cType := "OgmrLexicon", name := "sourceLexicon" }],
     doc := "Atomically imports all measures, concepts, and conversion edges from `sourceLexicon` into `builder`, preserving Context-unique IDs. Diamond re-imports of the same ID are idempotent; distinct IDs colliding on the same name within a namespace fail atomically without modifying `builder`.",
@@ -478,7 +571,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`, `sourceLexicon == NULL`, or cross-Context mismatch."),
       ("OGMR_STATUS_ALREADY_EXISTS", "Distinct IDs share the same name within the Measure or Concept namespace (`builder` unmodified)."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed (`builder` unmodified).")
-    ] },
+    ],
+    backing := [.proven `OGMR.lexiconBuilder_import_and_build_sound, .proven `OGMR.lexiconBuilderImport_collision_iff, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrLexiconBuilderAddMeasure", group := .lexicon, retType := "OgmrStatus",
     params := [{ cType := "OgmrLexiconBuilder", name := "builder" }, { cType := "OgmrStringView", name := "name" }, { cType := "OgmrMeasureId*", name := "outMeasureId" }],
     doc := "Registers a new measure with a non-empty unique UTF-8 name in the Measure namespace and allocates a Context-unique `OgmrMeasureId`.",
@@ -488,7 +582,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "NULL handle/output or empty/invalid `name`."),
       ("OGMR_STATUS_ALREADY_EXISTS", "A measure with exact UTF-8 `name` already exists in `builder`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.validateLexicon_sound, .proven `OGMR.lexiconBuilder_import_and_build_sound, tcbAbi3A, tcbUtf8View, tcbHostGuard] },
   { name := "ogmrLexiconBuilderAddConversion", group := .lexicon, retType := "OgmrStatus",
     params := [{ cType := "OgmrLexiconBuilder", name := "builder" }, { cType := "OgmrMeasureId", name := "fromMeasureId" }, { cType := "OgmrMeasureId", name := "toMeasureId" }, { cType := "double", name := "rate" }, { cType := "double", name := "loss" }],
     doc := "Adds a directed conversion edge `(fromMeasureId -> toMeasureId)` with conversion rate `rate` and fractional waste `loss`. Parallel edges between the same measure pair are permitted; compilation selects the canonical optimal route.",
@@ -498,7 +593,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`, sentinel `0` ID, or out-of-domain `rate` / `loss`."),
       ("OGMR_STATUS_NOT_FOUND", "`fromMeasureId` or `toMeasureId` is not registered in `builder`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.builders_status_matrix_sound, .proven `OGMR.validConvEdgeParams_iff, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrLexiconBuilderAddConcept", group := .lexicon, retType := "OgmrStatus",
     params := [{ cType := "OgmrLexiconBuilder", name := "builder" }, { cType := "const OgmrConceptDesc*", name := "desc" }, { cType := "OgmrConceptId*", name := "outConceptId" }],
     doc := "Registers a new concept with a non-empty unique UTF-8 name in the Concept namespace, optional bound measure (`0` = unbound dimensionless operator), and validated parameter ranges (unbounded `-INFINITY`/`+INFINITY` endpoints allowed).",
@@ -509,7 +605,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_NOT_FOUND", "Non-zero `desc->measureId` is not registered in `builder`."),
       ("OGMR_STATUS_ALREADY_EXISTS", "A concept with exact UTF-8 `desc->name` already exists in `builder`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.validateLexicon_sound, .proven `OGMR.ParamRange.clamp_contains, tcbAbi3A, tcbUtf8View, tcbHostGuard] },
   { name := "ogmrLexiconBuilderBuild", group := .lexicon, retType := "OgmrStatus",
     params := [{ cType := "OgmrLexiconBuilder", name := "builder" }, { cType := "OgmrLexicon*", name := "outLexicon" }],
     doc := "Runs global Bellman-Ford no-arbitrage validation (`prod(rate / (1 - loss)) <= 1` on every cycle) and compiles canonical 4-tuple all-pairs conversion routes into an immutable `OgmrLexicon`. Leaves `builder` intact for further edits.",
@@ -519,17 +616,20 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` or `outLexicon == NULL`."),
       ("OGMR_STATUS_VALIDATION_FAILED", "An arbitrage cycle (`prod(rate / (1 - loss)) > 1`) exists in the conversion graph."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.lexiconBuilder_import_and_build_sound, .proven `OGMR.theorem2_no_arbitrage_iff, .proven `OGMR.compileApsp_canonical_optimal_and_invariant, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrLexiconBuilderRelease", group := .lexicon, retType := "void",
     params := [{ cType := "OgmrLexiconBuilder", name := "builder" }],
     doc := "Releases a mutable `OgmrLexiconBuilder` (`NULL`-safe no-op).",
     preconditions := ["`builder` may be `NULL`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [tcbAbi3A, tcbReleaseSafe] },
   { name := "ogmrLexiconRelease", group := .lexicon, retType := "void",
     params := [{ cType := "OgmrLexicon", name := "lexicon" }],
     doc := "Releases an immutable `OgmrLexicon` (`NULL`-safe no-op; retained internally by dependent Patterns, Graphs, and Builders).",
     preconditions := ["`lexicon` may be `NULL`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [tcbAbi3A, tcbReleaseSafe] },
 
   -- Pattern (7)
   { name := "ogmrPatternBuilderCreate", group := .pattern, retType := "OgmrStatus",
@@ -540,7 +640,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_OK", "Pattern builder created."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "`lexicon == NULL` or `outBuilder == NULL`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [tcbAbi3A, tcbHostGuard] },
   { name := "ogmrPatternBuilderAddNode", group := .pattern, retType := "OgmrStatus",
     params := [{ cType := "OgmrPatternBuilder", name := "builder" }, { cType := "const OgmrNodeDesc*", name := "desc" }, { cType := "OgmrNodeId*", name := "outNodeId" }],
     doc := "Adds a surface node to `builder`, enforcing strict measure agreement with any bound concept and exact parameter arity, and writes its 1-based local `OgmrNodeId`.",
@@ -550,7 +651,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "NULL pointer, missing measure on unbound/internal node, bound-measure mismatch, wrong `paramCount`, or non-finite/negative floats."),
       ("OGMR_STATUS_NOT_FOUND", "Non-zero `measureId` or `conceptId` not found in the builder's `OgmrLexicon`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.builders_status_matrix_sound, .proven `OGMR.validatePattern_node_contracts_sound, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrPatternBuilderAddChannel", group := .pattern, retType := "OgmrStatus",
     params := [{ cType := "OgmrPatternBuilder", name := "builder" }, { cType := "const OgmrChannelDesc*", name := "desc" }],
     doc := "Adds a directed internal measure queue `(fromNodeId -> toNodeId)` with strictly positive bandwidth `B in (0, +INFINITY]` and finite sub-Markovian weight in `[0, 1]`.",
@@ -560,7 +662,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "NULL pointer, sentinel `0` node ID, mismatched `exitKind`, invalid `weight`, or `bandwidth <= 0` / `NaN`."),
       ("OGMR_STATUS_NOT_FOUND", "`fromNodeId` or `toNodeId` does not exist in `builder`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.builders_status_matrix_sound, .proven `OGMR.validatePattern_rejects_nonpos_bandwidth, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrPatternBuilderBuild", group := .pattern, retType := "OgmrStatus",
     params := [{ cType := "OgmrPatternBuilder", name := "builder" }, { cType := "OgmrPattern*", name := "outPattern" }],
     doc := "Validates and compiles a reusable immutable `OgmrPattern` (zero automatic `IN` entries permitted for composable sub-modules). Leaves `builder` intact.",
@@ -570,7 +673,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` or `outPattern == NULL`."),
       ("OGMR_STATUS_VALIDATION_FAILED", "Empty pattern, outgoing weight sum `> 1.0`, unreachable measure conversion, or non-contractive infinite-bandwidth cycle."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.patternBuilderBuild_sound, .proven `OGMR.authoring_builder_and_composition_sound, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrPatternBuilderBuildGraph", group := .pattern, retType := "OgmrStatus",
     params := [{ cType := "OgmrPatternBuilder", name := "builder" }, { cType := "OgmrGraph*", name := "outGraph" }],
     doc := "Compiles a standalone pattern directly into an executable Core IR `OgmrGraph`: deduces canonical automatic `IN` entries (requiring `>= 1`) and automatic `OUT` nodes, validates weight sums, APSP reachability, and contractive zero-latency cycles, and derives transitive `topologyBandwidth`.",
@@ -580,17 +684,20 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` or `outGraph == NULL`."),
       ("OGMR_STATUS_VALIDATION_FAILED", "Zero automatic `IN` entries, outgoing weight sum `> 1.0`, unreachable conversion, or non-contractive infinite-bandwidth cycle."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.patternBuilderBuild_sound, .proven `OGMR.lowerGraph_wellTyped, .proven `OGMR.validateGraph_zeroLatencyCycles_contractive, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrPatternBuilderRelease", group := .pattern, retType := "void",
     params := [{ cType := "OgmrPatternBuilder", name := "builder" }],
     doc := "Releases an `OgmrPatternBuilder` (`NULL`-safe no-op).",
     preconditions := ["`builder` may be `NULL`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [tcbAbi3A, tcbReleaseSafe] },
   { name := "ogmrPatternRelease", group := .pattern, retType := "void",
     params := [{ cType := "OgmrPattern", name := "pattern" }],
     doc := "Releases a compiled `OgmrPattern` (`NULL`-safe no-op; retained internally by dependent Compositions).",
     preconditions := ["`pattern` may be `NULL`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [tcbAbi3A, tcbReleaseSafe] },
 
   -- Composition & Graph (6)
   { name := "ogmrCompositionBuilderCreate", group := .compositionGraph, retType := "OgmrStatus",
@@ -601,7 +708,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_OK", "Composition builder created."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "`lexicon == NULL` or `outBuilder == NULL`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [tcbAbi3A, tcbHostGuard] },
   { name := "ogmrCompositionBuilderAddInstance", group := .compositionGraph, retType := "OgmrStatus",
     params := [{ cType := "OgmrCompositionBuilder", name := "builder" }, { cType := "OgmrPattern", name := "pattern" }, { cType := "OgmrInstanceId*", name := "outInstanceId" }],
     doc := "Instantiates `pattern` inside `builder` and writes its 1-based local `OgmrInstanceId`. All Measure and Concept IDs referenced by `pattern` MUST belong to the same `OgmrContext` and be present in `builder`'s target `OgmrLexicon`.",
@@ -611,7 +719,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "NULL pointer or cross-Context `pattern`."),
       ("OGMR_STATUS_NOT_FOUND", "A Measure or Concept ID used by `pattern` is absent from `builder`'s target `OgmrLexicon`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.builders_status_matrix_sound, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrCompositionBuilderAddWire", group := .compositionGraph, retType := "OgmrStatus",
     params := [{ cType := "OgmrCompositionBuilder", name := "builder" }, { cType := "const OgmrWireDesc*", name := "desc" }],
     doc := "Adds a direct inter-instance internal channel `(fromInstanceId, fromNodeId, exitKind) -> (toInstanceId, toNodeId)` with strictly positive bandwidth `B > 0`.",
@@ -621,7 +730,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "NULL pointer, sentinel `0` ID, mismatched `exitKind`, invalid `weight`, or `bandwidth <= 0` / `NaN`."),
       ("OGMR_STATUS_NOT_FOUND", "Unknown instance ID or node ID within the referenced Pattern."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.builders_status_matrix_sound, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrCompositionBuilderBuildGraph", group := .compositionGraph, retType := "OgmrStatus",
     params := [{ cType := "OgmrCompositionBuilder", name := "builder" }, { cType := "OgmrGraph*", name := "outGraph" }],
     doc := "Flattens all instances and wires losslessly (with zero origin-ID leakage) into a pure Core IR `OgmrGraph`, re-validating combined weight sums, global APSP reachability, automatic `IN` entries (`>= 1`), and contractive zero-latency cycles. Leaves `builder` intact.",
@@ -631,17 +741,20 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` or `outGraph == NULL`."),
       ("OGMR_STATUS_VALIDATION_FAILED", "No instances, zero automatic `IN` entries, combined weight sum `> 1.0`, unreachable cross-instance conversion, or non-contractive infinite-bandwidth cycle."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.authoring_builder_and_composition_sound, .proven `OGMR.builders_status_matrix_sound, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrCompositionBuilderRelease", group := .compositionGraph, retType := "void",
     params := [{ cType := "OgmrCompositionBuilder", name := "builder" }],
     doc := "Releases an `OgmrCompositionBuilder` (`NULL`-safe no-op).",
     preconditions := ["`builder` may be `NULL`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [tcbAbi3A, tcbReleaseSafe] },
   { name := "ogmrGraphRelease", group := .compositionGraph, retType := "void",
     params := [{ cType := "OgmrGraph", name := "graph" }],
     doc := "Releases a compiled `OgmrGraph` (`NULL`-safe no-op; retained internally by active Runs).",
     preconditions := ["`graph` may be `NULL`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [tcbAbi3A, tcbReleaseSafe] },
 
   -- Scoped Callback Actions (6)
   { name := "ogmrOpenContextSetLocus", group := .scopedCallbacks, retType := "OgmrStatus",
@@ -653,7 +766,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`context == NULL` or `locus.size > 0 && locus.data == NULL`."),
       ("OGMR_STATUS_INVALID_STATE", "Called outside active `openChannel` scope or on a terminal `OUT(NONE)` sink."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Failed to copy locus buffer.")
-    ] },
+    ],
+    backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime, tcbAbi3A, tcbScopePtr, tcbHostGuard] },
   { name := "ogmrOpenContextClose", group := .scopedCallbacks, retType := "OgmrStatus",
     params := [{ cType := "OgmrOpenContext", name := "context" }],
     doc := "Immediately closes an `IN` or `OUT(concept)` channel during `openChannel`. Ignores the returned bandwidth, skips `stepChannel` (zero `FLOW`, zero absorption), routes arriving `Q` directly to `REST`, and invokes `closeChannel(OGMR_CLOSE_REASON_BY_WORLD)`.",
@@ -662,7 +776,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_OK", "Immediate close scheduled."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "`context == NULL`."),
       ("OGMR_STATUS_INVALID_STATE", "Called outside active `openChannel` scope or on an unrefusable terminal `OUT(NONE)` sink.")
-    ] },
+    ],
+    backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.engine_out_openShouldClose_exact_trace_and_rest, tcbAbi3A, tcbScopePtr] },
   { name := "ogmrStepContextSetLocus", group := .scopedCallbacks, retType := "OgmrStatus",
     params := [{ cType := "OgmrStepContext", name := "context" }, { cType := "OgmrBytesView", name := "locus" }],
     doc := "Updates the live channel locus `x(tau)` inside `stepChannel` (Core copies bytes immediately; last write wins).",
@@ -672,7 +787,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`context == NULL` or `locus.size > 0 && locus.data == NULL`."),
       ("OGMR_STATUS_INVALID_STATE", "Called outside active `stepChannel` scope or on a terminal `OUT(NONE)` sink."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Failed to copy locus buffer.")
-    ] },
+    ],
+    backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime, tcbAbi3A, tcbScopePtr, tcbHostGuard] },
   { name := "ogmrStepContextAddMatch", group := .scopedCallbacks, retType := "OgmrStatus",
     params := [{ cType := "OgmrStepContext", name := "context" }, { cType := "OgmrBytesView", name := "hitLocus" }, { cType := "double", name := "gain" }],
     doc := "Appends a dimensionless contact/target coupling share (`gain >= 0`) on an `OUT(concept)` step (callable `0..N` times per step, preserving invocation order). Acts on `r_slice` while open, or `r_slice + q_after` when closing. If cumulative gains exceed `1.0`, Core normalizes them proportionally and emits `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED`.",
@@ -682,7 +798,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`context == NULL`, invalid `hitLocus`, or `gain` is `NaN`, `+-INFINITY`, or `< 0.0`."),
       ("OGMR_STATUS_INVALID_STATE", "Called outside active `stepChannel` scope, on an `IN` channel, or on a terminal `OUT(NONE)` sink."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Failed to append match entry.")
-    ] },
+    ],
+    backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.engine_normalizeMatches_ratio_exact, .proven `OGMR.engine_diag_outStep_consumed_and_matchGain_exact, tcbAbi3A, tcbScopePtr, tcbHostGuard] },
   { name := "ogmrStepContextClose", group := .scopedCallbacks, retType := "OgmrStatus",
     params := [{ cType := "OgmrStepContext", name := "context" }],
     doc := "Requests channel closure at the end of the current `stepChannel` invocation, unsealing buffered measure into `P = r_slice + q_after` on `OUT(concept)` channels and delivering `closeChannel(OGMR_CLOSE_REASON_BY_WORLD)`.",
@@ -691,7 +808,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_OK", "Close scheduled for end of step."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "`context == NULL`."),
       ("OGMR_STATUS_INVALID_STATE", "Called outside active `stepChannel` scope or on an unrefusable terminal `OUT(NONE)` sink.")
-    ] },
+    ],
+    backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.theorem1_conservation, tcbAbi3A, tcbScopePtr] },
   { name := "ogmrLocusSinkWrite", group := .scopedCallbacks, retType := "OgmrStatus",
     params := [{ cType := "OgmrLocusSink", name := "sink" }, { cType := "OgmrBytesView", name := "locus" }],
     doc := "Writes the merged barycenter locus inside `mergeLoci` (Core copies bytes immediately; last write wins). Ignored if `mergeLoci` returns `OGMR_FALSE`; if `mergeLoci` returns `OGMR_TRUE` without calling this function, Core falls back to the maximum-weight entry.",
@@ -701,7 +819,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`sink == NULL` or `locus.size > 0 && locus.data == NULL`."),
       ("OGMR_STATUS_INVALID_STATE", "Called outside active `mergeLoci` scope."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Failed to copy locus buffer.")
-    ] },
+    ],
+    backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.maxWeightLocus_mem_and_max, .proven `OGMR.maxWeightLocus_first_tie_break, tcbAbi3A, tcbScopePtr, tcbHostGuard] },
 
   -- Runtime & First-Class Channel (7)
   { name := "ogmrRunCreate", group := .runtimeChannel, retType := "OgmrStatus",
@@ -712,7 +831,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_OK", "Active Run created and written to `*outRun`."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "NULL required pointer, missing required Adapter callback, invalid `initialLocus`, or unknown `stepMode`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
-    ] },
+    ],
+    backing := [.proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.engine_createRunCore_zero_callbacks, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrRunStep", group := .runtimeChannel, retType := "OgmrStatus",
     params := [{ cType := "OgmrRun", name := "run" }, { cType := "double", name := "dTau" }],
     doc := "Advances an `ACTIVE` Run by finite time increment `dTau >= 0.0` (`0.0` performs a pure event/wakeup drain) through deterministic Stages 0..3.",
@@ -723,7 +843,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_STATE", "`run` has already reached `FINISHED` or `CANCELLED`."),
       ("OGMR_STATUS_REENTRANT_CALL", "Invoked from inside an Adapter callback executing on `run`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed during step.")
-    ] },
+    ],
+    backing := [.proven `OGMR.engine_stepRun_preserves_inv, .proven `OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, .proven `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrRunCancel", group := .runtimeChannel, retType := "OgmrStatus",
     params := [{ cType := "OgmrRun", name := "run" }],
     doc := "Explicitly cancels an `ACTIVE` Run: directly delivers `closeChannel(OGMR_CLOSE_REASON_CANCELLED)` to every open `IN`, `OUT(concept)`, and `OUT(NONE)` channel (zero `stepChannel` calls, zero cascades) and transitions to `OGMR_RUN_STATE_CANCELLED`.",
@@ -733,22 +854,26 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`run == NULL`."),
       ("OGMR_STATUS_INVALID_STATE", "`run` has already reached `FINISHED` or `CANCELLED`."),
       ("OGMR_STATUS_REENTRANT_CALL", "Invoked from inside an Adapter callback executing on `run`.")
-    ] },
+    ],
+    backing := [.proven `OGMR.engine_cancelRun_exact_trace, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, .proven `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete, tcbAbi3A, tcbHostGuard] },
   { name := "ogmrRunRelease", group := .runtimeChannel, retType := "void",
     params := [{ cType := "OgmrRun", name := "run" }],
     doc := "Destroys `run` and its entire `OgmrChannel` arena (`NULL`-safe no-op). NEVER invokes any Adapter callbacks; call `ogmrRunCancel` beforehand if open channels require close notifications.",
     preconditions := ["`run` may be `NULL`; MUST NOT be called from inside a callback executing on `run`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [.proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, tcbAbi3A, tcbReleaseSafe] },
   { name := "ogmrRunGetState", group := .runtimeChannel, retType := "OgmrRunState",
     params := [{ cType := "OgmrRun", name := "run" }],
     doc := "Returns `OGMR_RUN_STATE_FINISHED` (`0`) for `NULL` or naturally drained runs, `OGMR_RUN_STATE_ACTIVE` (`1`), or `OGMR_RUN_STATE_CANCELLED` (`2`).",
     preconditions := ["`run` may be `NULL`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [.proven `OGMR.ApiContract.api_runGetState_exact, tcbAbi3A] },
   { name := "ogmrChannelGetRun", group := .runtimeChannel, retType := "OgmrRun",
     params := [{ cType := "OgmrChannel", name := "channel" }],
     doc := "Resolves the owning `OgmrRun` of a first-class `OgmrChannel` handle in `O(1)`. Returns `NULL` iff `channel == NULL`.",
     preconditions := ["`channel` may be `NULL`; non-NULL handles remain valid until their owning `OgmrRun` is passed to `ogmrRunRelease`."],
-    statusMatrix := [] },
+    statusMatrix := [],
+    backing := [.proven `OGMR.ApiContract.api_channelGetRun_exact, tcbAbi3A, tcbChannelArena] },
   { name := "ogmrChannelWake", group := .runtimeChannel, retType := "OgmrStatus",
     params := [{ cType := "OgmrChannel", name := "channel" }],
     doc := "Delivers a payload-free 1-bit Stage-0 wakeup signal to `channel`'s owning `OgmrRun`. On the next `ogmrRunStep`, Stage 0 invokes `stepChannel(dTau = 0.0, budget = 0.0, context)` so all world/locus/close mutations occur strictly inside Core's callback.",
@@ -758,7 +883,8 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`channel == NULL`."),
       ("OGMR_STATUS_INVALID_STATE", "`channel` is already closed, is a terminal `OUT(NONE)` sink, or its owning Run is not `ACTIVE` (arena-safe until `ogmrRunRelease`)."),
       ("OGMR_STATUS_REENTRANT_CALL", "Invoked from inside an Adapter callback executing on `channel`'s owning Run.")
-    ] }
+    ],
+    backing := [.proven `OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState, .proven `OGMR.ApiContract.api_channelWake_rejects_closed_and_unhandled_concrete, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, tcbAbi3A, tcbChannelArena] }
 ]
 
 /-! ## 6. Minimal Complete C11 Usage Sketch -/
@@ -891,14 +1017,6 @@ def closeReasonToC : CloseReason → String × Nat
   | .byWorld   => ("OGMR_CLOSE_REASON_BY_WORLD", 1)
   | .cancelled => ("OGMR_CLOSE_REASON_CANCELLED", 2)
 
-def diagCodeToC : Option DiagnosticCode → String × Nat
-  | none                     => ("OGMR_DIAGNOSTIC_CODE_NONE", 0)
-  | some .bandwidthClamped   => ("OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED", 1)
-  | some .suppliedClamped    => ("OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED", 2)
-  | some .consumedClamped    => ("OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED", 3)
-  | some .matchGainClamped   => ("OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED", 4)
-  | some .activationLimitHit => ("OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT", 5)
-
 def enumItemsWithoutForce32 (name : String) : List (String × Nat) :=
   match allEnums.find? (fun e => e.name == name) with
   | none => []
@@ -942,12 +1060,25 @@ theorem abi_all_7_enums_bijective_to_lean :
     | none => cases b with | none => rfl | some b => cases b <;> simp [diagCodeToC] at h
     | some a => cases b with | none => cases a <;> simp [diagCodeToC] at h | some b => cases a <;> cases b <;> first | rfl | simp [diagCodeToC] at h
 
-/-- Mechanical lockstep between Tier-2 `OGMR.Interface.Spec` tables and Tier-3 C11 `AbiSpec` tables:
-    identical key order for the Scoped Callback Matrix, Sanitization Firewall, and 8 Status codes. -/
+/-- Mechanical lockstep between Tier-2 `OGMR.Interface.Spec` and Tier-3 C11 `AbiSpec`:
+    1. Scoped callback matrix keys & backing are projected directly from `abstractScopedMatrix`,
+       and every projected C11 function name exists in `allFunctions` with zero duplicates;
+    2. Sanitization firewall keys, codes, & backing are projected directly from `abstractSanitizationFirewall`
+       and match every non-zero enumerator of `OgmrDiagnosticCode`;
+    3. `OgmrStatus` matches `abstractStatuses.map (apiStatusToC ∘ AbstractStatusRow.apiStatus)` identically;
+    4. Every exported function and contract item carries non-empty formal/TCB backing. -/
 theorem abi_tables_lockstep_with_interface_spec :
-    (scopedContextMatrix.map (·.1)) = (OGMR.Interface.Spec.abstractScopedMatrix.map (·.1)) ∧
-    (clampingFirewallTable.map (·.1)) = (OGMR.Interface.Spec.abstractSanitizationFirewall.map (·.1)) ∧
-    OGMR.Interface.Spec.abstractStatuses.length = (enumItemsWithoutForce32 "OgmrStatus").length := by
+    (scopedContextMatrix.map CScopedMatrixRow.key) = (OGMR.Interface.Spec.abstractScopedMatrix.map ScopedMatrixRow.key) ∧
+    (scopedContextMatrix.map CScopedMatrixRow.funcName).Nodup ∧
+    (scopedContextMatrix.all (fun r => (allFunctions.map CFuncSpec.name).contains r.funcName)) = true ∧
+    (clampingFirewallTable.map CFirewallRow.key) = (OGMR.Interface.Spec.abstractSanitizationFirewall.map FirewallRow.key) ∧
+    (clampingFirewallTable.map (fun r => (r.cDiagName, (diagCodeToC (some r.diagCode)).2))) =
+      (enumItemsWithoutForce32 "OgmrDiagnosticCode").tail ∧
+    (OGMR.Interface.Spec.abstractStatuses.map (fun r => apiStatusToC r.apiStatus)) =
+      enumItemsWithoutForce32 "OgmrStatus" ∧
+    (allFunctions.all (fun fn => !fn.backing.isEmpty)) = true ∧
+    (generalAbiContracts.all (fun c => !c.backing.isEmpty)) = true ∧
+    (allocatorContract.all (fun c => !c.backing.isEmpty)) = true := by
   decide +kernel
 
 /-- Kernel-checked 64-bit `sizeof`, `alignof`, and `paddingBytes` verification for ALL 16 structs! -/
@@ -972,7 +1103,7 @@ theorem abi_all_16_struct_layouts_verified :
 
 /-! ## 8. Automated C11 `_Static_assert` ABI Conformance Test Generator -/
 
-private def joinLines (xs : List String) : String :=
+def joinLines (xs : List String) : String :=
   String.intercalate "\n" xs
 
 def emitParamList (ps : List CParamSpec) : String :=
@@ -993,7 +1124,7 @@ def emitAbiVerifyC : String :=
     "",
     s!"_Static_assert(OGMR_VERSION_MAJOR == {versionMajor}u, \"OGMR_VERSION_MAJOR mismatch\");",
     s!"_Static_assert(OGMR_VERSION_MINOR == {versionMinor}u, \"OGMR_VERSION_MINOR mismatch\");",
-    s!"_Static_assert(OGMR_VERSION_PATCH == {versionPatch}u, \"OGMR_VERSION_PATCH mismatch\");",
+    "_Static_assert((OGMR_VERSION_PATCH) <= 0xFFFu, \"OGMR_VERSION_PATCH must fit 12-bit OGMR_MAKE_VERSION patch field\");",
     "_Static_assert(sizeof(OgmrBool) == 4, \"OgmrBool must be 4 bytes\");",
     "_Static_assert(OGMR_FALSE == 0u, \"OGMR_FALSE must be 0\");",
     "_Static_assert(OGMR_TRUE == 1u, \"OGMR_TRUE must be 1\");",
