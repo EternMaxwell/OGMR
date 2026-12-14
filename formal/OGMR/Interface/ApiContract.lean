@@ -1,6 +1,6 @@
-import OGMR.Adapter
-import OGMR.Engine
-import OGMR.SpecAttr
+import OGMR.Runtime.Adapter
+import OGMR.Runtime.Engine
+import OGMR.Spec.Attr
 
 /-!
   # OGMR.ApiContract — Layer 3: Multi-Run `OgmrContext`, First-Class `OgmrChannel` Arena & Reentrancy State Machine (v0.9.0)
@@ -35,11 +35,11 @@ structure RunEntry {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (Locus : Type) w
   inv      : RunInv cg state
   released : Bool := false
 
-/-- A single `OgmrContext` may host arbitrarily many concurrent `OgmrRun` instances sharing one
-mutable host World $W$. Each Run owns an independent execution state, its own monotonic collision-free
-`OgmrChannel` arena, and its own verified `RunInv`. Mutable operations on one Run never corrupt or
-inspect the internal state of any other concurrent Run. -/
-@[ogmr_spec capiModel 20 "Multi-Run Context and Concurrent Isolation"]
+/-- A single `Context` may host arbitrarily many concurrent `Run` instances sharing one mutable
+host World $W$. Each `Run` owns an independent execution state, its own monotonic collision-free
+`Channel` arena, and its own verified `RunInv`. Mutable operations on one `Run` never corrupt or
+inspect the internal state of any other concurrent `Run`. -/
+@[ogmr_spec interfaceModel 20 "Multi-Run Context and Concurrent Isolation"]
 structure MultiRunContext {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (W Locus : Type) where
   world           : W
   nextRunId       : Nat := 1
@@ -234,12 +234,12 @@ theorem api_channelGetRun_exact (ch : ChannelHandle) :
     ctxChannelGetRun none = none ∧ ctxChannelGetRun (some ch) = some ch.runId :=
   ⟨rfl, rfl⟩
 
-/-- `ogmrRunCreate` and `ogmrRunRelease` NEVER invoke any Adapter callback (including `openChannel`,
-`stepChannel`, `closeChannel`, `mergeLoci`, or `onDiagnostic`) and never dereference `adapter.userdata`.
-Automatic `IN` channels open deterministically on the first `ogmrRunStep` call; callers wishing to
-deliver explicit `CANCELLED` close callbacks prior to destruction must call `ogmrRunCancel` before
-`ogmrRunRelease`. This eliminates constructor/destructor ordering bugs and use-after-free hazards. -/
-@[ogmr_spec capiModel 30 "Zero-Callback Run Creation and Release"]
+/-- `Run.Create` and `Run.Release` NEVER invoke any Adapter callback (including `openChannel`,
+`stepChannel`, `closeChannel`, `mergeLoci`, or `onDiagnostic`) and never dereference adapter context.
+Automatic `IN` channels open deterministically on the first `Run.Step` call; callers wishing to
+deliver explicit `CANCELLED` close callbacks prior to destruction must call `Run.Cancel` before
+`Run.Release`. This eliminates constructor/destructor ordering bugs and use-after-free hazards. -/
+@[ogmr_spec interfaceModel 30 "Zero-Callback Run Creation and Release"]
 theorem api_createRun_and_releaseRun_zero_callbacks {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W Locus : Type} (ctx : MultiRunContext cg W Locus) (initLocus : Locus) (sourceTag runId : Nat) :
     (ctxCreateRun ctx initLocus sourceTag).1.world = ctx.world ∧
@@ -283,11 +283,10 @@ theorem api_channelWake_null_returns_invalidArgument {nM nC nCV : Nat} {cg : Cor
     {W Locus : Type} (ctx : MultiRunContext cg W Locus) :
     ctxChannelWake ctx none = .error .invalidArgument := rfl
 
-/-- Non-reentrancy is enforced strictly per `OgmrRun`: invoking `ogmrRunStep`, `ogmrRunCancel`, or
-`ogmrChannelWake` targeting a Run that is currently executing an Adapter callback unconditionally
-returns `OGMR_STATUS_REENTRANT_CALL` without mutating state. Concurrent calls targeting a **distinct**
-Run remain completely independent. -/
-@[ogmr_spec capiFirewall 10 "Per-Run Non-Reentrancy Guard"]
+/-- Non-reentrancy is enforced strictly per `Run`: invoking `Step`, `Cancel`, or `Wake` targeting
+a `Run` that is currently executing an Adapter callback unconditionally returns `REENTRANT_CALL`
+without mutating state. Concurrent calls targeting a **distinct** `Run` remain completely independent. -/
+@[ogmr_spec interfaceFirewall 10 "Per-Run Non-Reentrancy Guard"]
 theorem api_channelWake_reentrant_sameRun_rejected {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W Locus : Type} (ctx : MultiRunContext cg W Locus) (ch : ChannelHandle)
     (hslot : ch.slotId ≠ 0) (hre : ctx.inCallbackRunId = some ch.runId) :
@@ -295,11 +294,11 @@ theorem api_channelWake_reentrant_sameRun_rejected {nM nC nCV : Nat} {cg : CoreG
   unfold ctxChannelWake
   simp [hslot, hre]
 
-/-- Because every `OgmrChannel` is allocated inside its owning `OgmrRun`'s arena, handles for closed
-channels and terminal `OUT(NONE)` sinks remain memory-valid until `ogmrRunRelease`. Calling
-`ogmrChannelWake` on a closed channel, a terminal `OUT(NONE)` sink, or a Run that is no longer
-`ACTIVE` safely returns `OGMR_STATUS_INVALID_STATE` with zero use-after-free risk. -/
-@[ogmr_spec capiFirewall 30 "Arena-Safe Closed and Terminal-Sink Channel Rejection"]
+/-- Because every `Channel` is allocated inside its owning `Run`'s arena, handles for closed
+channels and terminal `OUT(NONE)` sinks remain memory-valid until `Run.Release`. Calling
+`Channel.Wake` on a closed channel, a terminal `OUT(NONE)` sink, or a `Run` that is no longer
+`ACTIVE` safely returns `INVALID_STATE` with zero use-after-free risk. -/
+@[ogmr_spec interfaceFirewall 30 "Arena-Safe Closed and Terminal-Sink Channel Rejection"]
 theorem api_channelWake_closed_or_unhandled_returns_invalidState {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (ctx : MultiRunContext cg W Locus) (ch : ChannelHandle) (e : RunEntry cg Locus)
@@ -380,10 +379,10 @@ theorem api_channelWake_isolates_other_runs {nM nC nCV : Nat} {cg : CoreGraph nM
                 · rfl
                 · exact ih
 
-/-- Stepping or waking any active Run inside a multi-run `OgmrContext` preserves context-wide
-invariants (`ContextInv`) and every Run's `RunInv`, while leaving the state of every other
-concurrent Run (`otherId ≠ targetRunId`) strictly untouched. -/
-@[ogmr_spec capiModel 40 "Cross-Run State Isolation on Step and Wake"]
+/-- Stepping or waking any active `Run` inside a multi-run `Context` preserves context-wide
+invariants (`ContextInv`) and every `Run`'s `RunInv`, while leaving the state of every other
+concurrent `Run` (`otherId ≠ targetRunId`) strictly untouched. -/
+@[ogmr_spec interfaceModel 40 "Cross-Run State Isolation on Step and Wake"]
 theorem api_stepRun_preserves_all_runInv_and_contextInv {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV}
     {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)

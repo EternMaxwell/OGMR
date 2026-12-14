@@ -1,17 +1,17 @@
 # OGMR C11 Surface API & Binary ABI Specification (v0.9.0)
 
-> Authoritative C11 Header Contract (`native/include/ogmr/ogmr.h`), API-Level Adapter Restrictions, and Verified 64-Bit ABI
+> Tier 3 (C11 Binding Projection) — Authoritative `native/include/ogmr/ogmr.h` Contract and Verified 64-Bit ABI
 
-This document is the authoritative interface and binary ABI specification for [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (`v0.9.0`). It specifies all 12 opaque pointer handles, 4 value IDs, **API-level Adapter callback restrictions and runtime safety firewalls**, 7 fixed-width 4-byte enumerations, 16 verified 64-bit standard-layout structures, and all 38 exported C11 functions.
+This document is the authoritative mechanical projection of [interface.md](interface.md) onto the C11 header [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (`v0.9.0`), specifying all 12 opaque handles, 4 value IDs, C11 firewall mappings, 7 fixed-width 4-byte enumerations, 16 verified 64-bit standard-layout structs, and all 38 exported functions.
 
-For the host-language-independent mathematical protocol, Core IR lowering, and conceptual world model, see [ogmr.md](ogmr.md).
+See [theory.md](theory.md) for continuous mathematics, [runtime.md](runtime.md) for world-adapter semantics, and [interface.md](interface.md) for language-agnostic interface and isolation proofs.
 
 ## Table of Contents
 
 - [Formal Verification Summary](#formal-verification-summary)
 - [1. Header Conventions, General ABI Contracts, and Custom Allocator](#1-header-conventions-general-abi-contracts-and-custom-allocator)
-- [2. Opaque Handle Model, Value IDs, and Multi-Run Isolation](#2-opaque-handle-model-value-ids-and-multi-run-isolation)
-- [3. API-Level Adapter Restrictions and Runtime Safety Firewall](#3-api-level-adapter-restrictions-and-runtime-safety-firewall)
+- [2. Opaque Handle and Value Identifier Mapping](#2-opaque-handle-and-value-identifier-mapping)
+- [3. C11 Scoped Callback Matrix and IEEE-754 Firewall Mapping](#3-c11-scoped-callback-matrix-and-ieee-754-firewall-mapping)
 - [4. Authoritative Enumerations (7 `*_FORCE32` 4-Byte Enums)](#4-authoritative-enumerations-7-_force32-4-byte-enums)
 - [5. Standard-Layout Structures and Verified 64-Bit Binary ABI (16 Structs)](#5-standard-layout-structures-and-verified-64-bit-binary-abi-16-structs)
 - [6. Complete Exported Function Reference (38 Functions)](#6-complete-exported-function-reference-38-functions)
@@ -25,7 +25,6 @@ For the host-language-independent mathematical protocol, Core IR lowering, and c
 | Opaque Handles / Value IDs | `12` / `4` |
 | Fixed-Width 4-Byte Enums (`*_FORCE32`) | `7` (`sizeof == 4`) |
 | Standard-Layout Structs (64-Bit Layouts Proved) | `16` |
-| Reflected C11 Contract Declarations (`@[ogmr_spec]`) | `8` |
 | Foundational Axioms Used | `propext`, `Classical.choice`, `Quot.sound` |
 
 ---
@@ -53,7 +52,7 @@ For the host-language-independent mathematical protocol, Core IR lowering, and c
 
 ---
 
-## 2. Opaque Handle Model, Value IDs, and Multi-Run Isolation
+## 2. Opaque Handle and Value Identifier Mapping
 
 ### 2.1 Opaque Pointer Handles (12)
 
@@ -81,250 +80,30 @@ For the host-language-independent mathematical protocol, Core IR lowering, and c
 | `OgmrNodeId` | `uint32_t` | 1-based local node identifier within an OgmrPattern (0 = OGMR_NODE_ID_NONE). |
 | `OgmrInstanceId` | `uint32_t` | 1-based local instance identifier within an OgmrComposition (0 = OGMR_INSTANCE_ID_NONE). |
 
-### 2.3 Formal Object Model and Multi-Run Isolation Contracts
-
-#### First-Class Arena-Owned Channel Handles
-
-First-class opaque boundary channel identity (`OgmrChannel` in C11). Every boundary channel
-is allocated inside its owning `OgmrRun` arena and remains memory-valid until `ogmrRunRelease`
-(with `NULL` reserved as the sentinel for none). `getRun` resolves the owning Run in $O(1)$, and
-handles belonging to distinct concurrent Runs never collide even when local slot indices match.
-
-<details>
-<summary>Formal Lean 4 Declaration (structure <code>OGMR.ChannelHandle</code>)</summary>
-
-```lean
-structure OGMR.ChannelHandle where
-  runId : Nat
-  slotId : Nat
-```
-
-</details>
-
-#### Multi-Run Context and Concurrent Isolation
-
-A single `OgmrContext` may host arbitrarily many concurrent `OgmrRun` instances sharing one
-mutable host World $W$. Each Run owns an independent execution state, its own monotonic collision-free
-`OgmrChannel` arena, and its own verified `RunInv`. Mutable operations on one Run never corrupt or
-inspect the internal state of any other concurrent Run.
-
-<details>
-<summary>Formal Lean 4 Declaration (structure <code>OGMR.ApiContract.MultiRunContext</code>)</summary>
-
-```lean
-structure OGMR.ApiContract.MultiRunContext (nM : Nat) (nC : Nat) (nCV : Nat) (cg : OGMR.CoreGraph nM nC nCV) (W : Type) (Locus : Type) where
-  world : W
-  nextRunId : Nat
-  runs : List (OGMR.ApiContract.RunEntry cg Locus)
-  inCallbackRunId : Option Nat
-```
-
-</details>
-
-#### Zero-Callback Run Creation and Release
-
-`ogmrRunCreate` and `ogmrRunRelease` NEVER invoke any Adapter callback (including `openChannel`,
-`stepChannel`, `closeChannel`, `mergeLoci`, or `onDiagnostic`) and never dereference `adapter.userdata`.
-Automatic `IN` channels open deterministically on the first `ogmrRunStep` call; callers wishing to
-deliver explicit `CANCELLED` close callbacks prior to destruction must call `ogmrRunCancel` before
-`ogmrRunRelease`. This eliminates constructor/destructor ordering bugs and use-after-free hazards.
-
-<details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks</code>)</summary>
-
-```lean
-theorem OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (ctx : OGMR.ApiContract.MultiRunContext cg W Locus) (initLocus : Locus)
-    (sourceTag runId : Nat),
-    (OGMR.ApiContract.ctxCreateRun ctx initLocus sourceTag).fst.world = ctx.world ∧
-      (OGMR.ApiContract.ctxReleaseRun ctx runId).world = ctx.world
-```
-
-</details>
-
-#### Cross-Run State Isolation on Step and Wake
-
-Stepping or waking any active Run inside a multi-run `OgmrContext` preserves context-wide
-invariants (`ContextInv`) and every Run's `RunInv`, while leaving the state of every other
-concurrent Run (`otherId ≠ targetRunId`) strictly untouched.
-
-<details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv</code>)</summary>
-
-```lean
-theorem OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv :
-  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) {cg : OGMR.CoreGraph nM nC nCV}
-    {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig)
-    (ctx ctx' : OGMR.ApiContract.MultiRunContext cg W Locus) (runId : Nat) (dTau : Rat),
-    OGMR.ApiContract.ContextInv ctx →
-      OGMR.ApiContract.ctxStepRun clex adp cfg ctx runId dTau = Except.ok ctx' →
-        OGMR.ApiContract.ContextInv ctx' ∧
-          ∀ (otherId : Nat),
-            otherId ≠ runId →
-              OGMR.ApiContract.ctxFindLiveRun ctx' otherId =
-                OGMR.ApiContract.ctxFindLiveRun ctx otherId
-```
-
-</details>
-
 ---
 
-## 3. API-Level Adapter Restrictions and Runtime Safety Firewall
+## 3. C11 Scoped Callback Matrix and IEEE-754 Firewall Mapping
 
-An Adapter supplies three required callbacks (`openChannel`, `stepChannel`, `closeChannel`) and two optional callbacks (`mergeLoci`, `onDiagnostic`). At the C11 API layer, Core enforces per-Run non-reentrancy, stack-frame callback token scoping, the unrefusable terminal `OUT(NONE)` sink firewall, and IEEE-754 value clamping so host misuse or out-of-range returns never violate conservation or memory safety.
+The tables below project the abstract callback permissions and numeric sanitization contract of [interface.md](interface.md) §4 onto exact C11 function names, `OgmrStatus` codes, and `OgmrDiagnosticCode` enumerators (see [interface.md](interface.md) §4.4 for the formal non-reentrancy and sink firewall theorems).
 
-### 3.1 Formal Non-Reentrancy, Status Dispatch, and Sink Firewall Theorems
-
-#### Per-Run Non-Reentrancy Guard
-
-Non-reentrancy is enforced strictly per `OgmrRun`: invoking `ogmrRunStep`, `ogmrRunCancel`, or
-`ogmrChannelWake` targeting a Run that is currently executing an Adapter callback unconditionally
-returns `OGMR_STATUS_REENTRANT_CALL` without mutating state. Concurrent calls targeting a **distinct**
-Run remain completely independent.
-
-<details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.api_channelWake_reentrant_sameRun_rejected</code>)</summary>
-
-```lean
-theorem OGMR.ApiContract.api_channelWake_reentrant_sameRun_rejected :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (ctx : OGMR.ApiContract.MultiRunContext cg W Locus) (ch : OGMR.ChannelHandle),
-    ch.slotId ≠ 0 →
-      ctx.inCallbackRunId = some ch.runId →
-        OGMR.ApiContract.ctxChannelWake ctx (some ch) =
-          Except.error OGMR.ApiStatus.reentrantCall
-```
-
-</details>
-
-#### Status Validation and Terminal-Run Rejection
-
-Runtime entry points enforce strict status discrimination before mutating any state or invoking
-any Adapter callback:
-
-- Passing a negative time increment ($\Delta\tau < 0$, or `NaN` / $\pm\infty$ in C11) to step,
-  or passing a `NULL` / foreign handle to wake, returns `OGMR_STATUS_INVALID_ARGUMENT`.
-- Calling `ogmrRunStep`, `ogmrRunCancel`, or `ogmrChannelWake` on a Run that has already reached
-  `FINISHED` or `CANCELLED` returns `OGMR_STATUS_INVALID_STATE` with zero side effects.
-- Calling `ogmrChannelWake` on an `ACTIVE` Run succeeds if and only if the target handle refers to
-  an open `IN` or `OUT(concept)` channel; otherwise it returns `OGMR_STATUS_INVALID_STATE`.
-
-<details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.engine_status_checks_exact</code>)</summary>
-
-```lean
-theorem OGMR.engine_status_checks_exact :
-  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
-    {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig)
-    (vr : OGMR.VerifiedRun cg W Locus),
-    (∀ (dTau : Rat),
-        dTau < 0 →
-          OGMR.stepRunChecked clex cg adp cfg vr dTau =
-            Except.error OGMR.ApiStatus.invalidArgument) ∧
-      (vr.run.status = OGMR.RunStatus.active →
-          ∀ (dTau : Rat),
-            0 ≤ dTau →
-              OGMR.stepRunChecked clex cg adp cfg vr dTau =
-                Except.ok (OGMR.stepRunCore clex cg adp cfg vr dTau)) ∧
-        (vr.run.status = OGMR.RunStatus.active →
-            OGMR.cancelRunChecked cg adp vr = Except.ok (OGMR.cancelRunCore cg adp vr)) ∧
-          OGMR.wakeChannelChecked vr none = Except.error OGMR.ApiStatus.invalidArgument ∧
-            (vr.run.status = OGMR.RunStatus.active →
-              ∀ (ch : OGMR.ChannelHandle),
-                ch.slotId ≠ 0 →
-                  ch.runId = vr.run.runId →
-                    OGMR.wakeChannelChecked vr (some ch) =
-                      if OGMR.isOpenWakeTarget vr.run ch.slotId = true then
-                        Except.ok (OGMR.wakeChannelCore vr ch)
-                      else Except.error OGMR.ApiStatus.invalidState)
-```
-
-</details>
-
-#### Arena-Safe Closed and Terminal-Sink Channel Rejection
-
-Because every `OgmrChannel` is allocated inside its owning `OgmrRun`'s arena, handles for closed
-channels and terminal `OUT(NONE)` sinks remain memory-valid until `ogmrRunRelease`. Calling
-`ogmrChannelWake` on a closed channel, a terminal `OUT(NONE)` sink, or a Run that is no longer
-`ACTIVE` safely returns `OGMR_STATUS_INVALID_STATE` with zero use-after-free risk.
-
-<details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState</code>)</summary>
-
-```lean
-theorem OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (ctx : OGMR.ApiContract.MultiRunContext cg W Locus) (ch : OGMR.ChannelHandle)
-    (e : OGMR.ApiContract.RunEntry cg Locus),
-    ch.slotId ≠ 0 →
-      ctx.inCallbackRunId ≠ some ch.runId →
-        OGMR.ApiContract.ctxFindLiveRun ctx ch.runId = some e →
-          e.state.status ≠ OGMR.RunStatus.active ∨
-              OGMR.isOpenWakeTarget e.state ch.slotId = false →
-            OGMR.ApiContract.ctxChannelWake ctx (some ch) =
-              Except.error OGMR.ApiStatus.invalidState
-```
-
-</details>
-
-#### Unrefusable Terminal Sink Callback Firewall
-
-Terminal `OUT(NONE)` channels (`conceptId = none`) form an **unrefusable dissipation firewall**:
-regardless of what raw bandwidth, amount, locus update, match reports, or close requests an Adapter
-produces during `openChannel` or `stepChannel` on a terminal sink, the Core ignores them completely
-and routes the full dissipated measure to `ledger.unhandled`. At the C11 API level, calling
-`ogmrOpenContextSetLocus`, `ogmrOpenContextClose`, `ogmrStepContextSetLocus`, `ogmrStepContextAddMatch`,
-`ogmrStepContextClose`, or `ogmrChannelWake` on a terminal `OUT(NONE)` sink returns
-`OGMR_STATUS_INVALID_STATE`.
-
-<details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.engine_unhandled_unrefusable_firewall</code>)</summary>
-
-```lean
-theorem OGMR.engine_unhandled_unrefusable_firewall :
-  ∀ {nM nC : Nat} {W1 W2 Locus : Type} (adp1 : OGMR.Adapter nM nC W1 Locus) (w1 : W1)
-    (adp2 : OGMR.Adapter nM nC W2 Locus) (w2 : W2) (nextId : Nat)
-    (chs : List (OGMR.UnhandledChState nM Locus)) (m : Fin nM) (dTau amt : Rat)
-    (locus : Locus) (persistKey : Option OGMR.UnhandledKey) (srcTag : optParam Nat 0)
-    (runId : optParam Nat 1),
-    have r1 :=
-      OGMR.emitUnhandled adp1 w1 nextId chs m dTau amt locus persistKey srcTag runId;
-    have r2 :=
-      OGMR.emitUnhandled adp2 w2 nextId chs m dTau amt locus persistKey srcTag runId;
-    r1.snd.fst = r2.snd.fst ∧
-      List.map
-          (fun u =>
-            (u.channelId, u.key, u.measureId, u.fedThisTick, u.closed, u.pendingAmt,
-              u.pendingDt))
-          r1.snd.snd =
-        List.map
-          (fun u =>
-            (u.channelId, u.key, u.measureId, u.fedThisTick, u.closed, u.pendingAmt,
-              u.pendingDt))
-          r2.snd.snd
-```
-
-</details>
-
-### 3.2 Scoped Callback Context Validity Matrix
+### 3.1 C11 Scoped Callback Context Validity Matrix
 
 | Function | `IN` Channel | `OUT(concept)` Channel | Terminal `OUT(NONE)` | Out of Scope |
 |---|---|---|---|---|
-| `ogmrOpenContextSetLocus` | Allowed | Allowed | INVALID_STATE | INVALID_STATE |
-| `ogmrOpenContextClose` | Allowed (closes BY_WORLD) | Allowed (skips step -> REST) | INVALID_STATE | INVALID_STATE |
-| `ogmrStepContextSetLocus` | Allowed | Allowed | INVALID_STATE | INVALID_STATE |
-| `ogmrStepContextAddMatch` | INVALID_STATE | Allowed (gain >= 0 finite) | INVALID_STATE | INVALID_STATE |
-| `ogmrStepContextClose` | Allowed (closes BY_WORLD) | Allowed (unseals q_after) | INVALID_STATE | INVALID_STATE |
-| `ogmrLocusSinkWrite` | N/A (mergeLoci only) | N/A (mergeLoci only) | N/A (mergeLoci only) | INVALID_STATE |
+| `ogmrOpenContextSetLocus` | Allowed | Allowed | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrOpenContextClose` | Allowed (closes `BY_WORLD`) | Allowed (skips step → `REST`) | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrStepContextSetLocus` | Allowed | Allowed | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrStepContextAddMatch` | `INVALID_STATE` | Allowed (`gain >= 0.0` finite) | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrStepContextClose` | Allowed (closes `BY_WORLD`) | Allowed (unseals $q_{\text{after}}$) | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrLocusSinkWrite` | N/A (`mergeLoci` only) | N/A (`mergeLoci` only) | N/A (`mergeLoci` only) | `INVALID_STATE` |
 
-### 3.3 IEEE-754 Sanitization and Runtime Diagnostic Firewall
+### 3.2 C11 IEEE-754 Sanitization and Diagnostic Firewall
 
-| External Input Source | Out-of-Range / Invalid Input | Mandatory Core Action | Diagnostic Code |
+| External Input Source | Out-of-Range / Invalid Input | Mandatory Core Action | C11 Diagnostic Code |
 |---|---|---|---|
-| openChannel return (`B_eff`) | `NaN` or `< 0.0` | Clamped to `0.0` (auto-`IN` closes immediately with `BY_WORLD`) | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` |
-| IN stepChannel return (`supplied`) | `NaN`, `+-INFINITY`, `< 0.0`, or `> budget` | Non-finite / `< 0.0` -> `0.0`; `> budget` -> `budget` | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` |
-| OUT(concept) stepChannel return | `NaN`, `+-INFINITY`, `< 0.0`, or `> budget` | Non-finite / `< 0.0` -> `0.0`; `> budget` -> `budget` | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` |
+| `openChannel` return (`B_eff`) | `NaN` or `< 0.0` | Clamped to `0.0` (auto-`IN` closes immediately with `BY_WORLD`) | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` |
+| `IN` `stepChannel` return (`supplied`) | `NaN`, `+-INFINITY`, `< 0.0`, or `> budget` | Non-finite / `< 0.0` → `0.0`; `> budget` → `budget` | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` |
+| `OUT(concept)` `stepChannel` return | `NaN`, `+-INFINITY`, `< 0.0`, or `> budget` | Non-finite / `< 0.0` → `0.0`; `> budget` → `budget` | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` |
 | Cumulative `AddMatch` gains | `sum(gain) > 1.0` across a step | Proportionally normalized to sum to `1.0` preserving ratios | `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` |
 | Synchronous cascade / wave budget | Activations reach `maxActivationsPerStep` | Remaining ready tokens/LIF deferred intact to next `ogmrRunStep` | `OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT` |
 
@@ -641,7 +420,7 @@ Pure-callback Adapter VTable copied by value on ogmrRunCreate (48 bytes, zero pa
 
 ## 6. Complete Exported Function Reference (38 Functions)
 
-Exact C11 prototypes, parameter preconditions, behavioral contracts, and `OgmrStatus` matrices for all 38 exported functions in `ogmr.h`, organized by functional group.
+Exact C11 prototypes, parameter preconditions, behavioral contracts, and `OgmrStatus` matrices for all 38 exported functions in `ogmr.h` (note: `ogmrLexiconFindMeasure` and `ogmrLexiconFindConcept` are non-core read-only symbol-query helpers; future query extensions follow non-core extension evolution).
 
 ### Context Management (2)
 
@@ -1478,4 +1257,4 @@ void run_example(void) {
 
 ---
 
-*Generated directly from the compiled Lean 4 kernel environment and `OGMR.AbiSpec` by `formal/SpecGen.lean` (`ogmr_spec_gen`).*
+*Generated directly from the compiled 4-tier Lean 4 kernel environment by `formal/SpecGen.lean` (`ogmr_spec_gen`).*

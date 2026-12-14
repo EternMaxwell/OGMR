@@ -1,0 +1,421 @@
+import OGMR.Theory.Field
+import OGMR.Theory.Boundary
+import OGMR.Spec.Attr
+
+/-!
+  # OGMR.Theory.ContinuousFlow — Pure Continuous-Time Core Dynamics
+
+  Continuous-first mathematical foundation of the OGMR kernel (zero external dependencies,
+  zero `sorry`, zero extra axioms):
+  1. `CumulativeFlux` & `IsSkorokhodSolution`: Continuous-time Skorokhod reflection variational
+     characterization unifying continuous streams and instantaneous Dirac impulses for all
+     capacities `B ∈ [0, +∞]`;
+  2. Uniqueness (`continuous_skorokhod_unique`), infinite-capacity instantaneous exactness,
+     closed-form constant-inflow solution (`continuous_skorokhod_const_inflow_closed_form`),
+     and capacity monotonicity (`continuous_skorokhod_monotone_in_B`);
+  3. Continuous-time Leaky Integrate-and-Fire (LIF) dynamics over `ExpSemigroup α`: exact
+     continuous conservation, continuous semigroup law, steady-state anti-spam ceiling
+     (`A(t) ≤ I / γ`), and first-passage threshold split conservation;
+  4. Continuous Open-System Global Thermodynamic Law (`continuous_global_lyapunov_bound`):
+     unifying exact open-system conservation with no-arbitrage Lexicon valuation.
+-/
+
+namespace OGMR.Theory
+open OGMR
+open scoped FieldOps
+
+section ContinuousDynamics
+
+variable {α : Type} [F : LinearOrderedField α]
+
+/-! ## 1. Continuous-Time Cumulative Flux & Skorokhod Reflection -/
+
+/-- A non-negative, non-decreasing cumulative measure trajectory on $t \in \alpha_{\ge 0}$.
+Permitting $\text{val}(0) \ge 0$ unifies smooth continuous inflows ($A_{\text{in}}(t) = \int_0^t I(s)\,ds$)
+and instantaneous Dirac impulses ($A_{\text{in}}(t) = Q_0 \cdot \mathbf{1}_{t \ge 0}$) inside a single
+algebraic space. -/
+structure CumulativeFlux (α : Type) [LinearOrderedField α] where
+  val    : α → α
+  nonneg : ∀ {t : α}, 𝟘 ≼ t → 𝟘 ≼ val t
+  mono   : ∀ {s t : α}, 𝟘 ≼ s → s ≼ t → val s ≼ val t
+
+/-- Capacity feasibility of a cumulative outflow trajectory $\Phi$:
+- For finite capacity $B = b \ge 0$: $\Phi(0) = 0$ and $\Phi$ is $b$-Lipschitz on $[0, +\infty)$, i.e.,
+  $\Phi(t) - \Phi(s) \le b \cdot (t - s)$ for all $0 \le s \le t$;
+- For infinite capacity $B = +\infty$: unconstrained instantaneous transport is permitted. -/
+def RateBounded (Φ : CumulativeFlux α) : Bandwidth α → Prop
+  | .finite b =>
+      Φ.val 𝟘 = 𝟘 ∧
+      ∀ {s t : α}, 𝟘 ≼ s → s ≼ t → (Φ.val t ⊟ Φ.val s) ≼ b ⊠ (t ⊟ s)
+  | .infinite => True
+
+/-- Given initial buffer $Q_0 \ge 0$, arbitrary cumulative inflow $A_{\text{in}}$ (continuous,
+piecewise, or impulsive), and transport capacity $B \in [0, +\infty]$, the pair $(Q, \Phi)$
+is a **Continuous Skorokhod Solution** if and only if:
+
+1. **Exact Continuous Conservation**: $\forall t \ge 0,\; Q(t) + \Phi(t) = Q_0 + A_{\text{in}}(t)$;
+2. **Buffer Non-Negativity**: $\forall t \ge 0,\; Q(t) \ge 0$;
+3. **Capacity Feasibility**: $\Phi$ satisfies `RateBounded Φ B`;
+4. **Work-Conserving Maximality (Complementarity)**: for every feasible cumulative outflow $\Psi$
+   with `RateBounded Ψ B` and $\forall t \ge 0,\; \Psi(t) \le Q_0 + A_{\text{in}}(t)$, we have
+   $\forall t \ge 0,\; \Psi(t) \le \Phi(t)$. -/
+@[ogmr_spec theoryConduit 20 "Continuous-Time Skorokhod Reflection Law"]
+structure IsSkorokhodSolution (Q0 : α) (Ain : CumulativeFlux α) (B : Bandwidth α)
+    (Q : α → α) (Φ : CumulativeFlux α) : Prop where
+  conservation : ∀ {t : α}, 𝟘 ≼ t → Q t ⊞ Φ.val t = Q0 ⊞ Ain.val t
+  bufNonneg    : ∀ {t : α}, 𝟘 ≼ t → 𝟘 ≼ Q t
+  rateBound    : RateBounded Φ B
+  maximal      : ∀ (Ψ : CumulativeFlux α),
+    RateBounded Ψ B →
+    (∀ {t : α}, 𝟘 ≼ t → Ψ.val t ≼ Q0 ⊞ Ain.val t) →
+    ∀ {t : α}, 𝟘 ≼ t → Ψ.val t ≼ Φ.val t
+
+theorem skorokhod_outflow_le_supply {Q0 : α} {Ain : CumulativeFlux α} {B : Bandwidth α}
+    {Q : α → α} {Φ : CumulativeFlux α} (h : IsSkorokhodSolution Q0 Ain B Q Φ)
+    {t : α} (ht : 𝟘 ≼ t) : Φ.val t ≼ Q0 ⊞ Ain.val t := by
+  have h0 := h.bufNonneg ht
+  have h1 := add_le_add_right (Φ.val t) h0
+  rw [F.zero_add, h.conservation ht] at h1
+  exact h1
+
+/-- For any initial buffer $Q_0 \ge 0$, any cumulative inflow trajectory $A_{\text{in}}$ (continuous or
+impulsive), and any capacity $B \in [0, +\infty]$, the Continuous Skorokhod Solution $(Q, \Phi)$ is
+**strictly unique** at every time $t \ge 0$. Moreover, increasing capacity $B_1 \le B_2$ never
+decreases cumulative outflow ($\Phi_1(t) \le \Phi_2(t)$) and never increases stored buffer
+($Q_2(t) \le Q_1(t)$). -/
+@[ogmr_spec theoryConduit 30 "Uniqueness and Capacity Monotonicity of Continuous Conduits"]
+theorem continuous_skorokhod_unique {Q0 : α} {Ain : CumulativeFlux α} {B : Bandwidth α}
+    {Q1 Q2 : α → α} {Φ1 Φ2 : CumulativeFlux α}
+    (h1 : IsSkorokhodSolution Q0 Ain B Q1 Φ1)
+    (h2 : IsSkorokhodSolution Q0 Ain B Q2 Φ2) :
+    ∀ {t : α}, 𝟘 ≼ t → Φ1.val t = Φ2.val t ∧ Q1 t = Q2 t := by
+  intro t ht
+  have h12 : Φ1.val t ≼ Φ2.val t := h2.maximal Φ1 h1.rateBound (fun hs => skorokhod_outflow_le_supply h1 hs) ht
+  have h21 : Φ2.val t ≼ Φ1.val t := h1.maximal Φ2 h2.rateBound (fun hs => skorokhod_outflow_le_supply h2 hs) ht
+  have hphi : Φ1.val t = Φ2.val t := F.le_antisymm h12 h21
+  have hq : Q1 t = Q2 t := by
+    have hsum : Φ1.val t ⊞ Q1 t = Φ1.val t ⊞ Q2 t := by
+      rw [F.add_comm (Φ1.val t) (Q1 t), h1.conservation ht,
+          hphi, F.add_comm (Φ2.val t) (Q2 t), h2.conservation ht]
+    exact add_left_cancel hsum
+  exact ⟨hphi, hq⟩
+
+theorem continuous_skorokhod_monotone_in_B {Q0 : α} {Ain : CumulativeFlux α} {b1 b2 : α}
+    {Q1 Q2 : α → α} {Φ1 Φ2 : CumulativeFlux α}
+    (hb : b1 ≼ b2)
+    (h1 : IsSkorokhodSolution Q0 Ain (.finite b1) Q1 Φ1)
+    (h2 : IsSkorokhodSolution Q0 Ain (.finite b2) Q2 Φ2) :
+    ∀ {t : α}, 𝟘 ≼ t → Φ1.val t ≼ Φ2.val t ∧ Q2 t ≼ Q1 t := by
+  intro t ht
+  have hrb1_in_2 : RateBounded Φ1 (.finite b2) := by
+    refine ⟨h1.rateBound.1, ?_⟩
+    intro s u hs hsu
+    have h1lip := h1.rateBound.2 hs hsu
+    have hmul := mul_le_mul_of_nonneg_right hb (sub_nonneg_of_le hsu)
+    exact F.le_trans h1lip hmul
+  have hphi : Φ1.val t ≼ Φ2.val t := h2.maximal Φ1 hrb1_in_2 (fun hs => skorokhod_outflow_le_supply h1 hs) ht
+  have hq : Q2 t ≼ Q1 t := by
+    have hsub1 : Q1 t = (Q0 ⊞ Ain.val t) ⊟ Φ1.val t := by
+      have h := congrArg (fun x => x ⊟ Φ1.val t) (h1.conservation ht)
+      rwa [add_sub_cancel] at h
+    have hsub2 : Q2 t = (Q0 ⊞ Ain.val t) ⊟ Φ2.val t := by
+      have h := congrArg (fun x => x ⊟ Φ2.val t) (h2.conservation ht)
+      rwa [add_sub_cancel] at h
+    rw [hsub1, hsub2]
+    exact sub_le_sub_left (Q0 ⊞ Ain.val t) hphi
+  exact ⟨hphi, hq⟩
+
+/-- Infinite-capacity transport ($B = +\infty$) admits the unique continuous Skorokhod solution
+$\Phi(t) = Q_0 + A_{\text{in}}(t)$ and $Q(t) = 0$ for all $t \ge 0$ (instantaneous zero-buffer transport). -/
+theorem continuous_skorokhod_infinite_exact {Q0 : α} (hQ0 : 𝟘 ≼ Q0) (Ain : CumulativeFlux α) :
+    let Φ : CumulativeFlux α :=
+      { val := fun t => Q0 ⊞ Ain.val t
+      , nonneg := fun ht => by have := add_le_add hQ0 (Ain.nonneg ht); rwa [F.zero_add] at this
+      , mono := fun hs hst => F.add_le_add_left Q0 (Ain.mono hs hst) }
+    IsSkorokhodSolution Q0 Ain .infinite (fun _ => 𝟘) Φ := by
+  dsimp only
+  refine ⟨fun ht => F.zero_add _, fun _ => F.le_refl 𝟘, trivial, ?_⟩
+  intro Ψ _ hle t ht
+  exact hle ht
+
+/-- Constant-rate cumulative inflow trajectory $A_{\text{in}}(t) = I \cdot t$. -/
+def constInflowFlux (I : α) (hI : 𝟘 ≼ I) : CumulativeFlux α where
+  val    := fun t => I ⊠ t
+  nonneg := fun ht => F.mul_nonneg hI ht
+  mono   := fun _ hst => mul_le_mul_of_nonneg_left hst hI
+
+/-- Closed-form continuous Skorokhod outflow $\Phi^*(t) = \min(Q_0 + I t,\; b t)$ under constant inflow $I \ge 0$. -/
+def constSkorokhodOut (Q0 I b : α) (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 𝟘 ≼ b) : CumulativeFlux α where
+  val    := fun t => fmin (Q0 ⊞ (I ⊠ t)) (b ⊠ t)
+  nonneg := fun ht => le_fmin (by have := add_le_add hQ0 (F.mul_nonneg hI ht); rwa [F.zero_add] at this) (F.mul_nonneg hb ht)
+  mono   := fun _ hst => fmin_le_fmin (F.add_le_add_left Q0 (mul_le_mul_of_nonneg_left hst hI)) (mul_le_mul_of_nonneg_left hst hb)
+
+/-- For arbitrary initial buffer $Q_0 \ge 0$, constant inflow rate $I \ge 0$, and finite capacity $b \ge 0$
+(covering both saturated $I \ge b$ and draining $I < b$ regimes), the continuous-time trajectory
+
+$$\Phi^*(t) = \min(Q_0 + I t,\; b t), \qquad Q^*(t) = (Q_0 + I t) - \Phi^*(t)$$
+
+is the **unique Continuous Skorokhod Solution** on all $t \ge 0$. -/
+@[ogmr_spec theoryConduit 40 "Closed-Form Continuous Skorokhod Trajectory"]
+theorem continuous_skorokhod_const_inflow_closed_form (Q0 I b : α)
+    (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 𝟘 ≼ b) :
+    let Ain := constInflowFlux I hI
+    let Φ   := constSkorokhodOut Q0 I b hQ0 hI hb
+    let Q   := fun t => (Q0 ⊞ (I ⊠ t)) ⊟ Φ.val t
+    IsSkorokhodSolution Q0 Ain (.finite b) Q Φ := by
+  dsimp only [constInflowFlux, constSkorokhodOut]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro t _
+    exact sub_add_cancel (Q0 ⊞ (I ⊠ t)) (fmin (Q0 ⊞ (I ⊠ t)) (b ⊠ t))
+  · intro t _
+    exact sub_nonneg_of_le (fmin_le_left (Q0 ⊞ (I ⊠ t)) (b ⊠ t))
+  · refine ⟨?_, ?_⟩
+    · dsimp only
+      rw [mul_zero, mul_zero, add_zero]
+      exact fmin_eq_right hQ0
+    · intro s t hs hst
+      dsimp only
+      cases F.le_total (Q0 ⊞ (I ⊠ s)) (b ⊠ s) with
+      | inl hs_le =>
+        -- Draining regime at s: Q0 + I*s ≤ b*s. Split on s = 0 vs s > 0.
+        rw [fmin_eq_left hs_le]
+        cases LinearOrderedField.decEq s 𝟘 with
+        | isTrue hs0 =>
+          subst hs0
+          rw [mul_zero, mul_zero, add_zero] at hs_le
+          have hQ0_0 : Q0 = 𝟘 := F.le_antisymm hs_le hQ0
+          have hneg0 : ⊝(𝟘 : α) = 𝟘 := by
+            have := F.add_neg_cancel (𝟘 : α)
+            rwa [F.zero_add] at this
+          rw [hQ0_0, mul_zero, add_zero, F.sub_eq_add_neg _ 𝟘, F.sub_eq_add_neg t 𝟘, hneg0, add_zero, add_zero]
+          exact fmin_le_right (𝟘 ⊞ (I ⊠ t)) (b ⊠ t)
+        | isFalse hs_ne =>
+          have hs_pos : 𝟘 ≺ s := ⟨hs, fun h => hs_ne h.symm⟩
+          have hI_le_b : I ≼ b := by
+            have h0 : I ⊠ s ≼ Q0 ⊞ (I ⊠ s) := by
+              have := add_le_add_right (I ⊠ s) hQ0
+              rwa [F.zero_add] at this
+            exact le_of_mul_le_mul_right (F.le_trans h0 hs_le) hs_pos
+          have hle1 : fmin (Q0 ⊞ (I ⊠ t)) (b ⊠ t) ⊟ (Q0 ⊞ (I ⊠ s)) ≼
+                      (Q0 ⊞ (I ⊠ t)) ⊟ (Q0 ⊞ (I ⊠ s)) :=
+            sub_le_sub_right _ (fmin_le_left _ _)
+          have hdiff : (Q0 ⊞ (I ⊠ t)) ⊟ (Q0 ⊞ (I ⊠ s)) = I ⊠ (t ⊟ s) := by
+            rw [mul_sub]
+            have h : ((Q0 ⊞ (I ⊠ t)) ⊟ (Q0 ⊞ (I ⊠ s))) ⊞ (Q0 ⊞ (I ⊠ s)) =
+                     ((I ⊠ t) ⊟ (I ⊠ s)) ⊞ (Q0 ⊞ (I ⊠ s)) := by
+              rw [sub_add_cancel]
+              symm
+              calc ((I ⊠ t) ⊟ (I ⊠ s)) ⊞ (Q0 ⊞ (I ⊠ s))
+                  = ((I ⊠ t) ⊟ (I ⊠ s)) ⊞ ((I ⊠ s) ⊞ Q0) := by rw [F.add_comm Q0]
+                _ = (((I ⊠ t) ⊟ (I ⊠ s)) ⊞ (I ⊠ s)) ⊞ Q0 := (F.add_assoc _ _ _).symm
+                _ = (I ⊠ t) ⊞ Q0 := by rw [sub_add_cancel]
+                _ = Q0 ⊞ (I ⊠ t) := F.add_comm _ _
+            rw [F.add_comm _ (Q0 ⊞ (I ⊠ s)), F.add_comm ((I ⊠ t) ⊟ (I ⊠ s))] at h
+            exact add_left_cancel h
+          rw [hdiff] at hle1
+          exact F.le_trans hle1 (mul_le_mul_of_nonneg_right hI_le_b (sub_nonneg_of_le hst))
+      | inr hs_ge =>
+        -- Saturated regime at s: b*s ≤ Q0 + I*s
+        rw [fmin_eq_right hs_ge]
+        have hle1 : fmin (Q0 ⊞ (I ⊠ t)) (b ⊠ t) ⊟ (b ⊠ s) ≼ (b ⊠ t) ⊟ (b ⊠ s) :=
+          sub_le_sub_right (b ⊠ s) (fmin_le_right _ _)
+        rwa [← mul_sub] at hle1
+  · intro Ψ hrb hle t ht
+    have h1 : Ψ.val t ≼ Q0 ⊞ (I ⊠ t) := hle ht
+    have h2 : Ψ.val t ≼ b ⊠ t := by
+      have hlip := hrb.2 (F.le_refl 𝟘) ht
+      rw [hrb.1] at hlip
+      have hneg0 : ⊝(𝟘 : α) = 𝟘 := by
+        have := F.add_neg_cancel (𝟘 : α)
+        rwa [F.zero_add] at this
+      rw [F.sub_eq_add_neg (Ψ.val t) 𝟘, F.sub_eq_add_neg t 𝟘, hneg0, add_zero, add_zero] at hlip
+      exact hlip
+    exact le_fmin h1 h2
+
+/-! ## 2. Continuous-Time Leaky Integrate-and-Fire (LIF) Dynamics -/
+
+/-- Continuous-time LIF state at time $t \ge 0$ under constant inflow $I \ge 0$ and leak $\gamma > 0$:
+$$A_{\text{LIF}}(t) = \text{decay}(\gamma t)\,A_0 + \frac{1 - \text{decay}(\gamma t)}{\gamma}\,I$$ -/
+def contLifState [E : ExpSemigroup α] (gamma I A0 t : α) : α :=
+  (E.decay (gamma ⊠ t) ⊠ A0) ⊞ (((𝟙 ⊟ E.decay (gamma ⊠ t)) ⊘ gamma) ⊠ I)
+
+/-- Continuous-time cumulative LIF leakage on $[0, t]$:
+$$L_{\text{LIF}}(t) = (A_0 + I t) - A_{\text{LIF}}(t)$$ -/
+def contLifLeak [E : ExpSemigroup α] (gamma I A0 t : α) : α :=
+  (A0 ⊞ (I ⊠ t)) ⊟ contLifState gamma I A0 t
+
+/-- For every continuous time $t, t_1, t_2 \ge 0$, leak rate $\gamma > 0$, initial charge $A_0 \ge 0$,
+and constant inflow rate $I \ge 0$:
+
+1. **Exact Continuous Conservation**: $A_{\text{LIF}}(t) + L_{\text{LIF}}(t) = A_0 + I t$;
+2. **Exact Continuous Semigroup**: evolving on $[0, t_1]$ then $[t_1, t_1 + t_2]$ produces the
+   identical state $A_{\text{LIF}}(t_1 + t_2)$ and cumulative leak $L_{\text{LIF}}(t_1 + t_2)$;
+3. **Steady-State Anti-Spam Ceiling**: if $A_0 \le I / \gamma$, then $A_{\text{LIF}}(t) \le I / \gamma$
+   for **every** continuous time $t \ge 0$ (so any single source with $I / \gamma < \Theta$ can never
+   cross threshold $\Theta$). -/
+@[ogmr_spec theoryLif 20 "Continuous LIF Conservation, Semigroup, and Steady-State Ceiling"]
+theorem continuous_lif_properties [E : ExpSemigroup α]
+    (gamma I A0 t1 t2 : α) (hgamma : 𝟘 ≺ gamma) (ht1 : 𝟘 ≼ t1) (ht2 : 𝟘 ≼ t2) :
+    (contLifState gamma I A0 t1 ⊞ contLifLeak gamma I A0 t1 = A0 ⊞ (I ⊠ t1)) ∧
+    (contLifState gamma I (contLifState gamma I A0 t1) t2 = contLifState gamma I A0 (t1 ⊞ t2)) ∧
+    (contLifLeak gamma I A0 t1 ⊞ contLifLeak gamma I (contLifState gamma I A0 t1) t2 =
+      contLifLeak gamma I A0 (t1 ⊞ t2)) ∧
+    (A0 ≼ I ⊘ gamma → contLifState gamma I A0 t1 ≼ I ⊘ gamma) := by
+  have hg0 : gamma ≠ 𝟘 := fun h => hgamma.2 h.symm
+  have hgt1 : 𝟘 ≼ gamma ⊠ t1 := F.mul_nonneg hgamma.1 ht1
+  have hgt2 : 𝟘 ≼ gamma ⊠ t2 := F.mul_nonneg hgamma.1 ht2
+  have hdec : E.decay (gamma ⊠ (t1 ⊞ t2)) = E.decay (gamma ⊠ t1) ⊠ E.decay (gamma ⊠ t2) := by
+    rw [F.mul_add, E.decay_add (gamma ⊠ t1) (gamma ⊠ t2) hgt1 hgt2]
+  have hcons : contLifState gamma I A0 t1 ⊞ contLifLeak gamma I A0 t1 = A0 ⊞ (I ⊠ t1) := by
+    unfold contLifLeak
+    rw [F.add_comm, sub_add_cancel]
+  have hsemiA : contLifState gamma I (contLifState gamma I A0 t1) t2 = contLifState gamma I A0 (t1 ⊞ t2) := by
+    unfold contLifState fdiv
+    rw [hdec, F.mul_add, ← F.mul_assoc (E.decay (gamma ⊠ t2)), F.mul_comm (E.decay (gamma ⊠ t2)) (E.decay (gamma ⊠ t1)), F.add_assoc]
+    congr 1
+    let a1 := E.decay (gamma ⊠ t1)
+    let a2 := E.decay (gamma ⊠ t2)
+    calc a2 ⊠ (((𝟙 ⊟ a1) ⊠ LinearOrderedField.inv gamma) ⊠ I) ⊞
+           (((𝟙 ⊟ a2) ⊠ LinearOrderedField.inv gamma) ⊠ I)
+        = ((a2 ⊠ (𝟙 ⊟ a1)) ⊠ LinearOrderedField.inv gamma) ⊠ I ⊞
+           (((𝟙 ⊟ a2) ⊠ LinearOrderedField.inv gamma) ⊠ I) := by
+            rw [← F.mul_assoc a2, ← F.mul_assoc a2]
+      _ = (((a2 ⊠ (𝟙 ⊟ a1)) ⊞ (𝟙 ⊟ a2)) ⊠ LinearOrderedField.inv gamma) ⊠ I := by
+            rw [← add_mul, ← add_mul]
+      _ = ((𝟙 ⊟ (a1 ⊠ a2)) ⊠ LinearOrderedField.inv gamma) ⊠ I := by
+            congr 2
+            rw [mul_sub, mul_one, F.mul_comm a2 a1]
+            calc (a2 ⊟ (a1 ⊠ a2)) ⊞ (𝟙 ⊟ a2)
+                = ((a2 ⊞ ⊝(a1 ⊠ a2)) ⊞ (𝟙 ⊞ ⊝a2)) := by rw [F.sub_eq_add_neg, F.sub_eq_add_neg]
+              _ = ((a2 ⊞ ⊝a2) ⊞ (𝟙 ⊞ ⊝(a1 ⊠ a2))) := by
+                    rw [F.add_assoc a2, ← F.add_assoc (⊝(a1 ⊠ a2)) 𝟙 (⊝a2),
+                        F.add_comm (⊝(a1 ⊠ a2)) 𝟙, F.add_assoc 𝟙 (⊝(a1 ⊠ a2)) (⊝a2),
+                        F.add_comm (⊝(a1 ⊠ a2)) (⊝a2), ← F.add_assoc 𝟙 (⊝a2),
+                        F.add_comm 𝟙 (⊝a2), F.add_assoc (⊝a2) 𝟙 (⊝(a1 ⊠ a2)), ← F.add_assoc a2]
+              _ = 𝟙 ⊟ (a1 ⊠ a2) := by
+                    rw [F.add_neg_cancel, F.zero_add, ← F.sub_eq_add_neg]
+  have hsemiL : contLifLeak gamma I A0 t1 ⊞ contLifLeak gamma I (contLifState gamma I A0 t1) t2 =
+                contLifLeak gamma I A0 (t1 ⊞ t2) := by
+    unfold contLifLeak
+    rw [hsemiA, F.mul_add]
+    let A1 := contLifState gamma I A0 t1
+    let AT := contLifState gamma I A0 (t1 ⊞ t2)
+    have hadd : (((A0 ⊞ (I ⊠ t1)) ⊟ A1) ⊞ ((A1 ⊞ (I ⊠ t2)) ⊟ AT)) ⊞ AT =
+                ((A0 ⊞ ((I ⊠ t1) ⊞ (I ⊠ t2))) ⊟ AT) ⊞ AT := by
+      rw [sub_add_cancel, F.add_assoc, sub_add_cancel]
+      calc ((A0 ⊞ (I ⊠ t1)) ⊟ A1) ⊞ (A1 ⊞ (I ⊠ t2))
+          = (((A0 ⊞ (I ⊠ t1)) ⊟ A1) ⊞ A1) ⊞ (I ⊠ t2) := (F.add_assoc _ _ _).symm
+        _ = (A0 ⊞ (I ⊠ t1)) ⊞ (I ⊠ t2) := by rw [sub_add_cancel]
+        _ = A0 ⊞ ((I ⊠ t1) ⊞ (I ⊠ t2)) := F.add_assoc _ _ _
+    rw [F.add_comm _ AT, F.add_comm ((A0 ⊞ ((I ⊠ t1) ⊞ (I ⊠ t2))) ⊟ AT) AT] at hadd
+    exact add_left_cancel hadd
+  refine ⟨hcons, hsemiA, hsemiL, ?_⟩
+  intro hA0
+  unfold contLifState
+  let d := E.decay (gamma ⊠ t1)
+  have hd0 : 𝟘 ≼ d := (E.decay_pos (gamma ⊠ t1) hgt1).1
+  have h1 : d ⊠ A0 ≼ d ⊠ (I ⊘ gamma) := mul_le_mul_of_nonneg_left hA0 hd0
+  have h2 : ((𝟙 ⊟ d) ⊘ gamma) ⊠ I = (𝟙 ⊟ d) ⊠ (I ⊘ gamma) := by
+    unfold fdiv
+    rw [F.mul_assoc, F.mul_comm (LinearOrderedField.inv gamma) I, ← F.mul_assoc, F.mul_assoc]
+  rw [h2]
+  have h3 := add_le_add_right ((𝟙 ⊟ d) ⊠ (I ⊘ gamma)) h1
+  have hsum : (d ⊠ (I ⊘ gamma)) ⊞ ((𝟙 ⊟ d) ⊠ (I ⊘ gamma)) = I ⊘ gamma := by
+    rw [← add_mul, F.add_comm d, sub_add_cancel, F.one_mul]
+  rwa [hsum] at h3
+
+/-- Whenever continuous LIF accumulation crosses threshold $\Theta$ at first-passage time
+$\tau_0 \in [0, \tau_0 + \delta]$, splitting the continuous evolution at $\tau_0$ and emitting the
+instantaneous quantum $\Theta$ conserves total measure identically across both sub-intervals:
+
+$$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$ -/
+@[ogmr_spec theoryLif 30 "Continuous LIF First-Passage Threshold Split"]
+theorem continuous_lif_threshold_split [E : ExpSemigroup α]
+    (gamma I A0 Theta tau0 delta : α)
+    (hcross : contLifState gamma I A0 tau0 = Theta) :
+    let leak1 := contLifLeak gamma I A0 tau0
+    let Aend  := contLifState gamma I 𝟘 delta
+    let leak2 := contLifLeak gamma I 𝟘 delta
+    ((leak1 ⊞ Theta) ⊞ leak2) ⊞ Aend = A0 ⊞ (I ⊠ (tau0 ⊞ delta)) := by
+  dsimp only [contLifLeak]
+  rw [hcross, F.zero_add, F.add_assoc ((A0 ⊞ (I ⊠ tau0)) ⊟ Theta ⊞ Theta), sub_add_cancel,
+      sub_add_cancel, F.mul_add, F.add_assoc]
+
+/-! ## 3. Continuous Open-System Global Conservation & Thermodynamic Lyapunov Law -/
+
+/-- Sum over all measure indices `Fin nM` in an arbitrary linearly ordered field `α`. -/
+def sumFin {nM : Nat} (f : Fin nM → α) : α :=
+  sumList ((List.finRange nM).map f)
+
+theorem sumFin_add {nM : Nat} (f g : Fin nM → α) :
+    sumFin (fun m => f m ⊞ g m) = sumFin f ⊞ sumFin g := by
+  unfold sumFin
+  have h : ∀ (l : List (Fin nM)),
+      sumList (l.map (fun m => f m ⊞ g m)) = sumList (l.map f) ⊞ sumList (l.map g) := by
+    intro l; induction l with
+    | nil => simp [sumList, add_zero]
+    | cons x xs ih =>
+      simp only [List.map_cons, sumList, ih]
+      rw [F.add_assoc (f x), ← F.add_assoc (g x), F.add_comm (g x) (sumList (xs.map f)),
+          F.add_assoc (sumList (xs.map f)), ← F.add_assoc (f x)]
+  exact h (List.finRange nM)
+
+/-- Continuous-time open-system balance trajectories over a closed Lexicon of $n_M$ measures:
+at every continuous time $t \ge 0$ and for every measure $m$,
+
+$$\Phi_{\text{in}, m}(t) + \Phi_{\text{convIn}, m}(t) = \Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t) + \Phi_{\text{convOut}, m}(t)$$
+
+and under any valid no-arbitrage Lexicon valuation $V : M \to \alpha_{>0}$, net conversion value
+is non-increasing ($\sum_m V(m)\,\Phi_{\text{convIn}, m}(t) \le \sum_m V(m)\,\Phi_{\text{convOut}, m}(t)$). -/
+structure ContinuousOpenBalance (nM : Nat) (α : Type) [LinearOrderedField α] where
+  inflow    : Fin nM → α → α
+  convIn    : Fin nM → α → α
+  convOut   : Fin nM → α → α
+  absorbed  : Fin nM → α → α
+  held      : Fin nM → α → α
+  diss      : Fin nM → α → α
+  balanced  : ∀ (m : Fin nM) {t : α}, 𝟘 ≼ t →
+    inflow m t ⊞ convIn m t = ((absorbed m t ⊞ held m t) ⊞ diss m t) ⊞ convOut m t
+
+/-- Combining per-measure continuous open-system conservation with any valid no-arbitrage Lexicon
+valuation $V : M \to \alpha_{>0}$ yields a universal global Lyapunov inequality at every continuous
+time $t \ge 0$:
+
+$$\sum_{m \in M} V(m)\,\Big(\Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t)\Big) \;\le\; \sum_{m \in M} V(m)\,\Phi_{\text{in}, m}(t)$$
+
+No network topology, conversion cycle, or world-boundary interaction can create net valued measure
+out of nothing at any continuous instant. -/
+@[ogmr_spec theoryBoundary 50 "Continuous Open-System Global Thermodynamic Law"]
+theorem continuous_global_lyapunov_bound {nM : Nat}
+    (bal : ContinuousOpenBalance nM α) (V : Fin nM → α)
+    (t : α) (ht : 𝟘 ≼ t)
+    (hconv : sumFin (fun m => V m ⊠ bal.convIn m t) ≼ sumFin (fun m => V m ⊠ bal.convOut m t)) :
+    sumFin (fun m => V m ⊠ ((bal.absorbed m t ⊞ bal.held m t) ⊞ bal.diss m t)) ≼
+    sumFin (fun m => V m ⊠ bal.inflow m t) := by
+  have heq_m : ∀ m : Fin nM,
+      (V m ⊠ bal.inflow m t) ⊞ (V m ⊠ bal.convIn m t) =
+      (V m ⊠ ((bal.absorbed m t ⊞ bal.held m t) ⊞ bal.diss m t)) ⊞ (V m ⊠ bal.convOut m t) := by
+    intro m
+    rw [← F.mul_add, ← F.mul_add, bal.balanced m ht]
+  have hsum :
+      sumFin (fun m => V m ⊠ bal.inflow m t) ⊞ sumFin (fun m => V m ⊠ bal.convIn m t) =
+      sumFin (fun m => V m ⊠ ((bal.absorbed m t ⊞ bal.held m t) ⊞ bal.diss m t)) ⊞
+      sumFin (fun m => V m ⊠ bal.convOut m t) := by
+    rw [← sumFin_add, ← sumFin_add]
+    unfold sumFin
+    congr 1
+    apply List.map_congr_left
+    intro m _
+    exact heq_m m
+  have hle :
+      sumFin (fun m => V m ⊠ ((bal.absorbed m t ⊞ bal.held m t) ⊞ bal.diss m t)) ⊞
+      sumFin (fun m => V m ⊠ bal.convOut m t) ≼
+      sumFin (fun m => V m ⊠ bal.inflow m t) ⊞ sumFin (fun m => V m ⊠ bal.convOut m t) := by
+    rw [← hsum]
+    exact F.add_le_add_left (sumFin (fun m => V m ⊠ bal.inflow m t)) hconv
+  have hsub := add_le_add_right (⊝sumFin (fun m => V m ⊠ bal.convOut m t)) hle
+  rw [F.add_assoc, F.add_assoc, F.add_neg_cancel, add_zero, add_zero] at hsub
+  exact hsub
+
+end ContinuousDynamics
+end OGMR.Theory

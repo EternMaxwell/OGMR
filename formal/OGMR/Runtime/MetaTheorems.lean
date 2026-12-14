@@ -1,12 +1,12 @@
-import OGMR.Field
-import OGMR.Channel
-import OGMR.Continuity
-import OGMR.Lexicon
-import OGMR.Ledger
-import OGMR.Graph
-import OGMR.Adapter
-import OGMR.Engine
-import OGMR.SpecAttr
+import OGMR.Theory.Field
+import OGMR.Theory.Boundary
+import OGMR.Theory.Bridge
+import OGMR.Theory.Lexicon
+import OGMR.Runtime.Ledger
+import OGMR.Runtime.Graph
+import OGMR.Runtime.Adapter
+import OGMR.Runtime.Engine
+import OGMR.Spec.Attr
 
 /-!
   # OGMR.MetaTheorems — Universal Layer-1 & Layer-2 Architectural Meta-Theorems (M1–M4, v0.9.0)
@@ -51,7 +51,7 @@ import OGMR.SpecAttr
 namespace OGMR.MetaTheorems
 
 open OGMR
-open OGMR.Continuity
+open OGMR.Theory
 open scoped FieldOps
 
 /-! ==========================================================================
@@ -121,7 +121,7 @@ derived strictly from graph structure, measures, concepts, weights, and bandwidt
 isomorphism $\pi : G_1 \cong G_2$ with distinct entry signatures, the opened entry sequence is
 strictly equivariant ($\text{entries}(G_2) = \pi(\text{entries}(G_1))$) and opens the exact same
 sequence of entry measures. -/
-@[ogmr_spec couplingBoundary 10 "Automatic Entry Deduction and Canonical Opening Order"]
+@[ogmr_spec runtimeCoreIR 30 "Automatic Entry Deduction and Canonical Opening Order"]
 theorem autoIn_canonical_order_iso_equivariant {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g1 g2 : FlowGraph nM nC nV) (π : Fin nV → Fin nV)
     (hiso : FlowGraphIso g1 g2 π)
@@ -143,41 +143,6 @@ theorem autoIn_canonical_measures_iso_invariant {nM nC nV : Nat} (clex : Compile
   apply List.map_congr_left
   intro v _
   simp only [Function.comp, hiso.2.1 v]
-
-/-- **M1-b (Modular Flattening Transparency)**:
-    Wrapping any standalone `Pattern` in a 1-instance wire-free `Composition` compiles to the
-    EXACT same `CoreGraph` (`=`) as direct `ogmrPatternBuilderBuildGraph`. -/
-theorem meta_M1b_composition_flattening_transparent {nM nC nV : Nat}
-    (clex : CompiledLexicon nM nC) (p : Pattern nM nC nV) :
-    compileComposition clex ({ instances := [{ nV := nV, pattern := p }], wires := [] } : Composition nM nC) =
-    (if validateGraph clex p.toFlowGraph then some (lowerGraph clex p.toFlowGraph) else none) :=
-  compileComposition_singleton_eq clex p
-
-/-- Reusable modular subgraphs (`Pattern`, permitting zero auto-`IN` entries) and multi-instance
-`Composition`s flatten losslessly into a single pure Core IR graph with zero runtime overhead and
-zero origin-ID leakage. Wrapping any standalone Pattern in a single-instance wire-free Composition
-produces the identically equal Core IR and identically equal `(world, run)` trajectories across
-every World, Adapter, configuration, and execution schedule. -/
-@[ogmr_spec coreGraph 50 "Modular Pattern and Composition Flattening Transparency"]
-theorem composition_single_instance_runtime_equiv {nM nC nV : Nat}
-    (clex : CompiledLexicon nM nC) (p : Pattern nM nC nV)
-    (hv : validateGraph clex p.toFlowGraph = true)
-    {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
-    (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
-    (schedule : List ((W → W) × List ChannelHandle × Rat)) :
-    let comp : Composition nM nC := { instances := [{ nV := nV, pattern := p }], wires := [] }
-    ∀ cg, compileComposition clex comp = some cg →
-      let rComp := runStepsCore clex cg adp cfg (createRunCore cg w0 initLocus sourceTag runId) schedule
-      let rDir := runStepsCore clex (lowerGraph clex p.toFlowGraph) adp cfg
-        (createRunCore (lowerGraph clex p.toFlowGraph) w0 initLocus sourceTag runId) schedule
-      rComp.world = rDir.world := by
-  intro comp cg hcomp
-  have htr := meta_M1b_composition_flattening_transparent clex p
-  simp only [hv, ↓reduceIte] at htr
-  rw [htr] at hcomp
-  have hcg : cg = lowerGraph clex p.toFlowGraph := Option.some.inj hcomp.symm
-  subst hcg
-  rfl
 
 /-- Parameterized direct 2-node pipe `0 --(w=1, b)--> 1[concept c]`. -/
 def directBridgeGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) (b : Bandwidth Rat) :
@@ -208,7 +173,7 @@ def routerSplicedGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) (
 - Authoring a combined threshold-and-concept surface node `Node(Θ > 0, γ, concept c)` yields the
   exact same entry and exit `topologyBandwidth` as the explicit two-node form
   `Lif(Θ > 0, γ) →(B = +∞) WorldOut(c)`. -/
-@[ogmr_spec couplingBoundary 30 "Topological Bandwidth Invariance Under Structural Refactoring"]
+@[ogmr_spec runtimeCoreIR 50 "Topological Bandwidth Invariance Under Structural Refactoring"]
 theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
     (clex : CompiledLexicon nM nC) (m : Fin nM) (c : Fin nC) (ps : List Rat)
     (b1 b2 : Bandwidth Rat) :
@@ -262,7 +227,7 @@ theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
 flow across parallel internal edges $(w_1, w_2)$ produces the exact same total allocated measure
 $(w_1 + w_2) \cdot \Delta q$ and exact same remainder $(1 - (w_1 + w_2)) \cdot \Delta q$ as a single
 merged edge of weight $w_1 + w_2$ in both internal edge allocation and `FLOW` pre-splitting. -/
-@[ogmr_spec coreGraph 60 "Parallel-Edge Linear Superposition"]
+@[ogmr_spec runtimeCoreIR 60 "Parallel-Edge Linear Superposition"]
 theorem parallel_edge_superposition_equiv {nCV : Nat}
     (e1 e2 eMerged : CoreEdge nCV) (w1 w2 dq : Rat)
     (hw1 : (0 : Rat) ≤ w1) (hw2 : (0 : Rat) ≤ w2) (hsum : w1 + w2 ≤ 1)
@@ -402,7 +367,7 @@ def twoStageSkorokhodStep {α : Type} [LinearOrderedField α]
 obeys exact two-stage semigroup invariance across any time subdivision $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$:
 the cumulative downstream output and both final buffer states after $(\Delta\tau_1, \Delta\tau_2)$
 equal identically those of a single step of duration $\Delta\tau_1 + \Delta\tau_2$. -/
-@[ogmr_spec coreDynamics 20 "Cascaded Multi-Stage Pipe Semigroup"]
+@[ogmr_spec runtimeLifecycle 30 "Cascaded Multi-Stage Pipe Semigroup"]
 theorem two_stage_skorokhod_semigroup {α : Type} [F : LinearOrderedField α]
     (Q1 Q2 I b1 b2 dt1 dt2 : α)
     (hQ1 : 𝟘 ≼ Q1) (hQ2 : 𝟘 ≼ Q2) (hI : 𝟘 ≼ I) (hb1 : 𝟘 ≼ b1) (_hb2 : 𝟘 ≼ b2)
@@ -411,7 +376,7 @@ theorem two_stage_skorokhod_semigroup {α : Type} [F : LinearOrderedField α]
     let s2 := twoStageSkorokhodStep s1.1 s1.2.1 I b1 b2 dt2
     let st := twoStageSkorokhodStep Q1 Q2 I b1 b2 (dt1 ⊞ dt2)
     (s1.2.2 ⊞ s2.2.2 = st.2.2) ∧ (s2.1 = st.1) ∧ (s2.2.1 = st.2.1) := by
-  have hst1 := theorem_open_queue_semigroup_invariance Q1 I b1 dt1 dt2 hQ1 hI hb1 h1 h2
+  have hst1 := (OGMR.Theory.bridge_skorokhod_refill_then_slice_exact Q1 I b1 dt1 dt2 hQ1 hI hb1 h1 h2).2.2
   dsimp only [twoStageSkorokhodStep, sliceQty] at hst1 ⊢
   let Q1in_a := Q1 ⊞ (I ⊠ dt1)
   let dq1_a := fmin Q1in_a (b1 ⊠ dt1)
@@ -518,7 +483,7 @@ $$\text{rank}(\text{OutCh}(u)) = 2\,r(u) \;<\; \text{rank}(\text{IntBuf}(u \to v
 across every inter-SCC edge $(u \to v)$. Upstream stages therefore refill downstream buffers before
 downstream stages slice within the same tick, achieving multi-tick time-step invariance while
 preserving double-buffering across strongly connected feedback cycles. -/
-@[ogmr_spec coreDynamics 50 "Condensation-DAG Causal Wave Ordering"]
+@[ogmr_spec runtimeLifecycle 40 "Condensation-DAG Causal Wave Ordering"]
 theorem stage2_causal_rank_strict_order {nM nC nCV : Nat}
     (cg : CoreGraph nM nC nCV) (ce1 ce2 : CoreEdge nCV)
     (hcross : coreTopoRank cg ce1.fromNode < coreTopoRank cg ce1.toNode)
@@ -646,7 +611,7 @@ purely dimensionless relative ratios (`quantumEpsilon` $\varepsilon \ge 0$):
 
 Because both sides scale linearly by $\lambda$, dust termination is strictly invariant under unit
 rescaling across arbitrarily disparate physical scales (e.g., Joules vs micro-Joules). -/
-@[ogmr_spec couplingRuntime 70 "Multi-Measure Unit-Rescaling Homogeneity and Scale-Invariant Dust Termination"]
+@[ogmr_spec runtimeLifecycle 90 "Multi-Measure Unit-Rescaling Homogeneity and Scale-Invariant Dust Termination"]
 theorem relative_quantumEpsilon_scale_invariant (lam a refScale qEps : Rat)
     (hlam : (0 : Rat) < lam) :
     (lam * a < qEps * (lam * refScale)) ↔ (a < qEps * refScale) := by
@@ -779,7 +744,7 @@ unconnected continuous `MATCH`/`REST` spill) shares a persistent terminal `OUT(N
 by stream origin. All chunks arriving at the same persistent sink within a tick coalesce via
 `mergeLoci` and flush in **at most one `stepChannel` invocation per channel per tick** at the end
 of Stage 2, leaving zero un-flushed backlog and never allowing the Adapter to refuse delivery. -/
-@[ogmr_spec couplingRuntime 60 "Unrefusable Terminal Dissipation Sink and Per-Tick Coalescing"]
+@[ogmr_spec runtimeLifecycle 80 "Unrefusable Terminal Dissipation Sink and Per-Tick Coalescing"]
 theorem persistent_unhandled_at_most_one_step_per_tick {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) :
@@ -837,7 +802,7 @@ theorem persistent_unhandled_at_most_one_step_per_tick {nM nC nCV : Nat}
 invariants (`RunInv`, `ChannelIdInv`), and conceptual World-Adapter laws (`SymmetricMergeLoci`,
 `ScaleInvariantMergeLoci`, `DimensionallySoundUnbound`) are simultaneously satisfiable, ruling out
 vacuous or mutually contradictory requirements. -/
-@[ogmr_spec worldAdapter 50 "Joint Constructive Consistency of Core and World Contracts"]
+@[ogmr_spec runtimeAdapter 60 "Joint Constructive Consistency of Core and World Contracts"]
 theorem contract_joint_satisfiability_witnesses :
     ∃ (clex : CompiledLexicon 1 1) (g : FlowGraph 1 1 2) (adp : Adapter 1 1 Unit Unit),
       validateGraph clex g = true ∧

@@ -1,5 +1,5 @@
-import OGMR.Field
-import OGMR.SpecAttr
+import OGMR.Theory.Field
+import OGMR.Spec.Attr
 
 /-!
   # OGMR.Lexicon — Theorem 2 (IFF No-Arbitrage) & Exact Rational APSP Compiler
@@ -294,7 +294,7 @@ never exceeds the initial valued input at $s$:
 $$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
 
 Thus measure conversions act as a strict Lyapunov monotone functional over the Lexicon. -/
-@[ogmr_spec coreLexicon 50 "Multi-Hop Conversion Lyapunov Monotonicity"]
+@[ogmr_spec theoryLexicon 30 "Multi-Hop Conversion Lyapunov Monotonicity"]
 theorem theorem2_multihop_lyapunov_monotone {n : Nat} {edges : List (ConvEdge n α)}
     {val : Fin n → α} (hval : IsValidValuation edges val)
     {s t : Fin n} (p : Walk edges s t) (mu : α) (hmu : 𝟘 ≼ mu)
@@ -652,7 +652,7 @@ $$\prod_{e \in c} \frac{\text{rate}(e)}{1 - \text{loss}(e)} \le 1$$
 Because every factor $1 - \text{loss}(e) \in (0, 1]$, this implies $\prod_{e \in c} \text{rate}(e) \le \prod_{e \in c} (1 - \text{loss}(e)) \le 1$,
 so no cyclic sequence of conversions can create measure out of nothing. Core decides this condition
 globally at Lexicon build time via Bellman-Ford relaxation. -/
-@[ogmr_spec coreLexicon 40 "Global No-Arbitrage Equivalence"]
+@[ogmr_spec theoryLexicon 20 "Global No-Arbitrage Equivalence"]
 theorem theorem2_no_arbitrage_iff {n : Nat} (edges : List (ConvEdge n α))
     (hE : ∀ e ∈ edges, ValidEdge e) :
     (∃ val : Fin n → α, IsValidValuation edges val) ↔
@@ -665,10 +665,9 @@ end LexiconTheorems
 
 /-- Concept parameter domains are closed, non-empty intervals $[\text{lo}, \text{hi}] \subseteq [-\infty, +\infty]$
 allowing single-sided or double-sided unbounded endpoints (`none` denotes $-\infty$ on `lo` and $+\infty$
-on `hi`, matching `-INFINITY` / `+INFINITY` in C11 and `null` / omitted bounds in JSON).
-Whenever a graph node supplies finite parameter values, Core clamps each parameter into its
+on `hi`). Whenever a graph node supplies finite parameter values, Core clamps each parameter into its
 concept's validated `ParamRange` during graph compilation. -/
-@[ogmr_spec coreLexicon 10 "Parameter Ranges and Clamping"]
+@[ogmr_spec interfaceAuthoring 10 "Parameter Ranges and Clamping"]
 structure ParamRange where
   lo : Option Rat := none
   hi : Option Rat := none
@@ -738,9 +737,9 @@ ranges), and directed **Conversions** `(u → v, rate > 0, 0 ≤ loss < 1)`.
 
 When a conversion hop transfers $\mu$ units of $u$ to $v$:
 - $(1 - \text{loss}) \cdot \mu$ leaves $u$ via `convOut(u)`;
-- $\text{loss} \cdot \mu$ dissipates directly as unhandled measure of $u$ (`unhandled(u)`);
+- $\text{loss} \cdot \mu$ dissipates directly as open-system slack/dissipation of $u$ (`diss(u)`);
 - $\text{rate} \cdot \mu$ enters $v$ via `convIn(v)`. -/
-@[ogmr_spec coreLexicon 20 "Measures, Concepts, and Conversion Edges"]
+@[ogmr_spec theoryLexicon 10 "Measures, Concepts, and Conversion Edges"]
 structure Lexicon (nM nC : Nat) where
   measureNames : Fin nM → String
   converts     : List (ConvEdge nM Rat)
@@ -1870,7 +1869,7 @@ conversion route between every reachable ordered pair of measures $(u, v)$ by ma
    determinism when metrics tie).
 
 Self-routes $(m, m)$ are always the zero-hop identity (`rateProd = 1`, `retentionProd = 1`, `hops = 0`). -/
-@[ogmr_spec coreLexicon 60 "Canonical 4-Tuple All-Pairs Conversion Routing"]
+@[ogmr_spec theoryLexicon 40 "Canonical 4-Tuple All-Pairs Conversion Routing"]
 theorem compileApsp_complete_and_optimal {nM : Nat} (edges : List (ConvEdge nM Rat))
     (hv : validateConversions edges = true) (u v : Fin nM) :
     ((compileApsp edges u v).isSome = true ↔ Nonempty (Walk edges u v)) ∧
@@ -2178,309 +2177,5 @@ where
       subst heq
       exact Rat.ne_of_lt h1 (Rat.le_antisymm (Rat.le_of_lt h1) h2)⟩
 
-/-! ## Multi-Source `LexiconBuilder` & Context-Unique `Import` Formalization (`ogmrLexiconBuilderImport`) -/
-
-inductive ApiStatus where
-  | ok
-  | invalidArgument
-  | invalidState
-  | validationFailed
-  | alreadyExists
-  | reentrantCall
-  | notFound
-  | outOfMemory
-  deriving DecidableEq, Repr
-
-structure RawMeasureDef where
-  id   : Nat
-  name : String
-  deriving DecidableEq, Repr
-
-structure RawConceptDef where
-  id      : Nat
-  name    : String
-  measure : Option Nat := none
-  params  : List ParamRange := []
-  deriving DecidableEq, Repr
-
-structure RawConvDef where
-  fromId : Nat
-  toId   : Nat
-  rate   : Rat
-  loss   : Rat
-  deriving DecidableEq, Repr
-
-structure LexiconBuilderState where
-  contextId : Nat
-  measures  : List RawMeasureDef := []
-  concepts  : List RawConceptDef := []
-  converts  : List RawConvDef := []
-  deriving DecidableEq, Repr
-
-def hasMeasureNameCollision (dst src : List RawMeasureDef) : Bool :=
-  src.any (fun sm => dst.any (fun dm => decide (dm.name = sm.name ∧ dm.id ≠ sm.id)))
-
-def hasConceptNameCollision (dst src : List RawConceptDef) : Bool :=
-  src.any (fun sc => dst.any (fun dc => decide (dc.name = sc.name ∧ dc.id ≠ sc.id)))
-
-/-- Models `ogmrLexiconBuilderImport(builder, sourceLexicon)`:
-    - Rejects cross-Context imports with `.invalidArgument`.
-    - Enforces 2A separate Measure and Concept per-Lexicon namespaces:
-      different IDs with the same name in the SAME namespace fail with `.alreadyExists` (atomic, builder unchanged!).
-    - Deduplicates diamond imports of the SAME `MeasureId`, `ConceptId`, or identical `RawConvDef` idempotently. -/
-def lexiconBuilderImport (dst src : LexiconBuilderState) : Except ApiStatus LexiconBuilderState :=
-  if dst.contextId ≠ src.contextId then
-    .error .invalidArgument
-  else if hasMeasureNameCollision dst.measures src.measures || hasConceptNameCollision dst.concepts src.concepts then
-    .error .alreadyExists
-  else
-    let measures' := src.measures.foldl (fun acc m =>
-      if acc.any (fun x => decide (x.id = m.id)) then acc else acc ++ [m]) dst.measures
-    let concepts' := src.concepts.foldl (fun acc c =>
-      if acc.any (fun x => decide (x.id = c.id)) then acc else acc ++ [c]) dst.concepts
-    let converts' := src.converts.foldl (fun acc e =>
-      if acc.contains e then acc else acc ++ [e]) dst.converts
-    .ok { dst with measures := measures', concepts := concepts', converts := converts' }
-
-theorem lexiconBuilderImport_cross_context_err (dst src : LexiconBuilderState)
-    (hctx : dst.contextId ≠ src.contextId) :
-    lexiconBuilderImport dst src = .error .invalidArgument := by
-  unfold lexiconBuilderImport
-  simp [hctx]
-
-theorem lexiconBuilderImport_collision_iff (dst src : LexiconBuilderState)
-    (hctx : dst.contextId = src.contextId) :
-    (lexiconBuilderImport dst src = .error .alreadyExists) ↔
-    ((∃ sm ∈ src.measures, ∃ dm ∈ dst.measures, dm.name = sm.name ∧ dm.id ≠ sm.id) ∨
-     (∃ sc ∈ src.concepts, ∃ dc ∈ dst.concepts, dc.name = sc.name ∧ dc.id ≠ sc.id)) := by
-  unfold lexiconBuilderImport hasMeasureNameCollision hasConceptNameCollision
-  simp only [hctx, ne_eq, not_true_eq_false, ↓reduceIte, Bool.or_eq_true, List.any_eq_true, decide_eq_true_eq]
-  constructor
-  · intro h; split at h
-    · assumption
-    · cases h
-  · intro h; split
-    · rfl
-    · rename_i hn; exact False.elim (hn h)
-
-def WellFormedBuilder (b : LexiconBuilderState) : Prop :=
-  (∀ m1 ∈ b.measures, ∀ m2 ∈ b.measures, m1.name = m2.name → m1.id = m2.id) ∧
-  (∀ c1 ∈ b.concepts, ∀ c2 ∈ b.concepts, c1.name = c2.name → c1.id = c2.id)
-
-private theorem foldl_dedup_by_id_noop {α : Type} (idOf : α → Nat) (xs : List α) :
-    ∀ (sub : List α), (∀ s ∈ sub, ∃ y ∈ xs, idOf y = idOf s) →
-      sub.foldl (fun acc x => if acc.any (fun y => decide (idOf y = idOf x)) then acc else acc ++ [x]) xs = xs := by
-  intro sub
-  induction sub with
-  | nil => intro _; rfl
-  | cons s ss ih =>
-    intro hsub
-    simp only [List.foldl_cons]
-    rcases hsub s (List.Mem.head _) with ⟨y, hy, hid⟩
-    have hany : xs.any (fun z => decide (idOf z = idOf s)) = true :=
-      List.any_eq_true.mpr ⟨y, hy, decide_eq_true hid⟩
-    rw [hany]
-    simp only [↓reduceIte]
-    exact ih (fun z hz => hsub z (List.Mem.tail _ hz))
-
-private theorem foldl_dedup_eq_noop {α : Type} [DecidableEq α] (xs : List α) :
-    ∀ (sub : List α), (∀ x ∈ sub, x ∈ xs) →
-      sub.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) xs = xs := by
-  intro sub
-  induction sub with
-  | nil => intro _; rfl
-  | cons s ss ih =>
-    intro hsub
-    simp only [List.foldl_cons]
-    have hcont : xs.contains s = true := List.contains_iff_mem.mpr (hsub s (List.Mem.head _))
-    rw [hcont]
-    simp only [↓reduceIte]
-    exact ih (fun y hy => hsub y (List.Mem.tail _ hy))
-
-/-- Self-Import Idempotency Theorem: importing a well-formed Lexicon into itself is a strict identity! -/
-theorem lexiconBuilderImport_self_idempotent (b : LexiconBuilderState)
-    (hwf : WellFormedBuilder b) :
-    lexiconBuilderImport b b = .ok b := by
-  unfold lexiconBuilderImport
-  simp only [ne_eq, not_true_eq_false, ↓reduceIte]
-  have hmc : hasMeasureNameCollision b.measures b.measures = false := by
-    cases h : hasMeasureNameCollision b.measures b.measures
-    · rfl
-    · unfold hasMeasureNameCollision at h
-      simp only [List.any_eq_true, decide_eq_true_eq] at h
-      rcases h with ⟨sm, hsm, dm, hdm, hname, hne⟩
-      exact False.elim (hne (hwf.1 dm hdm sm hsm hname))
-  have hcc : hasConceptNameCollision b.concepts b.concepts = false := by
-    cases h : hasConceptNameCollision b.concepts b.concepts
-    · rfl
-    · unfold hasConceptNameCollision at h
-      simp only [List.any_eq_true, decide_eq_true_eq] at h
-      rcases h with ⟨sc, hsc, dc, hdc, hname, hne⟩
-      exact False.elim (hne (hwf.2 dc hdc sc hsc hname))
-  rw [hmc, hcc]
-  simp only [Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-  rw [foldl_dedup_by_id_noop (·.id) b.measures b.measures (fun m hm => ⟨m, hm, rfl⟩),
-      foldl_dedup_by_id_noop (·.id) b.concepts b.concepts (fun c hc => ⟨c, hc, rfl⟩),
-      foldl_dedup_eq_noop b.converts b.converts (fun _ h => h)]
-
-/-- Cross-domain Lexicon composition works by importing existing Lexicons from the same Context
-into a merged Lexicon builder and adding bridge conversions:
-
-- **Diamond Idempotency**: importing the same Lexicon (and therefore the same Context-unique
-  Measure/Concept IDs) through multiple diamond branches is an exact idempotent merge.
-- **Namespace Conflict Rejection**: distinct Context IDs colliding on the same name within the
-  Measure namespace or within the Concept namespace are rejected atomically (`ALREADY_EXISTS`),
-  leaving the builder unmodified.
-- **Exact Name Resolution**: because names are unique per namespace, exact UTF-8 symbol lookups
-  (`ogmrLexiconFindMeasure` / `ogmrLexiconFindConcept`) uniquely resolve every registered symbol. -/
-@[ogmr_spec coreLexicon 30 "Multi-Source Import and Symbol Resolution"]
-theorem lexiconBuilderImport_diamond_idempotent (dst base merged : LexiconBuilderState)
-    (h1 : lexiconBuilderImport dst base = .ok merged)
-    (hwf : WellFormedBuilder merged)
-    (hIdM : ∀ m1 ∈ merged.measures, ∀ m2 ∈ base.measures, m1.id = m2.id → m1.name = m2.name)
-    (hIdC : ∀ c1 ∈ merged.concepts, ∀ c2 ∈ base.concepts, c1.id = c2.id → c1.name = c2.name) :
-    lexiconBuilderImport merged base = .ok merged := by
-  unfold lexiconBuilderImport at h1
-  by_cases hctx : dst.contextId ≠ base.contextId
-  · simp [hctx] at h1
-  · have hctx_eq : dst.contextId = base.contextId := Classical.byContradiction hctx
-    simp only [hctx_eq, ne_eq, not_true_eq_false, ↓reduceIte] at h1
-    split at h1
-    · cases h1
-    · cases h1
-      have hsubId : ∀ {α : Type} (idOf : α → Nat) (src acc : List α),
-          ∀ s ∈ src, ∃ x ∈ src.foldl (fun a s0 => if a.any (fun y => decide (idOf y = idOf s0)) then a else a ++ [s0]) acc,
-            idOf x = idOf s := by
-        intro α idOf src
-        induction src with
-        | nil => intro _ _ hs; cases hs
-        | cons s ss ih =>
-          intro acc x hx; simp only [List.foldl_cons]
-          have hpres : ∀ (l a : List α) (k : Nat),
-              (∃ y ∈ a, idOf y = k) →
-              ∃ y ∈ l.foldl (fun a0 s0 => if a0.any (fun z => decide (idOf z = idOf s0)) then a0 else a0 ++ [s0]) a,
-                idOf y = k := by
-            intro l; induction l with
-            | nil => intro _ _ h; exact h
-            | cons z zs ihz =>
-              intro a k ⟨y, hy, hyk⟩; simp only [List.foldl_cons]; apply ihz
-              split
-              · exact ⟨y, hy, hyk⟩
-              · exact ⟨y, List.mem_append_left _ hy, hyk⟩
-          cases hx with
-          | head =>
-            split
-            · rename_i hany
-              simp only [List.any_eq_true, decide_eq_true_eq] at hany
-              exact hpres ss acc (idOf s) hany
-            · exact hpres ss (acc ++ [s]) (idOf s) ⟨s, List.mem_append_right _ (List.Mem.head _), rfl⟩
-          | tail _ hrest => exact ih _ x hrest
-      have hsubEq : ∀ (src acc : List RawConvDef),
-          ∀ e ∈ src, e ∈ src.foldl (fun a e0 => if a.contains e0 then a else a ++ [e0]) acc := by
-        intro src; induction src with
-        | nil => intro _ _ he; cases he
-        | cons s ss ih =>
-          intro acc e he; simp only [List.foldl_cons]
-          have hpres : ∀ (l a : List RawConvDef) (e1 : RawConvDef), e1 ∈ a →
-              e1 ∈ l.foldl (fun a0 e0 => if a0.contains e0 then a0 else a0 ++ [e0]) a := by
-            intro l; induction l with
-            | nil => intro _ _ h; exact h
-            | cons z zs ihz =>
-              intro a e1 h; simp only [List.foldl_cons]; apply ihz
-              split
-              · exact h
-              · exact List.mem_append_left _ h
-          cases he with
-          | head =>
-            split
-            · rename_i hc; exact hpres ss acc s (List.contains_iff_mem.mp hc)
-            · exact hpres ss (acc ++ [s]) s (List.mem_append_right _ (List.Mem.head _))
-          | tail _ hrest => exact ih _ e hrest
-      let mm := base.measures.foldl (fun acc m => if acc.any (fun x => decide (x.id = m.id)) then acc else acc ++ [m]) dst.measures
-      let mc := base.concepts.foldl (fun acc c => if acc.any (fun x => decide (x.id = c.id)) then acc else acc ++ [c]) dst.concepts
-      let me := base.converts.foldl (fun acc e => if acc.contains e then acc else acc ++ [e]) dst.converts
-      unfold lexiconBuilderImport
-      simp only [ne_eq, not_true_eq_false, ↓reduceIte]
-      have hmc : hasMeasureNameCollision mm base.measures = false := by
-        cases h : hasMeasureNameCollision mm base.measures
-        · rfl
-        · unfold hasMeasureNameCollision at h
-          simp only [List.any_eq_true, decide_eq_true_eq] at h
-          rcases h with ⟨sm, hsm, dm, hdm, hname, hne⟩
-          rcases hsubId (·.id) base.measures dst.measures sm hsm with ⟨xm, hxm, hxid⟩
-          have hxname : xm.name = sm.name := hIdM xm hxm sm hsm hxid
-          have hdx_id : dm.id = xm.id := hwf.1 dm hdm xm hxm (hname.trans hxname.symm)
-          exact False.elim (hne (hdx_id.trans hxid))
-      have hcc : hasConceptNameCollision mc base.concepts = false := by
-        cases h : hasConceptNameCollision mc base.concepts
-        · rfl
-        · unfold hasConceptNameCollision at h
-          simp only [List.any_eq_true, decide_eq_true_eq] at h
-          rcases h with ⟨sc, hsc, dc, hdc, hname, hne⟩
-          rcases hsubId (·.id) base.concepts dst.concepts sc hsc with ⟨xc, hxc, hxid⟩
-          have hxname : xc.name = sc.name := hIdC xc hxc sc hsc hxid
-          have hdc_id : dc.id = xc.id := hwf.2 dc hdc xc hxc (hname.trans hxname.symm)
-          exact False.elim (hne (hdc_id.trans hxid))
-      rw [hmc, hcc]
-      simp only [Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-      rw [foldl_dedup_by_id_noop (·.id) mm base.measures (hsubId (·.id) base.measures dst.measures),
-          foldl_dedup_by_id_noop (·.id) mc base.concepts (hsubId (·.id) base.concepts dst.concepts),
-          foldl_dedup_eq_noop me base.converts (hsubEq base.converts dst.converts)]
-
-/-- Models `ogmrLexiconFindMeasure(lexicon, name, outMeasureId)`:
-    - Rejects empty `name` with `.invalidArgument`.
-    - Returns `.ok id` when found, `.error .notFound` when absent. -/
-def lexiconFindMeasure (b : LexiconBuilderState) (name : String) : Except ApiStatus Nat :=
-  if name.isEmpty then .error .invalidArgument
-  else match b.measures.find? (fun m => decide (m.name = name)) with
-    | some m => .ok m.id
-    | none => .error .notFound
-
-/-- Models `ogmrLexiconFindConcept(lexicon, name, outConceptId)`:
-    - Rejects empty `name` with `.invalidArgument`.
-    - Returns `.ok id` when found, `.error .notFound` when absent. -/
-def lexiconFindConcept (b : LexiconBuilderState) (name : String) : Except ApiStatus Nat :=
-  if name.isEmpty then .error .invalidArgument
-  else match b.concepts.find? (fun c => decide (c.name = name)) with
-    | some c => .ok c.id
-    | none => .error .notFound
-
-theorem lexiconFindMeasure_unique_spec (b : LexiconBuilderState) (hwf : WellFormedBuilder b)
-    (m : RawMeasureDef) (hm : m ∈ b.measures) (hne : m.name ≠ "") :
-    lexiconFindMeasure b m.name = .ok m.id := by
-  unfold lexiconFindMeasure
-  have hemp : m.name.isEmpty = false := by
-    cases h : m.name.isEmpty
-    · rfl
-    · simp [String.isEmpty] at h; exact False.elim (hne h)
-  rw [hemp]; simp only [Bool.false_eq_true, ↓reduceIte]
-  cases hf : b.measures.find? (fun x => decide (x.name = m.name)) with
-  | none =>
-    have hnone := (List.find?_eq_none.mp hf) m hm
-    simp at hnone
-  | some found =>
-    dsimp only
-    have hmem := List.mem_of_find?_eq_some hf
-    have hpred := of_decide_eq_true (List.find?_some (p := fun (x : RawMeasureDef) => decide (x.name = m.name)) hf)
-    rw [hwf.1 found hmem m hm hpred]
-
-theorem lexiconFindConcept_unique_spec (b : LexiconBuilderState) (hwf : WellFormedBuilder b)
-    (c : RawConceptDef) (hc : c ∈ b.concepts) (hne : c.name ≠ "") :
-    lexiconFindConcept b c.name = .ok c.id := by
-  unfold lexiconFindConcept
-  have hemp : c.name.isEmpty = false := by
-    cases h : c.name.isEmpty
-    · rfl
-    · simp [String.isEmpty] at h; exact False.elim (hne h)
-  rw [hemp]; simp only [Bool.false_eq_true, ↓reduceIte]
-  cases hf : b.concepts.find? (fun x => decide (x.name = c.name)) with
-  | none =>
-    have hnone := (List.find?_eq_none.mp hf) c hc
-    simp at hnone
-  | some found =>
-    dsimp only
-    have hmem := List.mem_of_find?_eq_some hf
-    have hpred := of_decide_eq_true (List.find?_some (p := fun (x : RawConceptDef) => decide (x.name = c.name)) hf)
-    rw [hwf.2 found hmem c hc hpred]
 
 end OGMR

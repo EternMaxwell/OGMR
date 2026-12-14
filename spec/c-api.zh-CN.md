@@ -1,17 +1,17 @@
 # OGMR C11 表面 API 与二进制 ABI 规范（v0.9.0）
 
-> `native/include/ogmr/ogmr.h` 权威接口契约、API 层适配器约束与 64 位标准布局 ABI
+> Tier 3（C11 绑定投影）——`native/include/ogmr/ogmr.h` 权威接口契约与 64 位标准布局 ABI
 
-本文档是 OGMR C11 头文件 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（`v0.9.0`）的唯一权威接口与二进制 ABI 规范，涵盖全部 12 个不透明句柄、4 个值标识符、**API 层面适配器回调限制与安全防火墙**、7 个 32 位定宽枚举、16 个 64 位标准布局结构体以及全部 38 个导出函数。
+本文档是 [interface.zh-CN.md](interface.zh-CN.md) 向 C11 头文件 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（`v0.9.0`）的权威机械投影，完整规定 12 个不透明句柄、4 个值标识符、C11 回调防火墙映射、7 个 32 位定宽枚举、16 个 64 位已证标准布局结构体及全部 38 个导出函数。
 
-协议底层的数学守恒定理、Core IR 降阶与概念世界模型请参阅 [ogmr.zh-CN.md](ogmr.zh-CN.md)。
+协议数学本质见 [theory.zh-CN.md](theory.zh-CN.md)，运行时世界协作见 [runtime.zh-CN.md](runtime.zh-CN.md)，语言无关接口与形式化隔离定理见 [interface.zh-CN.md](interface.zh-CN.md)。
 
 ## 目录
 
 - [形式化验证摘要](#形式化验证摘要)
 - [1. 头文件约定、通用 ABI 契约与自定义分配器](#1-头文件约定通用-abi-契约与自定义分配器)
-- [2. 不透明句柄模型、值标识符与多 Run 并发隔离](#2-不透明句柄模型值标识符与多-run-并发隔离)
-- [3. API 层适配器限制与运行时安全防火墙](#3-api-层适配器限制与运行时安全防火墙)
+- [2. 不透明句柄与值标识符映射](#2-不透明句柄与值标识符映射)
+- [3. C11 回调作用域矩阵与 IEEE-754 防火墙映射](#3-c11-回调作用域矩阵与-ieee-754-防火墙映射)
 - [4. 权威枚举定义（7 个 `*_FORCE32` 4 字节枚举）](#4-权威枚举定义7-个-_force32-4-字节枚举)
 - [5. 标准布局结构体与已验证 64 位二进制 ABI（16 个结构体）](#5-标准布局结构体与已验证-64-位二进制-abi16-个结构体)
 - [6. 完整导出函数参考（共 38 个函数）](#6-完整导出函数参考共-38-个函数)
@@ -25,7 +25,6 @@
 | 不透明句柄 / 值标识符 | `12` / `4` |
 | 定宽 4 字节枚举（`*_FORCE32`） | `7` (`sizeof == 4`) |
 | 标准布局结构体（64 位 `sizeof`/`offsetof` 已证） | `16` |
-| 反射的 C11 API 契约声明（`@[ogmr_spec]`） | `8` |
 | 基础公理集合 | `propext`, `Classical.choice`, `Quot.sound` |
 
 ---
@@ -53,7 +52,7 @@
 
 ---
 
-## 2. 不透明句柄模型、值标识符与多 Run 并发隔离
+## 2. 不透明句柄与值标识符映射
 
 ### 2.1 不透明指针句柄（12 个）
 
@@ -81,222 +80,30 @@
 | `OgmrNodeId` | `uint32_t` | 单个 OgmrPattern 内的 1-based 局部节点标识符（0 = OGMR_NODE_ID_NONE）。 |
 | `OgmrInstanceId` | `uint32_t` | 单个 OgmrComposition 内的 1-based 局部实例标识符（0 = OGMR_INSTANCE_ID_NONE）。 |
 
-### 2.3 形式化对象模型与多 Run 隔离契约
-
-#### 一等内存池归属 `OgmrChannel` 句柄
-
-`OgmrChannel` 为由所属 `OgmrRun` 内存池持有的一等不透明指针句柄（`NULL` 表示空句柄，无独立引用计数）。句柄在整个所属 `OgmrRun` 存活期间（直至调用 `ogmrRunRelease`）始终保持内存有效；`ogmrChannelGetRun` 以 $O(1)$ 解析其所属 `OgmrRun`（`NULL → NULL`），且不同并发 Run 分配的信道句柄永不冲突。
-
-<details>
-<summary>形式化 Lean 4 声明 (结构 <code>OGMR.ChannelHandle</code>)</summary>
-
-```lean
-structure OGMR.ChannelHandle where
-  runId : Nat
-  slotId : Nat
-```
-
-</details>
-
-#### 多 Run 上下文与并发隔离
-
-单个 `OgmrContext` 可同时承载任意多个共享同一可变宿主世界 $W$ 的并发 `OgmrRun` 实例。每个 Run 拥有独立执行状态、单调无碰撞的专属 `OgmrChannel` 内存池及各自的 `RunInv`。针对某一 Run 的步进或唤醒操作绝不会读写或干扰任何其他并发 Run 的内部状态。
-
-<details>
-<summary>形式化 Lean 4 声明 (结构 <code>OGMR.ApiContract.MultiRunContext</code>)</summary>
-
-```lean
-structure OGMR.ApiContract.MultiRunContext (nM : Nat) (nC : Nat) (nCV : Nat) (cg : OGMR.CoreGraph nM nC nCV) (W : Type) (Locus : Type) where
-  world : W
-  nextRunId : Nat
-  runs : List (OGMR.ApiContract.RunEntry cg Locus)
-  inCallbackRunId : Option Nat
-```
-
-</details>
-
-#### 零回调 Run 创建与销毁
-
-`ogmrRunCreate` 与 `ogmrRunRelease` **绝不**调用任何适配器回调（包括 `openChannel`、`stepChannel`、`closeChannel`、`mergeLoci` 或 `onDiagnostic`），亦不解引用 `adapter.userdata`。自动 `IN` 信道于首次 `ogmrRunStep` 调用时按规范拓扑序开启；若需在销毁前向开放信道派发 `CANCELLED` 关闭通知，调用方应在 `ogmrRunRelease` 前显式调用 `ogmrRunCancel`。该契约彻底消除构造/析构顺序相关的重入与悬垂指针风险。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks</code>)</summary>
-
-```lean
-theorem OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (ctx : OGMR.ApiContract.MultiRunContext cg W Locus) (initLocus : Locus)
-    (sourceTag runId : Nat),
-    (OGMR.ApiContract.ctxCreateRun ctx initLocus sourceTag).fst.world = ctx.world ∧
-      (OGMR.ApiContract.ctxReleaseRun ctx runId).world = ctx.world
-```
-
-</details>
-
-#### 步进与唤醒的跨 Run 严格状态隔离
-
-在多 Run 上下文中对任一活跃 Run 执行 `ogmrRunStep` 或 `ogmrChannelWake` 时，上下文级不变式（`ContextInv`）与每个 Run 自身的 `RunInv` 均严格保持，且所有其他并发 Run（`otherId ≠ targetRunId`）的状态完全不受影响。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv</code>)</summary>
-
-```lean
-theorem OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv :
-  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) {cg : OGMR.CoreGraph nM nC nCV}
-    {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig)
-    (ctx ctx' : OGMR.ApiContract.MultiRunContext cg W Locus) (runId : Nat) (dTau : Rat),
-    OGMR.ApiContract.ContextInv ctx →
-      OGMR.ApiContract.ctxStepRun clex adp cfg ctx runId dTau = Except.ok ctx' →
-        OGMR.ApiContract.ContextInv ctx' ∧
-          ∀ (otherId : Nat),
-            otherId ≠ runId →
-              OGMR.ApiContract.ctxFindLiveRun ctx' otherId =
-                OGMR.ApiContract.ctxFindLiveRun ctx otherId
-```
-
-</details>
-
 ---
 
-## 3. API 层适配器限制与运行时安全防火墙
+## 3. C11 回调作用域矩阵与 IEEE-754 防火墙映射
 
-概念适配器向核心暴露三个必填回调（`openChannel`、`stepChannel`、`closeChannel`）和两个可选回调（`mergeLoci`、`onDiagnostic`）。在 C11 API 层，核心通过按 Run 非重入锁、栈帧作用域令牌矩阵、终端 `OUT(NONE)` 不可拒绝防火墙及 IEEE-754 数值消毒，在宿主适配器存在误用或越界返回时依然强制维系核心守恒与内存安全。
+下表将 [interface.zh-CN.md](interface.zh-CN.md) §4 的抽象回调权限与数值消毒契约精确映射为 C11 函数名、状态码与 `OgmrDiagnosticCode` 枚举值（形式化非重入与防火墙定理详见 [interface.zh-CN.md](interface.zh-CN.md) §4.4）。
 
-### 3.1 形式化非重入、状态校验与耗散防火墙定理
-
-#### 按 `OgmrRun` 作用域的非重入防护
-
-非重入限制按单个 `OgmrRun` 实例强制执行：在某 Run 正在执行适配器回调期间，若回调内部针对**同一个** `OgmrRun` 调用 `ogmrRunStep`、`ogmrRunCancel` 或 `ogmrChannelWake`，核心无条件返回 `OGMR_STATUS_REENTRANT_CALL` 且不修改任何状态；针对**其他不同** `OgmrRun` 的调用完全独立。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.ApiContract.api_channelWake_reentrant_sameRun_rejected</code>)</summary>
-
-```lean
-theorem OGMR.ApiContract.api_channelWake_reentrant_sameRun_rejected :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (ctx : OGMR.ApiContract.MultiRunContext cg W Locus) (ch : OGMR.ChannelHandle),
-    ch.slotId ≠ 0 →
-      ctx.inCallbackRunId = some ch.runId →
-        OGMR.ApiContract.ctxChannelWake ctx (some ch) =
-          Except.error OGMR.ApiStatus.reentrantCall
-```
-
-</details>
-
-#### 运行时参数校验与终态拒绝契约
-
-全部运行时入口在修改状态或触发任何适配器回调前执行严格状态码判别：
-
-- 传入非法步长（$\Delta\tau < 0$，或 C11 中的 `NaN` / $\pm\infty$）或空/非法句柄，返回 `OGMR_STATUS_INVALID_ARGUMENT`；
-- 对已进入 `FINISHED` 或 `CANCELLED` 的终态 Run 调用 `ogmrRunStep`、`ogmrRunCancel` 或 `ogmrChannelWake`，无副作用地返回 `OGMR_STATUS_INVALID_STATE`；
-- 在 `ACTIVE` Run 上调用 `ogmrChannelWake`，当且仅当目标句柄对应尚未关闭的 `IN` 或 `OUT(concept)` 信道时成功，否则返回 `OGMR_STATUS_INVALID_STATE`。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.engine_status_checks_exact</code>)</summary>
-
-```lean
-theorem OGMR.engine_status_checks_exact :
-  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
-    {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig)
-    (vr : OGMR.VerifiedRun cg W Locus),
-    (∀ (dTau : Rat),
-        dTau < 0 →
-          OGMR.stepRunChecked clex cg adp cfg vr dTau =
-            Except.error OGMR.ApiStatus.invalidArgument) ∧
-      (vr.run.status = OGMR.RunStatus.active →
-          ∀ (dTau : Rat),
-            0 ≤ dTau →
-              OGMR.stepRunChecked clex cg adp cfg vr dTau =
-                Except.ok (OGMR.stepRunCore clex cg adp cfg vr dTau)) ∧
-        (vr.run.status = OGMR.RunStatus.active →
-            OGMR.cancelRunChecked cg adp vr = Except.ok (OGMR.cancelRunCore cg adp vr)) ∧
-          OGMR.wakeChannelChecked vr none = Except.error OGMR.ApiStatus.invalidArgument ∧
-            (vr.run.status = OGMR.RunStatus.active →
-              ∀ (ch : OGMR.ChannelHandle),
-                ch.slotId ≠ 0 →
-                  ch.runId = vr.run.runId →
-                    OGMR.wakeChannelChecked vr (some ch) =
-                      if OGMR.isOpenWakeTarget vr.run ch.slotId = true then
-                        Except.ok (OGMR.wakeChannelCore vr ch)
-                      else Except.error OGMR.ApiStatus.invalidState)
-```
-
-</details>
-
-#### 已关闭信道与终端耗散汇的内存池安全拒绝
-
-由于每个 `OgmrChannel` 均分配在其所属 `OgmrRun` 的内存池中，已关闭信道与终端 `OUT(NONE)` 耗散汇的句柄在 `ogmrRunRelease` 之前始终保持内存可读。对其调用 `ogmrChannelWake` 安全返回 `OGMR_STATUS_INVALID_STATE`，绝不产生释放后使用（UAF）未定义行为。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState</code>)</summary>
-
-```lean
-theorem OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (ctx : OGMR.ApiContract.MultiRunContext cg W Locus) (ch : OGMR.ChannelHandle)
-    (e : OGMR.ApiContract.RunEntry cg Locus),
-    ch.slotId ≠ 0 →
-      ctx.inCallbackRunId ≠ some ch.runId →
-        OGMR.ApiContract.ctxFindLiveRun ctx ch.runId = some e →
-          e.state.status ≠ OGMR.RunStatus.active ∨
-              OGMR.isOpenWakeTarget e.state ch.slotId = false →
-            OGMR.ApiContract.ctxChannelWake ctx (some ch) =
-              Except.error OGMR.ApiStatus.invalidState
-```
-
-</details>
-
-#### 不可拒绝终端耗散汇回调防火墙
-
-终端 `OUT(NONE)` 信道（`conceptId == OGMR_CONCEPT_ID_NONE`）构成**不可拒绝的耗散防火墙**：核心完全忽略适配器在 `openChannel` 或 `stepChannel` 中返回的任意原始数值，将全部耗散测度计入 `unhandled`；在 C11 API 层面，针对终端 `OUT(NONE)` 信道调用 `ogmrOpenContextSetLocus`、`ogmrOpenContextClose`、`ogmrStepContextSetLocus`、`ogmrStepContextAddMatch`、`ogmrStepContextClose` 或 `ogmrChannelWake` 均严格返回 `OGMR_STATUS_INVALID_STATE`。
-
-<details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.engine_unhandled_unrefusable_firewall</code>)</summary>
-
-```lean
-theorem OGMR.engine_unhandled_unrefusable_firewall :
-  ∀ {nM nC : Nat} {W1 W2 Locus : Type} (adp1 : OGMR.Adapter nM nC W1 Locus) (w1 : W1)
-    (adp2 : OGMR.Adapter nM nC W2 Locus) (w2 : W2) (nextId : Nat)
-    (chs : List (OGMR.UnhandledChState nM Locus)) (m : Fin nM) (dTau amt : Rat)
-    (locus : Locus) (persistKey : Option OGMR.UnhandledKey) (srcTag : optParam Nat 0)
-    (runId : optParam Nat 1),
-    have r1 :=
-      OGMR.emitUnhandled adp1 w1 nextId chs m dTau amt locus persistKey srcTag runId;
-    have r2 :=
-      OGMR.emitUnhandled adp2 w2 nextId chs m dTau amt locus persistKey srcTag runId;
-    r1.snd.fst = r2.snd.fst ∧
-      List.map
-          (fun u =>
-            (u.channelId, u.key, u.measureId, u.fedThisTick, u.closed, u.pendingAmt,
-              u.pendingDt))
-          r1.snd.snd =
-        List.map
-          (fun u =>
-            (u.channelId, u.key, u.measureId, u.fedThisTick, u.closed, u.pendingAmt,
-              u.pendingDt))
-          r2.snd.snd
-```
-
-</details>
-
-### 3.2 回调栈帧作用域操作权限矩阵
+### 3.1 C11 回调栈帧作用域权限矩阵
 
 | 函数 | `IN` 信道 | `OUT(concept)` 信道 | 终端 `OUT(NONE)` | 回调作用域外 |
 |---|---|---|---|---|
-| `ogmrOpenContextSetLocus` | 允许 | 允许 | INVALID_STATE | INVALID_STATE |
-| `ogmrOpenContextClose` | 允许（以 BY_WORLD 关闭） | 允许（跳过 step 直交 REST） | INVALID_STATE | INVALID_STATE |
-| `ogmrStepContextSetLocus` | 允许 | 允许 | INVALID_STATE | INVALID_STATE |
-| `ogmrStepContextAddMatch` | INVALID_STATE | 允许（有限增益 ≥ 0） | INVALID_STATE | INVALID_STATE |
-| `ogmrStepContextClose` | 允许（以 BY_WORLD 关闭） | 允许（解封 q_after） | INVALID_STATE | INVALID_STATE |
-| `ogmrLocusSinkWrite` | 不适用（仅 mergeLoci） | 不适用（仅 mergeLoci） | 不适用（仅 mergeLoci） | INVALID_STATE |
+| `ogmrOpenContextSetLocus` | 允许 | 允许 | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrOpenContextClose` | 允许（以 `BY_WORLD` 关闭） | 允许（跳过 step 直交 `REST`） | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrStepContextSetLocus` | 允许 | 允许 | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrStepContextAddMatch` | `INVALID_STATE` | 允许（有限增益 $\ge 0$） | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrStepContextClose` | 允许（以 `BY_WORLD` 关闭） | 允许（解封 $q_{\text{after}}$） | `INVALID_STATE` | `INVALID_STATE` |
+| `ogmrLocusSinkWrite` | 不适用（仅 `mergeLoci`） | 不适用（仅 `mergeLoci`） | 不适用（仅 `mergeLoci`） | `INVALID_STATE` |
 
-### 3.3 IEEE-754 数值消毒与诊断防火墙表
+### 3.2 C11 IEEE-754 数值消毒与诊断防火墙表
 
-| 外部输入来源 | 越界 / 非法值 | 核心强制动作 | 触发诊断码 |
+| 外部输入来源 | 越界 / 非法值 | 核心强制动作 | C11 诊断码 |
 |---|---|---|---|
-| openChannel 返回值（`B_eff`） | `NaN` 或 `< 0.0` | 钳制为 `0.0`（自动 `IN` 立即以 `BY_WORLD` 关闭） | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` |
-| IN stepChannel 返回值（`supplied`） | `NaN`、`+-INFINITY`、`< 0.0` 或 `> budget` | 非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget` | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` |
-| OUT(concept) stepChannel 返回值 | `NaN`、`+-INFINITY`、`< 0.0` 或 `> budget` | 非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget` | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` |
+| `openChannel` 返回值（`B_eff`） | `NaN` 或 `< 0.0` | 钳制为 `0.0`（自动 `IN` 立即以 `BY_WORLD` 关闭） | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` |
+| `IN` `stepChannel` 返回值（`supplied`） | `NaN`、`+-INFINITY`、`< 0.0` 或 `> budget` | 非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget` | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` |
+| `OUT(concept)` `stepChannel` 返回值 | `NaN`、`+-INFINITY`、`< 0.0` 或 `> budget` | 非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget` | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` |
 | 单步累计 `AddMatch` 增益 | 同拍增益之和 `> 1.0` | 按比例归一化使总和等于 `1.0`，保持两两比值不变 | `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` |
 | 同步级联 / 波推进上限 | 激活次数达到 `maxActivationsPerStep` | 剩余就绪令牌与 LIF 节点完好保留至下一拍 `ogmrRunStep` | `OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT` |
 
@@ -613,7 +420,7 @@ theorem OGMR.engine_unhandled_unrefusable_firewall :
 
 ## 6. 完整导出函数参考（共 38 个函数）
 
-以下按功能分组列出 `ogmr.h` 全部 38 个导出 C11 函数的精确原型、前置条件、语义契约与 `OgmrStatus` 返回矩阵。
+以下按功能分组列出 `ogmr.h` 全部 38 个导出 C11 函数的精确原型、前置条件、语义契约与 `OgmrStatus` 返回矩阵（注：`ogmrLexiconFindMeasure` 与 `ogmrLexiconFindConcept` 属非核心只读查询辅助函数，未来查询扩展将统一按非核心扩展演进）。
 
 ### 上下文管理（Context） (2)
 
@@ -1450,4 +1257,4 @@ void run_example(void) {
 
 ---
 
-*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`）直接反射已编译的 Lean 4 内核环境与 `OGMR.AbiSpec` 自动生成。*
+*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`）直接反射已编译的 Lean 4 四层内核环境自动生成。*

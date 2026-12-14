@@ -1,11 +1,12 @@
-import OGMR.Field
-import OGMR.Channel
-import OGMR.Lexicon
-import OGMR.Ledger
-import OGMR.Graph
-import OGMR.Adapter
-import OGMR.Engine
-import OGMR.SpecAttr
+import OGMR.Theory.Field
+import OGMR.Theory.Boundary
+import OGMR.Theory.Lexicon
+import OGMR.Runtime.Ledger
+import OGMR.Runtime.Graph
+import OGMR.Runtime.Adapter
+import OGMR.Runtime.Engine
+import OGMR.Interface.Authoring
+import OGMR.Spec.Attr
 
 /-!
   # OGMR.Examples — End-to-End Formal Verification of All 7 Real World Adapters + v0.9.0 Audit Regressions
@@ -151,7 +152,7 @@ conversion `fire → mana → ice` (via APSP) feeds a `mana` entry into a world 
   without close/reopen churn;
 - Throttled continuous execution ($B_{\text{sensor}} = 4 < I = 10$) yields identical world state
   and `held = 6` across $1\times 1.0$, $2\times 0.5$, $4\times 0.25$, and interleaved $\Delta\tau = 0$ schedules. -/
-@[ogmr_spec scenarios 10 "Scenario 1: Multi-Measure Conversion Diamond and Throttled Sensor"]
+@[ogmr_spec runtimeScenarios 10 "Scenario 1: Multi-Measure Conversion Diamond and Throttled Sensor"]
 theorem ex1_inf_equals_bigB_and_exact :
     let resInf := runDiscrete .infinite
     let resBig := runDiscrete (.finite 1000000)
@@ -428,7 +429,7 @@ impact energy to pierced enemies, and `REST` exit triggers residual detonation o
   deals `36` to Enemy 1 and `44` to Enemy 2 (`8 + 12 + 36 + 44 = 100`);
 - **Max-range & partial threshold detonation**: respects the sealed-buffer law while in flight and
   releases the full unspent pool cleanly upon channel close. -/
-@[ogmr_spec scenarios 20 "Scenario 2: Ballistic Projectile Carrier, Multi-Target Pierce, and Detonation"]
+@[ogmr_spec runtimeScenarios 20 "Scenario 2: Ballistic Projectile Carrier, Multi-Target Pierce, and Detonation"]
 theorem ex2b_piercing_verified :
     let res := run2B_pierce
     res.run.status = .finished ∧
@@ -626,14 +627,14 @@ def runCrowdfundFail :=
 /-- **Topology & Mechanics**: Two independent depositor `IN` entries merge into a shared thresholded
 escrow pool ($\Theta = 100$) feeding an `escrow` action node with effective bandwidth $B_{\text{eff}} = 0$
 (dormant hold). Because $B_{\text{eff}} = 0$, the channel executes **zero** `stepChannel` ticks while
-waiting and wakes strictly via a payload-free `ogmrChannelWake` signal.
+waiting and wakes strictly via a payload-free `Wake` signal.
 
 **Verified Properties**:
 - Merged loci carry both depositors' weights in a single `mergeLoci` call (`mergeCalls = 1`, `escrowStepCalls = 0` while waiting);
 - **Deal settled**: waking and matching transfers all `100` to Recipient C (`status = FINISHED`);
 - **Cancelled deal**: waking and closing returns `(60, 40)` proportionally to Depositors A and B;
 - **Underfunded failure**: closing entries below $\Theta$ flushes the unreachable `60` dead-state balance back to Depositor A. -/
-@[ogmr_spec scenarios 30 "Scenario 3: Dormant Escrow (B_eff = 0) and Payload-Free Channel Wake"]
+@[ogmr_spec runtimeScenarios 30 "Scenario 3: Dormant Escrow ($B_{\\text{eff}} = 0$) and Payload-Free Channel Wake"]
 theorem ex3_all_three_scenarios_verified :
     runFunded.world.mergeCalls = 1 ∧
     runFunded.world.escrowStepCalls = 0 ∧
@@ -722,7 +723,7 @@ boundary deduction, transitive `topologyBandwidth`, stream persistence, and intr
 - In `EXACT_SUBSTEP` mode, intra-step threshold crossing at $\tau_0 \in (0, 1)$ propagates exact
   `remDt = 1 - τ₀` downstream (`0 < emitted < 10`), contrasting with `FIXED` mode (`emitted = 10`),
   while preserving exact ledger balance. -/
-@[ogmr_spec scenarios 40 "Scenario 4: Charge-and-Beam LIF Laser (FIXED vs EXACT_SUBSTEP)"]
+@[ogmr_spec runtimeScenarios 40 "Scenario 4: Charge-and-Beam LIF Laser (FIXED vs EXACT_SUBSTEP)"]
 theorem ex4_charge_laser_keepalive_verified :
     runEx4_t7.world.seenInTopoB = some (.finite 10) ∧
     runEx4_t7.world.seenLaserTopoB = some (.finite 10) ∧
@@ -843,7 +844,7 @@ train of decaying echoes from an initial `100` mana pulse.
 - Once the remaining sub-threshold energy (`5` units, below $\Theta$ after final pulse) can no longer
   fire and no upstream source remains live, Stage 3 flushes the dead-state remainder (`unhandled = 5`,
   `held = 0`) and terminates cleanly (`status = FINISHED`). -/
-@[ogmr_spec scenarios 50 "Scenario 5: Contractive Feedback Echo Loop and Dead-State Flush"]
+@[ogmr_spec runtimeScenarios 50 "Scenario 5: Contractive Feedback Echo Loop and Dead-State Flush"]
 theorem ex5_echo_feedback_verified :
     runEx5.run.status = .finished ∧
     runEx5.world.pulses = [50, 5, 5, 5, 5, 5, 5, 5, 5, 5] ∧
@@ -948,12 +949,12 @@ def runEx6_cancelled :=
 **Verified Properties**:
 - **Natural expiry**: pays `50` total upkeep, closes with `DEPLETED`, reverts `shieldActive = false`,
   and deals `0` recoil damage;
-- **External shatter via `ogmrChannelWake`**: waking at $t = 2$ (both at $\Delta\tau = 0$ and
+- **External shatter via `Wake`**: waking at $t = 2$ (both at $\Delta\tau = 0$ and
   $\Delta\tau = 1$) pays `20` upkeep, closes with `BY_WORLD`, reverts `shieldActive = false`, and
   routes the sealed `30` remainder into `bossRecoilDmg = 30`;
-- **Explicit `ogmrRunCancel`**: immediately closes with `CANCELLED`, reverts `shieldActive = false`,
+- **Explicit `Cancel`**: immediately closes with `CANCELLED`, reverts `shieldActive = false`,
   and triggers `0` recoil (zero `stepChannel` calls, zero downstream cascades). -/
-@[ogmr_spec scenarios 60 "Scenario 6: Reversible Upkeep Shield, Shatter Recoil, and Cancellation Rollback"]
+@[ogmr_spec runtimeScenarios 60 "Scenario 6: Reversible Upkeep Shield, Shatter Recoil, and Cancellation Rollback"]
 theorem ex6_reversible_modulation_verified :
     runEx6_t2.world.shieldActive = true ∧
     runEx6_t2.world.upkeepPaid = 20 ∧
@@ -1161,7 +1162,7 @@ shared leaky coincidence gate ($\Theta = 90, \gamma = 0.5$) feeding a `summon` a
 - **Dual-stream coincidence window**: staggered arrival within the temporal window ($\Delta t = 0.5\text{ s}$)
   crosses $\Theta$ and fires `summon` (`energy = 90`, merged provenance `["spirit", "lifespan"]`),
   whereas arrival outside the window ($\Delta t = 5\text{ s}$) leaks below threshold (`summonCount = 0`). -/
-@[ogmr_spec scenarios 70 "Scenario 7: Coincidence Gate, Anti-Spam Leak, and Dual-Stream Activation"]
+@[ogmr_spec runtimeScenarios 70 "Scenario 7: Coincidence Gate, Anti-Spam Leak, and Dual-Stream Activation"]
 theorem ex7_coincidence_summon_verified :
     runStaggerWithinWindow.world.summonCount = 1 ∧
     runStaggerWithinWindow.world.summonEnergy = 90 ∧
