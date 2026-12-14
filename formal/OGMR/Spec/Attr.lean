@@ -50,20 +50,6 @@ def SpecZone.parse? : String → Option SpecZone
   | "interfaceFirewall"  => some .interfaceFirewall
   | _                    => none
 
-def SpecZone.key : SpecZone → String
-  | .theoryLexicon      => "theoryLexicon"
-  | .theoryConduit      => "theoryConduit"
-  | .theoryLif          => "theoryLif"
-  | .theoryBoundary     => "theoryBoundary"
-  | .theoryBridge       => "theoryBridge"
-  | .runtimeCoreIR      => "runtimeCoreIR"
-  | .runtimeAdapter     => "runtimeAdapter"
-  | .runtimeLifecycle   => "runtimeLifecycle"
-  | .runtimeScenarios   => "runtimeScenarios"
-  | .interfaceModel     => "interfaceModel"
-  | .interfaceAuthoring => "interfaceAuthoring"
-  | .interfaceFirewall  => "interfaceFirewall"
-
 structure SpecEntry where
   zone  : SpecZone
   order : Nat

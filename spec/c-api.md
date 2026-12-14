@@ -2,7 +2,7 @@
 
 > Tier 3 (C11 Binding Projection) — Authoritative `native/include/ogmr/ogmr.h` Contract and Verified 64-Bit ABI
 
-This document is the authoritative mechanical projection of [interface.md](interface.md) onto the C11 header [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (`v0.9.0`), specifying all 12 opaque handles, 4 value IDs, C11 firewall mappings, 7 fixed-width 4-byte enumerations, 16 verified 64-bit standard-layout structs, and all 38 exported functions.
+This document is the authoritative mechanical projection of [interface.md](interface.md) onto the C11 header [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (`v0.9.0`), specifying all 12 opaque handles, 4 value IDs, C11 firewall mappings, 7 fixed-width 4-byte enumerations, 16 verified 64-bit standard-layout structs, and all 36 core exported functions.
 
 See [theory.md](theory.md) for continuous mathematics, [runtime.md](runtime.md) for world-adapter semantics, and [interface.md](interface.md) for language-agnostic interface and isolation proofs.
 
@@ -14,14 +14,14 @@ See [theory.md](theory.md) for continuous mathematics, [runtime.md](runtime.md) 
 - [3. C11 Scoped Callback Matrix and IEEE-754 Firewall Mapping](#3-c11-scoped-callback-matrix-and-ieee-754-firewall-mapping)
 - [4. Authoritative Enumerations (7 `*_FORCE32` 4-Byte Enums)](#4-authoritative-enumerations-7-_force32-4-byte-enums)
 - [5. Standard-Layout Structures and Verified 64-Bit Binary ABI (16 Structs)](#5-standard-layout-structures-and-verified-64-bit-binary-abi-16-structs)
-- [6. Complete Exported Function Reference (38 Functions)](#6-complete-exported-function-reference-38-functions)
+- [6. Complete Core Exported Function Reference (36 Functions)](#6-complete-core-exported-function-reference-36-functions)
 - [7. Minimal Complete C11 Usage Sketch](#7-minimal-complete-c11-usage-sketch)
 
 ## Formal Verification Summary
 
 | Verification Dimension | Kernel-Reflected Result |
 |---|---|
-| Exported C11 Functions | `38` |
+| Exported C11 Functions | `36` |
 | Opaque Handles / Value IDs | `12` / `4` |
 | Fixed-Width 4-Byte Enums (`*_FORCE32`) | `7` (`sizeof == 4`) |
 | Standard-Layout Structs (64-Bit Layouts Proved) | `16` |
@@ -115,7 +115,7 @@ Every enumeration includes a `0x7FFFFFFF` sentinel enumerator forcing a fixed 4-
 
 ### `OgmrStatus`
 
-Uniform C11 status codes across authoring, symbol lookup, scoped callback, and runtime APIs.
+Uniform C11 status codes across authoring, scoped callback, and runtime APIs.
 
 | Enumerator | Integer Value | Normative Semantics |
 |---|---|---|
@@ -125,7 +125,7 @@ Uniform C11 status codes across authoring, symbol lookup, scoped callback, and r
 | `OGMR_STATUS_VALIDATION_FAILED` | `3` | Lexicon arbitrage cycle, sub-Markov weight sum > 1, unreachable measure conversion, non-contractive infinite-bandwidth cycle, or zero auto-IN entries. |
 | `OGMR_STATUS_ALREADY_EXISTS` | `4` | Duplicate measure/concept name within a Lexicon namespace or conflicting Import distinct-ID name collision. |
 | `OGMR_STATUS_REENTRANT_CALL` | `5` | Runtime call targeting a Run currently executing an Adapter callback. |
-| `OGMR_STATUS_NOT_FOUND` | `6` | Unknown non-zero measure/concept/node/instance ID or absent Lexicon symbol name. |
+| `OGMR_STATUS_NOT_FOUND` | `6` | Unknown non-zero measure/concept/node/instance ID. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | `7` | Memory allocation failed (allocator returned NULL). |
 | `OGMR_STATUS_FORCE32` | `0x7FFFFFFF` | Forces 32-bit enumeration width. |
 
@@ -148,7 +148,7 @@ Intra-step LIF threshold-crossing timing mode.
 | Enumerator | Integer Value | Normative Semantics |
 |---|---|---|
 | `OGMR_STEP_MODE_FIXED` | `0` | Single-step Refill-Then-Slice execution (exact semigroup invariance for continuous channels). |
-| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | Intra-step LIF threshold crossing splits at tau0 and propagates exact remDt = dTau - tau0 downstream. |
+| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | Intra-step LIF threshold crossing splits at tau0 (exact linear root for gamma <= 0; 32-step rational evaluator endpoint bracket of width dTau / 2^32 on the configured DecayModel when dTau > 0, amt > 0, gamma > 0, and evalAt(0) < theta <= evalAt(dTau)) and propagates remDt = dTau - tau0 downstream. |
 | `OGMR_STEP_MODE_FORCE32` | `0x7FFFFFFF` | Forces 32-bit enumeration width. |
 
 ### `OgmrRunState`
@@ -418,9 +418,9 @@ Pure-callback Adapter VTable copied by value on ogmrRunCreate (48 bytes, zero pa
 
 ---
 
-## 6. Complete Exported Function Reference (38 Functions)
+## 6. Complete Core Exported Function Reference (36 Functions)
 
-Exact C11 prototypes, parameter preconditions, behavioral contracts, and `OgmrStatus` matrices for all 38 exported functions in `ogmr.h` (note: `ogmrLexiconFindMeasure` and `ogmrLexiconFindConcept` are non-core read-only symbol-query helpers; future query extensions follow non-core extension evolution).
+Exact C11 prototypes, parameter preconditions, behavioral contracts, and `OgmrStatus` matrices for all 36 core exported functions in `ogmr.h` (read-only reflection/symbol queries and JSON helpers remain deferred non-core profiles).
 
 ### Context Management (2)
 
@@ -461,7 +461,7 @@ Releases an `OgmrContext` handle. Passing `NULL` is a safe no-op; dependent obje
 
 **Return**: Non-`OgmrStatus` function (see prototype and description above).
 
-### Lexicon Authoring & Symbol Lookup (10)
+### Lexicon Authoring & Lifecycle (8)
 
 #### `ogmrLexiconBuilderCreate`
 
@@ -606,48 +606,6 @@ Releases a mutable `OgmrLexiconBuilder` (`NULL`-safe no-op).
 - `builder` may be `NULL`.
 
 **Return**: Non-`OgmrStatus` function (see prototype and description above).
-
-#### `ogmrLexiconFindMeasure`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrLexiconFindMeasure(OgmrLexicon lexicon, OgmrStringView name, OgmrMeasureId* outMeasureId);
-```
-
-Resolves a registered measure's Context-unique `OgmrMeasureId` by exact UTF-8 name within `lexicon`.
-
-**Preconditions**
-
-- `lexicon` and `outMeasureId` MUST be non-NULL (`*outMeasureId` cleared to `0` on entry).
-- `name` MUST be non-empty.
-
-**Status Matrix**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Matching measure ID written to `*outMeasureId`. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | NULL handle/output or empty/invalid `name`. |
-| `OGMR_STATUS_NOT_FOUND` | No measure with exact UTF-8 `name` exists in `lexicon`. |
-
-#### `ogmrLexiconFindConcept`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrLexiconFindConcept(OgmrLexicon lexicon, OgmrStringView name, OgmrConceptId* outConceptId);
-```
-
-Resolves a registered concept's Context-unique `OgmrConceptId` by exact UTF-8 name within `lexicon`.
-
-**Preconditions**
-
-- `lexicon` and `outConceptId` MUST be non-NULL (`*outConceptId` cleared to `0` on entry).
-- `name` MUST be non-empty.
-
-**Status Matrix**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Matching concept ID written to `*outConceptId`. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | NULL handle/output or empty/invalid `name`. |
-| `OGMR_STATUS_NOT_FOUND` | No concept with exact UTF-8 `name` exists in `lexicon`. |
 
 #### `ogmrLexiconRelease`
 

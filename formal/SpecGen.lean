@@ -255,11 +255,32 @@ private def validateZhCoverage (allDecls : List ReflectedDecl) : IO Unit := do
   for fn in allFunctions do
     match funcSpecZh fn.name with
     | none => missing := missing ++ [s!"funcSpecZh:{fn.name}"]
-    | some (_, _, matZh) =>
+    | some (_, preZh, matZh) =>
+      if preZh.length != fn.preconditions.length then
+        missing := missing ++ [s!"funcSpecZh.preconditionsLenMismatch:{fn.name} (zh={preZh.length} vs en={fn.preconditions.length})"]
       if matZh.length != fn.statusMatrix.length then
         missing := missing ++ [s!"funcSpecZh.statusMatrixLenMismatch:{fn.name} (zh={matZh.length} vs en={fn.statusMatrix.length})"]
+  -- 4. Reverse orphan-key & duplicate-key audit on I18nZh registries
+  let liveDeclNames := allDecls.map (fun d => d.name.toString)
+  let mut seenDeclZh : List String := []
+  for k in declZhKeys do
+    if seenDeclZh.contains k then
+      missing := missing ++ [s!"duplicateDeclZhKey:{k}"]
+    else
+      seenDeclZh := seenDeclZh ++ [k]
+    if !liveDeclNames.contains k then
+      missing := missing ++ [s!"orphanDeclZhKey:{k}"]
+  let liveFuncNames := allFunctions.map CFuncSpec.name
+  let mut seenFuncZh : List String := []
+  for k in funcSpecZhKeys do
+    if seenFuncZh.contains k then
+      missing := missing ++ [s!"duplicateFuncSpecZhKey:{k}"]
+    else
+      seenFuncZh := seenFuncZh ++ [k]
+    if !liveFuncNames.contains k then
+      missing := missing ++ [s!"orphanFuncSpecZhKey:{k}"]
   if !missing.isEmpty then
-    throw <| IO.userError (s!"INCOMPLETE zh-CN TRANSLATION COVERAGE ({missing.length} missing):\n  " ++ String.intercalate "\n  " missing)
+    throw <| IO.userError (s!"zh-CN TRANSLATION / ORPHAN AUDIT FAILED ({missing.length} issues):\n  " ++ String.intercalate "\n  " missing)
 
 /-! ## 4. English Document Chrome (`enStrings : SpecDocStrings`) -/
 
@@ -288,7 +309,7 @@ private def enStrings : SpecDocStrings :=
   , verifAxioms          := "Foundational Axioms Used"
   , verifAxiomsNone      := "Pure logical kernel (no extra axioms)"
   , verifAbiCheck        := "C11 Binary ABI Conformance"
-  , verifAbiCheckVal     := "38 function signatures, 7 32-bit enums, and 16 64-bit struct layouts locked by `_Static_assert`"
+  , verifAbiCheckVal     := s!"{allFunctions.length} function signatures, {allEnums.length} 32-bit enums, and {allStructs.length} 64-bit struct layouts locked by `_Static_assert`"
   , autoGenFooter        := "Generated directly from the compiled 4-tier Lean 4 kernel environment by `formal/SpecGen.lean` (`ogmr_spec_gen`)."
   , fmtFooterWithAxioms  := fun ax => s!"Generated directly from the compiled 4-tier Lean 4 kernel environment by `formal/SpecGen.lean` (`ogmr_spec_gen`). (Foundational Axioms Used: {ax}.)"
   , colonSep             := ": "
@@ -378,7 +399,7 @@ private def enStrings : SpecDocStrings :=
   -- 5. spec/c-api.md
   , capiTitle            := "OGMR C11 Surface API & Binary ABI Specification (v0.9.0)"
   , capiSubtitle         := "> Tier 3 (C11 Binding Projection) — Authoritative `native/include/ogmr/ogmr.h` Contract and Verified 64-Bit ABI"
-  , capiIntro            := "This document is the authoritative mechanical projection of [interface.md](interface.md) onto the C11 header [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (`v0.9.0`), specifying all 12 opaque handles, 4 value IDs, C11 firewall mappings, 7 fixed-width 4-byte enumerations, 16 verified 64-bit standard-layout structs, and all 38 exported functions.\n\nSee [theory.md](theory.md) for continuous mathematics, [runtime.md](runtime.md) for world-adapter semantics, and [interface.md](interface.md) for language-agnostic interface and isolation proofs."
+  , capiIntro            := s!"This document is the authoritative mechanical projection of [interface.md](interface.md) onto the C11 header [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (`v0.9.0`), specifying all {opaqueHandles.length} opaque handles, {valueIds.length} value IDs, C11 firewall mappings, {allEnums.length} fixed-width 4-byte enumerations, {allStructs.length} verified 64-bit standard-layout structs, and all {allFunctions.length} core exported functions.\n\nSee [theory.md](theory.md) for continuous mathematics, [runtime.md](runtime.md) for world-adapter semantics, and [interface.md](interface.md) for language-agnostic interface and isolation proofs."
   , capiVerifFunctions   := "Exported C11 Functions"
   , capiVerifHandles     := "Opaque Handles / Value IDs"
   , capiVerifEnums       := "Fixed-Width 4-Byte Enums (`*_FORCE32`)"
@@ -388,20 +409,20 @@ private def enStrings : SpecDocStrings :=
   , capiSec1GeneralHead  := "1.1 General ABI Contracts"
   , capiSec1AllocHead    := "1.2 Custom Memory Allocator Contract (`OgmrAllocator`)"
   , capiSec2Heading      := "2. Opaque Handle and Value Identifier Mapping"
-  , capiSec2HandlesHead  := "2.1 Opaque Pointer Handles (12)"
-  , capiSec2ValueIdsHead := "2.2 Value Identifier Types (4)"
+  , capiSec2HandlesHead  := s!"2.1 Opaque Pointer Handles ({opaqueHandles.length})"
+  , capiSec2ValueIdsHead := s!"2.2 Value Identifier Types ({valueIds.length})"
   , capiSec3Heading      := "3. C11 Scoped Callback Matrix and IEEE-754 Firewall Mapping"
   , capiSec3Intro        := "The tables below project the abstract callback permissions and numeric sanitization contract of [interface.md](interface.md) §4 onto exact C11 function names, `OgmrStatus` codes, and `OgmrDiagnosticCode` enumerators (see [interface.md](interface.md) §4.4 for the formal non-reentrancy and sink firewall theorems)."
   , capiSec3MatrixHead   := "3.1 C11 Scoped Callback Context Validity Matrix"
   , capiSec3FirewallHead := "3.2 C11 IEEE-754 Sanitization and Diagnostic Firewall"
-  , capiSec4Heading      := "4. Authoritative Enumerations (7 `*_FORCE32` 4-Byte Enums)"
+  , capiSec4Heading      := s!"4. Authoritative Enumerations ({allEnums.length} `*_FORCE32` 4-Byte Enums)"
   , capiSec4Intro        := "Every enumeration includes a `0x7FFFFFFF` sentinel enumerator forcing a fixed 4-byte (`sizeof == 4`) representation across C11/C++ ABIs."
-  , capiSec5Heading      := "5. Standard-Layout Structures and Verified 64-Bit Binary ABI (16 Structs)"
-  , capiSec5Intro        := "All 16 public structs use C11 standard layout with zero hidden dependencies. Every `sizeof`, `alignof`, padding count, and per-field `offsetof` below is computed by the Lean 4 kernel and cross-checked against `ogmr.h` via C11 `_Static_assert` on 64-bit LP64/LLP64 targets."
+  , capiSec5Heading      := s!"5. Standard-Layout Structures and Verified 64-Bit Binary ABI ({allStructs.length} Structs)"
+  , capiSec5Intro        := s!"All {allStructs.length} public structs use C11 standard layout with zero hidden dependencies. Every `sizeof`, `alignof`, padding count, and per-field `offsetof` below is computed by the Lean 4 kernel and cross-checked against `ogmr.h` via C11 `_Static_assert` on 64-bit LP64/LLP64 targets."
   , capiSec5SummaryHead  := "5.1 64-Bit Layout Summary"
   , capiSec5DetailHead   := "5.2 Per-Structure Field & Offset Reference"
-  , capiSec6Heading      := "6. Complete Exported Function Reference (38 Functions)"
-  , capiSec6Intro        := "Exact C11 prototypes, parameter preconditions, behavioral contracts, and `OgmrStatus` matrices for all 38 exported functions in `ogmr.h` (note: `ogmrLexiconFindMeasure` and `ogmrLexiconFindConcept` are non-core read-only symbol-query helpers; future query extensions follow non-core extension evolution)."
+  , capiSec6Heading      := s!"6. Complete Core Exported Function Reference ({allFunctions.length} Functions)"
+  , capiSec6Intro        := s!"Exact C11 prototypes, parameter preconditions, behavioral contracts, and `OgmrStatus` matrices for all {allFunctions.length} core exported functions in `ogmr.h` (read-only reflection/symbol queries and JSON helpers remain deferred non-core profiles)."
   , capiSec7Heading      := "7. Minimal Complete C11 Usage Sketch"
   , capiSec7Intro        := "A minimal self-contained C11 example demonstrating context creation, lexicon registration, two-node graph compilation, a single-pulse step loop, and ordered resource cleanup."
   -- Table column headers & labels
@@ -1057,30 +1078,74 @@ unsafe def main (args : List String) : IO Unit := do
         name := declName, entry := entry, kindKey := kindKey, docEn := docEn, formalSrc := formalSrc
       })]
 
-  -- 2. Scan ALL non-compiler user theorems in OGMR.* for clean axioms & truthful counts
+  -- 1b. Audit for duplicate `(zone, order)` collisions across @[ogmr_spec] declarations
+  let mut seenZoneOrder : List ((SpecZone × Nat) × Name) := []
+  for (declName, entry) in rawEntries do
+    let key := (entry.zone, entry.order)
+    match seenZoneOrder.find? (fun p => p.1 == key) with
+    | some (_, prevName) =>
+      throw <| IO.userError s!"DUPLICATE @[ogmr_spec] (zone={repr entry.zone}, order={entry.order}) collision between `{prevName}` and `{declName}`!"
+    | none =>
+      seenZoneOrder := seenZoneOrder ++ [(key, declName)]
+
+  -- 2. Module-owned project-wide axiom audit across ALL imported OGMR modules (`OGMR` & `OGMR.*`):
+  --    - Select declarations strictly by defining module (`env.header.moduleNames` / `moduleData`),
+  --      NOT by declaration name prefix, so top-level or differently-namespaced axioms cannot evade audit.
+  --    - FORBID any `.axiomInfo` declared in any project module.
+  --    - Audit axiom purity on ALL remaining declarations (`.thmInfo`, `.defnInfo`, `.opaqueInfo`,
+  --      `.inductInfo`, `.ctorInfo`, `.recInfo`, `.quotInfo` — covering both types and bodies).
+  --    - Use name/suffix filters strictly for user-theorem reporting counts.
+  let isProjectModule (m : Name) : Bool :=
+    m == `OGMR || m.toString.startsWith "OGMR."
+  let mut auditedModules : List Name := []
   let mut publicUserThms : Nat := 0
   let mut totalUserThms : Nat := 0
-  for (nm, ci) in env.constants.map₁.toList do
-    match ci with
-    | .thmInfo _ =>
-      if isOgmrUserTheorem env nm then
-        totalUserThms := totalUserThms + 1
-        if isPublicOgmrUserTheorem env nm then
-          publicUserThms := publicUserThms + 1
-          match checkAxiomsFor env nm with
-          | .ok ax =>
-            for a in ax do
-              if !seenAxioms.contains a then seenAxioms := seenAxioms ++ [a]
-          | .error err => throw <| IO.userError err
-    | _ => pure ()
+  let mut auditedProjDecls : Nat := 0
+  for i in [:env.header.moduleNames.size] do
+    let modName := env.header.moduleNames[i]!
+    if isProjectModule modName then
+      auditedModules := auditedModules ++ [modName]
+      let modData := env.header.moduleData[i]!
+      for nm in modData.constNames do
+        match env.find? nm with
+        | none =>
+          throw <| IO.userError s!"PROJECT MODULE `{modName}` DECLARATION `{nm}` MISSING FROM ENVIRONMENT!"
+        | some ci =>
+          match ci with
+          | .axiomInfo _ =>
+            throw <| IO.userError s!"FORBIDDEN PROJECT-OWNED AXIOM DECLARATION `{nm}` in module `{modName}`!"
+          | .thmInfo _ =>
+            auditedProjDecls := auditedProjDecls + 1
+            if isOgmrUserTheorem env nm then
+              totalUserThms := totalUserThms + 1
+              if isPublicOgmrUserTheorem env nm then
+                publicUserThms := publicUserThms + 1
+            match checkAxiomsFor env nm with
+            | .ok ax =>
+              for a in ax do
+                if !seenAxioms.contains a then seenAxioms := seenAxioms ++ [a]
+            | .error err => throw <| IO.userError err
+          | _ =>
+            auditedProjDecls := auditedProjDecls + 1
+            match checkAxiomsFor env nm with
+            | .ok ax =>
+              for a in ax do
+                if !seenAxioms.contains a then seenAxioms := seenAxioms ++ [a]
+            | .error err => throw <| IO.userError err
+  if auditedModules.isEmpty then
+    throw <| IO.userError "NO OGMR project modules discovered in compiled environment!"
 
-  -- 3. Enforce 100% zh-CN translation coverage before emitting any artifact
+  -- 3. Enforce 100% zh-CN translation coverage + 0 orphan/duplicate keys before emitting any artifact
   let allReflected := reflectedMap.map Prod.snd
   validateZhCoverage allReflected
 
+  -- Single-pass zone indexing (avoids repeatedly folding env.constants per zone)
+  let sortZoneDecls (ds : List ReflectedDecl) : List ReflectedDecl :=
+    ds.mergeSort (fun a b =>
+      if a.entry.order != b.entry.order then a.entry.order < b.entry.order
+      else a.name.toString < b.name.toString)
   let byZone (z : SpecZone) : List ReflectedDecl :=
-    (getSpecEntriesForZone env z).filterMap fun (nm, _) =>
-      (reflectedMap.find? (fun p => p.1 == nm)).map Prod.snd
+    sortZoneDecls (allReflected.filter (fun d => d.entry.zone == z))
 
   let theoryCount :=
     (byZone .theoryLexicon).length + (byZone .theoryConduit).length +
@@ -1101,7 +1166,7 @@ unsafe def main (args : List String) : IO Unit := do
     , totalUserThms      := totalUserThms
     , axiomsUsed         := seenAxioms.map Name.toString }
 
-  IO.println s!"[ogmr_spec_gen] Kernel verification PASSED: {stats.normativeDeclCount} @[ogmr_spec] declarations ({stats.normativeThmCount} theorems; Theory={stats.theoryDeclCount}, Runtime={stats.runtimeDeclCount}, Interface={stats.interfaceDeclCount}), {stats.publicUserThms} public / {stats.totalUserThms} total user theorems, 100% zh-CN coverage, axioms = {stats.axiomsUsed} (ZERO sorryAx, ZERO custom axioms)."
+  IO.println s!"[ogmr_spec_gen] Kernel verification PASSED: {stats.normativeDeclCount} @[ogmr_spec] declarations ({stats.normativeThmCount} theorems; Theory={stats.theoryDeclCount}, Runtime={stats.runtimeDeclCount}, Interface={stats.interfaceDeclCount}), {stats.publicUserThms} public / {stats.totalUserThms} total user theorems, {auditedProjDecls} declarations audited across {auditedModules.length} OGMR project modules (0 custom axioms, 0 sorryAx), 100% zh-CN coverage (0 orphan keys, 0 zone/order collisions), axioms = {stats.axiomsUsed}."
 
   -- 4. Emit all 10 4-tier specification documents directly from Lean 4
   IO.FS.createDirAll specDir

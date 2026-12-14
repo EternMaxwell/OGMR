@@ -44,8 +44,8 @@ Real simulations advance in finite ticks $\Delta\tau$ where world events (hits, 
 | Open-System Boundary Inflow Flux $J_{\text{in}}(t)$ | Automatic `IN` supply channels derived from concept-less zero-in-degree nodes, opened in canonical isomorphism-equivariant order on Tick 1. | Adapter supplies finite measure $\le B_{\text{eff}}\Delta\tau$ per tick; $B_{\text{eff}} = 0$ closes immediately with `BY_WORLD` to prevent zombie runs. |
 | Open-System 3-Exit Boundary Operator ($\mu_{\text{flow}}, c, \mu_{\text{match}}, \mu_{\text{rest}}$) | `OUT(concept)` world-action channels carrying `(measureId, conceptId, params, topologyBandwidth, locus, sourceTag)`, with sealed $q_{\text{after}}$ while open and dormant $B_{\text{eff}} = 0$ wake support. | Exact conservation on every tick; open-step buffer sealing eliminates jump discontinuities; mid-flight collision close converges as $O(\Delta\tau)$. |
 | Open-System Conservation Complement / Slack Flux $\Phi_{\text{diss}}(t)$ | Unrefusable terminal `OUT(NONE)` dissipation sinks (`conceptId = none`), coalesced per stream origin at the end of Stage 2 (at most 1 step per channel per tick). | Exact conservation closure (`held = 0` on `FINISHED`); Adapter observes and realizes waste/heat/overflow via `locus` but cannot refuse or delay delivery. |
-| Continuous LIF Accumulator ($\text{decay}(\gamma t)$ & first-passage $\tau_0$) | Core IR `.lif` nodes using exact-rational Padé `[0/3]` decay kernel, selectable `FIXED` or `EXACT_SUBSTEP` intra-step crossing mode, and relative `quantumEpsilon` dust flush. | Padé `[0/3]` is L-stable with universal error $\le (\gamma\Delta\tau)^4 / 24$; `EXACT_SUBSTEP` propagates exact $\Delta\tau_{\text{rem}} = \Delta\tau - \tau_0$; dust flush is scale-invariant. |
-| Simultaneous Continuous Multi-Stage Coupling | Condensation-DAG Stage-2 causal rank wave (`OutCh(u) < IntBuf(u→v) < OutCh(v)`) with double-buffered strongly connected feedback cycles and `maxActivationsPerStep` DoS cap. | Exact multi-stage semigroup invariance across acyclic cascades; cyclic feedback advances deterministically without unbounded single-tick livelock. |
+| Continuous LIF Accumulator ($\text{decay}(\gamma t)$ & first-passage $\tau_0$) | Core IR `.lif` nodes using exact-rational Padé `[0/3]` decay kernel, selectable `FIXED` or `EXACT_SUBSTEP` intra-step crossing mode, and relative `quantumEpsilon` dust flush. | Padé `[0/3]` is L-stable with universal error $\le (\gamma\Delta\tau)^4 / 24$; `EXACT_SUBSTEP` solves crossing exactly for $\gamma \le 0$ and produces a 32-step rational evaluator endpoint bracket ($\Delta\tau / 2^{32}$ width on the configured `DecayModel`) when $\Delta\tau > 0$, $\text{amt} > 0$, $\gamma > 0$, and $\text{evalAt}(0) < \Theta \le \text{evalAt}(\Delta\tau)$, propagating $\Delta\tau_{\text{rem}} = \Delta\tau - \tau_0$; dust flush is scale-invariant. |
+| Simultaneous Continuous Multi-Stage Coupling | Condensation-DAG Stage-2 causal rank wave (`OutCh(u) < IntBuf(u→v) < OutCh(v)`) with double-buffered strongly connected feedback cycles and `maxActivationsPerStep` DoS cap. | Exact two-stage constant-inflow pipe semigroup invariance and strict condensation-DAG minimum-key scheduling across inter-SCC edges; cyclic feedback advances deterministically under `maxActivationsPerStep`. |
 
 ---
 
@@ -105,12 +105,18 @@ theorem OGMR.lowerGraph_wellTyped :
 ### Automatic Entry Deduction and Canonical Opening Order
 
 Every concept-less node with total internal in-degree $0$ automatically becomes an entry `IN`
-channel when compiling a runnable graph. To ensure deterministic, authoring-order-independent
-opening on Tick 1, Core sorts all automatic `IN` entries by a canonical topological signature
-derived strictly from graph structure, measures, concepts, weights, and bandwidths. Under any graph
-isomorphism $\pi : G_1 \cong G_2$ with distinct entry signatures, the opened entry sequence is
-strictly equivariant ($\text{entries}(G_2) = \pi(\text{entries}(G_1))$) and opens the exact same
-sequence of entry measures.
+channel when compiling a runnable graph. Core sorts all automatic `IN` entries by a canonical
+topological signature derived strictly from graph structure, measures, concepts, weights, and
+bandwidths (entries with identical signatures retain stable insertion order). Under any graph
+isomorphism $\pi : G_1 \cong G_2$ whose automatic `IN` entries have **distinct** topological
+signatures (`((autoInNodes g1).map (topoSig clex g1 nV)).Nodup`):
+
+1. `canonicalAutoInNodes` is strictly $\pi$-equivariant (`canonicalAutoInNodes clex g2 = (canonicalAutoInNodes clex g1).map π`);
+2. The lowered `(lowerGraph clex g).inEntries` lists carry the **identically equal** sequence of
+   entry measures;
+3. On any fresh active Run created via `createRunCore` (`inEntriesOpened = false`), Stage 0
+   (`vrEnsureInEntriesOpened`) opens `inChannels` in exact `inEntries` order, producing the
+   identically equal opened measure sequence for `g1` and `g2`.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.MetaTheorems.autoIn_canonical_order_iso_equivariant</code>)</summary>
@@ -121,7 +127,25 @@ theorem OGMR.MetaTheorems.autoIn_canonical_order_iso_equivariant :
     (π : Fin nV → Fin nV),
     OGMR.FlowGraphIso g1 g2 π →
       (List.map (OGMR.topoSig clex g1 nV) (OGMR.autoInNodes g1)).Nodup →
-        OGMR.canonicalAutoInNodes clex g2 = List.map π (OGMR.canonicalAutoInNodes clex g1)
+        OGMR.canonicalAutoInNodes clex g2 =
+            List.map π (OGMR.canonicalAutoInNodes clex g1) ∧
+          List.map (fun x => x.measure) (OGMR.lowerGraph clex g2).inEntries =
+              List.map (fun x => x.measure) (OGMR.lowerGraph clex g1).inEntries ∧
+            ∀ {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (w0 : W)
+              (initLocus : Locus) (tag runId : Nat),
+              List.map (fun x => x.measureId)
+                    (OGMR.vrEnsureInEntriesOpened adp
+                          (OGMR.createRunCore (OGMR.lowerGraph clex g2) w0 initLocus tag
+                            runId)).run.inChannels =
+                  List.map (fun x => x.measure) (OGMR.lowerGraph clex g2).inEntries ∧
+                List.map (fun x => x.measureId)
+                    (OGMR.vrEnsureInEntriesOpened adp
+                          (OGMR.createRunCore (OGMR.lowerGraph clex g2) w0 initLocus tag
+                            runId)).run.inChannels =
+                  List.map (fun x => x.measureId)
+                    (OGMR.vrEnsureInEntriesOpened adp
+                          (OGMR.createRunCore (OGMR.lowerGraph clex g1) w0 initLocus tag
+                            runId)).run.inChannels
 ```
 
 </details>
@@ -152,66 +176,150 @@ def OGMR.topoInBandwidth :
 
 ### Topological Bandwidth Invariance Under Structural Refactoring
 
-Structural refactorings that do not change effective capacity leave Core-derived
-`topologyBandwidth` strictly invariant:
+Local capacity identities and structural lowering invariants for Core-derived topological
+bandwidths:
 
-- Splicing a stateless `.router` node between an entry and a world-action node (`b₁` followed by
-  `b₂`) yields the exact same `topoInBandwidth` and `topoOutBandwidth` (`min(b₁, b₂)`) as a single
-  direct edge of bandwidth `min(b₁, b₂)`.
-- Authoring a combined threshold-and-concept surface node `Node(Θ > 0, γ, concept c)` yields the
-  exact same entry and exit `topologyBandwidth` as the explicit two-node form
-  `Lif(Θ > 0, γ) →(B = +∞) WorldOut(c)`.
+1. **Arbitrary-graph filtered local router capacity identities**: on any `CoreGraph` edge list,
+   for any non-entry stateless `.router` node $r$ whose filtered incoming and outgoing positive-weight
+   edges are singletons `[e1]` ($u \to r$, $w = 1$) and `[e2]` ($r \to v$, $w = 1$) with equal
+   measures, `bwMin e1.bandwidth (coreDrainCap ... (k + 1) r)` equals
+   `bwMin (bwMin e1.bandwidth e2.bandwidth) downV` and
+   `bwMin e2.bandwidth (coreSupplyCap ... (k + 1) r)` equals
+   `bwMin (bwMin e1.bandwidth e2.bandwidth) (coreSupplyCap ... k u)` (accounting for one hop of
+   recursion fuel over the same edge list);
+2. **Arbitrary-graph threshold-and-concept lowering**: in any `FlowGraph` of any size, lowering a
+   combined surface node `Node(Θ > 0, γ, concept c)` splits it into `.lif` at `vLif` and
+   `.worldOut` at `vOut`, whose filtered incoming edge list in `cg.edges` is the **exact singleton**
+   `[{ edgeId := eid, fromNode := vLif, toNode := vOut, exit := none, weight := 1, bandwidth := .infinite }]`;
+3. **End-to-end `topoInBandwidth` / `topoOutBandwidth` invariance on canonical graph families**:
+   both the parameterized 3-node router-spliced conduit (`routerSplicedGraph` vs
+   `directBridgeGraph` with `min(b₁, b₂)`) and the combined `Node(Θ > 0, γ, c)` sugar
+   (`m1eSugarGraph` vs explicit `m1eExplicitGraph`) yield identically equal `topoInBandwidth` and
+   `topoOutBandwidth`.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.MetaTheorems.stateless_router_splice_topoB_invariant</code>)</summary>
 
 ```lean
 theorem OGMR.MetaTheorems.stateless_router_splice_topoB_invariant :
-  ∀ {nM nC : Nat} (clex : OGMR.CompiledLexicon nM nC) (m : Fin nM) (c : Fin nC)
-    (ps : List Rat) (b1 b2 : OGMR.Bandwidth Rat),
-    OGMR.topoInBandwidth clex (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2) ⟨0, ⋯⟩ =
-        OGMR.topoInBandwidth clex
-          (OGMR.MetaTheorems.directBridgeGraph m c ps (OGMR.bwMin b1 b2)) ⟨0, ⋯⟩ ∧
-      OGMR.topoOutBandwidth clex (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2)
-            ⟨2, ⋯⟩ =
-          OGMR.topoOutBandwidth clex
-            (OGMR.MetaTheorems.directBridgeGraph m c ps (OGMR.bwMin b1 b2)) ⟨1, ⋯⟩ ∧
-        OGMR.topoInBandwidth clex (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2)
-            ⟨0, ⋯⟩ =
-          OGMR.bwMin b1 b2
+  ∀ {nM nC : Nat} (clex : OGMR.CompiledLexicon nM nC),
+    (∀ {nCV : Nat} (slotMeasure : Fin nCV → Fin nM)
+        (isRouter isWorldOutSlot isEntrySlot : Fin nCV → Bool)
+        (edges : List (OGMR.CoreEdge nCV)) (u r v : Fin nCV) (e1 e2 : OGMR.CoreEdge nCV)
+        (k : Nat),
+        isRouter r = true →
+          isEntrySlot r = false →
+            slotMeasure u = slotMeasure r →
+              slotMeasure r = slotMeasure v →
+                e1.fromNode = u →
+                  e1.weight = 1 →
+                    e2.toNode = v →
+                      e2.weight = 1 →
+                        List.filter
+                              (fun ce =>
+                                decide (ce.fromNode = r ∧ 0 < ce.weight) &&
+                                  if isWorldOutSlot r = true then
+                                    decide (ce.exit = some OGMR.ExitKind.flow)
+                                  else true)
+                              edges =
+                            [e2] →
+                          List.filter (fun ce => decide (ce.toNode = r ∧ 0 < ce.weight))
+                                edges =
+                              [e1] →
+                            have downV :=
+                              if isRouter v = true then
+                                OGMR.coreDrainCap clex slotMeasure isRouter isWorldOutSlot
+                                  edges k v
+                              else OGMR.Bandwidth.infinite;
+                            OGMR.bwMin e1.bandwidth
+                                  (OGMR.coreDrainCap clex slotMeasure isRouter
+                                    isWorldOutSlot edges (k + 1) r) =
+                                OGMR.bwMin (OGMR.bwMin e1.bandwidth e2.bandwidth) downV ∧
+                              OGMR.bwMin e2.bandwidth
+                                  (OGMR.coreSupplyCap clex slotMeasure isRouter
+                                    isEntrySlot edges (k + 1) r) =
+                                OGMR.bwMin (OGMR.bwMin e1.bandwidth e2.bandwidth)
+                                  (OGMR.coreSupplyCap clex slotMeasure isRouter
+                                    isEntrySlot edges k u)) ∧
+      (∀ {nV : Nat} (g : OGMR.FlowGraph nM nC nV) (v : Fin nV) (c : Fin nC),
+          (g.nodes v).threshold > 0 →
+            (g.nodes v).conceptId = some c →
+              have cg := OGMR.lowerGraph clex g;
+              have vLif := ⟨↑v, ⋯⟩;
+              have vOut := ⟨nV + ↑v, ⋯⟩;
+              cg.nodes vLif =
+                  OGMR.CoreNode.lif (g.nodes v).measure (g.nodes v).threshold
+                    (g.nodes v).leak ∧
+                (∃ tb,
+                    cg.nodes vOut =
+                      OGMR.CoreNode.worldOut (g.nodes v).measure c
+                        (OGMR.clampParams (clex.lexicon.concepts c).params
+                          (g.nodes v).params)
+                        tb) ∧
+                  ∃ eid,
+                    List.filter (fun ce => decide (ce.toNode = vOut)) cg.edges =
+                      [{ edgeId := eid, fromNode := vLif, toNode := vOut }]) ∧
+        (∀ (m : Fin nM) (c : Fin nC) (ps : List Rat) (b1 b2 : OGMR.Bandwidth Rat),
+            OGMR.topoInBandwidth clex (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2)
+                  ⟨0, ⋯⟩ =
+                OGMR.topoInBandwidth clex
+                  (OGMR.MetaTheorems.directBridgeGraph m c ps (OGMR.bwMin b1 b2)) ⟨0, ⋯⟩ ∧
+              OGMR.topoOutBandwidth clex
+                    (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2) ⟨2, ⋯⟩ =
+                  OGMR.topoOutBandwidth clex
+                    (OGMR.MetaTheorems.directBridgeGraph m c ps (OGMR.bwMin b1 b2))
+                    ⟨1, ⋯⟩ ∧
+                OGMR.topoInBandwidth clex
+                    (OGMR.MetaTheorems.routerSplicedGraph m c ps b1 b2) ⟨0, ⋯⟩ =
+                  OGMR.bwMin b1 b2) ∧
+          ∀ (m : Fin nM) (c : Fin nC) (ps : List Rat) (theta gamma : Rat),
+            0 < theta →
+              ∀ (bIn : OGMR.Bandwidth Rat),
+                OGMR.topoInBandwidth clex
+                      (OGMR.MetaTheorems.m1eSugarGraph m c ps theta gamma bIn) ⟨0, ⋯⟩ =
+                    OGMR.topoInBandwidth clex
+                      (OGMR.MetaTheorems.m1eExplicitGraph m c ps theta gamma bIn) ⟨0, ⋯⟩ ∧
+                  OGMR.topoOutBandwidth clex
+                      (OGMR.MetaTheorems.m1eSugarGraph m c ps theta gamma bIn) ⟨1, ⋯⟩ =
+                    OGMR.topoOutBandwidth clex
+                      (OGMR.MetaTheorems.m1eExplicitGraph m c ps theta gamma bIn) ⟨2, ⋯⟩
 ```
 
 </details>
 
 ### Parallel-Edge Linear Superposition
 
-For any non-negative sub-Markovian weights $w_1, w_2 \ge 0$ with $w_1 + w_2 \le 1$, splitting
-flow across parallel internal edges $(w_1, w_2)$ produces the exact same total allocated measure
-$(w_1 + w_2) \cdot \Delta q$ and exact same remainder $(1 - (w_1 + w_2)) \cdot \Delta q$ as a single
-merged edge of weight $w_1 + w_2$ in both internal edge allocation and `FLOW` pre-splitting.
+Inside **any** outgoing edge list `pre ++ [e1, e2] ++ suf`, replacing two parallel non-negative
+edges `e1, e2` of weights $w_1, w_2 \ge 0$ by a single merged edge `eMerged` of weight $w_1 + w_2$
+preserves the total allocated measure, the exact remainder, the `FLOW` allocation sum, every
+sibling edge's allocated share in `pre` and `suf`, and satisfies exact linear superposition
+(`d1 + d2`) across both sub-Markovian ($\sum w \le 1$) and normalized ($\sum w > 1$) regimes.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.MetaTheorems.parallel_edge_superposition_equiv</code>)</summary>
 
 ```lean
 theorem OGMR.MetaTheorems.parallel_edge_superposition_equiv :
-  ∀ {nCV : Nat} (e1 e2 eMerged : OGMR.CoreEdge nCV) (w1 w2 dq : Rat),
+  ∀ {nCV : Nat} (pre suf : List (OGMR.CoreEdge nCV)) (e1 e2 eMerged : OGMR.CoreEdge nCV)
+    (w1 w2 dq : Rat),
     0 ≤ w1 →
       0 ≤ w2 →
-        w1 + w2 ≤ 1 →
-          e1.weight = w1 →
-            e2.weight = w2 →
-              eMerged.weight = w1 + w2 →
-                List.foldl (fun acc p => acc + p.snd) 0
-                      (OGMR.allocateEdges [e1, e2] dq).fst =
-                    List.foldl (fun acc p => acc + p.snd) 0
-                      (OGMR.allocateEdges [eMerged] dq).fst ∧
-                  (OGMR.allocateEdges [e1, e2] dq).snd =
-                      (OGMR.allocateEdges [eMerged] dq).snd ∧
-                    List.foldl (fun acc p => acc + p.snd) 0
-                        (OGMR.allocateFlow [e1, e2] dq) =
-                      List.foldl (fun acc p => acc + p.snd) 0
-                        (OGMR.allocateFlow [eMerged] dq)
+        e1.weight = w1 →
+          e2.weight = w2 →
+            eMerged.weight = w1 + w2 →
+              have es1 := pre ++ [e1, e2] ++ suf;
+              have es2 := pre ++ [eMerged] ++ suf;
+              List.foldl (fun acc p => acc + p.snd) 0 (OGMR.allocateEdges es1 dq).fst =
+                  List.foldl (fun acc p => acc + p.snd) 0
+                    (OGMR.allocateEdges es2 dq).fst ∧
+                (OGMR.allocateEdges es1 dq).snd = (OGMR.allocateEdges es2 dq).snd ∧
+                  List.foldl (fun acc p => acc + p.snd) 0 (OGMR.allocateFlow es1 dq) =
+                      List.foldl (fun acc p => acc + p.snd) 0 (OGMR.allocateFlow es2 dq) ∧
+                    ∃ preA sufA d1 d2,
+                      (OGMR.allocateEdges es1 dq).fst =
+                          preA ++ [(e1, d1), (e2, d2)] ++ sufA ∧
+                        (OGMR.allocateEdges es2 dq).fst =
+                          preA ++ [(eMerged, d1 + d2)] ++ sufA
 ```
 
 </details>
@@ -251,7 +359,7 @@ inductive OGMR.StreamKey : Type where
   | intEdge : Nat → OGMR.StreamKey
   | outFlow : Nat → OGMR.StreamKey
   | lifPulse : Nat → OGMR.StreamKey
-  | matchSlot : OGMR.StreamKey → Nat → OGMR.StreamKey
+  | matchSlot : Nat → OGMR.StreamKey → Nat → OGMR.StreamKey
 ```
 
 </details>
@@ -504,6 +612,41 @@ def OGMR.RunInv :
 
 </details>
 
+### End-to-End Engine Global Thermodynamic Lyapunov Bound
+
+End-to-End Global Thermodynamic Lyapunov Bound on the executable OGMR engine:
+For **every** compiled Lexicon `clex`, **every** lowered Core IR graph `cg`, **every** World $W$,
+**every** (even adversarial) Adapter `adp`, **every** `RunConfig`, and **every** finite multi-tick
+execution schedule (and therefore every prefix by reapplication), the Lexicon's strictly positive
+Bellman-Ford valuation $V : M \to \mathbb{Q}_{>0}$ enforces the universal global Lyapunov inequality
+at the resulting final state against the derived physical `held`:
+
+$$\sum_{m \in M} V(m)\,\Big(\text{absorbed}(m) + \text{held}(m) + \text{unhandled}(m)\Big) \;\le\; \sum_{m \in M} V(m)\,\text{inflow}(m)$$
+
+directly instantiating Tier 0's `OGMR.Theory.continuous_global_lyapunov_bound` on the executable runtime.
+
+<details>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.engine_runStepsCore_global_lyapunov_bound</code>)</summary>
+
+```lean
+theorem OGMR.engine_runStepsCore_global_lyapunov_bound :
+  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
+    {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig) (w0 : W)
+    (initLocus : Locus) (sourceTag runId : Nat)
+    (sched : List ((W → W) × List OGMR.ChannelHandle × Rat)),
+    have V := OGMR.bf clex.lexicon.converts nM;
+    have r :=
+      (OGMR.runStepsCore clex cg adp cfg
+          (OGMR.createRunCore cg w0 initLocus sourceTag runId) sched).run;
+    (∀ (m : Fin nM), 0 < V m) ∧
+      (OGMR.Theory.sumFin fun m =>
+          V m *
+            ((r.ledger m).absorbed + OGMR.physicalHeld cg r m + (r.ledger m).unhandled)) ≤
+        OGMR.Theory.sumFin fun m => V m * (r.ledger m).inflow
+```
+
+</details>
+
 ### Cascaded Multi-Stage Pipe Semigroup
 
 Cascading two finite-bandwidth Skorokhod pipes $Q_1(b_1) \to Q_2(b_2)$ under constant inflow $I$
@@ -541,23 +684,101 @@ theorem OGMR.MetaTheorems.two_stage_skorokhod_semigroup :
 During Stage 2, ready internal buffers (`IntBuf`) and open output channels (`OutCh`) advance in
 strict **condensation-DAG causal rank order**:
 
-$$\text{rank}(\text{OutCh}(u)) = 2\,r(u) \;<\; \text{rank}(\text{IntBuf}(u \to v)) = 2\,r(u) + 1 \;<\; \text{rank}(\text{OutCh}(v)) = 2\,r(v)$$
-
-across every inter-SCC edge $(u \to v)$. Upstream stages therefore refill downstream buffers before
-downstream stages slice within the same tick, achieving multi-tick time-step invariance while
-preserving double-buffering across strongly connected feedback cycles.
+1. **Strict inter-SCC rank increase**: across every positive-weight inter-SCC edge $(u \to v)$
+   of any `CoreGraph` (`coreReach cg v u = false`), `coreTopoRank` strictly increases ($r(u) < r(v)$),
+   so
+   $$\text{rank}(\text{OutCh}(u)) = 2\,r(u) \;<\; \text{rank}(\text{IntBuf}(u \to v)) = 2\,r(u) + 1 \;<\; \text{rank}(\text{OutCh}(v)) = 2\,r(v)$$
+   and every downstream edge from $v$ strictly follows $\text{IntBuf}(u \to v)$;
+2. **Global minimum-key executable selection**: whenever `pickNextStage2Item` returns `some chosen`,
+   `chosen` belongs to `stage2Candidates` and no other ready candidate has a strictly smaller
+   `(rank, priority)` key, so ready upstream items strictly precede ready downstream items.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.MetaTheorems.stage2_causal_rank_strict_order</code>)</summary>
 
 ```lean
 theorem OGMR.MetaTheorems.stage2_causal_rank_strict_order :
-  ∀ {nM nC nCV : Nat} (cg : OGMR.CoreGraph nM nC nCV) (ce1 ce2 : OGMR.CoreEdge nCV),
-    OGMR.coreTopoRank cg ce1.fromNode < OGMR.coreTopoRank cg ce1.toNode →
-      ce2.fromNode = ce1.toNode →
-        OGMR.coreNodeStage2Rank cg ce1.fromNode < OGMR.coreEdgeStage2Rank cg ce1 ∧
-          OGMR.coreEdgeStage2Rank cg ce1 < OGMR.coreNodeStage2Rank cg ce1.toNode ∧
-            OGMR.coreEdgeStage2Rank cg ce1 < OGMR.coreEdgeStage2Rank cg ce2
+  ∀ {nM nC nCV : Nat} (cg : OGMR.CoreGraph nM nC nCV),
+    (∀ (ce1 ce2 : OGMR.CoreEdge nCV),
+        ce1 ∈ cg.edges →
+          0 < ce1.weight →
+            OGMR.coreReach cg ce1.toNode ce1.fromNode = false →
+              ce2.fromNode = ce1.toNode →
+                OGMR.coreTopoRank cg ce1.fromNode < OGMR.coreTopoRank cg ce1.toNode ∧
+                  OGMR.coreNodeStage2Rank cg ce1.fromNode <
+                      OGMR.coreEdgeStage2Rank cg ce1 ∧
+                    OGMR.coreEdgeStage2Rank cg ce1 <
+                        OGMR.coreNodeStage2Rank cg ce1.toNode ∧
+                      OGMR.coreEdgeStage2Rank cg ce1 < OGMR.coreEdgeStage2Rank cg ce2) ∧
+      ∀ {Locus : Type} (r : OGMR.RunState nM nC nCV Locus) (steppedEdges : List Nat)
+        (chosen : OGMR.Stage2Choice),
+        OGMR.pickNextStage2Item cg r steppedEdges = some chosen →
+          ∃ kChosen,
+            (kChosen, chosen) ∈ OGMR.MetaTheorems.stage2Candidates cg r steppedEdges ∧
+              ∀ (kOther : Nat × Nat) (other : OGMR.Stage2Choice),
+                (kOther, other) ∈ OGMR.MetaTheorems.stage2Candidates cg r steppedEdges →
+                  OGMR.stage2KeyLt kOther kChosen = false
+```
+
+</details>
+
+### Intra-Step LIF Crossing Precision and Bracketing
+
+Precision, interval bounds, and bracketing contract for `bisectLifCrossing` (`StepMode.exactSubstep`):
+1. **Universal interval safety**: For **every** `decay, availDecay, theta, gamma, a0, amt, dTau`,
+   the computed crossing time satisfies $0 \le \tau_0 \le \max(0, \Delta\tau)$;
+2. **Exact rational crossing for zero leak ($\gamma \le 0$)**: Whenever $\Delta\tau > 0$,
+   $\text{amt} > 0$, $\gamma \le 0$, and $a_0 \le \Theta \le a_0 + \text{amt}$, $\tau_0$ solves
+   the exact linear crossing equation $a_0 + \text{amt} \cdot (\tau_0 / \Delta\tau) = \Theta$;
+3. **32-step rational bisection evaluator bracket for leaky nodes ($\gamma > 0$)**: For **every**
+   `DecayModel` evaluator (`bisectLifEval`), whenever $\Delta\tau > 0$, $\text{amt} > 0$,
+   $\gamma > 0$, and $\text{evalAt}(0) < \Theta \le \text{evalAt}(\Delta\tau)$, $\tau_0$ is the
+   upper endpoint of a valid evaluator endpoint bracket $[\text{lo}, \tau_0] \subseteq [0, \Delta\tau]$
+   of exact width $\tau_0 - \text{lo} = \Delta\tau / 2^{32}$ with
+   $\text{evalAt}(\text{lo}) < \Theta \le \text{evalAt}(\tau_0)$ (a discrete `DecayModel` endpoint
+   bracket rather than a continuous first-crossing or analytical $e^{-\gamma t}$ exactness claim).
+
+<details>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.bisectLifCrossing_bounds_and_zero_leak_exact</code>)</summary>
+
+```lean
+theorem OGMR.bisectLifCrossing_bounds_and_zero_leak_exact :
+  ∀ (decay : OGMR.DecayModel) (availDecay theta gamma a0 amt dTau : Rat),
+    (0 ≤ OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt dTau ∧
+        OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt dTau ≤
+          OGMR.clampNonneg dTau) ∧
+      (0 < dTau →
+          0 < amt →
+            gamma ≤ 0 →
+              a0 ≤ theta →
+                theta ≤ a0 + amt →
+                  a0 +
+                      amt *
+                        (OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt dTau /
+                          dTau) =
+                    theta) ∧
+        (0 < dTau →
+          0 < amt →
+            0 < gamma →
+              OGMR.bisectLifEval decay availDecay gamma a0 amt dTau 0 < theta →
+                theta ≤ OGMR.bisectLifEval decay availDecay gamma a0 amt dTau dTau →
+                  ∃ lo,
+                    0 ≤ lo ∧
+                      lo ≤
+                          OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt
+                            dTau ∧
+                        OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt dTau ≤
+                            dTau ∧
+                          OGMR.bisectLifCrossing decay availDecay theta gamma a0 amt
+                                  dTau -
+                                lo =
+                              dTau / 2 ^ 32 ∧
+                            OGMR.bisectLifEval decay availDecay gamma a0 amt dTau lo <
+                                theta ∧
+                              theta ≤
+                                OGMR.bisectLifEval decay availDecay gamma a0 amt dTau
+                                  (OGMR.bisectLifCrossing decay availDecay theta gamma a0
+                                    amt dTau))
 ```
 
 </details>
@@ -619,32 +840,67 @@ theorem OGMR.engine_cancelRun_all_closed :
 
 Two immediate-close boundary rules prevent unnecessary callbacks and zombie liveness stalls:
 
-1. **Immediate Close on `OUT(concept)` Open**: If the Adapter closes a channel inside `openChannel`
-   (e.g., an invalid target or full resistance), Core skips `stepChannel` completely (zero `FLOW`,
-   zero absorption), routes the arriving measure $Q$ directly through `REST` (or terminal dissipation
-   if unconnected), and immediately invokes `closeChannel(BY_WORLD)`.
-2. **Immediate Closure of Zero-Bandwidth `IN` Entries**: If `openChannel` returns effective bandwidth
-   $B_{\text{eff}} = 0$ (including clamped negative or `NaN` returns) for an automatic `IN` entry,
-   Core immediately closes that `IN` channel with `BY_WORLD` so a zero-capacity source never leaves
-   the Run stranded in `ACTIVE` forever. (Returning $B_{\text{eff}} = +\infty$ without closing keeps
-   an entry stream open as a continuous supply.)
+1. **Immediate Close on `OUT(concept)` Open**: If the Adapter closes a fresh `OUT(concept)` channel
+   inside `openChannel`, Core marks the channel closed (`closed = true`, `q = 0`, `steppedThisTick = true`,
+   `streamKey = none`), leaves `(ledger m).absorbed` unchanged, and strictly skips Stage-2 `stepChannel`
+   (`pickNextStage2Item ≠ some (.outCh cid)` and `vrSettleOutChAt` is a strict no-op).
+2. **Immediate Closure of Zero-Bandwidth `IN` Entries**: Every individual automatic `IN` entry receiving
+   effective bandwidth $B_{\text{eff}} = 0$ (including clamped negative returns) is immediately closed
+   (`closed = true`); if every automatic `IN` entry has $B_{\text{eff}} = 0$, the first `stepRunCore`
+   tick immediately terminates cleanly in `FINISHED` with `AllBoundaryClosed` and zero ledger activity.
 
 <details>
-<summary>Formal Lean 4 Declaration (theorem <code>OGMR.engine_openClose_skips_concept_step</code>)</summary>
+<summary>Formal Lean 4 Declaration (theorem <code>OGMR.engine_immediateClose_and_zeroBwIn_sound</code>)</summary>
 
 ```lean
-theorem OGMR.engine_openClose_skips_concept_step :
-  ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : OGMR.Adapter nM nC W Locus) (vr : OGMR.VerifiedRun cg W Locus)
-    (htok : ∃ t ts, vr.run.pendingTokens = t :: ts) (conceptId : Fin nC)
-    (params : List Rat) (topoB : OGMR.Bandwidth Rat) (tickDt : Rat),
-    have res := OGMR.vrFeedHeadToOutCh adp vr htok conceptId params topoB tickDt;
-    have resNoStep :=
-      OGMR.vrFeedHeadToOutCh (OGMR.adapterNoConceptStep adp) vr htok conceptId params
-        topoB tickDt;
-    res.world = resNoStep.world ∧
-      res.run = resNoStep.run ∧
-        ∀ (m : Fin nM), (res.run.ledger m).absorbed = (vr.run.ledger m).absorbed
+theorem OGMR.engine_immediateClose_and_zeroBwIn_sound :
+  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
+    {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig),
+    (∀ (vr : OGMR.VerifiedRun cg W Locus) (t : OGMR.Token nM nCV Locus)
+        (ts : List (OGMR.Token nM nCV Locus)) (htok : vr.run.pendingTokens = t :: ts)
+        (conceptId : Fin nC) (params : List Rat) (topoB : OGMR.Bandwidth Rat)
+        (tickDt : Rat),
+        OGMR.refillOutCh adp vr.world t tickDt vr.run.outChannels = none →
+          (have cid := vr.run.nextChannelId;
+            have pLoc :=
+              OGMR.resolvePoolLocus adp vr.world t.locus none (OGMR.tokenWeightedLoci t);
+            have openInfo :=
+              { channel := OGMR.mkCh vr.run.runId cid,
+                direction := OGMR.ChannelDirection.out, measureId := t.measureId,
+                conceptId := some conceptId, params := params, topologyBandwidth := topoB,
+                locus := pLoc.snd, sourceTag := vr.run.sourceTag };
+            (adp.openChannel pLoc.fst openInfo).snd.shouldClose = true) →
+            have res := OGMR.vrFeedHeadToOutCh adp vr ⋯ conceptId params topoB tickDt;
+            have cid := vr.run.nextChannelId;
+            (∃ closedCh,
+                closedCh ∈ res.run.outChannels ∧
+                  closedCh.channelId = cid ∧
+                    closedCh.closed = true ∧
+                      closedCh.q = 0 ∧
+                        closedCh.steppedThisTick = true ∧ closedCh.streamKey = none) ∧
+              (∀ (se : List Nat),
+                  OGMR.pickNextStage2Item cg res.run se ≠
+                    some (OGMR.Stage2Choice.outCh cid)) ∧
+                (∀ (dTau : Rat) (fc wz : Bool) (crd : Rat),
+                    OGMR.vrSettleOutChAt adp res cid dTau fc wz crd = res) ∧
+                  ∀ (m : Fin nM),
+                    (res.run.ledger m).absorbed = (vr.run.ledger m).absorbed) ∧
+      (∀ (vr : OGMR.VerifiedRun cg W Locus),
+          vr.run.inEntriesOpened = false →
+            ∀ (c : OGMR.InChState nM nCV Locus),
+              c ∈ (OGMR.vrEnsureInEntriesOpened adp vr).run.inChannels →
+                c.effB = OGMR.Bandwidth.finite 0 → c.closed = true) ∧
+        ∀ (w0 : W) (initLocus : Locus) (sourceTag runId : Nat) (dTau : Rat),
+          (∀ (w : W) (info : OGMR.ChannelOpenInfo nM nC Locus),
+              info.direction = OGMR.ChannelDirection.inp →
+                OGMR.clampBandwidth (adp.openChannel w info).snd.effectiveB =
+                  OGMR.Bandwidth.finite 0) →
+            have res :=
+              OGMR.stepRunCore clex cg adp cfg
+                (OGMR.createRunCore cg w0 initLocus sourceTag runId) dTau;
+            res.run.status = OGMR.RunStatus.finished ∧
+              OGMR.AllBoundaryClosed res.run ∧
+                ∀ (m : Fin nM), res.run.ledger m = OGMR.zeroLedger
 ```
 
 </details>
@@ -653,9 +909,12 @@ theorem OGMR.engine_openClose_skips_concept_step :
 
 Continuous unhandled dissipation (such as LIF decay leakage, continuous conversion loss, or
 unconnected continuous `MATCH`/`REST` spill) shares a persistent terminal `OUT(NONE)` channel keyed
-by stream origin. All chunks arriving at the same persistent sink within a tick coalesce via
-`mergeLoci` and flush in **at most one `stepChannel` invocation per channel per tick** at the end
-of Stage 2, leaving zero un-flushed backlog and never allowing the Adapter to refuse delivery.
+by stream origin. At the end of Stage 2, `vrFlushPersistentUnhandled` steps each distinct open
+positive-pending persistent channel **at most once per tick**
+(`(flushedUnhandledChannels vr.run).Nodup`). Under `UnhandledNonneg vr.run` — which holds initially
+on `createRunCore` and is inductively preserved across ticks by `stepRunCore` —
+`vrFlushPersistentUnhandled` preserves `UnhandledNonneg` and drains every open persistent channel
+to **exact zero** (`u.pendingAmt = 0`), regardless of the Adapter's `stepChannel` reply.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.MetaTheorems.persistent_unhandled_at_most_one_step_per_tick</code>)</summary>
@@ -665,34 +924,109 @@ theorem OGMR.MetaTheorems.persistent_unhandled_at_most_one_step_per_tick :
   ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
     (adp : OGMR.Adapter nM nC W Locus) (vr : OGMR.VerifiedRun cg W Locus),
     (OGMR.MetaTheorems.flushedUnhandledChannels vr.run).Nodup ∧
-      ∀ (u : OGMR.UnhandledChState nM Locus),
-        u ∈ (OGMR.vrFlushPersistentUnhandled adp vr).run.unhandledChs →
-          (!u.closed) = true → u.pendingAmt ≤ 0
+      (∀ (w0 : W) (initLocus : Locus) (tag runId : Nat),
+          OGMR.UnhandledNonneg (OGMR.createRunCore cg w0 initLocus tag runId).run) ∧
+        (OGMR.UnhandledNonneg vr.run →
+            OGMR.UnhandledNonneg (OGMR.vrFlushPersistentUnhandled adp vr).run ∧
+              ∀ (u : OGMR.UnhandledChState nM Locus),
+                u ∈ (OGMR.vrFlushPersistentUnhandled adp vr).run.unhandledChs →
+                  (!u.closed) = true → u.pendingAmt = 0) ∧
+          ∀ (clex : OGMR.CompiledLexicon nM nC) (cfg : OGMR.RunConfig) (dTau : Rat),
+            OGMR.UnhandledNonneg vr.run →
+              OGMR.UnhandledNonneg (OGMR.stepRunCore clex cg adp cfg vr dTau).run
 ```
 
 </details>
 
 ### Multi-Measure Unit-Rescaling Homogeneity and Scale-Invariant Dust Termination
 
-Every Core numerical operator is positively 1-homogeneous with respect to arbitrary unit
-rescaling $m \mapsto \lambda m$ ($\lambda > 0$): `sliceQty`, `channelStep`, `allocateEdges`, and
-`allocateFlow` all scale linearly by $\lambda$. Furthermore, dust termination thresholds are
-purely dimensionless relative ratios (`quantumEpsilon` $\varepsilon \ge 0$):
+Under any uniform positive rational unit-rescaling factor $\lambda > 0$ ($m \mapsto \lambda m$),
+Core's relative dust threshold, allocation/boundary operators (`allocateEdges`, `allocateFlow`,
+`channelStep`), canonical rescaled adapter bridge (`scaleAdapter_pair`), and executable runtime
+operations (`cancelRunCore`, `stepRunCore`, and multi-tick `runStepsCore`) are positively
+1-homogeneous:
 
-- **Contractive zero-latency cycles**: flush when $\text{amount} < \varepsilon \cdot \text{refScale}$;
-- **Sub-threshold LIF decay tail** (when no upstream source can reach node $v$): flush when
-  $\text{rem} < \varepsilon \cdot \Theta_v$.
-
-Because both sides scale linearly by $\lambda$, dust termination is strictly invariant under unit
-rescaling across arbitrarily disparate physical scales (e.g., Joules vs micro-Joules).
+1. **Scale-invariant relative dust termination**: dimensionless `quantumEpsilon` thresholds
+   ($\text{amount} < \varepsilon \cdot \text{refScale}$ for zero-latency cycles and
+   $\text{rem} < \varepsilon \cdot \Theta_v$ for sub-threshold LIF decay tails) are strictly
+   invariant under multiplying both sides by $\lambda > 0$;
+2. **Core allocation and boundary operator 1-homogeneity**: `allocateEdges`, `allocateFlow`, and
+   `channelStep` scale linearly by $\lambda$;
+3. **Universal unit-rescaled adapter bridge**: any `ScaleInvariantMergeLoci` adapter forms a
+   valid `AdapterScalePair` with its canonical rescaled counterpart `scaleAdapter λ adp`;
+4. **Full-engine commutation (`cancelRunCore`, `stepRunCore`, `runStepsCore`)**: for any compiled
+   lexicon, `CoreGraph`, `RunConfig` (both `FIXED` and `EXACT_SUBSTEP`), `AdapterScalePair adp1 adp2 λ`,
+   equal initial worlds (`vr2.world = vr1.world`), $\lambda$-scaled initial run state
+   (`vr2.run = scaleRunState λ vr1.run`), and any common duration $\Delta\tau$ or multi-tick
+   schedule of `(worldUpdate, wakeList, dTau)`, executing `cancelRunCore`, `stepRunCore`, and
+   `runStepsCore` on `scaleCoreGraph λ cg` yields the **identically equal** final `World` and
+   **identically equal** $\lambda$-rescaled `RunState`.
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant</code>)</summary>
 
 ```lean
 theorem OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant :
-  ∀ (lam a refScale qEps : Rat),
-    0 < lam → (lam * a < qEps * (lam * refScale) ↔ a < qEps * refScale)
+  ∀ (lam : Rat),
+    0 < lam →
+      (∀ (a refScale qEps : Rat),
+          lam * a < qEps * (lam * refScale) ↔ a < qEps * refScale) ∧
+        (∀ {nCV : Nat} (es : List (OGMR.CoreEdge nCV)) (amt : Rat),
+            (OGMR.allocateEdges es (lam * amt)).fst =
+                List.map (fun p => (p.fst, lam * p.snd)) (OGMR.allocateEdges es amt).fst ∧
+              (OGMR.allocateEdges es (lam * amt)).snd =
+                  lam * (OGMR.allocateEdges es amt).snd ∧
+                OGMR.allocateFlow es (lam * amt) =
+                  List.map (fun p => (p.fst, lam * p.snd)) (OGMR.allocateFlow es amt)) ∧
+          (∀ (Q dt w_flow consumed : Rat) (gains : List Rat) (B : OGMR.Bandwidth Rat)
+              (closing : Bool),
+              have out := OGMR.channelStep Q dt w_flow consumed gains B closing;
+              have outS :=
+                OGMR.channelStep (lam * Q) dt w_flow (lam * consumed) gains
+                  (OGMR.Bandwidth.scale lam B) closing;
+              outS.dq = lam * out.dq ∧
+                outS.q_after = lam * out.q_after ∧
+                  outS.mu_flow = lam * out.mu_flow ∧
+                    outS.budget = lam * out.budget ∧
+                      outS.r_slice = lam * out.r_slice ∧
+                        outS.mu_matches = List.map (fun x => lam * x) out.mu_matches ∧
+                          outS.mu_rest = lam * out.mu_rest ∧
+                            outS.q_next = lam * out.q_next) ∧
+            (∀ {nM nC : Nat} {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus),
+                OGMR.ScaleInvariantMergeLoci adp →
+                  OGMR.AdapterScalePair adp (OGMR.scaleAdapter lam adp) lam) ∧
+              ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC)
+                (cg : OGMR.CoreGraph nM nC nCV) {W Locus : Type}
+                (adp1 adp2 : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig),
+                OGMR.AdapterScalePair adp1 adp2 lam →
+                  ∀ (vr1 : OGMR.VerifiedRun cg W Locus)
+                    (vr2 : OGMR.VerifiedRun (OGMR.scaleCoreGraph lam cg) W Locus),
+                    vr2.world = vr1.world →
+                      vr2.run = OGMR.scaleRunState lam vr1.run →
+                        ((OGMR.cancelRunCore (OGMR.scaleCoreGraph lam cg) adp2
+                                  vr2).world =
+                              (OGMR.cancelRunCore cg adp1 vr1).world ∧
+                            (OGMR.cancelRunCore (OGMR.scaleCoreGraph lam cg) adp2
+                                  vr2).run =
+                              OGMR.scaleRunState lam
+                                (OGMR.cancelRunCore cg adp1 vr1).run) ∧
+                          (∀ (dTau : Rat),
+                              (OGMR.stepRunCore clex (OGMR.scaleCoreGraph lam cg) adp2 cfg
+                                      vr2 dTau).world =
+                                  (OGMR.stepRunCore clex cg adp1 cfg vr1 dTau).world ∧
+                                (OGMR.stepRunCore clex (OGMR.scaleCoreGraph lam cg) adp2
+                                      cfg vr2 dTau).run =
+                                  OGMR.scaleRunState lam
+                                    (OGMR.stepRunCore clex cg adp1 cfg vr1 dTau).run) ∧
+                            ∀ (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
+                              (OGMR.runStepsCore clex (OGMR.scaleCoreGraph lam cg) adp2
+                                      cfg vr2 schedule).world =
+                                  (OGMR.runStepsCore clex cg adp1 cfg vr1
+                                      schedule).world ∧
+                                (OGMR.runStepsCore clex (OGMR.scaleCoreGraph lam cg) adp2
+                                      cfg vr2 schedule).run =
+                                  OGMR.scaleRunState lam
+                                    (OGMR.runStepsCore clex cg adp1 cfg vr1 schedule).run
 ```
 
 </details>
@@ -711,7 +1045,7 @@ Seven machine-verified end-to-end scenarios illustrate idiomatic world modeling 
 | **Ballistic Carrier, Pierce & Detonation** | Finite-bandwidth flight channel (`FLOW` aura, `MATCH` pierce, `REST` detonation / self-loop) | Exact $100$-unit conservation across bare flight, multi-target pierce, max-range, and partial threshold detonation. |
 | **Dormant Escrow & Payload-Free Wake** | Shared LIF pool ($\Theta = 100$) → dormant $B_{\text{eff}} = 0$ action woken by 1-bit `Wake` | Zero idle polling ticks; exact settlement (`100`), proportional refund `(60, 40)`, and underfunded dead-state flush (`60`). |
 | **Charge-and-Beam LIF Laser** | `.lif` ($\Theta = 30, \gamma = 0.1$) → `IntBuf(B = 10)` → `OUT` (`FIXED` vs `EXACT_SUBSTEP`) | Derived `topologyBandwidth = 10`; keep-alive after `IN` close; single persistent laser channel (`opens = 1`). |
-| **Contractive Feedback Echo Loop** | Action `REST` → finite pipe → LIF ($\Theta = 5$) contractive cycle | Deterministic echo train `[50, 5, 5, ..., 5]` (`absorbed = 95`), automatic Stage-3 dead-state flush (`unhandled = 5`, `held = 0`). |
+| **Contractive Feedback Echo Loop** | Router splitter `N_A` ($w = 1/2$ to `N_Pulse`, $w = 1/2, B = 20$ to LIF `N_B` ($\Theta = 10, \gamma = 0$) feeding back to `N_A`) | Deterministic echo train `[50, 5, 5, ..., 5]` (`absorbed = 95`), automatic Stage-3 dead-state flush (`unhandled = 5`, `held = 0`). |
 | **Reversible Upkeep Shield & Rollback** | Continuous upkeep (`10/s`) + `REST` recoil on shatter vs `Cancel` rollback | Natural `DEPLETED` (`recoil = 0`), `Wake` shatter (`recoil = 30`), and `Cancel` clean rollback (`recoil = 0`, zero step/cascade). |
 | **Dual-Stream Coincidence Gate** | Two sources (`spirit` + `lifespan`) → shared leaky LIF ($\Theta = 90, \gamma = 0.5$) | Single-source steady state $I/\gamma < \Theta$ prevents spam (`0`); staggered window $\Delta t = 0.5$ fires (`90`), $\Delta t = 5$ leaks (`0`). |
 
@@ -865,15 +1199,17 @@ theorem OGMR.Examples.Ex4.ex4_charge_laser_keepalive_verified :
 
 ### Scenario 5: Contractive Feedback Echo Loop and Dead-State Flush
 
-**Topology & Mechanics**: A contractive feedback loop routes an action node's `REST` exit back
-through an internal finite-bandwidth pipe into a thresholded accumulator ($\Theta = 5$), creating a
-train of decaying echoes from an initial `100` mana pulse.
+**Topology & Mechanics**: An auto-`IN` router (`N_In`) feeds a contractive feedback splitter
+(`N_A`), which splits half its measure (`w = 1/2, B = +∞`) to a pulse action node (`N_Pulse`,
+`concept = pulse`) and half (`w = 1/2, B = 20`) through a finite-bandwidth pipe into a zero-leak
+LIF accumulator (`N_B`, $\Theta = 10, \gamma = 0$) that feeds back (`w = 1, B = +∞`) to `N_A`,
+producing a decaying train of echoes from an initial `100` mana pulse.
 
 **Verified Properties**:
 - Emits deterministic pulses `[50, 5, 5, 5, 5, 5, 5, 5, 5, 5]` (`absorbed = 95`);
-- Once the remaining sub-threshold energy (`5` units, below $\Theta$ after final pulse) can no longer
-  fire and no upstream source remains live, Stage 3 flushes the dead-state remainder (`unhandled = 5`,
-  `held = 0`) and terminates cleanly (`status = FINISHED`).
+- Once the remaining sub-threshold energy (`5` units, below $\Theta = 10$ after the final firing)
+  can no longer fire and no upstream source remains live, Stage 3 flushes the dead-state remainder
+  (`unhandled = 5`, `held = 0`) and terminates cleanly (`status = FINISHED`).
 
 <details>
 <summary>Formal Lean 4 Declaration (theorem <code>OGMR.Examples.Ex5.ex5_echo_feedback_verified</code>)</summary>

@@ -9,43 +9,40 @@ import OGMR.Runtime.Engine
 import OGMR.Spec.Attr
 
 /-!
-  # OGMR.MetaTheorems — Universal Layer-1 & Layer-2 Architectural Meta-Theorems (M1–M4, v0.9.0)
+  # OGMR.MetaTheorems — Universal Layer-1 & Layer-2 Architectural Meta-Theorems (v0.9.0)
 
   Machine-checked universal (`∀`) meta-theorems actively enforcing OGMR's architectural laws
   at Lean 4 compile time with ZERO `sorry` and ZERO custom axioms:
 
-  - **M1 (Graph-Adapter Orthogonality, Order-B Equivariance & IR Equivalences)**:
-    - `meta_M1a_orderB_autoIn_iso_equivariant`: Graph isomorphism equivariance of Order-B auto-`IN` opening order.
-    - `meta_M1a_orderB_inEntries_measures_iso_invariant`: Measure sequence opened on Tick 1 is strictly iso-invariant.
-    - `meta_M1b_composition_flattening_transparent`: `compileComposition` of a 1-instance `Pattern` equals direct `BuildGraph`.
-    - `meta_M1b_composition_runtime_equiv`: Identical runtime `(world, run)` trajectories for ALL `World`s, `Adapter`s, and schedules.
-    - `meta_M1c_stateless_router_splice_topoB_invariant`: Universal `∀ b1 b2`, splicing a stateless `.router` preserves BOTH
-      `topoInBandwidth` and `topoOutBandwidth` identically (`bwMin b1 b2`).
-    - `meta_M1d_parallel_edge_superposition_equiv`: Universal `∀ w1 w2 dq`, parallel edges `(w1, ∞) + (w2, ∞)` allocate the
-      exact same total flow & remainder as merged edge `(w1 + w2, ∞)` in both `allocateEdges` and `allocateFlow`.
-    - `meta_M1e_lif_worldOut_sugar_exact_equiv`: Universal `∀ theta > 0, gamma, bIn`, 1-node `Node(Θ>0, c)` sugar and
-      2-node explicit `Lif(Θ>0) →(B=∞) WorldOut(c)` produce IDENTICAL `topoInBandwidth` and `topoOutBandwidth`.
+  - **Canonical Entry Ordering & Structural IR Equivalences**:
+    - `autoIn_canonical_order_iso_equivariant`: Graph isomorphism equivariance of canonical
+      auto-`IN` opening order and Tick-1 opened entry measure sequence.
+    - `stateless_router_splice_topoB_invariant`: Arbitrary-graph stateless router contraction
+      (`coreDrainCap` / `coreSupplyCap`), arbitrary-graph combined LIF+WorldOut surface lowering,
+      and end-to-end `topoInBandwidth` / `topoOutBandwidth` invariance.
+    - `parallel_edge_superposition_equiv`: Arbitrary-edge-list parallel-edge linear superposition
+      for both `allocateEdges` and `allocateFlow`.
 
-  - **M2 (Multi-Stage Continuous DAG Semigroup & Causal Rank Ordering)**:
-    - `meta_M2a_two_stage_skorokhod_semigroup`: Universal `∀ Q1 Q2 I b1 b2 dt1 dt2 ≥ 0` exact 2-stage Skorokhod
-      Refill-Then-Slice tropical semigroup invariance (`step(dt1 + dt2) = step(dt2) ∘ step(dt1)`).
-    - `meta_M2b_stage2_causal_rank_strict_order`: Strict causal ordering `OutCh(u) < IntBuf(u→v) < OutCh(v) < IntBuf(v→w)`
-      across every inter-SCC edge on condensation-DAG ranks.
+  - **Multi-Stage Continuous Pipe Semigroup & Stage-2 Causal Wave**:
+    - `two_stage_skorokhod_semigroup`: Exact 2-stage Skorokhod Refill-Then-Slice semigroup
+      invariance (`step(dt1 + dt2) = step(dt2) ∘ step(dt1)`).
+    - `stage2_causal_rank_strict_order`: Strict inter-SCC condensation-DAG rank ordering
+      derived from `coreTopoRank_strict_lt_of_interScc_edge`, plus global minimum-key selection
+      on executable `pickNextStage2Item`.
 
-  - **M3 (Multi-Measure Unit-Rescaling Homogeneity `m ↦ λ · m`)**:
-    - `meta_M3a_channelStep_homogeneous`: Universal `∀ λ > 0` positive 1-homogeneity of `sliceQty` and `channelStep`.
-    - `meta_M3b_allocate_homogeneous`: Universal `∀ λ > 0` positive 1-homogeneity of `allocateEdges` and `allocateFlow`.
-    - `meta_M3c_relative_quantumEpsilon_scale_invariant`: Exact scale invariance of relative dust thresholds
-      (`λ * a < qEps * (λ * s) ↔ a < qEps * s`).
-    - `meta_M3d_maxWeightLocus_and_unbound_scale_invariant`: `maxWeightLocus` scale invariance + constructive
-      non-vacuity witness for Layer-2 `DimensionallySoundUnbound` (A4).
+  - **Full-Engine Unit-Rescaling Homogeneity (`m ↦ λ · m`, `λ > 0`)**:
+    - `relative_quantumEpsilon_scale_invariant`: Bundles scale-invariant relative dust thresholds,
+      1-homogeneity of `allocateEdges` / `allocateFlow` / `channelStep`, the universal
+      `scaleAdapter` bridge (`AdapterScalePair`), and full-engine single-tick & multi-tick
+      homogeneity (`engine_stepRunCore_scale_homogeneous` & `engine_runStepsCore_scale_homogeneous`).
+    - `dimensionlessUnboundAdapter` & `maxWeightLocus_and_unbound_scale_invariant`: Constructive
+      witness for `ScaleInvariantMergeLoci` and `DimensionallySoundUnbound`.
 
-  - **M4 (Zero-Zombie Liveness, Open-Close Skip, Single-Step Persistent `OUT(NONE)` & Non-Vacuity)**:
-    - `meta_M4a_inZeroBandwidth_immediate_close`: `IN(B_eff = 0)` closes immediately with `.byWorld` (`5a`).
-    - `meta_M4b_openClose_skips_concept_step`: `ogmrOpenContextClose` skips `stepChannel` with 0 absorption (`B5`).
-    - `meta_M4c_persistent_unhandled_at_most_one_step_per_tick`: Every persistent `OUT(NONE)` channel steps at most
-      ONCE per tick in `vrFlushPersistentUnhandled`, with `Nodup` stepped channel IDs and zero remaining `pendingAmt` (`B7`).
-    - `meta_M4d_non_vacuity_witnesses`: Joint constructive satisfiability witnesses for static + dynamic + Layer-2 contracts.
+  - **Persistent Terminal Dissipation & Joint Contract Satisfiability**:
+    - `persistent_unhandled_at_most_one_step_per_tick`: `Nodup` per-tick flush channel IDs,
+      exact zero post-flush `pendingAmt = 0`, and `stepRunCore` preservation of `UnhandledNonneg`.
+    - `contract_joint_satisfiability_witnesses`: Joint constructive satisfiability witness for
+      static Lexicon/Graph validity, dynamic `RunInv`/`ChannelIdInv`, and Adapter laws.
 -/
 
 namespace OGMR.MetaTheorems
@@ -115,34 +112,61 @@ theorem bwAdd_zero_left (x : Bandwidth Rat) : bwAdd (.finite 0) x = x := by
     ========================================================================== -/
 
 /-- Every concept-less node with total internal in-degree $0$ automatically becomes an entry `IN`
-channel when compiling a runnable graph. To ensure deterministic, authoring-order-independent
-opening on Tick 1, Core sorts all automatic `IN` entries by a canonical topological signature
-derived strictly from graph structure, measures, concepts, weights, and bandwidths. Under any graph
-isomorphism $\pi : G_1 \cong G_2$ with distinct entry signatures, the opened entry sequence is
-strictly equivariant ($\text{entries}(G_2) = \pi(\text{entries}(G_1))$) and opens the exact same
-sequence of entry measures. -/
+channel when compiling a runnable graph. Core sorts all automatic `IN` entries by a canonical
+topological signature derived strictly from graph structure, measures, concepts, weights, and
+bandwidths (entries with identical signatures retain stable insertion order). Under any graph
+isomorphism $\pi : G_1 \cong G_2$ whose automatic `IN` entries have **distinct** topological
+signatures (`((autoInNodes g1).map (topoSig clex g1 nV)).Nodup`):
+
+1. `canonicalAutoInNodes` is strictly $\pi$-equivariant (`canonicalAutoInNodes clex g2 = (canonicalAutoInNodes clex g1).map π`);
+2. The lowered `(lowerGraph clex g).inEntries` lists carry the **identically equal** sequence of
+   entry measures;
+3. On any fresh active Run created via `createRunCore` (`inEntriesOpened = false`), Stage 0
+   (`vrEnsureInEntriesOpened`) opens `inChannels` in exact `inEntries` order, producing the
+   identically equal opened measure sequence for `g1` and `g2`. -/
 @[ogmr_spec runtimeCoreIR 30 "Automatic Entry Deduction and Canonical Opening Order"]
 theorem autoIn_canonical_order_iso_equivariant {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g1 g2 : FlowGraph nM nC nV) (π : Fin nV → Fin nV)
     (hiso : FlowGraphIso g1 g2 π)
     (hdist : ((autoInNodes g1).map (topoSig clex g1 nV)).Nodup) :
-    canonicalAutoInNodes clex g2 = (canonicalAutoInNodes clex g1).map π :=
-  canonicalAutoInNodes_iso_equivariant clex g1 g2 π hiso hdist
-
-/-- Corollary (Iso-Invariant Tick-1 `IN` Measure Sequence):
-    Under `FlowGraphIso g1 g2 π` with distinct signatures, `lowerGraph` opens the exact same
-    sequence of entry `MeasureId`s on Tick 1, independent of authoring order. -/
-theorem autoIn_canonical_measures_iso_invariant {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
-    (g1 g2 : FlowGraph nM nC nV) (π : Fin nV → Fin nV)
-    (hiso : FlowGraphIso g1 g2 π)
-    (hdist : ((autoInNodes g1).map (topoSig clex g1 nV)).Nodup) :
-    (lowerGraph clex g2).inEntries.map (·.measure) = (lowerGraph clex g1).inEntries.map (·.measure) := by
-  have heq := autoIn_canonical_order_iso_equivariant clex g1 g2 π hiso hdist
-  unfold lowerGraph
-  simp only [List.map_map, heq]
-  apply List.map_congr_left
-  intro v _
-  simp only [Function.comp, hiso.2.1 v]
+    canonicalAutoInNodes clex g2 = (canonicalAutoInNodes clex g1).map π ∧
+    (lowerGraph clex g2).inEntries.map (·.measure) = (lowerGraph clex g1).inEntries.map (·.measure) ∧
+    (∀ {W Locus : Type} (adp : Adapter nM nC W Locus) (w0 : W) (initLocus : Locus) (tag runId : Nat),
+      (vrEnsureInEntriesOpened adp (createRunCore (lowerGraph clex g2) w0 initLocus tag runId)).run.inChannels.map (·.measureId) =
+        (lowerGraph clex g2).inEntries.map (·.measure) ∧
+      (vrEnsureInEntriesOpened adp (createRunCore (lowerGraph clex g2) w0 initLocus tag runId)).run.inChannels.map (·.measureId) =
+        (vrEnsureInEntriesOpened adp (createRunCore (lowerGraph clex g1) w0 initLocus tag runId)).run.inChannels.map (·.measureId)) := by
+  have heq := canonicalAutoInNodes_iso_equivariant clex g1 g2 π hiso hdist
+  have hmeas : (lowerGraph clex g2).inEntries.map (·.measure) = (lowerGraph clex g1).inEntries.map (·.measure) := by
+    unfold lowerGraph
+    simp only [List.map_map, heq]
+    apply List.map_congr_left
+    intro v _
+    simp only [Function.comp, hiso.2.1 v]
+  have hopen_meas : ∀ {nCV : Nat} (cg : CoreGraph nM nC nCV) {W Locus : Type}
+      (adp : Adapter nM nC W Locus) (w0 : W) (initLocus : Locus) (tag runId : Nat),
+      (vrEnsureInEntriesOpened adp (createRunCore cg w0 initLocus tag runId)).run.inChannels.map (·.measureId) =
+        cg.inEntries.map (·.measure) := by
+    intro nCV cg W Locus adp w0 initLocus tag runId
+    unfold vrEnsureInEntriesOpened createRunCore
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    have hfold : ∀ (f : (W × List (InChState nM nCV Locus) × Nat) → InEntryDef nM nCV → (W × List (InChState nM nCV Locus) × Nat)),
+        (∀ acc p, (f acc p).2.1.map (·.measureId) = acc.2.1.map (·.measureId) ++ [p.measure]) →
+        ∀ (es : List (InEntryDef nM nCV)) (acc : W × List (InChState nM nCV Locus) × Nat),
+        (es.foldl f acc).2.1.map (·.measureId) = acc.2.1.map (·.measureId) ++ es.map (·.measure) := by
+      intro f hf es; induction es with
+      | nil => intro acc; simp
+      | cons p ps ih =>
+        intro acc; simp only [List.foldl_cons, List.map_cons]
+        rw [ih, hf, List.append_assoc, List.singleton_append]
+    refine (hfold _ ?_ cg.inEntries (w0, [], 1)).trans ?_
+    · intro acc p; dsimp only; simp only [List.map_append, List.map_cons, List.map_nil]
+    · simp only [List.map_nil, List.nil_append]
+  refine ⟨heq, hmeas, ?_⟩
+  intro W Locus adp w0 initLocus tag runId
+  have h2 := hopen_meas (lowerGraph clex g2) adp w0 initLocus tag runId
+  have h1 := hopen_meas (lowerGraph clex g1) adp w0 initLocus tag runId
+  exact ⟨h2, h2.trans (hmeas.trans h1.symm)⟩
 
 /-- Parameterized direct 2-node pipe `0 --(w=1, b)--> 1[concept c]`. -/
 def directBridgeGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) (b : Bandwidth Rat) :
@@ -164,17 +188,27 @@ def routerSplicedGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) (
     { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := b2 }
   ]
 
-/-- Structural refactorings that do not change effective capacity leave Core-derived
-`topologyBandwidth` strictly invariant:
+/-- Parameterized 1-node surface sugar `IN --(bIn)--> Node(Θ > 0, γ, concept c)`. -/
+def m1eSugarGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
+    (theta gamma : Rat) (bIn : Bandwidth Rat) : FlowGraph nM nC 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m, conceptId := none }
+    | _ => { measure := m, threshold := theta, leak := gamma, conceptId := some c, params := ps }
+  edges := [{ fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := bIn }]
 
-- Splicing a stateless `.router` node between an entry and a world-action node (`b₁` followed by
-  `b₂`) yields the exact same `topoInBandwidth` and `topoOutBandwidth` (`min(b₁, b₂)`) as a single
-  direct edge of bandwidth `min(b₁, b₂)`.
-- Authoring a combined threshold-and-concept surface node `Node(Θ > 0, γ, concept c)` yields the
-  exact same entry and exit `topologyBandwidth` as the explicit two-node form
-  `Lif(Θ > 0, γ) →(B = +∞) WorldOut(c)`. -/
-@[ogmr_spec runtimeCoreIR 50 "Topological Bandwidth Invariance Under Structural Refactoring"]
-theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
+/-- Parameterized 2-node explicit split `IN --(bIn)--> Lif(Θ > 0, γ) --(∞)--> WorldOut(c)`. -/
+def m1eExplicitGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
+    (theta gamma : Rat) (bIn : Bandwidth Rat) : FlowGraph nM nC 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m, conceptId := none }
+    | 1 => { measure := m, threshold := theta, leak := gamma, conceptId := none }
+    | _ => { measure := m, threshold := 0, leak := 0, conceptId := some c, params := ps }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := bIn },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite }
+  ]
+
+private theorem router_splice_end_to_end {nM nC : Nat}
     (clex : CompiledLexicon nM nC) (m : Fin nM) (c : Fin nC) (ps : List Rat)
     (b1 b2 : Bandwidth Rat) :
     topoInBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨0, by omega⟩ =
@@ -223,80 +257,7 @@ theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
           bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, bwMin_comm]
   exact ⟨hsplIn.trans hdirIn.symm, hsplOut.trans hdirOut.symm, hsplIn⟩
 
-/-- For any non-negative sub-Markovian weights $w_1, w_2 \ge 0$ with $w_1 + w_2 \le 1$, splitting
-flow across parallel internal edges $(w_1, w_2)$ produces the exact same total allocated measure
-$(w_1 + w_2) \cdot \Delta q$ and exact same remainder $(1 - (w_1 + w_2)) \cdot \Delta q$ as a single
-merged edge of weight $w_1 + w_2$ in both internal edge allocation and `FLOW` pre-splitting. -/
-@[ogmr_spec runtimeCoreIR 60 "Parallel-Edge Linear Superposition"]
-theorem parallel_edge_superposition_equiv {nCV : Nat}
-    (e1 e2 eMerged : CoreEdge nCV) (w1 w2 dq : Rat)
-    (hw1 : (0 : Rat) ≤ w1) (hw2 : (0 : Rat) ≤ w2) (hsum : w1 + w2 ≤ 1)
-    (he1 : e1.weight = w1) (he2 : e2.weight = w2) (hem : eMerged.weight = w1 + w2) :
-    (allocateEdges [e1, e2] dq).1.foldl (fun acc p => acc + p.2) 0 =
-      (allocateEdges [eMerged] dq).1.foldl (fun acc p => acc + p.2) 0 ∧
-    (allocateEdges [e1, e2] dq).2 = (allocateEdges [eMerged] dq).2 ∧
-    (allocateFlow [e1, e2] dq).foldl (fun acc p => acc + p.2) 0 =
-      (allocateFlow [eMerged] dq).foldl (fun acc p => acc + p.2) 0 := by
-  have hc1 : clampNonneg w1 = w1 := by unfold clampNonneg; simp [Rat.not_lt.mpr hw1]
-  have hc2 : clampNonneg w2 = w2 := by unfold clampNonneg; simp [Rat.not_lt.mpr hw2]
-  have hw12 : (0 : Rat) ≤ w1 + w2 := by
-    have h := add_le_add (α := Rat) hw1 hw2
-    change (0 : Rat) + 0 ≤ w1 + w2 at h
-    rwa [Rat.zero_add] at h
-  have hc12 : clampNonneg (w1 + w2) = w1 + w2 := by unfold clampNonneg; simp [Rat.not_lt.mpr hw12]
-  have h1 : (allocateEdges [e1, e2] dq).1.foldl (fun acc p => acc + p.2) 0 = (w1 + w2) * dq := by
-    unfold allocateEdges
-    simp only [List.map_cons, List.map_nil, he1, he2, hc1, hc2, List.foldl_cons, List.foldl_nil,
-               Rat.zero_add, hsum, ↓reduceIte]
-    rw [Rat.add_mul]
-  have h2 : (allocateEdges [eMerged] dq).1.foldl (fun acc p => acc + p.2) 0 = (w1 + w2) * dq := by
-    unfold allocateEdges
-    simp only [List.map_cons, List.map_nil, hem, hc12, List.foldl_cons, List.foldl_nil,
-               Rat.zero_add, hsum, ↓reduceIte]
-  have hrem1 : (allocateEdges [e1, e2] dq).2 = (1 - (w1 + w2)) * dq := by
-    unfold allocateEdges
-    simp only [List.map_cons, List.map_nil, he1, he2, hc1, hc2, List.foldl_cons, List.foldl_nil,
-               Rat.zero_add, hsum, ↓reduceIte]
-  have hrem2 : (allocateEdges [eMerged] dq).2 = (1 - (w1 + w2)) * dq := by
-    unfold allocateEdges
-    simp only [List.map_cons, List.map_nil, hem, hc12, List.foldl_cons, List.foldl_nil,
-               Rat.zero_add, hsum, ↓reduceIte]
-  have hfl1 : (allocateFlow [e1, e2] dq).foldl (fun acc p => acc + p.2) 0 = (w1 + w2) * dq := by
-    unfold allocateFlow
-    simp only [List.map_cons, List.map_nil, he1, he2, hc1, hc2, List.foldl_cons, List.foldl_nil,
-               Rat.zero_add, hsum, ↓reduceIte]
-    rw [Rat.add_mul]
-  have hfl2 : (allocateFlow [eMerged] dq).foldl (fun acc p => acc + p.2) 0 = (w1 + w2) * dq := by
-    unfold allocateFlow
-    simp only [List.map_cons, List.map_nil, hem, hc12, List.foldl_cons, List.foldl_nil,
-               Rat.zero_add, hsum, ↓reduceIte]
-  exact ⟨h1.trans h2.symm, hrem1.trans hrem2.symm, hfl1.trans hfl2.symm⟩
-
-/-- Parameterized 1-node surface sugar `IN --(bIn)--> Node(Θ > 0, γ, concept c)`. -/
-def m1eSugarGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
-    (theta gamma : Rat) (bIn : Bandwidth Rat) : FlowGraph nM nC 2 where
-  nodes := fun i => match i.val with
-    | 0 => { measure := m, conceptId := none }
-    | _ => { measure := m, threshold := theta, leak := gamma, conceptId := some c, params := ps }
-  edges := [{ fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := bIn }]
-
-/-- Parameterized 2-node explicit split `IN --(bIn)--> Lif(Θ > 0, γ) --(∞)--> WorldOut(c)`. -/
-def m1eExplicitGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
-    (theta gamma : Rat) (bIn : Bandwidth Rat) : FlowGraph nM nC 3 where
-  nodes := fun i => match i.val with
-    | 0 => { measure := m, conceptId := none }
-    | 1 => { measure := m, threshold := theta, leak := gamma, conceptId := none }
-    | _ => { measure := m, threshold := 0, leak := 0, conceptId := some c, params := ps }
-  edges := [
-    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := bIn },
-    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite }
-  ]
-
-/-- **M1-e (Universal 1-Node vs 2-Node `.lif → .worldOut` Surface-Sugar Equivalence)**:
-    For ANY `clex`, ANY `theta > 0`, ANY `gamma`, and ANY `bIn : Bandwidth Rat`, lowering surface sugar
-    `Node(Θ > 0, γ, concept c)` yields the **EXACT SAME** `topoInBandwidth` (`bIn`) AND
-    `topoOutBandwidth` (`.infinite`, reflecting impulsive LIF bursts!) as the explicit 2-node split! -/
-theorem meta_M1e_lif_worldOut_sugar_exact_equiv {nM nC : Nat}
+private theorem lif_worldOut_sugar_end_to_end {nM nC : Nat}
     (clex : CompiledLexicon nM nC) (m : Fin nM) (c : Fin nC) (ps : List Rat)
     (theta gamma : Rat) (hth : (0 : Rat) < theta) (bIn : Bandwidth Rat) :
     topoInBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨0, by omega⟩ =
@@ -346,6 +307,171 @@ theorem meta_M1e_lif_worldOut_sugar_exact_equiv {nM nC : Nat}
     simp [isWorldActionNode, hfr3, coreWorldOutTopoB, coreSupplyCap, coreDrainCap, hself, hnot0, hth_gt, hlt1,
           bwMin_inf_right, bwScalePos_one, bwAdd_zero_left]
   exact ⟨h1In.trans h2In.symm, h1Out.trans h2Out.symm⟩
+
+/-- Local capacity identities and structural lowering invariants for Core-derived topological
+bandwidths:
+
+1. **Arbitrary-graph filtered local router capacity identities**: on any `CoreGraph` edge list,
+   for any non-entry stateless `.router` node $r$ whose filtered incoming and outgoing positive-weight
+   edges are singletons `[e1]` ($u \to r$, $w = 1$) and `[e2]` ($r \to v$, $w = 1$) with equal
+   measures, `bwMin e1.bandwidth (coreDrainCap ... (k + 1) r)` equals
+   `bwMin (bwMin e1.bandwidth e2.bandwidth) downV` and
+   `bwMin e2.bandwidth (coreSupplyCap ... (k + 1) r)` equals
+   `bwMin (bwMin e1.bandwidth e2.bandwidth) (coreSupplyCap ... k u)` (accounting for one hop of
+   recursion fuel over the same edge list);
+2. **Arbitrary-graph threshold-and-concept lowering**: in any `FlowGraph` of any size, lowering a
+   combined surface node `Node(Θ > 0, γ, concept c)` splits it into `.lif` at `vLif` and
+   `.worldOut` at `vOut`, whose filtered incoming edge list in `cg.edges` is the **exact singleton**
+   `[{ edgeId := eid, fromNode := vLif, toNode := vOut, exit := none, weight := 1, bandwidth := .infinite }]`;
+3. **End-to-end `topoInBandwidth` / `topoOutBandwidth` invariance on canonical graph families**:
+   both the parameterized 3-node router-spliced conduit (`routerSplicedGraph` vs
+   `directBridgeGraph` with `min(b₁, b₂)`) and the combined `Node(Θ > 0, γ, c)` sugar
+   (`m1eSugarGraph` vs explicit `m1eExplicitGraph`) yield identically equal `topoInBandwidth` and
+   `topoOutBandwidth`. -/
+@[ogmr_spec runtimeCoreIR 50 "Topological Bandwidth Invariance Under Structural Refactoring"]
+theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
+    (clex : CompiledLexicon nM nC) :
+    (∀ {nCV : Nat} (slotMeasure : Fin nCV → Fin nM)
+        (isRouter isWorldOutSlot isEntrySlot : Fin nCV → Bool)
+        (edges : List (CoreEdge nCV)) (u r v : Fin nCV) (e1 e2 : CoreEdge nCV) (k : Nat),
+        isRouter r = true → isEntrySlot r = false →
+        slotMeasure u = slotMeasure r → slotMeasure r = slotMeasure v →
+        e1.fromNode = u → e1.weight = 1 → e2.toNode = v → e2.weight = 1 →
+        edges.filter (fun ce => decide (ce.fromNode = r ∧ 0 < ce.weight) &&
+          (if isWorldOutSlot r then decide (ce.exit = some .flow) else true)) = [e2] →
+        edges.filter (fun ce => decide (ce.toNode = r ∧ 0 < ce.weight)) = [e1] →
+        let downV := if isRouter v then coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges k v else .infinite
+        bwMin e1.bandwidth (coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges (k + 1) r) =
+          bwMin (bwMin e1.bandwidth e2.bandwidth) downV ∧
+        bwMin e2.bandwidth (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges (k + 1) r) =
+          bwMin (bwMin e1.bandwidth e2.bandwidth) (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges k u)) ∧
+    (∀ {nV : Nat} (g : FlowGraph nM nC nV) (v : Fin nV) (c : Fin nC),
+        (g.nodes v).threshold > 0 → (g.nodes v).conceptId = some c →
+        let cg := lowerGraph clex g
+        let vLif : Fin (2 * nV) := ⟨v.val, by omega⟩
+        let vOut : Fin (2 * nV) := ⟨nV + v.val, by omega⟩
+        cg.nodes vLif = .lif (g.nodes v).measure (g.nodes v).threshold (g.nodes v).leak ∧
+        (∃ tb, cg.nodes vOut = .worldOut (g.nodes v).measure c (clampParams (clex.lexicon.concepts c).params (g.nodes v).params) tb) ∧
+        (∃ eid : Nat,
+          cg.edges.filter (fun ce => decide (ce.toNode = vOut)) =
+            [{ edgeId := eid, fromNode := vLif, toNode := vOut, exit := none, weight := 1, bandwidth := .infinite }])) ∧
+    (∀ (m : Fin nM) (c : Fin nC) (ps : List Rat) (b1 b2 : Bandwidth Rat),
+        topoInBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨0, by omega⟩ =
+          topoInBandwidth clex (directBridgeGraph m c ps (bwMin b1 b2)) ⟨0, by omega⟩ ∧
+        topoOutBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨2, by omega⟩ =
+          topoOutBandwidth clex (directBridgeGraph m c ps (bwMin b1 b2)) ⟨1, by omega⟩ ∧
+        topoInBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨0, by omega⟩ = bwMin b1 b2) ∧
+    (∀ (m : Fin nM) (c : Fin nC) (ps : List Rat) (theta gamma : Rat),
+        (0 : Rat) < theta → ∀ (bIn : Bandwidth Rat),
+        topoInBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨0, by omega⟩ =
+          topoInBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨0, by omega⟩ ∧
+        topoOutBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨1, by omega⟩ =
+          topoOutBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨2, by omega⟩) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro nCV slotMeasure isRouter isWorldOutSlot isEntrySlot edges u r v e1 e2 k
+      hr hn hmur hmrv he1f he1w he2t he2w ho hi
+    have h := coreRouter_splice_cap_exact clex slotMeasure isRouter isWorldOutSlot isEntrySlot
+      edges u r v e1 e2 k (compiledLexicon_self_route clex) hr hn hmur hmrv he1f he1w he2t he2w ho hi
+    exact ⟨h.2.1, h.2.2.2⟩
+  · intro nV g v c hth hc
+    exact lowerGraph_lifWorldOut_inCap_infinite clex g v c hth hc
+  · intro m c ps b1 b2
+    exact router_splice_end_to_end clex m c ps b1 b2
+  · intro m c ps theta gamma hth bIn
+    exact lif_worldOut_sugar_end_to_end clex m c ps theta gamma hth bIn
+
+private theorem foldl_add_snd_init {α : Type} (l : List (α × Rat)) (init : Rat) :
+    l.foldl (fun acc p => acc + p.2) init = init + l.foldl (fun acc p => acc + p.2) 0 := by
+  induction l generalizing init with
+  | nil => simp [Rat.add_zero]
+  | cons p ps ih =>
+    simp only [List.foldl_cons, Rat.zero_add]
+    rw [ih (init + p.2), ih p.2, Rat.add_assoc]
+
+private theorem foldl_add_snd_append {α : Type} (xs ys : List (α × Rat)) :
+    (xs ++ ys).foldl (fun acc p => acc + p.2) 0 =
+      xs.foldl (fun acc p => acc + p.2) 0 + ys.foldl (fun acc p => acc + p.2) 0 := by
+  rw [List.foldl_append, foldl_add_snd_init]
+
+/-- Inside **any** outgoing edge list `pre ++ [e1, e2] ++ suf`, replacing two parallel non-negative
+edges `e1, e2` of weights $w_1, w_2 \ge 0$ by a single merged edge `eMerged` of weight $w_1 + w_2$
+preserves the total allocated measure, the exact remainder, the `FLOW` allocation sum, every
+sibling edge's allocated share in `pre` and `suf`, and satisfies exact linear superposition
+(`d1 + d2`) across both sub-Markovian ($\sum w \le 1$) and normalized ($\sum w > 1$) regimes. -/
+@[ogmr_spec runtimeCoreIR 60 "Parallel-Edge Linear Superposition"]
+theorem parallel_edge_superposition_equiv {nCV : Nat}
+    (pre suf : List (CoreEdge nCV)) (e1 e2 eMerged : CoreEdge nCV) (w1 w2 dq : Rat)
+    (hw1 : (0 : Rat) ≤ w1) (hw2 : (0 : Rat) ≤ w2)
+    (he1 : e1.weight = w1) (he2 : e2.weight = w2) (hem : eMerged.weight = w1 + w2) :
+    let es1 := pre ++ [e1, e2] ++ suf
+    let es2 := pre ++ [eMerged] ++ suf
+    (allocateEdges es1 dq).1.foldl (fun acc p => acc + p.2) 0 =
+      (allocateEdges es2 dq).1.foldl (fun acc p => acc + p.2) 0 ∧
+    (allocateEdges es1 dq).2 = (allocateEdges es2 dq).2 ∧
+    (allocateFlow es1 dq).foldl (fun acc p => acc + p.2) 0 =
+      (allocateFlow es2 dq).foldl (fun acc p => acc + p.2) 0 ∧
+    (∃ preA sufA d1 d2,
+      (allocateEdges es1 dq).1 = preA ++ [(e1, d1), (e2, d2)] ++ sufA ∧
+      (allocateEdges es2 dq).1 = preA ++ [(eMerged, d1 + d2)] ++ sufA) := by
+  dsimp only
+  have hc1 : clampNonneg w1 = w1 := by unfold clampNonneg; simp [Rat.not_lt.mpr hw1]
+  have hc2 : clampNonneg w2 = w2 := by unfold clampNonneg; simp [Rat.not_lt.mpr hw2]
+  have hw12 : (0 : Rat) ≤ w1 + w2 := by
+    have h := add_le_add (α := Rat) hw1 hw2
+    change (0 : Rat) + 0 ≤ w1 + w2 at h
+    rwa [Rat.zero_add] at h
+  have hc12 : clampNonneg (w1 + w2) = w1 + w2 := by unfold clampNonneg; simp [Rat.not_lt.mpr hw12]
+  let mkClean (l : List (CoreEdge nCV)) := l.map (fun e => (e, clampNonneg e.weight))
+  have hW : (mkClean (pre ++ [e1, e2] ++ suf)).foldl (fun acc p => acc + p.2) 0 =
+            (mkClean (pre ++ [eMerged] ++ suf)).foldl (fun acc p => acc + p.2) 0 := by
+    dsimp only [mkClean]
+    simp only [List.map_append, List.map_cons, List.map_nil, he1, he2, hem, hc1, hc2, hc12,
+               foldl_add_snd_append, List.foldl_cons, List.foldl_nil, Rat.zero_add]
+  have hsum_scale : ∀ (l1 l2 : List (CoreEdge nCV × Rat)) (k : Rat),
+      l1.foldl (fun acc p => acc + p.2) 0 = l2.foldl (fun acc p => acc + p.2) 0 →
+      (l1.map (fun p => (p.1, p.2 * k))).foldl (fun acc p => acc + p.2) 0 =
+        (l2.map (fun p => (p.1, p.2 * k))).foldl (fun acc p => acc + p.2) 0 := by
+    intro l1 l2 k hEq
+    rw [foldl_map_mul_snd, foldl_map_mul_snd, hEq]
+  have hsum_div : ∀ (l1 l2 : List (CoreEdge nCV × Rat)) (W k : Rat),
+      l1.foldl (fun acc p => acc + p.2) 0 = l2.foldl (fun acc p => acc + p.2) 0 →
+      (l1.map (fun p => (p.1, (p.2 / W) * k))).foldl (fun acc p => acc + p.2) 0 =
+        (l2.map (fun p => (p.1, (p.2 / W) * k))).foldl (fun acc p => acc + p.2) 0 := by
+    intro l1 l2 W k hEq
+    have hrew : ∀ (l : List (CoreEdge nCV × Rat)),
+        l.map (fun p => (p.1, (p.2 / W) * k)) = l.map (fun p => (p.1, p.2 * (W⁻¹ * k))) := by
+      intro l; apply List.map_congr_left; intro p _
+      simp only [Rat.div_def, Rat.mul_assoc]
+    rw [hrew l1, hrew l2]
+    exact hsum_scale l1 l2 (W⁻¹ * k) hEq
+  have hW_raw : ((pre ++ [eMerged] ++ suf).map (fun e => (e, clampNonneg e.weight))).foldl (fun acc p => acc + p.2) 0 =
+                ((pre ++ [e1, e2] ++ suf).map (fun e => (e, clampNonneg e.weight))).foldl (fun acc p => acc + p.2) 0 := hW.symm
+  unfold allocateEdges allocateFlow
+  dsimp only
+  rw [hW_raw]
+  generalize ((pre ++ [e1, e2] ++ suf).map (fun e => (e, clampNonneg e.weight))).foldl (fun acc p => acc + p.2) 0 = W
+  by_cases hle : W ≤ 1
+  · simp only [hle, ↓reduceIte]
+    refine ⟨hsum_scale _ _ dq hW, trivial, hsum_scale _ _ dq hW, ?_⟩
+    refine ⟨(mkClean pre).map (fun p => (p.1, p.2 * dq)),
+            (mkClean suf).map (fun p => (p.1, p.2 * dq)),
+            w1 * dq, w2 * dq, ?_, ?_⟩
+    · dsimp only [mkClean]
+      simp only [List.map_append, List.map_cons, List.map_nil, he1, he2, hc1, hc2]
+    · dsimp only [mkClean]
+      simp only [List.map_append, List.map_cons, List.map_nil, hem, hc12, Rat.add_mul]
+  · simp only [hle, ↓reduceIte]
+    refine ⟨hsum_div _ _ W dq hW, trivial, hsum_div _ _ W dq hW, ?_⟩
+    refine ⟨(mkClean pre).map (fun p => (p.1, (p.2 / W) * dq)),
+            (mkClean suf).map (fun p => (p.1, (p.2 / W) * dq)),
+            (w1 / W) * dq, (w2 / W) * dq, ?_, ?_⟩
+    · dsimp only [mkClean]
+      simp only [List.map_append, List.map_cons, List.map_nil, he1, he2, hc1, hc2]
+    · dsimp only [mkClean]
+      simp only [List.map_append, List.map_cons, List.map_nil, hem, hc12]
+      have hdiv_add : ((w1 + w2) / W) * dq = (w1 / W) * dq + (w2 / W) * dq := by
+        rw [Rat.div_def, Rat.div_def, Rat.div_def, Rat.add_mul, Rat.add_mul]
+      rw [hdiv_add]
 
 /-! ==========================================================================
     M2. MULTI-STAGE CONTINUOUS DAG SEMIGROUP & CAUSAL RANK ORDERING
@@ -475,104 +601,143 @@ theorem two_stage_skorokhod_semigroup {α : Type} [F : LinearOrderedField α]
   rw [hdq2_eq] at hbal
   exact add_left_cancel hbal
 
+/-- Ready Stage-2 candidate list matching `pickNextStage2Item` exactly. -/
+def stage2Candidates {nM nC nCV : Nat} {Locus : Type}
+    (cg : CoreGraph nM nC nCV) (r : RunState nM nC nCV Locus) (steppedEdges : List Nat) :
+    List ((Nat × Nat) × Stage2Choice) :=
+  let ibCands : List ((Nat × Nat) × Stage2Choice) :=
+    r.intBufs.filterMap (fun b =>
+      if !(steppedEdges.contains b.edgeId) && decide (b.q > 0) && decide (b.availDt > 0) then
+        let rk := match cg.edges.find? (fun ce => decide (ce.edgeId = b.edgeId)) with
+          | some ce => coreEdgeStage2Rank cg ce
+          | none => 0
+        some ((rk, 1), .intBuf b.edgeId)
+      else none)
+  let outCands : List ((Nat × Nat) × Stage2Choice) :=
+    r.outChannels.filterMap (fun c =>
+      if !c.closed && !c.steppedThisTick && decide (c.q > 0) then
+        if decide (c.effB = .infinite) then
+          some ((coreNodeStage2Rank cg c.nodeId, 0), .outCh c.channelId)
+        else if decide (c.availDt > 0) && decide (c.effB ≠ .finite 0) then
+          some ((coreNodeStage2Rank cg c.nodeId, 2), .outCh c.channelId)
+        else none
+      else none)
+  ibCands ++ outCands
+
+private theorem stage2KeyLt_not_trans {a b c : Nat × Nat}
+    (h1 : stage2KeyLt a b = false) (h2 : stage2KeyLt b c = false) :
+    stage2KeyLt a c = false := by
+  unfold stage2KeyLt at h1 h2 ⊢
+  simp only [decide_eq_false_iff_not] at h1 h2 ⊢
+  omega
+
+private theorem stage2KeyLt_asymm {a b : Nat × Nat}
+    (h : stage2KeyLt a b = true) : stage2KeyLt b a = false := by
+  unfold stage2KeyLt at h ⊢
+  simp only [decide_eq_true_eq, decide_eq_false_iff_not] at h ⊢
+  omega
+
+private theorem foldl_stage2_min (xs : List ((Nat × Nat) × Stage2Choice))
+    (seen : List ((Nat × Nat) × Stage2Choice)) (best : (Nat × Nat) × Stage2Choice)
+    (hmem : best ∈ seen)
+    (hmin : ∀ p ∈ seen, stage2KeyLt p.1 best.1 = false) :
+    let res := xs.foldl (fun b cur => if stage2KeyLt cur.1 b.1 then cur else b) best
+    res ∈ (seen ++ xs) ∧ ∀ p ∈ (seen ++ xs), stage2KeyLt p.1 res.1 = false := by
+  induction xs generalizing seen best with
+  | nil =>
+    simp only [List.foldl_nil, List.append_nil]
+    exact ⟨hmem, hmin⟩
+  | cons cur rest ih =>
+    simp only [List.foldl_cons]
+    have hassoc : seen ++ (cur :: rest) = (seen ++ [cur]) ++ rest := by simp
+    rw [hassoc]
+    cases hlt : stage2KeyLt cur.1 best.1 with
+    | true =>
+      simp only [↓reduceIte]
+      apply ih (seen ++ [cur]) cur
+      · exact List.mem_append_right _ (List.Mem.head _)
+      · intro p hp
+        rw [List.mem_append, List.mem_singleton] at hp
+        cases hp with
+        | inl hs =>
+          have hpb := hmin p hs
+          have hbc := stage2KeyLt_asymm hlt
+          -- cur < best and ¬(p < best) => ¬(p < cur)
+          unfold stage2KeyLt at hlt hpb ⊢
+          simp only [decide_eq_true_eq, decide_eq_false_iff_not] at hlt hpb ⊢
+          omega
+        | inr hc =>
+          rw [hc]; unfold stage2KeyLt; simp
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      apply ih (seen ++ [cur]) best
+      · exact List.mem_append_left _ hmem
+      · intro p hp
+        rw [List.mem_append, List.mem_singleton] at hp
+        cases hp with
+        | inl hs => exact hmin p hs
+        | inr hc => rw [hc]; exact hlt
+
 /-- During Stage 2, ready internal buffers (`IntBuf`) and open output channels (`OutCh`) advance in
 strict **condensation-DAG causal rank order**:
 
-$$\text{rank}(\text{OutCh}(u)) = 2\,r(u) \;<\; \text{rank}(\text{IntBuf}(u \to v)) = 2\,r(u) + 1 \;<\; \text{rank}(\text{OutCh}(v)) = 2\,r(v)$$
-
-across every inter-SCC edge $(u \to v)$. Upstream stages therefore refill downstream buffers before
-downstream stages slice within the same tick, achieving multi-tick time-step invariance while
-preserving double-buffering across strongly connected feedback cycles. -/
+1. **Strict inter-SCC rank increase**: across every positive-weight inter-SCC edge $(u \to v)$
+   of any `CoreGraph` (`coreReach cg v u = false`), `coreTopoRank` strictly increases ($r(u) < r(v)$),
+   so
+   $$\text{rank}(\text{OutCh}(u)) = 2\,r(u) \;<\; \text{rank}(\text{IntBuf}(u \to v)) = 2\,r(u) + 1 \;<\; \text{rank}(\text{OutCh}(v)) = 2\,r(v)$$
+   and every downstream edge from $v$ strictly follows $\text{IntBuf}(u \to v)$;
+2. **Global minimum-key executable selection**: whenever `pickNextStage2Item` returns `some chosen`,
+   `chosen` belongs to `stage2Candidates` and no other ready candidate has a strictly smaller
+   `(rank, priority)` key, so ready upstream items strictly precede ready downstream items. -/
 @[ogmr_spec runtimeLifecycle 40 "Condensation-DAG Causal Wave Ordering"]
 theorem stage2_causal_rank_strict_order {nM nC nCV : Nat}
-    (cg : CoreGraph nM nC nCV) (ce1 ce2 : CoreEdge nCV)
-    (hcross : coreTopoRank cg ce1.fromNode < coreTopoRank cg ce1.toNode)
-    (hchain : ce2.fromNode = ce1.toNode) :
-    coreNodeStage2Rank cg ce1.fromNode < coreEdgeStage2Rank cg ce1 ∧
-    coreEdgeStage2Rank cg ce1 < coreNodeStage2Rank cg ce1.toNode ∧
-    coreEdgeStage2Rank cg ce1 < coreEdgeStage2Rank cg ce2 := by
-  unfold coreNodeStage2Rank coreEdgeStage2Rank
-  rw [hchain]
-  omega
+    (cg : CoreGraph nM nC nCV) :
+    (∀ (ce1 ce2 : CoreEdge nCV),
+      ce1 ∈ cg.edges → (0 : Rat) < ce1.weight →
+      coreReach cg ce1.toNode ce1.fromNode = false →
+      ce2.fromNode = ce1.toNode →
+      coreTopoRank cg ce1.fromNode < coreTopoRank cg ce1.toNode ∧
+      coreNodeStage2Rank cg ce1.fromNode < coreEdgeStage2Rank cg ce1 ∧
+      coreEdgeStage2Rank cg ce1 < coreNodeStage2Rank cg ce1.toNode ∧
+      coreEdgeStage2Rank cg ce1 < coreEdgeStage2Rank cg ce2) ∧
+    (∀ {Locus : Type} (r : RunState nM nC nCV Locus) (steppedEdges : List Nat) (chosen : Stage2Choice),
+      pickNextStage2Item cg r steppedEdges = some chosen →
+      ∃ kChosen, (kChosen, chosen) ∈ stage2Candidates cg r steppedEdges ∧
+        ∀ kOther other, (kOther, other) ∈ stage2Candidates cg r steppedEdges →
+          stage2KeyLt kOther kChosen = false) := by
+  refine ⟨?_, ?_⟩
+  · intro ce1 ce2 hmem hw hinter hchain
+    have hlt := coreTopoRank_strict_lt_of_interScc_edge cg ce1 hmem hw hinter
+    unfold coreNodeStage2Rank coreEdgeStage2Rank
+    rw [hchain]
+    omega
+  · intro Locus r steppedEdges chosen hpick
+    unfold pickNextStage2Item at hpick
+    change (match stage2Candidates cg r steppedEdges with
+      | [] => none
+      | first :: rest =>
+        some (rest.foldl (fun best cur => if stage2KeyLt cur.1 best.1 then cur else best) first).2) = some chosen at hpick
+    cases hcs : stage2Candidates cg r steppedEdges with
+    | nil => rw [hcs] at hpick; cases hpick
+    | cons first rest =>
+      rw [hcs] at hpick
+      injection hpick with hch
+      have hres := foldl_stage2_min rest [first] first (List.Mem.head _) (fun p hp => by
+        simp only [List.mem_singleton] at hp; rw [hp]; unfold stage2KeyLt; simp)
+      simp only [List.singleton_append] at hres
+      let final := rest.foldl (fun best cur => if stage2KeyLt cur.1 best.1 then cur else best) first
+      refine ⟨final.1, ?_, ?_⟩
+      · rw [← hch]; exact hres.1
+      · intro kOther other hmem
+        exact hres.2 (kOther, other) hmem
 
 /-! ==========================================================================
-    M3. MULTI-MEASURE UNIT-RESCALING HOMOGENEITY (`m ↦ λ · m`, `λ > 0`)
+    M3. FULL-ENGINE MULTI-MEASURE UNIT-RESCALING HOMOGENEITY (`m ↦ λ · m`)
     ========================================================================== -/
 
-def scaleBw {α : Type} [LinearOrderedField α] (lam : α) : Bandwidth α → Bandwidth α
-  | .infinite => .infinite
-  | .finite b => .finite (lam ⊠ b)
-
-theorem fmin_mul_pos_left {α : Type} [F : LinearOrderedField α]
-    (lam a b : α) (hlam : 𝟘 ≺ lam) :
-    fmin (lam ⊠ a) (lam ⊠ b) = lam ⊠ fmin a b := by
-  cases F.le_total a b with
-  | inl hab =>
-    rw [fmin_eq_left hab, fmin_eq_left (mul_le_mul_of_nonneg_left hab hlam.1)]
-  | inr hba =>
-    rw [fmin_eq_right hba, fmin_eq_right (mul_le_mul_of_nonneg_left hba hlam.1)]
-
-/-- **M3-a (Universal Positive 1-Homogeneity of `sliceQty` & `channelStep`)**:
-    Rescaling `(Q, consumed, B)` by ANY `λ > 0` rescales ALL 8 Theorem-1 outputs
-    `(dq, q_after, mu_flow, budget, r_slice, mu_matches, mu_rest, q_next)` by the EXACT factor `λ`! -/
-theorem meta_M3a_channelStep_homogeneous {α : Type} [F : LinearOrderedField α]
-    (lam Q dt w_flow consumed : α) (gains : List α) (B : Bandwidth α) (closing : Bool)
-    (hlam : 𝟘 ≺ lam) :
-    let out := channelStep Q dt w_flow consumed gains B closing
-    let outS := channelStep (lam ⊠ Q) dt w_flow (lam ⊠ consumed) gains (scaleBw lam B) closing
-    outS.dq = lam ⊠ out.dq ∧
-    outS.q_after = lam ⊠ out.q_after ∧
-    outS.mu_flow = lam ⊠ out.mu_flow ∧
-    outS.budget = lam ⊠ out.budget ∧
-    outS.r_slice = lam ⊠ out.r_slice ∧
-    outS.mu_matches = out.mu_matches.map (fun x => lam ⊠ x) ∧
-    outS.mu_rest = lam ⊠ out.mu_rest ∧
-    outS.q_next = lam ⊠ out.q_next := by
-  have hslice : sliceQty (lam ⊠ Q) dt (scaleBw lam B) = lam ⊠ sliceQty Q dt B := by
-    cases B with
-    | infinite => rfl
-    | finite b =>
-      simp only [sliceQty, scaleBw, F.mul_assoc]
-      exact fmin_mul_pos_left lam Q (b ⊠ dt) hlam
-  dsimp only [channelStep]
-  rw [hslice]
-  have hqa : (lam ⊠ Q) ⊟ (lam ⊠ sliceQty Q dt B) = lam ⊠ (Q ⊟ sliceQty Q dt B) :=
-    (mul_sub lam Q (sliceQty Q dt B)).symm
-  have hfl : w_flow ⊠ (lam ⊠ sliceQty Q dt B) = lam ⊠ (w_flow ⊠ sliceQty Q dt B) := by
-    rw [← F.mul_assoc, F.mul_comm w_flow lam, F.mul_assoc]
-  have hbud : (𝟙 ⊟ w_flow) ⊠ (lam ⊠ sliceQty Q dt B) = lam ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) := by
-    rw [← F.mul_assoc, F.mul_comm (𝟙 ⊟ w_flow) lam, F.mul_assoc]
-  have hr : ((𝟙 ⊟ w_flow) ⊠ (lam ⊠ sliceQty Q dt B)) ⊟ (lam ⊠ consumed) =
-            lam ⊠ (((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) ⊟ consumed) := by
-    rw [hbud, ← mul_sub]
-  have hP : (if closing then (((𝟙 ⊟ w_flow) ⊠ (lam ⊠ sliceQty Q dt B)) ⊟ (lam ⊠ consumed)) ⊞
-                              ((lam ⊠ Q) ⊟ (lam ⊠ sliceQty Q dt B))
-             else ((𝟙 ⊟ w_flow) ⊠ (lam ⊠ sliceQty Q dt B)) ⊟ (lam ⊠ consumed)) =
-            lam ⊠ (if closing then (((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) ⊟ consumed) ⊞ (Q ⊟ sliceQty Q dt B)
-                   else ((𝟙 ⊟ w_flow) ⊠ sliceQty Q dt B) ⊟ consumed) := by
-    cases closing
-    · simp only [Bool.false_eq_true, ↓reduceIte, hr]
-    · simp only [↓reduceIte, hr, hqa, ← F.mul_add]
-  have hmatches : ∀ P0 : α,
-      gains.map (fun g => g ⊠ (lam ⊠ P0)) = (gains.map (fun g => g ⊠ P0)).map (fun x => lam ⊠ x) := by
-    intro P0; rw [List.map_map]
-    apply List.map_congr_left
-    intro g _; dsimp only [Function.comp]
-    rw [← F.mul_assoc, F.mul_comm g lam, F.mul_assoc]
-  have hrest : ∀ P0 : α, (𝟙 ⊟ sumList gains) ⊠ (lam ⊠ P0) = lam ⊠ ((𝟙 ⊟ sumList gains) ⊠ P0) := by
-    intro P0; rw [← F.mul_assoc, F.mul_comm (𝟙 ⊟ sumList gains) lam, F.mul_assoc]
-  have hqn : (if closing then 𝟘 else (lam ⊠ Q) ⊟ (lam ⊠ sliceQty Q dt B)) =
-             lam ⊠ (if closing then 𝟘 else Q ⊟ sliceQty Q dt B) := by
-    cases closing
-    · simp only [Bool.false_eq_true, ↓reduceIte, hqa]
-    · simp only [↓reduceIte, mul_zero]
-  refine ⟨rfl, hqa, hfl, hbud, hr, ?_, ?_, hqn⟩
-  · rw [hP]; exact hmatches _
-  · rw [hP]; exact hrest _
-
-/-- **M3-b (Positive 1-Homogeneity of `allocateEdges` & `allocateFlow`)**:
-    Scaling incoming measure `amt` by `λ` scales every allocated edge share and remainder by `λ`. -/
-theorem meta_M3b_allocate_homogeneous {nCV : Nat} (es : List (CoreEdge nCV)) (lam amt : Rat) :
+/-- Positive 1-homogeneity of `allocateEdges` & `allocateFlow`:
+    scaling incoming measure `amt` by `λ` scales every allocated edge share and remainder by `λ`. -/
+theorem allocate_homogeneous {nCV : Nat} (es : List (CoreEdge nCV)) (lam amt : Rat) :
     (allocateEdges es (lam * amt)).1 = (allocateEdges es amt).1.map (fun p => (p.1, lam * p.2)) ∧
     (allocateEdges es (lam * amt)).2 = lam * (allocateEdges es amt).2 ∧
     allocateFlow es (lam * amt) = (allocateFlow es amt).map (fun p => (p.1, lam * p.2)) := by
@@ -600,44 +765,98 @@ theorem meta_M3b_allocate_homogeneous {nCV : Nat} (es : List (CoreEdge nCV)) (la
     · exact hscale _ id
     · exact hscale _ (fun w => w / _)
 
-/-- Every Core numerical operator is positively 1-homogeneous with respect to arbitrary unit
-rescaling $m \mapsto \lambda m$ ($\lambda > 0$): `sliceQty`, `channelStep`, `allocateEdges`, and
-`allocateFlow` all scale linearly by $\lambda$. Furthermore, dust termination thresholds are
-purely dimensionless relative ratios (`quantumEpsilon` $\varepsilon \ge 0$):
+/-- Under any uniform positive rational unit-rescaling factor $\lambda > 0$ ($m \mapsto \lambda m$),
+Core's relative dust threshold, allocation/boundary operators (`allocateEdges`, `allocateFlow`,
+`channelStep`), canonical rescaled adapter bridge (`scaleAdapter_pair`), and executable runtime
+operations (`cancelRunCore`, `stepRunCore`, and multi-tick `runStepsCore`) are positively
+1-homogeneous:
 
-- **Contractive zero-latency cycles**: flush when $\text{amount} < \varepsilon \cdot \text{refScale}$;
-- **Sub-threshold LIF decay tail** (when no upstream source can reach node $v$): flush when
-  $\text{rem} < \varepsilon \cdot \Theta_v$.
-
-Because both sides scale linearly by $\lambda$, dust termination is strictly invariant under unit
-rescaling across arbitrarily disparate physical scales (e.g., Joules vs micro-Joules). -/
+1. **Scale-invariant relative dust termination**: dimensionless `quantumEpsilon` thresholds
+   ($\text{amount} < \varepsilon \cdot \text{refScale}$ for zero-latency cycles and
+   $\text{rem} < \varepsilon \cdot \Theta_v$ for sub-threshold LIF decay tails) are strictly
+   invariant under multiplying both sides by $\lambda > 0$;
+2. **Core allocation and boundary operator 1-homogeneity**: `allocateEdges`, `allocateFlow`, and
+   `channelStep` scale linearly by $\lambda$;
+3. **Universal unit-rescaled adapter bridge**: any `ScaleInvariantMergeLoci` adapter forms a
+   valid `AdapterScalePair` with its canonical rescaled counterpart `scaleAdapter λ adp`;
+4. **Full-engine commutation (`cancelRunCore`, `stepRunCore`, `runStepsCore`)**: for any compiled
+   lexicon, `CoreGraph`, `RunConfig` (both `FIXED` and `EXACT_SUBSTEP`), `AdapterScalePair adp1 adp2 λ`,
+   equal initial worlds (`vr2.world = vr1.world`), $\lambda$-scaled initial run state
+   (`vr2.run = scaleRunState λ vr1.run`), and any common duration $\Delta\tau$ or multi-tick
+   schedule of `(worldUpdate, wakeList, dTau)`, executing `cancelRunCore`, `stepRunCore`, and
+   `runStepsCore` on `scaleCoreGraph λ cg` yields the **identically equal** final `World` and
+   **identically equal** $\lambda$-rescaled `RunState`. -/
 @[ogmr_spec runtimeLifecycle 90 "Multi-Measure Unit-Rescaling Homogeneity and Scale-Invariant Dust Termination"]
-theorem relative_quantumEpsilon_scale_invariant (lam a refScale qEps : Rat)
-    (hlam : (0 : Rat) < lam) :
-    (lam * a < qEps * (lam * refScale)) ↔ (a < qEps * refScale) := by
-  have hrhs : qEps * (lam * refScale) = lam * (qEps * refScale) := by
-    rw [← Rat.mul_assoc, Rat.mul_comm qEps lam, Rat.mul_assoc]
-  rw [hrhs]
-  have hlamPos : (𝟘 : Rat) ≺ lam := ⟨Rat.le_of_lt hlam, Rat.ne_of_lt hlam⟩
-  have hinvPos : (0 : Rat) ≤ lam⁻¹ := (OGMR.inv_pos (α := Rat) hlamPos).1
-  have hlamNe : lam ≠ 0 := (Rat.ne_of_lt hlam).symm
-  constructor
-  · intro h
-    by_cases hlt : a < qEps * refScale
-    · exact hlt
-    · have hle : qEps * refScale ≤ a := Rat.not_lt.mp hlt
-      have hmle : lam * (qEps * refScale) ≤ lam * a :=
-        mul_le_mul_of_nonneg_left (α := Rat) hle (Rat.le_of_lt hlam)
-      exact False.elim (Rat.not_lt.mpr hmle h)
-  · intro h
-    by_cases hlt : lam * a < lam * (qEps * refScale)
-    · exact hlt
-    · have hle : lam * (qEps * refScale) ≤ lam * a := Rat.not_lt.mp hlt
-      have hmle : lam⁻¹ * (lam * (qEps * refScale)) ≤ lam⁻¹ * (lam * a) :=
-        mul_le_mul_of_nonneg_left (α := Rat) hle hinvPos
-      rw [← Rat.mul_assoc lam⁻¹ lam (qEps * refScale), ← Rat.mul_assoc lam⁻¹ lam a,
-          Rat.inv_mul_cancel lam hlamNe, Rat.one_mul, Rat.one_mul] at hmle
-      exact False.elim (Rat.not_lt.mpr hmle h)
+theorem relative_quantumEpsilon_scale_invariant (lam : Rat) (hlam : (0 : Rat) < lam) :
+    (∀ (a refScale qEps : Rat), (lam * a < qEps * (lam * refScale)) ↔ (a < qEps * refScale)) ∧
+    (∀ {nCV : Nat} (es : List (CoreEdge nCV)) (amt : Rat),
+      (allocateEdges es (lam * amt)).1 = (allocateEdges es amt).1.map (fun p => (p.1, lam * p.2)) ∧
+      (allocateEdges es (lam * amt)).2 = lam * (allocateEdges es amt).2 ∧
+      allocateFlow es (lam * amt) = (allocateFlow es amt).map (fun p => (p.1, lam * p.2))) ∧
+    (∀ (Q dt w_flow consumed : Rat) (gains : List Rat) (B : Bandwidth Rat) (closing : Bool),
+      let out := channelStep Q dt w_flow consumed gains B closing
+      let outS := channelStep (lam * Q) dt w_flow (lam * consumed) gains (B.scale lam) closing
+      outS.dq = lam * out.dq ∧ outS.q_after = lam * out.q_after ∧
+      outS.mu_flow = lam * out.mu_flow ∧ outS.budget = lam * out.budget ∧
+      outS.r_slice = lam * out.r_slice ∧
+      outS.mu_matches = out.mu_matches.map (fun x => lam * x) ∧
+      outS.mu_rest = lam * out.mu_rest ∧ outS.q_next = lam * out.q_next) ∧
+    (∀ {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Locus),
+      ScaleInvariantMergeLoci adp → AdapterScalePair adp (scaleAdapter lam adp) lam) ∧
+    (∀ {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
+      {W Locus : Type} (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig),
+      AdapterScalePair adp1 adp2 lam →
+      ∀ (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
+        vr2.world = vr1.world → vr2.run = scaleRunState lam vr1.run →
+        ((cancelRunCore (scaleCoreGraph lam cg) adp2 vr2).world =
+            (cancelRunCore cg adp1 vr1).world ∧
+          (cancelRunCore (scaleCoreGraph lam cg) adp2 vr2).run =
+            scaleRunState lam (cancelRunCore cg adp1 vr1).run) ∧
+        (∀ dTau : Rat,
+          (stepRunCore clex (scaleCoreGraph lam cg) adp2 cfg vr2 dTau).world =
+            (stepRunCore clex cg adp1 cfg vr1 dTau).world ∧
+          (stepRunCore clex (scaleCoreGraph lam cg) adp2 cfg vr2 dTau).run =
+            scaleRunState lam (stepRunCore clex cg adp1 cfg vr1 dTau).run) ∧
+        (∀ schedule : List ((W → W) × List ChannelHandle × Rat),
+          (runStepsCore clex (scaleCoreGraph lam cg) adp2 cfg vr2 schedule).world =
+            (runStepsCore clex cg adp1 cfg vr1 schedule).world ∧
+          (runStepsCore clex (scaleCoreGraph lam cg) adp2 cfg vr2 schedule).run =
+            scaleRunState lam (runStepsCore clex cg adp1 cfg vr1 schedule).run)) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro a refScale qEps
+    have hrhs : qEps * (lam * refScale) = lam * (qEps * refScale) := by
+      rw [← Rat.mul_assoc, Rat.mul_comm qEps lam, Rat.mul_assoc]
+    rw [hrhs]
+    have hlamPos : (𝟘 : Rat) ≺ lam := ⟨Rat.le_of_lt hlam, Rat.ne_of_lt hlam⟩
+    have hinvPos : (0 : Rat) ≤ lam⁻¹ := (OGMR.inv_pos (α := Rat) hlamPos).1
+    have hlamNe : lam ≠ 0 := (Rat.ne_of_lt hlam).symm
+    constructor
+    · intro h
+      by_cases hlt : a < qEps * refScale
+      · exact hlt
+      · have hle : qEps * refScale ≤ a := Rat.not_lt.mp hlt
+        have hmle : lam * (qEps * refScale) ≤ lam * a :=
+          mul_le_mul_of_nonneg_left (α := Rat) hle (Rat.le_of_lt hlam)
+        exact False.elim (Rat.not_lt.mpr hmle h)
+    · intro h
+      by_cases hlt : lam * a < lam * (qEps * refScale)
+      · exact hlt
+      · have hle : lam * (qEps * refScale) ≤ lam * a := Rat.not_lt.mp hlt
+        have hmle : lam⁻¹ * (lam * (qEps * refScale)) ≤ lam⁻¹ * (lam * a) :=
+          mul_le_mul_of_nonneg_left (α := Rat) hle hinvPos
+        rw [← Rat.mul_assoc lam⁻¹ lam (qEps * refScale), ← Rat.mul_assoc lam⁻¹ lam a,
+            Rat.inv_mul_cancel lam hlamNe, Rat.one_mul, Rat.one_mul] at hmle
+        exact False.elim (Rat.not_lt.mpr hmle h)
+  · intro _ es amt
+    exact allocate_homogeneous es lam amt
+  · intro Q dt w_flow consumed gains B closing
+    exact channelStep_scale gains B closing hlam
+  · intro _ _ _ _ adp hmerge
+    exact scaleAdapter_pair adp lam hlam hmerge
+  · intro _ _ _ clex cg _ _ adp1 adp2 cfg hdim vr1 vr2 hw hr
+    exact ⟨engine_cancelRunCore_scale_homogeneous cg adp1 adp2 lam hdim vr1 vr2 hw hr,
+           fun dTau => engine_stepRunCore_scale_homogeneous clex cg adp1 adp2 cfg lam hlam hdim vr1 vr2 hw hr dTau,
+           fun schedule => engine_runStepsCore_scale_homogeneous clex cg adp1 adp2 cfg lam hlam hdim schedule vr1 vr2 hw hr⟩
 
 /-- Constructive dimensionless unbound-concept Adapter witness (passes through fraction `k` of `budget`). -/
 def dimensionlessUnboundAdapter {nM nC : Nat} {Locus : Type} (fallback : Locus) (k : Rat) :
@@ -650,11 +869,8 @@ def dimensionlessUnboundAdapter {nM nC : Nat} {Locus : Type} (fallback : Locus) 
   closeChannel := fun w _ => w
   mergeLoci := fun w xs => (w, maxWeightLocus fallback xs)
 
-/-- **M3-d (`maxWeightLocus` Scale Invariance + Layer-2 `DimensionallySoundUnbound` Witness, A4)**:
-    1. Core's default `mergeLoci == NULL` fallback (`maxWeightLocus`) satisfies `ScaleInvariantMergeLoci`;
-    2. `dimensionlessUnboundAdapter` satisfies BOTH `ScaleInvariantMergeLoci` AND `DimensionallySoundUnbound`
-       for ALL lexicons, ALL measures, and ALL consumption fractions `k : Rat`! -/
-theorem meta_M3d_maxWeightLocus_and_unbound_scale_invariant {nM nC : Nat} {Locus : Type}
+/-- Constructive witness for `ScaleInvariantMergeLoci` and `DimensionallySoundUnbound`. -/
+theorem maxWeightLocus_and_unbound_scale_invariant {nM nC : Nat} {Locus : Type}
     (concepts : Fin nC → Option (Fin nM)) (fallback : Locus) (k : Rat) :
     ScaleInvariantMergeLoci (dimensionlessUnboundAdapter (nM := nM) (nC := nC) fallback k) ∧
     DimensionallySoundUnbound concepts (dimensionlessUnboundAdapter (nM := nM) (nC := nC) fallback k) := by
@@ -680,32 +896,8 @@ theorem meta_M3d_maxWeightLocus_and_unbound_scale_invariant {nM nC : Nat} {Locus
         exact ⟨rfl, hmul, rfl, rfl, rfl⟩
 
 /-! ==========================================================================
-    M4. ZERO-ZOMBIE LIVENESS, OPEN-CLOSE SKIP, SINGLE-STEP `OUT(NONE)` & NON-VACUITY
+    M4. SINGLE-STEP PERSISTENT `OUT(NONE)` & JOINT CONTRACT SATISFIABILITY
     ========================================================================== -/
-
-/-- **M4-a (Zero-Zombie `IN(B_eff = 0)` Immediate Close, B6 / 5a)**. -/
-theorem meta_M4a_inZeroBandwidth_immediate_close {nM nC nCV : Nat}
-    {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
-    (hnot : vr.run.inEntriesOpened = false)
-    (hzero : ∀ (w : W) (info : ChannelOpenInfo nM nC Locus), info.direction = .inp →
-      clampBandwidth (adp.openChannel w info).2.effectiveB = .finite 0) :
-    ∀ c ∈ (vrEnsureInEntriesOpened adp vr).run.inChannels, c.closed = true :=
-  engine_inZeroBandwidth_immediate_close adp vr hnot hzero
-
-/-- **M4-b (Immediate `ogmrOpenContextClose` Skips Concept `stepChannel`, B5)**. -/
-theorem meta_M4b_openClose_skips_concept_step {nM nC nCV : Nat}
-    {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus)
-    (vr : VerifiedRun cg W Locus)
-    (htok : ∃ t ts, vr.run.pendingTokens = t :: ts)
-    (conceptId : Fin nC) (params : List Rat) (topoB : Bandwidth Rat) (tickDt : Rat) :
-    let res := vrFeedHeadToOutCh adp vr htok conceptId params topoB tickDt
-    let resNoStep := vrFeedHeadToOutCh (adapterNoConceptStep adp) vr htok conceptId params topoB tickDt
-    res.world = resNoStep.world ∧
-    res.run = resNoStep.run ∧
-    ∀ m : Fin nM, (res.run.ledger m).absorbed = (vr.run.ledger m).absorbed :=
-  engine_openClose_skips_concept_step adp vr htok conceptId params topoB tickDt
 
 /-- Pure list of `ChannelHandle`s stepped by `vrFlushPersistentUnhandled`. -/
 def flushedUnhandledChannels {nM nC nCV : Nat} {Locus : Type}
@@ -741,61 +933,37 @@ private theorem nodup_filterMap_mkCh {nM : Nat} {Locus : Type} (runId : Nat)
 
 /-- Continuous unhandled dissipation (such as LIF decay leakage, continuous conversion loss, or
 unconnected continuous `MATCH`/`REST` spill) shares a persistent terminal `OUT(NONE)` channel keyed
-by stream origin. All chunks arriving at the same persistent sink within a tick coalesce via
-`mergeLoci` and flush in **at most one `stepChannel` invocation per channel per tick** at the end
-of Stage 2, leaving zero un-flushed backlog and never allowing the Adapter to refuse delivery. -/
+by stream origin. At the end of Stage 2, `vrFlushPersistentUnhandled` steps each distinct open
+positive-pending persistent channel **at most once per tick**
+(`(flushedUnhandledChannels vr.run).Nodup`). Under `UnhandledNonneg vr.run` — which holds initially
+on `createRunCore` and is inductively preserved across ticks by `stepRunCore` —
+`vrFlushPersistentUnhandled` preserves `UnhandledNonneg` and drains every open persistent channel
+to **exact zero** (`u.pendingAmt = 0`), regardless of the Adapter's `stepChannel` reply. -/
 @[ogmr_spec runtimeLifecycle 80 "Unrefusable Terminal Dissipation Sink and Per-Tick Coalescing"]
 theorem persistent_unhandled_at_most_one_step_per_tick {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) :
     (flushedUnhandledChannels vr.run).Nodup ∧
-    ∀ u ∈ (vrFlushPersistentUnhandled adp vr).run.unhandledChs, !u.closed → u.pendingAmt ≤ 0 := by
-  refine ⟨?_, ?_⟩
+    (∀ (w0 : W) (initLocus : Locus) (tag runId : Nat),
+      UnhandledNonneg (createRunCore cg w0 initLocus tag runId).run) ∧
+    (UnhandledNonneg vr.run →
+      UnhandledNonneg (vrFlushPersistentUnhandled adp vr).run ∧
+      ∀ u ∈ (vrFlushPersistentUnhandled adp vr).run.unhandledChs,
+        !u.closed → u.pendingAmt = 0) ∧
+    (∀ (clex : CompiledLexicon nM nC) (cfg : RunConfig) (dTau : Rat),
+      UnhandledNonneg vr.run →
+      UnhandledNonneg (stepRunCore clex cg adp cfg vr dTau).run) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
   · unfold flushedUnhandledChannels
     have hndAll := vr.inv.2.2.2.2.2
     unfold allRunChannelIds at hndAll
     rw [List.nodup_append] at hndAll
     exact nodup_filterMap_mkCh vr.run.runId vr.run.unhandledChs hndAll.2.1
-  · unfold vrFlushPersistentUnhandled
-    dsimp only
-    have hfold : ∀ (us : List (UnhandledChState nM Locus)) (wInit : W) (accInit : List (UnhandledChState nM Locus)),
-        (∀ x ∈ accInit, !x.closed → x.pendingAmt ≤ 0) →
-        ∀ x ∈ (us.foldl (fun (acc : W × List (UnhandledChState nM Locus)) u =>
-          if !u.closed && decide (u.pendingAmt > (0 : Rat)) then
-            let (w1, _) := adp.stepChannel acc.1
-              { channel := mkCh vr.run.runId u.channelId, direction := .out
-              , measureId := u.measureId, conceptId := none
-              , params := [], dTau := u.pendingDt, budget := .finite u.pendingAmt
-              , locus := u.locus, sourceTag := vr.run.sourceTag }
-            (w1, acc.2 ++ [{ u with pendingAmt := 0, pendingDt := 0 }])
-          else (acc.1, acc.2 ++ [u])) (wInit, accInit)).2, !x.closed → x.pendingAmt ≤ 0 := by
-      intro us; induction us with
-      | nil => intro _ _ hacc; exact hacc
-      | cons u rest ih =>
-        intro wInit accInit hacc
-        simp only [List.foldl_cons]
-        by_cases hcond : (!u.closed && decide (u.pendingAmt > (0 : Rat))) = true
-        · simp only [hcond, ↓reduceIte]
-          apply ih
-          intro x hx hopen
-          rw [List.mem_append, List.mem_singleton] at hx
-          cases hx with
-          | inl h1 => exact hacc x h1 hopen
-          | inr h2 => rw [h2]; exact Rat.le_refl
-        · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
-          apply ih
-          intro x hx hopen
-          rw [List.mem_append, List.mem_singleton] at hx
-          cases hx with
-          | inl h1 => exact hacc x h1 hopen
-          | inr h2 =>
-            rw [h2] at hopen ⊢
-            by_cases hgt : u.pendingAmt > (0 : Rat)
-            · have ht : (!u.closed && decide (u.pendingAmt > (0 : Rat))) = true := by
-                simp [hopen, hgt]
-              exact False.elim (hcond ht)
-            · exact Rat.not_lt.mp hgt
-    exact hfold vr.run.unhandledChs vr.world [] (fun _ h => by cases h)
+  · intro w0 initLocus tag runId u hu; cases hu
+  · intro hnn
+    exact vrFlushPersistentUnhandled_exact_zero adp vr hnn
+  · intro clex cfg dTau hnn
+    exact engine_stepRunCore_preserves_unhandledNonneg clex cg adp cfg vr dTau hnn
 
 /-- A constructive satisfiability witness demonstrates that all static Lexicon and Graph rules
 (`validateLexicon`, `validateGraph`, `CoreGraphValid`, `CoreGraphWellTyped`), dynamic runtime
@@ -823,7 +991,7 @@ theorem contract_joint_satisfiability_witnesses :
   have hv : validateGraph clex g = true := by decide +kernel
   have hsym : SymmetricMergeLoci adp := by
     intro w xs ys _; rfl
-  have hsc := meta_M3d_maxWeightLocus_and_unbound_scale_invariant (fun c => (clex.lexicon.concepts c).measure) () 1
+  have hsc := maxWeightLocus_and_unbound_scale_invariant (fun c => (clex.lexicon.concepts c).measure) () 1
   exact ⟨clex, g, adp, hv, lowerGraph_preserves_valid clex g hv, lowerGraph_wellTyped clex g hv,
          (createRun clex g () ()).inv, engine_createRunCore_channelIdInv _ _ _ _ _, hsym, hsc.1, hsc.2⟩
 

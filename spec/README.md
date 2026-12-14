@@ -40,11 +40,11 @@ OGMR separates its **pure continuous mathematical core**, **user-facing discrete
 
 | Verification Dimension | Kernel-Reflected Result |
 |---|---|
-| Normative Declarations (`@[ogmr_spec]`) | `63` (`47` theorems) |
-| Tier Breakdown (Theory / Runtime / Interface) | `23` / `28` / `12` |
-| Proved User Theorems (Public / Total) | `467` / `582` |
+| Normative Declarations (`@[ogmr_spec]`) | `66` (`50` theorems) |
+| Tier Breakdown (Theory / Runtime / Interface) | `23` / `30` / `13` |
+| Proved User Theorems (Public / Total) | `609` / `893` |
 | Foundational Axioms Used | `propext`, `Classical.choice`, `Quot.sound` |
-| C11 Binary ABI Conformance | 38 function signatures, 7 32-bit enums, and 16 64-bit struct layouts locked by `_Static_assert` |
+| C11 Binary ABI Conformance | 36 function signatures, 7 32-bit enums, and 16 64-bit struct layouts locked by `_Static_assert` |
 
 ## Deferred Non-Core Extensions
 

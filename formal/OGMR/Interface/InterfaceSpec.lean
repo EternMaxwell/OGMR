@@ -38,11 +38,11 @@ def theoryToRuntimeTable : List (String × String × String × String) := [
   ("lif",
     "Continuous LIF Accumulator ($\\text{decay}(\\gamma t)$ & first-passage $\\tau_0$)",
     "Core IR `.lif` nodes using exact-rational Padé `[0/3]` decay kernel, selectable `FIXED` or `EXACT_SUBSTEP` intra-step crossing mode, and relative `quantumEpsilon` dust flush.",
-    "Padé `[0/3]` is L-stable with universal error $\\le (\\gamma\\Delta\\tau)^4 / 24$; `EXACT_SUBSTEP` propagates exact $\\Delta\\tau_{\\text{rem}} = \\Delta\\tau - \\tau_0$; dust flush is scale-invariant."),
+    "Padé `[0/3]` is L-stable with universal error $\\le (\\gamma\\Delta\\tau)^4 / 24$; `EXACT_SUBSTEP` solves crossing exactly for $\\gamma \\le 0$ and produces a 32-step rational evaluator endpoint bracket ($\\Delta\\tau / 2^{32}$ width on the configured `DecayModel`) when $\\Delta\\tau > 0$, $\\text{amt} > 0$, $\\gamma > 0$, and $\\text{evalAt}(0) < \\Theta \\le \\text{evalAt}(\\Delta\\tau)$, propagating $\\Delta\\tau_{\\text{rem}} = \\Delta\\tau - \\tau_0$; dust flush is scale-invariant."),
   ("causalWave",
     "Simultaneous Continuous Multi-Stage Coupling",
     "Condensation-DAG Stage-2 causal rank wave (`OutCh(u) < IntBuf(u→v) < OutCh(v)`) with double-buffered strongly connected feedback cycles and `maxActivationsPerStep` DoS cap.",
-    "Exact multi-stage semigroup invariance across acyclic cascades; cyclic feedback advances deterministically without unbounded single-tick livelock.")
+    "Exact two-stage constant-inflow pipe semigroup invariance and strict condensation-DAG minimum-key scheduling across inter-SCC edges; cyclic feedback advances deterministically under `maxActivationsPerStep`.")
 ]
 
 /-- Operational channel role guide (for `runtime.md` §3):
@@ -137,7 +137,7 @@ def worldPatternCards : List (String × String × String × String) := [
   ("sc2", "Ballistic Carrier, Pierce & Detonation",   "Finite-bandwidth flight channel (`FLOW` aura, `MATCH` pierce, `REST` detonation / self-loop)", "Exact $100$-unit conservation across bare flight, multi-target pierce, max-range, and partial threshold detonation."),
   ("sc3", "Dormant Escrow & Payload-Free Wake",       "Shared LIF pool ($\\Theta = 100$) → dormant $B_{\\text{eff}} = 0$ action woken by 1-bit `Wake`", "Zero idle polling ticks; exact settlement (`100`), proportional refund `(60, 40)`, and underfunded dead-state flush (`60`)."),
   ("sc4", "Charge-and-Beam LIF Laser",                "`.lif` ($\\Theta = 30, \\gamma = 0.1$) → `IntBuf(B = 10)` → `OUT` (`FIXED` vs `EXACT_SUBSTEP`)", "Derived `topologyBandwidth = 10`; keep-alive after `IN` close; single persistent laser channel (`opens = 1`)."),
-  ("sc5", "Contractive Feedback Echo Loop",           "Action `REST` → finite pipe → LIF ($\\Theta = 5$) contractive cycle", "Deterministic echo train `[50, 5, 5, ..., 5]` (`absorbed = 95`), automatic Stage-3 dead-state flush (`unhandled = 5`, `held = 0`)."),
+  ("sc5", "Contractive Feedback Echo Loop",           "Router splitter `N_A` ($w = 1/2$ to `N_Pulse`, $w = 1/2, B = 20$ to LIF `N_B` ($\\Theta = 10, \\gamma = 0$) feeding back to `N_A`)", "Deterministic echo train `[50, 5, 5, ..., 5]` (`absorbed = 95`), automatic Stage-3 dead-state flush (`unhandled = 5`, `held = 0`)."),
   ("sc6", "Reversible Upkeep Shield & Rollback",      "Continuous upkeep (`10/s`) + `REST` recoil on shatter vs `Cancel` rollback", "Natural `DEPLETED` (`recoil = 0`), `Wake` shatter (`recoil = 30`), and `Cancel` clean rollback (`recoil = 0`, zero step/cascade)."),
   ("sc7", "Dual-Stream Coincidence Gate",             "Two sources (`spirit` + `lifespan`) → shared leaky LIF ($\\Theta = 90, \\gamma = 0.5$)", "Single-source steady state $I/\\gamma < \\Theta$ prevents spam (`0`); staggered window $\\Delta t = 0.5$ fires (`90`), $\\Delta t = 5$ leaks (`0`).")
 ]

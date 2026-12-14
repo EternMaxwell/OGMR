@@ -605,21 +605,23 @@ def rule4ZeroEdges {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
       else none
     | .finite _ => none)
 
-def rule4Reach {nV : Nat} (zeroEdges : List (Fin nV × Fin nV × Rat)) : Fin nV → Fin nV → Bool :=
+def rule4ReachArr {nV : Nat} (zeroEdges : List (Fin nV × Fin nV × Rat)) : Array Bool :=
   let idx (i j : Nat) : Nat := i * nV + j
   let initReach : Array Bool :=
     Array.ofFn (n := nV * nV) (fun p =>
       let i := p.val / nV
       let j := p.val % nV
       zeroEdges.any (fun q => decide (q.1.val = i ∧ q.2.1.val = j)))
-  let reachArr : Array Bool :=
-    (List.finRange nV).foldl (fun r k =>
-      Array.ofFn (n := nV * nV) (fun p =>
-        let i := p.val / nV
-        let j := p.val % nV
-        (r[idx i j]?.getD false) ||
-        ((r[idx i k.val]?.getD false) && (r[idx k.val j]?.getD false)))) initReach
-  fun i j => reachArr[idx i.val j.val]?.getD false
+  (List.finRange nV).foldl (fun r k =>
+    Array.ofFn (n := nV * nV) (fun p =>
+      let i := p.val / nV
+      let j := p.val % nV
+      (r[idx i j]?.getD false) ||
+      ((r[idx i k.val]?.getD false) && (r[idx k.val j]?.getD false)))) initReach
+
+def rule4Reach {nV : Nat} (zeroEdges : List (Fin nV × Fin nV × Rat)) : Fin nV → Fin nV → Bool :=
+  let reachArr := rule4ReachArr zeroEdges
+  fun i j => reachArr[i.val * nV + j.val]?.getD false
 
 def rule4SccSum {nV : Nat} (zeroEdges : List (Fin nV × Fin nV × Rat))
     (reach : Fin nV → Fin nV → Bool) (u x : Fin nV) : Rat :=
@@ -642,6 +644,7 @@ def validateRule4ZeroLatencyCycles {nM nC nV : Nat} (clex : CompiledLexicon nM n
     validates all node/concept/param/weight/edge/conversion invariants and Perron–Frobenius Rule 4,
     WITHOUT requiring an auto-`IN` entry (`hasEntry` is checked only when building a runnable `FlowGraph`). -/
 def validatePattern {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) : Bool :=
+  let nonEmpty := decide (0 < nV)
   let nodesOk := (List.finRange nV).all (fun v =>
     let nd := g.nodes v
     let basic := decide (0 ≤ nd.threshold) && decide (0 ≤ nd.leak)
@@ -670,46 +673,15 @@ def validatePattern {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGra
       if isWorldActionNode g e.fromNode then e.exit.isSome else e.exit.isNone
     let routeOk := (clex.routes (g.nodes e.fromNode).measure (g.nodes e.toNode).measure).isSome
     validInternalBandwidth e.bandwidth && wOk && exitOk && routeOk)
-  nodesOk && edgesOk && validateRule4ZeroLatencyCycles clex g
+  nonEmpty && nodesOk && edgesOk && validateRule4ZeroLatencyCycles clex g
 
 /-- Static graph validator for runnable `FlowGraph` (requires `≥ 1` auto-`IN` entry node + `validatePattern`). -/
 def validateGraph {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) : Bool :=
-  let hasEntry := !(autoInNodes g).isEmpty
-  let nodesOk := (List.finRange nV).all (fun v =>
-    let nd := g.nodes v
-    let basic := decide (0 ≤ nd.threshold) && decide (0 ≤ nd.leak)
-    let conceptAndParamsOk :=
-      match nd.conceptId with
-      | some c =>
-        let cdef := clex.lexicon.concepts c
-        let mOk := match cdef.measure with
-          | some cm => decide (nd.measure = cm)
-          | none => true
-        let pOk := decide (nd.params.length = cdef.params.length)
-        mOk && pOk
-      | none =>
-        decide nd.params.isEmpty
-    let weightsOk :=
-      if isWorldActionNode g v then
-        decide (sumEdgeWeights (exitOutEdges g v .flow) ≤ 1) &&
-        decide (sumEdgeWeights (exitOutEdges g v .match_) ≤ 1) &&
-        decide (sumEdgeWeights (exitOutEdges g v .rest) ≤ 1)
-      else
-        decide (sumEdgeWeights (outEdges g v) ≤ 1)
-    basic && conceptAndParamsOk && weightsOk)
-  let edgesOk := g.edges.all (fun e =>
-    let wOk := decide (0 ≤ e.weight)
-    let exitOk :=
-      if isWorldActionNode g e.fromNode then e.exit.isSome else e.exit.isNone
-    let routeOk := (clex.routes (g.nodes e.fromNode).measure (g.nodes e.toNode).measure).isSome
-    validInternalBandwidth e.bandwidth && wOk && exitOk && routeOk)
-  hasEntry && nodesOk && edgesOk && validateRule4ZeroLatencyCycles clex g
+  !(autoInNodes g).isEmpty && validatePattern clex g
 
 theorem validateGraph_eq_validatePattern_and_hasEntry {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) :
-    validateGraph clex g = (!(autoInNodes g).isEmpty && validatePattern clex g) := by
-  unfold validateGraph validatePattern
-  simp only [Bool.and_assoc]
+    validateGraph clex g = (!(autoInNodes g).isEmpty && validatePattern clex g) := rfl
 
 /-! ## 4. Algebraically Pure Core IR (`CoreGraph`) & Deterministic Lowering (`lowerGraph`) -/
 
@@ -751,10 +723,29 @@ structure CoreEdge (nCV : Nat) where
   bandwidth : Bandwidth Rat := .infinite
   deriving DecidableEq, Repr
 
+def corePositiveEdgesOf {nCV : Nat} (edges : List (CoreEdge nCV)) :
+    List (Fin nCV × Fin nCV × Rat) :=
+  edges.filterMap (fun ce =>
+    if 0 < ce.weight then some (ce.fromNode, ce.toNode, 1) else none)
+
+def computeCoreReachArr {nCV : Nat} (edges : List (CoreEdge nCV)) : Array Bool :=
+  rule4ReachArr (corePositiveEdgesOf edges)
+
+def computeCoreTopoRankArr (nCV : Nat) (reachArr : Array Bool) : Array Nat :=
+  Array.ofFn (n := nCV) (fun v =>
+    ((List.finRange nCV).filter (fun u =>
+      let rUV := decide (u = v) || (reachArr[u.val * nCV + v.val]?.getD false)
+      let rVU := decide (v = u) || (reachArr[v.val * nCV + u.val]?.getD false)
+      rUV && !rVU)).length)
+
 structure CoreGraph (nM nC nCV : Nat) where
-  nodes     : Fin nCV → CoreNode nM nC
-  inEntries : List (InEntryDef nM nCV)
-  edges     : List (CoreEdge nCV)
+  nodes          : Fin nCV → CoreNode nM nC
+  inEntries      : List (InEntryDef nM nCV)
+  edges          : List (CoreEdge nCV)
+  reachArr       : Array Bool
+  topoRankArr    : Array Nat
+  reachArr_eq    : reachArr = computeCoreReachArr edges
+  topoRankArr_eq : topoRankArr = computeCoreTopoRankArr nCV reachArr
 
 def coreOutEdges {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (v : Fin nCV) : List (CoreEdge nCV) :=
   cg.edges.filter (fun e => decide (e.fromNode = v))
@@ -900,7 +891,11 @@ def lowerGraph {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM
       { targetNode := entrySlot v
       , measure := (g.nodes v).measure
       , topoB := calcInTopo (entrySlot v) })
-  { nodes := coreNodes, inEntries := inEntries, edges := allEdges }
+  let reachArr := computeCoreReachArr allEdges
+  let topoRankArr := computeCoreTopoRankArr (2 * nV) reachArr
+  { nodes := coreNodes, inEntries := inEntries, edges := allEdges
+  , reachArr := reachArr, topoRankArr := topoRankArr
+  , reachArr_eq := rfl, topoRankArr_eq := rfl }
 
 /-- Core derives a read-only, transitive, unit-consistent topological bottleneck bandwidth
 `topologyBandwidth` $\in (0, +\infty]$ across stateless routers and presents it as a hint to
@@ -1147,9 +1142,9 @@ theorem lowerGraph_preserves_valid {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validateGraph clex g = true) :
     CoreGraphValid (lowerGraph clex g) := by
-  unfold validateGraph at hv
+  unfold validateGraph validatePattern at hv
   simp only [Bool.and_eq_true] at hv
-  rcases hv with ⟨⟨⟨hHasEntry, hNodes⟩, hEdges⟩, _⟩
+  rcases hv with ⟨hHasEntry, ⟨⟨⟨_, hNodes⟩, hEdges⟩, _⟩⟩
   have hNodeOk : ∀ v : Fin nV, (0 : Rat) ≤ (g.nodes v).threshold ∧ (0 : Rat) ≤ (g.nodes v).leak := by
     intro v
     have h := List.all_eq_true.mp hNodes v (List.mem_finRange v)
@@ -1369,9 +1364,9 @@ theorem lowerGraph_wellTyped {nM nC nV : Nat}
     intro c r hr
     have hc := List.all_eq_true.mp hvl.2 c (List.mem_finRange c)
     exact List.all_eq_true.mp hc r hr
-  unfold validateGraph at hv
+  unfold validateGraph validatePattern at hv
   simp only [Bool.and_eq_true] at hv
-  rcases hv with ⟨⟨⟨_, hNodes⟩, hEdges⟩, _⟩
+  rcases hv with ⟨_, ⟨⟨⟨_, hNodes⟩, hEdges⟩, _⟩⟩
   let cg := lowerGraph clex g
   let isSplit (v : Fin nV) : Bool := isWorldActionNode g v && decide ((g.nodes v).threshold > 0)
   let entrySlot (v : Fin nV) : Fin (2 * nV) := ⟨v.val, by omega⟩
@@ -1831,11 +1826,6 @@ def zeroWalkInterVerts {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g : Flow
   | .cons _ _ _ _ _ _ _ (.nil _) => []
   | .cons (m := m) _ _ _ _ _ _ _ (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2) =>
     m :: zeroWalkInterVerts (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2)
-
-def zeroWalkVerts {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g : FlowGraph nM nC nV}
-    {u v : Fin nV} : ZeroWalk clex g u v → List (Fin nV)
-  | .nil u => [u]
-  | .cons (u := u) _ _ _ _ _ _ _ rest => u :: zeroWalkVerts rest
 
 theorem zeroWalkLen_append {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g : FlowGraph nM nC nV}
     {u m v : Fin nV} (w1 : ZeroWalk clex g u m) (w2 : ZeroWalk clex g m v) :
@@ -2520,14 +2510,7 @@ theorem validateRule4ZeroLatencyCycles_sound {nM nC nV : Nat}
   rw [hz_eq1] at hzLt1
   exact Rat.ne_of_lt hzLt1 rfl
 
-/-- Consider the zero-latency subgraph $G_0$ consisting of all positive-weight edges with
-$B = +\infty$ leaving internal nodes (or `FLOW` exits of world-action nodes). Static validation
-enforces via strongly connected component spectral analysis that **every** non-empty directed cycle
-in $G_0$ is strictly contractive (cumulative weight $\times$ conversion-rate product strictly $< 1$).
-Consequently, lossless infinite-bandwidth feedback loops are rejected at compile time, and all
-permitted zero-latency feedback cycles converge geometrically to zero. -/
-@[ogmr_spec theoryConduit 50 "Contractive Zero-Latency Subgraph Guarantee"]
-theorem validateGraph_zeroLatencyCycles_contractive {nM nC nV : Nat}
+theorem validateGraph_zeroLatencyCycles_contractive_walk {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validateGraph clex g = true)
     {u : Fin nV} (c : ZeroWalk clex g u u) (hc_pos : 1 ≤ zeroWalkLen c) :
@@ -2540,17 +2523,27 @@ theorem validateGraph_zeroLatencyCycles_contractive {nM nC nV : Nat}
 
 def corePositiveEdges {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) :
     List (Fin nCV × Fin nCV × Rat) :=
-  cg.edges.filterMap (fun ce =>
-    if 0 < ce.weight then some (ce.fromNode, ce.toNode, 1) else none)
+  corePositiveEdgesOf cg.edges
 
-/-- Reflexive-transitive reachability on `CoreGraph` positive-weight directed edges. -/
-def coreReach {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (u v : Fin nCV) : Bool :=
-  decide (u = v) || rule4Reach (corePositiveEdges cg) u v
+/-- Reflexive-transitive reachability on `CoreGraph` positive-weight directed edges (`O(1)` cached lookup). -/
+@[inline] def coreReach {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (u v : Fin nCV) : Bool :=
+  decide (u = v) || (cg.reachArr[u.val * nCV + v.val]?.getD false)
 
-/-- Condensation-DAG strict ancestor count (`|{ u | u ~> v /\ ¬(v ~> u) }|`):
+theorem coreReach_eq_rule4Reach {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (u v : Fin nCV) :
+    coreReach cg u v = (decide (u = v) || rule4Reach (corePositiveEdges cg) u v) := by
+  simp only [coreReach, cg.reachArr_eq, computeCoreReachArr, rule4Reach, corePositiveEdges]
+
+/-- Condensation-DAG strict ancestor count (`|{ u | u ~> v /\ ¬(v ~> u) }|`, `O(1)` cached lookup):
     invariant under vertex relabeling AND strictly increases across every inter-SCC edge! -/
-def coreTopoRank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (v : Fin nCV) : Nat :=
-  ((List.finRange nCV).filter (fun u => coreReach cg u v && !(coreReach cg v u))).length
+@[inline] def coreTopoRank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (v : Fin nCV) : Nat :=
+  cg.topoRankArr[v.val]?.getD 0
+
+theorem coreTopoRank_eq_filter {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (v : Fin nCV) :
+    coreTopoRank cg v =
+      ((List.finRange nCV).filter (fun u => coreReach cg u v && !(coreReach cg v u))).length := by
+  simp only [coreTopoRank, cg.topoRankArr_eq, computeCoreTopoRankArr]
+  rw [Array.getElem?_eq_getElem (by rw [Array.size_ofFn]; exact v.isLt), Array.getElem_ofFn]
+  rfl
 
 /-- Stage-2 causal rank of a `.worldOut` node `v` (`2 * coreTopoRank cg v`). -/
 def coreNodeStage2Rank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (v : Fin nCV) : Nat :=
@@ -2562,5 +2555,675 @@ def coreNodeStage2Rank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (v : Fin nCV
     whenever `ce` crosses condensation-DAG levels (`rank(u) < rank(v)`)! -/
 def coreEdgeStage2Rank {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (ce : CoreEdge nCV) : Nat :=
   2 * coreTopoRank cg ce.fromNode + 1
+
+/-! ### Generic Warshall Completeness (`rule4Reach_iff_walk`) & Strict Inter-SCC `coreTopoRank` Theorem -/
+
+/-- Non-empty directed walk over an arbitrary edge list `es : List (Fin nV × Fin nV × Rat)`. -/
+inductive DirWalk {nV : Nat} (es : List (Fin nV × Fin nV × Rat)) : Fin nV → Fin nV → Type where
+  | single {u v : Fin nV} (w : Rat) (h : (u, v, w) ∈ es) : DirWalk es u v
+  | cons   {u m v : Fin nV} (w : Rat) (h : (u, m, w) ∈ es) (rest : DirWalk es m v) : DirWalk es u v
+
+def dirWalkLen {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} : {u v : Fin nV} → DirWalk es u v → Nat
+  | _, _, .single _ _ => 1
+  | _, _, .cons _ _ rest => 1 + dirWalkLen rest
+
+def dirWalkInter {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} : {u v : Fin nV} → DirWalk es u v → List (Fin nV)
+  | _, _, .single _ _ => []
+  | _, _, .cons (m := m) _ _ rest => m :: dirWalkInter rest
+
+def dirWalkAppend {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} {u m v : Fin nV} :
+    DirWalk es u m → DirWalk es m v → DirWalk es u v
+  | .single wt h, w2 => .cons wt h w2
+  | .cons wt h rest, w2 => .cons wt h (dirWalkAppend rest w2)
+
+private theorem splitFirstDirInter {nV : Nat} {es : List (Fin nV × Fin nV × Rat)}
+    {u v : Fin nV} (w : DirWalk es u v) (k : Fin nV) (hk : k ∈ dirWalkInter w) :
+    ∃ (w1 : DirWalk es u k) (w2 : DirWalk es k v),
+      k ∉ dirWalkInter w1 ∧
+      (∀ x ∈ dirWalkInter w1, x ∈ dirWalkInter w) ∧
+      (∀ x ∈ dirWalkInter w2, x ∈ dirWalkInter w) := by
+  induction w with
+  | single _ _ => cases hk
+  | @cons a m b wt h rest ih =>
+    simp only [dirWalkInter, List.mem_cons] at hk
+    by_cases hmk : m = k
+    · subst hmk
+      exact ⟨.single wt h, rest, (fun h0 => by cases h0), (fun _ h0 => by cases h0),
+             fun x hx => List.Mem.tail _ hx⟩
+    · have hk' : k ∈ dirWalkInter rest := hk.resolve_left (fun h => hmk h.symm)
+      rcases ih hk' with ⟨w1, w2, hnot1, hsub1, hsub2⟩
+      refine ⟨.cons wt h w1, w2, ?_, ?_, ?_⟩
+      · simp only [dirWalkInter, List.mem_cons, not_or]
+        exact ⟨fun h => hmk h.symm, hnot1⟩
+      · intro x hx
+        simp only [dirWalkInter, List.mem_cons] at hx ⊢
+        cases hx with
+        | inl hxm => exact Or.inl hxm
+        | inr hxr => exact Or.inr (hsub1 x hxr)
+      · intro x hx
+        exact List.Mem.tail _ (hsub2 x hx)
+
+private theorem eraseDirStartCycles {nV : Nat} {es : List (Fin nV × Fin nV × Rat)}
+    (bound : Nat) : ∀ {u v : Fin nV} (w : DirWalk es u v), dirWalkLen w ≤ bound →
+      ∃ tail : DirWalk es u v,
+        u ∉ dirWalkInter tail ∧ (∀ x ∈ dirWalkInter tail, x ∈ dirWalkInter w) := by
+  induction bound with
+  | zero =>
+    intro u v w hle
+    cases w <;> simp [dirWalkLen] at hle
+  | succ b ih =>
+    intro u v w hle
+    by_cases hu : u ∈ dirWalkInter w
+    · cases w with
+      | single _ _ => cases hu
+      | cons wt h rest =>
+        rename_i m
+        simp only [dirWalkInter, List.mem_cons] at hu
+        by_cases hma : m = u
+        · subst hma
+          have hlen : dirWalkLen rest ≤ b := by simp [dirWalkLen] at hle; omega
+          rcases ih rest hlen with ⟨tail, hnot, hsub⟩
+          exact ⟨tail, hnot, fun x hx => List.Mem.tail _ (hsub x hx)⟩
+        · have ha' : u ∈ dirWalkInter rest := hu.resolve_left (fun he => hma he.symm)
+          have hlen_w2 : ∀ {p q : Fin nV} (ww : DirWalk es p q) (k : Fin nV) (hk : k ∈ dirWalkInter ww),
+              ∃ w2' : DirWalk es k q, dirWalkLen w2' < dirWalkLen ww ∧
+                ∀ x ∈ dirWalkInter w2', x ∈ dirWalkInter ww := by
+            intro p q ww; induction ww with
+            | single _ _ => intro _ hk; cases hk
+            | @cons p0 m0 q0 wt0 h0 rest0 ih0 =>
+              intro k hk; simp only [dirWalkInter, List.mem_cons] at hk
+              by_cases hm0 : m0 = k
+              · subst hm0; exact ⟨rest0, by simp [dirWalkLen], fun x hx => List.Mem.tail _ hx⟩
+              · rcases ih0 k (hk.resolve_left (fun he => hm0 he.symm)) with ⟨w2', hlt', hsub'⟩
+                exact ⟨w2', by simp only [dirWalkLen]; omega, fun x hx => List.Mem.tail _ (hsub' x hx)⟩
+          rcases hlen_w2 rest u ha' with ⟨w2', hlt', hsub2'⟩
+          have hle' : dirWalkLen w2' ≤ b := by simp [dirWalkLen] at hle; omega
+          rcases ih w2' hle' with ⟨tail, hnot, hsubt⟩
+          exact ⟨tail, hnot, fun x hx => List.Mem.tail _ (hsub2' x (hsubt x hx))⟩
+    · exact ⟨w, hu, fun _ h => h⟩
+
+/-- Exact Warshall reachability theorem on ANY edge list `es : List (Fin nV × Fin nV × Rat)`:
+    `rule4Reach es u v = true ↔ Nonempty (DirWalk es u v)`. -/
+theorem rule4Reach_iff_walk {nV : Nat} (es : List (Fin nV × Fin nV × Rat)) (u v : Fin nV) :
+    rule4Reach es u v = true ↔ Nonempty (DirWalk es u v) := by
+  let idx (i j : Nat) : Nat := i * nV + j
+  let initReach : Array Bool :=
+    Array.ofFn (n := nV * nV) (fun p =>
+      let i := p.val / nV
+      let j := p.val % nV
+      es.any (fun q => decide (q.1.val = i ∧ q.2.1.val = j)))
+  let fwStep (r : Array Bool) (k : Fin nV) : Array Bool :=
+    Array.ofFn (n := nV * nV) (fun p =>
+      let i := p.val / nV
+      let j := p.val % nV
+      (r[idx i j]?.getD false) ||
+      ((r[idx i k.val]?.getD false) && (r[idx k.val j]?.getD false)))
+  let reachInv (allowed : List (Fin nV)) (arr : Array Bool) : Prop :=
+    (∀ i j : Fin nV, arr[idx i.val j.val]?.getD false = true → Nonempty (DirWalk es i j)) ∧
+    (∀ (i j : Fin nV) (w : DirWalk es i j),
+      (∀ m ∈ dirWalkInter w, m ∈ allowed) → arr[idx i.val j.val]?.getD false = true)
+  have hInit : reachInv [] initReach := by
+    refine ⟨?_, ?_⟩
+    · intro i j hij
+      dsimp only [initReach, idx] at hij
+      rw [bool_ofFn_getD (fun ii jj => es.any (fun q => decide (q.1.val = ii ∧ q.2.1.val = jj))) i j] at hij
+      rw [List.any_eq_true] at hij
+      rcases hij with ⟨⟨u0, v0, wt⟩, hmem, huv⟩
+      simp only [decide_eq_true_eq] at huv
+      have hu0 : u0 = i := Fin.ext huv.1
+      have hv0 : v0 = j := Fin.ext huv.2
+      subst hu0; subst hv0
+      exact ⟨.single wt hmem⟩
+    · intro i j w hw0
+      dsimp only [initReach, idx]
+      rw [bool_ofFn_getD (fun ii jj => es.any (fun q => decide (q.1.val = ii ∧ q.2.1.val = jj))) i j]
+      cases w with
+      | single wt hmem =>
+        rw [List.any_eq_true]
+        exact ⟨(i, j, wt), hmem, by simp⟩
+      | cons _ _ _ =>
+        exact False.elim (by cases hw0 _ (List.Mem.head _))
+  have hStep : ∀ (k : Fin nV) (allowed : List (Fin nV)) (arr : Array Bool),
+      reachInv allowed arr → reachInv (k :: allowed) (fwStep arr k) := by
+    intro k allowed arr hinv
+    refine ⟨?_, ?_⟩
+    · intro i j hij
+      dsimp only [fwStep, idx] at hij
+      rw [bool_ofFn_getD (fun ii jj =>
+        (arr[ii * nV + jj]?.getD false) ||
+        ((arr[ii * nV + k.val]?.getD false) && (arr[k.val * nV + jj]?.getD false))) i j] at hij
+      simp only [Bool.or_eq_true, Bool.and_eq_true] at hij
+      cases hij with
+      | inl h1 => exact hinv.1 i j h1
+      | inr h2 =>
+        rcases hinv.1 i k h2.1 with ⟨w1⟩
+        rcases hinv.1 k j h2.2 with ⟨w2⟩
+        exact ⟨dirWalkAppend w1 w2⟩
+    · intro i j w hw
+      dsimp only [fwStep, idx]
+      rw [bool_ofFn_getD (fun ii jj =>
+        (arr[ii * nV + jj]?.getD false) ||
+        ((arr[ii * nV + k.val]?.getD false) && (arr[k.val * nV + jj]?.getD false))) i j]
+      by_cases hk : k ∈ dirWalkInter w
+      · rcases splitFirstDirInter w k hk with ⟨w1, w2, hnot1, hsub1, hsub2⟩
+        rcases eraseDirStartCycles (dirWalkLen w2) w2 (Nat.le_refl _) with ⟨tail, hnot2, hsubt⟩
+        apply Bool.or_eq_true_iff.mpr; right
+        apply Bool.and_eq_true_iff.mpr
+        refine ⟨hinv.2 i k w1 ?_, hinv.2 k j tail ?_⟩
+        · intro m hm
+          have hmk : m ≠ k := fun heq => hnot1 (heq ▸ hm)
+          exact (List.mem_cons.mp (hw m (hsub1 m hm))).resolve_left hmk
+        · intro m hm
+          have hmk : m ≠ k := fun heq => hnot2 (heq ▸ hm)
+          exact (List.mem_cons.mp (hw m (hsub2 m (hsubt m hm)))).resolve_left hmk
+      · apply Bool.or_eq_true_iff.mpr; left
+        apply hinv.2 i j w
+        intro m hm
+        have hmk : m ≠ k := fun heq => hk (heq ▸ hm)
+        exact (List.mem_cons.mp (hw m hm)).resolve_left hmk
+  have hFold : ∀ (ks : List (Fin nV)) (allowed : List (Fin nV)) (arr : Array Bool),
+      reachInv allowed arr → reachInv (ks.reverse ++ allowed) (ks.foldl fwStep arr) := by
+    intro ks; induction ks with
+    | nil => intro allowed arr h; simpa using h
+    | cons k ks ih =>
+      intro allowed arr h
+      simp only [List.foldl_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
+      exact ih (k :: allowed) (fwStep arr k) (hStep k allowed arr h)
+  have hFinal : reachInv (List.finRange nV).reverse (rule4ReachArr es) := by
+    simpa [rule4ReachArr, initReach, fwStep, idx] using hFold (List.finRange nV) [] initReach hInit
+  constructor
+  · exact hFinal.1 u v
+  · rintro ⟨w⟩
+    exact hFinal.2 u v w (fun m _ => List.mem_reverse.mpr (List.mem_finRange m))
+
+theorem rule4Reach_of_mem {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} {u v : Fin nV} {w : Rat}
+    (h : (u, v, w) ∈ es) : rule4Reach es u v = true :=
+  (rule4Reach_iff_walk es u v).mpr ⟨.single w h⟩
+
+theorem rule4Reach_trans {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} {u k v : Fin nV}
+    (h1 : rule4Reach es u k = true) (h2 : rule4Reach es k v = true) :
+    rule4Reach es u v = true := by
+  rcases (rule4Reach_iff_walk es u k).mp h1 with ⟨w1⟩
+  rcases (rule4Reach_iff_walk es k v).mp h2 with ⟨w2⟩
+  exact (rule4Reach_iff_walk es u v).mpr ⟨dirWalkAppend w1 w2⟩
+
+theorem coreReach_refl {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (u : Fin nCV) :
+    coreReach cg u u = true := by
+  rw [coreReach_eq_rule4Reach]; simp
+
+theorem coreReach_of_edge {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
+    (e : CoreEdge nCV) (he : e ∈ cg.edges) (hw : (0 : Rat) < e.weight) :
+    coreReach cg e.fromNode e.toNode = true := by
+  rw [coreReach_eq_rule4Reach]
+  have hmem : (e.fromNode, e.toNode, (1 : Rat)) ∈ corePositiveEdges cg := by
+    unfold corePositiveEdges corePositiveEdgesOf
+    exact List.mem_filterMap.mpr ⟨e, he, by simp [hw]⟩
+  rw [rule4Reach_of_mem hmem]
+  simp
+
+theorem coreReach_trans {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) {a b c : Fin nCV}
+    (h1 : coreReach cg a b = true) (h2 : coreReach cg b c = true) :
+    coreReach cg a c = true := by
+  rw [coreReach_eq_rule4Reach] at h1 h2 ⊢
+  simp only [Bool.or_eq_true, decide_eq_true_eq] at h1 h2 ⊢
+  cases h1 with
+  | inl hab => subst hab; exact h2
+  | inr hr1 =>
+    cases h2 with
+    | inl hbc => subst hbc; exact Or.inr hr1
+    | inr hr2 => exact Or.inr (rule4Reach_trans hr1 hr2)
+
+private theorem filter_length_lt_of_sub_witness {α : Type} (p q : α → Bool) (l : List α)
+    (hsub : ∀ x ∈ l, p x = true → q x = true)
+    (hwit : ∃ w ∈ l, p w = false ∧ q w = true) :
+    (l.filter p).length < (l.filter q).length := by
+  have hle : ∀ (xs : List α), (∀ x ∈ xs, p x = true → q x = true) →
+      (xs.filter p).length ≤ (xs.filter q).length := by
+    intro xs; induction xs with
+    | nil => intro _; exact Nat.le_refl 0
+    | cons a as ih =>
+      intro hs
+      have hrest := ih (fun x hx => hs x (List.Mem.tail _ hx))
+      simp only [List.filter]
+      cases hp : p a with
+      | false =>
+        cases hq : q a <;> simp only [List.length_cons] <;> omega
+      | true =>
+        have hq : q a = true := hs a (List.Mem.head _) hp
+        simp only [hq, List.length_cons]; omega
+  induction l with
+  | nil => rcases hwit with ⟨_, hm, _⟩; cases hm
+  | cons a as ih =>
+    rcases hwit with ⟨w, hw, hpw, hqw⟩
+    simp only [List.filter]
+    cases hw with
+    | head =>
+      simp only [hpw, hqw, List.length_cons]
+      have hrest := hle as (fun x hx => hsub x (List.Mem.tail _ hx))
+      omega
+    | tail _ hwas =>
+      have hlt := ih (fun x hx => hsub x (List.Mem.tail _ hx)) ⟨w, hwas, hpw, hqw⟩
+      cases hp : p a with
+      | false =>
+        cases hq : q a <;> simp only [List.length_cons] <;> omega
+      | true =>
+        have hq : q a = true := hsub a (List.Mem.head _) hp
+        simp only [hq, List.length_cons]; omega
+
+/-- **General Condensation-DAG Strict Monotonicity (`coreTopoRank_strict_lt_of_interScc_edge`)**:
+    For **ANY** `CoreGraph` of **ANY** size `nCV`, across **EVERY** positive-weight inter-SCC edge
+    `e ∈ cg.edges` (`0 < e.weight` and `coreReach cg e.toNode e.fromNode = false`),
+    `coreTopoRank cg e.fromNode < coreTopoRank cg e.toNode` holds unconditionally! -/
+theorem coreTopoRank_strict_lt_of_interScc_edge {nM nC nCV : Nat}
+    (cg : CoreGraph nM nC nCV) (e : CoreEdge nCV)
+    (he : e ∈ cg.edges) (hw : (0 : Rat) < e.weight)
+    (hinter : coreReach cg e.toNode e.fromNode = false) :
+    coreTopoRank cg e.fromNode < coreTopoRank cg e.toNode := by
+  rw [coreTopoRank_eq_filter cg e.fromNode, coreTopoRank_eq_filter cg e.toNode]
+  have huv : coreReach cg e.fromNode e.toNode = true := coreReach_of_edge cg e he hw
+  apply filter_length_lt_of_sub_witness
+  · intro x _ hx
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx ⊢
+    refine ⟨coreReach_trans cg hx.1 huv, ?_⟩
+    cases hvx : coreReach cg e.toNode x with
+    | false => rfl
+    | true =>
+      have hux : coreReach cg e.fromNode x = true := coreReach_trans cg huv hvx
+      rw [hux] at hx; cases hx.2
+  · refine ⟨e.fromNode, List.mem_finRange e.fromNode, ?_, ?_⟩
+    · simp [coreReach_refl]
+    · simp [huv, hinter]
+
+/-! ### General Rule-4 DAG Acyclicity & Strict Walk-Length Bound (`zeroWalkLen < nV`) -/
+
+private def dirWalkVerts {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} :
+    {u v : Fin nV} → DirWalk es u v → List (Fin nV)
+  | u, v, .single _ _ => [u, v]
+  | u, _, .cons _ _ rest => u :: dirWalkVerts rest
+
+private theorem dirWalkVerts_len {nV : Nat} {es : List (Fin nV × Fin nV × Rat)}
+    {u v : Fin nV} (w : DirWalk es u v) : (dirWalkVerts w).length = dirWalkLen w + 1 := by
+  induction w with
+  | single _ _ => rfl
+  | cons _ _ rest ih => simp [dirWalkVerts, dirWalkLen, ih]; omega
+
+private theorem dirWalk_of_dup_cycle {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} :
+    ∀ {u v : Fin nV} (w : DirWalk es u v), ¬ (dirWalkVerts w).Nodup →
+      ∃ x : Fin nV, Nonempty (DirWalk es x x) := by
+  have hpref : ∀ {a b : Fin nV} (w : DirWalk es a b) (x : Fin nV),
+      x ∈ dirWalkVerts w → x = a ∨ Nonempty (DirWalk es a x) := by
+    intro a b w; induction w with
+    | @single a0 b0 wt h =>
+      intro x hx; simp only [dirWalkVerts, List.mem_cons, List.not_mem_nil, or_false] at hx
+      cases hx with
+      | inl ha => exact Or.inl ha
+      | inr hb => subst hb; exact Or.inr ⟨.single wt h⟩
+    | @cons a0 m0 b0 wt h rest ih =>
+      intro x hx; simp only [dirWalkVerts, List.mem_cons] at hx
+      cases hx with
+      | inl ha => exact Or.inl ha
+      | inr hr =>
+        cases ih x hr with
+        | inl hm => subst hm; exact Or.inr ⟨.single wt h⟩
+        | inr hw => rcases hw with ⟨w1⟩; exact Or.inr ⟨.cons wt h w1⟩
+  intro u v w; induction w with
+  | @single u0 v0 wt h =>
+    intro hnd
+    have heq : u0 = v0 := by
+      by_cases hne : u0 = v0
+      · exact hne
+      · exfalso; apply hnd
+        simp [dirWalkVerts, hne]
+    subst heq
+    exact ⟨u0, ⟨.single wt h⟩⟩
+  | @cons u0 m0 v0 wt h rest ih =>
+    intro hnd
+    simp only [dirWalkVerts, List.nodup_cons] at hnd
+    by_cases hmem : u0 ∈ dirWalkVerts rest
+    · cases hpref rest u0 hmem with
+      | inl hmu => subst hmu; exact ⟨u0, ⟨.single wt h⟩⟩
+      | inr hw => rcases hw with ⟨w1⟩; exact ⟨u0, ⟨.cons wt h w1⟩⟩
+    · exact ih (fun hr => hnd ⟨hmem, hr⟩)
+
+private theorem nodup_fin_length_le {nV : Nat} (xs : List (Fin nV)) (hnd : xs.Nodup) :
+    xs.length ≤ nV := by
+  have hsub : xs ⊆ List.finRange nV := fun x _ => List.mem_finRange x
+  -- Since `xs.Nodup`, every element of `xs` appears in `List.finRange nV`, so `xs.length ≤ (List.finRange nV).length = nV`
+  have hgen : ∀ (a b : List (Fin nV)), a.Nodup → (∀ x ∈ a, x ∈ b) → a.length ≤ b.length := by
+    intro a; induction a with
+    | nil => intro _ _ _; exact Nat.zero_le _
+    | cons x xs' ih =>
+      intro b hnda hsub'
+      rw [List.nodup_cons] at hnda
+      have hxb : x ∈ b := hsub' x (List.Mem.head _)
+      have hlen_er := List.length_erase_of_mem hxb
+      have hsub_er : ∀ y ∈ xs', y ∈ b.erase x := by
+        intro y hy
+        have hne : y ≠ x := fun he => hnda.1 (he ▸ hy)
+        exact (List.mem_erase_of_ne hne).mpr (hsub' y (List.Mem.tail _ hy))
+      have hih := ih (b.erase x) hnda.2 hsub_er
+      have hb_pos : 0 < b.length := List.length_pos_of_mem hxb
+      simp only [List.length_cons]; omega
+  have h := hgen xs (List.finRange nV) hnd hsub
+  rwa [List.length_finRange] at h
+
+/-- **General Rule-4 DAG Theorem**: on **ANY** `FlowGraph` whose zero-latency edges form a DAG
+    (`∀ u, rule4Reach (rule4ZeroEdges clex g) u u = false`):
+    1. `validateRule4ZeroLatencyCycles clex g = true` unconditionally;
+    2. Every directed walk on `rule4ZeroEdges clex g` has length `< nV` (strictly bounded, zero loops!). -/
+theorem validateRule4_and_walk_bound_of_dag {nM nC nV : Nat}
+    (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
+    (hdag : ∀ u : Fin nV, rule4Reach (rule4ZeroEdges clex g) u u = false) :
+    validateRule4ZeroLatencyCycles clex g = true ∧
+    ∀ (u v : Fin nV) (w : DirWalk (rule4ZeroEdges clex g) u v), dirWalkLen w < nV := by
+  refine ⟨?_, ?_⟩
+  · unfold validateRule4ZeroLatencyCycles
+    rw [List.all_eq_true]
+    intro u _
+    simp [hdag u]
+  · intro u v w
+    by_cases hnd : (dirWalkVerts w).Nodup
+    · have hle := nodup_fin_length_le (dirWalkVerts w) hnd
+      rw [dirWalkVerts_len] at hle
+      omega
+    · rcases dirWalk_of_dup_cycle w hnd with ⟨x, hx⟩
+      have hreach : rule4Reach (rule4ZeroEdges clex g) x x = true :=
+        (rule4Reach_iff_walk (rule4ZeroEdges clex g) x x).mpr hx
+      rw [hdag x] at hreach; cases hreach
+
+/-- Consider the zero-latency subgraph $G_0$ consisting of all positive-weight edges with
+$B = +\infty$ leaving internal nodes (or `FLOW` exits of world-action nodes). Static validation
+enforces via strongly connected component reachability and slack checks that:
+
+1. **Strict per-walk contraction**: whenever `validateGraph clex g = true`, **every** non-empty
+   closed walk $c$ in $G_0$ satisfies $\text{zeroWalkGain}(c) < 1$ (cumulative edge-weight $\times$
+   conversion-rate product strictly below $1$), rejecting lossless infinite-bandwidth loops at
+   compile time;
+2. **Acyclic completeness & walk-length bound**: whenever $G_0$ is a DAG
+   ($\forall u,\, \text{reach}_{G_0}(u, u) = \text{false}$), Rule 4 unconditionally accepts the
+   graph and every directed walk in $G_0$ has strictly bounded length $< |V|$. -/
+@[ogmr_spec theoryConduit 50 "Contractive Zero-Latency Subgraph Guarantee"]
+theorem validateGraph_zeroLatencyCycles_contractive {nM nC nV : Nat}
+    (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) :
+    (validateGraph clex g = true →
+      ∀ {u : Fin nV} (c : ZeroWalk clex g u u), 1 ≤ zeroWalkLen c → zeroWalkGain c < 1) ∧
+    ((∀ u : Fin nV, rule4Reach (rule4ZeroEdges clex g) u u = false) →
+      validateRule4ZeroLatencyCycles clex g = true ∧
+      ∀ (u v : Fin nV) (w : DirWalk (rule4ZeroEdges clex g) u v), dirWalkLen w < nV) :=
+  ⟨fun hv _ c hc => validateGraph_zeroLatencyCycles_contractive_walk clex g hv c hc,
+   fun hdag => validateRule4_and_walk_bound_of_dag clex g hdag⟩
+
+/-! ### General Arbitrary-Graph Structural Bandwidth Invariance (`coreDrainCap` & `coreSupplyCap` & `lowerGraph`) -/
+
+private theorem bwMin_assoc_rat (a b c : Bandwidth Rat) : bwMin (bwMin a b) c = bwMin a (bwMin b c) := by
+  cases a with
+  | infinite => rfl
+  | finite x =>
+    cases b with
+    | infinite => rfl
+    | finite y =>
+      cases c with
+      | infinite => rfl
+      | finite z =>
+        simp only [bwMin]
+        by_cases hxy : x ≤ y
+        · by_cases hyz : y ≤ z
+          · have hxz : x ≤ z := Rat.le_trans hxy hyz
+            simp [hxy, hyz, hxz]
+          · by_cases hxz : x ≤ z
+            · simp [hxy, hyz, hxz]
+            · simp [hxy, hyz, hxz]
+        · by_cases hyz : y ≤ z
+          · simp [hxy, hyz]
+          · have hzy : z ≤ y := Rat.le_of_lt (Rat.not_le.mp hyz)
+            have hyx : y ≤ x := Rat.le_of_lt (Rat.not_le.mp hxy)
+            have hnotxz : ¬ (x ≤ z) := fun hxz => hxy (Rat.le_trans hxz hzy)
+            simp [hxy, hyz, hnotxz]
+
+private theorem bwDivPos_one_rat (x : Bandwidth Rat) : bwDivPos 1 x = x := by
+  cases x with
+  | infinite => rfl
+  | finite v =>
+    simp only [bwDivPos, Bandwidth.finite.injEq]
+    change v / (1 : Rat) = v
+    rw [Rat.div_def]
+    have h1 : (1 : Rat)⁻¹ = 1 := by decide +kernel
+    rw [h1, Rat.mul_one]
+
+private theorem bwScalePos_one_rat (x : Bandwidth Rat) : bwScalePos 1 x = x := by
+  cases x with
+  | infinite => rfl
+  | finite v =>
+    simp only [bwScalePos, Bandwidth.finite.injEq]; exact Rat.one_mul v
+
+private theorem bwAdd_zero_left_rat (x : Bandwidth Rat) : bwAdd (.finite 0) x = x := by
+  cases x with
+  | infinite => rfl
+  | finite v =>
+    simp only [bwAdd, Bandwidth.finite.injEq]; exact Rat.zero_add v
+
+/-- **General Stateless Router Contraction for `coreDrainCap` & `coreSupplyCap` (Arbitrary Graph)**:
+    Inside **ANY** arbitrary edge set `edges` on **ANY** `nCV` vertices, whenever `r : Fin nCV` is a
+    stateless non-entry router (`isRouter r = true`, `isWorldOutSlot r = false`, `isEntrySlot r = false`)
+    spliced between `(u --(w=1, b1)--> r)` and `(r --(w=1, b2)--> v)` of the same measure:
+    1. `coreDrainCap` traversing `r` equals `bwMin b2 (downCap v)`, so `u`'s edge `e1` sees
+       `bwMin b1 (bwMin b2 (downCap v)) = bwMin (bwMin b1 b2) (downCap v)` — identical to a direct
+       `u --(w=1, min(b1, b2))--> v` edge!
+    2. `coreSupplyCap` arriving at `r` equals `bwMin b1 (sup u)`, so `v`'s edge `e2` sees
+       `bwMin b2 (bwMin b1 (sup u)) = bwMin (bwMin b1 b2) (sup u)` — identical to a direct
+       `u --(w=1, min(b1, b2))--> v` edge! -/
+theorem coreRouter_splice_cap_exact {nM nC nCV : Nat}
+    (clex : CompiledLexicon nM nC)
+    (slotMeasure : Fin nCV → Fin nM) (isRouter isWorldOutSlot isEntrySlot : Fin nCV → Bool)
+    (edges : List (CoreEdge nCV)) (u r v : Fin nCV)
+    (e1 e2 : CoreEdge nCV) (k : Nat)
+    (hself : ∀ m : Fin nM, clex.routes m m = some { rateProd := 1, retentionProd := 1, hops := 0, edges := [] })
+    (hr_router : isRouter r = true)
+    (hr_notEntry : isEntrySlot r = false)
+    (hm_ur : slotMeasure u = slotMeasure r)
+    (hm_rv : slotMeasure r = slotMeasure v)
+    (he1_from : e1.fromNode = u) (he1_w : e1.weight = 1)
+    (he2_to : e2.toNode = v) (he2_w : e2.weight = 1)
+    (honlyOut : edges.filter (fun ce => decide (ce.fromNode = r ∧ 0 < ce.weight) &&
+        (if isWorldOutSlot r then decide (ce.exit = some .flow) else true)) = [e2])
+    (honlyIn : edges.filter (fun ce => decide (ce.toNode = r ∧ 0 < ce.weight)) = [e1]) :
+    let downV := if isRouter v then coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges k v else .infinite
+    coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges (k + 1) r = bwMin e2.bandwidth downV ∧
+    bwMin e1.bandwidth (coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges (k + 1) r) =
+      bwMin (bwMin e1.bandwidth e2.bandwidth) downV ∧
+    coreSupplyCap clex slotMeasure isRouter isEntrySlot edges (k + 1) r =
+      bwMin e1.bandwidth (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges k u) ∧
+    bwMin e2.bandwidth (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges (k + 1) r) =
+      bwMin (bwMin e1.bandwidth e2.bandwidth) (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges k u) := by
+  have hdrain : coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges (k + 1) r =
+      bwMin e2.bandwidth (if isRouter v then coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges k v else .infinite) := by
+    conv => lhs; unfold coreDrainCap
+    rw [honlyOut]
+    simp only [List.foldl_cons, List.foldl_nil, he2_to, he2_w, hm_rv, hself, bwDivPos_one_rat]
+    cases isRouter v <;> rfl
+  have hsup : coreSupplyCap clex slotMeasure isRouter isEntrySlot edges (k + 1) r =
+      bwMin e1.bandwidth (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges k u) := by
+    conv => lhs; unfold coreSupplyCap
+    simp only [hr_router, hr_notEntry, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
+    rw [honlyIn]
+    simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.foldl_cons, List.foldl_nil,
+               he1_from, he1_w, hm_ur, hself, bwScalePos_one_rat, bwAdd_zero_left_rat]
+  refine ⟨hdrain, ?_, hsup, ?_⟩
+  · rw [hdrain, ← bwMin_assoc_rat]
+  · rw [hsup, ← bwMin_assoc_rat]
+    have hcomm : bwMin e2.bandwidth e1.bandwidth = bwMin e1.bandwidth e2.bandwidth := by
+      cases e1.bandwidth with
+      | infinite => cases e2.bandwidth <;> rfl
+      | finite x =>
+        cases e2.bandwidth with
+        | infinite => rfl
+        | finite y =>
+          simp only [bwMin]
+          by_cases hxy : x ≤ y
+          · by_cases hyx : y ≤ x
+            · simp [Rat.le_antisymm hxy hyx]
+            · simp [hxy, hyx]
+          · have hyx : y ≤ x := Rat.le_of_lt (Rat.not_le.mp hxy)
+            simp [hxy, hyx]
+    rw [hcomm]
+
+/-- **Arbitrary-Graph LIF+Concept Surface Sugar Lowering (`lowerGraph_lifWorldOut_inCap_infinite`)**:
+    In ANY `FlowGraph` of ANY size `nV`, lowering a combined node `v` with both `threshold > 0`
+    and `conceptId = some c` deterministically splits `v` into:
+    1. `entrySlot v` (`.lif m Θ γ`) and `outSlot v` (`.worldOut m c clampedParams topoB`);
+    2. The filtered incoming edge list of `outSlot v` in `cg.edges` is the **exact singleton**
+       `[{ edgeId := eid, fromNode := entrySlot v, toNode := outSlot v, exit := none, weight := 1, bandwidth := .infinite }]`
+       (both existence and uniqueness of the unit-weight infinite-bandwidth bridge edge inside ANY
+       enclosing graph). -/
+theorem lowerGraph_lifWorldOut_inCap_infinite {nM nC nV : Nat}
+    (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) (v : Fin nV) (c : Fin nC)
+    (hth : (g.nodes v).threshold > 0) (hc : (g.nodes v).conceptId = some c) :
+    let cg := lowerGraph clex g
+    let vLif : Fin (2 * nV) := ⟨v.val, by omega⟩
+    let vOut : Fin (2 * nV) := ⟨nV + v.val, by omega⟩
+    (cg.nodes vLif = .lif (g.nodes v).measure (g.nodes v).threshold (g.nodes v).leak) ∧
+    (∃ tb, cg.nodes vOut = .worldOut (g.nodes v).measure c (clampParams (clex.lexicon.concepts c).params (g.nodes v).params) tb) ∧
+    (∃ eid : Nat,
+      cg.edges.filter (fun ce => decide (ce.toNode = vOut)) =
+        [{ edgeId := eid, fromNode := vLif, toNode := vOut, exit := none, weight := 1, bandwidth := .infinite }]) := by
+  dsimp only
+  have hv_lt : v.val < nV := v.isLt
+  have hnot_lt : ¬ (nV + v.val < nV) := by omega
+  have hlif : (lowerGraph clex g).nodes ⟨v.val, by omega⟩ =
+      .lif (g.nodes v).measure (g.nodes v).threshold (g.nodes v).leak := by
+    unfold lowerGraph
+    dsimp only
+    simp only [hv_lt, ↓reduceDIte, hc, hth, ↓reduceIte]
+  have hout : ∃ tb, (lowerGraph clex g).nodes ⟨nV + v.val, by omega⟩ =
+      .worldOut (g.nodes v).measure c (clampParams (clex.lexicon.concepts c).params (g.nodes v).params) tb := by
+    unfold lowerGraph
+    dsimp only
+    simp only [hnot_lt, ↓reduceDIte]
+    have hfin : (⟨nV + v.val - nV, by omega⟩ : Fin nV) = v := Fin.ext (by dsimp only; omega)
+    rw [hfin]
+    simp only [hc, hth, ↓reduceIte, clampConceptParams]
+    exact ⟨_, rfl⟩
+  refine ⟨hlif, hout, ?_⟩
+  unfold lowerGraph
+  dsimp only
+  let p : CoreEdge (2 * nV) → Bool := fun ce => decide (ce.toNode = ⟨nV + v.val, by omega⟩)
+  change ∃ eid : Nat,
+    ((List.finRange nV).foldl (fun (a : List (CoreEdge (2 * nV)) × Nat) (u : Fin nV) =>
+      if isWorldActionNode g u && decide ((g.nodes u).threshold > 0) then
+        let br : CoreEdge (2 * nV) :=
+          { edgeId := a.2
+          , fromNode := ⟨u.val, by omega⟩
+          , toNode := if isWorldActionNode g u && decide ((g.nodes u).threshold > 0) then ⟨nV + u.val, by omega⟩ else ⟨u.val, by omega⟩
+          , exit := none, weight := 1, bandwidth := .infinite }
+        (a.1 ++ [br], a.2 + 1)
+      else a)
+      (g.edges.foldl (fun (a : List (CoreEdge (2 * nV)) × Nat) (ed : EdgeDef nV) =>
+        let ce0 : CoreEdge (2 * nV) :=
+          { edgeId := a.2
+          , fromNode := if isWorldActionNode g ed.fromNode && decide ((g.nodes ed.fromNode).threshold > 0) then ⟨nV + ed.fromNode.val, by omega⟩ else ⟨ed.fromNode.val, by omega⟩
+          , toNode := ⟨ed.toNode.val, by omega⟩
+          , exit := ed.exit, weight := ed.weight, bandwidth := ed.bandwidth }
+        (a.1 ++ [ce0], a.2 + 1)) ([], 0))).1.filter p =
+      [{ edgeId := eid, fromNode := ⟨v.val, by omega⟩, toNode := ⟨nV + v.val, by omega⟩, exit := none, weight := 1, bandwidth := .infinite }]
+  have hint_lt : ∀ (es : List (EdgeDef nV)) (acc : List (CoreEdge (2 * nV)) × Nat),
+      (∀ e ∈ acc.1, e.toNode.val < nV) →
+      ∀ e ∈ (es.foldl (fun (a : List (CoreEdge (2 * nV)) × Nat) (ed : EdgeDef nV) =>
+        let ce0 : CoreEdge (2 * nV) :=
+          { edgeId := a.2
+          , fromNode := if isWorldActionNode g ed.fromNode && decide ((g.nodes ed.fromNode).threshold > 0) then ⟨nV + ed.fromNode.val, by omega⟩ else ⟨ed.fromNode.val, by omega⟩
+          , toNode := ⟨ed.toNode.val, by omega⟩
+          , exit := ed.exit, weight := ed.weight, bandwidth := ed.bandwidth }
+        (a.1 ++ [ce0], a.2 + 1)) acc).1, e.toNode.val < nV := by
+    intro es; induction es with
+    | nil => intro acc hacc; exact hacc
+    | cons ed eds ih =>
+      intro acc hacc; simp only [List.foldl_cons]
+      apply ih
+      intro e he
+      rw [List.mem_append, List.mem_singleton] at he
+      cases he with
+      | inl h1 => exact hacc e h1
+      | inr h2 => rw [h2]; exact ed.toNode.isLt
+  have hfilter_nil_of_lt : ∀ (l : List (CoreEdge (2 * nV))), (∀ e ∈ l, e.toNode.val < nV) →
+      l.filter p = [] := by
+    intro l hl; induction l with
+    | nil => rfl
+    | cons e es ih =>
+      have hlt := hl e (List.Mem.head _)
+      have hne : e.toNode ≠ ⟨nV + v.val, by omega⟩ := fun heq => by
+        have := congrArg Fin.val heq; dsimp only at this; omega
+      simp only [List.filter_cons, p, decide_eq_false hne, Bool.false_eq_true, ↓reduceIte]
+      exact ih (fun e' hm => hl e' (List.Mem.tail _ hm))
+  let brStep := fun (a : List (CoreEdge (2 * nV)) × Nat) (u : Fin nV) =>
+    if isWorldActionNode g u && decide ((g.nodes u).threshold > 0) then
+      let br : CoreEdge (2 * nV) :=
+        { edgeId := a.2
+        , fromNode := ⟨u.val, by omega⟩
+        , toNode := if isWorldActionNode g u && decide ((g.nodes u).threshold > 0) then ⟨nV + u.val, by omega⟩ else ⟨u.val, by omega⟩
+        , exit := none, weight := 1, bandwidth := .infinite }
+      (a.1 ++ [br], a.2 + 1)
+    else a
+  have hbr_ne_p : ∀ (u : Fin nV) (eid0 : Nat), u ≠ v →
+      (isWorldActionNode g u && decide ((g.nodes u).threshold > 0)) = true →
+      p { edgeId := eid0, fromNode := ⟨u.val, by omega⟩
+        , toNode := if isWorldActionNode g u && decide ((g.nodes u).threshold > 0) then ⟨nV + u.val, by omega⟩ else ⟨u.val, by omega⟩
+        , exit := none, weight := 1, bandwidth := .infinite } = false := by
+    intro u eid0 huv hsp
+    simp only [p, hsp, ↓reduceIte]
+    apply decide_eq_false
+    intro heq
+    have hval := congrArg Fin.val heq
+    dsimp only at hval
+    exact huv (Fin.ext (by omega))
+  have hbridge_notMem : ∀ (vs : List (Fin nV)) (acc : List (CoreEdge (2 * nV)) × Nat),
+      v ∉ vs → (vs.foldl brStep acc).1.filter p = acc.1.filter p := by
+    intro vs; induction vs with
+    | nil => intro acc _; rfl
+    | cons u us ih =>
+      intro acc hnm
+      have huv : u ≠ v := fun h => hnm (h ▸ List.Mem.head _)
+      have hnm' : v ∉ us := fun h => hnm (List.Mem.tail _ h)
+      simp only [List.foldl_cons, brStep]
+      by_cases hsp : (isWorldActionNode g u && decide ((g.nodes u).threshold > 0)) = true
+      · simp only [hsp, ↓reduceIte]
+        rw [ih _ hnm', List.filter_append]
+        have hpf := hbr_ne_p u acc.2 huv hsp
+        simp only [hsp, ↓reduceIte] at hpf
+        simp only [List.filter_cons, List.filter_nil, hpf, Bool.false_eq_true, ↓reduceIte, List.append_nil]
+      · simp only [hsp, Bool.false_eq_true, ↓reduceIte]
+        exact ih acc hnm'
+  have hspv : (isWorldActionNode g v && decide ((g.nodes v).threshold > 0)) = true := by
+    simp [isWorldActionNode, hc, hth]
+  have hbridge_mem : ∀ (vs : List (Fin nV)) (acc : List (CoreEdge (2 * nV)) × Nat),
+      vs.Nodup → v ∈ vs → acc.1.filter p = [] →
+      ∃ eid : Nat, (vs.foldl brStep acc).1.filter p =
+        [{ edgeId := eid, fromNode := ⟨v.val, by omega⟩, toNode := ⟨nV + v.val, by omega⟩, exit := none, weight := 1, bandwidth := .infinite }] := by
+    intro vs; induction vs with
+    | nil => intro _ _ hmem _; cases hmem
+    | cons u us ih =>
+      intro acc hnd hmem hacc
+      rw [List.nodup_cons] at hnd
+      by_cases huv : u = v
+      · subst huv
+        simp only [List.foldl_cons, brStep, hspv, ↓reduceIte]
+        rw [hbridge_notMem us _ hnd.1, List.filter_append, hacc, List.nil_append]
+        refine ⟨acc.2, ?_⟩
+        simp only [List.filter_cons, List.filter_nil, p, decide_true, ↓reduceIte]
+      · have hmem' : v ∈ us := by
+          cases hmem with
+          | head => exact False.elim (huv rfl)
+          | tail _ hm => exact hm
+        simp only [List.foldl_cons, brStep]
+        by_cases hsp : (isWorldActionNode g u && decide ((g.nodes u).threshold > 0)) = true
+        · simp only [hsp, ↓reduceIte]
+          apply ih _ hnd.2 hmem'
+          rw [List.filter_append, hacc, List.nil_append]
+          have hpf := hbr_ne_p u acc.2 huv hsp
+          simp only [hsp, ↓reduceIte] at hpf
+          simp only [List.filter_cons, List.filter_nil, hpf, Bool.false_eq_true, ↓reduceIte]
+        · simp only [hsp, Bool.false_eq_true, ↓reduceIte]
+          exact ih acc hnd.2 hmem' hacc
+  exact hbridge_mem (List.finRange nV) _ (List.nodup_finRange nV) (List.mem_finRange v)
+    (hfilter_nil_of_lt _ (hint_lt g.edges ([], 0) (fun _ hm => by cases hm)))
 
 end OGMR

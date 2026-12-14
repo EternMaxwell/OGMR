@@ -132,12 +132,13 @@ theorem bridge_skorokhod_refill_then_slice_exact (Q0 I b dt₁ dt₂ : α)
 rate envelope $I_{\min} \cdot t \le A_{\text{in}}(t) \le I_{\max} \cdot t$ ($0 \le I_{\min} \le I_{\max}$),
 the true Continuous Skorokhod outflow $\Phi(\Delta\tau)$ and the single-step discrete
 Refill-Then-Slice approximation $\Phi_{\text{disc}}(\Delta\tau) = \min(Q_0 + A_{\text{in}}(\Delta\tau), b\Delta\tau)$
-satisfy the exact quantitative sandwich bound:
+satisfy the exact single-step quantitative sandwich bound:
 
 $$0 \;\le\; \Phi_{\text{disc}}(\Delta\tau) - \Phi(\Delta\tau) \;\le\; (I_{\max} - I_{\min}) \cdot \Delta\tau$$
 
-Consequently, for any Lipschitz inflow rate ($I_{\max} - I_{\min} \le L\cdot\Delta\tau$), single-step
-error is $O(\Delta\tau^2)$ and cumulative error over horizon $T$ converges as $O(\Delta\tau) \to 0$. -/
+In particular, whenever the inflow rate spread on $[0, \Delta\tau]$ shrinks as $I_{\max} - I_{\min} \to 0$,
+the single-step discretization error vanishes faster than $\Delta\tau$ (and for $I_{\min} = I_{\max}$
+reduces to exact zero error). -/
 @[ogmr_spec theoryBridge 20 "Non-Constant Inflow Discretization Convergence Bound"]
 theorem bridge_skorokhod_nonconstant_inflow_bound
     (Q0 b dt Imin Imax : α) (Ain : CumulativeFlux α)
@@ -152,10 +153,7 @@ theorem bridge_skorokhod_nonconstant_inflow_bound
   have hPhi_le_sup : Φ.val dt ≼ Q0 ⊞ Ain.val dt := skorokhod_outflow_le_supply hsol hdt
   have hPhi_le_bdt : Φ.val dt ≼ b ⊠ dt := by
     have hlip := hsol.rateBound.2 (F.le_refl 𝟘) hdt
-    rw [hsol.rateBound.1] at hlip
-    have hneg0 : ⊝(𝟘 : α) = 𝟘 := by
-      have := F.add_neg_cancel (𝟘 : α); rwa [F.zero_add] at this
-    rw [F.sub_eq_add_neg (Φ.val dt) 𝟘, F.sub_eq_add_neg dt 𝟘, hneg0, add_zero, add_zero] at hlip
+    rw [hsol.rateBound.1, sub_zero, sub_zero] at hlip
     exact hlip
   have hPhi_le_disc : Φ.val dt ≼ fmin (Q0 ⊞ Ain.val dt) (b ⊠ dt) :=
     le_fmin hPhi_le_sup hPhi_le_bdt
@@ -181,20 +179,7 @@ theorem bridge_skorokhod_nonconstant_inflow_bound
   have hdiff2 : fmin (Q0 ⊞ (Imax ⊠ dt)) (b ⊠ dt) ⊟ fmin (Q0 ⊞ (Imin ⊠ dt)) (b ⊠ dt) ≼
                 (Q0 ⊞ (Imax ⊠ dt)) ⊟ (Q0 ⊞ (Imin ⊠ dt)) :=
     fmin_sub_fmin_le hmin_le_max
-  have hcancel : (Q0 ⊞ (Imax ⊠ dt)) ⊟ (Q0 ⊞ (Imin ⊠ dt)) = (Imax ⊟ Imin) ⊠ dt := by
-    rw [sub_mul]
-    have h : ((Q0 ⊞ (Imax ⊠ dt)) ⊟ (Q0 ⊞ (Imin ⊠ dt))) ⊞ (Q0 ⊞ (Imin ⊠ dt)) =
-             ((Imax ⊠ dt) ⊟ (Imin ⊠ dt)) ⊞ (Q0 ⊞ (Imin ⊠ dt)) := by
-      rw [sub_add_cancel]
-      symm
-      calc ((Imax ⊠ dt) ⊟ (Imin ⊠ dt)) ⊞ (Q0 ⊞ (Imin ⊠ dt))
-          = ((Imax ⊠ dt) ⊟ (Imin ⊠ dt)) ⊞ ((Imin ⊠ dt) ⊞ Q0) := by rw [F.add_comm Q0]
-        _ = (((Imax ⊠ dt) ⊟ (Imin ⊠ dt)) ⊞ (Imin ⊠ dt)) ⊞ Q0 := (F.add_assoc _ _ _).symm
-        _ = (Imax ⊠ dt) ⊞ Q0 := by rw [sub_add_cancel]
-        _ = Q0 ⊞ (Imax ⊠ dt) := F.add_comm _ _
-    rw [F.add_comm _ (Q0 ⊞ (Imin ⊠ dt)), F.add_comm ((Imax ⊠ dt) ⊟ (Imin ⊠ dt))] at h
-    exact add_left_cancel h
-  rw [hcancel] at hdiff2
+  rw [add_sub_add_left, ← sub_mul] at hdiff2
   exact ⟨sub_nonneg_of_le hPhi_le_disc, F.le_trans hdiff1 hdiff2⟩
 
 /-! ## 3. Discrete LIF Exactness & Padé `[0/3]` 4th-Order / L-Stability Bridge -/
@@ -226,71 +211,266 @@ theorem bridge_lif_exact_semigroup [E : ExpSemigroup α]
 def pade03AlphaField (x : α) : α :=
   𝟙 ⊘ expTaylor3 x
 
-/-- For every dimensionless stiffness $x = \gamma\Delta\tau \ge 0$ over any linearly ordered field
-with `ExpSemigroup α`, the rational Padé `[0/3]` kernel $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$
-satisfies:
+/-- Generic rational Padé `[0/3]` continuous-inflow numerator polynomial $P_{\beta}(x) = 1 + x/2 + x^2/6$. -/
+def pade03PolyPField (x : α) : α :=
+  𝟙 ⊞ (x ⊘ natCast 2) ⊞ ((x ⊠ x) ⊘ natCast 6)
 
-1. **Universal Fourth-Order Local Error Bound**:
-   $$0 \;\le\; \alpha_{\text{Padé}}(x) - \text{decay}(x) \;\le\; \frac{x^4}{24}$$
-2. **Strict L-Stability and Zero Oscillation** (for all $x > 0$):
-   $$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
+/-- Generic rational Padé `[0/3]` continuous-inflow averaging factor $\beta_{\text{Padé}}(x) = \frac{1 + x/2 + x^2/6}{1 + x + x^2/2 + x^3/6}$. -/
+def pade03BetaField (x : α) : α :=
+  pade03PolyPField x ⊘ expTaylor3 x
 
-ensuring $O((\gamma\Delta\tau)^4)$ accuracy for small steps and strictly non-oscillatory decay to $0$
-for arbitrarily stiff steps $x \to +\infty$. -/
-@[ogmr_spec theoryBridge 40 "Padé [0/3] Fourth-Order Accuracy and L-Stability"]
-theorem bridge_pade03_fourth_order_and_l_stable [E : ExpSemigroup α] (x : α) (hx : 𝟘 ≼ x) :
-    (𝟘 ≼ pade03AlphaField x ⊟ E.decay x) ∧
-    (pade03AlphaField x ⊟ E.decay x ≼ (((x ⊠ x) ⊠ (x ⊠ x)) ⊘ natCast 24)) ∧
-    (𝟘 ≺ x → (𝟘 ≺ pade03AlphaField x) ∧ (pade03AlphaField x ≺ (𝟙 ⊘ (𝟙 ⊞ x)))) := by
-  have hp3_ge1 : (𝟙 : α) ≼ expTaylor3 x := expTaylor3_ge_one hx
-  have hp3_pos : 𝟘 ≺ expTaylor3 x := expTaylor3_pos hx
-  have hp3_ne : expTaylor3 x ≠ 𝟘 := fun h => hp3_pos.2 h.symm
-  have hdiff_eq : pade03AlphaField x ⊟ E.decay x =
-                  (𝟙 ⊟ (E.decay x ⊠ expTaylor3 x)) ⊘ expTaylor3 x := by
-    unfold pade03AlphaField fdiv
-    rw [sub_mul, F.mul_assoc (E.decay x), F.mul_inv_cancel (expTaylor3 x) hp3_ne, mul_one]
-  have hnum_nn : 𝟘 ≼ 𝟙 ⊟ (E.decay x ⊠ expTaylor3 x) :=
-    sub_nonneg_of_le (E.decay_mul_taylor3_le_one x hx)
-  have h1 : 𝟘 ≼ pade03AlphaField x ⊟ E.decay x := by
-    rw [hdiff_eq]
-    exact div_nonneg hnum_nn hp3_pos
-  have h2 : pade03AlphaField x ⊟ E.decay x ≼ (((x ⊠ x) ⊠ (x ⊠ x)) ⊘ natCast 24) := by
-    rw [hdiff_eq]
-    have hle1 := div_le_self_of_ge_one hnum_nn hp3_ge1
-    exact F.le_trans hle1 (E.one_sub_decay_mul_taylor3 x hx)
-  refine ⟨h1, h2, ?_⟩
-  intro hxpos
-  have hpos : 𝟘 ≺ pade03AlphaField x := div_pos zero_lt_one hp3_pos
-  have h1px_pos : 𝟘 ≺ (𝟙 ⊞ x) := add_pos_of_pos_of_nonneg zero_lt_one hx
-  have hx2_pos : 𝟘 ≺ (x ⊠ x) ⊘ natCast 2 := div_pos (mul_pos hxpos hxpos) (natCast_succ_pos 1)
-  have hx3_nn : 𝟘 ≼ ((x ⊠ x) ⊠ x) ⊘ natCast 6 :=
-    div_nonneg (F.mul_nonneg (F.mul_nonneg hx hx) hx) (natCast_succ_pos 5)
-  have hlt_denom : (𝟙 ⊞ x) ≺ expTaylor3 x := by
-    refine ⟨expTaylor3_ge_one_add hx, ?_⟩
+/-- Pure rational Padé `[0/3]` properties over ANY `LinearOrderedField α` (including `Rat`, with zero
+    `ExpSemigroup` dependency):
+    1. `0 < α(x) ≤ 1` for all `x ≥ 0`, with `α(0) = 1`;
+    2. Strict L-stability `0 < α(x) < 1/(1 + x) < 1` for all `x > 0`;
+    3. Strict antitonicity `0 ≤ x < y → α(y) < α(x)`;
+    4. Exact identity `x > 0 → β(x) = (1 - α(x)) / x` and exact bounds `0 < β(x) ≤ 1` for all `x ≥ 0`. -/
+theorem pade03_pure_field_properties (x y : α) :
+    (𝟘 ≼ x → (𝟘 ≺ pade03AlphaField x) ∧ (pade03AlphaField x ≼ 𝟙) ∧
+              (𝟘 ≺ pade03BetaField x) ∧ (pade03BetaField x ≼ 𝟙)) ∧
+    (𝟘 ≺ x → (𝟘 ≺ pade03AlphaField x) ∧ (pade03AlphaField x ≺ (𝟙 ⊘ (𝟙 ⊞ x))) ∧
+              (pade03BetaField x = (𝟙 ⊟ pade03AlphaField x) ⊘ x)) ∧
+    (𝟘 ≼ x → x ≺ y → pade03AlphaField y ≺ pade03AlphaField x) := by
+  have h1px_lt : ∀ {z : α}, 𝟘 ≺ z → (𝟙 ⊞ z) ≺ expTaylor3 z := by
+    intro z hz
+    have hx2_pos : 𝟘 ≺ (z ⊠ z) ⊘ natCast 2 := div_pos (mul_pos hz hz) (natCast_succ_pos 1)
+    have hx3_nn : 𝟘 ≼ ((z ⊠ z) ⊠ z) ⊘ natCast 6 :=
+      div_nonneg (F.mul_nonneg (F.mul_nonneg hz.1 hz.1) hz.1) (natCast_succ_pos 5)
+    refine ⟨expTaylor3_ge_one_add hz.1, ?_⟩
     intro heq
-    have hsum_pos : 𝟘 ≺ ((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6) :=
+    have hsum_pos : 𝟘 ≺ ((z ⊠ z) ⊘ natCast 2) ⊞ (((z ⊠ z) ⊠ z) ⊘ natCast 6) :=
       add_pos_of_pos_of_nonneg hx2_pos hx3_nn
-    have hzero : ((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6) = 𝟘 := by
-      have h : (𝟙 ⊞ x) ⊞ (((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6)) = (𝟙 ⊞ x) ⊞ 𝟘 := by
+    have hzero : ((z ⊠ z) ⊘ natCast 2) ⊞ (((z ⊠ z) ⊠ z) ⊘ natCast 6) = 𝟘 := by
+      have h : (𝟙 ⊞ z) ⊞ (((z ⊠ z) ⊘ natCast 2) ⊞ (((z ⊠ z) ⊠ z) ⊘ natCast 6)) = (𝟙 ⊞ z) ⊞ 𝟘 := by
         rw [← F.add_assoc, add_zero]
         exact heq.symm
       exact add_left_cancel h
     exact hsum_pos.2 hzero.symm
-  have hinv := inv_lt_inv_of_lt h1px_pos hlt_denom
-  refine ⟨hpos, ?_⟩
-  unfold pade03AlphaField fdiv
-  rwa [F.one_mul, F.one_mul]
+  have hbeta_num_pos : ∀ {z : α}, 𝟘 ≼ z → 𝟘 ≺ pade03PolyPField z := by
+    intro z hz
+    unfold pade03PolyPField
+    have h1 : 𝟘 ≼ z ⊘ natCast 2 := div_nonneg hz (natCast_succ_pos 1)
+    have h2 : 𝟘 ≼ (z ⊠ z) ⊘ natCast 6 := div_nonneg (F.mul_nonneg hz hz) (natCast_succ_pos 5)
+    exact add_pos_of_pos_of_nonneg (add_pos_of_pos_of_nonneg zero_lt_one h1) h2
+  have hbeta_le_den : ∀ {z : α}, 𝟘 ≼ z → pade03PolyPField z ≼ expTaylor3 z := by
+    intro z hz
+    unfold pade03PolyPField expTaylor3
+    have h2pos : (𝟘 : α) ≺ natCast 2 := natCast_succ_pos 1
+    have h6pos : (𝟘 : α) ≺ natCast 6 := natCast_succ_pos 5
+    have h2ge1 : (𝟙 : α) ≼ natCast 2 := by
+      have := add_le_add zero_le_one (F.le_refl (𝟙 : α))
+      simpa [natCast, F.zero_add] using this
+    have h3ge1 : (𝟙 : α) ≼ natCast 3 := by
+      have := add_le_add h2ge1 zero_le_one
+      simpa [natCast, F.zero_add, add_zero] using this
+    have hterm1 : z ⊘ natCast 2 ≼ z := div_le_self_of_ge_one hz h2ge1
+    have hterm2 : (z ⊠ z) ⊘ natCast 6 ≼ (z ⊠ z) ⊘ natCast 2 := by
+      have h6eq : (natCast 6 : α) = natCast 2 ⊠ natCast 3 := natCast_mul 2 3
+      have h3ne : (natCast 3 : α) ≠ 𝟘 := fun h => (natCast_succ_pos 2).2 h.symm
+      have hrew : (z ⊠ z) ⊘ natCast 6 = ((z ⊠ z) ⊘ natCast 2) ⊘ natCast 3 := by
+        unfold fdiv
+        have h2ne : (natCast 2 : α) ≠ 𝟘 := fun h => h2pos.2 h.symm
+        have hinv6 : LinearOrderedField.inv (natCast 6 : α) = LinearOrderedField.inv (natCast 2) ⊠ LinearOrderedField.inv (natCast 3) := by
+          have hmul : (natCast 6 : α) ⊠ (LinearOrderedField.inv (natCast 2) ⊠ LinearOrderedField.inv (natCast 3)) = 𝟙 := by
+            rw [h6eq, F.mul_assoc (natCast 2) (natCast 3), ← F.mul_assoc (natCast 3),
+                F.mul_comm (natCast 3), F.mul_assoc (LinearOrderedField.inv (natCast 2)),
+                F.mul_inv_cancel (natCast 3) h3ne, mul_one, F.mul_inv_cancel (natCast 2) h2ne]
+          have h6ne : (natCast 6 : α) ≠ 𝟘 := fun h => h6pos.2 h.symm
+          have h2 := congrArg (fun u => LinearOrderedField.inv (natCast 6) ⊠ u) hmul
+          rw [← F.mul_assoc, inv_mul_cancel (natCast 6) h6ne, F.one_mul, mul_one] at h2
+          exact h2.symm
+        rw [hinv6, ← F.mul_assoc]
+      rw [hrew]
+      exact div_le_self_of_ge_one (div_nonneg (F.mul_nonneg hz hz) h2pos) h3ge1
+    have h3nn : 𝟘 ≼ ((z ⊠ z) ⊠ z) ⊘ natCast 6 := div_nonneg (F.mul_nonneg (F.mul_nonneg hz hz) hz) h6pos
+    have h12 : (𝟙 ⊞ (z ⊘ natCast 2)) ⊞ ((z ⊠ z) ⊘ natCast 6) ≼ (𝟙 ⊞ z) ⊞ ((z ⊠ z) ⊘ natCast 2) :=
+      add_le_add (F.add_le_add_left 𝟙 hterm1) hterm2
+    have h123 : (𝟙 ⊞ z) ⊞ ((z ⊠ z) ⊘ natCast 2) ≼ ((𝟙 ⊞ z) ⊞ ((z ⊠ z) ⊘ natCast 2)) ⊞ (((z ⊠ z) ⊠ z) ⊘ natCast 6) := by
+      have := F.add_le_add_left ((𝟙 ⊞ z) ⊞ ((z ⊠ z) ⊘ natCast 2)) h3nn
+      rwa [add_zero] at this
+    exact F.le_trans h12 h123
+  refine ⟨?_, ?_, ?_⟩
+  · intro hx
+    have hp3_pos := expTaylor3_pos hx
+    have hp3_ge1 := expTaylor3_ge_one hx
+    refine ⟨div_pos zero_lt_one hp3_pos, ?_, div_pos (hbeta_num_pos hx) hp3_pos, ?_⟩
+    · exact div_le_self_of_ge_one zero_le_one hp3_ge1
+    · have h := div_le_div_of_nonneg_right (hbeta_le_den hx) hp3_pos
+      have hp3_ne : expTaylor3 x ≠ 𝟘 := fun h0 => hp3_pos.2 h0.symm
+      unfold fdiv at h
+      rw [F.mul_inv_cancel (expTaylor3 x) hp3_ne] at h
+      exact h
+  · intro hxpos
+    have hp3_pos := expTaylor3_pos hxpos.1
+    have h1px_pos : 𝟘 ≺ (𝟙 ⊞ x) := add_pos_of_pos_of_nonneg zero_lt_one hxpos.1
+    have hinv := inv_lt_inv_of_lt h1px_pos (h1px_lt hxpos)
+    refine ⟨div_pos zero_lt_one hp3_pos, ?_, ?_⟩
+    · unfold pade03AlphaField fdiv; rwa [F.one_mul, F.one_mul]
+    · have hx0 : x ≠ 𝟘 := fun h => hxpos.2 h.symm
+      have hp3_ne : expTaylor3 x ≠ 𝟘 := fun h => hp3_pos.2 h.symm
+      have hmul_eq : x ⊠ pade03PolyPField x = expTaylor3 x ⊟ 𝟙 := by
+        unfold pade03PolyPField expTaylor3 fdiv
+        rw [F.mul_add, F.mul_add, mul_one, ← F.mul_assoc, ← F.mul_assoc,
+            F.mul_comm x (x ⊠ x)]
+        have h1 : 𝟙 ⊞ x ⊞ ((x ⊠ x) ⊠ LinearOrderedField.inv (natCast 2)) ⊞
+                  (((x ⊠ x) ⊠ x) ⊠ LinearOrderedField.inv (natCast 6)) =
+                  𝟙 ⊞ ((x ⊞ ((x ⊠ x) ⊠ LinearOrderedField.inv (natCast 2))) ⊞
+                       (((x ⊠ x) ⊠ x) ⊠ LinearOrderedField.inv (natCast 6))) := by
+          rw [F.add_assoc 𝟙 x, F.add_assoc 𝟙 (x ⊞ _)]
+        rw [h1, F.add_comm 𝟙, add_sub_cancel]
+      have h1ma : 𝟙 ⊟ pade03AlphaField x = (expTaylor3 x ⊟ 𝟙) ⊘ expTaylor3 x := by
+        unfold pade03AlphaField fdiv
+        rw [sub_mul, F.mul_inv_cancel (expTaylor3 x) hp3_ne]
+      rw [h1ma, ← hmul_eq]
+      unfold pade03BetaField fdiv
+      rw [F.mul_assoc, F.mul_comm (LinearOrderedField.inv (expTaylor3 x)) (LinearOrderedField.inv x),
+          ← F.mul_assoc, F.mul_comm x (pade03PolyPField x), F.mul_assoc (pade03PolyPField x),
+          F.mul_inv_cancel x hx0, mul_one]
+  · intro hx hxy
+    have hy : 𝟘 ≼ y := F.le_trans hx hxy.1
+    have hlt_den : expTaylor3 x ≺ expTaylor3 y := by
+      unfold expTaylor3
+      have hx2y2 : x ⊠ x ≼ y ⊠ y :=
+        F.le_trans (mul_le_mul_of_nonneg_right hxy.1 hx) (mul_le_mul_of_nonneg_left hxy.1 hy)
+      have hx3y3 : (x ⊠ x) ⊠ x ≼ (y ⊠ y) ⊠ y :=
+        F.le_trans (mul_le_mul_of_nonneg_right hx2y2 hx) (mul_le_mul_of_nonneg_left hxy.1 (F.mul_nonneg hy hy))
+      have h2le : (x ⊠ x) ⊘ natCast 2 ≼ (y ⊠ y) ⊘ natCast 2 := div_le_div_of_nonneg_right hx2y2 (natCast_succ_pos 1)
+      have h3le : ((x ⊠ x) ⊠ x) ⊘ natCast 6 ≼ ((y ⊠ y) ⊠ y) ⊘ natCast 6 := div_le_div_of_nonneg_right hx3y3 (natCast_succ_pos 5)
+      have h1lt : 𝟙 ⊞ x ≺ 𝟙 ⊞ y :=
+        ⟨F.add_le_add_left 𝟙 hxy.1, fun heq => hxy.2 (add_left_cancel heq)⟩
+      have htail : ((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6) ≼
+                   ((y ⊠ y) ⊘ natCast 2) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6) := add_le_add h2le h3le
+      have hle : ((𝟙 ⊞ x) ⊞ ((x ⊠ x) ⊘ natCast 2)) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6) ≼
+                 ((𝟙 ⊞ y) ⊞ ((y ⊠ y) ⊘ natCast 2)) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6) :=
+        add_le_add (add_le_add h1lt.1 h2le) h3le
+      refine ⟨hle, ?_⟩
+      intro heq
+      have hsub1 := sub_nonneg_of_le htail
+      have hdiff0 : (y ⊟ x) ⊞ ((((y ⊠ y) ⊘ natCast 2) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6)) ⊟
+                               (((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6))) = 𝟘 := by
+        have hrew1 : ((𝟙 ⊞ x) ⊞ ((x ⊠ x) ⊘ natCast 2)) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6) =
+                     (𝟙 ⊞ x) ⊞ (((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6)) := F.add_assoc _ _ _
+        have hrew2 : ((𝟙 ⊞ y) ⊞ ((y ⊠ y) ⊘ natCast 2)) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6) =
+                     (𝟙 ⊞ y) ⊞ (((y ⊠ y) ⊘ natCast 2) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6)) := F.add_assoc _ _ _
+        rw [hrew1, hrew2] at heq
+        have h0 : ((𝟙 ⊞ y) ⊞ (((y ⊠ y) ⊘ natCast 2) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6))) ⊟
+                  ((𝟙 ⊞ x) ⊞ (((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6))) = 𝟘 := by
+          rw [heq, sub_self]
+        have hsum_eq :
+            ((y ⊟ x) ⊞ ((((y ⊠ y) ⊘ natCast 2) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6)) ⊟
+                        (((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6)))) ⊞
+            ((𝟙 ⊞ x) ⊞ (((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6))) =
+            (𝟙 ⊞ y) ⊞ (((y ⊠ y) ⊘ natCast 2) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6)) := by
+          let tx := ((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6)
+          let ty := ((y ⊠ y) ⊘ natCast 2) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6)
+          change ((y ⊟ x) ⊞ (ty ⊟ tx)) ⊞ ((𝟙 ⊞ x) ⊞ tx) = (𝟙 ⊞ y) ⊞ ty
+          calc ((y ⊟ x) ⊞ (ty ⊟ tx)) ⊞ ((𝟙 ⊞ x) ⊞ tx)
+              = ((y ⊟ x) ⊞ (𝟙 ⊞ x)) ⊞ ((ty ⊟ tx) ⊞ tx) := by
+                  rw [F.add_assoc (y ⊟ x), ← F.add_assoc (ty ⊟ tx) (𝟙 ⊞ x) tx,
+                      F.add_comm (ty ⊟ tx) (𝟙 ⊞ x), F.add_assoc (𝟙 ⊞ x) (ty ⊟ tx) tx,
+                      ← F.add_assoc (y ⊟ x)]
+            _ = (𝟙 ⊞ y) ⊞ ty := by
+                  rw [sub_add_cancel, F.add_comm (y ⊟ x), F.add_assoc 𝟙 x, F.add_comm x (y ⊟ x), sub_add_cancel]
+        rw [← heq] at hsum_eq
+        have hzero2 : ((𝟙 ⊞ x) ⊞ (((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6))) ⊞
+                      ((y ⊟ x) ⊞ ((((y ⊠ y) ⊘ natCast 2) ⊞ (((y ⊠ y) ⊠ y) ⊘ natCast 6)) ⊟
+                                  (((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6)))) =
+                      ((𝟙 ⊞ x) ⊞ (((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6))) ⊞ 𝟘 := by
+          rw [F.add_comm, hsum_eq, add_zero]
+        exact add_left_cancel hzero2
+      have hpos := add_pos_of_pos_of_nonneg (sub_pos_of_lt hxy) hsub1
+      exact hpos.2 hdiff0.symm
+    have hinv := inv_lt_inv_of_lt (expTaylor3_pos hx) hlt_den
+    unfold pade03AlphaField fdiv
+    rwa [F.one_mul, F.one_mul]
+
+/-- For every dimensionless stiffness $x = \gamma\Delta\tau \ge 0$ over any linearly ordered field
+with `ExpSemigroup α`, the rational Padé `[0/3]` kernel $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$
+satisfies:
+
+1. **Universal Fourth-Order Local Decay Error Bound**:
+   $$0 \;\le\; \alpha_{\text{Padé}}(x) - \text{decay}(x) \;\le\; \frac{x^4}{24}$$
+2. **Full LIF State Fourth-Order Convergence Bound**: for any $\gamma > 0$, $\Delta\tau \ge 0$, $I$, $A_0$,
+   and deviation bound $|A_0 - I/\gamma| \le d$ ($d \ge 0$),
+   $$\left|\text{lifNext}\!\left(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)\right) - A_{\text{LIF}}(\Delta\tau)\right| \;\le\; \frac{(\gamma\Delta\tau)^4}{24}\,d$$
+3. **Strict L-Stability and Zero Oscillation** (for all $x > 0$):
+   $$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
+   and $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$. -/
+@[ogmr_spec theoryBridge 40 "Padé [0/3] Fourth-Order Accuracy, LIF State Error Bound, and L-Stability"]
+theorem bridge_pade03_fourth_order_and_l_stable [E : ExpSemigroup α] (x : α) (hx : 𝟘 ≼ x) :
+    (𝟘 ≼ pade03AlphaField x ⊟ E.decay x) ∧
+    (pade03AlphaField x ⊟ E.decay x ≼ (((x ⊠ x) ⊠ (x ⊠ x)) ⊘ natCast 24)) ∧
+    (∀ (gamma dt I A0 d : α), 𝟘 ≺ gamma → 𝟘 ≼ dt → 𝟘 ≼ d →
+      (⊝d ≼ A0 ⊟ (I ⊘ gamma)) → (A0 ⊟ (I ⊘ gamma) ≼ d) →
+      let gdt := gamma ⊠ dt
+      let err := (((gdt ⊠ gdt) ⊠ (gdt ⊠ gdt)) ⊘ natCast 24) ⊠ d
+      let diff := lifNext gamma I A0 (pade03AlphaField gdt) ⊟ contLifState gamma I A0 dt
+      (⊝err ≼ diff) ∧ (diff ≼ err)) ∧
+    (𝟘 ≺ x → (𝟘 ≺ pade03AlphaField x) ∧ (pade03AlphaField x ≺ (𝟙 ⊘ (𝟙 ⊞ x))) ∧
+              (pade03BetaField x = (𝟙 ⊟ pade03AlphaField x) ⊘ x) ∧
+              (𝟘 ≺ pade03BetaField x) ∧ (pade03BetaField x ≼ 𝟙)) := by
+  have hdecErr : ∀ (z : α), 𝟘 ≼ z →
+      (𝟘 ≼ pade03AlphaField z ⊟ E.decay z) ∧
+      (pade03AlphaField z ⊟ E.decay z ≼ (((z ⊠ z) ⊠ (z ⊠ z)) ⊘ natCast 24)) := by
+    intro z hz
+    have hp3_ge1 : (𝟙 : α) ≼ expTaylor3 z := expTaylor3_ge_one hz
+    have hp3_pos : 𝟘 ≺ expTaylor3 z := expTaylor3_pos hz
+    have hp3_ne : expTaylor3 z ≠ 𝟘 := fun h => hp3_pos.2 h.symm
+    have hdiff_eq : pade03AlphaField z ⊟ E.decay z =
+                    (𝟙 ⊟ (E.decay z ⊠ expTaylor3 z)) ⊘ expTaylor3 z := by
+      unfold pade03AlphaField fdiv
+      rw [sub_mul, F.mul_assoc (E.decay z), F.mul_inv_cancel (expTaylor3 z) hp3_ne, mul_one]
+    have hnum_nn : 𝟘 ≼ 𝟙 ⊟ (E.decay z ⊠ expTaylor3 z) :=
+      sub_nonneg_of_le (E.decay_mul_taylor3_le_one z hz)
+    refine ⟨by rw [hdiff_eq]; exact div_nonneg hnum_nn hp3_pos, ?_⟩
+    rw [hdiff_eq]
+    exact F.le_trans (div_le_self_of_ge_one hnum_nn hp3_ge1) (E.one_sub_decay_mul_taylor3 z hz)
+  have hxErr := hdecErr x hx
+  have hpf := pade03_pure_field_properties x x
+  refine ⟨hxErr.1, hxErr.2, ?_, fun hxpos =>
+    let hb := hpf.1 hx
+    let hs := hpf.2.1 hxpos
+    ⟨hs.1, hs.2.1, hs.2.2, hb.2.2.1, hb.2.2.2⟩⟩
+  intro gamma dt I A0 d hgamma hdt hd hlow hhi
+  let gdt := gamma ⊠ dt
+  have hgdt : 𝟘 ≼ gdt := F.mul_nonneg hgamma.1 hdt
+  have hge := hdecErr gdt hgdt
+  have hdiff_eq : lifNext gamma I A0 (pade03AlphaField gdt) ⊟ contLifState gamma I A0 dt =
+                  (pade03AlphaField gdt ⊟ E.decay gdt) ⊠ (A0 ⊟ (I ⊘ gamma)) := by
+    have hform : ∀ (a : α), (a ⊠ A0) ⊞ (((𝟙 ⊟ a) ⊘ gamma) ⊠ I) = (I ⊘ gamma) ⊞ (a ⊠ (A0 ⊟ (I ⊘ gamma))) := by
+      intro a
+      have hterm : ((𝟙 ⊟ a) ⊘ gamma) ⊠ I = (𝟙 ⊟ a) ⊠ (I ⊘ gamma) := by
+        unfold fdiv
+        rw [F.mul_assoc, F.mul_comm (LinearOrderedField.inv gamma) I, ← F.mul_assoc, F.mul_assoc]
+      rw [hterm, sub_mul, F.one_mul, mul_sub]
+      calc (a ⊠ A0) ⊞ ((I ⊘ gamma) ⊟ (a ⊠ (I ⊘ gamma)))
+          = (a ⊠ A0) ⊞ ((I ⊘ gamma) ⊞ ⊝(a ⊠ (I ⊘ gamma))) := by rw [F.sub_eq_add_neg]
+        _ = (I ⊘ gamma) ⊞ ((a ⊠ A0) ⊞ ⊝(a ⊠ (I ⊘ gamma))) := by
+              rw [← F.add_assoc, F.add_comm (a ⊠ A0) (I ⊘ gamma), F.add_assoc]
+        _ = (I ⊘ gamma) ⊞ ((a ⊠ A0) ⊟ (a ⊠ (I ⊘ gamma))) := by rw [← F.sub_eq_add_neg]
+    unfold lifNext contLifState
+    rw [hform (pade03AlphaField gdt), hform (E.decay gdt), add_sub_add_left, ← sub_mul]
+  dsimp only
+  rw [hdiff_eq]
+  have hhi1 := mul_le_mul_of_nonneg_left hhi hge.1
+  have hhi2 := mul_le_mul_of_nonneg_right hge.2 hd
+  have hlow1 := mul_le_mul_of_nonneg_left hlow hge.1
+  rw [mul_neg] at hlow1
+  have hlow2 : ⊝((((gdt ⊠ gdt) ⊠ (gdt ⊠ gdt)) ⊘ natCast 24) ⊠ d) ≼ ⊝((pade03AlphaField gdt ⊟ E.decay gdt) ⊠ d) := by
+    have h0 := sub_le_sub_left (𝟘 : α) hhi2
+    rwa [F.sub_eq_add_neg, F.sub_eq_add_neg, F.zero_add, F.zero_add] at h0
+  exact ⟨F.le_trans hlow2 hlow1, F.le_trans hhi1 hhi2⟩
 
 /-! ## 4. Collision-Close Discretization Convergence Bound -/
 
 /-- When an open finite-capacity boundary closes mid-flight upon an external collision event
 (`closing = true`, $g = 1$), the discrete excess measure released into the collision pool
-$P = r_{\text{slice}} + q_{\text{after}}$ above the instantaneous remaining buffer $q_{\text{after}}$
+$P = r_{\text{slice}} + q_{\text{after}}$ above the discrete post-slice remainder $q_{\text{after}}$
 satisfies:
 
 $$0 \;\le\; P - q_{\text{after}} \;\le\; (1 - W_{\text{flow}}) \cdot b \cdot \Delta\tau$$
 
-guaranteeing $O(\Delta\tau) \to 0$ convergence to the continuous collision limit. -/
+bounding the extra slice-period contribution inside the closing tick by $O(\Delta\tau)$ as $\Delta\tau \to 0$. -/
 @[ogmr_spec theoryBridge 50 "Collision-Close Discretization Convergence"]
 theorem bridge_collision_close_discretization_bound (Q b dt w_flow consumed : α)
     (_hQ : 𝟘 ≼ Q) (_hb : 𝟘 ≼ b) (_hdt : 𝟘 ≼ dt)

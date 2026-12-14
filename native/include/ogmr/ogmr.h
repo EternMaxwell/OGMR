@@ -2,17 +2,16 @@
  * @file ogmr.h
  * @brief OGMR Core C11 ABI — v0.9.0
  *
- * Architectural pillars (38 flat orthogonal C11 functions; zero unions; zero nested pointer arrays):
+ * Architectural pillars (36 flat orthogonal C11 functions; zero unions; zero nested pointer arrays):
  *  - Pure G = (V, E) surface graph: Patterns contain ONLY Nodes and internal Channels (B > 0).
  *    - Auto-OUT: any Node with conceptId != 0 automatically acts on WORLD via an OUT channel.
  *    - Auto-IN : on BuildGraph, any Node with conceptId == 0 and internal in-degree == 0
  *                automatically opens an entry IN channel in Order-B canonical topological signature order
  *                (requires >= 1 on a runnable Graph).
  *    - Zero AddEntry, zero AddWorldOut, zero Port, zero Bridge, zero 0 = WORLD overload.
- *  - Context-unique IDs + separate Measure/Concept non-empty unique names per Lexicon + Import + Find:
+ *  - Context-unique IDs + separate Measure/Concept non-empty unique names per Lexicon + Import:
  *    cross-lexicon bridging is simply a merged Lexicon (Import A, Import B, AddConversion)
- *    with one global Bellman-Ford no-arbitrage check, one global lexicographic APSP table, and
- *    exact UTF-8 symbol lookups (ogmrLexiconFindMeasure, ogmrLexiconFindConcept).
+ *    with one global Bellman-Ford no-arbitrage check and one global lexicographic APSP table.
  *  - Zero boundary B in Graph/Builder: Core derives read-only transitive unit-consistent topologyBandwidth
  *    across stateless routers from incident internal edges and openChannel authoritatively returns B_eff in [0, +INFINITY].
  *  - Pure-callback Paradigm A with first-class arena-owned OgmrChannel handle (NULL = none; zero refcount,
@@ -26,7 +25,7 @@
  *      shared concurrently across threads; mutable builders, OgmrContext ID allocation, and each OgmrRun
  *      require external synchronization if shared across threads. Non-reentrancy (OGMR_STATUS_REENTRANT_CALL)
  *      is scoped per OgmrRun (callbacks on runA must not call ogmrRun* or ogmrChannelWake on runA; distinct Runs are independent).
- *  - Additional reflection / ledger query APIs are deferred to a later additive pass.
+ *  - Read-only reflection / Lexicon lookup / ledger query APIs and JSON helpers are deferred non-core profiles.
  */
 
 #ifndef OGMR_H
@@ -135,7 +134,7 @@ typedef struct OgmrRange {
 /**
  * Uniform ID & handle validation contract across all authoring, query, and runtime functions:
  *  - Passing 0 (OGMR_*_ID_NONE) or NULL where a valid ID/handle is required returns OGMR_STATUS_INVALID_ARGUMENT.
- *  - Passing an unknown non-zero ID or absent symbol name returns OGMR_STATUS_NOT_FOUND.
+ *  - Passing an unknown non-zero ID returns OGMR_STATUS_NOT_FOUND.
  *  - Passing a closed OgmrChannel, terminal OUT(NONE) sink, or non-ACTIVE OgmrRun returns OGMR_STATUS_INVALID_STATE.
  */
 typedef enum OgmrStatus {
@@ -145,7 +144,7 @@ typedef enum OgmrStatus {
     OGMR_STATUS_VALIDATION_FAILED = 3, /* Arbitrage cycle, weight sum > 1, non-contractive B=inf cycle, 0 auto-IN */
     OGMR_STATUS_ALREADY_EXISTS    = 4, /* Duplicate measure/concept name or conflicting Import name collision */
     OGMR_STATUS_REENTRANT_CALL    = 5, /* ogmrRun* or ogmrChannelWake invoked from inside an Adapter callback on that Run */
-    OGMR_STATUS_NOT_FOUND         = 6, /* Unknown measure/concept/node/instance ID or absent Lexicon symbol name */
+    OGMR_STATUS_NOT_FOUND         = 6, /* Unknown non-zero measure/concept/node/instance ID */
     OGMR_STATUS_OUT_OF_MEMORY     = 7, /* Allocator returned NULL */
     OGMR_STATUS_FORCE32           = 0x7FFFFFFF
 } OgmrStatus;
@@ -218,7 +217,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrContextCreate(
 OGMR_API void OGMR_CALL ogmrContextRelease(OgmrContext context);
 
 /* ========================================================================= */
-/* 5. Lexicon: Multi-Source Import + Unique Names + Find + APSP (10)         */
+/* 5. Lexicon: Multi-Source Import + Unique Names + APSP (8 Functions)       */
 /* ========================================================================= */
 
 typedef struct OgmrConceptDesc {
@@ -277,18 +276,6 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderBuild(
     OgmrLexicon*       outLexicon);
 
 OGMR_API void OGMR_CALL ogmrLexiconBuilderRelease(OgmrLexiconBuilder builder);
-
-/** Looks up a registered measure ID by exact UTF-8 name within lexicon (returns NOT_FOUND if absent). */
-OGMR_API OgmrStatus OGMR_CALL ogmrLexiconFindMeasure(
-    OgmrLexicon    lexicon,
-    OgmrStringView name,
-    OgmrMeasureId* outMeasureId);
-
-/** Looks up a registered concept ID by exact UTF-8 name within lexicon (returns NOT_FOUND if absent). */
-OGMR_API OgmrStatus OGMR_CALL ogmrLexiconFindConcept(
-    OgmrLexicon    lexicon,
-    OgmrStringView name,
-    OgmrConceptId* outConceptId);
 
 OGMR_API void OGMR_CALL ogmrLexiconRelease(OgmrLexicon lexicon);
 
@@ -673,8 +660,8 @@ OGMR_API OgmrRun OGMR_CALL ogmrChannelGetRun(OgmrChannel channel);
 OGMR_API OgmrStatus OGMR_CALL ogmrChannelWake(OgmrChannel channel);
 
 /*
- * NOTE: Additional reflection / ledger query APIs (e.g. ogmrRunGetLedger, pattern/graph reflection)
- * and the optional JSON helper header (ogmr_json.h) will be added in a subsequent additive pass.
+ * NOTE: Read-only Lexicon/Graph reflection & symbol-lookup APIs, ledger query helpers, and the optional
+ * JSON helper header (ogmr_json.h) are deferred non-core profiles outside the formal core ABI.
  */
 
 #ifdef __cplusplus

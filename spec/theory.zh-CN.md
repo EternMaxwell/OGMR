@@ -95,28 +95,39 @@ theorem OGMR.theorem2_multihop_lyapunov_monotone :
 
 ### 规范四元字典序全源最优转换路由
 
-词典通过全局无套利校验后，核心为所有可达的有序测度对 $(u, v)$ 预计算唯一规范的最优转换路由，在全部有向路径上按如下四元字典序最大化目标：
+对任意通过校验的转换图（`validateConversions edges = true`），精确有理数全源最优路径编译器 `compileApsp` 严格保证：
 
-1. **最大化累计转换率** $\prod_e \text{rate}(e)$（主序）；
-2. **最小化累计耗散损耗**——等价于最大化累计保留率 $\prod_e (1 - \text{loss}(e))$；
-3. **最小化跳数** $|w|$；
-4. **字典序最小的测度 ID 顶点序列**（当上述三项完全相等时，保证结果严格独立于注册顺序）。
-
-同测度自路由 $(m, m)$ 恒为零跳恒等路径（`rateProd = 1`、`retentionProd = 1`、`hops = 0`）。
+1. **完备性与全局四元最优**：$(u, v)$ 存在路由当且仅当存在有向路径，且所选路由按四元字典序全局最优：（1）最大化累计转换率 $\prod_e \text{rate}(e)$，（2）最大化累计保留率 $\prod_e (1 - \text{loss}(e))$，（3）最小化跳数 $|w|$，（4）字典序最小的测度 ID 顶点序列；
+2. **完整规范唯一性**：任意两条全局最优路径（即便存在平行边）产生**完全恒等**的 `ConvRoute`（含精确边序列）；
+3. **严格自恒等路由**：任意同测度自路由 $(u, u)$ 恒为零跳恒等路径（`rateProd = 1`、`retentionProd = 1`、`hops = 0`、`edges = []`）；
+4. **边序置换不变性**：对 `edges` 执行任意排列置换均保持校验结果一致且编译出**完全恒等**的路由表。
 
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.compileApsp_complete_and_optimal</code>)</summary>
+<summary>形式化 Lean 4 声明 (定理 <code>OGMR.compileApsp_canonical_optimal_and_invariant</code>)</summary>
 
 ```lean
-theorem OGMR.compileApsp_complete_and_optimal :
+theorem OGMR.compileApsp_canonical_optimal_and_invariant :
   ∀ {nM : Nat} (edges : List (OGMR.ConvEdge nM Rat)),
     OGMR.validateConversions edges = true →
-      ∀ (u v : Fin nM),
-        ((OGMR.compileApsp edges u v).isSome = true ↔ Nonempty (OGMR.Walk edges u v)) ∧
-          ∀ (w : OGMR.Walk edges u v),
-            ∃ rt,
-              OGMR.compileApsp edges u v = some rt ∧
-                OGMR.routeBetter (OGMR.routeOfWalk w) rt = false
+      (∀ (u v : Fin nM),
+          ((OGMR.compileApsp edges u v).isSome = true ↔ Nonempty (OGMR.Walk edges u v)) ∧
+            ∀ (w : OGMR.Walk edges u v),
+              ∃ rt,
+                OGMR.compileApsp edges u v = some rt ∧
+                  OGMR.routeBetter (OGMR.routeOfWalk w) rt = false) ∧
+        (∀ {u v : Fin nM} (w1 w2 : OGMR.Walk edges u v),
+            (∀ (w : OGMR.Walk edges u v),
+                OGMR.routeBetter (OGMR.routeOfWalk w) (OGMR.routeOfWalk w1) = false) →
+              (∀ (w : OGMR.Walk edges u v),
+                  OGMR.routeBetter (OGMR.routeOfWalk w) (OGMR.routeOfWalk w2) = false) →
+                OGMR.routeOfWalk w1 = OGMR.routeOfWalk w2) ∧
+          (∀ (u : Fin nM),
+              OGMR.compileApsp edges u u =
+                some { rateProd := 1, retentionProd := 1, hops := 0, edges := [] }) ∧
+            ∀ (edges2 : List (OGMR.ConvEdge nM Rat)),
+              edges.Perm edges2 →
+                OGMR.validateConversions edges2 = true ∧
+                  OGMR.compileApsp edges = OGMR.compileApsp edges2
 ```
 
 </details>
@@ -186,18 +197,26 @@ structure OGMR.Theory.IsSkorokhodSolution {α : Type} [F : OGMR.LinearOrderedFie
 对任意初始缓冲 $Q_0 \ge 0$、任意累积流入轨迹 $A_{\text{in}}$（连续或脉冲）以及任意容量 $B \in [0, +\infty]$，连续 Skorokhod 反射解 $(Q, \Phi)$ 在任意时刻 $t \ge 0$ 均**严格唯一**。此外，提升容量 $B_1 \le B_2$ 永不减少累积流出（$\Phi_1(t) \le \Phi_2(t)$）且永不增加内部滞留缓冲（$Q_2(t) \le Q_1(t)$）。
 
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.continuous_skorokhod_unique</code>)</summary>
+<summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.continuous_skorokhod_unique_and_monotone</code>)</summary>
 
 ```lean
-theorem OGMR.Theory.continuous_skorokhod_unique :
-  ∀ {α : Type} [F : OGMR.LinearOrderedField α] {Q0 : α}
-    {Ain : OGMR.Theory.CumulativeFlux α} {B : OGMR.Bandwidth α} {Q1 Q2 : α → α}
-    {Φ1 Φ2 : OGMR.Theory.CumulativeFlux α},
-    OGMR.Theory.IsSkorokhodSolution Q0 Ain B Q1 Φ1 →
-      OGMR.Theory.IsSkorokhodSolution Q0 Ain B Q2 Φ2 →
-        ∀ {t : α},
-          OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
-            Φ1.val t = Φ2.val t ∧ Q1 t = Q2 t
+theorem OGMR.Theory.continuous_skorokhod_unique_and_monotone :
+  ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q0 : α)
+    (Ain : OGMR.Theory.CumulativeFlux α),
+    (∀ (B : OGMR.Bandwidth α) (Q1 Q2 : α → α) (Φ1 Φ2 : OGMR.Theory.CumulativeFlux α),
+        OGMR.Theory.IsSkorokhodSolution Q0 Ain B Q1 Φ1 →
+          OGMR.Theory.IsSkorokhodSolution Q0 Ain B Q2 Φ2 →
+            ∀ {t : α},
+              OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
+                Φ1.val t = Φ2.val t ∧ Q1 t = Q2 t) ∧
+      ∀ (B1 B2 : OGMR.Bandwidth α) (Q1 Q2 : α → α) (Φ1 Φ2 : OGMR.Theory.CumulativeFlux α),
+        B1.le B2 →
+          OGMR.Theory.IsSkorokhodSolution Q0 Ain B1 Q1 Φ1 →
+            OGMR.Theory.IsSkorokhodSolution Q0 Ain B2 Q2 Φ2 →
+              ∀ {t : α},
+                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
+                  OGMR.LinearOrderedField.le (Φ1.val t) (Φ2.val t) ∧
+                    OGMR.LinearOrderedField.le (Q2 t) (Q1 t)
 ```
 
 </details>
@@ -231,7 +250,10 @@ theorem OGMR.Theory.continuous_skorokhod_const_inflow_closed_form :
 
 ### 零延迟子图严格压缩保证
 
-考虑由所有离开内部节点（或边界节点 `FLOW` 出口）且满足 $B = +\infty, w > 0$ 的边构成的零延迟子图 $G_0$。静态校验通过强连通分量谱分析强制要求：$G_0$ 中的**每一个**非空有向环均为严格压缩环（环上边权重与测度转换率之乘积严格 $< 1$）。因此，无损无穷容量死循环在编译期即被拒绝，所有合法零延迟反馈环均以几何级数收敛至零。
+考虑由所有离开内部节点（或边界节点 `FLOW` 出口）且满足 $B = +\infty, w > 0$ 的边构成的零延迟子图 $G_0$：
+
+1. **逐环严格压缩安全性**：只要图通过静态校验（`validateGraph clex g = true`），$G_0$ 中的**每一条**非空有向闭合路径（`1 ≤ zeroWalkLen c`）均满足严格压缩（`zeroWalkGain c < 1`，即路径上边权重与转换率乘积严格小于 $1$），在编译期彻底拒绝无损无穷容量死循环；
+2. **无环完备性与路径长度上界**：只要 $G_0$ 为有向无环图（$\forall u,\; \text{reach}_{G_0}(u, u) = \text{false}$），规则 4 无条件放行且 $G_0$ 中每条有向路径长度严格受限于 $< |V|$。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.validateGraph_zeroLatencyCycles_contractive</code>)</summary>
@@ -239,9 +261,13 @@ theorem OGMR.Theory.continuous_skorokhod_const_inflow_closed_form :
 ```lean
 theorem OGMR.validateGraph_zeroLatencyCycles_contractive :
   ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC) (g : OGMR.FlowGraph nM nC nV),
-    OGMR.validateGraph clex g = true →
-      ∀ {u : Fin nV} (c : OGMR.ZeroWalk clex g u u),
-        1 ≤ OGMR.zeroWalkLen c → OGMR.zeroWalkGain c < 1
+    (OGMR.validateGraph clex g = true →
+        ∀ {u : Fin nV} (c : OGMR.ZeroWalk clex g u u),
+          1 ≤ OGMR.zeroWalkLen c → OGMR.zeroWalkGain c < 1) ∧
+      ((∀ (u : Fin nV), OGMR.rule4Reach (OGMR.rule4ZeroEdges clex g) u u = false) →
+        OGMR.validateRule4ZeroLatencyCycles clex g = true ∧
+          ∀ (u v : Fin nV) (w : OGMR.DirWalk (OGMR.rule4ZeroEdges clex g) u v),
+            OGMR.dirWalkLen w < nV)
 ```
 
 </details>
@@ -277,10 +303,6 @@ class OGMR.ExpSemigroup (α : Type) [F : OGMR.LinearOrderedField α] where
   decay_pos : ∀ (x : α),
       OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero x →
         OGMR.flt OGMR.LinearOrderedField.zero (OGMR.ExpSemigroup.decay x)
-  decay_le_one : ∀ (x : α),
-      OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero x →
-        OGMR.LinearOrderedField.le (OGMR.ExpSemigroup.decay x)
-          OGMR.LinearOrderedField.one
   decay_mul_taylor3_le_one : ∀ (x : α),
       OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero x →
         OGMR.LinearOrderedField.le
@@ -335,11 +357,14 @@ theorem OGMR.Theory.continuous_lif_properties :
 
 </details>
 
-### 连续 LIF 首次跨阈切分守恒
+### 连续 LIF 首次跨阈唯一性、下界与切分守恒
 
-当连续 LIF 累积在首次跨阈时刻 $\tau_0 \in [0, \tau_0 + \delta]$ 达到阈值 $\Theta$ 时，于 $\tau_0$ 处切分连续区间并瞬时发射量子 $\Theta$，两段连续子区间严格守恒：
+当连续 LIF 累积在首次跨阈时刻 $\tau_0 \ge 0$（$\gamma > 0, I \ge 0, A_0 \ge 0$）达到阈值 $\Theta$ 时：
 
-$$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$
+1. **首次跨阈切分精确守恒**：在 $\tau_0$ 处切分连续演化并发射量子 $\Theta$，两段连续区间 $[0, \tau_0]$ 与 $[\tau_0, \tau_0 + \delta]$ 严格守恒：
+   $$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$
+2. **漏出非负与解析下界**：累积漏出满足 $L_{\text{LIF}}(\tau_0) \ge 0$，故对任意 $I > 0$ 跨阈时刻满足 $\frac{\Theta - A_0}{I} \le \tau_0$；
+3. **首次跨阈严格唯一性**：只要 $A_0 < I / \gamma$，$A_{\text{LIF}}(t)$ 在 $t \ge 0$ 上严格递增，故任意满足 $A_{\text{LIF}}(\tau_1) = \Theta = A_{\text{LIF}}(\tau_2)$ 的 $\tau_1, \tau_2 \ge 0$ 必有 $\tau_1 = \tau_2$。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.continuous_lif_threshold_split</code>)</summary>
@@ -353,10 +378,25 @@ theorem OGMR.Theory.continuous_lif_threshold_split :
       have Aend := OGMR.Theory.contLifState gamma I OGMR.LinearOrderedField.zero delta;
       have leak2 := OGMR.Theory.contLifLeak gamma I OGMR.LinearOrderedField.zero delta;
       OGMR.LinearOrderedField.add
-          (OGMR.LinearOrderedField.add (OGMR.LinearOrderedField.add leak1 Theta) leak2)
-          Aend =
-        OGMR.LinearOrderedField.add A0
-          (OGMR.LinearOrderedField.mul I (OGMR.LinearOrderedField.add tau0 delta))
+            (OGMR.LinearOrderedField.add (OGMR.LinearOrderedField.add leak1 Theta) leak2)
+            Aend =
+          OGMR.LinearOrderedField.add A0
+            (OGMR.LinearOrderedField.mul I (OGMR.LinearOrderedField.add tau0 delta)) ∧
+        (OGMR.flt OGMR.LinearOrderedField.zero gamma →
+            OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero I →
+              OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero A0 →
+                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero tau0 →
+                  OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero leak1 ∧
+                    (OGMR.flt OGMR.LinearOrderedField.zero I →
+                      OGMR.LinearOrderedField.le
+                        (OGMR.fdiv (OGMR.LinearOrderedField.sub Theta A0) I) tau0)) ∧
+          (OGMR.flt OGMR.LinearOrderedField.zero gamma →
+            OGMR.flt A0 (OGMR.fdiv I gamma) →
+              ∀ (tau1 tau2 : α),
+                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero tau1 →
+                  OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero tau2 →
+                    OGMR.Theory.contLifState gamma I A0 tau1 = Theta →
+                      OGMR.Theory.contLifState gamma I A0 tau2 = Theta → tau1 = tau2)
 ```
 
 </details>
@@ -419,68 +459,81 @@ theorem OGMR.theorem1_conservation :
 
 ### 有限容量到无穷容量的连续极限与 Lipschitz 稳定性
 
-有限容量与无穷容量构成单一连续代数族，不存在语义割裂：只要 $b \cdot \Delta\tau \ge Q$，有限容量 $b$ 下的边界划分与 $B = +\infty$ **完全恒等**。对更小的有限容量，切片量 $\Delta q(b)$ 随 $b$ 单调非降且满足 Lipschitz 连续性 $|\Delta q(b_2) - \Delta q(b_1)| \le |b_2 - b_1| \cdot \Delta\tau$；开放期无条件密封 $q_{\text{after}}$ 彻底消除了 $b = Q/\Delta\tau$ 处的跳变不连续性。
+有限容量与无穷容量构成单一连续代数族，不存在语义割裂：
+
+1. 只要 $b \cdot \Delta\tau \ge Q$，有限容量 $b$ 下的边界划分与 $B = +\infty$ **完全恒等**；
+2. 对全部有限容量 $b_1 \le b_2$ 与 $\Delta\tau \ge 0$，切片量 $\Delta q(b)$ 随 $b$ 单调非降且满足 Lipschitz 连续性：$0 \le \Delta q(b_2) - \Delta q(b_1) \le (b_2 - b_1) \cdot \Delta\tau$。
 
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.theorem1_exact_limit_at_large_B</code>)</summary>
+<summary>形式化 Lean 4 声明 (定理 <code>OGMR.theorem1_capacity_continuity_and_lipschitz</code>)</summary>
 
 ```lean
-theorem OGMR.theorem1_exact_limit_at_large_B :
+theorem OGMR.theorem1_capacity_continuity_and_lipschitz :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q dt w_flow consumed : α) (gains : List α)
-    (b : α) (closing : Bool),
-    OGMR.LinearOrderedField.le Q (OGMR.LinearOrderedField.mul b dt) →
-      OGMR.channelStep Q dt w_flow consumed gains (OGMR.Bandwidth.finite b) closing =
-        OGMR.channelStep Q dt w_flow consumed gains OGMR.Bandwidth.infinite closing
+    (b b₁ b₂ : α) (closing : Bool),
+    (OGMR.LinearOrderedField.le Q (OGMR.LinearOrderedField.mul b dt) →
+        OGMR.channelStep Q dt w_flow consumed gains (OGMR.Bandwidth.finite b) closing =
+          OGMR.channelStep Q dt w_flow consumed gains OGMR.Bandwidth.infinite closing) ∧
+      (OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero dt →
+        OGMR.LinearOrderedField.le b₁ b₂ →
+          OGMR.LinearOrderedField.le (OGMR.sliceQty Q dt (OGMR.Bandwidth.finite b₁))
+              (OGMR.sliceQty Q dt (OGMR.Bandwidth.finite b₂)) ∧
+            OGMR.LinearOrderedField.le
+              (OGMR.LinearOrderedField.sub (OGMR.sliceQty Q dt (OGMR.Bandwidth.finite b₂))
+                (OGMR.sliceQty Q dt (OGMR.Bandwidth.finite b₁)))
+              (OGMR.LinearOrderedField.mul (OGMR.LinearOrderedField.sub b₂ b₁) dt))
 ```
 
 </details>
 
 ### 对抗性边界输入消毒防火墙
 
-即便外部世界返回任意越界容量、负值或超额消耗，或累计接触增益之和超过 $1$，无条件边界消毒（钳制 $b \ge 0$、$\Delta\tau \ge 0$、$W_{\text{flow}} \in [0, 1]$、$c \in [0, \text{budget}]$，并在 $\sum_k \max(0, g_k) > 1$ 时按比例归一化增益）仍绝对保证：
+即便外部世界在开放相位（`closing = false`）或关闭相位（`closing = true`）下返回任意越界有限或无穷带宽、负值或超额消耗，或累计接触增益之和超过 $1$，无条件边界消毒（钳制 $b \ge 0$、$\Delta\tau \ge 0$、$W_{\text{flow}} \in [0, 1]$、$c \in [0, \text{budget}]$，并在 $\sum_k \max(0, g_k) > 1$ 时按比例归一化增益）仍绝对保证：
 
 1. 全部输出分量严格非负；
-2. 精确守恒恒成立；
-3. 开放相位总流出严格受限于 $\max(0, b)\cdot\max(0, \Delta\tau)$ 且 $q_{\text{next}} = q_{\text{after}}$。
+2. 精确边界守恒恒成立（$\mu_{\text{flow}} + c' + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$）；
+3. 开放相位（`closing = false`）严格密封缓冲（$q_{\text{next}} = q_{\text{after}}$）且有限容量总流出 $\le \max(0, b)\cdot\max(0, \Delta\tau)$；关闭相位（`closing = true`）完全刷空缓冲（$q_{\text{next}} = 0$）。
 
 <details>
-<summary>形式化 Lean 4 声明 (定理 <code>OGMR.theorem1_adversarial_open_safety</code>)</summary>
+<summary>形式化 Lean 4 声明 (定理 <code>OGMR.theorem1_adversarial_safety</code>)</summary>
 
 ```lean
-theorem OGMR.theorem1_adversarial_open_safety :
-  ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q dt rawWFlow rawConsumed b : α)
-    (rawGains : List α),
-    OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero Q →
-      have res :=
-        OGMR.sanitizedChannelStep Q dt rawWFlow rawConsumed rawGains
-          (OGMR.Bandwidth.finite b) false;
-      have out := res.fst;
-      have c' := res.snd;
-      have cap :=
-        OGMR.LinearOrderedField.mul (OGMR.fclampNonneg b) (OGMR.fclampNonneg dt);
-      OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.mu_flow ∧
-        OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero c' ∧
-          (∀ (m : α),
-              m ∈ out.mu_matches →
-                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero m) ∧
-            OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.mu_rest ∧
-              OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.q_next ∧
-                OGMR.LinearOrderedField.le
+theorem OGMR.theorem1_adversarial_safety :
+  ∀ {α : Type} [F : OGMR.LinearOrderedField α] (Q dt rawWFlow rawConsumed : α)
+    (rawGains : List α) (rawB : OGMR.Bandwidth α) (closing : Bool)
+    (hQ : OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero Q),
+    have res := OGMR.sanitizedChannelStep Q dt rawWFlow rawConsumed rawGains rawB closing;
+    have out := res.fst;
+    have c' := res.snd;
+    OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.mu_flow ∧
+      OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero c' ∧
+        (∀ (m : α),
+            m ∈ out.mu_matches →
+              OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero m) ∧
+          OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.mu_rest ∧
+            OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero out.q_next ∧
+              OGMR.LinearOrderedField.add
                     (OGMR.LinearOrderedField.add
                       (OGMR.LinearOrderedField.add
                         (OGMR.LinearOrderedField.add out.mu_flow c')
                         (OGMR.sumList out.mu_matches))
                       out.mu_rest)
-                    cap ∧
-                  OGMR.LinearOrderedField.add
-                        (OGMR.LinearOrderedField.add
+                    out.q_next =
+                  Q ∧
+                (closing = false →
+                    out.q_next = out.q_after ∧
+                      match rawB, hQ with
+                      | OGMR.Bandwidth.finite b, hQ =>
+                        OGMR.LinearOrderedField.le
                           (OGMR.LinearOrderedField.add
-                            (OGMR.LinearOrderedField.add out.mu_flow c')
-                            (OGMR.sumList out.mu_matches))
-                          out.mu_rest)
-                        out.q_next =
-                      Q ∧
-                    out.q_next = out.q_after
+                            (OGMR.LinearOrderedField.add
+                              (OGMR.LinearOrderedField.add out.mu_flow c')
+                              (OGMR.sumList out.mu_matches))
+                            out.mu_rest)
+                          (OGMR.LinearOrderedField.mul (OGMR.fclampNonneg b)
+                            (OGMR.fclampNonneg dt))
+                      | OGMR.Bandwidth.infinite, hQ => True) ∧
+                  (closing = true → out.q_next = OGMR.LinearOrderedField.zero)
 ```
 
 </details>
@@ -528,15 +581,11 @@ theorem OGMR.channelStep_scale_homogeneous :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] (lam Q dt w_flow consumed : α)
     (gains : List α) (B : OGMR.Bandwidth α) (closing : Bool),
     OGMR.flt OGMR.LinearOrderedField.zero lam →
-      have scaleB := fun x =>
-        match x with
-        | OGMR.Bandwidth.finite b =>
-          OGMR.Bandwidth.finite (OGMR.LinearOrderedField.mul lam b)
-        | OGMR.Bandwidth.infinite => OGMR.Bandwidth.infinite;
       have out := OGMR.channelStep Q dt w_flow consumed gains B closing;
       have outS :=
         OGMR.channelStep (OGMR.LinearOrderedField.mul lam Q) dt w_flow
-          (OGMR.LinearOrderedField.mul lam consumed) gains (scaleB B) closing;
+          (OGMR.LinearOrderedField.mul lam consumed) gains (OGMR.Bandwidth.scale lam B)
+          closing;
       outS.dq = OGMR.LinearOrderedField.mul lam out.dq ∧
         outS.q_after = OGMR.LinearOrderedField.mul lam out.q_after ∧
           outS.mu_flow = OGMR.LinearOrderedField.mul lam out.mu_flow ∧
@@ -595,13 +644,13 @@ theorem OGMR.Theory.bridge_skorokhod_refill_then_slice_exact :
 
 </details>
 
-### 非恒定连续流入的定量离散收敛界
+### 非恒定连续流入的单步定量夹逼界
 
-当连续流入轨迹 $A_{\text{in}}(t)$ 在 $[0, \Delta\tau]$ 上非恒定、但满足速率包络 $I_{\min} \cdot t \le A_{\text{in}}(t) \le I_{\max} \cdot t$（$0 \le I_{\min} \le I_{\max}$）时，真实连续 Skorokhod 流出 $\Phi(\Delta\tau)$ 与单步离散近似 $\Phi_{\text{disc}}(\Delta\tau) = \min(Q_0 + A_{\text{in}}(\Delta\tau), b\Delta\tau)$ 严格满足双向夹逼界：
+当连续流入轨迹 $A_{\text{in}}(t)$ 在 $[0, \Delta\tau]$ 上非恒定、但满足速率包络 $I_{\min} \cdot t \le A_{\text{in}}(t) \le I_{\max} \cdot t$（$0 \le I_{\min} \le I_{\max}$）时，真实连续 Skorokhod 流出 $\Phi(\Delta\tau)$ 与单步离散先注水后切片近似 $\Phi_{\text{disc}}(\Delta\tau) = \min(Q_0 + A_{\text{in}}(\Delta\tau), b\Delta\tau)$ 严格满足精确单步双向夹逼界：
 
 $$0 \;\le\; \Phi_{\text{disc}}(\Delta\tau) - \Phi(\Delta\tau) \;\le\; (I_{\max} - I_{\min}) \cdot \Delta\tau$$
 
-因此，对任意 Lipschitz 连续流入速率（$I_{\max} - I_{\min} \le L\cdot\Delta\tau$），单步误差为 $O(\Delta\tau^2)$，有限时域 $T$ 上的累计误差以 $O(\Delta\tau) \to 0$ 收敛。
+特别地，当 $[0, \Delta\tau]$ 上流入速率展宽 $I_{\max} - I_{\min} \to 0$ 时，单步离散误差快于 $\Delta\tau$ 趋零（当 $I_{\min} = I_{\max}$ 时退化为精确零误差）。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound</code>)</summary>
@@ -664,19 +713,17 @@ theorem OGMR.Theory.bridge_lif_exact_semigroup :
 
 </details>
 
-### Padé [0/3] 四阶精度误差界与 L-稳定性
+### Padé [0/3] 四阶精度、LIF 状态误差界与 L-稳定性
 
 对任意线性有序域及 `ExpSemigroup α` 上的全部无量纲刚度 $x = \gamma\Delta\tau \ge 0$，精确有理数 Padé `[0/3]` 衰减核 $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$ 严格满足：
 
-1. **全局四阶截断误差界**：
-
-$$0 \;\le\; \alpha_{\text{Padé}}(x) - \text{decay}(x) \;\le\; \frac{x^4}{24}$$
-
-2. **严格 L-稳定与零振荡**（对一切 $x > 0$）：
-
-$$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
-
-兼具小步长 $O((\gamma\Delta\tau)^4)$ 高精度与任意大刚度 $x \to +\infty$ 下的无振荡单调归零特性。
+1. **全局四阶局部衰减误差界**：
+   $$0 \;\le\; \alpha_{\text{Padé}}(x) - \text{decay}(x) \;\le\; \frac{x^4}{24}$$
+2. **完整 LIF 状态四阶收敛界**：对任意 $\gamma > 0$、$\Delta\tau \ge 0$、$I$、$A_0$ 及稳态偏离界 $|A_0 - I/\gamma| \le d$（$d \ge 0$），
+   $$\left|\text{lifNext}\!\left(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)\right) - A_{\text{LIF}}(\Delta\tau)\right| \;\le\; \frac{(\gamma\Delta\tau)^4}{24}\,d$$
+3. **严格 L-稳定与零振荡**（对一切 $x > 0$）：
+   $$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
+   且 $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.bridge_pade03_fourth_order_and_l_stable</code>)</summary>
@@ -695,22 +742,56 @@ theorem OGMR.Theory.bridge_pade03_fourth_order_and_l_stable :
               (OGMR.LinearOrderedField.mul (OGMR.LinearOrderedField.mul x x)
                 (OGMR.LinearOrderedField.mul x x))
               (OGMR.natCast 24)) ∧
-          (OGMR.flt OGMR.LinearOrderedField.zero x →
-            OGMR.flt OGMR.LinearOrderedField.zero (OGMR.Theory.pade03AlphaField x) ∧
-              OGMR.flt (OGMR.Theory.pade03AlphaField x)
-                (OGMR.fdiv OGMR.LinearOrderedField.one
-                  (OGMR.LinearOrderedField.add OGMR.LinearOrderedField.one x)))
+          (∀ (gamma dt I A0 d : α),
+              OGMR.flt OGMR.LinearOrderedField.zero gamma →
+                OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero dt →
+                  OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero d →
+                    OGMR.LinearOrderedField.le (OGMR.LinearOrderedField.neg d)
+                        (OGMR.LinearOrderedField.sub A0 (OGMR.fdiv I gamma)) →
+                      OGMR.LinearOrderedField.le
+                          (OGMR.LinearOrderedField.sub A0 (OGMR.fdiv I gamma)) d →
+                        have gdt := OGMR.LinearOrderedField.mul gamma dt;
+                        have err :=
+                          OGMR.LinearOrderedField.mul
+                            (OGMR.fdiv
+                              (OGMR.LinearOrderedField.mul
+                                (OGMR.LinearOrderedField.mul gdt gdt)
+                                (OGMR.LinearOrderedField.mul gdt gdt))
+                              (OGMR.natCast 24))
+                            d;
+                        have diff :=
+                          OGMR.LinearOrderedField.sub
+                            (OGMR.Theory.lifNext gamma I A0
+                              (OGMR.Theory.pade03AlphaField gdt))
+                            (OGMR.Theory.contLifState gamma I A0 dt);
+                        OGMR.LinearOrderedField.le (OGMR.LinearOrderedField.neg err)
+                            diff ∧
+                          OGMR.LinearOrderedField.le diff err) ∧
+            (OGMR.flt OGMR.LinearOrderedField.zero x →
+              OGMR.flt OGMR.LinearOrderedField.zero (OGMR.Theory.pade03AlphaField x) ∧
+                OGMR.flt (OGMR.Theory.pade03AlphaField x)
+                    (OGMR.fdiv OGMR.LinearOrderedField.one
+                      (OGMR.LinearOrderedField.add OGMR.LinearOrderedField.one x)) ∧
+                  OGMR.Theory.pade03BetaField x =
+                      OGMR.fdiv
+                        (OGMR.LinearOrderedField.sub OGMR.LinearOrderedField.one
+                          (OGMR.Theory.pade03AlphaField x))
+                        x ∧
+                    OGMR.flt OGMR.LinearOrderedField.zero
+                        (OGMR.Theory.pade03BetaField x) ∧
+                      OGMR.LinearOrderedField.le (OGMR.Theory.pade03BetaField x)
+                        OGMR.LinearOrderedField.one)
 ```
 
 </details>
 
-### 碰撞关闭步的 $O(\Delta\tau)$ 离散收敛界
+### 碰撞关闭步的 $O(\Delta\tau)$ 离散超额界
 
-当有限容量边界在飞行途中因外部碰撞事件关闭（`closing = true`，$g = 1$）时，释放至碰撞分配池 $P = r_{\text{slice}} + q_{\text{after}}$ 超出瞬时剩余缓冲 $q_{\text{after}}$ 的离散误差严格满足：
+当有限容量边界在飞行途中因外部碰撞事件关闭（`closing = true`，$g = 1$）时，释放至碰撞分配池 $P = r_{\text{slice}} + q_{\text{after}}$ 超出离散切片余量 $q_{\text{after}}$ 的附加量严格满足：
 
 $$0 \;\le\; P - q_{\text{after}} \;\le\; (1 - W_{\text{flow}}) \cdot b \cdot \Delta\tau$$
 
-保证随 $\Delta\tau \to 0$ 以 $O(\Delta\tau)$ 速率严格收敛至连续碰撞极限。
+将关闭步内切片周期带来的额外释放量严格限制在 $O(\Delta\tau)$ 范围内。
 
 <details>
 <summary>形式化 Lean 4 声明 (定理 <code>OGMR.Theory.bridge_collision_close_discretization_bound</code>)</summary>
