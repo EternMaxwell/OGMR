@@ -403,7 +403,7 @@ OGMR_API void OGMR_CALL ogmrGraphRelease(OgmrGraph graph);
 
 typedef enum OgmrStepMode {
     OGMR_STEP_MODE_FIXED         = 0, /* Single-step Refill-Then-Slice (exact semigroup for continuous channels) */
-    OGMR_STEP_MODE_EXACT_SUBSTEP = 1, /* Intra-step LIF threshold crossing propagates local remDt = dTau - tau0 downstream (<= 1 callback/channel/step) */
+    OGMR_STEP_MODE_EXACT_SUBSTEP = 1, /* Intra-step LIF threshold crossing propagates local remDt = dTau - tau0 downstream (<= 1 ordinary Stage-2 delivery per finite-bandwidth channel/step, in addition to any Stage-0 Wake) */
     OGMR_STEP_MODE_FORCE32       = 0x7FFFFFFF
 } OgmrStepMode;
 
@@ -447,7 +447,9 @@ typedef struct OgmrRunDesc {
 /**
  * Pure channel creation payload (ZERO measure transfer; 64 bytes on 64-bit, zero padding, zero origin IDs):
  *  - For IN and terminal OUT(NONE) sinks: conceptId == OGMR_CONCEPT_ID_NONE, paramCount == 0, params == NULL.
- *  - topologyBandwidth: transitive unit-consistent bottleneck in (0, +INFINITY] (+INFINITY for OUT(NONE) sinks).
+ *  - topologyBandwidth: transitive unit-consistent bottleneck in (0, +INFINITY] (finite bounds outside binary64
+ *    range clamp to [DBL_TRUE_MIN, DBL_MAX]; +INFINITY is reserved strictly for unbounded topological capacity;
+ *    always +INFINITY for OUT(NONE) sinks).
  */
 typedef struct OgmrChannelOpen {
     OgmrChannel          channel;
@@ -640,6 +642,8 @@ OGMR_API OgmrStatus OGMR_CALL ogmrRunCancel(OgmrRun run);
 /**
  * Destroys the Run handle and its OgmrChannel arena (no-op if run == NULL). NEVER invokes any Adapter callbacks.
  * Call ogmrRunCancel before ogmrRunRelease if active channels need explicit CLOSE notifications.
+ * MUST NOT be called from inside an Adapter callback executing on this Run; if violated, Core enforces
+ * a defensive no-op leaving the Run and its OgmrChannel arena intact.
  */
 OGMR_API void OGMR_CALL ogmrRunRelease(OgmrRun run);
 

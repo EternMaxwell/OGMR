@@ -38,20 +38,20 @@
 
 ### 1.1 连续核心理论与离散运行时对照表
 
-| Tier 0 连续理论原语 | Tier 1 离散运行时实现 | 精确一致性与离散偏移 | 形式化定理 / 门禁支撑 |
+| Tier 0 连续理论原语 | Tier 1 离散运行时实现 | 精确一致性与离散偏移 | 形式化支撑 |
 |---|---|---|---|
 | 内部保守传输管（$B \in (0, +\infty]$） | 零延迟边（$B = +\infty$）在 Stage 1 同步解算；有限带宽内部管道（`IntBuf`，$B < +\infty$）在 Stage 2 按因果秩推进。 | 常定流入下与连续解完全恒等（`Refill-Then-Slice`）；变速率流入满足 $(I_{\max} - I_{\min})\Delta\tau$ 误差界；零延迟环要求严格压缩（$< 1$）。 | `bridge_skorokhod_refill_then_slice_exact`; `bridge_skorokhod_nonconstant_inflow_bound`; `validateGraph_zeroLatencyCycles_contractive`; `engine_stepOneIntBuf_exact_law` |
-| 开放系统边界注入通量 $J_{\text{in}}(t)$ | 由无概念且总内部入度为 $0$ 的节点自动推导 `IN` 供给信道，首拍按图同构等变的规范拓扑序开启。 | 适配器每拍供给有限测度 $\le B_{\text{eff}}\Delta\tau$；返回 $B_{\text{eff}} = 0$ 时立即以 `BY_WORLD` 关闭，根除僵尸运行态。 | `autoIn_canonical_order_iso_equivariant`; `engine_openAutoInStep_exact_trace`; `engine_immediateClose_and_zeroBwIn_sound`; `engine_stepInChannel_supply_cap_clamped` |
-| 开放系统三出口边界算子（$\mu_{\text{flow}}, c, \mu_{\text{match}}, \mu_{\text{rest}}$） | `OUT(concept)` 世界动作信道，携带 `(measureId, conceptId, params, topologyBandwidth, locus, sourceTag)`；开放期密封 $q_{\text{after}}$，支持 $B_{\text{eff}} = 0$ 休眠唤醒。 | 每拍精确守恒；开放期密封消除跳变不连续性；飞行途中碰撞关闭以 $O(\Delta\tau)$ 收敛；提前排空在精确时刻 $Q / B$ 结算。 | `theorem1_conservation`; `bridge_collision_close_discretization_bound`; `engine_out_early_depletion_exact_time`; `engine_dormant_zero_bw_out_and_wake` |
+| 开放系统边界注入通量 $J_{\text{in}}(t)$ | 由无概念且总内部入度为 $0$ 的节点自动推导 `IN` 供给信道，首拍按规范拓扑序开启（当各入口拓扑签名互异时满足图同构等变性；相同签名按节点索引稳定打破平局）。 | 适配器每拍供给有限测度 $\le B_{\text{eff}}\Delta\tau$；返回 $B_{\text{eff}} = 0$ 时立即以 `BY_WORLD` 关闭，根除僵尸运行态。 | `autoIn_canonical_order_iso_equivariant`; `engine_openAutoInStep_exact_trace`; `engine_immediateClose_and_zeroBwIn_sound`; `engine_stepInChannel_supply_cap_clamped` |
+| 开放系统三出口边界算子（$\mu_{\text{flow}}, c, \mu_{\text{match}}, \mu_{\text{rest}}$） | `OUT(concept)` 世界动作信道，携带 `(measureId, conceptId, params, topologyBandwidth, locus, sourceTag)`；开放期密封 $q_{\text{after}}$，支持 $B_{\text{eff}} = 0$ 休眠唤醒。 | 每拍精确守恒；开放期密封消除跳变不连续性；在有限带宽、消耗有界（$0 \le c \le (1 - W_{\text{flow}})\,\text{sliceQty}$）且单次单位增益碰撞（$g = 1$）的关闭步中，超额释放量满足 $0 \le P - q_{\text{after}} \le (1 - W_{\text{flow}}) B\Delta\tau$（$O(\Delta\tau)$ 单步边界误差界）；提前排空在精确时刻 $Q / B$ 结算。 | `theorem1_conservation`; `bridge_collision_close_discretization_bound`; `engine_out_early_depletion_exact_time`; `engine_dormant_zero_bw_out_and_wake` |
 | 开放系统守恒补集 / 耗散通量 $\Phi_{\text{diss}}(t)$ | 不可拒绝终端 `OUT(NONE)` 耗散汇（`conceptId = none`），按流来源在 Stage 2 末合并（每信道每拍至多 1 次 `stepChannel`）。 | 保证 `FINISHED` 时严格零持仓闭合（`held = 0`）；适配器依 `locus` 观测并具象化放热/余波/退款，但不可拒绝或拖延。 | `persistent_unhandled_at_most_one_step_per_tick`; `engine_flushPersistentUnhandled_firewall_and_trace`; `engine_stepRunCore_finished_exact_conservation` |
-| 连续 LIF 累积器（$\text{decay}(\gamma t)$ 与首次跨阈 $\tau_0$） | Core IR `.lif` 节点采用精确有理数 Padé `[0/3]` 衰减核，支持 `FIXED` 与 `EXACT_SUBSTEP` 两种步内跨阈模式及相对 `quantumEpsilon` 微尘刷出。 | Padé `[0/3]` 严格 L-稳定且全局截断误差 $\le (\gamma\Delta\tau)^4 / 24$；`EXACT_SUBSTEP` 对 $\gamma \le 0$ 精确解析求解跨阈，对 $\Delta\tau > 0$、$\text{amt} > 0$、$\gamma > 0$ 且 $\text{evalAt}(0) < \Theta \le \text{evalAt}(\Delta\tau)$ 在所配置 `DecayModel` 上产出 32 步有理数求值器端点夹逼区间（宽度 $\Delta\tau / 2^{32}$），向下游传播 $\Delta\tau_{\text{rem}} = \Delta\tau - \tau_0$；微尘刷出尺度不变。 | `bridge_pade03_fourth_order_and_l_stable`; `bisectLifCrossing_bounds_and_zero_leak_exact`; `engine_lif_trickle_protection_exact`; `relative_quantumEpsilon_scale_invariant` |
-| 多级连续系统同步耦合演化 | Stage 2 凝聚 DAG 因果秩波推进（`OutCh(u) < IntBuf(u→v) < OutCh(v)`），强连通反馈环采用双缓冲并受 `maxActivationsPerStep` 上限保护。 | 常定流入二级串联管道严格满足半群不变性，跨强连通分量边严格按凝聚 DAG 最小键调度；含环反馈在 `maxActivationsPerStep` 守卫下确定性推进。 | `stage2_causal_rank_strict_order`; `two_stage_skorokhod_semigroup`; `engine_diag_activationLimitHit_iff` |
+| 连续 LIF 累积器（$\text{decay}(\gamma t)$ 与首次跨阈 $\tau_0$） | Core IR `.lif` 节点按 `DecayModel` 参数化（浮点实现采用解析指数核 $e^{-\gamma\Delta\tau}$，Lean 4 采用精确有理数 Padé `[0/3]` `defaultDecayModel`），支持 `FIXED` 与 `EXACT_SUBSTEP` 两种步内跨阈模式及相对 `quantumEpsilon` 微尘刷出。 | Padé `[0/3]` 严格 L-稳定且全局截断误差 $\le (\gamma\Delta\tau)^4 / 24$；`EXACT_SUBSTEP` 对 $\gamma \le 0$ 精确解析求解跨阈，对 $\Delta\tau > 0$、$\text{amt} > 0$、$\gamma > 0$ 且 $\text{evalAt}(0) < \Theta \le \text{evalAt}(\Delta\tau)$ 在所配置 `DecayModel` 上产出 32 步有理数求值器端点夹逼区间（宽度 $\Delta\tau / 2^{32}$），向下游传播 $\Delta\tau_{\text{rem}} = \Delta\tau - \tau_0$；微尘刷出尺度不变。 | `bridge_pade03_fourth_order_and_l_stable`; `bisectLifCrossing_bounds_and_zero_leak_exact`; `engine_lif_trickle_protection_exact`; `relative_quantumEpsilon_scale_invariant` |
+| 多级连续系统同步耦合演化 | Stage 2 凝聚 DAG 因果秩波推进（`OutCh(u) < IntBuf(u→v) < OutCh(v)`），对有限带宽内部边与有限带宽 `OUT(concept)` 信道采用每拍至多步进一次调度（已步进有限边或信道上的后续到达缓冲至下一拍；压缩零延迟反馈环上的无限带宽 `OUT(concept)` 信道在 `quantumEpsilon` 与 `maxActivationsPerStep` 守卫下同步迭代）。 | 常定流入二级串联管道严格满足半群不变性，跨强连通分量边严格按凝聚 DAG 最小键调度；含环反馈在每条有限带宽边与有限带宽 `OUT(concept)` 信道常规 Stage-2 派发每拍至多步进一次（除任意 Stage-0 唤醒外）及 `maxActivationsPerStep` 守卫下确定性推进。 | `stage2_causal_rank_strict_order`; `two_stage_skorokhod_semigroup`; `engine_diag_activationLimitHit_iff` |
 
 ---
 
 ## 2. 表面流图校验、Core IR 降阶与拓扑带宽
 
-编译期校验纯有向多重图 $G = (V, E)$ 的带宽、参数个数、绑定测度一致性与零延迟环压缩性，将其无损降阶为三变体 Core IR，并推导图同构等变的自动入口顺序与传递式单位一致拓扑瓶颈带宽。
+编译期校验纯有向多重图 $G = (V, E)$ 的带宽、参数个数、绑定测度一致性与零延迟环压缩性，将其无损降阶为三变体 Core IR，并推导规范自动入口顺序（当各入口签名互异时满足图同构等变性）与传递式单位一致拓扑瓶颈带宽。
 
 ### 表面流图 $G = (V, E)$ 与静态校验
 
@@ -348,7 +348,7 @@ theorem OGMR.MetaTheorems.parallel_edge_superposition_equiv :
 
 ### 3.1 三类边界信道操作角色总览
 
-| 信道角色 | 生命周期与职责 | 适配器权限边界 | 形式化定理 / 门禁支撑 |
+| 信道角色 | 生命周期与职责 | 适配器权限边界 | 形式化支撑 |
 |---|---|---|---|
 | `IN` 供给信道（`conceptId = none`） | 首拍按规范拓扑序自动开启，持续向流图注入外部测度直至关闭。 | 自主裁定 $B_{\text{eff}} \in [0, +\infty]$（$0$ 立即关闭）；供给 $[0, B_{\text{eff}}\Delta\tau]$；可更新 `locus`、唤醒或关闭。 | `engine_openAutoInStep_exact_trace`; `engine_stepInChannel_supply_cap_clamped`; `engine_wakeIn_exact_trace_and_clamp` |
 | `OUT(concept)` 世界动作信道（`conceptId = some c`） | 测度抵达世界动作节点时开启，借助 `StreamKey` 跨拍持久复用；承载不可逆转移、成对可逆调制或 $B_{\text{eff}} = 0$ 休眠托管。 | 裁定 $B_{\text{eff}} \in [0, +\infty]$；消耗 $[0, \text{budget}]$；报告 $0..N$ 条无量纲 `match` 增益；可更新 `locus`、关闭（解封 $q_{\text{after}}$）或经 1-bit 信号唤醒。 | `engine_streamKey_reuse_and_matchSlot_isolation`; `engine_out_openShouldClose_exact_trace_and_rest`; `engine_dormant_zero_bw_out_and_wake`; `engine_normalizeMatches_ratio_exact` |
@@ -1789,18 +1789,18 @@ theorem OGMR.engine_diag_outStep_consumed_and_matchGain_exact :
 
 以下七组端到端世界场景演示 OGMR 在典型游戏与仿真模式中的组合用法，所有场景本身也在 Lean 4 内核中机器验证通过。
 
-> **非规范说明性示例**：本节七组场景仅作为世界建模教学参考，不承担任何规范条文的唯一验证职责；所有运行时行为与边界性质均已由第 1–4 节的示例无关通用定理完整证明。
+> **非规范说明性示例**：本节七组场景仅作为世界建模教学参考，不承担任何规范条文的唯一验证职责。第 5.1 节中的具体场景数值结果均由下方对应的 `Examples.lean` 示例定理直接证明，而最右列引用第 1–4 节中与之相关的通用 Tier 0–1 定理（由 `SpecGen` 校验其模块归属、层级上限与公理纯净度）。
 
-### 5.1 七大参考场景与所演示通用定理速查表
+### 5.1 七大参考场景与相关通用定理速查表
 
-| 参考场景 | 核心图与信道机制 | 示例运行结果 | 所演示的通用定理 |
+| 参考场景 | 核心图与信道机制 | 示例运行结果（`Examples.lean` 已证） | 所演示的相关通用定理 |
 |---|---|---|---|
 | **转换菱形与限流传感** | 全源最优 `fire → mana → ice`、持久 `StreamKey`、限流 $B < I$ | $B = +\infty$ 与 $B = 10^6$ 完全一致；$1\times 1, 2\times 0.5, 4\times 0.25$ 及 $\Delta\tau = 0$ 切步恒等。 | `compileApsp_canonical_optimal_and_invariant`, `theorem1_capacity_continuity_and_lipschitz`, `engine_dt_zero_preserves_channels` |
 | **弹道载体、穿透与引爆** | 有限带宽飞行信道（`FLOW` 光环、`MATCH` 穿透、`REST` 引爆/自环） | 裸弹道、多目标穿透、最大射程与部分阈值引爆全量 100 精确守恒。 | `theorem1_conservation`, `engine_out_early_depletion_exact_time`, `engine_streamKey_reuse_and_matchSlot_isolation` |
 | **休眠托管与无载荷唤醒** | 共享 LIF 池（$\Theta = 100$）→ 休眠 $B_{\text{eff}} = 0$ 托管 + 1-bit `Wake` | 等待期零轮询；成交（`100`）、取消退款 `(60, 40)`、筹款不足死态刷出（`60`）全验证。 | `engine_dormant_zero_bw_out_and_wake`, `engine_stage3_keepAlive_and_flush`, `engine_wakeIn_exact_trace_and_clamp` |
 | **蓄能激光与步内跨阈** | `.lif`（$\Theta = 30, \gamma = 0.1$）→ `IntBuf(B = 10)` → `OUT`（`FIXED` vs `EXACT_SUBSTEP`） | 自动推导 `topologyBandwidth = 10`；`IN` 关闭后继续排空；跨空管零开关抖动（`opens = 1`）。 | `lowerGraph_topoBandwidth_and_clamped_params`, `bisectLifCrossing_bounds_and_zero_leak_exact`, `engine_stage3_keepAlive_and_flush` |
 | **压缩反馈回声环** | 分流路由器 `N_A`（$w = 1/2$ 至 `N_Pulse`，$w = 1/2, B = 20$ 至 LIF `N_B`（$\Theta = 10, \gamma = 0$）并回馈至 `N_A`） | 确定性回声序列 `[50, 5, ..., 5]`（`absorbed = 95`），Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）。 | `validateGraph_zeroLatencyCycles_contractive`, `engine_stepOneIntBuf_exact_law`, `engine_stepRunCore_finished_exact_conservation` |
-| **可逆护盾、破碎与回滚** | 持续维持费（`10/s`）+ `REST` 破碎反噬 vs `Cancel` 回滚 | 自然耗尽 `DEPLETED`（`0` 反噬）、`Wake` 击碎（`30` 反噬）、`Cancel` 零级联干净回滚（`0` 反噬）。 | `engine_cancelRun_exact_trace`, `engine_out_openShouldClose_exact_trace_and_rest` |
+| **可逆护盾、破碎与回滚** | 持续维持费（`10/s`）+ `REST` 破碎反噬 vs `Cancel` 回滚 | 自然耗尽 `DEPLETED`（`0` 反噬）、`Wake` 击碎（`30` 反噬）、`Cancel` 回滚（`status = cancelled`、`shieldActive = false`、`upkeep = 20`、`0` 反噬、`reason = cancelled`）。 | `engine_cancelRun_exact_trace`, `engine_out_openShouldClose_exact_trace_and_rest` |
 | **双源符合门与防刷漏出** | 双源（`spirit` + `lifespan`）→ 共享漏积分门（$\Theta = 90, \gamma = 0.5$） | 单源稳态 $I/\gamma < \Theta$ 永不误触发；错峰 $\Delta t = 0.5$ 触发（`90`），$\Delta t = 5$ 漏出归零。 | `continuous_lif_properties`, `bridge_pade03_fourth_order_and_l_stable`, `engine_lif_trickle_protection_exact` |
 
 ### 场景 1：多测度转换菱形与限流连续传感

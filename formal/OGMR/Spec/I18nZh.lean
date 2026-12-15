@@ -390,8 +390,8 @@ def declZhEntries : List (String × (String × String)) := [
       "按 `Run` 非重入防护与受保护回调派发",
       "非重入限制通过按 `Run` 维护的回调调用栈（`activeCallbackRuns`，由 `withCallbackGuard` 管理）动态强制执行：\n\n1. **任意嵌套深度（含 `A → B → A`）**：对位于活跃回调栈上的任意 Run `targetId`，调用 `Step`（优先于 `dTau < 0`）、`Cancel` 或 `Wake` 均返回 `REENTRANT_CALL` 且不修改状态；`ctxReleaseRun` 受保护为空操作；\n2. **跨 Run 独立性**：不在回调栈内的其他 Run 不受阻塞，可独立控制；\n3. **调用栈精确恢复**：退出 `withCallbackGuard` 无条件恢复外层栈。")),
   ("OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime", (
-      "任意深度嵌套重入（`A → B → A`）与回调返回后令牌失效",
-      "受保护回调派发帧（`dispatchOpenFrame`、`dispatchStepFrame`、`dispatchMergeFrame`）退出时精确恢复 `activeCallbackRuns` 并使返回的作用域令牌立即失效（`active = false`，截留令牌调用一切作用域操作均返回 `INVALID_STATE`），且在 `A → B → A` 嵌套栈中同时封锁 `A` 与 `B` 而放行独立的 `C`。")),
+      "任意深度嵌套重入（`A → B → A`）与嵌套截留令牌作用域过期",
+      "在 `ContextInv` 下，基于结构化可任意嵌套回调程序（`CallbackProg`）的受保护回调派发帧（`dispatchOpenFrame`、`dispatchStepFrame`、`dispatchMergeFrame`）退出时保持 `ContextInv`、精确恢复 `activeCallbackRuns` 与 `activeScopeIds`，并跨任意嵌套深度严格单调推进 `nextScopeId`（结构上杜绝外层回调回滚内层作用域 ID），使返回令牌立即失效（`active = false`）；即便外层或任意深层嵌套内层回调将活跃令牌（`active = true`，满足 `ctx.nextScopeId ≤ saved.scopeId < res.1.nextScopeId`）截留至 `world` 中，退出帧后以及进入任意后续回调帧时，经上下文存活性校验的作用域操作（`ctxOpenScope*`、`ctxStepScope*`、`ctxLocusSinkWrite`）仍无条件返回 `INVALID_STATE`（杜绝外层与内层作用域 ID 复用复活）；并在 `A → B → A` 嵌套栈中同时封锁 `A` 与 `B` 而放行独立的 `C`（回调入口压栈/出栈由受审 Tier 2/3 宿主义务保证）。")),
   ("OGMR.ApiContract.scoped_callback_firewall_exact", (
       "作用域回调令牌防火墙与信道角色权限矩阵",
       "`OpenScope`、`StepScope` 与 `LocusSink` 令牌状态机无条件强制执行作用域回调权限矩阵的每一个单元格：\n\n1. **已过期 / 作用域外令牌（`active = false`）**：全部六项作用域操作无条件返回 `INVALID_STATE`；\n2. **终端 `OUT(NONE)` 耗散汇**：全部五项信道作用域操作无条件返回 `INVALID_STATE`；\n3. **`IN` 供给信道**：允许 `SetLocus` 与 `Close`，以 `INVALID_STATE` 拒绝 `StepScope.AddMatch`；\n4. **`OUT(concept)` 动作信道**：允许 `SetLocus`、`Close` 及满足 `0 ≤ gain` 的 `StepScope.AddMatch`（负增益返回 `INVALID_ARGUMENT`）；\n5. **`LocusSink.Write`**：当且仅当在活跃 `mergeLoci` 帧（`active = true`）内调用时成功。")),
@@ -526,7 +526,7 @@ def enumItemDocZhEntries : List (String × String) := [
   ("OGMR_EXIT_KIND_FORCE32", "强制 32 位枚举宽度。"),
   -- OgmrStepMode
   ("OGMR_STEP_MODE_FIXED",         "单步先注水后切片模式（连续信道满足严格半群不变性）。"),
-  ("OGMR_STEP_MODE_EXACT_SUBSTEP", "对 gamma <= 0 精确解析求解步内 LIF 跨阈时刻 tau0，对 dTau > 0、amt > 0、gamma > 0 且满足 evalAt(0) < theta <= evalAt(dTau) 在所配置衰减模型上给出 32 步有理数求值器端点夹逼区间（宽度 dTau / 2^32），并向下游传播剩余时长 remDt = dTau - tau0。"),
+  ("OGMR_STEP_MODE_EXACT_SUBSTEP", "对 gamma <= 0 精确解析求解步内 LIF 跨阈时刻 tau0；当 dTau > 0、amt > 0、gamma > 0 且满足 evalAt(0) < theta <= evalAt(dTau) 时，原生运行时基于解析指数模型求根并迭代精化至 binary64 精度（Lean 4 有理数参考求值器则在所配置衰减模型上给出宽度为 dTau / 2^32 的 32 步端点夹逼区间），并向下游传播剩余时长 remDt = dTau - tau0（除 Stage-0 唤醒外，每条有限带宽信道每步至多触发 1 次常规 Stage-2 派发）。"),
   ("OGMR_STEP_MODE_FORCE32",       "强制 32 位枚举宽度。"),
   -- OgmrRunState
   ("OGMR_RUN_STATE_FINISHED",  "自然排空终止态（对 NULL 句柄亦返回此值）。"),
@@ -635,7 +635,7 @@ def fieldDocZhEntries : List (String × String) := [
   ("OgmrChannelOpen.conceptId",         "0 = 自动 IN 或终端 OUT(NONE) 耗散汇。"),
   ("OgmrChannelOpen.paramCount",        "已钳制参数个数（IN 与 OUT(NONE) 为 0）。"),
   ("OgmrChannelOpen.params",            "不可变已钳制参数数组（paramCount == 0 时为 NULL）。"),
-  ("OgmrChannelOpen.topologyBandwidth", "核心推导的传递式单位一致拓扑瓶颈，取值 (0.0, +INFINITY]。"),
+  ("OgmrChannelOpen.topologyBandwidth", "核心推导的传递式单位一致拓扑瓶颈，取值 (0.0, +INFINITY]（超出 binary64 范围的有限上界钳制到 [DBL_TRUE_MIN, DBL_MAX]；+INFINITY 严格保留给无界拓扑容量）。"),
   ("OgmrChannelOpen.locus",             "16 字节对齐的初始上下文位置。"),
   ("OgmrChannelOpen.sourceTag",         "所属 Run 的 sourceTag。"),
   -- OgmrChannelStep
@@ -922,8 +922,8 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        ("OGMR_STATUS_INVALID_STATE", "`run` 已进入 `FINISHED` 或 `CANCELLED` 终态。"),
        ("OGMR_STATUS_REENTRANT_CALL", "在 `run` 当前回调栈内发生重入调用。")])),
   ("ogmrRunRelease", (
-      "销毁 `run` 及其完整 `OgmrChannel` 内存池（`NULL` 安全空操作）。绝不调用任何适配器回调；若开放信道需要关闭通知，须先调用 `ogmrRunCancel`。",
-      ["`run` 可为 `NULL`；严禁在 `run` 当前回调栈内销毁其自身。"],
+      "销毁 `run` 及其完整 `OgmrChannel` 内存池（`NULL` 安全空操作）。绝不调用任何适配器回调；若开放信道需要关闭通知，须先调用 `ogmrRunCancel`。严禁在 `run` 当前回调栈内调用；若违反，核心强制执行防御性空操作，保持 `run` 及其信道内存池完好无损。",
+      ["`run` 可为 `NULL`；严禁在 `run` 当前回调栈内调用（若违反，核心强制执行防御性空操作，保持 `run` 及其信道内存池完好无损）。"],
       [])),
   ("ogmrRunGetState", (
       "查询 Run 状态：对 `NULL` 或已自然排空的 Run 返回 `OGMR_RUN_STATE_FINISHED`（`0`），否则返回 `ACTIVE`（`1`）或 `CANCELLED`（`2`）。",
@@ -988,24 +988,24 @@ def theoryToRuntimeZhEntries : List (String × (String × String × String)) := 
       "常定流入下与连续解完全恒等（`Refill-Then-Slice`）；变速率流入满足 $(I_{\\max} - I_{\\min})\\Delta\\tau$ 误差界；零延迟环要求严格压缩（$< 1$）。")),
   ("boundaryIn", (
       "开放系统边界注入通量 $J_{\\text{in}}(t)$",
-      "由无概念且总内部入度为 $0$ 的节点自动推导 `IN` 供给信道，首拍按图同构等变的规范拓扑序开启。",
+      "由无概念且总内部入度为 $0$ 的节点自动推导 `IN` 供给信道，首拍按规范拓扑序开启（当各入口拓扑签名互异时满足图同构等变性；相同签名按节点索引稳定打破平局）。",
       "适配器每拍供给有限测度 $\\le B_{\\text{eff}}\\Delta\\tau$；返回 $B_{\\text{eff}} = 0$ 时立即以 `BY_WORLD` 关闭，根除僵尸运行态。")),
   ("boundaryOut", (
       "开放系统三出口边界算子（$\\mu_{\\text{flow}}, c, \\mu_{\\text{match}}, \\mu_{\\text{rest}}$）",
       "`OUT(concept)` 世界动作信道，携带 `(measureId, conceptId, params, topologyBandwidth, locus, sourceTag)`；开放期密封 $q_{\\text{after}}$，支持 $B_{\\text{eff}} = 0$ 休眠唤醒。",
-      "每拍精确守恒；开放期密封消除跳变不连续性；飞行途中碰撞关闭以 $O(\\Delta\\tau)$ 收敛；提前排空在精确时刻 $Q / B$ 结算。")),
+      "每拍精确守恒；开放期密封消除跳变不连续性；在有限带宽、消耗有界（$0 \\le c \\le (1 - W_{\\text{flow}})\\,\\text{sliceQty}$）且单次单位增益碰撞（$g = 1$）的关闭步中，超额释放量满足 $0 \\le P - q_{\\text{after}} \\le (1 - W_{\\text{flow}}) B\\Delta\\tau$（$O(\\Delta\\tau)$ 单步边界误差界）；提前排空在精确时刻 $Q / B$ 结算。")),
   ("dissipation", (
       "开放系统守恒补集 / 耗散通量 $\\Phi_{\\text{diss}}(t)$",
       "不可拒绝终端 `OUT(NONE)` 耗散汇（`conceptId = none`），按流来源在 Stage 2 末合并（每信道每拍至多 1 次 `stepChannel`）。",
       "保证 `FINISHED` 时严格零持仓闭合（`held = 0`）；适配器依 `locus` 观测并具象化放热/余波/退款，但不可拒绝或拖延。")),
   ("lif", (
       "连续 LIF 累积器（$\\text{decay}(\\gamma t)$ 与首次跨阈 $\\tau_0$）",
-      "Core IR `.lif` 节点采用精确有理数 Padé `[0/3]` 衰减核，支持 `FIXED` 与 `EXACT_SUBSTEP` 两种步内跨阈模式及相对 `quantumEpsilon` 微尘刷出。",
+      "Core IR `.lif` 节点按 `DecayModel` 参数化（浮点实现采用解析指数核 $e^{-\\gamma\\Delta\\tau}$，Lean 4 采用精确有理数 Padé `[0/3]` `defaultDecayModel`），支持 `FIXED` 与 `EXACT_SUBSTEP` 两种步内跨阈模式及相对 `quantumEpsilon` 微尘刷出。",
       "Padé `[0/3]` 严格 L-稳定且全局截断误差 $\\le (\\gamma\\Delta\\tau)^4 / 24$；`EXACT_SUBSTEP` 对 $\\gamma \\le 0$ 精确解析求解跨阈，对 $\\Delta\\tau > 0$、$\\text{amt} > 0$、$\\gamma > 0$ 且 $\\text{evalAt}(0) < \\Theta \\le \\text{evalAt}(\\Delta\\tau)$ 在所配置 `DecayModel` 上产出 32 步有理数求值器端点夹逼区间（宽度 $\\Delta\\tau / 2^{32}$），向下游传播 $\\Delta\\tau_{\\text{rem}} = \\Delta\\tau - \\tau_0$；微尘刷出尺度不变。")),
   ("causalWave", (
       "多级连续系统同步耦合演化",
-      "Stage 2 凝聚 DAG 因果秩波推进（`OutCh(u) < IntBuf(u→v) < OutCh(v)`），强连通反馈环采用双缓冲并受 `maxActivationsPerStep` 上限保护。",
-      "常定流入二级串联管道严格满足半群不变性，跨强连通分量边严格按凝聚 DAG 最小键调度；含环反馈在 `maxActivationsPerStep` 守卫下确定性推进。"))
+      "Stage 2 凝聚 DAG 因果秩波推进（`OutCh(u) < IntBuf(u→v) < OutCh(v)`），对有限带宽内部边与有限带宽 `OUT(concept)` 信道采用每拍至多步进一次调度（已步进有限边或信道上的后续到达缓冲至下一拍；压缩零延迟反馈环上的无限带宽 `OUT(concept)` 信道在 `quantumEpsilon` 与 `maxActivationsPerStep` 守卫下同步迭代）。",
+      "常定流入二级串联管道严格满足半群不变性，跨强连通分量边严格按凝聚 DAG 最小键调度；含环反馈在每条有限带宽边与有限带宽 `OUT(concept)` 信道常规 Stage-2 派发每拍至多步进一次（除任意 Stage-0 唤醒外）及 `maxActivationsPerStep` 守卫下确定性推进。"))
 ]
 
 def theoryToRuntimeZh (k : String) : Option (String × String × String) :=
@@ -1108,7 +1108,7 @@ def worldPatternCardZhEntries : List (String × (String × String × String)) :=
   ("sc3", ("休眠托管与无载荷唤醒", "共享 LIF 池（$\\Theta = 100$）→ 休眠 $B_{\\text{eff}} = 0$ 托管 + 1-bit `Wake`", "等待期零轮询；成交（`100`）、取消退款 `(60, 40)`、筹款不足死态刷出（`60`）全验证。")),
   ("sc4", ("蓄能激光与步内跨阈", "`.lif`（$\\Theta = 30, \\gamma = 0.1$）→ `IntBuf(B = 10)` → `OUT`（`FIXED` vs `EXACT_SUBSTEP`）", "自动推导 `topologyBandwidth = 10`；`IN` 关闭后继续排空；跨空管零开关抖动（`opens = 1`）。")),
   ("sc5", ("压缩反馈回声环", "分流路由器 `N_A`（$w = 1/2$ 至 `N_Pulse`，$w = 1/2, B = 20$ 至 LIF `N_B`（$\\Theta = 10, \\gamma = 0$）并回馈至 `N_A`）", "确定性回声序列 `[50, 5, ..., 5]`（`absorbed = 95`），Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）。")),
-  ("sc6", ("可逆护盾、破碎与回滚", "持续维持费（`10/s`）+ `REST` 破碎反噬 vs `Cancel` 回滚", "自然耗尽 `DEPLETED`（`0` 反噬）、`Wake` 击碎（`30` 反噬）、`Cancel` 零级联干净回滚（`0` 反噬）。")),
+  ("sc6", ("可逆护盾、破碎与回滚", "持续维持费（`10/s`）+ `REST` 破碎反噬 vs `Cancel` 回滚", "自然耗尽 `DEPLETED`（`0` 反噬）、`Wake` 击碎（`30` 反噬）、`Cancel` 回滚（`status = cancelled`、`shieldActive = false`、`upkeep = 20`、`0` 反噬、`reason = cancelled`）。")),
   ("sc7", ("双源符合门与防刷漏出", "双源（`spirit` + `lifespan`）→ 共享漏积分门（$\\Theta = 90, \\gamma = 0.5$）", "单源稳态 $I/\\gamma < \\Theta$ 永不误触发；错峰 $\\Delta t = 0.5$ 触发（`90`），$\\Delta t = 5$ 漏出归零。"))
 ]
 
@@ -1159,7 +1159,9 @@ def tcbObligationZhEntries : List (String × String) := [
   ("Stack-frame C pointer lifetime enforcement for scoped callback contexts",
    "回调栈帧内作用域上下文 C 指针的瞬时生命周期约束"),
   ("Raw OgmrChannel arena memory validity until ogmrRunRelease and O(1) owning-Run pointer lookup",
-   "裸 `OgmrChannel` 句柄在所属 `ogmrRunRelease` 前的内存池有效性及 $O(1)$ 所属 Run 指针查找")
+   "裸 `OgmrChannel` 句柄在所属 `ogmrRunRelease` 前的内存池有效性及 $O(1)$ 所属 Run 指针查找"),
+  ("Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit",
+   "宿主运行时回调派发在每次适配器回调入口与出口精确压栈/出栈所属 Run 的活跃回调栈")
 ]
 
 def tcbGateLabelZh : OGMR.Spec.Attr.TcbGate → String
@@ -1167,7 +1169,9 @@ def tcbGateLabelZh : OGMR.Spec.Attr.TcbGate → String
   | .gate4Conformance => "门禁 4（宿主一致性测试套件）"
 
 def zeroTcbForbiddenTokensZh : List String :=
-  ["门禁 3A", "门禁 4", "受审", "可信计算基", "宿主义务", "宿主边界义务"]
+  ["门禁", "门禁 3A", "门禁 4", "受审", "可信计算基", "宿主义务", "宿主边界义务",
+   "宿主绑定", "原生绑定", "信任绑定", "绑定层", "回调栈", "嵌入实现", "宿主实现",
+   "宿主运行时", "abi 义务"]
 
 def tcbObligationZhKeys : List String := tcbObligationZhEntries.map Prod.fst
 
@@ -1387,7 +1391,7 @@ def zhStrings : SpecDocStrings :=
   , lblFormalBacking     := "**形式化支撑 / TCB**"
   , lblProvenBy          := "已证明"
   , lblAuditedTcb        := "受审 TCB"
-  , colFormalBacking     := "形式化定理 / 门禁支撑"
+  , colFormalBacking     := "形式化支撑"
   , kindStructure        := "结构"
   , kindInductive        := "归纳类型"
   , kindTheorem          := "定理"
@@ -1465,7 +1469,7 @@ def zhStrings : SpecDocStrings :=
   , colRuntimeReal       := "Tier 1 离散运行时实现"
   , colExactDev          := "精确一致性与离散偏移"
   , runtimeSec2Heading   := "2. 表面流图校验、Core IR 降阶与拓扑带宽"
-  , runtimeSec2Intro     := "编译期校验纯有向多重图 $G = (V, E)$ 的带宽、参数个数、绑定测度一致性与零延迟环压缩性，将其无损降阶为三变体 Core IR，并推导图同构等变的自动入口顺序与传递式单位一致拓扑瓶颈带宽。"
+  , runtimeSec2Intro     := "编译期校验纯有向多重图 $G = (V, E)$ 的带宽、参数个数、绑定测度一致性与零延迟环压缩性，将其无损降阶为三变体 Core IR，并推导规范自动入口顺序（当各入口签名互异时满足图同构等变性）与传递式单位一致拓扑瓶颈带宽。"
   , runtimeSec3Heading   := "3. 操作信道角色与世界—适配器协作模型"
   , runtimeSec3Intro     := "面向使用者时，所有边界交互清晰划分为三类角色：`IN` 供给信道、`OUT(concept)` 动作信道与 `OUT(NONE)` 不可拒绝耗散汇。适配器完全不感知图拓扑，仅凭信道局部元数据驱动世界状态演化。"
   , runtimeRolesHeading  := "3.1 三类边界信道操作角色总览"
@@ -1476,12 +1480,12 @@ def zhStrings : SpecDocStrings :=
   , runtimeSec4Intro     := "每次步进通过 Stage 0..3 确定性推进全部唤醒、流入、同步级联、凝聚 DAG 因果波、持久耗散合并与排空终止，全部行为均由示例无关的通用定理严格证明。"
   , runtimeSec5Heading   := "5. 说明性世界建模参考场景（非规范示例）"
   , runtimeSec5Intro     := "以下七组端到端世界场景演示 OGMR 在典型游戏与仿真模式中的组合用法，所有场景本身也在 Lean 4 内核中机器验证通过。"
-  , runtimeScenariosNote := "> **非规范说明性示例**：本节七组场景仅作为世界建模教学参考，不承担任何规范条文的唯一验证职责；所有运行时行为与边界性质均已由第 1–4 节的示例无关通用定理完整证明。"
-  , runtimePatternsHead  := "5.1 七大参考场景与所演示通用定理速查表"
+  , runtimeScenariosNote := "> **非规范说明性示例**：本节七组场景仅作为世界建模教学参考，不承担任何规范条文的唯一验证职责。第 5.1 节中的具体场景数值结果均由下方对应的 `Examples.lean` 示例定理直接证明，而最右列引用第 1–4 节中与之相关的通用 Tier 0–1 定理（由 `SpecGen` 校验其模块归属、层级上限与公理纯净度）。"
+  , runtimePatternsHead  := "5.1 七大参考场景与相关通用定理速查表"
   , colPatternName       := "参考场景"
   , colCoreMech          := "核心图与信道机制"
-  , colVerifiedOut       := "示例运行结果"
-  , colIllustratesThms   := "所演示的通用定理"
+  , colVerifiedOut       := "示例运行结果（`Examples.lean` 已证）"
+  , colIllustratesThms   := "所演示的相关通用定理"
   -- 4. spec/interface.zh-CN.md
   , ifaceTitle           := s!"OGMR 抽象接口与扩展规范（v{versionString}）"
   , ifaceSubtitle        := "> Tier 2（语言无关接口规范 · 显式宿主 TCB）——对象模型、作者层抽象、回调防火墙与扩展 API 降阶准则"

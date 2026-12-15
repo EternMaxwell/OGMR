@@ -1,56 +1,40 @@
 cmake_minimum_required(VERSION 3.20)
-project(ogmr_native VERSION 0.8.0 LANGUAGES C CXX)
+project(ogmr_native VERSION 0.9.0 LANGUAGES C CXX)
 
 option(OGMR_BUILD_SHARED "Build ogmr as a shared library (DLL/so/dylib)" OFF)
-option(OGMR_BUILD_TESTS  "Build ogmr native GTest suites (unit, spec vectors, C11 ABI)" ON)
-
-# yyjson (pure C, vendored pinned 0.11.1)
-add_library(ogmr_yyjson STATIC
-    third_party/yyjson/yyjson.c
-)
-target_include_directories(ogmr_yyjson PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/yyjson"
-)
-set_target_properties(ogmr_yyjson PROPERTIES
-    C_STANDARD 11
-    C_STANDARD_REQUIRED ON
-    POSITION_INDEPENDENT_CODE ON
-)
+option(OGMR_BUILD_TESTS  "Build ogmr native GTest conformance suites (C11 ABI, Gate 4 TCB, Runtime)" ON)
 
 set(OGMR_CORE_SOURCES
-    src/json_canon.cpp
-    src/macro.cpp
     src/lexicon.cpp
-    src/resolve.cpp
-    src/magic.cpp
-    src/canonical.cpp
+    src/graph.cpp
     src/runtime.cpp
 )
 
-# Internal core static library (never exported publicly; linked into ogmr and internal unit/vector tests)
+# Internal core static library (never exported publicly; linked into ogmr)
 add_library(ogmr_core STATIC ${OGMR_CORE_SOURCES})
 target_include_directories(ogmr_core
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
-target_link_libraries(ogmr_core PUBLIC ogmr_yyjson)
+target_compile_definitions(ogmr_core PRIVATE OGMR_STATIC)
 set_target_properties(ogmr_core PROPERTIES
     CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
     POSITION_INDEPENDENT_CODE ON
+    C_VISIBILITY_PRESET hidden
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
 )
 
-# Public library target: exports ONLY the extern "C" symbols declared in include/ogmr/ogmr.h
+# Public library target: exports ONLY the 36 extern "C" symbols declared in include/ogmr/ogmr.h
 if(OGMR_BUILD_SHARED)
     add_library(ogmr SHARED src/api.cpp)
-    target_compile_definitions(ogmr
-        PUBLIC  OGMR_SHARED_LIBRARY
-        PRIVATE OGMR_IMPLEMENTATION
-    )
+    target_compile_definitions(ogmr PRIVATE OGMR_EXPORTS)
 else()
     add_library(ogmr STATIC src/api.cpp)
+    target_compile_definitions(ogmr PUBLIC OGMR_STATIC)
 endif()
 
 target_include_directories(ogmr
@@ -86,10 +70,14 @@ if(OGMR_BUILD_TESTS)
         set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
         set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
         set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+        set(OGMR_FETCH_TIMESTAMP_ARG)
+        if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
+            set(OGMR_FETCH_TIMESTAMP_ARG DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+        endif()
         FetchContent_Declare(
             googletest
             URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            ${OGMR_FETCH_TIMESTAMP_ARG}
         )
         FetchContent_MakeAvailable(googletest)
     endif()
@@ -115,31 +103,30 @@ if(OGMR_BUILD_TESTS)
         gtest_discover_tests(${target_name} DISCOVERY_MODE PRE_TEST)
     endfunction()
 
-    # 1. Internal unit tests (json/sha256, lexicon/macro/resolve, projection/canonical, runtime)
-    add_executable(ogmr_unit_tests
-        tests/unit_json_sha256.cpp
-        tests/unit_lexicon_resolve.cpp
-        tests/unit_magic_canonical.cpp
-        tests/unit_runtime.cpp
-    )
-    target_link_libraries(ogmr_unit_tests PRIVATE ogmr_core GTest::gtest_main)
-    ogmr_configure_test_target(ogmr_unit_tests)
-
-    # 2. Internal integration / spec conformance tests against spec/vectors/*.json
-    add_executable(ogmr_vector_tests
-        tests/test_vectors.cpp
-    )
-    target_link_libraries(ogmr_vector_tests PRIVATE ogmr_core ogmr GTest::gtest_main)
-    target_compile_definitions(ogmr_vector_tests PRIVATE
-        OGMR_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
-    )
-    ogmr_configure_test_target(ogmr_vector_tests)
-
-    # 3. Pure C11 public ABI tests (sees ONLY include/ogmr/ogmr.h, links ONLY public `ogmr`)
+    # 1. Pure C11 public ABI (including Gate 3A Lean-generated verifier) + Gate 4 TCB host conformance tests
     add_executable(ogmr_c_api_tests
+        tests/ogmr_abi_check.c
         tests/c_api_fixture.c
         tests/test_c_api_gtest.cpp
     )
+    if(MSVC)
+        # Gate 3A: make pointer/signature/type incompatibilities fatal errors on MSVC as well as Clang/GCC
+        set_source_files_properties(tests/ogmr_abi_check.c PROPERTIES
+            COMPILE_OPTIONS "/WX;/we4047;/we4133;/we4028;/we4024;/we4113"
+        )
+    else()
+        set_source_files_properties(tests/ogmr_abi_check.c PROPERTIES
+            COMPILE_OPTIONS "-Werror;-pedantic-errors;-Werror=incompatible-pointer-types;-Werror=int-conversion"
+        )
+    endif()
     target_link_libraries(ogmr_c_api_tests PRIVATE ogmr GTest::gtest_main)
     ogmr_configure_test_target(ogmr_c_api_tests)
+
+    # 2. Lean-oracle differential runtime & authoring conformance tests
+    add_executable(ogmr_conformance_tests
+        tests/test_runtime_conformance.cpp
+    )
+    target_link_libraries(ogmr_conformance_tests PRIVATE ogmr GTest::gtest_main)
+    target_include_directories(ogmr_conformance_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    ogmr_configure_test_target(ogmr_conformance_tests)
 endif()

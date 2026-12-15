@@ -54,8 +54,8 @@ OGMR anchors all four specification tiers to a single shared compatibility versi
 |---|---|
 | Normative Units & Proofs (`Def` / `Unit` / `Prop` / `Example`) | `13` defs + `16` theorem units + `81` property theorems (+ `7` non-normative examples) |
 | Tier Breakdown (Theory / Runtime / Interface / Examples) | `31` / `63` / `16` / `7` |
-| CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3) | Tier 0-1: `0` (strictly zero TCB) / Tier 2: `11` host boundary obligations / Tier 3: `15` ABI & host boundary obligations |
-| Proved User Theorems (Public / Total) | `702` / `1004` |
+| CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3) | Tier 0-1: `0` (strictly zero TCB) / Tier 2: `12` host boundary obligations / Tier 3: `16` ABI & host boundary obligations |
+| Proved User Theorems (Public / Total) | `705` / `1020` |
 | Foundational Axioms Used | `propext`, `Classical.choice`, `Quot.sound` |
 | C11 Binary ABI Conformance | 36 function signatures, 7 32-bit enums, and 16 64-bit struct layouts locked by `_Static_assert` |
 
@@ -68,6 +68,7 @@ OGMR anchors all four specification tiers to a single shared compatibility versi
 | `Context`, `ABI.concurrency` | Host memory allocator & thread-safe immutable handle sharing | Gate 4 (Host Conformance Suite) |
 | `Lexicon`, `Pattern` | Atomic refcount & lock-free concurrent read sharing | Gate 4 (Host Conformance Suite) |
 | `Graph` | Internal reference retention across arbitrary release orders | Gate 4 (Host Conformance Suite) |
+| `Run`, `REENTRANT_CALL`, `ogmrRunStep`, ... (6 total) | Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit | Gate 4 (Host Conformance Suite) |
 | `Channel` | Raw handle arena memory validity until `Run.Release` and $O(1)$ direct owning-Run lookup | Gate 4 (Host Conformance Suite) |
 | `OpenScope / StepScope / LocusSink` | Stack-frame host pointer/reference lifetime enforcement for scoped callback tokens | Gate 4 (Host Conformance Suite) |
 | `INVALID_ARGUMENT` | NULL pointer & IEEE-754 `NaN`/`±INFINITY` input rejection | Gate 4 (Host Conformance Suite) |

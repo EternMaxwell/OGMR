@@ -1,94 +1,57 @@
 #pragma once
 
-#include "macro.hpp"
-#include "types.hpp"
+#include "core_types.hpp"
 
-#include <functional>
-#include <unordered_map>
-#include <unordered_set>
+#include <optional>
+#include <string_view>
 
-namespace ogmr::detail {
+struct OgmrLexiconImpl : public ogmr::detail::RefCounted<OgmrLexiconImpl> {
+    ogmr::detail::IntrusivePtr<OgmrContextImpl> context;
+    ogmr::detail::CoreVec<ogmr::detail::MeasureDef> measures; // sorted strictly ascending by MeasureDef::id
+    ogmr::detail::CoreVec<ogmr::detail::ConceptDef> concepts; // sorted strictly ascending by ConceptDef::id
+    ogmr::detail::CoreVec<ogmr::detail::RawConvEdge> rawConversions; // preserved for Import
+    ogmr::detail::CoreVec<ogmr::detail::CompiledConvRoute> routes; // flat nM * nM matrix
+    ogmr::detail::CoreVec<ogmr::detail::ExactPosRat> invValuation; // exact Bellman-Ford 1/V(m): invV(u)*rate/(1-loss) <= invV(v)
 
-struct TransparentStringHash {
-    using is_transparent = void;
-    size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
-    size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
-    size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s ? s : ""); }
+    OgmrLexiconImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx) noexcept
+        : RefCounted(a),
+          context(std::move(ctx)),
+          measures(ogmr::detail::CoreAllocator<ogmr::detail::MeasureDef>{a}),
+          concepts(ogmr::detail::CoreAllocator<ogmr::detail::ConceptDef>{a}),
+          rawConversions(ogmr::detail::CoreAllocator<ogmr::detail::RawConvEdge>{a}),
+          routes(ogmr::detail::CoreAllocator<ogmr::detail::CompiledConvRoute>{a}),
+          invValuation(ogmr::detail::CoreAllocator<ogmr::detail::ExactPosRat>{a}) {}
+
+    std::optional<uint32_t> findMeasureIdx(OgmrMeasureId id) const noexcept;
+    std::optional<uint32_t> findConceptIdx(OgmrConceptId id) const noexcept;
+    const ogmr::detail::CompiledConvRoute* getRoute(uint32_t fromIdx, uint32_t toIdx) const noexcept {
+        const uint32_t nM = static_cast<uint32_t>(measures.size());
+        if (fromIdx >= nM || toIdx >= nM) return nullptr;
+        const auto& r = routes[static_cast<size_t>(fromIdx) * nM + toIdx];
+        return r.exists ? &r : nullptr;
+    }
 };
 
-template <typename V>
-using StringMap = std::unordered_map<std::string, V, TransparentStringHash, std::equal_to<>>;
+struct OgmrLexiconBuilderImpl : public ogmr::detail::RefCounted<OgmrLexiconBuilderImpl> {
+    ogmr::detail::IntrusivePtr<OgmrContextImpl> context;
+    ogmr::detail::CoreVec<ogmr::detail::MeasureDef> measures;
+    ogmr::detail::CoreVec<ogmr::detail::ConceptDef> concepts;
+    ogmr::detail::CoreVec<ogmr::detail::RawConvEdge> conversions;
 
-struct ResolvedConcept {
-    OgmrConceptId id = OGMR_CONCEPT_ID_INVALID;
-    std::string ref;
-    std::string lexicon;
-    ConceptDecl decl;
+    OgmrLexiconBuilderImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx) noexcept
+        : RefCounted(a),
+          context(std::move(ctx)),
+          measures(ogmr::detail::CoreAllocator<ogmr::detail::MeasureDef>{a}),
+          concepts(ogmr::detail::CoreAllocator<ogmr::detail::ConceptDef>{a}),
+          conversions(ogmr::detail::CoreAllocator<ogmr::detail::RawConvEdge>{a}) {}
+
+    bool hasMeasureId(OgmrMeasureId id) const noexcept;
+    bool hasMeasureName(std::string_view name) const noexcept;
+    bool hasConceptName(std::string_view name) const noexcept;
+
+    OgmrStatus importFrom(const OgmrLexiconImpl& src);
+    OgmrStatus addMeasure(std::string_view name, OgmrMeasureId& outId);
+    OgmrStatus addConversion(OgmrMeasureId fromId, OgmrMeasureId toId, double rate, double loss);
+    OgmrStatus addConcept(const OgmrConceptDesc& desc, OgmrConceptId& outId);
+    OgmrStatus build(ogmr::detail::IntrusivePtr<OgmrLexiconImpl>& outLexicon) const;
 };
-
-struct RefinesAncestor {
-    std::string ref;
-    int sign = 1;
-};
-
-// Forward declared from magic.hpp (used for macro default validation).
-std::vector<std::string> checkMacroDefaults(const LexiconRegistryCore& reg, const std::string& lexId);
-
-class LexiconRegistryCore {
-public:
-    bool addJson(const JsonValue& input, std::vector<std::string>& errors);
-    bool addBridgeJson(const JsonValue& input, std::vector<std::string>& errors);
-
-    void registerNormalized(LexiconData lex, const JsonValue& normalizedJson);
-    LexiconRegistryCore scratchWith(const std::vector<std::string>& exts, const LexiconData& lex, const JsonValue& normJson) const;
-
-    bool has(std::string_view id) const noexcept { return lexicons_.find(id) != lexicons_.end(); }
-    const LexiconData* get(std::string_view id) const noexcept;
-    const std::string* hashHex(std::string_view id) const noexcept;
-    const OgmrHash* hashBytes(std::string_view id) const noexcept;
-    const std::vector<BridgeData>& bridges() const noexcept { return bridgeList_; }
-
-    const ResolvedConcept* conceptByRef(std::string_view ref) const noexcept;
-    const ResolvedConcept* conceptById(OgmrConceptId id) const noexcept;
-    OgmrConceptId findConceptId(std::string_view ref) const noexcept;
-    uint32_t conceptCount() const noexcept { return static_cast<uint32_t>(conceptsById_.size()); }
-    const std::vector<ResolvedConcept>& allConcepts() const noexcept { return conceptsById_; }
-
-    const ConceptDecl* flux(const std::string& ref) const noexcept;
-    std::optional<OgmrConceptKind> kindOf(const std::string& ref) const noexcept;
-    double costOf(const std::string& ref) const noexcept;
-    const std::vector<std::vector<Degrade>>& bridgeTargets(const std::string& ref) const noexcept;
-
-    const MacroInfo* macro(const std::string& ref) const noexcept;
-    std::vector<std::string> visibleMacros(const std::string& id) const;
-
-    RangeTable rangesOf(const std::string& id) const;
-    Range thresholdRange(const std::string& lexicon, const std::string& sensor) const;
-    std::vector<std::pair<std::string, Range>> scopeParams(const std::string& ref) const;
-    std::vector<std::string> lineage(const std::string& id) const;
-    std::vector<std::string> visible(const std::string& id) const;
-    std::vector<RefinesAncestor> refinesChain(const std::string& ref) const;
-
-private:
-    StringMap<LexiconData> lexicons_;
-    StringMap<std::string> hashHex_;
-    StringMap<OgmrHash> hashBytes_;
-    std::vector<ResolvedConcept> conceptsById_;
-    StringMap<OgmrConceptId> refToId_;
-    StringMap<std::vector<std::vector<Degrade>>> bridgeMaps_;
-    std::vector<BridgeData> bridgeList_;
-    StringMap<MacroInfo> macroMap_;
-};
-
-// Strict validation matching src/format/lexicon.ts
-std::vector<std::string> validateLexiconJson(const JsonValue& lex, const LexiconRegistryCore& reg);
-std::vector<std::string> validateBridgeJson(const JsonValue& b, const LexiconRegistryCore& reg);
-
-// Normalize validated lexicon JSON into LexiconData + canonical JsonValue (for exact SHA-256 hash).
-std::pair<LexiconData, JsonValue> normalizeLexiconJson(const JsonValue& lex);
-
-// Convert C ABI descriptors into JsonValue so both JSON and C-struct paths share one canonical pipeline.
-JsonValue lexiconDescriptorToJson(const OgmrLexiconDescriptor& desc);
-JsonValue bridgeDescriptorToJson(const OgmrBridgeDescriptor& desc);
-
-} // namespace ogmr::detail

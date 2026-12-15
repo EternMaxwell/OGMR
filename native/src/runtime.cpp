@@ -1,1505 +1,2906 @@
 #include "runtime.hpp"
 
 #include <algorithm>
-#include <climits>
+#include <atomic>
 #include <cmath>
-#include <cstdio>
-#include <new>
+#include <limits>
+#include <numeric>
+#include <utility>
 
-using namespace ogmr::detail;
+struct OgmrRunImpl::StepMatchPrealloc {
+    struct StagedSlot {
+        uint32_t slotIdx = 0;
+        uint32_t slotSkIdx = 0;
+        ogmr::detail::AlignedLocusBuf hitLocus;
+        ogmr::detail::CoreVec<std::pair<uint32_t, ogmr::detail::ExactScalar>> allocs;
+        ogmr::detail::ExactScalar rem;
+        uint32_t pKeyIdx = 0;
 
-namespace {
+        explicit StagedSlot(ogmr::detail::AllocState a) noexcept
+            : hitLocus(a), allocs(ogmr::detail::CoreAllocator<std::pair<uint32_t, ogmr::detail::ExactScalar>>{a}) {}
+    };
 
-struct InStepGuard {
-    bool& flag;
-    explicit InStepGuard(bool& f) noexcept : flag(f) { flag = true; }
-    ~InStepGuard() noexcept { flag = false; }
+    OgmrRunImpl* run = nullptr;
+    uint32_t nodeIdx = 0;
+    uint32_t channelId = 0;
+    uint32_t skIdx = 0;
+    size_t matchEdgeCount = 0;
+    size_t matchInfEdges = 0;
+    size_t matchFinEdges = 0;
+    size_t basePending = 0;
+    size_t baseIntBufs = 0;
+    size_t baseUnhChs = 0;
+    size_t baseArenaSlots = 0;
+    ogmr::detail::CoreVec<ogmr::detail::ExactScalar>* muMatches = nullptr;
+    ogmr::detail::CoreVec<StagedSlot>* stagedMatches = nullptr;
+    ogmr::detail::CoreVec<ogmr::detail::RuntimeToken>* allMatchToks = nullptr;
 };
-
-struct ModifierRollback {
-    OgmrAdapterImpl* ad;
-    void* ud;
-    OgmrModifierHandle handle;
-    bool armed = true;
-    ~ModifierRollback() noexcept {
-        if (armed && ad && ad->vtable.revokeModifier) {
-            ad->vtable.revokeModifier(ud, handle);
-        }
-    }
-};
-
-struct CarrierRollback {
-    OgmrAdapterImpl* ad;
-    void* ud;
-    OgmrCarrierHandle handle;
-    bool armed = true;
-    ~CarrierRollback() noexcept {
-        if (armed && ad && ad->vtable.releaseCarrier) {
-            ad->vtable.releaseCarrier(ud, handle);
-        }
-    }
-};
-
-} // namespace
-
-// ---- OgmrAdapterImpl ------------------------------------------------------------------------
-
-const Resolution& OgmrAdapterImpl::deliveryRoute(OgmrConceptId id) const noexcept {
-    static const Resolution kEmpty{};
-    return id < deliveryTable.size() ? deliveryTable[id] : kEmpty;
-}
-
-const Resolution& OgmrAdapterImpl::aspectRoute(OgmrConceptId id) const noexcept {
-    static const Resolution kEmpty{};
-    return id < aspectTable.size() ? aspectTable[id] : kEmpty;
-}
-
-const std::optional<SenseRoute>& OgmrAdapterImpl::senseRoute(OgmrConceptId id) const noexcept {
-    static const std::optional<SenseRoute> kNone;
-    return id < senseTable.size() ? senseTable[id] : kNone;
-}
-
-std::optional<ResolvedScopeRuntime> OgmrAdapterImpl::resolveScope(const std::optional<ScopeUseData>& sc) const noexcept {
-    if (!sc || sc->conceptId >= scopeTable.size()) return std::nullopt;
-    const auto& ps = scopeTable[sc->conceptId];
-    if (ps.targetId == OGMR_CONCEPT_ID_INVALID) return std::nullopt;
-    ResolvedScopeRuntime out;
-    out.conceptId = ps.targetId;
-    if (ps.identity) {
-        for (const auto& [_, v] : sc->args) {
-            if (out.argCount >= kScopeParams) break;
-            out.args[out.argCount++] = v;
-        }
-    } else {
-        for (const auto& [k, r] : ps.targetParams) {
-            if (out.argCount >= kScopeParams) break;
-            double val = r.def;
-            for (const auto& [uk, uv] : sc->args) {
-                if (uk == k) { val = uv; break; }
-            }
-            out.args[out.argCount++] = clampRange(r, val);
-        }
-    }
-    return out;
-}
 
 namespace ogmr::detail {
 
-OgmrStatus buildAdapterTables(
-    OgmrAdapterImpl& ad,
-    const OgmrAdapterDescriptor& desc,
-    const OgmrDiagnosticSink* diag
-) {
-    if (!desc.vtable.deliver || !desc.vtable.sense) {
-        emitDiag(diag, OGMR_DIAGNOSTIC_ERROR, OGMR_STATUS_ADAPTER_ERROR, "vtable", "deliver and sense callbacks are required");
-        return OGMR_STATUS_ADAPTER_ERROR;
+namespace {
+
+uintptr_t nextUniqueScopeCookie() noexcept {
+    static std::atomic<uint64_t> g_scopeSeq{1u};
+    uintptr_t cookie = 0u;
+    do {
+        const uint64_t seq = g_scopeSeq.fetch_add(1u, std::memory_order_relaxed);
+        // 16-byte aligned, strictly non-zero on both 64-bit and 32-bit architectures.
+        cookie = static_cast<uintptr_t>(seq << 4);
+    } while (cookie == 0u);
+    return cookie;
+}
+
+struct ActiveOpenFrame {
+    uintptr_t cookie = 0;
+    bool suspended = false;
+    OgmrOpenContextImpl state;
+    ActiveOpenFrame* prev = nullptr;
+
+    ActiveOpenFrame(AllocState a, ChannelRole r) noexcept;
+    ~ActiveOpenFrame() noexcept;
+
+    ActiveOpenFrame(const ActiveOpenFrame&) = delete;
+    ActiveOpenFrame& operator=(const ActiveOpenFrame&) = delete;
+};
+
+struct ActiveStepFrame {
+    uintptr_t cookie = 0;
+    bool suspended = false;
+    OgmrStepContextImpl state;
+    OgmrRunImpl::StepMatchPrealloc* matchPre = nullptr;
+    ActiveStepFrame* prev = nullptr;
+
+    ActiveStepFrame(AllocState a, ChannelRole r, OgmrRunImpl::StepMatchPrealloc* pre = nullptr) noexcept;
+    ~ActiveStepFrame() noexcept;
+
+    ActiveStepFrame(const ActiveStepFrame&) = delete;
+    ActiveStepFrame& operator=(const ActiveStepFrame&) = delete;
+};
+
+struct ActiveMergeFrame {
+    uintptr_t cookie = 0;
+    bool suspended = false;
+    OgmrLocusSinkImpl state;
+    ActiveMergeFrame* prev = nullptr;
+
+    explicit ActiveMergeFrame(AllocState a) noexcept;
+    ~ActiveMergeFrame() noexcept;
+
+    ActiveMergeFrame(const ActiveMergeFrame&) = delete;
+    ActiveMergeFrame& operator=(const ActiveMergeFrame&) = delete;
+};
+
+struct ActiveReleaseRunFrame {
+    const OgmrRunImpl* run = nullptr;
+    ActiveReleaseRunFrame* prev = nullptr;
+
+    explicit ActiveReleaseRunFrame(const OgmrRunImpl* r) noexcept;
+    ~ActiveReleaseRunFrame() noexcept;
+
+    ActiveReleaseRunFrame(const ActiveReleaseRunFrame&) = delete;
+    ActiveReleaseRunFrame& operator=(const ActiveReleaseRunFrame&) = delete;
+};
+
+struct SuspendFlagGuard {
+    bool& flag;
+    explicit SuspendFlagGuard(bool& f) noexcept : flag(f) { flag = true; }
+    ~SuspendFlagGuard() noexcept { flag = false; }
+};
+
+thread_local ActiveOpenFrame*       t_openTop    = nullptr;
+thread_local ActiveStepFrame*       t_stepTop    = nullptr;
+thread_local ActiveMergeFrame*      t_mergeTop   = nullptr;
+thread_local ActiveReleaseRunFrame* t_releaseTop = nullptr;
+
+ActiveOpenFrame::ActiveOpenFrame(AllocState a, ChannelRole r) noexcept
+    : cookie(nextUniqueScopeCookie()), state(a, r), prev(t_openTop) {
+    t_openTop = this;
+}
+
+ActiveOpenFrame::~ActiveOpenFrame() noexcept {
+    t_openTop = prev;
+}
+
+ActiveStepFrame::ActiveStepFrame(AllocState a, ChannelRole r, OgmrRunImpl::StepMatchPrealloc* pre) noexcept
+    : cookie(nextUniqueScopeCookie()), state(a, r), matchPre(pre), prev(t_stepTop) {
+    t_stepTop = this;
+}
+
+ActiveStepFrame::~ActiveStepFrame() noexcept {
+    t_stepTop = prev;
+}
+
+ActiveMergeFrame::ActiveMergeFrame(AllocState a) noexcept
+    : cookie(nextUniqueScopeCookie()), state(a), prev(t_mergeTop) {
+    t_mergeTop = this;
+}
+
+ActiveMergeFrame::~ActiveMergeFrame() noexcept {
+    t_mergeTop = prev;
+}
+
+ActiveReleaseRunFrame::ActiveReleaseRunFrame(const OgmrRunImpl* r) noexcept
+    : run(r), prev(t_releaseTop) {
+    t_releaseTop = this;
+}
+
+ActiveReleaseRunFrame::~ActiveReleaseRunFrame() noexcept {
+    t_releaseTop = prev;
+}
+
+ActiveOpenFrame* findActiveOpenFrame(OgmrOpenContext ctx) noexcept {
+    const uintptr_t target = reinterpret_cast<uintptr_t>(ctx);
+    for (ActiveOpenFrame* f = t_openTop; f != nullptr; f = f->prev) {
+        if (f->cookie == target) return f->suspended ? nullptr : f;
     }
-    const int modFns = (desc.vtable.applyModifier ? 1 : 0) + (desc.vtable.revokeModifier ? 1 : 0);
-    if (modFns != 0 && modFns != 2) {
-        emitDiag(diag, OGMR_DIAGNOSTIC_ERROR, OGMR_STATUS_ADAPTER_ERROR, "vtable",
-                 "applyModifier and revokeModifier must both be provided or both NULL");
-        return OGMR_STATUS_ADAPTER_ERROR;
+    return nullptr;
+}
+
+ActiveStepFrame* findActiveStepFrame(OgmrStepContext ctx) noexcept {
+    const uintptr_t target = reinterpret_cast<uintptr_t>(ctx);
+    for (ActiveStepFrame* f = t_stepTop; f != nullptr; f = f->prev) {
+        if (f->cookie == target) return f->suspended ? nullptr : f;
     }
-    if (desc.vtable.moveModifier && modFns == 0) {
-        emitDiag(diag, OGMR_DIAGNOSTIC_ERROR, OGMR_STATUS_ADAPTER_ERROR, "vtable",
-                 "moveModifier requires applyModifier and revokeModifier");
-        return OGMR_STATUS_ADAPTER_ERROR;
+    return nullptr;
+}
+
+ActiveMergeFrame* findActiveMergeFrame(OgmrLocusSink sink) noexcept {
+    const uintptr_t target = reinterpret_cast<uintptr_t>(sink);
+    for (ActiveMergeFrame* f = t_mergeTop; f != nullptr; f = f->prev) {
+        if (f->cookie == target) return f->suspended ? nullptr : f;
     }
-    if ((desc.capabilities.groundingCount > 0 && !desc.capabilities.groundings) ||
-        (desc.capabilities.senseCount > 0 && !desc.capabilities.senses) ||
-        (desc.capabilities.scopeCount > 0 && !desc.capabilities.scopes) ||
-        (desc.capabilities.aspectCount > 0 && !desc.capabilities.aspects)) {
+    return nullptr;
+}
+
+} // namespace
+
+OgmrStatus scopedOpenSetLocus(OgmrOpenContext ctx, OgmrBytesView locus) noexcept {
+    if (!ctx) return OGMR_STATUS_INVALID_ARGUMENT;
+    ActiveOpenFrame* frame = findActiveOpenFrame(ctx);
+    if (!frame || frame->state.role == ChannelRole::OutNone) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+    if (!isValidBytesView(locus)) return OGMR_STATUS_INVALID_ARGUMENT;
+    SuspendFlagGuard sg(frame->suspended);
+    try {
+        frame->state.newLocus.assign(locus);
+        frame->state.hasNewLocus = true;
+        return OGMR_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return OGMR_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+}
+
+OgmrStatus scopedOpenClose(OgmrOpenContext ctx) noexcept {
+    if (!ctx) return OGMR_STATUS_INVALID_ARGUMENT;
+    ActiveOpenFrame* frame = findActiveOpenFrame(ctx);
+    if (!frame || frame->state.role == ChannelRole::OutNone) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+    frame->state.shouldClose = true;
+    return OGMR_STATUS_OK;
+}
+
+OgmrStatus scopedStepSetLocus(OgmrStepContext ctx, OgmrBytesView locus) noexcept {
+    if (!ctx) return OGMR_STATUS_INVALID_ARGUMENT;
+    ActiveStepFrame* frame = findActiveStepFrame(ctx);
+    if (!frame || frame->state.role == ChannelRole::OutNone) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+    if (!isValidBytesView(locus)) return OGMR_STATUS_INVALID_ARGUMENT;
+    SuspendFlagGuard sg(frame->suspended);
+    try {
+        frame->state.newLocus.assign(locus);
+        frame->state.hasNewLocus = true;
+        return OGMR_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return OGMR_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+}
+
+OgmrStatus scopedStepAddMatch(OgmrStepContext ctx, OgmrBytesView hitLocus, double gain) noexcept {
+    if (!ctx) return OGMR_STATUS_INVALID_ARGUMENT;
+    ActiveStepFrame* frame = findActiveStepFrame(ctx);
+    if (!frame || frame->state.role != ChannelRole::OutConcept) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+    if (!isValidBytesView(hitLocus) || !std::isfinite(gain) || gain < 0.0) {
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
-    const int carrierFns = (desc.vtable.launchCarrier ? 1 : 0) +
-                           (desc.vtable.trackCarrier ? 1 : 0) +
-                           (desc.vtable.releaseCarrier ? 1 : 0);
-    if (carrierFns != 0 && carrierFns != 3) {
-        emitDiag(diag, OGMR_DIAGNOSTIC_ERROR, OGMR_STATUS_ADAPTER_ERROR, "vtable",
-                 "launchCarrier, trackCarrier, and releaseCarrier must all be provided or all NULL");
-        return OGMR_STATUS_ADAPTER_ERROR;
-    }
+    SuspendFlagGuard sg(frame->suspended);
+    try {
+        const uint32_t slot = static_cast<uint32_t>(frame->state.matches.size());
+        MatchReportItem item(frame->state.alloc, hitLocus, gain);
+        frame->state.matches.reserve(static_cast<size_t>(slot) + 1u);
 
-    ad.vtable = desc.vtable;
-    ad.hasCarriers = (carrierFns == 3);
+        if (OgmrRunImpl::StepMatchPrealloc* pre = frame->matchPre) {
+            const size_t nextM = static_cast<size_t>(slot) + 1u;
+            OgmrRunImpl::StepMatchPrealloc::StagedSlot sm(frame->state.alloc);
+            sm.slotIdx = slot;
+            sm.allocs.reserve(pre->matchEdgeCount);
+            sm.slotSkIdx = pre->run->internStreamKey(
+                StreamKey{StreamKeyKind::MatchSlot, pre->channelId, slot, pre->skIdx});
+            sm.pKeyIdx = pre->run->internUnhandledKey(
+                UnhandledKey{UnhandledKeyKind::MatchSpill, pre->nodeIdx, slot, 0u, pre->skIdx});
 
-    auto resolveU32 = [](uint32_t v, uint32_t def) -> uint32_t {
-        return v == OGMR_LIMIT_U32_DEFAULT ? def : v;
-    };
-    auto resolveF64 = [](double v, double def) -> double {
-        return (!std::isfinite(v) || v < 0.0) ? def : v;
-    };
-    ad.limits.maxBudget             = resolveF64(desc.limits.maxBudget,             kDefaultMaxBudget);
-    ad.limits.maxCarriers           = resolveU32(desc.limits.maxCarriers,           kDefaultMaxCarriers);
-    ad.limits.maxActivationsPerTick = resolveU32(desc.limits.maxActivationsPerTick, kDefaultMaxActivationsTick);
-    ad.limits.maxDeliveriesPerTick  = resolveU32(desc.limits.maxDeliveriesPerTick,  kDefaultMaxDeliveriesTick);
-    ad.limits.maxProcesses          = resolveU32(desc.limits.maxProcesses,          kDefaultMaxProcesses);
-    ad.limits.maxDuration           = resolveF64(desc.limits.maxDuration,           kDefaultMaxDuration);
-    ad.limits.maxTickDt             = (!std::isfinite(desc.limits.maxTickDt) || desc.limits.maxTickDt <= 0.0)
-                                        ? kDefaultMaxTickDt
-                                        : desc.limits.maxTickDt;
-
-    const auto& reg = ad.reg->core;
-    std::vector<std::string> grounded, sensed, supportedScopes, aspectGrounded;
-
-    if (desc.capabilities.groundings) {
-        for (size_t i = 0; i < desc.capabilities.groundingCount; ++i) {
-            const auto* rc = reg.conceptById(desc.capabilities.groundings[i].conceptId);
-            if (!rc) {
-                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.groundings",
-                         "unknown concept id ignored in groundings");
-                continue;
+            pre->muMatches->reserve(nextM);
+            pre->stagedMatches->reserve(nextM);
+            if (pre->matchInfEdges > 0u) {
+                pre->allMatchToks->reserve(nextM * pre->matchInfEdges);
+                pre->run->pendingTokens.reserve(pre->basePending + nextM * pre->matchInfEdges);
             }
-            if (rc->decl.kind == OGMR_CONCEPT_KIND_SCOPE) {
-                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.groundings",
-                         "scope concept ignored in groundings: " + rc->ref);
-                continue;
+            if (pre->matchFinEdges > 0u) {
+                pre->run->intBufs.reserve(pre->baseIntBufs + nextM * pre->matchFinEdges);
             }
-            if (rc->decl.kind == OGMR_CONCEPT_KIND_MODULATION && !desc.vtable.applyModifier) {
-                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.groundings",
-                         "modulation concept grounded without applyModifier/revokeModifier: " + rc->ref);
-            }
-            grounded.push_back(rc->ref);
+            pre->run->unhandledChs.reserve(pre->baseUnhChs + nextM);
+            pre->run->channelArena.reserve(pre->baseArenaSlots + nextM);
+
+            // Commit atomically (100% noexcept after all reservations succeed!)
+            pre->stagedMatches->push_back(std::move(sm));
         }
-    }
-    if (desc.capabilities.senses) {
-        for (size_t i = 0; i < desc.capabilities.senseCount; ++i) {
-            const auto* rc = reg.conceptById(desc.capabilities.senses[i]);
-            if (!rc) {
-                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.senses",
-                         "unknown concept id ignored in senses");
-                continue;
-            }
-            if (rc->decl.kind != OGMR_CONCEPT_KIND_SIGNAL) {
-                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.senses",
-                         "non-signal concept ignored in senses: " + rc->ref);
-                continue;
-            }
-            sensed.push_back(rc->ref);
-        }
-    }
-    if (desc.capabilities.scopes) {
-        for (size_t i = 0; i < desc.capabilities.scopeCount; ++i) {
-            const auto* rc = reg.conceptById(desc.capabilities.scopes[i]);
-            if (!rc) {
-                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.scopes",
-                         "unknown concept id ignored in scopes");
-                continue;
-            }
-            if (rc->decl.kind != OGMR_CONCEPT_KIND_SCOPE) {
-                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.scopes",
-                         "non-scope concept ignored in scopes: " + rc->ref);
-                continue;
-            }
-            supportedScopes.push_back(rc->ref);
-        }
-    }
-    if (desc.capabilities.aspects) {
-        for (size_t i = 0; i < desc.capabilities.aspectCount; ++i) {
-            const auto* rc = reg.conceptById(desc.capabilities.aspects[i]);
-            if (!rc) {
-                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.aspects",
-                         "unknown concept id ignored in aspects");
-                continue;
-            }
-            if (rc->decl.kind != OGMR_CONCEPT_KIND_MODULATION) {
-                emitDiag(diag, OGMR_DIAGNOSTIC_WARNING, OGMR_STATUS_OK, "capabilities.aspects",
-                         "non-modulation concept ignored in aspects: " + rc->ref);
-                continue;
-            }
-            aspectGrounded.push_back(rc->ref);
-        }
-    }
 
-    const uint32_t n = reg.conceptCount();
-    ad.deliveryTable.resize(n);
-    ad.aspectTable.resize(n);
-    ad.senseTable.resize(n);
-    ad.scopeTable.resize(n);
-
-    for (uint32_t id = 0; id < n; ++id) {
-        const auto& rc = *reg.conceptById(id);
-        if (rc.decl.kind == OGMR_CONCEPT_KIND_SCOPE) {
-            ScopeResolution sr = resolveScope(reg, rc.ref, supportedScopes);
-            PrecomputedScope ps;
-            if (sr.target) {
-                ps.targetId = sr.targetId;
-                ps.identity = (*sr.target == rc.ref);
-                if (!ps.identity) ps.targetParams = reg.scopeParams(*sr.target);
-            }
-            ad.scopeTable[id] = std::move(ps);
-        } else {
-            ad.deliveryTable[id] = resolveDelivery(reg, rc.ref, grounded);
-            if (rc.decl.kind == OGMR_CONCEPT_KIND_MODULATION) {
-                ad.aspectTable[id] = resolveDelivery(reg, rc.ref, aspectGrounded);
-            } else {
-                ad.senseTable[id] = resolveSensing(reg, rc.ref, sensed);
-            }
-        }
+        frame->state.matches.push_back(std::move(item));
+        return OGMR_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return OGMR_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return OGMR_STATUS_INVALID_STATE;
     }
-    ad.userdata = desc.userdata;
-    ad.destroyUserdata = desc.destroyUserdata;
+}
+
+OgmrStatus scopedStepClose(OgmrStepContext ctx) noexcept {
+    if (!ctx) return OGMR_STATUS_INVALID_ARGUMENT;
+    ActiveStepFrame* frame = findActiveStepFrame(ctx);
+    if (!frame || frame->state.role == ChannelRole::OutNone) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+    frame->state.shouldClose = true;
     return OGMR_STATUS_OK;
+}
+
+OgmrStatus scopedLocusSinkWrite(OgmrLocusSink sink, OgmrBytesView locus) noexcept {
+    if (!sink) return OGMR_STATUS_INVALID_ARGUMENT;
+    ActiveMergeFrame* frame = findActiveMergeFrame(sink);
+    if (!frame) return OGMR_STATUS_INVALID_STATE;
+    if (!isValidBytesView(locus)) return OGMR_STATUS_INVALID_ARGUMENT;
+    SuspendFlagGuard sg(frame->suspended);
+    try {
+        frame->state.written.assign(locus);
+        frame->state.hasWritten = true;
+        return OGMR_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return OGMR_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+}
+
+bool isRunInRelease(const OgmrRunImpl* run) noexcept {
+    for (ActiveReleaseRunFrame* f = t_releaseTop; f != nullptr; f = f->prev) {
+        if (f->run == run) return true;
+    }
+    return false;
+}
+
+void releaseRunGuarded(OgmrRunImpl* run) noexcept {
+    if (!run || isRunInRelease(run) || run->activeCallbackDepth > 0u) return;
+    ActiveReleaseRunFrame relFrame(run);
+    ++run->activeCallbackDepth;
+    AllocState a = run->alloc;
+    a.destroy(run);
 }
 
 } // namespace ogmr::detail
 
-// ---- OgmrRunImpl ----------------------------------------------------------------------------
+namespace {
 
-OgmrRunImpl::OgmrRunImpl(
-    AllocState a,
-    OgmrAdapterImpl* ad,
-    OgmrMagicImpl* mg,
-    double budget,
-    uint64_t src,
-    uint64_t rid,
-    bool trackLedger
-)
-    : alloc(std::move(a)), runId(rid), source(src) {
-    if (mg->reg != ad->reg) {
-        reboundMagic = mg->magic;
-        bindMagicConceptIds(*reboundMagic, ad->reg->core);
-        activeMagic = &*reboundMagic;
-    } else {
-        activeMagic = &mg->magic;
-    }
+using namespace ogmr::detail;
 
-    ledger.enabled = trackLedger;
-    ledger.budget = budget;
-    eps = std::max(budget * kQuantum, kZeroEps);
-
-    const auto& m = *activeMagic;
-    defOut.resize(m.defs.size());
-    for (size_t di = 0; di < m.defs.size(); ++di) {
-        defOut[di].resize(m.defs[di].spell.nodes.size());
-        for (const auto& e : m.defs[di].spell.edges) {
-            defOut[di][static_cast<size_t>(e.from)].push_back(e);
-        }
-    }
-    for (const auto& l : m.links) {
-        outLinks[{l.fromInstance, l.fromPort}].emplace_back(l.to, l.weight);
-        incoming[l.to].insert(std::to_string(l.fromInstance) + ":" + std::to_string(l.fromPort));
-    }
-    for (size_t i = 0; i < m.instances.size(); ++i) {
-        const double ew = i < m.entry.size() ? m.entry[i] : 0.0;
-        if (m.instances[i].join == OGMR_JOIN_ALL && ew > 0.0) {
-            auto it = incoming.find(static_cast<int>(i));
-            if (it != incoming.end() && !it->second.empty()) {
-                it->second.insert("entry");
-            }
-        }
-    }
-
-    // Acquire handle references last so a throwing allocation above never leaks refcounts.
-    adapter = ad;
-    magic = mg;
-    if (adapter) adapter->addRef();
-    if (magic) magic->addRef();
+inline double clampFiniteWeight(const ExactScalar& x) noexcept {
+    const double kMaxD = std::numeric_limits<double>::max();
+    if (!x.isPositive()) return 0.0;
+    const double d = x.toDouble();
+    return std::isfinite(d) ? d : kMaxD;
 }
 
-OgmrRunImpl::~OgmrRunImpl() {
-    if (!done) {
-        try {
-            cancel();
-        } catch (...) {
-            void* ud = adapterUserdata();
-            for (auto& m : modifiers) {
-                if (m.active) {
-                    m.active = false;
-                    if (adapter && adapter->vtable.revokeModifier) {
-                        adapter->vtable.revokeModifier(ud, m.handle);
-                    }
+inline double clampFiniteBudget(const ExactScalar& x) noexcept {
+    const double kMaxD = std::numeric_limits<double>::max();
+    if (!x.isPositive()) return 0.0;
+    const double d = x.toDouble();
+    return std::isfinite(d) ? d : kMaxD;
+}
+
+// Analytical IEEE-754 exponential LIF decay factors (SPEC-1):
+// Computes beta(gamma * dt) * amt = ((1 - exp(-gamma*dt)) / (gamma*dt)) * amt via ScaledPos
+// so huge gamma*dt (e.g. gamma=2, dt=1e308, amt=1e308 -> 0.5) never underflows beta to 0 before multiplying!
+ExactScalar evalLifInflowGain(double gamma, double dt, const ExactScalar& amt) noexcept {
+    if (!amt.isPositive()) return ExactScalar{};
+    if (!(gamma > 0.0) || !(dt > 0.0)) return amt;
+    const ScaledPos x = ScaledPos::mul(ScaledPos::fromDouble(gamma), ScaledPos::fromDouble(dt));
+    if (x.isZero()) return amt;
+    const ScaledPos amtS = amt.toScaledPos();
+    ScaledPos gainS = ScaledPos::zero();
+    if (ScaledPos::cmp(x, ScaledPos::fromDouble(745.0)) >= 0) {
+        // exp(-x) == 0 to >1074 bits -> beta(x) = 1/x -> beta(x) * amt = amt / x
+        gainS = ScaledPos::divPos(amtS, x);
+    } else {
+        const double xd = x.toDouble();
+        double beta = 1.0;
+        if (xd < 1e-6) {
+            beta = 1.0 - xd * (0.5 - xd * ((1.0 / 6.0) - xd / 24.0));
+        } else {
+            beta = -std::expm1(-xd) / xd;
+        }
+        beta = clampFinite(beta, 0.0, 1.0);
+        gainS = ScaledPos::mul(amtS, ScaledPos::fromDouble(beta));
+    }
+    ExactScalar out = ExactScalar::fromScaledPos(gainS);
+    if (!out.isFinite() || out.cmp(amt) > 0) out = amt;
+    return out;
+}
+
+ExactScalar computeLifDecayLoss(const ExactScalar& curA, double gamma, double dt) noexcept {
+    if (!curA.isPositive() || !(gamma > 0.0) || !(dt > 0.0)) return ExactScalar{};
+    const ScaledPos x = ScaledPos::mul(ScaledPos::fromDouble(gamma), ScaledPos::fromDouble(dt));
+    if (x.isZero()) return ExactScalar{};
+
+    // Full Kulisch dynamic range [2^-1088, 2^1087]:
+    //  - x > 1600: exp(-x) < 2^-2308 -> curA * exp(-x) < 2^-1221 << 2^-1089 -> exact full decay
+    //  - 1 < x <= 1600: compute rem = curA * exp(-x) via Cody-Waite ScaledPos::expNeg(x) and loss = curA - rem
+    //    so EVERY x in (1, 1600] (including x = 40 and x = 745) retains 53-bit residual accuracy with <= 1 bit cancellation!
+    //  - 2^-54 <= x <= 1: -expm1(-x) avoids cancellation near 0 while keeping rem >= 0.368 * curA
+    //  - x < 2^-54 (including gamma*dt = 1e-400 where x.toDouble() == 0!): 1 - exp(-x) == x to >53 bits!
+    static const ScaledPos kHugeX = ScaledPos::fromDouble(1600.0);
+    static const ScaledPos kMidX  = ScaledPos::fromDouble(1.0);
+    static const ScaledPos kTinyX = ScaledPos::fromDouble(std::ldexp(1.0, -54));
+
+    if (ScaledPos::cmp(x, kHugeX) > 0) {
+        return curA;
+    }
+
+    ExactScalar d;
+    if (ScaledPos::cmp(x, kMidX) > 0) {
+        const ScaledPos remS = ScaledPos::mul(curA.toScaledPos(), ScaledPos::expNeg(x.toDouble()));
+        const ExactScalar rem = ExactScalar::fromScaledPos(remS);
+        d = curA;
+        if (rem.isFinite() && rem.isPositive()) {
+            d.sub(rem);
+            d.clampNonneg();
+        }
+    } else if (ScaledPos::cmp(x, kTinyX) < 0) {
+        const ScaledPos lossS = ScaledPos::mul(curA.toScaledPos(), x);
+        d = ExactScalar::fromScaledPos(lossS);
+    } else {
+        const double lossFrac = clampFinite(-std::expm1(-x.toDouble()), 0.0, 1.0);
+        const ScaledPos lossS = ScaledPos::mul(curA.toScaledPos(), ScaledPos::fromDouble(lossFrac));
+        d = ExactScalar::fromScaledPos(lossS);
+    }
+
+    if (!d.isFinite()) d = curA;
+    if (d.isZero() && curA.isPositive()) {
+        // Sub-Kulisch progress guard (1 Kulisch LSB = 2^-1088, 16384x finer than denorm_min):
+        // guarantees finite-step decay progress without prematurely wiping out denorm_min!
+        d = ExactScalar::smallestPositive();
+    }
+    if (d.cmp(curA) > 0) d = curA;
+    return d;
+}
+
+ExactScalar evalSplitAmt1(const ExactScalar& amt, double tau, double dTau) noexcept {
+    if (!amt.isPositive() || !(tau > 0.0) || !(dTau > 0.0)) return ExactScalar{};
+    if (tau >= dTau) return amt;
+    // Compute (amt / dTau) * tau via ScaledPos so tau = 0.35, dTau = 1e308 never underflows tau / dTau!
+    const ScaledPos rate = ScaledPos::divPos(amt.toScaledPos(), ScaledPos::fromDouble(dTau));
+    const ScaledPos partS = ScaledPos::mul(rate, ScaledPos::fromDouble(tau));
+    ExactScalar out = ExactScalar::fromScaledPos(partS);
+    if (!out.isFinite() || out.cmp(amt) > 0) out = amt;
+    return out;
+}
+
+ExactScalar sliceQtyExact(const ExactScalar& q, double dt, double bw) noexcept {
+    if (!q.isPositive()) return ExactScalar{};
+    if (std::isinf(bw) && bw > 0.0) return q;
+    if (!(bw > 0.0) || !(dt > 0.0)) return ExactScalar{};
+    const ScaledPos capS = ScaledPos::mul(ScaledPos::fromDouble(bw), ScaledPos::fromDouble(dt));
+    if (capS.isInf) return q;
+    const ExactScalar cap = ExactScalar::fromScaledPos(capS);
+    if (!cap.isFinite() || q.cmp(cap) <= 0) return q;
+    return cap;
+}
+
+// Analytical + geometric/arithmetic bracketed solver for EXACT_SUBSTEP LIF crossing tau0 in [0, dTau].
+// Accurate to 1 ULP even across extreme scales (e.g. dTau = 1e308, gamma = 2, amt = 1e308 -> tau0 = ln(2)/2).
+double bisectLifCrossing(double availDecay, double theta, double gamma,
+                         const ExactScalar& a0, const ExactScalar& amt, double dTau) noexcept {
+    if (!(dTau > 0.0) || !amt.isPositive()) return 0.0;
+    if (gamma <= 0.0) {
+        ExactScalar need(theta);
+        need.sub(a0);
+        need.clampNonneg();
+        const ScaledPos ratioS = ScaledPos::divPos(need.toScaledPos(), amt.toScaledPos());
+        const ScaledPos tauS = ScaledPos::mul(ScaledPos::fromDouble(dTau), ratioS);
+        return tauS.fitsFiniteDouble() ? clampFinite(tauS.toDouble(), 0.0, dTau) : dTau;
+    }
+
+    auto evalAt = [&](double tau) noexcept -> ExactScalar {
+        const double dTauEff = std::min(clampNonneg(tau), clampNonneg(availDecay));
+        ExactScalar aAfter = a0;
+        if (dTauEff > 0.0) {
+            aAfter.sub(computeLifDecayLoss(a0, gamma, dTauEff));
+            aAfter.clampNonneg();
+        }
+        const ExactScalar amt1 = evalSplitAmt1(amt, tau, dTau);
+        aAfter.add(evalLifInflowGain(gamma, tau, amt1));
+        return aAfter;
+    };
+
+    double lo = 0.0;
+    double hi = dTau;
+
+    // Tighten [lo, hi] immediately around the exact analytical exponential crossing time
+    auto probe = [&](double t) noexcept {
+        if (!std::isfinite(t) || t <= lo || t >= hi) return;
+        if (evalAt(t).cmp(theta) >= 0) {
+            hi = t;
+        } else {
+            lo = t;
+        }
+    };
+
+    const ScaledPos rate = ScaledPos::divPos(amt.toScaledPos(), ScaledPos::fromDouble(dTau));
+    const ScaledPos steady = ScaledPos::divPos(rate, ScaledPos::fromDouble(gamma));
+    const ScaledPos thetaS = ScaledPos::fromDouble(theta);
+    const double tCap = std::min(dTau, clampNonneg(availDecay));
+    probe(tCap);
+
+    // Solve analytical root tauGuess in the active sub-interval [0, tCap] or [tCap, dTau]
+    auto solveExpRoot = [&](const ExactScalar& baseA) noexcept -> double {
+        ExactScalar num(theta);
+        num.sub(baseA);
+        num.clampNonneg();
+        if (num.isZero()) return 0.0;
+        // denom = steady - baseA (when tau <= availDecay) or steady (when baseA is fixed)
+        ScaledPos denS = steady;
+        if (hi <= tCap && baseA.isPositive()) {
+            const ExactScalar steadyE = ExactScalar::fromScaledPos(steady);
+            if (steadyE.isFinite() && steadyE.cmp(baseA) > 0) {
+                ExactScalar diff = steadyE;
+                diff.sub(baseA);
+                denS = diff.toScaledPos();
+            }
+        }
+        const ScaledPos uS = ScaledPos::divPos(num.toScaledPos(), denS);
+        static const ScaledPos kOne = ScaledPos::fromDouble(1.0);
+        static const ScaledPos kSmallU = ScaledPos::fromDouble(1e-6);
+        if (ScaledPos::cmp(uS, kOne) >= 0) return hi;
+        ScaledPos tauS = ScaledPos::zero();
+        if (ScaledPos::cmp(uS, kSmallU) < 0) {
+            // Avoid underflowing uS to 0 when steady >> theta and gamma is tiny (e.g. steady=1e500, gamma=1e-200):
+            // -ln(1 - u) = u * (1 + u/2 + u^2/3 + ...) -> compute uS / gamma directly in ScaledPos!
+            const double u = uS.fitsFiniteDouble() ? uS.toDouble() : 0.0;
+            const double corr = (u > 0.0) ? (1.0 + u * (0.5 + u / 3.0)) : 1.0;
+            tauS = ScaledPos::divPos(ScaledPos::mul(uS, ScaledPos::fromDouble(corr)),
+                                     ScaledPos::fromDouble(gamma));
+        } else {
+            const double u = clampFinite(uS.toDouble(), 0.0, 1.0);
+            if (u >= 1.0) return hi;
+            const double logTerm = -std::log1p(-u);
+            tauS = ScaledPos::divPos(ScaledPos::fromDouble(logTerm), ScaledPos::fromDouble(gamma));
+        }
+        return tauS.fitsFiniteDouble() ? clampFinite(tauS.toDouble(), lo, hi) : hi;
+    };
+
+    if (ScaledPos::cmp(steady, thetaS) > 0 || hi > tCap) {
+        ExactScalar baseA = a0;
+        if (lo >= tCap && tCap > 0.0) {
+            baseA.sub(computeLifDecayLoss(a0, gamma, tCap));
+            baseA.clampNonneg();
+        }
+        const double guess = solveExpRoot(baseA);
+        probe(guess);
+        probe(guess * 0.5);
+        probe(guess * 2.0);
+        probe(std::nextafter(guess, 0.0));
+        probe(std::nextafter(guess, std::numeric_limits<double>::infinity()));
+    }
+
+    // Ensure lo > 0 before bisection so geometric exponent-bisection engages immediately across [denorm_min, 1e308]
+    const double kMinPos = std::numeric_limits<double>::denorm_min();
+    if (lo == 0.0 && hi > kMinPos) {
+        if (evalAt(kMinPos).cmp(theta) >= 0) {
+            hi = kMinPos;
+        } else {
+            lo = kMinPos;
+        }
+    }
+
+    // Geometric + arithmetic bisection guarantees 1-ULP convergence across arbitrary [denorm_min, 1e308] spans
+    for (int k = 0; k < 72; ++k) {
+        if (!(lo < hi)) break;
+        double mid = 0.0;
+        if (lo > 0.0) {
+            int eLo = 0, eHi = 0;
+            const double mLo = std::frexp(lo, &eLo);
+            const double mHi = std::frexp(hi, &eHi);
+            if (eHi - eLo > 2) {
+                // Exact floor division for signed sumE = eLo + eHi (negative odd sums round down, not toward 0!)
+                const int sumE = eLo + eHi;
+                const int eMid = (sumE >= 0) ? (sumE / 2) : ((sumE - 1) / 2);
+                const double extra = (sumE & 1) ? std::sqrt(2.0) : 1.0;
+                mid = std::ldexp(std::sqrt(mLo * mHi) * extra, eMid);
+                if (!(mid > lo && mid < hi)) {
+                    mid = std::midpoint(lo, hi);
                 }
-            }
-            modifiers.clear();
-            for (size_t idx : activeCarriers) {
-                releaseCarrierHandle(ud, carrierPool[idx]);
-            }
-            activeCarriers.clear();
-            aliveCarriers = 0;
-            done = true;
-        }
-    }
-    if (magic) magic->release();
-    if (adapter) adapter->release();
-}
-
-const OgmrRunImpl::LocusBlob& OgmrRunImpl::locusOf(const LocusSrc& s) const noexcept {
-    if (!s.isCarrier) return s.locus;
-    const auto& c = carrierPool[s.carrierIdx];
-    return (!c.alive && c.hasEndLocus) ? c.endLocus : c.locus;
-}
-
-bool OgmrRunImpl::hostDead(const LocusSrc& s) const noexcept {
-    return s.isCarrier && !carrierPool[s.carrierIdx].alive;
-}
-
-const SpellDefData& OgmrRunImpl::defOf(int instance) const noexcept {
-    return activeMagic->defs[static_cast<size_t>(activeMagic->instances[static_cast<size_t>(instance)].spell)];
-}
-
-const std::vector<FlowEdgeData>& OgmrRunImpl::edgesOf(int instance, int nodeIdx) const noexcept {
-    const int defIdx = activeMagic->instances[static_cast<size_t>(instance)].spell;
-    return defOut[static_cast<size_t>(defIdx)][static_cast<size_t>(nodeIdx)];
-}
-
-void OgmrRunImpl::emitEvent(void* ud, const OgmrEvent& ev) noexcept {
-    if (adapter->vtable.onEvent) {
-        adapter->vtable.onEvent(ud, &ev);
-    }
-}
-
-bool OgmrRunImpl::isIdle() const noexcept {
-    return queue.empty() && emitters.empty() && modifiers.empty() &&
-           gates.empty() && joins.empty() && aliveCarriers == 0;
-}
-
-double OgmrRunImpl::held() const noexcept {
-    double h = queued;
-    for (size_t idx : activeCarriers) {
-        const auto& c = carrierPool[idx];
-        if (!c.alive) continue;
-        for (const auto& e : c.endEdges) h += e.flux;
-        for (const auto& e : c.expireEdges) h += e.flux;
-        for (const auto& e : c.contactEdges) h += e.flux;
-        for (const auto& b : c.burns) h += b.flux;
-    }
-    for (const auto& em : emitters) {
-        h += em.remaining;
-        for (const auto& b : em.burns) h += b.flux;
-    }
-    for (const auto& m : modifiers) h += m.flux;
-    for (const auto& g : gates) {
-        h += g.remaining;
-        for (const auto& b : g.burns) h += b.flux;
-    }
-    for (const auto& [_, j] : joins) h += j.raw * j.scale;
-    return h;
-}
-
-void OgmrRunImpl::finishTick(void* ud) {
-    if (ledger.enabled) {
-        const double imb = ledger.imbalance(held());
-        if (imb > maxImbalance) maxImbalance = imb;
-    }
-    if (!done && isIdle()) {
-        done = true;
-        OgmrEvent ev{};
-        ev.runId = runId;
-        ev.time = t;
-        ev.type = OGMR_EVENT_DONE;
-        ev.instanceIndex = -1;
-        ev.nodeIndex = -1;
-        ev.fromInstance = -1;
-        ev.fromPort = -1;
-        emitEvent(ud, ev);
-    }
-}
-
-void OgmrRunImpl::start(OgmrBytesView initialLocus) {
-    void* ud = adapterUserdata();
-    InStepGuard stepGuard(inStep);
-    const auto& m = *activeMagic;
-    const double budget = ledger.budget;
-    double used = 0.0;
-    for (size_t i = 0; i < m.instances.size(); ++i) {
-        const double w = i < m.entry.size() ? m.entry[i] : 0.0;
-        used += w;
-        if (w > 0.0) {
-            auto it = incoming.find(static_cast<int>(i));
-            if (m.instances[i].join == OGMR_JOIN_ALL && it != incoming.end() && it->second.contains("entry")) {
-                arrive(ud, static_cast<int>(i), "entry", -1, -1, LocusSrc::fromBytes(&alloc, initialLocus), budget * w);
             } else {
-                enterInstance(ud, static_cast<int>(i), LocusSrc::fromBytes(&alloc, initialLocus), budget * w);
+                mid = std::midpoint(lo, hi);
             }
+        } else {
+            mid = std::midpoint(lo, hi);
+        }
+        if (mid == lo || mid == hi) break;
+        if (evalAt(mid).cmp(theta) >= 0) {
+            hi = mid;
+        } else {
+            lo = mid;
         }
     }
-    ledger.dissipate("entry-sink", budget * (1.0 - used));
-    drain(ud);
-    finishTick(ud);
+    return clampFinite(hi, 0.0, dTau);
 }
 
-OgmrStatus OgmrRunImpl::step(double dtIn) {
-    if (inStep) return OGMR_STATUS_REENTRANT_CALL;
-    if (done) return OGMR_STATUS_OK;
-    void* ud = adapterUserdata();
-    InStepGuard stepGuard(inStep);
-
-    const double dt = clampVal(finiteOr(dtIn, 0.0), 0.0, adapter->limits.maxTickDt);
-    t += dt;
-    tickActivations = 0;
-    tickDeliveries = 0;
-
-    drain(ud);
-    updateCarriers(ud, dt);
-    drain(ud);
-    updateEmitters(ud, dt);
-    updateModifiers(ud, dt);
-    updateGates(ud, dt);
-    drain(ud);
-    joinTimeouts(ud);
-
-    if (t >= adapter->limits.maxDuration && !isIdle()) {
-        abortRun(ud, "max-duration");
-    } else {
-        finishTick(ud);
-    }
-
-    return OGMR_STATUS_OK;
-}
-
-OgmrStatus OgmrRunImpl::cancel() {
-    if (inStep) return OGMR_STATUS_REENTRANT_CALL;
-    if (done) return OGMR_STATUS_OK;
-    void* ud = adapterUserdata();
-    InStepGuard stepGuard(inStep);
-    abortRun(ud, "cancelled");
-    return OGMR_STATUS_OK;
-}
-
-void OgmrRunImpl::enterInstance(void* /*ud*/, int instance, const LocusSrc& src, double flux) {
-    if (!(flux > 0.0)) return;
-    const auto& def = defOf(instance).spell;
-    if (def.nodes.empty()) {
-        ledger.dissipate("empty-spell", flux);
+// Exact conservation-preserving sub-Markovian edge allocation matching `allocateEdges` in State.lean.
+// Uses direct per-edge ScaledPos shares + largest-share residual absorption so:
+//  - zero-weight edges ALWAYS receive 0,
+//  - tiny positive shares (e.g. [1 - 2^-53, 2^-54, 2^-54]) are NEVER erased by cumulative prefix saturation,
+//  - sum(shares) + outRem == amt holds to 0 bits in Kulisch ExactScalar (and outRem == 0 whenever W >= 1).
+void allocateEdgesExact(const OgmrGraphImpl& g, const CoreVec<uint32_t>& edgeIndices,
+                        const ExactScalar& amt,
+                        CoreVec<std::pair<uint32_t, ExactScalar>>& outAllocs,
+                        ExactScalar& outRem) {
+    outAllocs.clear();
+    outAllocs.reserve(edgeIndices.size());
+    outRem.clear();
+    if (!amt.isPositive()) {
+        for (uint32_t ei : edgeIndices) {
+            outAllocs.emplace_back(ei, ExactScalar{});
+        }
         return;
     }
-    double used = 0.0;
-    for (size_t ni = 0; ni < def.nodes.size(); ++ni) {
-        const double w = ni < def.entry.size() ? def.entry[ni] : 0.0;
-        used += w;
-        if (w > 0.0) schedule(instance, static_cast<int>(ni), def.nodes[ni], src, flux * w);
+
+    ExactScalar W;
+    size_t maxWeightIdx = edgeIndices.size();
+    double maxWeight = 0.0;
+    for (size_t i = 0; i < edgeIndices.size(); ++i) {
+        const double wi = clampNonneg(g.edges[edgeIndices[i]].weight);
+        if (wi > 0.0) {
+            W.add(wi);
+            if (maxWeightIdx == edgeIndices.size() || wi > maxWeight) {
+                maxWeight = wi;
+                maxWeightIdx = i;
+            }
+        }
     }
-    ledger.dissipate("spell-entry-sink", flux * (1.0 - used));
-}
-
-void OgmrRunImpl::schedule(int instance, int nodeIdx, const FlowNodeData& node, LocusSrc src, double flux) {
-    if (!(flux > 0.0)) return;
-    queue.emplace_back(t + node.onset, nextSeq++, instance, nodeIdx, std::move(src), flux);
-    std::push_heap(queue.begin(), queue.end(), PendingGreater{});
-    queued += flux;
-}
-
-void OgmrRunImpl::scheduleTarget(int instance, int to, LocusSrc src, double flux) {
-    const auto& nodes = defOf(instance).spell.nodes;
-    if (to >= 0 && static_cast<size_t>(to) < nodes.size()) {
-        schedule(instance, to, nodes[static_cast<size_t>(to)], std::move(src), flux);
-    } else {
-        ledger.dissipate("sink", flux);
+    if (maxWeightIdx == edgeIndices.size()) {
+        for (uint32_t ei : edgeIndices) {
+            outAllocs.emplace_back(ei, ExactScalar{});
+        }
+        outRem = amt;
+        return;
     }
-}
 
-void OgmrRunImpl::drain(void* ud) {
-    while (!queue.empty() && queue.front().at <= t + kTimeEps) {
-        std::pop_heap(queue.begin(), queue.end(), PendingGreater{});
-        Pending p = std::move(queue.back());
-        queue.pop_back();
-        queued = queue.empty() ? 0.0 : (queued - p.flux);
-        if (++tickActivations > adapter->limits.maxActivationsPerTick) {
-            stats.limitHits++;
-            ledger.dissipate("limit:activations", p.flux);
+    const ScaledPos amtS = amt.toScaledPos();
+    const ScaledPos wS = W.toScaledPos();
+    const int cmpOne = W.cmp(1.0);
+    const bool normalized = (cmpOne >= 0 && !wS.isZero());
+    const bool exactUnitW = (cmpOne == 0);
+
+    ExactScalar totalAlloc;
+    for (size_t i = 0; i < edgeIndices.size(); ++i) {
+        const uint32_t ei = edgeIndices[i];
+        const double wi = clampNonneg(g.edges[ei].weight);
+        if (!(wi > 0.0)) {
+            outAllocs.emplace_back(ei, ExactScalar{});
             continue;
         }
-        activate(ud, p);
+        const ScaledPos wiS = ScaledPos::fromDouble(wi);
+        const ScaledPos fracS = (normalized && !exactUnitW) ? ScaledPos::divPos(wiS, wS) : wiS;
+        ExactScalar share = ExactScalar::fromScaledPos(ScaledPos::mul(amtS, fracS));
+        if (!share.isFinite() || share.cmp(amt) > 0) share = amt;
+        outAllocs.emplace_back(ei, share);
+        totalAlloc.add(share);
+    }
+
+    size_t bestIdx = maxWeightIdx;
+    for (size_t i = 0; i < outAllocs.size(); ++i) {
+        if (outAllocs[i].second.cmp(outAllocs[bestIdx].second) > 0) {
+            bestIdx = i;
+        }
+    }
+
+    if (totalAlloc.cmp(amt) > 0) {
+        ExactScalar excess = totalAlloc;
+        excess.sub(amt);
+        excess.clampNonneg();
+        // Trim tiny rounding overshoot from largest share first so small positive shares are never erased
+        auto trimAt = [&](size_t idx) noexcept {
+            if (!excess.isPositive()) return;
+            ExactScalar& s = outAllocs[idx].second;
+            if (!s.isPositive()) return;
+            ExactScalar cut = (s.cmp(excess) >= 0) ? excess : s;
+            s.sub(cut);
+            s.clampNonneg();
+            excess.sub(cut);
+            excess.clampNonneg();
+            totalAlloc.sub(cut);
+            totalAlloc.clampNonneg();
+        };
+        trimAt(bestIdx);
+        for (size_t i = 0; i < outAllocs.size() && excess.isPositive(); ++i) {
+            if (i != bestIdx) trimAt(i);
+        }
+    }
+
+    if (normalized) {
+        if (totalAlloc.cmp(amt) < 0) {
+            ExactScalar deficit = amt;
+            deficit.sub(totalAlloc);
+            deficit.clampNonneg();
+            outAllocs[bestIdx].second.add(deficit);
+        }
+        outRem.clear();
+    } else {
+        outRem = amt;
+        outRem.sub(totalAlloc);
+        outRem.clampNonneg();
     }
 }
 
-void OgmrRunImpl::activate(void* ud, const Pending& p) {
-    if (p.flux < eps) {
-        ledger.dissipate("quantum", p.flux);
-        return;
-    }
-    if (hostDead(p.src)) {
-        ledger.dissipate("host-ended", p.flux);
-        return;
-    }
-    stats.activations++;
-    const auto& node = defOf(p.instance).spell.nodes[static_cast<size_t>(p.nodeIdx)];
-    const LocusBlob& locus = locusOf(p.src);
-
-    OgmrEvent ev{};
-    ev.runId = runId;
-    ev.time = t;
-    ev.type = OGMR_EVENT_ACTIVATE;
-    ev.instanceIndex = p.instance;
-    ev.nodeIndex = p.nodeIdx;
-    ev.role = node.role;
-    ev.locus = bytesOf(locus);
-    ev.flux = p.flux;
-    ev.fromInstance = -1;
-    ev.fromPort = -1;
-    emitEvent(ud, ev);
-
-    switch (node.role) {
-        case OGMR_ROLE_EMIT:      startEmit(ud, p, node, locus); break;
-        case OGMR_ROLE_MODULATE:  startModulate(ud, p, node, locus); break;
-        case OGMR_ROLE_PROPAGATE: startPropagate(ud, p, node, locus); break;
-        case OGMR_ROLE_GATE:      startGate(ud, p, node); break;
-        case OGMR_ROLE_PORT:      relayPort(ud, p, node); break;
-        default: break;
-    }
-}
-
-// ---- P3 budget-scaled aspects ---------------------------------------------------------------
-
-OgmrRunImpl::P3Result OgmrRunImpl::resolveAspectsP3(
-    const std::vector<ChannelData>& channels,
-    double eMods,
-    double life
-) {
-    P3Result out;
-    if (channels.empty() || !(eMods > 0.0)) {
-        out.unused = eMods;
-        return out;
-    }
-    double wsum = 0.0;
-    for (const auto& c : channels) wsum += c.weight;
-    if (!(wsum > 0.0)) {
-        out.unused = eMods;
-        return out;
-    }
-    const auto& reg = adapter->reg->core;
-    for (const auto& ch : channels) {
-        const double em = (eMods * ch.weight) / wsum;
-        const auto& res = adapter->aspectRoute(ch.conceptId);
-        out.unsupported += em * (1.0 - res.efficiency);
-        for (const auto& r : res.routes) {
-            const double routeAlloc = em * r.weight;
-            const auto* rc = reg.conceptById(r.targetId);
-            if (!rc || rc->decl.kind != OGMR_CONCEPT_KIND_MODULATION) {
-                out.unsupported += routeAlloc;
-                continue;
-            }
-            const auto& decl = rc->decl;
-            const double rawStr = clampVal(ch.value * static_cast<double>(r.sign), -1.0, 1.0);
-            const double needed = decl.cost * std::abs(rawStr) * life;
-            double effStr = rawStr;
-            double used = 0.0;
-            if (needed <= 1e-15) {
-                out.unused += routeAlloc;
-            } else if (routeAlloc >= needed) {
-                used = needed;
-                out.unused += routeAlloc - needed;
-            } else {
-                effStr = rawStr * (routeAlloc / needed);
-                used = routeAlloc;
-            }
-            out.resolved.push_back(OgmrResolvedAspect{
-                r.targetId,
-                computeModifierValue(decl.algebra, decl.neutral, decl.bounds[0], decl.bounds[1], effStr),
-                effStr,
-            });
-            if (used > 0.0) {
-                out.burns.push_back(Burn{r.targetId, r.target, used, used / life, effStr});
+CoreVec<WeightedLocus> tokenWeightedLoci(const RuntimeToken& t, double scale, AllocState a) {
+    CoreVec<WeightedLocus> out{CoreAllocator<WeightedLocus>{a}};
+    const double kMaxD = std::numeric_limits<double>::max();
+    if (t.lociWeights.empty()) {
+        const double w = clampFinite(scale * clampFiniteWeight(t.amount), 0.0, kMaxD);
+        if (w > 0.0) {
+            out.emplace_back(a, t.locus, w);
+        }
+    } else {
+        out.reserve(t.lociWeights.size());
+        for (const auto& wl : t.lociWeights) {
+            const double w = clampFinite(scale * wl.weight, 0.0, kMaxD);
+            if (w > 0.0) {
+                out.emplace_back(a, wl.locus, w);
             }
         }
     }
     return out;
 }
 
-std::pair<double, OgmrRunImpl::P3Result> OgmrRunImpl::splitAspectsP3(
-    const std::vector<ChannelData>& channels,
-    double flux,
-    double life
-) {
-    double share = 0.0;
-    for (const auto& c : channels) share += c.weight;
-    auto asp = resolveAspectsP3(channels, flux * share, life);
-    ledger.dissipate("unsupported", asp.unsupported);
-    ledger.dissipate("unused", asp.unused);
-    return {flux * (1.0 - share), std::move(asp)};
-}
-
-void OgmrRunImpl::stepBurns(std::vector<Burn>& burns, double dt) {
-    for (auto& b : burns) {
-        if (!(b.flux > 0.0)) continue;
-        const double spend = std::min(b.flux, b.rate * dt);
-        b.flux -= spend;
-        ledger.deliver(b.targetRef, spend, t, b.sign);
-    }
-}
-
-void OgmrRunImpl::flushBurns(std::vector<Burn>& burns) {
-    for (auto& b : burns) {
-        if (b.flux > 0.0) {
-            ledger.deliver(b.targetRef, b.flux, t, b.sign);
-            b.flux = 0.0;
+const AlignedLocusBuf& maxWeightLocusRef(const AlignedLocusBuf& fallback,
+                                         const CoreVec<WeightedLocus>& entries) noexcept {
+    if (entries.empty()) return fallback;
+    size_t bestIdx = 0;
+    double bestW = entries[0].weight;
+    for (size_t i = 1; i < entries.size(); ++i) {
+        if (bestW < entries[i].weight) { // strict '<' preserves first tie-break
+            bestW = entries[i].weight;
+            bestIdx = i;
         }
     }
+    return entries[bestIdx].locus;
 }
 
-void OgmrRunImpl::dissipateBurns(std::vector<Burn>& burns, std::string_view reason) {
-    for (auto& b : burns) {
-        if (b.flux > 0.0) {
-            ledger.dissipate(reason, b.flux);
-            b.flux = 0.0;
-        }
+bool coreReach(const OgmrGraphImpl& g, uint32_t u, uint32_t v) noexcept {
+    return (u == v) || g.reaches(u, v);
+}
+
+uint32_t coreNodeStage2Rank(const OgmrGraphImpl& g, uint32_t v) noexcept {
+    return 2u * g.topoRank(v);
+}
+
+uint32_t coreEdgeStage2Rank(const OgmrGraphImpl& g, const CoreEdge& ce) noexcept {
+    return 2u * g.topoRank(ce.fromNode) + 1u;
+}
+
+} // namespace
+
+/* ========================================================================= */
+/* OgmrRunImpl Constructor & Public Lifecycle Methods                        */
+/* ========================================================================= */
+
+OgmrRunImpl::OgmrRunImpl(AllocState a,
+                         IntrusivePtr<OgmrGraphImpl> g,
+                         const OgmrAdapter& adp,
+                         const OgmrRunDesc* desc,
+                         OgmrStepMode validatedStepMode)
+    : alloc(a),
+      graph(std::move(g)),
+      adapter(adp),
+      stepMode(validatedStepMode),
+      sourceTag(desc ? desc->sourceTag : 0u),
+      maxActivationsPerStep(graph->lexicon->context->maxActivationsPerStep),
+      quantumEpsilon(graph->lexicon->context->quantumEpsilon),
+      initLocus(a),
+      channelArena(a),
+      streamKeys(CoreAllocator<StreamKey>{a}),
+      unhandledKeys(CoreAllocator<UnhandledKey>{a}),
+      nodeAcc(graph->nCV, ExactScalar{}, CoreAllocator<ExactScalar>{a}),
+      nodeHasLocus(graph->nCV, false, CoreAllocator<bool>{a}),
+      nodeLocus(CoreAllocator<AlignedLocusBuf>{a}),
+      nodeDecayedDt(graph->nCV, 0.0, CoreAllocator<double>{a}),
+      intBufs(CoreAllocator<IntBufState>{a}),
+      inChannels(CoreAllocator<InChState>{a}),
+      outChannels(CoreAllocator<OutChState>{a}),
+      unhandledChs(CoreAllocator<UnhandledChState>{a}),
+      pendingTokens(CoreAllocator<RuntimeToken>{a}),
+      ledger(graph->lexicon->measures.size(), MeasureLedger{}, CoreAllocator<MeasureLedger>{a}) {
+    // Index 0 sentinel in intern tables
+    streamKeys.push_back(StreamKey{});
+    unhandledKeys.push_back(UnhandledKey{});
+
+    nodeLocus.reserve(graph->nCV);
+    for (uint32_t i = 0; i < graph->nCV; ++i) {
+        nodeLocus.emplace_back(a);
+    }
+    if (desc) {
+        initLocus.assign(desc->initialLocus);
     }
 }
 
-// ---- emit -----------------------------------------------------------------------------------
+uint32_t OgmrRunImpl::internStreamKey(StreamKey sk) {
+    for (uint32_t i = 1; i < static_cast<uint32_t>(streamKeys.size()); ++i) {
+        if (streamKeys[i] == sk) return i;
+    }
+    const uint32_t idx = static_cast<uint32_t>(streamKeys.size());
+    streamKeys.push_back(sk);
+    return idx;
+}
 
-void OgmrRunImpl::startEmit(void* ud, const Pending& p, const FlowNodeData& node, const LocusBlob& locus) {
-    const bool isCont = node.duration > kInstant;
-    if (isCont && processCount() >= adapter->limits.maxProcesses) {
-        stats.limitHits++;
-        ledger.dissipate("limit:processes", p.flux);
+uint32_t OgmrRunImpl::internUnhandledKey(UnhandledKey uk) {
+    for (uint32_t i = 1; i < static_cast<uint32_t>(unhandledKeys.size()); ++i) {
+        if (unhandledKeys[i] == uk) return i;
+    }
+    const uint32_t idx = static_cast<uint32_t>(unhandledKeys.size());
+    unhandledKeys.push_back(uk);
+    return idx;
+}
+
+/* ========================================================================= */
+/* Guarded Callback Dispatchers (Zero-Aliasing Monotonic Token Cookies)      */
+/* ========================================================================= */
+
+void OgmrRunImpl::emitDiagnostic(OgmrDiagnosticCode code, OgmrChannelImpl* ch,
+                                 double reported, double clamped) {
+    if (!adapter.onDiagnostic) return;
+    OgmrDiagnostic diag{};
+    diag.code     = code;
+    diag.channel  = ch;
+    diag.reported = reported;
+    diag.clamped  = clamped;
+    CallbackGuard guard(*this);
+    adapter.onDiagnostic(adapter.userdata, &diag);
+}
+
+OgmrRunImpl::OpenReplyLocal OgmrRunImpl::dispatchOpen(
+    OgmrChannelImpl* ch, OgmrChannelDirection dir, uint32_t measureIdx,
+    OgmrConceptId conceptId, const CoreVec<double>* params,
+    double topoB, const AlignedLocusBuf& locus) {
+    OgmrChannelOpen info{};
+    info.channel           = ch;
+    info.direction         = dir;
+    info.measureId         = graph->lexicon->measures[measureIdx].id;
+    info.conceptId         = conceptId;
+    info.paramCount        = (params && !params->empty()) ? static_cast<uint32_t>(params->size()) : 0u;
+    info.params            = (params && !params->empty()) ? params->data() : nullptr;
+    info.topologyBandwidth = topoB;
+    info.locus             = locus.view();
+    info.sourceTag         = sourceTag;
+
+    const ChannelRole role = ch->role;
+    OpenReplyLocal rep(alloc);
+    double rawB = 0.0;
+    {
+        ActiveOpenFrame frame(alloc, role);
+        {
+            CallbackGuard guard(*this);
+            rawB = adapter.openChannel(
+                adapter.userdata, &info, reinterpret_cast<OgmrOpenContext>(frame.cookie));
+        }
+        if (role != ChannelRole::OutNone) {
+            rep.hasNewLocus = frame.state.hasNewLocus;
+            if (rep.hasNewLocus) {
+                rep.newLocus = std::move(frame.state.newLocus);
+            }
+            rep.shouldClose = frame.state.shouldClose;
+        }
+    }
+
+    if (role == ChannelRole::OutNone) {
+        rep.effB = std::numeric_limits<double>::infinity();
+        rep.hasNewLocus = false;
+        rep.shouldClose = false;
+        return rep;
+    }
+
+    if (std::isnan(rawB) || rawB < 0.0) {
+        rep.effB = 0.0;
+        emitDiagnostic(OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED, ch, rawB, 0.0);
+    } else {
+        rep.effB = rawB;
+    }
+    return rep;
+}
+
+OgmrRunImpl::StepReplyLocal OgmrRunImpl::dispatchStep(
+    OgmrChannelImpl* ch, OgmrChannelDirection dir, uint32_t measureIdx,
+    OgmrConceptId conceptId, const CoreVec<double>* params,
+    double dTau, double budget, const AlignedLocusBuf& locus,
+    StepMatchPrealloc* matchPre) {
+    OgmrChannelStep info{};
+    info.channel    = ch;
+    info.direction  = dir;
+    info.measureId  = graph->lexicon->measures[measureIdx].id;
+    info.conceptId  = conceptId;
+    info.paramCount = (params && !params->empty()) ? static_cast<uint32_t>(params->size()) : 0u;
+    info.params     = (params && !params->empty()) ? params->data() : nullptr;
+    info.dTau       = dTau;
+    info.budget     = budget;
+    info.locus      = locus.view();
+    info.sourceTag  = sourceTag;
+
+    const ChannelRole role = ch->role;
+    StepReplyLocal rep(alloc);
+    {
+        ActiveStepFrame frame(alloc, role, matchPre);
+        {
+            CallbackGuard guard(*this);
+            rep.amount = adapter.stepChannel(
+                adapter.userdata, &info, reinterpret_cast<OgmrStepContext>(frame.cookie));
+        }
+        if (role != ChannelRole::OutNone) {
+            rep.hasNewLocus = frame.state.hasNewLocus;
+            if (rep.hasNewLocus) {
+                rep.newLocus = std::move(frame.state.newLocus);
+            }
+            rep.shouldClose = frame.state.shouldClose;
+            rep.matches = std::move(frame.state.matches);
+        }
+    }
+    return rep;
+}
+
+void OgmrRunImpl::dispatchClose(
+    OgmrChannelImpl* ch, OgmrChannelDirection dir, uint32_t measureIdx,
+    OgmrConceptId conceptId, OgmrCloseReason reason,
+    const CoreVec<double>* params, const AlignedLocusBuf& locus) {
+    ch->isOpen = false;
+    OgmrChannelClose info{};
+    info.channel    = ch;
+    info.direction  = dir;
+    info.measureId  = graph->lexicon->measures[measureIdx].id;
+    info.conceptId  = conceptId;
+    info.reason     = reason;
+    info.paramCount = (params && !params->empty()) ? static_cast<uint32_t>(params->size()) : 0u;
+    info.params     = (params && !params->empty()) ? params->data() : nullptr;
+    info.locus      = locus.view();
+    info.sourceTag  = sourceTag;
+
+    CallbackGuard guard(*this);
+    adapter.closeChannel(adapter.userdata, &info);
+}
+
+AlignedLocusBuf OgmrRunImpl::resolvePoolLocus(const AlignedLocusBuf& fallback,
+                                              const AlignedLocusBuf* existingLocus,
+                                              double existingWeight,
+                                              const CoreVec<WeightedLocus>& incoming) {
+    const bool hasExist = (existingLocus != nullptr) && (existingWeight > 0.0);
+    size_t posCount = hasExist ? 1u : 0u;
+    const AlignedLocusBuf* firstPos = hasExist ? existingLocus : nullptr;
+    const AlignedLocusBuf* bestPos  = hasExist ? existingLocus : nullptr;
+    double bestW = hasExist ? existingWeight : -1.0;
+
+    for (const auto& wl : incoming) {
+        if (wl.weight > 0.0) {
+            ++posCount;
+            if (!firstPos) firstPos = &wl.locus;
+            if (bestW < wl.weight) { // strict '<' preserves first tie-break
+                bestW = wl.weight;
+                bestPos = &wl.locus;
+            }
+        }
+    }
+    if (posCount == 0u) return fallback;
+    if (posCount == 1u) return *firstPos;
+    const AlignedLocusBuf& defaultMax = bestPos ? *bestPos : fallback;
+    if (!adapter.mergeLoci) return defaultMax;
+
+    OgmrLocusMergeEntry stackViews[8];
+    CoreVec<OgmrLocusMergeEntry> heapViews{CoreAllocator<OgmrLocusMergeEntry>{alloc}};
+    OgmrLocusMergeEntry* viewsPtr = stackViews;
+    if (posCount > 8u) {
+        heapViews.reserve(posCount);
+        if (hasExist) {
+            heapViews.push_back(OgmrLocusMergeEntry{existingLocus->view(), existingWeight});
+        }
+        for (const auto& wl : incoming) {
+            if (wl.weight > 0.0) {
+                heapViews.push_back(OgmrLocusMergeEntry{wl.locus.view(), wl.weight});
+            }
+        }
+        viewsPtr = heapViews.data();
+    } else {
+        size_t k = 0;
+        if (hasExist) {
+            stackViews[k++] = OgmrLocusMergeEntry{existingLocus->view(), existingWeight};
+        }
+        for (const auto& wl : incoming) {
+            if (wl.weight > 0.0) {
+                stackViews[k++] = OgmrLocusMergeEntry{wl.locus.view(), wl.weight};
+            }
+        }
+    }
+
+    ActiveMergeFrame frame(alloc);
+    OgmrBool accepted = OGMR_FALSE;
+    {
+        CallbackGuard guard(*this);
+        accepted = adapter.mergeLoci(adapter.userdata, static_cast<uint32_t>(posCount),
+                                     viewsPtr, reinterpret_cast<OgmrLocusSink>(frame.cookie));
+    }
+    if (accepted != OGMR_FALSE && frame.state.hasWritten) {
+        return std::move(frame.state.written);
+    }
+    return defaultMax;
+}
+
+AlignedLocusBuf OgmrRunImpl::mergeTwoLoci(const AlignedLocusBuf& a, double wa,
+                                          const AlignedLocusBuf& b, double wb) noexcept {
+    const bool posA = (wa > 0.0);
+    const bool posB = (wb > 0.0);
+    if (!posA && !posB) return b;
+    if (posA && !posB) return a;
+    if (!posA && posB) return b;
+    const AlignedLocusBuf& defaultMax = (wa < wb) ? b : a; // strict '<' preserves first tie-break
+    if (!adapter.mergeLoci) return defaultMax;
+
+    OgmrLocusMergeEntry views[2] = {
+        OgmrLocusMergeEntry{a.view(), wa},
+        OgmrLocusMergeEntry{b.view(), wb}
+    };
+    ActiveMergeFrame frame(alloc);
+    OgmrBool accepted = OGMR_FALSE;
+    {
+        CallbackGuard guard(*this);
+        accepted = adapter.mergeLoci(adapter.userdata, 2u, views,
+                                     reinterpret_cast<OgmrLocusSink>(frame.cookie));
+    }
+    if (accepted != OGMR_FALSE && frame.state.hasWritten) {
+        return std::move(frame.state.written);
+    }
+    return defaultMax;
+}
+
+/* ========================================================================= */
+/* Core Invariant-Preserving Primitives                                      */
+/* ========================================================================= */
+
+void OgmrRunImpl::emitUnhandled(uint32_t measureIdx, double dTau, const ExactScalar& amt,
+                                const AlignedLocusBuf& locus,
+                                std::optional<uint32_t> persistKeyIdx) {
+    if (!amt.isPositive()) return;
+    const double kInf = std::numeric_limits<double>::infinity();
+    const double cleanDt = clampNonneg(dTau);
+
+    if (!persistKeyIdx) {
+        channelArena.reserve(1u);
+        const uint32_t cid = nextChannelId++;
+        OgmrChannelImpl* handle = channelArena.allocate(
+            this, cid, ChannelRole::OutNone, std::numeric_limits<uint32_t>::max(), false);
+        (void)dispatchOpen(handle, OGMR_CHANNEL_DIRECTION_OUT, measureIdx,
+                           OGMR_CONCEPT_ID_NONE, nullptr, kInf, locus);
+        (void)dispatchStep(handle, OGMR_CHANNEL_DIRECTION_OUT, measureIdx,
+                           OGMR_CONCEPT_ID_NONE, nullptr, cleanDt, clampFiniteBudget(amt), locus);
+        dispatchClose(handle, OGMR_CHANNEL_DIRECTION_OUT, measureIdx,
+                      OGMR_CONCEPT_ID_NONE, OGMR_CLOSE_REASON_DEPLETED, nullptr, locus);
         return;
     }
-    const double life = std::max(node.duration, kInstant);
-    auto [eBody, asp] = splitAspectsP3(node.aspects, p.flux, life);
 
-    const auto& reg = adapter->reg->core;
-    std::vector<Part> parts;
-    double wsum = 0.0;
-    double routed = 0.0;
-    for (const auto& ch : node.channels) {
-        wsum += ch.weight;
-        const auto& res = adapter->deliveryRoute(ch.conceptId);
-        double routedCh = 0.0;
-        for (const auto& r : res.routes) {
-            const auto* rc = reg.conceptById(r.targetId);
-            if (!rc || !(rc->decl.cost > 0.0)) continue;
-            parts.push_back(Part{r.targetId, r.target, ch.weight * r.weight, ch.value * static_cast<double>(r.sign), rc->decl.cost});
-            routedCh += r.weight;
+    const uint32_t keyIdx = *persistKeyIdx;
+    for (auto& u : unhandledChs) {
+        if (!u.closed && u.keyIdx == keyIdx && u.measureIdx == measureIdx) {
+            AlignedLocusBuf nextLoc = u.pendingAmt.isPositive()
+                ? mergeTwoLoci(u.locus, clampFiniteWeight(u.pendingAmt), locus, clampFiniteWeight(amt))
+                : locus;
+            u.locus = std::move(nextLoc);
+            u.fedThisTick = true;
+            u.pendingAmt.add(amt);
+            if (cleanDt > u.pendingDt) u.pendingDt = cleanDt;
+            return;
         }
-        routed += ch.weight * routedCh;
-        ledger.dissipate("unsupported", eBody * ch.weight * (1.0 - routedCh));
-    }
-    ledger.dissipate("channel-sink", eBody * (1.0 - wsum));
-    if (!(routed > 0.0)) {
-        dissipateBurns(asp.burns, "unused");
-        return;
     }
 
-    const double live = eBody * routed;
-    auto scope = adapter->resolveScope(node.scope);
-    for (auto& part : parts) part.frac /= routed;
+    // Prepare state & reserve capacity BEFORE exposing handle in openChannel (OOM publication safety)
+    unhandledChs.reserve(unhandledChs.size() + 1u);
+    channelArena.reserve(1u);
+    const uint32_t stateIdx = static_cast<uint32_t>(unhandledChs.size());
+    UnhandledChState u(alloc);
+    u.locus = locus; // noexcept COW copy
+    const uint32_t cid = nextChannelId;
+    OgmrChannelImpl* handle = channelArena.allocate(
+        this, cid, ChannelRole::OutNone, stateIdx, true);
+    nextChannelId = cid + 1u;
 
-    if (!isCont) {
-        flushBurns(asp.burns);
-        deliverParts(ud, scope, asp.resolved, parts, live, locus, 0.0, 0.0);
-        return;
-    }
+    u.channelId   = cid;
+    u.handle      = handle;
+    u.keyIdx      = keyIdx;
+    u.measureIdx  = measureIdx;
+    u.fedThisTick = true;
+    u.closed      = false;
+    u.pendingAmt  = amt;
+    u.pendingDt   = cleanDt;
+    unhandledChs.push_back(std::move(u)); // noexcept (reserved)
 
-    EmitterInst em(&alloc);
-    em.id = nextInstance++;
-    em.instance = p.instance;
-    em.node = p.nodeIdx;
-    em.scope = std::move(scope);
-    em.aspects = std::move(asp.resolved);
-    em.src = p.src;
-    em.parts = std::move(parts);
-    em.burns = std::move(asp.burns);
-    em.remaining = live;
-    em.rate = live / node.duration;
-    em.born = t;
-    em.duration = node.duration;
-    emitters.push_back(std::move(em));
+    (void)dispatchOpen(handle, OGMR_CHANNEL_DIRECTION_OUT, measureIdx,
+                       OGMR_CONCEPT_ID_NONE, nullptr, kInf, unhandledChs[stateIdx].locus);
 }
 
-void OgmrRunImpl::deliverParts(
-    void* ud,
-    const std::optional<ResolvedScopeRuntime>& scope,
-    const std::vector<OgmrResolvedAspect>& aspects,
-    const std::vector<Part>& parts,
-    double flux,
-    const LocusBlob& locus,
-    double progress,
-    double elapsed
-) {
-    OgmrScopeUse scView = scope ? scope->toView() : OGMR_SCOPE_USE_INIT;
-    for (const auto& part : parts) {
-        const double e = flux * part.frac;
-        if (!(e > 0.0)) continue;
-        if (++tickDeliveries > adapter->limits.maxDeliveriesPerTick) {
-            stats.limitHits++;
-            ledger.dissipate("limit:deliveries", e);
-            continue;
-        }
-        const double cost = part.cost;
-        const double amount = (part.sign * e) / cost;
-        OgmrDelivery d{};
-        d.conceptId = part.targetId;
-        d.amount = amount;
-        d.locus = bytesOf(locus);
-        d.scope = scView;
-        d.aspects = aspects.empty() ? nullptr : aspects.data();
-        d.aspectCount = aspects.size();
-        d.progress = progress;
-        d.elapsed = elapsed;
-        d.source = source;
-
-        OgmrReceipt rc = adapter->vtable.deliver(ud, &d);
-        const double absorbed = clampVal(finiteOr(rc.absorbed, 0.0), 0.0, std::abs(amount));
-        stats.deliveries++;
-        const double ea = std::min(e, absorbed * cost);
-        ledger.deliver(part.targetRef, ea, t, part.sign);
-        ledger.dissipate("unabsorbed", e - ea);
-    }
+void OgmrRunImpl::injectInflow(uint32_t targetNode, uint32_t measureIdx, double supplied,
+                               const AlignedLocusBuf& locus, bool isCont,
+                               uint32_t streamKeyIdx, double remDt) {
+    RuntimeToken tok(alloc);
+    tok.targetNode   = targetNode;
+    tok.measureIdx   = measureIdx;
+    tok.amount       = ExactScalar(supplied);
+    tok.refScale     = ExactScalar(supplied);
+    tok.locus        = locus;
+    tok.isContinuous = isCont;
+    tok.streamKeyIdx = streamKeyIdx;
+    tok.remDt        = remDt;
+    tok.zeroHops     = 0;
+    pendingTokens.reserve(pendingTokens.size() + 1u);
+    pendingTokens.insert(pendingTokens.begin(), std::move(tok));
+    ledger[measureIdx].inflow.add(supplied);
 }
 
-void OgmrRunImpl::updateEmitters(void* ud, double dt) {
-    size_t w = 0;
-    for (size_t i = 0; i < emitters.size(); ++i) {
-        auto& em = emitters[i];
-        if (hostDead(em.src)) {
-            ledger.dissipate("host-ended", em.remaining);
-            dissipateBurns(em.burns, "host-ended");
-            continue;
+void OgmrRunImpl::convertHeadAlong(const CompiledConvRoute& route, double dTau) {
+    if (pendingTokens.empty() || route.edges.empty()) return;
+    if (pendingTokens.front().measureIdx != route.edges.front().u) return;
+
+    const size_t nHops = route.edges.size();
+    CoreVec<ScaledPos> hopAmts{CoreAllocator<ScaledPos>{alloc}};
+    CoreVec<ScaledPos> hopRefs{CoreAllocator<ScaledPos>{alloc}};
+    CoreVec<ScaledPos> hopWastes{CoreAllocator<ScaledPos>{alloc}};
+    hopAmts.reserve(nHops + 1u);
+    hopRefs.reserve(nHops + 1u);
+    hopWastes.reserve(nHops);
+
+    const auto& head0 = pendingTokens.front();
+    const ExactScalar srcAmt = head0.amount;
+    hopAmts.push_back(srcAmt.toScaledPos());
+    hopRefs.push_back(head0.refScale.toScaledPos());
+
+    // Carry scaled quantities across all hops so intermediate > DBL_MAX (e.g. DBL_MAX * 2 * 0.25)
+    // never becomes +INFINITY when the final destination quantity is representable.
+    for (size_t i = 0; i < nHops; ++i) {
+        const auto& e = route.edges[i];
+        const double rate = clampNonneg(e.rate);
+        const double loss = clampFinite(e.loss, 0.0, 1.0);
+        hopWastes.push_back(ScaledPos::mul(hopAmts[i], ScaledPos::fromDouble(loss)));
+        hopAmts.push_back(ScaledPos::mul(hopAmts[i], ScaledPos::fromDouble(rate)));
+        hopRefs.push_back(ScaledPos::mul(hopRefs[i], ScaledPos::fromDouble(rate)));
+    }
+
+    const AlignedLocusBuf tokLoc = head0.locus;
+    const bool tokCont = head0.isContinuous;
+    const uint32_t tokNode = head0.targetNode;
+    const uint32_t tokSk = head0.streamKeyIdx;
+    const double kMaxD = std::numeric_limits<double>::max();
+    const ScaledPos kMaxDS = ScaledPos::fromDouble(kMaxD);
+    auto clampScaledToExactMaxD = [&](ScaledPos s) noexcept -> ExactScalar {
+        if (ScaledPos::cmp(s, kMaxDS) >= 0) return ExactScalar(kMaxD);
+        ExactScalar e = ExactScalar::fromScaledPos(s);
+        return e.isFinite() ? e : ExactScalar(kMaxD);
+    };
+
+    // Pre-intern all persistent ConvLoss keys & pre-reserve unhandled/arena slots BEFORE emitting any waste!
+    CoreVec<std::optional<uint32_t>> pKeys(nHops, std::nullopt, CoreAllocator<std::optional<uint32_t>>{alloc});
+    size_t wasteHops = 0;
+    for (size_t i = 0; i < nHops; ++i) {
+        if (!hopWastes[i].isZero()) {
+            ++wasteHops;
+            if (tokCont) {
+                pKeys[i] = internUnhandledKey(UnhandledKey{
+                    UnhandledKeyKind::ConvLoss, tokNode, route.edges[i].u, route.edges[i].v, tokSk});
+            }
         }
-        const LocusBlob& locus = locusOf(em.src);
-        const double chunk = std::min(em.remaining, em.rate * dt);
-        em.remaining -= chunk;
-        const double elapsed = t - em.born;
-        const double progress = clampVal(elapsed / em.duration, 0.0, 1.0);
-        deliverParts(ud, em.scope, em.aspects, em.parts, chunk, locus, progress, elapsed);
-        stepBurns(em.burns, dt);
-        if (em.remaining > eps * kDrainRatioEps) {
-            if (w != i) emitters[w] = std::move(em);
-            ++w;
+    }
+    if (wasteHops > 0) {
+        if (tokCont) unhandledChs.reserve(unhandledChs.size() + wasteHops);
+        channelArena.reserve(wasteHops);
+    }
+
+    // Exact per-hop intermediate inflows & waste values preserving 0-bit conservation at every hop
+    // while monotonically clamping each converted measure to <= DBL_MAX (prevents 32-tick Kulisch saturation!).
+    CoreVec<ExactScalar> hopMidInExacts{CoreAllocator<ExactScalar>{alloc}};
+    CoreVec<ExactScalar> hopWasteExacts{CoreAllocator<ExactScalar>{alloc}};
+    hopMidInExacts.reserve(nHops);
+    hopWasteExacts.reserve(nHops);
+    for (size_t i = 0; i < nHops; ++i) {
+        const ExactScalar midInEx = (i == 0) ? srcAmt : clampScaledToExactMaxD(hopAmts[i]);
+        hopMidInExacts.push_back(midInEx);
+        if (hopWastes[i].isZero()) {
+            hopWasteExacts.emplace_back();
         } else {
-            ledger.dissipate("quantum", em.remaining);
-            flushBurns(em.burns);
+            ExactScalar wEx = ExactScalar::fromScaledPos(hopWastes[i]);
+            if (!wEx.isFinite() || wEx.cmp(midInEx) > 0) wEx = midInEx;
+            hopWasteExacts.push_back(wEx);
         }
     }
-    emitters.erase(emitters.begin() + static_cast<ptrdiff_t>(w), emitters.end());
-}
 
-// ---- modulate (M2 billing) ------------------------------------------------------------------
-
-void OgmrRunImpl::startModulate(void* ud, const Pending& p, const FlowNodeData& node, const LocusBlob& locus) {
-    auto scope = adapter->resolveScope(node.scope);
-    OgmrScopeUse scView = scope ? scope->toView() : OGMR_SCOPE_USE_INIT;
-    const auto& reg = adapter->reg->core;
-    double wsum = 0.0;
-    for (const auto& ch : node.channels) {
-        wsum += ch.weight;
-        const double eCh = p.flux * ch.weight;
-        const auto& res = adapter->deliveryRoute(ch.conceptId);
-        ledger.dissipate("unsupported", eCh * (1.0 - res.efficiency));
-        for (const auto& r : res.routes) {
-            const double e = eCh * r.weight;
-            const auto* rc = reg.conceptById(r.targetId);
-            if (!rc || rc->decl.kind != OGMR_CONCEPT_KIND_MODULATION || !adapter->vtable.applyModifier) {
-                ledger.dissipate("unsupported", e);
-                continue;
-            }
-            const auto& decl = rc->decl;
-            const double strength = clampVal(ch.value * static_cast<double>(r.sign), -1.0, 1.0);
-            const double baseRate = decl.cost * std::abs(strength);
-            if (!(baseRate > 0.0) || node.duration <= kZeroEps) {
-                ledger.dissipate("unused", e);
-                continue;
-            }
-            if (processCount() >= adapter->limits.maxProcesses) {
-                stats.limitHits++;
-                ledger.dissipate("limit:processes", e);
-                continue;
-            }
-            OgmrModifierApplication app{};
-            app.conceptId = r.targetId;
-            app.value = computeModifierValue(decl.algebra, decl.neutral, decl.bounds[0], decl.bounds[1], strength);
-            app.strength = strength;
-            app.locus = bytesOf(locus);
-            app.scope = scView;
-            app.source = source;
-
-            OgmrModifierResult applied = adapter->vtable.applyModifier(ud, &app);
-            if (!applied.accepted) {
-                ledger.dissipate("unabsorbed", e);
-                continue;
-            }
-            ModifierRollback rollback{adapter, ud, applied.handle};
-            const double costScale = (std::isfinite(applied.costScale) && applied.costScale > 0.0) ? applied.costScale : 1.0;
-            const double rate = baseRate * costScale;
-            const double dur = (!std::isfinite(rate) || rate <= 0.0) ? 0.0 : std::min(node.duration, e / rate);
-            const double used = (dur <= kZeroEps) ? 0.0 : std::min(e, rate * dur);
-            ledger.dissipate("unused", e - used);
-            if (dur <= kZeroEps || used <= 0.0) {
-                ledger.dissipate("unused", used);
-                continue;
-            }
-            const uint64_t id = nextInstance++;
-            ModifierInst m(&alloc);
-            m.id = id;
-            m.instance = p.instance;
-            m.node = p.nodeIdx;
-            m.handle = applied.handle;
-            m.targetId = r.targetId;
-            m.targetRef = r.target;
-            m.strength = strength;
-            m.flux = used;
-            m.rate = rate;
-            m.endAt = t + dur;
-            m.src = p.src;
-            m.locus = locus;
-            modifiers.push_back(std::move(m));
-            rollback.armed = false;
-            stats.modifiersApplied++;
-
-            OgmrEvent ev{};
-            ev.runId = runId;
-            ev.time = t;
-            ev.type = OGMR_EVENT_MODIFIER_APPLY;
-            ev.instanceIndex = p.instance;
-            ev.nodeIndex = p.nodeIdx;
-            ev.processId = id;
-            ev.locus = bytesOf(locus);
-            ev.flux = used;
-            ev.fromInstance = -1;
-            ev.fromPort = -1;
-            ev.detail = fromSv(r.target);
-            emitEvent(ud, ev);
+    // All reservations complete: emit hop wastes and commit destination token + ledger atomically (noexcept)
+    for (size_t i = 0; i < nHops; ++i) {
+        if (hopWasteExacts[i].isPositive()) {
+            emitUnhandled(route.edges[i].u, dTau, hopWasteExacts[i], tokLoc, pKeys[i]);
         }
     }
-    ledger.dissipate("channel-sink", p.flux * (1.0 - wsum));
-}
 
-void OgmrRunImpl::revokeModifier(void* ud, ModifierInst& m) {
-    m.active = false;
-    if (adapter->vtable.revokeModifier) {
-        adapter->vtable.revokeModifier(ud, m.handle);
+    // Monotonic destination quantity clamped to <= DBL_MAX (full 53-bit Kulisch precision down to 2^-1088)
+    const ExactScalar finalAmt = clampScaledToExactMaxD(hopAmts[nHops]);
+    const ExactScalar finalRef = clampScaledToExactMaxD(hopRefs[nHops]);
+
+    auto& tf = pendingTokens.front();
+    const ScaledPos totalRate = ScaledPos::fromExactPosRat(route.exactRateProd);
+    tf.measureIdx = route.edges.back().v;
+    tf.amount     = finalAmt;
+    tf.refScale   = finalRef;
+    for (auto& wl : tf.lociWeights) {
+        const ScaledPos sw = ScaledPos::mul(ScaledPos::fromDouble(wl.weight), totalRate);
+        wl.weight = sw.fitsFiniteDouble() ? sw.toDouble() : kMaxD;
     }
-    stats.modifiersRevoked++;
-    OgmrEvent ev{};
-    ev.runId = runId;
-    ev.time = t;
-    ev.type = OGMR_EVENT_MODIFIER_REVOKE;
-    ev.instanceIndex = m.instance;
-    ev.nodeIndex = m.node;
-    ev.processId = m.id;
-    ev.locus = bytesOf(m.locus);
-    ev.fromInstance = -1;
-    ev.fromPort = -1;
-    ev.detail = fromSv(m.targetRef);
-    emitEvent(ud, ev);
+
+    // Exact ledger accounting: preserves 0-bit conservation on source, every intermediate, and destination measure
+    for (size_t i = 0; i < nHops; ++i) {
+        const auto& e = route.edges[i];
+        const ExactScalar& midInEx = hopMidInExacts[i];
+        const ExactScalar& wEx = hopWasteExacts[i];
+        ExactScalar cOut = midInEx;
+        cOut.sub(wEx);
+        cOut.clampNonneg();
+        if (i > 0) {
+            ledger[e.u].convIn.add(midInEx);
+        }
+        ledger[e.u].convOut.add(cOut);
+        ledger[e.u].unhandled.add(wEx);
+    }
+    ledger[route.edges.back().v].convIn.add(finalAmt);
 }
 
-void OgmrRunImpl::updateModifiers(void* ud, double dt) {
-    size_t w = 0;
-    for (size_t i = 0; i < modifiers.size(); ++i) {
-        auto& m = modifiers[i];
-        if (hostDead(m.src)) {
-            ledger.dissipate("host-ended", m.flux);
-            m.flux = 0.0;
-            revokeModifier(ud, m);
-            continue;
-        }
-        if (m.src.isCarrier) {
-            m.locus = locusOf(m.src);
-            if (adapter->vtable.moveModifier) {
-                adapter->vtable.moveModifier(ud, m.handle, bytesOf(m.locus));
-            }
-        }
-        const double spend = std::min(m.flux, m.rate * dt);
-        m.flux -= spend;
-        ledger.deliver(m.targetRef, spend, t, m.strength);
-        if (t >= m.endAt - kTimeEps || m.flux <= eps * kDrainRatioEps) {
-            ledger.deliver(m.targetRef, m.flux, t, m.strength);
-            m.flux = 0.0;
-            revokeModifier(ud, m);
+void OgmrRunImpl::accumulateHeadToNode(double gamma) {
+    if (pendingTokens.empty()) return;
+    // Stage ALL fallible operations (loci, interning, reservations) BEFORE erasing pendingTokens.front()!
+    const auto& head = pendingTokens.front();
+    const uint32_t v = head.targetNode;
+    const uint32_t m0 = graph->nodes[v].measureIdx;
+    const ExactScalar keptAmt = (head.isContinuous && gamma > 0.0 && head.remDt > 0.0)
+                                    ? evalLifInflowGain(gamma, head.remDt, head.amount)
+                                    : head.amount;
+    ExactScalar leakAmt = head.amount;
+    leakAmt.sub(keptAmt);
+    leakAmt.clampNonneg();
+    const ExactScalar oldA = nodeAcc[v];
+
+    // Pre-compute merged loci & reserve unhandled/arena BEFORE mutating pendingTokens or nodeAcc
+    AlignedLocusBuf batchLoc(alloc);
+    if (leakAmt.isPositive() || !(oldA.isPositive() && keptAmt.isPositive())) {
+        auto inc = tokenWeightedLoci(head, 1.0, alloc);
+        batchLoc = resolvePoolLocus(head.locus, nullptr, 0.0, inc);
+    } else {
+        batchLoc = head.locus;
+    }
+
+    AlignedLocusBuf nextNodeLoc = batchLoc;
+    if (oldA.isPositive() && keptAmt.isPositive()) {
+        // Effective scale ratio keptAmt / head.amount
+        const ScaledPos betaS = head.amount.isPositive()
+            ? ScaledPos::divPos(keptAmt.toScaledPos(), head.amount.toScaledPos())
+            : ScaledPos::fromDouble(1.0);
+        const double betaScale = betaS.fitsFiniteDouble() ? clampFinite(betaS.toDouble(), 0.0, 1.0) : 1.0;
+        auto inc = tokenWeightedLoci(head, betaScale, alloc);
+        const AlignedLocusBuf* existPtr = nodeHasLocus[v] ? &nodeLocus[v] : nullptr;
+        nextNodeLoc = resolvePoolLocus(batchLoc, existPtr, clampFiniteWeight(oldA), inc);
+    }
+
+    std::optional<uint32_t> pKey;
+    if (leakAmt.isPositive()) {
+        pKey = internUnhandledKey(UnhandledKey{UnhandledKeyKind::NodeLeak, v, 0u, 0u, 0u});
+        unhandledChs.reserve(unhandledChs.size() + 1u);
+        channelArena.reserve(1u);
+    }
+
+    // Commit atomically (100% noexcept from here down!)
+    const double tokRemDt = pendingTokens.front().remDt;
+    pendingTokens.erase(pendingTokens.begin());
+
+    if (leakAmt.isPositive()) {
+        emitUnhandled(m0, tokRemDt, leakAmt, batchLoc, pKey);
+    }
+    if (oldA.isPositive() && keptAmt.isPositive()) {
+        nodeLocus[v] = std::move(nextNodeLoc);
+        nodeHasLocus[v] = true;
+    } else if (!oldA.isPositive()) {
+        nodeLocus[v] = std::move(batchLoc);
+        nodeHasLocus[v] = true;
+    }
+
+    nodeAcc[v].add(keptAmt);
+    ledger[m0].unhandled.add(leakAmt);
+}
+
+void OgmrRunImpl::leakNode(uint32_t v, const ExactScalar& delta, double dTau, bool isCont) {
+    ExactScalar d = delta;
+    d.clampNonneg();
+    if (d.cmp(nodeAcc[v]) > 0) d = nodeAcc[v];
+    if (!d.isPositive()) return;
+
+    const uint32_t m0 = graph->nodes[v].measureIdx;
+    const AlignedLocusBuf loc = nodeHasLocus[v] ? nodeLocus[v] : initLocus;
+    std::optional<uint32_t> pKey;
+    if (isCont) {
+        pKey = internUnhandledKey(UnhandledKey{UnhandledKeyKind::NodeLeak, v, 0u, 0u, 0u});
+        unhandledChs.reserve(unhandledChs.size() + 1u);
+    }
+    channelArena.reserve(1u);
+    emitUnhandled(m0, dTau, d, loc, pKey);
+    nodeAcc[v].sub(d);
+    nodeAcc[v].clampNonneg();
+    ledger[m0].unhandled.add(d);
+}
+
+void OgmrRunImpl::routeAllocated(uint32_t measureIdx, const AlignedLocusBuf& locus,
+                                 bool isCont, uint32_t skIdx, double remDt,
+                                 const CoreVec<std::pair<uint32_t, ExactScalar>>& allocs,
+                                 uint32_t nextZeroHops, const ExactScalar& refScale) {
+    // Pre-reserve pendingTokens & intBufs for all positive shares to prevent partial-routing OOM drops
+    size_t infCount = 0;
+    size_t finCount = 0;
+    for (const auto& [ei, share] : allocs) {
+        if (!share.isPositive()) continue;
+        const auto& ce = graph->edges[ei];
+        if (std::isinf(ce.bandwidth) && ce.bandwidth > 0.0) ++infCount;
+        else ++finCount;
+    }
+    if (infCount > 0) pendingTokens.reserve(pendingTokens.size() + infCount);
+    if (finCount > 0) intBufs.reserve(intBufs.size() + finCount);
+
+    // Match Lean's `routeAllocated` exact LIFO prepending order for infinite-B tokens (100% noexcept after reserve):
+    for (const auto& [ei, share] : allocs) {
+        if (!share.isPositive()) continue;
+        const auto& ce = graph->edges[ei];
+        if (std::isinf(ce.bandwidth) && ce.bandwidth > 0.0) {
+            RuntimeToken tok(alloc);
+            tok.targetNode   = ce.toNode;
+            tok.measureIdx   = measureIdx;
+            tok.amount       = share;
+            tok.refScale     = refScale;
+            tok.locus        = locus;
+            tok.isContinuous = isCont;
+            tok.streamKeyIdx = skIdx;
+            tok.remDt        = remDt;
+            tok.zeroHops     = nextZeroHops;
+            pendingTokens.insert(pendingTokens.begin(), std::move(tok));
         } else {
-            if (w != i) modifiers[w] = std::move(m);
-            ++w;
+            bool found = false;
+            for (auto& ib : intBufs) {
+                if (ib.edgeId == ce.edgeId && ib.measureIdx == measureIdx) {
+                    AlignedLocusBuf nextLoc = ib.q.isPositive()
+                        ? mergeTwoLoci(ib.locus, clampFiniteWeight(ib.q), locus, clampFiniteWeight(share))
+                        : locus;
+                    ib.locus = std::move(nextLoc);
+                    ib.q.add(share);
+                    const double rdt = clampNonneg(remDt);
+                    if (rdt > ib.availDt) ib.availDt = rdt;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                IntBufState ib(alloc);
+                ib.edgeId     = ce.edgeId;
+                ib.targetNode = ce.toNode;
+                ib.measureIdx = measureIdx;
+                ib.bandwidth  = clampNonneg(ce.bandwidth);
+                ib.q          = share;
+                ib.locus      = locus;
+                ib.availDt    = clampNonneg(remDt);
+                intBufs.push_back(std::move(ib));
+            }
         }
     }
-    modifiers.erase(modifiers.begin() + static_cast<ptrdiff_t>(w), modifiers.end());
 }
 
-// ---- propagate ------------------------------------------------------------------------------
+void OgmrRunImpl::fireFromNode(uint32_t v, const ExactScalar& amt, double dTau, const AlignedLocusBuf& locus) {
+    ExactScalar clampedAmt = amt;
+    clampedAmt.clampNonneg();
+    if (clampedAmt.cmp(nodeAcc[v]) > 0) clampedAmt = nodeAcc[v];
+    if (!clampedAmt.isPositive()) return;
 
-void OgmrRunImpl::startPropagate(void* ud, const Pending& p, const FlowNodeData& node, const LocusBlob& locus) {
-    if (!adapter->hasCarriers) {
-        ledger.dissipate("unsupported", p.flux);
+    const uint32_t m0 = graph->nodes[v].measureIdx;
+    const uint32_t skIdx = internStreamKey(StreamKey{StreamKeyKind::LifPulse, v, 0u, 0u});
+
+    CoreVec<std::pair<uint32_t, ExactScalar>> allocs{CoreAllocator<std::pair<uint32_t, ExactScalar>>{alloc}};
+    ExactScalar rem;
+    allocateEdgesExact(*graph, graph->outEdgeIndices[v], clampedAmt, allocs, rem);
+
+    // Pre-reserve ALL containers + channelArena BEFORE debiting nodeAcc[v] so commit is 100% noexcept
+    size_t infCount = 0;
+    size_t finCount = 0;
+    for (const auto& [ei, share] : allocs) {
+        if (!share.isPositive()) continue;
+        const auto& ce = graph->edges[ei];
+        if (std::isinf(ce.bandwidth) && ce.bandwidth > 0.0) ++infCount;
+        else ++finCount;
+    }
+    if (infCount > 0) pendingTokens.reserve(pendingTokens.size() + infCount);
+    if (finCount > 0) intBufs.reserve(intBufs.size() + finCount);
+    if (rem.isPositive()) channelArena.reserve(1u);
+
+    nodeAcc[v].sub(clampedAmt);
+    nodeAcc[v].clampNonneg();
+    routeAllocated(m0, locus, false, skIdx, dTau, allocs, 0u, clampedAmt);
+    emitUnhandled(m0, dTau, rem, locus, std::nullopt);
+    ledger[m0].unhandled.add(rem);
+}
+
+void OgmrRunImpl::dropHeadUnhandled(double dTau, std::optional<uint32_t> pKeyIdx) {
+    if (pendingTokens.empty()) return;
+    if (pendingTokens.front().amount.isPositive()) {
+        if (pKeyIdx) unhandledChs.reserve(unhandledChs.size() + 1u);
+        channelArena.reserve(1u);
+    }
+    RuntimeToken t = std::move(pendingTokens.front());
+    pendingTokens.erase(pendingTokens.begin());
+    emitUnhandled(t.measureIdx, dTau, t.amount, t.locus, pKeyIdx);
+    ledger[t.measureIdx].unhandled.add(t.amount);
+}
+
+void OgmrRunImpl::routeHeadInternal(double dTau) {
+    if (pendingTokens.empty()) return;
+    const auto& head = pendingTokens.front();
+    const uint32_t v = head.targetNode;
+    const uint32_t m0 = head.measureIdx;
+
+    if (head.zeroHops >= graph->nCV && quantumEpsilon > 0.0 &&
+        ScaledPos::cmp(head.amount.toScaledPos(),
+                       ScaledPos::mul(ScaledPos::fromDouble(quantumEpsilon), head.refScale.toScaledPos())) < 0) {
+        std::optional<uint32_t> pKey;
+        if (head.isContinuous) {
+            pKey = internUnhandledKey(UnhandledKey{
+                UnhandledKeyKind::RouterSpill, v, 0u, 0u, head.streamKeyIdx});
+        }
+        dropHeadUnhandled(dTau, pKey);
         return;
     }
-    const double overhead = p.flux * kPropagateOverhead;
-    ledger.dissipate("launch", overhead);
-    const double payload = p.flux - overhead;
 
-    if (!(node.count > 0.0) || !std::isfinite(node.count)) {
-        ledger.dissipate("unused", payload);
-        return;
-    }
-    const double clampedCount = std::min(node.count, static_cast<double>(INT_MAX - 1));
-    const int full = static_cast<int>(std::floor(clampedCount + kTimeEps));
-    const double frac = std::max(0.0, clampedCount - static_cast<double>(full));
-    const bool hasFrac = frac > kDrainRatioEps;
-    const int total = full + (hasFrac ? 1 : 0);
-    const double wsum = static_cast<double>(full) + (hasFrac ? frac : 0.0);
-    if (total <= 0 || !(wsum > 0.0)) {
-        ledger.dissipate("unused", payload);
-        return;
+    CoreVec<std::pair<uint32_t, ExactScalar>> allocs{CoreAllocator<std::pair<uint32_t, ExactScalar>>{alloc}};
+    ExactScalar rem;
+    allocateEdgesExact(*graph, graph->outEdgeIndices[v], head.amount, allocs, rem);
+
+    std::optional<uint32_t> pKey;
+    if (head.isContinuous && rem.isPositive()) {
+        pKey = internUnhandledKey(UnhandledKey{
+            UnhandledKeyKind::RouterSpill, v, 0u, 0u, head.streamKeyIdx});
     }
 
-    const auto& outEdges = edgesOf(p.instance, p.nodeIdx);
-    double edgeSum = 0.0;
-    for (const auto& ed : outEdges) edgeSum += ed.weight;
-    double modShare = 0.0;
-    for (const auto& ch : node.modifiers) modShare += ch.weight;
+    // Pre-reserve ALL targets BEFORE erasing head token so commit is 100% noexcept
+    size_t infCount = 0;
+    size_t finCount = 0;
+    for (const auto& [ei, share] : allocs) {
+        if (!share.isPositive()) continue;
+        const auto& ce = graph->edges[ei];
+        if (std::isinf(ce.bandwidth) && ce.bandwidth > 0.0) ++infCount;
+        else ++finCount;
+    }
+    if (infCount > 0) pendingTokens.reserve(pendingTokens.size() + infCount);
+    if (finCount > 0) intBufs.reserve(intBufs.size() + finCount);
+    if (rem.isPositive()) {
+        if (pKey) unhandledChs.reserve(unhandledChs.size() + 1u);
+        channelArena.reserve(1u);
+    }
 
-    auto scope = adapter->resolveScope(node.scope);
-    OgmrScopeUse scView = scope ? scope->toView() : OGMR_SCOPE_USE_INIT;
-    const double life = std::max(node.duration, kInstant);
+    RuntimeToken t = std::move(pendingTokens.front());
+    pendingTokens.erase(pendingTokens.begin());
 
-    std::optional<P3Result> fullP3;
-    if (full > 0) fullP3 = resolveAspectsP3(node.modifiers, (payload / wsum) * modShare, life);
+    routeAllocated(m0, t.locus, t.isContinuous, t.streamKeyIdx, t.remDt, allocs,
+                   t.zeroHops + 1u, t.refScale);
+    emitUnhandled(m0, dTau, rem, t.locus, pKey);
+    ledger[m0].unhandled.add(rem);
+}
 
-    for (int i = 0; i < total; ++i) {
-        if (aliveCarriers >= adapter->limits.maxCarriers) {
-            const int remCount = total - i;
-            const int remFull = std::max(0, full - i);
-            const double remW = static_cast<double>(remFull) + (hasFrac ? frac : 0.0);
-            stats.limitHits += static_cast<uint64_t>(remCount);
-            ledger.dissipate("limit:carriers", (payload * remW) / wsum);
+void OgmrRunImpl::stepOneIntBuf(uint32_t targetEdgeId) {
+    for (auto& b : intBufs) {
+        if (b.edgeId != targetEdgeId) continue;
+        const double dt = clampNonneg(b.availDt);
+        const ExactScalar dq = sliceQtyExact(b.q, dt, b.bandwidth);
+        if (dq.isPositive()) {
+            // Stage ALL fallible allocations (locus copy, intern, reserve) BEFORE debiting b.q!
+            RuntimeToken tok(alloc);
+            tok.targetNode   = b.targetNode;
+            tok.measureIdx   = b.measureIdx;
+            tok.amount       = dq;
+            tok.refScale     = dq;
+            tok.locus        = b.locus;
+            tok.isContinuous = true;
+            tok.streamKeyIdx = internStreamKey(StreamKey{StreamKeyKind::IntEdge, b.edgeId, 0u, 0u});
+            tok.remDt        = dt;
+            tok.zeroHops     = 0u;
+            pendingTokens.reserve(pendingTokens.size() + 1u);
+
+            // Commit atomically (noexcept)
+            b.q.sub(dq);
+            b.q.clampNonneg();
+            b.availDt = 0.0;
+            pendingTokens.insert(pendingTokens.begin(), std::move(tok));
+        } else {
+            b.availDt = 0.0;
+        }
+        return;
+    }
+}
+
+void OgmrRunImpl::feedHeadToOutCh(uint32_t nodeIdx, double tickDt) {
+    if (pendingTokens.empty()) return;
+    const auto& cn = graph->nodes[nodeIdx];
+    const uint32_t m0 = pendingTokens.front().measureIdx;
+
+    // 1. Try refilling an existing open continuous OUT channel with matching (nodeIdx, measureIdx, streamKey)
+    if (pendingTokens.front().isContinuous) {
+        const uint32_t headSk = pendingTokens.front().streamKeyIdx;
+        for (auto& c : outChannels) {
+            if (!c.closed && c.nodeIdx == nodeIdx && c.measureIdx == m0 &&
+                c.hasStreamKey && c.streamKeyIdx == headSk) {
+                // Stage fallible locus resolution BEFORE erasing head token!
+                auto inc = tokenWeightedLoci(pendingTokens.front(), 1.0, alloc);
+                const AlignedLocusBuf& fb = c.q.isPositive() ? c.locus : pendingTokens.front().locus;
+                AlignedLocusBuf nextLoc = resolvePoolLocus(fb, &c.locus, clampFiniteWeight(c.q), inc);
+
+                RuntimeToken t = std::move(pendingTokens.front());
+                pendingTokens.erase(pendingTokens.begin());
+                c.locus = std::move(nextLoc);
+                c.q.add(t.amount);
+                if (t.refScale.cmp(c.refScale) > 0) c.refScale = t.refScale;
+                c.fedThisTick = true;
+                const double availCand = clampNonneg(std::min(t.remDt, tickDt));
+                if (availCand > c.availDt) c.availDt = availCand;
+                if (t.zeroHops > c.zeroHops) c.zeroHops = t.zeroHops;
+                return;
+            }
+        }
+    }
+
+    // 2. Open a new OUT(concept) channel — pre-stage ALL fallible resources (including immediate-rejection
+    // REST routing & channelArena slots!) BEFORE publishing handle so rep.shouldClose can NEVER be lost on OOM!
+    CoreVec<std::pair<uint32_t, ExactScalar>> rejectAllocs{CoreAllocator<std::pair<uint32_t, ExactScalar>>{alloc}};
+    ExactScalar rejectRem;
+    allocateEdgesExact(*graph, graph->exitEdgesOf(nodeIdx, OGMR_EXIT_KIND_REST),
+                       pendingTokens.front().amount, rejectAllocs, rejectRem);
+    size_t rejectInfCount = 0;
+    size_t rejectFinCount = 0;
+    for (const auto& [ei, share] : rejectAllocs) {
+        if (!share.isPositive()) continue;
+        const auto& ce = graph->edges[ei];
+        if (std::isinf(ce.bandwidth) && ce.bandwidth > 0.0) ++rejectInfCount;
+        else ++rejectFinCount;
+    }
+
+    outChannels.reserve(outChannels.size() + 1u);
+    streamKeys.reserve(streamKeys.size() + 1u);
+    if (rejectInfCount > 0u) pendingTokens.reserve(pendingTokens.size() + rejectInfCount);
+    if (rejectFinCount > 0u) intBufs.reserve(intBufs.size() + rejectFinCount);
+    channelArena.reserve(1u + (rejectRem.isPositive() ? 1u : 0u));
+
+    auto inc = tokenWeightedLoci(pendingTokens.front(), 1.0, alloc);
+    AlignedLocusBuf openLoc = resolvePoolLocus(pendingTokens.front().locus, nullptr, 0.0, inc);
+
+    const uint32_t cid = nextChannelId;
+    const uint32_t stateIdx = static_cast<uint32_t>(outChannels.size());
+    const uint32_t fskIdx = pendingTokens.front().isContinuous
+                                ? pendingTokens.front().streamKeyIdx
+                                : internStreamKey(StreamKey{StreamKeyKind::OutFlow, cid, 0u, 0u});
+
+    OutChState provisional(alloc);
+    provisional.locus = openLoc; // noexcept COW copy
+    OgmrChannelImpl* handle = channelArena.allocate(
+        this, cid, ChannelRole::OutConcept, stateIdx, true);
+
+    // Commit provisional open state & consume head token atomically (noexcept) BEFORE dispatchOpen!
+    nextChannelId = cid + 1u;
+    RuntimeToken t = std::move(pendingTokens.front());
+    pendingTokens.erase(pendingTokens.begin());
+    const double avail0 = clampNonneg(std::min(t.remDt, tickDt));
+
+    provisional.channelId        = cid;
+    provisional.handle           = handle;
+    provisional.nodeIdx          = nodeIdx;
+    provisional.measureIdx       = m0;
+    provisional.conceptId        = cn.conceptId;
+    provisional.effB             = std::numeric_limits<double>::infinity();
+    provisional.q                = t.amount;
+    provisional.refScale         = t.refScale;
+    provisional.hasStreamKey     = t.isContinuous;
+    provisional.streamKeyIdx     = t.isContinuous ? t.streamKeyIdx : 0u;
+    provisional.flowStreamKeyIdx = fskIdx;
+    provisional.fedThisTick      = true;
+    provisional.steppedThisTick  = false;
+    provisional.closed           = false;
+    provisional.woken            = false;
+    provisional.availDt          = avail0;
+    provisional.zeroHops         = t.zeroHops;
+    outChannels.push_back(std::move(provisional)); // noexcept (reserved)
+
+    OpenReplyLocal rep = dispatchOpen(handle, OGMR_CHANNEL_DIRECTION_OUT, m0,
+                                      cn.conceptId, &cn.clampedParams, cn.topoB,
+                                      outChannels[stateIdx].locus);
+    outChannels[stateIdx].effB = rep.effB;
+    if (rep.hasNewLocus) {
+        outChannels[stateIdx].locus = std::move(rep.newLocus); // noexcept move
+    }
+
+    if (rep.shouldClose) {
+        // Immediate rejection on open: strictly noexcept commit (all REST targets & arena slots pre-reserved
+        // before dispatchOpen; any mergeLoci sink OOM is handled locally with max-weight fallback).
+        const AlignedLocusBuf loc1 = outChannels[stateIdx].locus;
+        outChannels[stateIdx].q.clear();
+        outChannels[stateIdx].hasStreamKey    = false;
+        outChannels[stateIdx].streamKeyIdx    = 0u;
+        outChannels[stateIdx].steppedThisTick = true;
+        outChannels[stateIdx].closed          = true;
+        outChannels[stateIdx].woken           = false;
+        outChannels[stateIdx].availDt         = 0.0;
+
+        routeAllocated(m0, loc1, false, fskIdx, avail0, rejectAllocs, t.zeroHops + 1u, t.refScale);
+        emitUnhandled(m0, avail0, rejectRem, loc1, std::nullopt);
+        ledger[m0].unhandled.add(rejectRem);
+        dispatchClose(handle, OGMR_CHANNEL_DIRECTION_OUT, m0, cn.conceptId,
+                      OGMR_CLOSE_REASON_BY_WORLD, &cn.clampedParams, loc1);
+    }
+}
+
+void OgmrRunImpl::settleOutChAt(uint32_t targetChId, double dTau, bool forceCloseIfEmpty,
+                                bool isWakeAtZero, double closeRemDt) {
+    size_t idx = outChannels.size();
+    for (size_t i = 0; i < outChannels.size(); ++i) {
+        if (outChannels[i].channelId == targetChId && !outChannels[i].closed) {
+            idx = i;
             break;
         }
-        const double w = i < full ? 1.0 : frac;
-        const double e = (payload * w) / wsum;
-        P3Result p3 = (i < full && fullP3) ? *fullP3 : resolveAspectsP3(node.modifiers, e * modShare, life);
-
-        OgmrCarrierLaunch launch{};
-        launch.locus = bytesOf(locus);
-        launch.index = static_cast<uint32_t>(i);
-        launch.count = node.count;
-        launch.scope = scView;
-        launch.modifiers = p3.resolved.empty() ? nullptr : p3.resolved.data();
-        launch.modifierCount = p3.resolved.size();
-        launch.source = source;
-
-        OgmrCarrierLaunchResult res = adapter->vtable.launchCarrier(ud, &launch);
-        if (!res.accepted) {
-            ledger.dissipate("unabsorbed", e);
-            continue;
-        }
-        CarrierRollback rollback{adapter, ud, res.handle};
-
-        const size_t cIdx = carrierPool.size();
-        carrierPool.emplace_back(&alloc);
-        auto& c = carrierPool.back();
-        c.id = nextInstance++;
-        c.instance = p.instance;
-        c.node = p.nodeIdx;
-        c.locus = locus;
-        c.endAt = t + node.duration;
-        c.alive = false;
-        c.burns = std::move(p3.burns);
-        c.hasHandle = false;
-        c.handle = res.handle;
-
-        const double kids = e * (1.0 - modShare);
-        for (const auto& ed : outEdges) {
-            const double ec = kids * ed.weight;
-            if (ed.event == OGMR_FLOW_EVENT_END) {
-                c.endEdges.push_back(HeldEdge{ed.to, ec, ec});
-            } else if (ed.event == OGMR_FLOW_EVENT_EXPIRE) {
-                c.expireEdges.push_back(HeldEdge{ed.to, ec, ec});
-            } else if (ed.event == OGMR_FLOW_EVENT_CONTACT) {
-                c.contactEdges.push_back(HeldEdge{ed.to, ec, ec * node.perContact});
-            }
-        }
-
-        activeCarriers.push_back(cIdx);
-        c.alive = true;
-        c.hasHandle = true;
-        rollback.armed = false;
-        aliveCarriers++;
-        stats.carriersSpawned++;
-
-        for (const auto& ed : outEdges) {
-            if (ed.event == OGMR_FLOW_EVENT_START) {
-                scheduleTarget(p.instance, ed.to, LocusSrc::fromCarrier(&alloc, cIdx), kids * ed.weight);
-            }
-        }
-
-        ledger.dissipate("unsupported", p3.unsupported);
-        ledger.dissipate("unused", p3.unused);
-        ledger.dissipate("sink", kids * (1.0 - edgeSum));
-
-        OgmrEvent ev{};
-        ev.runId = runId;
-        ev.time = t;
-        ev.type = OGMR_EVENT_CARRIER_SPAWN;
-        ev.instanceIndex = p.instance;
-        ev.nodeIndex = p.nodeIdx;
-        ev.processId = c.id;
-        ev.locus = bytesOf(c.locus);
-        ev.flux = e;
-        ev.fromInstance = -1;
-        ev.fromPort = -1;
-        emitEvent(ud, ev);
     }
-    if (aliveCarriers > stats.maxCarriersAlive) stats.maxCarriersAlive = aliveCarriers;
-}
+    if (idx == outChannels.size()) return;
 
-void OgmrRunImpl::fireContact(size_t carrierIdx, const LocusBlob& contactLocus) {
-    auto& c = carrierPool[carrierIdx];
-    for (auto& h : c.contactEdges) {
-        const double e = std::min(h.flux, h.per);
-        h.flux -= e;
-        scheduleTarget(c.instance, h.to, LocusSrc::fromBlob(contactLocus), e);
-    }
-}
+    const uint32_t v            = outChannels[idx].nodeIdx;
+    const uint32_t m0           = outChannels[idx].measureIdx;
+    const OgmrConceptId cId     = outChannels[idx].conceptId;
+    const uint32_t cid          = outChannels[idx].channelId;
+    OgmrChannelImpl* handle     = outChannels[idx].handle;
+    const ExactScalar Q         = outChannels[idx].q;
+    const double chEffB         = outChannels[idx].effB;
+    const bool hasStreamKey     = outChannels[idx].hasStreamKey;
+    const uint32_t skIdx        = outChannels[idx].flowStreamKeyIdx;
+    const bool fedThisTick      = outChannels[idx].fedThisTick;
+    const ExactScalar chRefScale = outChannels[idx].refScale;
+    const uint32_t chZeroHops   = outChannels[idx].zeroHops;
+    const AlignedLocusBuf chLoc = outChannels[idx].locus;
+    const auto& paramsVec       = graph->nodes[v].clampedParams;
 
-void OgmrRunImpl::releaseCarrierHandle(void* ud, CarrierInst& c) {
-    if (!c.hasHandle) return;
-    if (adapter->vtable.releaseCarrier) adapter->vtable.releaseCarrier(ud, c.handle);
-    c.hasHandle = false;
-}
+    const double dt = clampNonneg(dTau);
+    const bool effBIsInf = std::isinf(chEffB) && chEffB > 0.0;
+    const double effBStep = isWakeAtZero ? 0.0 : chEffB;
 
-void OgmrRunImpl::endCarrier(void* ud, size_t carrierIdx, const char* why, const LocusBlob& finalLocus) {
-    auto& c = carrierPool[carrierIdx];
-    c.alive = false;
-    aliveCarriers--;
-    c.endLocus = finalLocus;
-    c.hasEndLocus = true;
-    const bool isExpire = (std::string_view(why) == "expire");
-    for (const auto& h : c.endEdges) scheduleTarget(c.instance, h.to, LocusSrc::fromBlob(finalLocus), h.flux);
-    for (const auto& h : c.expireEdges) {
-        if (isExpire) scheduleTarget(c.instance, h.to, LocusSrc::fromBlob(finalLocus), h.flux);
-        else ledger.dissipate("expire-missed", h.flux);
-    }
-    for (const auto& h : c.contactEdges) ledger.dissipate("contact-unused", h.flux);
-    dissipateBurns(c.burns, "unused");
-    c.endEdges.clear();
-    c.expireEdges.clear();
-    c.contactEdges.clear();
-    c.burns.clear();
-    releaseCarrierHandle(ud, c);
-
-    OgmrEvent ev{};
-    ev.runId = runId;
-    ev.time = t;
-    ev.type = OGMR_EVENT_CARRIER_END;
-    ev.instanceIndex = c.instance;
-    ev.nodeIndex = c.node;
-    ev.processId = c.id;
-    ev.locus = bytesOf(finalLocus);
-    ev.fromInstance = -1;
-    ev.fromPort = -1;
-    ev.detail = fromSv(why);
-    emitEvent(ud, ev);
-}
-
-void OgmrRunImpl::updateCarriers(void* ud, double dt) {
-    const size_t n = activeCarriers.size();
-    for (size_t i = 0; i < n; ++i) {
-        const size_t cIdx = activeCarriers[i];
-        if (!carrierPool[cIdx].alive) continue;
-        trackCarrierInst(ud, cIdx);
-        if (carrierPool[cIdx].alive) stepBurns(carrierPool[cIdx].burns, dt);
-    }
-    size_t w = 0;
-    for (size_t i = 0; i < activeCarriers.size(); ++i) {
-        if (carrierPool[activeCarriers[i]].alive) activeCarriers[w++] = activeCarriers[i];
-    }
-    activeCarriers.resize(w);
-}
-
-void OgmrRunImpl::trackCarrierInst(void* ud, size_t carrierIdx) {
-    auto& c = carrierPool[carrierIdx];
-    carrierSink_.reset();
-    const OgmrBool ok = adapter->vtable.trackCarrier(ud, c.handle, &carrierSink_);
-    if (carrierSink_.oom) throw std::bad_alloc();
-    if (!ok) {
-        endCarrier(ud, carrierIdx, "contact", c.locus);
-        return;
-    }
-    if (carrierSink_.hasLocus) c.locus = carrierSink_.locus;
-
-    const bool hasContacts = !carrierSink_.contacts.empty();
-    const bool stopped = carrierSink_.stopped;
-    for (const auto& hit : carrierSink_.contacts) {
-        fireContact(carrierIdx, hit.locus);
-        if (adapter->vtable.onEvent) {
-            OgmrEvent ev{};
-            ev.runId = runId;
-            ev.time = t;
-            ev.type = OGMR_EVENT_CARRIER_CONTACT;
-            ev.instanceIndex = c.instance;
-            ev.nodeIndex = c.node;
-            ev.processId = c.id;
-            ev.locus = bytesOf(hit.locus);
-            ev.fromInstance = -1;
-            ev.fromPort = -1;
-            std::string_view det = hit.detail.empty() ? std::string_view("contact") : std::string_view(hit.detail);
-            ev.detail = fromSv(det);
-            emitEvent(ud, ev);
-        }
-    }
-
-    if (stopped) {
-        if (hasContacts) {
-            LocusBlob lastContactLocus = carrierSink_.contacts.back().locus;
-            drain(ud);
-            carrierPool[carrierIdx].locus = lastContactLocus;
-            endCarrier(ud, carrierIdx, "contact", lastContactLocus);
+    double dtActual = 0.0;
+    bool earlyDeplete = false;
+    if (isWakeAtZero) {
+        dtActual = 0.0;
+    } else if (effBIsInf) {
+        dtActual = dt;
+    } else if (chEffB > 0.0 && (!hasStreamKey || !fedThisTick) && dt > 0.0) {
+        const ScaledPos capS = ScaledPos::mul(ScaledPos::fromDouble(chEffB), ScaledPos::fromDouble(dt));
+        const ExactScalar capE = ExactScalar::fromScaledPos(capS);
+        if (capS.isInf || !capE.isFinite() || Q.cmp(capE) < 0) {
+            const ScaledPos dtS = ScaledPos::divPos(Q.toScaledPos(), ScaledPos::fromDouble(chEffB));
+            dtActual = dtS.fitsFiniteDouble() ? clampFinite(dtS.toDouble(), 0.0, dt) : dt;
+            earlyDeplete = true;
         } else {
-            endCarrier(ud, carrierIdx, "contact", carrierPool[carrierIdx].locus);
+            dtActual = dt;
         }
-        return;
+    } else {
+        dtActual = dt;
     }
-    if (t >= carrierPool[carrierIdx].endAt - kTimeEps) {
-        endCarrier(ud, carrierIdx, "expire", carrierPool[carrierIdx].locus);
+
+    const auto& flowEdgeIds  = graph->exitEdgesOf(v, OGMR_EXIT_KIND_FLOW);
+    const auto& matchEdgeIds = graph->exitEdgesOf(v, OGMR_EXIT_KIND_MATCH);
+    const auto& restEdgeIds  = graph->exitEdgesOf(v, OGMR_EXIT_KIND_REST);
+
+    const ExactScalar dq = isWakeAtZero
+                               ? ExactScalar{}
+                               : (earlyDeplete ? Q : sliceQtyExact(Q, dtActual, effBStep));
+
+    // Exact FLOW pre-split: sum(flowAllocs) + budget == dq to 0 ULP.
+    // Floor budgetD <= budgetExact (and finite) so returning info.budget never triggers spurious CONSUMED_CLAMPED.
+    CoreVec<std::pair<uint32_t, ExactScalar>> flowAllocs{
+        CoreAllocator<std::pair<uint32_t, ExactScalar>>{alloc}};
+    ExactScalar budgetExact;
+    allocateEdgesExact(*graph, flowEdgeIds, dq, flowAllocs, budgetExact);
+    double budgetD = budgetExact.toDouble();
+    if (!std::isfinite(budgetD)) {
+        budgetD = std::numeric_limits<double>::max();
     }
-}
-
-// ---- gate -----------------------------------------------------------------------------------
-
-void OgmrRunImpl::startGate(void* ud, const Pending& p, const FlowNodeData& node) {
-    const bool isCont = node.duration > kInstant;
-    if (isCont && processCount() >= adapter->limits.maxProcesses) {
-        stats.limitHits++;
-        ledger.dissipate("limit:processes", p.flux);
-        return;
+    if (budgetExact.cmp(budgetD) < 0 && budgetD > 0.0) {
+        budgetD = std::nextafter(budgetD, 0.0);
     }
-    const double life = std::max(node.duration, kInstant);
-    auto [eBody, asp] = splitAspectsP3(node.aspects, p.flux, life);
 
-    const SenseRoute* sense = nullptr;
-    if (node.trigger == OGMR_GATE_TRIGGER_SENSE && node.sensorId != OGMR_CONCEPT_ID_INVALID) {
-        const auto& opt = adapter->senseRoute(node.sensorId);
-        if (opt) sense = &*opt;
+    // Pre-reserve ALL FLOW + REST targets, keys, and scratch containers BEFORE dispatchStep, and wire
+    // StepMatchPrealloc into ActiveStepFrame so each accepted ogmrStepAddMatch pre-reserves its MATCH
+    // slot resources while still inside stepChannel (returning OGMR_STATUS_OUT_OF_MEMORY cleanly on OOM).
+    // Once dispatchStep returns, Core's settlement & commit executes strictly noexcept without throwing
+    // (any user mergeLoci ogmrLocusSinkWrite OOM is caught locally with max-weight fallback), so
+    // consumed/shouldClose/newLocus/matches can NEVER be lost on OOM!
+    size_t flowInf = 0, flowFin = 0;
+    for (const auto& [ei, share] : flowAllocs) {
+        if (!share.isPositive()) continue;
+        const auto& ce = graph->edges[ei];
+        if (std::isinf(ce.bandwidth) && ce.bandwidth > 0.0) ++flowInf;
+        else ++flowFin;
     }
-    auto scope = adapter->resolveScope(node.scope);
-
-    GateInst g(&alloc);
-    g.id = nextInstance++;
-    g.instance = p.instance;
-    g.nodeIdx = p.nodeIdx;
-    g.node = &node;
-    g.scope = std::move(scope);
-    g.aspects = std::move(asp.resolved);
-    g.burns = std::move(asp.burns);
-    g.src = p.src;
-    g.e0 = eBody;
-    g.remaining = eBody;
-    g.born = t;
-    g.endAt = t + node.duration;
-    g.ready = 1.0;
-    g.lastT = t;
-    g.sense = sense;
-
-    if (!isCont) {
-        const LocusBlob& locus = locusOf(g.src);
-        const double s = triggerStrength(ud, g, locus);
-        const double spent = std::min(1.0, std::max(0.0, s));
-        if (s * spent > kTimeEps) fireGate(ud, g, locus, s * spent);
-        ledger.dissipate("react-expired", g.remaining);
-        flushBurns(g.burns);
-        return;
+    size_t restInf = 0, restFin = 0;
+    for (uint32_t ei : restEdgeIds) {
+        const auto& ce = graph->edges[ei];
+        if (std::isinf(ce.bandwidth) && ce.bandwidth > 0.0) ++restInf;
+        else ++restFin;
     }
-    gates.push_back(std::move(g));
-}
-
-double OgmrRunImpl::triggerStrength(void* ud, const GateInst& g, const LocusBlob& locus) {
-    if (g.node->trigger == OGMR_GATE_TRIGGER_PERIODIC) return 1.0;
-    if (!g.sense) return 0.0;
-    double raw = 0.0;
-    const double elapsed = t - g.born;
-    OgmrScopeUse scView = g.scope ? g.scope->toView() : OGMR_SCOPE_USE_INIT;
-    for (const auto& term : g.sense->terms) {
-        OgmrSenseQuery q{};
-        q.conceptId = term.targetId;
-        q.locus = bytesOf(locus);
-        q.scope = scView;
-        q.aspects = g.aspects.empty() ? nullptr : g.aspects.data();
-        q.aspectCount = g.aspects.size();
-        q.elapsed = elapsed;
-        q.source = source;
-        double v = adapter->vtable.sense(ud, &q);
-        raw += finiteOr(v, 0.0) * term.factor;
+    size_t matchInf = 0, matchFin = 0;
+    for (uint32_t ei : matchEdgeIds) {
+        const auto& ce = graph->edges[ei];
+        if (std::isinf(ce.bandwidth) && ce.bandwidth > 0.0) ++matchInf;
+        else ++matchFin;
     }
-    return senseStrength(raw, g.node->threshold, g.node->polarity);
-}
 
-void OgmrRunImpl::updateGates(void* ud, double dt) {
-    size_t w = 0;
-    for (size_t i = 0; i < gates.size(); ++i) {
-        auto& g = gates[i];
-        const bool dead = hostDead(g.src);
-        if (dead || g.remaining < eps) {
-            const char* why = dead ? "host-ended" : "react-expired";
-            ledger.dissipate(why, g.remaining);
-            dissipateBurns(g.burns, why);
-            continue;
-        }
-        stepBurns(g.burns, dt);
-        const double now = std::min(t, g.endAt);
-        const double avail = g.ready + std::max(0.0, now - g.lastT) / std::max(g.node->cooldown, kZeroEps);
-        g.lastT = now;
-        g.ready = std::min(1.0, avail);
-        const bool finalTick = t >= g.endAt - kTimeEps;
-        if (avail >= 1.0 - kTimeEps || finalTick) {
-            const LocusBlob& locus = locusOf(g.src);
-            const double s = triggerStrength(ud, g, locus);
-            const double spent = std::min(1.0, std::max(0.0, avail - (1.0 - s)));
-            if (s * spent > kTimeEps) {
-                g.ready = clampVal(avail - spent, 0.0, 1.0);
-                fireGate(ud, g, locus, s * spent);
-            }
-        }
-        if (finalTick) {
-            ledger.dissipate("react-expired", g.remaining);
-            flushBurns(g.burns);
+    const uint32_t restPKeyIdx = internUnhandledKey(
+        UnhandledKey{UnhandledKeyKind::RestSpill, v, 0u, 0u, skIdx});
+
+    CoreVec<ExactScalar> muMatches{CoreAllocator<ExactScalar>{alloc}};
+    CoreVec<StepMatchPrealloc::StagedSlot> stagedMatches{CoreAllocator<StepMatchPrealloc::StagedSlot>{alloc}};
+    CoreVec<std::pair<uint32_t, ExactScalar>> restAllocs{
+        CoreAllocator<std::pair<uint32_t, ExactScalar>>{alloc}};
+    CoreVec<RuntimeToken> allMatchToks{CoreAllocator<RuntimeToken>{alloc}};
+    CoreVec<RuntimeToken> slotToks{CoreAllocator<RuntimeToken>{alloc}};
+
+    restAllocs.reserve(restEdgeIds.size());
+    slotToks.reserve(matchEdgeIds.size());
+    const size_t basePending = pendingTokens.size() + flowInf + restInf;
+    const size_t baseIntBufs = intBufs.size() + flowFin + restFin;
+    const size_t baseUnhChs  = unhandledChs.size() + 1u;
+    const size_t baseArena   = 1u;
+    if (flowInf + restInf > 0u) pendingTokens.reserve(basePending);
+    if (flowFin + restFin > 0u) intBufs.reserve(baseIntBufs);
+    unhandledChs.reserve(baseUnhChs);
+    channelArena.reserve(baseArena);
+
+    StepMatchPrealloc matchPre{};
+    matchPre.run            = this;
+    matchPre.nodeIdx        = v;
+    matchPre.channelId      = cid;
+    matchPre.skIdx          = skIdx;
+    matchPre.matchEdgeCount = matchEdgeIds.size();
+    matchPre.matchInfEdges  = matchInf;
+    matchPre.matchFinEdges  = matchFin;
+    matchPre.basePending    = basePending;
+    matchPre.baseIntBufs    = baseIntBufs;
+    matchPre.baseUnhChs     = baseUnhChs;
+    matchPre.baseArenaSlots = baseArena;
+    matchPre.muMatches      = &muMatches;
+    matchPre.stagedMatches  = &stagedMatches;
+    matchPre.allMatchToks   = &allMatchToks;
+
+    const bool didStep = isWakeAtZero || dq.isPositive();
+    StepReplyLocal stepRep(alloc);
+    ExactScalar consumedExact;
+    bool matchSumAtLeastOne = false;
+    ExactScalar rawGainSum;
+
+    if (didStep) {
+        stepRep = dispatchStep(handle, OGMR_CHANNEL_DIRECTION_OUT, m0, cId,
+                               &paramsVec, dtActual, budgetD, chLoc, &matchPre);
+        // Clamp consumed strictly against published budgetD (so consumedExact == diagnostic.clamped always!)
+        if (!std::isfinite(stepRep.amount) || stepRep.amount < 0.0) {
+            consumedExact.clear();
+            emitDiagnostic(OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED, handle, stepRep.amount, 0.0);
+        } else if (stepRep.amount > budgetD) {
+            consumedExact = ExactScalar(budgetD);
+            emitDiagnostic(OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED, handle, stepRep.amount, budgetD);
         } else {
-            if (w != i) gates[w] = std::move(g);
-            ++w;
-        }
-    }
-    gates.erase(gates.begin() + static_cast<ptrdiff_t>(w), gates.end());
-}
-
-void OgmrRunImpl::fireGate(void* ud, GateInst& g, const LocusBlob& locus, double amount) {
-    const double e = std::min(g.remaining, amount * g.node->perFire * g.e0);
-    g.remaining -= e;
-    stats.fires++;
-
-    LocusBlob evolved(&alloc);
-    bool hasEvolved = false;
-    if (!g.aspects.empty() && adapter->vtable.evolveLocus) {
-        OgmrLocusSinkImpl sink{&evolved, false, false};
-        OgmrLocusEvolveQuery q{};
-        q.locus = bytesOf(locus);
-        q.aspects = g.aspects.data();
-        q.aspectCount = g.aspects.size();
-        q.elapsed = std::max(0.0, t - g.born);
-        const OgmrBool ok = adapter->vtable.evolveLocus(ud, &q, &sink);
-        if (sink.oom) throw std::bad_alloc();
-        hasEvolved = (ok && sink.written);
-    }
-    const LocusBlob& firedLocus = hasEvolved ? evolved : locus;
-
-    const auto& edges = edgesOf(g.instance, g.nodeIdx);
-    double shares = 0.0;
-    for (const auto& ed : edges) {
-        shares += ed.weight;
-        scheduleTarget(g.instance, ed.to, LocusSrc::fromBlob(firedLocus), e * ed.weight);
-    }
-    ledger.dissipate("sink", e * (1.0 - shares));
-
-    if (adapter->vtable.onEvent) {
-        char detailBuf[32];
-        OgmrStringView detailView = OGMR_STRING_VIEW_INIT;
-        if (amount < 1.0 - kTimeEps) {
-            double rounded = std::round(amount * 10000.0) / 10000.0;
-            int n = std::snprintf(detailBuf, sizeof(detailBuf), "partial %.4g", rounded);
-            if (n > 0) detailView = OgmrStringView{detailBuf, static_cast<size_t>(n)};
+            consumedExact = ExactScalar(stepRep.amount);
         }
 
-        OgmrEvent ev{};
-        ev.runId = runId;
-        ev.time = t;
-        ev.type = OGMR_EVENT_FIRE;
-        ev.instanceIndex = g.instance;
-        ev.nodeIndex = g.nodeIdx;
-        ev.processId = g.id;
-        ev.locus = bytesOf(firedLocus);
-        ev.flux = e;
-        ev.fromInstance = -1;
-        ev.fromPort = -1;
-        ev.detail = detailView;
-        emitEvent(ud, ev);
-    }
-}
-
-// ---- port & Magic joins ---------------------------------------------------------------------
-
-void OgmrRunImpl::relayPort(void* ud, const Pending& p, const FlowNodeData& node) {
-    const std::string key = std::to_string(p.instance) + ":" + std::to_string(node.port);
-    double used = 0.0;
-    auto it = outLinks.find({p.instance, node.port});
-    if (it != outLinks.end()) {
-        for (const auto& [to, weight] : it->second) {
-            used += weight;
-            arrive(ud, to, key, p.instance, node.port, p.src, p.flux * weight);
+        // Exact Kulisch MATCH gain summation (never divides by maxGain in double, so [DBL_MAX, 1e-20]
+        // never underflows 1e-20 / DBL_MAX to 0.0 and never overflows even for DBL_MAX + DBL_MAX!)
+        for (const auto& m : stepRep.matches) {
+            const double g = clampNonneg(m.gain);
+            if (g > 0.0) rawGainSum.add(g);
+        }
+        const int gainCmp = rawGainSum.cmp(1.0);
+        if (gainCmp > 0) {
+            matchSumAtLeastOne = true;
+            const double repSum = rawGainSum.toDouble();
+            emitDiagnostic(OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED, handle,
+                           std::isfinite(repSum) ? repSum : std::numeric_limits<double>::infinity(),
+                           1.0);
+        } else if (gainCmp == 0) {
+            matchSumAtLeastOne = true;
         }
     }
-    ledger.dissipate("relay-sink", p.flux * (1.0 - used));
-}
 
-void OgmrRunImpl::arrive(void* ud, int j, const std::string& key, int fromInst, int fromPort, const LocusSrc& src, double flux) {
-    const auto& m = *activeMagic;
-    if (j < 0 || static_cast<size_t>(j) >= m.instances.size() || defOf(j).spell.nodes.empty()) {
-        ledger.dissipate("empty-spell", flux);
-        return;
-    }
-    const LocusBlob& locus = locusOf(src);
-    OgmrEvent ev{};
-    ev.runId = runId;
-    ev.time = t;
-    ev.type = OGMR_EVENT_ARRIVE;
-    ev.instanceIndex = j;
-    ev.nodeIndex = -1;
-    ev.locus = bytesOf(locus);
-    ev.flux = flux;
-    ev.fromInstance = fromInst;
-    ev.fromPort = fromPort;
-    emitEvent(ud, ev);
+    // === STRICTLY NOEXCEPT SETTLEMENT & COMMIT (CANNOT THROW OR LOSE CALLBACK DECISIONS!) ===
+    const AlignedLocusBuf finalLoc = stepRep.hasNewLocus ? stepRep.newLocus : chLoc;
+    const bool isWorldClose = didStep ? stepRep.shouldClose : false;
+    ExactScalar q_after = Q;
+    q_after.sub(dq);
+    q_after.clampNonneg();
 
-    if (m.instances[static_cast<size_t>(j)].join == OGMR_JOIN_EACH) {
-        enterInstance(ud, j, src, flux);
-        return;
+    const bool hasUpstreamDeferred = !pendingTokens.empty() || hasReadyLifNode();
+    const bool isDepletedClose =
+        (!isWakeAtZero) && q_after.isZero() &&
+        (forceCloseIfEmpty || !hasStreamKey || (!fedThisTick && dt > 0.0 && !hasUpstreamDeferred));
+    const bool closing = isWorldClose || isDepletedClose;
+
+    // Unified 3-exit boundary operator (`channelStep`) in ExactScalar
+    ExactScalar r_slice = budgetExact;
+    r_slice.sub(consumedExact);
+    r_slice.clampNonneg();
+
+    ExactScalar pool = r_slice;
+    if (closing) pool.add(q_after);
+    const ExactScalar q_next = closing ? ExactScalar{} : q_after;
+
+    // Direct per-match ScaledPos share computation + largest-share residual absorption:
+    //  - zero-gain matches ALWAYS receive 0,
+    //  - tiny representable shares (e.g. [DBL_MAX, 1e-20] with pool=DBL_MAX in either order, or
+    //    sub-Markovian [1 - 2^-53, 2^-54]) are NEVER erased by double underflow or prefix saturation,
+    //  - sum(muMatches) + muRest == pool holds to 0 bits in Kulisch ExactScalar.
+    ExactScalar muRest;
+    size_t maxGainIdx = stepRep.matches.size();
+    double maxGainVal = 0.0;
+    for (size_t i = 0; i < stepRep.matches.size(); ++i) {
+        const double g = clampNonneg(stepRep.matches[i].gain);
+        if (g > 0.0 && (maxGainIdx == stepRep.matches.size() || g > maxGainVal)) {
+            maxGainVal = g;
+            maxGainIdx = i;
+        }
     }
 
-    auto jit = joins.find(j);
-    if (jit != joins.end() && !fadeJoin(ud, j, jit->second)) {
-        jit = joins.end();
-    }
-    if (jit == joins.end()) {
-        JoinState js(&alloc);
-        js.firstAt = t;
-        js.lastLocus = locus;
-        jit = joins.emplace(j, std::move(js)).first;
-    }
-    auto& js = jit->second;
-    js.arrivals.insert(key);
-    JoinEntry je(&alloc);
-    je.locus = locus;
-    je.weight = flux;
-    js.entries.push_back(std::move(je));
-    js.lastLocus = locus;
-    js.raw += flux;
-    ledger.dissipate("join-late", flux * (1.0 - js.scale));
+    if (maxGainIdx == stepRep.matches.size() || !pool.isPositive()) {
+        for (size_t i = 0; i < stepRep.matches.size(); ++i) {
+            muMatches.emplace_back();
+        }
+        muRest = pool;
+    } else {
+        const ScaledPos poolS = pool.toScaledPos();
+        const ScaledPos denomS = rawGainSum.toScaledPos();
+        const bool exactUnitSum = (rawGainSum.cmp(1.0) == 0);
 
-    auto incIt = incoming.find(j);
-    const size_t required = (incIt != incoming.end()) ? incIt->second.size() : 0;
-    if (js.arrivals.size() >= required) {
-        const double E = js.raw * js.scale;
-        LocusBlob mergedBuf(&alloc);
-        bool hasMerged = false;
-        if (adapter->vtable.mergeLoci) {
-            std::vector<OgmrLocusMergeEntry> viewEntries;
-            viewEntries.reserve(js.entries.size());
-            for (const auto& entry : js.entries) {
-                viewEntries.push_back(OgmrLocusMergeEntry{bytesOf(entry.locus), entry.weight});
+        ExactScalar totalMatch;
+        for (size_t i = 0; i < stepRep.matches.size(); ++i) {
+            const double g = clampNonneg(stepRep.matches[i].gain);
+            if (!(g > 0.0)) {
+                muMatches.emplace_back();
+                continue;
             }
-            OgmrLocusSinkImpl sink{&mergedBuf, false, false};
-            const OgmrBool ok = adapter->vtable.mergeLoci(ud, viewEntries.data(), viewEntries.size(), &sink);
-            if (sink.oom) throw std::bad_alloc();
-            hasMerged = (ok && sink.written);
+            const ScaledPos gS = ScaledPos::fromDouble(g);
+            const ScaledPos fracS = (matchSumAtLeastOne && !exactUnitSum)
+                                        ? ScaledPos::divPos(gS, denomS)
+                                        : gS;
+            ExactScalar share = ExactScalar::fromScaledPos(ScaledPos::mul(poolS, fracS));
+            if (!share.isFinite() || share.cmp(pool) > 0) share = pool;
+            muMatches.push_back(share);
+            totalMatch.add(share);
         }
-        const LocusBlob& merged = hasMerged ? mergedBuf : locus;
-        joins.erase(j);
 
-        OgmrEvent jev{};
-        jev.runId = runId;
-        jev.time = t;
-        jev.type = OGMR_EVENT_JOIN;
-        jev.instanceIndex = j;
-        jev.nodeIndex = -1;
-        jev.locus = bytesOf(merged);
-        jev.flux = E;
-        jev.fromInstance = -1;
-        jev.fromPort = -1;
-        emitEvent(ud, jev);
+        size_t bestIdx = maxGainIdx;
+        for (size_t i = 0; i < muMatches.size(); ++i) {
+            if (muMatches[i].cmp(muMatches[bestIdx]) > 0) {
+                bestIdx = i;
+            }
+        }
 
-        enterInstance(ud, j, LocusSrc::fromBlob(merged), E);
+        if (totalMatch.cmp(pool) > 0) {
+            ExactScalar excess = totalMatch;
+            excess.sub(pool);
+            excess.clampNonneg();
+            auto trimAt = [&](size_t j) noexcept {
+                if (!excess.isPositive()) return;
+                ExactScalar& s = muMatches[j];
+                if (!s.isPositive()) return;
+                ExactScalar cut = (s.cmp(excess) >= 0) ? excess : s;
+                s.sub(cut);
+                s.clampNonneg();
+                excess.sub(cut);
+                excess.clampNonneg();
+                totalMatch.sub(cut);
+                totalMatch.clampNonneg();
+            };
+            trimAt(bestIdx);
+            for (size_t i = 0; i < muMatches.size() && excess.isPositive(); ++i) {
+                if (i != bestIdx) trimAt(i);
+            }
+        }
+
+        if (matchSumAtLeastOne) {
+            if (totalMatch.cmp(pool) < 0) {
+                ExactScalar deficit = pool;
+                deficit.sub(totalMatch);
+                deficit.clampNonneg();
+                muMatches[bestIdx].add(deficit);
+            }
+            muRest.clear();
+        } else {
+            muRest = pool;
+            muRest.sub(totalMatch);
+            muRest.clampNonneg();
+        }
+    }
+
+    const double dtStream = dtActual;
+    double dtClose = 0.0;
+    if (isWakeAtZero) {
+        dtClose = clampNonneg(closeRemDt);
+    } else if (effBIsInf) {
+        dtClose = dt;
+    } else {
+        dtClose = clampNonneg(dt - dtActual);
+    }
+    const double exitRemDt = closing ? dtClose : dtStream;
+
+    const bool isFiniteDelay = (!std::isinf(effBStep)) && (effBStep > 0.0) && (dtActual > 0.0);
+    const uint32_t exitZeroHops = isFiniteDelay ? 0u : (chZeroHops + 1u);
+    const ExactScalar outRef = isFiniteDelay ? dq : (chRefScale.cmp(Q) >= 0 ? chRefScale : Q);
+
+    const bool flowCont = hasStreamKey || (!effBIsInf && chEffB > 0.0);
+    const bool matchCont = (!closing) || (q_after.isZero() && hasStreamKey);
+    const bool restCont = (!closing) || (q_after.isZero() && hasStreamKey);
+
+    for (uint32_t slot = 0; slot < static_cast<uint32_t>(stepRep.matches.size()); ++slot) {
+        auto& sm = stagedMatches[slot];
+        sm.hitLocus = stepRep.matches[slot].hitLocus; // noexcept COW copy
+        allocateEdgesExact(*graph, matchEdgeIds, muMatches[slot], sm.allocs, sm.rem); // noexcept (pre-reserved)
+    }
+
+    ExactScalar restRem;
+    allocateEdgesExact(*graph, restEdgeIds, muRest, restAllocs, restRem); // noexcept (pre-reserved)
+    const std::optional<uint32_t> restPKey =
+        (restRem.isPositive() && restCont) ? std::optional<uint32_t>(restPKeyIdx) : std::nullopt;
+
+    outChannels[idx].q = q_next;
+    outChannels[idx].locus = finalLoc;
+    outChannels[idx].closed = closing;
+    outChannels[idx].steppedThisTick =
+        outChannels[idx].steppedThisTick || (!isWakeAtZero && !effBIsInf);
+    outChannels[idx].woken = false;
+
+    const OgmrCloseReason closeReason = isWorldClose
+                                            ? OGMR_CLOSE_REASON_BY_WORLD
+                                            : OGMR_CLOSE_REASON_DEPLETED;
+
+    // 1. FLOW exit (static pre-split on dq)
+    routeAllocated(m0, finalLoc, flowCont, skIdx, dtStream, flowAllocs, chZeroHops + 1u, outRef);
+
+    // 2. MATCH exit (isolated StreamKey::MatchSlot per contact)
+    for (const auto& sm : stagedMatches) {
+        slotToks.clear();
+        for (const auto& [ei, share] : sm.allocs) {
+            if (!share.isPositive()) continue;
+            const auto& ce = graph->edges[ei];
+            if (std::isinf(ce.bandwidth) && ce.bandwidth > 0.0) {
+                RuntimeToken tok(alloc);
+                tok.targetNode   = ce.toNode;
+                tok.measureIdx   = m0;
+                tok.amount       = share;
+                tok.refScale     = outRef;
+                tok.locus        = sm.hitLocus;
+                tok.isContinuous = matchCont;
+                tok.streamKeyIdx = sm.slotSkIdx;
+                tok.remDt        = exitRemDt;
+                tok.zeroHops     = exitZeroHops;
+                slotToks.insert(slotToks.begin(), std::move(tok));
+            } else {
+                bool found = false;
+                for (auto& ib : intBufs) {
+                    if (ib.edgeId == ce.edgeId && ib.measureIdx == m0) {
+                        AlignedLocusBuf nextLoc = ib.q.isPositive()
+                            ? mergeTwoLoci(ib.locus, clampFiniteWeight(ib.q), sm.hitLocus, clampFiniteWeight(share))
+                            : sm.hitLocus;
+                        ib.locus = std::move(nextLoc);
+                        ib.q.add(share);
+                        const double rdt = clampNonneg(exitRemDt);
+                        if (rdt > ib.availDt) ib.availDt = rdt;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    IntBufState ib(alloc);
+                    ib.edgeId     = ce.edgeId;
+                    ib.targetNode = ce.toNode;
+                    ib.measureIdx = m0;
+                    ib.bandwidth  = clampNonneg(ce.bandwidth);
+                    ib.q          = share;
+                    ib.locus      = sm.hitLocus;
+                    ib.availDt    = clampNonneg(exitRemDt);
+                    intBufs.push_back(std::move(ib));
+                }
+            }
+        }
+        for (auto& tk : slotToks) {
+            allMatchToks.push_back(std::move(tk));
+        }
+    }
+    if (!allMatchToks.empty()) {
+        pendingTokens.insert(pendingTokens.begin(),
+                             std::make_move_iterator(allMatchToks.begin()),
+                             std::make_move_iterator(allMatchToks.end()));
+    }
+
+    // 3. REST exit (residual complement)
+    routeAllocated(m0, finalLoc, restCont, skIdx, exitRemDt, restAllocs, exitZeroHops, outRef);
+
+    // 4. Emit unhandled deficits (MATCH spills first, then REST spill)
+    ExactScalar unhTotal = restRem;
+    for (const auto& sm : stagedMatches) {
+        unhTotal.add(sm.rem);
+        const std::optional<uint32_t> matchPKey =
+            (sm.rem.isPositive() && matchCont) ? std::optional<uint32_t>(sm.pKeyIdx) : std::nullopt;
+        emitUnhandled(m0, exitRemDt, sm.rem, sm.hitLocus, matchPKey);
+    }
+    emitUnhandled(m0, exitRemDt, restRem, finalLoc, restPKey);
+
+    ledger[m0].absorbed.add(consumedExact);
+    ledger[m0].unhandled.add(unhTotal);
+
+    // 5. Close callback if closing
+    if (closing) {
+        dispatchClose(handle, OGMR_CHANNEL_DIRECTION_OUT, m0, cId, closeReason, &paramsVec, finalLoc);
     }
 }
 
-bool OgmrRunImpl::fadeJoin(void* ud, int j, JoinState& js) {
-    const double win = (j >= 0 && static_cast<size_t>(j) < activeMagic->instances.size())
-        ? activeMagic->instances[static_cast<size_t>(j)].window
-        : 0.0;
-    const double s = joinFactor(t - js.firstAt, win);
-    if (s < js.scale) {
-        ledger.dissipate("join-late", js.raw * (js.scale - s));
-        js.scale = s;
-    }
-    if (js.scale > kZeroEps) return true;
-    ledger.dissipate("join-timeout", js.raw * js.scale);
-    js.scale = 0.0;
-    LocusBlob last = std::move(js.lastLocus);
-    double raw = js.raw;
-    joins.erase(j);
+/* ========================================================================= */
+/* Cascade, Decay, Stage-2 Wave, Drain & Termination                         */
+/* ========================================================================= */
 
-    OgmrEvent ev{};
-    ev.runId = runId;
-    ev.time = t;
-    ev.type = OGMR_EVENT_JOIN_TIMEOUT;
-    ev.instanceIndex = j;
-    ev.nodeIndex = -1;
-    ev.locus = bytesOf(last);
-    ev.flux = raw;
-    ev.fromInstance = -1;
-    ev.fromPort = -1;
-    emitEvent(ud, ev);
+bool OgmrRunImpl::hasReadyLifNode() const noexcept {
+    for (uint32_t v = 0; v < graph->nCV; ++v) {
+        const auto& cn = graph->nodes[v];
+        if (cn.kind == CoreNodeKind::Lif && cn.threshold > 0.0 && nodeAcc[v].cmp(cn.threshold) >= 0) {
+            return true;
+        }
+    }
     return false;
 }
 
-void OgmrRunImpl::joinTimeouts(void* ud) {
-    std::vector<int> keys;
-    keys.reserve(joins.size());
-    for (const auto& [j, _] : joins) keys.push_back(j);
-    for (int j : keys) {
-        auto it = joins.find(j);
-        if (it != joins.end()) fadeJoin(ud, j, it->second);
+bool OgmrRunImpl::upstreamLiveFor(uint32_t v) const noexcept {
+    for (const auto& c : inChannels) {
+        if (!c.closed && coreReach(*graph, c.targetNode, v)) return true;
     }
-}
-
-// ---- abort / cancel -------------------------------------------------------------------------
-
-void OgmrRunImpl::abortRun(void* ud, const char* reason) {
-    // 1. Revoke/release all host handles first (noexcept) so OOM in ledger accounting cannot leak handles.
-    for (auto& m : modifiers) {
-        if (m.active) revokeModifier(ud, m);
+    for (const auto& b : intBufs) {
+        if (b.q.isPositive() && coreReach(*graph, b.targetNode, v)) return true;
     }
-    for (size_t idx : activeCarriers) {
-        releaseCarrierHandle(ud, carrierPool[idx]);
+    for (const auto& t : pendingTokens) {
+        if (coreReach(*graph, t.targetNode, v)) return true;
     }
-    // 2. Account held flux in ledger when enabled.
-    if (ledger.enabled) {
-        for (const auto& m : modifiers) ledger.dissipate(reason, m.flux);
-        for (auto& em : emitters) {
-            ledger.dissipate(reason, em.remaining);
-            dissipateBurns(em.burns, reason);
-        }
-        for (auto& g : gates) {
-            ledger.dissipate(reason, g.remaining);
-            dissipateBurns(g.burns, reason);
-        }
-        for (const auto& p : queue) ledger.dissipate(reason, p.flux);
-        for (const auto& [_, j] : joins) ledger.dissipate(reason, j.raw * j.scale);
-        for (size_t idx : activeCarriers) {
-            auto& c = carrierPool[idx];
-            if (c.alive) {
-                for (const auto& e : c.endEdges) ledger.dissipate(reason, e.flux);
-                for (const auto& e : c.expireEdges) ledger.dissipate(reason, e.flux);
-                for (const auto& e : c.contactEdges) ledger.dissipate(reason, e.flux);
-                dissipateBurns(c.burns, reason);
+    for (const auto& c : outChannels) {
+        if (!c.closed && c.q.isPositive()) {
+            for (uint32_t ei : graph->outEdgeIndices[c.nodeIdx]) {
+                if (coreReach(*graph, graph->edges[ei].toNode, v)) return true;
             }
         }
     }
-    for (size_t idx : activeCarriers) {
-        auto& c = carrierPool[idx];
-        c.alive = false;
-        c.endEdges.clear();
-        c.expireEdges.clear();
-        c.contactEdges.clear();
-        c.burns.clear();
+    for (uint32_t u = 0; u < graph->nCV; ++u) {
+        if (u == v) continue;
+        const auto& cn = graph->nodes[u];
+        if (cn.kind == CoreNodeKind::Lif && cn.threshold > 0.0 &&
+            nodeAcc[u].cmp(cn.threshold) >= 0 && coreReach(*graph, u, v)) {
+            return true;
+        }
     }
-    queue.clear();
-    queued = 0.0;
-    modifiers.clear();
-    emitters.clear();
-    gates.clear();
-    joins.clear();
-    activeCarriers.clear();
-    aliveCarriers = 0;
-    cancelled = true;
+    return false;
+}
 
-    OgmrEvent ev{};
-    ev.runId = runId;
-    ev.time = t;
-    ev.type = OGMR_EVENT_CANCEL;
-    ev.instanceIndex = -1;
-    ev.nodeIndex = -1;
-    ev.fromInstance = -1;
-    ev.fromPort = -1;
-    ev.detail = fromSv(reason);
-    emitEvent(ud, ev);
+void OgmrRunImpl::decayAllNodes(double dTau, bool useRemaining) {
+    if (!(dTau > 0.0)) return;
+    const double qEps = clampNonneg(quantumEpsilon);
+    for (uint32_t v = 0; v < graph->nCV; ++v) {
+        const double effDt = useRemaining ? clampNonneg(dTau - nodeDecayedDt[v]) : dTau;
+        if (!(effDt > 0.0)) continue;
+        const auto& cn = graph->nodes[v];
+        if (cn.kind != CoreNodeKind::Lif) continue;
+        const ExactScalar& curA = nodeAcc[v];
+        if (cn.leak > 0.0 && curA.isPositive() && curA.cmp(cn.threshold) < 0) {
+            const ExactScalar rawDelta = computeLifDecayLoss(curA, cn.leak, effDt);
+            ExactScalar rem = curA;
+            rem.sub(rawDelta);
+            rem.clampNonneg();
+            const bool upLive = upstreamLiveFor(v);
+            const bool belowQuantum = qEps > 0.0 &&
+                ScaledPos::cmp(rem.toScaledPos(),
+                               ScaledPos::mul(ScaledPos::fromDouble(qEps),
+                                              ScaledPos::fromDouble(cn.threshold))) < 0;
+            const ExactScalar delta = (!upLive && belowQuantum) ? curA : rawDelta;
+            leakNode(v, delta, effDt, true);
+            nodeDecayedDt[v] = dTau;
+        }
+    }
+}
 
-    finishTick(ud);
+void OgmrRunImpl::decaySingleLifNode(uint32_t v, double theta, double gamma, double tau, double tickDt) {
+    const double stepTau = std::min(clampNonneg(tau), clampNonneg(tickDt - nodeDecayedDt[v]));
+    if (!(stepTau > 0.0)) return;
+    const ExactScalar& curA = nodeAcc[v];
+    if (gamma > 0.0 && curA.isPositive() && curA.cmp(theta) < 0) {
+        const ExactScalar rawDelta = computeLifDecayLoss(curA, gamma, stepTau);
+        leakNode(v, rawDelta, stepTau, true);
+    }
+    nodeDecayedDt[v] += stepTau;
+}
+
+void OgmrRunImpl::splitHeadToken(const ExactScalar& amt1Raw, double tau0, double remDt2) {
+    if (pendingTokens.empty()) return;
+    ExactScalar origAmt = pendingTokens.front().amount;
+    ExactScalar amt1 = amt1Raw;
+    amt1.clampNonneg();
+    if (amt1.cmp(origAmt) > 0) amt1 = origAmt;
+    ExactScalar amt2 = origAmt;
+    amt2.sub(amt1);
+    amt2.clampNonneg();
+
+    // Reserve BEFORE taking any reference to pendingTokens.front() so reallocation never dangles!
+    if (amt2.isPositive()) {
+        pendingTokens.reserve(pendingTokens.size() + 1u);
+    }
+
+    const auto& origRef = pendingTokens.front();
+    const ScaledPos origAmtS = origAmt.toScaledPos();
+    const ScaledPos frac1S = origAmtS.isZero() ? ScaledPos::zero() : ScaledPos::divPos(amt1.toScaledPos(), origAmtS);
+    const ScaledPos frac2S = origAmtS.isZero() ? ScaledPos::zero() : ScaledPos::divPos(amt2.toScaledPos(), origAmtS);
+    const double frac1 = frac1S.fitsFiniteDouble() ? clampFinite(frac1S.toDouble(), 0.0, 1.0) : 1.0;
+    const double frac2 = frac2S.fitsFiniteDouble() ? clampFinite(frac2S.toDouble(), 0.0, 1.0) : 1.0;
+
+    RuntimeToken t1(alloc);
+    t1.targetNode   = origRef.targetNode;
+    t1.measureIdx   = origRef.measureIdx;
+    t1.amount       = amt1;
+    t1.refScale     = ExactScalar::fromScaledPos(ScaledPos::mul(origRef.refScale.toScaledPos(), frac1S));
+    t1.locus        = origRef.locus;
+    t1.isContinuous = origRef.isContinuous;
+    t1.streamKeyIdx = origRef.streamKeyIdx;
+    t1.remDt        = tau0;
+    t1.zeroHops     = origRef.zeroHops;
+    t1.lociWeights.reserve(origRef.lociWeights.size());
+    for (const auto& wl : origRef.lociWeights) {
+        t1.lociWeights.emplace_back(alloc, wl.locus, frac1 * wl.weight);
+    }
+
+    if (amt2.isPositive()) {
+        RuntimeToken t2(alloc);
+        t2.targetNode   = origRef.targetNode;
+        t2.measureIdx   = origRef.measureIdx;
+        t2.amount       = amt2;
+        t2.refScale     = ExactScalar::fromScaledPos(ScaledPos::mul(origRef.refScale.toScaledPos(), frac2S));
+        t2.locus        = origRef.locus;
+        t2.isContinuous = origRef.isContinuous;
+        t2.streamKeyIdx = origRef.streamKeyIdx;
+        t2.remDt        = remDt2;
+        t2.zeroHops     = origRef.zeroHops;
+        t2.lociWeights.reserve(origRef.lociWeights.size());
+        for (const auto& wl : origRef.lociWeights) {
+            t2.lociWeights.emplace_back(alloc, wl.locus, frac2 * wl.weight);
+        }
+        pendingTokens.front() = std::move(t1);
+        pendingTokens.insert(pendingTokens.begin() + 1, std::move(t2));
+    } else {
+        pendingTokens.front() = std::move(t1);
+    }
+}
+
+void OgmrRunImpl::fireWhileReady(uint32_t v, double theta, double remDt, uint32_t& fuel) {
+    while (fuel > 0u && theta > 0.0 && nodeAcc[v].cmp(theta) >= 0) {
+        --fuel;
+        const AlignedLocusBuf fireLoc = nodeHasLocus[v] ? nodeLocus[v] : initLocus;
+        fireFromNode(v, ExactScalar(theta), remDt, fireLoc);
+    }
+}
+
+void OgmrRunImpl::promotePassThrough() {
+    for (size_t i = 0; i < pendingTokens.size(); ++i) {
+        const auto& t = pendingTokens[i];
+        const auto& nd = graph->nodes[t.targetNode];
+        if (t.measureIdx != nd.measureIdx || nd.kind == CoreNodeKind::Router) {
+            if (i > 0) {
+                RuntimeToken hit = std::move(pendingTokens[i]);
+                pendingTokens.erase(pendingTokens.begin() + static_cast<ptrdiff_t>(i));
+                pendingTokens.insert(pendingTokens.begin(), std::move(hit));
+            }
+            return;
+        }
+    }
+}
+
+void OgmrRunImpl::coalesceWithHead() {
+    if (pendingTokens.size() <= 1u) return;
+    const uint32_t headTarget  = pendingTokens.front().targetNode;
+    const uint32_t headMeasure = pendingTokens.front().measureIdx;
+    const bool     headCont    = pendingTokens.front().isContinuous;
+    const double   headRemDt   = pendingTokens.front().remDt;
+    const uint32_t headSkIdx   = pendingTokens.front().streamKeyIdx;
+    const auto& nd = graph->nodes[headTarget];
+    if (nd.kind == CoreNodeKind::Router) return;
+
+    auto canCoalesce = [&](const RuntimeToken& t2) noexcept -> bool {
+        if (nd.kind == CoreNodeKind::Lif) {
+            return t2.targetNode == headTarget &&
+                   t2.measureIdx == headMeasure &&
+                   t2.isContinuous == headCont &&
+                   t2.remDt == headRemDt;
+        }
+        if (nd.kind == CoreNodeKind::WorldOut) {
+            return headCont && t2.isContinuous &&
+                   t2.targetNode == headTarget &&
+                   t2.measureIdx == headMeasure &&
+                   t2.streamKeyIdx == headSkIdx;
+        }
+        return false;
+    };
+
+    bool anyMatch = false;
+    for (size_t i = 1; i < pendingTokens.size(); ++i) {
+        if (canCoalesce(pendingTokens[i])) {
+            anyMatch = true;
+            break;
+        }
+    }
+    if (!anyMatch) return;
+
+    // Sum coalesced tail first, then add head using ExactScalar (exact & associative -> [1, 2^-53, 2^-53] == 1 + 2^-52!)
+    CoreVec<WeightedLocus> allLoci{CoreAllocator<WeightedLocus>{alloc}};
+    const auto& hRef = pendingTokens.front();
+    if (hRef.lociWeights.empty()) {
+        allLoci.emplace_back(alloc, hRef.locus, clampFiniteWeight(hRef.amount));
+    } else {
+        for (const auto& wl : hRef.lociWeights) {
+            allLoci.emplace_back(alloc, wl.locus, wl.weight);
+        }
+    }
+
+    ExactScalar tailAmt;
+    ExactScalar tailRef;
+    uint32_t maxZeroHops = hRef.zeroHops;
+    double maxRemDt = hRef.remDt;
+
+    for (size_t i = 1; i < pendingTokens.size(); ++i) {
+        if (canCoalesce(pendingTokens[i])) {
+            const auto& x = pendingTokens[i];
+            tailAmt.add(x.amount);
+            tailRef.add(x.refScale);
+            if (x.zeroHops > maxZeroHops) maxZeroHops = x.zeroHops;
+            if (x.remDt > maxRemDt) maxRemDt = x.remDt;
+            if (x.lociWeights.empty()) {
+                allLoci.emplace_back(alloc, x.locus, clampFiniteWeight(x.amount));
+            } else {
+                for (const auto& wl : x.lociWeights) {
+                    allLoci.emplace_back(alloc, wl.locus, wl.weight);
+                }
+            }
+        }
+    }
+
+    AlignedLocusBuf bestLoc = maxWeightLocusRef(hRef.locus, allLoci);
+
+    CoreVec<RuntimeToken> rest{CoreAllocator<RuntimeToken>{alloc}};
+    rest.reserve(pendingTokens.size());
+    rest.push_back(std::move(pendingTokens.front()));
+
+    tailAmt.add(rest[0].amount);
+    tailRef.add(rest[0].refScale);
+    rest[0].amount      = tailAmt;
+    rest[0].refScale    = tailRef;
+    rest[0].zeroHops    = maxZeroHops;
+    rest[0].remDt       = maxRemDt;
+    rest[0].locus       = std::move(bestLoc);
+    rest[0].lociWeights = std::move(allLoci);
+
+    for (size_t i = 1; i < pendingTokens.size(); ++i) {
+        if (!canCoalesce(pendingTokens[i])) {
+            rest.push_back(std::move(pendingTokens[i]));
+        }
+    }
+    pendingTokens = std::move(rest);
+}
+
+void OgmrRunImpl::resolveLifExactStep(uint32_t v, double theta, double gamma,
+                                      double tickDt, uint32_t& fuel) {
+    if (theta > 0.0 && nodeAcc[v].cmp(theta) >= 0) {
+        const double remDt = pendingTokens.front().remDt;
+        fireWhileReady(v, theta, remDt, fuel);
+        return;
+    }
+
+    const double tRemDt = pendingTokens.front().remDt;
+    const double tStart = clampNonneg(tickDt - clampNonneg(tRemDt));
+    const double preDecay = clampNonneg(tStart - nodeDecayedDt[v]);
+    decaySingleLifNode(v, theta, gamma, preDecay, tickDt);
+
+    const ExactScalar aPre = nodeAcc[v];
+    const double availDecay = clampNonneg(tickDt - nodeDecayedDt[v]);
+    const double effFullDecay = std::min(clampNonneg(tRemDt), availDecay);
+    const bool tCont = pendingTokens.front().isContinuous;
+    const ExactScalar tAmt = pendingTokens.front().amount;
+
+    if (tCont && theta > 0.0 && aPre.cmp(theta) < 0 && tRemDt > 0.0 && tAmt.isPositive()) {
+        ExactScalar aEnd = aPre;
+        if (effFullDecay > 0.0 && gamma > 0.0) {
+            aEnd.sub(computeLifDecayLoss(aPre, gamma, effFullDecay));
+            aEnd.clampNonneg();
+        }
+        const ExactScalar fullGain = (gamma > 0.0) ? evalLifInflowGain(gamma, tRemDt, tAmt) : tAmt;
+        aEnd.add(fullGain);
+
+        if (aEnd.cmp(theta) >= 0) {
+            const double tau0 = bisectLifCrossing(availDecay, theta, gamma, aPre, tAmt, tRemDt);
+            const double remAfter = clampNonneg(tRemDt - tau0);
+
+            ExactScalar amt1;
+            if (gamma <= 0.0) {
+                // Exact zero-leak first split (eliminates 3.9999999999999996 < 4.0 split-miss!)
+                amt1 = ExactScalar(theta);
+                amt1.sub(aPre);
+                amt1.clampNonneg();
+                if (amt1.cmp(tAmt) > 0) amt1 = tAmt;
+            } else {
+                amt1 = evalSplitAmt1(tAmt, tau0, tRemDt);
+                // Verify actual split satisfies threshold predicate after decaySingleLifNode + evalLifInflowGain
+                const double dTauEff = std::min(clampNonneg(tau0), availDecay);
+                ExactScalar aAfter = aPre;
+                if (dTauEff > 0.0) {
+                    aAfter.sub(computeLifDecayLoss(aPre, gamma, dTauEff));
+                    aAfter.clampNonneg();
+                }
+                ExactScalar checkPost = aAfter;
+                checkPost.add(evalLifInflowGain(gamma, tau0, amt1));
+                if (checkPost.cmp(theta) < 0) {
+                    // Solve exact deficit / beta(gamma * tau0) cleanly via ScaledPos
+                    ExactScalar deficit(theta);
+                    deficit.sub(aAfter);
+                    deficit.clampNonneg();
+                    const ScaledPos x = ScaledPos::mul(ScaledPos::fromDouble(gamma), ScaledPos::fromDouble(tau0));
+                    ScaledPos bumpS = ScaledPos::zero();
+                    if (ScaledPos::cmp(x, ScaledPos::fromDouble(745.0)) >= 0) {
+                        bumpS = ScaledPos::mul(deficit.toScaledPos(), x);
+                    } else {
+                        const double xd = x.toDouble();
+                        const double beta = (xd <= 0.0) ? 1.0
+                            : ((xd < 1e-6) ? (1.0 - xd * (0.5 - xd * ((1.0 / 6.0) - xd / 24.0)))
+                                           : clampFinite(-std::expm1(-xd) / xd, 0.0, 1.0));
+                        bumpS = (beta > 0.0) ? ScaledPos::divPos(deficit.toScaledPos(), ScaledPos::fromDouble(beta))
+                                             : tAmt.toScaledPos();
+                    }
+                    ExactScalar cand = ExactScalar::fromScaledPos(bumpS);
+                    if (!cand.isFinite() || cand.cmp(tAmt) > 0) cand = tAmt;
+                    if (cand.cmp(amt1) > 0) amt1 = cand;
+                    for (int tries = 0; tries < 4; ++tries) {
+                        ExactScalar chk = aAfter;
+                        chk.add(evalLifInflowGain(gamma, tau0, amt1));
+                        if (chk.cmp(theta) >= 0 || amt1.cmp(tAmt) >= 0) break;
+                        const double curD = amt1.toDouble();
+                        if (!std::isfinite(curD)) { amt1 = tAmt; break; }
+                        ExactScalar nextC(std::nextafter(curD, std::numeric_limits<double>::infinity()));
+                        if (nextC.cmp(tAmt) > 0) nextC = tAmt;
+                        amt1 = nextC;
+                    }
+                }
+            }
+
+            // Pre-reserve NodeLeak key + unhandledChs + channelArena BEFORE splitHeadToken so OOM
+            // cannot split the head token and then fail mid-decay!
+            if (gamma > 0.0) {
+                (void)internUnhandledKey(UnhandledKey{UnhandledKeyKind::NodeLeak, v, 0u, 0u, 0u});
+                unhandledChs.reserve(unhandledChs.size() + 1u);
+                channelArena.reserve(1u);
+            }
+            splitHeadToken(amt1, tau0, remAfter);
+            decaySingleLifNode(v, theta, gamma, tau0, tickDt);
+            accumulateHeadToNode(gamma);
+            fireWhileReady(v, theta, remAfter, fuel);
+        } else {
+            decaySingleLifNode(v, theta, gamma, tRemDt, tickDt);
+            accumulateHeadToNode(gamma);
+            fireWhileReady(v, theta, tRemDt, fuel);
+        }
+    } else {
+        accumulateHeadToNode(gamma);
+        fireWhileReady(v, theta, tRemDt, fuel);
+    }
+}
+
+uint32_t OgmrRunImpl::resolveCascade(double tickDt, uint32_t fuel) {
+    while (fuel > 0u) {
+        promotePassThrough();
+        if (pendingTokens.empty()) {
+            bool fired = false;
+            for (uint32_t v = 0; v < graph->nCV; ++v) {
+                const auto& cn = graph->nodes[v];
+                if (cn.kind == CoreNodeKind::Lif && cn.threshold > 0.0 &&
+                    nodeAcc[v].cmp(cn.threshold) >= 0) {
+                    --fuel;
+                    const AlignedLocusBuf fireLoc = nodeHasLocus[v] ? nodeLocus[v] : initLocus;
+                    fireFromNode(v, ExactScalar(cn.threshold), tickDt, fireLoc);
+                    fired = true;
+                    break;
+                }
+            }
+            if (!fired) return fuel; // Quiescent without consuming fuel
+            continue;
+        }
+
+        --fuel;
+        const uint32_t v = pendingTokens.front().targetNode;
+        const uint32_t tokM = pendingTokens.front().measureIdx;
+        const double tokRemDt = pendingTokens.front().remDt;
+        const auto& nd = graph->nodes[v];
+
+        if (tokM != nd.measureIdx) {
+            const CompiledConvRoute* rt = graph->lexicon->getRoute(tokM, nd.measureIdx);
+            if (rt) {
+                convertHeadAlong(*rt, tokRemDt);
+            } else {
+                dropHeadUnhandled(tokRemDt, std::nullopt);
+            }
+            continue;
+        }
+
+        if (nd.kind == CoreNodeKind::Router) {
+            routeHeadInternal(tokRemDt);
+        } else if (nd.kind == CoreNodeKind::Lif) {
+            coalesceWithHead();
+            if (stepMode == OGMR_STEP_MODE_FIXED) {
+                const double remDt = pendingTokens.front().remDt;
+                accumulateHeadToNode(nd.leak);
+                fireWhileReady(v, nd.threshold, remDt, fuel);
+            } else {
+                resolveLifExactStep(v, nd.threshold, nd.leak, tickDt, fuel);
+            }
+        } else {
+            coalesceWithHead();
+            const auto& tC = pendingTokens.front();
+            if (tC.zeroHops >= graph->nCV && quantumEpsilon > 0.0 &&
+                ScaledPos::cmp(tC.amount.toScaledPos(),
+                               ScaledPos::mul(ScaledPos::fromDouble(quantumEpsilon), tC.refScale.toScaledPos())) < 0) {
+                std::optional<uint32_t> pKey;
+                if (tC.isContinuous) {
+                    pKey = internUnhandledKey(UnhandledKey{
+                        UnhandledKeyKind::RouterSpill, v, 0u, 0u, tC.streamKeyIdx});
+                }
+                dropHeadUnhandled(tC.remDt, pKey);
+            } else {
+                feedHeadToOutCh(v, tickDt);
+            }
+        }
+    }
+    return 0u;
+}
+
+void OgmrRunImpl::runStage2Wave(double tickDt, uint32_t& fuel, CoreVec<uint32_t>& steppedEdges) {
+    const size_t waveBound = intBufs.size() + graph->edges.size() + static_cast<size_t>(fuel) + 16u;
+    for (size_t iter = 0; iter < waveBound; ++iter) {
+        if (fuel == 0u) return;
+
+        bool found = false;
+        uint32_t bestRank = 0;
+        uint32_t bestPrio = 0;
+        bool bestIsOut = false;
+        uint32_t bestId = 0;
+
+        auto consider = [&](uint32_t rk, uint32_t prio, bool isOut, uint32_t id) noexcept {
+            if (!found || rk < bestRank || (rk == bestRank && prio < bestPrio)) {
+                found = true;
+                bestRank = rk;
+                bestPrio = prio;
+                bestIsOut = isOut;
+                bestId = id;
+            }
+        };
+
+        for (const auto& b : intBufs) {
+            if (!b.q.isPositive() || !(b.availDt > 0.0)) continue;
+            if (std::find(steppedEdges.begin(), steppedEdges.end(), b.edgeId) != steppedEdges.end()) {
+                continue;
+            }
+            const uint32_t rk = (b.edgeId < graph->edges.size())
+                                    ? coreEdgeStage2Rank(*graph, graph->edges[b.edgeId])
+                                    : 0u;
+            consider(rk, 1u, false, b.edgeId);
+        }
+
+        for (const auto& c : outChannels) {
+            if (c.closed || c.steppedThisTick || !c.q.isPositive()) continue;
+            const bool isInf = std::isinf(c.effB) && c.effB > 0.0;
+            if (isInf) {
+                consider(coreNodeStage2Rank(*graph, c.nodeIdx), 0u, true, c.channelId);
+            } else if (c.availDt > 0.0 && c.effB != 0.0) {
+                consider(coreNodeStage2Rank(*graph, c.nodeIdx), 2u, true, c.channelId);
+            }
+        }
+
+        if (!found) return;
+
+        if (!bestIsOut) {
+            steppedEdges.reserve(steppedEdges.size() + 1u);
+            stepOneIntBuf(bestId);
+            fuel = resolveCascade(tickDt, fuel);
+            steppedEdges.push_back(bestId);
+        } else {
+            double avail = 0.0;
+            for (const auto& c : outChannels) {
+                if (c.channelId == bestId && !c.closed) {
+                    avail = c.availDt;
+                    break;
+                }
+            }
+            settleOutChAt(bestId, avail, /*forceCloseIfEmpty=*/false,
+                          /*isWakeAtZero=*/false, /*closeRemDt=*/avail);
+            fuel = resolveCascade(tickDt, (fuel > 0u) ? (fuel - 1u) : 0u);
+        }
+    }
+}
+
+void OgmrRunImpl::flushPersistentUnhandled() {
+    const double kMaxD = std::numeric_limits<double>::max();
+    for (auto& u : unhandledChs) {
+        if (u.closed || !u.pendingAmt.isPositive()) continue;
+        const double dt = u.pendingDt;
+        // Drain any excess strictly above DBL_MAX in exact DBL_MAX slices so > DBL_MAX spills never truncate,
+        // then emit the final <= DBL_MAX single-rounded binary64 budget in one coalesced stepChannel call!
+        while (u.pendingAmt.cmp(kMaxD) > 0) {
+            u.pendingAmt.sub(kMaxD);
+            u.pendingAmt.clampNonneg();
+            (void)dispatchStep(u.handle, OGMR_CHANNEL_DIRECTION_OUT, u.measureIdx,
+                               OGMR_CONCEPT_ID_NONE, nullptr, dt, kMaxD, u.locus);
+        }
+        if (u.pendingAmt.isPositive()) {
+            const double amt = clampFiniteBudget(u.pendingAmt);
+            u.pendingAmt.clear();
+            u.pendingDt = 0.0;
+            if (amt > 0.0) {
+                (void)dispatchStep(u.handle, OGMR_CHANNEL_DIRECTION_OUT, u.measureIdx,
+                                   OGMR_CONCEPT_ID_NONE, nullptr, dt, amt, u.locus);
+            }
+        } else {
+            u.pendingDt = 0.0;
+        }
+    }
+}
+
+bool OgmrRunImpl::emitMaxActDiag(const CoreVec<uint32_t>& steppedEdges, uint32_t fuelFinal) {
+    if (fuelFinal != 0u) return false;
+
+    bool hasUnfinished = !pendingTokens.empty() || hasReadyLifNode();
+    if (!hasUnfinished) {
+        for (const auto& b : intBufs) {
+            if (b.q.isPositive() && b.availDt > 0.0 &&
+                std::find(steppedEdges.begin(), steppedEdges.end(), b.edgeId) == steppedEdges.end()) {
+                hasUnfinished = true;
+                break;
+            }
+        }
+    }
+    if (!hasUnfinished) {
+        for (const auto& c : outChannels) {
+            const bool isInf = std::isinf(c.effB) && c.effB > 0.0;
+            if (!c.closed && !c.steppedThisTick && c.q.isPositive() &&
+                (isInf || (c.availDt > 0.0 && c.effB != 0.0))) {
+                hasUnfinished = true;
+                break;
+            }
+        }
+    }
+
+    if (hasUnfinished) {
+        const double lim = static_cast<double>(maxActivationsPerStep);
+        emitDiagnostic(OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT, nullptr, lim, lim);
+        return true;
+    }
+    return false;
+}
+
+void OgmrRunImpl::closeDrainedChannels(double dt, bool hitLimit) {
+    bool hasOpenIn = false;
+    for (const auto& c : inChannels) {
+        if (!c.closed) { hasOpenIn = true; break; }
+    }
+    bool hasIntBuf = false;
+    for (const auto& b : intBufs) {
+        if (b.q.isPositive()) { hasIntBuf = true; break; }
+    }
+    bool hasActiveOutQ = false;
+    for (const auto& c : outChannels) {
+        if (!c.closed && c.q.isPositive()) { hasActiveOutQ = true; break; }
+    }
+    const bool hasPending = !pendingTokens.empty();
+    const bool hasReadyLif = hasReadyLifNode();
+    const bool truncatedUpstream = hitLimit || hasPending || hasReadyLif;
+    const bool canFeedMore = hasOpenIn || hasIntBuf || hasActiveOutQ || truncatedUpstream;
+    const bool timeElapsed = (dt > 0.0);
+
+    CoreVec<uint32_t> toCloseIds{CoreAllocator<uint32_t>{alloc}};
+    for (const auto& c : outChannels) {
+        if (!c.closed && c.q.isZero() &&
+            (!canFeedMore || (timeElapsed && !c.fedThisTick && !truncatedUpstream))) {
+            toCloseIds.push_back(c.channelId);
+        }
+    }
+    for (uint32_t cid : toCloseIds) {
+        settleOutChAt(cid, 0.0, /*forceCloseIfEmpty=*/true,
+                      /*isWakeAtZero=*/false, /*closeRemDt=*/0.0);
+    }
+
+    // Re-evaluate active sources for persistent OUT(NONE) channel closing
+    bool hasOpenIn1 = false;
+    for (const auto& c : inChannels) {
+        if (!c.closed) { hasOpenIn1 = true; break; }
+    }
+    bool hasOpenOut1 = false;
+    for (const auto& c : outChannels) {
+        if (!c.closed) { hasOpenOut1 = true; break; }
+    }
+    bool hasIntBuf1 = false;
+    for (const auto& b : intBufs) {
+        if (b.q.isPositive()) { hasIntBuf1 = true; break; }
+    }
+    const bool truncated1 = hitLimit || !pendingTokens.empty() || hasReadyLifNode();
+    bool hasLeaking1 = false;
+    for (uint32_t v = 0; v < graph->nCV; ++v) {
+        const auto& cn = graph->nodes[v];
+        if (cn.kind == CoreNodeKind::Lif && cn.leak > 0.0 && nodeAcc[v].isPositive()) {
+            hasLeaking1 = true;
+            break;
+        }
+    }
+    const bool anyActiveSource = hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1;
+
+    for (auto& u : unhandledChs) {
+        if (!u.closed && (!anyActiveSource || (timeElapsed && !u.fedThisTick && !truncated1))) {
+            u.closed = true;
+            dispatchClose(u.handle, OGMR_CHANNEL_DIRECTION_OUT, u.measureIdx,
+                          OGMR_CONCEPT_ID_NONE, OGMR_CLOSE_REASON_DEPLETED, nullptr, u.locus);
+        }
+    }
+}
+
+void OgmrRunImpl::checkTerminationAndFlush() {
+    if (status == OGMR_RUN_STATE_CANCELLED) return;
+
+    for (const auto& c : inChannels) { if (!c.closed) return; }
+    for (const auto& c : outChannels) { if (!c.closed) return; }
+    for (const auto& u : unhandledChs) { if (!u.closed) return; }
+    for (const auto& b : intBufs) { if (b.q.isPositive()) return; }
+    if (!pendingTokens.empty()) return;
+    if (hasReadyLifNode()) return;
+    for (uint32_t v = 0; v < graph->nCV; ++v) {
+        const auto& cn = graph->nodes[v];
+        if (cn.kind == CoreNodeKind::Lif && cn.leak > 0.0 && nodeAcc[v].isPositive()) return;
+    }
+
+    // Dead-state flush of remaining non-leaky sub-threshold LIF accumulators
+    for (uint32_t v = 0; v < graph->nCV; ++v) {
+        if (nodeAcc[v].isPositive()) {
+            leakNode(v, nodeAcc[v], 0.0, false);
+        }
+    }
+    status = OGMR_RUN_STATE_FINISHED;
+}
+
+/* ========================================================================= */
+/* Stage 0 & Stage 1 Drivers                                                 */
+/* ========================================================================= */
+
+void OgmrRunImpl::ensureInEntriesOpened() {
+    if (nextAutoInIdx >= graph->inEntries.size()) return;
+
+    // Reserve full capacity BEFORE exposing any handle or advancing nextAutoInIdx
+    inChannels.reserve(graph->inEntries.size());
+    while (nextAutoInIdx < graph->inEntries.size()) {
+        const auto& entry = graph->inEntries[nextAutoInIdx];
+        const uint32_t stateIdx = static_cast<uint32_t>(inChannels.size());
+        const uint32_t cid = nextChannelId;
+
+        // Pre-stage provisional InChState (including fallible initLocus copy) BEFORE arena alloc & openChannel!
+        InChState provisional(alloc);
+        provisional.locus = initLocus;
+        OgmrChannelImpl* handle = channelArena.allocate(
+            this, cid, ChannelRole::In, stateIdx, true);
+
+        // Commit provisional entry atomically (noexcept) BEFORE calling openChannel
+        nextChannelId = cid + 1u;
+        ++nextAutoInIdx;
+        provisional.channelId  = cid;
+        provisional.handle     = handle;
+        provisional.targetNode = entry.targetNode;
+        provisional.measureIdx = entry.measureIdx;
+        provisional.effB       = std::numeric_limits<double>::infinity();
+        provisional.closed     = false;
+        provisional.woken      = false;
+        inChannels.push_back(std::move(provisional)); // noexcept (reserved)
+
+        OpenReplyLocal rep = dispatchOpen(handle, OGMR_CHANNEL_DIRECTION_IN, entry.measureIdx,
+                                          OGMR_CONCEPT_ID_NONE, nullptr, entry.topoB,
+                                          inChannels[stateIdx].locus);
+        // All post-open updates are noexcept (move-assign of AlignedLocusBuf never allocates!)
+        inChannels[stateIdx].effB = rep.effB;
+        if (rep.hasNewLocus) {
+            inChannels[stateIdx].locus = std::move(rep.newLocus);
+        }
+        const bool closed0 = rep.shouldClose || (rep.effB == 0.0);
+        inChannels[stateIdx].closed = closed0;
+        if (closed0) {
+            dispatchClose(handle, OGMR_CHANNEL_DIRECTION_IN, entry.measureIdx,
+                          OGMR_CONCEPT_ID_NONE, OGMR_CLOSE_REASON_BY_WORLD, nullptr,
+                          inChannels[stateIdx].locus);
+        }
+    }
+}
+
+void OgmrRunImpl::resetTickFlags(double dt) {
+    for (double& d : nodeDecayedDt) d = 0.0;
+    for (auto& b : intBufs) b.availDt = dt;
+    for (auto& c : outChannels) {
+        c.fedThisTick = false;
+        c.steppedThisTick = false;
+        c.availDt = (!c.closed && c.q.isPositive()) ? dt : 0.0;
+    }
+    for (auto& u : unhandledChs) {
+        // Preserve any queued pendingAmt from a prior OOM-interrupted step so notifications are never lost!
+        u.fedThisTick = u.pendingAmt.isPositive();
+    }
+}
+
+void OgmrRunImpl::wakeInChannels() {
+    for (auto& ch : inChannels) {
+        if (ch.closed || !ch.woken) continue;
+        StepReplyLocal rep = dispatchStep(ch.handle, OGMR_CHANNEL_DIRECTION_IN, ch.measureIdx,
+                                          OGMR_CONCEPT_ID_NONE, nullptr, 0.0, 0.0, ch.locus);
+        if (!std::isfinite(rep.amount) || rep.amount != 0.0) {
+            emitDiagnostic(OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED, ch.handle, rep.amount, 0.0);
+        }
+        if (rep.hasNewLocus) {
+            ch.locus = std::move(rep.newLocus);
+        }
+        ch.woken = false;
+        if (rep.shouldClose) {
+            ch.closed = true;
+            dispatchClose(ch.handle, OGMR_CHANNEL_DIRECTION_IN, ch.measureIdx,
+                          OGMR_CONCEPT_ID_NONE, OGMR_CLOSE_REASON_BY_WORLD, nullptr, ch.locus);
+        }
+    }
+}
+
+void OgmrRunImpl::wakeOutChannels(double dt) {
+    CoreVec<uint32_t> wokenOutIds{CoreAllocator<uint32_t>{alloc}};
+    for (const auto& c : outChannels) {
+        if (!c.closed && c.woken) {
+            wokenOutIds.push_back(c.channelId);
+        }
+    }
+    for (uint32_t cid : wokenOutIds) {
+        settleOutChAt(cid, 0.0, /*forceCloseIfEmpty=*/false,
+                      /*isWakeAtZero=*/true, /*closeRemDt=*/dt);
+    }
+}
+
+void OgmrRunImpl::stepInChannels(double dt) {
+    const double kInf = std::numeric_limits<double>::infinity();
+    for (auto& ch : inChannels) {
+        if (ch.closed) continue;
+
+        // Pre-reserve streamKeys & pendingTokens BEFORE stepChannel so accepted supply cannot be dropped on OOM
+        streamKeys.reserve(streamKeys.size() + 1u);
+        pendingTokens.reserve(pendingTokens.size() + 1u);
+
+        double supplied = 0.0;
+        bool isClosing = false;
+        const bool isInf = std::isinf(ch.effB) && ch.effB > 0.0;
+
+        if (isInf) {
+            StepReplyLocal rep = dispatchStep(ch.handle, OGMR_CHANNEL_DIRECTION_IN, ch.measureIdx,
+                                              OGMR_CONCEPT_ID_NONE, nullptr, dt, kInf, ch.locus);
+            if (!std::isfinite(rep.amount) || rep.amount < 0.0) {
+                supplied = 0.0;
+                emitDiagnostic(OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED, ch.handle, rep.amount, 0.0);
+            } else {
+                supplied = rep.amount;
+            }
+            if (rep.hasNewLocus) ch.locus = std::move(rep.newLocus);
+            isClosing = rep.shouldClose;
+        } else {
+            const double cap = ch.effB * dt;
+            if (cap > 0.0) {
+                StepReplyLocal rep = dispatchStep(ch.handle, OGMR_CHANNEL_DIRECTION_IN, ch.measureIdx,
+                                                  OGMR_CONCEPT_ID_NONE, nullptr, dt, cap, ch.locus);
+                if (!std::isfinite(rep.amount) || rep.amount < 0.0) {
+                    supplied = 0.0;
+                    emitDiagnostic(OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED, ch.handle, rep.amount, 0.0);
+                } else if (rep.amount > cap) {
+                    supplied = cap;
+                    emitDiagnostic(OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED, ch.handle, rep.amount, cap);
+                } else {
+                    supplied = rep.amount;
+                }
+                if (rep.hasNewLocus) ch.locus = std::move(rep.newLocus);
+                isClosing = rep.shouldClose;
+            } else {
+                supplied = 0.0;
+                isClosing = false;
+            }
+        }
+
+        ch.woken = false;
+        if (isClosing) {
+            ch.closed = true;
+            dispatchClose(ch.handle, OGMR_CHANNEL_DIRECTION_IN, ch.measureIdx,
+                          OGMR_CONCEPT_ID_NONE, OGMR_CLOSE_REASON_BY_WORLD, nullptr, ch.locus);
+        }
+
+        const bool isCont = isInf ? (!isClosing) : (ch.effB > 0.0);
+        if (supplied > 0.0) {
+            const uint32_t skIdx = internStreamKey(StreamKey{
+                StreamKeyKind::InCh, ch.channelId, 0u, 0u});
+            injectInflow(ch.targetNode, ch.measureIdx, supplied, ch.locus, isCont, skIdx, dt);
+        }
+    }
+}
+
+/* ========================================================================= */
+/* Public Step / Cancel / Wake Entry Points                                  */
+/* ========================================================================= */
+
+OgmrStatus OgmrRunImpl::step(double dTau) {
+    // Exact guard precedence from ApiContract.lean: REENTRANT_CALL -> INVALID_ARGUMENT -> INVALID_STATE
+    if (activeCallbackDepth > 0u) {
+        return OGMR_STATUS_REENTRANT_CALL;
+    }
+    if (!std::isfinite(dTau) || dTau < 0.0) {
+        return OGMR_STATUS_INVALID_ARGUMENT;
+    }
+    if (status != OGMR_RUN_STATE_ACTIVE) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+
+    // Guard the ENTIRE step operation (including custom allocator hooks!) against per-Run reentry
+    // while leaving distinct concurrent Runs completely independent.
+    CallbackGuard opGuard(*this);
+
+    const double dt = clampNonneg(dTau);
+
+    // Stage 0: Open auto-IN on first step, reset tick flags, settle wakes, resolve cascade
+    ensureInEntriesOpened();
+    resetTickFlags(dt);
+    wakeInChannels();
+    wakeOutChannels(dt);
+    uint32_t fuel = resolveCascade(dt, maxActivationsPerStep);
+
+    // Stage 1: Step IN channels, FIXED decay, resolve cascade
+    stepInChannels(dt);
+    if (stepMode == OGMR_STEP_MODE_FIXED) {
+        decayAllNodes(dt, /*useRemaining=*/false);
+    }
+    fuel = resolveCascade(dt, fuel);
+
+    // Stage 2: Condensation-DAG causal wave, post-wave cascade, EXACT_SUBSTEP remaining decay,
+    // persistent OUT(NONE) flush, maxActivationsPerStep diagnostic
+    CoreVec<uint32_t> steppedEdges{CoreAllocator<uint32_t>{alloc}};
+    runStage2Wave(dt, fuel, steppedEdges);
+    fuel = resolveCascade(dt, fuel);
+    if (stepMode == OGMR_STEP_MODE_EXACT_SUBSTEP) {
+        decayAllNodes(dt, /*useRemaining=*/true);
+    }
+    flushPersistentUnhandled();
+    const bool hitLimit = emitMaxActDiag(steppedEdges, fuel);
+
+    // Stage 3: Drain close & termination + dead-state flush
+    closeDrainedChannels(dt, hitLimit);
+    checkTerminationAndFlush();
+    return OGMR_STATUS_OK;
+}
+
+OgmrStatus OgmrRunImpl::cancel() {
+    if (activeCallbackDepth > 0u) {
+        return OGMR_STATUS_REENTRANT_CALL;
+    }
+    if (status != OGMR_RUN_STATE_ACTIVE) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+
+    // Zero allocations + guarded against reentrancy for entire cancel operation
+    CallbackGuard opGuard(*this);
+
+    status = OGMR_RUN_STATE_CANCELLED;
+    for (auto& c : inChannels) {
+        if (!c.closed) {
+            c.closed = true;
+            c.woken = false;
+            dispatchClose(c.handle, OGMR_CHANNEL_DIRECTION_IN, c.measureIdx,
+                          OGMR_CONCEPT_ID_NONE, OGMR_CLOSE_REASON_CANCELLED, nullptr, c.locus);
+        }
+    }
+    for (auto& c : outChannels) {
+        if (!c.closed) {
+            c.closed = true;
+            c.woken = false;
+            dispatchClose(c.handle, OGMR_CHANNEL_DIRECTION_OUT, c.measureIdx,
+                          c.conceptId, OGMR_CLOSE_REASON_CANCELLED,
+                          &graph->nodes[c.nodeIdx].clampedParams, c.locus);
+        }
+    }
+    // Cancel contract (ogmr.h / Step.lean): ZERO stepChannel callbacks during cancel; close directly with CANCELLED.
+    for (auto& u : unhandledChs) {
+        if (!u.closed) {
+            u.closed = true;
+            u.pendingAmt.clear();
+            u.pendingDt = 0.0;
+            dispatchClose(u.handle, OGMR_CHANNEL_DIRECTION_OUT, u.measureIdx,
+                          OGMR_CONCEPT_ID_NONE, OGMR_CLOSE_REASON_CANCELLED, nullptr, u.locus);
+        }
+    }
+    return OGMR_STATUS_OK;
+}
+
+OgmrStatus OgmrRunImpl::wakeChannel(OgmrChannelImpl* ch) {
+    if (activeCallbackDepth > 0u) {
+        return OGMR_STATUS_REENTRANT_CALL;
+    }
+    if (!ch || ch->ownerRun != this || status != OGMR_RUN_STATE_ACTIVE ||
+        !ch->isOpen || ch->role == ChannelRole::OutNone) {
+        return OGMR_STATUS_INVALID_STATE;
+    }
+    if (ch->role == ChannelRole::In) {
+        if (ch->stateIndex >= inChannels.size()) return OGMR_STATUS_INVALID_STATE;
+        auto& ic = inChannels[ch->stateIndex];
+        if (ic.handle != ch || ic.closed) return OGMR_STATUS_INVALID_STATE;
+        ic.woken = true;
+        return OGMR_STATUS_OK;
+    }
+    if (ch->role == ChannelRole::OutConcept) {
+        if (ch->stateIndex >= outChannels.size()) return OGMR_STATUS_INVALID_STATE;
+        auto& oc = outChannels[ch->stateIndex];
+        if (oc.handle != ch || oc.closed) return OGMR_STATUS_INVALID_STATE;
+        oc.woken = true;
+        return OGMR_STATUS_OK;
+    }
+    return OGMR_STATUS_INVALID_STATE;
 }
