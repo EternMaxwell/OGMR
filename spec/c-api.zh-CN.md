@@ -26,7 +26,7 @@
 | 不透明句柄 / 值标识符 | `12` / `4` |
 | 定宽 4 字节枚举（`*_FORCE32`） | `7` (`sizeof == 4`) |
 | 标准布局结构体（64 位 `sizeof`/`offsetof` 已证） | `16` |
-| CompCert 式受审 TCB 边界（Tier 0–1 / Tier 2 / Tier 3） | Tier 0–1: `0`（严格零 TCB） / Tier 2: `11` 项宿主边界义务 / Tier 3: `15` 项 ABI 与宿主边界义务 |
+| CompCert 式受审 TCB 边界（Tier 0–1 / Tier 2 / Tier 3） | Tier 0–1: `0`（严格零 TCB） / Tier 2: `12` 项宿主边界义务 / Tier 3: `16` 项 ABI 与宿主边界义务 |
 | 基础公理集合 | `propext`, `Classical.choice`, `Quot.sound` |
 
 ---
@@ -90,7 +90,7 @@
 
 ### 3.1 C11 回调栈帧作用域权限矩阵
 
-| 函数 | `IN` 信道 | `OUT(concept)` 信道 | 终端 `OUT(NONE)` | 回调作用域外 | 形式化定理 / 门禁支撑 |
+| 函数 | `IN` 信道 | `OUT(concept)` 信道 | 终端 `OUT(NONE)` | 回调作用域外 | 形式化支撑 |
 |---|---|---|---|---|---|
 | `ogmrOpenContextSetLocus` | 允许 | 允许 | `INVALID_STATE` | `INVALID_STATE` | `scoped_callback_firewall_exact`; `api_guardedDispatch_reentrancy_and_scope_lifetime` |
 | `ogmrOpenContextClose` | 允许（以 `BY_WORLD` 关闭） | 允许（跳过 step 直交 `REST`） | `INVALID_STATE` | `INVALID_STATE` | `scoped_callback_firewall_exact`; `engine_out_openShouldClose_exact_trace_and_rest` |
@@ -101,7 +101,7 @@
 
 ### 3.2 C11 IEEE-754 数值消毒与诊断防火墙表
 
-| 外部输入来源 | 越界 / 非法值 | 核心强制动作 | C11 诊断码 | 形式化定理 / 门禁支撑 |
+| 外部输入来源 | 越界 / 非法值 | 核心强制动作 | C11 诊断码 | 形式化支撑 |
 |---|---|---|---|---|
 | `openChannel` 返回值（`B_eff`） | `NaN` 或 `< 0.0` | 钳制为 `0.0`（自动 `IN` 立即以 `BY_WORLD` 关闭） | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` | `engine_diag_bandwidthClamped_on_outOpen`; `engine_openAutoInStep_exact_trace`; TCB（门禁 4（宿主一致性测试套件）） |
 | `IN` `stepChannel` 返回值（`supplied`） | `NaN`、`+-INFINITY`、`< 0.0` 或 `> budget` | 非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget` | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` | `engine_diag_suppliedClamped_on_inStep`; `engine_diag_suppliedClamped_on_inWake`; `engine_stepInChannel_supply_cap_clamped`; TCB（门禁 4（宿主一致性测试套件）） |
@@ -150,7 +150,7 @@
 | 枚举成员 | 整型值 | 规范语义 |
 |---|---|---|
 | `OGMR_STEP_MODE_FIXED` | `0` | 单步先注水后切片模式（连续信道满足严格半群不变性）。 |
-| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | 对 gamma <= 0 精确解析求解步内 LIF 跨阈时刻 tau0，对 dTau > 0、amt > 0、gamma > 0 且满足 evalAt(0) < theta <= evalAt(dTau) 在所配置衰减模型上给出 32 步有理数求值器端点夹逼区间（宽度 dTau / 2^32），并向下游传播剩余时长 remDt = dTau - tau0。 |
+| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | 对 gamma <= 0 精确解析求解步内 LIF 跨阈时刻 tau0；当 dTau > 0、amt > 0、gamma > 0 且满足 evalAt(0) < theta <= evalAt(dTau) 时，原生运行时基于解析指数模型求根并迭代精化至 binary64 精度（Lean 4 有理数参考求值器则在所配置衰减模型上给出宽度为 dTau / 2^32 的 32 步端点夹逼区间），并向下游传播剩余时长 remDt = dTau - tau0（除 Stage-0 唤醒外，每条有限带宽信道每步至多触发 1 次常规 Stage-2 派发）。 |
 | `OGMR_STEP_MODE_FORCE32` | `0x7FFFFFFF` | 强制 32 位枚举宽度。 |
 
 ### `OgmrRunState`
@@ -348,7 +348,7 @@
 | `+16` | `conceptId` | `OgmrConceptId` | `4` | 0 = 自动 IN 或终端 OUT(NONE) 耗散汇。 |
 | `+20` | `paramCount` | `uint32_t` | `4` | 已钳制参数个数（IN 与 OUT(NONE) 为 0）。 |
 | `+24` | `params` | `const double*` | `8` | 不可变已钳制参数数组（paramCount == 0 时为 NULL）。 |
-| `+32` | `topologyBandwidth` | `double` | `8` | 核心推导的传递式单位一致拓扑瓶颈，取值 (0.0, +INFINITY]。 |
+| `+32` | `topologyBandwidth` | `double` | `8` | 核心推导的传递式单位一致拓扑瓶颈，取值 (0.0, +INFINITY]（超出 binary64 范围的有限上界钳制到 [DBL_TRUE_MIN, DBL_MAX]；+INFINITY 严格保留给无界拓扑容量）。 |
 | `+40` | `locus` | `OgmrBytesView` | `16` | 16 字节对齐的初始上下文位置。 |
 | `+56` | `sourceTag` | `uint64_t` | `8` | 所属 Run 的 sourceTag。 |
 
@@ -1112,7 +1112,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrRunStep(OgmrRun run, double dTau);
 | `OGMR_STATUS_REENTRANT_CALL` | 在 `run` 当前回调栈内发生重入调用。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 步进过程中内存分配失败。 |
 
-**形式化支撑 / TCB**：已证明：`engine_stepRun_preserves_inv`, `api_stepRun_preserves_all_runInv_and_contextInv`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` · 受审 TCB：门禁 3A（C11 ABI `_Static_assert`）: C11 头文件函数签名、32 位枚举宽度与 64 位结构体布局 `_Static_assert` 锁定; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回
+**形式化支撑 / TCB**：已证明：`engine_stepRun_preserves_inv`, `api_stepRun_preserves_all_runInv_and_contextInv`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` · 受审 TCB：门禁 3A（C11 ABI `_Static_assert`）: C11 头文件函数签名、32 位枚举宽度与 64 位结构体布局 `_Static_assert` 锁定; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回; 门禁 4（宿主一致性测试套件）: 宿主运行时回调派发在每次适配器回调入口与出口精确压栈/出栈所属 Run 的活跃回调栈
 
 #### `ogmrRunCancel`
 
@@ -1136,7 +1136,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrRunCancel(OgmrRun run);
 | `OGMR_STATUS_INVALID_STATE` | `run` 已进入 `FINISHED` 或 `CANCELLED` 终态。 |
 | `OGMR_STATUS_REENTRANT_CALL` | 在 `run` 当前回调栈内发生重入调用。 |
 
-**形式化支撑 / TCB**：已证明：`engine_cancelRun_exact_trace`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` · 受审 TCB：门禁 3A（C11 ABI `_Static_assert`）: C11 头文件函数签名、32 位枚举宽度与 64 位结构体布局 `_Static_assert` 锁定; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回
+**形式化支撑 / TCB**：已证明：`engine_cancelRun_exact_trace`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` · 受审 TCB：门禁 3A（C11 ABI `_Static_assert`）: C11 头文件函数签名、32 位枚举宽度与 64 位结构体布局 `_Static_assert` 锁定; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回; 门禁 4（宿主一致性测试套件）: 宿主运行时回调派发在每次适配器回调入口与出口精确压栈/出栈所属 Run 的活跃回调栈
 
 #### `ogmrRunRelease`
 
@@ -1144,15 +1144,15 @@ OGMR_API OgmrStatus OGMR_CALL ogmrRunCancel(OgmrRun run);
 OGMR_API void OGMR_CALL ogmrRunRelease(OgmrRun run);
 ```
 
-销毁 `run` 及其完整 `OgmrChannel` 内存池（`NULL` 安全空操作）。绝不调用任何适配器回调；若开放信道需要关闭通知，须先调用 `ogmrRunCancel`。
+销毁 `run` 及其完整 `OgmrChannel` 内存池（`NULL` 安全空操作）。绝不调用任何适配器回调；若开放信道需要关闭通知，须先调用 `ogmrRunCancel`。严禁在 `run` 当前回调栈内调用；若违反，核心强制执行防御性空操作，保持 `run` 及其信道内存池完好无损。
 
 **前置条件**
 
-- `run` 可为 `NULL`；严禁在 `run` 当前回调栈内销毁其自身。
+- `run` 可为 `NULL`；严禁在 `run` 当前回调栈内调用（若违反，核心强制执行防御性空操作，保持 `run` 及其信道内存池完好无损）。
 
 **返回值**：非 `OgmrStatus` 函数（见函数原型与上述说明）。
 
-**形式化支撑 / TCB**：已证明：`api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` · 受审 TCB：门禁 3A（C11 ABI `_Static_assert`）: C11 头文件函数签名、32 位枚举宽度与 64 位结构体布局 `_Static_assert` 锁定; 门禁 4（宿主一致性测试套件）: `NULL` 安全释放空操作与无序释放下的内部引用计数保活
+**形式化支撑 / TCB**：已证明：`api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` · 受审 TCB：门禁 3A（C11 ABI `_Static_assert`）: C11 头文件函数签名、32 位枚举宽度与 64 位结构体布局 `_Static_assert` 锁定; 门禁 4（宿主一致性测试套件）: `NULL` 安全释放空操作与无序释放下的内部引用计数保活; 门禁 4（宿主一致性测试套件）: 宿主运行时回调派发在每次适配器回调入口与出口精确压栈/出栈所属 Run 的活跃回调栈
 
 #### `ogmrRunGetState`
 
@@ -1208,7 +1208,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrChannelWake(OgmrChannel channel);
 | `OGMR_STATUS_INVALID_STATE` | `channel` 已关闭、为终端 `OUT(NONE)` 耗散汇，或其所属 Run 非 `ACTIVE`（`ogmrRunRelease` 前内存池安全）。 |
 | `OGMR_STATUS_REENTRANT_CALL` | 在所属 `OgmrRun` 当前回调栈内发生重入调用。 |
 
-**形式化支撑 / TCB**：已证明：`api_channelWake_closed_or_unhandled_returns_invalidState`, `api_channelWake_rejects_closed_and_unhandled_concrete`, `api_perRun_nonReentrancy_guard` · 受审 TCB：门禁 3A（C11 ABI `_Static_assert`）: C11 头文件函数签名、32 位枚举宽度与 64 位结构体布局 `_Static_assert` 锁定; 门禁 4（宿主一致性测试套件）: 裸 `OgmrChannel` 句柄在所属 `ogmrRunRelease` 前的内存池有效性及 $O(1)$ 所属 Run 指针查找
+**形式化支撑 / TCB**：已证明：`api_channelWake_closed_or_unhandled_returns_invalidState`, `api_channelWake_rejects_closed_and_unhandled_concrete`, `api_perRun_nonReentrancy_guard` · 受审 TCB：门禁 3A（C11 ABI `_Static_assert`）: C11 头文件函数签名、32 位枚举宽度与 64 位结构体布局 `_Static_assert` 锁定; 门禁 4（宿主一致性测试套件）: 裸 `OgmrChannel` 句柄在所属 `ogmrRunRelease` 前的内存池有效性及 $O(1)$ 所属 Run 指针查找; 门禁 4（宿主一致性测试套件）: 宿主运行时回调派发在每次适配器回调入口与出口精确压栈/出栈所属 Run 的活跃回调栈
 
 ---
 
@@ -1309,6 +1309,7 @@ void run_example(void) {
 | `ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport` 等共 23 项 | 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回 | 门禁 4（宿主一致性测试套件） |
 | `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept` | UTF-8 `OgmrStringView` 长度解析（`OGMR_STRLEN`）与非空校验 | 门禁 4（宿主一致性测试套件） |
 | `ogmrOpenContextSetLocus`, `ogmrOpenContextClose`, `ogmrStepContextSetLocus` 等共 6 项 | 回调栈帧内作用域上下文 C 指针的瞬时生命周期约束 | 门禁 4（宿主一致性测试套件） |
+| `ogmrRunStep`, `ogmrRunCancel`, `ogmrRunRelease`, `ogmrChannelWake` | 宿主运行时回调派发在每次适配器回调入口与出口精确压栈/出栈所属 Run 的活跃回调栈 | 门禁 4（宿主一致性测试套件） |
 | `ogmrChannelGetRun`, `ogmrChannelWake` | 裸 `OgmrChannel` 句柄在所属 `ogmrRunRelease` 前的内存池有效性及 $O(1)$ 所属 Run 指针查找 | 门禁 4（宿主一致性测试套件） |
 
 ---

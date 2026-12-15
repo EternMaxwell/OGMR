@@ -54,8 +54,8 @@ OGMR 采用单一共享的协议/ABI 兼容主锚点（`MAJOR.MINOR`），其下
 |---|---|
 | 规范单元与证明（`Def` / `Unit` / `Prop` / `Example`） | `13` 定义 + `16` 定理单元 + `81` 性质定理（外加 `7` 组非规范示例） |
 | 分层规范条目分布（Theory / Runtime / Interface / 示例） | `31` / `63` / `16` / `7` |
-| CompCert 式受审 TCB 边界（Tier 0–1 / Tier 2 / Tier 3） | Tier 0–1: `0`（严格零 TCB） / Tier 2: `11` 项宿主边界义务 / Tier 3: `15` 项 ABI 与宿主边界义务 |
-| 已证明用户定理（公开 / 全部） | `702` / `1004` |
+| CompCert 式受审 TCB 边界（Tier 0–1 / Tier 2 / Tier 3） | Tier 0–1: `0`（严格零 TCB） / Tier 2: `12` 项宿主边界义务 / Tier 3: `16` 项 ABI 与宿主边界义务 |
+| 已证明用户定理（公开 / 全部） | `705` / `1020` |
 | 基础公理集合 | `propext`, `Classical.choice`, `Quot.sound` |
 | C11 二进制 ABI 校验 | 36 个导出函数签名、7 个 32 位枚举与 16 个 64 位结构体布局经 `_Static_assert` 静态锁定 |
 
@@ -68,6 +68,7 @@ OGMR 采用单一共享的协议/ABI 兼容主锚点（`MAJOR.MINOR`），其下
 | `Context`, `ABI.concurrency` | 宿主内存分配器与不可变句柄的无锁跨线程共享 | 门禁 4（宿主一致性测试套件） |
 | `Lexicon`, `Pattern` | 原子引用计数与不可变资产的跨线程无锁共享读取 | 门禁 4（宿主一致性测试套件） |
 | `Graph` | 依赖对象内部保活与任意释放顺序的内存安全 | 门禁 4（宿主一致性测试套件） |
+| `Run`, `REENTRANT_CALL`, `ogmrRunStep` 等共 6 项 | 宿主运行时回调派发在每次适配器回调入口与出口精确压栈/出栈所属 Run 的活跃回调栈 | 门禁 4（宿主一致性测试套件） |
 | `Channel` | 裸信道句柄在所属 `Run.Release` 前的内存池有效性及 $O(1)$ 直接所属 Run 查找 | 门禁 4（宿主一致性测试套件） |
 | `OpenScope / StepScope / LocusSink` | 回调栈帧内作用域令牌宿主指针/引用的瞬时生命周期约束 | 门禁 4（宿主一致性测试套件） |
 | `INVALID_ARGUMENT` | 空指针与 IEEE-754 `NaN`/`±INFINITY` 非法标量输入拒绝 | 门禁 4（宿主一致性测试套件） |

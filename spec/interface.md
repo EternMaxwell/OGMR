@@ -39,7 +39,7 @@ Authoring conveniences such as `Pattern`, `Composition`, `LexiconImport`, and fu
 | `Context` | Core | Owns allocator policy, `maxActivationsPerStep` / `quantumEpsilon` guards, and Context-global Measure/Concept ID namespaces. | `api_createRun_preserves_contextInv`; TCB (Gate 4 (Host Conformance Suite)) |
 | `Lexicon` | Core | Immutable arbitrage-free vocabulary with canonical 4-tuple all-pairs conversion routes; lock-free concurrent read sharing. | `validateLexicon_sound`; `compileApsp_canonical_optimal_and_invariant`; TCB (Gate 4 (Host Conformance Suite)) |
 | `Graph` | Core | Immutable compiled Core IR graph ($\ge 1$ auto-`IN` entry); lock-free concurrent read sharing; internally retained by active Runs. | `lowerGraph_wellTyped`; TCB (Gate 4 (Host Conformance Suite)) |
-| `Run` | Core | Single-owner mutable execution instance; zero-callback `Create`/`Release`; strict per-Run non-reentrancy. | `api_createRun_and_releaseRun_zero_callbacks`; `api_perRun_nonReentrancy_guard` |
+| `Run` | Core | Single-owner mutable execution instance; zero-callback `Create`/`Release`; strict per-Run non-reentrancy. | `api_createRun_and_releaseRun_zero_callbacks`; `api_perRun_nonReentrancy_guard`; TCB (Gate 4 (Host Conformance Suite)) |
 | `Channel` | Core | First-class arena-owned boundary identity owned by its `Run` (valid until `Run` release; $O(1)$ owning-Run lookup; no independent refcount). | `channelHandle_disjoint_across_runs`; `api_channelGetRun_exact`; TCB (Gate 4 (Host Conformance Suite)) |
 | `OpenScope / StepScope / LocusSink` | Core | Stack-frame-scoped non-owning tokens valid strictly during their enclosing Adapter callback invocation. | `scoped_callback_firewall_exact`; `api_guardedDispatch_reentrancy_and_scope_lifetime`; TCB (Gate 4 (Host Conformance Suite)) |
 | `Pattern` | Authoring | Immutable reusable pure subgraph $G = (V, E)$ permitting zero auto-`IN` entries; lock-free concurrent reads. | `patternBuilderBuild_sound`; TCB (Gate 4 (Host Conformance Suite)) |
@@ -86,6 +86,8 @@ structure OGMR.ApiContract.MultiRunContext (W : Type) (Locus : Type) where
   nextRunId : Nat
   runs : List (OGMR.ApiContract.RunEntry W Locus)
   activeCallbackRuns : List Nat
+  nextScopeId : Nat
+  activeScopeIds : List Nat
 ```
 
 ```lean
@@ -528,7 +530,7 @@ Every language binding exposing Adapter callbacks MUST enforce these abstract st
 | `INVALID_STATE` | Expired callback token, terminal `Run` (`FINISHED`/`CANCELLED`), closed `Channel`, or disallowed action on `IN` / terminal `OUT(NONE)`. | `scoped_callback_firewall_exact`; `api_channelWake_rejects_closed_and_unhandled_concrete`; `api_stepRun_and_cancelRun_terminal_rejected` |
 | `VALIDATION_FAILED` | Lexicon arbitrage cycle, sub-Markovian weight sum $> 1$, unreachable measure conversion, non-contractive zero-latency cycle, or zero auto-`IN` entries. | `lexiconBuilder_import_and_build_sound`; `patternBuilderBuild_sound`; `builders_status_matrix_sound` |
 | `ALREADY_EXISTS` | Duplicate symbol name within a Lexicon namespace or conflicting distinct-ID name collision during atomic `Import`. | `lexiconBuilderImport_collision_iff`; `lexiconBuilder_import_and_build_sound` |
-| `REENTRANT_CALL` | Runtime control call (`Step`, `Cancel`, or `Wake`) targeting a `Run` currently executing an Adapter callback. | `api_perRun_nonReentrancy_guard`; `api_guardedDispatch_reentrancy_and_scope_lifetime` |
+| `REENTRANT_CALL` | Runtime control call (`Step`, `Cancel`, or `Wake`) targeting a `Run` currently executing an Adapter callback. | `api_perRun_nonReentrancy_guard`; `api_guardedDispatch_reentrancy_and_scope_lifetime`; TCB (Gate 4 (Host Conformance Suite)) |
 | `NOT_FOUND` | Unknown non-zero Measure, Concept, Node, or Instance ID (or absent symbol in query extensions). | `builders_status_matrix_sound` |
 | `OUT_OF_MEMORY` | Underlying memory allocator failed to satisfy an allocation request. | TCB (Gate 4 (Host Conformance Suite)) |
 
@@ -558,7 +560,7 @@ Every language binding exposing Adapter callbacks MUST enforce these abstract st
 #### Per-Run Non-Reentrancy Guard and Guarded Callback Dispatch
 
 Non-reentrancy is enforced dynamically per `Run` via a callback call stack (`activeCallbackRuns`
-managed by `withCallbackGuard`):
+managed by `withCallbackGuard` over structured `CallbackProg`):
 
 1. **Arbitrary nesting depth (including `A → B → A`)**: for **any** Run `targetId` currently on the
    active callback stack (`targetId ∈ ctx.activeCallbackRuns`, whether at the top of the stack or
@@ -568,17 +570,30 @@ managed by `withCallbackGuard`):
    no-op while it remains on the callback stack;
 2. **Cross-Run independence**: any distinct Run `otherId ∉ ctx.activeCallbackRuns` is NOT blocked
    by `REENTRANT_CALL` and remains independently controllable;
-3. **Exact stack restoration**: exiting `withCallbackGuard` unconditionally restores the enclosing
-   `activeCallbackRuns` stack.
+3. **Exact stack restoration & monotonic scope preservation**: exiting `withCallbackGuard`
+   unconditionally restores `activeCallbackRuns` and `activeScopeIds` while structurally preventing
+   any rollback of `nextScopeId` across arbitrary nested callbacks.
 
 *Primary Theorem: `OGMR.ApiContract.api_perRun_nonReentrancy_guard`*
 
 **Verified Properties (Lean 4 Theorems)**
 
-- **Arbitrary-Depth Nested Reentrancy (A -> B -> A) and Post-Return Token Expiration** (`OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime`): Guarded callback dispatch (`dispatchOpenFrame`, `dispatchStepFrame`, `dispatchMergeFrame`)
-restores `activeCallbackRuns` on exit, expires every returned scope token (`active = false`) so
-retained tokens reject all scoped operations with `INVALID_STATE`, and enforces arbitrary-depth
-nested cross-run reentrancy (`A → B → A`) blocking both `A` and `B` while leaving distinct `C` free.
+- **Arbitrary-Depth Nested Reentrancy (A -> B -> A) and Retained-Token Scope Expiration** (`OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime`): Guarded callback dispatch (`dispatchOpenFrame`, `dispatchStepFrame`, `dispatchMergeFrame` over
+arbitrarily nested `CallbackProg`) under `ContextInv`:
+1. Preserves `ContextInv`, restores `activeCallbackRuns` and `activeScopeIds` on exit, monotonically
+   and strictly advances `nextScopeId` across arbitrary nested callback frames (structurally
+   preventing outer-callback rollback of inner scope IDs), and expires the returned token
+   (`active = false`);
+2. Rejects **every retained outer OR nested inner token copy of ANY kind** (`OpenScopeToken`,
+   `StepScopeToken`, or `LocusSinkToken` — covering arbitrary mixed callback nesting and remaining
+   non-vacuous even when `Locus` is empty) for every retired `sid` with
+   `ctx.nextScopeId ≤ sid < res.1.nextScopeId` via `AllRetiredScopeOpsRejected`:
+   immediately after return (`res.1`), after **any** subsequent `withCallbackGuard` wrapper (`ctxG`),
+   at entry of **any** subsequent entered callback frame `enterScopeFrame` (`ctxEnter2`), AND after
+   arbitrary nested `execCallbackProg` execution (`ctxExec2`) with zero unproved future hypotheses;
+3. Enforces arbitrary-depth nested cross-run reentrancy (`A → B → A`) blocking both `A` and `B`
+   while leaving distinct `C` unblocked (actual stack installation on runtime callback entry is an
+   explicitly audited Tier 2/3 host obligation).
 
 <details>
 <summary>Formal Lean 4 Proof (main theorem <code>OGMR.ApiContract.api_perRun_nonReentrancy_guard</code> + 1 attached property theorem)</summary>
@@ -586,9 +601,7 @@ nested cross-run reentrancy (`A → B → A`) blocking both `A` and `B` while le
 ```lean
 theorem OGMR.ApiContract.api_perRun_nonReentrancy_guard :
   ∀ {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus) (activeRunId : Nat)
-    (body :
-      OGMR.ApiContract.MultiRunContext W Locus →
-        OGMR.ApiContract.MultiRunContext W Locus),
+    (body : OGMR.ApiContract.CallbackProg W Locus),
     (∀ (targetId : Nat),
         targetId ∈ ctx.activeCallbackRuns →
           (targetId ≠ 0 →
@@ -607,7 +620,8 @@ theorem OGMR.ApiContract.api_perRun_nonReentrancy_guard :
       (∀ (otherRunId : Nat),
           have ctxNested :=
             { world := ctx.world, nextRunId := ctx.nextRunId, runs := ctx.runs,
-              activeCallbackRuns := otherRunId :: activeRunId :: ctx.activeCallbackRuns };
+              activeCallbackRuns := otherRunId :: activeRunId :: ctx.activeCallbackRuns,
+              nextScopeId := ctx.nextScopeId, activeScopeIds := ctx.activeScopeIds };
           activeRunId ∈ ctxNested.activeCallbackRuns ∧
             otherRunId ∈ ctxNested.activeCallbackRuns) ∧
         (∀ (otherId : Nat),
@@ -627,82 +641,143 @@ theorem OGMR.ApiContract.api_perRun_nonReentrancy_guard :
 
 ```lean
 theorem OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime :
-  ∀ {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus) (runA runB : Nat)
-    (role : OGMR.ApiContract.CallbackChannelRole),
-    (∀
-        (body :
-          OGMR.ApiContract.MultiRunContext W Locus →
-            OGMR.ApiContract.OpenScopeToken Locus →
-              OGMR.ApiContract.MultiRunContext W Locus ×
-                OGMR.ApiContract.OpenScopeToken Locus × OGMR.Bandwidth Rat)
-        (loc : Locus),
-        have resO := OGMR.ApiContract.dispatchOpenFrame ctx runA role body;
-        resO.fst.activeCallbackRuns = ctx.activeCallbackRuns ∧
-          resO.snd.snd.active = false ∧
-            OGMR.ApiContract.openScopeSetLocus resO.snd.snd loc =
-                Except.error OGMR.ApiStatus.invalidState ∧
-              OGMR.ApiContract.openScopeClose resO.snd.snd =
-                Except.error OGMR.ApiStatus.invalidState) ∧
-      (∀
-          (body :
-            OGMR.ApiContract.MultiRunContext W Locus →
-              OGMR.ApiContract.StepScopeToken Locus →
-                OGMR.ApiContract.MultiRunContext W Locus ×
-                  OGMR.ApiContract.StepScopeToken Locus × Rat)
-          (loc : Locus) (g : Rat),
-          have resS := OGMR.ApiContract.dispatchStepFrame ctx runA role body;
-          resS.fst.activeCallbackRuns = ctx.activeCallbackRuns ∧
-            resS.snd.snd.active = false ∧
-              OGMR.ApiContract.stepScopeSetLocus resS.snd.snd loc =
-                  Except.error OGMR.ApiStatus.invalidState ∧
-                OGMR.ApiContract.stepScopeAddMatch resS.snd.snd loc g =
-                    Except.error OGMR.ApiStatus.invalidState ∧
-                  OGMR.ApiContract.stepScopeClose resS.snd.snd =
-                    Except.error OGMR.ApiStatus.invalidState) ∧
-        (∀
-            (body :
-              OGMR.ApiContract.MultiRunContext W Locus →
-                OGMR.ApiContract.LocusSinkToken Locus →
-                  OGMR.ApiContract.MultiRunContext W Locus ×
-                    OGMR.ApiContract.LocusSinkToken Locus)
-            (loc : Locus),
-            have resM := OGMR.ApiContract.dispatchMergeFrame ctx runA body;
-            resM.fst.activeCallbackRuns = ctx.activeCallbackRuns ∧
-              resM.snd.snd.active = false ∧
-                OGMR.ApiContract.locusSinkWrite resM.snd.snd loc =
-                  Except.error OGMR.ApiStatus.invalidState) ∧
-          have ctxA :=
-            { world := ctx.world, nextRunId := ctx.nextRunId, runs := ctx.runs,
-              activeCallbackRuns := runA :: ctx.activeCallbackRuns };
-          have ctxAB :=
-            { world := ctxA.world, nextRunId := ctxA.nextRunId, runs := ctxA.runs,
-              activeCallbackRuns := runB :: ctxA.activeCallbackRuns };
-          (runA ≠ 0 →
-              ∀ (dTau : Rat),
-                OGMR.ApiContract.ctxStepRun ctxAB runA dTau =
-                  Except.error OGMR.ApiStatus.reentrantCall) ∧
-            (runA ≠ 0 →
-                OGMR.ApiContract.ctxCancelRun ctxAB runA =
-                  Except.error OGMR.ApiStatus.reentrantCall) ∧
-              (∀ (ch : OGMR.ChannelHandle),
-                  ch.slotId ≠ 0 →
-                    ch.runId = runA →
-                      OGMR.ApiContract.ctxChannelWake ctxAB (some ch) =
-                        Except.error OGMR.ApiStatus.reentrantCall) ∧
-                OGMR.ApiContract.ctxReleaseRun ctxAB runA = ctxAB ∧
-                  (runB ≠ 0 →
-                      ∀ (dTau : Rat),
-                        OGMR.ApiContract.ctxStepRun ctxAB runB dTau =
-                          Except.error OGMR.ApiStatus.reentrantCall) ∧
-                    ∀ (runC : Nat),
-                      runC ≠ runA →
-                        runC ≠ runB →
-                          ¬runC ∈ ctx.activeCallbackRuns →
-                            (∀ (dTau : Rat),
-                                OGMR.ApiContract.ctxStepRun ctxAB runC dTau ≠
-                                  Except.error OGMR.ApiStatus.reentrantCall) ∧
-                              OGMR.ApiContract.ctxCancelRun ctxAB runC ≠
-                                Except.error OGMR.ApiStatus.reentrantCall
+  ∀ {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus),
+    OGMR.ApiContract.ContextInv ctx →
+      ∀ (runA runB : Nat) (role : OGMR.ApiContract.CallbackChannelRole),
+        (∀ (onEnter : W → OGMR.ApiContract.OpenScopeToken Locus → W)
+            (body : OGMR.ApiContract.CallbackProg W Locus) (effB : W → OGMR.Bandwidth Rat)
+            (gBody : OGMR.ApiContract.CallbackProg W Locus) (w2 : W)
+            (p2 : OGMR.ApiContract.CallbackProg W Locus)
+            (f2 : OGMR.ApiContract.ScopeFrames Locus),
+            have resO :=
+              OGMR.ApiContract.dispatchOpenFrame ctx runA role onEnter body effB;
+            have ctxG := OGMR.ApiContract.withCallbackGuard resO.fst runB gBody;
+            have ctxEnter2 := OGMR.ApiContract.enterScopeFrame ctxG w2 runB;
+            have ctxExec2 := (OGMR.ApiContract.execCallbackProg p2 ctxEnter2 f2).fst;
+            OGMR.ApiContract.ContextInv resO.fst ∧
+              OGMR.ApiContract.ContextInv ctxG ∧
+                resO.fst.activeCallbackRuns = ctx.activeCallbackRuns ∧
+                  resO.fst.activeScopeIds = ctx.activeScopeIds ∧
+                    ctx.nextScopeId < resO.fst.nextScopeId ∧
+                      resO.fst.nextScopeId ≤ ctxG.nextScopeId ∧
+                        resO.snd.snd.active = false ∧
+                          OGMR.ApiContract.openScopeClose resO.snd.snd =
+                              Except.error OGMR.ApiStatus.invalidState ∧
+                            (∀ (loc : Locus),
+                                OGMR.ApiContract.openScopeSetLocus resO.snd.snd loc =
+                                  Except.error OGMR.ApiStatus.invalidState) ∧
+                              ∀ (sid : Nat),
+                                ctx.nextScopeId ≤ sid →
+                                  sid < resO.fst.nextScopeId →
+                                    OGMR.ApiContract.AllRetiredScopeOpsRejected resO.fst
+                                        sid ∧
+                                      OGMR.ApiContract.AllRetiredScopeOpsRejected ctxG
+                                          sid ∧
+                                        OGMR.ApiContract.AllRetiredScopeOpsRejected
+                                            ctxEnter2 sid ∧
+                                          OGMR.ApiContract.AllRetiredScopeOpsRejected
+                                            ctxExec2 sid) ∧
+          (∀ (onEnter : W → OGMR.ApiContract.StepScopeToken Locus → W)
+              (body : OGMR.ApiContract.CallbackProg W Locus) (amt : W → Rat)
+              (gBody : OGMR.ApiContract.CallbackProg W Locus) (w2 : W)
+              (p2 : OGMR.ApiContract.CallbackProg W Locus)
+              (f2 : OGMR.ApiContract.ScopeFrames Locus),
+              have resS :=
+                OGMR.ApiContract.dispatchStepFrame ctx runA role onEnter body amt;
+              have ctxG := OGMR.ApiContract.withCallbackGuard resS.fst runB gBody;
+              have ctxEnter2 := OGMR.ApiContract.enterScopeFrame ctxG w2 runB;
+              have ctxExec2 := (OGMR.ApiContract.execCallbackProg p2 ctxEnter2 f2).fst;
+              OGMR.ApiContract.ContextInv resS.fst ∧
+                OGMR.ApiContract.ContextInv ctxG ∧
+                  resS.fst.activeCallbackRuns = ctx.activeCallbackRuns ∧
+                    resS.fst.activeScopeIds = ctx.activeScopeIds ∧
+                      ctx.nextScopeId < resS.fst.nextScopeId ∧
+                        resS.fst.nextScopeId ≤ ctxG.nextScopeId ∧
+                          resS.snd.snd.active = false ∧
+                            OGMR.ApiContract.stepScopeClose resS.snd.snd =
+                                Except.error OGMR.ApiStatus.invalidState ∧
+                              (∀ (loc : Locus),
+                                  OGMR.ApiContract.stepScopeSetLocus resS.snd.snd loc =
+                                      Except.error OGMR.ApiStatus.invalidState ∧
+                                    ∀ (g : Rat),
+                                      OGMR.ApiContract.stepScopeAddMatch resS.snd.snd loc
+                                          g =
+                                        Except.error OGMR.ApiStatus.invalidState) ∧
+                                ∀ (sid : Nat),
+                                  ctx.nextScopeId ≤ sid →
+                                    sid < resS.fst.nextScopeId →
+                                      OGMR.ApiContract.AllRetiredScopeOpsRejected resS.fst
+                                          sid ∧
+                                        OGMR.ApiContract.AllRetiredScopeOpsRejected ctxG
+                                            sid ∧
+                                          OGMR.ApiContract.AllRetiredScopeOpsRejected
+                                              ctxEnter2 sid ∧
+                                            OGMR.ApiContract.AllRetiredScopeOpsRejected
+                                              ctxExec2 sid) ∧
+            (∀ (onEnter : W → OGMR.ApiContract.LocusSinkToken Locus → W)
+                (body gBody : OGMR.ApiContract.CallbackProg W Locus) (w2 : W)
+                (p2 : OGMR.ApiContract.CallbackProg W Locus)
+                (f2 : OGMR.ApiContract.ScopeFrames Locus),
+                have resM := OGMR.ApiContract.dispatchMergeFrame ctx runA onEnter body;
+                have ctxG := OGMR.ApiContract.withCallbackGuard resM.fst runB gBody;
+                have ctxEnter2 := OGMR.ApiContract.enterScopeFrame ctxG w2 runB;
+                have ctxExec2 := (OGMR.ApiContract.execCallbackProg p2 ctxEnter2 f2).fst;
+                OGMR.ApiContract.ContextInv resM.fst ∧
+                  OGMR.ApiContract.ContextInv ctxG ∧
+                    resM.fst.activeCallbackRuns = ctx.activeCallbackRuns ∧
+                      resM.fst.activeScopeIds = ctx.activeScopeIds ∧
+                        ctx.nextScopeId < resM.fst.nextScopeId ∧
+                          resM.fst.nextScopeId ≤ ctxG.nextScopeId ∧
+                            resM.snd.snd.active = false ∧
+                              (∀ (loc : Locus),
+                                  OGMR.ApiContract.locusSinkWrite resM.snd.snd loc =
+                                    Except.error OGMR.ApiStatus.invalidState) ∧
+                                ∀ (sid : Nat),
+                                  ctx.nextScopeId ≤ sid →
+                                    sid < resM.fst.nextScopeId →
+                                      OGMR.ApiContract.AllRetiredScopeOpsRejected resM.fst
+                                          sid ∧
+                                        OGMR.ApiContract.AllRetiredScopeOpsRejected ctxG
+                                            sid ∧
+                                          OGMR.ApiContract.AllRetiredScopeOpsRejected
+                                              ctxEnter2 sid ∧
+                                            OGMR.ApiContract.AllRetiredScopeOpsRejected
+                                              ctxExec2 sid) ∧
+              have ctxA :=
+                { world := ctx.world, nextRunId := ctx.nextRunId, runs := ctx.runs,
+                  activeCallbackRuns := runA :: ctx.activeCallbackRuns,
+                  nextScopeId := ctx.nextScopeId, activeScopeIds := ctx.activeScopeIds };
+              have ctxAB :=
+                { world := ctxA.world, nextRunId := ctxA.nextRunId, runs := ctxA.runs,
+                  activeCallbackRuns := runB :: ctxA.activeCallbackRuns,
+                  nextScopeId := ctxA.nextScopeId,
+                  activeScopeIds := ctxA.activeScopeIds };
+              (runA ≠ 0 →
+                  ∀ (dTau : Rat),
+                    OGMR.ApiContract.ctxStepRun ctxAB runA dTau =
+                      Except.error OGMR.ApiStatus.reentrantCall) ∧
+                (runA ≠ 0 →
+                    OGMR.ApiContract.ctxCancelRun ctxAB runA =
+                      Except.error OGMR.ApiStatus.reentrantCall) ∧
+                  (∀ (ch : OGMR.ChannelHandle),
+                      ch.slotId ≠ 0 →
+                        ch.runId = runA →
+                          OGMR.ApiContract.ctxChannelWake ctxAB (some ch) =
+                            Except.error OGMR.ApiStatus.reentrantCall) ∧
+                    OGMR.ApiContract.ctxReleaseRun ctxAB runA = ctxAB ∧
+                      (runB ≠ 0 →
+                          ∀ (dTau : Rat),
+                            OGMR.ApiContract.ctxStepRun ctxAB runB dTau =
+                              Except.error OGMR.ApiStatus.reentrantCall) ∧
+                        ∀ (runC : Nat),
+                          runC ≠ runA →
+                            runC ≠ runB →
+                              ¬runC ∈ ctx.activeCallbackRuns →
+                                (∀ (dTau : Rat),
+                                    OGMR.ApiContract.ctxStepRun ctxAB runC dTau ≠
+                                      Except.error OGMR.ApiStatus.reentrantCall) ∧
+                                  OGMR.ApiContract.ctxCancelRun ctxAB runC ≠
+                                    Except.error OGMR.ApiStatus.reentrantCall
 ```
 
 </details>
@@ -771,22 +846,24 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                   st.role = OGMR.ApiContract.CallbackChannelRole.inCh →
                     OGMR.ApiContract.openScopeSetLocus ot loc =
                         Except.ok
-                          { active := ot.active, role := ot.role, locus := some loc,
-                            shouldClose := ot.shouldClose } ∧
+                          { active := ot.active, role := ot.role, scopeId := ot.scopeId,
+                            locus := some loc, shouldClose := ot.shouldClose } ∧
                       OGMR.ApiContract.openScopeClose ot =
                           Except.ok
-                            { active := ot.active, role := ot.role, locus := ot.locus,
-                              shouldClose := true } ∧
+                            { active := ot.active, role := ot.role, scopeId := ot.scopeId,
+                              locus := ot.locus, shouldClose := true } ∧
                         OGMR.ApiContract.stepScopeSetLocus st loc =
                             Except.ok
-                              { active := st.active, role := st.role, locus := some loc,
+                              { active := st.active, role := st.role,
+                                scopeId := st.scopeId, locus := some loc,
                                 matchReports := st.matchReports,
                                 shouldClose := st.shouldClose } ∧
                           OGMR.ApiContract.stepScopeAddMatch st loc g =
                               Except.error OGMR.ApiStatus.invalidState ∧
                             OGMR.ApiContract.stepScopeClose st =
                               Except.ok
-                                { active := st.active, role := st.role, locus := st.locus,
+                                { active := st.active, role := st.role,
+                                  scopeId := st.scopeId, locus := st.locus,
                                   matchReports := st.matchReports,
                                   shouldClose := true }) ∧
           (∀ (ot : OGMR.ApiContract.OpenScopeToken Locus)
@@ -797,21 +874,24 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                     st.role = OGMR.ApiContract.CallbackChannelRole.outConcept →
                       OGMR.ApiContract.openScopeSetLocus ot loc =
                           Except.ok
-                            { active := ot.active, role := ot.role, locus := some loc,
-                              shouldClose := ot.shouldClose } ∧
+                            { active := ot.active, role := ot.role, scopeId := ot.scopeId,
+                              locus := some loc, shouldClose := ot.shouldClose } ∧
                         OGMR.ApiContract.openScopeClose ot =
                             Except.ok
-                              { active := ot.active, role := ot.role, locus := ot.locus,
+                              { active := ot.active, role := ot.role,
+                                scopeId := ot.scopeId, locus := ot.locus,
                                 shouldClose := true } ∧
                           OGMR.ApiContract.stepScopeSetLocus st loc =
                               Except.ok
-                                { active := st.active, role := st.role, locus := some loc,
+                                { active := st.active, role := st.role,
+                                  scopeId := st.scopeId, locus := some loc,
                                   matchReports := st.matchReports,
                                   shouldClose := st.shouldClose } ∧
                             OGMR.ApiContract.stepScopeClose st =
                                 Except.ok
                                   { active := st.active, role := st.role,
-                                    locus := st.locus, matchReports := st.matchReports,
+                                    scopeId := st.scopeId, locus := st.locus,
+                                    matchReports := st.matchReports,
                                     shouldClose := true } ∧
                               (g < 0 →
                                   OGMR.ApiContract.stepScopeAddMatch st loc g =
@@ -820,7 +900,7 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                                   OGMR.ApiContract.stepScopeAddMatch st loc g =
                                     Except.ok
                                       { active := st.active, role := st.role,
-                                        locus := st.locus,
+                                        scopeId := st.scopeId, locus := st.locus,
                                         matchReports :=
                                           st.matchReports ++
                                             [{ hitLocus := loc, gain := g }],
@@ -828,7 +908,8 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
             ∀ (lt : OGMR.ApiContract.LocusSinkToken Locus) (loc : Locus),
               lt.active = true →
                 OGMR.ApiContract.locusSinkWrite lt loc =
-                  Except.ok { active := lt.active, written := some loc }
+                  Except.ok
+                    { active := lt.active, scopeId := lt.scopeId, written := some loc }
 ```
 
 </details>
@@ -939,6 +1020,7 @@ Every concrete host-language binding MUST satisfy four projection rules:
 | `Context` | Host memory allocator & thread-safe immutable handle sharing | Gate 4 (Host Conformance Suite) |
 | `Lexicon`, `Pattern` | Atomic refcount & lock-free concurrent read sharing | Gate 4 (Host Conformance Suite) |
 | `Graph` | Internal reference retention across arbitrary release orders | Gate 4 (Host Conformance Suite) |
+| `Run`, `REENTRANT_CALL` | Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit | Gate 4 (Host Conformance Suite) |
 | `Channel` | Raw handle arena memory validity until `Run.Release` and $O(1)$ direct owning-Run lookup | Gate 4 (Host Conformance Suite) |
 | `OpenScope / StepScope / LocusSink` | Stack-frame host pointer/reference lifetime enforcement for scoped callback tokens | Gate 4 (Host Conformance Suite) |
 | `INVALID_ARGUMENT` | NULL pointer & IEEE-754 `NaN`/`±INFINITY` input rejection | Gate 4 (Host Conformance Suite) |

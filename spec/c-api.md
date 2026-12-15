@@ -26,7 +26,7 @@ See [theory.md](theory.md) for continuous mathematics, [runtime.md](runtime.md) 
 | Opaque Handles / Value IDs | `12` / `4` |
 | Fixed-Width 4-Byte Enums (`*_FORCE32`) | `7` (`sizeof == 4`) |
 | Standard-Layout Structs (64-Bit Layouts Proved) | `16` |
-| CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3) | Tier 0-1: `0` (strictly zero TCB) / Tier 2: `11` host boundary obligations / Tier 3: `15` ABI & host boundary obligations |
+| CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3) | Tier 0-1: `0` (strictly zero TCB) / Tier 2: `12` host boundary obligations / Tier 3: `16` ABI & host boundary obligations |
 | Foundational Axioms Used | `propext`, `Classical.choice`, `Quot.sound` |
 
 ---
@@ -150,7 +150,7 @@ Intra-step LIF threshold-crossing timing mode.
 | Enumerator | Integer Value | Normative Semantics |
 |---|---|---|
 | `OGMR_STEP_MODE_FIXED` | `0` | Single-step Refill-Then-Slice execution (exact semigroup invariance for continuous channels). |
-| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | Intra-step LIF threshold crossing splits at tau0 (exact linear root for gamma <= 0; 32-step rational evaluator endpoint bracket of width dTau / 2^32 on the configured DecayModel when dTau > 0, amt > 0, gamma > 0, and evalAt(0) < theta <= evalAt(dTau)) and propagates remDt = dTau - tau0 downstream. |
+| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | Intra-step LIF threshold crossing splits at tau0 (exact linear root for gamma <= 0; when dTau > 0, amt > 0, gamma > 0, and evalAt(0) < theta <= evalAt(dTau), native runtimes solve the analytical exponential crossing and refine to binary64 precision, whereas the Lean 4 rational reference evaluator computes a 32-step endpoint bracket of width dTau / 2^32 on the configured DecayModel) and propagates remDt = dTau - tau0 downstream (at most 1 ordinary Stage-2 delivery per finite-bandwidth channel per step, in addition to any Stage-0 Wake). |
 | `OGMR_STEP_MODE_FORCE32` | `0x7FFFFFFF` | Forces 32-bit enumeration width. |
 
 ### `OgmrRunState`
@@ -348,7 +348,7 @@ Pure channel creation payload (64 bytes single cache line, zero padding, zero gr
 | `+16` | `conceptId` | `OgmrConceptId` | `4` | 0 = automatic IN or terminal OUT(NONE) sink. |
 | `+20` | `paramCount` | `uint32_t` | `4` | Clamped parameter count (0 for IN and OUT(NONE)). |
 | `+24` | `params` | `const double*` | `8` | Immutable clamped parameter array (NULL when paramCount == 0). |
-| `+32` | `topologyBandwidth` | `double` | `8` | Core-derived transitive unit-consistent bottleneck in (0.0, +INFINITY]. |
+| `+32` | `topologyBandwidth` | `double` | `8` | Core-derived transitive unit-consistent bottleneck in (0.0, +INFINITY] (finite bounds outside binary64 range clamp to [DBL_TRUE_MIN, DBL_MAX]; +INFINITY is reserved strictly for unbounded topological capacity). |
 | `+40` | `locus` | `OgmrBytesView` | `16` | 16-byte aligned initial context locus. |
 | `+56` | `sourceTag` | `uint64_t` | `8` | Run sourceTag. |
 
@@ -1112,7 +1112,7 @@ Advances an `ACTIVE` Run by finite time increment `dTau >= 0.0` (`0.0` performs 
 | `OGMR_STATUS_REENTRANT_CALL` | Invoked from inside an Adapter callback executing on `run`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed during step. |
 
-**Formal Backing / TCB**: Proven: `engine_stepRun_preserves_inv`, `api_stepRun_preserves_all_runInv_and_contextInv`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` · Audited TCB: Gate 3A (C11 ABI `_Static_assert`): C11 header signature, enum width, and 64-bit struct layout _Static_assert; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling
+**Formal Backing / TCB**: Proven: `engine_stepRun_preserves_inv`, `api_stepRun_preserves_all_runInv_and_contextInv`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` · Audited TCB: Gate 3A (C11 ABI `_Static_assert`): C11 header signature, enum width, and 64-bit struct layout _Static_assert; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling; Gate 4 (Host Conformance Suite): Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit
 
 #### `ogmrRunCancel`
 
@@ -1136,7 +1136,7 @@ Explicitly cancels an `ACTIVE` Run: directly delivers `closeChannel(OGMR_CLOSE_R
 | `OGMR_STATUS_INVALID_STATE` | `run` has already reached `FINISHED` or `CANCELLED`. |
 | `OGMR_STATUS_REENTRANT_CALL` | Invoked from inside an Adapter callback executing on `run`. |
 
-**Formal Backing / TCB**: Proven: `engine_cancelRun_exact_trace`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` · Audited TCB: Gate 3A (C11 ABI `_Static_assert`): C11 header signature, enum width, and 64-bit struct layout _Static_assert; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling
+**Formal Backing / TCB**: Proven: `engine_cancelRun_exact_trace`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` · Audited TCB: Gate 3A (C11 ABI `_Static_assert`): C11 header signature, enum width, and 64-bit struct layout _Static_assert; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling; Gate 4 (Host Conformance Suite): Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit
 
 #### `ogmrRunRelease`
 
@@ -1144,15 +1144,15 @@ Explicitly cancels an `ACTIVE` Run: directly delivers `closeChannel(OGMR_CLOSE_R
 OGMR_API void OGMR_CALL ogmrRunRelease(OgmrRun run);
 ```
 
-Destroys `run` and its entire `OgmrChannel` arena (`NULL`-safe no-op). NEVER invokes any Adapter callbacks; call `ogmrRunCancel` beforehand if open channels require close notifications.
+Destroys `run` and its entire `OgmrChannel` arena (`NULL`-safe no-op). NEVER invokes any Adapter callbacks; call `ogmrRunCancel` beforehand if open channels require close notifications. Must not be called from inside an Adapter callback executing on `run`; if violated, Core enforces a defensive no-op leaving `run` and its channel arena intact.
 
 **Preconditions**
 
-- `run` may be `NULL`; MUST NOT be called from inside a callback executing on `run`.
+- `run` may be `NULL`; MUST NOT be called from inside an Adapter callback executing on `run` (if violated, Core enforces a defensive no-op leaving `run` and its channel arena intact).
 
 **Return**: Non-`OgmrStatus` function (see prototype and description above).
 
-**Formal Backing / TCB**: Proven: `api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` · Audited TCB: Gate 3A (C11 ABI `_Static_assert`): C11 header signature, enum width, and 64-bit struct layout _Static_assert; Gate 4 (Host Conformance Suite): NULL-safe release no-ops and order-independent internal refcounting
+**Formal Backing / TCB**: Proven: `api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` · Audited TCB: Gate 3A (C11 ABI `_Static_assert`): C11 header signature, enum width, and 64-bit struct layout _Static_assert; Gate 4 (Host Conformance Suite): NULL-safe release no-ops and order-independent internal refcounting; Gate 4 (Host Conformance Suite): Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit
 
 #### `ogmrRunGetState`
 
@@ -1208,7 +1208,7 @@ Delivers a payload-free 1-bit Stage-0 wakeup signal to `channel`'s owning `OgmrR
 | `OGMR_STATUS_INVALID_STATE` | `channel` is already closed, is a terminal `OUT(NONE)` sink, or its owning Run is not `ACTIVE` (arena-safe until `ogmrRunRelease`). |
 | `OGMR_STATUS_REENTRANT_CALL` | Invoked from inside an Adapter callback executing on `channel`'s owning Run. |
 
-**Formal Backing / TCB**: Proven: `api_channelWake_closed_or_unhandled_returns_invalidState`, `api_channelWake_rejects_closed_and_unhandled_concrete`, `api_perRun_nonReentrancy_guard` · Audited TCB: Gate 3A (C11 ABI `_Static_assert`): C11 header signature, enum width, and 64-bit struct layout _Static_assert; Gate 4 (Host Conformance Suite): Raw OgmrChannel arena memory validity until ogmrRunRelease and O(1) owning-Run pointer lookup
+**Formal Backing / TCB**: Proven: `api_channelWake_closed_or_unhandled_returns_invalidState`, `api_channelWake_rejects_closed_and_unhandled_concrete`, `api_perRun_nonReentrancy_guard` · Audited TCB: Gate 3A (C11 ABI `_Static_assert`): C11 header signature, enum width, and 64-bit struct layout _Static_assert; Gate 4 (Host Conformance Suite): Raw OgmrChannel arena memory validity until ogmrRunRelease and O(1) owning-Run pointer lookup; Gate 4 (Host Conformance Suite): Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit
 
 ---
 
@@ -1309,6 +1309,7 @@ void run_example(void) {
 | `ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, ... (23 total) | Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling | Gate 4 (Host Conformance Suite) |
 | `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept` | UTF-8 OgmrStringView length resolution (OGMR_STRLEN) and non-empty check | Gate 4 (Host Conformance Suite) |
 | `ogmrOpenContextSetLocus`, `ogmrOpenContextClose`, `ogmrStepContextSetLocus`, ... (6 total) | Stack-frame C pointer lifetime enforcement for scoped callback contexts | Gate 4 (Host Conformance Suite) |
+| `ogmrRunStep`, `ogmrRunCancel`, `ogmrRunRelease`, `ogmrChannelWake` | Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit | Gate 4 (Host Conformance Suite) |
 | `ogmrChannelGetRun`, `ogmrChannelWake` | Raw OgmrChannel arena memory validity until ogmrRunRelease and O(1) owning-Run pointer lookup | Gate 4 (Host Conformance Suite) |
 
 ---

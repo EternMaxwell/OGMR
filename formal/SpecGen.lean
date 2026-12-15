@@ -536,7 +536,7 @@ private def enStrings : SpecDocStrings :=
   , colRuntimeReal       := "Tier 1 Operational Realization"
   , colExactDev          := "Exactness vs Discretization Behavior"
   , runtimeSec2Heading   := "2. Surface Flow Graph Validation, Core IR Lowering, and Topological Bandwidth"
-  , runtimeSec2Intro     := "Compilation validates pure portless multigraphs $G = (V, E)$ for bandwidth positivity, parameter arity, bound-measure agreement, and zero-latency cycle contraction, lowers them deterministically into a 3-variant Core IR, and derives isomorphism-equivariant automatic entry order and transitive unit-consistent topological bottleneck bandwidths."
+  , runtimeSec2Intro     := "Compilation validates pure portless multigraphs $G = (V, E)$ for bandwidth positivity, parameter arity, bound-measure agreement, and zero-latency cycle contraction, lowers them deterministically into a 3-variant Core IR, and derives canonical automatic entry order (isomorphism-equivariant when entry signatures are distinct) and transitive unit-consistent topological bottleneck bandwidths."
   , runtimeSec3Heading   := "3. Operational Channel Roles and World-Adapter Collaboration"
   , runtimeSec3Intro     := "For practical world integration, every boundary channel belongs to one of three clear operational roles: `IN` supply channels, `OUT(concept)` world-action channels, or unrefusable terminal `OUT(NONE)` dissipation sinks. Adapters remain completely graph-orthogonal and act solely on local channel metadata."
   , runtimeRolesHeading  := "3.1 Three Operational Boundary Channel Roles"
@@ -547,12 +547,12 @@ private def enStrings : SpecDocStrings :=
   , runtimeSec4Intro     := "Each tick advances an active Run deterministically through Stages 0..3 — handling wakes, inflows, synchronous cascades, condensation-DAG causal waves, coalesced terminal dissipation, and clean termination — with every behavioral law proved universally independent of concrete scenarios."
   , runtimeSec5Heading   := "5. Non-Normative Illustrative World-Modeling Walkthroughs"
   , runtimeSec5Intro     := "Seven machine-checked end-to-end walkthroughs illustrate idiomatic world modeling in OGMR — from multi-measure conversion and ballistic carriers to dormant escrow, reversible shields, and coincidence gates."
-  , runtimeScenariosNote := "> **Non-Normative Illustrative Examples**: The seven scenarios in this section are strictly pedagogical walkthroughs and NEVER serve as sole backing for any normative requirement. Every runtime law illustrated below is proved universally for arbitrary graphs, lexicons, and adapters in Sections 1-4."
-  , runtimePatternsHead  := "5.1 Illustrative Walkthroughs and Illustrated Universal Theorems"
+  , runtimeScenariosNote := "> **Non-Normative Illustrative Examples**: The seven scenarios in this section are strictly pedagogical walkthroughs and NEVER serve as sole backing for any normative requirement. Each concrete scenario outcome in Section 5.1 is proved directly by the corresponding `Examples.lean` theorems below, while the rightmost column cross-references related universal Tier 0–1 theorems from Sections 1–4 (audited by `SpecGen` for module provenance, tier cap, and axiom purity)."
+  , runtimePatternsHead  := "5.1 Illustrative Walkthroughs and Related Universal Theorems"
   , colPatternName       := "Walkthrough"
   , colCoreMech          := "Graph & Channel Mechanism"
-  , colVerifiedOut       := "Scenario Outcome"
-  , colIllustratesThms   := "Universal Theorems Illustrated"
+  , colVerifiedOut       := "Scenario Outcome (Proved in `Examples.lean`)"
+  , colIllustratesThms   := "Related Universal Theorems Illustrated"
   -- 4. spec/interface.md
   , ifaceTitle           := s!"OGMR Abstract Interface and Extension Specification (v{OGMR.AbiSpec.versionString})"
   , ifaceSubtitle        := "> Tier 2 (Language-Agnostic Interface · Audited Host TCB) — Object Model, Authoring Abstractions, Callback Firewall, and Extension Rules"
@@ -750,8 +750,11 @@ private def extractIdentWords (s : String) : List String := Id.run do
 
 private def isForbiddenC11Word (w : String) : Bool :=
   w == "C11" || w == "_Static_assert" || w == "uint32_t" || w == "uint64_t" ||
-  w == "int32_t" || w == "int64_t" || w == "size_t" || w == "uintptr_t" ||
-  w == "offsetof" || w == "alignof" || w == "max_align_t" || w == "FORCE32" ||
+  w == "int32_t" || w == "int64_t" || w == "uint16_t" || w == "int16_t" ||
+  w == "uint8_t" || w == "int8_t" || w == "size_t" || w == "ptrdiff_t" || w == "uintptr_t" ||
+  w == "SIZE_MAX" || w == "UINT32_MAX" || w == "INT32_MAX" || w == "UINT64_MAX" || w == "INT64_MAX" ||
+  w == "offsetof" || w == "alignof" || w == "sizeof" || w == "max_align_t" ||
+  w == "FORCE32" || w == "dllexport" || w == "dllimport" || w == "__declspec" || w == "__cdecl" ||
   w.endsWith "_FORCE32" ||
   w.startsWith "OGMR_" ||
   (w.startsWith "Ogmr" && ((w.toList.drop 4).head?.map Char.isUpper |>.getD false)) ||
@@ -765,7 +768,10 @@ private def assertNoC11AbiLeakage (docName : String) (content : String) : IO Uni
 private def assertZeroTcbTierDoc (docName : String) (content : String) : IO Unit := do
   let lc := content.toLower
   let explicitForbidden :=
-    ["gate 3a", "gate 4", "host conformance", "host obligation", "trusted computing base"] ++
+    ["gate 3a", "gate 4", "host conformance", "host obligation", "trusted computing base",
+     "trusted to enforce", "binding must be trusted", "host binding", "native binding", "c11 binding",
+     "embedding implementation", "host implementation", "callback stack", "binding layer",
+     "abi obligation", "host runtime"] ++
     zeroTcbForbiddenTokensZh.map String.toLower
   for tok in explicitForbidden do
     if hasSubstr lc tok then
@@ -1737,8 +1743,6 @@ unsafe def main (args : List String) : IO Unit := do
     , totalUserThms      := totalUserThms
     , axiomsUsed         := seenAxioms.map Name.toString }
 
-  IO.println s!"[ogmr_spec_gen] Kernel verification PASSED (Spec v{specVersionString}, Formal Suite v{formalVersionString}): {stats.defAnchorCount} @[ogmr_def] + {stats.unitAnchorCount} @[ogmr_unit] + {stats.propThmCount} @[ogmr_prop] (+ {stats.exampleCount} @[ogmr_example]); Theory={stats.theoryDeclCount}, Runtime={stats.runtimeDeclCount}, Interface={stats.interfaceDeclCount}; TCB(Tier0-1=0, Tier2={stats.tcbTier2Count}, Tier3={stats.tcbTier3Count}); {stats.publicUserThms} public / {stats.totalUserThms} total user theorems; {auditedProjDecls} declarations audited across {auditedModules.length}/{diskModules.length} on-disk OGMR modules (transitive Tier Import DAG, exhaustive module classification, backing-tier caps, 0 custom axioms, 0 sorryAx, 24-family bijective non-empty zh-CN coverage), axioms = {stats.axiomsUsed}."
-
   -- 5. Emit all 10 4-tier specification documents directly from Lean 4 with post-render purity guards
   let readmeEn := emitReadmeDoc    enStrings false stats tcbTier2 tcbTier3
   let readmeZh := emitReadmeDoc    zhStrings true  stats tcbTier2 tcbTier3
@@ -1771,6 +1775,8 @@ unsafe def main (args : List String) : IO Unit := do
     ("c-api.md", capiEn), ("c-api.zh-CN.md", capiZh)
   ] do
     assertCommonDocPurity docNm docTxt
+
+  IO.println s!"[ogmr_spec_gen] Kernel verification PASSED (Spec v{specVersionString}, Formal Suite v{formalVersionString}): {stats.defAnchorCount} @[ogmr_def] + {stats.unitAnchorCount} @[ogmr_unit] + {stats.propThmCount} @[ogmr_prop] (+ {stats.exampleCount} @[ogmr_example]); Theory={stats.theoryDeclCount}, Runtime={stats.runtimeDeclCount}, Interface={stats.interfaceDeclCount}; TCB(Tier0-1=0, Tier2={stats.tcbTier2Count}, Tier3={stats.tcbTier3Count}); {stats.publicUserThms} public / {stats.totalUserThms} total user theorems; {auditedProjDecls} declarations audited across {auditedModules.length}/{diskModules.length} on-disk OGMR modules (transitive Tier Import DAG, exhaustive module classification, backing-tier caps, 0 custom axioms, 0 sorryAx, 24-family bijective non-empty zh-CN coverage, post-render purity gates), axioms = {stats.axiomsUsed}."
 
   IO.FS.createDirAll specDir
   IO.FS.writeFile (specDir / "README.md")          readmeEn

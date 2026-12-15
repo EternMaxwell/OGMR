@@ -220,6 +220,9 @@ def tcbScopePtr : BackingRef :=
 def tcbChannelArena : BackingRef :=
   .tcb .gate4Conformance "Raw OgmrChannel arena memory validity until ogmrRunRelease and O(1) owning-Run pointer lookup"
 
+def tcbCallbackStack : BackingRef :=
+  .tcb .gate4Conformance "Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit"
+
 def generalAbiContracts : List CContractItem := [
   { key := "outputClearing",
     doc := "Every function accepting a non-NULL output handle or ID pointer (`out*`) unconditionally clears it to `NULL` or `0` (`OGMR_*_ID_NONE`) on entry before validating any other arguments.",
@@ -324,7 +327,7 @@ def allEnums : List CEnumSpec := [
   , doc := "Intra-step LIF threshold-crossing timing mode."
   , items := [
       { name := "OGMR_STEP_MODE_FIXED",         value := 0,          doc := "Single-step Refill-Then-Slice execution (exact semigroup invariance for continuous channels)." },
-      { name := "OGMR_STEP_MODE_EXACT_SUBSTEP", value := 1,          doc := "Intra-step LIF threshold crossing splits at tau0 (exact linear root for gamma <= 0; 32-step rational evaluator endpoint bracket of width dTau / 2^32 on the configured DecayModel when dTau > 0, amt > 0, gamma > 0, and evalAt(0) < theta <= evalAt(dTau)) and propagates remDt = dTau - tau0 downstream." },
+      { name := "OGMR_STEP_MODE_EXACT_SUBSTEP", value := 1,          doc := "Intra-step LIF threshold crossing splits at tau0 (exact linear root for gamma <= 0; when dTau > 0, amt > 0, gamma > 0, and evalAt(0) < theta <= evalAt(dTau), native runtimes solve the analytical exponential crossing and refine to binary64 precision, whereas the Lean 4 rational reference evaluator computes a 32-step endpoint bracket of width dTau / 2^32 on the configured DecayModel) and propagates remDt = dTau - tau0 downstream (at most 1 ordinary Stage-2 delivery per finite-bandwidth channel per step, in addition to any Stage-0 Wake)." },
       { name := "OGMR_STEP_MODE_FORCE32",       value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
     ] },
   { name := "OgmrRunState"
@@ -462,7 +465,7 @@ def structChannelOpen : CStructSpec :=
       { name := "conceptId",         cType := "OgmrConceptId",        kind := .u32,       doc := "0 = automatic IN or terminal OUT(NONE) sink." },
       { name := "paramCount",        cType := "uint32_t",             kind := .u32,       doc := "Clamped parameter count (0 for IN and OUT(NONE))." },
       { name := "params",            cType := "const double*",        kind := .ptr,       doc := "Immutable clamped parameter array (NULL when paramCount == 0)." },
-      { name := "topologyBandwidth", cType := "double",               kind := .f64,       doc := "Core-derived transitive unit-consistent bottleneck in (0.0, +INFINITY]." },
+      { name := "topologyBandwidth", cType := "double",               kind := .f64,       doc := "Core-derived transitive unit-consistent bottleneck in (0.0, +INFINITY] (finite bounds outside binary64 range clamp to [DBL_TRUE_MIN, DBL_MAX]; +INFINITY is reserved strictly for unbounded topological capacity)." },
       { name := "locus",             cType := "OgmrBytesView",        kind := .bytesView, doc := "16-byte aligned initial context locus." },
       { name := "sourceTag",         cType := "uint64_t",             kind := .u64,       doc := "Run sourceTag." }
     ] }
@@ -844,7 +847,7 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_REENTRANT_CALL", "Invoked from inside an Adapter callback executing on `run`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed during step.")
     ],
-    backing := [.proven `OGMR.engine_stepRun_preserves_inv, .proven `OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, .proven `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete, tcbAbi3A, tcbHostGuard] },
+    backing := [.proven `OGMR.engine_stepRun_preserves_inv, .proven `OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, .proven `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete, tcbAbi3A, tcbHostGuard, tcbCallbackStack] },
   { name := "ogmrRunCancel", group := .runtimeChannel, retType := "OgmrStatus",
     params := [{ cType := "OgmrRun", name := "run" }],
     doc := "Explicitly cancels an `ACTIVE` Run: directly delivers `closeChannel(OGMR_CLOSE_REASON_CANCELLED)` to every open `IN`, `OUT(concept)`, and `OUT(NONE)` channel (zero `stepChannel` calls, zero cascades) and transitions to `OGMR_RUN_STATE_CANCELLED`.",
@@ -855,13 +858,13 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_STATE", "`run` has already reached `FINISHED` or `CANCELLED`."),
       ("OGMR_STATUS_REENTRANT_CALL", "Invoked from inside an Adapter callback executing on `run`.")
     ],
-    backing := [.proven `OGMR.engine_cancelRun_exact_trace, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, .proven `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete, tcbAbi3A, tcbHostGuard] },
+    backing := [.proven `OGMR.engine_cancelRun_exact_trace, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, .proven `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete, tcbAbi3A, tcbHostGuard, tcbCallbackStack] },
   { name := "ogmrRunRelease", group := .runtimeChannel, retType := "void",
     params := [{ cType := "OgmrRun", name := "run" }],
-    doc := "Destroys `run` and its entire `OgmrChannel` arena (`NULL`-safe no-op). NEVER invokes any Adapter callbacks; call `ogmrRunCancel` beforehand if open channels require close notifications.",
-    preconditions := ["`run` may be `NULL`; MUST NOT be called from inside a callback executing on `run`."],
+    doc := "Destroys `run` and its entire `OgmrChannel` arena (`NULL`-safe no-op). NEVER invokes any Adapter callbacks; call `ogmrRunCancel` beforehand if open channels require close notifications. Must not be called from inside an Adapter callback executing on `run`; if violated, Core enforces a defensive no-op leaving `run` and its channel arena intact.",
+    preconditions := ["`run` may be `NULL`; MUST NOT be called from inside an Adapter callback executing on `run` (if violated, Core enforces a defensive no-op leaving `run` and its channel arena intact)."],
     statusMatrix := [],
-    backing := [.proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, tcbAbi3A, tcbReleaseSafe] },
+    backing := [.proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, tcbAbi3A, tcbReleaseSafe, tcbCallbackStack] },
   { name := "ogmrRunGetState", group := .runtimeChannel, retType := "OgmrRunState",
     params := [{ cType := "OgmrRun", name := "run" }],
     doc := "Returns `OGMR_RUN_STATE_FINISHED` (`0`) for `NULL` or naturally drained runs, `OGMR_RUN_STATE_ACTIVE` (`1`), or `OGMR_RUN_STATE_CANCELLED` (`2`).",
@@ -884,7 +887,7 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_STATE", "`channel` is already closed, is a terminal `OUT(NONE)` sink, or its owning Run is not `ACTIVE` (arena-safe until `ogmrRunRelease`)."),
       ("OGMR_STATUS_REENTRANT_CALL", "Invoked from inside an Adapter callback executing on `channel`'s owning Run.")
     ],
-    backing := [.proven `OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState, .proven `OGMR.ApiContract.api_channelWake_rejects_closed_and_unhandled_concrete, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, tcbAbi3A, tcbChannelArena] }
+    backing := [.proven `OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState, .proven `OGMR.ApiContract.api_channelWake_rejects_closed_and_unhandled_concrete, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, tcbAbi3A, tcbChannelArena, tcbCallbackStack] }
 ]
 
 /-! ## 6. Minimal Complete C11 Usage Sketch -/
@@ -1110,11 +1113,47 @@ def emitParamList (ps : List CParamSpec) : String :=
   if ps.isEmpty then "void"
   else String.intercalate ", " (ps.map (fun p => s!"{p.cType} {p.name}"))
 
+structure CCallbackTypedefSpec where
+  name    : String
+  retType : String
+  params  : List CParamSpec
+  deriving DecidableEq, Repr
+
+/-- All 8 C11 callback function-pointer typedefs locked by Gate 3A. -/
+def allCallbackTypedefs : List CCallbackTypedefSpec := [
+  { name := "OgmrAllocateFn", retType := "void*",
+    params := [{ cType := "void*", name := "userdata" }, { cType := "size_t", name := "size" }, { cType := "size_t", name := "alignment" }] },
+  { name := "OgmrReallocateFn", retType := "void*",
+    params := [{ cType := "void*", name := "userdata" }, { cType := "void*", name := "ptr" }, { cType := "size_t", name := "oldSize" }, { cType := "size_t", name := "newSize" }, { cType := "size_t", name := "alignment" }] },
+  { name := "OgmrDeallocateFn", retType := "void",
+    params := [{ cType := "void*", name := "userdata" }, { cType := "void*", name := "ptr" }, { cType := "size_t", name := "size" }, { cType := "size_t", name := "alignment" }] },
+  { name := "OgmrOpenChannelFn", retType := "double",
+    params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrChannelOpen*", name := "openInfo" }, { cType := "OgmrOpenContext", name := "context" }] },
+  { name := "OgmrStepChannelFn", retType := "double",
+    params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrChannelStep*", name := "stepInfo" }, { cType := "OgmrStepContext", name := "context" }] },
+  { name := "OgmrCloseChannelFn", retType := "void",
+    params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrChannelClose*", name := "closeInfo" }] },
+  { name := "OgmrMergeLociFn", retType := "OgmrBool",
+    params := [{ cType := "void*", name := "userdata" }, { cType := "uint32_t", name := "entryCount" }, { cType := "const OgmrLocusMergeEntry*", name := "entries" }, { cType := "OgmrLocusSink", name := "sink" }] },
+  { name := "OgmrDiagnosticFn", retType := "void",
+    params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrDiagnostic*", name := "diagnostic" }] }
+]
+
 /-- Emits a freestanding C11 conformance test checking 1:1 agreement between Lean `AbiSpec`
-    and `native/include/ogmr/ogmr.h` (version macros, constants/sentinels, all 12 opaque handles,
-    all 4 value IDs, all 7 enums, all 16 struct sizes/alignments/field offsets, and exact C11
-    function-pointer signatures for all 36 exported core functions). -/
+    and `native/include/ogmr/ogmr.h` (version macros & packing, constants/sentinels, all 12 opaque handles,
+    all 4 value IDs, all 7 enums, all 8 callback typedef signatures, all 16 struct sizes/alignments/
+    field offsets/exact field types, and exact C11 function-pointer signatures for all 36 exported core functions). -/
 def emitAbiVerifyC : String :=
+  let versionBitLines : List String :=
+    ((List.range 12).map (fun k =>
+      s!"_Static_assert(OGMR_MAKE_VERSION(0u, 0u, (1u << {k})) == (1u << {k}), \"OGMR_MAKE_VERSION patch bit {k} mismatch\");")) ++
+    ((List.range 10).map (fun k =>
+      s!"_Static_assert(OGMR_MAKE_VERSION(0u, (1u << {k}), 0u) == (1u << {12 + k}), \"OGMR_MAKE_VERSION minor bit {k} mismatch\");")) ++
+    ((List.range 10).map (fun k =>
+      s!"_Static_assert(OGMR_MAKE_VERSION((1u << {k}), 0u, 0u) == (1u << {22 + k}), \"OGMR_MAKE_VERSION major bit {k} mismatch\");")) ++
+    [ "_Static_assert(OGMR_MAKE_VERSION(0x400u, 0u, 0u) == 0u, \"OGMR_MAKE_VERSION major overflow mask mismatch\");",
+      "_Static_assert(OGMR_MAKE_VERSION(0u, 0x400u, 0u) == 0u, \"OGMR_MAKE_VERSION minor overflow mask mismatch\");",
+      "_Static_assert(OGMR_MAKE_VERSION(0u, 0u, 0x1000u) == 0u, \"OGMR_MAKE_VERSION patch overflow mask mismatch\");" ]
   let headerLines : List String := [
     "/* AUTO-GENERATED FROM LEAN 4 (formal/OGMR/Bindings/AbiSpec.lean via ogmr_spec_gen) -- DO NOT EDIT MANUALLY */",
     "#include <stdalign.h>",
@@ -1122,9 +1161,20 @@ def emitAbiVerifyC : String :=
     "#include <stdint.h>",
     "#include \"ogmr/ogmr.h\"",
     "",
+    "#if defined(_WIN32) || defined(__CYGWIN__)",
+    "#  define OGMR_EXPECTED_CALL __cdecl",
+    "#else",
+    "#  define OGMR_EXPECTED_CALL",
+    "#endif",
+    "",
     s!"_Static_assert(OGMR_VERSION_MAJOR == {versionMajor}u, \"OGMR_VERSION_MAJOR mismatch\");",
     s!"_Static_assert(OGMR_VERSION_MINOR == {versionMinor}u, \"OGMR_VERSION_MINOR mismatch\");",
-    "_Static_assert((OGMR_VERSION_PATCH) <= 0xFFFu, \"OGMR_VERSION_PATCH must fit 12-bit OGMR_MAKE_VERSION patch field\");",
+    "_Static_assert(((OGMR_VERSION_PATCH) == 0 || (OGMR_VERSION_PATCH) > 0) && ((uint64_t)(OGMR_VERSION_PATCH) <= 0xFFFu), \"OGMR_VERSION_PATCH must lie in [0, 4095]\");",
+    s!"_Static_assert(OGMR_MAKE_VERSION({versionMajor}u, {versionMinor}u, 0u) == (({versionMajor}u << 22) | ({versionMinor}u << 12) | 0u), \"OGMR_MAKE_VERSION baseline packing mismatch\");",
+    "_Static_assert(OGMR_MAKE_VERSION(1u, 2u, 3u) == ((1u << 22) | (2u << 12) | 3u), \"OGMR_MAKE_VERSION asymmetric packing mismatch\");",
+    "_Static_assert(OGMR_MAKE_VERSION(0x3FFu, 0x3FFu, 0xFFFu) == 0xFFFFFFFFu, \"OGMR_MAKE_VERSION full-range packing mismatch\");"
+  ] ++ versionBitLines ++ [
+    "_Static_assert(OGMR_VERSION == (((uint32_t)(OGMR_VERSION_MAJOR) << 22) | ((uint32_t)(OGMR_VERSION_MINOR) << 12) | (uint32_t)(OGMR_VERSION_PATCH)), \"OGMR_VERSION packing mismatch\");",
     "_Static_assert(sizeof(OgmrBool) == 4, \"OgmrBool must be 4 bytes\");",
     "_Static_assert(OGMR_FALSE == 0u, \"OGMR_FALSE must be 0\");",
     "_Static_assert(OGMR_TRUE == 1u, \"OGMR_TRUE must be 1\");",
@@ -1155,17 +1205,45 @@ def emitAbiVerifyC : String :=
     let al := s!"_Static_assert(alignof({s.name}) == {s.alignOf}, \"alignof({s.name}) != {s.alignOf}\");"
     let offs := s.fieldOffsets.map (fun (fname, off) =>
       s!"_Static_assert(offsetof({s.name}, {fname}) == {off}, \"offsetof({s.name}, {fname}) != {off}\");")
-    sz :: al :: offs ++ [""])
+    let fTypedefs := s.fields.map (fun f =>
+      s!"typedef {f.cType} CheckFieldType_{s.name}_{f.name};")
+    sz :: al :: offs ++ fTypedefs ++ [""])
+  let cbTypedefLines : List String :=
+    s!"/* Exact C11 typedef signature checks for all {allCallbackTypedefs.length} callback function-pointer types */" ::
+    (allCallbackTypedefs.map (fun cb =>
+      s!"typedef {cb.retType} (OGMR_EXPECTED_CALL *CheckCb_{cb.name})({emitParamList cb.params});")) ++
+    [ "" ]
+  let handleBodyLines : List String :=
+    "    /* Exact opaque handle pointer-to-struct type checks (rejects uintptr_t, void*, or swapped handles) */" ::
+    (opaqueHandles.map (fun (h, _, _) =>
+      s!"    \{ struct {h}Impl** ph1 = ({h}*)0; {h}* ph2 = (struct {h}Impl**)0; (void)ph1; (void)ph2; }"))
+  let idBodyLines : List String :=
+    "    /* Exact uint32_t value-ID and OgmrBool type checks (rejects signed int32_t or width mismatch) */" ::
+    "    { uint32_t* pb1 = (OgmrBool*)0; OgmrBool* pb2 = (uint32_t*)0; (void)pb1; (void)pb2; }" ::
+    (valueIds.map (fun (idName, _, _) =>
+      s!"    \{ uint32_t* pi1 = ({idName}*)0; {idName}* pi2 = (uint32_t*)0; (void)pi1; (void)pi2; }"))
+  let cbBodyLines : List String :=
+    allCallbackTypedefs.map (fun cb =>
+      s!"    \{ CheckCb_{cb.name}* p1 = ({cb.name}*)0; {cb.name}* p2 = (CheckCb_{cb.name}*)0; (void)p1; (void)p2; }")
+  let fieldBodyLines : List String :=
+    allStructs.flatMap (fun s =>
+      let checks := s.fields.map (fun f =>
+        s!"        CheckFieldType_{s.name}_{f.name}* pf_{f.name} = &dummy.{f.name}; (void)pf_{f.name};")
+      [ s!"    \{ {s.name} dummy = \{0};" ] ++ checks ++ [ "    }" ])
   let fnLines : List String :=
     s!"/* Exact C11 function-pointer signature checks for all {allFunctions.length} exported core API functions */" ::
     (allFunctions.map (fun f =>
-      s!"typedef {f.retType} (OGMR_CALL *CheckFn_{f.name})({emitParamList f.params});")) ++
+      s!"typedef {f.retType} (OGMR_EXPECTED_CALL *CheckFn_{f.name})({emitParamList f.params});")) ++
     [ "",
       "void ogmr_abi_verify_signatures_compile_only(void);" ,
       "void ogmr_abi_verify_signatures_compile_only(void) {" ] ++
+    handleBodyLines ++
+    idBodyLines ++
+    cbBodyLines ++
+    fieldBodyLines ++
     (allFunctions.map (fun f =>
       s!"    CheckFn_{f.name} p_{f.name} = &{f.name}; (void)p_{f.name};")) ++
     [ "}" ]
-  joinLines (headerLines ++ handleLines ++ idLines ++ enumLines ++ structLines ++ fnLines)
+  joinLines (headerLines ++ handleLines ++ idLines ++ enumLines ++ structLines ++ cbTypedefLines ++ fnLines)
 
 end OGMR.AbiSpec
