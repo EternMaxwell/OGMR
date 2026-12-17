@@ -40,8 +40,10 @@ _Static_assert(sizeof(OgmrAdapter) == 48u, "OgmrAdapter size");
 #endif
 
 /* ========================================================================= */
-/* Pure C11 End-to-End Smoke Test                                            */
+/* Pure C11 End-to-End Smoke Test + Lean-Generated 36-Symbol ABI Link Check  */
 /* ========================================================================= */
+
+extern size_t ogmr_abi_verify_signatures_and_link(void);
 
 typedef struct C11SmokeState {
     OgmrConceptId actConcept;
@@ -49,7 +51,9 @@ typedef struct C11SmokeState {
     uint32_t      inOpens;
     uint32_t      outOpens;
     uint32_t      closes;
-    uint32_t      alignedOk;
+    uint32_t      openAlignedOk;
+    uint32_t      stepAlignedOk;
+    uint32_t      closeAlignedOk;
     OgmrRun       expectedRun;
     uint32_t      getRunOk;
 } C11SmokeState;
@@ -57,8 +61,8 @@ typedef struct C11SmokeState {
 static double OGMR_CALL c11_open(void* ud, const OgmrChannelOpen* info, OgmrOpenContext ctx) {
     C11SmokeState* st = (C11SmokeState*)ud;
     (void)ctx;
-    if (info->locus.size > 0 && ((uintptr_t)info->locus.data % 16u) == 0) {
-        st->alignedOk++;
+    if (info->locus.data != NULL && info->locus.size > 0 && ((uintptr_t)info->locus.data % 16u) == 0) {
+        st->openAlignedOk++;
     }
     if (ogmrChannelGetRun(info->channel) == st->expectedRun) {
         st->getRunOk++;
@@ -73,6 +77,9 @@ static double OGMR_CALL c11_open(void* ud, const OgmrChannelOpen* info, OgmrOpen
 
 static double OGMR_CALL c11_step(void* ud, const OgmrChannelStep* info, OgmrStepContext ctx) {
     C11SmokeState* st = (C11SmokeState*)ud;
+    if (info->locus.data != NULL && info->locus.size > 0 && ((uintptr_t)info->locus.data % 16u) == 0) {
+        st->stepAlignedOk++;
+    }
     if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
         (void)ogmrStepContextClose(ctx);
         return 42.0;
@@ -86,11 +93,16 @@ static double OGMR_CALL c11_step(void* ud, const OgmrChannelStep* info, OgmrStep
 
 static void OGMR_CALL c11_close(void* ud, const OgmrChannelClose* info) {
     C11SmokeState* st = (C11SmokeState*)ud;
-    (void)info;
+    if (info->locus.data != NULL && info->locus.size > 0 && ((uintptr_t)info->locus.data % 16u) == 0) {
+        st->closeAlignedOk++;
+    }
     st->closes++;
 }
 
 int ogmr_c11_smoke_test(void) {
+    /* Force linkage and signature verification of all 36 public C11 exports */
+    if (ogmr_abi_verify_signatures_and_link() != 36u) return 23;
+
     OgmrContext ctx = NULL;
     if (ogmrContextCreate(NULL, &ctx) != OGMR_STATUS_OK || !ctx) return 1;
 
@@ -169,7 +181,7 @@ int ogmr_c11_smoke_test(void) {
     if (ogmrRunGetState(run) != OGMR_RUN_STATE_FINISHED) return 17;
     if (fabs(st.absorbed - 42.0) > 1e-12) return 18;
     if (st.inOpens != 1u || st.outOpens != 1u || st.closes != 2u) return 19;
-    if (st.alignedOk != 2u || st.getRunOk != 2u) return 20;
+    if (st.openAlignedOk != 2u || st.stepAlignedOk != 2u || st.closeAlignedOk != 2u || st.getRunOk != 2u) return 20;
 
     /* Terminal run rejects further Step/Cancel with INVALID_STATE */
     if (ogmrRunStep(run, 1.0) != OGMR_STATUS_INVALID_STATE) return 21;

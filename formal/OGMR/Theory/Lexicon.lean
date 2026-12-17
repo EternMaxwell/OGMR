@@ -293,7 +293,7 @@ never exceeds the initial valued input at $s$:
 
 $$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
 
-Thus measure conversions act as a strict Lyapunov monotone functional over the Lexicon. -/
+The total Lyapunov value is non-increasing along every valid conversion path. Equality is allowed. -/
 @[ogmr_prop lexicon_no_arb 20 "Multi-Hop Conversion Lyapunov Monotonicity"]
 theorem theorem2_multihop_lyapunov_monotone {n : Nat} {edges : List (ConvEdge n α)}
     {val : Fin n → α} (hval : IsValidValuation edges val)

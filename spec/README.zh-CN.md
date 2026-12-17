@@ -52,16 +52,16 @@ OGMR 采用单一共享的协议/ABI 兼容主锚点（`MAJOR.MINOR`），其下
 
 | 验证维度 | 内核反射实测结果 |
 |---|---|
-| 规范单元与证明（`Def` / `Unit` / `Prop` / `Example`） | `13` 定义 + `16` 定理单元 + `81` 性质定理（外加 `7` 组非规范示例） |
-| 分层规范条目分布（Theory / Runtime / Interface / 示例） | `31` / `63` / `16` / `7` |
+| 规范单元与证明（`Def` / `Unit` / `Prop` / `Example`） | `13` 定义 + `16` 定理单元 + `100` 性质定理（外加 `7` 组非规范示例） |
+| 分层规范条目分布（Theory / Runtime / Interface / 示例） | `31` / `79` / `19` / `7` |
 | CompCert 式受审 TCB 边界（Tier 0–1 / Tier 2 / Tier 3） | Tier 0–1: `0`（严格零 TCB） / Tier 2: `12` 项宿主边界义务 / Tier 3: `16` 项 ABI 与宿主边界义务 |
-| 已证明用户定理（公开 / 全部） | `705` / `1020` |
+| 具源码位置且排除投影及生成名称的定理（公开 / 全部） | `663` / `1019` |
 | 基础公理集合 | `propext`, `Classical.choice`, `Quot.sound` |
-| C11 二进制 ABI 校验 | 36 个导出函数签名、7 个 32 位枚举与 16 个 64 位结构体布局经 `_Static_assert` 静态锁定 |
+| C11 二进制 ABI 校验 | `_Static_assert` 校验宏值、7 个枚举的取值与宽度以及 64 位平台上 16 个结构体的布局。严格编译器诊断下的类型化函数指针检查校验 36 个导出函数签名（`CheckFn_`）和 8 个回调签名（`CheckCb_`）。 |
 
 ## 受审计可信计算基（CompCert 式 TCB 边界清单）
 
-> **Tier 0 与 Tier 1 零 TCB 铁律**：`theory.zh-CN.md`（Tier 0）与 `runtime.zh-CN.md`（Tier 1）中的所有规范条目与结构化表格均严格由 Lean 4 内核定理支撑（**0 条 TCB 假设**）。仅宿主语言接口层（Tier 2）与具体绑定 ABI 层（Tier 3）引入如下受审计的外部宿主/ABI 边界义务。
+> **Tier 0 与 Tier 1 的显式 TCB 义务为零**。内核在所列前提下验证 `@[ogmr_prop]` 的形式命题，审计检查定理引用、来源层级及公理依赖。审计无法保证文字和表格涵盖全部运行时行为。
 
 | 涉及对象 / API | 宿主 / ABI 边界义务 | 验证门禁 |
 |---|---|---|
@@ -79,10 +79,10 @@ OGMR 采用单一共享的协议/ABI 兼容主锚点（`MAJOR.MINOR`），其下
 | `CONSUMED_CLAMPED`, `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` 消耗返回值消毒钳制为 `0` | 门禁 4（宿主一致性测试套件） |
 | `ABI.outputClearing` | 全部输出句柄/ID 指针在函数入口先清零为 `NULL` / `0` | 门禁 4（宿主一致性测试套件） |
 | `ABI.nullSafeRelease`, `ogmrContextRelease`, `ogmrLexiconBuilderRelease` 等共 9 项 | `NULL` 安全释放空操作与无序释放下的内部引用计数保活 | 门禁 4（宿主一致性测试套件） |
-| `ABI.locusAlignment` | 非空 `OgmrBytesView` 位置视图满足至少 16 字节（`alignof(max_align_t)`）对齐 | 门禁 4（宿主一致性测试套件） |
-| `ABI.countBeforePtr` | 计数在前数组视图（`count == 0 || ptr != NULL`）校验 | 门禁 4（宿主一致性测试套件） |
+| `ABI.locusAlignment` | 非空 `OgmrBytesView` 位置视图满足至少 `max(16, alignof(max_align_t))` 字节（64 位平台 16 字节）对齐 | 门禁 4（宿主一致性测试套件） |
+| `ABI.countBeforePtr` | 计数在前数组视图（`count == 0 \|\| ptr != NULL`）校验 | 门禁 4（宿主一致性测试套件） |
 | `OgmrAllocator.allThreeRequired`, `OgmrAllocator.powerOfTwoAlign`, `OgmrAllocator.nonZeroAndFailure` 等共 5 项 | 自定义 `OgmrAllocator` 三回调完整性、2 的幂对齐、非零尺寸与 `userdata` 生命周期约束 | 门禁 4（宿主一致性测试套件） |
-| `ogmrContextCreate`, `ogmrContextRelease`, `ogmrLexiconBuilderCreate` 等共 36 项 | C11 头文件函数签名、32 位枚举宽度与 64 位结构体布局 `_Static_assert` 锁定 | 门禁 3A（C11 ABI `_Static_assert`） |
+| `ogmrContextCreate`, `ogmrContextRelease`, `ogmrLexiconBuilderCreate` 等共 36 项 | C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查 | 门禁 3A（C11 ABI 检查） |
 | `ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport` 等共 23 项 | 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回 | 门禁 4（宿主一致性测试套件） |
 | `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept` | UTF-8 `OgmrStringView` 长度解析（`OGMR_STRLEN`）与非空校验 | 门禁 4（宿主一致性测试套件） |
 | `ogmrOpenContextSetLocus`, `ogmrOpenContextClose`, `ogmrStepContextSetLocus` 等共 6 项 | 回调栈帧内作用域上下文 C 指针的瞬时生命周期约束 | 门禁 4（宿主一致性测试套件） |

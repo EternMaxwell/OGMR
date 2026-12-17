@@ -11,7 +11,8 @@ struct OgmrLexiconImpl : public ogmr::detail::RefCounted<OgmrLexiconImpl> {
     ogmr::detail::CoreVec<ogmr::detail::ConceptDef> concepts; // sorted strictly ascending by ConceptDef::id
     ogmr::detail::CoreVec<ogmr::detail::RawConvEdge> rawConversions; // preserved for Import
     ogmr::detail::CoreVec<ogmr::detail::CompiledConvRoute> routes; // flat nM * nM matrix
-    ogmr::detail::CoreVec<ogmr::detail::ExactPosRat> invValuation; // exact Bellman-Ford 1/V(m): invV(u)*rate/(1-loss) <= invV(v)
+    // Exact inverse valuations satisfy rate * invVal[u] <= (1 - loss) * invVal[v].
+    ogmr::detail::CoreVec<ogmr::detail::ExactPosRat> invVal;
 
     OgmrLexiconImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx) noexcept
         : RefCounted(a),
@@ -20,7 +21,7 @@ struct OgmrLexiconImpl : public ogmr::detail::RefCounted<OgmrLexiconImpl> {
           concepts(ogmr::detail::CoreAllocator<ogmr::detail::ConceptDef>{a}),
           rawConversions(ogmr::detail::CoreAllocator<ogmr::detail::RawConvEdge>{a}),
           routes(ogmr::detail::CoreAllocator<ogmr::detail::CompiledConvRoute>{a}),
-          invValuation(ogmr::detail::CoreAllocator<ogmr::detail::ExactPosRat>{a}) {}
+          invVal(a) {}
 
     std::optional<uint32_t> findMeasureIdx(OgmrMeasureId id) const noexcept;
     std::optional<uint32_t> findConceptIdx(OgmrConceptId id) const noexcept;
@@ -30,9 +31,14 @@ struct OgmrLexiconImpl : public ogmr::detail::RefCounted<OgmrLexiconImpl> {
         const auto& r = routes[static_cast<size_t>(fromIdx) * nM + toIdx];
         return r.exists ? &r : nullptr;
     }
+    inline bool isContractiveRoute(uint32_t u, uint32_t v) const noexcept {
+        const auto* route = getRoute(u, v);
+        return route && route->contractive;
+    }
 };
 
 struct OgmrLexiconBuilderImpl : public ogmr::detail::RefCounted<OgmrLexiconBuilderImpl> {
+    uint32_t activeOpDepth = 0;
     ogmr::detail::IntrusivePtr<OgmrContextImpl> context;
     ogmr::detail::CoreVec<ogmr::detail::MeasureDef> measures;
     ogmr::detail::CoreVec<ogmr::detail::ConceptDef> concepts;

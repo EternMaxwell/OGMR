@@ -27,16 +27,92 @@ inline bool isValidBytesView(OgmrBytesView v) noexcept {
     return v.size == 0 || v.data != nullptr;
 }
 
+inline bool isValidUtf8(std::string_view s) noexcept {
+    size_t i = 0;
+    const size_t n = s.size();
+    while (i < n) {
+        const uint8_t b0 = static_cast<uint8_t>(s[i]);
+        if (b0 <= 0x7Fu) {
+            ++i;
+            continue;
+        }
+        if (b0 >= 0xC2u && b0 <= 0xDFu) {
+            if (i + 1u >= n) return false;
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1u]);
+            if ((b1 & 0xC0u) != 0x80u) return false;
+            i += 2u;
+            continue;
+        }
+        if (b0 == 0xE0u) {
+            if (i + 2u >= n) return false;
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1u]);
+            const uint8_t b2 = static_cast<uint8_t>(s[i + 2u]);
+            if (b1 < 0xA0u || b1 > 0xBFu || (b2 & 0xC0u) != 0x80u) return false;
+            i += 3u;
+            continue;
+        }
+        if ((b0 >= 0xE1u && b0 <= 0xECu) || (b0 >= 0xEEu && b0 <= 0xEFu)) {
+            if (i + 2u >= n) return false;
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1u]);
+            const uint8_t b2 = static_cast<uint8_t>(s[i + 2u]);
+            if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u) return false;
+            i += 3u;
+            continue;
+        }
+        if (b0 == 0xEDu) {
+            if (i + 2u >= n) return false;
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1u]);
+            const uint8_t b2 = static_cast<uint8_t>(s[i + 2u]);
+            if (b1 < 0x80u || b1 > 0x9Fu || (b2 & 0xC0u) != 0x80u) return false;
+            i += 3u;
+            continue;
+        }
+        if (b0 == 0xF0u) {
+            if (i + 3u >= n) return false;
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1u]);
+            const uint8_t b2 = static_cast<uint8_t>(s[i + 2u]);
+            const uint8_t b3 = static_cast<uint8_t>(s[i + 3u]);
+            if (b1 < 0x90u || b1 > 0xBFu || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return false;
+            i += 4u;
+            continue;
+        }
+        if (b0 >= 0xF1u && b0 <= 0xF3u) {
+            if (i + 3u >= n) return false;
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1u]);
+            const uint8_t b2 = static_cast<uint8_t>(s[i + 2u]);
+            const uint8_t b3 = static_cast<uint8_t>(s[i + 3u]);
+            if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return false;
+            i += 4u;
+            continue;
+        }
+        if (b0 == 0xF4u) {
+            if (i + 3u >= n) return false;
+            const uint8_t b1 = static_cast<uint8_t>(s[i + 1u]);
+            const uint8_t b2 = static_cast<uint8_t>(s[i + 2u]);
+            const uint8_t b3 = static_cast<uint8_t>(s[i + 3u]);
+            if (b1 < 0x80u || b1 > 0x8Fu || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return false;
+            i += 4u;
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
 inline bool resolveNonEmptyStringView(OgmrStringView v, std::string_view& out) noexcept {
     if (v.length == OGMR_STRLEN) {
         if (!v.data) return false;
         const size_t n = std::strlen(v.data);
         if (n == 0) return false;
-        out = std::string_view{v.data, n};
+        const std::string_view sv{v.data, n};
+        if (!isValidUtf8(sv)) return false;
+        out = sv;
         return true;
     }
     if (v.length == 0 || !v.data) return false;
-    out = std::string_view{v.data, v.length};
+    const std::string_view sv{v.data, v.length};
+    if (!isValidUtf8(sv)) return false;
+    out = sv;
     return true;
 }
 
@@ -225,6 +301,8 @@ struct CompiledConvEdge {
 
 struct CompiledConvRoute {
     bool exists = false;
+    bool rateProdLtOne = false;
+    bool contractive = false;
     double rateProd = 1.0;
     double retentionProd = 1.0;
     ExactPosRat exactRateProd;
@@ -284,7 +362,7 @@ struct CoreEdge {
     uint32_t fromNode = 0;
     uint32_t toNode = 0;
     OgmrExitKind exitKind = OGMR_EXIT_KIND_NONE;
-    double weight = 0.0;
+    ExactScalar weight;
     double bandwidth = std::numeric_limits<double>::infinity();
 };
 
@@ -314,9 +392,20 @@ enum class ChannelRole : uint8_t {
 struct OgmrContextImpl : public ogmr::detail::RefCounted<OgmrContextImpl> {
     uint32_t maxActivationsPerStep = ogmr::detail::kDefaultMaxActivationsPerStep;
     double quantumEpsilon = ogmr::detail::kDefaultQuantumEpsilon;
-    std::atomic<uint32_t> nextMeasureId{1};
-    std::atomic<uint32_t> nextConceptId{1};
+    std::atomic<uint64_t> nextMeasureId{1ull};
+    std::atomic<uint64_t> nextConceptId{1ull};
 
     OgmrContextImpl(ogmr::detail::AllocState a, uint32_t maxAct, double qEps) noexcept
         : RefCounted(a), maxActivationsPerStep(maxAct), quantumEpsilon(qEps) {}
+
+    static bool tryAllocateSymbolId(std::atomic<uint64_t>& counter, uint32_t& outId) noexcept {
+        uint64_t cur = counter.load(std::memory_order_relaxed);
+        while (cur <= static_cast<uint64_t>(UINT32_MAX)) {
+            if (counter.compare_exchange_weak(cur, cur + 1ull, std::memory_order_relaxed)) {
+                outId = static_cast<uint32_t>(cur);
+                return true;
+            }
+        }
+        return false;
+    }
 };

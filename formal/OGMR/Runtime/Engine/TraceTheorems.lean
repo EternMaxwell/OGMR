@@ -48,11 +48,11 @@ def CallbackEvent.isClose {nM nC : Nat} {Locus : Type} : CallbackEvent nM nC Loc
   | .closeCh _ => true
   | _ => false
 
-def CallbackEvent.isMerge {nM nC : Nat} {Locus : Type} : CallbackEvent nM nC Locus → Bool
+def CallbackEvent.isMergeLoci {nM nC : Nat} {Locus : Type} : CallbackEvent nM nC Locus → Bool
   | .mergeLoci _ => true
   | _ => false
 
-def CallbackEvent.isDiag {nM nC : Nat} {Locus : Type} : CallbackEvent nM nC Locus → Bool
+def CallbackEvent.isDiagnostic {nM nC : Nat} {Locus : Type} : CallbackEvent nM nC Locus → Bool
   | .diag _ => true
   | _ => false
 
@@ -79,6 +79,20 @@ def traceAdapter {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Locus) :
   onDiagnostic st d :=
     let w' := adp.onDiagnostic st.1 d
     (w', st.2 ++ [.diag d])
+
+/-- Equal Core IR gives identical run state and world for every adapter and schedule.
+For `traceAdapter` the world includes the full ordered callback trace and every merge input. -/
+theorem runSteps_of_lowerGraph_eq {nM nC nV : Nat} {clex : CompiledLexicon nM nC}
+    {g₁ g₂ : FlowGraph nM nC nV} (h : lowerGraph clex g₁ = lowerGraph clex g₂)
+    {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+    (world : W) (loc : Locus) (tag runId : Nat) (schedule : List ((W → W) × List ChannelHandle × Rat)) :
+    let r₁ := runSteps clex g₁ adp cfg (createRun clex g₁ world loc tag runId) schedule
+    let r₂ := runSteps clex g₂ adp cfg (createRun clex g₂ world loc tag runId) schedule
+    (h ▸ r₁ : VerifiedRun (lowerGraph clex g₂) W Locus) = r₂ ∧ r₁.world = r₂.world := by
+  unfold runSteps createRun
+  generalize lowerGraph clex g₁ = a, lowerGraph clex g₂ = b at h ⊢
+  cases h
+  exact ⟨rfl, rfl⟩
 
 private theorem traceAdapter_open {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Locus)
     (w : W) (tr : List (CallbackEvent nM nC Locus)) (info : ChannelOpenInfo nM nC Locus) :
@@ -107,47 +121,47 @@ private theorem traceAdapter_diag {nM nC : Nat} {W Locus : Type} (adp : Adapter 
 
 /-! ## 2. Exact Cancellation Close-Event Trace & Frozen Accounting -/
 
-def cancelInCloseEvents {nM nC nCV : Nat} {Locus : Type} (runId sourceTag : Nat)
+def cancelInCloseEvents {nM nC nCV : Nat} {Locus : Type} (ctxId runId sourceTag : Nat)
     (cs : List (InChState nM nCV Locus)) : List (CallbackEvent nM nC Locus) :=
   cs.filterMap (fun c =>
     if !c.closed then
-      some (.closeCh { channel := mkCh runId c.channelId, direction := .inp, measureId := c.measureId
+      some (.closeCh { channel := mkCh ctxId runId c.channelId, direction := .inp, measureId := c.measureId
                      , conceptId := none, reason := .cancelled, params := [], locus := c.locus
                      , sourceTag := sourceTag })
     else none)
 
-def cancelOutCloseEvents {nM nC nCV : Nat} {Locus : Type} (runId sourceTag : Nat)
+def cancelOutCloseEvents {nM nC nCV : Nat} {Locus : Type} (ctxId runId sourceTag : Nat)
     (cs : List (OutChState nM nC nCV Locus)) : List (CallbackEvent nM nC Locus) :=
   cs.filterMap (fun c =>
     if !c.closed then
-      some (.closeCh { channel := mkCh runId c.channelId, direction := .out, measureId := c.measureId
+      some (.closeCh { channel := mkCh ctxId runId c.channelId, direction := .out, measureId := c.measureId
                      , conceptId := some c.conceptId, reason := .cancelled, params := c.params
                      , locus := c.locus, sourceTag := sourceTag })
     else none)
 
-def cancelUnhCloseEvents {nM nC : Nat} {Locus : Type} (runId sourceTag : Nat)
+def cancelUnhCloseEvents {nM nC : Nat} {Locus : Type} (ctxId runId sourceTag : Nat)
     (cs : List (UnhandledChState nM Locus)) : List (CallbackEvent nM nC Locus) :=
   cs.filterMap (fun u =>
     if !u.closed then
-      some (.closeCh { channel := mkCh runId u.channelId, direction := .out, measureId := u.measureId
+      some (.closeCh { channel := mkCh ctxId runId u.channelId, direction := .out, measureId := u.measureId
                      , conceptId := none, reason := .cancelled, params := [], locus := u.locus
                      , sourceTag := sourceTag })
     else none)
 
 private theorem foldl_cancelIn_trace {nM nC nCV : Nat} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (runId sourceTag : Nat)
+    (adp : Adapter nM nC W Locus) (ctxId runId sourceTag : Nat)
     (cs : List (InChState nM nCV Locus)) (w : W) (tr : List (CallbackEvent nM nC Locus))
     (acc : List (InChState nM nCV Locus)) :
-    (cs.foldl (cancelInStep (traceAdapter adp) runId sourceTag) ((w, tr), acc)).1.2 =
-      tr ++ cancelInCloseEvents runId sourceTag cs := by
+    (cs.foldl (cancelInStep (traceAdapter adp) ctxId runId sourceTag) ((w, tr), acc)).1.2 =
+      tr ++ cancelInCloseEvents ctxId runId sourceTag cs := by
   induction cs generalizing w tr acc with
   | nil => simp [cancelInCloseEvents]
   | cons c cs ih =>
     rw [List.foldl_cons, cancelInCloseEvents, List.filterMap_cons]
-    change (cs.foldl (cancelInStep (traceAdapter adp) runId sourceTag)
+    change (cs.foldl (cancelInStep (traceAdapter adp) ctxId runId sourceTag)
              (if !c.closed then
                let info : ChannelCloseInfo nM nC Locus :=
-                 { channel := mkCh runId c.channelId, direction := .inp, measureId := c.measureId
+                 { channel := mkCh ctxId runId c.channelId, direction := .inp, measureId := c.measureId
                  , conceptId := none, reason := .cancelled, params := [], locus := c.locus
                  , sourceTag := sourceTag }
                ((adp.closeChannel w info, tr ++ [.closeCh info]), acc ++ [{ c with closed := true, woken := false }])
@@ -159,11 +173,11 @@ private theorem foldl_cancelIn_trace {nM nC nCV : Nat} {W Locus : Type}
       exact ih w tr (acc ++ [c])
 
 private theorem foldl_cancelOut_trace {nM nC nCV : Nat} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (runId sourceTag : Nat)
+    (adp : Adapter nM nC W Locus) (ctxId runId sourceTag : Nat)
     (cs : List (OutChState nM nC nCV Locus)) (w : W) (tr : List (CallbackEvent nM nC Locus))
     (acc : List (OutChState nM nC nCV Locus)) :
-    let res := cs.foldl (cancelOutStep (traceAdapter adp) runId sourceTag) ((w, tr), acc)
-    res.1.2 = tr ++ cancelOutCloseEvents runId sourceTag cs ∧
+    let res := cs.foldl (cancelOutStep (traceAdapter adp) ctxId runId sourceTag) ((w, tr), acc)
+    res.1.2 = tr ++ cancelOutCloseEvents ctxId runId sourceTag cs ∧
     res.2.map (·.q) = acc.map (·.q) ++ cs.map (·.q) := by
   induction cs generalizing w tr acc with
   | nil => simp [cancelOutCloseEvents]
@@ -171,10 +185,10 @@ private theorem foldl_cancelOut_trace {nM nC nCV : Nat} {W Locus : Type}
     dsimp only
     rw [List.foldl_cons, cancelOutCloseEvents, List.filterMap_cons, List.map_cons]
     let info : ChannelCloseInfo nM nC Locus :=
-      { channel := mkCh runId c.channelId, direction := .out, measureId := c.measureId
+      { channel := mkCh ctxId runId c.channelId, direction := .out, measureId := c.measureId
       , conceptId := some c.conceptId, reason := .cancelled, params := c.params
       , locus := c.locus, sourceTag := sourceTag }
-    have hstep : cancelOutStep (traceAdapter adp) runId sourceTag ((w, tr), acc) c =
+    have hstep : cancelOutStep (traceAdapter adp) ctxId runId sourceTag ((w, tr), acc) c =
         if !c.closed then ((adp.closeChannel w info, tr ++ [.closeCh info]), acc ++ [{ c with closed := true, woken := false }])
         else ((w, tr), acc ++ [c]) := rfl
     rw [hstep]
@@ -188,20 +202,20 @@ private theorem foldl_cancelOut_trace {nM nC nCV : Nat} {W Locus : Type}
       exact ⟨h.1, by rw [h.2]; simp [List.append_assoc]⟩
 
 private theorem foldl_cancelUnh_trace {nM nC : Nat} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (runId sourceTag : Nat)
+    (adp : Adapter nM nC W Locus) (ctxId runId sourceTag : Nat)
     (cs : List (UnhandledChState nM Locus)) (w : W) (tr : List (CallbackEvent nM nC Locus))
     (acc : List (UnhandledChState nM Locus)) :
-    (cs.foldl (cancelUnhandledStep (traceAdapter adp) runId sourceTag) ((w, tr), acc)).1.2 =
-      tr ++ cancelUnhCloseEvents runId sourceTag cs := by
+    (cs.foldl (cancelUnhandledStep (traceAdapter adp) ctxId runId sourceTag) ((w, tr), acc)).1.2 =
+      tr ++ cancelUnhCloseEvents ctxId runId sourceTag cs := by
   induction cs generalizing w tr acc with
   | nil => simp [cancelUnhCloseEvents]
   | cons u cs ih =>
     rw [List.foldl_cons, cancelUnhCloseEvents, List.filterMap_cons]
     let info : ChannelCloseInfo nM nC Locus :=
-      { channel := mkCh runId u.channelId, direction := .out, measureId := u.measureId
+      { channel := mkCh ctxId runId u.channelId, direction := .out, measureId := u.measureId
       , conceptId := none, reason := .cancelled, params := [], locus := u.locus
       , sourceTag := sourceTag }
-    have hstep : cancelUnhandledStep (traceAdapter adp) runId sourceTag ((w, tr), acc) u =
+    have hstep : cancelUnhandledStep (traceAdapter adp) ctxId runId sourceTag ((w, tr), acc) u =
         if !u.closed then ((adp.closeChannel w info, tr ++ [.closeCh info]), acc ++ [{ u with closed := true }])
         else ((w, tr), acc ++ [u]) := rfl
     rw [hstep]
@@ -214,12 +228,12 @@ private theorem foldl_cancelUnh_trace {nM nC : Nat} {W Locus : Type}
 private theorem filterMap_all_close {α : Type} {nM nC : Nat} {Locus : Type}
     (xs : List α) (f : α → Option (CallbackEvent nM nC Locus))
     (h : ∀ x ev, f x = some ev → ev.isClose = true) :
-    ∀ ev ∈ xs.filterMap f, ev.isClose = true ∧ ev.isOpen = false ∧ ev.isStep = false ∧ ev.isMerge = false ∧ ev.isDiag = false := by
+    ∀ ev ∈ xs.filterMap f, ev.isClose = true ∧ ev.isOpen = false ∧ ev.isStep = false ∧ ev.isMergeLoci = false ∧ ev.isDiagnostic = false := by
   intro ev hev
   rw [List.mem_filterMap] at hev
   rcases hev with ⟨x, _, hfx⟩
   have hcl := h x ev hfx
-  cases ev <;> simp [CallbackEvent.isClose, CallbackEvent.isOpen, CallbackEvent.isStep, CallbackEvent.isMerge, CallbackEvent.isDiag] at hcl ⊢
+  cases ev <;> simp [CallbackEvent.isClose, CallbackEvent.isOpen, CallbackEvent.isStep, CallbackEvent.isMergeLoci, CallbackEvent.isDiagnostic] at hcl ⊢
 
 /-- Cancelling any active Run transitions immediately to `CANCELLED`, closes every boundary channel
 (`AllBoundaryClosed`), emits **exact-once** `closeChannel(CANCELLED)` with each channel's live locus
@@ -233,13 +247,13 @@ theorem engine_cancelRun_exact_trace {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV
     (hact : vr.run.status = .active) :
     let res := cancelRunCore cg (traceAdapter adp) vr
     let expectedCloses :=
-      cancelInCloseEvents (nC := nC) vr.run.runId vr.run.sourceTag vr.run.inChannels ++
-      cancelOutCloseEvents vr.run.runId vr.run.sourceTag vr.run.outChannels ++
-      cancelUnhCloseEvents (nC := nC) vr.run.runId vr.run.sourceTag vr.run.unhandledChs
+      cancelInCloseEvents (nC := nC) vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.inChannels ++
+      cancelOutCloseEvents vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.outChannels ++
+      cancelUnhCloseEvents (nC := nC) vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.unhandledChs
     res.run.status = .cancelled ∧
     AllBoundaryClosed res.run ∧
     res.world.2 = vr.world.2 ++ expectedCloses ∧
-    (∀ ev ∈ expectedCloses, ev.isClose = true ∧ ev.isOpen = false ∧ ev.isStep = false ∧ ev.isMerge = false ∧ ev.isDiag = false) ∧
+    (∀ ev ∈ expectedCloses, ev.isClose = true ∧ ev.isOpen = false ∧ ev.isStep = false ∧ ev.isMergeLoci = false ∧ ev.isDiagnostic = false) ∧
     res.run.ledger = vr.run.ledger ∧
     res.run.nodeAcc = vr.run.nodeAcc ∧
     res.run.intBufs = vr.run.intBufs ∧
@@ -251,32 +265,32 @@ theorem engine_cancelRun_exact_trace {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV
   dsimp only
   have htrace_and_q :
       (cancelRunCore cg (traceAdapter adp) vr).world.2 =
-        vr.world.2 ++ (cancelInCloseEvents (nC := nC) vr.run.runId vr.run.sourceTag vr.run.inChannels ++
-                       cancelOutCloseEvents vr.run.runId vr.run.sourceTag vr.run.outChannels ++
-                       cancelUnhCloseEvents (nC := nC) vr.run.runId vr.run.sourceTag vr.run.unhandledChs) ∧
+        vr.world.2 ++ (cancelInCloseEvents (nC := nC) vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.inChannels ++
+                       cancelOutCloseEvents vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.outChannels ++
+                       cancelUnhCloseEvents (nC := nC) vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.unhandledChs) ∧
       (cancelRunCore cg (traceAdapter adp) vr).run.outChannels.map (·.q) = vr.run.outChannels.map (·.q) := by
     unfold cancelRunCore
     simp only [hne, ↓reduceIte]
-    have h1 := foldl_cancelIn_trace adp vr.run.runId vr.run.sourceTag vr.run.inChannels vr.world.1 vr.world.2 []
-    cases hr1 : vr.run.inChannels.foldl (cancelInStep (traceAdapter adp) vr.run.runId vr.run.sourceTag) (vr.world, []) with
+    have h1 := foldl_cancelIn_trace adp vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.inChannels vr.world.1 vr.world.2 []
+    cases hr1 : vr.run.inChannels.foldl (cancelInStep (traceAdapter adp) vr.run.contextId vr.run.runId vr.run.sourceTag) (vr.world, []) with
     | mk st1 chs1 =>
       cases st1 with
       | mk w1 tr1 =>
         rw [hr1] at h1; dsimp only at h1
-        have h2 := foldl_cancelOut_trace adp vr.run.runId vr.run.sourceTag vr.run.outChannels w1 tr1 []
-        cases hr2 : vr.run.outChannels.foldl (cancelOutStep (traceAdapter adp) vr.run.runId vr.run.sourceTag) ((w1, tr1), []) with
+        have h2 := foldl_cancelOut_trace adp vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.outChannels w1 tr1 []
+        cases hr2 : vr.run.outChannels.foldl (cancelOutStep (traceAdapter adp) vr.run.contextId vr.run.runId vr.run.sourceTag) ((w1, tr1), []) with
         | mk st2 chs2 =>
           cases st2 with
           | mk w2 tr2 =>
             rw [hr2] at h2; dsimp only at h2
-            have h3 := foldl_cancelUnh_trace adp vr.run.runId vr.run.sourceTag vr.run.unhandledChs w2 tr2 []
+            have h3 := foldl_cancelUnh_trace adp vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.unhandledChs w2 tr2 []
             dsimp only
             rw [h3, h2.1, h1]
             exact ⟨by simp [List.append_assoc], by simpa using h2.2⟩
-  have hevClose : ∀ ev ∈ (cancelInCloseEvents (nC := nC) vr.run.runId vr.run.sourceTag vr.run.inChannels ++
-                          cancelOutCloseEvents vr.run.runId vr.run.sourceTag vr.run.outChannels ++
-                          cancelUnhCloseEvents (nC := nC) vr.run.runId vr.run.sourceTag vr.run.unhandledChs),
-      ev.isClose = true ∧ ev.isOpen = false ∧ ev.isStep = false ∧ ev.isMerge = false ∧ ev.isDiag = false := by
+  have hevClose : ∀ ev ∈ (cancelInCloseEvents (nC := nC) vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.inChannels ++
+                          cancelOutCloseEvents vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.outChannels ++
+                          cancelUnhCloseEvents (nC := nC) vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.unhandledChs),
+      ev.isClose = true ∧ ev.isOpen = false ∧ ev.isStep = false ∧ ev.isMergeLoci = false ∧ ev.isDiagnostic = false := by
     intro ev hev
     simp only [List.mem_append] at hev
     rcases hev with (h1 | h2) | h3
@@ -327,32 +341,32 @@ immediate `closeChannel(BY_WORLD)` iff `shouldClose || clampBandwidth effectiveB
 and **zero** `stepChannel` callbacks. -/
 @[ogmr_prop lifecycle_ledger 60 "Exact Canonical Auto-IN Open Trace and Zero-Bandwidth Closure"]
 theorem engine_openAutoInStep_exact_trace {nM nC nCV : Nat} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (rId srcTag : Nat) (initLoc : Locus)
+    (adp : Adapter nM nC W Locus) (ctxId rId srcTag : Nat) (initLoc : Locus)
     (w : W) (tr : List (CallbackEvent nM nC Locus))
     (chs : List (InChState nM nCV Locus)) (cid : Nat) (p : InEntryDef nM nCV) :
     let openInfo : ChannelOpenInfo nM nC Locus :=
-      { channel := mkCh rId cid, direction := .inp, measureId := p.measure, conceptId := none
+      { channel := mkCh ctxId rId cid, direction := .inp, measureId := p.measure, conceptId := none
       , params := [], topologyBandwidth := p.topoB, locus := initLoc, sourceTag := srcTag }
     let rep := (adp.openChannel w openInfo).2
     let diagEvs : List (CallbackEvent nM nC Locus) :=
       match rep.effectiveB with
-      | .finite b => if b < 0 then [.diag { code := .bandwidthClamped, channel := some (mkCh rId cid), reported := b, clamped := 0 }] else []
+      | .finite b => if b < 0 then [.diag { code := .bandwidthClamped, channel := some (mkCh ctxId rId cid), reported := b, clamped := 0 }] else []
       | .infinite => []
     let closed0 := rep.shouldClose || decide (clampBandwidth rep.effectiveB = .finite 0)
     let closeEvs : List (CallbackEvent nM nC Locus) :=
       if closed0 then
-        [.closeCh { channel := mkCh rId cid, direction := .inp, measureId := p.measure
+        [.closeCh { channel := mkCh ctxId rId cid, direction := .inp, measureId := p.measure
                   , conceptId := none, reason := .byWorld, params := []
                   , locus := rep.newLocus.getD initLoc, sourceTag := srcTag }]
       else []
-    let res := openAutoInStep (traceAdapter adp) rId srcTag initLoc ((w, tr), chs, cid) p
+    let res := openAutoInStep (traceAdapter adp) ctxId rId srcTag initLoc ((w, tr), chs, cid) p
     res.1.2 = tr ++ ([.openCh openInfo] ++ diagEvs ++ closeEvs) ∧
     (∀ ev ∈ ([.openCh openInfo] ++ diagEvs ++ closeEvs), ev.isStep = false) ∧
     res.2.2 = cid + 1 := by
   rcases adp with ⟨o, s, c, m, d⟩
   dsimp only [openAutoInStep, traceAdapter]
   cases h : o w
-      { channel := mkCh rId cid, direction := .inp, measureId := p.measure, conceptId := none
+      { channel := mkCh ctxId rId cid, direction := .inp, measureId := p.measure, conceptId := none
       , params := [], topologyBandwidth := p.topoB, locus := initLoc, sourceTag := srcTag } with
   | mk w1 rep =>
     dsimp only
@@ -387,40 +401,35 @@ theorem engine_openAutoInStep_exact_trace {nM nC nCV : Nat} {W Locus : Type}
 
 /-! ## 4. Immediate `openChannel` `shouldClose = true` on `OUT(concept)` -/
 
-private theorem traceAdapter_resolvePoolLocus_no_step {nM nC : Nat} {W Locus : Type}
+private theorem traceAdapter_resolvePoolLocus_merge_only {nM nC : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (tr : List (CallbackEvent nM nC Locus))
     (fb : Locus) (ex : Option (Locus × Rat)) (inc : List (Locus × Rat)) :
     ∃ suf, (resolvePoolLocus (traceAdapter adp) (w, tr) fb ex inc).1.2 = tr ++ suf ∧
-           (∀ ev ∈ suf, ev.isStep = false ∧ ev.isOpen = false ∧ ev.isClose = false) := by
+           (∀ ev ∈ suf, ev.isMergeLoci = true) := by
   unfold resolvePoolLocus
   dsimp only
   split
   · exact ⟨[], by simp, fun _ h => by cases h⟩
   · exact ⟨[], by simp, fun _ h => by cases h⟩
   · exact ⟨[.mergeLoci _], rfl, fun ev hev => by
-      rw [List.mem_singleton] at hev; rw [hev]; exact ⟨rfl, rfl, rfl⟩⟩
+      rw [List.mem_singleton] at hev; rw [hev]; rfl⟩
 
 private theorem traceAdapter_addToIntBuf_no_conceptStep {nM nC nCV : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (tr : List (CallbackEvent nM nC Locus))
-    (eid : Nat) (m0 : Fin nM) (sh : Rat) (loc : Locus) (rdt : Rat)
+    (eid : Nat) (m0 : Fin nM) (sh : Rat) (loc : Locus) (rdt span : Rat)
     (bs : List (IntBuf nM nCV Locus)) (w' : W) (tr' : List (CallbackEvent nM nC Locus))
     (bs' : List (IntBuf nM nCV Locus))
-    (h : addToIntBuf (traceAdapter adp) (w, tr) eid m0 sh loc rdt bs = some ((w', tr'), bs')) :
+    (h : addToIntBuf (traceAdapter adp) (w, tr) eid m0 sh loc rdt span bs = some ((w', tr'), bs')) :
     ∃ suf, tr' = tr ++ suf ∧ ∀ ev ∈ suf, ev.isConceptStep = false ∧ ev.isOpen = false ∧ ev.isClose = false := by
   induction bs generalizing w' tr' bs' with
   | nil => cases h
   | cons ib ibs ih =>
     unfold addToIntBuf at h
     split at h
-    · by_cases hq : ib.q > 0
-      · simp only [hq, ↓reduceIte, traceAdapter_merge, Option.some.injEq, Prod.mk.injEq] at h
-        rcases h with ⟨⟨_, htr⟩, _⟩
-        exact ⟨[.mergeLoci [(ib.locus, ib.q), (loc, sh)]], htr.symm, fun ev hev => by
-          rw [List.mem_singleton] at hev; rw [hev]; exact ⟨rfl, rfl, rfl⟩⟩
-      · simp only [hq, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
-        rcases h with ⟨⟨_, htr⟩, _⟩
-        exact ⟨[], by simp [htr], fun _ hm => by cases hm⟩
-    · cases hgo : addToIntBuf (traceAdapter adp) (w, tr) eid m0 sh loc rdt ibs with
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨⟨_, htr⟩, _⟩
+      exact ⟨[], by simp [htr], fun _ hm => by cases hm⟩
+    · cases hgo : addToIntBuf (traceAdapter adp) (w, tr) eid m0 sh loc rdt span ibs with
       | none => rw [hgo] at h; cases h
       | some p =>
         rw [hgo] at h
@@ -434,8 +443,9 @@ theorem traceAdapter_routeAllocated_no_conceptStep {nM nC nCV : Nat} {W Locus : 
     (adp : Adapter nM nC W Locus) (w : W) (tr : List (CallbackEvent nM nC Locus))
     (m0 : Fin nM) (loc : Locus) (ic : Bool) (sk : StreamKey) (rdt : Rat)
     (al : List (CoreEdge nCV × Rat)) (bs : List (IntBuf nM nCV Locus))
-    (ts : List (Token nM nCV Locus)) (zh : Nat) (rs : Rat) :
-    ∃ suf, (routeAllocated (traceAdapter adp) (w, tr) m0 loc ic sk rdt al bs ts zh rs).1.2 = tr ++ suf ∧
+    (ts : List (Token nM nCV Locus)) (zh : Nat) (rs : Rat) (zr : List (ZeroVisit nCV Locus) := [])
+    (spanDt : Option Rat := none) (credit : Bool := true) :
+    ∃ suf, (routeAllocated (traceAdapter adp) (w, tr) m0 loc ic sk rdt al bs ts zh rs zr spanDt credit).1.2 = tr ++ suf ∧
            ∀ ev ∈ suf, ev.isConceptStep = false ∧ ev.isOpen = false ∧ ev.isClose = false := by
   induction al generalizing w tr bs ts with
   | nil => exact ⟨[], by simp [routeAllocated], fun _ h => by cases h⟩
@@ -448,11 +458,11 @@ theorem traceAdapter_routeAllocated_no_conceptStep {nM nC nCV : Nat} {W Locus : 
       cases e.bandwidth with
       | infinite => exact ih w tr bs _
       | finite b =>
-        cases hadd : addToIntBuf (traceAdapter adp) (w, tr) e.edgeId m0 sh loc rdt bs with
+        cases hadd : addToIntBuf (traceAdapter adp) (w, tr) e.edgeId m0 sh loc rdt (arrivalSpan ic rdt spanDt) bs with
         | none => exact ih w tr _ ts
         | some q =>
           rcases q with ⟨⟨w1, tr1⟩, bs1⟩
-          rcases traceAdapter_addToIntBuf_no_conceptStep adp w tr e.edgeId m0 sh loc rdt bs w1 tr1 bs1 hadd with ⟨s1, htr1, hs1⟩
+          rcases traceAdapter_addToIntBuf_no_conceptStep adp w tr e.edgeId m0 sh loc rdt (arrivalSpan ic rdt spanDt) bs w1 tr1 bs1 hadd with ⟨s1, htr1, hs1⟩
           rcases ih w1 tr1 bs1 ts with ⟨s2, htr2, hs2⟩
           refine ⟨s1 ++ s2, by rw [htr2, htr1, List.append_assoc], fun ev hev => ?_⟩
           rw [List.mem_append] at hev
@@ -463,8 +473,8 @@ theorem traceAdapter_routeAllocated_no_conceptStep {nM nC nCV : Nat} {W Locus : 
 theorem traceAdapter_emitUnhandled_no_conceptStep {nM nC : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (tr : List (CallbackEvent nM nC Locus))
     (nid : Nat) (chs : List (UnhandledChState nM Locus))
-    (m : Fin nM) (dt amt : Rat) (loc : Locus) (pk : Option UnhandledKey) (tag rid : Nat) :
-    ∃ suf, (emitUnhandled (traceAdapter adp) (w, tr) nid chs m dt amt loc pk tag rid).1.2 = tr ++ suf ∧
+    (m : Fin nM) (dt amt : Rat) (loc : Locus) (pk : Option UnhandledKey) (tag ctxId rid : Nat) :
+    ∃ suf, (emitUnhandled (traceAdapter adp) (w, tr) nid chs m dt amt loc pk tag ctxId rid).1.2 = tr ++ suf ∧
            ∀ ev ∈ suf, ev.isConceptStep = false := by
   unfold emitUnhandled
   by_cases hamt : amt ≤ 0
@@ -472,7 +482,7 @@ theorem traceAdapter_emitUnhandled_no_conceptStep {nM nC : Nat} {W Locus : Type}
   · simp only [hamt, ↓reduceIte]
     cases pk with
     | none =>
-      let ch := mkCh rid nid
+      let ch := mkCh ctxId rid nid
       let oI : ChannelOpenInfo nM nC Locus :=
         { channel := ch, direction := .out, measureId := m, conceptId := none
         , params := [], topologyBandwidth := .infinite, locus := loc, sourceTag := tag }
@@ -497,28 +507,135 @@ theorem traceAdapter_emitUnhandled_no_conceptStep {nM nC : Nat} {W Locus : Type}
         · simp only [hp, ↓reduceIte]
           exact ⟨[], by simp, fun _ h => by cases h⟩
       · let oI : ChannelOpenInfo nM nC Locus :=
-          { channel := mkCh rid nid, direction := .out, measureId := m, conceptId := none
+          { channel := mkCh ctxId rid nid, direction := .out, measureId := m, conceptId := none
           , params := [], topologyBandwidth := .infinite, locus := loc, sourceTag := tag }
         exact ⟨[.openCh oI], rfl, fun ev hev => by rw [List.mem_singleton] at hev; rw [hev]; rfl⟩
 
+private theorem routeAllocated_world {nM nC nCV : Nat} {W L : Type}
+    (adp : Adapter nM nC W L) (w : W) (m : Fin nM) (loc : L) (ic : Bool)
+    (sk : StreamKey) (dt : Rat) (al : List (CoreEdge nCV × Rat))
+    (bs : List (IntBuf nM nCV L)) (ts : List (Token nM nCV L))
+    (zh : Nat) (ref : Rat) (zr : List (ZeroVisit nCV L)) (span : Option Rat) (credit : Bool) :
+    (routeAllocated adp w m loc ic sk dt al bs ts zh ref zr span credit).1 = w := by
+  have same (id : Nat) (s : Rat) (xs ys : List (IntBuf nM nCV L)) (w' : W)
+      (he : addToIntBuf adp w id m s loc dt (arrivalSpan ic dt span) xs = some (w', ys)) : w' = w := by
+    induction xs generalizing ys with
+    | nil => cases he
+    | cons b rest ih =>
+      unfold addToIntBuf at he
+      split at he
+      · cases he; rfl
+      · cases hr : addToIntBuf adp w id m s loc dt (arrivalSpan ic dt span) rest with
+        | none => rw [hr] at he; cases he
+        | some p => rw [hr] at he; cases he; exact ih _ hr
+  induction al generalizing bs ts with
+  | nil => rfl
+  | cons p ps ih =>
+    obtain ⟨e, s⟩ := p
+    unfold routeAllocated
+    split
+    · exact ih _ _
+    cases e.bandwidth with
+    | infinite => exact ih _ _
+    | finite _ =>
+      cases h : addToIntBuf adp w e.edgeId m s loc dt (arrivalSpan ic dt span) bs with
+      | none => exact ih _ _
+      | some p =>
+        obtain ⟨w', bs'⟩ := p
+        have hw := same _ _ _ _ _ h
+        rw [hw]
+        exact ih _ _
+
+/-- The terminal suffix and persistent sink state immediately after rejection.
+The tick flush uses the pending duration and resets it for the next feed. -/
+def RejectedRestTrace {nM nC : Nat} {Locus : Type}
+    (chs : List (UnhandledChState nM Locus)) (nid ctxId rid tag : Nat)
+    (m : Fin nM) (loc : Locus) (rem avail0 restSpan : Rat) (continuous : Bool)
+    (key : UnhandledKey) (events : List (CallbackEvent nM nC Locus))
+    (nextId : Nat) (after : List (UnhandledChState nM Locus)) : Prop :=
+  let ch := mkCh ctxId rid nid
+  let opening : CallbackEvent nM nC Locus := .openCh
+    { channel := ch, direction := .out, measureId := m, conceptId := none
+      params := [], topologyBandwidth := .infinite, locus := loc, sourceTag := tag }
+  if rem ≤ 0 then events = [] ∧ nextId = nid ∧ after = chs
+  else if continuous then
+    match chs.find? (fun c => !c.closed ∧ c.key = key ∧ c.measureId = m) with
+    | none =>
+      events = [opening] ∧ nextId = nid + 1 ∧
+      after = chs ++ [{ channelId := nid, key := key, measureId := m, locus := loc
+                        fedThisTick := true, closed := false, pendingAmt := rem
+                        pendingDt := clampNonneg restSpan }]
+    | some old =>
+      events = (if old.pendingAmt > 0 then
+        [.mergeLoci [(old.locus, old.pendingAmt), (loc, rem)]] else []) ∧
+      nextId = nid ∧
+      ∃ merged, after = chs.map (fun c =>
+        if c.channelId = old.channelId then
+          { c with locus := if old.pendingAmt > 0 then merged else loc
+                   fedThisTick := true, pendingAmt := c.pendingAmt + rem
+                   pendingDt := fmax old.pendingDt (clampNonneg restSpan) }
+        else c)
+  else
+    events = [opening,
+      .stepCh { channel := ch, direction := .out, measureId := m, conceptId := none
+                params := [], dTau := avail0, budget := .finite rem, locus := loc, sourceTag := tag },
+      .closeCh { channel := ch, direction := .out, measureId := m, conceptId := none
+                 reason := .depleted, params := [], locus := loc, sourceTag := tag }] ∧
+    nextId = nid + 1 ∧ after = chs
+
+private theorem rejectedRestTrace_exact {nM nC : Nat} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (st : W × List (CallbackEvent nM nC Locus))
+    (chs : List (UnhandledChState nM Locus)) (nid ctxId rid tag : Nat)
+    (m : Fin nM) (loc : Locus) (rem avail0 restSpan : Rat) (continuous : Bool)
+    (key : UnhandledKey) :
+    let eu := emitUnhandled (traceAdapter adp) st nid chs m
+      (if continuous then restSpan else avail0) rem loc (if continuous then some key else none) tag ctxId rid
+    ∃ events, eu.1.2 = st.2 ++ events ∧
+      RejectedRestTrace chs nid ctxId rid tag m loc rem avail0 restSpan continuous key events eu.2.1 eu.2.2 := by
+  dsimp only [emitUnhandled, RejectedRestTrace]
+  by_cases h : rem ≤ 0
+  · simp [h]
+  simp only [h, ↓reduceIte]
+  cases continuous with
+  | false => simp [traceAdapter, List.append_assoc]
+  | true =>
+    simp only [↓reduceIte]
+    cases hf : chs.find? (fun c => !c.closed ∧ c.key = key ∧ c.measureId = m) with
+    | none => exact ⟨_, rfl, rfl, rfl, rfl⟩
+    | some old =>
+      by_cases hp : old.pendingAmt > 0
+      · simp only [hp, ↓reduceIte]
+        exact ⟨_, rfl, rfl, trivial, (adp.mergeLoci st.1 [(old.locus, old.pendingAmt), (loc, rem)]).2, rfl⟩
+      · simp only [hp, ↓reduceIte]
+        exact ⟨[], by simp, rfl, trivial, loc, trivial⟩
+
 /-- Whenever `vrFeedHeadToOutCh` opens a fresh `OUT(concept)` channel (`refillOutCh = none`) and
-the Adapter returns `shouldClose = true`, the observable trace contains exact `openChannel` and
-immediate `closeChannel(BY_WORLD)` with **zero** concept `stepChannel` callbacks, the appended
-`OutChState` is closed with `q = 0` and `streamKey = none`, `ledger.absorbed` is unchanged, and
-`ledger.unhandled` increases by the exact unallocated `.rest` remainder. -/
+the Adapter returns `shouldClose = true`, the observable trace strictly follows the exact order
+`sPre ++ [.openCh openInfo] ++ sDiag ++ [.closeCh closeInfo] ++ sUnh` with **zero**
+`stepChannel` callbacks on the concept channel and **zero** callbacks during `REST` routing
+(`sRest = []`), where `sPre` contains only optional pre-open `mergeLoci` events,
+`sDiag` contains only optional clamping diagnostics. A nonpositive REST remainder gives
+an empty suffix. A positive discrete remainder gives `[openCh, stepCh, closeCh(.depleted)]`
+immediately with `dTau = avail0`. A positive continuous remainder opens or reuses the
+persistent `OUT(NONE)` channel keyed by node, stream origin and measure. Only an existing
+positive pending amount triggers a merge. The tick flush steps the same ID with the
+clipped active span `min(t.effSpan, avail0)`, taking the maximum across coalesced feeds.
+The rejected concept channel closes with `q = 0` and `streamKey = none`. Absorption stays
+unchanged and `ledger.unhandled` increases by the exact unallocated REST remainder. -/
 @[ogmr_prop lifecycle_cancel_wake 20 "Exact Open-Close Trace and REST Routing on Immediate OUT Rejection"]
 theorem engine_out_openShouldClose_exact_trace_and_rest {nM nC nCV : Nat}
-    {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus)
     (vr : VerifiedRun cg (W × List (CallbackEvent nM nC Locus)) Locus)
     (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus))
     (ht : vr.run.pendingTokens = t :: ts)
     (conceptId : Fin nC) (params : List Rat) (topoB : Bandwidth Rat) (tickDt : Rat)
+    (hAllowed : t.blockedAt t.targetNode = false)
     (hNoRefill : refillOutCh (traceAdapter adp) vr.world t tickDt vr.run.outChannels = none)
     (hShouldClose :
       let pLoc := resolvePoolLocus (traceAdapter adp) vr.world t.locus none (tokenWeightedLoci t 1)
       let openInfo : ChannelOpenInfo nM nC Locus :=
-        { channel := mkCh vr.run.runId vr.run.nextChannelId, direction := .out
+        { channel := mkCh vr.run.contextId vr.run.runId vr.run.nextChannelId, direction := .out
         , measureId := t.measureId, conceptId := some conceptId
         , params := params, topologyBandwidth := topoB
         , locus := pLoc.2, sourceTag := vr.run.sourceTag }
@@ -527,21 +644,29 @@ theorem engine_out_openShouldClose_exact_trace_and_rest {nM nC nCV : Nat}
     let pLoc := resolvePoolLocus (traceAdapter adp) vr.world t.locus none (tokenWeightedLoci t 1)
     let cid := vr.run.nextChannelId
     let openInfo : ChannelOpenInfo nM nC Locus :=
-      { channel := mkCh vr.run.runId cid, direction := .out
+      { channel := mkCh vr.run.contextId vr.run.runId cid, direction := .out
       , measureId := t.measureId, conceptId := some conceptId
       , params := params, topologyBandwidth := topoB
       , locus := pLoc.2, sourceTag := vr.run.sourceTag }
     let rep := (adp.openChannel pLoc.1.1 openInfo).2
+    let loc1 := rep.newLocus.getD pLoc.2
     let closeInfo : ChannelCloseInfo nM nC Locus :=
-      { channel := mkCh vr.run.runId cid, direction := .out
+      { channel := mkCh vr.run.contextId vr.run.runId cid, direction := .out
       , measureId := t.measureId, conceptId := some conceptId
       , reason := .byWorld, params := params
-      , locus := rep.newLocus.getD pLoc.2, sourceTag := vr.run.sourceTag }
+      , locus := loc1, sourceTag := vr.run.sourceTag }
     let rem := (allocateEdges (coreExitEdges cg t.targetNode .rest) t.amount).2
-    (∃ suf, res.world.2 = vr.world.2 ++ suf ∧
-            CallbackEvent.openCh openInfo ∈ suf ∧
-            CallbackEvent.closeCh closeInfo ∈ suf ∧
-            ∀ ev ∈ suf, ev.isConceptStep = false) ∧
+    let avail0 := clampNonneg (fmin t.remDt tickDt)
+    let restSpan := if t.isContinuous then fmin t.effSpan avail0 else 0
+    let fsk := if t.isContinuous then t.streamKey else StreamKey.outFlow cid
+    (∃ sPre sDiag sRest sUnh,
+      res.world.2 = vr.world.2 ++ sPre ++ [.openCh openInfo] ++ sDiag ++ [.closeCh closeInfo] ++ sRest ++ sUnh ∧
+      (∀ ev ∈ sPre, ev.isMergeLoci = true) ∧
+      (∀ ev ∈ sDiag, ev.isDiagnostic = true) ∧
+      sRest = [] ∧
+      RejectedRestTrace vr.run.unhandledChs (cid + 1) vr.run.contextId vr.run.runId vr.run.sourceTag
+        t.measureId loc1 rem avail0 restSpan t.isContinuous (.restSpill t.targetNode.val fsk)
+        sUnh res.run.nextChannelId res.run.unhandledChs) ∧
     (∀ m : Fin nM, (res.run.ledger m).absorbed = (vr.run.ledger m).absorbed) ∧
     (res.run.ledger t.measureId).unhandled = (vr.run.ledger t.measureId).unhandled + rem ∧
     (∃ closedCh ∈ res.run.outChannels,
@@ -557,7 +682,7 @@ theorem engine_out_openShouldClose_exact_trace_and_rest {nM nC nCV : Nat}
     · rename_i hnil; rw [ht] at hnil; cases hnil
     · rename_i t' ts' hcons
       rw [ht] at hcons; injection hcons with ht1 hts1; subst ht1 hts1
-      exact ⟨rfl, rfl⟩
+      simp only [hAllowed, Bool.false_eq_true, ↓reduceIte, and_self]
   rw [hUnfold.1, hUnfold.2]
   unfold vrFeedHeadToOutChWorldRun
   rw [hNoRefill]
@@ -565,65 +690,64 @@ theorem engine_out_openShouldClose_exact_trace_and_rest {nM nC nCV : Nat}
   let pLoc := resolvePoolLocus (traceAdapter adp) vr.world t.locus none (tokenWeightedLoci t 1)
   let cid := vr.run.nextChannelId
   let openInfo : ChannelOpenInfo nM nC Locus :=
-    { channel := mkCh vr.run.runId cid, direction := .out
+    { channel := mkCh vr.run.contextId vr.run.runId cid, direction := .out
     , measureId := t.measureId, conceptId := some conceptId
     , params := params, topologyBandwidth := topoB
     , locus := pLoc.2, sourceTag := vr.run.sourceTag }
   have hcl : ((traceAdapter adp).openChannel pLoc.1 openInfo).2.shouldClose = true := hShouldClose
   rw [ite_eq_left hcl]
   refine ⟨?_, ?_, ?_, ?_⟩
-  · rcases traceAdapter_resolvePoolLocus_no_step adp vr.world.1 vr.world.2 t.locus none (tokenWeightedLoci t 1) with ⟨s0, hs0_eq, hs0_ok⟩
+  · rcases traceAdapter_resolvePoolLocus_merge_only adp vr.world.1 vr.world.2 t.locus none (tokenWeightedLoci t 1) with ⟨s0, hs0_eq, hs0_ok⟩
     let w1raw := (adp.openChannel pLoc.1.1 openInfo).1
     let rep := (adp.openChannel pLoc.1.1 openInfo).2
     let trOpen := pLoc.1.2 ++ [.openCh openInfo]
     have hw1 :
         ∃ sDiag,
           (match rep.effectiveB with
-           | .finite b => if b < 0 then (traceAdapter adp).onDiagnostic (w1raw, trOpen) { code := .bandwidthClamped, channel := some (mkCh vr.run.runId cid), reported := b, clamped := 0 } else (w1raw, trOpen)
+           | .finite b => if b < 0 then (traceAdapter adp).onDiagnostic (w1raw, trOpen) { code := .bandwidthClamped, channel := some (mkCh vr.run.contextId vr.run.runId cid), reported := b, clamped := 0 } else (w1raw, trOpen)
            | .infinite => (w1raw, trOpen)).2 = trOpen ++ sDiag ∧
-          ∀ ev ∈ sDiag, ev.isConceptStep = false := by
+          ∀ ev ∈ sDiag, ev.isDiagnostic = true := by
       cases rep.effectiveB with
       | infinite => exact ⟨[], by simp, fun _ h => by cases h⟩
       | finite b =>
         by_cases hn : b < 0
         · simp only [hn, ↓reduceIte, traceAdapter_diag]
-          exact ⟨[.diag { code := .bandwidthClamped, channel := some (mkCh vr.run.runId cid), reported := b, clamped := 0 }], rfl,
+          exact ⟨[.diag { code := .bandwidthClamped, channel := some (mkCh vr.run.contextId vr.run.runId cid), reported := b, clamped := 0 }], rfl,
                  fun ev hev => by rw [List.mem_singleton] at hev; rw [hev]; rfl⟩
         · simp only [hn, ↓reduceIte]; exact ⟨[], by simp, fun _ h => by cases h⟩
     rcases hw1 with ⟨sDiag, hsDiag_eq, hsDiag_ok⟩
     let stW1 := match rep.effectiveB with
-      | .finite b => if b < 0 then (traceAdapter adp).onDiagnostic (w1raw, trOpen) { code := .bandwidthClamped, channel := some (mkCh vr.run.runId cid), reported := b, clamped := 0 } else (w1raw, trOpen)
+      | .finite b => if b < 0 then (traceAdapter adp).onDiagnostic (w1raw, trOpen) { code := .bandwidthClamped, channel := some (mkCh vr.run.contextId vr.run.runId cid), reported := b, clamped := 0 } else (w1raw, trOpen)
       | .infinite => (w1raw, trOpen)
-    let restAl := allocateEdges (coreExitEdges cg t.targetNode .rest) t.amount
-    let fsk : StreamKey := if t.isContinuous then t.streamKey else .outFlow cid
-    let avail0 := clampNonneg (fmin t.remDt tickDt)
     let loc1 := rep.newLocus.getD pLoc.2
-    let rt := routeAllocated (traceAdapter adp) stW1 t.measureId loc1 false fsk avail0 restAl.1 vr.run.intBufs ts (t.zeroHops + 1) t.refScale
-    rcases traceAdapter_routeAllocated_no_conceptStep adp stW1.1 stW1.2 t.measureId loc1 false fsk avail0 restAl.1 vr.run.intBufs ts (t.zeroHops + 1) t.refScale with ⟨sRt, hsRt_eq, hsRt_ok⟩
-    let eu := emitUnhandled (traceAdapter adp) rt.1 (cid + 1) vr.run.unhandledChs t.measureId avail0 restAl.2 loc1 none vr.run.sourceTag vr.run.runId
-    rcases traceAdapter_emitUnhandled_no_conceptStep adp rt.1.1 rt.1.2 (cid + 1) vr.run.unhandledChs t.measureId avail0 restAl.2 loc1 none vr.run.sourceTag vr.run.runId with ⟨sEu, hsEu_eq, hsEu_ok⟩
     let closeInfo : ChannelCloseInfo nM nC Locus :=
-      { channel := mkCh vr.run.runId cid, direction := .out
+      { channel := mkCh vr.run.contextId vr.run.runId cid, direction := .out
       , measureId := t.measureId, conceptId := some conceptId
       , reason := .byWorld, params := params
       , locus := loc1, sourceTag := vr.run.sourceTag }
-    refine ⟨s0 ++ [.openCh openInfo] ++ sDiag ++ sRt ++ sEu ++ [.closeCh closeInfo], ?_, ?_, ?_, ?_⟩
-    · change eu.1.2 ++ [.closeCh closeInfo] = _
-      rw [hsEu_eq, hsRt_eq, hsDiag_eq]
-      dsimp only [trOpen]
-      rw [hs0_eq]
-      simp [List.append_assoc]
-    · simp only [List.mem_append, List.mem_singleton]; left; left; left; left; right; rfl
-    · simp only [List.mem_append, List.mem_singleton]; right; rfl
-    · intro ev hev
-      simp only [List.mem_append, List.mem_singleton] at hev
-      rcases hev with (((((h | h) | h) | h) | h) | h)
-      · have hst0 := (hs0_ok ev h).1; cases ev <;> simp [CallbackEvent.isStep, CallbackEvent.isConceptStep] at hst0 ⊢
-      · rw [h]; rfl
-      · exact hsDiag_ok ev h
-      · exact (hsRt_ok ev h).1
-      · exact hsEu_ok ev h
-      · rw [h]; rfl
+    let wClose := (traceAdapter adp).closeChannel stW1 closeInfo
+    have hwClose_tr : wClose.2 = stW1.2 ++ [.closeCh closeInfo] := rfl
+    let restAl := allocateEdges (coreExitEdges cg t.targetNode .rest) t.amount
+    let fsk : StreamKey := if t.isContinuous then t.streamKey else .outFlow cid
+    let avail0 := clampNonneg (fmin t.remDt tickDt)
+    let restSpan := if t.isContinuous then fmin t.effSpan avail0 else 0
+    let routeSpan := if t.isContinuous then some restSpan else none
+    let rt := routeAllocated (traceAdapter adp) wClose t.measureId loc1 t.isContinuous fsk avail0 restAl.1 vr.run.intBufs ts (t.zeroHops + 1) t.refScale (.node t.targetNode :: t.zeroRejected) routeSpan false
+    have hsRt_eq : rt.1.2 = wClose.2 ++ [] := by
+      unfold rt
+      rw [routeAllocated_world, List.append_nil]
+    let key := UnhandledKey.restSpill t.targetNode.val fsk
+    let eu := emitUnhandled (traceAdapter adp) rt.1 (cid + 1) vr.run.unhandledChs t.measureId
+      (if t.isContinuous then restSpan else avail0) restAl.2 loc1 (if t.isContinuous then some key else none)
+      vr.run.sourceTag vr.run.contextId vr.run.runId
+    obtain ⟨sUnh, hsUnh_eq, hsUnh_ok⟩ := rejectedRestTrace_exact adp rt.1 vr.run.unhandledChs
+      (cid + 1) vr.run.contextId vr.run.runId vr.run.sourceTag t.measureId loc1 restAl.2 avail0
+      restSpan t.isContinuous key
+    refine ⟨s0, sDiag, [], sUnh, ?_, hs0_ok, hsDiag_ok, rfl, hsUnh_ok⟩
+    change eu.1.2 = _
+    rw [hsUnh_eq, hsRt_eq, hwClose_tr, hsDiag_eq]
+    dsimp only [trOpen]
+    rw [hs0_eq]
   · intro m; simp [ledgerUnhandled]; split <;> rfl
   · simp [ledgerUnhandled]; rfl
   · refine ⟨_, List.mem_append_right _ (List.Mem.head _), rfl, rfl, rfl, rfl⟩
@@ -638,9 +762,9 @@ theorem engine_emitUnhandled_discrete_exact_trace {nM nC : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (tr : List (CallbackEvent nM nC Locus))
     (nextId : Nat) (chs : List (UnhandledChState nM Locus))
     (m : Fin nM) (dTau amt : Rat) (hpos : (0 : Rat) < amt) (locus : Locus)
-    (srcTag runId : Nat) :
-    let ch := mkCh runId nextId
-    let eu := emitUnhandled (traceAdapter adp) (w, tr) nextId chs m dTau amt locus none srcTag runId
+    (srcTag ctxId runId : Nat) :
+    let ch := mkCh ctxId runId nextId
+    let eu := emitUnhandled (traceAdapter adp) (w, tr) nextId chs m dTau amt locus none srcTag ctxId runId
     eu.1.2 = tr ++
       [ .openCh { channel := ch, direction := .out, measureId := m, conceptId := none
                 , params := [], topologyBandwidth := .infinite, locus := locus, sourceTag := srcTag }
@@ -654,30 +778,30 @@ theorem engine_emitUnhandled_discrete_exact_trace {nM nC : Nat} {W Locus : Type}
   unfold emitUnhandled
   simp [hnotle, traceAdapter_open, traceAdapter_step, traceAdapter_close, List.append_assoc]
 
-def flushUnhandledStepEvents {nM nC : Nat} {Locus : Type} (runId sourceTag : Nat)
+def flushUnhandledStepEvents {nM nC : Nat} {Locus : Type} (ctxId runId sourceTag : Nat)
     (us : List (UnhandledChState nM Locus)) : List (CallbackEvent nM nC Locus) :=
   us.filterMap (fun u =>
     if !u.closed && decide (u.pendingAmt > (0 : Rat)) then
-      some (.stepCh { channel := mkCh runId u.channelId, direction := .out, measureId := u.measureId
+      some (.stepCh { channel := mkCh ctxId runId u.channelId, direction := .out, measureId := u.measureId
                     , conceptId := none, params := [], dTau := u.pendingDt
                     , budget := .finite u.pendingAmt, locus := u.locus, sourceTag := sourceTag })
     else none)
 
 private theorem foldl_flushUnhandled_trace {nM nC : Nat} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (runId sourceTag : Nat)
+    (adp : Adapter nM nC W Locus) (ctxId runId sourceTag : Nat)
     (us : List (UnhandledChState nM Locus)) (w : W) (tr : List (CallbackEvent nM nC Locus))
     (acc : List (UnhandledChState nM Locus)) :
-    (us.foldl (flushUnhandledStep (traceAdapter adp) runId sourceTag) ((w, tr), acc)).1.2 =
-      tr ++ flushUnhandledStepEvents runId sourceTag us := by
+    (us.foldl (flushUnhandledStep (traceAdapter adp) ctxId runId sourceTag) ((w, tr), acc)).1.2 =
+      tr ++ flushUnhandledStepEvents ctxId runId sourceTag us := by
   induction us generalizing w tr acc with
   | nil => simp [flushUnhandledStepEvents]
   | cons u us ih =>
     rw [List.foldl_cons, flushUnhandledStepEvents, List.filterMap_cons]
     let info : ChannelStepInfo nM nC Locus :=
-      { channel := mkCh runId u.channelId, direction := .out, measureId := u.measureId
+      { channel := mkCh ctxId runId u.channelId, direction := .out, measureId := u.measureId
       , conceptId := none, params := [], dTau := u.pendingDt
       , budget := .finite u.pendingAmt, locus := u.locus, sourceTag := sourceTag }
-    have hstep : flushUnhandledStep (traceAdapter adp) runId sourceTag ((w, tr), acc) u =
+    have hstep : flushUnhandledStep (traceAdapter adp) ctxId runId sourceTag ((w, tr), acc) u =
         if !u.closed && decide (u.pendingAmt > (0 : Rat)) then
           (((adp.stepChannel w info).1, tr ++ [.stepCh info]), acc ++ [{ u with pendingAmt := 0, pendingDt := 0 }])
         else ((w, tr), acc ++ [u]) := rfl
@@ -690,10 +814,10 @@ private theorem foldl_flushUnhandled_trace {nM nC : Nat} {W Locus : Type}
 
 private theorem foldl_flushUnhandled_ignore_reply {nM nC : Nat} {W1 W2 Locus : Type}
     (adp1 : Adapter nM nC W1 Locus) (adp2 : Adapter nM nC W2 Locus)
-    (runId sourceTag : Nat) (us : List (UnhandledChState nM Locus))
+    (ctxId runId sourceTag : Nat) (us : List (UnhandledChState nM Locus))
     (w1 : W1) (w2 : W2) (acc : List (UnhandledChState nM Locus)) :
-    (us.foldl (flushUnhandledStep adp1 runId sourceTag) (w1, acc)).2 =
-    (us.foldl (flushUnhandledStep adp2 runId sourceTag) (w2, acc)).2 := by
+    (us.foldl (flushUnhandledStep adp1 ctxId runId sourceTag) (w1, acc)).2 =
+    (us.foldl (flushUnhandledStep adp2 ctxId runId sourceTag) (w2, acc)).2 := by
   induction us generalizing w1 w2 acc with
   | nil => rfl
   | cons u us ih =>
@@ -719,23 +843,173 @@ theorem engine_flushPersistentUnhandled_firewall_and_trace {nM nC nCV : Nat}
     (vrT : VerifiedRun cg (W1 × List (CallbackEvent nM nC Locus)) Locus) :
     (vrFlushPersistentUnhandled adp1 vr1).run = (vrFlushPersistentUnhandled adp2 vr2).run ∧
     (vrFlushPersistentUnhandled (traceAdapter adpT) vrT).world.2 =
-      vrT.world.2 ++ flushUnhandledStepEvents (nC := nC) vrT.run.runId vrT.run.sourceTag vrT.run.unhandledChs ∧
-    (∀ ev ∈ flushUnhandledStepEvents (nC := nC) vrT.run.runId vrT.run.sourceTag vrT.run.unhandledChs,
+      vrT.world.2 ++ flushUnhandledStepEvents (nC := nC) vrT.run.contextId vrT.run.runId vrT.run.sourceTag vrT.run.unhandledChs ∧
+    (∀ ev ∈ flushUnhandledStepEvents (nC := nC) vrT.run.contextId vrT.run.runId vrT.run.sourceTag vrT.run.unhandledChs,
       ev.isStep = true ∧ ev.isOpen = false ∧ ev.isClose = false ∧ ev.isConceptStep = false) := by
   refine ⟨?_, ?_, ?_⟩
   · unfold vrFlushPersistentUnhandled
     dsimp only
     rw [hSame]
     congr 1
-    exact foldl_flushUnhandled_ignore_reply adp1 adp2 vr2.run.runId vr2.run.sourceTag vr2.run.unhandledChs vr1.world vr2.world []
+    exact foldl_flushUnhandled_ignore_reply adp1 adp2 vr2.run.contextId vr2.run.runId vr2.run.sourceTag vr2.run.unhandledChs vr1.world vr2.world []
   · unfold vrFlushPersistentUnhandled
-    exact foldl_flushUnhandled_trace adpT vrT.run.runId vrT.run.sourceTag vrT.run.unhandledChs vrT.world.1 vrT.world.2 []
+    exact foldl_flushUnhandled_trace adpT vrT.run.contextId vrT.run.runId vrT.run.sourceTag vrT.run.unhandledChs vrT.world.1 vrT.world.2 []
   · intro ev hev
     unfold flushUnhandledStepEvents at hev
     rw [List.mem_filterMap] at hev
     rcases hev with ⟨u, _, hu⟩
     split at hu <;> cases hu
     exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Exact terminal effects of one token, including the trace if the resulting
+    persistent channels are flushed now. Reuse takes the maximum pending span. -/
+def TokenTerminalTrace {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W L : Type}
+    (adp : Adapter nM nC W L)
+    (vr res : VerifiedRun cg (W × List (CallbackEvent nM nC L)) L)
+    (t : Token nM nCV L) (avail amount : Rat) (key : UnhandledKey) : Prop :=
+  let dt := clampNonneg avail
+  (∃ events, res.world.2 = vr.world.2 ++ events ∧
+    RejectedRestTrace vr.run.unhandledChs vr.run.nextChannelId vr.run.contextId vr.run.runId
+      vr.run.sourceTag t.measureId t.locus amount dt (fmin t.effSpan dt) t.isContinuous key
+      events res.run.nextChannelId res.run.unhandledChs) ∧
+  (vrFlushPersistentUnhandled (traceAdapter adp) res).world.2 =
+    res.world.2 ++ flushUnhandledStepEvents res.run.contextId res.run.runId res.run.sourceTag res.run.unhandledChs
+
+private theorem terminal_trace {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W L : Type}
+    (adp : Adapter nM nC W L)
+    (vr res : VerifiedRun cg (W × List (CallbackEvent nM nC L)) L)
+    (t : Token nM nCV L) (avail amount : Rat) (key : UnhandledKey)
+    (he : (res.world, res.run.nextChannelId, res.run.unhandledChs) =
+      emitUnhandled (traceAdapter adp) vr.world vr.run.nextChannelId vr.run.unhandledChs
+        t.measureId (t.terminalDt avail) amount t.locus (if t.isContinuous then some key else none)
+        vr.run.sourceTag vr.run.contextId vr.run.runId) :
+    TokenTerminalTrace adp vr res t avail amount key := by
+  refine ⟨?_, (engine_flushPersistentUnhandled_firewall_and_trace
+    adp ⟨vr.world.1, vr.run, vr.inv⟩ (traceAdapter adp) vr rfl adp res).2.1⟩
+  have h := rejectedRestTrace_exact adp vr.world vr.run.unhandledChs vr.run.nextChannelId
+    vr.run.contextId vr.run.runId vr.run.sourceTag t.measureId t.locus amount
+    (clampNonneg avail) (fmin t.effSpan (clampNonneg avail)) t.isContinuous key
+  dsimp only [Token.terminalDt] at he
+  rw [← he] at h
+  exact h
+
+/-- Each conversion hop reports its own loss. For continuous input the persistent
+    sink records the smaller of active support and the available window. Its flush
+    reports that duration, extended only by a longer pending feed on the same sink. -/
+@[ogmr_prop lifecycle_firewall 51 "Active Support of Conversion Losses"]
+theorem engine_conversion_terminal_trace {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} (adp : Adapter nM nC W L)
+    (vr : VerifiedRun cg (W × List (CallbackEvent nM nC L)) L)
+    (t : Token nM nCV L) (ts : List (Token nM nCV L)) (ht : vr.run.pendingTokens = t :: ts)
+    (e : ConvEdge nM Rat) (hm : t.measureId = e.u) (avail : Rat) :
+    TokenTerminalTrace adp vr (vrConvertHeadHop (traceAdapter adp) vr e avail ⟨t, ts, ht, hm⟩)
+      t avail (fclamp e.loss 0 1 * t.amount) (.convLoss t.targetNode.val e.u.val e.v.val t.streamKey) := by
+  apply terminal_trace
+  unfold vrConvertHeadHop
+  split
+  · rename_i h; rw [ht] at h; cases h
+  · rename_i _ _ h; rw [ht] at h; cases h
+    dsimp only
+    rw [hm]
+
+/-- A router sends its deficit, or the entire head at the dust cutoff, to the
+    same stream key. Continuous feeds contribute only their clipped active span
+    to the maximum pending duration reported at flush. -/
+@[ogmr_prop lifecycle_firewall 52 "Active Support of Router Deficits and Dust"]
+theorem engine_router_terminal_trace {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} (adp : Adapter nM nC W L)
+    (vr : VerifiedRun cg (W × List (CallbackEvent nM nC L)) L)
+    (t : Token nM nCV L) (ts : List (Token nM nCV L)) (ht : vr.run.pendingTokens = t :: ts)
+    (avail eps : Rat) :
+    let dust := decide (t.zeroHops ≥ nCV) && decide (eps > 0) && decide (t.amount < eps * t.refScale)
+    let spill := if dust then t.amount else (allocateEdges (coreOutEdges cg t.targetNode) t.amount).2
+    TokenTerminalTrace adp vr (vrRouteHeadInternal (traceAdapter adp) vr avail eps ⟨t, ts, ht⟩)
+      t avail spill (.routerSpill t.targetNode.val t.streamKey) := by
+  dsimp only
+  apply terminal_trace
+  unfold vrRouteHeadInternal
+  split
+  · rename_i h; rw [ht] at h; cases h
+  · rename_i _ _ h; rw [ht] at h; cases h
+    dsimp only
+    split
+    · rfl
+    · dsimp only
+      rw [routeAllocated_world]
+
+/-- A blocked OUT feed consumes the head without a concept callback. A positive
+    continuous return opens or reuses its REST sink and contributes the clipped
+    active span. A positive impulse emits the immediate terminal open, step and
+    close with the clamped available window. -/
+@[ogmr_prop lifecycle_firewall 53 "Blocked OUT Feed and Terminal Channel Reuse"]
+theorem engine_blocked_feed_trace {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} [DecidableEq L] (adp : Adapter nM nC W L)
+    (vr : VerifiedRun cg (W × List (CallbackEvent nM nC L)) L)
+    (t : Token nM nCV L) (ts : List (Token nM nCV L)) (ht : vr.run.pendingTokens = t :: ts)
+    (cid : Fin nC) (ps : List Rat) (bw : Bandwidth Rat) (tick : Rat)
+    (hb : t.blockedAt t.targetNode = true) :
+    let res := vrFeedHeadToOutCh (traceAdapter adp) vr ⟨t, ts, ht⟩ cid ps bw tick
+    res = vrDropBlockedOutHead (traceAdapter adp) vr t ts ht tick ∧
+    res.run.outChannels = vr.run.outChannels ∧ res.run.pendingTokens = ts ∧
+    TokenTerminalTrace adp vr res t (fmin t.remDt tick) t.amount (.restSpill t.targetNode.val t.streamKey) := by
+  have he : vrFeedHeadToOutCh (traceAdapter adp) vr ⟨t, ts, ht⟩ cid ps bw tick =
+      vrDropBlockedOutHead (traceAdapter adp) vr t ts ht tick := by
+    unfold vrFeedHeadToOutCh
+    split
+    · rename_i h; rw [ht] at h; cases h
+    · rename_i _ _ h; rw [ht] at h; cases h
+      simp only [hb, ↓reduceIte]
+  dsimp only
+  rw [he]
+  refine ⟨rfl, rfl, rfl, terminal_trace _ _ _ _ _ _ _ ?_⟩
+  dsimp only [vrDropBlockedOutHead, vrDropHeadUnhandled, Token.terminalDt]
+  rw [clampNonneg_of_nonneg (clampNonneg_nonneg _)]
+
+/-- After promotion and coalescing, dispatch of a blocked OUT head has the same
+    terminal trace as direct feeding, including priority over dust cutoff. It
+    removes the head without opening or stepping a concept channel. -/
+@[ogmr_prop lifecycle_firewall 54 "Blocked OUT Dispatch Before Dust Cutoff"]
+theorem engine_blocked_pending_trace {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} [DecidableEq L] (clex : CompiledLexicon nM nC) (adp : Adapter nM nC W L)
+    (cfg : RunConfig) (vr : VerifiedRun cg (W × List (CallbackEvent nM nC L)) L)
+    (tick : Rat) (fuel : Nat) (defer : Option (List Nat))
+    (t : Token nM nCV L) (ts : List (Token nM nCV L))
+    (ht : (vrPromoteCascadeReady cg cfg defer tick vr).run.pendingTokens = t :: ts)
+    (cid : Fin nC) (ps : List Rat) (bw : Bandwidth Rat)
+    (ho : cg.nodes t.targetNode = .worldOut t.measureId cid ps bw)
+    (hb : (coalesceHeadTokens cg t ts).1.blockedAt t.targetNode = true) :
+    let vp := vrPromoteCascadeReady cg cfg defer tick vr
+    let vc := vrCoalesceWithHead cg vp t ts ht
+    let x := (coalesceHeadTokens cg t ts).1
+    let xs := (coalesceHeadTokens cg t ts).2
+    ∃ res, vrResolvePendingStep clex (traceAdapter adp) cfg vr tick fuel defer = .inr (res, fuel) ∧
+      res.run.outChannels = vc.run.outChannels ∧ res.run.pendingTokens = xs ∧
+      TokenTerminalTrace adp vc res x (fmin x.remDt tick) x.amount (.restSpill t.targetNode.val x.streamKey) := by
+  let vp := vrPromoteCascadeReady cg cfg defer tick vr
+  let vc := vrCoalesceWithHead cg vp t ts ht
+  have hc := vrCoalesceWithHead_pendingTokens cg vp t ts ht
+  have hv := (coalesceHeadTokens_meta cg t ts).1
+  obtain ⟨he, hout, hpop, htrace⟩ := engine_blocked_feed_trace adp vc _ _ hc cid ps bw tick (by rw [hv]; exact hb)
+  rw [hv] at htrace
+  refine ⟨_, ?_, hout, hpop, htrace⟩
+  rw [he]
+  have hd : isCascadeTokenDeferred cg cfg defer vp.run t = false := by
+    unfold isCascadeTokenDeferred
+    split <;> simp [isDeferredExactLifToken, ho, CoreNode.measure]
+  have hm : ¬ t.measureId ≠ (cg.nodes t.targetNode).measure := by rw [ho]; exact not_not_intro rfl
+  unfold vrResolvePendingStep
+  dsimp only
+  split
+  · rename_i h; rw [ht] at h; cases h
+  · rename_i _ _ h; rw [ht] at h; cases h
+    simp only [vp] at hd
+    simp only [hd, Bool.false_eq_true, ↓reduceIte, hm, dite_false]
+    split
+    · rename_i _ hn; rw [ho] at hn; cases hn
+    · rename_i _ _ _ hn; rw [ho] at hn; cases hn
+    · rename_i _ _ _ _ hn; rw [ho] at hn; cases hn
+      simp only [hb, ↓reduceIte]
+      rfl
 
 /-- Both `vrLeakNode` (clamped positive LIF decay leak $d > 0$) and `vrDropHeadUnhandled`
 (dropping an unhandled or cycle-cutoff token) increment `(ledger m).unhandled` by the exact
@@ -795,7 +1069,7 @@ theorem engine_wakeIn_exact_trace_and_clamp {nM nC nCV : Nat}
         match cur.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
         | none => cur
         | some ch =>
-          let chHandle := mkCh cur.run.runId ch.channelId
+          let chHandle := mkCh cur.run.contextId cur.run.runId ch.channelId
           let (w1raw, rep) := (traceAdapter adp).stepChannel cur.world
             { channel := chHandle, direction := .inp, measureId := ch.measureId
             , conceptId := none, params := [], dTau := 0, budget := .finite 0
@@ -845,18 +1119,18 @@ theorem engine_wakeIn_exact_trace_and_clamp {nM nC nCV : Nat}
       | none => exact ih cur
       | some ch =>
         let stepInfo : ChannelStepInfo nM nC Locus :=
-          { channel := mkCh cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
+          { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
           , conceptId := none, params := [], dTau := 0, budget := .finite 0
           , locus := ch.locus, sourceTag := cur.run.sourceTag }
         have hStep :
             let (w1raw, rep) := (traceAdapter adp).stepChannel cur.world stepInfo
             let w1 :=
               if rep.amount ≠ 0 then (traceAdapter adp).onDiagnostic w1raw
-                { code := .suppliedClamped, channel := some (mkCh cur.run.runId ch.channelId), reported := rep.amount, clamped := 0 }
+                { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := rep.amount, clamped := 0 }
               else w1raw
             let w2 :=
               if rep.shouldClose then (traceAdapter adp).closeChannel w1
-                { channel := mkCh cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
+                { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
                 , conceptId := none, reason := .byWorld, params := [], locus := rep.newLocus.getD ch.locus
                 , sourceTag := cur.run.sourceTag }
               else w1
@@ -878,14 +1152,14 @@ theorem engine_wakeIn_exact_trace_and_clamp {nM nC nCV : Nat}
               change ∃ s1, (if ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).2.shouldClose then
                   (traceAdapter adp).closeChannel (if ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).2.amount ≠ 0 then
                     (traceAdapter adp).onDiagnostic ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).1
-                      { code := .suppliedClamped, channel := some (mkCh cur.run.runId ch.channelId), reported := ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).2.amount, clamped := 0 }
+                      { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).2.amount, clamped := 0 }
                     else ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).1)
-                    { channel := mkCh cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
+                    { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
                     , conceptId := none, reason := .byWorld, params := [], locus := ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).2.newLocus.getD ch.locus
                     , sourceTag := cur.run.sourceTag }
                 else if ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).2.amount ≠ 0 then
                     (traceAdapter adp).onDiagnostic ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).1
-                      { code := .suppliedClamped, channel := some (mkCh cur.run.runId ch.channelId), reported := ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).2.amount, clamped := 0 }
+                      { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).2.amount, clamped := 0 }
                   else ((traceAdapter adp).stepChannel (w0, tr0) stepInfo).1).2 = tr0 ++ s1 ∧ _
               rw [hst]; dsimp only
               by_cases ha : rep.amount = 0 <;> cases hcl : rep.shouldClose <;>
@@ -893,7 +1167,7 @@ theorem engine_wakeIn_exact_trace_and_clamp {nM nC nCV : Nat}
               · exact ⟨[.stepCh stepInfo], by simp, fun ev hev => by
                          rw [List.mem_singleton] at hev; rw [hev]; exact ⟨rfl, rfl, rfl, rfl⟩⟩
               · exact ⟨[.stepCh stepInfo,
-                        .closeCh { channel := mkCh cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
+                        .closeCh { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
                                  , conceptId := none, reason := .byWorld, params := [], locus := rep.newLocus.getD ch.locus
                                  , sourceTag := cur.run.sourceTag }],
                        by simp, fun ev hev => by
@@ -901,15 +1175,15 @@ theorem engine_wakeIn_exact_trace_and_clamp {nM nC nCV : Nat}
                          rcases hev with rfl | rfl
                          · exact ⟨rfl, rfl, rfl, rfl⟩
                          · exact ⟨rfl, rfl, rfl⟩⟩
-              · exact ⟨[.stepCh stepInfo, .diag { code := .suppliedClamped, channel := some (mkCh cur.run.runId ch.channelId), reported := rep.amount, clamped := 0 }],
+              · exact ⟨[.stepCh stepInfo, .diag { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := rep.amount, clamped := 0 }],
                        by simp, fun ev hev => by
                          simp only [List.mem_cons, List.not_mem_nil, or_false] at hev
                          rcases hev with rfl | rfl
                          · exact ⟨rfl, rfl, rfl, rfl⟩
                          · exact ⟨rfl, rfl⟩⟩
               · exact ⟨[.stepCh stepInfo,
-                        .diag { code := .suppliedClamped, channel := some (mkCh cur.run.runId ch.channelId), reported := rep.amount, clamped := 0 },
-                        .closeCh { channel := mkCh cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
+                        .diag { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := rep.amount, clamped := 0 },
+                        .closeCh { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
                                  , conceptId := none, reason := .byWorld, params := [], locus := rep.newLocus.getD ch.locus
                                  , sourceTag := cur.run.sourceTag }],
                        by simp, fun ev hev => by
@@ -921,11 +1195,11 @@ theorem engine_wakeIn_exact_trace_and_clamp {nM nC nCV : Nat}
         rcases hStep with ⟨s1, hs1_eq, hs1_ok⟩
         let pStep := (traceAdapter adp).stepChannel cur.world stepInfo
         let w1 := if pStep.2.amount ≠ 0 then (traceAdapter adp).onDiagnostic pStep.1
-            { code := .suppliedClamped, channel := some (mkCh cur.run.runId ch.channelId), reported := pStep.2.amount, clamped := 0 }
+            { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := pStep.2.amount, clamped := 0 }
           else pStep.1
         let loc1 := pStep.2.newLocus.getD ch.locus
         let w2 := if pStep.2.shouldClose then (traceAdapter adp).closeChannel w1
-            { channel := mkCh cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
+            { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
             , conceptId := none, reason := .byWorld, params := [], locus := loc1
             , sourceTag := cur.run.sourceTag }
           else w1
@@ -949,28 +1223,74 @@ theorem engine_wakeIn_exact_trace_and_clamp {nM nC nCV : Nat}
 
 /-! ## 7. `resolvePoolLocus` Exact `mergeLoci` Call Count (`0` vs `1`) -/
 
-/-- Exact $N$-ary locus-merge dispatch law: `resolvePoolLocus` invokes `mergeLoci` **0 times** for
-0 entries (returning `fallback`) or 1 entry (returning its locus directly), and **exact once** for
-$\ge 2$ positive-weight entries with the full raw weighted list. -/
+/-- `addToIntBuf` accepts an unused adapter and appends raw weighted loci without
+callbacks. A pipe with zero discharge makes no merge callback. For a positive
+discharge (`dq > 0`), `stepOneIntBufList` uses the same rule as `resolvePoolLocus`.
+Zero or one positive entry needs no callback. Two or more trigger exactly one
+`mergeLoci` call with the complete list of positive weighted entries. -/
 @[ogmr_prop adapter_locus 30 "Exact N-ary mergeLoci Invocation Count (0 vs 1)"]
-theorem engine_resolvePoolLocus_exact_trace {nM nC : Nat} {W Locus : Type}
+theorem engine_resolvePoolLocus_exact_trace {nM nC nCV : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (tr : List (CallbackEvent nM nC Locus))
     (fb : Locus) (ex : Option (Locus × Rat)) (inc : List (Locus × Rat)) :
     let base : List (Locus × Rat) := match ex with
       | some (eloc, ew) => if decide (ew > 0) then [(eloc, ew)] else []
       | none => []
-    let pts := base ++ inc
+    let pts := base ++ inc.filter (fun p => decide (p.2 > 0))
     let res := resolvePoolLocus (traceAdapter adp) (w, tr) fb ex inc
     (pts = [] → res = ((w, tr), fb)) ∧
     (∀ loc wt, pts = [(loc, wt)] → res = ((w, tr), loc)) ∧
     (∀ p1 p2 rest, pts = p1 :: p2 :: rest →
       res = (((adp.mergeLoci w (p1 :: p2 :: rest)).1, tr ++ [.mergeLoci (p1 :: p2 :: rest)]),
-             (adp.mergeLoci w (p1 :: p2 :: rest)).2)) := by
+             (adp.mergeLoci w (p1 :: p2 :: rest)).2)) ∧
+    (∀ (edgeId : Nat) (m0 : Fin nM) (share : Rat) (loc : Locus) (remDt span : Rat)
+       (bufs bufs' : List (IntBuf nM nCV Locus)) (w' : W × List (CallbackEvent nM nC Locus)),
+      addToIntBuf (traceAdapter adp) (w, tr) edgeId m0 share loc remDt span bufs = some (w', bufs') →
+      w' = (w, tr)) ∧
+    (∀ (b : IntBuf nM nCV Locus) (bs : List (IntBuf nM nCV Locus)),
+      let dq := b.q * pipeVolume (pipeSchedule b)
+      dq ≠ 0 →
+      let rawPool := if b.pendingLoci.isEmpty then [(b.locus, b.q)] else b.pendingLoci
+      let posPool := rawPool.filter (fun p => decide (p.2 > 0))
+      (posPool = [] → (stepOneIntBufList (traceAdapter adp) (w, tr) b.edgeId (b :: bs)).1 = (w, tr)) ∧
+      (∀ loc wt, posPool = [(loc, wt)] → (stepOneIntBufList (traceAdapter adp) (w, tr) b.edgeId (b :: bs)).1 = (w, tr)) ∧
+      (∀ p1 p2 rest, posPool = p1 :: p2 :: rest →
+        (stepOneIntBufList (traceAdapter adp) (w, tr) b.edgeId (b :: bs)).1.2 =
+          tr ++ [.mergeLoci (p1 :: p2 :: rest)])) := by
   dsimp only [resolvePoolLocus]
-  generalize (match ex with | some (eloc, ew) => if decide (ew > 0) then [(eloc, ew)] else [] | none => []) ++ inc = pts
-  refine ⟨?_, ?_, ?_⟩
+  generalize (match ex with | some (eloc, ew) => if decide (ew > 0) then [(eloc, ew)] else [] | none => []) ++ inc.filter (fun p => decide (p.2 > 0)) = pts
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro h; rw [h]
   · intro loc wt h; rw [h]
   · intro p1 p2 rest h; rw [h]; rfl
+  · intro edgeId m0 share loc remDt span bufs
+    induction bufs with
+    | nil => intro _ _ h; cases h
+    | cons ib ibs ih =>
+      intro bufs' w' h
+      unfold addToIntBuf at h
+      split at h
+      · injection h with hpair
+        exact (Prod.mk.inj hpair).1.symm
+      · cases hgo : addToIntBuf (traceAdapter adp) (w, tr) edgeId m0 share loc remDt span ibs with
+        | none => rw [hgo] at h; cases h
+        | some p =>
+          rw [hgo] at h
+          simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+          rw [← h.1]
+          exact ih p.2 p.1 hgo
+  · intro b bs hdq
+    refine ⟨?_, ?_, ?_⟩
+    · intro hpool
+      unfold stepOneIntBufList
+      simp only [↓reduceIte, hdq, resolvePoolLocus, hpool]
+      rfl
+    · intro loc wt hpool
+      unfold stepOneIntBufList
+      simp only [↓reduceIte, hdq, resolvePoolLocus, hpool]
+      rfl
+    · intro p1 p2 rest hpool
+      unfold stepOneIntBufList
+      simp only [↓reduceIte, hdq, resolvePoolLocus, hpool]
+      rfl
 
 end OGMR

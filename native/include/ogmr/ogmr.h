@@ -24,7 +24,8 @@
  *    - Concurrency & reentrancy: compiled immutable assets (OgmrLexicon, OgmrPattern, OgmrGraph) may be
  *      shared concurrently across threads; mutable builders, OgmrContext ID allocation, and each OgmrRun
  *      require external synchronization if shared across threads. Non-reentrancy (OGMR_STATUS_REENTRANT_CALL)
- *      is scoped per OgmrRun (callbacks on runA must not call ogmrRun* or ogmrChannelWake on runA; distinct Runs are independent).
+ *      is scoped per OgmrRun (callbacks on runA must not call ogmrRunStep, ogmrRunCancel, ogmrRunRelease,
+ *      or ogmrChannelWake on runA; read-only ogmrRunGetState and ogmrChannelGetRun are permitted, and distinct Runs are independent).
  *  - Read-only reflection / Lexicon lookup / ledger query APIs and JSON helpers are deferred non-core profiles.
  */
 
@@ -109,7 +110,7 @@ typedef uint32_t OgmrInstanceId;
 /**
  * Non-owning opaque byte slice (world Locus x). Must satisfy: size == 0 || data != NULL.
  * Alignment guarantee: every non-empty OgmrBytesView.data passed BY Core to any Adapter callback
- * is aligned to at least alignof(max_align_t) (16 bytes; data == NULL when size == 0), so C/C++ Adapters
+ * is aligned to at least max(16, alignof(max_align_t)) bytes (16 bytes on 64-bit platforms; data == NULL when size == 0), so C/C++ Adapters
  * may safely cast data directly to standard-layout structs without unaligned-access undefined behavior.
  */
 typedef struct OgmrBytesView {
@@ -147,7 +148,7 @@ typedef enum OgmrStatus {
     OGMR_STATUS_INVALID_STATE     = 2, /* Expired callback context, non-active run, closed channel, terminal OUT(NONE) op */
     OGMR_STATUS_VALIDATION_FAILED = 3, /* Arbitrage cycle, weight sum > 1, non-contractive B=inf cycle, 0 auto-IN */
     OGMR_STATUS_ALREADY_EXISTS    = 4, /* Duplicate measure/concept name or conflicting Import name collision */
-    OGMR_STATUS_REENTRANT_CALL    = 5, /* ogmrRun* or ogmrChannelWake invoked from inside an Adapter callback on that Run */
+    OGMR_STATUS_REENTRANT_CALL    = 5, /* ogmrRunStep, ogmrRunCancel, or ogmrChannelWake invoked from inside an Adapter callback on that Run */
     OGMR_STATUS_NOT_FOUND         = 6, /* Unknown non-zero measure/concept/node/instance ID */
     OGMR_STATUS_OUT_OF_MEMORY     = 7, /* Allocator returned NULL */
     OGMR_STATUS_FORCE32           = 0x7FFFFFFF
@@ -447,9 +448,10 @@ typedef struct OgmrRunDesc {
 /**
  * Pure channel creation payload (ZERO measure transfer; 64 bytes on 64-bit, zero padding, zero origin IDs):
  *  - For IN and terminal OUT(NONE) sinks: conceptId == OGMR_CONCEPT_ID_NONE, paramCount == 0, params == NULL.
- *  - topologyBandwidth: transitive unit-consistent bottleneck in (0, +INFINITY] (finite bounds outside binary64
- *    range clamp to [DBL_TRUE_MIN, DBL_MAX]; +INFINITY is reserved strictly for unbounded topological capacity;
- *    always +INFINITY for OUT(NONE) sinks).
+ *  - topologyBandwidth: transitive unit-consistent bottleneck in [0, +INFINITY] (strictly positive in (0, +INFINITY]
+ *    on all IN entries and reachable OUT nodes; exact 0.0 on dead unfed cyclic router SCCs; non-zero finite bounds
+ *    outside binary64 range clamp to [DBL_TRUE_MIN, DBL_MAX]; +INFINITY is reserved strictly for unbounded topological
+ *    capacity; always +INFINITY for OUT(NONE) sinks).
  */
 typedef struct OgmrChannelOpen {
     OgmrChannel          channel;

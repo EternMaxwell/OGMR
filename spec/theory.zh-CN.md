@@ -2,7 +2,7 @@
 
 > Tier 0（1.0 后冻结 · 纯内核证明）——纯连续测度流代数、Skorokhod 反射、连续 LIF 与离散逼近桥接定理
 
-本文档定义 OGMR 内核的**纯连续数学本质**。全部核心性质均首先在连续时间 $t \ge 0$ 与任意线性有序域上声明并证明成立（零外部信任假设），随后在第 5 节严格建立离散步进模拟的精确性与收敛界桥接。
+本文档定义 OGMR 内核的**纯连续数学本质**。全部核心性质均首先在连续时间 $t \ge 0$ 与任意线性有序域上在各自前提下成立，涉及解的比较时假定相应解存在（零外部信任假设），随后在第 5 节严格建立离散步进模拟的精确性与收敛界桥接。
 
 如需了解图拓扑静态校验、Core IR 降阶与 `IN` / `OUT(concept)` / `OUT(NONE)` 信道协作语义，请参阅 [runtime.zh-CN.md](runtime.zh-CN.md)。
 
@@ -20,7 +20,7 @@
 
 ## 1. 封闭测度词典与李雅普诺夫估值理论
 
-封闭词典刻画运行时允许出现的所有标量测度、参数区间与有向耗散转换网络，通过全局无套利充要条件保证跨测度转换严格单调耗散，并确定唯一规范的全源最优路由。
+封闭词典刻画运行时允许出现的所有标量测度、参数区间与有向耗散转换网络，通过全局无套利充要条件保证多跳转换的李雅普诺夫估值单调不增（输出与耗散之和 ≤ 输入），并确定唯一规范的全源最优路由。
 
 ### 测度、概念、参数区间与有向转换边
 
@@ -103,7 +103,7 @@ $$\prod_{e \in c} \frac{\text{rate}(e)}{1 - \text{loss}(e)} \le 1$$
 
 $$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
 
-因此，测度转换网络构成词典上的严格李雅普诺夫（Lyapunov）单调耗散泛函。
+因此，多跳转换的李雅普诺夫总估值单调不增，允许相等。
 
 <details>
 <summary>形式化 Lean 4 证明（主定理 <code>OGMR.theorem2_no_arbitrage_iff</code> + 2 条附属性质定理）</summary>
@@ -207,7 +207,7 @@ theorem OGMR.CompiledLexicon.route_rateProd_pos :
 
 ## 2. 连续保守传输管与 Skorokhod 反射变分理论
 
-每条内部保守传输管在连续时间上由 Skorokhod 反射变分公理唯一刻画，同时统一光滑连续流与瞬时 Dirac 脉冲，并保证严格唯一性、容量单调性与常定流入闭式解。
+任意线性有序域上的 Skorokhod 唯一性与容量单调性以解存在为前提。对一般可接受流入，完备有序域（如 ℝ）保证存在性。有限阶跃或有限分段常定流入可直接构造解。下文给出常定流入闭式解。
 
 ### 连续时间 Skorokhod 反射传输管
 
@@ -220,7 +220,7 @@ theorem OGMR.CompiledLexicon.route_rateProd_pos :
 
 **已验证性质（Lean 4 定理）**
 
-- **唯一性与容量单调性** (`OGMR.Theory.continuous_skorokhod_unique_and_monotone`)：对任意初始缓冲 $Q_0 \ge 0$、任意累积流入轨迹 $A_{\text{in}}$（连续或脉冲）以及任意容量 $B \in [0, +\infty]$，连续 Skorokhod 反射解 $(Q, \Phi)$ 在任意时刻 $t \ge 0$ 均**严格唯一**。此外，提升容量 $B_1 \le B_2$ 永不减少累积流出（$\Phi_1(t) \le \Phi_2(t)$）且永不增加内部滞留缓冲（$Q_2(t) \le Q_1(t)$）。
+- **唯一性与容量单调性** (`OGMR.Theory.continuous_skorokhod_unique_and_monotone`)：在任意线性有序域上，以下唯一性与单调性结论以相应解存在为前提。对任意初始缓冲 $Q_0 \ge 0$、任意累积流入轨迹 $A_{\text{in}}$（连续或脉冲）以及任意容量 $B \in [0, +\infty]$，连续 Skorokhod 反射解 $(Q, \Phi)$ 在任意时刻 $t \ge 0$ 均**严格唯一**。此外，提升容量 $B_1 \le B_2$ 永不减少累积流出（$\Phi_1(t) \le \Phi_2(t)$）且永不增加内部滞留缓冲（$Q_2(t) \le Q_1(t)$）。
 - **常定流入闭式轨迹** (`OGMR.Theory.continuous_skorokhod_const_inflow_closed_form`)：对任意初始缓冲 $Q_0 \ge 0$、常定流入速率 $I \ge 0$ 及有限容量 $b \ge 0$（同时统一饱和态 $I \ge b$ 与排空态 $I < b$），闭式连续轨迹：
 
 $$\Phi^*(t) = \min(Q_0 + I t,\; b t), \qquad Q^*(t) = (Q_0 + I t) - \Phi^*(t)$$
@@ -604,7 +604,7 @@ theorem OGMR.Theory.continuous_global_lyapunov_bound :
 
 ## 5. 连续到离散的精确性与收敛桥接定理
 
-以下桥接定理严格界定离散步进模拟（步长 $\Delta\tau \ge 0$）与连续核心理论之间的关系：涵盖先注水后切片精确性、变速率流入夹逼界、Padé `[0/3]` 四阶收敛与 L-稳定性，以及碰撞关闭步的 $O(\Delta\tau)$ 收敛界。
+以下桥接定理严格界定离散步进模拟（步长 $\Delta\tau \ge 0$）与连续核心理论之间的关系：涵盖先注水后切片精确性、变速率流入夹逼界、Padé `[0/3]` 正实轴单调阻尼（0 < R(x) ≤ 1，x → ∞ 时趋于零）、局部单步误差 O(x⁴) 与固定时段常系数情形下的全局三阶精度，以及碰撞关闭步的 $O(\Delta\tau)$ 收敛界。
 
 ### Skorokhod 精确采样与变速率流入收敛界
 
@@ -661,10 +661,11 @@ theorem OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound :
           OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero Imin →
             (∀ {t : α},
                 OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
-                  OGMR.LinearOrderedField.le (OGMR.LinearOrderedField.mul Imin t)
-                      (Ain.val t) ∧
-                    OGMR.LinearOrderedField.le (Ain.val t)
-                      (OGMR.LinearOrderedField.mul Imax t)) →
+                  OGMR.LinearOrderedField.le t dt →
+                    OGMR.LinearOrderedField.le (OGMR.LinearOrderedField.mul Imin t)
+                        (Ain.val t) ∧
+                      OGMR.LinearOrderedField.le (Ain.val t)
+                        (OGMR.LinearOrderedField.mul Imax t)) →
               OGMR.Theory.IsSkorokhodSolution Q0 Ain (OGMR.Bandwidth.finite b) Q Φ →
                 have Φdisc :=
                   OGMR.sliceQty (OGMR.LinearOrderedField.add Q0 (Ain.val dt)) dt
@@ -679,7 +680,7 @@ theorem OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound :
 
 </details>
 
-### 离散 LIF 采样与 Padé [0/3] 四阶收敛
+### 离散 LIF 采样与 Padé [0/3] 局部单步四阶误差
 
 以精确指数衰减因子 $\alpha(\Delta\tau) = \text{decay}(\gamma\Delta\tau)$ 驱动离散 LIF 更新（`lifNext`、`lifLeak`）时，离散轨迹在任意步长细分 $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$ 下与连续 LIF 解完全恒等。
 
@@ -687,11 +688,11 @@ theorem OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound :
 
 **已验证性质（Lean 4 定理）**
 
-- **Padé [0/3] 四阶精度、LIF 状态误差界与 L-稳定性** (`OGMR.Theory.bridge_pade03_fourth_order_and_l_stable`)：对任意线性有序域及 `ExpSemigroup α` 上的全部无量纲刚度 $x = \gamma\Delta\tau \ge 0$，精确有理数 Padé `[0/3]` 衰减核 $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$ 严格满足：
+- **Padé [0/3] 局部四阶误差、LIF 状态误差界与正实轴阻尼** (`OGMR.Theory.bridge_pade03_local_error_and_damping`)：对任意线性有序域及 `ExpSemigroup α` 上的全部无量纲刚度 $x = \gamma\Delta\tau \ge 0$，精确有理数 Padé `[0/3]` 衰减核 $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$ 严格满足：
 
-1. **全局四阶局部衰减误差界**：$0 \le \alpha_{\text{Padé}}(x) - \text{decay}(x) \le \frac{x^4}{24}$；
-2. **完整 LIF 状态四阶收敛界**：对任意 $|A_0 - I/\gamma| \le d$（$d \ge 0$），$|\text{lifNext}(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)) - A_{\text{LIF}}(\Delta\tau)| \le \frac{(\gamma\Delta\tau)^4}{24}\,d$；
-3. **严格 L-稳定与零振荡**（对一切 $x > 0$）：$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$ 且 $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$。
+1. **局部单步四阶衰减误差界**：$0 \le \alpha_{\text{Padé}}(x) - \text{decay}(x) \le \frac{x^4}{24}$；
+2. **完整 LIF 状态局部单步四阶误差界**：对任意 $|A_0 - I/\gamma| \le d$（$d \ge 0$），$|\text{lifNext}(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)) - A_{\text{LIF}}(\Delta\tau)| \le \frac{(\gamma\Delta\tau)^4}{24}\,d$；
+3. **正实轴上单调衰减且趋于零**（对一切 $x > 0$）：$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$ 且 $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$。
 
 <details>
 <summary>形式化 Lean 4 证明（主定理 <code>OGMR.Theory.bridge_lif_exact_semigroup</code> + 1 条附属性质定理）</summary>
@@ -718,7 +719,7 @@ theorem OGMR.Theory.bridge_lif_exact_semigroup :
 ```
 
 ```lean
-theorem OGMR.Theory.bridge_pade03_fourth_order_and_l_stable :
+theorem OGMR.Theory.bridge_pade03_local_error_and_damping :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] [E : OGMR.ExpSemigroup α] (x : α),
     OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero x →
       OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero

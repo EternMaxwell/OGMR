@@ -104,19 +104,50 @@ if(OGMR_BUILD_TESTS)
     endfunction()
 
     # 1. Pure C11 public ABI (including Gate 3A Lean-generated verifier) + Gate 4 TCB host conformance tests
+    option(OGMR_CHECK_SPECGEN_FRESHNESS "Verify generated specs and ogmr_abi_check.c against Lean 4 when formal/ and lake are present" ON)
+    if(OGMR_CHECK_SPECGEN_FRESHNESS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../formal/lakefile.toml")
+        find_program(OGMR_LAKE_EXE lake)
+        if(OGMR_LAKE_EXE)
+            add_custom_target(ogmr_spec_gen_freshness
+                COMMAND "${OGMR_LAKE_EXE}" exe ogmr_spec_gen --check
+                    --spec-dir "${CMAKE_CURRENT_SOURCE_DIR}/../spec"
+                    --abi-c-out "${CMAKE_CURRENT_SOURCE_DIR}/tests/ogmr_abi_check.c"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../formal"
+                COMMENT "Gate 3A: verifying Lean 4 spec and ogmr_abi_check.c freshness"
+            )
+            add_test(NAME ogmr_spec_gen_freshness
+                COMMAND "${OGMR_LAKE_EXE}" exe ogmr_spec_gen --check
+                    --spec-dir "${CMAKE_CURRENT_SOURCE_DIR}/../spec"
+                    --abi-c-out "${CMAKE_CURRENT_SOURCE_DIR}/tests/ogmr_abi_check.c"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../formal"
+            )
+        endif()
+    endif()
+
     add_executable(ogmr_c_api_tests
         tests/ogmr_abi_check.c
         tests/c_api_fixture.c
         tests/test_c_api_gtest.cpp
     )
+    if(TARGET ogmr_spec_gen_freshness)
+        add_dependencies(ogmr_c_api_tests ogmr_spec_gen_freshness)
+    endif()
     if(MSVC)
-        # Gate 3A: make pointer/signature/type incompatibilities fatal errors on MSVC as well as Clang/GCC
+        # Gate 3A: make pointer/signature/type/missing-prototype incompatibilities fatal errors on MSVC and clang-cl
+        set(OGMR_ABI_CHECK_MSVC_FLAGS "/WX;/we4047;/we4133;/we4028;/we4024;/we4113;/we4255")
+        if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+            list(APPEND OGMR_ABI_CHECK_MSVC_FLAGS "/clang:-Werror=strict-prototypes" "/clang:-Wnewline-eof")
+        endif()
         set_source_files_properties(tests/ogmr_abi_check.c PROPERTIES
-            COMPILE_OPTIONS "/WX;/we4047;/we4133;/we4028;/we4024;/we4113"
+            COMPILE_OPTIONS "${OGMR_ABI_CHECK_MSVC_FLAGS}"
         )
     else()
+        set(OGMR_ABI_CHECK_FLAGS "-Werror;-pedantic-errors;-Werror=incompatible-pointer-types;-Werror=int-conversion;-Werror=strict-prototypes")
+        if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+            list(APPEND OGMR_ABI_CHECK_FLAGS "-Wnewline-eof")
+        endif()
         set_source_files_properties(tests/ogmr_abi_check.c PROPERTIES
-            COMPILE_OPTIONS "-Werror;-pedantic-errors;-Werror=incompatible-pointer-types;-Werror=int-conversion"
+            COMPILE_OPTIONS "${OGMR_ABI_CHECK_FLAGS}"
         )
     endif()
     target_link_libraries(ogmr_c_api_tests PRIVATE ogmr GTest::gtest_main)

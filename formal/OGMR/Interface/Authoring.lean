@@ -1404,7 +1404,7 @@ theorem composition_multi_instance_runtime_equiv {nM nC : Nat}
     (manualFg : FlowGraph nM nC (compTotalNodes comp.instances))
     (hflat : flattenComposition comp = some manualFg)
     (hv : validateGraph clex manualFg = true)
-    {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+    {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
     (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
     (schedule : List ((W → W) × List ChannelHandle × Rat)) :
     compileComposition clex comp = some (lowerGraph clex manualFg) ∧
@@ -1766,7 +1766,7 @@ theorem authoring_builder_and_composition_sound {nM nC : Nat} (clex : CompiledLe
              ∀ w ∈ comp.wires, ¬ (w.toInstanceId = instId ∧ w.toNodeId = nodeId)))) ∧
     (∀ (comp : Composition nM nC) (manualFg : FlowGraph nM nC (compTotalNodes comp.instances)),
       flattenComposition comp = some manualFg → validateGraph clex manualFg = true →
-      ∀ {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+      ∀ {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
         (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
         (schedule : List ((W → W) × List ChannelHandle × Rat)),
         compileComposition clex comp = some (lowerGraph clex manualFg) ∧
@@ -1785,7 +1785,7 @@ theorem authoring_builder_and_composition_sound {nM nC : Nat} (clex : CompiledLe
             (swapFirstTwoBlock (n1 := i1.nV) (n2 := i2.nV) (nRest := compTotalNodes rest) v))) :=
   ⟨patternBuilderBuild_sound,
    fun comp fg hf => flattenComposition_autoIn_iff comp fg hf,
-   fun comp mfg hf hv {_W _Locus} adp cfg w0 il st rid sch =>
+   fun comp mfg hf hv {_W _Locus} _ adp cfg w0 il st rid sch =>
      composition_multi_instance_runtime_equiv clex comp mfg hf hv adp cfg w0 il st rid sch,
    fun i1 i2 rest ws fg1 hf => composition_swap_instances_iso i1 i2 rest ws fg1 hf⟩
 
@@ -1800,32 +1800,33 @@ def compileExtension {nM nC nV : Nat} {Ext : Type}
   | some g => if validateGraph clex g then some (lowerGraph clex g) else none
   | none => none
 
-/-- Any higher-level authoring abstraction, domain sugar, or interchange loader compiled via
-`compileExtension clex lowerExt` satisfies the complete **Extension Lowering Soundness Contract**:
+/-- The **Extension Lowering Soundness Contract** applies to any authoring abstraction,
+domain sugar, or interchange loader that uses `compileExtension clex lowerExt`.
 
-1. **Non-Vacuous Lowering Witness**: `compileExtension clex lowerExt ext = some cg` holds iff
-   `lowerExt ext = some g` for a validated `FlowGraph` with `cg = lowerGraph clex g`;
-2. **Inherited Core IR, Conservation & Lyapunov Invariants**: `cg` automatically satisfies
-   `CoreGraphValid`, `CoreGraphWellTyped`, and across every World, Adapter, configuration, and
-   execution schedule, `RunInv`, `ChannelIdInv`, and the global thermodynamic `LedgerLyapunov` bound;
-3. **Observational Equivalence**: any two extensions `ext₁, ext₂` lowering to the same `FlowGraph`
+1. **Validated lowering in both directions**. Compilation returns `some cg` if and only if
+   `lowerExt ext` returns `some g`, `validateGraph clex g = true`, and `cg = lowerGraph clex g`.
+2. **Inherited invariants**. Every successful compilation yields `CoreGraphValid` and
+   `CoreGraphWellTyped`. Every execution schedule preserves `RunInv`, `ChannelIdInv`, and
+   the global thermodynamic `LedgerLyapunov` bound.
+3. **Observational Equivalence**. Any two extensions `ext₁, ext₂` lowering to the same `FlowGraph`
    (`lowerExt ext₁ = lowerExt ext₂`) compile to identically equal `CoreGraph`s and produce
    identically equal `(world, run)` trajectories. -/
 @[ogmr_unit interfaceAuthoring 30 iface_extension "Extension and Sugar Lowering Soundness Contract"]
 theorem extension_lowering_soundness {nM nC nV : Nat} {Ext : Type}
     (clex : CompiledLexicon nM nC) (lowerExt : Ext → Option (FlowGraph nM nC nV))
-    {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+    {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
     (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
     (schedule : List ((W → W) × List ChannelHandle × Rat)) :
     (∀ (ext : Ext) (cg : CoreGraph nM nC (2 * nV)),
-      compileExtension clex lowerExt ext = some cg →
-      (∃ g, lowerExt ext = some g ∧ validateGraph clex g = true ∧ cg = lowerGraph clex g) ∧
-      CoreGraphValid cg ∧
-      CoreGraphWellTyped clex cg ∧
-      let rFinal := runStepsCore clex cg adp cfg (createRunCore cg w0 initLocus sourceTag runId) schedule
-      RunInv cg rFinal.run ∧
-      ChannelIdInv rFinal.run ∧
-      LedgerLyapunov (bf clex.lexicon.converts nM) rFinal.run.ledger) ∧
+      (compileExtension clex lowerExt ext = some cg ↔
+        ∃ g, lowerExt ext = some g ∧ validateGraph clex g = true ∧ cg = lowerGraph clex g) ∧
+      (compileExtension clex lowerExt ext = some cg →
+        CoreGraphValid cg ∧
+        CoreGraphWellTyped clex cg ∧
+        let rFinal := runStepsCore clex cg adp cfg (createRunCore cg w0 initLocus sourceTag runId) schedule
+        RunInv cg rFinal.run ∧
+        ChannelIdInv rFinal.run ∧
+        LedgerLyapunov (bf clex.lexicon.converts nM) rFinal.run.ledger)) ∧
     (∀ (ext1 ext2 : Ext), lowerExt ext1 = lowerExt ext2 →
       compileExtension clex lowerExt ext1 = compileExtension clex lowerExt ext2 ∧
       ∀ cg, compileExtension clex lowerExt ext1 = some cg →
@@ -1834,24 +1835,31 @@ theorem extension_lowering_soundness {nM nC nV : Nat} {Ext : Type}
           let r2 := runStepsCore clex cg2 adp cfg (createRunCore cg2 w0 initLocus sourceTag runId) schedule
           r1.world = r2.world ∧ r1.run = r2.run) := by
   refine ⟨?_, ?_⟩
-  · intro ext cg hcomp
-    unfold compileExtension at hcomp
-    cases hlow : lowerExt ext with
-    | none => rw [hlow] at hcomp; cases hcomp
-    | some g =>
-      rw [hlow] at hcomp
-      by_cases hv : validateGraph clex g = true
-      · simp only [hv, ↓reduceIte, Option.some.injEq] at hcomp
-        subst hcomp
-        let rFinal := runStepsCore clex (lowerGraph clex g) adp cfg
-          (createRunCore (lowerGraph clex g) w0 initLocus sourceTag runId) schedule
-        have hlyap : LedgerLyapunov (bf clex.lexicon.converts nM) rFinal.run.ledger :=
-          engine_runStepsCore_preserves_lyapunov clex (lowerGraph clex g) adp cfg _ schedule Rat.le_refl
-        exact ⟨⟨g, rfl, hv, rfl⟩,
-               lowerGraph_preserves_valid clex g hv,
-               lowerGraph_wellTyped clex g hv,
-               rFinal.inv, rFinal.inv.2.2.2, hlyap⟩
-      · simp [hv] at hcomp
+  · intro ext cg
+    have iffValid : compileExtension clex lowerExt ext = some cg ↔
+        ∃ g, lowerExt ext = some g ∧ validateGraph clex g = true ∧ cg = lowerGraph clex g := by
+      constructor
+      · intro hcomp
+        unfold compileExtension at hcomp
+        cases hlow : lowerExt ext with
+        | none => rw [hlow] at hcomp; cases hcomp
+        | some g =>
+          rw [hlow] at hcomp
+          by_cases hv : validateGraph clex g = true
+          · simp only [hv, ↓reduceIte, Option.some.injEq] at hcomp
+            exact ⟨g, rfl, hv, hcomp.symm⟩
+          · simp [hv] at hcomp
+      · rintro ⟨g, hlow, hv, rfl⟩
+        simp [compileExtension, hlow, hv]
+    refine ⟨iffValid, ?_⟩
+    intro hcomp
+    obtain ⟨g, _, hv, rfl⟩ := iffValid.mp hcomp
+    let rFinal := runStepsCore clex (lowerGraph clex g) adp cfg
+      (createRunCore (lowerGraph clex g) w0 initLocus sourceTag runId) schedule
+    have hlyap : LedgerLyapunov (bf clex.lexicon.converts nM) rFinal.run.ledger :=
+      engine_runStepsCore_preserves_lyapunov clex (lowerGraph clex g) adp cfg _ schedule Rat.le_refl
+    exact ⟨lowerGraph_preserves_valid clex g hv, lowerGraph_wellTyped clex g hv,
+           rFinal.inv, rFinal.inv.2.2.2, hlyap⟩
   · intro ext1 ext2 hlowEq
     have hce : compileExtension clex lowerExt ext1 = compileExtension clex lowerExt ext2 := by
       unfold compileExtension; rw [hlowEq]
@@ -2081,7 +2089,7 @@ private def runCompResult : Option (CompWorld × RunStatus) :=
   match compileComposition clex1 twoPatternComp with
   | none => none
   | some cg =>
-    let vr0 := createRunCore cg ({} : CompWorld) "comp" 42
+    let vr0 := createRunCore cg ({} : CompWorld) "comp" 42 1
     let vr1 := stepRunCore clex1 cg compAdapter {} vr0 1
     some (vr1.world, vr1.run.status)
 

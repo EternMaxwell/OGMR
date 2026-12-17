@@ -1,22 +1,100 @@
 #include "ogmr/ogmr.h"
+#include "../src/runtime.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <new>
+#include <string_view>
 #include <thread>
 #include <vector>
 
-extern "C" int ogmr_c11_smoke_test(void);
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+#ifdef _MSC_VER
+#include <malloc.h>
+#endif
+
+namespace {
+thread_local bool g_forbidGlobalNew = false;
+thread_local bool g_inTrackingAlloc = false;
+thread_local size_t g_globalNewViolations = 0;
+
+// Keep the interposer independent of C++ allocation, including in Debug builds.
+void* trackedNew(size_t size, size_t alignment = 0) noexcept {
+    if (g_forbidGlobalNew && !g_inTrackingAlloc) ++g_globalNewViolations;
+    if (!size) size = 1;
+    if (!alignment) return std::malloc(size);
+#ifdef _MSC_VER
+    return _aligned_malloc(size, alignment);
+#else
+    alignment = std::max(alignment, alignof(void*));
+    const size_t mask = alignment - 1;
+    if (size > std::numeric_limits<size_t>::max() - mask) return nullptr;
+    return std::aligned_alloc(alignment, (size + mask) & ~mask);
+#endif
+}
+
+void trackedAlignedFree(void* p) noexcept {
+#ifdef _MSC_VER
+    _aligned_free(p);
+#else
+    std::free(p);
+#endif
+}
+
+void* requireAllocation(void* p) {
+    if (!p) throw std::bad_alloc();
+    return p;
+}
+} // namespace
+
+void* operator new(size_t n) { return requireAllocation(trackedNew(n)); }
+void* operator new[](size_t n) { return requireAllocation(trackedNew(n)); }
+void* operator new(size_t n, const std::nothrow_t&) noexcept { return trackedNew(n); }
+void* operator new[](size_t n, const std::nothrow_t&) noexcept { return trackedNew(n); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
+void operator delete[](void* p, size_t) noexcept { std::free(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
+
+void* operator new(size_t n, std::align_val_t a) {
+    return requireAllocation(trackedNew(n, static_cast<size_t>(a)));
+}
+void* operator new[](size_t n, std::align_val_t a) {
+    return requireAllocation(trackedNew(n, static_cast<size_t>(a)));
+}
+void* operator new(size_t n, std::align_val_t a, const std::nothrow_t&) noexcept {
+    return trackedNew(n, static_cast<size_t>(a));
+}
+void* operator new[](size_t n, std::align_val_t a, const std::nothrow_t&) noexcept {
+    return trackedNew(n, static_cast<size_t>(a));
+}
+void operator delete(void* p, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete(void* p, size_t, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete[](void* p, size_t, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(p); }
+void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(p); }
+#endif
+
+extern "C" {
+int ogmr_c11_smoke_test(void);
+size_t ogmr_abi_verify_signatures_and_link(void);
+}
 
 namespace {
 
@@ -38,6 +116,7 @@ struct TrackingAllocator {
     size_t contractViolations = 0;
     // OOM fault injection: if failAtCall != SIZE_MAX, fail the N-th alloc/realloc call (0-based)
     size_t totalAllocOps = 0;
+    size_t totalBytes = 0;
     size_t failAtCall = std::numeric_limits<size_t>::max();
 
     static void* alignedMalloc(size_t size, size_t align) {
@@ -51,6 +130,13 @@ struct TrackingAllocator {
     }
 
     static void* OGMR_CALL doAlloc(void* ud, size_t size, size_t align) {
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+        struct ScopeGuard {
+            bool prev;
+            ScopeGuard() noexcept : prev(g_inTrackingAlloc) { g_inTrackingAlloc = true; }
+            ~ScopeGuard() noexcept { g_inTrackingAlloc = prev; }
+        } guard;
+#endif
         auto* self = static_cast<TrackingAllocator*>(ud);
         std::lock_guard<std::mutex> lk(self->mu);
         if (size == 0 || align == 0 || !std::has_single_bit(align)) {
@@ -68,10 +154,18 @@ struct TrackingAllocator {
         }
         self->live[p] = AllocRecord{size, align};
         ++self->allocCount;
+        self->totalBytes += size;
         return p;
     }
 
     static void* OGMR_CALL doRealloc(void* ud, void* ptr, size_t oldSize, size_t newSize, size_t align) {
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+        struct ScopeGuard {
+            bool prev;
+            ScopeGuard() noexcept : prev(g_inTrackingAlloc) { g_inTrackingAlloc = true; }
+            ~ScopeGuard() noexcept { g_inTrackingAlloc = prev; }
+        } guard;
+#endif
         auto* self = static_cast<TrackingAllocator*>(ud);
         std::lock_guard<std::mutex> lk(self->mu);
         if (!ptr || oldSize == 0 || newSize == 0 || align == 0 || !std::has_single_bit(align)) {
@@ -95,10 +189,18 @@ struct TrackingAllocator {
         alignedFree(ptr, align);
         self->live[next] = AllocRecord{newSize, align};
         ++self->reallocCount;
+        self->totalBytes += newSize;
         return next;
     }
 
     static void OGMR_CALL doDealloc(void* ud, void* ptr, size_t size, size_t align) {
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+        struct ScopeGuard {
+            bool prev;
+            ScopeGuard() noexcept : prev(g_inTrackingAlloc) { g_inTrackingAlloc = true; }
+            ~ScopeGuard() noexcept { g_inTrackingAlloc = prev; }
+        } guard;
+#endif
         auto* self = static_cast<TrackingAllocator*>(ud);
         std::lock_guard<std::mutex> lk(self->mu);
         if (!ptr || size == 0 || align == 0 || !std::has_single_bit(align)) {
@@ -136,6 +238,7 @@ static OgmrStringView sv(const char* s) {
 /* ========================================================================= */
 
 TEST(CApiAbi, PureC11FixtureSmoke) {
+    EXPECT_EQ(ogmr_abi_verify_signatures_and_link(), 36u);
     EXPECT_EQ(ogmr_c11_smoke_test(), 0);
 }
 
@@ -245,7 +348,11 @@ TEST(CApiTcb, CustomAllocatorContractAndReallocate) {
 /* ========================================================================= */
 
 TEST(CApiTcb, OomFaultInjectionZeroLeaksAndAtomicRollback) {
-    auto runFullPipeline = [](size_t failAt, size_t& outOps) -> OgmrStatus {
+    auto runFullPipeline = [](size_t failAt, size_t& outOps, size_t& outReallocs,
+                              size_t& outSinkWriteOk, bool& outSetLocusOom, bool& outSinkWriteOom) -> OgmrStatus {
+        outSinkWriteOk = 0;
+        outSetLocusOom = false;
+        outSinkWriteOom = false;
         TrackingAllocator ta;
         ta.failAtCall = failAt;
         OgmrAllocator vt = ta.vtable();
@@ -257,6 +364,7 @@ TEST(CApiTcb, OomFaultInjectionZeroLeaksAndAtomicRollback) {
             EXPECT_EQ(ctx, nullptr);
             EXPECT_TRUE(ta.clean());
             outOps = ta.totalAllocOps;
+            outReallocs = ta.reallocCount;
             return st;
         }
 
@@ -267,8 +375,10 @@ TEST(CApiTcb, OomFaultInjectionZeroLeaksAndAtomicRollback) {
         OgmrLexicon lex1 = nullptr;
         OgmrLexiconBuilder lb2 = nullptr;
         OgmrLexicon lex2 = nullptr;
-        OgmrPatternBuilder pb = nullptr;
-        OgmrPattern pat = nullptr;
+        OgmrPatternBuilder pbSrc = nullptr;
+        OgmrPattern patSrc = nullptr;
+        OgmrPatternBuilder pbDst = nullptr;
+        OgmrPattern patDst = nullptr;
         OgmrCompositionBuilder cb = nullptr;
         OgmrGraph graph = nullptr;
         OgmrRun run = nullptr;
@@ -285,50 +395,113 @@ TEST(CApiTcb, OomFaultInjectionZeroLeaksAndAtomicRollback) {
         if (st == OGMR_STATUS_OK) st = ogmrLexiconBuilderCreate(ctx, &lb2);
         if (st == OGMR_STATUS_OK) st = ogmrLexiconBuilderImport(lb2, lex1);
         if (st == OGMR_STATUS_OK) st = ogmrLexiconBuilderBuild(lb2, &lex2);
-        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderCreate(lex2, &pb);
-        OgmrNodeId n0 = 0, n1 = 0;
+
+        // Two patterns composed with ogmrCompositionBuilderAddWire (2 auto-IN -> shared LIF -> OUT)
+        // so OOM sweep covers AddWire, heap-locus reallocate, AND heap-backed ogmrLocusSinkWrite!
+        OgmrNodeId s0 = 0, s1 = 0, dLif = 0, dOut = 0;
+        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderCreate(lex2, &pbSrc);
         if (st == OGMR_STATUS_OK) {
-            OgmrNodeDesc d0{mA, 0, 0.0, 0.0, 0u, nullptr};
-            st = ogmrPatternBuilderAddNode(pb, &d0, &n0);
+            OgmrNodeDesc nd0{mA, 0, 0.0, 0.0, 0u, nullptr};
+            st = ogmrPatternBuilderAddNode(pbSrc, &nd0, &s0);
+        }
+        if (st == OGMR_STATUS_OK) {
+            OgmrNodeDesc nd1{mA, 0, 0.0, 0.0, 0u, nullptr};
+            st = ogmrPatternBuilderAddNode(pbSrc, &nd1, &s1);
+        }
+        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderBuild(pbSrc, &patSrc);
+
+        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderCreate(lex2, &pbDst);
+        if (st == OGMR_STATUS_OK) {
+            OgmrNodeDesc ndLif{mB, 0, 10.0, 0.0, 0u, nullptr};
+            st = ogmrPatternBuilderAddNode(pbDst, &ndLif, &dLif);
         }
         if (st == OGMR_STATUS_OK) {
             double p = 5.0;
-            OgmrNodeDesc d1{0, cAct, 0.0, 0.0, 1u, &p};
-            st = ogmrPatternBuilderAddNode(pb, &d1, &n1);
+            OgmrNodeDesc ndOut{0, cAct, 0.0, 0.0, 1u, &p};
+            st = ogmrPatternBuilderAddNode(pbDst, &ndOut, &dOut);
         }
         if (st == OGMR_STATUS_OK) {
-            OgmrChannelDesc ch{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, std::numeric_limits<double>::infinity()};
-            st = ogmrPatternBuilderAddChannel(pb, &ch);
+            OgmrChannelDesc ch{dLif, dOut, OGMR_EXIT_KIND_NONE, 1.0, std::numeric_limits<double>::infinity()};
+            st = ogmrPatternBuilderAddChannel(pbDst, &ch);
         }
-        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderBuild(pb, &pat);
+        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderBuild(pbDst, &patDst);
+
         if (st == OGMR_STATUS_OK) st = ogmrCompositionBuilderCreate(lex2, &cb);
-        OgmrInstanceId inst = 0;
-        if (st == OGMR_STATUS_OK) st = ogmrCompositionBuilderAddInstance(cb, pat, &inst);
+        OgmrInstanceId instSrc = 0, instDst = 0;
+        if (st == OGMR_STATUS_OK) st = ogmrCompositionBuilderAddInstance(cb, patSrc, &instSrc);
+        if (st == OGMR_STATUS_OK) st = ogmrCompositionBuilderAddInstance(cb, patDst, &instDst);
+        if (st == OGMR_STATUS_OK) {
+            OgmrWireDesc w0{instSrc, s0, OGMR_EXIT_KIND_NONE, instDst, dLif, 1.0, std::numeric_limits<double>::infinity()};
+            st = ogmrCompositionBuilderAddWire(cb, &w0);
+        }
+        if (st == OGMR_STATUS_OK) {
+            OgmrWireDesc w1{instSrc, s1, OGMR_EXIT_KIND_NONE, instDst, dLif, 1.0, std::numeric_limits<double>::infinity()};
+            st = ogmrCompositionBuilderAddWire(cb, &w1);
+        }
         if (st == OGMR_STATUS_OK) st = ogmrCompositionBuilderBuildGraph(cb, &graph);
 
+        struct SweepWorld {
+            std::vector<uint8_t> loc48 = std::vector<uint8_t>(48, 0x41u);
+            std::vector<uint8_t> loc128 = std::vector<uint8_t>(128, 0x42u);
+            std::vector<uint8_t> merged96 = std::vector<uint8_t>(96, 0x43u);
+            OgmrStatus setLocusSt = OGMR_STATUS_OK;
+            OgmrStatus sinkWriteSt = OGMR_STATUS_OK;
+            size_t sinkWriteOkCount = 0;
+        } sw;
+
         OgmrAdapter adp{};
-        adp.openChannel = [](void*, const OgmrChannelOpen*, OgmrOpenContext) -> double {
+        adp.userdata = &sw;
+        adp.openChannel = [](void* ud, const OgmrChannelOpen* info, OgmrOpenContext octx) -> double {
+            auto* w = static_cast<SweepWorld*>(ud);
+            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
+                OgmrStatus s1 = ogmrOpenContextSetLocus(octx, OgmrBytesView{w->loc48.data(), w->loc48.size()});
+                if (s1 == OGMR_STATUS_OK) {
+                    // Triggers heap-locus OgmrAllocator::reallocate!
+                    OgmrStatus s2 = ogmrOpenContextSetLocus(octx, OgmrBytesView{w->loc128.data(), w->loc128.size()});
+                    if (s2 != OGMR_STATUS_OK) w->setLocusSt = s2;
+                } else {
+                    w->setLocusSt = s1;
+                }
+            }
             return std::numeric_limits<double>::infinity();
         };
         adp.stepChannel = [](void*, const OgmrChannelStep* info, OgmrStepContext sctx) -> double {
             if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
                 (void)ogmrStepContextClose(sctx);
-                return 10.0;
+                return 8.0; // two IN channels -> 16 total, merged into LIF via mergeLoci!
             }
             return info->budget;
         };
         adp.closeChannel = [](void*, const OgmrChannelClose*) {};
+        adp.mergeLoci = [](void* ud, uint32_t, const OgmrLocusMergeEntry*, OgmrLocusSink sink) -> OgmrBool {
+            auto* w = static_cast<SweepWorld*>(ud);
+            // Triggers heap-backed ogmrLocusSinkWrite!
+            OgmrStatus ws = ogmrLocusSinkWrite(sink, OgmrBytesView{w->merged96.data(), w->merged96.size()});
+            if (ws != OGMR_STATUS_OK) {
+                w->sinkWriteSt = ws;
+                return OGMR_FALSE;
+            }
+            ++w->sinkWriteOkCount;
+            return OGMR_TRUE;
+        };
 
         std::vector<uint8_t> initLoc(48, 0x77);
         OgmrRunDesc rdesc{OgmrBytesView{initLoc.data(), initLoc.size()}, 1u, OGMR_STEP_MODE_FIXED};
         if (st == OGMR_STATUS_OK) st = ogmrRunCreate(graph, &adp, &rdesc, &run);
         if (st == OGMR_STATUS_OK) st = ogmrRunStep(run, 1.0);
+        outSetLocusOom  = (sw.setLocusSt == OGMR_STATUS_OUT_OF_MEMORY);
+        outSinkWriteOom = (sw.sinkWriteSt == OGMR_STATUS_OUT_OF_MEMORY);
+        outSinkWriteOk  = sw.sinkWriteOkCount;
+        if (st == OGMR_STATUS_OK && outSetLocusOom) st = OGMR_STATUS_OUT_OF_MEMORY;
+        if (st == OGMR_STATUS_OK && outSinkWriteOom) st = OGMR_STATUS_OUT_OF_MEMORY;
 
         ogmrRunRelease(run);
         ogmrGraphRelease(graph);
         ogmrCompositionBuilderRelease(cb);
-        ogmrPatternRelease(pat);
-        ogmrPatternBuilderRelease(pb);
+        ogmrPatternRelease(patDst);
+        ogmrPatternBuilderRelease(pbDst);
+        ogmrPatternRelease(patSrc);
+        ogmrPatternBuilderRelease(pbSrc);
         ogmrLexiconRelease(lex2);
         ogmrLexiconBuilderRelease(lb2);
         ogmrLexiconRelease(lex1);
@@ -339,18 +512,35 @@ TEST(CApiTcb, OomFaultInjectionZeroLeaksAndAtomicRollback) {
                                 << " live=" << ta.live.size()
                                 << " violations=" << ta.contractViolations;
         outOps = ta.totalAllocOps;
+        outReallocs = ta.reallocCount;
         return st;
     };
 
     size_t totalOps = 0;
-    ASSERT_EQ(runFullPipeline(std::numeric_limits<size_t>::max(), totalOps), OGMR_STATUS_OK);
+    size_t totalReallocs = 0;
+    size_t baseSinkWriteOk = 0;
+    bool baseSetLocusOom = false;
+    bool baseSinkWriteOom = false;
+    ASSERT_EQ(runFullPipeline(std::numeric_limits<size_t>::max(), totalOps, totalReallocs,
+                              baseSinkWriteOk, baseSetLocusOom, baseSinkWriteOom),
+              OGMR_STATUS_OK);
     ASSERT_GT(totalOps, 10u);
+    ASSERT_GT(totalReallocs, 0u);
+    ASSERT_GT(baseSinkWriteOk, 0u); // T4-M7: baseline MUST actually execute ogmrLocusSinkWrite!
 
+    bool sawSetLocusOom = false;
+    bool sawSinkWriteOom = false;
     for (size_t k = 0; k < totalOps; ++k) {
-        size_t ignored = 0;
-        OgmrStatus st = runFullPipeline(k, ignored);
+        size_t ignoredOps = 0, ignoredReallocs = 0, ignoredSinkOk = 0;
+        bool stepSetLocusOom = false, stepSinkWriteOom = false;
+        OgmrStatus st = runFullPipeline(k, ignoredOps, ignoredReallocs,
+                                        ignoredSinkOk, stepSetLocusOom, stepSinkWriteOom);
         EXPECT_EQ(st, OGMR_STATUS_OUT_OF_MEMORY) << "Expected OOM at allocation index k=" << k;
+        if (stepSetLocusOom) sawSetLocusOom = true;
+        if (stepSinkWriteOom) sawSinkWriteOom = true;
     }
+    EXPECT_TRUE(sawSetLocusOom);
+    EXPECT_TRUE(sawSinkWriteOom);
 }
 
 /* ========================================================================= */
@@ -370,6 +560,8 @@ TEST(CApiTcb, OutputClearingNullSafeReleaseAndSpans) {
     EXPECT_EQ(ogmrRunGetState(nullptr), OGMR_RUN_STATE_FINISHED);
     EXPECT_EQ(ogmrChannelGetRun(nullptr), nullptr);
     EXPECT_EQ(ogmrChannelWake(nullptr), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrRunStep(nullptr, 1.0), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrRunCancel(nullptr), OGMR_STATUS_INVALID_ARGUMENT);
 
     // Output pointer clearing even on failure
     OgmrContext poisonCtx = reinterpret_cast<OgmrContext>(0x1234);
@@ -382,11 +574,21 @@ TEST(CApiTcb, OutputClearingNullSafeReleaseAndSpans) {
     EXPECT_EQ(ogmrContextCreate(&nanEpsDesc, &poisonCtx), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(poisonCtx, nullptr);
 
-    OgmrAllocator incompleteAlloc{nullptr, nullptr, nullptr, nullptr};
-    OgmrContextDesc badAllocDesc{&incompleteAlloc, 0u, 0.0};
-    poisonCtx = reinterpret_cast<OgmrContext>(0x1234);
-    EXPECT_EQ(ogmrContextCreate(&badAllocDesc, &poisonCtx), OGMR_STATUS_INVALID_ARGUMENT);
-    EXPECT_EQ(poisonCtx, nullptr);
+    // Individual-null custom allocator callback validation (all 3 single-null permutations + all-null)
+    TrackingAllocator dummyTa;
+    OgmrAllocator fullVt = dummyTa.vtable();
+    OgmrAllocator incompleteAllocs[4] = {
+        {nullptr, nullptr, nullptr, nullptr},
+        {fullVt.userdata, nullptr, fullVt.reallocate, fullVt.deallocate},
+        {fullVt.userdata, fullVt.allocate, nullptr, fullVt.deallocate},
+        {fullVt.userdata, fullVt.allocate, fullVt.reallocate, nullptr}
+    };
+    for (int i = 0; i < 4; ++i) {
+        OgmrContextDesc badAllocDesc{&incompleteAllocs[i], 0u, 0.0};
+        poisonCtx = reinterpret_cast<OgmrContext>(0x1234);
+        EXPECT_EQ(ogmrContextCreate(&badAllocDesc, &poisonCtx), OGMR_STATUS_INVALID_ARGUMENT) << "perm=" << i;
+        EXPECT_EQ(poisonCtx, nullptr);
+    }
 
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(nullptr, &ctx), OGMR_STATUS_OK);
@@ -412,15 +614,72 @@ TEST(CApiTcb, OutputClearingNullSafeReleaseAndSpans) {
               OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(mid, OGMR_MEASURE_ID_NONE);
 
-    // Explicit non-NUL-terminated string slice
+    // Explicit non-NUL-terminated string slice + valid UTF-8 multi-byte acceptance (T2-M1)
     const char rawBuf[4] = {'m', 'a', 'n', 'a'};
     ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, OgmrStringView{rawBuf, 4u}, &mid), OGMR_STATUS_OK);
     EXPECT_NE(mid, OGMR_MEASURE_ID_NONE);
+
+    // Malformed UTF-8 sequences MUST be rejected with INVALID_ARGUMENT on both AddMeasure & AddConcept (T2-M1)
+    const std::vector<std::vector<uint8_t>> badUtf8 = {
+        {0xFFu},                               // invalid single byte
+        {0xC0u, 0xAFu},                        // overlong 2-byte '/'
+        {0xE0u, 0x80u, 0xAFu},                 // overlong 3-byte
+        {0xEDu, 0xA0u, 0x80u},                 // UTF-16 high surrogate U+D800
+        {0xC3u},                               // truncated 2-byte sequence
+        {0xE2u, 0x82u},                        // truncated 3-byte sequence
+        {0xF4u, 0x90u, 0x80u, 0x80u},          // > U+10FFFF
+        {0x80u, 'a'}                           // stray continuation byte
+    };
+    for (size_t i = 0; i < badUtf8.size(); ++i) {
+        OgmrStringView badSv{reinterpret_cast<const char*>(badUtf8[i].data()), badUtf8[i].size()};
+        OgmrMeasureId badMid = 555u;
+        EXPECT_EQ(ogmrLexiconBuilderAddMeasure(lb, badSv, &badMid), OGMR_STATUS_INVALID_ARGUMENT) << "utf8_m=" << i;
+        EXPECT_EQ(badMid, OGMR_MEASURE_ID_NONE);
+
+        OgmrConceptDesc badCd{badSv, mid, 0u, nullptr};
+        OgmrConceptId badCid = 555u;
+        EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &badCd, &badCid), OGMR_STATUS_INVALID_ARGUMENT) << "utf8_c=" << i;
+        EXPECT_EQ(badCid, OGMR_CONCEPT_ID_NONE);
+    }
+    // Valid multi-byte UTF-8 (2-byte Greek alpha + 4-byte emoji) accepted cleanly
+    const uint8_t validUtf8Bytes[] = {0xCEu, 0xB1u, 0xF0u, 0x9Fu, 0x94u, 0xA5u};
+    OgmrMeasureId midUtf8 = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(
+                  lb, OgmrStringView{reinterpret_cast<const char*>(validUtf8Bytes), sizeof(validUtf8Bytes)}, &midUtf8),
+              OGMR_STATUS_OK);
+    EXPECT_NE(midUtf8, OGMR_MEASURE_ID_NONE);
 
     // Duplicate name with OGMR_STRLEN collides with explicit slice
     OgmrMeasureId midDup = 777u;
     EXPECT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mana"), &midDup), OGMR_STATUS_ALREADY_EXISTS);
     EXPECT_EQ(midDup, OGMR_MEASURE_ID_NONE);
+
+    // Explicit-length & empty-name checks for ogmrLexiconBuilderAddConcept (T4-M7)
+    {
+        OgmrConceptId cidCheck = 888u;
+        OgmrConceptDesc emptyC1{OgmrStringView{"", OGMR_STRLEN}, mid, 0u, nullptr};
+        EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &emptyC1, &cidCheck), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(cidCheck, OGMR_CONCEPT_ID_NONE);
+
+        cidCheck = 888u;
+        OgmrConceptDesc emptyC2{OgmrStringView{nullptr, 0u}, mid, 0u, nullptr};
+        EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &emptyC2, &cidCheck), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(cidCheck, OGMR_CONCEPT_ID_NONE);
+
+        cidCheck = 888u;
+        OgmrConceptDesc badNullC{OgmrStringView{nullptr, 4u}, mid, 0u, nullptr};
+        EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &badNullC, &cidCheck), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(cidCheck, OGMR_CONCEPT_ID_NONE);
+
+        const char rawConcept[4] = {'b', 'o', 'l', 't'}; // intentionally non-NUL-terminated
+        OgmrConceptDesc explC{OgmrStringView{rawConcept, 4u}, mid, 0u, nullptr};
+        ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &explC, &cidCheck), OGMR_STATUS_OK);
+        EXPECT_NE(cidCheck, OGMR_CONCEPT_ID_NONE);
+        OgmrConceptId cidDup = 999u;
+        OgmrConceptDesc dupExplC{sv("bolt"), mid, 0u, nullptr};
+        EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &dupExplC, &cidDup), OGMR_STATUS_ALREADY_EXISTS);
+        EXPECT_EQ(cidDup, OGMR_CONCEPT_ID_NONE);
+    }
 
     // Count-before-pointer span validation: paramRangeCount > 0 && paramRanges == NULL
     OgmrConceptId cid = 888u;
@@ -465,6 +724,35 @@ TEST(CApiTcb, OutputClearingNullSafeReleaseAndSpans) {
     EXPECT_EQ(ogmrLexiconBuilderAddConversion(lb, mid, 99999u, 0.0, 0.0), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(ogmrLexiconBuilderAddConversion(lb, mid, mid, 1.0, 1.0), OGMR_STATUS_INVALID_ARGUMENT);
 
+    // Node parameter span (paramCount > 0 && params == NULL), negative finite params (clamped), and non-finite rejection
+    OgmrLexicon lexTmp = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lexTmp), OGMR_STATUS_OK);
+    OgmrPatternBuilder pbTmp = nullptr;
+    ASSERT_EQ(ogmrPatternBuilderCreate(lexTmp, &pbTmp), OGMR_STATUS_OK);
+    OgmrNodeId tmpNode = 999u;
+    OgmrNodeDesc nullParamsDesc{mid, cid, 0.0, 0.0, 3u, nullptr};
+    EXPECT_EQ(ogmrPatternBuilderAddNode(pbTmp, &nullParamsDesc, &tmpNode), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(tmpNode, OGMR_NODE_ID_NONE);
+
+    // Negative finite concept params are valid & clamped to concept range; non-finite params are rejected (T2-M5)
+    double negFinParams[3] = {-100.0, -50.0, -25.0};
+    OgmrNodeDesc negParamsDesc{0u, cid, 0.0, 0.0, 3u, negFinParams};
+    ASSERT_EQ(ogmrPatternBuilderAddNode(pbTmp, &negParamsDesc, &tmpNode), OGMR_STATUS_OK);
+    EXPECT_NE(tmpNode, OGMR_NODE_ID_NONE);
+
+    double badNonFinParams[3] = {0.0, std::numeric_limits<double>::quiet_NaN(), 1.0};
+    OgmrNodeDesc nanParamsDesc{0u, cid, 0.0, 0.0, 3u, badNonFinParams};
+    tmpNode = 999u;
+    EXPECT_EQ(ogmrPatternBuilderAddNode(pbTmp, &nanParamsDesc, &tmpNode), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(tmpNode, OGMR_NODE_ID_NONE);
+
+    badNonFinParams[1] = -std::numeric_limits<double>::infinity();
+    tmpNode = 999u;
+    EXPECT_EQ(ogmrPatternBuilderAddNode(pbTmp, &nanParamsDesc, &tmpNode), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(tmpNode, OGMR_NODE_ID_NONE);
+
+    ogmrPatternBuilderRelease(pbTmp);
+    ogmrLexiconRelease(lexTmp);
     ogmrLexiconBuilderRelease(lb);
     ogmrContextRelease(ctx);
 }
@@ -677,11 +965,13 @@ TEST(CApiTcb, ScopedTokenFirewallMatrixAndExpiration) {
             return 6.0; // 2 auto-IN * 6 = 12 -> fires 10, leaves 2 dead-state
         }
         if (info->conceptId != OGMR_CONCEPT_ID_NONE) {
-            // OUT(concept) rejects NaN / +-Inf / negative gain / bad view with INVALID_ARGUMENT
+            // OUT(concept) rejects NaN / +Inf / -Inf / negative gain / bad view with INVALID_ARGUMENT
             EXPECT_EQ(ogmrStepContextAddMatch(sctx, okView, -0.1), OGMR_STATUS_INVALID_ARGUMENT);
             EXPECT_EQ(ogmrStepContextAddMatch(sctx, okView, std::numeric_limits<double>::quiet_NaN()),
                       OGMR_STATUS_INVALID_ARGUMENT);
             EXPECT_EQ(ogmrStepContextAddMatch(sctx, okView, std::numeric_limits<double>::infinity()),
+                      OGMR_STATUS_INVALID_ARGUMENT);
+            EXPECT_EQ(ogmrStepContextAddMatch(sctx, okView, -std::numeric_limits<double>::infinity()),
                       OGMR_STATUS_INVALID_ARGUMENT);
             EXPECT_EQ(ogmrStepContextAddMatch(sctx, badView, 0.5), OGMR_STATUS_INVALID_ARGUMENT);
             EXPECT_EQ(ogmrStepContextAddMatch(sctx, okView, 0.5), OGMR_STATUS_OK);
@@ -701,6 +991,15 @@ TEST(CApiTcb, ScopedTokenFirewallMatrixAndExpiration) {
         w->savedSink = sink;
         EXPECT_GE(count, 2u);
         EXPECT_NE(entries, nullptr);
+        constexpr size_t kMinLocusAlign = std::max<size_t>(16u, alignof(std::max_align_t));
+        for (uint32_t i = 0; i < count; ++i) {
+            if (entries[i].locus.size > 0u) {
+                EXPECT_EQ(reinterpret_cast<uintptr_t>(entries[i].locus.data) % kMinLocusAlign, 0u)
+                    << "mergeLoci entry " << i << " locus is not aligned to max(16, alignof(max_align_t))";
+            } else {
+                EXPECT_EQ(entries[i].locus.data, nullptr);
+            }
+        }
         OgmrBytesView badView{nullptr, 2};
         EXPECT_EQ(ogmrLocusSinkWrite(sink, badView), OGMR_STATUS_INVALID_ARGUMENT);
         EXPECT_EQ(ogmrLocusSinkWrite(sink, entries[0].locus), OGMR_STATUS_OK);
@@ -720,6 +1019,15 @@ TEST(CApiTcb, ScopedTokenFirewallMatrixAndExpiration) {
 
     OgmrRun run = nullptr;
     ASSERT_EQ(ogmrRunCreate(g, &adp, nullptr, &run), OGMR_STATUS_OK);
+
+    // Non-finite / negative dTau on a LIVE Run MUST fail with INVALID_ARGUMENT without mutating state (T4-M6)
+    EXPECT_EQ(ogmrRunStep(run, -0.5), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrRunStep(run, std::numeric_limits<double>::quiet_NaN()), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrRunStep(run, std::numeric_limits<double>::infinity()), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrRunStep(run, -std::numeric_limits<double>::infinity()), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrRunGetState(run), OGMR_RUN_STATE_ACTIVE);
+    EXPECT_FALSE(fw.checkedInOpen);
+
     ASSERT_EQ(ogmrRunStep(run, 1.0), OGMR_STATUS_OK);
 
     EXPECT_TRUE(fw.checkedInOpen);
@@ -751,6 +1059,44 @@ TEST(CApiTcb, ScopedTokenFirewallMatrixAndExpiration) {
     EXPECT_EQ(ogmrChannelWake(fw.savedOutNoneCh), OGMR_STATUS_INVALID_STATE);
 
     ogmrRunRelease(run);
+
+    // Verify O(1) direct-handle lookup & closed-channel safety across >100 closed transient handles (T4-M8)
+    {
+        struct ManyClosedSt {
+            std::vector<OgmrChannel> closed;
+            int stepCount = 0;
+        } mcs;
+        OgmrAdapter adpMany{};
+        adpMany.userdata = &mcs;
+        adpMany.openChannel = [](void*, const OgmrChannelOpen*, OgmrOpenContext) -> double {
+            return std::numeric_limits<double>::infinity();
+        };
+        adpMany.stepChannel = [](void* ud, const OgmrChannelStep* info, OgmrStepContext sctx) -> double {
+            auto* s = static_cast<ManyClosedSt*>(ud);
+            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
+                ++s->stepCount;
+                if (s->stepCount >= 512) (void)ogmrStepContextClose(sctx);
+                return 10.0;
+            }
+            return 0.0; // forces OUT(NONE) spill channel per step
+        };
+        adpMany.closeChannel = [](void* ud, const OgmrChannelClose* info) {
+            static_cast<ManyClosedSt*>(ud)->closed.push_back(info->channel);
+        };
+        OgmrRun manyRun = nullptr;
+        ASSERT_EQ(ogmrRunCreate(g, &adpMany, nullptr, &manyRun), OGMR_STATUS_OK);
+        for (int t = 0; t < 256; ++t) {
+            if (ogmrRunGetState(manyRun) != OGMR_RUN_STATE_ACTIVE) break;
+            ASSERT_EQ(ogmrRunStep(manyRun, 1.0), OGMR_STATUS_OK);
+        }
+        EXPECT_GT(mcs.closed.size(), 100u);
+        for (OgmrChannel ch : mcs.closed) {
+            EXPECT_EQ(ogmrChannelGetRun(ch), manyRun);
+            EXPECT_EQ(ogmrChannelWake(ch), OGMR_STATUS_INVALID_STATE);
+        }
+        ogmrRunRelease(manyRun);
+    }
+
     ogmrGraphRelease(g);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
@@ -899,6 +1245,57 @@ TEST(CApiTcb, ZeroCallbackCreateReleaseAndNestedReentrancyABA) {
     ogmrRunRelease(ns.runA);
     ogmrRunRelease(ns.runB);
     ogmrRunRelease(ns.runC);
+
+    // 7c. Reentrancy firewall inside closeChannel AND onDiagnostic (T4-M8 / T2-L1):
+    //     Mutating calls (RunStep / RunCancel / ChannelWake) MUST return REENTRANT_CALL;
+    //     read-only queries (ogmrRunGetState / ogmrChannelGetRun) MUST remain permitted!
+    {
+        struct CloseDiagReent {
+            OgmrRun run = nullptr;
+            OgmrChannel chIn = nullptr;
+            bool checkedDiag = false;
+            bool checkedClose = false;
+        } cdr;
+
+        OgmrAdapter adpCD{};
+        adpCD.userdata = &cdr;
+        adpCD.openChannel = [](void* ud, const OgmrChannelOpen* info, OgmrOpenContext) -> double {
+            auto* s = static_cast<CloseDiagReent*>(ud);
+            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
+                s->chIn = info->channel;
+                return -1.0; // triggers BANDWIDTH_CLAMPED diagnostic + immediate closeChannel!
+            }
+            return std::numeric_limits<double>::infinity();
+        };
+        adpCD.stepChannel = [](void*, const OgmrChannelStep*, OgmrStepContext) -> double { return 0.0; };
+        adpCD.closeChannel = [](void* ud, const OgmrChannelClose* info) {
+            auto* s = static_cast<CloseDiagReent*>(ud);
+            EXPECT_EQ(ogmrRunStep(s->run, 1.0), OGMR_STATUS_REENTRANT_CALL);
+            EXPECT_EQ(ogmrRunCancel(s->run), OGMR_STATUS_REENTRANT_CALL);
+            EXPECT_EQ(ogmrChannelWake(info->channel), OGMR_STATUS_REENTRANT_CALL);
+            EXPECT_EQ(ogmrRunGetState(s->run), OGMR_RUN_STATE_ACTIVE);
+            EXPECT_EQ(ogmrChannelGetRun(info->channel), s->run);
+            s->checkedClose = true;
+        };
+        adpCD.onDiagnostic = [](void* ud, const OgmrDiagnostic* diag) {
+            auto* s = static_cast<CloseDiagReent*>(ud);
+            EXPECT_EQ(diag->code, OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED);
+            EXPECT_EQ(ogmrRunStep(s->run, 1.0), OGMR_STATUS_REENTRANT_CALL);
+            EXPECT_EQ(ogmrRunCancel(s->run), OGMR_STATUS_REENTRANT_CALL);
+            EXPECT_EQ(ogmrChannelWake(s->chIn), OGMR_STATUS_REENTRANT_CALL);
+            EXPECT_EQ(ogmrRunGetState(s->run), OGMR_RUN_STATE_ACTIVE);
+            EXPECT_EQ(ogmrChannelGetRun(diag->channel), s->run);
+            s->checkedDiag = true;
+        };
+
+        ASSERT_EQ(ogmrRunCreate(g, &adpCD, nullptr, &cdr.run), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrRunStep(cdr.run, 1.0), OGMR_STATUS_OK);
+        EXPECT_TRUE(cdr.checkedDiag);
+        EXPECT_TRUE(cdr.checkedClose);
+        EXPECT_EQ(ogmrRunGetState(cdr.run), OGMR_RUN_STATE_FINISHED);
+        ogmrRunRelease(cdr.run);
+    }
+
     ogmrGraphRelease(g);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
@@ -933,6 +1330,8 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
     ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d1, &n1), OGMR_STATUS_OK);
     OgmrChannelDesc ch{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, std::numeric_limits<double>::infinity()};
     ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch), OGMR_STATUS_OK);
+    OgmrPattern pat = nullptr;
+    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat), OGMR_STATUS_OK);
     OgmrGraph graph = nullptr;
     ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
     ogmrPatternBuilderRelease(pb);
@@ -940,12 +1339,32 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
     constexpr int kThreads = 8;
     constexpr int kRunsPerThread = 64;
     std::atomic<int> passed{0};
+    std::barrier startBarrier(kThreads);
     std::vector<std::thread> workers;
     workers.reserve(kThreads);
 
+    // Synchronize all 8 workers on std::barrier to exercise genuine concurrent reads across
+    // shared immutable OgmrLexicon, OgmrPattern, AND OgmrGraph simultaneously (T4-M8)!
     for (int t = 0; t < kThreads; ++t) {
         workers.emplace_back([&, t]() {
+            startBarrier.arrive_and_wait();
             for (int r = 0; r < kRunsPerThread; ++r) {
+                OgmrGraph localGraph = nullptr;
+                OgmrGraph useGraph = graph;
+                if ((r % 8) == 0) {
+                    OgmrCompositionBuilder cb = nullptr;
+                    OgmrInstanceId iid = 0;
+                    // T4-M8: require concurrent composition to succeed (never silently substitute prebuilt graph!)
+                    if (ogmrCompositionBuilderCreate(lex, &cb) == OGMR_STATUS_OK &&
+                        ogmrCompositionBuilderAddInstance(cb, pat, &iid) == OGMR_STATUS_OK &&
+                        ogmrCompositionBuilderBuildGraph(cb, &localGraph) == OGMR_STATUS_OK) {
+                        useGraph = localGraph;
+                    } else {
+                        useGraph = nullptr;
+                    }
+                    ogmrCompositionBuilderRelease(cb);
+                }
+
                 double absorbed = 0.0;
                 OgmrAdapter adp{};
                 adp.userdata = &absorbed;
@@ -967,13 +1386,15 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
 
                 OgmrRunDesc rdesc{{nullptr, 0}, static_cast<uint64_t>(t * 1000 + r), OGMR_STEP_MODE_FIXED};
                 OgmrRun run = nullptr;
-                if (ogmrRunCreate(graph, &adp, &rdesc, &run) == OGMR_STATUS_OK &&
+                if (useGraph &&
+                    ogmrRunCreate(useGraph, &adp, &rdesc, &run) == OGMR_STATUS_OK &&
                     ogmrRunStep(run, 1.0) == OGMR_STATUS_OK &&
                     ogmrRunGetState(run) == OGMR_RUN_STATE_FINISHED &&
                     std::fabs(absorbed - 80.0) < 1e-12) {
                     passed.fetch_add(1, std::memory_order_relaxed);
                 }
                 ogmrRunRelease(run);
+                ogmrGraphRelease(localGraph);
             }
         });
     }
@@ -981,6 +1402,7 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
     EXPECT_EQ(passed.load(), kThreads * kRunsPerThread);
 
     ogmrGraphRelease(graph);
+    ogmrPatternRelease(pat);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
 }
@@ -1348,10 +1770,11 @@ TEST(CApiTcb, CustomAllocatorReentrancyAndOutOfRangeEnumsAndOomChannelPublicatio
 
         OgmrRunDesc badRunDesc{{nullptr, 0}, 0u, OGMR_STEP_MODE_FIXED};
         std::memcpy(&badRunDesc.stepMode, &badVal1, sizeof(uint32_t));
-        OgmrRun run = nullptr;
+        OgmrRun run = reinterpret_cast<OgmrRun>(0xCAFE);
         EXPECT_EQ(ogmrRunCreate(g, &adp, &badRunDesc, &run), OGMR_STATUS_INVALID_ARGUMENT);
         EXPECT_EQ(run, nullptr);
         std::memcpy(&badRunDesc.stepMode, &badVal2, sizeof(uint32_t));
+        run = reinterpret_cast<OgmrRun>(0xBEEF);
         EXPECT_EQ(ogmrRunCreate(g, &adp, &badRunDesc, &run), OGMR_STATUS_INVALID_ARGUMENT);
         EXPECT_EQ(run, nullptr);
 
@@ -1390,11 +1813,22 @@ TEST(CApiTcb, Round2_OrderBZeroGlobalAllocAndAllocatorReentryOnReleaseAndScopedM
             ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &nid), OGMR_STATUS_OK);
         }
         OgmrGraph g = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+        g_globalNewViolations = 0;
+        g_forbidGlobalNew = true;
+#endif
+        const OgmrStatus buildSt = ogmrPatternBuilderBuildGraph(pb, &g);
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+        g_forbidGlobalNew = false;
+        EXPECT_EQ(g_globalNewViolations, 0u)
+            << "Order-B 2049-node build bypassed custom OgmrAllocator via global ::operator new!";
+#endif
+        ASSERT_EQ(buildSt, OGMR_STATUS_OK);
         ogmrPatternBuilderRelease(pb);
         ogmrGraphRelease(g);
         ogmrLexiconRelease(lex);
         ogmrContextRelease(ctx);
+        EXPECT_GT(ta.allocCount, 0u);
         EXPECT_TRUE(ta.clean());
     }
 
@@ -1656,6 +2090,8 @@ TEST(CApiTcb, Round3_OomCallbackCommitBoundariesAndPersistentNotifications) {
 
     // 2. settleOutChAt callback-to-commit OOM boundary (with FLOW + MATCH + REST + AddMatch + Close):
     //    Once stepChannel returns, consumed/shouldClose/accepted matches MUST commit without OOM loss!
+    bool sawMatchAccepted = false;
+    bool sawMatchOom = false;
     for (size_t faultDelta = 0; faultDelta < 40; ++faultDelta) {
         TrackingAllocator ta;
         OgmrAllocator ca = ta.vtable();
@@ -1665,12 +2101,16 @@ TEST(CApiTcb, Round3_OomCallbackCommitBoundariesAndPersistentNotifications) {
         OgmrLexiconBuilder lb = nullptr;
         ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
         OgmrMeasureId m = 0;
-        OgmrConceptId cAct = 0, cSink = 0;
+        OgmrConceptId cAct = 0, cFlow = 0, cMatch = 0, cRest = 0;
         ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("M"), &m), OGMR_STATUS_OK);
         OgmrConceptDesc cdAct{sv("Act"), m, 0, nullptr};
-        OgmrConceptDesc cdSink{sv("Sink"), m, 0, nullptr};
+        OgmrConceptDesc cdFlow{sv("Flow"), m, 0, nullptr};
+        OgmrConceptDesc cdMatch{sv("Match"), m, 0, nullptr};
+        OgmrConceptDesc cdRest{sv("Rest"), m, 0, nullptr};
         ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdAct, &cAct), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdSink, &cSink), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdFlow, &cFlow), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdMatch, &cMatch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdRest, &cRest), OGMR_STATUS_OK);
         OgmrLexicon lex = nullptr;
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
@@ -1679,9 +2119,9 @@ TEST(CApiTcb, Round3_OomCallbackCommitBoundariesAndPersistentNotifications) {
         ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
         OgmrNodeDesc dIn{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0, nullptr};
         OgmrNodeDesc dAct{m, cAct, 0.0, 0.0, 0, nullptr};
-        OgmrNodeDesc dFlow{m, cSink, 0.0, 0.0, 0, nullptr};
-        OgmrNodeDesc dMatch{m, cSink, 0.0, 0.0, 0, nullptr};
-        OgmrNodeDesc dRest{m, cSink, 0.0, 0.0, 0, nullptr};
+        OgmrNodeDesc dFlow{m, cFlow, 0.0, 0.0, 0, nullptr};
+        OgmrNodeDesc dMatch{m, cMatch, 0.0, 0.0, 0, nullptr};
+        OgmrNodeDesc dRest{m, cRest, 0.0, 0.0, 0, nullptr};
         OgmrNodeId nIn = 0, nAct = 0, nFlow = 0, nMatch = 0, nRest = 0;
         ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
         ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dAct, &nAct), OGMR_STATUS_OK);
@@ -1701,10 +2141,16 @@ TEST(CApiTcb, Round3_OomCallbackCommitBoundariesAndPersistentNotifications) {
         ogmrPatternBuilderRelease(pb);
 
         struct SettleSt {
-            OgmrConceptId cAct = 0;
+            OgmrConceptId cAct = 0, cFlow = 0, cMatch = 0, cRest = 0;
             int actStepCalls = 0;
             bool actClosed = false;
-        } ss{cAct};
+            bool matchAccepted = false;
+            bool matchOom = false;
+            double flowAbs = 0.0;
+            double matchAbs = 0.0;
+            double restAbs = 0.0;
+            double unhAbs = 0.0;
+        } ss{cAct, cFlow, cMatch, cRest};
         OgmrAdapter adp{};
         adp.userdata = &ss;
         adp.openChannel = [](void*, const OgmrChannelOpen*, OgmrOpenContext) -> double {
@@ -1719,10 +2165,17 @@ TEST(CApiTcb, Round3_OomCallbackCommitBoundariesAndPersistentNotifications) {
             if (info->conceptId == s->cAct) {
                 ++s->actStepCalls;
                 const uint64_t hit = 0xDEADBEEFull;
-                (void)ogmrStepContextAddMatch(sctx, OgmrBytesView{&hit, sizeof(hit)}, 0.4);
+                OgmrStatus mst = ogmrStepContextAddMatch(sctx, OgmrBytesView{&hit, sizeof(hit)}, 0.4);
+                EXPECT_TRUE(mst == OGMR_STATUS_OK || mst == OGMR_STATUS_OUT_OF_MEMORY);
+                if (mst == OGMR_STATUS_OK) s->matchAccepted = true;
+                else if (mst == OGMR_STATUS_OUT_OF_MEMORY) s->matchOom = true;
                 EXPECT_EQ(ogmrStepContextClose(sctx), OGMR_STATUS_OK);
                 return 2.0;
             }
+            if (info->conceptId == s->cFlow) s->flowAbs += info->budget;
+            else if (info->conceptId == s->cMatch) s->matchAbs += info->budget;
+            else if (info->conceptId == s->cRest) s->restAbs += info->budget;
+            else if (info->conceptId == OGMR_CONCEPT_ID_NONE) s->unhAbs += info->budget;
             return info->budget;
         };
         adp.closeChannel = [](void* ud, const OgmrChannelClose* info) {
@@ -1744,12 +2197,28 @@ TEST(CApiTcb, Round3_OomCallbackCommitBoundariesAndPersistentNotifications) {
         }
         EXPECT_EQ(ss.actStepCalls, 1) << "Duplicate stepChannel call at faultDelta=" << faultDelta;
         EXPECT_TRUE(ss.actClosed);
+        EXPECT_EQ(ogmrRunGetState(run), OGMR_RUN_STATE_FINISHED);
+        // Verify exact downstream commitment: 10.0 = 2.0 (consumed) + 2.0 (FLOW) + 6.0 (MATCH+REST+unhandled) (T4-M7)
+        EXPECT_NEAR(ss.flowAbs, 2.0, 1e-9);
+        if (ss.matchAccepted) {
+            EXPECT_NEAR(ss.matchAbs, 1.2, 1e-9);
+            EXPECT_NEAR(ss.restAbs, 1.8, 1e-9);
+            EXPECT_NEAR(ss.unhAbs, 3.0, 1e-9);
+        } else {
+            EXPECT_NEAR(ss.matchAbs, 0.0, 1e-9);
+            EXPECT_NEAR(ss.restAbs, 3.0, 1e-9);
+            EXPECT_NEAR(ss.unhAbs, 3.0, 1e-9);
+        }
+        if (ss.matchAccepted) sawMatchAccepted = true;
+        if (ss.matchOom) sawMatchOom = true;
         ogmrRunRelease(run);
         ogmrGraphRelease(g);
         ogmrLexiconRelease(lex);
         ogmrContextRelease(ctx);
         EXPECT_TRUE(ta.clean()) << "Leak at settle faultDelta=" << faultDelta;
     }
+    EXPECT_TRUE(sawMatchAccepted); // T4-M7: sweep MUST observe accepted AddMatch branch
+    EXPECT_TRUE(sawMatchOom);      // T4-M7: sweep MUST observe AddMatch OOM branch
 
     // 3. Persistent OUT(NONE) notification queued before a mid-step OOM is preserved on retry,
     //    while ogmrRunCancel strictly obeys the zero-stepChannel contract and closes with CANCELLED!
@@ -1853,4 +2322,1383 @@ TEST(CApiTcb, Round3_OomCallbackCommitBoundariesAndPersistentNotifications) {
             EXPECT_TRUE(ta.clean()) << "Leak at persist faultDelta=" << faultDelta;
         }
     }
+
+    // 4. Multi-IN Stage-1 pre-reservation OOM boundary (T2-M4 / A3):
+    //    Two open auto-IN channels: failing the pre-reservation before Stage-1 IN callbacks fires ZERO
+    //    partial IN step callbacks; restoring allocator allows clean retry to FINISHED with exact total!
+    {
+        TrackingAllocator ta;
+        OgmrAllocator ca = ta.vtable();
+        OgmrContextDesc cdesc{&ca, 0u, 0.0};
+        OgmrContext ctx = nullptr;
+        ASSERT_EQ(ogmrContextCreate(&cdesc, &ctx), OGMR_STATUS_OK);
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        OgmrMeasureId m = 0;
+        OgmrConceptId cSink = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("M"), &m), OGMR_STATUS_OK);
+        OgmrConceptDesc cdSink{sv("Sink"), m, 0, nullptr};
+        ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdSink, &cSink), OGMR_STATUS_OK);
+        OgmrLexicon lex = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+
+        OgmrPatternBuilder pb = nullptr;
+        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrNodeDesc dIn{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0, nullptr};
+        OgmrNodeDesc dOut{m, cSink, 0.0, 0.0, 0, nullptr};
+        OgmrNodeId nIn1 = 0, nIn2 = 0, nOut = 0;
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+        OgmrChannelDesc e0{nIn1, nOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        OgmrChannelDesc e1{nIn2, nOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+        OgmrGraph g = nullptr;
+        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
+        ogmrPatternBuilderRelease(pb);
+
+        struct TwoInSt {
+            int inOpens = 0;
+            int inSteps = 0;
+            double outAbs = 0.0;
+        } ts;
+        OgmrAdapter adp{};
+        adp.userdata = &ts;
+        adp.openChannel = [](void* ud, const OgmrChannelOpen* info, OgmrOpenContext) -> double {
+            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) ++static_cast<TwoInSt*>(ud)->inOpens;
+            return std::numeric_limits<double>::infinity();
+        };
+        adp.stepChannel = [](void* ud, const OgmrChannelStep* info, OgmrStepContext sctx) -> double {
+            auto* s = static_cast<TwoInSt*>(ud);
+            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
+                ++s->inSteps;
+                (void)ogmrStepContextClose(sctx);
+                return 7.0;
+            }
+            s->outAbs += info->budget;
+            return info->budget;
+        };
+        adp.closeChannel = [](void*, const OgmrChannelClose*) {};
+
+        // Sweep faultDelta across Stage 0 & Stage 1: pre-reservation in stepInChannels guarantees we NEVER
+        // hit OOM between the 1st and 2nd IN stepChannel callback (inSteps is strictly 0 or 2, NEVER 1!),
+        // AND at least one faultDelta hits right inside stepInChannels pre-reservation (inOpens == 2, inSteps == 0).
+        bool hitPreReserveOom = false;
+        for (size_t faultDelta = 0; faultDelta < 16; ++faultDelta) {
+            ts = TwoInSt{};
+            OgmrRun run = nullptr;
+            ASSERT_EQ(ogmrRunCreate(g, &adp, nullptr, &run), OGMR_STATUS_OK);
+            ta.failAtCall = ta.totalAllocOps + faultDelta;
+            const OgmrStatus st1 = ogmrRunStep(run, 1.0);
+            ta.failAtCall = std::numeric_limits<size_t>::max();
+            ASSERT_TRUE(st1 == OGMR_STATUS_OK || st1 == OGMR_STATUS_OUT_OF_MEMORY);
+            if (st1 == OGMR_STATUS_OUT_OF_MEMORY) {
+                EXPECT_TRUE(ts.inSteps == 0 || ts.inSteps == 2)
+                    << "Partial Stage-1 IN commit at faultDelta=" << faultDelta << " inSteps=" << ts.inSteps;
+                if (ts.inOpens == 2 && ts.inSteps == 0) {
+                    hitPreReserveOom = true;
+                }
+                EXPECT_EQ(ogmrRunGetState(run), OGMR_RUN_STATE_ACTIVE);
+                ASSERT_EQ(ogmrRunStep(run, 1.0), OGMR_STATUS_OK);
+            }
+            EXPECT_EQ(ts.inSteps, 2);
+            EXPECT_NEAR(ts.outAbs, 14.0, 1e-9);
+            EXPECT_EQ(ogmrRunGetState(run), OGMR_RUN_STATE_FINISHED);
+            ogmrRunRelease(run);
+        }
+        EXPECT_TRUE(hitPreReserveOom);
+
+        ogmrGraphRelease(g);
+        ogmrLexiconRelease(lex);
+        ogmrContextRelease(ctx);
+        EXPECT_TRUE(ta.clean());
+    }
+}
+
+/* ========================================================================= */
+/* 12. Round 5 Closure: 256-SCC Cyclic Solver Zero-Global-New & Alignment    */
+/* ========================================================================= */
+
+TEST(CApiTcb, Round5_Cyclic256SccZeroGlobalNewAndEmptyMergeLocusAlignment) {
+    // 1. Track 2 Medium #1: 256 independent finitely fed router SCCs + fed cyclic 0.5 router loop
+    //    forces coreSupplyCapExact into Howard Policy Iteration with >256 SCCs -> MUST use ZERO global ::operator new!
+    {
+        TrackingAllocator ta;
+        OgmrAllocator vt = ta.vtable();
+        OgmrContextDesc cd{&vt, 0u, 0.0};
+        OgmrContext ctx = nullptr;
+        ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        OgmrMeasureId m = 0;
+        OgmrConceptId c = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("m"), &m), OGMR_STATUS_OK);
+        OgmrConceptDesc cdesc{sv("act"), m, 0u, nullptr};
+        ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdesc, &c), OGMR_STATUS_OK);
+        OgmrLexicon lex = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+
+        OgmrPatternBuilder pb = nullptr;
+        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        const double kInf = std::numeric_limits<double>::infinity();
+
+        // Cyclic 0.5 self-loop: in0 --(1, B=1)--> r0 --(0.5, B=100)--> r0, r0 --(0.5, B=inf)--> w0 (exact topoB = 1.0)
+        OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dR{m, 0u, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dOut{m, c, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId in0 = 0, r0 = 0, w0 = 0;
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &in0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &r0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &w0), OGMR_STATUS_OK);
+        OgmrChannelDesc eInR0{in0, r0, OGMR_EXIT_KIND_NONE, 1.0, 1.0};
+        OgmrChannelDesc eLoop{r0, r0, OGMR_EXIT_KIND_NONE, 0.5, 100.0};
+        OgmrChannelDesc eR0W0{r0, w0, OGMR_EXIT_KIND_NONE, 0.5, kInf};
+        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eInR0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eLoop), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eR0W0), OGMR_STATUS_OK);
+
+        // Add 260 independent finitely fed router SCCs (each creates its own SCC in policy solve!)
+        for (int i = 0; i < 260; ++i) {
+            OgmrNodeId ri = 0, wi = 0;
+            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &ri), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &wi), OGMR_STATUS_OK);
+            // Weight sum from in0 must remain <= 1.0, so give each component its own auto-IN source!
+            OgmrNodeId ini = 0;
+            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &ini), OGMR_STATUS_OK);
+            OgmrChannelDesc e1{ini, ri, OGMR_EXIT_KIND_NONE, 1.0, 2.0};
+            OgmrChannelDesc e2{ri, wi, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
+        }
+
+        OgmrGraph g = nullptr;
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+        g_globalNewViolations = 0;
+        g_forbidGlobalNew = true;
+#endif
+        const OgmrStatus buildSt = ogmrPatternBuilderBuildGraph(pb, &g);
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+        g_forbidGlobalNew = false;
+        EXPECT_EQ(g_globalNewViolations, 0u)
+            << "coreSupplyCapExact bypassed custom OgmrAllocator via global ::operator new!";
+#endif
+        ASSERT_EQ(buildSt, OGMR_STATUS_OK);
+        ogmrPatternBuilderRelease(pb);
+
+        // Verify cyclic loop's OUT still receives exact topoB = 1.0
+        bool sawCyclicTopoB1 = false;
+        OgmrAdapter adp{};
+        adp.userdata = &sawCyclicTopoB1;
+        adp.openChannel = [](void* ud, const OgmrChannelOpen* info, OgmrOpenContext) -> double {
+            if (info->direction == OGMR_CHANNEL_DIRECTION_OUT && info->conceptId != OGMR_CONCEPT_ID_NONE) {
+                if (std::fabs(info->topologyBandwidth - 1.0) < 1e-12) {
+                    *static_cast<bool*>(ud) = true;
+                }
+            }
+            return std::numeric_limits<double>::infinity();
+        };
+        adp.stepChannel = [](void*, const OgmrChannelStep* info, OgmrStepContext sctx) -> double {
+            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
+                (void)ogmrStepContextClose(sctx);
+                return 1.0;
+            }
+            return info->budget;
+        };
+        adp.closeChannel = [](void*, const OgmrChannelClose*) {};
+        OgmrRun run = nullptr;
+        ASSERT_EQ(ogmrRunCreate(g, &adp, nullptr, &run), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrRunStep(run, 1.0), OGMR_STATUS_OK);
+        EXPECT_TRUE(sawCyclicTopoB1);
+
+        ogmrRunRelease(run);
+        ogmrGraphRelease(g);
+        ogmrLexiconRelease(lex);
+        ogmrContextRelease(ctx);
+        EXPECT_GT(ta.allocCount, 0u);
+        EXPECT_TRUE(ta.clean());
+    }
+
+    // 2. Track 4 T4-M8: mergeLoci with BOTH an empty (size == 0 -> data == NULL) AND non-empty locus
+    //    verifies exact max(16, alignof(max_align_t)) alignment and NULL pointer for empty views!
+    {
+        OgmrContext ctx = nullptr;
+        ASSERT_EQ(ogmrContextCreate(nullptr, &ctx), OGMR_STATUS_OK);
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        OgmrMeasureId m = 0;
+        OgmrConceptId c = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("m"), &m), OGMR_STATUS_OK);
+        OgmrConceptDesc cdesc{sv("act"), m, 0u, nullptr};
+        ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdesc, &c), OGMR_STATUS_OK);
+        OgmrLexicon lex = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+
+        OgmrPatternBuilder pb = nullptr;
+        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dLif{m, 0u, 5.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dOut{m, c, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId in0 = 0, in1 = 0, lif = 0, out = 0;
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &in0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &in1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dLif, &lif), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &out), OGMR_STATUS_OK);
+        const double kInf = std::numeric_limits<double>::infinity();
+        OgmrChannelDesc e0{in0, lif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        OgmrChannelDesc e1{in1, lif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        OgmrChannelDesc e2{lif, out, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
+        OgmrGraph g = nullptr;
+        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
+        ogmrPatternBuilderRelease(pb);
+
+        struct AlignSt {
+            int openIdx = 0;
+            bool sawEmptyNull = false;
+            bool sawNonEmptyAligned = false;
+        } as;
+        OgmrAdapter adp{};
+        adp.userdata = &as;
+        adp.openChannel = [](void* ud, const OgmrChannelOpen* info, OgmrOpenContext octx) -> double {
+            auto* s = static_cast<AlignSt*>(ud);
+            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
+                if (s->openIdx++ == 0) {
+                    EXPECT_EQ(ogmrOpenContextSetLocus(octx, OgmrBytesView{nullptr, 0u}), OGMR_STATUS_OK);
+                } else {
+                    const uint8_t payload[19] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19};
+                    EXPECT_EQ(ogmrOpenContextSetLocus(octx, OgmrBytesView{payload, sizeof(payload)}), OGMR_STATUS_OK);
+                }
+            }
+            return std::numeric_limits<double>::infinity();
+        };
+        adp.stepChannel = [](void*, const OgmrChannelStep* info, OgmrStepContext sctx) -> double {
+            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
+                (void)ogmrStepContextClose(sctx);
+                return 3.0;
+            }
+            return info->budget;
+        };
+        adp.closeChannel = [](void*, const OgmrChannelClose*) {};
+        adp.mergeLoci = [](void* ud, uint32_t count, const OgmrLocusMergeEntry* entries, OgmrLocusSink sink) -> OgmrBool {
+            auto* s = static_cast<AlignSt*>(ud);
+            constexpr size_t kMinAlign = std::max<size_t>(16u, alignof(std::max_align_t));
+            EXPECT_EQ(count, 2u);
+            for (uint32_t i = 0; i < count; ++i) {
+                if (entries[i].locus.size == 0u) {
+                    EXPECT_EQ(entries[i].locus.data, nullptr);
+                    s->sawEmptyNull = true;
+                } else {
+                    EXPECT_EQ(reinterpret_cast<uintptr_t>(entries[i].locus.data) % kMinAlign, 0u);
+                    s->sawNonEmptyAligned = true;
+                }
+            }
+            (void)ogmrLocusSinkWrite(sink, entries[0].locus);
+            return OGMR_TRUE;
+        };
+
+        OgmrRun run = nullptr;
+        ASSERT_EQ(ogmrRunCreate(g, &adp, nullptr, &run), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrRunStep(run, 1.0), OGMR_STATUS_OK);
+        EXPECT_TRUE(as.sawEmptyNull);
+        EXPECT_TRUE(as.sawNonEmptyAligned);
+        ogmrRunRelease(run);
+        ogmrGraphRelease(g);
+        ogmrLexiconRelease(lex);
+        ogmrContextRelease(ctx);
+    }
+}
+
+/* ========================================================================= */
+/* 13. Round 7 allocator coverage and bound-measure precedence                */
+/* ========================================================================= */
+
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+TEST(CApiTcb, Round7_GlobalNewInterposition) {
+    // Exercise each entry point directly so new-expression elision cannot hide a missing hook.
+    constexpr std::align_val_t a{64};
+    g_globalNewViolations = 0;
+    g_forbidGlobalNew = true;
+    void* p = ::operator new(3);
+    void* q = ::operator new[](3);
+    void* r = ::operator new(3, std::nothrow);
+    void* s = ::operator new[](3, std::nothrow);
+    void* ap = ::operator new(3, a);
+    void* aq = ::operator new[](3, a);
+    void* ar = ::operator new(3, a, std::nothrow);
+    void* as = ::operator new[](3, a, std::nothrow);
+    g_forbidGlobalNew = false;
+    EXPECT_EQ(g_globalNewViolations, 8u);
+    EXPECT_NE(r, nullptr);
+    EXPECT_NE(s, nullptr);
+    for (void* ptr : {ap, aq, ar, as}) {
+        EXPECT_NE(ptr, nullptr);
+        EXPECT_EQ(reinterpret_cast<uintptr_t>(ptr) % 64u, 0u);
+    }
+    ::operator delete(p, size_t{3});
+    ::operator delete[](q, size_t{3});
+    ::operator delete(r, std::nothrow);
+    ::operator delete[](s, std::nothrow);
+    ::operator delete(ap, size_t{3}, a);
+    ::operator delete[](aq, size_t{3}, a);
+    ::operator delete(ar, a, std::nothrow);
+    ::operator delete[](as, a, std::nothrow);
+}
+#endif
+
+struct ConversionCosts { size_t calls, bytes; };
+
+static void runConversionAllocationCase(bool direct, bool extended, size_t failSite, ConversionCosts& costs) {
+    TrackingAllocator ta;
+    OgmrAllocator vt = ta.vtable();
+    OgmrContextDesc cd{&vt, 0u, 0.0};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    OgmrMeasureId measures[7]{};
+    const char names[] = "abcdefg";
+    for (size_t i = 0; i < 7; ++i) {
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, {names + i, 1}, &measures[i]), OGMR_STATUS_OK);
+        if (i > 0) {
+            const double rate = extended ? std::ldexp(1.0, i <= 3 ? 900 : -900) : 1.0;
+            ASSERT_EQ(ogmrLexiconBuilderAddConversion(lb, measures[i - 1], measures[i], rate, 0.0), OGMR_STATUS_OK);
+        }
+    }
+    OgmrConceptId sink = 0;
+    OgmrConceptDesc out{sv("out"), measures[6], 0u, nullptr};
+    ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &out, &sink), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+
+    OgmrPatternBuilder pb = nullptr;
+    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    OgmrNodeId prev = 0;
+    for (size_t i = 0; i < 7; i += direct ? 6 : 1) {
+        OgmrNodeId id = 0;
+        OgmrNodeDesc nd{measures[i], i == 6 ? sink : 0u, 0.0, 0.0, 0u, nullptr};
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &id), OGMR_STATUS_OK);
+        if (i > 0) {
+            OgmrChannelDesc edge{prev, id, OGMR_EXIT_KIND_NONE, 1.0, inf};
+            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &edge), OGMR_STATUS_OK);
+        }
+        prev = id;
+    }
+    OgmrGraph graph = nullptr;
+    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
+    ogmrPatternBuilderRelease(pb);
+
+    struct Delivery { double amount = 0.0; int inputs = 0, outputs = 0; } received;
+    OgmrAdapter adp{};
+    adp.userdata = &received;
+    adp.openChannel = [](void*, const OgmrChannelOpen*, OgmrOpenContext) { return inf; };
+    adp.stepChannel = [](void* ud, const OgmrChannelStep* info, OgmrStepContext sc) {
+        if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
+            ++static_cast<Delivery*>(ud)->inputs;
+            (void)ogmrStepContextClose(sc);
+            return 0x1p1000;
+        }
+        if (info->conceptId != OGMR_CONCEPT_ID_NONE) {
+            auto& delivery = *static_cast<Delivery*>(ud);
+            ++delivery.outputs;
+            delivery.amount += info->budget;
+        }
+        return info->budget;
+    };
+    adp.closeChannel = [](void*, const OgmrChannelClose*) {};
+
+    // Cover creation, growth to 2^3700, return to 2^1000 and destruction.
+    OgmrRun run = nullptr;
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+    g_globalNewViolations = 0;
+    g_forbidGlobalNew = true;
+#endif
+    const auto createStatus = ogmrRunCreate(graph, &adp, nullptr, &run);
+    const size_t before = ta.totalAllocOps;
+    const size_t bytesBefore = ta.totalBytes;
+    if (failSite) ta.failAtCall = before + failSite - 1;
+    const auto stepStatus = run ? ogmrRunStep(run, 1.0) : OGMR_STATUS_INVALID_STATE;
+    costs = {ta.totalAllocOps - before, ta.totalBytes - bytesBefore};
+    ta.failAtCall = std::numeric_limits<size_t>::max();
+    const auto finalStatus = stepStatus == OGMR_STATUS_OUT_OF_MEMORY ? ogmrRunStep(run, 1.0) : stepStatus;
+    const auto state = run ? ogmrRunGetState(run) : OGMR_RUN_STATE_ACTIVE;
+    const bool balanced = run && run->isLedgerBalanced(0.0);
+    ogmrRunRelease(run);
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+    g_forbidGlobalNew = false;
+    EXPECT_EQ(g_globalNewViolations, 0u);
+#endif
+    EXPECT_TRUE(balanced);
+    EXPECT_EQ(createStatus, OGMR_STATUS_OK);
+    EXPECT_EQ(stepStatus, failSite ? OGMR_STATUS_OUT_OF_MEMORY : OGMR_STATUS_OK);
+    EXPECT_EQ(finalStatus, OGMR_STATUS_OK);
+    EXPECT_EQ(state, OGMR_RUN_STATE_FINISHED);
+    EXPECT_EQ(received.inputs, 1);
+    EXPECT_EQ(received.outputs, 1);
+    EXPECT_EQ(received.amount, 0x1p1000);
+    ogmrGraphRelease(graph);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+TEST(CApiTcb, Round7_ExtendedConversionUsesCustomAllocator) {
+    ConversionCosts chain{}, control{}, extended{};
+    ASSERT_NO_FATAL_FAILURE(runConversionAllocationCase(false, true, 0, chain));
+    ASSERT_NO_FATAL_FAILURE(runConversionAllocationCase(true, false, 0, control));
+    ASSERT_NO_FATAL_FAILURE(runConversionAllocationCase(true, true, 0, extended));
+    ASSERT_GT(control.calls, 0u);
+    EXPECT_GT(extended.calls, control.calls);
+    EXPECT_GT(extended.bytes, control.bytes);
+    RecordProperty("inlineCalls", static_cast<int>(control.calls));
+    RecordProperty("extendedCalls", static_cast<int>(extended.calls));
+    RecordProperty("inlineBytes", static_cast<int>(control.bytes));
+    RecordProperty("extendedBytes", static_cast<int>(extended.bytes));
+    ASSERT_GT(chain.calls, 0u);
+    for (size_t site = 1; site <= chain.calls; ++site) {
+        SCOPED_TRACE(site);
+        ConversionCosts interrupted{};
+        ASSERT_NO_FATAL_FAILURE(runConversionAllocationCase(false, true, site, interrupted));
+    }
+    for (size_t site = 1; site <= extended.calls; ++site) {
+        SCOPED_TRACE(site);
+        ConversionCosts interrupted{};
+        ASSERT_NO_FATAL_FAILURE(runConversionAllocationCase(true, true, site, interrupted));
+    }
+}
+
+// 7.11 (T2-R4-L3). A bound concept rejects a mismatch before the measure lookup.
+TEST(CApiTcb, Round7_BoundMeasurePrecedence) {
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(nullptr, &ctx), OGMR_STATUS_OK);
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    OgmrMeasureId m1 = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("m1"), &m1), OGMR_STATUS_OK);
+    OgmrConceptDesc bound{sv("bound"), m1, 0u, nullptr};
+    OgmrConceptDesc unbound{sv("unbound"), OGMR_MEASURE_ID_NONE, 0u, nullptr};
+    OgmrConceptId b = 0, u = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &bound, &b), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &unbound, &u), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+    OgmrPatternBuilder pb = nullptr;
+    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrNodeDesc nd{99999u, b, 0.0, 0.0, 0u, nullptr};
+    OgmrNodeId id = 42;
+    EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &id), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(id, OGMR_NODE_ID_NONE);
+    nd.conceptId = u;
+    id = 42;
+    EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &id), OGMR_STATUS_NOT_FOUND);
+    EXPECT_EQ(id, OGMR_NODE_ID_NONE);
+    ogmrPatternBuilderRelease(pb);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+}
+
+namespace {
+
+// Only the builder whose operation invoked the allocator is busy. Each
+// callback also builds an independent asset on the very same context.
+struct BuilderHooks {
+    TrackingAllocator ta;
+    OgmrContext ctx = nullptr;
+    OgmrLexiconBuilder lb = nullptr;
+    OgmrPatternBuilder pb = nullptr;
+    OgmrCompositionBuilder cb = nullptr;
+    OgmrLexicon lex = nullptr;
+    OgmrPattern pattern = nullptr;
+    OgmrNodeDesc node{1, 0, 0.0, 0.0, 0, nullptr};
+    OgmrChannelDesc edge{1, 2, OGMR_EXIT_KIND_NONE, 0.5, 1.0};
+    OgmrWireDesc wire{1, 1, OGMR_EXIT_KIND_NONE, 2, 2, 0.5, 1.0};
+    enum Kind { Lex, Pattern, Composition, Idle } active = Idle;
+    bool inside = false, releasing = false;
+    size_t probes[3][3]{};
+    size_t finalProbes[3]{};
+
+    void probe(size_t hook, const void* freed = nullptr) {
+        if (active == Idle || inside) return;
+        inside = true;
+        ++probes[active][hook];
+        const auto busy = OGMR_STATUS_REENTRANT_CALL;
+        OgmrGraph graph = nullptr;
+        if (active == Lex) {
+            if (releasing && freed == lb) ++finalProbes[Lex];
+            OgmrMeasureId m = 77;
+            OgmrConceptId c = 88;
+            OgmrConceptDesc desc{sv("nested"), 1, 0, nullptr};
+            OgmrLexicon result = lex;
+            EXPECT_NE(result, nullptr);
+            EXPECT_EQ(ogmrLexiconBuilderImport(lb, lex), busy);
+            EXPECT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("nested"), &m), busy);
+            EXPECT_EQ(m, OGMR_MEASURE_ID_NONE);
+            EXPECT_EQ(ogmrLexiconBuilderAddConversion(lb, 1, 2, 1.0, 0.0), busy);
+            EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &desc, &c), busy);
+            EXPECT_EQ(c, OGMR_CONCEPT_ID_NONE);
+            EXPECT_EQ(ogmrLexiconBuilderBuild(lb, &result), busy);
+            EXPECT_EQ(result, nullptr);
+            EXPECT_EQ(ogmrLexiconBuilderImport(lb, nullptr), busy);
+            m = 77;
+            EXPECT_EQ(ogmrLexiconBuilderAddMeasure(lb, {}, &m), busy);
+            EXPECT_EQ(m, OGMR_MEASURE_ID_NONE);
+            EXPECT_EQ(ogmrLexiconBuilderAddMeasure(lb, {}, nullptr), busy);
+            EXPECT_EQ(ogmrLexiconBuilderAddConversion(lb, 0, 0, -1.0, -1.0), busy);
+            c = 88;
+            EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, nullptr, &c), busy);
+            EXPECT_EQ(c, OGMR_CONCEPT_ID_NONE);
+            EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, nullptr, nullptr), busy);
+            EXPECT_EQ(ogmrLexiconBuilderBuild(lb, nullptr), busy);
+            ogmrLexiconBuilderRelease(lb);
+        } else if (active == Pattern) {
+            if (releasing && freed == pb) ++finalProbes[Pattern];
+            OgmrPattern result = reinterpret_cast<OgmrPattern>(this);
+            for (int i = 0; i < 4; ++i) {
+                OgmrNodeId id = 42;
+                EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &node, &id), busy);
+                EXPECT_EQ(id, OGMR_NODE_ID_NONE);
+            }
+            EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &edge), busy);
+            EXPECT_EQ(ogmrPatternBuilderBuild(pb, &result), busy);
+            EXPECT_EQ(result, nullptr);
+            graph = reinterpret_cast<OgmrGraph>(this);
+            EXPECT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), busy);
+            EXPECT_EQ(graph, nullptr);
+            EXPECT_EQ(ogmrPatternBuilderAddNode(pb, nullptr, nullptr), busy);
+            EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, nullptr), busy);
+            EXPECT_EQ(ogmrPatternBuilderBuild(pb, nullptr), busy);
+            EXPECT_EQ(ogmrPatternBuilderBuildGraph(pb, nullptr), busy);
+            ogmrPatternBuilderRelease(pb);
+        } else {
+            if (releasing && freed == cb) ++finalProbes[Composition];
+            OgmrInstanceId id = 42;
+            EXPECT_EQ(ogmrCompositionBuilderAddInstance(cb, pattern, &id), busy);
+            EXPECT_EQ(id, OGMR_INSTANCE_ID_NONE);
+            EXPECT_EQ(ogmrCompositionBuilderAddWire(cb, &wire), busy);
+            graph = reinterpret_cast<OgmrGraph>(this);
+            EXPECT_EQ(ogmrCompositionBuilderBuildGraph(cb, &graph), busy);
+            EXPECT_EQ(graph, nullptr);
+            EXPECT_EQ(ogmrCompositionBuilderAddInstance(cb, nullptr, nullptr), busy);
+            EXPECT_EQ(ogmrCompositionBuilderAddWire(cb, nullptr), busy);
+            EXPECT_EQ(ogmrCompositionBuilderBuildGraph(cb, nullptr), busy);
+            ogmrCompositionBuilderRelease(cb);
+        }
+        OgmrLexiconBuilder independent = nullptr;
+        OgmrLexicon own = nullptr;
+        OgmrMeasureId id = 0;
+        EXPECT_EQ(ogmrLexiconBuilderCreate(ctx, &independent), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrLexiconBuilderAddMeasure(independent, sv("own"), &id), OGMR_STATUS_OK);
+        EXPECT_NE(id, OGMR_MEASURE_ID_NONE);
+        EXPECT_EQ(ogmrLexiconBuilderBuild(independent, &own), OGMR_STATUS_OK);
+        OgmrPatternBuilder otherPattern = nullptr;
+        OgmrPattern built = nullptr;
+        OgmrNodeDesc nd{id, 0, 0.0, 0.0, 0, nullptr};
+        OgmrNodeId nodeId = 0;
+        EXPECT_EQ(ogmrPatternBuilderCreate(own, &otherPattern), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrPatternBuilderAddNode(otherPattern, &nd, &nodeId), OGMR_STATUS_OK);
+        EXPECT_EQ(nodeId, 1u);
+        EXPECT_EQ(ogmrPatternBuilderBuild(otherPattern, &built), OGMR_STATUS_OK);
+        OgmrCompositionBuilder otherComposition = nullptr;
+        OgmrInstanceId instance = 0;
+        EXPECT_EQ(ogmrCompositionBuilderCreate(own, &otherComposition), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrCompositionBuilderAddInstance(otherComposition, built, &instance), OGMR_STATUS_OK);
+        EXPECT_EQ(instance, 1u);
+        EXPECT_EQ(ogmrCompositionBuilderBuildGraph(otherComposition, &graph), OGMR_STATUS_OK);
+        EXPECT_NE(graph, nullptr);
+        ogmrGraphRelease(graph);
+        ogmrCompositionBuilderRelease(otherComposition);
+        ogmrPatternRelease(built);
+        ogmrPatternBuilderRelease(otherPattern);
+        ogmrLexiconRelease(own);
+        ogmrLexiconBuilderRelease(independent);
+        inside = false;
+    }
+
+    static void* OGMR_CALL resize(void* ud, void* p, size_t oldSize, size_t size, size_t align) {
+        auto& self = *static_cast<BuilderHooks*>(ud);
+        self.probe(1);
+        return TrackingAllocator::doRealloc(&self.ta, p, oldSize, size, align);
+    }
+    static void OGMR_CALL freeBlock(void* ud, void* p, size_t size, size_t align) {
+        auto& self = *static_cast<BuilderHooks*>(ud);
+        self.probe(2, p);
+        TrackingAllocator::doDealloc(&self.ta, p, size, align);
+    }
+    static void* OGMR_CALL allocate(void* ud, size_t size, size_t align) {
+        auto& self = *static_cast<BuilderHooks*>(ud);
+        self.probe(0);
+        // CoreVec grows by moving objects. Use a two-stage allocation to
+        // exercise the real reallocate hook inside each builder operation.
+        if (self.active != Idle && !self.inside && size > 1) {
+            void* p = TrackingAllocator::doAlloc(&self.ta, 1, align);
+            if (!p) return nullptr;
+            void* grown = resize(ud, p, 1, size, align);
+            if (!grown) freeBlock(ud, p, 1, align);
+            return grown;
+        }
+        return TrackingAllocator::doAlloc(&self.ta, size, align);
+    }
+};
+
+} // namespace
+
+TEST(CApiTcb, Round9_BuilderAllocatorReentrancy) {
+    BuilderHooks h;
+    OgmrAllocator hooks{&h, h.allocate, h.resize, h.freeBlock};
+    OgmrContextDesc desc{&hooks, 128u, 0.0};
+    ASSERT_EQ(ogmrContextCreate(&desc, &h.ctx), OGMR_STATUS_OK);
+    OgmrLexiconBuilder seed = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(h.ctx, &seed), OGMR_STATUS_OK);
+    OgmrMeasureId m = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(seed, sv("base"), &m), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderBuild(seed, &h.lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(seed);
+
+    ASSERT_EQ(ogmrLexiconBuilderCreate(h.ctx, &h.lb), OGMR_STATUS_OK);
+    h.active = BuilderHooks::Lex;
+    ASSERT_EQ(ogmrLexiconBuilderImport(h.lb, h.lex), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(h.lb, sv("second"), &m), OGMR_STATUS_OK);
+    EXPECT_GT(m, 1u);
+    ASSERT_EQ(ogmrLexiconBuilderAddConversion(h.lb, 1, m, 1.0, 0.0), OGMR_STATUS_OK);
+    OgmrConceptDesc cd{sv("sink"), 1, 0, nullptr};
+    OgmrConceptId sink = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddConcept(h.lb, &cd, &sink), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(h.lb, &lex), OGMR_STATUS_OK);
+    h.active = BuilderHooks::Idle;
+
+    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &h.pb), OGMR_STATUS_OK);
+    h.active = BuilderHooks::Pattern;
+    for (uint32_t i = 1; i <= 2; ++i) {
+        OgmrNodeId id = 0;
+        ASSERT_EQ(ogmrPatternBuilderAddNode(h.pb, &h.node, &id), OGMR_STATUS_OK);
+        EXPECT_EQ(id, i);
+    }
+    ASSERT_EQ(ogmrPatternBuilderAddChannel(h.pb, &h.edge), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrPatternBuilderBuild(h.pb, &h.pattern), OGMR_STATUS_OK);
+    OgmrGraph g = nullptr;
+    ASSERT_EQ(ogmrPatternBuilderBuildGraph(h.pb, &g), OGMR_STATUS_OK);
+    h.active = BuilderHooks::Idle;
+    ogmrGraphRelease(g);
+
+    ASSERT_EQ(ogmrCompositionBuilderCreate(lex, &h.cb), OGMR_STATUS_OK);
+    h.active = BuilderHooks::Composition;
+    for (uint32_t i = 1; i <= 2; ++i) {
+        OgmrInstanceId id = 0;
+        ASSERT_EQ(ogmrCompositionBuilderAddInstance(h.cb, h.pattern, &id), OGMR_STATUS_OK);
+        EXPECT_EQ(id, i);
+    }
+    ASSERT_EQ(ogmrCompositionBuilderAddWire(h.cb, &h.wire), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrCompositionBuilderBuildGraph(h.cb, &g), OGMR_STATUS_OK);
+    h.active = BuilderHooks::Idle;
+    ogmrGraphRelease(g);
+    for (const auto& counts : h.probes) {
+        for (size_t count : counts) EXPECT_GT(count, 0u);
+    }
+
+    h.releasing = true;
+    h.active = BuilderHooks::Composition;
+    ogmrCompositionBuilderRelease(h.cb);
+    h.active = BuilderHooks::Pattern;
+    ogmrPatternBuilderRelease(h.pb);
+    h.active = BuilderHooks::Lex;
+    ogmrLexiconBuilderRelease(h.lb);
+    h.active = BuilderHooks::Idle;
+    for (size_t count : h.finalProbes) EXPECT_EQ(count, 1u);
+    ogmrPatternRelease(h.pattern);
+    ogmrLexiconRelease(lex);
+    ogmrLexiconRelease(h.lex);
+    ogmrContextRelease(h.ctx);
+    EXPECT_TRUE(h.ta.clean());
+}
+
+namespace {
+
+// Blocks stay physically allocated until teardown. Each size/alignment pair
+// has a LIFO stack, so a nested create must see the just-released storage.
+struct RecyclingAllocator {
+    bool reuse = true;
+    std::map<std::pair<size_t, size_t>, std::vector<void*>> freeLists;
+    std::map<void*, AllocRecord> live;
+    size_t outstandingAllocs = 0, outstandingBytes = 0;
+    void* watched = nullptr;
+    size_t releases = 0;
+    std::function<void()> hook;
+
+    ~RecyclingAllocator() {
+        for (auto& [key, blocks] : freeLists)
+            for (void* ptr : blocks) TrackingAllocator::alignedFree(ptr, key.second);
+        for (auto [ptr, block] : live) TrackingAllocator::alignedFree(ptr, block.align);
+    }
+
+    static void* OGMR_CALL allocate(void* ud, size_t size, size_t align) {
+        auto& self = *static_cast<RecyclingAllocator*>(ud);
+        auto& stack = self.freeLists[{size, align}];
+        const bool recycle = self.reuse && !stack.empty();
+        void* p = recycle ? stack.back() : TrackingAllocator::alignedMalloc(size, align);
+        if (!p) return nullptr;
+        if (recycle) stack.pop_back();
+        EXPECT_TRUE(self.live.emplace(p, AllocRecord{size, align}).second);
+        ++self.outstandingAllocs;
+        self.outstandingBytes += size;
+        return p;
+    }
+
+    static void OGMR_CALL deallocate(void* ud, void* p, size_t size, size_t align) {
+        auto& self = *static_cast<RecyclingAllocator*>(ud);
+        auto it = self.live.find(p);
+        ASSERT_NE(it, self.live.end());
+        ASSERT_EQ(it->second.size, size);
+        ASSERT_EQ(it->second.align, align);
+        self.live.erase(it);
+        --self.outstandingAllocs;
+        self.outstandingBytes -= size;
+        self.freeLists[{size, align}].push_back(p);
+        if (p == self.watched && ++self.releases == 1) self.hook();
+    }
+
+    static void* OGMR_CALL resize(void* ud, void* p, size_t oldSize, size_t size, size_t align) {
+        void* next = allocate(ud, size, align);
+        if (next) {
+            std::memcpy(next, p, std::min(oldSize, size));
+            deallocate(ud, p, oldSize, align);
+        }
+        return next;
+    }
+
+    template<class Handle, class Create, class Exercise>
+    void recycle(Create create, Exercise exercise, void (OGMR_CALL *release)(Handle)) {
+        const auto count = outstandingAllocs, bytes = outstandingBytes;
+        Handle a = nullptr;
+        ASSERT_EQ(create(&a), OGMR_STATUS_OK);
+        ASSERT_NE(a, nullptr);
+        releases = 0;
+        watched = a;
+        hook = [&] {
+            Handle b = nullptr;
+            ASSERT_EQ(create(&b), OGMR_STATUS_OK);
+            ASSERT_EQ(static_cast<void*>(b), static_cast<void*>(a));
+            exercise(b);
+            release(b);
+            EXPECT_EQ(releases, 2u);
+            EXPECT_EQ(live.count(b), 0u);
+        };
+        release(a);
+        watched = nullptr;
+        hook = {};
+        EXPECT_EQ(releases, 2u);
+        EXPECT_EQ(outstandingAllocs, count);
+        EXPECT_EQ(outstandingBytes, bytes);
+    }
+};
+
+// Drop the last caller reference on the first allocation. First quarantine
+// all frees, then repeat with immediate reuse inside the free callback.
+struct LastOwnerPool : RecyclingAllocator {
+    explicit LastOwnerPool(bool recycle) { reuse = recycle; }
+    bool dropping = false;
+    bool constructingRun = false;
+    std::function<void()> dropOwner;
+    size_t calls = 0, failAt = SIZE_MAX;
+    void* first = nullptr;
+    void* replacement = nullptr;
+    AllocRecord record{};
+
+    static void* OGMR_CALL request(void* ud, size_t size, size_t align) {
+        auto& self = *static_cast<LastOwnerPool*>(ud);
+        if (!self.watched) return allocate(&self, size, align);
+        const auto index = self.calls++;
+        if (index == 0) {
+            self.dropping = true;
+            self.dropOwner();
+            self.dropping = false;
+            // Force the API to unwind without copying a reclaimed source.
+            if (self.releases || !self.live.count(self.watched)) return nullptr;
+        }
+        if (index == self.failAt) return nullptr;
+        void* p = allocate(&self, size, align);
+        if (index == 0) self.first = p;
+        return p;
+    }
+
+    static void* OGMR_CALL grow(void* ud, void* p, size_t oldSize, size_t size, size_t align) {
+        void* next = request(ud, size, align);
+        if (next) {
+            std::memcpy(next, p, std::min(size, oldSize));
+            deallocate(static_cast<LastOwnerPool*>(ud), p, oldSize, align);
+        }
+        return next;
+    }
+
+    OgmrAllocator vtable() {
+        return {this, request, grow, [](void* ud, void* p, size_t size, size_t align) {
+            deallocate(static_cast<LastOwnerPool*>(ud), p, size, align);
+        }};
+    }
+
+    template<class Handle>
+    void arm(Handle& owner, void (OGMR_CALL *release)(Handle), size_t failure = SIZE_MAX) {
+        watched = owner;
+        record = live.at(watched);
+        failAt = failure;
+        dropOwner = [&owner, release] {
+            Handle last = owner;
+            owner = nullptr;
+            release(last);
+        };
+        hook = [this] {
+            ASSERT_FALSE(dropping) << "Owner reclaimed inside the first allocation";
+            if (constructingRun) {
+                ASSERT_NE(failAt, SIZE_MAX) << "Graph reclaimed before run release";
+                ASSERT_NE(first, nullptr);
+                ASSERT_EQ(live.count(first), 0u) << "Graph reclaimed before run storage";
+            }
+            if (!reuse) return;
+            replacement = allocate(this, record.size, record.align);
+            ASSERT_EQ(replacement, watched);
+            std::memset(replacement, 0xa5, record.size);
+        };
+    }
+
+    void checkReleased() {
+        ASSERT_EQ(releases, 1u);
+        if (!reuse) {
+            ASSERT_EQ(live.count(watched), 0u);
+            watched = nullptr;
+            return;
+        }
+        ASSERT_NE(replacement, nullptr);
+        ASSERT_EQ(replacement, watched);
+        const auto* bytes = static_cast<const unsigned char*>(replacement);
+        ASSERT_TRUE(std::all_of(bytes, bytes + record.size, [](unsigned char c) { return c == 0xa5; }));
+        watched = nullptr;
+        deallocate(this, replacement, record.size, record.align);
+    }
+
+    void checkEmpty() const {
+        EXPECT_TRUE(live.empty());
+        EXPECT_EQ(outstandingAllocs, 0u);
+        EXPECT_EQ(outstandingBytes, 0u);
+    }
+};
+
+} // namespace
+
+TEST(CApiTcb, Round11_RecyclingAllocatorBuilderAndRunReuse) {
+    RecyclingAllocator pool;
+    OgmrAllocator vt{&pool, pool.allocate, pool.resize, pool.deallocate};
+    OgmrContextDesc cd{&vt, 128u, 0.0};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+    OgmrLexiconBuilder lb = nullptr;
+    OgmrMeasureId m = 0;
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("base"), &m), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+
+    OgmrPatternBuilder pb = nullptr;
+    OgmrNodeDesc node{m, 0, 1.0, 0.0, 0, nullptr};
+    OgmrNodeId id = 0;
+    OgmrPattern pattern = nullptr;
+    OgmrGraph graph = nullptr;
+    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &node, &id), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pattern), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
+    ogmrPatternBuilderRelease(pb);
+
+    pool.recycle([&](OgmrLexiconBuilder* b) { return ogmrLexiconBuilderCreate(ctx, b); },
+                 [](OgmrLexiconBuilder b) {
+                     OgmrMeasureId measure = 0;
+                     EXPECT_EQ(ogmrLexiconBuilderAddMeasure(b, sv("fresh"), &measure), OGMR_STATUS_OK);
+                 }, ogmrLexiconBuilderRelease);
+    pool.recycle([&](OgmrPatternBuilder* b) { return ogmrPatternBuilderCreate(lex, b); },
+                 [&](OgmrPatternBuilder b) {
+                     OgmrNodeId added = 0;
+                     EXPECT_EQ(ogmrPatternBuilderAddNode(b, &node, &added), OGMR_STATUS_OK);
+                 }, ogmrPatternBuilderRelease);
+    pool.recycle([&](OgmrCompositionBuilder* b) { return ogmrCompositionBuilderCreate(lex, b); },
+                 [&](OgmrCompositionBuilder b) {
+                     OgmrInstanceId instance = 0;
+                     EXPECT_EQ(ogmrCompositionBuilderAddInstance(b, pattern, &instance), OGMR_STATUS_OK);
+                 }, ogmrCompositionBuilderRelease);
+
+    OgmrAdapter adapter{};
+    adapter.openChannel = [](void*, const OgmrChannelOpen*, OgmrOpenContext) { return 1.0; };
+    adapter.stepChannel = [](void*, const OgmrChannelStep*, OgmrStepContext) { return 0.0; };
+    adapter.closeChannel = [](void*, const OgmrChannelClose*) {};
+    pool.recycle([&](OgmrRun* b) { return ogmrRunCreate(graph, &adapter, nullptr, b); },
+                 [](OgmrRun b) {
+                     EXPECT_EQ(ogmrRunGetState(b), OGMR_RUN_STATE_ACTIVE);
+                     EXPECT_EQ(ogmrRunStep(b, 1.0), OGMR_STATUS_OK);
+                     EXPECT_TRUE(b->isLedgerBalanced(0.0));
+                 }, ogmrRunRelease);
+
+    ogmrGraphRelease(graph);
+    ogmrPatternRelease(pattern);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(pool.live.empty());
+    EXPECT_EQ(pool.outstandingAllocs, 0u);
+    EXPECT_EQ(pool.outstandingBytes, 0u);
+}
+
+static void checkLastOwnerOrder(bool recycle) {
+    SCOPED_TRACE(recycle ? "recycle and poison" : "quarantine");
+    // 13A (T2-R10-H1). A nonempty destination allocates while staging
+    // its own copy, before import has copied any of the source records.
+    {
+        LastOwnerPool pool(recycle);
+        auto vt = pool.vtable();
+        OgmrContextDesc cd{&vt, 128u, 0.0};
+        OgmrContext ctx = nullptr;
+        ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+        OgmrLexiconBuilder src = nullptr, dst = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &src), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &dst), OGMR_STATUS_OK);
+        OgmrMeasureId a = 0, b = 0, local = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(src, sv("source"), &a), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(src, sv("target"), &b), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddConversion(src, a, b, 2.0, 0.25), OGMR_STATUS_OK);
+        OgmrRange range{-3.0, 7.0};
+        OgmrConceptDesc desc{sv("receive"), b, 1u, &range};
+        OgmrConceptId receive = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddConcept(src, &desc, &receive), OGMR_STATUS_OK);
+        OgmrLexicon source = nullptr, imported = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderBuild(src, &source), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(src);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(dst, sv("local"), &local), OGMR_STATUS_OK);
+        pool.arm(source, ogmrLexiconRelease);
+        OgmrStatus status{};
+        ASSERT_NO_FATAL_FAILURE(status = ogmrLexiconBuilderImport(dst, source));
+        ASSERT_EQ(status, OGMR_STATUS_OK);
+        ASSERT_EQ(source, nullptr);
+        ASSERT_NO_FATAL_FAILURE(pool.checkReleased());
+        ASSERT_EQ(ogmrLexiconBuilderBuild(dst, &imported), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(dst);
+        ASSERT_EQ(imported->measures.size(), 3u);
+        EXPECT_EQ(imported->measures[0].id, a);
+        EXPECT_EQ(imported->measures[1].id, b);
+        EXPECT_EQ(imported->measures[2].id, local);
+        EXPECT_EQ(std::string_view(imported->measures[0].name), "source");
+        EXPECT_EQ(std::string_view(imported->measures[1].name), "target");
+        EXPECT_EQ(std::string_view(imported->measures[2].name), "local");
+        ASSERT_EQ(imported->rawConversions.size(), 1u);
+        const auto& edge = imported->rawConversions.front();
+        EXPECT_EQ(edge.fromId, a);
+        EXPECT_EQ(edge.toId, b);
+        EXPECT_EQ(edge.rate, 2.0);
+        EXPECT_EQ(edge.loss, 0.25);
+        const auto* route = imported->getRoute(0, 1);
+        ASSERT_NE(route, nullptr);
+        EXPECT_EQ(route->rateProd, 2.0);
+        EXPECT_EQ(route->retentionProd, 0.75);
+        ASSERT_EQ(imported->concepts.size(), 1u);
+        const auto& c = imported->concepts.front();
+        EXPECT_EQ(c.id, receive);
+        EXPECT_EQ(std::string_view(c.name), "receive");
+        EXPECT_EQ(c.boundMeasure, b);
+        ASSERT_EQ(c.paramRanges.size(), 1u);
+        EXPECT_EQ(c.paramRanges[0].min, range.min);
+        EXPECT_EQ(c.paramRanges[0].max, range.max);
+        ogmrLexiconRelease(imported);
+        ogmrContextRelease(ctx);
+        pool.checkEmpty();
+    }
+
+    // 13B (T2-R10-H2). Count successful construction first, then fail
+    // every member allocation, keeping the run's own allocation successful.
+    size_t sites = 0;
+    for (size_t pass = 0; pass == 0 || pass < sites; ++pass) {
+        SCOPED_TRACE(pass);
+        LastOwnerPool pool(recycle);
+        auto vt = pool.vtable();
+        OgmrContextDesc cd{&vt, 128u, 0.0};
+        OgmrContext ctx = nullptr;
+        OgmrLexiconBuilder lb = nullptr;
+        OgmrMeasureId m = 0;
+        OgmrLexicon lex = nullptr;
+        OgmrPatternBuilder pb = nullptr;
+        OgmrGraph graph = nullptr;
+        ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("base"), &m), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrNodeDesc lif{m, 0, 1.0, 0.0, 0, nullptr};
+        OgmrNodeId id = 0;
+        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &lif, &id), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
+        ogmrPatternBuilderRelease(pb);
+        ogmrLexiconRelease(lex);
+        ogmrLexiconBuilderRelease(lb);
+        ogmrContextRelease(ctx);
+
+        OgmrAdapter adapter{};
+        adapter.openChannel = [](void*, const OgmrChannelOpen*, OgmrOpenContext) { return 1.0; };
+        adapter.stepChannel = [](void*, const OgmrChannelStep*, OgmrStepContext) { return 0.0; };
+        adapter.closeChannel = [](void*, const OgmrChannelClose*) {};
+        // Include the final heap-backed initial locus in the sweep.
+        const char locus[64] = "initial locus";
+        OgmrRunDesc desc{{locus, sizeof(locus)}, 0u, OGMR_STEP_MODE_FIXED};
+        OgmrRun outRun = reinterpret_cast<OgmrRun>(&pool);
+        pool.arm(graph, ogmrGraphRelease, pass ? pass : SIZE_MAX);
+        pool.constructingRun = true;
+        OgmrStatus status{};
+        ASSERT_NO_FATAL_FAILURE(status = ogmrRunCreate(graph, &adapter, &desc, &outRun));
+        pool.constructingRun = false;
+        ASSERT_EQ(graph, nullptr);
+        if (!pass) {
+            ASSERT_EQ(status, OGMR_STATUS_OK);
+            ASSERT_EQ(static_cast<void*>(outRun), pool.first);
+            sites = pool.calls;
+            ASSERT_GT(sites, 1u);
+            ASSERT_EQ(pool.releases, 0u);
+            ASSERT_NO_FATAL_FAILURE(ogmrRunRelease(outRun));
+        } else {
+            ASSERT_EQ(status, OGMR_STATUS_OUT_OF_MEMORY);
+            ASSERT_EQ(outRun, nullptr);
+            ASSERT_EQ(pool.calls, pass + 1);
+        }
+        ASSERT_NO_FATAL_FAILURE(pool.checkReleased());
+        pool.checkEmpty();
+    }
+}
+
+TEST(CApiTcb, Round13_AllRound10LifecycleCounterexamples) {
+    ASSERT_NO_FATAL_FAILURE(checkLastOwnerOrder(false));
+    ASSERT_NO_FATAL_FAILURE(checkLastOwnerOrder(true));
+
+    // 13C (T2-R10-L1). The odd divisor cancels in 3x/3. Losing the
+    // bit below the midpoint would round the public value down to one.
+    using namespace ogmr::detail;
+    TrackingAllocator memory;
+    {
+        auto vt = memory.vtable();
+        AllocState alloc(&vt);
+        ExactScalar x(alloc, 1.0);
+        x.add(0x1p-53);
+        x.add(ExactScalar::fromPow2(-1100, alloc));
+        auto triple = x;
+        triple.add(x);
+        triple.add(x);
+        const auto third = ExactPosRat::div(ExactPosRat::one(alloc), ExactPosRat::fromPositiveDouble(alloc, 3.0));
+        const auto ratio = ExactPosRat::mul(triple.toExactPosRat(alloc), third);
+        ASSERT_EQ(ratio.den.bitLength(), 2u);
+        const auto projected = ExactScalar::fromPipePrefix(ratio);
+        EXPECT_EQ(projected.cmp(x), 0);
+        EXPECT_EQ(projected.toDouble(), 0x1.0000000000001p+0);
+
+        ExactScalar::PipePrefixScratch scratch(alloc);
+        scratch.reserve(triple.wordCount(), third.num.bitLength(), third.den.bitLength());
+        ExactScalar dst(alloc), repeating(alloc);
+        dst.reserveWords(triple.wordCount());
+        repeating.reserveWords(ExactScalar::kFracWords + 1);
+        const ExactScalar one(alloc, 1.0);
+        const auto before = memory.totalAllocOps;
+        memory.failAtCall = before;
+        ExactScalar::mulRatPipePrefixNoAlloc(triple, third, dst, scratch);
+        ExactScalar::mulRatPipePrefixNoAlloc(one, third, repeating, scratch);
+        memory.failAtCall = SIZE_MAX;
+        EXPECT_EQ(memory.totalAllocOps, before);
+        EXPECT_EQ(dst.cmp(x), 0);
+        EXPECT_EQ(dst.toDouble(), 0x1.0000000000001p+0);
+
+        // The binary expansion of 1/3 is 0.010101... .
+        ExactScalar floor(alloc);
+        for (int bit = 2; bit <= ExactScalar::kFracBits + 2; bit += 2)
+            floor.add(ExactScalar::fromPow2(-bit, alloc));
+        EXPECT_EQ(ExactScalar::fromPipePrefix(third).cmp(floor), 0);
+        EXPECT_EQ(repeating.cmp(floor), 0);
+    }
+    EXPECT_TRUE(memory.clean());
+}
+
+namespace {
+
+struct PipePrefixChecks {
+    using BigUint = ogmr::detail::BigUint;
+    using ExactPosRat = ogmr::detail::ExactPosRat;
+    using ExactScalar = ogmr::detail::ExactScalar;
+
+    TrackingAllocator memory;
+    OgmrAllocator vt = memory.vtable();
+    ogmr::detail::AllocState alloc{&vt};
+
+    ~PipePrefixChecks() { EXPECT_TRUE(memory.clean()); }
+
+    ExactPosRat fraction(uint64_t n, uint64_t d, int64_t exp2 = 0) const {
+        return ExactPosRat(BigUint::fromU64(alloc, n), BigUint::fromU64(alloc, d), exp2);
+    }
+
+    void sameBits(const ExactScalar& a, const ExactScalar& b) {
+        EXPECT_EQ(a.cmp(b), 0);
+        // The two algorithms can retain different low zero padding.
+        // Compare every significand limb at its exact exponent.
+        const auto x = a.toExactPosRat(alloc), y = b.toExactPosRat(alloc);
+        EXPECT_EQ(x.exp2, y.exp2);
+        ASSERT_EQ(x.num.limbCount(), y.num.limbCount());
+        for (size_t i = 0; i < x.num.limbCount(); ++i)
+            EXPECT_EQ(x.num.limbAt(i), y.num.limbAt(i)) << i;
+    }
+
+    ExactScalar prepared(const ExactScalar& src, const ExactPosRat& frac) {
+        const auto product = ExactPosRat::mul(src.toExactPosRat(alloc), frac);
+        const auto oracle = ExactScalar::fromPipePrefix(product);
+        ExactScalar dst(alloc);
+        dst.reserveWords(oracle.wordCount());
+        ExactScalar::PipePrefixScratch scratch(alloc);
+        scratch.reserve(src.wordCount(), frac.num.bitLength(), frac.den.bitLength());
+        const auto before = memory.totalAllocOps;
+        const auto frees = memory.deallocCount;
+        ExactScalar::mulRatPipePrefixNoAlloc(src, frac, dst, scratch);
+        EXPECT_EQ(memory.totalAllocOps, before);
+        EXPECT_EQ(memory.deallocCount, frees);
+        sameBits(dst, oracle);
+        return dst;
+    }
+};
+
+} // namespace
+
+TEST(CApiTcb, Round14_AllRound11CoreCounterexamples) {
+    // 14A (T2-R11-L1). Equivalent rational inputs must choose the same
+    // significant bits in both the allocating and prepared paths.
+    using namespace ogmr::detail;
+    PipePrefixChecks check;
+    const auto& alloc = check.alloc;
+
+    // Independent floor of the repeating expansion 0.010101...
+    ExactScalar floor(alloc);
+    for (int bit = 2; bit <= ExactScalar::kFracBits + 2; bit += 2)
+        floor.add(ExactScalar::fromPow2(-bit, alloc));
+    const auto third = check.fraction(1, 3);
+    const auto bump = ExactScalar::fromPow2(-1100, alloc);
+    const auto higher = ExactPosRat::add(third, bump.toExactPosRat(alloc));
+    const auto upper = ExactScalar::fromPipePrefix(higher);
+    const ExactScalar one(alloc, 1.0);
+    const auto upperProduct = check.prepared(one, higher);
+    auto largerSource = one;
+    for (int i = 0; i < 3; ++i) largerSource.add(bump);
+    check.sameBits(check.prepared(largerSource, third), upperProduct);
+    const auto base = ExactScalar::fromPipePrefix(third);
+    const auto baseProduct = check.prepared(one, third);
+    check.sameBits(upper, floor);
+    for (unsigned n : {1u, 3u, 5u, 7u}) {
+        SCOPED_TRACE(n);
+        const auto ratio = check.fraction(n, 3 * n);
+        ASSERT_EQ(ratio.den, BigUint::fromU64(alloc, 3 * n));
+        const auto prefix = ExactScalar::fromPipePrefix(ratio);
+        const auto product = check.prepared(ExactScalar(alloc, n), check.fraction(1, 3 * n));
+        // With identical base and length, matching every significand
+        // limb also fixes all the zero padding of the stored scalar.
+        check.sameBits(prefix, floor);
+        check.sameBits(product, floor);
+        EXPECT_EQ(prefix.baseWord(), base.baseWord());
+        EXPECT_EQ(prefix.wordCount(), base.wordCount());
+        EXPECT_EQ(product.baseWord(), baseProduct.baseWord());
+        EXPECT_EQ(product.wordCount(), baseProduct.wordCount());
+        EXPECT_GE(upper.cmp(prefix), 0);
+        EXPECT_LE(prefix.cmp(upper), 0);
+        EXPECT_GE(upperProduct.cmp(product), 0);
+        EXPECT_LE(product.cmp(upperProduct), 0);
+    }
+
+    // T4-R12-L1. Both periods start at exponent -2. The last bit
+    // of 0.011... is zero at -1090, so also test a period ending in
+    // one there to expose a one-bit rollback in either algorithm.
+    const auto checkPeriod = [&](unsigned n, unsigned d, unsigned factor, std::string_view period) {
+        ExactScalar expected(alloc);
+        for (int bit = 1; bit <= ExactScalar::kFracBits + 2; ++bit) {
+            if (period[(bit - 1) % period.size()] == '1')
+                expected.add(ExactScalar::fromPow2(-bit, alloc));
+        }
+        for (unsigned scale : {1u, factor}) {
+            SCOPED_TRACE(n * scale);
+            const auto ratio = check.fraction(n * scale, d * scale);
+            ASSERT_EQ(ratio.den, BigUint::fromU64(alloc, d * scale));
+            check.sameBits(ExactScalar::fromPipePrefix(ratio), expected);
+            check.sameBits(check.prepared(one, ratio), expected);
+            check.sameBits(check.prepared(ExactScalar(alloc, n * scale), check.fraction(1, d * scale)), expected);
+        }
+    };
+    checkPeriod(3, 7, 5, "011");
+    checkPeriod(5, 11, 3, "0111010001");
+
+    // A full denominator limb can require an extra carry word in
+    // the shifted dividend. Start each operation with fresh scratch.
+    for (unsigned bits : {31u, 32u, 33u, 63u, 64u, 65u}) {
+        SCOPED_TRACE(bits);
+        auto den = BigUint::pow2(alloc, bits);
+        den.subInPlace(BigUint::fromU64(alloc, 1));
+        const ExactPosRat ratio(BigUint::fromU64(alloc, 1), std::move(den), 0);
+        ASSERT_EQ(ratio.den.bitLength(), bits);
+        check.prepared(one, ratio);
+        check.prepared(ExactScalar::fromPow2(-1088, alloc), ratio);
+        ExactScalar wide = one;
+        wide.add(bump);
+        check.prepared(wide, ratio);
+    }
+}
+
+TEST(CApiTcb, Round15_AllRound12CoreCounterexamples) {
+    using namespace ogmr::detail;
+    PipePrefixChecks check;
+    const auto& alloc = check.alloc;
+    const ExactScalar one(alloc, 1.0);
+
+    // 15A (T2-R12-L1). A is on the grid and B lies a third of a unit
+    // above it. Projecting either value must give the same lower endpoint.
+    auto expected = one;
+    expected.add(ExactScalar::fromPow2(-1088, alloc));
+    const auto a = expected.toExactPosRat(alloc);
+    const auto b = ExactPosRat::add(ExactPosRat::one(alloc), check.fraction(4, 3, -1088));
+    ASSERT_LT(ExactPosRat::cmp(a, b), 0);
+    const auto pa = ExactScalar::fromPipePrefix(a);
+    const auto pb = ExactScalar::fromPipePrefix(b);
+    check.sameBits(pa, expected);
+    check.sameBits(pb, expected);
+    EXPECT_LE(pa.cmp(pb), 0);
+
+    auto q = expected;
+    q.add(expected);
+    const auto denominator = q.toExactPosRat(alloc);
+    const auto qa = check.prepared(q, ExactPosRat::div(a, denominator));
+    const auto qb = check.prepared(q, ExactPosRat::div(b, denominator));
+    check.sameBits(qa, expected);
+    check.sameBits(qb, expected);
+    EXPECT_LE(qa.cmp(qb), 0);
+
+    // 15B (T2-R12-L2). Cancel the source's low zero padding before
+    // combining exponents, even at the signed 64-bit lower bound.
+    for (int64_t exp2 : {INT64_MIN, INT64_MIN + 1, INT64_MIN + 1024}) {
+        SCOPED_TRACE(exp2);
+        const auto result = check.prepared(one, check.fraction(1, 1, exp2));
+        const auto normalized = result.toExactPosRat(alloc);
+        EXPECT_EQ(normalized.exp2, exp2);
+        EXPECT_EQ(normalized.num, BigUint::fromU64(alloc, 1));
+    }
+    constexpr int64_t exp2 = INT64_MIN + 2000;
+    const auto third = check.prepared(one, check.fraction(1, 3, exp2));
+    ExactScalar floor(alloc);
+    for (int bit = 2; bit <= ExactScalar::kFracBits + 2; bit += 2)
+        floor.add(ExactScalar::fromPow2(exp2 - bit, alloc));
+    check.sameBits(third, floor);
+}
+
+TEST(CApiTcb, Round16_AllRound13CoreCounterexamples) {
+    using namespace ogmr::detail;
+    PipePrefixChecks check;
+    const auto& alloc = check.alloc;
+    const auto power = [&](int exponent) { return ExactScalar::fromPow2(exponent, alloc); };
+
+    // 16A. Prepare a nonzero destination for each entry point. Keep the
+    // oracle, allocation of extended limbs and GTest outside the counters.
+    const auto product = [&](const ExactScalar& amount, const ExactScalar& weight,
+                             const ExactScalar& expected) {
+        for (bool direct : {true, false}) {
+            SCOPED_TRACE(direct);
+            ExactScalar result(alloc, 7.0);
+            result.reserveWords(amount.wordCount() + weight.wordCount() + 1);
+            const auto calls = check.memory.totalAllocOps;
+            const auto frees = check.memory.deallocCount;
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+            const auto global = g_globalNewViolations;
+            g_forbidGlobalNew = true;
+#endif
+            if (direct) ExactScalar::exactMulNoAlloc(amount, weight, result);
+            else exactMul(amount, weight, result);
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+            g_forbidGlobalNew = false;
+            EXPECT_EQ(g_globalNewViolations, global);
+#endif
+            EXPECT_EQ(check.memory.totalAllocOps, calls);
+            EXPECT_EQ(check.memory.deallocCount, frees);
+            ASSERT_EQ(result.isFinite(), expected.isFinite());
+            if (expected.isFinite()) {
+                check.sameBits(result, expected);
+                if (amount.isFinite() && weight.isFinite()) {
+                    const auto rational = ExactPosRat::mul(amount.toExactPosRat(alloc), weight.toExactPosRat(alloc));
+                    EXPECT_EQ(ExactPosRat::cmp(result.toExactPosRat(alloc), rational), 0);
+                }
+            } else if (std::isnan(expected.toDouble())) {
+                EXPECT_TRUE(std::isnan(result.toDouble()));
+            } else {
+                EXPECT_EQ(result.toDouble(), expected.toDouble());
+            }
+        }
+    };
+
+    ExactScalar merged(alloc, 0.5 - 0x1p-34);
+    merged.add(0x1p-34 - 0x1p-67);
+    auto halfMinus = power(-1);
+    halfMinus.sub(power(-67));
+    check.sameBits(merged, halfMinus);
+    ASSERT_FALSE(merged.fits53Bits());
+    auto below = power(-1022);
+    below.sub(power(-1088));
+    product(power(-1021), merged, below);
+
+    // T4-R14-M1. The second row overlaps the high words of the first.
+    auto amount = power(0);
+    amount.add(power(-32));
+    {
+        auto expected = power(-1);
+        expected.add(power(-33));
+        expected.sub(power(-67));
+        expected.sub(power(-99));
+        ASSERT_GT(expected.cmp(0.5), 0);
+        // Overwriting those words leaves only the low 32 bits of
+        // merged * 2^-32 in addition to the unshifted weight.
+        auto withoutDigit = merged;
+        withoutDigit.add(power(-96));
+        withoutDigit.sub(power(-99));
+        ASSERT_LT(withoutDigit.cmp(0.5), 0);
+        product(amount, merged, expected);
+    }
+
+    auto wide = power(-1);
+    wide.add(power(-500));
+    wide.add(power(-1074));
+    ASSERT_EQ(wide.wordCount(), 34u);
+    ASSERT_FALSE(wide.fits53Bits());
+    amount.add(power(-64));
+    ASSERT_EQ(amount.toExactPosRat(alloc).num.limbCount(), 3u);
+    ExactScalar wideProduct(alloc);
+    for (int shift : {0, -32, -64})
+        for (int bit : {-1, -500, -1074})
+            wideProduct.add(power(bit + shift));
+    product(amount, wide, wideProduct);
+
+    for (int exponent : {-7000, 3000}) {
+        SCOPED_TRACE(exponent);
+        auto expected = power(exponent - 1);
+        expected.add(power(exponent - 500));
+        expected.add(power(exponent - 1074));
+        product(power(exponent), wide, expected);
+    }
+
+    const ExactScalar zero(alloc), one(alloc, 1.0), quarter(alloc, 0.25);
+    const ExactScalar inf(alloc, std::numeric_limits<double>::infinity());
+    const ExactScalar nan(alloc, std::numeric_limits<double>::quiet_NaN());
+    product(power(-1021), quarter, power(-1023));
+    product(wide, one, wide);
+    product(zero, merged, zero);
+    product(merged, zero, zero);
+    product(inf, zero, zero);
+    product(zero, inf, zero);
+    product(inf, merged, inf);
+    product(one, inf, inf);
+    product(nan, wide, nan);
 }

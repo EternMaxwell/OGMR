@@ -6,6 +6,7 @@ import OGMR.Runtime.Graph
 import OGMR.Runtime.Adapter
 import OGMR.Runtime.Engine.Step
 import OGMR.Runtime.Engine.Theorems
+import OGMR.Runtime.Engine.TraceTheorems
 import OGMR.Spec.Attr
 
 /-!
@@ -137,12 +138,13 @@ def magicAdapter (inB sensorB : Bandwidth Rat) (downB : Bandwidth Rat := sensorB
 
 def runDiscrete (sensorB : Bandwidth Rat) :=
   let adp := magicAdapter .infinite sensorB sensorB true
-  let vr0 := createRun clex graph ({} : MagicWorld) "caster"
+  let vr0 := createRun clex graph ({} : MagicWorld) "caster" 0 1
   stepRun clex graph adp {} vr0 1
 
 /-- **Topology & Mechanics**: A three-measure magic lexicon (`mana`, `fire`, `ice`) with indirect
-conversion `fire → mana → ice` (via APSP) feeds a `mana` entry into a world sensor node whose
-`FLOW`, `MATCH`, and `REST` exits drive shock, fire-heat, and ice-nova downstream actions.
+conversion `fire → mana → ice` (via APSP) feeds a `mana` entry into a world sensor node: the
+sensor's `MATCH` exit drives `shock`, the sensor's `REST` exit drives `heat`, and `heat`'s
+downstream `REST` exit drives `nova`.
 
 **Illustrative Outcomes**:
 - Discrete execution at $B = +\infty$ produces **identically equal** world effects (`shock = 56`,
@@ -178,7 +180,7 @@ theorem ex1_inf_equals_bigB_and_exact :
 
 def runContinuous :=
   let adp := magicAdapter (.finite 10) .infinite .infinite false
-  let vr0 := createRun clex graph ({} : MagicWorld) "caster"
+  let vr0 := createRun clex graph ({} : MagicWorld) "caster" 0 1
   runSteps clex graph adp {} vr0 [(id, [], (1 : Rat) / 2), (id, [], (1 : Rat) / 2)]
 
 theorem ex1_continuous_2a1_verified :
@@ -194,7 +196,7 @@ theorem ex1_continuous_2a1_verified :
 
 def runThrottled (sched : List ((MagicWorld → MagicWorld) × List ChannelHandle × Rat)) :=
   let adp := magicAdapter (.finite 10) (.finite 4) .infinite false
-  let vr0 := createRun clex graph ({} : MagicWorld) "caster"
+  let vr0 := createRun clex graph ({} : MagicWorld) "caster" 0 1
   runSteps clex graph adp {} vr0 sched
 
 def runThrottled_1x1   := runThrottled [(id, [], 1)]
@@ -401,7 +403,7 @@ def initLoc : BallLocus := { pos := 0, dist := 0, tag := .flight }
 
 def run2A :=
   let adp := physicsAdapter .bare2A
-  let vr0 := createRun clex graph2A ({} : PhysicsWorld) initLoc
+  let vr0 := createRun clex graph2A ({} : PhysicsWorld) initLoc 0 1
   runSteps clex graph2A adp {} vr0 [(id, [], 0), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2)]
 
 theorem ex2a_bare_fireball_verified :
@@ -417,7 +419,7 @@ theorem ex2a_bare_fireball_verified :
 
 def run2B_pierce :=
   let adp := physicsAdapter .pierce2B
-  let vr0 := createRun clex graph2B_pierce ({} : PhysicsWorld) initLoc
+  let vr0 := createRun clex graph2B_pierce ({} : PhysicsWorld) initLoc 0 1
   runSteps clex graph2B_pierce adp {} vr0 [(id, [], 0), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2)]
 
 /-- **Topology & Mechanics**: A ballistic fireball projectile is modeled by a finite-bandwidth
@@ -447,7 +449,7 @@ theorem ex2b_piercing_verified :
 
 def run2C_selfLoop :=
   let adp := physicsAdapter .pierce2B
-  let vr0 := createRun clex graph2C_selfLoopPierce ({} : PhysicsWorld) initLoc
+  let vr0 := createRun clex graph2C_selfLoopPierce ({} : PhysicsWorld) initLoc 0 1
   runSteps clex graph2C_selfLoopPierce adp {} vr0 [(id, [], 0), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2)]
 
 theorem ex2c_selfloop_piercing_verified :
@@ -464,7 +466,7 @@ theorem ex2c_selfloop_piercing_verified :
 def run2B_maxRange :=
   let g := graph2B 0 0
   let adp := physicsAdapter .maxRange2B
-  let vr0 := createRun clex g ({} : PhysicsWorld) initLoc
+  let vr0 := createRun clex g ({} : PhysicsWorld) initLoc 0 1
   runSteps clex g adp {} vr0 [(id, [], 0), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2)]
 
 theorem ex2b_maxrange_verified :
@@ -480,7 +482,7 @@ theorem ex2b_maxrange_verified :
 def run2B_partial_mid :=
   let g := graph2B 50 ((1 : Rat) / 2)
   let adp := physicsAdapter .partialThresh2B
-  let vr0 := createRun clex g ({} : PhysicsWorld) initLoc
+  let vr0 := createRun clex g ({} : PhysicsWorld) initLoc 0 1
   runSteps clex g adp {} vr0 [(id, [], 0), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2), (id, [], (1:Rat)/2)]
 
 def run2B_partial_end :=
@@ -611,7 +613,7 @@ def economyAdapter : Adapter 1 2 EconomyWorld EscrowLocus where
     ({ w with mergeCalls := w.mergeCalls + 1 }, { shares := combined })
 
 def runFunded :=
-  let vr0 := createRun clex graph ({ pendingSeats := [(locA, 60, true), (locB, 40, true)] } : EconomyWorld) emptyLoc
+  let vr0 := createRun clex graph ({ pendingSeats := [(locA, 60, true), (locB, 40, true)] } : EconomyWorld) emptyLoc 0 1
   runSteps clex graph economyAdapter {} vr0 [(id, [], 0), (id, [], 1)]
 
 def runDeal :=
@@ -625,7 +627,7 @@ def runCancel :=
   runSteps clex graph economyAdapter {} vr1 [(fun w => { w with escrowAction := some .cancel }, wakes, 0)]
 
 def runCrowdfundFail :=
-  let vr0 := createRun clex graph ({ pendingSeats := [(locA, 60, true), (locB, 0, true)] } : EconomyWorld) emptyLoc
+  let vr0 := createRun clex graph ({ pendingSeats := [(locA, 60, true), (locB, 0, true)] } : EconomyWorld) emptyLoc 0 1
   runSteps clex graph economyAdapter {} vr0 [(id, [], 0)]
 
 /-- **Topology & Mechanics**: Two independent depositor `IN` entries merge into a shared thresholded
@@ -708,9 +710,9 @@ def laserAdapter (inB : Bandwidth Rat := .finite 15) : Adapter 1 1 LaserWorld St
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => "beam")
 
 def runEx4_t4 :=
-  let vr0 := createRun clex graph ({} : LaserWorld) "caster"
+  let vr0 := createRun clex graph ({} : LaserWorld) "caster" 0 1
   runSteps clex graph (laserAdapter (.finite 15)) {} vr0
-    [(id, [], 1), (id, [], 1), (id, [], 1), (fun w => { w with silenced := true }, [mkCh 1 1], 1)]
+    [(id, [], 1), (id, [], 1), (id, [], 1), (fun w => { w with silenced := true }, [mkCh 0 1 1], 1)]
 
 def runEx4_t7 :=
   runSteps clex graph (laserAdapter (.finite 15)) {} runEx4_t4 [(id, [], 1), (id, [], 1), (id, [], 1)]
@@ -751,7 +753,7 @@ def losslessLaserGraph : FlowGraph 1 1 2 where
   ]
 
 def runEx4_boundaryDrainRefill :=
-  let vr0 := createRun clex losslessLaserGraph ({} : LaserWorld) "caster"
+  let vr0 := createRun clex losslessLaserGraph ({} : LaserWorld) "caster" 0 1
   runSteps clex losslessLaserGraph (laserAdapter (.finite 10)) {} vr0 (List.replicate 7 (id, [], 1))
 
 theorem bug5_intbuf_boundary_empty_refill_zero_thrash :
@@ -763,12 +765,12 @@ theorem bug5_intbuf_boundary_empty_refill_zero_thrash :
   decide +kernel
 
 def runEx4_fixed_t3 :=
-  let vr0 := createRun clex graph ({} : LaserWorld) "caster"
+  let vr0 := createRun clex graph ({} : LaserWorld) "caster" 0 1
   runSteps clex graph (laserAdapter (.finite 15)) { stepMode := .fixed } vr0
     [(id, [], 1), (id, [], 1), (id, [], 1)]
 
 def runEx4_substep_t3 :=
-  let vr0 := createRun clex graph ({} : LaserWorld) "caster"
+  let vr0 := createRun clex graph ({} : LaserWorld) "caster" 0 1
   runSteps clex graph (laserAdapter (.finite 15)) { stepMode := .exactSubstep } vr0
     [(id, [], 1), (id, [], 1), (id, [], 1)]
 
@@ -834,7 +836,7 @@ def echoAdapter : Adapter 1 1 EchoWorld String where
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => "echo")
 
 def runEx5 :=
-  let vr0 := createRun clex graph ({} : EchoWorld) "echo"
+  let vr0 := createRun clex graph ({} : EchoWorld) "echo" 0 1
   let sched : List ((EchoWorld → EchoWorld) × List ChannelHandle × Rat) :=
     [(id, [], 0)] ++ List.replicate 10 (id, [], (1:Rat)/2)
   runSteps clex graph echoAdapter {} vr0 sched
@@ -932,7 +934,7 @@ def shieldAdapter : Adapter 1 2 ShieldWorld String where
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => "P1")
 
 def runEx6_t2 :=
-  let vr0 := createRun clex graph ({} : ShieldWorld) "P1"
+  let vr0 := createRun clex graph ({} : ShieldWorld) "P1" 0 1
   runSteps clex graph shieldAdapter {} vr0 [(id, [], 0), (id, [], 1), (id, [], 1)]
 
 def runEx6_naturalExpiry :=
@@ -1088,12 +1090,12 @@ def ritualAdapter (supplyLife : Bool) : Adapter 3 1 RitualWorld (List String) wh
 
 def runSingleSourceSpam :=
   let adp := ritualAdapter false
-  let vr0 := createRun clex graph ({} : RitualWorld) []
+  let vr0 := createRun clex graph ({} : RitualWorld) [] 0 1
   runSteps clex graph adp {} vr0 (List.replicate 15 (id, [], 1))
 
 def runDualCoincidence :=
   let adp := ritualAdapter true
-  let vr0 := createRun clex graph ({} : RitualWorld) []
+  let vr0 := createRun clex graph ({} : RitualWorld) [] 0 1
   runSteps clex graph adp {} vr0 (List.replicate 5 (id, [], 1))
 
 theorem ex7_coincidence_join_verified :
@@ -1150,12 +1152,12 @@ def staggerRitualAdapter : Adapter 3 1 StaggerRitualWorld (List String) where
     (w, dedup)
 
 def runStaggerWithinWindow :=
-  let vr0 := createRun clex graph ({} : StaggerRitualWorld) []
+  let vr0 := createRun clex graph ({} : StaggerRitualWorld) [] 0 1
   runSteps clex graph staggerRitualAdapter {} vr0
     [(id, [], (1 : Rat) / 2), (fun w => { w with fireLife := true }, [], (1 : Rat) / 5)]
 
 def runStaggerOutsideWindow :=
-  let vr0 := createRun clex graph ({} : StaggerRitualWorld) []
+  let vr0 := createRun clex graph ({} : StaggerRitualWorld) [] 0 1
   runSteps clex graph staggerRitualAdapter {} vr0
     [(id, [], 5), (fun w => { w with fireLife := true }, [], 1)]
 
@@ -1208,14 +1210,14 @@ def rogueStepAdapter : Adapter 3 4 Nat String where
   mergeLoci := fun n _ => (n, "rogue")
 
 theorem rogue_neg_bandwidth_clamped_and_conserves :
-    let vr0 := createRun Ex1.clex Ex1.graph () "rogue"
+    let vr0 := createRun Ex1.clex Ex1.graph () "rogue" 0 1
     let vr1 := runSteps Ex1.clex Ex1.graph rogueNegBandwidthAdapter {} vr0 [(id, [], 1), (id, [], 1)]
     (vr1.run.ledger Ex1.mMana).inflow = 0 ∧
     RunInv (lowerGraph Ex1.clex Ex1.graph) vr1.run :=
   ⟨by decide +kernel, engine_runSteps_preserves_inv Ex1.clex Ex1.graph rogueNegBandwidthAdapter {} _ _⟩
 
 def runRogueStep :=
-  let vr0 := createRun Ex1.clex Ex1.graph (0 : Nat) "rogue"
+  let vr0 := createRun Ex1.clex Ex1.graph (0 : Nat) "rogue" 0 1
   runSteps Ex1.clex Ex1.graph rogueStepAdapter {} vr0 [(id, [], 1), (id, [], 1)]
 
 theorem rogue_step_executes_clamps_and_conserves :
@@ -1311,7 +1313,7 @@ def pulse100Adapter : Adapter 1 1 Rat String where
   mergeLoci := fun w _ => (w, "c")
 
 theorem contractive_zero_cycle_terminates_in_one_step :
-    let vr0 := createRun clex1 contractiveZeroCycle (0 : Rat) "c"
+    let vr0 := createRun clex1 contractiveZeroCycle (0 : Rat) "c" 0 1
     let vr1 := stepRun clex1 contractiveZeroCycle pulse100Adapter {} vr0 0
     vr1.run.status = .finished ∧
     vr1.world = 100 ∧
@@ -1363,7 +1365,7 @@ def pipeAdapter : Adapter 1 1 PipeWorld (List String) where
     ({ w with mergeCalls := w.mergeCalls + 1 }, dedup)
 
 def runPipeMerge :=
-  let vr0 := createRun clex1 pipeMergeGraph ({} : PipeWorld) []
+  let vr0 := createRun clex1 pipeMergeGraph ({} : PipeWorld) [] 0 1
   runSteps clex1 pipeMergeGraph pipeAdapter {} vr0
     [(id, [], 0), (id, [], 1), (id, [], 1), (id, [], 1), (id, [], 1)]
 
@@ -1402,7 +1404,7 @@ def lifFuelAdapter : Adapter 1 1 PipeWorld String where
 
 theorem bug2_ready_lif_fuel_truncation_resumes_losslessly :
     let cfg : RunConfig := { maxActivationsPerStep := 9 }
-    let vr0 := createRun clex1 lifFuelGraph ({} : PipeWorld) "f"
+    let vr0 := createRun clex1 lifFuelGraph ({} : PipeWorld) "f" 0 1
     let vr1 := stepRun clex1 lifFuelGraph lifFuelAdapter cfg vr0 1
     let vrDone := runSteps clex1 lifFuelGraph lifFuelAdapter cfg vr1 (List.replicate 8 (id, [], 1))
     validateGraph clex1 lifFuelGraph = true ∧
@@ -1444,11 +1446,11 @@ def wakeInfInAdapter : Adapter 1 1 PipeWorld (List String) where
   mergeLoci := fun w _ => (w, [])
 
 def runWakeInfIn1 :=
-  let vr0 := createRun clex1 wakeInfInGraph ({} : PipeWorld) ["init"]
+  let vr0 := createRun clex1 wakeInfInGraph ({} : PipeWorld) ["init"] 0 1
   stepRun clex1 wakeInfInGraph wakeInfInAdapter {} vr0 0
 
 def runWakeInfIn2 :=
-  runSteps clex1 wakeInfInGraph wakeInfInAdapter {} runWakeInfIn1 [(id, [mkCh 1 1], 1)]
+  runSteps clex1 wakeInfInGraph wakeInfInAdapter {} runWakeInfIn1 [(id, [mkCh 0 1 1], 1)]
 
 theorem bug3_wake_infinite_in_no_double_step_or_decay :
     runWakeInfIn1.world.inSteps = 1 ∧
@@ -1506,7 +1508,7 @@ def intBufFiniteOutAdapter : Adapter 1 1 PipeWorld String where
   mergeLoci := fun w _ => (w, "s")
 
 def runBug6 (sched : List ((PipeWorld → PipeWorld) × List ChannelHandle × Rat)) :=
-  let vr0 := createRun clex1 intBufToFiniteOutGraph ({} : PipeWorld) "s"
+  let vr0 := createRun clex1 intBufToFiniteOutGraph ({} : PipeWorld) "s" 0 1
   runSteps clex1 intBufToFiniteOutGraph intBufFiniteOutAdapter {} vr0 sched
 
 theorem bug6_intbuf_to_finite_out_substep_invariant :
@@ -1609,7 +1611,7 @@ def contPipeAdapter : Adapter 1 1 PipeWorld (List String) where
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => [])
 
 def runIntBufCont (sched : List ((PipeWorld → PipeWorld) × List ChannelHandle × Rat)) :=
-  let vr0 := createRun clex1 intBufContGraph ({} : PipeWorld) ["in"]
+  let vr0 := createRun clex1 intBufContGraph ({} : PipeWorld) ["in"] 0 1
   runSteps clex1 intBufContGraph contPipeAdapter {} vr0 sched
 
 theorem intbuf_stage2_zero_lag_substep_invariant :
@@ -1673,7 +1675,7 @@ def timingAdapter : Adapter 1 2 TimingWorld String where
   mergeLoci := fun w _ => (w, "p")
 
 def runEarlyDeplete :=
-  let vr0 := createRun clex2 earlyDepleteGraph ({} : TimingWorld) "p"
+  let vr0 := createRun clex2 earlyDepleteGraph ({} : TimingWorld) "p" 0 1
   stepRun clex2 earlyDepleteGraph timingAdapter {} vr0 ((1:Rat)/2)
 
 theorem early_depletion_exact_dtActual_and_bug7_remDt_verified :
@@ -1686,7 +1688,7 @@ theorem early_depletion_exact_dtActual_and_bug7_remDt_verified :
     runEarlyDeplete.world.out2Abs = (1 : Rat) / 2 := by
   decide +kernel
 
-/-- Monotone L-stable Padé `[0/3]` + `quantumEpsilon` Conservation Flush Finite Termination! -/
+/-- Positive-real monotone Padé `[0/3]` + `quantumEpsilon` Conservation Flush Finite Termination! -/
 def decayTermGraph : FlowGraph 1 1 2 where
   nodes := fun i => match i.val with
     | 0 => { measure := mA, threshold := 10, leak := 2, conceptId := none }
@@ -1711,7 +1713,7 @@ def decayAdapter : Adapter 1 1 DecayWorld String where
   mergeLoci := fun w _ => (w, "p")
 
 def runDecayTerm :=
-  let vr0 := createRun clex1 decayTermGraph ({} : DecayWorld) "p"
+  let vr0 := createRun clex1 decayTermGraph ({} : DecayWorld) "p" 0 1
   runSteps clex1 decayTermGraph decayAdapter { quantumEpsilon := (1 : Rat) / 1000000 } vr0 [(id, [], 0), (id, [], 100)]
 
 theorem pade03_quantumEpsilon_finite_termination_verified :
@@ -1809,16 +1811,16 @@ def e1Adapter (inB : Bandwidth Rat) (supplyAmt : Rat) (closeIn : Bool) : Adapter
   onDiagnostic := fun w d => { w with diags := w.diags ++ [d.code] }
 
 def runE1RouterCycleCont :=
-  let vr0 := createRun clex1 routerCycleGraph ({} : E1World) "e1"
+  let vr0 := createRun clex1 routerCycleGraph ({} : E1World) "e1" 0 1
   stepRun clex1 routerCycleGraph (e1Adapter (.finite 10) 10 false) {} vr0 1
 
 def runE1WorldOutFlowCycle :=
-  let vr0 := createRun clex1 worldOutFlowCycleGraph ({} : E1World) "e1"
+  let vr0 := createRun clex1 worldOutFlowCycleGraph ({} : E1World) "e1" 0 1
   stepRun clex1 worldOutFlowCycleGraph (e1Adapter .infinite 10 true) {} vr0 1
 
 def runE1DagTinySlice :=
   let tiny : Rat := (1 : Rat) / 10000000 -- strictly `< quantumEpsilon = 1 / 1000000`!
-  let vr0 := createRun clex1 acyclicDag3HopGraph ({} : E1World) "e1"
+  let vr0 := createRun clex1 acyclicDag3HopGraph ({} : E1World) "e1" 0 1
   stepRun clex1 acyclicDag3HopGraph (e1Adapter .infinite tiny true) { quantumEpsilon := (1 : Rat) / 1000000 } vr0 1
 
 theorem e1_contractive_zero_latency_cycle_stream_and_dag_tiny_slice_verified :
@@ -1889,15 +1891,15 @@ def e2PipeAdapter : Adapter 1 1 E2World String where
   mergeLoci := fun w xs => ({ w with mergeCalls := w.mergeCalls + 1 }, maxWeightLocus "p" xs)
 
 def runDiamondInf :=
-  let vr0 := createRun clex2 diamondOutGraph ({} : E2World) "d"
+  let vr0 := createRun clex2 diamondOutGraph ({} : E2World) "d" 0 1
   stepRun clex2 diamondOutGraph (e2Adapter .infinite) {} vr0 1
 
 def runDiamondBig :=
-  let vr0 := createRun clex2 diamondOutGraph ({} : E2World) "d"
+  let vr0 := createRun clex2 diamondOutGraph ({} : E2World) "d" 0 1
   stepRun clex2 diamondOutGraph (e2Adapter (.finite 1000000)) {} vr0 1
 
 def runPipe2Stage (dts : List Rat) :=
-  let vr0 := createRun clex1 twoStagePipeGraph ({} : E2World) "p"
+  let vr0 := createRun clex1 twoStagePipeGraph ({} : E2World) "p" 0 1
   runSteps clex1 twoStagePipeGraph e2PipeAdapter {} vr0 (dts.map (fun dt => (id, [], dt)))
 
 theorem e2_diamond_inf_outch_and_2stage_intbuf_substep_invariance_verified :
@@ -1931,7 +1933,7 @@ def trickleAdapter (closeNow : Bool) : Adapter 1 1 E1World String where
   mergeLoci := fun w _ => (w, "t")
 
 def runTrickleOpen :=
-  let vr0 := createRun clex1 trickleLifGraph ({} : E1World) "t"
+  let vr0 := createRun clex1 trickleLifGraph ({} : E1World) "t" 0 1
   stepRun clex1 trickleLifGraph (trickleAdapter false) {} vr0 1
 
 def runTrickleThenClose :=
@@ -1973,7 +1975,7 @@ def drainContAdapter : Adapter 1 2 DrainContWorld String where
   mergeLoci := fun w _ => (w, "dc")
 
 def runDrainCont :=
-  let vr0 := createRun clex2 drainContOutGraph ({} : DrainContWorld) "dc"
+  let vr0 := createRun clex2 drainContOutGraph ({} : DrainContWorld) "dc" 0 1
   runSteps clex2 drainContOutGraph drainContAdapter {} vr0 [(id, [], (1 : Rat) / 2), (id, [], 1)]
 
 /-- Rogue diagnostic trigger adapter exercising all 5 `OgmrDiagnosticCode`s (`1..5` in `ogmr.h`:
@@ -1995,9 +1997,9 @@ def diagTriggerAdapter : Adapter 1 1 (List DiagnosticCode) String where
   onDiagnostic := fun ds d => ds ++ [d.code]
 
 def runAll5Diags : List DiagnosticCode :=
-  let vr0 := createRun clex1 acyclicDag3HopGraph ([] : List DiagnosticCode) "dg"
+  let vr0 := createRun clex1 acyclicDag3HopGraph ([] : List DiagnosticCode) "dg" 0 1
   let vr1 := runSteps clex1 acyclicDag3HopGraph diagTriggerAdapter { maxActivationsPerStep := 1 } vr0 [(id, [], 1)] -- `.suppliedClamped`, `.activationLimitHit`!
-  let vr2 := runSteps clex1 acyclicDag3HopGraph diagTriggerAdapter { maxActivationsPerStep := 10 } vr1 [(id, [], 1), (id, [mkCh 1 2], 1)] -- `.bandwidthClamped`, `.consumedClamped`, `.matchGainClamped`!
+  let vr2 := runSteps clex1 acyclicDag3HopGraph diagTriggerAdapter { maxActivationsPerStep := 10 } vr1 [(id, [], 1), (id, [mkCh 0 1 2], 1)] -- `.bandwidthClamped`, `.consumedClamped`, `.matchGainClamped`!
   vr2.world
 
 theorem e3_e4_e5_e6_trickle_draining_remdt_diagnostics_and_sourcetag_verified :
@@ -2007,7 +2009,7 @@ theorem e3_e4_e5_e6_trickle_draining_remdt_diagnostics_and_sourcetag_verified :
     runTrickleThenClose.held m0 = 0 ∧
     runDrainCont.run.status = .finished ∧
     runDrainCont.world.out1Dts = [(1 : Rat) / 2, (3 : Rat) / 4] ∧
-    runDrainCont.world.out2Dts = [(1 : Rat) / 2, (1 : Rat) / 4] ∧
+    runDrainCont.world.out2Dts = [(1 : Rat) / 2, (3 : Rat) / 4] ∧
     maxWeightLocus "fallback" [("low", (2 : Rat)), ("high", 7), ("tie", 7)] = "high" ∧
     runAll5Diags = [.suppliedClamped, .activationLimitHit, .bandwidthClamped, .consumedClamped, .matchGainClamped] := by
   decide +kernel
@@ -2037,21 +2039,21 @@ theorem spec2_apsp_measure_id_tiebreak_and_spec3_terminal_invalid_state_verified
     ((compileApsp apspTieEdgesAB ⟨0, by omega⟩ ⟨3, by omega⟩).map routeVertKey) = some [1, 3] ∧
     ((compileApsp apspTieEdgesBA ⟨0, by omega⟩ ⟨3, by omega⟩).map routeVertKey) = some [1, 3] ∧
     -- Active Run checks (A1: `OgmrChannel` opaque handle!):
-    (let vrAct := createRun clex2 drainContOutGraph ({} : DrainContWorld) "dc"
+    (let vrAct := createRun clex2 drainContOutGraph ({} : DrainContWorld) "dc" 0 1
      apiErrOf (stepRunApi clex2 drainContOutGraph drainContAdapter {} vrAct (-1)) = some .invalidArgument ∧
      apiErrOf (wakeChannelApi clex2 drainContOutGraph vrAct none) = some .invalidArgument ∧
-     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrAct (some (mkCh 1 999))) = some .invalidState) ∧
+     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrAct (some (mkCh 0 1 999))) = some .invalidState) ∧
     -- FINISHED Run checks (SPEC-3: Step, Cancel, Wake ALL fail with `OGMR_STATUS_INVALID_STATE`!):
     apiErrOf (stepRunApi clex2 drainContOutGraph drainContAdapter {} runDrainCont 1) = some .invalidState ∧
     apiErrOf (stepRunApi clex2 drainContOutGraph drainContAdapter {} runDrainCont 0) = some .invalidState ∧
     apiErrOf (cancelRunApi clex2 drainContOutGraph drainContAdapter runDrainCont) = some .invalidState ∧
-    apiErrOf (wakeChannelApi clex2 drainContOutGraph runDrainCont (some (mkCh 1 1))) = some .invalidState ∧
+    apiErrOf (wakeChannelApi clex2 drainContOutGraph runDrainCont (some (mkCh 0 1 1))) = some .invalidState ∧
     -- CANCELLED Run checks (SPEC-3: Step, Cancel, Wake ALL fail with `OGMR_STATUS_INVALID_STATE`!):
-    (let vrCan := cancelRun clex2 drainContOutGraph drainContAdapter (createRun clex2 drainContOutGraph ({} : DrainContWorld) "dc")
+    (let vrCan := cancelRun clex2 drainContOutGraph drainContAdapter (createRun clex2 drainContOutGraph ({} : DrainContWorld) "dc" 0 1)
      vrCan.run.status = .cancelled ∧
      apiErrOf (stepRunApi clex2 drainContOutGraph drainContAdapter {} vrCan 1) = some .invalidState ∧
      apiErrOf (cancelRunApi clex2 drainContOutGraph drainContAdapter vrCan) = some .invalidState ∧
-     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrCan (some (mkCh 1 1))) = some .invalidState) := by
+     apiErrOf (wakeChannelApi clex2 drainContOutGraph vrCan (some (mkCh 0 1 1))) = some .invalidState) := by
   decide +kernel
 
 /-! ### 6. Stage-2 `IntBuf → .lif` `EXACT_SUBSTEP` Equivalence, Multi-Match `OUT(NONE)` Slot Isolation & Stateless `Step/Close` Params -/
@@ -2114,12 +2116,12 @@ def substepSlotAdapter (directIn15 : Bool) : Adapter 1 1 SubstepSlotWorld String
   mergeLoci := fun w _ => (w, "sub")
 
 def runSubstepDirect :=
-  let vr0 := createRun clexParam directSubstepGraph ({} : SubstepSlotWorld) "sub" 77
+  let vr0 := createRun clexParam directSubstepGraph ({} : SubstepSlotWorld) "sub" 77 1
   runSteps clexParam directSubstepGraph (substepSlotAdapter true) { stepMode := .exactSubstep } vr0
     [(id, [], 1), (id, [], 1), (id, [], 1)]
 
 def runSubstepPiped :=
-  let vr0 := createRun clexParam pipedSubstepGraph ({} : SubstepSlotWorld) "sub" 77
+  let vr0 := createRun clexParam pipedSubstepGraph ({} : SubstepSlotWorld) "sub" 77 1
   runSteps clexParam pipedSubstepGraph (substepSlotAdapter false) { stepMode := .exactSubstep } vr0
     [(id, [], 1), (id, [], 1), (id, [], 1)]
 
@@ -2149,7 +2151,7 @@ def multiMatchAdapter : Adapter 1 1 SubstepSlotWorld String where
   mergeLoci := fun w _ => (w, "beam")
 
 def runMultiMatchSlot :=
-  let vr0 := createRun clexParam multiMatchUnwiredGraph ({} : SubstepSlotWorld) "beam" 77
+  let vr0 := createRun clexParam multiMatchUnwiredGraph ({} : SubstepSlotWorld) "beam" 77 1
   stepRun clexParam multiMatchUnwiredGraph multiMatchAdapter {} vr0 1
 
 theorem audit_stage2_substep_unhandled_slot_and_step_params_verified :
@@ -2220,7 +2222,7 @@ def wiredMatchAdapter : Adapter 1 2 WiredMatchWorld String where
   mergeLoci := fun w xs => (w, maxWeightLocus "m" xs)
 
 def runWiredMultiMatch :=
-  let vr0 := createRun clex2 wiredMultiMatchGraph ({} : WiredMatchWorld) "beam"
+  let vr0 := createRun clex2 wiredMultiMatchGraph ({} : WiredMatchWorld) "beam" 0 1
   stepRun clex2 wiredMultiMatchGraph wiredMatchAdapter {} vr0 1
 
 /-- M1-a Regression: 3-branch fan-in `(C, 3), (B, 4), (A, 6)` with an intermediate `.router`
@@ -2271,7 +2273,7 @@ def fanIn3Adapter : Adapter 1 1 FanIn3World String where
   mergeLoci := fun w xs => ({ w with mergeCalls := w.mergeCalls + 1 }, maxWeightLocus "none" xs)
 
 def runFanIn3 :=
-  let vr0 := createRun clex1 fanIn3Graph ({} : FanIn3World) "init"
+  let vr0 := createRun clex1 fanIn3Graph ({} : FanIn3World) "init" 0 1
   stepRun clex1 fanIn3Graph fanIn3Adapter {} vr0 1
 
 /-- M1-c & M1-e Regression: transitive stateless `.router` `topologyBandwidth` & 1-node vs 2-node `.lif → .worldOut` `topoB`! -/
@@ -2355,15 +2357,15 @@ def substepCheckAdapter : Adapter 1 1 SubstepCheckWorld String where
   mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
 
 def runSingleEdgeSubstep :=
-  let vr0 := createRun clex1 singleEdgeSubstepGraph ({} : SubstepCheckWorld) "p"
+  let vr0 := createRun clex1 singleEdgeSubstepGraph ({} : SubstepCheckWorld) "p" 0 1
   stepRun clex1 singleEdgeSubstepGraph substepCheckAdapter { stepMode := .exactSubstep } vr0 1
 
 def runParallelEdgeSubstep :=
-  let vr0 := createRun clex1 parallelEdgeSubstepGraph ({} : SubstepCheckWorld) "p"
+  let vr0 := createRun clex1 parallelEdgeSubstepGraph ({} : SubstepCheckWorld) "p" 0 1
   stepRun clex1 parallelEdgeSubstepGraph substepCheckAdapter { stepMode := .exactSubstep } vr0 1
 
 def runB7SingleStepLeakTick2 :=
-  let vr0 := createRun clex1 b7SingleStepLeakGraph ({} : SubstepCheckWorld) "p"
+  let vr0 := createRun clex1 b7SingleStepLeakGraph ({} : SubstepCheckWorld) "p" 0 1
   let vr1 := stepRun clex1 b7SingleStepLeakGraph substepCheckAdapter {} vr0 1
   -- Tick 2 has BOTH standing `nodeAcc > 0` `α`-decay AND new continuous inflow `β`-leak on the same `.lif` node!
   stepRun clex1 b7SingleStepLeakGraph substepCheckAdapter {} { vr1 with world := { vr1.world with unhStepCount := 0 } } 1
@@ -2408,7 +2410,7 @@ def openCloseSiblingAdapter : Adapter 1 1 OpenCloseWorld String where
   mergeLoci := fun w _ => (w, "oc")
 
 def runOpenCloseSibling :=
-  let vr0 := createRun clex1 openCloseSiblingGraph ({} : OpenCloseWorld) "oc"
+  let vr0 := createRun clex1 openCloseSiblingGraph ({} : OpenCloseWorld) "oc" 0 1
   stepRun clex1 openCloseSiblingGraph openCloseSiblingAdapter {} vr0 1
 
 /-- B6 (5a) Regression: `IN(B_eff = 0)` immediately closes with `.byWorld` and finishes on Tick 1! -/
@@ -2422,7 +2424,7 @@ def zeroInAdapter : Adapter 1 1 (List CloseReason) String where
   mergeLoci := fun rs _ => (rs, "z")
 
 def runZeroIn :=
-  let vr0 := createRun clex1 directTopoGraph ([] : List CloseReason) "z"
+  let vr0 := createRun clex1 directTopoGraph ([] : List CloseReason) "z" 0 1
   stepRun clex1 directTopoGraph zeroInAdapter {} vr0 1
 
 /-- Unbounded `ParamRange` (`lo := none, hi := none`) & `lexiconFindMeasure / lexiconFindConcept`! -/
@@ -2470,6 +2472,1633 @@ theorem audit_v090_b2_b4_b5_b6_b7_and_m1_regressions_verified :
          by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
          by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
          by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+
+/-- Track 1 / Track 3 End-to-End Formal Regression Suite (`v0.9.0` audit fixes):
+    1. `T1-H1`: `EXACT_SUBSTEP` empty `IntBuf` late LIF refill uses refill `remDt = 1/6` (delivers `1/2`, not `1`).
+    2. `T1-H2`: `EXACT_SUBSTEP` simultaneous direct + piped LIF inflows coalesce (`remDt = 1/4` matches both-unbounded).
+    3. `T1-M5`: finite-bandwidth `OUT` `FLOW` self-loop resets `exitZeroHops = 0` after positive finite step (`1/1000` survives).
+    4. `T1-M6` / `A2`: zero-progress zero-latency `REST` self-loop dissipates to `OUT(NONE)` in 1 tick (both `open.shouldClose` and `B_eff=+∞, consumed=0`).
+    5. `T1-M7`: `openChannel` returning `shouldClose = true` closes concept channel STRICTLY BEFORE `OUT(NONE)` callbacks.
+    6. `T1-M8`: finite pipe `IntBuf` accumulates raw loci `[2, 3, 4]` and dispatches ONE N-ary `mergeLoci` selecting `"L4"`.
+    7. `T3-M8`: zero-weight edge from open `OUT` does NOT block dead-upstream LIF quantum flush. -/
+
+def t1h1EmptyPipeGraph : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, threshold := 1, leak := 0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .finite 3 }
+  ]
+
+def t1h1Adapter : Adapter 1 1 Rat String where
+  openChannel := fun w info =>
+    match info.direction with
+    | .inp => (w, { effectiveB := .finite ((3 : Rat) / 2) })
+    | .out => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := info.finiteBudget })
+    | .out, some _ => (w + info.finiteBudget, { amount := info.finiteBudget })
+    | .out, none => (w, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+
+def runT1H1 :=
+  let vr0 := createRun clex1 t1h1EmptyPipeGraph (0 : Rat) "p" 0 1
+  let vr1 := stepRun clex1 t1h1EmptyPipeGraph t1h1Adapter { stepMode := .exactSubstep } vr0 1
+  stepRun clex1 t1h1EmptyPipeGraph t1h1Adapter { stepMode := .exactSubstep } vr1 ((1 : Rat) / 2)
+
+def t1h2SimulLifGraph (pipeB : Bandwidth Rat) : FlowGraph 1 1 4 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := none }
+    | 2 => { measure := m0, threshold := (3 : Rat) / 2, leak := 0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := pipeB },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .infinite }
+  ]
+
+def t1h2Adapter : Adapter 1 1 (List Rat) String where
+  openChannel := fun w info =>
+    match info.direction with
+    | .inp => (w, { effectiveB := .finite 1 })
+    | .out => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := info.finiteBudget })
+    | .out, some _ => (w ++ [info.dTau], { amount := info.finiteBudget })
+    | .out, none => (w, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+
+def runT1H2Direct :=
+  let vr0 := createRun clex1 (t1h2SimulLifGraph .infinite) ([] : List Rat) "p" 0 1
+  stepRun clex1 (t1h2SimulLifGraph .infinite) t1h2Adapter { stepMode := .exactSubstep } vr0 1
+
+def runT1H2Mixed :=
+  let vr0 := createRun clex1 (t1h2SimulLifGraph (.finite 1)) ([] : List Rat) "p" 0 1
+  stepRun clex1 (t1h2SimulLifGraph (.finite 1)) t1h2Adapter { stepMode := .exactSubstep } vr0 1
+
+/-- Same-SCC simultaneous direct + ready finite-pipe input to a zero-leak LIF (`theta = 3/2`):
+    adding an initially empty finite feedback edge `LIF 2 -> router 1` merges `1` and `2` into
+    the same SCC, yet `EXACT_SUBSTEP` MUST still coalesce both inflows (`dTau = 1/4`). -/
+def t1h2SameSccGraph : FlowGraph 1 1 5 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := none }
+    | 2 => { measure := m0, threshold := (3 : Rat) / 2, leak := 0, conceptId := none }
+    | 3 => { measure := m0, conceptId := some c0 }
+    | _ => { measure := m0, conceptId := none }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨4, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .finite 1 },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .finite 1 },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
+  ]
+
+def runT1H2SameScc :=
+  let vr0 := createRun clex1 t1h2SameSccGraph ([] : List Rat) "p" 0 1
+  stepRun clex1 t1h2SameSccGraph t1h2Adapter { stepMode := .exactSubstep } vr0 1
+
+def t1m5FlowSelfLoopGraph : FlowGraph 1 1 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨1, by omega⟩, exit := some .flow, weight := (1 : Rat) / 10, bandwidth := .infinite }
+  ]
+
+def t1m5Adapter : Adapter 1 1 (List Rat) String where
+  openChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { effectiveB := .infinite })
+    | .out, some _ => (w, { effectiveB := .finite 1 })
+    | .out, none => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ => (w ++ [info.finiteBudget], { amount := info.finiteBudget })
+    | .out, none => (w, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+
+def runT1M5 :=
+  let cfg : RunConfig := { quantumEpsilon := (1 : Rat) / 5 }
+  let vr0 := createRun clex1 t1m5FlowSelfLoopGraph ([] : List Rat) "p" 0 1
+  runSteps clex1 t1m5FlowSelfLoopGraph t1m5Adapter cfg vr0 [(id, [], 1), (id, [], 1)]
+
+def t1m6RestSelfLoopGraph : FlowGraph 1 1 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨1, by omega⟩, exit := some .rest, weight := 1, bandwidth := .infinite }
+  ]
+
+structure RestLoopWorld where
+  unhandled : Rat := 0
+  diags     : Nat := 0
+  deriving DecidableEq, Repr
+
+def t1m6Adapter (rejectOnOpen : Bool) : Adapter 1 1 RestLoopWorld String where
+  openChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { effectiveB := .infinite })
+    | .out, some _ => (w, { effectiveB := .infinite, shouldClose := rejectOnOpen })
+    | .out, none => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ => (w, { amount := 0 })
+    | .out, none => ({ w with unhandled := w.unhandled + info.finiteBudget }, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+  onDiagnostic := fun w _ => { w with diags := w.diags + 1 }
+
+def runT1M6OpenReject :=
+  let vr0 := createRun clex1 t1m6RestSelfLoopGraph ({} : RestLoopWorld) "p" 0 1
+  stepRun clex1 t1m6RestSelfLoopGraph (t1m6Adapter true) { maxActivationsPerStep := 10 } vr0 1
+
+def runT1M6StepZero :=
+  let vr0 := createRun clex1 t1m6RestSelfLoopGraph ({} : RestLoopWorld) "p" 0 1
+  stepRun clex1 t1m6RestSelfLoopGraph (t1m6Adapter false) { maxActivationsPerStep := 10 } vr0 1
+
+/-- Validated unit-weight `A --REST--> B --FLOW--> A` cycle (`in 0 -> A`, `A --REST(1)--> B`,
+    `B --FLOW(1)--> A`): both immediate open rejection at `A` and infinite-bandwidth zero-progress
+    stepping at `A` MUST dissipate cleanly with zero diagnostics. -/
+def t1m6RestFlowCycleGraph : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := some c0 }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, exit := some .rest, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨1, by omega⟩, exit := some .flow, weight := 1, bandwidth := .infinite }
+  ]
+
+def t1m6RestFlowAdapter (rejectAOnOpen : Bool) : Adapter 1 1 RestLoopWorld String where
+  openChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { effectiveB := .infinite })
+    | .out, some _ =>
+      -- Open rejection only on the first concept channel (node A, slot 2); node B stays open to forward FLOW
+      let rej := rejectAOnOpen && decide (info.channel.slotId = 2)
+      (w, { effectiveB := .infinite, shouldClose := rej })
+    | .out, none => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ => (w, { amount := 0 })
+    | .out, none => ({ w with unhandled := w.unhandled + info.finiteBudget }, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+  onDiagnostic := fun w _ => { w with diags := w.diags + 1 }
+
+def runT1M6RestFlowOpen :=
+  let vr0 := createRun clex1 t1m6RestFlowCycleGraph ({} : RestLoopWorld) "p" 0 1
+  stepRun clex1 t1m6RestFlowCycleGraph (t1m6RestFlowAdapter true) { maxActivationsPerStep := 10 } vr0 1
+
+def runT1M6RestFlowStep :=
+  let vr0 := createRun clex1 t1m6RestFlowCycleGraph ({} : RestLoopWorld) "p" 0 1
+  stepRun clex1 t1m6RestFlowCycleGraph (t1m6RestFlowAdapter false) { maxActivationsPerStep := 10 } vr0 1
+
+/-- REST self-loop where the adapter reports a single zero-gain `MATCH` (`gain = 0`): MUST STILL
+    be treated as zero-progress and dissipate cleanly with zero diagnostics. -/
+def t1m6ZeroGainMatchAdapter : Adapter 1 1 RestLoopWorld String where
+  openChannel := fun w _ => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ => (w, { amount := 0, matchList := [{ hitLocus := "p", gain := 0 }] })
+    | .out, none => ({ w with unhandled := w.unhandled + info.finiteBudget }, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+  onDiagnostic := fun w _ => { w with diags := w.diags + 1 }
+
+def runT1M6ZeroGainMatch :=
+  let vr0 := createRun clex1 t1m6RestSelfLoopGraph ({} : RestLoopWorld) "p" 0 1
+  stepRun clex1 t1m6RestSelfLoopGraph t1m6ZeroGainMatchAdapter { maxActivationsPerStep := 10 } vr0 1
+
+/-- Validated graph with isolated auto-IN `0` and unfed cyclic router SCC `1` (`w=1/2, B=100`
+    self-loop, `w=1/2, B=7` to `worldOut 2`): exact supply fixed point `S(1) = 0`, so
+    `topoOutBandwidth = .finite 0`. -/
+def t1m4UnfedCyclicRouterGraph : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .finite 100 },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .finite 7 }
+  ]
+
+def t1m7OrderAdapter : Adapter 1 1 (List String) String where
+  openChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { effectiveB := .infinite })
+    | .out, some _ => (w ++ ["openC"], { effectiveB := .infinite, shouldClose := true })
+    | .out, none => (w ++ ["openU"], { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ => (w ++ ["stepC"], { amount := 0 })
+    | .out, none => (w ++ ["stepU"], {})
+  closeChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => w
+    | .out, some _ => w ++ ["closeC"]
+    | .out, none => w ++ ["closeU"]
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+
+def runT1M7Order :=
+  let vr0 := createRun clex1 directTopoGraph ([] : List String) "p" 0 1
+  stepRun clex1 directTopoGraph t1m7OrderAdapter {} vr0 1
+
+def t1m8PipeNaryGraph : FlowGraph 1 1 5 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := none }
+    | 2 => { measure := m0, conceptId := none }
+    | 3 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨3, by omega⟩, toNode := ⟨4, by omega⟩, weight := 1, bandwidth := .finite 100 }
+  ]
+
+structure NaryPipeWorld where
+  inIdx      : Nat := 0
+  mergeCalls : Nat := 0
+  seenLocus  : String := ""
+  deriving DecidableEq, Repr
+
+def t1m8Adapter : Adapter 1 1 NaryPipeWorld String where
+  openChannel := fun w info =>
+    match info.direction with
+    | .inp =>
+      let loc := match w.inIdx with | 0 => "L2" | 1 => "L3" | _ => "L4"
+      ({ w with inIdx := w.inIdx + 1 }, { effectiveB := .infinite, newLocus := some loc })
+    | .out => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ =>
+      let amt : Rat := if info.locus == "L2" then 2 else if info.locus == "L3" then 3 else 4
+      (w, { amount := amt, shouldClose := true })
+    | .out, some _ => ({ w with seenLocus := info.locus }, { amount := info.finiteBudget })
+    | .out, none => (w, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => ({ w with mergeCalls := w.mergeCalls + 1 }, maxWeightLocus "p" xs)
+
+def runT1M8Nary :=
+  let vr0 := createRun clex1 t1m8PipeNaryGraph ({} : NaryPipeWorld) "p" 0 1
+  stepRun clex1 t1m8PipeNaryGraph t1m8Adapter {} vr0 1
+
+def t3m8ZeroWeightOutLifGraph : FlowGraph 1 1 4 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := some c0 }
+    | 2 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, threshold := 10, leak := 1, conceptId := none }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨3, by omega⟩, exit := some .rest, weight := 0, bandwidth := .infinite },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .infinite }
+  ]
+
+def t3m8Adapter : Adapter 1 1 Rat String where
+  openChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { effectiveB := .infinite })
+    | .out, some _ => (w, { effectiveB := .finite 0 })
+    | .out, none => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ => (w, { amount := 0 })
+    | .out, none => (w + info.finiteBudget, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+
+def runT3M8 :=
+  let cfg : RunConfig := { quantumEpsilon := (1 : Rat) / 10 }
+  let vr0 := createRun clex1 t3m8ZeroWeightOutLifGraph (0 : Rat) "p" 0 1
+  runSteps clex1 t3m8ZeroWeightOutLifGraph t3m8Adapter cfg vr0 [(id, [], 1), (id, [], 1)]
+
+/-- Round 3 T1-R3-M1 regression: validated 5-node graph with unequal overlapping continuous inflow
+    windows on a target LIF (`theta = 1, gamma = 0`):
+    - Entry `0` feeds target LIF `3` directly at rate `1` over `[0, 1]`;
+    - Entry `1` feeds upstream LIF `2` (`theta = 1/2, gamma = 0`) at rate `1` over `[0, 1]`, which
+      fires `1/2` at `t = 1/2` into a `B = 1` pipe `2 -> 3` (`remDt = 1/2`, rate `1` over `[1/2, 1]`);
+    - Target LIF `3` crosses `theta = 1` at exact `t = 3/4` -> OUT node `4` receives `dTau = 1/4`! -/
+def t1r3UnequalWindowGraph : FlowGraph 1 1 5 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := none }
+    | 2 => { measure := m0, threshold := (1 : Rat) / 2, leak := 0, conceptId := none }
+    | 3 => { measure := m0, threshold := 1, leak := 0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .finite 1 },
+    { fromNode := ⟨3, by omega⟩, toNode := ⟨4, by omega⟩, weight := 1, bandwidth := .infinite }
+  ]
+
+def t1r3UnequalWindowAdapter : Adapter 1 1 (List Rat) String where
+  openChannel := fun w info =>
+    match info.direction with
+    | .inp => (w, { effectiveB := .finite 1 })
+    | .out => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := info.finiteBudget, shouldClose := true })
+    | .out, some _ => (w ++ [info.dTau], { amount := info.finiteBudget })
+    | .out, none => (w, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+
+def runT1R3UnequalWindow :=
+  let vr0 := createRun clex1 t1r3UnequalWindowGraph ([] : List Rat) "p" 0 1
+  stepRun clex1 t1r3UnequalWindowGraph t1r3UnequalWindowAdapter { stepMode := .exactSubstep } vr0 1
+
+/-- Round 4 T1-R4-M1 regression: validated 5-node feedback-SCC graph where upstream LIF `2`
+    (`theta = 1/2`, rate `1` over `[0, 1]`) and downstream LIF `3` (`theta = 3/4`, direct rate
+    `1/2` over `[0, 1]`) share an SCC via an initially-empty finite feedback edge `3 -> 2`
+    (`weight = 1/2, B = 1`). LIF `2` crosses at `t = 1/2` into `B = 1` pipe `2 -> 3` (rate `1`
+    over `[1/2, 1]`), so LIF `3` crosses at exact `t = 5/6` and OUT `4` receives `dTau = 1/6`! -/
+def t1r4FeedbackUnequalWindowGraph : FlowGraph 1 1 5 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := none }
+    | 2 => { measure := m0, threshold := (1 : Rat) / 2, leak := 0, conceptId := none }
+    | 3 => { measure := m0, threshold := (3 : Rat) / 4, leak := 0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨3, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := 1, bandwidth := .finite 1 },
+    { fromNode := ⟨3, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .finite 1 },
+    { fromNode := ⟨3, by omega⟩, toNode := ⟨4, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
+  ]
+
+def runT1R4FeedbackUnequalWindow :=
+  let vr0 := createRun clex1 t1r4FeedbackUnequalWindowGraph ([] : List Rat) "p" 0 1
+  stepRun clex1 t1r4FeedbackUnequalWindowGraph t1r3UnequalWindowAdapter { stepMode := .exactSubstep } vr0 1
+
+/-- Round 4 T2-R4-M1 regressions: contractive infinite-bandwidth router self-loops (`weight = 1/2,
+    B = +∞`) MUST bypass the `+∞` fast path and yield exact steady-state `topoOutBandwidth`:
+    `0` when unfed (`t2r4InfLoopUnfedGraph`), and `1` when fed by `B = 1` (`t2r4InfLoopFedGraph`,
+    solving `S = 1 + (1/2) S = 2`, `OUT = (1/2) * 2 = 1`). -/
+def t2r4InfLoopUnfedGraph : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
+  ]
+
+def t2r4InfLoopFedGraph : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 1 => { measure := m0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .finite 1 },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
+  ]
+
+/-- Round 3 T1-R3-M2 regression: on validated `A --REST(1)--> B --FLOW(1)--> A`, `B` receives
+    `budget = 0` (100% FLOW) and reports positive `gain = 1` on its zero-budget step (0 routed
+    `MATCH` measure). MUST STILL propagate `zeroRejected` on `FLOW` and dissipate with 0 diags. -/
+def t1r3PosGainZeroBudgetAdapter : Adapter 1 1 RestLoopWorld String where
+  openChannel := fun w _ => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ =>
+      if decide (info.finiteBudget = 0) then
+        (w, { amount := 0, matchList := [{ hitLocus := "p", gain := 1 }] })
+      else
+        (w, { amount := 0 })
+    | .out, none => ({ w with unhandled := w.unhandled + info.finiteBudget }, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+  onDiagnostic := fun w _ => { w with diags := w.diags + 1 }
+
+def runT1R3PosGainZeroBudget :=
+  let vr0 := createRun clex1 t1m6RestFlowCycleGraph ({} : RestLoopWorld) "p" 0 1
+  stepRun clex1 t1m6RestFlowCycleGraph t1r3PosGainZeroBudgetAdapter { maxActivationsPerStep := 10 } vr0 1
+
+/-- Round 3 T1-R3-L2 regression: standalone `resolvePoolLocus` with zero-weight incoming entries
+    emits 0 `mergeLoci` callbacks and returns the fallback locus directly. -/
+def runT1R3ZeroWeightMergeCount : Nat :=
+  let adp : Adapter 1 1 Nat String :=
+    { openChannel := fun w _ => (w, { effectiveB := .infinite })
+    , stepChannel := fun w _ => (w, {})
+    , closeChannel := fun w _ => w
+    , mergeLoci := fun w xs => (w + 1, maxWeightLocus "fb" xs) }
+  (resolvePoolLocus adp 0 "fb" none [("a", 0), ("b", 0)]).1
+
+theorem audit_v090_track1_track3_regressions_verified :
+    runT1H1.world = (3 : Rat) / 2 ∧
+    runT1H1.held m0 = (3 : Rat) / 4 ∧
+    runT1H2Direct.world = [(1 : Rat) / 4] ∧
+    runT1H2Mixed.world = [(1 : Rat) / 4] ∧
+    validateGraph clex1 t1h2SameSccGraph = true ∧
+    runT1H2SameScc.world = [(1 : Rat) / 4] ∧
+    validateGraph clex1 t1r3UnequalWindowGraph = true ∧
+    runT1R3UnequalWindow.world = [(1 : Rat) / 4] ∧
+    validateGraph clex1 t1r4FeedbackUnequalWindowGraph = true ∧
+    runT1R4FeedbackUnequalWindow.world = [(1 : Rat) / 6] ∧
+    validateGraph clex1 t2r4InfLoopUnfedGraph = true ∧
+    topoOutBandwidth clex1 t2r4InfLoopUnfedGraph ⟨2, by omega⟩ = .finite 0 ∧
+    validateGraph clex1 t2r4InfLoopFedGraph = true ∧
+    topoOutBandwidth clex1 t2r4InfLoopFedGraph ⟨2, by omega⟩ = .finite 1 ∧
+    runT1M5.world = [(9 : Rat) / 10, (9 : Rat) / 100, (9 : Rat) / 1000, (9 : Rat) / 10000] ∧
+    runT1M6OpenReject.run.status = .finished ∧
+    runT1M6OpenReject.world = { unhandled := 1, diags := 0 } ∧
+    runT1M6StepZero.run.status = .finished ∧
+    runT1M6StepZero.world = { unhandled := 1, diags := 0 } ∧
+    validateGraph clex1 t1m6RestFlowCycleGraph = true ∧
+    runT1M6RestFlowOpen.run.status = .finished ∧
+    runT1M6RestFlowOpen.world = { unhandled := 1, diags := 0 } ∧
+    runT1M6RestFlowStep.run.status = .finished ∧
+    runT1M6RestFlowStep.world = { unhandled := 1, diags := 0 } ∧
+    runT1M6ZeroGainMatch.run.status = .finished ∧
+    runT1M6ZeroGainMatch.world = { unhandled := 1, diags := 0 } ∧
+    runT1R3PosGainZeroBudget.run.status = .finished ∧
+    runT1R3PosGainZeroBudget.world = { unhandled := 1, diags := 0 } ∧
+    runT1R3ZeroWeightMergeCount = 0 ∧
+    validateGraph clex1 t1m4UnfedCyclicRouterGraph = true ∧
+    topoOutBandwidth clex1 t1m4UnfedCyclicRouterGraph ⟨2, by omega⟩ = .finite 0 ∧
+    runT1M7Order.world = ["openC", "closeC", "openU", "stepU", "closeU"] ∧
+    runT1M8Nary.world.mergeCalls = 1 ∧
+    runT1M8Nary.world.seenLocus = "L4" ∧
+    runT3M8.run.nodeAcc ⟨3, by omega⟩ = 0 ∧
+    runT3M8.world = 1 := by
+  decide +kernel
+
+/-! ### Round 5. Exact event order, active intervals and truncated ticks -/
+
+/-- The pipe from node 2 starts at t = 3/5. Node 3 then sees rate 3/2 and
+    fires at 7/10, before node 4's unaided crossing at 19/20. -/
+def r5HorizonGraph : FlowGraph 1 1 6 where
+  nodes := fun i => match i.val with
+    | 2 => { measure := m0, threshold := 3/5, leak := 0, conceptId := none }
+    | 3 => { measure := m0, threshold := 9/20, leak := 0, conceptId := none }
+    | 4 => { measure := m0, threshold := 19/40, leak := 0, conceptId := none }
+    | 5 => { measure := m0, conceptId := some c0 }
+    | _ => { measure := m0, conceptId := none }
+  edges := [
+    { fromNode := 0, toNode := 2, weight := 1, bandwidth := .infinite },
+    { fromNode := 1, toNode := 3, weight := 1/2, bandwidth := .infinite },
+    { fromNode := 1, toNode := 4, weight := 1/2, bandwidth := .infinite },
+    { fromNode := 2, toNode := 3, weight := 1, bandwidth := .finite 1 },
+    { fromNode := 3, toNode := 4, weight := 1/3, bandwidth := .infinite },
+    { fromNode := 4, toNode := 5, weight := 1, bandwidth := .infinite } ]
+
+def r5Run {n : Nat} (g : FlowGraph 1 1 n) (adp : Adapter 1 1 (List Rat) String)
+    (fuel : Nat) (ticks : List Rat) :=
+  runSteps clex1 g adp { stepMode := .exactSubstep, maxActivationsPerStep := fuel }
+    (createRun clex1 g [] "p" 0 1) (ticks.map fun dt => (id, [], dt))
+
+def r5Horizon :=
+  let r := r5Run r5HorizonGraph t1r3UnequalWindowAdapter 64 [1]
+  let boundary := r5Run r5HorizonGraph t1r3UnequalWindowAdapter 6 [1]
+  validateGraph clex1 r5HorizonGraph && r.world == [3/10] &&
+    boundary.run.nodeAcc 3 == 3/10 && boundary.run.nodeAcc 4 == 0 &&
+    (boundary.run.pendingTokens.filter (fun t => t.targetNode == 3)).map (·.remDt) == [2/5, 2/5] &&
+    r.run.intBufs.map (·.q) == [1/5]
+
+theorem r5_prefix_boundary_before_later_crossing : r5Horizon = true := by decide +kernel
+
+def r5FlowGraph : FlowGraph 1 1 4 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 2 => { measure := m0, threshold := 3/4, leak := 0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [
+    { fromNode := 0, toNode := 1, weight := 1, bandwidth := .infinite },
+    { fromNode := 1, toNode := 2, weight := 1, exit := some .flow, bandwidth := .infinite },
+    { fromNode := 2, toNode := 3, weight := 1, bandwidth := .infinite } ]
+
+def r5FlowAdapter : Adapter 1 1 (List Rat) String :=
+  { t1r3UnequalWindowAdapter with
+    openChannel := fun w info => match info.direction with
+      | .inp => (w, { effectiveB := .infinite })
+      | .out => (w, { effectiveB := .finite 2 })
+    stepChannel := fun w info => match info.direction, info.conceptId with
+      | .inp, _ => (w, { amount := 1, shouldClose := true })
+      | .out, some _ => (w ++ [info.dTau], { amount := info.finiteBudget })
+      | .out, none => (w, {}) }
+
+def r5Flow :=
+  let one := r5Run r5FlowGraph r5FlowAdapter 64 [1]
+  let two := r5Run r5FlowGraph r5FlowAdapter 64 [1/2, 1/2]
+  let trace := fun fuel => (r5Run r5FlowGraph r5FlowAdapter fuel [1]).run.pendingTokens.map
+    (fun t => (t.amount, t.remDt, t.spanDt, t.isContinuous))
+  validateGraph clex1 r5FlowGraph && one.world == [1/2, 3/8] &&
+    trace 3 == [(1, 1, 1/2, true)] &&
+    trace 5 == [(3/4, 5/8, 0, false), (1/4, 5/8, 1/8, true)] &&
+    (one.run.ledger m0).absorbed == 3/4 && (two.run.ledger m0).absorbed == 3/4 &&
+    one.held m0 == 0 && two.held m0 == 0 && one.run.status == .finished && two.run.status == .finished
+
+theorem r5_flow_partition_invariant : r5Flow = true := by decide +kernel
+
+/-- Both FLOWs start at zero. Their common rate is 2 until the first
+    depletion at 1/2, so the crossing is at 7/16 (9/16 left). -/
+def r5OverlapGraph : FlowGraph 1 2 5 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, conceptId := none }
+    | 3 => { measure := m0, threshold := 7/8, leak := 0, conceptId := none }
+    | 4 => { measure := m0, conceptId := some c2 }
+    | _ => { measure := m0, conceptId := some c1 }
+  edges := [
+    { fromNode := 0, toNode := 1, weight := 1/3, bandwidth := .infinite },
+    { fromNode := 0, toNode := 2, weight := 2/3, bandwidth := .infinite },
+    { fromNode := 1, toNode := 3, weight := 1, exit := some .flow, bandwidth := .infinite },
+    { fromNode := 2, toNode := 3, weight := 1, exit := some .flow, bandwidth := .infinite },
+    { fromNode := 3, toNode := 4, weight := 1, bandwidth := .infinite } ]
+
+def r5OverlapAdapter : Adapter 1 2 (List Rat) String where
+  openChannel := fun w info =>
+    (w, { effectiveB := if info.conceptId == some c1 then .finite 1 else .infinite })
+  stepChannel := fun w info => match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 3/2, shouldClose := true })
+    | .out, some c => (if c == c2 then w ++ [info.dTau] else w, { amount := info.finiteBudget })
+    | .out, none => (w, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+
+def r5Overlap :=
+  let r := stepRun clex2 r5OverlapGraph r5OverlapAdapter { stepMode := .exactSubstep }
+    (createRun clex2 r5OverlapGraph [] "p" 0 1) 1
+  validateGraph clex2 r5OverlapGraph && r.world == [9/16] && (r.run.ledger m0).absorbed == 7/8
+
+theorem r5_unequal_spans_share_prefix : r5Overlap = true := by decide +kernel
+
+def r5PipeGraph : FlowGraph 1 1 4 where
+  nodes := fun i => { measure := m0, conceptId := if i.val = 3 then some c0 else none }
+  edges := [
+    { fromNode := 0, toNode := 1, weight := 1, bandwidth := .infinite },
+    { fromNode := 1, toNode := 2, weight := 1, bandwidth := .infinite },
+    { fromNode := 2, toNode := 3, weight := 1, bandwidth := .finite 1 } ]
+
+def r5Pipe :=
+  let run := r5Run r5PipeGraph t1r3UnequalWindowAdapter 2
+  validateGraph clex1 r5PipeGraph && (run [1]).run.pendingTokens.map (·.remDt) == [1] &&
+    (run [1, 0]).run.intBufs.map (·.q) == [1] &&
+    (run [1, 1/10]).run.intBufs.map (·.q) == [9/10]
+
+theorem r5_carry_uses_current_tick : r5Pipe = true := by decide +kernel
+
+/-- Node 2 receives an impulse of 3/4 and rate 1/2 at time zero.
+    Node 3 receives rate 1 and half of node 2's pulse at time 1/2. -/
+def r5ImpulseGraph : FlowGraph 1 1 5 where
+  nodes := fun i => match i.val with
+    | 2 => { measure := m0, threshold := 1, leak := 0, conceptId := none }
+    | 3 => { measure := m0, threshold := 7/8, leak := 0, conceptId := none }
+    | 4 => { measure := m0, conceptId := some c0 }
+    | _ => { measure := m0, conceptId := none }
+  edges := [
+    { fromNode := 0, toNode := 2, weight := 1, bandwidth := .infinite },
+    { fromNode := 1, toNode := 2, weight := 1/3, bandwidth := .infinite },
+    { fromNode := 1, toNode := 3, weight := 2/3, bandwidth := .infinite },
+    { fromNode := 2, toNode := 3, weight := 1/2, bandwidth := .infinite },
+    { fromNode := 3, toNode := 4, weight := 1, bandwidth := .infinite } ]
+
+def r5ImpulseAdapter : Adapter 1 1 (List Rat) String :=
+  { t1r3UnequalWindowAdapter with
+    openChannel := fun w info =>
+      if info.direction == .inp && info.channel.slotId == 2 then (w, { effectiveB := .finite (3/2) })
+      else (w, { effectiveB := .infinite })
+    stepChannel := fun w info =>
+      if info.direction == .inp && info.channel.slotId == 1 then (w, { amount := 3/4, shouldClose := true })
+      else t1r3UnequalWindowAdapter.stepChannel w info }
+
+def r5Impulse :=
+  validateGraph clex1 r5ImpulseGraph && (r5Run r5ImpulseGraph r5ImpulseAdapter 64 [1]).world == [1/2]
+
+theorem r5_subthreshold_impulse_first : r5Impulse = true := by decide +kernel
+
+def r5FuelGraph : FlowGraph 1 1 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, threshold := 1, leak := 0, conceptId := none }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [{ fromNode := 0, toNode := 1, weight := 1, bandwidth := .infinite }]
+
+def r5FuelAdapter : Adapter 1 1 (List Rat) String :=
+  { t1r3UnequalWindowAdapter with
+    openChannel := fun w info => match info.direction with
+      | .inp => (w, { effectiveB := .finite 2 })
+      | .out => (w, { effectiveB := .infinite }) }
+
+def r5Fuel :=
+  let run := r5Run r5FuelGraph r5FuelAdapter 1
+  let first := run [1]
+  let second := run [1, 1]
+  let done := run (List.replicate 8 1)
+  validateGraph clex1 r5FuelGraph && first.run.nodeAcc 0 == 1 &&
+    first.run.pendingTokens.map (fun t => (t.amount, t.remDt, t.spanDt)) == [(1, 1/2, 1/2)] &&
+    second.run.nodeAcc 0 == 0 &&
+    second.run.pendingTokens.length == 2 && done.run.status == .finished &&
+    (done.run.ledger m0).absorbed == 2 && done.held m0 == 0
+
+theorem r5_ready_lif_progress : r5Fuel = true := by decide +kernel
+
+/-! ## Round 6 causal timing and lifetime regressions -/
+
+def r6RestGraph : FlowGraph 1 1 2 :=
+  { t1m6RestSelfLoopGraph with nodes := fun v =>
+      { t1m6RestSelfLoopGraph.nodes v with threshold := if v == 1 then 1 else 0 } }
+
+def r6Rest (reject : Bool) : Bool :=
+  let cfg : RunConfig := { stepMode := .exactSubstep, maxActivationsPerStep := 12 }
+  let check := fun ticks =>
+    let r := runSteps clex1 r6RestGraph (t1m6Adapter reject) cfg
+      (createRun clex1 r6RestGraph ({} : RestLoopWorld) "p" 0 1) ticks
+    r.run.status == .finished && r.world.unhandled == 1 && (r.run.ledger m0).unhandled == 1 &&
+      r.held m0 == 0 && r.run.outChannels.length == 1 && r.world.diags == 0
+  validateGraph clex1 r6RestGraph && check [(id, [], 1)] && check (List.replicate 3 (id, [], 1))
+
+theorem r6_rest_open_rejection : r6Rest true = true := by decide +kernel
+theorem r6_rest_zero_consumption : r6Rest false = true := by decide +kernel
+
+def r6OrderGraph (rev : Bool) : FlowGraph 1 1 5 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0 }
+    | 2 => { measure := m0, threshold := 3/4 }
+    | 3 => { measure := m0, threshold := 2 }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges :=
+    let targets : List (Fin 5) := [1, 2, 3]
+    ((if rev then targets.reverse else targets).map fun v =>
+      { fromNode := 0, toNode := v, weight := 1/3 }) ++
+    [{ fromNode := 1, toNode := 2, exit := some .flow },
+     { fromNode := 2, toNode := 4, bandwidth := .finite 1 }]
+
+def r6Order : Bool :=
+  let adp := { t1r3UnequalWindowAdapter with openChannel := fun w info =>
+    (w, { effectiveB := if info.direction == .inp then .finite 3 else .infinite }) }
+  [false, true].all fun rev =>
+    let g := r6OrderGraph rev
+    let r := r5Run g adp 64 [1]
+    validateGraph clex1 g && r.world == [1, 5/8] && (r.run.ledger m0).absorbed == 5/8 &&
+      r.run.intBufs.map (·.q) == [7/8]
+
+theorem r6_pending_world_before_lif : r6Order = true := by decide +kernel
+
+def r6RelayGraph : FlowGraph 1 1 5 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0 }
+    | 3 => { measure := m0, threshold := 3/4 }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [{ fromNode := 0, toNode := 1 },
+            { fromNode := 1, toNode := 2, exit := some .flow },
+            { fromNode := 2, toNode := 3, exit := some .flow },
+            { fromNode := 3, toNode := 4 }]
+
+def r6Relay : Bool :=
+  validateGraph clex1 r6RelayGraph && [Bandwidth.infinite, .finite 3].all fun bw =>
+    let adp := { r5FlowAdapter with openChannel := fun w info =>
+      if info.channel.slotId == 3 then (w, { effectiveB := bw })
+      else r5FlowAdapter.openChannel w info }
+    [[1], [1/2, 1/2]].all fun ticks =>
+      let r := r5Run r6RelayGraph adp 64 ticks
+      (r.run.ledger m0).absorbed == 3/4 && r.held m0 == 0 && r.run.status == .finished &&
+        r.world.take 2 == [1/2, 1/2]
+
+theorem r6_relay_span : r6Relay = true := by decide +kernel
+
+def r6PipeGraph : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, threshold := 1/2 }
+    | 1 => { measure := m0, threshold := 3/4 }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [{ fromNode := 0, toNode := 1, bandwidth := .finite 2 },
+            { fromNode := 1, toNode := 2 }]
+
+def r6Pipe : Bool :=
+  let adp := { t1r3UnequalWindowAdapter with stepChannel := fun w info =>
+    if info.direction == .inp then (w, { amount := info.finiteBudget })
+    else t1r3UnequalWindowAdapter.stepChannel w info }
+  validateGraph clex1 r6PipeGraph && [[1], [1/2, 1/4, 1/4]].all fun ticks =>
+    let r := r5Run r6PipeGraph adp 64 ticks
+    (r.run.ledger m0).absorbed == 0 && r.held m0 == 1 && r.run.intBufs.map (·.q) == [1/2] &&
+      r.run.nodeAcc 1 == 1/2 && r.world == []
+
+theorem r6_late_pulse_causality : r6Pipe = true := by decide +kernel
+
+/-- A backlog of 1/2 drains at net rate 1 in half a tick. The trailing rate is 1. -/
+def r6PipeSlopes : Bool :=
+  let b : IntBuf 1 1 Unit :=
+    { edgeId := 1, targetNode := 0, measureId := 0, bandwidth := .finite 2,
+      q := 3/2, locus := (), availDt := 1, arrivals := [⟨1, 1, 1, ()⟩] }
+  let trace := fun buf => ((pipeSchedule buf).map (pipeToken buf ())).map
+    (fun t => (t.amount, t.remDt, t.spanDt))
+  trace b == [(1, 1, 1/2), (1/2, 1/2, 1/2)] &&
+    trace { b with arrivals := [], q := 1/2 } == [(1/2, 1, 1/4)] &&
+    trace { b with arrivals := [⟨1/2, 0, 1/2, ()⟩, ⟨0, 0, 1/2, ()⟩], q := 1 } == [(1/2, 1/2, 1/4)]
+
+theorem r6_piecewise_discharge : r6PipeSlopes = true := by decide +kernel
+
+def r6DustGraph : FlowGraph 1 1 1 where
+  nodes := fun _ => { measure := m0, threshold := 1, leak := 1 }
+  edges := []
+
+def r6Dust : Bool :=
+  let adp := { t1r3UnequalWindowAdapter with stepChannel := fun w info =>
+    if info.direction == .inp then
+      (w ++ [info.dTau], { amount := if w.isEmpty then 1/5 else 1/100, shouldClose := !w.isEmpty })
+    else (w, {}) }
+  let cfg : RunConfig := { stepMode := .exactSubstep, quantumEpsilon := 1/10 }
+  let one := stepRun clex1 r6DustGraph adp cfg (createRun clex1 r6DustGraph [] "p" 0 1) 1
+  let two := stepRun clex1 r6DustGraph adp cfg one 1
+  validateGraph clex1 r6DustGraph && one.run.status == .active && one.run.nodeAcc 0 == 1/8 &&
+    two.run.status == .finished && two.run.nodeAcc 0 == 0 && two.held m0 == 0 &&
+    (two.run.ledger m0).unhandled == 21/100
+
+theorem r6_exhausted_decay_dust : r6Dust = true := by decide +kernel
+
+def r6LoopsGraph : FlowGraph 1 1 10 where
+  nodes := fun _ => { measure := m0 }
+  edges := [{ fromNode := 0, toNode := 2 }, { fromNode := 1, toNode := 2 },
+            { fromNode := 2, toNode := 2, weight := 1/4 }, { fromNode := 2, toNode := 2, weight := 1/4 }] ++
+    ((List.finRange 10).drop 3).map (fun i => { fromNode := i, toNode := i, weight := 0 })
+
+def r6Loops : Bool :=
+  let g := r6LoopsGraph
+  validateGraph clex1 g && canonicalAutoInNodes clex1 g == [0, 1] &&
+    canonicalAutoInNodes clex1 { g with edges := g.edges.reverse } == [0, 1] &&
+    (List.finRange 10).map (topoSig clex1 g 10) == [[2], [2], [1], [0], [0], [0], [0], [0], [0], [0]]
+
+theorem r6_parallel_loop_colors : r6Loops = true := by decide +kernel
+
+/-! ## Round 7. Fractional feedback, exact exit intervals and context ownership -/
+
+def r7Rest (reject : Bool) (mode : StepMode) (amt : Rat) : Bool :=
+  let adp := { t1m6Adapter reject with stepChannel := fun w info =>
+    if info.direction == .inp then (w, { amount := amt, shouldClose := true })
+    else (t1m6Adapter reject).stepChannel w info }
+  let cfg : RunConfig := { stepMode := mode, maxActivationsPerStep := 24 }
+  let r := runSteps clex1 r6RestGraph adp cfg
+    (createRun clex1 r6RestGraph ({} : RestLoopWorld) "p" 0 1) (List.replicate 4 (id, [], 1))
+  r.run.status == .finished && r.held m0 == 0 && r.world.unhandled == amt &&
+    (r.run.ledger m0).unhandled == amt && r.world.diags == 0
+
+def r7FractionalRest : Bool :=
+  [StepMode.exactSubstep, .fixed].all fun mode =>
+    [true, false].all fun reject => [3/2, 5/2].all (r7Rest reject mode)
+
+/-- The first rejection sends 2/5 back through REST. A fresh 3/5 in tick two
+    must earn a new attempt on the unit bridge. -/
+def r7RetryGraph : FlowGraph 1 1 2 :=
+  { r6RestGraph with edges := r6RestGraph.edges.map fun e =>
+      if e.exit == some .rest then { e with weight := 2/5 } else e }
+
+def r7RetryAdapter (second : Bool) : Adapter 1 1 RestLoopWorld String :=
+  { t1m6Adapter (!second) with stepChannel := fun w info =>
+    if info.direction == .inp then (w, { amount := if second then 3/5 else 1, shouldClose := second })
+    else if info.conceptId.isSome then (w, { amount := info.finiteBudget })
+    else (t1m6Adapter false).stepChannel w info }
+
+def r7Retry (mode : StepMode) :=
+  let cfg : RunConfig := { stepMode := mode, maxActivationsPerStep := 24 }
+  let first := stepRun clex1 r7RetryGraph (r7RetryAdapter false) cfg
+    (createRun clex1 r7RetryGraph ({} : RestLoopWorld) "p" 0 1) 1
+  let r := stepRun clex1 r7RetryGraph (r7RetryAdapter true) cfg first 1
+  validateGraph clex1 r7RetryGraph && first.run.nodeAcc 1 == 2/5 &&
+    first.run.nodeCleanAcc 1 == 0 && first.run.nodeZeroRejected 1 == [.node 3] &&
+    r.run.status == .finished && r.held m0 == 0 && (r.run.ledger m0).absorbed == 1 &&
+    r.world.unhandled == 3/5 && r.world.diags == 0
+
+def r7DisjointGraph (relay : Bool) : FlowGraph 1 1 4 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0, threshold := 1/4 }
+    | 1 => { measure := m0, conceptId := if relay then some c0 else none }
+    | 2 => { measure := m0, threshold := 1/2 }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [{ fromNode := 0, toNode := 1, bandwidth := .finite 2 },
+            { fromNode := 1, toNode := 2, exit := if relay then some .flow else none },
+            { fromNode := 2, toNode := 3, bandwidth := .finite 1 }]
+
+def r7RateAdapter : Adapter 1 1 (List Rat) String :=
+  { t1r3UnequalWindowAdapter with stepChannel := fun w info =>
+    if info.direction == .inp then (w, { amount := info.finiteBudget })
+    else t1r3UnequalWindowAdapter.stepChannel w info }
+
+def r7Schedules : List (List Rat) := [[1], [1/2, 1/2], List.replicate 4 (1/4)]
+
+def r7FiniteRelay : Bool :=
+  let adp := { r5FlowAdapter with openChannel := fun w info =>
+    if info.channel.slotId == 3 then (w, { effectiveB := .finite (3/2) })
+    else r5FlowAdapter.openChannel w info }
+  validateGraph clex1 r6RelayGraph && r7Schedules.all fun ticks =>
+    let r := r5Run r6RelayGraph adp 64 ticks
+    (r.run.ledger m0).absorbed == 3/4 && r.held m0 == 0 && r.run.status == .finished &&
+      (ticks != [1] || r.world == [1/2, 2/3, 3/8])
+
+/-- Unit inflow fires at quarter ticks. The first three pulses leave the pipe in
+    separate eighth-tick intervals. The downstream threshold crosses at 5/8. -/
+def r7Disjoint : Bool :=
+  [false, true].all fun relay =>
+    let g := r7DisjointGraph relay
+    validateGraph clex1 g && r7Schedules.all fun ticks =>
+      let r := r5Run g r7RateAdapter 64 ticks
+      (r.run.ledger m0).absorbed == 3/8 && r.run.intBufs.map (·.q) == [1/4, 1/8] &&
+        (ticks != [1] || r.world == (if relay then [3/8, 3/8] else [3/8]))
+
+def r7ExitGraph (kind : ExitKind) : FlowGraph 1 1 5 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0 }
+    | 3 => { measure := m0, threshold := 3/4 }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [{ fromNode := 0, toNode := 1 },
+            { fromNode := 1, toNode := 2, exit := some .flow },
+            { fromNode := 2, toNode := 3, exit := some kind },
+            { fromNode := 3, toNode := 4, bandwidth := .finite 1 }]
+
+def r7ExitAdapter (kind : ExitKind) : Adapter 1 1 (List Rat) String :=
+  { r5FlowAdapter with
+    openChannel := fun w info =>
+      if info.channel.slotId == 2 then (w, { effectiveB := .finite 2 })
+      else (w, { effectiveB := .infinite })
+    stepChannel := fun w info =>
+      if info.channel.slotId == 3 then
+        (w ++ [info.dTau], { amount := 0, matchList := if kind == .match_ then
+          [{ hitLocus := info.locus, gain := 1 }] else [] })
+      else r5FlowAdapter.stepChannel w info }
+
+def r7OpenExits : Bool :=
+  [ExitKind.flow, .rest, .match_].all fun kind =>
+    let g := r7ExitGraph kind
+    validateGraph clex1 g && r7Schedules.all fun ticks =>
+      let r := r5Run g (r7ExitAdapter kind) 64 ticks
+      (r.run.ledger m0).absorbed == 5/8 && r.run.intBufs.map (·.q) == [1/8]
+
+def r7OrderGraph (rev : Bool) : FlowGraph 1 1 16 where
+  nodes := fun i => match i.val with
+    | 12 | 15 => { measure := m0, conceptId := some c0 }
+    | 13 => { measure := m0, threshold := 3/4 }
+    | 14 => { measure := m0, threshold := 2 }
+    | _ => { measure := m0 }
+  edges :=
+    let targets : List (Fin 16) := [12, 13, 14]
+    ((List.finRange 11).map fun v =>
+      { fromNode := ⟨v.val, by omega⟩, toNode := ⟨v.val + 1, by omega⟩ }) ++
+    ((if rev then targets.reverse else targets).map fun v =>
+      { fromNode := 11, toNode := v, weight := 1/3 }) ++
+    [{ fromNode := 12, toNode := 13, exit := some .flow },
+     { fromNode := 13, toNode := 15, bandwidth := .finite 1 }]
+
+def r7OrderAdapter : Adapter 1 1 (List Rat) String :=
+  { t1r3UnequalWindowAdapter with openChannel := fun w info =>
+    (w, { effectiveB := if info.direction == .inp then .finite 3 else .infinite }) }
+
+/-- The twelve router activations consume the entire first tick's fuel.
+    Resume with the very same configuration and three pending destinations. -/
+def r7Stage0 : Bool :=
+  [false, true].all fun rev =>
+    let g := r7OrderGraph rev
+    let cfg : RunConfig := { stepMode := .exactSubstep, maxActivationsPerStep := 12 }
+    let first := stepRun clex1 g r7OrderAdapter cfg (createRun clex1 g [] "p" 0 1) 1
+    let r := stepRun clex1 g r7OrderAdapter cfg first 1
+    validateGraph clex1 g && first.world.isEmpty && first.run.pendingTokens.length == 3 &&
+      r.world == [1, 5/8] && (r.run.ledger m0).absorbed == 5/8 && r.run.intBufs.map (·.q) == [7/8]
+
+/-- Main supplies the real multi-run operations across the Tier 1 / Tier 2 boundary.
+    Contexts deliberately reuse the same numerical run and channel slot. -/
+def r7Contexts {Ctx : Type}
+    (make : Nat → Adapter 1 1 (Option ChannelHandle) String → Option (Ctx × ChannelHandle))
+    (getRun : Ctx → Option ChannelHandle → Option Nat)
+    (wake : Ctx → ChannelHandle → Except ApiStatus Ctx) : Bool :=
+  let adp : Adapter 1 1 (Option ChannelHandle) String :=
+    { openChannel := fun _ i => (some i.channel, { effectiveB := .finite 1 })
+      stepChannel := fun _ i => (some i.channel, { amount := 0 })
+      closeChannel := fun w _ => w
+      mergeLoci := fun w _ => (w, "p") }
+  match make 11 adp, make 22 adp with
+  | some (a, x), some (b, y) =>
+    x.contextId == 11 && y.contextId == 22 && x.runId == y.runId && x.slotId == y.slotId &&
+    getRun a (some x) == some x.runId && getRun b (some y) == some y.runId &&
+    getRun b (some x) == none && getRun a (some y) == none &&
+    match wake a x, wake b y, wake b x, wake a y with
+    | .ok _, .ok _, .error .invalidState, .error .invalidState => true
+    | _, _, _, _ => false
+  | _, _ => false
+
+def chain16 : List (CoreEdge 16) :=
+  (List.finRange 15).map fun i =>
+    { edgeId := i.val, fromNode := ⟨i.val, by omega⟩, toNode := ⟨i.val+1, by omega⟩,
+      bandwidth := .finite 2 }
+
+def r7Chain : Bool :=
+  coreDrainCap clex1 (fun _ => m0) (fun _ => true) (fun _ => false) chain16 16 0 == .finite 2 &&
+  coreSupplyCap clex1 (fun _ => m0) (fun _ => true) (fun i => i == 0) chain16 16 15 == .finite 2
+
+theorem r7_fractional_rest : r7FractionalRest = true := by decide +kernel
+theorem r7_clean_retry : r7Retry .fixed && r7Retry .exactSubstep := by decide +kernel
+
+/-! ## Round 8 rejection histories, causal exits and wake ownership -/
+
+/-- Two rejected half pulses return through the same threshold. -/
+def r8RestGraph : FlowGraph 1 1 4 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0 }
+    | 1 => { measure := m0, threshold := 1 }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [{ fromNode := 0, toNode := 1 },
+            { fromNode := 1, toNode := 2, weight := 1/2 },
+            { fromNode := 1, toNode := 3, weight := 1/2 },
+            { fromNode := 2, toNode := 1, exit := some .rest },
+            { fromNode := 3, toNode := 1, exit := some .rest }]
+
+def r8Modes : List StepMode := [.exactSubstep, .fixed]
+
+def r8Drains {n : Nat} {L : Type} [DecidableEq L] (g : FlowGraph 1 1 n)
+    (adp : Adapter 1 1 RestLoopWorld L) (loc : L) (absorbed : Rat) (steps : Nat) : Bool :=
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    let r := stepRun clex1 g adp { stepMode := mode, maxActivationsPerStep := 32 }
+      (createRun clex1 g {} loc 0 1) 1
+    r.run.status == .finished && r.held m0 == 0 && (r.run.ledger m0).absorbed == absorbed &&
+      (r.run.ledger m0).unhandled == 1 - absorbed && r.world.unhandled == 1 - absorbed &&
+      r.world.diags == 0 && r.run.outChannels.length == steps
+
+def r8ReconvergingRest : Bool :=
+  [true, false].all fun reject => r8Drains r8RestGraph (t1m6Adapter reject) "A" 0 2
+
+def r8SelfGraph : FlowGraph 1 1 2 :=
+  { r6RestGraph with edges := r6RestGraph.edges.map fun e =>
+      if e.exit == some .rest then { e with exit := some .match_ } else e }
+
+def r8CycleGraph : FlowGraph 1 1 3 where
+  nodes := fun i => { measure := m0, conceptId := if i == 0 then none else some c0 }
+  edges := [{ fromNode := 0, toNode := 1 },
+            { fromNode := 1, toNode := 2, exit := some .match_ },
+            { fromNode := 2, toNode := 1, exit := some .match_ }]
+
+def r8ChainGraph : FlowGraph 1 1 4 where
+  nodes := fun i => { measure := m0, conceptId := if i == 0 then none else some c0 }
+  edges := [{ fromNode := 0, toNode := 1 },
+            { fromNode := 1, toNode := 2, exit := some .match_ },
+            { fromNode := 2, toNode := 3, exit := some .match_ }]
+
+def r8Matches {L : Type} (loc : L) (hit : L → L) (consume : L → Nat → Bool) :
+    Adapter 1 1 RestLoopWorld L where
+  openChannel := fun w _ => (w, { effectiveB := .infinite })
+  stepChannel := fun w info =>
+    match info.direction, info.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ =>
+      if consume info.locus info.channel.slotId then (w, { amount := info.finiteBudget })
+      else (w, { matchList := [{ hitLocus := hit info.locus, gain := 1 }] })
+    | .out, none => ({ w with unhandled := w.unhandled + info.finiteBudget }, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w xs => (w, maxWeightLocus loc xs)
+  onDiagnostic := fun w _ => { w with diags := w.diags + 1 }
+
+def r8MatchSelf := r8Drains r8SelfGraph (r8Matches "A" id (fun _ _ => false)) "A" 0 1
+def r8MatchCycle := r8Drains r8CycleGraph (r8Matches false (!·) (fun _ _ => false)) false 0 2
+def r8MatchChain := r8Drains r8ChainGraph (r8Matches () id (fun _ slot => slot == 4)) () 1 3
+def r8MatchMirror := r8Drains r8SelfGraph (r8Matches "A" (fun _ => "B") (fun l _ => l == "B")) "A" 1 2
+
+def r8RelayGraph (kind : ExitKind) : FlowGraph 1 1 6 where
+  nodes := fun i => match i.val with
+    | 1 => { measure := m0, threshold := 3/4 }
+    | 3 | 5 => { measure := m0, conceptId := some c0 }
+    | 4 => { measure := m0, threshold := 1/2 }
+    | _ => { measure := m0 }
+  edges := [{ fromNode := 0, toNode := 2 },
+            { fromNode := 1, toNode := 2 },
+            { fromNode := 2, toNode := 3, bandwidth := .finite 4 },
+            { fromNode := 3, toNode := 4, exit := some kind },
+            { fromNode := 4, toNode := 5, bandwidth := .finite 1 }]
+
+def r8RelayAdapter (kind : ExitKind) (close : Bool) : Adapter 1 1 (List Rat) String :=
+  { t1r3UnequalWindowAdapter with
+    openChannel := fun w i =>
+      if i.direction == .inp then (w, { effectiveB := if i.channel.slotId == 1 then .infinite else .finite 1 })
+      else (w, { effectiveB := if i.channel.slotId == 3 then .finite 4 else .infinite })
+    stepChannel := fun w i =>
+      if i.direction == .inp then (w, { amount := if i.channel.slotId == 1 then 1/4 else 1, shouldClose := true })
+      else if i.channel.slotId == 3 then
+        (w ++ [i.dTau], { amount := 0, shouldClose := close, matchList := if kind == .match_ then
+          [{ hitLocus := i.locus, gain := 1 }] else [] })
+      else t1r3UnequalWindowAdapter.stepChannel w i }
+
+/-- An impulse and a later LIF pulse share a rate-four pipe. The second pulse
+    begins at 3/4, so the downstream threshold is reached at 13/16. -/
+def r8Relay (kind : ExitKind) (close : Bool) : Bool :=
+  let g := r8RelayGraph kind
+  let adp := r8RelayAdapter kind close
+  let r := r5Run g adp 64 [1]
+  let trace := fun fuel => (r5Run g adp fuel [1]).run.pendingTokens.map
+    (fun t => (t.targetNode.val, t.amount, t.remDt, t.spanDt))
+  validateGraph clex1 g &&
+    trace 9 == [(4, 1/4, 1, 1/16), (4, 3/4, 1/4, 3/16)] &&
+    trace 11 == [(4, 1/2, 3/16, 1/8)] && r.world == [1/4, 3/16] &&
+    (r.run.ledger m0).absorbed == 3/16 && r.run.intBufs.map (·.q) == [0, 13/16]
+
+def r8SeparatedExits : Bool :=
+  r8Relay .flow false && [false, true].all fun close =>
+    r8Relay .rest close && r8Relay .match_ close
+
+/-- A final arrival at the tick boundary cannot be served. Closing flushes it
+    with REST at the end of the last discharge interval. -/
+def r8Backlog : Bool :=
+  let g := r8RelayGraph .rest
+  let vr := createRun clex1 g ([] : List Rat) "p" 0 1
+  let c : OutChState 1 1 12 String :=
+    { channelId := 3, nodeId := 3, measureId := m0, conceptId := c0, effB := .finite 4
+      q := 2, openLocus := "p", locus := "p", streamKey := some (.intEdge 2), flowStreamKey := .intEdge 2
+      fedThisTick := true, closed := false, availDt := 1, activeSpan := 1/4
+      arrivals := [⟨1, 1/16, 1/4, "p"⟩, ⟨1/4, 3/16, 3/4, "p"⟩, ⟨0, 0, 1, "p"⟩] }
+  let pieces := outSupport c 1 c.effB
+  let wr := vrSettleOutChWorldRun (r8RelayAdapter .rest true) vr [] c [] 1 false false 1
+  pieces.map (fun p => (p.remDt, p.spanDt, c.q * p.amount)) ==
+      [(1, 1/16, 1/4), (1/4, 3/16, 3/4)] &&
+    c.q - c.q * pipeVolume pieces == 1 && wr.1 == [1/4] &&
+    wr.2.pendingTokens.map (fun t => (t.amount, t.remDt, t.spanDt, t.isContinuous)) ==
+      [(2, 1/16, 0, false)]
+
+/-- Main provides the context operations so the runtime examples stay in Tier 1. -/
+def r8Wake {Ctx : Type}
+    (make : Adapter 1 1 (Option ChannelHandle) String → Option (Ctx × ChannelHandle))
+    (wake : Ctx → ChannelHandle → Bool) : Bool :=
+  let adp : Adapter 1 1 (Option ChannelHandle) String :=
+    { openChannel := fun _ i => (some i.channel, { effectiveB := .finite 1 })
+      stepChannel := fun _ i => (some i.channel, { amount := 0 })
+      closeChannel := fun w _ => w
+      mergeLoci := fun w _ => (w, "p") }
+  let vr := stepRun clex1 r6RestGraph adp {} (createRun clex1 r6RestGraph none "p" 0 1) 1
+  match make adp, vr.world with
+  | some (ctx, other), some own =>
+    let api := fun h => wakeChannelApi clex1 r6RestGraph vr (some h)
+    other == mkCh 11 1 1 && own == mkCh 0 1 1 && wake ctx other &&
+      !(wakeChannelCore vr other).run.inChannels.any (·.woken) &&
+      match api other, api own, api { other with slotId := 0 } with
+      | .error .invalidState, .ok r, .error .invalidArgument => r.run.inChannels.any (·.woken)
+      | _, _, _ => false
+  | _, _ => false
+
+theorem r8_reconverging_rest : r8ReconvergingRest = true := by decide +kernel
+theorem r8_match_self : r8MatchSelf = true := by decide +kernel
+theorem r8_match_cycle : r8MatchCycle = true := by decide +kernel
+theorem r8_match_chain : r8MatchChain = true := by decide +kernel
+theorem r8_match_mirror : r8MatchMirror = true := by decide +kernel
+theorem r8_separated_exits : r8SeparatedExits = true := by decide +kernel
+theorem r8_backlog_endpoint : r8Backlog = true := by decide +kernel
+
+/-! ## Round 9 mixed exits, unfed relay carry and immediate rejection -/
+
+/-- Both shares of the original pulse return to the same unit threshold. -/
+def r9MatchLoop (gain : Rat) (sibling : ExitKind) : Bool :=
+  let g := { r8SelfGraph with edges := r8SelfGraph.edges ++
+    [{ fromNode := 1, toNode := 1, exit := some sibling,
+       weight := if sibling == .flow then 1/2 else 1 }] }
+  let base := r8Matches "A" id (fun _ _ => false)
+  let adp := { base with stepChannel := fun w i =>
+    if i.direction == .out && i.conceptId.isSome then
+      (w, { matchList := [{ hitLocus := i.locus, gain := gain }] })
+    else base.stepChannel w i }
+  r8Drains g adp "A" 0 1
+
+def r9FractionalMatchRest := r9MatchLoop (1/2) .rest && r9MatchLoop (1/3) .rest
+def r9FractionalFlowMatch := r9MatchLoop 1 .flow
+
+theorem r9_fractional_match_rest : r9FractionalMatchRest = true := by decide +kernel
+theorem r9_fractional_flow_match : r9FractionalFlowMatch = true := by decide +kernel
+
+def r9RelayGraph (kind : ExitKind) (bw : Bandwidth Rat) (theta : Rat) : FlowGraph 1 1 4 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0 }
+    | 2 => { measure := m0, threshold := theta }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [{ fromNode := 0, toNode := 1, bandwidth := bw },
+            { fromNode := 1, toNode := 2, exit := some kind },
+            { fromNode := 2, toNode := 3, bandwidth := .finite 1 }]
+
+def r9CarryAdapter (kind : ExitKind) : Adapter 1 1 (List Rat) String :=
+  { t1r3UnequalWindowAdapter with
+    openChannel := fun w i =>
+      (w, { effectiveB := if i.channel.slotId == 2 then .finite 1 else .infinite })
+    stepChannel := fun w i =>
+      if i.direction == .inp then (w, { amount := 3/2, shouldClose := true })
+      else if i.channel.slotId == 2 then
+        (w, { matchList := if kind == .match_ then [{ hitLocus := i.locus, gain := 1 }] else [] })
+      else t1r3UnequalWindowAdapter.stepChannel w i }
+
+/-- Check normalized volume for partial service as well as full depletion. -/
+def r9CarrySupport : Bool :=
+  let c : OutChState 1 1 4 String :=
+    { channelId := 2, nodeId := 1, measureId := m0, conceptId := c0, effB := .finite 1
+      q := 1/2, openLocus := "p", locus := "p", streamKey := some (.intEdge 0), flowStreamKey := .intEdge 0
+      fedThisTick := false, closed := false, availDt := 1 }
+  let support := fun ch dt bw => (outSupport ch dt bw).map (fun p => (p.remDt, p.spanDt, p.amount))
+  support c 1 (.finite 1) == [(1, 1/2, 1)] &&
+    support c (1/2) (.finite 1) == [(1/2, 1/2, 1)] &&
+    support c (1/4) (.finite 1) == [(1/4, 1/4, 1/2)] &&
+    support c 1 .infinite == [(1, 1, 1)] &&
+    support { c with q := 0 } 1 (.finite 1) == [] &&
+    support c 0 (.finite 1) == [] && support c 1 (.finite 0) == []
+
+theorem r9_carry_support : r9CarrySupport = true := by decide +kernel
+
+/-- An initial 3/2 pulse leaves 1/2 in the relay and 1 at the LIF. Inspect the
+    discharge and the split at the crossing before letting the tick finish. -/
+def r9UnfedRelay (kind : ExitKind) : Bool :=
+  let g := r9RelayGraph kind (.finite 2) (5/4)
+  let adp := r9CarryAdapter kind
+  let first := r5Run g adp 64 [1]
+  let next := fun fuel dt => stepRun clex1 g adp
+    { stepMode := .exactSubstep, maxActivationsPerStep := fuel } first dt
+  let trace := fun fuel dt => (next fuel dt).run.pendingTokens.map
+    (fun t => (t.targetNode.val, t.amount, t.remDt, t.spanDt, t.isContinuous))
+  let whole := next 64 1
+  let half := next 64 (1/2)
+  let split := stepRun clex1 g adp { stepMode := .exactSubstep, maxActivationsPerStep := 64 } half (1/2)
+  let result := fun (r : VerifiedRun (lowerGraph clex1 g) (List Rat) String) =>
+    ((r.run.ledger m0).absorbed, (r.run.ledger m0).unhandled, r.run.nodeAcc 2,
+     r.run.intBufs.map (·.q), r.held m0)
+  validateGraph clex1 g && first.run.nodeAcc 2 == 1 &&
+    first.run.outChannels.map (·.q) == [1/2] &&
+    [1, 1/2].all (fun dt =>
+      trace 1 dt == [(2, 1/2, dt, 1/2, true)] &&
+      (next 2 dt).run.nodeAcc 2 == 5/4 && trace 2 dt == [(2, 1/4, dt - 1/4, 1/4, true)]) &&
+    whole.world == [3/4] && split.world == [1/4, 1/2] &&
+    result whole == (3/4, 0, 1/4, [0, 1/2], 3/4) && result whole == result split
+
+def r9UnfedExits := [ExitKind.flow, .rest, .match_].all r9UnfedRelay
+
+theorem r9_unfed_relay_exits : r9UnfedExits = true := by decide +kernel
+
+def r9OpenAdapter (continuous reject close : Bool) : Adapter 1 1 (List Rat) String :=
+  { t1r3UnequalWindowAdapter with
+    openChannel := fun w i =>
+      if i.direction == .inp then (w, { effectiveB := if continuous then .finite 1 else .infinite })
+      else (w, { effectiveB := .infinite, shouldClose := reject && i.channel.slotId == 2 })
+    stepChannel := fun w i =>
+      if i.direction == .inp then (w, { amount := 1, shouldClose := true })
+      else if i.channel.slotId == 2 then (w ++ [0], { shouldClose := close })
+      else t1r3UnequalWindowAdapter.stepChannel w i }
+
+/-- The relay logs zero for each step. Only downstream callbacks log their
+    active duration, so immediate rejection must leave a singleton trace. -/
+def r9OpenCase (continuous reject close : Bool) (kind : ExitKind) : Bool :=
+  let g := r9RelayGraph kind .infinite (1/2)
+  let adp := r9OpenAdapter continuous reject close
+  let run := fun fuel => r5Run g adp fuel [1]
+  let routed := if reject then 2 else 3
+  let tokens := fun fuel => (run fuel).run.pendingTokens.map
+    (fun t => (t.targetNode.val, t.amount, t.remDt, t.spanDt, t.isContinuous))
+  let r := run 64
+  let dt : Rat := if continuous then 1/2 else 1
+  validateGraph clex1 g &&
+    tokens routed == [(2, 1, 1, if continuous then 1 else 0, continuous)] &&
+    (run routed).run.pendingTokens.all (fun t => t.zeroRejected == [.node 1]) &&
+    (if continuous then
+       (run (routed + 1)).run.nodeAcc 2 == 1/2 &&
+       tokens (routed + 1) == [(2, 1/2, 1/2, 1/2, true)]
+     else (run (routed + 1)).run.nodeAcc 2 == 1 && tokens (routed + 1) == []) &&
+    r.world == (if reject then [dt] else [0, dt]) &&
+    (r.run.ledger m0).absorbed == dt && r.held m0 == 1 - dt && r.run.intBufs.map (·.q) == [1 - dt]
+
+def r9OpenStream :=
+  r9OpenCase true true false .rest && r9OpenCase true false true .rest &&
+  r9OpenCase true false false .rest && r9OpenCase true false false .flow
+
+def r9OpenImpulse := r9OpenCase false true false .rest
+
+theorem r9_open_rejection_stream : r9OpenStream = true := by decide +kernel
+theorem r9_open_rejection_impulse : r9OpenImpulse = true := by decide +kernel
+
+/-! ## Round 10 open-time replacement and terminal spill timing -/
+
+/-- The two half shares meet again at the unit threshold. Resolve the tie to A
+    in either routing order, so the return tests the pre-open visit directly. -/
+def r10OpenLoop (sibling : ExitKind) : Bool :=
+  let g := { r8SelfGraph with edges := r8SelfGraph.edges ++
+    [{ fromNode := 1, toNode := 1, exit := some sibling,
+       weight := if sibling == .flow then 1/2 else 1 }] }
+  let base := r8Matches "A" id (fun _ _ => false)
+  let adp := { base with
+    openChannel := fun w i =>
+      if i.direction == .out && i.conceptId.isSome && i.locus == "A" then
+        (w, { effectiveB := .infinite, newLocus := some "B" })
+      else base.openChannel w i
+    stepChannel := fun w i =>
+      if i.direction == .out && i.conceptId.isSome then
+        (w, { matchList := [{ hitLocus := "A", gain := if sibling == .flow then 1 else 1/2 }] })
+      else base.stepChannel w i
+    mergeLoci := fun w _ => (w, "A") }
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    let cfg : RunConfig := { stepMode := mode, maxActivationsPerStep := 32 }
+    let first := stepRun clex1 g adp cfg (createRun clex1 g {} "A" 0 1) 1
+    let resumed := runSteps clex1 g adp cfg first (List.replicate 3 (id, [], 1))
+    [first, resumed].all fun r =>
+      r.run.status == .finished && r.held m0 == 0 && r.run.pendingTokens.isEmpty &&
+      (r.run.ledger m0).absorbed == 0 && (r.run.ledger m0).unhandled == 1 &&
+      r.world.unhandled == 1 && r.world.diags == 0 &&
+      r.run.outChannels.map (fun c => (c.openLocus, c.locus, c.closed)) == [("A", "B", true)]
+
+theorem r10_open_match_rest : r10OpenLoop .rest = true := by decide +kernel
+theorem r10_open_flow_match : r10OpenLoop .flow = true := by decide +kernel
+
+inductive SpillEvent where
+  | relayOpen (id : Nat)
+  | relayStep (dt budget : Rat)
+  | relayClose (reason : CloseReason)
+  | sinkOpen (id : Nat)
+  | sinkStep (id : Nat) (dt budget : Rat)
+  | sinkClose (id : Nat) (reason : CloseReason)
+  | diagnostic
+  deriving DecidableEq, Repr
+
+def r10SpillGraph (pipe : Bandwidth Rat) : FlowGraph 1 1 2 :=
+  { t1m6RestSelfLoopGraph with edges := [{ fromNode := 0, toNode := 1, bandwidth := pipe }] }
+
+/-- Record every OUT callback, including terminal IDs and the relay's close reason.
+    The world requests closure only on the second, half-unit discharge. -/
+def r10SpillAdapter (supply : Rat) (streamIn reject doMatch worldClose : Bool) :
+    Adapter 1 1 (List SpillEvent) String where
+  openChannel := fun w i =>
+    match i.direction, i.conceptId with
+    | .inp, _ => (w, { effectiveB := if streamIn then .finite 1 else .infinite })
+    | .out, some _ => (w ++ [.relayOpen i.channel.slotId], { effectiveB := .finite 1, shouldClose := reject })
+    | .out, none => (w ++ [.sinkOpen i.channel.slotId], { effectiveB := .infinite })
+  stepChannel := fun w i =>
+    match i.direction, i.conceptId with
+    | .inp, _ => (w, { amount := supply, shouldClose := !streamIn || !w.isEmpty })
+    | .out, some _ =>
+      (w ++ [.relayStep i.dTau i.finiteBudget],
+       { matchList := if doMatch then [{ hitLocus := i.locus, gain := 1 }] else []
+         shouldClose := worldClose && i.finiteBudget == 1/2 })
+    | .out, none => (w ++ [.sinkStep i.channel.slotId i.dTau i.finiteBudget], {})
+  closeChannel := fun w i =>
+    match i.direction, i.conceptId with
+    | .inp, _ => w
+    | .out, some _ => w ++ [.relayClose i.reason]
+    | .out, none => w ++ [.sinkClose i.channel.slotId i.reason]
+  mergeLoci := fun w xs => (w, maxWeightLocus "p" xs)
+  onDiagnostic := fun w _ => w ++ [.diagnostic]
+
+/-- The half-unit backlog has the same active duration for remaining windows
+    of 0, 1/2 and 3/2. Check the two callback traces and the stream origin. -/
+def r10ClosingSpill (doMatch worldClose : Bool) : Bool :=
+  let g := r10SpillGraph (.finite 2)
+  let adp := r10SpillAdapter (3/2) false false doMatch worldClose
+  let key := if doMatch then UnhandledKey.matchSpill 1 0 (.intEdge 0) else .restSpill 1 (.intEdge 0)
+  let reason := if worldClose then CloseReason.byWorld else .depleted
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    let cfg : RunConfig := { stepMode := mode, maxActivationsPerStep := 64 }
+    let first := stepRun clex1 g adp cfg (createRun clex1 g [] "p" 0 1) 1
+    first.run.outChannels.map (·.q) == [1/2] &&
+    first.world == [.relayOpen 2, .relayStep 1 1, .sinkOpen 3, .sinkStep 3 1 1] &&
+    [(1/2 : Rat), 1, 2].all fun dt =>
+      let last := stepRun clex1 g adp cfg first dt
+      last.world == first.world ++ [.relayStep (1/2) (1/2), .relayClose reason,
+        .sinkStep 3 (1/2) (1/2), .sinkClose 3 .depleted] &&
+      last.run.unhandledChs.map (fun c => (c.channelId, c.key, c.closed)) == [(3, key, true)] &&
+      last.run.status == .finished && last.held m0 == 0 && (last.run.ledger m0).unhandled == 3/2
+
+theorem r10_match_depleted : r10ClosingSpill true false = true := by decide +kernel
+theorem r10_match_world_close : r10ClosingSpill true true = true := by decide +kernel
+theorem r10_rest_depleted : r10ClosingSpill false false = true := by decide +kernel
+theorem r10_rest_world_close : r10ClosingSpill false true = true := by decide +kernel
+
+/-- Two rejected concept channels share a single live terminal ID across ticks. -/
+def r10RejectReuse : Bool :=
+  let g := r10SpillGraph .infinite
+  let adp := r10SpillAdapter 1 true true false false
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    let cfg : RunConfig := { stepMode := mode, maxActivationsPerStep := 64 }
+    let first := stepRun clex1 g adp cfg (createRun clex1 g [] "p" 0 1) 1
+    let last := stepRun clex1 g adp cfg first 1
+    let sinks := fun (r : VerifiedRun (lowerGraph clex1 g) (List SpillEvent) String) =>
+      r.run.unhandledChs.map (fun c => (c.channelId, c.key, c.closed, c.pendingAmt, c.pendingDt))
+    first.world == [.relayOpen 2, .relayClose .byWorld, .sinkOpen 3, .sinkStep 3 1 1] &&
+    sinks first == [(3, .restSpill 1 (.inCh 1), false, 0, 0)] &&
+    last.world == first.world ++ [.relayOpen 4, .relayClose .byWorld, .sinkStep 3 1 1, .sinkClose 3 .depleted] &&
+    sinks last == [(3, .restSpill 1 (.inCh 1), true, 0, 0)] &&
+    last.run.status == .finished && last.held m0 == 0 && (last.run.ledger m0).unhandled == 2
+
+/-- An impulse crossing a finite pipe becomes a stream on [0, 1/2].
+    A direct impulse instead emits the terminal triple during rejection. -/
+def r10RejectSingle (pipe : Bool) : Bool :=
+  let g := r10SpillGraph (if pipe then .finite 2 else .infinite)
+  let adp := r10SpillAdapter 1 false true false false
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    let cfg : RunConfig := { stepMode := mode, maxActivationsPerStep := 64 }
+    let r := stepRun clex1 g adp cfg (createRun clex1 g [] "p" 0 1) 1
+    let dt : Rat := if pipe then 1/2 else 1
+    r.world == [.relayOpen 2, .relayClose .byWorld, .sinkOpen 3, .sinkStep 3 dt 1, .sinkClose 3 .depleted] &&
+    r.run.unhandledChs.map (fun c => (c.channelId, c.key, c.closed)) ==
+      (if pipe then [(3, .restSpill 1 (.intEdge 0), true)] else []) &&
+    r.run.status == .finished && r.held m0 == 0 && (r.run.ledger m0).unhandled == 1
+
+theorem r10_reject_reuse : r10RejectReuse = true := by decide +kernel
+theorem r10_reject_clipped : r10RejectSingle true = true := by decide +kernel
+theorem r10_reject_impulse : r10RejectSingle false = true := by decide +kernel
+
+/-! ## Round 11 mixed LIF retries and terminal callback support -/
+
+/-- Half the pulse returns immediately, the other half returns after a zero-consumption OUT. -/
+def r11MixedGraph (doMatch : Bool) : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m0 }
+    | 1 => { measure := m0, threshold := 1 }
+    | _ => { measure := m0, conceptId := some c0 }
+  edges := [{ fromNode := 0, toNode := 1 },
+            { fromNode := 1, toNode := 1, weight := 1/2 },
+            { fromNode := 1, toNode := 2, weight := 1/2 },
+            { fromNode := 2, toNode := 1, exit := some (if doMatch then .match_ else .rest) }]
+
+def r11MixedRetry (reject doMatch : Bool) : Bool :=
+  let g := r11MixedGraph doMatch
+  let adp := if doMatch then r8Matches "p" id (fun _ _ => false) else t1m6Adapter reject
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    [(0 : Rat), 1].all fun dt => [4, 24].all fun fuel =>
+      let cfg : RunConfig := { stepMode := mode, maxActivationsPerStep := fuel }
+      let first := stepRun clex1 g adp cfg (createRun clex1 g {} "p" 0 1) dt
+      let r := if fuel == 4 then runSteps clex1 g adp cfg first (List.replicate 7 (id, [], dt)) else first
+      (first.run.status == .finished) == (fuel == 24) &&
+      r.run.status == .finished && r.held m0 == 0 && r.run.pendingTokens.isEmpty &&
+      (r.run.ledger m0).unhandled == 1 && (r.run.ledger m0).absorbed == 0 &&
+      r.world.unhandled == 1 && r.run.outChannels.map (·.closed) == [true, true]
+
+def r11Relay (streamIn reject doMatch : Bool) : Adapter 1 1 (List SpillEvent) String :=
+  let base := r10SpillAdapter 1 streamIn reject doMatch false
+  { base with openChannel := fun w i =>
+      let p := base.openChannel w i
+      (p.1, { p.2 with effectiveB := .infinite }) }
+
+def r11RouterGraph : FlowGraph 1 1 3 where
+  nodes := fun i => { measure := m0, conceptId := if i == 2 then some c0 else none }
+  edges := [{ fromNode := 0, toNode := 1, bandwidth := .finite 2 },
+            { fromNode := 1, toNode := 2, weight := 1/2 }]
+
+def r11DustGraph : FlowGraph 1 1 2 where
+  nodes := fun _ => { measure := m0 }
+  edges := [{ fromNode := 0, toNode := 1, bandwidth := .finite 2 },
+            { fromNode := 1, toNode := 1, weight := 1/2 }]
+
+def r11BlockedGraph (pipe doMatch : Bool) : FlowGraph 1 1 2 :=
+  { t1m6RestSelfLoopGraph with edges :=
+    [{ fromNode := 0, toNode := 1, bandwidth := if pipe then .finite 2 else .infinite },
+     { fromNode := 1, toNode := 1, exit := some (if doMatch then .match_ else .rest) }] }
+
+def r11ConversionGraph : FlowGraph 3 4 2 where
+  nodes := fun i => if i == 0 then { measure := Ex1.mFire }
+    else { measure := Ex1.mIce, conceptId := some Ex1.cShock }
+  edges := [{ fromNode := 0, toNode := 1, bandwidth := .finite 2 }]
+
+def r11ConversionAdapter : Adapter 3 4 (List (Fin 3 × Rat × Rat)) String where
+  openChannel := fun w _ => (w, { effectiveB := .infinite })
+  stepChannel := fun w i => match i.direction, i.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ => (w, { amount := i.finiteBudget })
+    | .out, none => (w ++ [(i.measureId, i.dTau, i.finiteBudget)], {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun w _ => (w, "p")
+
+def r11RouterSplit : Bool :=
+  let g := r11RouterGraph
+  let a := r11Relay false true false
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    [(1/2 : Rat), 1, 2].all fun dt =>
+      let r := stepRun clex1 g a { stepMode := mode } (createRun clex1 g [] "p" 0 1) dt
+      r.world == [.sinkOpen 2, .relayOpen 3, .relayClose .byWorld, .sinkOpen 4,
+        .sinkStep 2 (1/2) (1/2), .sinkStep 4 (1/2) (1/2),
+        .sinkClose 2 .depleted, .sinkClose 4 .depleted] &&
+      r.run.unhandledChs.map (·.key) == [.routerSpill 1 (.intEdge 0), .restSpill 2 (.intEdge 0)] &&
+      r.run.status == .finished && (r.run.ledger m0).unhandled == 1
+
+/-- After two halvings the remaining quarter is below the relative cutoff.
+    Both deficits and that last quarter must share a single half-tick callback. -/
+def r11RouterDust : Bool :=
+  let g := r11DustGraph
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    let cfg : RunConfig := { stepMode := mode, quantumEpsilon := 1/3, maxActivationsPerStep := 12 }
+    let r := stepRun clex1 g (r11Relay false false false) cfg (createRun clex1 g [] "p" 0 1) 2
+    r.world == [.sinkOpen 2, .sinkStep 2 (1/2) 1, .sinkClose 2 .depleted] &&
+    r.run.unhandledChs.map (fun c => (c.key, c.closed)) == [(.routerSpill 1 (.intEdge 0), true)] &&
+    r.run.status == .finished && r.held m0 == 0 && (r.run.ledger m0).unhandled == 1
+
+def r11ConversionLoss : Bool :=
+  let g := r11ConversionGraph
+  validateGraph Ex1.clex g && r8Modes.all fun mode =>
+    let r := stepRun Ex1.clex g r11ConversionAdapter { stepMode := mode }
+      (createRun Ex1.clex g [] "p" 0 1) 2
+    r.world == [(Ex1.mFire, 1/2, 3/10), (Ex1.mMana, 1/2, 1/20)] &&
+    r.run.unhandledChs.map (·.key) == [.convLoss 1 1 0 (.intEdge 0), .convLoss 1 0 2 (.intEdge 0)] &&
+    r.run.status == .finished && (r.run.ledger Ex1.mIce).absorbed == 2/5
+
+def r11BlockedKey (doMatch : Bool) : UnhandledKey :=
+  .restSpill 1 (if doMatch then .matchSlot 2 (.intEdge 0) 0 else .intEdge 0)
+
+def r11BlockedSingle (pipe doMatch : Bool) : Bool :=
+  let g := r11BlockedGraph pipe doMatch
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    let r := stepRun clex1 g (r11Relay false false doMatch) { stepMode := mode }
+      (createRun clex1 g [] "p" 0 1) 2
+    r.world == (if pipe then
+        [.relayOpen 2, .relayStep (1/2) 1, .sinkOpen 3, .sinkStep 3 (1/2) 1,
+         .relayClose .depleted, .sinkClose 3 .depleted]
+      else [.relayOpen 2, .relayStep 2 1, .relayClose .depleted,
+            .sinkOpen 3, .sinkStep 3 2 1, .sinkClose 3 .depleted]) &&
+    r.run.unhandledChs.map (fun c => (c.channelId, c.key, c.closed)) ==
+      (if pipe then [(3, r11BlockedKey doMatch, true)] else []) &&
+    r.run.status == .finished && r.held m0 == 0 && (r.run.ledger m0).unhandled == 1
+
+def r11BlockedReuse (doMatch : Bool) : Bool :=
+  let g := r11BlockedGraph true doMatch
+  let a := r11Relay true false doMatch
+  validateGraph clex1 g && r8Modes.all fun mode =>
+    let cfg : RunConfig := { stepMode := mode }
+    let first := stepRun clex1 g a cfg (createRun clex1 g [] "p" 0 1) (1/2)
+    let last := stepRun clex1 g a cfg first 2
+    let ids := fun (r : VerifiedRun (lowerGraph clex1 g) (List SpillEvent) String) =>
+      (r.run.outChannels.map (fun c => (c.channelId, c.closed)),
+       r.run.unhandledChs.map (fun c => (c.channelId, c.key, c.closed)))
+    ids first == ([(2, false)], [(3, r11BlockedKey doMatch, false)]) &&
+    first.world == [.relayOpen 2, .relayStep (1/2) 1, .sinkOpen 3, .sinkStep 3 (1/2) 1] &&
+    ids last == ([(2, true)], [(3, r11BlockedKey doMatch, true)]) &&
+    last.world == first.world ++ [.relayStep (1/2) 1, .sinkStep 3 (1/2) 1,
+                                   .relayClose .depleted, .sinkClose 3 .depleted] &&
+    last.run.status == .finished && last.held m0 == 0 && (last.run.ledger m0).unhandled == 2
+
+theorem r11_mixed_open_rest : r11MixedRetry true false = true := by decide +kernel
+theorem r11_mixed_stepped_rest : r11MixedRetry false false = true := by decide +kernel
+theorem r11_mixed_match : r11MixedRetry false true = true := by decide +kernel
+theorem r11_router_split : r11RouterSplit = true := by decide +kernel
+theorem r11_router_dust : r11RouterDust = true := by decide +kernel
+theorem r11_conversion_loss : r11ConversionLoss = true := by decide +kernel
+theorem r11_blocked_rest : r11BlockedSingle true false = true := by decide +kernel
+theorem r11_blocked_match : r11BlockedSingle true true = true := by decide +kernel
+theorem r11_blocked_rest_reuse : r11BlockedReuse false = true := by decide +kernel
+theorem r11_blocked_match_reuse : r11BlockedReuse true = true := by decide +kernel
+theorem r11_blocked_impulse : (r11BlockedSingle false false && r11BlockedSingle false true) = true := by decide +kernel
+
+/-! ## Round 12 world OUT coalescing across router generations -/
+
+/-- A unit impulse crosses the B = 2 pipe, then a half-weight router loop.
+    The loop is last so all six generations of the first witness queue before OUT. -/
+def r12Graph (weight : Rat) (parallel : Bool) : FlowGraph 1 1 3 :=
+  { r11RouterGraph with edges :=
+      [{ fromNode := 0, toNode := 1, bandwidth := .finite 2 }] ++
+      (if parallel then
+        [{ fromNode := 1, toNode := 2, weight := weight / 2 },
+         { fromNode := 1, toNode := 2, weight := weight / 2 }]
+       else [{ fromNode := 1, toNode := 2, weight := weight }]) ++
+      [{ fromNode := 1, toNode := 1, weight := 1/2 }] }
+
+def r12Adapter : Adapter 1 1 (List SpillEvent) String :=
+  let base := r11Relay false false false
+  { base with stepChannel := fun w i =>
+      let p := base.stepChannel w i
+      match i.direction, i.conceptId with
+      | .out, some _ => (p.1, { amount := i.finiteBudget })
+      | _, _ => p }
+
+/-- Compare the complete OUT trace and all five ledger columns for both edge layouts. -/
+def r12Subdivision (weight : Rat) (cfg : RunConfig) (dts : List Rat)
+    (absorbed unhandled : Rat) (events : List SpillEvent) : Bool :=
+  let single := r12Graph weight false
+  let parallel := r12Graph weight true
+  validateGraph clex1 single && validateGraph clex1 parallel &&
+  r8Modes.all fun mode => dts.all fun dt =>
+    let run := fun (g : FlowGraph 1 1 3) =>
+      stepRun clex1 g r12Adapter { cfg with stepMode := mode } (createRun clex1 g [] "p" 0 1) dt
+    let a := run single
+    let b := run parallel
+    a.run.status == .finished && b.run.status == .finished &&
+    a.held m0 == 0 && b.held m0 == 0 &&
+    a.run.outChannels.map (fun c => (c.closed, c.refScale)) == [(true, 1)] &&
+    b.run.outChannels.map (fun c => (c.closed, c.refScale)) == [(true, 1)] &&
+    a.world == events && b.world == a.world &&
+    a.run.ledger m0 == ⟨1, 0, 0, absorbed, unhandled⟩ && b.run.ledger m0 == a.run.ledger m0
+
+/-- The first five OUT shares pass. The sixth and the router remainder each spill 1/64. -/
+def r12CycleDust : Bool :=
+  r12Subdivision (1/2) { quantumEpsilon := 1/8 } [1/2, 1, 2] (31/32) (1/32)
+    [.sinkOpen 2, .sinkOpen 3, .relayOpen 4, .relayStep (1/2) (31/32),
+     .sinkStep 2 (1/2) (1/64), .sinkStep 3 (1/2) (1/64), .relayClose .depleted,
+     .sinkClose 2 .depleted, .sinkClose 3 .depleted]
+
+/-- At the default cutoff the router emits 30 shares, totaling 2 * w * (1 - 2^(-30)). -/
+def r12DefaultDust : Bool :=
+  let absorbed : Rat := 1073741823/26843545600000000
+  ({} : RunConfig).quantumEpsilon == 1/1000000000 &&
+  r12Subdivision (1/50000000) {} [2] absorbed (1 - absorbed)
+    [.sinkOpen 2, .relayOpen 3, .relayStep (1/2) absorbed,
+     .sinkStep 2 (1/2) (1 - absorbed), .relayClose .depleted, .sinkClose 2 .depleted]
+
+theorem r12_cycle_dust_subdivision : r12CycleDust = true := by decide +kernel
+theorem r12_default_dust_subdivision : r12DefaultDust = true := by decide +kernel
+
+/-! ## Round 13. Parallel infinite-bandwidth edges, callback inputs and router dust -/
+
+private def observer : Adapter 1 1 Nat String where
+  openChannel := fun w _ => (w, { effectiveB := .infinite })
+  stepChannel := fun w i => match i.direction, i.conceptId with
+    | .inp, _ => (w, { amount := 1, shouldClose := true })
+    | .out, some _ => (w, { amount := i.finiteBudget })
+    | .out, none => (w, {})
+  closeChannel := fun w _ => w
+  mergeLoci := fun _ xs => (xs.length, "p")
+
+theorem observer_symmetric : SymmetricMergeLoci observer :=
+  fun _ _ _ h => congrArg (fun n => (n, "p")) h.length_eq
+
+theorem observer_scaleInvariant : ScaleInvariantMergeLoci observer := by
+  intro w lam _ xs
+  simp [observer]
+
+/-- Split either the OUT branch or the feedback branch of the same half-weight loop. -/
+def parallelGraph (k : Nat) (feedback : Bool) : FlowGraph 1 1 3 :=
+  let shares := fun (v : Fin 3) (n : Nat) =>
+    List.replicate n ({ fromNode := 1, toNode := v, weight := (1/2 : Rat) / n } : EdgeDef 3)
+  { r11RouterGraph with
+    edges := [{ fromNode := 0, toNode := 1, bandwidth := .finite 2 }] ++
+      shares 2 (if feedback then 1 else k) ++ shares 1 (if feedback then k else 1) }
+
+/-- Insert a stateless router between the loop and the absorbing action. -/
+def midGraph (k : Nat) : FlowGraph 1 1 4 where
+  nodes := fun i => { measure := m0, conceptId := if i == 3 then some c0 else none }
+  edges := [{ fromNode := 0, toNode := 1, bandwidth := .finite 2 }] ++
+    List.replicate k { fromNode := 1, toNode := 2, weight := (1/2 : Rat) / k } ++
+    [{ fromNode := 1, toNode := 1, weight := 1/2 }, { fromNode := 2, toNode := 3 }]
+
+def observe {n : Nat} (g : FlowGraph 1 1 n) (cfg : RunConfig) (dt : Rat) :=
+  let r := stepRun clex1 g (traceAdapter observer) cfg (createRun clex1 g (0, []) "p" 0 1) dt
+  (r.world, r.run.ledger m0, r.held m0, r.run.status)
+
+-- Compare every callback payload, including the complete ordered list in each merge.
+deriving instance DecidableEq for ChannelOpenInfo, ChannelStepInfo, ChannelCloseInfo, CallbackEvent
+
+-- The two cache equalities in CoreGraph determine both cached fields from the edges.
+local instance {nM nC n : Nat} : DecidableEq (CoreGraph nM nC n) := fun a b =>
+  decidable_of_iff ((∀ i, a.nodes i = b.nodes i) ∧ a.inEntries = b.inEntries ∧ a.edges = b.edges) (by
+    constructor
+    · rintro ⟨hn, hi, he⟩
+      have h := funext hn
+      cases a
+      cases b
+      simp only at h hi he
+      subst_vars
+      rfl
+    · rintro rfl
+      exact ⟨fun _ => rfl, rfl, rfl⟩)
+
+private def checkSubdivision {n : Nat} (graph : Nat → FlowGraph 1 1 n) (cfg : RunConfig)
+    (dts : List Rat) (absorbed unhandled : Rat) : Bool :=
+  let single := graph 1
+  [1, 2, 4].all fun k =>
+    let g := graph k
+    validateGraph clex1 g && lowerGraph clex1 g == lowerGraph clex1 single &&
+    r8Modes.all fun mode => dts.all fun dt =>
+      let config := { cfg with stepMode := mode }
+      let (world, result) := observe g config dt
+      world == (observe single config dt).1 && world.2.any CallbackEvent.isMergeLoci &&
+      result == (⟨1, 0, 0, absorbed, unhandled⟩, 0, .finished)
+
+theorem r13_parallel_inf_mergeLoci_observer :
+    checkSubdivision (fun k => parallelGraph k false) { quantumEpsilon := 1/8 }
+      [1/2, 1, 2] (31/32) (1/32) = true := by decide +kernel
+
+theorem r13_parallel_inf_router_dust :
+    let loop := fun k => parallelGraph k true
+    ({} : RunConfig).quantumEpsilon = 1/1000000000 ∧
+    checkSubdivision midGraph { quantumEpsilon := 1/256 } [2] (255/256) (1/256) = true ∧
+    checkSubdivision midGraph {} [2] (536870911/536870912) (1/536870912) = true ∧
+    checkSubdivision loop { quantumEpsilon := 1/64 } [2] (127/128) (1/128) = true ∧
+    checkSubdivision loop {} [2] (1073741823/1073741824) (1/1073741824) = true := by decide +kernel
+
+/-- A separated parallel pair keeps its first ID across two independent finite pipes
+and a different exit. A subsequent new edge gets the next unused ID. -/
+theorem r13_parallel_inf_ids :
+    let add := fun (acc : List (CoreEdge 2) × Nat) ex w bw => addOrMergeInfEdge acc 0 1 ex w bw
+    let a := add ([], 0) (some .flow) (1/4) .infinite
+    let b := add (add a (some .flow) (1/8) (.finite 2)) (some .flow) (1/8) (.finite 2)
+    let c := add b (some .rest) (1/2) .infinite
+    let d := add c (some .flow) (1/4) .infinite
+    add d (some .match_) 1 .infinite =
+      ([⟨0, 0, 1, some .flow, 1/2, .infinite⟩, ⟨1, 0, 1, some .flow, 1/8, .finite 2⟩,
+        ⟨2, 0, 1, some .flow, 1/8, .finite 2⟩, ⟨3, 0, 1, some .rest, 1/2, .infinite⟩,
+        ⟨4, 0, 1, some .match_, 1, .infinite⟩], 5) := by decide +kernel
 
 end AuditTests
 

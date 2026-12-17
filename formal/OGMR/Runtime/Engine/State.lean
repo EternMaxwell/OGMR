@@ -42,8 +42,8 @@ inductive StreamKey where
   | matchSlot (originChId : Nat) (base : StreamKey) (slotIdx : Nat)
   deriving DecidableEq, Repr
 
-@[inline] def mkCh (runId slotId : Nat) : ChannelHandle :=
-  { runId := runId, slotId := slotId }
+@[inline] def mkCh (contextId runId slotId : Nat) : ChannelHandle :=
+  { contextId, runId, slotId }
 
 /-- Exact LIF decay parameters `(α, β) ∈ [0, 1]²` for step `dTau`. -/
 structure DecayModel where
@@ -80,12 +80,19 @@ theorem pade03PolyP_rat (x : Rat) :
   change 1 + x / (natCast 2 : Rat) + (x * x) / (natCast 6 : Rat) = 1 + x / 2 + (x * x) / 6
   rw [h2, h6]
 
-/-- Monotone L-stable Padé `[0/3]` decay model for `e^{-x}`:
+/-- Positive-real monotone Padé `[0/3]` decay model for `e^{-x}`:
     `α(x) = 1 / (1 + x + x²/2 + x³/6) ∈ (0, 1]`, strictly decreasing to `0` as `x → ∞`. -/
 def defaultDecayModel : DecayModel where
   eval := fun gamma dTau =>
     let x := gamma * dTau
     (fclamp (pade03Alpha x) 0 1, fclamp (pade03Beta x) 0 1)
+
+/-- A zero-time refusal blocks a node. A non-consuming MATCH blocks only
+    the node and locus already visited, so a mirror can reach a new locus. -/
+inductive ZeroVisit (nCV : Nat) (Locus : Type) where
+  | node (v : Fin nCV)
+  | matchVisit (v : Fin nCV) (loc : Locus)
+  deriving DecidableEq, Repr
 
 structure Token (nM nCV : Nat) (Locus : Type) where
   targetNode   : Fin nCV
@@ -96,19 +103,36 @@ structure Token (nM nCV : Nat) (Locus : Type) where
   lociWeights  : List (Locus × Rat) := []
   isContinuous : Bool
   streamKey    : StreamKey
+  /-- Time remaining at arrival. Continuous input is active on
+      [tickDt - remDt, tickDt - remDt + spanDt]. Impulses have zero span. -/
   remDt        : Rat := 0
+  spanDt       : Rat := 0
   zeroHops     : Nat := 0
+  zeroRejected : List (ZeroVisit nCV Locus) := []
+  /-- Only credit-bearing tokens with empty rejection history add clean LIF charge.
+      A mixed firing clears the history for one retry but spends its credit. -/
+  cleanCredit  : Bool := true
+  deriving Repr
+
+/-- Arrival within a tick. Zero span denotes an impulse. -/
+structure IntArrival (Locus : Type) where
+  remDt : Rat
+  spanDt : Rat
+  amount : Rat
+  locus : Locus
   deriving Repr
 
 /-- Finite-bandwidth internal Skorokhod pipe buffer, keyed strictly by unique `edgeId : Nat`. -/
 structure IntBuf (nM nCV : Nat) (Locus : Type) where
-  edgeId     : Nat
-  targetNode : Fin nCV
-  measureId  : Fin nM
-  bandwidth  : Bandwidth Rat
-  q          : Rat
-  locus      : Locus
-  availDt    : Rat := 0
+  edgeId      : Nat
+  targetNode  : Fin nCV
+  measureId   : Fin nM
+  bandwidth   : Bandwidth Rat
+  q           : Rat
+  locus       : Locus
+  pendingLoci : List (Locus × Rat) := []
+  availDt     : Rat := 0
+  arrivals    : List (IntArrival Locus) := []
   deriving Repr
 
 structure InChState (nM nCV : Nat) (Locus : Type) where
@@ -130,6 +154,8 @@ structure OutChState (nM nC nCV : Nat) (Locus : Type) where
   effB            : Bandwidth Rat
   q               : Rat
   refScale        : Rat := 0
+  /-- Resolved incoming locus before the world can replace it, refreshed on an empty refill. -/
+  openLocus       : Locus
   locus           : Locus
   streamKey       : Option StreamKey
   flowStreamKey   : StreamKey
@@ -138,7 +164,10 @@ structure OutChState (nM nC nCV : Nat) (Locus : Type) where
   closed          : Bool
   woken           : Bool := false
   availDt         : Rat := 0
+  activeSpan      : Rat := 0
+  arrivals        : List (IntArrival Locus) := []
   zeroHops        : Nat := 0
+  zeroRejected    : List (ZeroVisit nCV Locus) := []
   deriving Repr
 
 inductive UnhandledKey where
@@ -169,6 +198,7 @@ structure RunConfig where
   stepMode              : StepMode := .fixed
 
 structure RunState (nM nC nCV : Nat) (Locus : Type) where
+  contextId           : Nat := 0
   runId               : Nat := 1
   status              : RunStatus
   inEntriesOpened     : Bool := false
@@ -178,6 +208,8 @@ structure RunState (nM nC nCV : Nat) (Locus : Type) where
   nodeAcc             : Fin nCV → Rat
   nodeLocus           : Fin nCV → Option Locus
   nodeDecayedDt       : Fin nCV → Rat := fun _ => 0
+  nodeCleanAcc        : Fin nCV → Rat := fun _ => 0
+  nodeZeroRejected    : Fin nCV → List (ZeroVisit nCV Locus) := fun _ => []
   intBufs             : List (IntBuf nM nCV Locus)
   inChannels          : List (InChState nM nCV Locus)
   outChannels         : List (OutChState nM nC nCV Locus)
@@ -229,7 +261,8 @@ def UnhandledNonneg {nM nC nCV : Nat} {Locus : Type}
 
 def RunNonneg {nM nC nCV : Nat} {Locus : Type}
     (r : RunState nM nC nCV Locus) : Prop :=
-  (∀ v : Fin nCV, (0 : Rat) ≤ r.nodeAcc v) ∧
+  (∀ v : Fin nCV, (0 : Rat) ≤ r.nodeAcc v ∧
+    0 ≤ r.nodeCleanAcc v ∧ r.nodeCleanAcc v ≤ r.nodeAcc v) ∧
   (∀ b ∈ r.intBufs, (0 : Rat) ≤ b.q) ∧
   (∀ c ∈ r.outChannels, (0 : Rat) ≤ c.q) ∧
   (∀ t ∈ r.pendingTokens, (0 : Rat) ≤ t.amount) ∧
@@ -377,7 +410,7 @@ theorem physicalHeld_nonneg {nM nC nCV : Nat} {Locus : Type}
   exact r_add_nonneg
     (r_add_nonneg
       (r_add_nonneg
-        (foldl_ite_nonneg _ _ _ (fun v _ => hnn.1 v))
+        (foldl_ite_nonneg _ _ _ (fun v _ => (hnn.1 v).1))
         (foldl_ite_nonneg _ _ _ hnn.2.1))
       (foldl_ite_nonneg _ _ _ hnn.2.2.1))
     (foldl_ite_nonneg _ _ _ hnn.2.2.2.1)
