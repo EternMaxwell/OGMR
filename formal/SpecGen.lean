@@ -32,7 +32,7 @@ import OGMR.Spec.I18nZh
   5. **Project-Wide Module-Owned Axiom Audit**: zero `.axiomInfo`, zero `sorryAx`, strictly
      `{propext, Classical.choice, Quot.sound}` across every declaration in every on-disk `OGMR` / `OGMR.*` module;
   6. **100% Bidirectional Non-Empty Chinese (`zh-CN`) Translation Coverage**: zero missing, zero duplicate,
-     zero orphan keys, and zero empty strings across ALL 23 translation families;
+     zero orphan keys, and zero empty strings across ALL 24 translation families;
   7. **Synchronized Emission**: writes all 10 bilingual specification documents (`README`, `theory`,
      `runtime`, `interface`, `c-api` in EN & `zh-CN`) plus the freestanding C11 `_Static_assert` verifier.
 -/
@@ -58,6 +58,10 @@ private def hasSubstr (s sub : String) : Bool :=
   (s.splitOn sub).length > 1
 
 private def isCompilerGeneratedSuffix (s : String) : Bool :=
+  hasSubstr s "._simp_" ||
+  s.endsWith ".ofNat_ctorIdx" ||
+  s.endsWith ".congr_simp" ||
+  s.endsWith ".brecOn.eq" ||
   hasSubstr s "._proof_" ||
   hasSubstr s ".eq_" ||
   hasSubstr s ".match_" ||
@@ -80,9 +84,16 @@ private def isCompilerGeneratedSuffix (s : String) : Bool :=
   s.endsWith ".binductionOn" ||
   s.endsWith ".elim"
 
+private abbrev RangeM := ReaderT Environment BaseIO
+
+private instance : MonadEnv RangeM where
+  getEnv := read
+  modifyEnv _ := pure ()
+
 private def isOgmrUserTheorem (env : Environment) (nm : Name) : Bool :=
   let s := nm.toString
   (s.startsWith "OGMR." || s.startsWith "_private.OGMR.") &&
+  (env.getProjectionFnInfo? nm).isNone &&
   !Lean.isAuxRecursor env nm &&
   !Lean.isNoConfusion env nm &&
   !isCompilerGeneratedSuffix s
@@ -470,11 +481,11 @@ private def enStrings : SpecDocStrings :=
   , verifSpecUnits       := "Normative Units & Proofs (`Def` / `Unit` / `Prop` / `Example`)"
   , verifTierBreakdown   := "Tier Breakdown (Theory / Runtime / Interface / Examples)"
   , verifTcbBreakdown    := "CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3)"
-  , verifUserThms        := "Proved User Theorems (Public / Total)"
+  , verifUserThms        := "Source-Ranged Theorems, Excluding Projections and Generated Names (Public / Total)"
   , verifAxioms          := "Foundational Axioms Used"
   , verifAxiomsNone      := "Pure logical kernel (no extra axioms)"
   , verifAbiCheck        := "C11 Binary ABI Conformance"
-  , verifAbiCheckVal     := s!"{allFunctions.length} function signatures, {allEnums.length} 32-bit enums, and {allStructs.length} 64-bit struct layouts locked by `_Static_assert`"
+  , verifAbiCheckVal     := s!"`_Static_assert` checks macro values, the values and widths of {allEnums.length} enum types, and {allStructs.length} struct layouts on 64-bit targets. Under strict compiler diagnostics, typed function-pointer checks verify {allFunctions.length} exported signatures (`CheckFn_`) and {allCallbackTypedefs.length} callback signatures (`CheckCb_`)."
   , autoGenFooter        := s!"Generated directly from the compiled 4-tier Lean 4 kernel environment by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v{formalVersionString}`)."
   , fmtFooterWithAxioms  := fun ax => s!"Generated directly from the compiled 4-tier Lean 4 kernel environment by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v{formalVersionString}`). (Foundational Axioms Used: {ax}.)"
   , colonSep             := ": "
@@ -483,7 +494,7 @@ private def enStrings : SpecDocStrings :=
   , fmtTcbBreakdown      := fun t2 t3 => s!"Tier 0-1: `0` (strictly zero TCB) / Tier 2: `{t2}` host boundary obligations / Tier 3: `{t3}` ABI & host boundary obligations"
   , fmtStructSubtitle    := fun doc sz al pad => s!"{doc} (64-bit binary layout: `sizeof = {sz}`, `alignof = {al}`, Padding = `{pad}`.)"
   , tcbHeading           := "Audited Trusted Computing Base (CompCert-Style TCB Inventory)"
-  , tcbZeroTier01Note    := "> **Strict Zero-TCB Invariant in Tiers 0 & 1**: Every normative claim and table in `theory.md` (Tier 0) and `runtime.md` (Tier 1) is backed exclusively by machine-checked Lean 4 theorems (**0 TCB assumptions**). Only the language-agnostic host interface (Tier 2) and concrete binding ABI (Tier 3) introduce the explicitly audited host/ABI obligations listed below."
+  , tcbZeroTier01Note    := "> **Strict Zero-TCB Invariant in Tiers 0 & 1**: Tiers 0 and 1 contain zero explicit TCB obligations. The kernel checks the formal propositions of `@[ogmr_prop]` theorems under their stated hypotheses. The audit verifies references, tier provenance and axiom dependencies. It does not prove that every sentence or table covers all runtime behavior. Only the language-agnostic host interface (Tier 2) and concrete binding ABI (Tier 3) introduce the explicitly audited host/ABI obligations listed below."
   , tcbColScope          := "Affected Object / API"
   , tcbColObligation     := "Host / ABI Boundary Obligation"
   , tcbColGate           := "Verification Gate"
@@ -512,22 +523,22 @@ private def enStrings : SpecDocStrings :=
   -- 2. spec/theory.md
   , theoryTitle          := s!"OGMR Pure Continuous Core Theory (v{OGMR.AbiSpec.versionString})"
   , theorySubtitle       := "> Tier 0 (Frozen at 1.0 · Pure Kernel-Proved) — Continuous Measure-Flow Algebra, Skorokhod Reflection, Continuous LIF, and Discretization Bridge"
-  , theoryIntro          := "This document defines the **pure continuous mathematical essence** of OGMR. All core laws are stated and proved in continuous time $t \\ge 0$ over any linearly ordered field with **zero external trust assumptions**; Section 5 then establishes exact sampling and quantitative convergence bounds for discrete tick simulation.\n\nFor surface graph validation, Core IR lowering, operational channel roles (`IN` / `OUT(concept)` / `OUT(NONE)`), and world-adapter design patterns, see [runtime.md](runtime.md)."
+  , theoryIntro          := "This document defines the **pure continuous mathematical essence** of OGMR. Laws over linearly ordered fields hold under their stated hypotheses, including existence of the trajectories being compared. Section 5 then establishes exact sampling and quantitative convergence bounds for discrete tick simulation.\n\nFor surface graph validation, Core IR lowering, operational channel roles (`IN` / `OUT(concept)` / `OUT(NONE)`), and world-adapter design patterns, see [runtime.md](runtime.md)."
   , theoryScopeNote      := "> **Minimal Mathematical Primitives (Pure Kernel-Proved)**: At the pure theory layer, OGMR consists solely of two irreducible primitives — the **Conservative Transport Conduit** (Skorokhod capacity reflection + arbitrage-free Lexicon conversion) and the **Open-System 3-Exit Boundary Operator** (external flux injection and 3-exit conservative partition). Surface flow graphs, operational channel taxonomy (`IN`, `OUT(concept)`, `OUT(NONE)`, `StreamKey`, `Stage 0..3`), and authoring conveniences (`Pattern`, `Composition`, `Import`) strictly live in downstream tiers."
   , theorySec1Heading    := "1. Closed Measure Lexicon and Lyapunov Valuation Theory"
-  , theorySec1Intro      := "A closed Lexicon defines scalar measures, parameter ranges, and directed lossy conversion edges, proving a global no-arbitrage iff characterization that makes multi-hop conversion strictly Lyapunov-monotone and selects unique canonical optimal routes."
+  , theorySec1Intro      := "A closed Lexicon defines scalar measures, parameter ranges, and directed conversion edges. The no-arbitrage characterization guarantees that total Lyapunov value never increases (output plus waste ≤ input). Canonical tie-breaking selects a unique optimal route."
   , theorySec2Heading    := "2. Continuous Conservative Transport Conduit (Skorokhod Reflection)"
-  , theorySec2Intro      := "Every conservative transport conduit is uniquely characterized in continuous time by the Skorokhod reflection variational principle (unifying smooth streams and Dirac impulses), guaranteeing strict uniqueness, capacity monotonicity, and closed-form constant-inflow trajectories."
+  , theorySec2Intro      := "For arbitrary linearly ordered fields, Skorokhod uniqueness and capacity monotonicity assume solutions exist. Existence for arbitrary admissible inflow uses completeness, as on ℝ. Finite step inputs and piecewise-constant rates with finitely many changes admit direct constructions over the field. The constant-inflow solution is given below."
   , theorySec3Heading    := "3. Continuous Leaky Integrate-and-Fire (LIF) Dynamics"
   , theorySec3Intro      := "Powered by the axiomatized continuous exponential semigroup `ExpSemigroup`, continuous LIF accumulators obey exact conservation, semigroup composition, the steady-state anti-spam ceiling $I / \\gamma$, and exact first-passage threshold splitting at $\\tau_0$."
   , theorySec4Heading    := "4. Open-System 3-Exit Boundary Operator and Global Thermodynamic Law"
   , theorySec4Intro      := "Every external boundary interaction follows the unified 3-exit partition and sealed-buffer continuity law. Combined with any arbitrage-free Lexicon valuation, this yields the continuous global first-and-second thermodynamic law across the entire open network."
   , theorySec5Heading    := "5. Continuous-to-Discrete Exactness and Convergence Bridge"
-  , theorySec5Intro      := "The bridge theorems below formally relate discrete tick simulation ($\\Delta\\tau \\ge 0$) to the continuous core: exact Refill-Then-Slice sampling, time-varying inflow sandwich bounds, fourth-order L-stable Padé `[0/3]` LIF convergence, and $O(\\Delta\\tau)$ mid-flight collision-close bounds."
+  , theorySec5Intro      := "The bridge theorems below formally relate discrete tick simulation ($\\Delta\\tau \\ge 0$) to the continuous core: exact Refill-Then-Slice sampling, time-varying inflow sandwich bounds, positive-real monotone Padé `[0/3]` damping with 0 < R(x) ≤ 1 and R(x) → 0 as x → ∞, fourth-order local one-step error O(x⁴) (third-order global for constant coefficients over a fixed real time interval), and $O(\\Delta\\tau)$ mid-flight collision-close bounds."
   -- 3. spec/runtime.md
   , runtimeTitle         := s!"OGMR Operational Runtime and World-Adapter Guide (v{OGMR.AbiSpec.versionString})"
   , runtimeSubtitle      := "> Tier 1 (Highly Stable · Pure Kernel-Proved) — Discrete Execution Model, Channel Roles, Universal Runtime Proofs, and Illustrative Scenarios"
-  , runtimeIntro         := "This guide is written for **world designers, adapter authors, and runtime users**. It explains how the continuous core of [theory.md](theory.md) operates on finite discrete ticks $\\Delta\\tau$, clarifies where discrete execution matches continuous ideals vs introduces operational conventions, and proves every runtime behavior via **example-independent universal Lean 4 theorems** (zero external trust assumptions). Section 5 provides seven non-normative illustrative walkthroughs.\n\nFor the language-agnostic abstract interface and extension rules, see [interface.md](interface.md); for the concrete native binary ABI binding, see [c-api.md](c-api.md)."
+  , runtimeIntro         := "This guide is written for **world designers, adapter authors, and runtime users**. It explains how the continuous core of [theory.md](theory.md) operates on finite discrete ticks $\\Delta\\tau$, and describes operational conventions. Kernel-checked `@[ogmr_prop]` theorems establish the displayed propositions under their hypotheses. The prose explains the specification and the audit checks theorem references and dependencies. Runtime coverage is limited to the formal statements. Section 5 provides seven non-normative illustrative walkthroughs.\n\nFor the language-agnostic abstract interface and extension rules, see [interface.md](interface.md); for the concrete native binary ABI binding, see [c-api.md](c-api.md)."
   , runtimeSec1Heading   := "1. Operational Mental Model and Theory-to-Runtime Correspondence"
   , runtimeSec1Intro     := "Real simulations advance in finite ticks $\\Delta\\tau$ where world events (hits, shatters, cancellations) arrive on frame boundaries. To make world integration intuitive and transparent about discrete approximations, the runtime unfolds the two mathematical primitives of Tier 0 into concrete channel roles and a deterministic four-stage pipeline."
   , runtimeDiagram       := "```text\n        ┌── Host World W\n        │\n        │  Stage 1: IN Supply (0 <= amt <= B_eff * dTau)\n        ▼\n  ┌ ··▶ ├── Core IR (.router / .lif / .worldOut)\n  ·     │\n  ·     ├── End of Stage 2 (coalesced <= 1/tick) · OUT(NONE)\n  ·     │     └──▶ Unrefusable Dissipation Sink (heat, sparks, overflow, refund)\n  ·     │\n  ·     └── Stage 2: Causal Wave · OUT(concept)\n  ·           └──▶ World Actions / Reversible Modulations (open / step / match / close)\n  ·                 │\n  └·················┘  1-bit Wake (settled in Stage 0 of next tick, dTau = 0)\n```"
@@ -544,7 +555,7 @@ private def enStrings : SpecDocStrings :=
   , colLifecycleSem      := "Lifecycle & Responsibility"
   , colAdapterAuth       := "Adapter Authority"
   , runtimeSec4Heading   := "4. Deterministic Four-Stage Tick Pipeline and Ledger Lifecycle"
-  , runtimeSec4Intro     := "Each tick advances an active Run deterministically through Stages 0..3 — handling wakes, inflows, synchronous cascades, condensation-DAG causal waves, coalesced terminal dissipation, and clean termination — with every behavioral law proved universally independent of concrete scenarios."
+  , runtimeSec4Intro     := "Each tick advances an active Run through wakes, inflows, cascades, channel transfers and termination. A carried token's remaining time is capped at the new tick duration, and its active span is capped at that remaining time. Ready LIF nodes fire before pending tokens consume activation fuel.\n\nIn `EXACT_SUBSTEP`, a continuous token is active on `[tickDt - remDt, tickDt - remDt + spanDt]`. An impulse has zero span. The earliest eligible event has the largest remaining time. Events include subthreshold impulses, crossings, and boundaries where an input starts or ends. Ties favor nodes without a strictly upstream pending token, then direct events over passive boundaries.\n\nA pipe stores the weighted loci during refill. It calls `mergeLoci` once only when discharge is positive (`dq > 0`) and at least two entries have positive weights. OUT relays preserve each discharge interval for FLOW. MATCH and REST preserve the same intervals while open and when a stream closes with no backlog. A finite relay that starts a tick with stream balance `Q > 0`, bandwidth `b > 0` and no new arrivals serves `[0, min(tickDt, Q/b)]`. If the stream drains early, all three exits start at the tick boundary. A closing finite relay that flushes a remaining balance or an impulse timestamps MATCH and REST at the end of the final discharge interval. For continuous MATCH and REST spills, terminal `dTau` is the total active discharge time, excluding gaps, even on closure. The remaining window at closure schedules downstream tokens.\n\nIf `openChannel` rejects an OUT immediately, the adapter receives `closeChannel` before any spill and no concept step. REST keeps the incoming stream interval clipped to the available window. A positive unallocated continuous remainder opens or reuses a persistent `OUT(NONE)` channel for the same node, stream origin and measure. The tick flush uses the clipped active span, taking the maximum across coalesced feeds. A routed impulse has zero span. Its positive terminal remainder emits `openCh`, `stepCh` with `dTau = avail0`, and `closeCh(.depleted)` immediately.\n\nA zero-time refusal marks the action node. When a zero-time settlement consumes nothing and MATCH has positive output, every positive FLOW, MATCH and REST share carries the prior visits plus the action node paired with each of three loci, deduplicated. These are the pre-open incoming locus before `openChannel` can replace it, the pre-step channel locus and the post-step final locus. Refilling an empty channel refreshes the incoming locus. A return to a marked node or a previously visited node and locus spills to `OUT(NONE)`. Different nodes or new loci can still make progress. Fresh and returning tokens stay separate through accumulation, with a shared crossing time for simultaneous streams. Returning histories combine by union. Positive fresh charge permits a retry, and draining a node clears its history. A positive clean refill also permits a fresh attempt.\n\nDuring a positive decay interval, `decayVisit` applies the model loss `rawDelta` to a charged, subthreshold leaky LIF whenever `upstreamLiveFor` holds. With no live upstream supply and a positive relative cutoff, a remainder below the cutoff triggers a full flush."
   , runtimeSec5Heading   := "5. Non-Normative Illustrative World-Modeling Walkthroughs"
   , runtimeSec5Intro     := "Seven machine-checked end-to-end walkthroughs illustrate idiomatic world modeling in OGMR — from multi-measure conversion and ballistic carriers to dormant escrow, reversible shields, and coincidence gates."
   , runtimeScenariosNote := "> **Non-Normative Illustrative Examples**: The seven scenarios in this section are strictly pedagogical walkthroughs and NEVER serve as sole backing for any normative requirement. Each concrete scenario outcome in Section 5.1 is proved directly by the corresponding `Examples.lean` theorems below, while the rightmost column cross-references related universal Tier 0–1 theorems from Sections 1–4 (audited by `SpecGen` for module provenance, tier cap, and axiom purity)."
@@ -569,7 +580,7 @@ private def enStrings : SpecDocStrings :=
   , colObjOwner          := "Lifetime & Concurrency Semantics"
   , ifaceSec2FormalHead  := "2.2 Formal Object Model and Multi-Run Isolation Contracts"
   , ifaceSec3Heading     := "3. Authoring Abstractions and Extension Lowering Soundness"
-  , ifaceSec3Intro       := "Every authoring abstraction and future convenience API obeys one golden admission rule: **it must lower losslessly into a validated surface `FlowGraph` with zero origin-ID leakage, automatically inheriting all Tier 0 and Tier 1 conservation and safety invariants**."
+  , ifaceSec3Intro       := "Authoring abstractions must lower losslessly without exposing origin IDs. `compileExtension clex lowerExt ext` returns `some cg` if and only if there is a graph `g` with `lowerExt ext = some g`, `validateGraph clex g = true` and `cg = lowerGraph clex g`. Successful compilation preserves the core graph and execution invariants. Extensions with the same lowering produce identical trajectories under the same schedule."
   , ifaceSec4Heading     := "4. Abstract Statuses, Callback Firewall, and Numeric Sanitization"
   , ifaceSec4Intro       := "Every language binding exposing Adapter callbacks MUST enforce these abstract status codes, per-Run non-reentrancy guards, scoped callback permissions, the unrefusable `OUT(NONE)` firewall, and numeric sanitization."
   , ifaceSec4StatusHead  := "4.1 Language-Agnostic Status Outcomes"
@@ -798,11 +809,14 @@ private def formatScopeList (ui : SpecDocStrings) (scopes : List String) : Strin
     let head3 := String.intercalate ", " ((scopes.take 3).map fun s => s!"`{s}`")
     ui.fmtScopeOverflow head3 scopes.length
 
+private def escapeMdPipes (s : String) : String :=
+  s.replace "|" "\\|"
+
 private def renderTcbTable (ui : SpecDocStrings) (isZh : Bool) (entries : List TcbInventoryEntry) : List String :=
   let rows := entries.map fun e =>
-    let obl := if isZh then (tcbObligationZh e.obligation).getD e.obligation else e.obligation
-    let gate := if isZh then tcbGateLabelZh e.gate else e.gate.labelEn
-    s!"| {formatScopeList ui e.scopes} | {obl} | {gate} |"
+    let obl := escapeMdPipes (if isZh then (tcbObligationZh e.obligation).getD e.obligation else e.obligation)
+    let gate := escapeMdPipes (if isZh then tcbGateLabelZh e.gate else e.gate.labelEn)
+    s!"| {escapeMdPipes (formatScopeList ui e.scopes)} | {obl} | {gate} |"
   [ s!"| {ui.tcbColScope} | {ui.tcbColObligation} | {ui.tcbColGate} |",
     "|---|---|---|"
   ] ++ rows
@@ -1414,19 +1428,48 @@ private def emitCApiDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditStats)
 
 /-! ## 12. CLI Entrypoint (`ogmr_spec_gen`) -/
 
-private def parseArgs (args : List String) : (System.FilePath × System.FilePath × Option System.FilePath) :=
-  let rec go (formalDir : System.FilePath) (specDir : System.FilePath) (abiC : Option System.FilePath) :
-      List String → (System.FilePath × System.FilePath × Option System.FilePath)
-    | [] => (formalDir, specDir, abiC)
-    | "--formal-dir" :: d :: rest => go ⟨d⟩ specDir abiC rest
-    | "--spec-dir" :: d :: rest => go formalDir ⟨d⟩ abiC rest
-    | "--abi-c-out" :: f :: rest => go formalDir specDir (some ⟨f⟩) rest
-    | _ :: rest => go formalDir specDir abiC rest
-  go ⟨"."⟩ ⟨"../spec"⟩ none args
+private abbrev OptionsResult := System.FilePath × System.FilePath × Option System.FilePath × Bool
+
+private def parseArgs (args : List String) : Except String OptionsResult :=
+  let rec go (formalDir specDir : System.FilePath) (abiC : Option System.FilePath) (checkOnly : Bool) :
+      List String → Except String OptionsResult
+    | [] => .ok (formalDir, specDir, abiC, checkOnly)
+    | "--check" :: rest => go formalDir specDir abiC true rest
+    | flag :: tail =>
+      if flag == "--formal-dir" || flag == "--spec-dir" || flag == "--abi-c-out" then
+        match tail with
+        | [] => .error s!"Missing path for {flag}"
+        | value :: rest =>
+          if value.trimAscii.isEmpty || value.startsWith "-" then
+            .error s!"Expected a path after {flag}, got '{value}'"
+          else if flag == "--formal-dir" then go ⟨value⟩ specDir abiC checkOnly rest
+          else if flag == "--spec-dir" then go formalDir ⟨value⟩ abiC checkOnly rest
+          else go formalDir specDir (some ⟨value⟩) checkOnly rest
+      else .error s!"Unknown option '{flag}'"
+  go ⟨"."⟩ ⟨"../spec"⟩ none false args
+
+private def normalizeNewlines (s : String) : String :=
+  s.replace "\r\n" "\n"
+
+private def checkOrWriteFile (checkOnly : Bool) (path : System.FilePath) (expected : String) : IO Unit := do
+  if checkOnly then
+    if !(← path.pathExists) then
+      throw <| IO.userError s!"[ogmr_spec_gen --check] MISSING GENERATED ARTIFACT: {path}"
+    let actual ← IO.FS.readFile path
+    if normalizeNewlines actual != normalizeNewlines expected then
+      throw <| IO.userError s!"[ogmr_spec_gen --check] STALE GENERATED ARTIFACT: {path} (re-run ogmr_spec_gen without --check)"
+  else
+    match path.parent with
+    | some dir => IO.FS.createDirAll dir
+    | none => pure ()
+    IO.FS.writeFile path expected
 
 unsafe def main (args : List String) : IO Unit := do
   Lean.enableInitializersExecution
-  let (formalDir, specDir, abiCOut) := parseArgs args
+  let (formalDir, specDir, abiCOut, checkOnly) ←
+    match parseArgs args with
+    | .ok opts => pure opts
+    | .error msg => throw (IO.userError s!"ogmr_spec_gen: {msg}")
   let sysroot ← Lean.findSysroot
   Lean.initSearchPath sysroot
   let env ← Lean.importModules #[{ module := `OGMR }, { module := `OGMR.Spec.I18nZh }] {} (loadExts := true)
@@ -1464,7 +1507,7 @@ unsafe def main (args : List String) : IO Unit := do
             throw <| IO.userError s!"FORBIDDEN PROJECT-OWNED AXIOM DECLARATION `{nm}` in module `{modName}`!"
           | .thmInfo _ =>
             auditedProjDecls := auditedProjDecls + 1
-            if isOgmrUserTheorem env nm then
+            if isOgmrUserTheorem env nm && (← (Lean.findDeclarationRanges? (m := RangeM) nm).run env).isSome then
               totalUserThms := totalUserThms + 1
               if isPublicOgmrUserTheorem env nm then
                 publicUserThms := publicUserThms + 1
@@ -1776,27 +1819,38 @@ unsafe def main (args : List String) : IO Unit := do
   ] do
     assertCommonDocPurity docNm docTxt
 
-  IO.println s!"[ogmr_spec_gen] Kernel verification PASSED (Spec v{specVersionString}, Formal Suite v{formalVersionString}): {stats.defAnchorCount} @[ogmr_def] + {stats.unitAnchorCount} @[ogmr_unit] + {stats.propThmCount} @[ogmr_prop] (+ {stats.exampleCount} @[ogmr_example]); Theory={stats.theoryDeclCount}, Runtime={stats.runtimeDeclCount}, Interface={stats.interfaceDeclCount}; TCB(Tier0-1=0, Tier2={stats.tcbTier2Count}, Tier3={stats.tcbTier3Count}); {stats.publicUserThms} public / {stats.totalUserThms} total user theorems; {auditedProjDecls} declarations audited across {auditedModules.length}/{diskModules.length} on-disk OGMR modules (transitive Tier Import DAG, exhaustive module classification, backing-tier caps, 0 custom axioms, 0 sorryAx, 24-family bijective non-empty zh-CN coverage, post-render purity gates), axioms = {stats.axiomsUsed}."
+  IO.println s!"[ogmr_spec_gen] Kernel verification PASSED (Spec v{specVersionString}, Formal Suite v{formalVersionString}): {stats.defAnchorCount} @[ogmr_def] + {stats.unitAnchorCount} @[ogmr_unit] + {stats.propThmCount} @[ogmr_prop] (+ {stats.exampleCount} @[ogmr_example]); Theory={stats.theoryDeclCount}, Runtime={stats.runtimeDeclCount}, Interface={stats.interfaceDeclCount}; TCB(Tier0-1=0, Tier2={stats.tcbTier2Count}, Tier3={stats.tcbTier3Count}); {stats.publicUserThms} public / {stats.totalUserThms} total source-ranged theorems excluding projections and generated names; {auditedProjDecls} declarations audited across {auditedModules.length}/{diskModules.length} on-disk OGMR modules (transitive Tier Import DAG, exhaustive module classification, backing-tier caps, 0 custom axioms, 0 sorryAx, 24-family bijective non-empty zh-CN coverage, post-render purity gates), axioms = {stats.axiomsUsed}."
 
-  IO.FS.createDirAll specDir
-  IO.FS.writeFile (specDir / "README.md")          readmeEn
-  IO.FS.writeFile (specDir / "README.zh-CN.md")    readmeZh
-  IO.FS.writeFile (specDir / "theory.md")          theoryEn
-  IO.FS.writeFile (specDir / "theory.zh-CN.md")    theoryZh
-  IO.FS.writeFile (specDir / "runtime.md")         runtimeEn
-  IO.FS.writeFile (specDir / "runtime.zh-CN.md")   runtimeZh
-  IO.FS.writeFile (specDir / "interface.md")       ifaceEn
-  IO.FS.writeFile (specDir / "interface.zh-CN.md") ifaceZh
-  IO.FS.writeFile (specDir / "c-api.md")           capiEn
-  IO.FS.writeFile (specDir / "c-api.zh-CN.md")     capiZh
-  IO.println s!"[ogmr_spec_gen] Wrote all 10 4-tier spec documents under {specDir}."
+  let outputs : List (System.FilePath × String) := [
+    (specDir / "README.md",          readmeEn),
+    (specDir / "README.zh-CN.md",    readmeZh),
+    (specDir / "theory.md",          theoryEn),
+    (specDir / "theory.zh-CN.md",    theoryZh),
+    (specDir / "runtime.md",         runtimeEn),
+    (specDir / "runtime.zh-CN.md",   runtimeZh),
+    (specDir / "interface.md",       ifaceEn),
+    (specDir / "interface.zh-CN.md", ifaceZh),
+    (specDir / "c-api.md",           capiEn),
+    (specDir / "c-api.zh-CN.md",     capiZh)
+  ]
+  for (path, content) in outputs do
+    checkOrWriteFile checkOnly path content
+  if checkOnly then
+    IO.println s!"[ogmr_spec_gen --check] All 10 spec documents under {specDir} match Lean 4 output."
+  else
+    IO.println s!"[ogmr_spec_gen] Wrote all 10 4-tier spec documents under {specDir}."
 
-  -- 6. Emit freestanding C11 _Static_assert ABI conformance test if requested
-  match abiCOut with
+  -- 6. Emit or verify freestanding C11 _Static_assert ABI conformance test
+  --    (bare `--check` defaults to `<specDir>/../native/tests/ogmr_abi_check.c` so all 11 generated files are checked)
+  let effectiveAbiCOut : Option System.FilePath :=
+    match abiCOut with
+    | some p => some p
+    | none => if checkOnly then some (specDir / "../native/tests/ogmr_abi_check.c") else none
+  match effectiveAbiCOut with
   | some path =>
-    match path.parent with
-    | some dir => IO.FS.createDirAll dir
-    | none => pure ()
-    IO.FS.writeFile path emitAbiVerifyC
-    IO.println s!"[ogmr_spec_gen] Wrote C11 ABI conformance test: {path}"
+    checkOrWriteFile checkOnly path emitAbiVerifyC
+    if checkOnly then
+      IO.println s!"[ogmr_spec_gen --check] C11 ABI verifier matches Lean 4 output: {path}"
+    else
+      IO.println s!"[ogmr_spec_gen] Wrote C11 ABI conformance test: {path}"
   | none => pure ()

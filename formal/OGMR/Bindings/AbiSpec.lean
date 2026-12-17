@@ -203,7 +203,7 @@ def valueIds : List (String × String × String) := [
 /-! ## 2. General ABI Contracts & Mechanically Projected Tier-2 → Tier-3 Tables -/
 
 def tcbAbi3A : BackingRef :=
-  .tcb .gate3aC11Abi "C11 header signature, enum width, and 64-bit struct layout _Static_assert"
+  .tcb .gate3aC11Abi "C11 macro, enum and layout assertions plus typed export and callback signature checks"
 
 def tcbHostGuard : BackingRef :=
   .tcb .gate4Conformance "Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling"
@@ -231,8 +231,8 @@ def generalAbiContracts : List CContractItem := [
     doc := "All eight `ogmr*Release` functions accept `NULL` as a safe no-op. Compiled immutable assets (`OgmrLexicon`, `OgmrPattern`, `OgmrGraph`) are retained internally by dependent objects and may be released in any order.",
     backing := [tcbReleaseSafe] },
   { key := "locusAlignment",
-    doc := "Every non-empty `OgmrBytesView.data` passed by Core to an Adapter callback is aligned to at least `alignof(max_align_t)` (16 bytes on 64-bit platforms; `data == NULL` when `size == 0`), allowing direct safe casts to standard-layout structs.",
-    backing := [.tcb .gate4Conformance "16-byte alignment (alignof(max_align_t)) of non-empty OgmrBytesView locus slices"] },
+    doc := "Every non-empty `OgmrBytesView.data` passed by Core to an Adapter callback is aligned to at least `max(16, alignof(max_align_t))` bytes (16 bytes on 64-bit platforms; `data == NULL` when `size == 0`), allowing direct safe casts to standard-layout structs.",
+    backing := [.tcb .gate4Conformance "Alignment >= max(16, alignof(max_align_t)) bytes for non-empty OgmrBytesView locus slices"] },
   { key := "countBeforePtr",
     doc := "All array spans follow the count-before-pointer convention (`count`, `ptr`), requiring `count == 0 || ptr != NULL`.",
     backing := [.tcb .gate4Conformance "Count-before-pointer span validation (count == 0 || ptr != NULL)"] },
@@ -309,7 +309,7 @@ def allEnums : List CEnumSpec := [
       { name := "OGMR_STATUS_INVALID_STATE",     value := 2,          doc := "Expired callback context, non-ACTIVE Run, closed channel, or disallowed operation on IN / terminal OUT(NONE) channel." },
       { name := "OGMR_STATUS_VALIDATION_FAILED", value := 3,          doc := "Lexicon arbitrage cycle, sub-Markov weight sum > 1, unreachable measure conversion, non-contractive infinite-bandwidth cycle, or zero auto-IN entries." },
       { name := "OGMR_STATUS_ALREADY_EXISTS",    value := 4,          doc := "Duplicate measure/concept name within a Lexicon namespace or conflicting Import distinct-ID name collision." },
-      { name := "OGMR_STATUS_REENTRANT_CALL",    value := 5,          doc := "Runtime call targeting a Run currently executing an Adapter callback." },
+      { name := "OGMR_STATUS_REENTRANT_CALL",    value := 5,          doc := "Runtime call targeting a Run executing an Adapter callback, or same-thread allocator callback reentry into a mutable builder." },
       { name := "OGMR_STATUS_NOT_FOUND",         value := 6,          doc := "Unknown non-zero measure/concept/node/instance ID." },
       { name := "OGMR_STATUS_OUT_OF_MEMORY",     value := 7,          doc := "Memory allocation failed (allocator returned NULL)." },
       { name := "OGMR_STATUS_FORCE32",           value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
@@ -326,7 +326,7 @@ def allEnums : List CEnumSpec := [
   { name := "OgmrStepMode"
   , doc := "Intra-step LIF threshold-crossing timing mode."
   , items := [
-      { name := "OGMR_STEP_MODE_FIXED",         value := 0,          doc := "Single-step Refill-Then-Slice execution (exact semigroup invariance for continuous channels)." },
+      { name := "OGMR_STEP_MODE_FIXED",         value := 0,          doc := "Single-step Refill-Then-Slice execution. The qualified semigroup law requires constant inflow, a stationary consumption fraction and a semigroup world action." },
       { name := "OGMR_STEP_MODE_EXACT_SUBSTEP", value := 1,          doc := "Intra-step LIF threshold crossing splits at tau0 (exact linear root for gamma <= 0; when dTau > 0, amt > 0, gamma > 0, and evalAt(0) < theta <= evalAt(dTau), native runtimes solve the analytical exponential crossing and refine to binary64 precision, whereas the Lean 4 rational reference evaluator computes a 32-step endpoint bracket of width dTau / 2^32 on the configured DecayModel) and propagates remDt = dTau - tau0 downstream (at most 1 ordinary Stage-2 delivery per finite-bandwidth channel per step, in addition to any Stage-0 Wake)." },
       { name := "OGMR_STEP_MODE_FORCE32",       value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
     ] },
@@ -361,7 +361,7 @@ def allEnums : List CEnumSpec := [
       { name := "OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED",     value := 2,          doc := "IN stepChannel returned NaN, +-INFINITY, < 0.0, or > budget; clamped." },
       { name := "OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED",     value := 3,          doc := "OUT(concept) stepChannel returned NaN, +-INFINITY, < 0.0, or > budget; clamped." },
       { name := "OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED",   value := 4,          doc := "Sum of step AddMatch gains exceeded 1.0; normalized proportionally." },
-      { name := "OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT", value := 5,          doc := "Reached maxActivationsPerStep; remaining ready work deferred to next step." },
+      { name := "OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT", value := 5,          doc := "Reached maxActivationsPerStep with unfinished ready wave work remaining; deferred work preserved for next step." },
       { name := "OGMR_DIAGNOSTIC_CODE_FORCE32",              value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
     ] }
 ]
@@ -465,7 +465,7 @@ def structChannelOpen : CStructSpec :=
       { name := "conceptId",         cType := "OgmrConceptId",        kind := .u32,       doc := "0 = automatic IN or terminal OUT(NONE) sink." },
       { name := "paramCount",        cType := "uint32_t",             kind := .u32,       doc := "Clamped parameter count (0 for IN and OUT(NONE))." },
       { name := "params",            cType := "const double*",        kind := .ptr,       doc := "Immutable clamped parameter array (NULL when paramCount == 0)." },
-      { name := "topologyBandwidth", cType := "double",               kind := .f64,       doc := "Core-derived transitive unit-consistent bottleneck in (0.0, +INFINITY] (finite bounds outside binary64 range clamp to [DBL_TRUE_MIN, DBL_MAX]; +INFINITY is reserved strictly for unbounded topological capacity)." },
+      { name := "topologyBandwidth", cType := "double",               kind := .f64,       doc := "Core-derived transitive unit-consistent bottleneck in [0.0, +INFINITY] (strictly positive in (0.0, +INFINITY] on all IN entries and reachable OUT nodes; exact 0.0 on dead unfed cyclic router SCCs; non-zero finite bounds outside binary64 range clamp to [DBL_TRUE_MIN, DBL_MAX]; +INFINITY is reserved strictly for unbounded topological capacity)." },
       { name := "locus",             cType := "OgmrBytesView",        kind := .bytesView, doc := "16-byte aligned initial context locus." },
       { name := "sourceTag",         cType := "uint64_t",             kind := .u64,       doc := "Run sourceTag." }
     ] }
@@ -480,7 +480,7 @@ def structChannelStep : CStructSpec :=
       { name := "paramCount", cType := "uint32_t",             kind := .u32,       doc := "Clamped parameter count." },
       { name := "params",     cType := "const double*",        kind := .ptr,       doc := "Immutable clamped parameter array." },
       { name := "dTau",       cType := "double",               kind := .f64,       doc := "Exact active duration (0.0 on Stage-0 wake; sub-step on EXACT_SUBSTEP or early depletion)." },
-      { name := "budget",     cType := "double",               kind := .f64,       doc := "Scalar transfer cap (+INFINITY on unlimited IN; 0.0 on Stage-0 wake)." },
+      { name := "budget",     cType := "double",               kind := .f64,       doc := "Finite IN and OUT(concept) budgets are downward-safe finite binary64 transfer caps (<= exact real capacity, clamped at DBL_MAX). Unlimited IN uses +INFINITY and Stage-0 wake uses 0.0. On OUT(NONE) sinks, excesses above DBL_MAX carry over across ticks in exact DBL_MAX chunks (<= 1 step/tick per sink), and the final <= DBL_MAX remainder projects via IEEE-754 RNE double (delivering budget = 0.0 rather than suppressing the callback when 0 < remainder < 0.5 * DBL_TRUE_MIN)." },
       { name := "locus",      cType := "OgmrBytesView",        kind := .bytesView, doc := "16-byte aligned live context locus." },
       { name := "sourceTag",  cType := "uint64_t",             kind := .u64,       doc := "Run sourceTag." }
     ] }
@@ -584,7 +584,7 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_OK", "Measure registered and ID written to `*outMeasureId`."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "NULL handle/output or empty/invalid `name`."),
       ("OGMR_STATUS_ALREADY_EXISTS", "A measure with exact UTF-8 `name` already exists in `builder`."),
-      ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
+      ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed or Context measure ID space (`UINT32_MAX`) exhausted.")
     ],
     backing := [.proven `OGMR.validateLexicon_sound, .proven `OGMR.lexiconBuilder_import_and_build_sound, tcbAbi3A, tcbUtf8View, tcbHostGuard] },
   { name := "ogmrLexiconBuilderAddConversion", group := .lexicon, retType := "OgmrStatus",
@@ -604,10 +604,10 @@ def allFunctions : List CFuncSpec := [
     preconditions := ["`builder`, `desc`, and `outConceptId` MUST be non-NULL (`*outConceptId` cleared to `0` on entry).", "`desc->name` MUST be non-empty; `desc->paramRangeCount == 0 || desc->paramRanges != NULL`.", "Each `OgmrRange` MUST satisfy `!isnan(min) && !isnan(max) && min != +INFINITY && max != -INFINITY && min <= max`."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Concept registered and ID written to `*outConceptId`."),
-      ("OGMR_STATUS_INVALID_ARGUMENT", "NULL pointer, empty `name`, NULL `paramRanges` with non-zero count, or invalid `OgmrRange`."),
+      ("OGMR_STATUS_INVALID_ARGUMENT", "NULL pointer, empty or malformed UTF-8 `name`, NULL `paramRanges` with non-zero count, or invalid `OgmrRange`."),
       ("OGMR_STATUS_NOT_FOUND", "Non-zero `desc->measureId` is not registered in `builder`."),
       ("OGMR_STATUS_ALREADY_EXISTS", "A concept with exact UTF-8 `desc->name` already exists in `builder`."),
-      ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
+      ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed or Context concept ID space (`UINT32_MAX`) exhausted.")
     ],
     backing := [.proven `OGMR.validateLexicon_sound, .proven `OGMR.ParamRange.clamp_contains, tcbAbi3A, tcbUtf8View, tcbHostGuard] },
   { name := "ogmrLexiconBuilderBuild", group := .lexicon, retType := "OgmrStatus",
@@ -648,10 +648,10 @@ def allFunctions : List CFuncSpec := [
   { name := "ogmrPatternBuilderAddNode", group := .pattern, retType := "OgmrStatus",
     params := [{ cType := "OgmrPatternBuilder", name := "builder" }, { cType := "const OgmrNodeDesc*", name := "desc" }, { cType := "OgmrNodeId*", name := "outNodeId" }],
     doc := "Adds a surface node to `builder`, enforcing strict measure agreement with any bound concept and exact parameter arity, and writes its 1-based local `OgmrNodeId`.",
-    preconditions := ["`builder`, `desc`, and `outNodeId` MUST be non-NULL (`*outNodeId` cleared to `0` on entry).", "`threshold` and `leak` MUST be finite and `>= 0.0`.", "If `conceptId == 0`: `measureId != 0` and `paramCount == 0`. If `conceptId != 0`: `paramCount == concept.paramRangeCount`, all `params[i]` finite, and `measureId` either inherits (`0` when concept is bound) or equals `concept.measureId`."],
+    preconditions := ["`builder`, `desc`, and `outNodeId` MUST be non-NULL (`*outNodeId` cleared to `0` on entry).", "`threshold` and `leak` MUST be finite and `>= 0.0`.", "If `conceptId == 0`: `measureId != 0` and `paramCount == 0`. If `conceptId != 0`: `paramCount == concept.paramRangeCount`, and all `params[i]` MUST be finite (negative values are permitted and clamped to the declared `OgmrRange`). If `concept` is measure-bound, `measureId` MUST be `0` (inherit) or equal `concept.measureId`; if `concept` is unbound, `measureId` MUST be a non-zero registered measure ID."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Node added and 1-based ID written to `*outNodeId`."),
-      ("OGMR_STATUS_INVALID_ARGUMENT", "NULL pointer, missing measure on unbound/internal node, bound-measure mismatch, wrong `paramCount`, or non-finite/negative floats."),
+      ("OGMR_STATUS_INVALID_ARGUMENT", "NULL pointer, missing measure on internal or unbound-concept node, bound-measure mismatch, wrong `paramCount`, negative/non-finite `threshold` or `leak`, or non-finite concept `params[i]`."),
       ("OGMR_STATUS_NOT_FOUND", "Non-zero `measureId` or `conceptId` not found in the builder's `OgmrLexicon`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
     ],
@@ -845,7 +845,7 @@ def allFunctions : List CFuncSpec := [
       ("OGMR_STATUS_INVALID_ARGUMENT", "`run == NULL`, or `dTau` is `NaN`, negative, or infinite."),
       ("OGMR_STATUS_INVALID_STATE", "`run` has already reached `FINISHED` or `CANCELLED`."),
       ("OGMR_STATUS_REENTRANT_CALL", "Invoked from inside an Adapter callback executing on `run`."),
-      ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed during step.")
+      ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed during step. Core pre-reserves IN-step token staging before dispatching IN callbacks; if OOM occurs after one or more Adapter callbacks have already executed, committed world callbacks remain intact, the Run stays valid and ACTIVE for inspection, retry, or `ogmrRunCancel`, and a subsequent retry does not roll back already-dispatched world side effects.")
     ],
     backing := [.proven `OGMR.engine_stepRun_preserves_inv, .proven `OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, .proven `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete, tcbAbi3A, tcbHostGuard, tcbCallbackStack] },
   { name := "ogmrRunCancel", group := .runtimeChannel, retType := "OgmrStatus",
@@ -1200,14 +1200,16 @@ def emitAbiVerifyC : String :=
     let vals := e.items.map (fun it =>
       s!"_Static_assert((uint32_t){it.name} == {it.value}u, \"{it.name} value mismatch\");")
     head :: vals ++ [""])
-  let structLines : List String := allStructs.flatMap (fun s =>
-    let sz := s!"_Static_assert(sizeof({s.name}) == {s.sizeOf}, \"sizeof({s.name}) != {s.sizeOf}\");"
-    let al := s!"_Static_assert(alignof({s.name}) == {s.alignOf}, \"alignof({s.name}) != {s.alignOf}\");"
-    let offs := s.fieldOffsets.map (fun (fname, off) =>
-      s!"_Static_assert(offsetof({s.name}, {fname}) == {off}, \"offsetof({s.name}, {fname}) != {off}\");")
-    let fTypedefs := s.fields.map (fun f =>
-      s!"typedef {f.cType} CheckFieldType_{s.name}_{f.name};")
-    sz :: al :: offs ++ fTypedefs ++ [""])
+  let structLines : List String :=
+    "/* 64-bit LP64/LLP64 struct layout checks (documented verified ABI is 64-bit; typedef/field-type checks remain unconditional on all targets) */" ::
+    (allStructs.flatMap (fun s =>
+      let sz := s!"_Static_assert(sizeof({s.name}) == {s.sizeOf}, \"sizeof({s.name}) != {s.sizeOf}\");"
+      let al := s!"_Static_assert(alignof({s.name}) == {s.alignOf}, \"alignof({s.name}) != {s.alignOf}\");"
+      let offs := s.fieldOffsets.map (fun (fname, off) =>
+        s!"_Static_assert(offsetof({s.name}, {fname}) == {off}, \"offsetof({s.name}, {fname}) != {off}\");")
+      let fTypedefs := s.fields.map (fun f =>
+        s!"typedef {f.cType} CheckFieldType_{s.name}_{f.name};")
+      [ "#if UINTPTR_MAX > 0xFFFFFFFFu", sz, al ] ++ offs ++ [ "#endif" ] ++ fTypedefs ++ [""]))
   let cbTypedefLines : List String :=
     s!"/* Exact C11 typedef signature checks for all {allCallbackTypedefs.length} callback function-pointer types */" ::
     (allCallbackTypedefs.map (fun cb =>
@@ -1235,15 +1237,25 @@ def emitAbiVerifyC : String :=
     (allFunctions.map (fun f =>
       s!"typedef {f.retType} (OGMR_EXPECTED_CALL *CheckFn_{f.name})({emitParamList f.params});")) ++
     [ "",
-      "void ogmr_abi_verify_signatures_compile_only(void);" ,
-      "void ogmr_abi_verify_signatures_compile_only(void) {" ] ++
+      "typedef void (OGMR_EXPECTED_CALL *OgmrOpaqueFnPtr)(void);",
+      "size_t ogmr_abi_verify_signatures_and_link(void);",
+      "size_t ogmr_abi_verify_signatures_and_link(void) {",
+      "    volatile OgmrOpaqueFnPtr sink = (OgmrOpaqueFnPtr)0;",
+      "    size_t count = 0u;" ] ++
     handleBodyLines ++
     idBodyLines ++
     cbBodyLines ++
     fieldBodyLines ++
     (allFunctions.map (fun f =>
-      s!"    CheckFn_{f.name} p_{f.name} = &{f.name}; (void)p_{f.name};")) ++
-    [ "}" ]
+      s!"    \{ CheckFn_{f.name} p_{f.name} = &{f.name}; sink = (OgmrOpaqueFnPtr)p_{f.name}; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }")) ++
+    [ "    return count;",
+      "}",
+      "",
+      "void ogmr_abi_verify_signatures_compile_only(void);",
+      "void ogmr_abi_verify_signatures_compile_only(void) {",
+      "    (void)ogmr_abi_verify_signatures_and_link();",
+      "}",
+      "" ]
   joinLines (headerLines ++ handleLines ++ idLines ++ enumLines ++ structLines ++ cbTypedefLines ++ fnLines)
 
 end OGMR.AbiSpec

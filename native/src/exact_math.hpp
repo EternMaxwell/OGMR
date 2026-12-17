@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -11,19 +12,52 @@
 #include <limits>
 #include <utility>
 
-#if defined(_MSC_VER)
+#if defined(__clang__)
+#  pragma clang fp contract(off)
+#elif defined(_MSC_VER)
 #  pragma fp_contract(off)
-#elif defined(__clang__)
+#else
 #  pragma STDC FP_CONTRACT OFF
 #endif
 
 namespace ogmr::detail {
+
+// The difference of ordered signed exponents can span all of uint64_t.
+inline constexpr uint64_t expDistance(int64_t high, int64_t low) noexcept {
+    return static_cast<uint64_t>(high) - static_cast<uint64_t>(low);
+}
+
+inline size_t checkedWordCount(uint64_t count) {
+    if (count > SIZE_MAX / sizeof(uint32_t) || count > INT64_MAX / 32) throw std::bad_alloc();
+    return static_cast<size_t>(count);
+}
+
+// Return the overflow direction without ever negating INT64_MIN.
+inline int combineExponent(int64_t a, int64_t b, bool subtract, int64_t& result) noexcept {
+    if (subtract) {
+        if (b < 0 && a > INT64_MAX + b) return 1;
+        if (b > 0 && a < INT64_MIN + b) return -1;
+        result = a - b;
+    } else {
+        if (b > 0 && a > INT64_MAX - b) return 1;
+        if (b < 0 && a < INT64_MIN - b) return -1;
+        result = a + b;
+    }
+    return 0;
+}
+
+inline int64_t checkedExponent(int64_t a, int64_t b, bool subtract = false) {
+    int64_t result;
+    if (combineExponent(a, b, subtract, result)) throw std::bad_alloc();
+    return result;
+}
 
 /* ========================================================================= */
 /* 1. Exact Arbitrary-Precision Unsigned Integer (Base-2^32, AllocState)     */
 /* ========================================================================= */
 
 class BigUint {
+    friend class ExactScalar;
 public:
     explicit BigUint(AllocState a = AllocState{}) noexcept : limbs_(a) {}
 
@@ -37,8 +71,21 @@ public:
         return r;
     }
 
+    static BigUint fromLimbs(AllocState a, const uint32_t* data, size_t count) {
+        BigUint r(a);
+        if (count == 0) return r;
+        r.limbs_.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            r.limbs_.push_back(data[i]);
+        }
+        r.trim();
+        return r;
+    }
+
     const AllocState& allocState() const noexcept { return limbs_.allocState(); }
     bool isZero() const noexcept { return limbs_.empty(); }
+    size_t limbCount() const noexcept { return limbs_.size(); }
+    uint32_t limbAt(size_t i) const noexcept { return (i < limbs_.size()) ? limbs_[i] : 0u; }
 
     uint64_t bitLength() const noexcept {
         if (limbs_.empty()) return 0;
@@ -63,6 +110,7 @@ public:
 
     void addU64(uint64_t v) {
         if (v == 0) return;
+        limbs_.reserve(checkedAddSize(std::max<size_t>(limbs_.size(), 2), 1));
         uint64_t carry = v;
         for (size_t i = 0; i < limbs_.size() && carry > 0; ++i) {
             const uint64_t sum = static_cast<uint64_t>(limbs_[i]) + (carry & 0xFFFFFFFFull);
@@ -77,6 +125,7 @@ public:
 
     void addInPlace(const BigUint& o) {
         if (o.isZero()) return;
+        limbs_.reserve(checkedAddSize(std::max(limbs_.size(), o.limbs_.size()), 1));
         if (limbs_.size() < o.limbs_.size()) {
             limbs_.resize(o.limbs_.size(), 0u);
         }
@@ -104,7 +153,7 @@ public:
     }
 
     // Assumes *this >= o
-    void subInPlace(const BigUint& o) {
+    void subInPlace(const BigUint& o) noexcept {
         uint64_t borrow = 0;
         for (size_t i = 0; i < limbs_.size(); ++i) {
             const uint64_t rhs = (i < o.limbs_.size() ? static_cast<uint64_t>(o.limbs_[i]) : 0ull) + borrow;
@@ -124,32 +173,41 @@ public:
         AllocState al = a.limbs_.allocState();
         BigUint r(al);
         if (a.isZero() || b.isZero()) return r;
-        r.limbs_.assign(a.limbs_.size() + b.limbs_.size(), 0u);
-        for (size_t i = 0; i < a.limbs_.size(); ++i) {
+        r.limbs_.resize(checkedAddSize(a.limbCount(), b.limbCount()), 0u);
+        multiplyPrepared(r, a.limbCount(), [&](size_t i) { return a.limbAt(i); }, b);
+        return r;
+    }
+
+private:
+    template<class Word>
+    static void multiplyPrepared(BigUint& r, size_t count, Word word, const BigUint& b) noexcept {
+        assert(r.limbCount() == count + b.limbCount());
+        for (size_t i = 0; i < count; ++i) {
             uint64_t carry = 0;
-            const uint64_t ai = a.limbs_[i];
+            const uint64_t ai = word(i);
             for (size_t j = 0; j < b.limbs_.size(); ++j) {
                 const uint64_t cur = static_cast<uint64_t>(r.limbs_[i + j]) +
                                      ai * static_cast<uint64_t>(b.limbs_[j]) + carry;
                 r.limbs_[i + j] = static_cast<uint32_t>(cur & 0xFFFFFFFFull);
                 carry = cur >> 32;
             }
-            size_t k = i + b.limbs_.size();
-            while (carry > 0) {
-                const uint64_t cur = static_cast<uint64_t>(r.limbs_[k]) + carry;
-                r.limbs_[k] = static_cast<uint32_t>(cur & 0xFFFFFFFFull);
-                carry = cur >> 32;
-                ++k;
-            }
+            r.limbs_[i + b.limbCount()] = static_cast<uint32_t>(carry);
         }
         r.trim();
-        return r;
     }
 
+public:
     void shlInPlace(uint64_t bits) {
         if (isZero() || bits == 0) return;
-        const size_t wordShift = static_cast<size_t>(bits / 32ull);
+        const size_t wordShift = checkedWordCount(bits / 32ull);
         const unsigned bitShift = static_cast<unsigned>(bits % 32ull);
+        limbs_.reserve(checkedAddSize(checkedAddSize(limbs_.size(), wordShift), bitShift != 0));
+        shiftLeftPrepared(wordShift, bitShift);
+    }
+
+private:
+    void shiftLeftPrepared(size_t wordShift, unsigned bitShift) noexcept {
+        assert(limbs_.size() + wordShift + (bitShift != 0) <= limbs_.capacity());
         if (bitShift != 0) {
             uint32_t carry = 0;
             for (size_t i = 0; i < limbs_.size(); ++i) {
@@ -174,14 +232,15 @@ public:
         trim();
     }
 
+public:
     void shrInPlace(uint64_t bits) noexcept {
         if (isZero() || bits == 0) return;
-        const size_t wordShift = static_cast<size_t>(bits / 32ull);
-        const unsigned bitShift = static_cast<unsigned>(bits % 32ull);
-        if (wordShift >= limbs_.size()) {
+        if (bits / 32ull >= limbs_.size()) {
             limbs_.clear();
             return;
         }
+        const size_t wordShift = static_cast<size_t>(bits / 32ull);
+        const unsigned bitShift = static_cast<unsigned>(bits % 32ull);
         const size_t newSz = limbs_.size() - wordShift;
         if (bitShift == 0) {
             for (size_t i = 0; i < newSz; ++i) {
@@ -200,10 +259,13 @@ public:
         trim();
     }
 
+    static std::pair<size_t, unsigned> bitPosition(uint64_t bit) {
+        return {checkedWordCount(bit / 32ull), static_cast<unsigned>(bit % 32ull)};
+    }
+
     static BigUint pow2(AllocState a, uint64_t expBits) {
         BigUint r(a);
-        const size_t wordIdx = static_cast<size_t>(expBits / 32ull);
-        const unsigned bitIdx = static_cast<unsigned>(expBits % 32ull);
+        const auto [wordIdx, bitIdx] = bitPosition(expBits);
         r.limbs_.assign(wordIdx + 1, 0u);
         r.limbs_[wordIdx] = (1u << bitIdx);
         return r;
@@ -244,8 +306,8 @@ public:
         auto getBit = [](const BigUint& x, uint64_t sh, uint64_t bitPos) noexcept -> uint32_t {
             if (bitPos < sh) return 0u;
             const uint64_t p = bitPos - sh;
+            if (p / 32ull >= x.limbs_.size()) return 0u;
             const size_t wi = static_cast<size_t>(p / 32ull);
-            if (wi >= x.limbs_.size()) return 0u;
             return (x.limbs_[wi] >> static_cast<unsigned>(p % 32ull)) & 1u;
         };
 
@@ -269,21 +331,75 @@ public:
         return 0;
     }
 
-    // Approximate top-53-bit conversion to (double mant in [0.5, 1.0), int64_t exp2)
+    // Round the significand to nearest-even, including all discarded limbs.
     std::pair<double, int64_t> toScaledDouble() const noexcept {
         if (limbs_.empty()) return {0.0, 0};
         const uint64_t bl = bitLength();
-        uint64_t top64 = 0;
-        const uint64_t startBit = (bl > 64ull) ? (bl - 64ull) : 0ull;
-        for (uint64_t pos = bl; pos > startBit; --pos) {
-            const uint64_t p = pos - 1;
-            const size_t wi = static_cast<size_t>(p / 32ull);
-            const uint32_t bit = (limbs_[wi] >> static_cast<unsigned>(p % 32ull)) & 1u;
-            top64 = (top64 << 1) | bit;
-        }
+        const uint64_t shift = bl > 53 ? bl - 53 : 0;
+        auto bit = [&](uint64_t pos) noexcept {
+            return (limbs_[static_cast<size_t>(pos / 32)] >> (pos % 32)) & 1u;
+        };
+        uint64_t sig = 0;
+        for (uint64_t i = bl; i > shift; --i) sig = (sig << 1) | bit(i - 1);
+        if (shift && bit(shift - 1) && ((sig & 1u) || countTrailingZeroBits() < shift - 1)) ++sig;
         int e = 0;
-        const double m = std::frexp(static_cast<double>(top64), &e);
-        return {m, static_cast<int64_t>(startBit) + static_cast<int64_t>(e)};
+        const double m = std::frexp(static_cast<double>(sig), &e);
+        return {m, static_cast<int64_t>(shift) + e};
+    }
+
+    // Exact quotient and remainder (requires !b.isZero())
+    static std::pair<BigUint, BigUint> divMod(const BigUint& a, const BigUint& b) {
+        AllocState al = a.limbs_.allocState();
+        if (cmp(a, b) < 0) {
+            return {BigUint(al), a};
+        }
+        const uint64_t blA = a.bitLength();
+        const uint64_t blB = b.bitLength();
+        const uint64_t shift = blA - blB;
+        BigUint rem = a;
+        BigUint d = b;
+        d.shlInPlace(shift);
+        BigUint q(al);
+        q.limbs_.assign(checkedWordCount(shift / 32ull + 1u), 0u);
+        dividePrepared(rem, d, q, shift);
+        return {std::move(q), std::move(rem)};
+    }
+
+private:
+    // The divisor is already aligned with the high bit of the dividend.
+    static void dividePrepared(BigUint& rem, BigUint& d, BigUint& q, uint64_t shift) noexcept {
+        for (uint64_t k = shift + 1ull; k > 0ull; --k) {
+            const uint64_t bit = k - 1ull;
+            if (cmp(rem, d) >= 0) {
+                rem.subInPlace(d);
+                q.limbs_[static_cast<size_t>(bit / 32)] |= (1u << (bit % 32));
+            }
+            if (bit > 0ull) {
+                d.shrInPlace(1ull);
+            }
+        }
+        q.trim();
+    }
+
+public:
+    // Exact Stein's binary GCD (used to keep rational Gaussian elimination denominators compact)
+    static BigUint gcd(BigUint u, BigUint v) {
+        if (u.isZero()) return v;
+        if (v.isZero()) return u;
+        const uint64_t tzu = u.countTrailingZeroBits();
+        const uint64_t tzv = v.countTrailingZeroBits();
+        const uint64_t common = (tzu < tzv) ? tzu : tzv;
+        u.shrInPlace(tzu);
+        v.shrInPlace(tzv);
+        while (!v.isZero()) {
+            v.shrInPlace(v.countTrailingZeroBits());
+            if (cmp(u, v) > 0) {
+                std::swap(u, v);
+            }
+            v.subInPlace(u);
+        }
+        u.shlInPlace(common);
+        return u;
     }
 
     bool operator<(const BigUint& o) const noexcept { return cmp(*this, o) < 0; }
@@ -312,7 +428,7 @@ struct ExactPosRat {
     explicit ExactPosRat(AllocState a = AllocState{})
         : num(BigUint::fromU64(a, 1ull)), den(BigUint::fromU64(a, 1ull)), exp2(0) {}
 
-    ExactPosRat(BigUint n, BigUint d, int64_t e) noexcept
+    ExactPosRat(BigUint n, BigUint d, int64_t e)
         : num(std::move(n)), den(std::move(d)), exp2(e) {
         normalize();
     }
@@ -320,21 +436,29 @@ struct ExactPosRat {
     const AllocState& allocState() const noexcept { return num.allocState(); }
     bool isZero() const noexcept { return num.isZero(); }
 
-    void normalize() noexcept {
+    static int64_t ratioTop(const BigUint& num, const BigUint& den) noexcept {
+        assert(!num.isZero() && !den.isZero());
+        const auto d = static_cast<int64_t>(num.bitLength()) - static_cast<int64_t>(den.bitLength());
+        const int order = d < 0 ? BigUint::cmpShifted(num, expDistance(0, d), den, 0)
+                                : BigUint::cmpShifted(num, 0, den, static_cast<uint64_t>(d));
+        return d - (order < 0);
+    }
+
+    int64_t ratioTop() const noexcept { return ratioTop(num, den); }
+    int64_t leadingExponent() const { return checkedExponent(exp2, ratioTop()); }
+
+    void normalize() {
         if (num.isZero()) {
             exp2 = 0;
             return;
         }
         const uint64_t tzn = num.countTrailingZeroBits();
-        if (tzn > 0) {
-            num.shrInPlace(tzn);
-            exp2 += static_cast<int64_t>(tzn);
-        }
         const uint64_t tzd = den.countTrailingZeroBits();
-        if (tzd > 0) {
-            den.shrInPlace(tzd);
-            exp2 -= static_cast<int64_t>(tzd);
-        }
+        const uint64_t diff = tzn > tzd ? tzn - tzd : tzd - tzn;
+        if (diff > INT64_MAX) throw std::bad_alloc();
+        exp2 = checkedExponent(exp2, static_cast<int64_t>(diff), tzd > tzn);
+        num.shrInPlace(tzn);
+        den.shrInPlace(tzd);
     }
 
     static ExactPosRat zero(AllocState a) {
@@ -369,30 +493,61 @@ struct ExactPosRat {
 
     static ExactPosRat mul(const ExactPosRat& a, const ExactPosRat& b) {
         if (a.isZero() || b.isZero()) return zero(a.allocState());
-        return ExactPosRat(BigUint::mul(a.num, b.num), BigUint::mul(a.den, b.den), a.exp2 + b.exp2);
+        return ExactPosRat(BigUint::mul(a.num, b.num), BigUint::mul(a.den, b.den), checkedExponent(a.exp2, b.exp2));
     }
 
     static ExactPosRat div(const ExactPosRat& a, const ExactPosRat& b) {
         if (a.isZero()) return zero(a.allocState());
-        return ExactPosRat(BigUint::mul(a.num, b.den), BigUint::mul(a.den, b.num), a.exp2 - b.exp2);
+        return ExactPosRat(BigUint::mul(a.num, b.den), BigUint::mul(a.den, b.num), checkedExponent(a.exp2, b.exp2, true));
     }
 
     static ExactPosRat add(const ExactPosRat& a, const ExactPosRat& b) {
         if (a.isZero()) return b;
         if (b.isZero()) return a;
-        BigUint lhs = BigUint::mul(a.num, b.den);
-        BigUint rhs = BigUint::mul(b.num, a.den);
-        BigUint commonDen = BigUint::mul(a.den, b.den);
+        const bool same = a.den == b.den;
+        BigUint lhs = same ? a.num : BigUint::mul(a.num, b.den);
+        BigUint rhs = same ? b.num : BigUint::mul(b.num, a.den);
+        BigUint commonDen = same ? a.den : BigUint::mul(a.den, b.den);
         int64_t baseExp = 0;
         if (a.exp2 >= b.exp2) {
-            lhs.shlInPlace(static_cast<uint64_t>(a.exp2 - b.exp2));
+            lhs.shlInPlace(expDistance(a.exp2, b.exp2));
             baseExp = b.exp2;
         } else {
-            rhs.shlInPlace(static_cast<uint64_t>(b.exp2 - a.exp2));
+            rhs.shlInPlace(expDistance(b.exp2, a.exp2));
             baseExp = a.exp2;
         }
         lhs.addInPlace(rhs);
         return ExactPosRat(std::move(lhs), std::move(commonDen), baseExp);
+    }
+
+    // Exact subtraction assuming a > b > 0
+    static ExactPosRat subGt(const ExactPosRat& a, const ExactPosRat& b) {
+        const bool same = a.den == b.den;
+        BigUint lhs = same ? a.num : BigUint::mul(a.num, b.den);
+        BigUint rhs = same ? b.num : BigUint::mul(b.num, a.den);
+        BigUint commonDen = same ? a.den : BigUint::mul(a.den, b.den);
+        int64_t baseExp = 0;
+        if (a.exp2 >= b.exp2) {
+            lhs.shlInPlace(expDistance(a.exp2, b.exp2));
+            baseExp = b.exp2;
+        } else {
+            rhs.shlInPlace(expDistance(b.exp2, a.exp2));
+            baseExp = a.exp2;
+        }
+        lhs.subInPlace(rhs);
+        return ExactPosRat(std::move(lhs), std::move(commonDen), baseExp);
+    }
+
+    void reduce() {
+        normalize();
+        if (num.isZero()) return;
+        if (den.bitLength() <= 1ull || num.bitLength() <= 1ull) return;
+        BigUint g = BigUint::gcd(num, den);
+        if (g.bitLength() > 1ull) {
+            num = BigUint::divMod(num, g).first;
+            den = BigUint::divMod(den, g).first;
+            normalize();
+        }
     }
 
     static int cmp(const ExactPosRat& a, const ExactPosRat& b) {
@@ -402,9 +557,9 @@ struct ExactPosRat {
         BigUint lhs = BigUint::mul(a.num, b.den);
         BigUint rhs = BigUint::mul(b.num, a.den);
         if (a.exp2 >= b.exp2) {
-            return BigUint::cmpShifted(lhs, static_cast<uint64_t>(a.exp2 - b.exp2), rhs, 0ull);
+            return BigUint::cmpShifted(lhs, expDistance(a.exp2, b.exp2), rhs, 0ull);
         }
-        return BigUint::cmpShifted(lhs, 0ull, rhs, static_cast<uint64_t>(b.exp2 - a.exp2));
+        return BigUint::cmpShifted(lhs, 0ull, rhs, expDistance(b.exp2, a.exp2));
     }
 
     int cmpOne() const {
@@ -412,7 +567,7 @@ struct ExactPosRat {
         if (exp2 >= 0) {
             return BigUint::cmpShifted(num, static_cast<uint64_t>(exp2), den, 0ull);
         }
-        return BigUint::cmpShifted(num, 0ull, den, static_cast<uint64_t>(-exp2));
+        return BigUint::cmpShifted(num, 0ull, den, expDistance(0, exp2));
     }
 
     // Exact single-rounded IEEE-754 binary64 round-to-nearest-even conversion using exact remainder.
@@ -514,8 +669,8 @@ struct ExactBw {
         return ExactBw(false, ExactPosRat::fromPositiveDouble(a, x));
     }
 
-    static ExactBw fromExactPosRat(const ExactPosRat& r) {
-        return ExactBw(false, r);
+    static ExactBw fromExactPosRat(ExactPosRat r) {
+        return ExactBw(false, std::move(r));
     }
 
     bool isZero() const noexcept { return !isInf && val.isZero(); }
@@ -549,13 +704,85 @@ struct ExactBw {
 
     // Explicit binary64 ABI projection for topologyBandwidth:
     //  - +INFINITY strictly iff mathematically unbounded (isInf == true)
-    //  - Finite capacities project via single-rounded IEEE-754 double clamped to [denorm_min, DBL_MAX]
+    //  - Exact 0.0 iff exact mathematical fixed point is 0 (e.g., dead unfed pure-router cycle)
+    //  - Strictly positive finite capacities project via single-rounded IEEE-754 double clamped to [denorm_min, DBL_MAX]
     double projectTopoB() const {
         if (isInf) return std::numeric_limits<double>::infinity();
+        if (val.isZero()) return 0.0;
         const double d = val.toDouble();
         if (!std::isfinite(d)) return std::numeric_limits<double>::max();
         if (!(d > 0.0)) return std::numeric_limits<double>::denorm_min();
         return d;
+    }
+};
+
+/* ========================================================================= */
+/* 3b. Exact Signed Arbitrary-Precision Rational (for Cyclic M-Matrix Solve) */
+/* ========================================================================= */
+
+struct ExactSignedRat {
+    bool neg = false;
+    ExactPosRat mag;
+
+    explicit ExactSignedRat(AllocState a = AllocState{})
+        : neg(false), mag(ExactPosRat::zero(a)) {}
+
+    ExactSignedRat(bool isNeg, ExactPosRat m) noexcept
+        : neg(m.isZero() ? false : isNeg), mag(std::move(m)) {}
+
+    const AllocState& allocState() const noexcept { return mag.allocState(); }
+    bool isZero() const noexcept { return mag.isZero(); }
+    bool isPos() const noexcept { return !mag.isZero() && !neg; }
+    bool isNeg() const noexcept { return !mag.isZero() && neg; }
+
+    static ExactSignedRat zero(AllocState a) { return ExactSignedRat(false, ExactPosRat::zero(a)); }
+    static ExactSignedRat one(AllocState a) { return ExactSignedRat(false, ExactPosRat::one(a)); }
+    static ExactSignedRat fromPos(ExactPosRat r) {
+        r.reduce();
+        return ExactSignedRat(false, std::move(r));
+    }
+
+    static ExactSignedRat negate(const ExactSignedRat& a) {
+        if (a.isZero()) return a;
+        return ExactSignedRat(!a.neg, a.mag);
+    }
+
+    static ExactSignedRat add(const ExactSignedRat& a, const ExactSignedRat& b) {
+        if (a.isZero()) return b;
+        if (b.isZero()) return a;
+        if (a.neg == b.neg) {
+            ExactPosRat s = ExactPosRat::add(a.mag, b.mag);
+            s.reduce();
+            return ExactSignedRat(a.neg, std::move(s));
+        }
+        const int c = ExactPosRat::cmp(a.mag, b.mag);
+        if (c == 0) return zero(a.allocState());
+        if (c > 0) {
+            ExactPosRat d = ExactPosRat::subGt(a.mag, b.mag);
+            d.reduce();
+            return ExactSignedRat(a.neg, std::move(d));
+        }
+        ExactPosRat d = ExactPosRat::subGt(b.mag, a.mag);
+        d.reduce();
+        return ExactSignedRat(b.neg, std::move(d));
+    }
+
+    static ExactSignedRat sub(const ExactSignedRat& a, const ExactSignedRat& b) {
+        return add(a, negate(b));
+    }
+
+    static ExactSignedRat mul(const ExactSignedRat& a, const ExactSignedRat& b) {
+        if (a.isZero() || b.isZero()) return zero(a.allocState());
+        ExactPosRat p = ExactPosRat::mul(a.mag, b.mag);
+        p.reduce();
+        return ExactSignedRat(a.neg != b.neg, std::move(p));
+    }
+
+    static ExactSignedRat div(const ExactSignedRat& a, const ExactSignedRat& b) {
+        if (a.isZero()) return zero(a.allocState());
+        ExactPosRat q = ExactPosRat::div(a.mag, b.mag);
+        q.reduce();
+        return ExactSignedRat(a.neg != b.neg, std::move(q));
     }
 };
 
@@ -579,6 +806,18 @@ struct ScaledPos {
         return ScaledPos{false, m, static_cast<int64_t>(e)};
     }
 
+    static ScaledPos normalized(double m, int64_t a, int64_t b, int shift, bool subtract) noexcept {
+        // Fold frexp's adjustment into either operand before testing the final sum.
+        int64_t adjusted;
+        const int overflow = combineExponent(a, shift, false, adjusted);
+        if (!overflow) a = adjusted;
+        else if (combineExponent(b, shift, subtract, b)) return overflow > 0 ? infinity() : zero();
+        int64_t exp;
+        const int direction = combineExponent(a, b, subtract, exp);
+        if (direction) return direction > 0 ? infinity() : zero();
+        return {false, m, exp};
+    }
+
     static ScaledPos fromExactPosRat(const ExactPosRat& r) noexcept {
         auto [mn, en] = r.num.toScaledDouble();
         auto [md, ed] = r.den.toScaledDouble();
@@ -586,7 +825,7 @@ struct ScaledPos {
         if (md == 0.0) return infinity();
         int e = 0;
         const double m = std::frexp(mn / md, &e);
-        return ScaledPos{false, m, (en - ed) + r.exp2 + static_cast<int64_t>(e)};
+        return normalized(m, r.exp2, en - ed, e, false);
     }
 
     bool isZero() const noexcept { return !isInf && mant == 0.0; }
@@ -608,7 +847,7 @@ struct ScaledPos {
         if (a.isInf || b.isInf) return infinity();
         int e = 0;
         const double m = std::frexp(a.mant * b.mant, &e);
-        return ScaledPos{false, m, a.exp2 + b.exp2 + static_cast<int64_t>(e)};
+        return normalized(m, a.exp2, b.exp2, e, false);
     }
 
     static ScaledPos divPos(ScaledPos num, ScaledPos den) noexcept {
@@ -618,7 +857,7 @@ struct ScaledPos {
         if (den.isZero()) return infinity();
         int e = 0;
         const double m = std::frexp(num.mant / den.mant, &e);
-        return ScaledPos{false, m, num.exp2 - den.exp2 + static_cast<int64_t>(e)};
+        return normalized(m, num.exp2, den.exp2, e, true);
     }
 
     static ScaledPos min(ScaledPos a, ScaledPos b) noexcept {
@@ -629,11 +868,11 @@ struct ScaledPos {
         return (cmp(a, b) >= 0) ? a : b;
     }
 
-    // Overflow/underflow-safe exp(-x) for finite x >= 0 across the full Kulisch dynamic range [0, 1600].
-    // Uses Cody-Waite split of ln(2) so curA * exp(-40..1600) stays accurate to 53 bits instead of saturating to 0.
+    // Overflow/underflow-safe exp(-x) for finite x >= 0 across the full Kulisch dynamic range [0, 2400].
+    // Uses Cody-Waite split of ln(2) so curA * exp(-40..2400) stays accurate to 53 bits instead of saturating to 0.
     static ScaledPos expNeg(double x) noexcept {
         if (!(x > 0.0)) return fromDouble(1.0);
-        if (!std::isfinite(x) || x > 1600.0) return zero();
+        if (!std::isfinite(x) || x > 2400.0) return zero();
         static constexpr double kInvLn2 = 1.44269504088896340736;
         static constexpr double kLn2Hi  = 0x1.62e42fee00000p-1;  // upper 33 bits of ln(2)
         static constexpr double kLn2Lo  = 0x1.a39ef35793c76p-33; // exact residual of ln(2)
@@ -658,499 +897,930 @@ struct ScaledPos {
         if (isInf) return std::numeric_limits<double>::infinity();
         if (mant == 0.0) return 0.0;
         if (exp2 > 1024) return std::numeric_limits<double>::infinity();
-        if (exp2 < -1076) return 0.0;
-        return std::ldexp(mant, static_cast<int>(exp2));
+        if (exp2 < -1074) return 0.0;
+        const uint64_t sig = static_cast<uint64_t>(std::ldexp(mant, 53));
+        if (exp2 <= -1021) {
+            // Round once in units of 2^-1074, including the carry to min-normal.
+            const unsigned shift = static_cast<unsigned>(-1021 - exp2);
+            if (!shift) return std::bit_cast<double>(sig);
+            const uint64_t half = 1ull << (shift - 1);
+            const uint64_t rem = sig & (2 * half - 1);
+            const uint64_t q = sig >> shift;
+            return std::bit_cast<double>(q + (rem > half || (rem == half && (q & 1u))));
+        }
+        return std::bit_cast<double>((static_cast<uint64_t>(exp2 + 1021) << 52) + sig);
     }
 };
 
 /* ========================================================================= */
-/* 5. Exact Fixed-Point Kulisch Superaccumulator (272B, Zero Alloc/FP Ops)   */
+/* 5. Signed dyadic: magnitude * 2^(32 * baseWord_), inline or extended     */
 /* ========================================================================= */
 
 class ExactScalar {
 public:
-    // Fixed-point two's-complement accumulator over bit positions [-1088, +1087]:
-    //  - 34 fractional words (1088 bits; IEEE-754 subnormal 2^-1074 is bit 14)
-    //  - 34 integer words (1088 bits; DBL_MAX top bit 2^1023 is bit 2111 -> 63 bits signed headroom!)
-    // Zero FP arithmetic, zero twoSum overflow/NaN near DBL_MAX, zero aliasing,
-    // and exact single-rounded IEEE-754 round-to-nearest-even toDouble().
     static constexpr size_t kFracWords = 34;
-    static constexpr size_t kIntWords  = 34;
-    static constexpr size_t kWords     = kFracWords + kIntWords; // 68 words = 272 bytes
-    static constexpr int    kFracBits  = static_cast<int>(kFracWords * 32); // 1088
-    static constexpr int    kMaxPosBit = static_cast<int>(kWords * 32u) - 2; // 2174 (bit 2175 is sign)
+    static constexpr size_t kInlineIntWords = 72;
+    static constexpr size_t kInlineWords = kFracWords + kInlineIntWords;
+    static constexpr int kFracBits = static_cast<int>(kFracWords * 32);
+    static constexpr int kMaxExp2 = static_cast<int>(kInlineIntWords * 32); // exclusive inline limit
+
+    static constexpr int64_t kDefaultBaseWord = -34;
 
     ExactScalar() noexcept = default;
+    explicit ExactScalar(double v) noexcept { set(v); }
+    explicit ExactScalar(AllocState a) noexcept : hi_(a), extensible_(true) {}
+    ExactScalar(AllocState a, double v) noexcept : ExactScalar(a) { set(v); }
+    ExactScalar(const ExactScalar&) = default;
+    ExactScalar(ExactScalar&& src) noexcept { *this = std::move(src); }
+    ExactScalar& operator=(ExactScalar&& src) noexcept {
+        if (&src != this) {
+            lo_ = src.lo_;
+            hi_ = std::move(src.hi_);
+            baseWord_ = src.baseWord_;
+            extensible_ = src.extensible_;
+            negative_ = src.negative_;
+            special_ = src.special_;
+            src.clear();
+        }
+        return *this;
+    }
 
-    explicit ExactScalar(double v) noexcept {
-        set(v);
+    ExactScalar& operator=(double value) noexcept {
+        set(value);
+        return *this;
+    }
+
+    ExactScalar& operator=(const ExactScalar& src) {
+        if (this != &src) {
+            inheritAllocator(src);
+            reserveWords(src.wordCount());
+            assignNoAlloc(src);
+        }
+        return *this;
+    }
+
+    const AllocState& allocState() const noexcept { return hi_.allocState(); }
+    bool hasExt() const noexcept { return !hi_.empty(); }
+    size_t wordCount() const noexcept {
+        if (hasExt()) return kInlineWords + hi_.size();
+        size_t n = kInlineWords;
+        while (n && !lo_[n - 1]) --n;
+        return n;
+    }
+
+    // Word coordinates are absolute. Storage indices are relative to baseWord_.
+    int64_t baseWord() const noexcept { return baseWord_; }
+    int64_t endWord() const noexcept { return baseWord_ + static_cast<int64_t>(wordCount()); }
+
+    int64_t topBit() const noexcept {
+        const size_t n = wordCount();
+        return n ? static_cast<int64_t>(n) * 32 - 1 - std::countl_zero(word(n - 1)) : -1;
+    }
+
+    int64_t lowestBit() const noexcept {
+        assert(isFinite() && !isZero());
+        size_t i = 0;
+        while (!word(i)) ++i;
+        return (baseWord_ + static_cast<int64_t>(i)) * 32 + std::countr_zero(word(i));
+    }
+
+    static constexpr int64_t floorDiv32(int64_t bit) noexcept {
+        return bit / 32 - (bit % 32 < 0);
+    }
+
+    void reserveWords(uint64_t n) {
+        if (n > kInlineWords) {
+            hi_.reserve(checkedWordCount(n) - kInlineWords);
+            extensible_ = true;
+        }
+    }
+
+    // Stage space for the union of this value and any value in [base, end).
+    // Reserving does not change the represented value or its coordinates.
+    void reserveRange(int64_t base, int64_t end) {
+        if (!isZero()) {
+            base = std::min(base, baseWord_);
+            end = std::max(end, endWord());
+        }
+        if (end > base) reserveWords(expDistance(end, base));
+    }
+
+    void reserveRange(const ExactScalar& rhs) {
+        inheritAllocator(rhs);
+        if (!rhs.isZero()) reserveRange(rhs.baseWord_, rhs.endWord());
+    }
+
+    void reserveSum(const ExactScalar& amount) {
+        inheritAllocator(amount);
+        if (amount.isZero()) return;
+        if (isZero()) {
+            reserveWords(amount.wordCount());
+            return;
+        }
+        const int64_t base = std::min(baseWord_, amount.baseWord_);
+        const int64_t end = std::max(endWord(), amount.endWord());
+        if (end - base < static_cast<int64_t>(kInlineWords)) return;
+        // A run summing to UINT32_MAX propagates a lower carry.
+        int64_t i = end;
+        while (i > base) {
+            --i;
+            const uint64_t sum = static_cast<uint64_t>(atWord(i)) + amount.atWord(i);
+            if (sum == UINT32_MAX) continue;
+            reserveRange(base, end + (sum > UINT32_MAX));
+            return;
+        }
+        reserveRange(base, end);
+    }
+
+    void assignNoAlloc(const ExactScalar& src) noexcept {
+        if (&src == this) return;
+        inheritAllocator(src);
+        resizeHigh(src.wordCount());
+        lo_ = src.lo_;
+        for (size_t i = 0; i < hi_.size(); ++i) hi_[i] = src.hi_[i];
+        baseWord_ = src.baseWord_;
+        negative_ = src.negative_;
+        special_ = src.special_;
+    }
+
+    void clear() noexcept {
+        lo_.fill(0u);
+        hi_.clear();
+        baseWord_ = kDefaultBaseWord;
+        negative_ = false;
+        special_ = 0.0;
+    }
+
+    void floorAtBitNoAlloc(int64_t bit) noexcept {
+        if (!isFinite() || !isPositive()) return;
+        const int64_t cutWord = floorDiv32(bit);
+        const unsigned cutBit = static_cast<unsigned>(bit - cutWord * 32);
+        if (cutWord >= endWord()) {
+            clear();
+            return;
+        }
+        if (cutWord < baseWord_) return;
+        const size_t rel = static_cast<size_t>(cutWord - baseWord_);
+        for (size_t i = 0; i < rel; ++i) limb(i) = 0u;
+        if (cutBit != 0u) limb(rel) &= (~0u << cutBit);
+        while (!hi_.empty() && hi_.back() == 0u) hi_.pop_back();
+        if (isZero()) clear();
+    }
+
+    void set(double value) noexcept {
+        if (!std::isfinite(value)) {
+            clear();
+            special_ = value;
+            return;
+        }
+        setScaledNoAlloc(ScaledPos::fromDouble(std::abs(value)));
+        negative_ = value < 0.0;
     }
 
     static ExactScalar smallestPositive() noexcept {
         ExactScalar out;
-        out.words_[0] = 1u; // 2^-1088 (1 Kulisch LSB)
+        out.lo_[0] = 1u;
         return out;
     }
 
-    void set(double v) noexcept {
-        clear();
-        add(v);
+    uint32_t wordAtAbsolute(int64_t absolute) const noexcept { return atWord(absolute); }
+
+    static ExactScalar fromUnitWord(int64_t wordIdx, AllocState a = {}) noexcept {
+        ExactScalar out(a);
+        if (wordIdx <= kDefaultBaseWord) {
+            out.baseWord_ = wordIdx;
+            out.lo_[0] = 1u;
+        } else {
+            const uint64_t offset = expDistance(wordIdx, kDefaultBaseWord);
+            if (offset < kInlineWords) {
+                out.lo_[static_cast<size_t>(offset)] = 1u;
+            }
+        }
+        return out;
     }
 
-    // Construct ExactScalar from any finite non-negative ScaledPos across the full signed fixed-point grid
-    // [2^-1088, (2 - 2^-52) * 2^1086] with exact RNE rounding below 2^-1088 (so denorm_min at bit 14 is exact!).
+    static ExactScalar fromPow2(int64_t exp2, AllocState a = {}) {
+        if (exp2 == INT64_MAX) throw std::bad_alloc();
+        return fromScaledPos(a, {false, 0.5, exp2 + 1});
+    }
+
+    // The default base covers [-1088, +2303]. A lower base moves the
+    // same inline storage down. Allocator-backed values can extend upward.
     static ExactScalar fromScaledPos(ScaledPos s) noexcept {
         ExactScalar out;
+        if (s.exp2 > kMaxExp2) s = ScaledPos::infinity();
+        out.setScaledNoAlloc(s);
+        return out;
+    }
+
+    static ExactScalar fromScaledPos(AllocState a, ScaledPos s, bool floor = false) {
+        ExactScalar out(a);
+        if (!s.isInf && !s.isZero() && s.exp2 > kMaxExp2) {
+            out.reserveWords(wordsThrough(s.exp2));
+        }
+        out.setScaledNoAlloc(s, floor);
+        return out;
+    }
+
+    // A normalized significand occupies at most three words. Strip its
+    // trailing zeros before picking the base so exact powers stay compact.
+    void setScaledNoAlloc(ScaledPos s, bool floor = false) noexcept {
+        clear();
         if (s.isInf) {
-            out.set(std::numeric_limits<double>::infinity());
-            return out;
+            special_ = std::numeric_limits<double>::infinity();
+            return;
         }
-        if (s.isZero()) return out;
-        // Guard s.exp2 BEFORE computing topBit64 so INT64_MAX / INT64_MIN never signed-overflow!
-        if (s.exp2 > 1087) {
-            out.set(std::numeric_limits<double>::infinity());
-            return out;
+        if (s.isZero() || s.exp2 == INT64_MIN) return;
+        uint64_t mant = static_cast<uint64_t>(std::ldexp(s.mant, 53));
+        const int width = 53 - std::countr_zero(mant);
+        if (s.exp2 < INT64_MIN + width) return;
+        mant >>= 53 - width;
+        int64_t low = s.exp2 - width;
+        if (floor && low < -kFracBits) {
+            if (s.exp2 <= -kFracBits) return;
+            mant >>= static_cast<unsigned>(-kFracBits - low);
+            low = -kFracBits;
         }
-        if (s.exp2 < -1088) {
-            return out; // strictly < 2^-1089 -> rounds to 0
+        baseWord_ = std::min(kDefaultBaseWord, floorDiv32(low));
+        const uint64_t pos = expDistance(low, baseWord_ * 32);
+        const auto n = (expDistance(s.exp2, baseWord_ * 32) + 31) / 32;
+        assert(n <= SIZE_MAX);
+        resizeHigh(static_cast<size_t>(n));
+        size_t i = static_cast<size_t>(pos / 32);
+        const unsigned b = static_cast<unsigned>(pos % 32);
+        limb(i++) = static_cast<uint32_t>(mant << b);
+        mant >>= 32 - b;
+        if (mant) limb(i++) = static_cast<uint32_t>(mant);
+        if (mant >> 32) limb(i) = static_cast<uint32_t>(mant >> 32);
+    }
+
+    ExactPosRat toExactPosRat(AllocState a) const {
+        if (!isFinite() || !isPositive()) return ExactPosRat::zero(a);
+        size_t first = 0;
+        while (!word(first)) ++first;
+        BigUint n(a);
+        const size_t count = wordCount() - first;
+        n.limbs_.reserve(count);
+        for (size_t i = 0; i < count; ++i) n.limbs_.push_back(word(first + i));
+        const int64_t low = (baseWord_ + static_cast<int64_t>(first)) * 32;
+        return ExactPosRat(std::move(n), BigUint::fromU64(a, 1), low);
+    }
+
+    static ExactScalar fromExactPosRatFloorAt(const ExactPosRat& r, int64_t gridExp) {
+        return projectGrid(r, false, gridExp);
+    }
+
+    static ExactScalar fromExactPosRatFloor(const ExactPosRat& r) {
+        return fromExactPosRatFloorAt(r, -kFracBits);
+    }
+
+    // A pipe boundary may be a repeating fraction. Floor that prefix with
+    // the grid relative to its magnitude, so scaling all quantities by a
+    // power of two commutes with projection. Dyadic endpoints need no rounding.
+    static ExactScalar fromPipePrefix(const ExactPosRat& r, int64_t precision = kFracBits) {
+        if (r.isZero() || r.den.bitLength() == 1) return projectGrid(r, true);
+        // Normalization removes powers of two, but odd factors can still cancel.
+        auto [qExact, remExact] = BigUint::divMod(r.num, r.den);
+        if (remExact.isZero()) return dyadic(qExact, r.exp2, false, false);
+        const auto shift = checkedExponent(-r.ratioTop(), precision);
+        if (shift > 0) {
+            BigUint num = r.num;
+            num.shlInPlace(static_cast<uint64_t>(shift));
+            qExact = BigUint::divMod(num, r.den).first;
+        } else {
+            qExact.shrInPlace(expDistance(0, shift));
         }
-        // s = s.mant * 2^s.exp2 with s.mant in [0.5, 1.0) -> mant = s.mant * 2^53 in [2^52, 2^53 - 1]
-        const uint64_t mant = static_cast<uint64_t>(std::ldexp(s.mant, 53));
-        const int64_t topBit64 = (s.exp2 - 1) + static_cast<int64_t>(kFracBits);
-        if (topBit64 < -1) {
-            return out; // strictly < 2^-1089 -> rounds to 0
+        // Bit zero is on the requested grid, with the leading one at precision.
+        return dyadic(qExact, checkedExponent(r.exp2, shift, true), false, false);
+    }
+
+    struct PipePrefixScratch {
+        BigUint product;
+        BigUint divisor;
+        BigUint quotient;
+
+        explicit PipePrefixScratch(AllocState a) noexcept : product(a), divisor(a), quotient(a) {}
+
+        void reserve(uint64_t words, uint64_t numBits, uint64_t denBits) {
+            // The normalized quotient has kFracBits + 1 significant bits.
+            // One spare limb covers a partial-word left shift.
+            const size_t n = checkedAddSize(checkedWordCount(words), checkedWordCount((numBits + 31) / 32));
+            const size_t d = checkedAddSize(checkedWordCount((denBits + 1 + 31) / 32), kFracWords);
+            const auto capacity = checkedWordCount(checkedAddSize(std::max(n, d), 1u));
+            product.limbs_.reserve(capacity);
+            divisor.limbs_.reserve(capacity);
+            quotient.limbs_.reserve(std::max<size_t>(kFracWords + 2u, checkedAddSize(n, 2u)));
         }
-        if (topBit64 > static_cast<int64_t>(kMaxPosBit)) {
-            out.set(std::numeric_limits<double>::infinity());
-            return out;
+
+        void reserveRatioFloor(uint64_t rangeWords, uint64_t srcWords, uint64_t numLimbs, uint64_t denLimbs) {
+            const size_t prodNeed = checkedAddSize(checkedWordCount(srcWords), checkedWordCount(numLimbs));
+            const size_t divNeed = checkedAddSize(checkedWordCount(rangeWords), checkedWordCount(denLimbs));
+            const size_t cap = checkedWordCount(checkedAddSize(std::max(prodNeed, divNeed), 4u));
+            product.limbs_.reserve(cap);
+            divisor.limbs_.reserve(cap);
+            quotient.limbs_.reserve(checkedWordCount(checkedAddSize(rangeWords, 2u)));
         }
-        if (topBit64 == -1) {
-            // s in [0.5 * 2^-1088, 2^-1088): tie at 2^52 rounds to even (0); strictly above rounds to 2^-1088
-            if (mant > (1ull << 52)) {
-                out.words_[0] = 1u;
+    };
+
+    // Exact floor of `src * (num / den) * 2^exp2` onto the `2^(minBaseWord * 32)` grid
+    // with zero allocations inside `noexcept` settlement commits (T3-R38-M1 / T3-R39-H1 / T3-R40-M1).
+    // Returns true iff the division had zero remainder (exact on the `minBaseWord` grid).
+    // When `remFracOut` is non-null, stores the approximate fractional remainder in `[0, 1]`.
+    static bool mulDivFloorNoAlloc(const ExactScalar& src, const BigUint& num,
+                                   const BigUint& den, int64_t exp2, int64_t minBaseWord,
+                                   ExactScalar& dst, PipePrefixScratch& scratch,
+                                   double* remFracOut = nullptr) noexcept {
+        assert(&src != &dst);
+        dst.clear();
+        if (remFracOut) *remFracOut = 0.0;
+        if (!src.isPositive() || num.isZero() || den.isZero()) return true;
+        auto& [prod, div, q] = scratch;
+        const size_t srcWords = src.wordCount();
+        assert(srcWords + num.limbCount() <= prod.limbs_.capacity());
+        prod.limbs_.assign(srcWords + num.limbCount(), 0u);
+        BigUint::multiplyPrepared(prod, srcWords, [&](size_t i) { return src.word(i); }, num);
+        prod.trim();
+        if (prod.isZero()) return true;
+        const uint64_t tz = prod.countTrailingZeroBits();
+        prod.shrInPlace(tz);
+
+        const int64_t pExp = src.baseWord_ * 32 + static_cast<int64_t>(tz) + exp2;
+        const int64_t minBit = minBaseWord * 32;
+        const int64_t top = ExactPosRat::ratioTop(prod, den);
+        const int64_t resTop = pExp + top;
+        if (resTop < minBit) {
+            if (remFracOut) {
+                auto [mp, ep] = prod.toScaledDouble();
+                auto [md, ed] = den.toScaledDouble();
+                ScaledPos r = ScaledPos::divPos({false, mp, ep}, {false, md, ed});
+                int64_t shift = 0;
+                int64_t e = 0;
+                if (!r.isZero() &&
+                    combineExponent(pExp, minBit, true, shift) == 0 &&
+                    combineExponent(r.exp2, shift, false, e) == 0) {
+                    r.exp2 = e;
+                    const double d = r.toDouble();
+                    *remFracOut = std::isfinite(d) ? std::clamp(d, 0.0, 1.0) : 0.0;
+                }
             }
-            return out;
+            return false;
         }
-        const int64_t lsbBit64 = topBit64 - 52;
-        if (lsbBit64 < 0) {
-            // Sub-grid rounding for 0 <= topBit64 <= 51 (covers denorm_min at topBit=14 with 0 error!)
-            const unsigned r = static_cast<unsigned>(-lsbBit64); // in [1, 52]
-            uint64_t q = mant >> r;
-            const bool guard = ((mant >> (r - 1u)) & 1ull) != 0ull;
-            const bool sticky = (r > 1u) && ((mant & ((1ull << (r - 1u)) - 1ull)) != 0ull);
-            if (guard && (sticky || (q & 1ull) != 0ull)) {
-                ++q;
+
+        const uint64_t qTopBit = static_cast<uint64_t>(resTop - minBit);
+        const int64_t delta = pExp - minBit;
+        auto shiftLeft = [](BigUint& x, uint64_t bits) noexcept {
+            x.shiftLeftPrepared(static_cast<size_t>(bits / 32), static_cast<unsigned>(bits % 32));
+        };
+        assert(den.limbCount() <= div.limbs_.capacity());
+        div.limbs_.resize(den.limbCount());
+        std::copy(den.limbs_.begin(), den.limbs_.end(), div.limbs_.begin());
+        if (delta >= 0) {
+            shiftLeft(prod, static_cast<uint64_t>(delta));
+            shiftLeft(div, qTopBit);
+        } else {
+            // delta < 0 and resTop >= minBit => top == qTopBit - delta > 0
+            shiftLeft(div, static_cast<uint64_t>(top));
+        }
+        const size_t qWords = static_cast<size_t>(qTopBit / 32) + 1u;
+        assert(qWords <= q.limbs_.capacity());
+        q.limbs_.assign(qWords, 0u);
+        BigUint::dividePrepared(prod, div, q, qTopBit);
+        const bool exact = prod.isZero();
+        if (remFracOut && !exact) {
+            auto [mp, ep] = prod.toScaledDouble();
+            auto [md, ed] = div.toScaledDouble();
+            const double d = ScaledPos::divPos({false, mp, ep}, {false, md, ed}).toDouble();
+            *remFracOut = std::isfinite(d) ? std::clamp(d, 0.0, 1.0) : 0.0;
+        }
+        if (q.isZero()) return exact;
+
+        dst.baseWord_ = minBaseWord;
+        dst.writeDyadicNoAlloc(q, q.limbCount(), 0, 0);
+        return exact;
+    }
+
+    // Same projection as fromPipePrefix(src * frac). The power of two in
+    // the source limbs cancels from the relative shift and the result exponent.
+    static void mulRatPipePrefixNoAlloc(const ExactScalar& src, const ExactPosRat& frac,
+                                        ExactScalar& dst, PipePrefixScratch& scratch) noexcept {
+        assert(&src != &dst);
+        dst.clear();
+        if (!src.isPositive() || frac.isZero()) return;
+        auto& [num, den, q] = scratch;
+        const size_t count = src.wordCount();
+        assert(count + frac.num.limbCount() <= num.limbs_.capacity());
+        num.limbs_.assign(count + frac.num.limbCount(), 0u);
+        BigUint::multiplyPrepared(num, count, [&](size_t i) { return src.word(i); }, frac.num);
+
+        int64_t appliedShift = 0;
+        BigUint* result = &num;
+        if (frac.den.bitLength() > 1) {
+            const auto shift = kFracBits - ExactPosRat::ratioTop(num, frac.den);
+            const auto left = [](BigUint& x, uint64_t bits) noexcept {
+                x.shiftLeftPrepared(static_cast<size_t>(bits / 32), static_cast<unsigned>(bits % 32));
+            };
+            assert(frac.den.limbCount() <= den.limbs_.capacity());
+            den.limbs_.resize(frac.den.limbCount());
+            std::copy(frac.den.limbs_.begin(), frac.den.limbs_.end(), den.limbs_.begin());
+            // For a wide product, divide before discarding low bits. An
+            // exact quotient retains all of them, even below the relative grid.
+            const auto drop = shift < 0 ? expDistance(0, shift) : 0u;
+            const auto quotientBits = kFracBits + drop;
+            if (shift > 0) left(num, static_cast<uint64_t>(shift));
+            left(den, quotientBits);
+            const size_t qWords = static_cast<size_t>(quotientBits / 32) + 1u;
+            assert(qWords <= q.limbs_.capacity());
+            q.limbs_.assign(qWords, 0u);
+            BigUint::dividePrepared(num, den, q, quotientBits);
+            if (shift >= 0 || !num.isZero()) {
+                q.shrInPlace(drop);
+                appliedShift = shift;
             }
-            out.words_[0] = static_cast<uint32_t>(q & 0xFFFFFFFFull);
-            out.words_[1] = static_cast<uint32_t>(q >> 32);
-            return out;
+            result = &q;
         }
-        const int bitIdx = static_cast<int>(lsbBit64); // in [0, 2122], topBit <= 2174
-        const size_t w = static_cast<size_t>(bitIdx >> 5);
-        const unsigned b = static_cast<unsigned>(bitIdx & 31);
-        const uint32_t d0 = static_cast<uint32_t>((mant << b) & 0xFFFFFFFFull);
-        const uint64_t hi = (b == 0u) ? (mant >> 32) : (mant >> (32u - b));
-        const uint32_t d1 = static_cast<uint32_t>(hi & 0xFFFFFFFFull);
-        const uint32_t d2 = static_cast<uint32_t>(hi >> 32);
-        const uint32_t ds[3] = {d0, d1, d2};
-        uint64_t carry = 0;
-        for (size_t k = 0; k < 3 && (w + k) < kWords; ++k) {
-            const uint64_t sum = static_cast<uint64_t>(out.words_[w + k]) +
-                                 static_cast<uint64_t>(ds[k]) + carry;
-            out.words_[w + k] = static_cast<uint32_t>(sum & 0xFFFFFFFFull);
-            carry = sum >> 32;
+        const auto trailing = result->countTrailingZeroBits();
+        result->shrInPlace(trailing);
+        // Cancel source padding before adding a potentially extreme exponent.
+        const int64_t low = src.baseWord_ * 32 + static_cast<int64_t>(trailing);
+        int64_t adj, exp;
+        if (combineExponent(low, appliedShift, true, adj) ||
+            combineExponent(frac.exp2, adj, false, exp)) {
+            // A source near INT64_MIN may need the fraction's exponent first.
+            if (combineExponent(frac.exp2, appliedShift, true, adj) ||
+                combineExponent(low, adj, false, exp)) {
+                assert(false && "Unrepresentable pipe prefix exponent");
+                return;
+            }
         }
-        for (size_t idx = w + 3; idx < kWords && carry != 0; ++idx) {
-            const uint64_t sum = static_cast<uint64_t>(out.words_[idx]) + carry;
-            out.words_[idx] = static_cast<uint32_t>(sum & 0xFFFFFFFFull);
-            carry = sum >> 32;
+        dst.baseWord_ = std::min(kDefaultBaseWord, floorDiv32(exp));
+        const auto skip = expDistance(exp, dst.baseWord_ * 32);
+        const auto size = static_cast<size_t>((result->bitLength() + skip + 31) / 32);
+        dst.writeDyadicNoAlloc(*result, size, skip, 0);
+    }
+
+    static ExactScalar fromExactPosRatRne(const ExactPosRat& r) {
+        // A dyadic can have more than 53 significant bits even in the normal range.
+        if (r.den.bitLength() == 1) return dyadic(r.num, r.exp2, /*fixed=*/false, /*odd=*/true);
+        ExactScalar out = projectGrid(r, true);
+        if (!out.isZero() && out.topBit() + out.baseWord_ * 32 >= -1022) {
+            const ScaledPos rounded = out.toScaledPos();
+            out.reserveWords(wordsThrough(rounded.exp2));
+            out.setScaledNoAlloc(rounded);
         }
         return out;
     }
 
-    void clear() noexcept {
-        words_.fill(0u);
-        nonFinite_ = false;
-        nonFiniteVal_ = 0.0;
+    // Compatibility for callers testing a specific strict upper boundary.
+    // No value at or above the requested boundary is clipped.
+    static constexpr int kConvHeadroomExp2 = 2175;
+    static ExactScalar fromExactPosRatFloor(const ExactPosRat& r, int) {
+        return fromExactPosRatFloor(r);
+    }
+    static ExactScalar fromExactPosRatRne(const ExactPosRat& r, int boundary) {
+        auto out = fromExactPosRatRne(r);
+        if (!out.isZero() && out.topBit() + out.baseWord_ * 32 == boundary) {
+            auto limit = ExactPosRat::one(r.allocState());
+            limit.exp2 = boundary;
+            if (ExactPosRat::cmp(r, limit) >= 0) return out;
+            auto down = fromExactPosRatFloor(r);
+            if (down.cmp(out) < 0) return down;
+        }
+        return out;
     }
 
-    bool isFinite() const noexcept { return !nonFinite_; }
-
-    void add(double v) noexcept {
-        const uint64_t bits = std::bit_cast<uint64_t>(v);
-        const bool neg = (bits >> 63) != 0u;
-        const uint32_t expBits = static_cast<uint32_t>((bits >> 52) & 0x7FFu);
-        const uint64_t fracBits = bits & 0x000FFFFFFFFFFFFFull;
-
-        if (nonFinite_) {
-            nonFiniteVal_ += v;
-            return;
-        }
-        if (expBits == 0x7FFu) {
-            nonFinite_ = true;
-            nonFiniteVal_ = v;
-            words_.fill(0u);
-            return;
-        }
-        uint64_t mant = 0;
-        int exp2 = 0;
-        if (expBits == 0u) {
-            if (fracBits == 0u) return; // exact +/-0.0
-            mant = fracBits;
-            exp2 = -1074;
-        } else {
-            mant = (1ull << 52) | fracBits;
-            exp2 = static_cast<int>(expBits) - 1023 - 52;
-        }
-
-        const int bitIdx = exp2 + kFracBits; // in [14, 2059]
-        const size_t w = static_cast<size_t>(bitIdx >> 5); // in [0, 64]
-        const unsigned b = static_cast<unsigned>(bitIdx & 31);
-
-        const uint32_t d0 = static_cast<uint32_t>((mant << b) & 0xFFFFFFFFull);
-        const uint64_t hi = (b == 0u) ? (mant >> 32) : (mant >> (32u - b));
-        const uint32_t d1 = static_cast<uint32_t>(hi & 0xFFFFFFFFull);
-        const uint32_t d2 = static_cast<uint32_t>(hi >> 32);
-
-        const bool oldNeg = (words_[kWords - 1] >> 31) != 0u;
-        if (!neg) {
-            uint64_t carry = 0;
-            const uint32_t ds[3] = {d0, d1, d2};
-            for (size_t k = 0; k < 3; ++k) {
-                const uint64_t sum = static_cast<uint64_t>(words_[w + k]) +
-                                     static_cast<uint64_t>(ds[k]) + carry;
-                words_[w + k] = static_cast<uint32_t>(sum & 0xFFFFFFFFull);
-                carry = sum >> 32;
-            }
-            for (size_t idx = w + 3; idx < kWords && carry != 0; ++idx) {
-                const uint64_t sum = static_cast<uint64_t>(words_[idx]) + carry;
-                words_[idx] = static_cast<uint32_t>(sum & 0xFFFFFFFFull);
-                carry = sum >> 32;
-            }
-        } else {
-            uint64_t borrow = 0;
-            const uint32_t ds[3] = {d0, d1, d2};
-            for (size_t k = 0; k < 3; ++k) {
-                const uint64_t rhs = static_cast<uint64_t>(ds[k]) + borrow;
-                const uint64_t lhs = static_cast<uint64_t>(words_[w + k]);
-                if (lhs >= rhs) {
-                    words_[w + k] = static_cast<uint32_t>(lhs - rhs);
-                    borrow = 0;
-                } else {
-                    words_[w + k] = static_cast<uint32_t>((1ull << 32) + lhs - rhs);
-                    borrow = 1;
-                }
-            }
-            for (size_t idx = w + 3; idx < kWords && borrow != 0; ++idx) {
-                const uint64_t lhs = static_cast<uint64_t>(words_[idx]);
-                if (lhs >= borrow) {
-                    words_[idx] = static_cast<uint32_t>(lhs - borrow);
-                    borrow = 0;
-                } else {
-                    words_[idx] = static_cast<uint32_t>((1ull << 32) + lhs - borrow);
-                    borrow = 1;
-                }
-            }
-        }
-        const bool newNeg = (words_[kWords - 1] >> 31) != 0u;
-        if (oldNeg == neg && newNeg != oldNeg) {
-            nonFinite_ = true;
-            nonFiniteVal_ = oldNeg ? -std::numeric_limits<double>::infinity()
-                                   : std::numeric_limits<double>::infinity();
-            words_.fill(0u);
-        }
-    }
-
-    void sub(double v) noexcept {
-        add(-v);
-    }
-
-    void add(const ExactScalar& o) noexcept {
-        if (this == &o) {
-            if (nonFinite_) {
-                nonFiniteVal_ += nonFiniteVal_;
-                return;
-            }
-            const bool oldNeg = (words_[kWords - 1] >> 31) != 0u;
-            // Exact doubling in place (zero self-aliasing)
-            uint32_t carry = 0;
-            for (size_t i = 0; i < kWords; ++i) {
-                const uint32_t w = words_[i];
-                words_[i] = static_cast<uint32_t>((w << 1) | carry);
-                carry = w >> 31;
-            }
-            const bool newNeg = (words_[kWords - 1] >> 31) != 0u;
-            if (newNeg != oldNeg) {
-                nonFinite_ = true;
-                nonFiniteVal_ = oldNeg ? -std::numeric_limits<double>::infinity()
-                                       : std::numeric_limits<double>::infinity();
-                words_.fill(0u);
-            }
-            return;
-        }
-        if (nonFinite_) {
-            // Adding any finite ExactScalar (even +/-2^1086) to +/-Inf preserves +/-Inf without NaN!
-            if (o.nonFinite_) {
-                nonFiniteVal_ += o.nonFiniteVal_;
-            }
-            return;
-        }
-        if (o.nonFinite_) {
-            nonFinite_ = true;
-            nonFiniteVal_ = o.nonFiniteVal_;
-            words_.fill(0u);
-            return;
-        }
-        const bool oldNeg = (words_[kWords - 1] >> 31) != 0u;
-        const bool rhsNeg = (o.words_[kWords - 1] >> 31) != 0u;
-        uint64_t carry = 0;
-        for (size_t i = 0; i < kWords; ++i) {
-            const uint64_t sum = static_cast<uint64_t>(words_[i]) +
-                                 static_cast<uint64_t>(o.words_[i]) + carry;
-            words_[i] = static_cast<uint32_t>(sum & 0xFFFFFFFFull);
-            carry = sum >> 32;
-        }
-        const bool newNeg = (words_[kWords - 1] >> 31) != 0u;
-        if (oldNeg == rhsNeg && newNeg != oldNeg) {
-            nonFinite_ = true;
-            nonFiniteVal_ = oldNeg ? -std::numeric_limits<double>::infinity()
-                                   : std::numeric_limits<double>::infinity();
-            words_.fill(0u);
-        }
-    }
-
-    void sub(const ExactScalar& o) noexcept {
-        if (this == &o) {
-            if (nonFinite_) {
-                nonFiniteVal_ -= nonFiniteVal_; // Inf - Inf -> NaN
-                return;
-            }
-            clear();
-            return;
-        }
-        if (nonFinite_) {
-            // Subtracting any finite ExactScalar (even +/-2^1086) from +/-Inf preserves +/-Inf without NaN!
-            if (o.nonFinite_) {
-                nonFiniteVal_ -= o.nonFiniteVal_;
-            }
-            return;
-        }
-        if (o.nonFinite_) {
-            nonFinite_ = true;
-            nonFiniteVal_ = -o.nonFiniteVal_;
-            words_.fill(0u);
-            return;
-        }
-        const bool oldNeg = (words_[kWords - 1] >> 31) != 0u;
-        const bool rhsNeg = (o.words_[kWords - 1] >> 31) != 0u;
-        uint64_t borrow = 0;
-        for (size_t i = 0; i < kWords; ++i) {
-            const uint64_t rhs = static_cast<uint64_t>(o.words_[i]) + borrow;
-            const uint64_t lhs = static_cast<uint64_t>(words_[i]);
-            if (lhs >= rhs) {
-                words_[i] = static_cast<uint32_t>(lhs - rhs);
-                borrow = 0;
-            } else {
-                words_[i] = static_cast<uint32_t>((1ull << 32) + lhs - rhs);
-                borrow = 1;
-            }
-        }
-        const bool newNeg = (words_[kWords - 1] >> 31) != 0u;
-        if (oldNeg != rhsNeg && newNeg != oldNeg) {
-            nonFinite_ = true;
-            nonFiniteVal_ = oldNeg ? -std::numeric_limits<double>::infinity()
-                                   : std::numeric_limits<double>::infinity();
-            words_.fill(0u);
-        }
-    }
-
-    // Exact sign: -1, 0, +1 (0 if NaN)
-    int sign() const noexcept {
-        if (nonFinite_) {
-            if (std::isnan(nonFiniteVal_)) return 0;
-            return (nonFiniteVal_ > 0.0) ? 1 : -1;
-        }
-        if ((words_[kWords - 1] >> 31) != 0u) return -1;
-        for (size_t i = kWords; i > 0; --i) {
-            if (words_[i - 1] != 0u) return 1;
-        }
-        return 0;
-    }
-
-    bool isZero() const noexcept { return !nonFinite_ && sign() == 0; }
+    bool isFinite() const noexcept { return special_ == 0.0; }
+    bool isZero() const noexcept { return isFinite() && wordCount() == 0; }
     bool isPositive() const noexcept { return sign() > 0; }
     bool isNegative() const noexcept { return sign() < 0; }
-
+    int sign() const noexcept {
+        if (!isFinite()) return (special_ > 0.0) - (special_ < 0.0);
+        return wordCount() ? (negative_ ? -1 : 1) : 0;
+    }
     void clampNonneg() noexcept {
-        if (nonFinite_) {
-            if (std::isnan(nonFiniteVal_) || nonFiniteVal_ <= 0.0) clear();
-            return;
-        }
-        if ((words_[kWords - 1] >> 31) != 0u) clear();
+        if (negative_ || (!isFinite() && !(special_ > 0.0))) clear();
     }
 
-    // Overflow-free direct sign + word comparison (never subtracts, so (+2^1086).cmp(-2^1086) never wraps!)
+    void add(double v) { add(ExactScalar(v)); }
+    void sub(double v) { sub(ExactScalar(v)); }
+    void add(const ExactScalar& rhs) { combine(rhs, false); }
+    void sub(const ExactScalar& rhs) { combine(rhs, true); }
+    void addNoAlloc(const ExactScalar& rhs) noexcept { combineNoAlloc(rhs, false); }
+    void subNoAlloc(const ExactScalar& rhs) noexcept { combineNoAlloc(rhs, true); }
+
+    int cmp(double rhs) const noexcept { return cmp(ExactScalar(rhs)); }
     int cmp(const ExactScalar& rhs) const noexcept {
-        if (nonFinite_ || rhs.nonFinite_) {
-            if ((nonFinite_ && std::isnan(nonFiniteVal_)) ||
-                (rhs.nonFinite_ && std::isnan(rhs.nonFiniteVal_))) {
-                return 0;
-            }
-            const int aInf = nonFinite_ ? ((nonFiniteVal_ > 0.0) ? 1 : -1) : 0;
-            const int bInf = rhs.nonFinite_ ? ((rhs.nonFiniteVal_ > 0.0) ? 1 : -1) : 0;
-            if (aInf != bInf) return (aInf < bInf) ? -1 : 1;
-            return 0;
-        }
-        const bool negA = (words_[kWords - 1] >> 31) != 0u;
-        const bool negB = (rhs.words_[kWords - 1] >> 31) != 0u;
-        if (negA != negB) return negA ? -1 : 1;
-        for (size_t i = kWords; i > 0; --i) {
-            const uint32_t a = words_[i - 1];
-            const uint32_t b = rhs.words_[i - 1];
-            if (a != b) return (a < b) ? -1 : 1;
-        }
-        return 0;
+        if (!isFinite() || !rhs.isFinite()) return (special_ > rhs.special_) - (special_ < rhs.special_);
+        if (negative_ != rhs.negative_) return negative_ ? -1 : 1;
+        const int c = compareMagnitude(rhs);
+        return negative_ ? -c : c;
     }
 
-    int cmp(double rhs) const noexcept {
-        return cmp(ExactScalar(rhs));
-    }
-
-    // Exact magnitude as overflow-free ScaledPos (handles values > DBL_MAX cleanly)
-    ScaledPos absToScaledPos() const noexcept {
-        if (nonFinite_) {
-            if (std::isnan(nonFiniteVal_)) return ScaledPos::zero();
-            return ScaledPos::infinity();
+    ScaledPos absToScaledPos(bool floor = false) const noexcept {
+        if (!isFinite()) return std::isnan(special_) ? ScaledPos::zero() : ScaledPos::infinity();
+        const int64_t top = topBit();
+        if (top < 0) return ScaledPos::zero();
+        uint64_t sig = significand(top - 52, floor);
+        int64_t exp = baseWord_ * 32 + top + 1;
+        if (sig == (1ull << 53)) {
+            sig >>= 1;
+            ++exp;
         }
-        std::array<uint32_t, kWords> mag{};
-        const bool neg = extractMagnitude(mag);
-        (void)neg;
-        int topBit = findTopBit(mag);
-        if (topBit < 0) return ScaledPos::zero();
-
-        const int64_t E = static_cast<int64_t>(topBit) - static_cast<int64_t>(kFracBits);
-        const int lsbBit = topBit - 52;
-        uint64_t sig = extractBitsSafe(mag, lsbBit, 53);
-        const bool guard = getBitSafe(mag, lsbBit - 1);
-        const bool sticky = hasBitBelowSafe(mag, lsbBit - 1);
-        int64_t expOut = E + 1;
-        if (guard && (sticky || (sig & 1ull) != 0ull)) {
-            ++sig;
-            if (sig == (1ull << 53)) {
-                sig >>= 1;
-                ++expOut;
-            }
-        }
-        const double mant = std::ldexp(static_cast<double>(sig), -53); // in [0.5, 1.0)
-        return ScaledPos{false, mant, expOut};
+        return {false, std::ldexp(static_cast<double>(sig), -53), exp};
     }
 
     ScaledPos toScaledPos() const noexcept {
-        if (!isPositive()) return ScaledPos::zero();
-        return absToScaledPos();
+        return isPositive() ? absToScaledPos() : ScaledPos::zero();
     }
 
-    // Exact single-rounded IEEE-754 binary64 round-to-nearest-even conversion
     double toDouble() const noexcept {
-        if (nonFinite_) return nonFiniteVal_;
-        std::array<uint32_t, kWords> mag{};
-        const bool neg = extractMagnitude(mag);
-        const int topBit = findTopBit(mag);
-        if (topBit < 0) return 0.0;
-
-        int E = topBit - kFracBits; // Exact floor(log2(|x|))
-        const uint64_t signMask = neg ? (1ull << 63) : 0ull;
-
-        if (E >= -1022) {
-            const int lsbBit = topBit - 52; // >= 14
-            uint64_t sig = extractBitsSafe(mag, lsbBit, 53);
-            const bool guard = getBitSafe(mag, lsbBit - 1);
-            const bool sticky = hasBitBelowSafe(mag, lsbBit - 1);
-            if (guard && (sticky || (sig & 1ull) != 0ull)) {
-                ++sig;
-                if (sig == (1ull << 53)) {
-                    sig >>= 1;
-                    ++E;
-                }
-            }
-            if (E > 1023) {
-                return neg ? -std::numeric_limits<double>::infinity()
-                           :  std::numeric_limits<double>::infinity();
-            }
-            const uint64_t bits = signMask |
-                                  (static_cast<uint64_t>(E + 1023) << 52) |
-                                  (sig & 0x000FFFFFFFFFFFFFull);
-            return std::bit_cast<double>(bits);
+        if (!isFinite()) return special_;
+        const int64_t top = topBit();
+        if (top < 0) return 0.0;
+        const int64_t high = baseWord_ * 32 + top;
+        if (high < -1022) {
+            const uint64_t bits = high < -1075 ? 0 : significand(-1074 - baseWord_ * 32, false);
+            return std::bit_cast<double>(bits | (static_cast<uint64_t>(negative_) << 63));
         }
-
-        // Subnormal (E < -1022 -> topBit < 66; subnormal LSB is bit 14 = 2^-1074)
-        uint64_t sig = extractBitsSafe(mag, 14, 52);
-        const bool guard = getBitSafe(mag, 13);
-        const bool sticky = hasBitBelowSafe(mag, 13);
-        if (guard && (sticky || (sig & 1ull) != 0ull)) {
-            ++sig;
-        }
-        return std::bit_cast<double>(signMask | sig);
+        const double d = absToScaledPos().toDouble();
+        return negative_ ? -d : d;
     }
 
-private:
-    bool extractMagnitude(std::array<uint32_t, kWords>& mag) const noexcept {
-        const bool neg = (words_[kWords - 1] >> 31) != 0u;
-        if (!neg) {
-            mag = words_;
-            return false;
-        }
-        uint64_t carry = 1;
-        for (size_t i = 0; i < kWords; ++i) {
-            const uint64_t v = static_cast<uint64_t>(words_[i] ^ 0xFFFFFFFFu) + carry;
-            mag[i] = static_cast<uint32_t>(v & 0xFFFFFFFFull);
-            carry = v >> 32;
-        }
+    double toDoubleFloor() const noexcept {
+        if (!isPositive()) return 0.0;
+        constexpr double maxD = std::numeric_limits<double>::max();
+        if (!isFinite()) return maxD;
+        const int64_t top = topBit();
+        const int64_t high = baseWord_ * 32 + top;
+        if (high > 1023) return maxD;
+        if (high < -1074) return 0.0;
+        if (high < -1022) return std::bit_cast<double>(significand(-1074 - baseWord_ * 32, true));
+        return absToScaledPos(true).toDouble();
+    }
+
+    bool fits53Bits() const noexcept {
+        const int64_t low = topBit() - 52;
+        if (low <= 0) return true;
+        const auto first = static_cast<size_t>(low / 32);
+        if (word(first) & ((1u << (low % 32)) - 1u)) return false;
+        for (size_t j = 0; j < first; ++j) if (word(j)) return false;
         return true;
     }
 
-    static int findTopBit(const std::array<uint32_t, kWords>& mag) noexcept {
-        for (size_t i = kWords; i > 0; --i) {
-            if (mag[i - 1] != 0u) {
-                return static_cast<int>((i - 1) * 32u) +
-                       (31 - static_cast<int>(std::countl_zero(mag[i - 1])));
-            }
-        }
-        return -1;
+    // The caller reserves the product range and supplies a distinct destination.
+    static void exactMulDoubleNoAlloc(const ExactScalar& amt, double w, ExactScalar& out) noexcept;
+    static void exactMulNoAlloc(const ExactScalar& amt, const ExactScalar& w, ExactScalar& out) noexcept;
+
+private:
+    friend void exactMulDouble(const ExactScalar&, double, ExactScalar&) noexcept;
+    static uint64_t wordsThrough(int64_t exp) noexcept {
+        return (expDistance(exp, -kFracBits) + 31) / 32;
     }
 
-    static bool getBitSafe(const std::array<uint32_t, kWords>& mag, int bitPos) noexcept {
-        if (bitPos < 0 || bitPos >= static_cast<int>(kWords * 32u)) return false;
-        const size_t wi = static_cast<size_t>(bitPos >> 5);
-        return ((mag[wi] >> static_cast<unsigned>(bitPos & 31)) & 1u) != 0u;
-    }
-
-    static uint64_t extractBitsSafe(const std::array<uint32_t, kWords>& mag, int lo, int count) noexcept {
-        uint64_t out = 0;
-        for (int i = count - 1; i >= 0; --i) {
-            out = (out << 1) | (getBitSafe(mag, lo + i) ? 1ull : 0ull);
-        }
+    // Project the integer n * 2^exp without a temporary shifted numerator.
+    // Only fixed-grid projection discards bits below the default base.
+    static ExactScalar dyadic(const BigUint& n, int64_t exp, bool fixed, bool odd) {
+        ExactScalar out(n.allocState());
+        if (n.isZero()) return out;
+        if (!fixed) out.baseWord_ = std::min(kDefaultBaseWord, floorDiv32(exp));
+        const int64_t base = out.baseWord_ * 32;
+        const uint64_t drop = exp < base ? expDistance(base, exp) : 0;
+        if (drop >= n.bitLength()) return out;
+        const uint64_t skip = exp > base ? expDistance(exp, base) : 0;
+        const auto bits = n.bitLength() - drop;
+        if (skip > static_cast<uint64_t>(INT64_MAX) - bits) throw std::bad_alloc();
+        const size_t count = checkedWordCount((bits + skip + 31) / 32);
+        out.reserveWords(count);
+        out.writeDyadicNoAlloc(n, count, skip, drop);
+        if (odd && drop && n.countTrailingZeroBits() < drop) out.lo_[0] |= 1u;
         return out;
     }
 
-    static bool hasBitBelowSafe(const std::array<uint32_t, kWords>& mag, int bitPos) noexcept {
-        if (bitPos <= 0) return false;
-        const int maxBit = bitPos - 1;
-        const size_t topW = static_cast<size_t>(maxBit >> 5);
-        const unsigned remBits = static_cast<unsigned>(maxBit & 31);
-        for (size_t i = 0; i < topW && i < kWords; ++i) {
-            if (mag[i] != 0u) return true;
+    void writeDyadicNoAlloc(const BigUint& n, size_t count, uint64_t skip, uint64_t drop) noexcept {
+        resizeHigh(count);
+        const auto start = static_cast<size_t>(skip / 32);
+        const auto b = static_cast<unsigned>((skip | drop) % 32);
+        for (size_t i = start; i < count; ++i) {
+            const size_t j = i - start + static_cast<size_t>(drop / 32);
+            const uint32_t v = n.limbAt(j);
+            if (!b) limb(i) = v;
+            else if (drop) limb(i) = (v >> b) | (n.limbAt(j + 1) << (32 - b));
+            else limb(i) = (v << b) | (j ? n.limbAt(j - 1) >> (32 - b) : 0u);
         }
-        if (topW < kWords) {
-            const uint32_t mask = (remBits == 31u) ? 0xFFFFFFFFu : ((1u << (remBits + 1u)) - 1u);
-            if ((mag[topW] & mask) != 0u) return true;
-        }
-        return false;
     }
 
-    std::array<uint32_t, kWords> words_{};
-    bool nonFinite_ = false;
-    double nonFiniteVal_ = 0.0;
+    static ExactScalar projectGrid(const ExactPosRat& r, bool odd, int64_t grid = -kFracBits) {
+        if (r.isZero()) return ExactScalar(r.allocState());
+        if (r.den.bitLength() == 1) {
+            if (odd || r.exp2 >= grid) return dyadic(r.num, r.exp2, false, odd);
+            const auto drop = expDistance(grid, r.exp2);
+            if (drop >= r.num.bitLength()) return ExactScalar(r.allocState());
+            if (grid == -kFracBits) return dyadic(r.num, r.exp2, true, false);
+            BigUint q = r.num;
+            q.shrInPlace(drop);
+            return dyadic(q, grid, false, false);
+        }
+        const int64_t top = r.ratioTop();
+        const bool subnormal = r.exp2 < -1022 - top;
+        if (!odd && checkedExponent(r.exp2, top) < grid) return ExactScalar(r.allocState());
+
+        // Preserve a sticky bit below every binary64 midpoint. For very
+        // small rationals the working grid follows the leading bit down.
+        if (odd && subnormal) {
+            if (r.exp2 < INT64_MIN + 106 - std::min<int64_t>(0, top)) throw std::bad_alloc();
+            grid = std::min(grid, r.exp2 + top - 106);
+        }
+        BigUint num = r.num, den = r.den;
+        if (r.exp2 < grid) den.shlInPlace(expDistance(grid, r.exp2));
+        else num.shlInPlace(expDistance(r.exp2, grid));
+        auto [q, rem] = BigUint::divMod(num, den);
+        if (odd && !rem.isZero() && !q.isZero()) q.limbs_[0] |= 1u;
+        const auto trailing = q.countTrailingZeroBits();
+        q.shrInPlace(trailing);
+        return dyadic(q, checkedExponent(grid, static_cast<int64_t>(trailing)), false, false);
+    }
+
+    void inheritAllocator(const ExactScalar& src) noexcept {
+        if (!extensible_ && src.extensible_) {
+            hi_ = CoreVec<uint32_t>(src.allocState());
+            extensible_ = true;
+        }
+    }
+
+    void resizeHigh(size_t n) noexcept {
+        const size_t count = n > kInlineWords ? n - kInlineWords : 0;
+        assert(count <= hi_.capacity());
+        hi_.resize(count);
+    }
+
+    uint32_t& limb(size_t i) noexcept {
+        return i < kInlineWords ? lo_[i] : hi_[i - kInlineWords];
+    }
+
+    uint32_t word(size_t i) const noexcept {
+        if (i < kInlineWords) return lo_[i];
+        return i - kInlineWords < hi_.size() ? hi_[i - kInlineWords] : 0u;
+    }
+
+    uint32_t atWord(int64_t absolute) const noexcept {
+        if (absolute < baseWord_) return 0u;
+        const uint64_t i = expDistance(absolute, baseWord_);
+        return i < kInlineWords + hi_.size() ? word(static_cast<size_t>(i)) : 0u;
+    }
+
+    int compareMagnitude(const ExactScalar& rhs) const noexcept {
+        const size_t n = wordCount(), m = rhs.wordCount();
+        if (!n || !m) return (n != 0) - (m != 0);
+        const int64_t end = baseWord_ + static_cast<int64_t>(n);
+        const int64_t other = rhs.baseWord_ + static_cast<int64_t>(m);
+        if (end != other) return end < other ? -1 : 1;
+        const int64_t base = std::min(baseWord_, rhs.baseWord_);
+        for (int64_t i = end; i > base; --i) {
+            const auto a = atWord(i - 1), b = rhs.atWord(i - 1);
+            if (a != b) return a < b ? -1 : 1;
+        }
+        return 0;
+    }
+
+    void combine(const ExactScalar& rhs, bool subtract) {
+        inheritAllocator(rhs);
+        if (isFinite() && rhs.isFinite()) {
+            if (negative_ != (rhs.negative_ != subtract)) reserveRange(rhs);
+            else if (extensible_ || baseWord_ != kDefaultBaseWord || rhs.baseWord_ != kDefaultBaseWord)
+                reserveSum(rhs);
+        }
+        combineNoAlloc(rhs, subtract);
+    }
+
+    void combineNoAlloc(const ExactScalar& rhs, bool subtract) noexcept {
+        if (!isFinite() || !rhs.isFinite()) {
+            set(subtract ? special_ - rhs.special_ : special_ + rhs.special_);
+            return;
+        }
+        if (rhs.isZero()) return;
+        const bool rhsNeg = rhs.negative_ != subtract;
+        if (isZero()) {
+            assignNoAlloc(rhs);
+            negative_ = rhsNeg;
+            return;
+        }
+        const bool adding = negative_ == rhsNeg;
+        const bool reverse = !adding && compareMagnitude(rhs) < 0;
+        const auto base = std::min(baseWord_, rhs.baseWord_);
+        const auto end = std::max(endWord(), rhs.endWord());
+        const auto span = expDistance(end, base);
+        assert(span <= SIZE_MAX);
+        const size_t count = static_cast<size_t>(span);
+        resizeHigh(count);
+        // Move high to low before overwriting any lower source word.
+        if (base < baseWord_) {
+            const size_t gap = static_cast<size_t>(baseWord_ - base);
+            for (size_t i = count; i > gap; --i) limb(i - 1) = word(i - 1 - gap);
+            for (size_t i = 0; i < gap; ++i) limb(i) = 0;
+            baseWord_ = base;
+        }
+        uint64_t carry = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const uint64_t a = word(i), b = rhs.atWord(base + static_cast<int64_t>(i));
+            if (adding) {
+                const uint64_t sum = a + b + carry;
+                limb(i) = static_cast<uint32_t>(sum);
+                carry = sum >> 32;
+            } else {
+                const uint64_t diff = (reverse ? b - a : a - b) - carry;
+                limb(i) = static_cast<uint32_t>(diff);
+                carry = diff >> 63;
+            }
+        }
+        if (carry) {
+            if (!extensible_ && count == kInlineWords) {
+                const double inf = std::numeric_limits<double>::infinity();
+                set(negative_ ? -inf : inf);
+                return;
+            }
+            resizeHigh(count + 1);
+            limb(count) = 1u;
+        }
+        while (!hi_.empty() && !hi_.back()) hi_.pop_back();
+        if (reverse) negative_ = rhsNeg;
+        if (!wordCount()) clear();
+    }
+
+    uint64_t significand(int64_t low, bool floor) const noexcept {
+        const uint64_t first = static_cast<uint64_t>(std::max<int64_t>(0, low));
+        const size_t i = static_cast<size_t>(first / 32);
+        const unsigned b = static_cast<unsigned>(first % 32);
+        const uint64_t pair = word(i) | (static_cast<uint64_t>(word(i + 1)) << 32);
+        if (low <= 0) return pair << static_cast<unsigned>(-low);
+        uint64_t sig = pair >> b;
+        if (b) sig |= static_cast<uint64_t>(word(i + 2)) << (64 - b);
+        if (floor) return sig;
+        const size_t guard = static_cast<size_t>((first - 1) / 32);
+        const uint32_t mask = 1u << ((first - 1) % 32);
+        if (!(word(guard) & mask)) return sig;
+        if ((sig & 1u) || (word(guard) & (mask - 1u))) return sig + 1;
+        for (size_t j = 0; j < guard; ++j) if (word(j)) return sig + 1;
+        return sig;
+    }
+
+    std::array<uint32_t, kInlineWords> lo_{};
+    CoreVec<uint32_t> hi_;
+    int64_t baseWord_ = kDefaultBaseWord;
+    bool extensible_ = false;
+    bool negative_ = false;
+    double special_ = 0.0;
 };
+
+static_assert(std::is_nothrow_move_constructible_v<ExactScalar> &&
+              std::is_nothrow_move_assignable_v<ExactScalar>);
+
+// Positive binary64 factors have an exact 106-bit product. Scaling first
+// keeps the FMA residual normal even at the binary64 exponent limits.
+inline ExactScalar exactDoubleProduct(double a, double b) noexcept {
+    if (!(a > 0.0 && b > 0.0)) return {};
+    if (std::isinf(a) || std::isinf(b)) return ExactScalar(std::numeric_limits<double>::infinity());
+    int ea = 0, eb = 0;
+    const double ma = std::frexp(a, &ea), mb = std::frexp(b, &eb);
+    const double hi = ma * mb;
+    const double lo = std::fma(ma, mb, -hi);
+    auto scaled = [&](double m) noexcept {
+        auto s = ScaledPos::fromDouble(m);
+        s.exp2 += ea + eb;
+        return s;
+    };
+    ExactScalar result;
+    result.setScaledNoAlloc(scaled(hi));
+    if (lo != 0.0) {
+        const auto correction = ExactScalar::fromScaledPos(scaled(std::abs(lo)));
+        if (lo > 0.0) result.addNoAlloc(correction);
+        else result.subNoAlloc(correction);
+    }
+    return result;
+}
+
+inline void ExactScalar::exactMulDoubleNoAlloc(const ExactScalar& amt, double w, ExactScalar& out) noexcept {
+    assert(&amt != &out);
+    out.clear();
+    if (amt.isZero() || !(w > 0.0)) return;
+    if (!amt.isFinite() || (w == 1.0 && (amt.baseWord_ == kDefaultBaseWord || amt.word(0)))) {
+        out.assignNoAlloc(amt);
+        return;
+    }
+    if (std::isinf(w)) {
+        out.special_ = amt.negative_ ? -w : w;
+        return;
+    }
+    if (amt.fits53Bits() && amt.absToScaledPos().fitsFiniteDouble()) {
+        // Subnormal projection can discard low bits even for a short significand.
+        const double value = amt.toDouble();
+        if (amt.cmp(value) == 0) {
+            out.assignNoAlloc(exactDoubleProduct(std::abs(value), w));
+            out.negative_ = amt.negative_;
+            return;
+        }
+    }
+
+    int exponent = 0;
+    const double fraction = std::frexp(w, &exponent);
+    uint64_t mant = static_cast<uint64_t>(std::ldexp(fraction, 53));
+    const int trailing = std::countr_zero(mant);
+    mant >>= trailing;
+    const int64_t low = exponent - 53 + trailing;
+    size_t first = 0;
+    while (!amt.word(first)) ++first;
+    // Work in word coordinates so adding the exponents cannot overflow.
+    const int64_t firstWord = amt.baseWord_ + static_cast<int64_t>(first);
+    const int64_t productLowWord = firstWord + floorDiv32(std::countr_zero(amt.word(first)) + low);
+    out.baseWord_ = std::min(kDefaultBaseWord, productLowWord);
+    out.negative_ = amt.negative_;
+    const int64_t whole = floorDiv32(low);
+    int64_t pos = firstWord + whole;
+    const auto shift = static_cast<unsigned>(low - whole * 32);
+    uint32_t pending = 0;
+    const auto emit = [&](uint32_t digit) noexcept {
+        const uint64_t shifted = (static_cast<uint64_t>(digit) << shift) | pending;
+        pending = static_cast<uint32_t>(shifted >> 32);
+        // A shift can place all of the first digit in the next word.
+        if (static_cast<uint32_t>(shifted)) {
+            assert(pos >= out.baseWord_);
+            const auto k = static_cast<size_t>(pos - out.baseWord_);
+            if (k >= kInlineWords + out.hi_.size()) out.resizeHigh(k + 1);
+            out.limb(k) = static_cast<uint32_t>(shifted);
+        }
+        ++pos;
+    };
+
+    // Each 32 x 53 bit product plus carry fits in two 64-bit partial sums.
+    uint64_t carry = 0;
+    const size_t count = amt.wordCount();
+    for (size_t i = first; i < count; ++i) {
+        const uint64_t x = amt.word(i);
+        const uint64_t lo = x * static_cast<uint32_t>(mant) + static_cast<uint32_t>(carry);
+        carry = x * (mant >> 32) + (carry >> 32) + (lo >> 32);
+        emit(static_cast<uint32_t>(lo));
+    }
+    while (carry) {
+        emit(static_cast<uint32_t>(carry));
+        carry >>= 32;
+    }
+    if (pending) emit(0u);
+}
+
+inline void ExactScalar::exactMulNoAlloc(const ExactScalar& amt, const ExactScalar& w,
+                                         ExactScalar& out) noexcept {
+    assert(&amt != &out && &w != &out);
+    if (w.fits53Bits()) {
+        const double factor = w.toDouble();
+        if (w.cmp(factor) == 0) {
+            exactMulDoubleNoAlloc(amt, factor, out);
+            return;
+        }
+    }
+    out.clear();
+    if (amt.isZero() || !w.isPositive()) return;
+    if (!amt.isFinite()) {
+        out.assignNoAlloc(amt);
+        return;
+    }
+
+    size_t firstAmt = 0, firstW = 0;
+    while (!amt.word(firstAmt)) ++firstAmt;
+    while (!w.word(firstW)) ++firstW;
+    const auto firstAmtWord = amt.baseWord_ + static_cast<int64_t>(firstAmt);
+    const auto firstWWord = w.baseWord_ + static_cast<int64_t>(firstW);
+    const auto low = firstAmtWord + firstWWord;
+    out.baseWord_ = std::min(kDefaultBaseWord, low);
+    out.negative_ = amt.negative_;
+    const auto offset = static_cast<size_t>(low - out.baseWord_);
+    const size_t n = amt.wordCount(), m = w.wordCount();
+    for (size_t i = firstAmt; i < n; ++i) {
+        const uint64_t x = amt.word(i);
+        if (!x) continue;
+        size_t k = offset + (i - firstAmt);
+        uint64_t carry = 0;
+        for (size_t j = firstW; j < m; ++j, ++k) {
+            if (k >= kInlineWords + out.hi_.size()) out.resizeHigh(k + 1);
+            auto& digit = out.limb(k);
+            const uint64_t product = x * w.word(j) + digit + carry;
+            digit = static_cast<uint32_t>(product);
+            carry = product >> 32;
+        }
+        if (carry) {
+            if (k >= kInlineWords + out.hi_.size()) out.resizeHigh(k + 1);
+            out.limb(k) = static_cast<uint32_t>(carry);
+        }
+    }
+}
+
+inline void exactMul(const ExactScalar& amt, const ExactScalar& w, ExactScalar& out) noexcept {
+    ExactScalar::exactMulNoAlloc(amt, w, out);
+}
+
+inline void exactMulDouble(const ExactScalar& amt, double w, ExactScalar& out) noexcept {
+    ExactScalar::exactMulDoubleNoAlloc(amt, std::abs(w), out);
+    if (w < 0.0 && !out.isZero()) {
+        if (out.isFinite()) out.negative_ = !out.negative_;
+        else out.special_ = -out.special_;
+    }
+}
 
 } // namespace ogmr::detail

@@ -52,16 +52,16 @@ OGMR anchors all four specification tiers to a single shared compatibility versi
 
 | Verification Dimension | Kernel-Reflected Result |
 |---|---|
-| Normative Units & Proofs (`Def` / `Unit` / `Prop` / `Example`) | `13` defs + `16` theorem units + `81` property theorems (+ `7` non-normative examples) |
-| Tier Breakdown (Theory / Runtime / Interface / Examples) | `31` / `63` / `16` / `7` |
+| Normative Units & Proofs (`Def` / `Unit` / `Prop` / `Example`) | `13` defs + `16` theorem units + `100` property theorems (+ `7` non-normative examples) |
+| Tier Breakdown (Theory / Runtime / Interface / Examples) | `31` / `79` / `19` / `7` |
 | CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3) | Tier 0-1: `0` (strictly zero TCB) / Tier 2: `12` host boundary obligations / Tier 3: `16` ABI & host boundary obligations |
-| Proved User Theorems (Public / Total) | `705` / `1020` |
+| Source-Ranged Theorems, Excluding Projections and Generated Names (Public / Total) | `663` / `1019` |
 | Foundational Axioms Used | `propext`, `Classical.choice`, `Quot.sound` |
-| C11 Binary ABI Conformance | 36 function signatures, 7 32-bit enums, and 16 64-bit struct layouts locked by `_Static_assert` |
+| C11 Binary ABI Conformance | `_Static_assert` checks macro values, the values and widths of 7 enum types, and 16 struct layouts on 64-bit targets. Under strict compiler diagnostics, typed function-pointer checks verify 36 exported signatures (`CheckFn_`) and 8 callback signatures (`CheckCb_`). |
 
 ## Audited Trusted Computing Base (CompCert-Style TCB Inventory)
 
-> **Strict Zero-TCB Invariant in Tiers 0 & 1**: Every normative claim and table in `theory.md` (Tier 0) and `runtime.md` (Tier 1) is backed exclusively by machine-checked Lean 4 theorems (**0 TCB assumptions**). Only the language-agnostic host interface (Tier 2) and concrete binding ABI (Tier 3) introduce the explicitly audited host/ABI obligations listed below.
+> **Strict Zero-TCB Invariant in Tiers 0 & 1**: Tiers 0 and 1 contain zero explicit TCB obligations. The kernel checks the formal propositions of `@[ogmr_prop]` theorems under their stated hypotheses. The audit verifies references, tier provenance and axiom dependencies. It does not prove that every sentence or table covers all runtime behavior. Only the language-agnostic host interface (Tier 2) and concrete binding ABI (Tier 3) introduce the explicitly audited host/ABI obligations listed below.
 
 | Affected Object / API | Host / ABI Boundary Obligation | Verification Gate |
 |---|---|---|
@@ -79,10 +79,10 @@ OGMR anchors all four specification tiers to a single shared compatibility versi
 | `CONSUMED_CLAMPED`, `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` consumption sanitized to `0` | Gate 4 (Host Conformance Suite) |
 | `ABI.outputClearing` | Output-pointer clearing to NULL / 0 on function entry | Gate 4 (Host Conformance Suite) |
 | `ABI.nullSafeRelease`, `ogmrContextRelease`, `ogmrLexiconBuilderRelease`, ... (9 total) | NULL-safe release no-ops and order-independent internal refcounting | Gate 4 (Host Conformance Suite) |
-| `ABI.locusAlignment` | 16-byte alignment (alignof(max_align_t)) of non-empty OgmrBytesView locus slices | Gate 4 (Host Conformance Suite) |
-| `ABI.countBeforePtr` | Count-before-pointer span validation (count == 0 || ptr != NULL) | Gate 4 (Host Conformance Suite) |
+| `ABI.locusAlignment` | Alignment >= max(16, alignof(max_align_t)) bytes for non-empty OgmrBytesView locus slices | Gate 4 (Host Conformance Suite) |
+| `ABI.countBeforePtr` | Count-before-pointer span validation (count == 0 \|\| ptr != NULL) | Gate 4 (Host Conformance Suite) |
 | `OgmrAllocator.allThreeRequired`, `OgmrAllocator.powerOfTwoAlign`, `OgmrAllocator.nonZeroAndFailure`, ... (5 total) | Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime | Gate 4 (Host Conformance Suite) |
-| `ogmrContextCreate`, `ogmrContextRelease`, `ogmrLexiconBuilderCreate`, ... (36 total) | C11 header signature, enum width, and 64-bit struct layout _Static_assert | Gate 3A (C11 ABI `_Static_assert`) |
+| `ogmrContextCreate`, `ogmrContextRelease`, `ogmrLexiconBuilderCreate`, ... (36 total) | C11 macro, enum and layout assertions plus typed export and callback signature checks | Gate 3A (C11 ABI checks) |
 | `ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, ... (23 total) | Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling | Gate 4 (Host Conformance Suite) |
 | `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept` | UTF-8 OgmrStringView length resolution (OGMR_STRLEN) and non-empty check | Gate 4 (Host Conformance Suite) |
 | `ogmrOpenContextSetLocus`, `ogmrOpenContextClose`, `ogmrStepContextSetLocus`, ... (6 total) | Stack-frame C pointer lifetime enforcement for scoped callback contexts | Gate 4 (Host Conformance Suite) |

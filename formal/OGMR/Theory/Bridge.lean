@@ -21,10 +21,10 @@ import OGMR.Spec.Attr
   3. `bridge_lif_exact_semigroup`:
      Discrete LIF updates (`lifNext`, `lifLeak`) under `ExpSemigroup` match continuous LIF
      identically and satisfy exact subdivision invariance;
-  4. `bridge_pade03_fourth_order_and_l_stable`:
+  4. `bridge_pade03_local_error_and_damping`:
      The exact-rational Padé `[0/3]` decay kernel `α(x) = 1 / (1 + x + x²/2 + x³/6)` satisfies
-     the universal 4th-order error bound `0 ≤ α(x) - decay(x) ≤ x⁴ / 24` for ALL `x ≥ 0` and
-     strict L-stability `0 < α(x) < 1 / (1 + x) < 1` for all `x > 0`;
+     the fourth-order local one-step error bound `0 ≤ α(x) - decay(x) ≤ x⁴ / 24` for ALL `x ≥ 0` and
+     positive-real damping `0 < α(x) < 1 / (1 + x) < 1` for all `x > 0`;
   5. `bridge_collision_close_discretization_bound`:
      Discrete mid-flight collision closure satisfies `0 ≤ P - q_after ≤ (1 - W_flow) · b · Δτ`
      (`O(Δτ) → 0`).
@@ -144,7 +144,7 @@ theorem bridge_skorokhod_nonconstant_inflow_bound
     (Q0 b dt Imin Imax : α) (Ain : CumulativeFlux α)
     (Q : α → α) (Φ : CumulativeFlux α)
     (hQ0 : 𝟘 ≼ Q0) (hb : 𝟘 ≼ b) (hdt : 𝟘 ≼ dt) (hImin0 : 𝟘 ≼ Imin)
-    (hIenv : ∀ {t : α}, 𝟘 ≼ t → (Imin ⊠ t ≼ Ain.val t) ∧ (Ain.val t ≼ Imax ⊠ t))
+    (hIenv : ∀ {t : α}, 𝟘 ≼ t → t ≼ dt → (Imin ⊠ t ≼ Ain.val t) ∧ (Ain.val t ≼ Imax ⊠ t))
     (hsol : IsSkorokhodSolution Q0 Ain (.finite b) Q Φ) :
     let Φdisc := sliceQty (Q0 ⊞ Ain.val dt) dt (.finite b)
     (𝟘 ≼ Φdisc ⊟ Φ.val dt) ∧ (Φdisc ⊟ Φ.val dt ≼ (Imax ⊟ Imin) ⊠ dt) := by
@@ -157,32 +157,56 @@ theorem bridge_skorokhod_nonconstant_inflow_bound
     exact hlip
   have hPhi_le_disc : Φ.val dt ≼ fmin (Q0 ⊞ Ain.val dt) (b ⊠ dt) :=
     le_fmin hPhi_le_sup hPhi_le_bdt
-  -- Lower bound: const-rate-Imin Skorokhod outflow Ψmin is feasible for Ain, hence Ψmin(dt) ≤ Φ(dt)
+  -- Lower bound: truncate const-rate-Imin Skorokhod outflow Ψmin at dt so only the local [0, dt] envelope is needed
   let Ψmin := constSkorokhodOut Q0 Imin b hQ0 hImin0 hb
   have hsolMin := continuous_skorokhod_const_inflow_closed_form Q0 Imin b hQ0 hImin0 hb
-  have hΨmin_le_sup : ∀ {t : α}, 𝟘 ≼ t → Ψmin.val t ≼ Q0 ⊞ Ain.val t := by
+  let Ψtrunc : CumulativeFlux α :=
+    { val := fun t => Ψmin.val (fmin t dt)
+    , nonneg := fun ht => Ψmin.nonneg (le_fmin ht hdt)
+    , mono := fun hs hst => Ψmin.mono (le_fmin hs hdt) (fmin_le_fmin hst (F.le_refl dt)) }
+  have hrbTrunc : RateBounded Ψtrunc (.finite b) := by
+    refine ⟨?_, ?_⟩
+    · dsimp only [Ψtrunc]
+      have h0 : fmin 𝟘 dt = 𝟘 := F.le_antisymm (fmin_le_left 𝟘 dt) (le_fmin (F.le_refl 𝟘) hdt)
+      rw [h0]
+      exact hsolMin.rateBound.1
+    · intro s t hs hst
+      dsimp only [Ψtrunc]
+      have h1 := hsolMin.rateBound.2 (le_fmin hs hdt) (fmin_le_fmin hst (F.le_refl dt))
+      have h2 : fmin t dt ⊟ fmin s dt ≼ t ⊟ s := fmin_sub_fmin_le hst
+      exact F.le_trans h1 (mul_le_mul_of_nonneg_left h2 hb)
+  have hΨtrunc_le_sup : ∀ {t : α}, 𝟘 ≼ t → Ψtrunc.val t ≼ Q0 ⊞ Ain.val t := by
     intro t ht
-    have h1 : Ψmin.val t ≼ Q0 ⊞ (Imin ⊠ t) := fmin_le_left _ _
-    have h2 : Q0 ⊞ (Imin ⊠ t) ≼ Q0 ⊞ Ain.val t := F.add_le_add_left Q0 (hIenv ht).1
-    exact F.le_trans h1 h2
-  have hΨmin_le_Phi : Ψmin.val dt ≼ Φ.val dt := hsol.maximal Ψmin hsolMin.rateBound hΨmin_le_sup hdt
+    dsimp only [Ψtrunc]
+    let u := fmin t dt
+    have hu0 : 𝟘 ≼ u := le_fmin ht hdt
+    have hudt : u ≼ dt := fmin_le_right t dt
+    have hut : u ≼ t := fmin_le_left t dt
+    have h1 : Ψmin.val u ≼ Q0 ⊞ (Imin ⊠ u) := fmin_le_left _ _
+    have h2 : Q0 ⊞ (Imin ⊠ u) ≼ Q0 ⊞ Ain.val u := F.add_le_add_left Q0 (hIenv hu0 hudt).1
+    have h3 : Q0 ⊞ Ain.val u ≼ Q0 ⊞ Ain.val t := F.add_le_add_left Q0 (Ain.mono hu0 hut)
+    exact F.le_trans (F.le_trans h1 h2) h3
+  have hΨtrunc_le_Phi : Ψtrunc.val dt ≼ Φ.val dt := hsol.maximal Ψtrunc hrbTrunc hΨtrunc_le_sup hdt
+  have hΨmin_le_Phi : Ψmin.val dt ≼ Φ.val dt := by
+    have hdd : fmin dt dt = dt := F.le_antisymm (fmin_le_left dt dt) (le_fmin (F.le_refl dt) (F.le_refl dt))
+    simpa [Ψtrunc, hdd] using hΨtrunc_le_Phi
   -- Compare fmin(Q0 + Ain(dt), b*dt) - Φ(dt) ≤ fmin(Q0 + Imax*dt, b*dt) - fmin(Q0 + Imin*dt, b*dt)
   have hdisc_le_max : fmin (Q0 ⊞ Ain.val dt) (b ⊠ dt) ≼ fmin (Q0 ⊞ (Imax ⊠ dt)) (b ⊠ dt) :=
-    fmin_le_fmin (F.add_le_add_left Q0 (hIenv hdt).2) (F.le_refl _)
+    fmin_le_fmin (F.add_le_add_left Q0 (hIenv hdt (F.le_refl dt)).2) (F.le_refl _)
   have hdiff1 : fmin (Q0 ⊞ Ain.val dt) (b ⊠ dt) ⊟ Φ.val dt ≼
                 fmin (Q0 ⊞ (Imax ⊠ dt)) (b ⊠ dt) ⊟ Ψmin.val dt := by
     have ha := sub_le_sub_right (Φ.val dt) hdisc_le_max
     have hb' := sub_le_sub_left (fmin (Q0 ⊞ (Imax ⊠ dt)) (b ⊠ dt)) hΨmin_le_Phi
     exact F.le_trans ha hb'
   have hmin_le_max : Q0 ⊞ (Imin ⊠ dt) ≼ Q0 ⊞ (Imax ⊠ dt) :=
-    F.add_le_add_left Q0 (F.le_trans (hIenv hdt).1 (hIenv hdt).2)
+    F.add_le_add_left Q0 (F.le_trans (hIenv hdt (F.le_refl dt)).1 (hIenv hdt (F.le_refl dt)).2)
   have hdiff2 : fmin (Q0 ⊞ (Imax ⊠ dt)) (b ⊠ dt) ⊟ fmin (Q0 ⊞ (Imin ⊠ dt)) (b ⊠ dt) ≼
                 (Q0 ⊞ (Imax ⊠ dt)) ⊟ (Q0 ⊞ (Imin ⊠ dt)) :=
     fmin_sub_fmin_le hmin_le_max
   rw [add_sub_add_left, ← sub_mul] at hdiff2
   exact ⟨sub_nonneg_of_le hPhi_le_disc, F.le_trans hdiff1 hdiff2⟩
 
-/-! ## 3. Discrete LIF Exactness & Padé `[0/3]` 4th-Order / L-Stability Bridge -/
+/-! ## 3. Discrete LIF Exactness & Padé `[0/3]` Local Error and Damping Bridge -/
 
 def lifNext (gamma I A alpha : α) : α :=
   (alpha ⊠ A) ⊞ (((𝟙 ⊟ alpha) ⊘ gamma) ⊠ I)
@@ -192,7 +216,7 @@ def lifLeak (gamma I A dt alpha : α) : α :=
 
 /-- Evaluating the discrete LIF update with exact exponential decay factor $\alpha(\Delta\tau) = \text{decay}(\gamma\Delta\tau)$
 reproduces continuous LIF evolution identically across any subdivision $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$. -/
-@[ogmr_unit theoryBridge 20 bridge_lif "Discrete LIF Sampling and Padé [0/3] Fourth-Order Convergence"]
+@[ogmr_unit theoryBridge 20 bridge_lif "Discrete LIF Sampling and Padé [0/3] Fourth-Order Local Error"]
 theorem bridge_lif_exact_semigroup [E : ExpSemigroup α]
     (gamma I A0 dt₁ dt₂ : α) (hgamma : 𝟘 ≺ gamma) (h1 : 𝟘 ≼ dt₁) (h2 : 𝟘 ≼ dt₂) :
     let a1 := E.decay (gamma ⊠ dt₁)
@@ -222,7 +246,7 @@ def pade03BetaField (x : α) : α :=
 /-- Pure rational Padé `[0/3]` properties over ANY `LinearOrderedField α` (including `Rat`, with zero
     `ExpSemigroup` dependency):
     1. `0 < α(x) ≤ 1` for all `x ≥ 0`, with `α(0) = 1`;
-    2. Strict L-stability `0 < α(x) < 1/(1 + x) < 1` for all `x > 0`;
+    2. positive-real damping `0 < α(x) < 1/(1 + x) < 1` for all `x > 0`;
     3. Strict antitonicity `0 ≤ x < y → α(y) < α(x)`;
     4. Exact identity `x > 0 → β(x) = (1 - α(x)) / x` and exact bounds `0 < β(x) ≤ 1` for all `x ≥ 0`. -/
 theorem pade03_pure_field_properties (x y : α) :
@@ -386,18 +410,20 @@ theorem pade03_pure_field_properties (x y : α) :
 
 /-- For every dimensionless stiffness $x = \gamma\Delta\tau \ge 0$ over any linearly ordered field
 with `ExpSemigroup α`, the rational Padé `[0/3]` kernel $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$
-satisfies:
+is positive and decreases to zero along the positive real axis. The one-step error is
+$O(x^4)$, corresponding to third-order global accuracy over fixed real time intervals
+for constant coefficients. The theorem establishes the following one-step estimates.
 
 1. **Universal Fourth-Order Local Decay Error Bound**:
    $$0 \;\le\; \alpha_{\text{Padé}}(x) - \text{decay}(x) \;\le\; \frac{x^4}{24}$$
-2. **Full LIF State Fourth-Order Convergence Bound**: for any $\gamma > 0$, $\Delta\tau \ge 0$, $I$, $A_0$,
+2. **Full LIF State Fourth-Order Local Error Bound**: for any $\gamma > 0$, $\Delta\tau \ge 0$, $I$, $A_0$,
    and deviation bound $|A_0 - I/\gamma| \le d$ ($d \ge 0$),
    $$\left|\text{lifNext}\!\left(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)\right) - A_{\text{LIF}}(\Delta\tau)\right| \;\le\; \frac{(\gamma\Delta\tau)^4}{24}\,d$$
-3. **Strict L-Stability and Zero Oscillation** (for all $x > 0$):
+3. **Positive-Real Monotone Damping** (for all $x > 0$):
    $$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
    and $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$. -/
-@[ogmr_prop bridge_lif 10 "Padé [0/3] Fourth-Order Accuracy, LIF Error Bound, and L-Stability"]
-theorem bridge_pade03_fourth_order_and_l_stable [E : ExpSemigroup α] (x : α) (hx : 𝟘 ≼ x) :
+@[ogmr_prop bridge_lif 10 "Padé [0/3] Fourth-Order Local Error and Positive-Real Damping"]
+theorem bridge_pade03_local_error_and_damping [E : ExpSemigroup α] (x : α) (hx : 𝟘 ≼ x) :
     (𝟘 ≼ pade03AlphaField x ⊟ E.decay x) ∧
     (pade03AlphaField x ⊟ E.decay x ≼ (((x ⊠ x) ⊠ (x ⊠ x)) ⊘ natCast 24)) ∧
     (∀ (gamma dt I A0 d : α), 𝟘 ≺ gamma → 𝟘 ≼ dt → 𝟘 ≼ d →

@@ -41,7 +41,7 @@
 | `Graph` | 核心 | 不可变已编译 Core IR 可执行图（$\ge 1$ 自动 `IN` 入口）；支持多线程无锁共享读取，由活跃 Run 内部保活。 | `lowerGraph_wellTyped`; TCB（门禁 4（宿主一致性测试套件）） |
 | `Run` | 核心 | 单持有者可变运行时实例；零回调 `Create`/`Release`；严格按 Run 非重入。 | `api_createRun_and_releaseRun_zero_callbacks`; `api_perRun_nonReentrancy_guard`; TCB（门禁 4（宿主一致性测试套件）） |
 | `Channel` | 核心 | 所属 `Run` 内存池持有的一等边界信道身份（`Run` 释放前始终有效；$O(1)$ 查所属 `Run`；无独立引用计数）。 | `channelHandle_disjoint_across_runs`; `api_channelGetRun_exact`; TCB（门禁 4（宿主一致性测试套件）） |
-| `OpenScope / StepScope / LocusSink` | 核心 | 仅在所属适配器回调栈帧内有效的非拥有作用域操作令牌。 | `scoped_callback_firewall_exact`; `api_guardedDispatch_reentrancy_and_scope_lifetime`; TCB（门禁 4（宿主一致性测试套件）） |
+| `OpenScope / StepScope / LocusSink` | 核心 | 非拥有作用域令牌仅在签发上下文的所属适配器回调栈帧内有效。 | `scoped_callback_firewall_exact`; `api_cross_context_token_isolation`; `api_guardedDispatch_reentrancy_and_scope_lifetime`; TCB（门禁 4（宿主一致性测试套件）） |
 | `Pattern` | 作者扩展 | 不可变可复用纯子图 $G = (V, E)$（允许 0 个自动 `IN` 入口）；支持多线程无锁共享读取。 | `patternBuilderBuild_sound`; TCB（门禁 4（宿主一致性测试套件）） |
 | `Lexicon / Pattern / Composition Builders` | 作者扩展 | 单持有者可变暂存构建器，Build 后保持完整可继续复用；跨线程共享需外部同步。 | `builders_status_matrix_sound`; `lexiconBuilder_import_and_build_sound` |
 
@@ -49,21 +49,23 @@
 
 #### 多 Run 上下文与并发隔离
 
-单个 `Context` 可同时承载任意多个共享同一可变宿主世界 $W$ 的异构并发 `Run` 实例（各自拥有独立词典、图、适配器与配置）。每个 `Run` 持有独立执行状态、单调无碰撞信道内存池与各自的 `RunInv`，并由上下文维护按 `Run` 追踪的活跃回调栈 `activeCallbackRuns`。
+共享令牌的上下文须使用不同的标识。同线程分配器回调重入可变构建器时返回 `REENTRANT_CALL`。单个 `Context` 可同时承载任意多个共享同一可变宿主世界 $W$ 的异构并发 `Run` 实例（各自拥有独立词典、图、适配器与配置）。每个 `Run` 持有独立执行状态、单调无碰撞信道内存池与各自的 `RunInv`，并由上下文维护按 `Run` 追踪的活跃回调栈 `activeCallbackRuns`。
 
 **已验证性质（Lean 4 定理）**
 
 - **零回调 Run 创建与销毁** (`OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks`)：`Run.Create` 与 `Run.Release` **绝不**调用任何适配器回调且绝不修改宿主世界 $W$；创建与释放（含 0 哨兵空操作）均严格保持 `ContextInv` 且不干扰任何其他并发 `Run`。自动 `IN` 信道于首次 `Run.Step` 开启；若需 `CANCELLED` 通知须在释放前显式调用 `Run.Cancel`。
-- **跨 Run 状态隔离与终态守卫** (`OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv`)：对任一活跃 `Run` 执行 `Step`、`Cancel` 或 `Wake` 均严格保持 `ContextInv` 与每个 `Run` 的 `RunInv`，完全不触碰任何其他并发 `Run`；`Wake` 绝不修改 `world`；`Cancel` 立即将 `Run.GetState` 转入 `CANCELLED`；终态（`FINISHED` / `CANCELLED`）`Run` 拒绝 `Step` 与 `Cancel` 并返回 `INVALID_STATE`。
+- **跨 Run 状态隔离与终态守卫** (`OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv`)：对任一活跃 `Run` 执行 `Step`、`Cancel` 或 `Wake` 均严格保持 `ContextInv` 与每个 `Run` 的 `RunInv`，完全不触碰任何其他并发 `Run`；`Wake` 绝不修改 `world`；`Cancel` 立即将 `Run.GetState` 转入 `CANCELLED`；通过重入与参数检查后，终态（`FINISHED` / `CANCELLED`）`Run` 拒绝 `Step` 与 `Cancel` 并返回 `INVALID_STATE`。
 - **`Run.GetState` 对哨兵、已释放与活跃 Run 的精确语义** (`OGMR.ApiContract.api_runGetState_exact`)：`Run.GetState` 对哨兵 `0` 或任意不存在/已释放的 `Run` ID 统一返回 `FINISHED`，对任意存活 `Run` 精确返回其当前生命周期状态（`ACTIVE`、`FINISHED` 或 `CANCELLED`）。
-- **经 `Channel.GetRun` 直接投影所属 Run** (`OGMR.ApiContract.api_channelGetRun_exact`)：`Channel.GetRun` 对空哨兵 `none` 返回 `none`，对任意合法信道句柄无需扫描上下文即直接投影其所属 `runId`（具体宿主绑定将常数时间 $O(1)$ 查找与内存池有效性作为受审 TCB 义务加以保证）。
-- **零哨兵、负步长与缺失 Run 控制守卫** (`OGMR.ApiContract.api_stepRun_cancelRun_guards_complete`)：`ctxStepRun` 与 `ctxCancelRun` 对零哨兵返回 `INVALID_ARGUMENT`，非重入下的负 $\Delta\tau$ 返回 `INVALID_ARGUMENT`，不存在或已释放的 `Run` ID 返回 `INVALID_STATE`。
+- **经 `Channel.GetRun` 直接投影所属 Run** (`OGMR.ApiContract.api_channelGetRun_exact`)：`Channel.GetRun` 对空哨兵或来自其他上下文的句柄返回 `none`，对本上下文的句柄无需扫描上下文即直接投影其所属 `runId`（具体宿主绑定将常数时间 $O(1)$ 查找与内存池有效性作为受审 TCB 义务加以保证）。
+- **跨上下文的信道身份** (`OGMR.ApiContract.channelHandle_disjoint_across_contexts`)：即使两个内存池分配相同的运行编号和槽位编号，不同的上下文编号也能区分句柄。
+- **零哨兵、负步长与缺失 Run 控制守卫** (`OGMR.ApiContract.api_stepRun_cancelRun_guards_complete`)：`ctxStepRun` 与 `ctxCancelRun` 对零哨兵返回 `INVALID_ARGUMENT`，非重入下的负 $\Delta\tau$ 返回 `INVALID_ARGUMENT`，对非零标识先检查重入（`REENTRANT_CALL`），再检查参数（`INVALID_ARGUMENT`），通过后才对缺失或已释放的 Run 返回 `INVALID_STATE`。构建器查询未知非零资产标识时返回 `NOT_FOUND`。
 
 <details>
-<summary>形式化 Lean 4 规范（结构 <code>OGMR.ApiContract.MultiRunContext</code> + 5 条已证明性质定理）</summary>
+<summary>形式化 Lean 4 规范（结构 <code>OGMR.ApiContract.MultiRunContext</code> + 6 条已证明性质定理）</summary>
 
 ```lean
 structure OGMR.ApiContract.MultiRunContext (W : Type) (Locus : Type) where
+  contextId : Nat
   world : W
   nextRunId : Nat
   runs : List (OGMR.ApiContract.RunEntry W Locus)
@@ -89,7 +91,7 @@ theorem OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks :
 
 ```lean
 theorem OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv :
-  ∀ {W Locus : Type},
+  ∀ {W Locus : Type} [inst : DecidableEq Locus],
     (∀ (ctx ctx' : OGMR.ApiContract.MultiRunContext W Locus) (runId : Nat) (dTau : Rat),
         OGMR.ApiContract.ContextInv ctx →
           OGMR.ApiContract.ctxStepRun ctx runId dTau = Except.ok ctx' →
@@ -145,14 +147,21 @@ theorem OGMR.ApiContract.api_runGetState_exact :
 
 ```lean
 theorem OGMR.ApiContract.api_channelGetRun_exact :
-  ∀ (ch : OGMR.ChannelHandle),
-    OGMR.ApiContract.ctxChannelGetRun none = none ∧
-      OGMR.ApiContract.ctxChannelGetRun (some ch) = some ch.runId
+  ∀ {W L : Type} (ctx : OGMR.ApiContract.MultiRunContext W L) (ch : OGMR.ChannelHandle),
+    OGMR.ApiContract.ctxChannelGetRun ctx none = none ∧
+      OGMR.ApiContract.ctxChannelGetRun ctx (some ch) =
+        if ch.contextId = ctx.contextId then some ch.runId else none
+```
+
+```lean
+theorem OGMR.ApiContract.channelHandle_disjoint_across_contexts :
+  ∀ (a b : OGMR.ChannelHandle), a.contextId ≠ b.contextId → a ≠ b
 ```
 
 ```lean
 theorem OGMR.ApiContract.api_stepRun_cancelRun_guards_complete :
-  ∀ {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus),
+  ∀ {W Locus : Type} [inst : DecidableEq Locus]
+    (ctx : OGMR.ApiContract.MultiRunContext W Locus),
     (∀ (dTau : Rat),
         OGMR.ApiContract.ctxStepRun ctx 0 dTau =
           Except.error OGMR.ApiStatus.invalidArgument) ∧
@@ -180,7 +189,7 @@ theorem OGMR.ApiContract.api_stepRun_cancelRun_guards_complete :
 
 ## 3. 作者层抽象与扩展 API 降阶完备性
 
-所有高于核心流图的作者层构造与未来便利 API 必须满足同一黄金法则：**在编译/构建期无损降阶为通过静态校验的表面流图，运行期零来源 ID 泄露，自动继承全部 Tier 0 与 Tier 1 守恒性质**。
+作者层抽象必须无损降阶，且不得泄露来源 ID。`compileExtension clex lowerExt ext` 返回 `some cg` 当且仅当存在图 `g`，使 `lowerExt ext = some g`、`validateGraph clex g = true` 且 `cg = lowerGraph clex g`。编译成功后保留核心图与执行不变式。降阶结果相同的扩展在相同调度下产生相同的运行轨迹。
 
 ### 多源词典构建、菱形导入与编译完备性
 
@@ -365,9 +374,9 @@ theorem OGMR.authoring_builder_and_composition_sound :
             (manualFg : OGMR.FlowGraph nM nC (OGMR.compTotalNodes comp.instances)),
             OGMR.flattenComposition comp = some manualFg →
               OGMR.validateGraph clex manualFg = true →
-                ∀ {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus)
-                  (cfg : OGMR.RunConfig) (w0 : W) (initLocus : Locus)
-                  (sourceTag runId : Nat)
+                ∀ {W Locus : Type} [inst : DecidableEq Locus]
+                  (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig) (w0 : W)
+                  (initLocus : Locus) (sourceTag runId : Nat)
                   (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
                   OGMR.compileComposition clex comp =
                       some (OGMR.lowerGraph clex manualFg) ∧
@@ -414,7 +423,7 @@ theorem OGMR.patternBuilderBuild_sound :
 
 ### 扩展与语法糖 API 降阶完备性契约
 
-任何更高层的作者抽象、领域语法糖或数据交换加载器，只要将其外部表示 `ext` 经 `compileExtension` 降阶为通过 `validateGraph` 校验的表面流图 `FlowGraph`，即自动继承全部 Core IR 结构不变式（`CoreGraphValid`、`CoreGraphWellTyped`）与全部运行时守恒、信道与全局热力学李雅普诺夫不变式（`RunInv`、`ChannelIdInv`、`LedgerLyapunov`），且降阶到同一流图的两种扩展在任意调度下观察等价。
+`compileExtension clex lowerExt ext` 返回 `some cg` 当且仅当存在表面流图 `g`，使 `lowerExt ext = some g`、`validateGraph clex g = true` 且 `cg = lowerGraph clex g`。编译成功后自动继承全部 Core IR 结构不变式（`CoreGraphValid`、`CoreGraphWellTyped`）与全部运行时守恒、信道与全局热力学李雅普诺夫不变式（`RunInv`、`ChannelIdInv`、`LedgerLyapunov`），且降阶到同一流图的两种扩展在任意调度下观察等价。
 
 *主定理：`OGMR.extension_lowering_soundness`*
 
@@ -425,13 +434,15 @@ theorem OGMR.patternBuilderBuild_sound :
 theorem OGMR.extension_lowering_soundness :
   ∀ {nM nC nV : Nat} {Ext : Type} (clex : OGMR.CompiledLexicon nM nC)
     (lowerExt : Ext → Option (OGMR.FlowGraph nM nC nV)) {W Locus : Type}
-    (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig) (w0 : W) (initLocus : Locus)
-    (sourceTag runId : Nat) (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
+    [inst : DecidableEq Locus] (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig)
+    (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
+    (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
     (∀ (ext : Ext) (cg : OGMR.CoreGraph nM nC (2 * nV)),
-        OGMR.compileExtension clex lowerExt ext = some cg →
-          (∃ g,
+        (OGMR.compileExtension clex lowerExt ext = some cg ↔
+            ∃ g,
               lowerExt ext = some g ∧
                 OGMR.validateGraph clex g = true ∧ cg = OGMR.lowerGraph clex g) ∧
+          (OGMR.compileExtension clex lowerExt ext = some cg →
             OGMR.CoreGraphValid cg ∧
               OGMR.CoreGraphWellTyped clex cg ∧
                 have rFinal :=
@@ -440,7 +451,7 @@ theorem OGMR.extension_lowering_soundness :
                 OGMR.RunInv cg rFinal.run ∧
                   OGMR.ChannelIdInv rFinal.run ∧
                     OGMR.LedgerLyapunov (OGMR.bf clex.lexicon.converts nM)
-                      rFinal.run.ledger) ∧
+                      rFinal.run.ledger)) ∧
       ∀ (ext1 ext2 : Ext),
         lowerExt ext1 = lowerExt ext2 →
           OGMR.compileExtension clex lowerExt ext1 =
@@ -475,7 +486,7 @@ theorem OGMR.extension_lowering_soundness :
 | `INVALID_STATE` | 回调令牌已过期、终态 `Run`（`FINISHED`/`CANCELLED`）、信道已关闭，或在 `IN` / 终端 `OUT(NONE)` 上调用受限操作。 | `scoped_callback_firewall_exact`; `api_channelWake_rejects_closed_and_unhandled_concrete`; `api_stepRun_and_cancelRun_terminal_rejected` |
 | `VALIDATION_FAILED` | 词典存在套利环、次马尔可夫权重和 $> 1$、测度转换不可达、非压缩零延迟环，或缺少自动 `IN` 入口。 | `lexiconBuilder_import_and_build_sound`; `patternBuilderBuild_sound`; `builders_status_matrix_sound` |
 | `ALREADY_EXISTS` | 同一词典命名空间内名称重复，或原子 `Import` 中不同 ID 占用相同名称。 | `lexiconBuilderImport_collision_iff`; `lexiconBuilder_import_and_build_sound` |
-| `REENTRANT_CALL` | 在某 `Run` 正在执行适配器回调期间对其自身发起 `Step`、`Cancel` 或 `Wake`。 | `api_perRun_nonReentrancy_guard`; `api_guardedDispatch_reentrancy_and_scope_lifetime`; TCB（门禁 4（宿主一致性测试套件）） |
+| `REENTRANT_CALL` | 在某 `Run` 正在执行适配器回调期间对其自身发起 `Step`、`Cancel` 或 `Wake`，或在同线程分配器回调中重入可变构建器。 | `api_perRun_nonReentrancy_guard`; `api_guardedDispatch_reentrancy_and_scope_lifetime`; TCB（门禁 4（宿主一致性测试套件）） |
 | `NOT_FOUND` | 未知非零测度、概念、节点或实例 ID（或查询扩展中未找到符号）。 | `builders_status_matrix_sound` |
 | `OUT_OF_MEMORY` | 底层内存分配器无法满足内存分配请求。 | TCB（门禁 4（宿主一致性测试套件）） |
 
@@ -498,7 +509,7 @@ theorem OGMR.extension_lowering_soundness :
 | `IN` `stepChannel` 返回供给量 | `NaN`、$\pm\infty$、$< 0$ 或 $> \text{budget}$ | 非有限或 $< 0 \to 0$；$> \text{budget} \to \text{budget}$ | `SUPPLIED_CLAMPED` | `engine_diag_suppliedClamped_on_inStep`; `engine_diag_suppliedClamped_on_inWake`; `engine_stepInChannel_supply_cap_clamped`; TCB（门禁 4（宿主一致性测试套件）） |
 | `OUT(concept)` `stepChannel` 返回消耗量 | `NaN`、$\pm\infty$、$< 0$ 或 $> \text{budget}$ | 非有限或 $< 0 \to 0$；$> \text{budget} \to \text{budget}$ | `CONSUMED_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`; `theorem1_adversarial_safety`; TCB（门禁 4（宿主一致性测试套件）） |
 | 单步累计 `AddMatch` 增益 | 同拍增益和 $\sum g_k > 1$ | 按比例归一化使总和为 $1$，保持两两比值不变 | `MATCH_GAIN_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`; `engine_normalizeMatches_ratio_exact` |
-| 同步级联 / 波推进激活次数 | 达到 `maxActivationsPerStep` 上限 | 剩余就绪令牌与 LIF 节点完好顺延至下一拍 | `ACTIVATION_LIMIT_HIT` | `engine_diag_activationLimitHit_iff`; `engine_stage3_keepAlive_and_flush` |
+| 同步级联 / 波推进激活次数 | 达到 `maxActivationsPerStep` 上限且仍有未完成波次工作 | 剩余就绪令牌与 LIF 节点完好顺延至下一拍 | `ACTIVATION_LIMIT_HIT` | `engine_diag_activationLimitHit_iff`; `engine_stage3_keepAlive_and_flush` |
 
 ### 4.4 形式化非重入与防火墙定理
 
@@ -521,7 +532,8 @@ theorem OGMR.extension_lowering_soundness :
 
 ```lean
 theorem OGMR.ApiContract.api_perRun_nonReentrancy_guard :
-  ∀ {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus) (activeRunId : Nat)
+  ∀ {W Locus : Type} [inst : DecidableEq Locus]
+    (ctx : OGMR.ApiContract.MultiRunContext W Locus) (activeRunId : Nat)
     (body : OGMR.ApiContract.CallbackProg W Locus),
     (∀ (targetId : Nat),
         targetId ∈ ctx.activeCallbackRuns →
@@ -534,13 +546,15 @@ theorem OGMR.ApiContract.api_perRun_nonReentrancy_guard :
                   Except.error OGMR.ApiStatus.reentrantCall) ∧
               (∀ (ch : OGMR.ChannelHandle),
                   ch.slotId ≠ 0 →
-                    ch.runId = targetId →
-                      OGMR.ApiContract.ctxChannelWake ctx (some ch) =
-                        Except.error OGMR.ApiStatus.reentrantCall) ∧
+                    ch.contextId = ctx.contextId →
+                      ch.runId = targetId →
+                        OGMR.ApiContract.ctxChannelWake ctx (some ch) =
+                          Except.error OGMR.ApiStatus.reentrantCall) ∧
                 OGMR.ApiContract.ctxReleaseRun ctx targetId = ctx) ∧
       (∀ (otherRunId : Nat),
           have ctxNested :=
-            { world := ctx.world, nextRunId := ctx.nextRunId, runs := ctx.runs,
+            { contextId := ctx.contextId, world := ctx.world, nextRunId := ctx.nextRunId,
+              runs := ctx.runs,
               activeCallbackRuns := otherRunId :: activeRunId :: ctx.activeCallbackRuns,
               nextScopeId := ctx.nextScopeId, activeScopeIds := ctx.activeScopeIds };
           activeRunId ∈ ctxNested.activeCallbackRuns ∧
@@ -562,7 +576,8 @@ theorem OGMR.ApiContract.api_perRun_nonReentrancy_guard :
 
 ```lean
 theorem OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime :
-  ∀ {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus),
+  ∀ {W Locus : Type} [inst : DecidableEq Locus]
+    (ctx : OGMR.ApiContract.MultiRunContext W Locus),
     OGMR.ApiContract.ContextInv ctx →
       ∀ (runA runB : Nat) (role : OGMR.ApiContract.CallbackChannelRole),
         (∀ (onEnter : W → OGMR.ApiContract.OpenScopeToken Locus → W)
@@ -665,11 +680,13 @@ theorem OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime :
                                             OGMR.ApiContract.AllRetiredScopeOpsRejected
                                               ctxExec2 sid) ∧
               have ctxA :=
-                { world := ctx.world, nextRunId := ctx.nextRunId, runs := ctx.runs,
+                { contextId := ctx.contextId, world := ctx.world,
+                  nextRunId := ctx.nextRunId, runs := ctx.runs,
                   activeCallbackRuns := runA :: ctx.activeCallbackRuns,
                   nextScopeId := ctx.nextScopeId, activeScopeIds := ctx.activeScopeIds };
               have ctxAB :=
-                { world := ctxA.world, nextRunId := ctxA.nextRunId, runs := ctxA.runs,
+                { contextId := ctxA.contextId, world := ctxA.world,
+                  nextRunId := ctxA.nextRunId, runs := ctxA.runs,
                   activeCallbackRuns := runB :: ctxA.activeCallbackRuns,
                   nextScopeId := ctxA.nextScopeId,
                   activeScopeIds := ctxA.activeScopeIds };
@@ -682,9 +699,10 @@ theorem OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime :
                       Except.error OGMR.ApiStatus.reentrantCall) ∧
                   (∀ (ch : OGMR.ChannelHandle),
                       ch.slotId ≠ 0 →
-                        ch.runId = runA →
-                          OGMR.ApiContract.ctxChannelWake ctxAB (some ch) =
-                            Except.error OGMR.ApiStatus.reentrantCall) ∧
+                        ch.contextId = ctx.contextId →
+                          ch.runId = runA →
+                            OGMR.ApiContract.ctxChannelWake ctxAB (some ch) =
+                              Except.error OGMR.ApiStatus.reentrantCall) ∧
                     OGMR.ApiContract.ctxReleaseRun ctxAB runA = ctxAB ∧
                       (runB ≠ 0 →
                           ∀ (dTau : Rat),
@@ -715,8 +733,12 @@ theorem OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime :
 
 *主定理：`OGMR.ApiContract.scoped_callback_firewall_exact`*
 
+**已验证性质（Lean 4 定理）**
+
+- **跨上下文回调令牌隔离** (`OGMR.ApiContract.api_cross_context_token_isolation`)：上下文标识不同时，六项操作均拒绝来自另一上下文的令牌并返回 INVALID_STATE。即使局部作用域编号相同，活跃帧也保持不变。
+
 <details>
-<summary>形式化 Lean 4 证明（定理 <code>OGMR.ApiContract.scoped_callback_firewall_exact</code>）</summary>
+<summary>形式化 Lean 4 证明（主定理 <code>OGMR.ApiContract.scoped_callback_firewall_exact</code> + 1 条附属性质定理）</summary>
 
 ```lean
 theorem OGMR.ApiContract.scoped_callback_firewall_exact :
@@ -761,25 +783,27 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                   st.role = OGMR.ApiContract.CallbackChannelRole.inCh →
                     OGMR.ApiContract.openScopeSetLocus ot loc =
                         Except.ok
-                          { active := ot.active, role := ot.role, scopeId := ot.scopeId,
-                            locus := some loc, shouldClose := ot.shouldClose } ∧
+                          { contextId := ot.contextId, active := ot.active,
+                            role := ot.role, scopeId := ot.scopeId, locus := some loc,
+                            shouldClose := ot.shouldClose } ∧
                       OGMR.ApiContract.openScopeClose ot =
                           Except.ok
-                            { active := ot.active, role := ot.role, scopeId := ot.scopeId,
-                              locus := ot.locus, shouldClose := true } ∧
+                            { contextId := ot.contextId, active := ot.active,
+                              role := ot.role, scopeId := ot.scopeId, locus := ot.locus,
+                              shouldClose := true } ∧
                         OGMR.ApiContract.stepScopeSetLocus st loc =
                             Except.ok
-                              { active := st.active, role := st.role,
-                                scopeId := st.scopeId, locus := some loc,
+                              { contextId := st.contextId, active := st.active,
+                                role := st.role, scopeId := st.scopeId, locus := some loc,
                                 matchReports := st.matchReports,
                                 shouldClose := st.shouldClose } ∧
                           OGMR.ApiContract.stepScopeAddMatch st loc g =
                               Except.error OGMR.ApiStatus.invalidState ∧
                             OGMR.ApiContract.stepScopeClose st =
                               Except.ok
-                                { active := st.active, role := st.role,
-                                  scopeId := st.scopeId, locus := st.locus,
-                                  matchReports := st.matchReports,
+                                { contextId := st.contextId, active := st.active,
+                                  role := st.role, scopeId := st.scopeId,
+                                  locus := st.locus, matchReports := st.matchReports,
                                   shouldClose := true }) ∧
           (∀ (ot : OGMR.ApiContract.OpenScopeToken Locus)
               (st : OGMR.ApiContract.StepScopeToken Locus) (loc : Locus) (g : Rat),
@@ -789,24 +813,25 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                     st.role = OGMR.ApiContract.CallbackChannelRole.outConcept →
                       OGMR.ApiContract.openScopeSetLocus ot loc =
                           Except.ok
-                            { active := ot.active, role := ot.role, scopeId := ot.scopeId,
-                              locus := some loc, shouldClose := ot.shouldClose } ∧
+                            { contextId := ot.contextId, active := ot.active,
+                              role := ot.role, scopeId := ot.scopeId, locus := some loc,
+                              shouldClose := ot.shouldClose } ∧
                         OGMR.ApiContract.openScopeClose ot =
                             Except.ok
-                              { active := ot.active, role := ot.role,
-                                scopeId := ot.scopeId, locus := ot.locus,
+                              { contextId := ot.contextId, active := ot.active,
+                                role := ot.role, scopeId := ot.scopeId, locus := ot.locus,
                                 shouldClose := true } ∧
                           OGMR.ApiContract.stepScopeSetLocus st loc =
                               Except.ok
-                                { active := st.active, role := st.role,
-                                  scopeId := st.scopeId, locus := some loc,
-                                  matchReports := st.matchReports,
+                                { contextId := st.contextId, active := st.active,
+                                  role := st.role, scopeId := st.scopeId,
+                                  locus := some loc, matchReports := st.matchReports,
                                   shouldClose := st.shouldClose } ∧
                             OGMR.ApiContract.stepScopeClose st =
                                 Except.ok
-                                  { active := st.active, role := st.role,
-                                    scopeId := st.scopeId, locus := st.locus,
-                                    matchReports := st.matchReports,
+                                  { contextId := st.contextId, active := st.active,
+                                    role := st.role, scopeId := st.scopeId,
+                                    locus := st.locus, matchReports := st.matchReports,
                                     shouldClose := true } ∧
                               (g < 0 →
                                   OGMR.ApiContract.stepScopeAddMatch st loc g =
@@ -814,8 +839,9 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                                 (¬g < 0 →
                                   OGMR.ApiContract.stepScopeAddMatch st loc g =
                                     Except.ok
-                                      { active := st.active, role := st.role,
-                                        scopeId := st.scopeId, locus := st.locus,
+                                      { contextId := st.contextId, active := st.active,
+                                        role := st.role, scopeId := st.scopeId,
+                                        locus := st.locus,
                                         matchReports :=
                                           st.matchReports ++
                                             [{ hitLocus := loc, gain := g }],
@@ -824,7 +850,63 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
               lt.active = true →
                 OGMR.ApiContract.locusSinkWrite lt loc =
                   Except.ok
-                    { active := lt.active, scopeId := lt.scopeId, written := some loc }
+                    { contextId := lt.contextId, active := lt.active,
+                      scopeId := lt.scopeId, written := some loc }
+```
+
+```lean
+theorem OGMR.ApiContract.api_cross_context_token_isolation :
+  ∀ {W Locus : Type} (a b : OGMR.ApiContract.MultiRunContext W Locus),
+    a.contextId ≠ b.contextId →
+      ∀ (ot : OGMR.ApiContract.OpenScopeToken Locus)
+        (st : OGMR.ApiContract.StepScopeToken Locus)
+        (mt : OGMR.ApiContract.MergeScopeToken Locus),
+        ot.contextId = a.contextId →
+          st.contextId = a.contextId →
+            mt.contextId = a.contextId →
+              ∀ (loc : Locus) (gain : Rat) (fs : OGMR.ApiContract.ScopeFrames Locus),
+                OGMR.ApiContract.ctxOpenScopeSetLocus b ot loc =
+                    Except.error OGMR.ApiStatus.invalidState ∧
+                  OGMR.ApiContract.ctxOpenScopeClose b ot =
+                      Except.error OGMR.ApiStatus.invalidState ∧
+                    OGMR.ApiContract.ctxStepScopeSetLocus b st loc =
+                        Except.error OGMR.ApiStatus.invalidState ∧
+                      OGMR.ApiContract.ctxStepScopeAddMatch b st loc gain =
+                          Except.error OGMR.ApiStatus.invalidState ∧
+                        OGMR.ApiContract.ctxStepScopeClose b st =
+                            Except.error OGMR.ApiStatus.invalidState ∧
+                          OGMR.ApiContract.ctxLocusSinkWrite b mt loc =
+                              Except.error OGMR.ApiStatus.invalidState ∧
+                            OGMR.ApiContract.execCallbackProg
+                                  (OGMR.ApiContract.CallbackProg.callOpenSetLocus
+                                    (fun x => ot) fun x => loc)
+                                  b fs =
+                                (b, fs) ∧
+                              OGMR.ApiContract.execCallbackProg
+                                    (OGMR.ApiContract.CallbackProg.callOpenClose fun x =>
+                                      ot)
+                                    b fs =
+                                  (b, fs) ∧
+                                OGMR.ApiContract.execCallbackProg
+                                      (OGMR.ApiContract.CallbackProg.callStepSetLocus
+                                        (fun x => st) fun x => loc)
+                                      b fs =
+                                    (b, fs) ∧
+                                  OGMR.ApiContract.execCallbackProg
+                                        (OGMR.ApiContract.CallbackProg.callStepAddMatch
+                                          (fun x => st) (fun x => loc) fun x => gain)
+                                        b fs =
+                                      (b, fs) ∧
+                                    OGMR.ApiContract.execCallbackProg
+                                          (OGMR.ApiContract.CallbackProg.callStepClose
+                                            fun x => st)
+                                          b fs =
+                                        (b, fs) ∧
+                                      OGMR.ApiContract.execCallbackProg
+                                          (OGMR.ApiContract.CallbackProg.callLocusWrite
+                                            (fun x => mt) fun x => loc)
+                                          b fs =
+                                        (b, fs)
 ```
 
 </details>
@@ -834,17 +916,19 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
 **宿主绑定 ABI 义务与 `Channel.Wake` 严格错误优先级**：在具体裸指针语言绑定中，每个 `Channel` 均分配在所属 `Run` 的内存池内，使已关闭信道与终端 `OUT(NONE)` 耗散汇句柄在 `Run.Release` 之前始终保持内存有效。在形式化句柄模型 `ctxChannelWake` 中，守卫按严格顺序判别：
 
 1. 空哨兵 `none` 或 `ch.slotId = 0` 返回 `INVALID_ARGUMENT`；
-2. 否则若 `ch.runId ∈ ctx.activeCallbackRuns`，优先返回 `REENTRANT_CALL`；
-3. 否则，不存在/已释放的 `Run`、非 `ACTIVE` `Run`、已关闭信道或终端 `OUT(NONE)` 耗散汇均安全返回 `INVALID_STATE`。
+2. 若 `contextId` 不匹配，返回 `INVALID_STATE`。
+3. 否则若 `ch.runId ∈ ctx.activeCallbackRuns`，优先返回 `REENTRANT_CALL`。
+4. 否则，不存在/已释放的 `Run`、非 `ACTIVE` `Run`、已关闭信道或终端 `OUT(NONE)` 耗散汇均安全返回 `INVALID_STATE`。
 
 *主定理：`OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState`*
 
 **已验证性质（Lean 4 定理）**
 
 - **基于 `ChannelIdInv` 的具体已关闭与 `OUT(NONE)` 信道唤醒拒绝** (`OGMR.ApiContract.api_channelWake_rejects_closed_and_unhandled_concrete`)：对任意非重入的存活 `RunEntry e`，经由 `ChannelIdInv` 保证调用 `ctxChannelWake` 针对其内部任意已关闭 `IN` 信道、任意已关闭 `OUT(concept)` 信道或任意终端 `OUT(NONE)` 信道（无论开闭）均无条件返回 `INVALID_STATE`。
+- **拒绝其他上下文的信道** (`OGMR.ApiContract.ctxChannelWake_rejects_foreign_context`)：来自其他上下文的非零槽位句柄不能唤醒信道，也不能查询本地运行编号。
 
 <details>
-<summary>形式化 Lean 4 证明（主定理 <code>OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState</code> + 1 条附属性质定理）</summary>
+<summary>形式化 Lean 4 证明（主定理 <code>OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState</code> + 2 条附属性质定理）</summary>
 
 ```lean
 theorem OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidState :
@@ -857,9 +941,10 @@ theorem OGMR.ApiContract.api_channelWake_closed_or_unhandled_returns_invalidStat
               Except.error OGMR.ApiStatus.invalidArgument) ∧
         (∀ (ch : OGMR.ChannelHandle),
             ch.slotId ≠ 0 →
-              ch.runId ∈ ctx.activeCallbackRuns →
-                OGMR.ApiContract.ctxChannelWake ctx (some ch) =
-                  Except.error OGMR.ApiStatus.reentrantCall) ∧
+              ch.contextId = ctx.contextId →
+                ch.runId ∈ ctx.activeCallbackRuns →
+                  OGMR.ApiContract.ctxChannelWake ctx (some ch) =
+                    Except.error OGMR.ApiStatus.reentrantCall) ∧
           (∀ (ch : OGMR.ChannelHandle),
               ch.slotId ≠ 0 →
                 ¬ch.runId ∈ ctx.activeCallbackRuns →
@@ -887,21 +972,31 @@ theorem OGMR.ApiContract.api_channelWake_rejects_closed_and_unhandled_concrete :
               c.closed = true →
                 c.channelId ≠ 0 →
                   OGMR.ApiContract.ctxChannelWake ctx
-                      (some (OGMR.mkCh e.runId c.channelId)) =
+                      (some (OGMR.mkCh ctx.contextId e.runId c.channelId)) =
                     Except.error OGMR.ApiStatus.invalidState) ∧
           (∀ (c : OGMR.OutChState e.nM e.nC e.nCV Locus),
               c ∈ e.state.outChannels →
                 c.closed = true →
                   c.channelId ≠ 0 →
                     OGMR.ApiContract.ctxChannelWake ctx
-                        (some (OGMR.mkCh e.runId c.channelId)) =
+                        (some (OGMR.mkCh ctx.contextId e.runId c.channelId)) =
                       Except.error OGMR.ApiStatus.invalidState) ∧
             ∀ (u : OGMR.UnhandledChState e.nM Locus),
               u ∈ e.state.unhandledChs →
                 u.channelId ≠ 0 →
                   OGMR.ApiContract.ctxChannelWake ctx
-                      (some (OGMR.mkCh e.runId u.channelId)) =
+                      (some (OGMR.mkCh ctx.contextId e.runId u.channelId)) =
                     Except.error OGMR.ApiStatus.invalidState
+```
+
+```lean
+theorem OGMR.ApiContract.ctxChannelWake_rejects_foreign_context :
+  ∀ {W L : Type} (ctx : OGMR.ApiContract.MultiRunContext W L) (ch : OGMR.ChannelHandle),
+    ch.contextId ≠ ctx.contextId →
+      ch.slotId ≠ 0 →
+        OGMR.ApiContract.ctxChannelWake ctx (some ch) =
+            Except.error OGMR.ApiStatus.invalidState ∧
+          OGMR.ApiContract.ctxChannelGetRun ctx (some ch) = none
 ```
 
 </details>
@@ -921,7 +1016,7 @@ theorem OGMR.ApiContract.api_channelWake_rejects_closed_and_unhandled_concrete :
 
 ## 6. 宿主接口层受审 TCB 边界清单
 
-> **Tier 0 与 Tier 1 零 TCB 铁律**：`theory.zh-CN.md`（Tier 0）与 `runtime.zh-CN.md`（Tier 1）中的所有规范条目与结构化表格均严格由 Lean 4 内核定理支撑（**0 条 TCB 假设**）。仅宿主语言接口层（Tier 2）与具体绑定 ABI 层（Tier 3）引入如下受审计的外部宿主/ABI 边界义务。
+> **Tier 0 与 Tier 1 的显式 TCB 义务为零**。内核在所列前提下验证 `@[ogmr_prop]` 的形式命题，审计检查定理引用、来源层级及公理依赖。审计无法保证文字和表格涵盖全部运行时行为。
 
 | 涉及对象 / API | 宿主 / ABI 边界义务 | 验证门禁 |
 |---|---|---|

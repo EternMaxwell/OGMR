@@ -35,13 +35,14 @@ inductive ApiStatus where
   deriving DecidableEq, Repr
 
 /-- First-class opaque boundary channel identity allocated inside its owning `Run` arena
-(`(runId, slotId)`, with `none` denoting absence). Continuous output channels additionally carry a
+(`(contextId, runId, slotId)`, with `none` denoting absence). Continuous output channels additionally carry a
 stable `StreamKey` `(targetNode, parentChannelId, matchSlot)` so repeated continuous deliveries on the
 same stream reuse an already-open channel instead of churning channel identities across ticks. -/
 @[ogmr_def runtimeAdapter 10 adapter_channel_handle "First-Class Arena-Owned Channel Identity and Stream Persistence"]
 structure ChannelHandle where
-  runId  : Nat := 1
-  slotId : Nat
+  contextId : Nat := 0
+  runId     : Nat := 1
+  slotId    : Nat
   deriving DecidableEq, Repr
 
 /-- `O(1)` owning-Run projection (`ogmrChannelGetRun` in C11). -/
@@ -52,9 +53,7 @@ when their local per-Run arena `slotId` indices coincide. -/
 @[ogmr_prop adapter_channel_handle 10 "Cross-Run Channel Handle Disjointness"]
 theorem channelHandle_disjoint_across_runs (c1 c2 : ChannelHandle)
     (hrun : c1.getRun ≠ c2.getRun) : c1 ≠ c2 := by
-  intro heq
-  rw [heq] at hrun
-  exact hrun rfl
+  exact fun heq => hrun (congrArg ChannelHandle.getRun heq)
 
 inductive ChannelDirection where
   | inp
@@ -73,7 +72,7 @@ structure ChannelOpenInfo (nM nC : Nat) (Locus : Type) where
   measureId         : Fin nM
   conceptId         : Option (Fin nC) -- none = auto-IN or terminal unhandled OUT(NONE) sink
   params            : List Rat
-  topologyBandwidth : Bandwidth Rat   -- T2: Core-derived transitive topological bottleneck in (0, ∞]
+  topologyBandwidth : Bandwidth Rat   -- T2: Core-derived transitive topological bottleneck in [0, +∞]
   locus             : Locus
   sourceTag         : Nat := 0
   deriving Repr

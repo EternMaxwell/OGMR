@@ -51,10 +51,13 @@ structure RunEntry (W Locus : Type) where
 
 /-- A single `Context` hosts arbitrarily many heterogeneous concurrent `Run` instances
 (with distinct Lexicons, Graphs, Adapters, and configurations) sharing one mutable host World $W$.
+Hosts assign distinct context IDs when sharing tokens across contexts. Same-thread allocator
+callback reentry into a mutable builder returns `REENTRANT_CALL`.
 Each `Run` carries an independent execution state, its own monotonic collision-free `Channel` arena,
 and its own verified `RunInv`, alongside an active callback call stack `activeCallbackRuns`. -/
 @[ogmr_def interfaceModel 10 iface_multirun "Multi-Run Context and Concurrent Isolation"]
 structure MultiRunContext (W Locus : Type) where
+  contextId          : Nat := 0
   world              : W
   nextRunId          : Nat := 1
   runs               : List (RunEntry W Locus) := []
@@ -71,12 +74,27 @@ def ContextInv {W Locus : Type} (ctx : MultiRunContext W Locus) : Prop :=
   1 ≤ ctx.nextScopeId ∧
   (∀ sid ∈ ctx.activeScopeIds, 1 ≤ sid ∧ sid < ctx.nextScopeId)
 
-def ctxEmpty {W Locus : Type} (w0 : W) : MultiRunContext W Locus :=
-  { world := w0, nextRunId := 1, runs := [], activeCallbackRuns := [], nextScopeId := 1, activeScopeIds := [] }
+-- The C binding spells the mutable-builder allocator reentry result OGMR_STATUS_REENTRANT_CALL.
+def ctxEmpty {W Locus : Type} (w0 : W) (ctxId : Nat := 0) : MultiRunContext W Locus :=
+  { contextId := ctxId, world := w0, nextRunId := 1, runs := [], activeCallbackRuns := [], nextScopeId := 1, activeScopeIds := [] }
 
-theorem ctxEmpty_inv {W Locus : Type} (w0 : W) :
-    ContextInv (ctxEmpty (Locus := Locus) w0) :=
+abbrev emptyContext {W Locus : Type} (w0 : W) (ctxId : Nat := 0) : MultiRunContext W Locus :=
+  ctxEmpty w0 ctxId
+
+theorem ctxEmpty_inv {W Locus : Type} (w0 : W) (ctxId : Nat := 0) :
+    ContextInv (ctxEmpty (Locus := Locus) w0 ctxId) :=
   ⟨Nat.le_refl 1, (fun _ h => by cases h), List.Pairwise.nil, Nat.le_refl 1, (fun _ h => by cases h)⟩
+
+/-- Bind the owning context once, before any callback can expose a channel.
+    Run and slot numbers are local to this context. -/
+def contextAdapter {nM nC : Nat} {W L : Type} (owner : Nat) (a : Adapter nM nC W L) :
+    Adapter nM nC W L :=
+  let stamp := fun h : ChannelHandle => { h with contextId := owner }
+  { a with
+    openChannel := fun w i => a.openChannel w { i with channel := stamp i.channel }
+    stepChannel := fun w i => a.stepChannel w { i with channel := stamp i.channel }
+    closeChannel := fun w i => a.closeChannel w { i with channel := stamp i.channel }
+    onDiagnostic := fun w d => a.onDiagnostic w { d with channel := d.channel.map stamp } }
 
 /-- `Run.Create` formal mirror: allocates monotonic `runId`, binds heterogeneous `(clex, cg, adp, cfg)`,
     and constructs initial `VerifiedRun` with ZERO Adapter callbacks (`world` untouched). -/
@@ -87,7 +105,7 @@ def ctxCreateRun {nM nC nCV : Nat} {W Locus : Type}
     (initLocus : Locus) (sourceTag : Nat := 0) :
     MultiRunContext W Locus × Nat :=
   let rid := ctx.nextRunId
-  let vr0 := createRunCore cg ctx.world initLocus sourceTag rid
+  let vr0 := createRunCore cg ctx.world initLocus sourceTag rid ctx.contextId
   let entry : RunEntry W Locus :=
     { runId := rid
     , nM := nM
@@ -95,7 +113,7 @@ def ctxCreateRun {nM nC nCV : Nat} {W Locus : Type}
     , nCV := nCV
     , clex := clex
     , cg := cg
-    , adp := adp
+    , adp := contextAdapter ctx.contextId adp
     , cfg := cfg
     , state := vr0.run
     , inv := vr0.inv
@@ -103,8 +121,15 @@ def ctxCreateRun {nM nC nCV : Nat} {W Locus : Type}
   ({ ctx with nextRunId := rid + 1, runs := ctx.runs ++ [entry] }, rid)
 
 /-- `Channel.GetRun` formal mirror (`none → none`, valid handle → owning `runId` in `O(1)`). -/
-def ctxChannelGetRun (chOpt : Option ChannelHandle) : Option Nat :=
-  chOpt.map ChannelHandle.getRun
+def ctxChannelGetRun {W L : Type} (ctx : MultiRunContext W L) (chOpt : Option ChannelHandle) : Option Nat :=
+  chOpt.bind fun ch => if ch.contextId = ctx.contextId then some ch.getRun else none
+
+/-- Different context IDs distinguish handles even when both arenas assign the same
+    run and slot numbers. -/
+@[ogmr_prop iface_multirun 45 "Channel Identity Across Contexts"]
+theorem channelHandle_disjoint_across_contexts (a b : ChannelHandle)
+    (h : a.contextId ≠ b.contextId) : a ≠ b :=
+  fun he => h (congrArg ChannelHandle.contextId he)
 
 /-- Internal helper: locate a non-released `RunEntry` by `runId`. -/
 def ctxFindLiveRun {W Locus : Type} (ctx : MultiRunContext W Locus) (runId : Nat) :
@@ -199,6 +224,7 @@ def checkRunControlGuard {W Locus : Type} (ctx : MultiRunContext W Locus)
 
 /-- `Channel.Wake` formal mirror (First-Class `Channel`):
     - `none` or `ch.slotId = 0` → `.error .invalidArgument`
+    - A foreign context ID → `.error .invalidState`
     - Reentrant call on owning Run (`ch.runId ∈ ctx.activeCallbackRuns`) → `.error .reentrantCall`
     - Closed channel, terminal `OUT(NONE)` sink, or non-`ACTIVE` / released Run → `.error .invalidState`
     - Active wakeable `IN` / `OUT(concept)` channel → wakes only its owning Run, leaving all other Runs & `world` untouched. -/
@@ -210,6 +236,8 @@ def ctxChannelWake {W Locus : Type}
   | some ch =>
     if ch.slotId = 0 then
       .error .invalidArgument
+    else if ch.contextId ≠ ctx.contextId then
+      .error .invalidState
     else if ch.runId ∈ ctx.activeCallbackRuns then
       .error .reentrantCall
     else
@@ -226,7 +254,7 @@ def ctxChannelWake {W Locus : Type}
 
 /-- `Run.Step` formal mirror inside heterogeneous `MultiRunContext`: enforces strict per-Run
     callback-stack non-reentrancy (prior to `dTau < 0`), argument validation, and terminal-state guards. -/
-def ctxStepRun {W Locus : Type}
+def ctxStepRun {W Locus : Type} [DecidableEq Locus]
     (ctx : MultiRunContext W Locus) (runId : Nat) (dTau : Rat) :
     Except ApiStatus (MultiRunContext W Locus) :=
   match checkRunControlGuard ctx runId (decide (dTau < 0)) with
@@ -264,16 +292,24 @@ def ctxReleaseRun {W Locus : Type}
     ========================================================================== -/
 
 theorem api_multiRun_channelHandles_disjoint (r1 r2 slot1 slot2 : Nat) (hne : r1 ≠ r2) :
-    mkCh r1 slot1 ≠ mkCh r2 slot2 :=
-  channelHandle_disjoint_across_runs (mkCh r1 slot1) (mkCh r2 slot2) hne
+    mkCh 0 r1 slot1 ≠ mkCh 0 r2 slot2 :=
+  channelHandle_disjoint_across_runs (mkCh 0 r1 slot1) (mkCh 0 r2 slot2) hne
 
-/-- `Channel.GetRun` returns `none` for sentinel `none` and projects any valid channel handle's
+/-- `Channel.GetRun` returns `none` for a missing or foreign handle and projects a local handle's
 owning `runId` directly from the handle without scanning the Context (concrete host bindings enforce
 constant-time $O(1)$ lookup and arena validity as an audited TCB obligation). -/
 @[ogmr_prop iface_multirun 40 "Direct Owning-Run Projection via Channel.GetRun"]
-theorem api_channelGetRun_exact (ch : ChannelHandle) :
-    ctxChannelGetRun none = none ∧ ctxChannelGetRun (some ch) = some ch.runId :=
+theorem api_channelGetRun_exact {W L : Type} (ctx : MultiRunContext W L) (ch : ChannelHandle) :
+    ctxChannelGetRun ctx none = none ∧ ctxChannelGetRun ctx (some ch) =
+      if ch.contextId = ctx.contextId then some ch.runId else none :=
   ⟨rfl, rfl⟩
+
+/-- A foreign handle with a nonzero slot cannot wake a channel or reveal a local run. -/
+@[ogmr_prop iface_wake_exclusion 20 "Foreign Channel Rejection"]
+theorem ctxChannelWake_rejects_foreign_context {W L : Type} (ctx : MultiRunContext W L)
+    (ch : ChannelHandle) (h : ch.contextId ≠ ctx.contextId) (hs : ch.slotId ≠ 0) :
+    ctxChannelWake ctx (some ch) = .error .invalidState ∧ ctxChannelGetRun ctx (some ch) = none := by
+  simp [ctxChannelWake, ctxChannelGetRun, h, hs]
 
 theorem api_createRun_preserves_contextInv {nM nC nCV : Nat} {W Locus : Type}
     (ctx : MultiRunContext W Locus)
@@ -368,6 +404,8 @@ theorem api_channelWake_isolates_other_runs {W Locus : Type}
   dsimp only at hok
   split at hok
   · cases hok
+  split at hok
+  · cases hok
   · split at hok
     · cases hok
     · cases hfind : ctxFindLiveRun ctx ch.runId with
@@ -414,7 +452,7 @@ private theorem checkRunControlGuard_ok_find {W Locus : Type}
             subst heq
             exact ⟨hnz, rfl, Classical.byContradiction hact_not⟩
 
-theorem api_stepRun_isolates_other_runs {W Locus : Type}
+theorem api_stepRun_isolates_other_runs {W Locus : Type} [DecidableEq Locus]
     (ctx ctx' : MultiRunContext W Locus) (runId : Nat) (dTau : Rat)
     (hinv : ContextInv ctx) (hok : ctxStepRun ctx runId dTau = .ok ctx') :
     ContextInv ctx' ∧
@@ -499,7 +537,7 @@ theorem api_cancelRun_isolates_other_runs {W Locus : Type}
     rw [hfind']
     exact (engine_cancelRun_all_closed e.cg e.adp { world := ctx.world, run := e.state, inv := e.inv } hact).1
 
-theorem api_stepRun_and_cancelRun_terminal_rejected {W Locus : Type}
+theorem api_stepRun_and_cancelRun_terminal_rejected {W Locus : Type} [DecidableEq Locus]
     (ctx : MultiRunContext W Locus) (runId : Nat) (dTau : Rat) (e : RunEntry W Locus)
     (hnz : runId ≠ 0) (hdt : ¬ dTau < 0) (hnre : runId ∉ ctx.activeCallbackRuns)
     (hfind : ctxFindLiveRun ctx runId = some e) (hterm : e.state.status ≠ .active) :
@@ -514,10 +552,11 @@ theorem api_stepRun_and_cancelRun_terminal_rejected {W Locus : Type}
 /-- Stepping, cancelling, or waking any active `Run` inside a heterogeneous multi-run `Context`
 preserves context-wide invariants (`ContextInv`) and every `Run`'s `RunInv`, leaves the state of
 every distinct concurrent `Run` (`otherId ≠ targetRunId`) strictly untouched, keeps `world`
-unchanged on `Wake`, transitions `Run.GetState` to `CANCELLED` on `Cancel`, and rejects
-`Step`/`Cancel` on any terminal (`FINISHED` / `CANCELLED`) Run with `INVALID_STATE`. -/
+unchanged on `Wake`, transitions `Run.GetState` to `CANCELLED` on `Cancel`, and applies ordered guards.
+For nonzero Run IDs, reentry yields `REENTRANT_CALL` before negative Step durations yield
+`INVALID_ARGUMENT`. Otherwise Step and Cancel on terminal Runs yield `INVALID_STATE`. -/
 @[ogmr_prop iface_multirun 20 "Cross-Run State Isolation and Terminal-State Guards"]
-theorem api_stepRun_preserves_all_runInv_and_contextInv {W Locus : Type} :
+theorem api_stepRun_preserves_all_runInv_and_contextInv {W Locus : Type} [DecidableEq Locus] :
     (∀ (ctx ctx' : MultiRunContext W Locus) (runId : Nat) (dTau : Rat),
       ContextInv ctx → ctxStepRun ctx runId dTau = .ok ctx' →
       ContextInv ctx' ∧
@@ -555,6 +594,7 @@ inductive CallbackChannelRole where
 /-- Stack-frame-scoped token passed to `openChannel` (`OgmrOpenContext`), tagged with a
     monotonic per-invocation `scopeId` so retained tokens cannot survive frame exit or alias later calls. -/
 structure OpenScopeToken (Locus : Type) where
+  contextId : Nat := 0
   active      : Bool
   role        : CallbackChannelRole
   scopeId     : Nat := 0
@@ -565,6 +605,7 @@ structure OpenScopeToken (Locus : Type) where
 /-- Stack-frame-scoped token passed to `stepChannel` (`OgmrStepContext`), tagged with a
     monotonic per-invocation `scopeId` so retained tokens cannot survive frame exit or alias later calls. -/
 structure StepScopeToken (Locus : Type) where
+  contextId : Nat := 0
   active       : Bool
   role         : CallbackChannelRole
   scopeId      : Nat := 0
@@ -576,10 +617,13 @@ structure StepScopeToken (Locus : Type) where
 /-- Stack-frame-scoped write sink passed to `mergeLoci` (`OgmrLocusSink`), tagged with a
     monotonic per-invocation `scopeId` so retained tokens cannot survive frame exit or alias later calls. -/
 structure LocusSinkToken (Locus : Type) where
+  contextId : Nat := 0
   active  : Bool
   scopeId : Nat := 0
   written : Option Locus := none
   deriving DecidableEq, Repr
+
+abbrev MergeScopeToken := LocusSinkToken
 
 def openScopeSetLocus {Locus : Type} (tok : OpenScopeToken Locus) (loc : Locus) :
     Except ApiStatus (OpenScopeToken Locus) :=
@@ -617,33 +661,33 @@ def locusSinkWrite {Locus : Type} (tok : LocusSinkToken Locus) (loc : Locus) :
     with `active = true` once their enclosing callback frame exits (or across later invocations). -/
 def ctxOpenScopeSetLocus {W Locus : Type} (ctx : MultiRunContext W Locus)
     (tok : OpenScopeToken Locus) (loc : Locus) : Except ApiStatus (OpenScopeToken Locus) :=
-  if tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
+  if tok.contextId ≠ ctx.contextId ∨ tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
   else openScopeSetLocus tok loc
 
 def ctxOpenScopeClose {W Locus : Type} (ctx : MultiRunContext W Locus)
     (tok : OpenScopeToken Locus) : Except ApiStatus (OpenScopeToken Locus) :=
-  if tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
+  if tok.contextId ≠ ctx.contextId ∨ tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
   else openScopeClose tok
 
 def ctxStepScopeSetLocus {W Locus : Type} (ctx : MultiRunContext W Locus)
     (tok : StepScopeToken Locus) (loc : Locus) : Except ApiStatus (StepScopeToken Locus) :=
-  if tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
+  if tok.contextId ≠ ctx.contextId ∨ tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
   else stepScopeSetLocus tok loc
 
 def ctxStepScopeAddMatch {W Locus : Type} (ctx : MultiRunContext W Locus)
     (tok : StepScopeToken Locus) (hitLocus : Locus) (gain : Rat) :
     Except ApiStatus (StepScopeToken Locus) :=
-  if tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
+  if tok.contextId ≠ ctx.contextId ∨ tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
   else stepScopeAddMatch tok hitLocus gain
 
 def ctxStepScopeClose {W Locus : Type} (ctx : MultiRunContext W Locus)
     (tok : StepScopeToken Locus) : Except ApiStatus (StepScopeToken Locus) :=
-  if tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
+  if tok.contextId ≠ ctx.contextId ∨ tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
   else stepScopeClose tok
 
 def ctxLocusSinkWrite {W Locus : Type} (ctx : MultiRunContext W Locus)
     (tok : LocusSinkToken Locus) (loc : Locus) : Except ApiStatus (LocusSinkToken Locus) :=
-  if tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
+  if tok.contextId ≠ ctx.contextId ∨ tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
   else locusSinkWrite tok loc
 
 /-- Every cell of OGMR's Scoped Callback Action Matrix is enforced unconditionally by the
@@ -724,9 +768,10 @@ closed channels and terminal `OUT(NONE)` sinks remain memory-valid until `Run.Re
 NOT dereference a `Channel` handle after its owning `Run` has been released). In the formal handle
 model `ctxChannelWake`, error precedence is checked in strict order:
 1. Sentinel `none` or `ch.slotId = 0` returns `INVALID_ARGUMENT`;
-2. Otherwise, if `ch.runId ∈ ctx.activeCallbackRuns`, returns `REENTRANT_CALL` *before* inspecting
+2. A foreign `contextId` returns `INVALID_STATE`.
+3. Otherwise, if `ch.runId ∈ ctx.activeCallbackRuns`, returns `REENTRANT_CALL` *before* inspecting
    whether the owning `Run` or target channel is live/active/wakeable;
-3. Otherwise (`ch.slotId ≠ 0` and `ch.runId ∉ ctx.activeCallbackRuns`), an absent/released `Run` ID,
+4. Otherwise (`ch.slotId ≠ 0` and `ch.runId ∉ ctx.activeCallbackRuns`), an absent/released `Run` ID,
    a non-`ACTIVE` `Run`, a closed channel, or a terminal `OUT(NONE)` sink returns `INVALID_STATE`. -/
 @[ogmr_unit interfaceFirewall 30 iface_wake_exclusion "Arena-Safe Closed and Terminal-Sink Channel Rejection"]
 theorem api_channelWake_closed_or_unhandled_returns_invalidState {W Locus : Type}
@@ -734,7 +779,7 @@ theorem api_channelWake_closed_or_unhandled_returns_invalidState {W Locus : Type
     ctxChannelWake ctx none = .error .invalidArgument ∧
     (∀ ch : ChannelHandle, ch.slotId = 0 →
       ctxChannelWake ctx (some ch) = .error .invalidArgument) ∧
-    (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.runId ∈ ctx.activeCallbackRuns →
+    (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.contextId = ctx.contextId → ch.runId ∈ ctx.activeCallbackRuns →
       ctxChannelWake ctx (some ch) = .error .reentrantCall) ∧
     (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.runId ∉ ctx.activeCallbackRuns →
       ctxFindLiveRun ctx ch.runId = none →
@@ -746,11 +791,13 @@ theorem api_channelWake_closed_or_unhandled_returns_invalidState {W Locus : Type
       ctxChannelWake ctx (some ch) = .error .invalidState) := by
   refine ⟨rfl, ?_, ?_, ?_, ?_⟩
   · intro ch hz; unfold ctxChannelWake; simp [hz]
-  · intro ch hslot hre; unfold ctxChannelWake; simp [hslot, hre]
+  · intro ch hslot hctx hre; unfold ctxChannelWake; simp [hslot, hctx, hre]
   · intro ch hslot hnre hnone; unfold ctxChannelWake; simp [hslot, hnre, hnone]
   · intro ch e hslot hnre hfind hbad
     unfold ctxChannelWake
     simp only [hslot, ↓reduceIte, hnre, hfind]
+    split
+    · rfl
     cases hbad with
     | inl hst => simp [hst]
     | inr hwt => simp [hwt]
@@ -809,37 +856,37 @@ def execCallbackProg {W Locus : Type} :
     execCallbackProg p2 ctx1 frames1
   | .callOpenSetLocus getTok getLoc, ctx, frames =>
     let tok := getTok ctx.world
-    if tok.scopeId ∈ ctx.activeScopeIds then
+    if tok.contextId = ctx.contextId ∧ tok.scopeId ∈ ctx.activeScopeIds then
       (ctx, { frames with openFrames := updateFrameById tok.scopeId (fun t => openScopeSetLocus t (getLoc ctx.world)) frames.openFrames })
     else (ctx, frames)
   | .callOpenClose getTok, ctx, frames =>
     let tok := getTok ctx.world
-    if tok.scopeId ∈ ctx.activeScopeIds then
+    if tok.contextId = ctx.contextId ∧ tok.scopeId ∈ ctx.activeScopeIds then
       (ctx, { frames with openFrames := updateFrameById tok.scopeId openScopeClose frames.openFrames })
     else (ctx, frames)
   | .callStepSetLocus getTok getLoc, ctx, frames =>
     let tok := getTok ctx.world
-    if tok.scopeId ∈ ctx.activeScopeIds then
+    if tok.contextId = ctx.contextId ∧ tok.scopeId ∈ ctx.activeScopeIds then
       (ctx, { frames with stepFrames := updateFrameById tok.scopeId (fun t => stepScopeSetLocus t (getLoc ctx.world)) frames.stepFrames })
     else (ctx, frames)
   | .callStepAddMatch getTok getLoc getGain, ctx, frames =>
     let tok := getTok ctx.world
-    if tok.scopeId ∈ ctx.activeScopeIds then
+    if tok.contextId = ctx.contextId ∧ tok.scopeId ∈ ctx.activeScopeIds then
       (ctx, { frames with stepFrames := updateFrameById tok.scopeId (fun t => stepScopeAddMatch t (getLoc ctx.world) (getGain ctx.world)) frames.stepFrames })
     else (ctx, frames)
   | .callStepClose getTok, ctx, frames =>
     let tok := getTok ctx.world
-    if tok.scopeId ∈ ctx.activeScopeIds then
+    if tok.contextId = ctx.contextId ∧ tok.scopeId ∈ ctx.activeScopeIds then
       (ctx, { frames with stepFrames := updateFrameById tok.scopeId stepScopeClose frames.stepFrames })
     else (ctx, frames)
   | .callLocusWrite getTok getLoc, ctx, frames =>
     let tok := getTok ctx.world
-    if tok.scopeId ∈ ctx.activeScopeIds then
+    if tok.contextId = ctx.contextId ∧ tok.scopeId ∈ ctx.activeScopeIds then
       (ctx, { frames with mergeFrames := updateFrameById tok.scopeId (fun t => locusSinkWrite t (getLoc ctx.world)) frames.mergeFrames })
     else (ctx, frames)
   | .nestedOpen runId role onEnter body effB onExit, ctx, frames =>
     let sid := ctx.nextScopeId
-    let tokIn : OpenScopeToken Locus := { active := true, role := role, scopeId := sid }
+    let tokIn : OpenScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := sid }
     let ctxEntered : MultiRunContext W Locus :=
       { ctx with
         world              := onEnter ctx.world tokIn
@@ -862,7 +909,7 @@ def execCallbackProg {W Locus : Type} :
     (ctxRestored, framesRestored)
   | .nestedStep runId role onEnter body amt onExit, ctx, frames =>
     let sid := ctx.nextScopeId
-    let tokIn : StepScopeToken Locus := { active := true, role := role, scopeId := sid }
+    let tokIn : StepScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := sid }
     let ctxEntered : MultiRunContext W Locus :=
       { ctx with
         world              := onEnter ctx.world tokIn
@@ -886,7 +933,7 @@ def execCallbackProg {W Locus : Type} :
     (ctxRestored, framesRestored)
   | .nestedMerge runId onEnter body onExit, ctx, frames =>
     let sid := ctx.nextScopeId
-    let tokIn : LocusSinkToken Locus := { active := true, scopeId := sid }
+    let tokIn : LocusSinkToken Locus := { contextId := ctx.contextId, active := true, scopeId := sid }
     let ctxEntered : MultiRunContext W Locus :=
       { ctx with
         world              := onEnter ctx.world tokIn
@@ -905,6 +952,29 @@ def execCallbackProg {W Locus : Type} :
     let framesRestored : ScopeFrames Locus :=
       { framesOut with mergeFrames := framesOut.mergeFrames.filter (fun p => p.1 != sid) }
     (ctxRestored, framesRestored)
+
+/-- With distinct context IDs, all six operations reject retained tokens from the other
+context with INVALID_STATE. Even a live frame with the same local scope ID remains unchanged. -/
+@[ogmr_prop iface_scoped_tokens 60 "Cross-Context Callback Token Isolation"]
+theorem api_cross_context_token_isolation {W Locus : Type}
+    (a b : MultiRunContext W Locus) (h : a.contextId ≠ b.contextId)
+    (ot : OpenScopeToken Locus) (st : StepScopeToken Locus) (mt : MergeScopeToken Locus)
+    (ho : ot.contextId = a.contextId) (hs : st.contextId = a.contextId)
+    (hm : mt.contextId = a.contextId) (loc : Locus) (gain : Rat) (fs : ScopeFrames Locus) :
+    ctxOpenScopeSetLocus b ot loc = .error .invalidState ∧
+    ctxOpenScopeClose b ot = .error .invalidState ∧
+    ctxStepScopeSetLocus b st loc = .error .invalidState ∧
+    ctxStepScopeAddMatch b st loc gain = .error .invalidState ∧
+    ctxStepScopeClose b st = .error .invalidState ∧
+    ctxLocusSinkWrite b mt loc = .error .invalidState ∧
+    execCallbackProg (.callOpenSetLocus (fun _ => ot) (fun _ => loc)) b fs = (b, fs) ∧
+    execCallbackProg (.callOpenClose (fun _ => ot)) b fs = (b, fs) ∧
+    execCallbackProg (.callStepSetLocus (fun _ => st) (fun _ => loc)) b fs = (b, fs) ∧
+    execCallbackProg (.callStepAddMatch (fun _ => st) (fun _ => loc) (fun _ => gain)) b fs = (b, fs) ∧
+    execCallbackProg (.callStepClose (fun _ => st)) b fs = (b, fs) ∧
+    execCallbackProg (.callLocusWrite (fun _ => mt) (fun _ => loc)) b fs = (b, fs) := by
+  simp [ctxOpenScopeSetLocus, ctxOpenScopeClose, ctxStepScopeSetLocus, ctxStepScopeAddMatch,
+    ctxStepScopeClose, ctxLocusSinkWrite, execCallbackProg, ho, hs, hm, h]
 
 private theorem contextInv_pushFrame {W Locus : Type} (ctx : MultiRunContext W Locus)
     (hinv : ContextInv ctx) (w' : W) (runId : Nat) :
@@ -983,7 +1053,7 @@ theorem execCallbackProg_preserves_inv_and_monotone {W Locus : Type}
   | nestedOpen runId role onEnter body effB onExit ih =>
     intro ctx frames hinv
     dsimp only [execCallbackProg]
-    let tokIn : OpenScopeToken Locus := { active := true, role := role, scopeId := ctx.nextScopeId }
+    let tokIn : OpenScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
     let framesIn : ScopeFrames Locus := { frames with openFrames := (ctx.nextScopeId, tokIn) :: frames.openFrames }
     have hEnter := contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runId
     have hBody := ih _ framesIn hEnter
@@ -993,7 +1063,7 @@ theorem execCallbackProg_preserves_inv_and_monotone {W Locus : Type}
   | nestedStep runId role onEnter body amt onExit ih =>
     intro ctx frames hinv
     dsimp only [execCallbackProg]
-    let tokIn : StepScopeToken Locus := { active := true, role := role, scopeId := ctx.nextScopeId }
+    let tokIn : StepScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
     let framesIn : ScopeFrames Locus := { frames with stepFrames := (ctx.nextScopeId, tokIn) :: frames.stepFrames }
     have hEnter := contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runId
     have hBody := ih _ framesIn hEnter
@@ -1003,7 +1073,7 @@ theorem execCallbackProg_preserves_inv_and_monotone {W Locus : Type}
   | nestedMerge runId onEnter body onExit ih =>
     intro ctx frames hinv
     dsimp only [execCallbackProg]
-    let tokIn : LocusSinkToken Locus := { active := true, scopeId := ctx.nextScopeId }
+    let tokIn : LocusSinkToken Locus := { contextId := ctx.contextId, active := true, scopeId := ctx.nextScopeId }
     let framesIn : ScopeFrames Locus := { frames with mergeFrames := (ctx.nextScopeId, tokIn) :: frames.mergeFrames }
     have hEnter := contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runId
     have hBody := ih _ framesIn hEnter
@@ -1068,12 +1138,12 @@ managed by `withCallbackGuard` over structured `CallbackProg`):
    unconditionally restores `activeCallbackRuns` and `activeScopeIds` while structurally preventing
    any rollback of `nextScopeId` across arbitrary nested callbacks. -/
 @[ogmr_unit interfaceFirewall 10 iface_reentrancy "Per-Run Non-Reentrancy Guard and Guarded Callback Dispatch"]
-theorem api_perRun_nonReentrancy_guard {W Locus : Type} (ctx : MultiRunContext W Locus)
+theorem api_perRun_nonReentrancy_guard {W Locus : Type} [DecidableEq Locus] (ctx : MultiRunContext W Locus)
     (activeRunId : Nat) (body : CallbackProg W Locus) :
     (∀ targetId : Nat, targetId ∈ ctx.activeCallbackRuns →
       (targetId ≠ 0 → ∀ dTau : Rat, ctxStepRun ctx targetId dTau = .error .reentrantCall) ∧
       (targetId ≠ 0 → ctxCancelRun ctx targetId = .error .reentrantCall) ∧
-      (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.runId = targetId →
+      (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.contextId = ctx.contextId → ch.runId = targetId →
         ctxChannelWake ctx (some ch) = .error .reentrantCall) ∧
       ctxReleaseRun ctx targetId = ctx) ∧
     (∀ otherRunId : Nat,
@@ -1094,9 +1164,9 @@ theorem api_perRun_nonReentrancy_guard {W Locus : Type} (ctx : MultiRunContext W
     · intro hnz
       unfold ctxCancelRun checkRunControlGuard
       simp [hnz, hmem]
-    · intro ch hslot hrid
+    · intro ch hslot hctx hrid
       unfold ctxChannelWake
-      simp [hslot, hrid, hmem]
+      simp [hslot, hrid, hmem, hctx]
     · unfold ctxReleaseRun
       simp [hmem]
   · intro otherRunId
@@ -1125,6 +1195,8 @@ theorem api_perRun_nonReentrancy_guard {W Locus : Type} (ctx : MultiRunContext W
       unfold ctxChannelWake; dsimp only
       split
       · intro h; cases h
+      split
+      · intro h; cases h
       · split
         · rename_i hmem; rw [hrid] at hmem; exact False.elim (hnot hmem)
         · cases ctxFindLiveRun ctx ch.runId with
@@ -1146,7 +1218,7 @@ def dispatchOpenFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (runId : 
     (effB : W → Bandwidth Rat) :
     MultiRunContext W Locus × OpenReply Locus × OpenScopeToken Locus :=
   let sid := ctx.nextScopeId
-  let tokIn : OpenScopeToken Locus := { active := true, role := role, scopeId := sid }
+  let tokIn : OpenScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := sid }
   let ctxEntered : MultiRunContext W Locus :=
     { ctx with
       world              := onEnter ctx.world tokIn
@@ -1175,7 +1247,7 @@ def dispatchStepFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (runId : 
     (amt : W → Rat) :
     MultiRunContext W Locus × StepReply Locus × StepScopeToken Locus :=
   let sid := ctx.nextScopeId
-  let tokIn : StepScopeToken Locus := { active := true, role := role, scopeId := sid }
+  let tokIn : StepScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := sid }
   let ctxEntered : MultiRunContext W Locus :=
     { ctx with
       world              := onEnter ctx.world tokIn
@@ -1203,7 +1275,7 @@ def dispatchMergeFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (runId :
     (body : CallbackProg W Locus) :
     MultiRunContext W Locus × Option Locus × LocusSinkToken Locus :=
   let sid := ctx.nextScopeId
-  let tokIn : LocusSinkToken Locus := { active := true, scopeId := sid }
+  let tokIn : LocusSinkToken Locus := { contextId := ctx.contextId, active := true, scopeId := sid }
   let ctxEntered : MultiRunContext W Locus :=
     { ctx with
       world              := onEnter ctx.world tokIn
@@ -1338,7 +1410,7 @@ arbitrarily nested `CallbackProg`) under `ContextInv`:
    while leaving distinct `C` unblocked (actual stack installation on runtime callback entry is an
    explicitly audited Tier 2/3 host obligation). -/
 @[ogmr_prop iface_reentrancy 10 "Arbitrary-Depth Nested Reentrancy (A -> B -> A) and Retained-Token Scope Expiration"]
-theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type}
+theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type} [DecidableEq Locus]
     (ctx : MultiRunContext W Locus) (hinv : ContextInv ctx)
     (runA runB : Nat) (role : CallbackChannelRole) :
     -- (1) Post-return ContextInv, stack restoration, strict monotone nextScopeId across arbitrary nesting,
@@ -1412,7 +1484,7 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type}
      let ctxAB := { ctxA with activeCallbackRuns := runB :: ctxA.activeCallbackRuns }
      (runA ≠ 0 → ∀ dTau : Rat, ctxStepRun ctxAB runA dTau = .error .reentrantCall) ∧
      (runA ≠ 0 → ctxCancelRun ctxAB runA = .error .reentrantCall) ∧
-     (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.runId = runA →
+     (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.contextId = ctx.contextId → ch.runId = runA →
        ctxChannelWake ctxAB (some ch) = .error .reentrantCall) ∧
      ctxReleaseRun ctxAB runA = ctxAB ∧
      (runB ≠ 0 → ∀ dTau : Rat, ctxStepRun ctxAB runB dTau = .error .reentrantCall) ∧
@@ -1435,7 +1507,7 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type}
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro onEnter body effB gBody w2 p2 f2
     dsimp only [dispatchOpenFrame]
-    let tokIn : OpenScopeToken Locus := { active := true, role := role, scopeId := ctx.nextScopeId }
+    let tokIn : OpenScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
     let ctxIn : MultiRunContext W Locus :=
       { ctx with
         world := onEnter ctx.world tokIn
@@ -1470,7 +1542,7 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type}
            allRetiredScopeOpsRejected_of_not_mem _ sid h4⟩
   · intro onEnter body amt gBody w2 p2 f2
     dsimp only [dispatchStepFrame]
-    let tokIn : StepScopeToken Locus := { active := true, role := role, scopeId := ctx.nextScopeId }
+    let tokIn : StepScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
     let ctxIn : MultiRunContext W Locus :=
       { ctx with
         world := onEnter ctx.world tokIn
@@ -1505,7 +1577,7 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type}
            allRetiredScopeOpsRejected_of_not_mem _ sid h4⟩
   · intro onEnter body gBody w2 p2 f2
     dsimp only [dispatchMergeFrame]
-    let tokIn : LocusSinkToken Locus := { active := true, scopeId := ctx.nextScopeId }
+    let tokIn : LocusSinkToken Locus := { contextId := ctx.contextId, active := true, scopeId := ctx.nextScopeId }
     let ctxIn : MultiRunContext W Locus :=
       { ctx with
         world := onEnter ctx.world tokIn
@@ -1566,26 +1638,27 @@ theorem api_channelWake_rejects_closed_and_unhandled_concrete {W Locus : Type}
     (hfind : ctxFindLiveRun ctx e.runId = some e)
     (hnre : e.runId ∉ ctx.activeCallbackRuns) :
     (∀ c ∈ e.state.inChannels, c.closed = true → c.channelId ≠ 0 →
-      ctxChannelWake ctx (some (mkCh e.runId c.channelId)) = .error .invalidState) ∧
+      ctxChannelWake ctx (some (mkCh ctx.contextId e.runId c.channelId)) = .error .invalidState) ∧
     (∀ c ∈ e.state.outChannels, c.closed = true → c.channelId ≠ 0 →
-      ctxChannelWake ctx (some (mkCh e.runId c.channelId)) = .error .invalidState) ∧
+      ctxChannelWake ctx (some (mkCh ctx.contextId e.runId c.channelId)) = .error .invalidState) ∧
     (∀ u ∈ e.state.unhandledChs, u.channelId ≠ 0 →
-      ctxChannelWake ctx (some (mkCh e.runId u.channelId)) = .error .invalidState) := by
+      ctxChannelWake ctx (some (mkCh ctx.contextId e.runId u.channelId)) = .error .invalidState) := by
   have hex := isOpenWakeTarget_false_of_closed_or_unhandled e.state e.inv.2.2.2
   have hbase := (api_channelWake_closed_or_unhandled_returns_invalidState ctx).2.2.2.2
   refine ⟨?_, ?_, ?_⟩
   · intro c hc hcl hnz
-    exact hbase (mkCh e.runId c.channelId) e hnz hnre hfind (Or.inr (hex.1 c hc hcl))
+    exact hbase (mkCh ctx.contextId e.runId c.channelId) e hnz hnre hfind (Or.inr (hex.1 c hc hcl))
   · intro c hc hcl hnz
-    exact hbase (mkCh e.runId c.channelId) e hnz hnre hfind (Or.inr (hex.2.1 c hc hcl))
+    exact hbase (mkCh ctx.contextId e.runId c.channelId) e hnz hnre hfind (Or.inr (hex.2.1 c hc hcl))
   · intro u hu hnz
-    exact hbase (mkCh e.runId u.channelId) e hnz hnre hfind (Or.inr (hex.2.2 u hu))
+    exact hbase (mkCh ctx.contextId e.runId u.channelId) e hnz hnre hfind (Or.inr (hex.2.2 u hu))
 
-/-- Complete argument-error and missing-Run guards on `ctxStepRun` and `ctxCancelRun`:
-sentinel `0` returns `INVALID_ARGUMENT`; negative $\Delta\tau$ (when not reentrant) returns
-`INVALID_ARGUMENT`; any absent or released `Run` ID returns `INVALID_STATE`. -/
+/-- The zero sentinel returns `INVALID_ARGUMENT`. For nonzero IDs the guard order is
+`REENTRANT_CALL`, then `INVALID_ARGUMENT` for a negative Step duration, then
+`INVALID_STATE` for an absent or released Run. `NOT_FOUND` applies to unknown nonzero
+asset identifiers in builder lookups. -/
 @[ogmr_prop iface_multirun 50 "Sentinel-Zero, Negative-dTau, and Missing-Run Control Guards"]
-theorem api_stepRun_cancelRun_guards_complete {W Locus : Type}
+theorem api_stepRun_cancelRun_guards_complete {W Locus : Type} [DecidableEq Locus]
     (ctx : MultiRunContext W Locus) :
     (∀ dTau : Rat, ctxStepRun ctx 0 dTau = .error .invalidArgument) ∧
     (ctxCancelRun ctx 0 = .error .invalidArgument) ∧
@@ -1603,5 +1676,17 @@ theorem api_stepRun_cancelRun_guards_complete {W Locus : Type}
     refine ⟨?_, ?_⟩
     · unfold ctxStepRun checkRunControlGuard; simp [hnz, hnre, hnn, hnone]
     · unfold ctxCancelRun checkRunControlGuard; simp [hnz, hnre, hnone]
+
+def r6Contexts : Bool :=
+  let start : StepScopeToken Unit := { active := false, role := .outConcept }
+  let a := dispatchStepFrame (ctxEmpty start 11) 1 .outConcept (fun _ t => t) .noop (fun _ => 0)
+  let attempt := fun (ctx : MultiRunContext (StepScopeToken Unit) Unit) =>
+    dispatchStepFrame ctx 1 .inCh (fun w _ => w) (.callStepClose id) (fun _ => 0)
+  let b := attempt (ctxEmpty a.1.world 22)
+  let later := attempt a.1
+  a.1.world.active && !a.2.2.active && a.1.world.scopeId == b.2.2.scopeId &&
+    a.1.world.contextId == 11 && b.2.2.contextId == 22 && !later.2.1.shouldClose && !b.2.1.shouldClose
+
+theorem r6_retained_context_token : r6Contexts = true := by decide +kernel
 
 end OGMR.ApiContract

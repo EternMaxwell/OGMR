@@ -54,11 +54,11 @@ bool isBetterCandidate(const ApspCandidate& a, const ApspCandidate& b) {
 // satisfying invV(u) * (rate / (1 - loss)) <= invV(v) for every directed edge (u -> v).
 // Zero log/exp overflow, zero floating-point tolerance loopholes.
 bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
-                         AllocState a, CoreVec<ExactPosRat>& outInvVal) {
-    outInvVal.clear();
-    outInvVal.reserve(nM);
+                         AllocState a, CoreVec<ExactPosRat>& invV) {
+    invV.clear();
+    invV.reserve(nM);
     for (uint32_t m = 0; m < nM; ++m) {
-        outInvVal.push_back(ExactPosRat::one(a));
+        invV.push_back(ExactPosRat::one(a));
     }
     if (nM == 0 || edges.empty()) return true;
 
@@ -79,12 +79,6 @@ bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
         gains.push_back(ExactEdgeGain{e.u, e.v, std::move(g)});
     }
 
-    CoreVec<ExactPosRat> invV{CoreAllocator<ExactPosRat>{a}};
-    invV.reserve(nM);
-    for (uint32_t m = 0; m < nM; ++m) {
-        invV.push_back(ExactPosRat::one(a));
-    }
-
     // Strict exact rational Bellman-Ford (nM - 1 rounds with early convergence):
     // Zero binary64 rounding slack -> exact parity with Lean validateLexicon_sound.
     for (uint32_t iter = 0; iter + 1 < nM; ++iter) {
@@ -96,10 +90,7 @@ bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
                 updated = true;
             }
         }
-        if (!updated) {
-            outInvVal = std::move(invV);
-            return true;
-        }
+        if (!updated) return true;
     }
 
     // Final exact relaxation check: any strict increase implies a mathematical arbitrage cycle
@@ -109,7 +100,6 @@ bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
             return false;
         }
     }
-    outInvVal = std::move(invV);
     return true;
 }
 
@@ -244,7 +234,10 @@ OgmrStatus OgmrLexiconBuilderImpl::addMeasure(std::string_view name, OgmrMeasure
     m.name.assign(name.data(), name.size());
     // Reserve vector space BEFORE consuming Context ID so OOM does not mutate builder.
     measures.reserve(measures.size() + 1);
-    const OgmrMeasureId id = context->nextMeasureId.fetch_add(1u, std::memory_order_relaxed);
+    OgmrMeasureId id = OGMR_MEASURE_ID_NONE;
+    if (!OgmrContextImpl::tryAllocateSymbolId(context->nextMeasureId, id)) {
+        return OGMR_STATUS_OUT_OF_MEMORY;
+    }
     m.id = id;
     measures.push_back(std::move(m));
     outId = id;
@@ -293,7 +286,10 @@ OgmrStatus OgmrLexiconBuilderImpl::addConcept(const OgmrConceptDesc& desc, OgmrC
         c.paramRanges.push_back(desc.paramRanges[i]);
     }
     concepts.reserve(concepts.size() + 1);
-    const OgmrConceptId id = context->nextConceptId.fetch_add(1u, std::memory_order_relaxed);
+    OgmrConceptId id = OGMR_CONCEPT_ID_NONE;
+    if (!OgmrContextImpl::tryAllocateSymbolId(context->nextConceptId, id)) {
+        return OGMR_STATUS_OUT_OF_MEMORY;
+    }
     c.id = id;
     concepts.push_back(std::move(c));
     outId = id;
@@ -301,7 +297,9 @@ OgmrStatus OgmrLexiconBuilderImpl::addConcept(const OgmrConceptDesc& desc, OgmrC
 }
 
 OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexicon) const {
-    IntrusivePtr<OgmrLexiconImpl> lex(alloc.create<OgmrLexiconImpl>(alloc, context));
+    const auto ctxHold = context;
+    const AllocState lexAlloc = alloc;
+    IntrusivePtr<OgmrLexiconImpl> lex(lexAlloc.create<OgmrLexiconImpl>(lexAlloc, ctxHold));
 
     // Copy & sort measures strictly ascending by Context-unique OgmrMeasureId
     lex->measures = measures;
@@ -338,7 +336,7 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
     }
 
     // Global Theorem 2 no-arbitrage check + exact Bellman-Ford Lyapunov inverse valuation
-    if (!validateNoArbitrage(nM, denseEdges, alloc, lex->invValuation)) {
+    if (!validateNoArbitrage(nM, denseEdges, alloc, lex->invVal)) {
         return OGMR_STATUS_VALIDATION_FAILED;
     }
 
@@ -350,8 +348,9 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
     };
     CoreVec<BestDirectEdge> bestDirect{CoreAllocator<BestDirectEdge>{alloc}};
     if (nM > 0) {
+        const size_t nM2 = checkedMulSize(static_cast<size_t>(nM), static_cast<size_t>(nM));
         CoreVec<std::optional<CompiledConvEdge>> directMat(
-            static_cast<size_t>(nM) * nM, std::nullopt,
+            nM2, std::nullopt,
             CoreAllocator<std::optional<CompiledConvEdge>>{alloc});
         for (const auto& e : denseEdges) {
             if (e.u == e.v) continue; // self-route is always 0-hop identity under no-arbitrage
@@ -377,8 +376,9 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
     }
 
     // Compute canonical 4-tuple lexicographic APSP for every source s in 0..nM-1
-    lex->routes.reserve(static_cast<size_t>(nM) * nM);
-    for (size_t i = 0; i < static_cast<size_t>(nM) * nM; ++i) {
+    const size_t nMRoutes = checkedMulSize(static_cast<size_t>(nM), static_cast<size_t>(nM));
+    lex->routes.reserve(nMRoutes);
+    for (size_t i = 0; i < nMRoutes; ++i) {
         lex->routes.emplace_back(alloc);
     }
 
@@ -419,15 +419,24 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
             if (!changed) break;
         }
 
+        const ExactPosRat kOneRat = ExactPosRat::one(alloc);
         for (uint32_t t = 0; t < nM; ++t) {
             auto& dst = lex->routes[static_cast<size_t>(s) * nM + t];
             dst.exists = cur[t].exists;
             dst.exactRateProd = std::move(cur[t].rateProd);
             dst.exactRetentionProd = std::move(cur[t].retentionProd);
+            dst.rateProdLtOne = dst.exists && (ExactPosRat::cmp(dst.exactRateProd, kOneRat) < 0);
             dst.rateProd = dst.exactRateProd.toDouble();
             dst.retentionProd = dst.exactRetentionProd.toDouble();
             dst.hops = cur[t].hops;
             dst.edges = std::move(cur[t].edges);
+            // Cache the exact Rule 4 comparison here so edgeExitDist never
+            // allocates. The exact retention is below one iff any hop loses.
+            if (dst.exists && s != t) {
+                dst.contractive = dst.exactRetentionProd.cmpOne() < 0 ||
+                    ExactPosRat::cmp(ExactPosRat::mul(dst.exactRateProd, lex->invVal[s]),
+                                     lex->invVal[t]) < 0;
+            }
         }
     }
 

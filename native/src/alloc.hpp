@@ -17,6 +17,20 @@
 
 namespace ogmr::detail {
 
+inline size_t checkedMulSize(size_t a, size_t b) {
+    if (a != 0u && b > std::numeric_limits<size_t>::max() / a) {
+        throw std::bad_alloc();
+    }
+    return a * b;
+}
+
+inline size_t checkedAddSize(size_t a, size_t b) {
+    if (b > std::numeric_limits<size_t>::max() - a) {
+        throw std::bad_alloc();
+    }
+    return a + b;
+}
+
 /**
  * Value-copied custom aligned allocator wrapper enforcing every OgmrAllocator TCB contract:
  *  - alignment is always a non-zero power of 2 (>= alignof(void*))
@@ -38,6 +52,8 @@ struct AllocState {
     }
 
     static constexpr size_t normalizeAlign(size_t align) noexcept {
+        constexpr size_t kMaxPow2 = size_t{1} << (sizeof(size_t) * 8u - 1u);
+        if (align > kMaxPow2) return 0; // No representable alignment can satisfy this request.
         if (align < alignof(void*)) {
             align = alignof(void*);
         }
@@ -50,6 +66,7 @@ struct AllocState {
     void* allocate(size_t size, size_t align = alignof(std::max_align_t)) const noexcept {
         if (size == 0) size = 1;
         align = normalizeAlign(align);
+        if (!align) return nullptr;
         if (hasCustom) {
             return custom.allocate(custom.userdata, size, align);
         }
@@ -63,6 +80,7 @@ struct AllocState {
                      size_t align = alignof(std::max_align_t)) const noexcept {
         if (newSize == 0) newSize = 1;
         align = normalizeAlign(align);
+        if (!align) return nullptr;
         if (!ptr) {
             return allocate(newSize, align);
         }
@@ -81,6 +99,7 @@ struct AllocState {
         if (!ptr) return;
         if (size == 0) size = 1;
         align = normalizeAlign(align);
+        if (!align) return;
         if (hasCustom) {
             custom.deallocate(custom.userdata, ptr, size, align);
             return;
@@ -405,12 +424,9 @@ public:
 
     iterator insert(const_iterator pos, T&& val) {
         const size_t idx = data_ ? static_cast<size_t>(pos - data_) : 0u;
-        if (size_ == cap_) {
-            T tmp(std::move(val));
-            reserve(growCap(size_ + 1));
-            return insertMoveAt(idx, std::move(tmp));
-        }
-        return insertMoveAt(idx, std::move(val));
+        T tmp(std::move(val));
+        if (size_ == cap_) reserve(growCap(size_ + 1));
+        return insertMoveAt(idx, std::move(tmp));
     }
 
     iterator insert(const_iterator pos, const T& val) {
@@ -546,6 +562,14 @@ private:
     size_t size_ = 0;
     size_t cap_ = 0;
 };
+
+template<class T>
+void growReserve(CoreVec<T>& vec, size_t needed) {
+    const auto cap = vec.capacity();
+    if (needed <= cap) return;
+    const auto doubled = cap <= (SIZE_MAX / sizeof(T)) / 2 ? cap + cap : needed;
+    vec.reserve(std::max(needed, doubled));
+}
 
 /**
  * Zero-proxy UTF-8 string backed by CoreVec<char> (zero heap allocation on empty construction).
@@ -784,19 +808,14 @@ public:
         if (ptr_) ptr_->addRef();
     }
     IntrusivePtr& operator=(const IntrusivePtr& o) noexcept {
-        if (this != &o) {
-            if (o.ptr_) o.ptr_->addRef();
-            if (ptr_) ptr_->release();
-            ptr_ = o.ptr_;
-        }
+        IntrusivePtr tmp(o);
+        std::swap(ptr_, tmp.ptr_);
         return *this;
     }
     IntrusivePtr(IntrusivePtr&& o) noexcept : ptr_(std::exchange(o.ptr_, nullptr)) {}
     IntrusivePtr& operator=(IntrusivePtr&& o) noexcept {
-        if (this != &o) {
-            if (ptr_) ptr_->release();
-            ptr_ = std::exchange(o.ptr_, nullptr);
-        }
+        IntrusivePtr tmp(std::move(o));
+        std::swap(ptr_, tmp.ptr_);
         return *this;
     }
     ~IntrusivePtr() noexcept {
@@ -811,8 +830,8 @@ public:
     T* detach() noexcept { return std::exchange(ptr_, nullptr); }
     void reset(T* p = nullptr, bool addRef = false) noexcept {
         if (p && addRef) p->addRef();
-        if (ptr_) ptr_->release();
-        ptr_ = p;
+        T* old = std::exchange(ptr_, p);
+        if (old) old->release();
     }
 
 private:

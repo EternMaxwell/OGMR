@@ -7,16 +7,14 @@ import OGMR.Spec.Attr
 /-!
   # OGMR.Runtime.Engine.UniversalLaws — Example-Independent Universal Runtime Semantics
 
-  Proves every behavioral, edge-case, and regression property of OGMR's runtime engine
-  directly as **example-independent universal theorems** over arbitrary valid graphs,
-  lexicons, adapters, and states — ensuring that `Examples.lean` serves strictly as
-  illustrative walkthroughs and never as sole validation of any normative behavior:
+  Proves the following runtime properties under the hypotheses of each theorem.
+  Executable examples also check concrete scheduling and boundary interactions.
   1. `dt = 0` channel preservation (`vrCloseDrainedChannels`, finite `IN` zero supply);
   2. `StreamKey` continuous channel reuse (zero reopen) & `matchSlot`/`matchSpill` isolation;
   3. Dormant `B_eff = 0` `OUT` exclusion from Stage-2 wave & `vrWakeOutChannels` gating;
   4. Early depletion `dtActual = Q / B` & remaining close duration `dtClose = dt - Q / B`;
   5. `EXACT_SUBSTEP` parallel-edge coalescing (`coalesceHeadTokens`) & head-token split;
-  6. Stage-2 `stepOneIntBufList` exact slice & zeroed `availDt` law;
+  6. Stage-2 piecewise discharge, queue accounting and retirement of arrival metadata;
   7. Stage-3 keep-alive (including fuel-truncation keep-alive), dead-state flush, & trickle protection;
   8. Contractive-cycle `quantumEpsilon` cutoff vs acyclic DAG tiny-slice preservation;
   9. `normalizeMatches` pairwise-ratio invariance, `IN` supply clamping cap, & `LedgerMono`.
@@ -70,7 +68,7 @@ private def stepInChIter {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus :
   match cur.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
   | none => cur
   | some ch =>
-    let chHandle := mkCh cur.run.runId ch.channelId
+    let chHandle := mkCh cur.run.contextId cur.run.runId ch.channelId
     let (w1, supplied, loc1, isClosing) :=
       match ch.effB with
       | .infinite =>
@@ -222,9 +220,9 @@ theorem engine_dt_zero_preserves_channels {nM nC nCV : Nat}
           some c.channelId
         else none) = []) ∧
     -- (2) When `anyActiveSource = true`, `closeUnhandledStep` closes zero `OUT(NONE)` channels
-    (∀ (runId sourceTag : Nat) (truncated1 : Bool) (w : W) (acc : List (UnhandledChState nM Locus))
+    (∀ (ctxId runId sourceTag : Nat) (truncated1 : Bool) (w : W) (acc : List (UnhandledChState nM Locus))
        (u : UnhandledChState nM Locus),
-      closeUnhandledStep adp runId sourceTag true (decide (dt > 0)) truncated1 (w, acc) u =
+      closeUnhandledStep adp ctxId runId sourceTag true (decide (dt > 0)) truncated1 (w, acc) u =
         (w, acc ++ [u])) ∧
     -- (3) On ANY multi-channel Run whose open `IN` channels have finite bandwidth, `vrStepInChannels` at `dTau ≤ 0`
     --     emits 0 callbacks, 0 inflow, and preserves every channel open/closed state
@@ -247,7 +245,7 @@ theorem engine_dt_zero_preserves_channels {nM nC nCV : Nat}
         simp [hdecF]
       simp only [hcond, ↓reduceIte]
       exact ih
-  · intro runId sourceTag truncated1 w acc u
+  · intro ctxId runId sourceTag truncated1 w acc u
     unfold closeUnhandledStep
     simp [hdecF]
   · intro hfin
@@ -278,7 +276,7 @@ closed or mismatched-key channels are never hijacked; and distinct match-slot in
 produce strictly distinct `StreamKey.matchSlot` and `UnhandledKey.matchSpill` keys. -/
 @[ogmr_prop adapter_channel_handle 20 "Continuous StreamKey Channel Reuse and Match-Slot Isolation"]
 theorem engine_streamKey_reuse_and_matchSlot_isolation {nM nC nCV : Nat}
-    {W Locus : Type} (adp : Adapter nM nC W Locus) :
+    {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) :
     -- (1) Matching open continuous channel is reused with 0 `openCh` callbacks
     (∀ (w : W) (tr : List (CallbackEvent nM nC Locus)) (t : Token nM nCV Locus) (tickDt : Rat)
        (c : OutChState nM nC nCV Locus) (cs : List (OutChState nM nC nCV Locus)),
@@ -317,9 +315,17 @@ theorem engine_streamKey_reuse_and_matchSlot_isolation {nM nC nCV : Nat}
     rcases hpool with ⟨suf, hsuf_eq, hsuf_ok⟩
     let pLoc := resolvePoolLocus (traceAdapter adp) (w, tr) fb (some (c.locus, c.q)) (tokenWeightedLoci t 1)
     let c' : OutChState nM nC nCV Locus :=
-      { c with q := c.q + t.amount, refScale := fmax c.refScale t.refScale, locus := pLoc.2
+      { c with q := c.q + t.amount
+             , refScale := if c.q > 0 then fmax c.refScale t.refScale else t.refScale
+             , locus := pLoc.2
+             , openLocus := if c.q > 0 then c.openLocus else pLoc.2
              , fedThisTick := true, availDt := fmax c.availDt (clampNonneg (fmin t.remDt tickDt))
-             , zeroHops := max c.zeroHops t.zeroHops }
+             , activeSpan := if c.q > 0 then fmax c.activeSpan (fmin t.effSpan (clampNonneg (fmin t.remDt tickDt)))
+                             else fmin t.effSpan (clampNonneg (fmin t.remDt tickDt))
+             , arrivals := recordArrival t.locus t.amount (clampNonneg (fmin t.remDt tickDt))
+                 (fmin t.effSpan (clampNonneg (fmin t.remDt tickDt))) c.arrivals
+             , zeroHops := if c.q > 0 then max c.zeroHops t.zeroHops else t.zeroHops
+             , zeroRejected := refillRejections c.q t.amount c.zeroRejected t.zeroRejected }
     refine ⟨pLoc.1.1, pLoc.1.2, suf, c', rfl, hsuf_eq, hsuf_ok, rfl, rfl, rfl, hopen⟩
   · intro w t tickDt c cs hbad
     have hnot : ¬ (t.isContinuous = true ∧ (!c.closed) = true ∧ c.nodeId = t.targetNode ∧
@@ -340,7 +346,7 @@ theorem engine_streamKey_reuse_and_matchSlot_isolation {nM nC nCV : Nat}
 zero callbacks whenever no open `OUT` channel has `woken = true`. -/
 @[ogmr_prop lifecycle_cancel_wake 30 "Dormant Zero-Bandwidth OUT Exclusion from Stage-2 Wave"]
 theorem engine_dormant_zero_bw_out_and_wake {nM nC nCV : Nat}
-    (cg : CoreGraph nM nC nCV) {W Locus : Type} (adp : Adapter nM nC W Locus) :
+    (cg : CoreGraph nM nC nCV) {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) :
     -- (1) `effB = .finite 0` `OUT` channels never appear in `stage2Candidates`
     (∀ (r : RunState nM nC nCV Locus) (se : List Nat) (cid : Nat),
       (∀ c ∈ r.outChannels, c.channelId = cid → c.effB = .finite 0) →
@@ -392,38 +398,38 @@ theorem engine_dormant_zero_bw_out_and_wake {nM nC nCV : Nat}
       exact hgen vr.run.outChannels hno
     rw [hnil]; rfl
 
-/-! ## 4. Early Depletion Execution Law (`vrSettleOutChAt` settles at exact `Q / B` and passes `dt - Q / B`) -/
+/-! ## 4. Early depletion of impulses and continuous carry -/
 
 private theorem traceAdapter_vrCallOutStep_stepCh {nM nC : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (tr : List (CallbackEvent nM nC Locus))
-    (runId cid : Nat) (m0 : Fin nM) (cId : Fin nC) (params : List Rat)
+    (ctxId runId cid : Nat) (m0 : Fin nM) (cId : Fin nC) (params : List Rat)
     (dtActual dq budget : Rat) (loc : Locus) (srcTag : Nat)
     (hdq : dq > 0) :
     let stepInfo : ChannelStepInfo nM nC Locus :=
-      { channel := mkCh runId cid, direction := .out, measureId := m0
+      { channel := mkCh ctxId runId cid, direction := .out, measureId := m0
       , conceptId := some cId, params := params, dTau := dtActual
       , budget := .finite budget, locus := loc, sourceTag := srcTag }
-    let res := vrCallOutStep (traceAdapter adp) (w, tr) false runId cid m0 cId params dtActual dq budget loc srcTag
+    let res := vrCallOutStep (traceAdapter adp) (w, tr) false ctxId runId cid m0 cId params dtActual dq budget loc srcTag
     res.2 = (adp.stepChannel w stepInfo).2 ∧
     ∃ diagSuf, res.1.2 = tr ++ (.stepCh stepInfo :: diagSuf) := by
   dsimp only
   unfold vrCallOutStep
   simp only [hdq, decide_true, Bool.false_or, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   let stepInfo : ChannelStepInfo nM nC Locus :=
-    { channel := mkCh runId cid, direction := .out, measureId := m0
+    { channel := mkCh ctxId runId cid, direction := .out, measureId := m0
     , conceptId := some cId, params := params, dTau := dtActual
     , budget := .finite budget, locus := loc, sourceTag := srcTag }
   let w0 := (adp.stepChannel w stepInfo).1
   let rep := (adp.stepChannel w stepInfo).2
   let d1 : List (CallbackEvent nM nC Locus) :=
     if (decide (rep.amount < 0) || decide (rep.amount > budget)) = true then
-      [.diag { code := .consumedClamped, channel := some (mkCh runId cid)
+      [.diag { code := .consumedClamped, channel := some (mkCh ctxId runId cid)
              , reported := rep.amount, clamped := fclamp rep.amount 0 budget }]
     else []
   let d2 : List (CallbackEvent nM nC Locus) :=
     if (rep.matchList.any (fun r => decide (r.gain < 0)) ||
         decide (sumList (rep.matchList.map (fun r => clampNonneg r.gain)) > 1)) = true then
-      [.diag { code := .matchGainClamped, channel := some (mkCh runId cid)
+      [.diag { code := .matchGainClamped, channel := some (mkCh ctxId runId cid)
              , reported := sumList (rep.matchList.map (fun r => clampNonneg r.gain))
              , clamped := fclamp (sumList (rep.matchList.map (fun r => clampNonneg r.gain))) 0 1 }]
     else []
@@ -433,16 +439,16 @@ private theorem traceAdapter_vrCallOutStep_stepCh {nM nC : Nat} {W Locus : Type}
             (traceAdapter adp).onDiagnostic
               (if (decide (rep.amount < 0) || decide (rep.amount > budget)) = true then
                 (traceAdapter adp).onDiagnostic (w0, tr ++ [.stepCh stepInfo])
-                  { code := .consumedClamped, channel := some (mkCh runId cid)
+                  { code := .consumedClamped, channel := some (mkCh ctxId runId cid)
                   , reported := rep.amount, clamped := fclamp rep.amount 0 budget }
               else (w0, tr ++ [.stepCh stepInfo]))
-              { code := .matchGainClamped, channel := some (mkCh runId cid)
+              { code := .matchGainClamped, channel := some (mkCh ctxId runId cid)
               , reported := sumList (rep.matchList.map (fun r => clampNonneg r.gain))
               , clamped := fclamp (sumList (rep.matchList.map (fun r => clampNonneg r.gain))) 0 1 }
           else
             if (decide (rep.amount < 0) || decide (rep.amount > budget)) = true then
               (traceAdapter adp).onDiagnostic (w0, tr ++ [.stepCh stepInfo])
-                { code := .consumedClamped, channel := some (mkCh runId cid)
+                { code := .consumedClamped, channel := some (mkCh ctxId runId cid)
                 , reported := rep.amount, clamped := fclamp rep.amount 0 budget }
             else (w0, tr ++ [.stepCh stepInfo])).2 = tr ++ (.stepCh stepInfo :: (d1 ++ d2))
   by_cases h1 : (decide (rep.amount < 0) || decide (rep.amount > budget)) = true <;>
@@ -463,7 +469,7 @@ private theorem traceAdapter_routeMatchList_append {nM nC nCV : Nat} {W Locus : 
   | cons p rest ih =>
     rcases p with ⟨rep, mu⟩
     unfold routeMatchList
-    dsimp only
+    dsimp only [routeSupported, List.isEmpty_nil]
     rcases traceAdapter_routeAllocated_no_conceptStep adp w tr m0 rep.hitLocus ic (.matchSlot originChId sk slotIdx) rdt
       (allocateEdges matchEdges mu).1 bs [] zh rs with ⟨s1, hs1, _⟩
     let rt := routeAllocated (traceAdapter adp) (w, tr) m0 rep.hitLocus ic (.matchSlot originChId sk slotIdx) rdt
@@ -473,20 +479,20 @@ private theorem traceAdapter_routeMatchList_append {nM nC nCV : Nat} {W Locus : 
 
 private theorem traceAdapter_foldl_emitUnhandled_append {nM nC : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vVal : Nat) (mc : Bool) (sk : StreamKey)
-    (m0 : Fin nM) (rdt : Rat) (srcTag runId : Nat)
+    (m0 : Fin nM) (rdt : Rat) (srcTag ctxId runId : Nat)
     (items : List (Nat × Locus × Rat))
     (w : W) (tr : List (CallbackEvent nM nC Locus)) (nid : Nat) (chs : List (UnhandledChState nM Locus)) :
     ∃ suf, (items.foldl (fun (acc : (W × List (CallbackEvent nM nC Locus)) × Nat × List (UnhandledChState nM Locus)) ip =>
         let mpk : Option UnhandledKey := if mc then some (UnhandledKey.matchSpill vVal ip.1 sk) else none
-        emitUnhandled (traceAdapter adp) acc.1 acc.2.1 acc.2.2 m0 rdt ip.2.2 ip.2.1 mpk srcTag runId)
+        emitUnhandled (traceAdapter adp) acc.1 acc.2.1 acc.2.2 m0 rdt ip.2.2 ip.2.1 mpk srcTag ctxId runId)
         ((w, tr), nid, chs)).1.2 = tr ++ suf := by
   induction items generalizing w tr nid chs with
   | nil => exact ⟨[], by simp⟩
   | cons ip rest ih =>
     simp only [List.foldl_cons]
     let mpk : Option UnhandledKey := if mc then some (UnhandledKey.matchSpill vVal ip.1 sk) else none
-    rcases traceAdapter_emitUnhandled_no_conceptStep adp w tr nid chs m0 rdt ip.2.2 ip.2.1 mpk srcTag runId with ⟨s1, hs1, _⟩
-    let eu := emitUnhandled (traceAdapter adp) (w, tr) nid chs m0 rdt ip.2.2 ip.2.1 mpk srcTag runId
+    rcases traceAdapter_emitUnhandled_no_conceptStep adp w tr nid chs m0 rdt ip.2.2 ip.2.1 mpk srcTag ctxId runId with ⟨s1, hs1, _⟩
+    let eu := emitUnhandled (traceAdapter adp) (w, tr) nid chs m0 rdt ip.2.2 ip.2.1 mpk srcTag ctxId runId
     rcases ih eu.1.1 eu.1.2 eu.2.1 eu.2.2 with ⟨s2, hs2⟩
     exact ⟨s1 ++ s2, by rw [hs2, hs1, List.append_assoc]⟩
 
@@ -518,9 +524,10 @@ private theorem mem_allocateEdges_edge {nCV : Nat} (es : List (CoreEdge nCV)) (a
 private theorem routeAllocated_tokens_provenance {nM nC nCV : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (m0 : Fin nM) (loc : Locus) (ic : Bool)
     (sk : StreamKey) (rdt : Rat) (al : List (CoreEdge nCV × Rat))
-    (bs : List (IntBuf nM nCV Locus)) (ts : List (Token nM nCV Locus)) (zh : Nat) (rs : Rat) :
-    ∃ added, (routeAllocated adp w m0 loc ic sk rdt al bs ts zh rs).2.2 = added ++ ts ∧
-      ∀ t ∈ added, t.remDt = rdt ∧ t.streamKey = sk ∧ ∃ p ∈ al, t.targetNode = p.1.toNode := by
+    (bs : List (IntBuf nM nCV Locus)) (ts : List (Token nM nCV Locus)) (zh : Nat) (rs : Rat)
+    (zr : List (ZeroVisit nCV Locus) := []) (spanDt : Option Rat := none) (credit : Bool := true) :
+    ∃ added, (routeAllocated adp w m0 loc ic sk rdt al bs ts zh rs zr spanDt credit).2.2 = added ++ ts ∧
+      ∀ t ∈ added, t.remDt = rdt ∧ t.spanDt = spanDt.getD (continuousSpan ic rdt) ∧ t.streamKey = sk ∧ ∃ p ∈ al, t.targetNode = p.1.toNode := by
   induction al generalizing w bs ts with
   | nil => exact ⟨[], rfl, fun _ h => by cases h⟩
   | cons p rest ih =>
@@ -530,36 +537,37 @@ private theorem routeAllocated_tokens_provenance {nM nC nCV : Nat} {W Locus : Ty
     · simp only [hsh, ↓reduceIte]
       rcases ih w bs ts with ⟨added, hEq, hProp⟩
       exact ⟨added, hEq, fun t ht => by
-        rcases hProp t ht with ⟨hr, hsk, q, hq, htgt⟩
-        exact ⟨hr, hsk, q, List.Mem.tail _ hq, htgt⟩⟩
+        rcases hProp t ht with ⟨hr, hspan, hsk, q, hq, htgt⟩
+        exact ⟨hr, hspan, hsk, q, List.Mem.tail _ hq, htgt⟩⟩
     · simp only [hsh, ↓reduceIte]
       cases e.bandwidth with
       | infinite =>
         let tok : Token nM nCV Locus :=
           { targetNode := e.toNode, measureId := m0, amount := sh, refScale := rs
-          , locus := loc, isContinuous := ic, streamKey := sk, remDt := rdt, zeroHops := zh }
+          , locus := loc, isContinuous := ic, streamKey := sk, remDt := rdt, spanDt := spanDt.getD (continuousSpan ic rdt)
+          , zeroHops := zh, zeroRejected := zr, cleanCredit := credit && zr.isEmpty }
         rcases ih w bs (tok :: ts) with ⟨added, hEq, hProp⟩
         refine ⟨added ++ [tok], by rw [hEq, List.append_assoc]; rfl, fun t ht => ?_⟩
         rw [List.mem_append, List.mem_singleton] at ht
         cases ht with
         | inl hm =>
-          rcases hProp t hm with ⟨hr, hsk, q, hq, htgt⟩
-          exact ⟨hr, hsk, q, List.Mem.tail _ hq, htgt⟩
+          rcases hProp t hm with ⟨hr, hspan, hsk, q, hq, htgt⟩
+          exact ⟨hr, hspan, hsk, q, List.Mem.tail _ hq, htgt⟩
         | inr htok =>
           subst htok
-          exact ⟨rfl, rfl, (e, sh), List.Mem.head _, rfl⟩
+          exact ⟨rfl, rfl, rfl, (e, sh), List.Mem.head _, rfl⟩
       | finite b =>
-        cases addToIntBuf adp w e.edgeId m0 sh loc rdt bs with
+        cases addToIntBuf adp w e.edgeId m0 sh loc rdt (arrivalSpan ic rdt spanDt) bs with
         | none =>
           rcases ih w _ ts with ⟨added, hEq, hProp⟩
           exact ⟨added, hEq, fun t ht => by
-            rcases hProp t ht with ⟨hr, hsk, q, hq, htgt⟩
-            exact ⟨hr, hsk, q, List.Mem.tail _ hq, htgt⟩⟩
+            rcases hProp t ht with ⟨hr, hspan, hsk, q, hq, htgt⟩
+            exact ⟨hr, hspan, hsk, q, List.Mem.tail _ hq, htgt⟩⟩
         | some q =>
           rcases ih q.1 q.2 ts with ⟨added, hEq, hProp⟩
           exact ⟨added, hEq, fun t ht => by
-            rcases hProp t ht with ⟨hr, hsk, r, hr', htgt⟩
-            exact ⟨hr, hsk, r, List.Mem.tail _ hr', htgt⟩⟩
+            rcases hProp t ht with ⟨hr, hspan, hsk, r, hr', htgt⟩
+            exact ⟨hr, hspan, hsk, r, List.Mem.tail _ hr', htgt⟩⟩
 
 private theorem routeMatchList_tokens_provenance {nM nC nCV : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (originChId : Nat) (m0 : Fin nM) (ic : Bool)
@@ -574,7 +582,7 @@ private theorem routeMatchList_tokens_provenance {nM nC nCV : Nat} {W Locus : Ty
   | nil => exact ⟨[], rfl, fun _ h => by cases h⟩
   | cons p rest ih =>
     rcases p with ⟨rep, mu⟩
-    unfold routeMatchList; dsimp only
+    unfold routeMatchList; dsimp only [routeSupported, List.isEmpty_nil]
     rcases routeAllocated_tokens_provenance adp w m0 rep.hitLocus ic (.matchSlot originChId sk slotIdx) rdt
       (allocateEdges matchEdges mu).1 bs [] zh rs with ⟨a1, hEq1, hProp1⟩
     let rt := routeAllocated adp w m0 rep.hitLocus ic (.matchSlot originChId sk slotIdx) rdt
@@ -587,7 +595,7 @@ private theorem routeMatchList_tokens_provenance {nM nC nCV : Nat} {W Locus : Ty
     · rw [List.mem_append] at ht
       cases ht with
       | inl hm1 =>
-        rcases hProp1 t hm1 with ⟨hr, hsk, q, hq, htgt⟩
+        rcases hProp1 t hm1 with ⟨hr, _, hsk, q, hq, htgt⟩
         exact ⟨hr, ⟨slotIdx, hsk⟩, q.1, mem_allocateEdges_edge matchEdges mu hq, htgt⟩
       | inr hm2 => exact hProp2 t hm2
 
@@ -599,9 +607,8 @@ private theorem pred_letIn_both {W R α : Type} (P : W × R → Prop) (x : α) (
     (h : ∀ a, a = x → P (f a)) : P (letIn x f) :=
   h x rfl
 
-/-- Execution-level early-depletion law directly on `vrSettleOutChAt`: whenever an open finite-bandwidth
-`OUT(concept)` channel ($b > 0$) depletes mid-tick ($0 < Q < b \cdot \Delta\tau$) with early-close
-eligibility (`streamKey = none ∨ ¬fedThisTick` and closure condition satisfied), `vrSettleOutChAt`
+/-- An impulse opens a finite-bandwidth `OUT(concept)` channel with `streamKey = none`.
+When $b > 0$ and $0 < Q < b \cdot \Delta\tau$, `vrSettleOutChAt`
 (1) computes exact active duration $\Delta\tau_{\text{actual}} = Q / b \in (0, \Delta\tau)$, exact
 slice $\Delta q = Q$ ($q_{\text{after}} = 0$), and exact strictly positive remaining window
 $\Delta\tau_{\text{close}} = \Delta\tau - Q / b > 0$;
@@ -609,12 +616,12 @@ $\Delta\tau_{\text{close}} = \Delta\tau - Q / b > 0$;
 `closeChannel` (`BY_WORLD` if `shouldClose`, else `DEPLETED`);
 (3) updates the settled channel in `outChannels` to `q = 0`, `locus = finalLoc`, `closed = true`, `steppedThisTick = true`, `woken = false`; and
 (4) decomposes `res.run.pendingTokens` positionally as `restToks ++ matchToks ++ flowToks ++ vr.run.pendingTokens`,
-where every `FLOW` token targets a `.flow` exit with `remDt = dtActual` and `streamKey = ch.flowStreamKey`,
+where every `FLOW` token targets a `.flow` exit with `remDt = dt`, `spanDt = dtActual` and `streamKey = ch.flowStreamKey`,
 every `MATCH` token targets a `.match_` exit with `remDt = dtClose` and `StreamKey.matchSlot ch.channelId ch.flowStreamKey k`, and
 every `REST` token targets a `.rest` exit with `remDt = dtClose` and `streamKey = ch.flowStreamKey`. -/
 @[ogmr_prop lifecycle_pipeline 60 "Early Depletion Exact Duration (Q / B) and Remaining Close Window"]
 theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
-    {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus)
     (vr : VerifiedRun cg (W × List (CallbackEvent nM nC Locus)) Locus)
     (targetChId : Nat) (pre : List (OutChState nM nC nCV Locus))
@@ -623,22 +630,20 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
     (hsp : splitActiveOutCh targetChId vr.run.outChannels = some (pre, ch, suf))
     (hb_eq : ch.effB = .finite b) (hb : (0 : Rat) < b)
     (hQpos : (0 : Rat) < ch.q) (hlt : ch.q < b * clampNonneg dTau)
-    (hcanEarly : (ch.streamKey.isNone || !ch.fedThisTick) = true)
-    (hcanClose : (forceCloseIfEmpty || ch.streamKey.isNone ||
-      (!ch.fedThisTick && !(!vr.run.pendingTokens.isEmpty || hasReadyLifNode cg vr.run))) = true) :
+    (himpulse : ch.streamKey = none) :
     let dt := clampNonneg dTau
     let dtActual := ch.q / b
     let dq := sliceQty ch.q dtActual (.finite b)
     let dtClose := clampNonneg (dt - dtActual)
     let W_flow : Rat := fclamp (cleanWeightSum (coreExitEdges cg ch.nodeId .flow)) 0 1
     let stepInfo : ChannelStepInfo nM nC Locus :=
-      { channel := mkCh vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
+      { channel := mkCh vr.run.contextId vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
       , conceptId := some ch.conceptId, params := ch.params, dTau := dtActual
       , budget := .finite ((1 - W_flow) * ch.q), locus := ch.locus, sourceTag := vr.run.sourceTag }
     let stepRep := (adp.stepChannel vr.world.1 stepInfo).2
     let finalLoc := stepRep.newLocus.getD ch.locus
     let closeInfo : ChannelCloseInfo nM nC Locus :=
-      { channel := mkCh vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
+      { channel := mkCh vr.run.contextId vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
       , conceptId := some ch.conceptId
       , reason := if stepRep.shouldClose then .byWorld else .depleted
       , params := ch.params, locus := finalLoc, sourceTag := vr.run.sourceTag }
@@ -652,10 +657,10 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
     (∃ sufTr, res.world.2 = vr.world.2 ++ sufTr ∧
               CallbackEvent.stepCh stepInfo ∈ sufTr ∧
               CallbackEvent.closeCh closeInfo ∈ sufTr) ∧
-    res.run.outChannels = pre ++ ({ ch with q := 0, locus := finalLoc, closed := true, steppedThisTick := true, woken := false } :: suf) ∧
+    res.run.outChannels = pre ++ ({ ch with q := 0, locus := finalLoc, closed := true, steppedThisTick := true, woken := false, zeroRejected := [], arrivals := [] } :: suf) ∧
     (∃ restToks matchToks flowToks,
       res.run.pendingTokens = restToks ++ matchToks ++ flowToks ++ vr.run.pendingTokens ∧
-      (∀ t ∈ flowToks, t.remDt = dtActual ∧ t.streamKey = ch.flowStreamKey ∧
+      (∀ t ∈ flowToks, t.remDt = dt ∧ t.spanDt = dtActual ∧ t.streamKey = ch.flowStreamKey ∧
         ∃ e ∈ coreExitEdges cg ch.nodeId .flow, t.targetNode = e.toNode) ∧
       (∀ t ∈ matchToks, t.remDt = dtClose ∧
         (∃ k, t.streamKey = StreamKey.matchSlot ch.channelId ch.flowStreamKey k) ∧
@@ -699,10 +704,12 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
     unfold clampBandwidth
     change Bandwidth.finite (clampNonneg b) = Bandwidth.finite b
     rw [clampNonneg_of_nonneg (Rat.le_of_lt hb)]
+  have hsupport : outSupport ch (clampNonneg dTau) (.finite b) = [] := by
+    simp [outSupport, himpulse]
+  have hcanEarly : (ch.streamKey.isNone || !ch.fedThisTick) = true := by simp [himpulse]
   have hcanCloseDt : (forceCloseIfEmpty || ch.streamKey.isNone ||
       (!ch.fedThisTick && decide (clampNonneg dTau > 0) && !(!vr.run.pendingTokens.isEmpty || hasReadyLifNode cg vr.run))) = true := by
-    have hdtT : decide (clampNonneg dTau > 0) = true := decide_eq_true hdt_pos
-    simpa [hdtT] using hcanClose
+    simp [himpulse]
   have hneInf : ch.effB ≠ .infinite := by rw [hb_eq]; intro h; cases h
   have hUnfold :
       (vrSettleOutChAt (traceAdapter adp) vr targetChId dTau forceCloseIfEmpty false).world =
@@ -718,13 +725,13 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
       exact ⟨rfl, rfl⟩
   let W_flow : Rat := fclamp (cleanWeightSum (coreExitEdges cg ch.nodeId .flow)) 0 1
   let stepInfo : ChannelStepInfo nM nC Locus :=
-    { channel := mkCh vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
+    { channel := mkCh vr.run.contextId vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
     , conceptId := some ch.conceptId, params := ch.params, dTau := ch.q / b
     , budget := .finite ((1 - W_flow) * ch.q), locus := ch.locus, sourceTag := vr.run.sourceTag }
   let stepRep := (adp.stepChannel vr.world.1 stepInfo).2
   let finalLoc := stepRep.newLocus.getD ch.locus
   let closeInfo : ChannelCloseInfo nM nC Locus :=
-    { channel := mkCh vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
+    { channel := mkCh vr.run.contextId vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
     , conceptId := some ch.conceptId
     , reason := if stepRep.shouldClose then .byWorld else .depleted
     , params := ch.params, locus := finalLoc, sourceTag := vr.run.sourceTag }
@@ -732,10 +739,10 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
       (∃ sufTr, wr.1.2 = vr.world.2 ++ sufTr ∧
                 CallbackEvent.stepCh stepInfo ∈ sufTr ∧
                 CallbackEvent.closeCh closeInfo ∈ sufTr) ∧
-      wr.2.outChannels = pre ++ ({ ch with q := 0, locus := finalLoc, closed := true, steppedThisTick := true, woken := false } :: suf) ∧
+      wr.2.outChannels = pre ++ ({ ch with q := 0, locus := finalLoc, closed := true, steppedThisTick := true, woken := false, zeroRejected := [], arrivals := [] } :: suf) ∧
       (∃ restToks matchToks flowToks,
         wr.2.pendingTokens = restToks ++ matchToks ++ flowToks ++ vr.run.pendingTokens ∧
-        (∀ t ∈ flowToks, t.remDt = ch.q / b ∧ t.streamKey = ch.flowStreamKey ∧
+        (∀ t ∈ flowToks, t.remDt = clampNonneg dTau ∧ t.spanDt = ch.q / b ∧ t.streamKey = ch.flowStreamKey ∧
           ∃ e ∈ coreExitEdges cg ch.nodeId .flow, t.targetNode = e.toNode) ∧
         (∀ t ∈ matchToks, t.remDt = clampNonneg (clampNonneg dTau - ch.q / b) ∧
           (∃ k, t.streamKey = StreamKey.matchSlot ch.channelId ch.flowStreamKey k) ∧
@@ -752,26 +759,26 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
     apply pred_letIn_both P; intro eu2 heu2
     apply pred_letIn_both P; intro eu3 heu3
     dsimp only [P]
-    simp only [Bool.false_eq_true, ↓reduceIte, hb_eq, hcb, hb, decide_true, Bool.true_and, hcanEarly, hlt,
+    simp only [hsupport, lastEndRem, List.getLast?_nil, activeDuration, serviceDuration, List.isEmpty_nil, routeSupported, outDuration, hdtAct_pos, Bool.not_true, Bool.false_and, ite_self, Bool.false_eq_true, ↓reduceIte, hb_eq, hcb, hb, decide_true, Bool.true_and, hcanEarly, hlt,
                hdq, hqself, Bool.not_false, hcanCloseDt, Bool.and_true, Bool.or_true] at houtCall hrt1 hrm2 hrt3 ⊢
-    have hcall := traceAdapter_vrCallOutStep_stepCh adp vr.world.1 vr.world.2 vr.run.runId ch.channelId
+    have hcall := traceAdapter_vrCallOutStep_stepCh adp vr.world.1 vr.world.2 vr.run.contextId vr.run.runId ch.channelId
       ch.measureId ch.conceptId ch.params (ch.q / b) ch.q ((1 - W_flow) * ch.q) ch.locus vr.run.sourceTag hQpos
     rw [← houtCall] at hcall
     rcases hcall with ⟨hrep_eq, diagSuf, htr1⟩
     refine ⟨?_, ?_, ?_⟩
     · -- Trace contains both exact stepCh and closeCh
-      rcases traceAdapter_routeAllocated_no_conceptStep adp outCall.1.1 outCall.1.2 _ _ _ _ _ _ _ _ _ _ with ⟨sRt1, hsRt1, _⟩
+      rcases traceAdapter_routeAllocated_no_conceptStep adp outCall.1.1 outCall.1.2 _ _ _ _ _ _ _ _ _ _ _ _ _ with ⟨sRt1, hsRt1, _⟩
       rw [← hrt1] at hsRt1
       rcases traceAdapter_routeMatchList_append adp rt1.1.1 rt1.1.2 _ _ _ _ _ _ _ _ _ _ _ _ with ⟨sRm2, hsRm2⟩
       rw [← hrm2] at hsRm2
-      rcases traceAdapter_routeAllocated_no_conceptStep adp rm2.1.1 rm2.1.2 _ _ _ _ _ _ _ _ _ _ with ⟨sRt3, hsRt3, _⟩
+      rcases traceAdapter_routeAllocated_no_conceptStep adp rm2.1.1 rm2.1.2 _ _ _ _ _ _ _ _ _ _ _ _ _ with ⟨sRt3, hsRt3, _⟩
       rw [← hrt3] at hsRt3
-      rcases traceAdapter_foldl_emitUnhandled_append adp _ _ _ _ _ _ _ _ rt3.1.1 rt3.1.2 _ _ with ⟨sEu2, hsEu2⟩
+      rcases traceAdapter_foldl_emitUnhandled_append adp _ _ _ _ _ _ _ _ _ rt3.1.1 rt3.1.2 _ _ with ⟨sEu2, hsEu2⟩
       rw [← heu2] at hsEu2
-      rcases traceAdapter_emitUnhandled_no_conceptStep adp eu2.1.1 eu2.1.2 _ _ _ _ _ _ _ _ _ with ⟨sEu3, hsEu3, _⟩
+      rcases traceAdapter_emitUnhandled_no_conceptStep adp eu2.1.1 eu2.1.2 _ _ _ _ _ _ _ _ _ _ with ⟨sEu3, hsEu3, _⟩
       rw [← heu3] at hsEu3
       refine ⟨(.stepCh stepInfo :: diagSuf) ++ sRt1 ++ sRm2 ++ sRt3 ++ sEu2 ++ sEu3 ++ [.closeCh closeInfo], ?_, ?_, ?_⟩
-      · change eu3.1.2 ++ [.closeCh { channel := mkCh vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
+      · change eu3.1.2 ++ [.closeCh { channel := mkCh vr.run.contextId vr.run.runId ch.channelId, direction := .out, measureId := ch.measureId
                                     , conceptId := some ch.conceptId
                                     , reason := if outCall.2.shouldClose then .byWorld else .depleted
                                     , params := ch.params, locus := outCall.2.newLocus.getD ch.locus
@@ -785,9 +792,9 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
       simp [hneInf', hrep_eq, finalLoc, stepRep, stepInfo, channelStep]; rfl
     · -- Positional and per-exit provenance-preserving downstream token handoff
       rcases routeAllocated_tokens_provenance (traceAdapter adp) outCall.1 ch.measureId
-        (outCall.2.newLocus.getD ch.locus) _ ch.flowStreamKey (ch.q / b)
+        (outCall.2.newLocus.getD ch.locus) _ ch.flowStreamKey (clampNonneg dTau)
         (allocateFlow (coreExitEdges cg ch.nodeId .flow) ch.q) vr.run.intBufs vr.run.pendingTokens
-        (ch.zeroHops + 1) _ with ⟨flowToks, hFlowEq, hFlowProp⟩
+        _ _ _ (some (continuousSpan true (ch.q / b))) _ with ⟨flowToks, hFlowEq, hFlowProp⟩
       rw [← hrt1] at hFlowEq
       rcases routeMatchList_tokens_provenance (traceAdapter adp) rt1.1 ch.channelId ch.measureId
         _ ch.flowStreamKey (clampNonneg (clampNonneg dTau - ch.q / b))
@@ -795,43 +802,115 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
       rw [← hrm2] at hMatchEq
       rcases routeAllocated_tokens_provenance (traceAdapter adp) rm2.1 ch.measureId
         (outCall.2.newLocus.getD ch.locus) _ ch.flowStreamKey (clampNonneg (clampNonneg dTau - ch.q / b))
-        (allocateEdges (coreExitEdges cg ch.nodeId .rest) _).1 rm2.2.1 rm2.2.2.1 _ _ with ⟨restToks, hRestEq, hRestProp⟩
+        (allocateEdges (coreExitEdges cg ch.nodeId .rest) _).1 rm2.2.1 rm2.2.2.1 _ _ _ _ _ with ⟨restToks, hRestEq, hRestProp⟩
       rw [← hrt3] at hRestEq
       refine ⟨restToks, matchToks, flowToks, ?_, ?_, hMatchProp, ?_⟩
       · change rt3.2.2 = restToks ++ matchToks ++ flowToks ++ vr.run.pendingTokens
         rw [hRestEq, hMatchEq, hFlowEq, List.append_assoc, List.append_assoc]
       · intro t ht
-        rcases hFlowProp t ht with ⟨hr, hsk, q, hq, htgt⟩
-        exact ⟨hr, hsk, q.1, mem_allocateFlow_edge _ _ hq, htgt⟩
+        rcases hFlowProp t ht with ⟨hr, hspan, hsk, q, hq, htgt⟩
+        exact ⟨hr, hspan, hsk, q.1, mem_allocateFlow_edge _ _ hq, htgt⟩
       · intro t ht
-        rcases hRestProp t ht with ⟨hr, hsk, q, hq, htgt⟩
+        rcases hRestProp t ht with ⟨hr, _, hsk, q, hq, htgt⟩
         exact ⟨hr, hsk, q.1, mem_allocateEdges_edge _ _ hq, htgt⟩
   exact ⟨hdtAct_pos, hdtAct_lt, hdq, hqafter0, hdtClose, by rw [hdtClose]; exact hdiff_pos,
          by rw [hUnfold.1]; exact hexec.1,
          by rw [hUnfold.2]; exact hexec.2.1,
          by rw [hUnfold.2]; exact hexec.2.2⟩
 
+private theorem carryTimes (dt : Rat) :
+    (kernelSort [dt, dt] (fun a b => decide (b ≤ a))).eraseReps = [dt] := by
+  have hs : kernelSort [dt, dt] (fun a b => decide (b ≤ a)) = [dt, dt] := by
+    generalize (fun (a b : Rat) => decide (b ≤ a)) = cmp
+    cbv
+    split <;> rfl
+  rw [hs]
+  simp [List.eraseReps, List.eraseRepsBy, List.eraseRepsBy.loop]
+
+/-- For a stream with no new arrivals and $0 < Q < b \cdot dt$, the finite relay
+serves the whole balance in one interval $[0, Q/b]$. Its normalized amount is one.
+The active duration and the service time both equal $Q/b$. The remaining time
+$dt - Q/b$ marks the end of service. FLOW, MATCH and REST use the same interval
+when the stream drains completely. -/
+@[ogmr_prop lifecycle_pipeline 65 "Early Depletion of Continuous OUT Carry"]
+theorem engine_out_stream_carry_early_depletion {nM nC nCV : Nat} {L : Type}
+    (ch : OutChState nM nC nCV L) (sk : StreamKey) (b dt : Rat)
+    (hstream : ch.streamKey = some sk) (harr : ch.arrivals = [])
+    (hb : 0 < b) (hq : 0 < ch.q) (hlt : ch.q < b * dt) :
+    let pieces := outSupport ch dt (.finite b)
+    let active := activeDuration pieces dt
+    let service := serviceDuration pieces (.finite b) ch.q active
+    pieces = [⟨dt, ch.q / b, 1⟩] ∧ active = ch.q / b ∧ service = ch.q / b ∧
+      sliceQty ch.q service (.finite b) = ch.q ∧ lastEndRem pieces dt = dt - ch.q / b := by
+  have hspan := rat_div_pos hq hb
+  have hend : ch.q / b < dt := (Rat.div_lt_iff hb).mpr (by rw [Rat.mul_comm]; exact hlt)
+  have hdt : 0 < dt := Rat.lt_iff_le_and_ne.mpr
+    ⟨Rat.le_trans (Rat.le_of_lt hspan) (Rat.le_of_lt hend), fun h => by
+      rw [← h] at hend; exact Rat.not_lt.mpr (Rat.le_of_lt hspan) hend⟩
+  have hrate := rat_div_pos hb hq
+  have hcap : 1 < (b / ch.q) * dt := by
+    rw [Rat.div_def, Rat.mul_assoc, Rat.mul_comm ch.q⁻¹ dt, ← Rat.mul_assoc, ← Rat.div_def, Rat.lt_div_iff hq, Rat.one_mul]
+    exact hlt
+  have hdq : sliceQty ch.q dt (.finite b) = ch.q :=
+    fmin_eq_left (α := Rat) (Rat.le_of_lt hlt)
+  have hunit : ch.q / ch.q = 1 := by rw [Rat.div_def, Rat.mul_inv_cancel _ (Rat.ne_of_gt hq)]
+  have htime : 1 / (b / ch.q) = ch.q / b := by
+    rw [Rat.div_def, Rat.one_mul, Rat.div_def, Rat.inv_mul_rev, Rat.inv_inv, ← Rat.div_def]
+  have h1 : (0 : Rat) < 1 := by decide +kernel
+  have hc1 := clampNonneg_of_nonneg (Rat.le_of_lt h1)
+  have hz (x : Rat) : x - 0 = x := by rw [Rat.sub_eq_add_neg, Rat.neg_zero, Rat.add_zero]
+  have hs : outSupport ch dt (.finite b) = [⟨dt, ch.q / b, 1⟩] := by
+    simp only [outSupport, hstream, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
+      outPipeSchedule, hdq, hunit, hc1, pipeSchedule, harr, List.map_nil, pipeVolume, hz,
+      List.filter_cons, h1, List.filter_nil, decide_true, List.flatMap_cons, List.flatMap_nil,
+      List.append_nil, clampNonneg_of_nonneg (Rat.le_of_lt hdt), hdt, carryTimes, hq,
+      clampNonneg_of_nonneg (Rat.le_of_lt hrate)]
+    have hmin : fmin 1 (b / ch.q * dt) = (1 : Rat) :=
+      fmin_eq_left (α := Rat) (Rat.le_of_lt hcap)
+    have hstop : fmin dt (ch.q / b) = ch.q / b := fmin_eq_right (α := Rat) (Rat.le_of_lt hend)
+    have hclamp : fclamp (1 : Rat) 0 1 = 1 :=
+      fclamp_eq_self (α := Rat) (Rat.le_of_lt h1) Rat.le_refl
+    simp only [List.nil_append, pipeWalk, hz, List.foldl_cons, List.foldl_nil,
+      and_self, ↓reduceIte, Rat.zero_add, Rat.add_zero, Rat.lt_irrefl, false_and,
+      hmin, Rat.not_le.mpr h1, hcap, hrate, htime, hstop,
+      List.append_nil, joinPipePieces, List.foldr_cons, List.foldr_nil,
+      boundPipe, hclamp, Rat.ne_of_gt h1]
+  have hrem : 0 ≤ dt - ch.q / b := r_sub_nonneg (Rat.le_of_lt hend)
+  have hd : sliceQty ch.q (ch.q / b) (.finite b) = ch.q := by
+    change fmin ch.q (b * (ch.q / b)) = ch.q
+    rw [Rat.mul_comm, Rat.div_mul_cancel (Rat.ne_of_gt hb)]
+    exact fmin_eq_left (α := Rat) Rat.le_refl
+  dsimp only
+  rw [hs]
+  have hsum : sumList [ch.q / b] = ch.q / b := Rat.add_zero _
+  simp [activeDuration, serviceDuration, pipeVolume, hsum, lastEndRem, Rat.add_zero,
+    Rat.mul_one, clampNonneg_of_nonneg (Rat.le_of_lt hspan),
+    clampNonneg_of_nonneg hrem, hd]
+
 /-! ## 5. `EXACT_SUBSTEP` Parallel-Edge Coalescing & Head-Token Split Exactness -/
 
 /-- Splitting a head token $t$ at any $0 \le \text{amt}_1 \le t.\text{amount}$ assigns exact
-`amount = amt1` and `remDt = tau0` to the first piece, omits any zero residual when $\text{amt}_1 = t.\text{amount}$,
-and otherwise preserves exact sum `t1.amount + t2.amount = t.amount` with `t2.remDt = remDt2`. -/
+`amount = amt1` and `remDt = tau0` to the first piece. Its continuous span is `tau0`.
+The split omits any zero residual when $\text{amt}_1 = t.\text{amount}$,
+and otherwise preserves exact sum `t1.amount + t2.amount = t.amount` with `t2.remDt = remDt2`.
+A continuous suffix retains only the unconsumed active duration. Impulses have zero span. -/
 @[ogmr_prop lifecycle_pipeline 40 "Exact Substep Head-Token Splitting"]
 theorem engine_splitHeadToken_exact {nM nCV : Nat} {Locus : Type}
     (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus))
     (amt1 tau0 remDt2 : Rat) (h0 : (0 : Rat) ≤ amt1) (hle : amt1 ≤ t.amount) :
     let t1 := splitHeadTokenFirst t amt1 tau0
     let tail := splitHeadTokenTail t ts amt1 remDt2
-    t1.amount = amt1 ∧ t1.remDt = tau0 ∧
+    t1.amount = amt1 ∧ t1.remDt = tau0 ∧ t1.spanDt = (if t.isContinuous then tau0 else 0) ∧
     (amt1 = t.amount → tail = ts) ∧
     (amt1 < t.amount →
-      ∃ t2, tail = t2 :: ts ∧ t2.amount = t.amount - amt1 ∧ t2.remDt = remDt2 ∧ t1.amount + t2.amount = t.amount) := by
+      ∃ t2, tail = t2 :: ts ∧ t2.amount = t.amount - amt1 ∧ t2.remDt = remDt2 ∧
+        t2.spanDt = t.tailSpan remDt2 ∧ t1.amount + t2.amount = t.amount) := by
   have hcl : fclamp amt1 0 t.amount = amt1 := by
     unfold fclamp
     rw [fmax_eq_right (α := Rat) h0, fmin_eq_right (α := Rat) hle]
   dsimp only [splitHeadTokenFirst, splitHeadTokenTail]
   rw [hcl]
-  refine ⟨rfl, rfl, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, ?_, ?_⟩
   · intro heq; subst heq
     have hz : t.amount - t.amount = 0 := by rw [Rat.sub_eq_add_neg, Rat.add_neg_cancel]
     simp [hz]
@@ -842,14 +921,14 @@ theorem engine_splitHeadToken_exact {nM nCV : Nat} {Locus : Type}
       exact h1
     have hnz : t.amount - amt1 ≠ 0 := Rat.ne_of_gt hpos
     simp only [hnz, ↓reduceIte]
-    refine ⟨_, rfl, rfl, rfl, ?_⟩
+    refine ⟨_, rfl, rfl, rfl, rfl, ?_⟩
     rw [Rat.add_comm amt1, r_sub_add_cancel]
 
 /-- Coalescing compatible parallel-edge head tokens preserves `targetNode`, `measureId`, and
-`isContinuous`, sums all matched amounts into the head token, and takes the maximum `remDt` across
-the head and all matched tokens. -/
+`isContinuous`, sums all matched amounts into the head token, and takes the maxima of `remDt` and `spanDt`
+across the head and all matched tokens. Continuous LIF inputs must share both endpoints and agree on whether their histories are empty. -/
 @[ogmr_prop lifecycle_pipeline 50 "Parallel-Edge Token Coalescing Exactness"]
-theorem engine_coalesceHeadTokens_exact {nM nC nCV : Nat} {Locus : Type}
+theorem engine_coalesceHeadTokens_exact {nM nC nCV : Nat} {Locus : Type} [DecidableEq Locus]
     (cg : CoreGraph nM nC nCV) (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) :
     let res := coalesceHeadTokens cg t ts
     let matched := (splitCoalesce (canCoalesceToken cg t) ts).1
@@ -857,33 +936,103 @@ theorem engine_coalesceHeadTokens_exact {nM nC nCV : Nat} {Locus : Type}
     res.1.measureId = t.measureId ∧
     res.1.isContinuous = t.isContinuous ∧
     res.1.amount = t.amount + matched.foldl (fun acc x => acc + x.amount) 0 ∧
-    res.1.remDt = matched.foldl (fun a x => fmax a x.remDt) t.remDt := by
+    res.1.remDt = matched.foldl (fun a x => fmax a x.remDt) t.remDt ∧
+    res.1.spanDt = matched.foldl (fun a x => fmax a x.spanDt) t.spanDt := by
   dsimp only [coalesceHeadTokens]
   cases hm : (splitCoalesce (canCoalesceToken cg t) ts).1 with
   | nil => simp [Rat.add_zero]
   | cons m1 ms1 => simp
 
-/-! ## 6. Stage-2 `stepOneIntBufList` Exact Law -/
+private theorem splitCoalesce_matched {nM nCV : Nat} {Locus : Type}
+    (pred : Token nM nCV Locus → Bool) (ts : List (Token nM nCV Locus)) :
+    (splitCoalesce pred ts).1 = ts.filter pred := by
+  induction ts with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [splitCoalesce, List.filter_cons]
+    cases pred x <;> simp [ih]
 
-/-- Stepping a Stage-2 finite-bandwidth internal queue slices exact
-$\Delta q = \text{sliceQty}(b.q, \max(0, b.\text{availDt}), \text{clampBandwidth}(b.\text{bandwidth}))$,
-updates `q := b.q - dq` and `availDt := 0`, and emits a single continuous `.intEdge` token iff $\Delta q \ne 0$. -/
+/-- At a `.worldOut` node, only tokens on the same side of the `zeroHops ≥ nCV` boundary
+can coalesce. A head with `zeroHops < nCV` stays exempt from the cycle dust cutoff.
+The combined `refScale` is the maximum over the head and all matching tokens. Splitting
+a share across parallel edges that carry the same reference scale leaves it unchanged. -/
+@[ogmr_prop lifecycle_pipeline 51 "World OUT Coalescing Preserves the Cycle Boundary and Reference Scale"]
+theorem engine_worldOut_coalesce_dust {nM nC nCV : Nat} {Locus : Type} [DecidableEq Locus]
+    (cg : CoreGraph nM nC nCV) (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus))
+    (hout : (cg.nodes t.targetNode).isWorldOut = true) :
+    let head := (coalesceHeadTokens cg t ts).1
+    let matched := ts.filter (canCoalesceToken cg t)
+    (∀ x ∈ matched, x.zeroHops < nCV ↔ t.zeroHops < nCV) ∧
+    (t.zeroHops < nCV → head.zeroHops < nCV) ∧
+    head.refScale = matched.foldl (fun a x => fmax a x.refScale) t.refScale ∧
+    (∀ r : Rat, t.refScale = r → (∀ x ∈ matched, x.refScale = r) → head.refScale = r) := by
+  let matched := ts.filter (canCoalesceToken cg t)
+  have hfields :
+      (coalesceHeadTokens cg t ts).1.zeroHops = matched.foldl (fun a x => max a x.zeroHops) t.zeroHops ∧
+      (coalesceHeadTokens cg t ts).1.refScale = matched.foldl (fun a x => fmax a x.refScale) t.refScale := by
+    dsimp only [coalesceHeadTokens, matched]
+    rw [splitCoalesce_matched]
+    cases ts.filter (canCoalesceToken cg t) <;> exact ⟨rfl, rfl⟩
+  have hside : ∀ x ∈ matched, x.zeroHops < nCV ↔ t.zeroHops < nCV := by
+    intro x hx
+    have hcan := (List.mem_filter.mp hx).2
+    cases hnode : cg.nodes t.targetNode with
+    | router | lif => simp [hnode, CoreNode.isWorldOut] at hout
+    | worldOut =>
+      simp only [canCoalesceToken, hnode, Bool.and_eq_true, decide_eq_true_eq] at hcan
+      obtain ⟨_, _, _, _, _, _, _, _, _, hcut⟩ := hcan
+      simp only [← Nat.not_le, ← decide_eq_false_iff_not, hcut]
+  refine ⟨hside, ?_, hfields.2, ?_⟩
+  · intro ht
+    rw [hfields.1]
+    refine List.foldlRecOn (motive := fun z => z < nCV) matched _ ht ?_
+    intro a ha x hx
+    exact Nat.max_lt.mpr ⟨ha, (hside x hx).mpr ht⟩
+  · intro r ht hm
+    rw [hfields.2]
+    refine List.foldlRecOn (motive := fun a => a = r) matched _ ht ?_
+    intro a ha x hx
+    rw [ha, hm x hx]
+    exact fmax_eq_right (α := Rat) Rat.le_refl
+
+/-! ## 6. Stage-2 Internal Pipe Law -/
+
+/-- Each finite pipe integrates carry and arrivals over successive constant-rate intervals.
+Discharge can split at a backlog drain time. The pipe resolves its pooled locus once for
+nonzero output, emits the scheduled pieces, debits their volume and retires the tick's
+arrival list. Reset grants a full window only to prior backlog. -/
 @[ogmr_prop lifecycle_pipeline 20 "Stage-2 Internal Queue Exact Slicing Law"]
-theorem engine_stepOneIntBuf_exact_law {nM nCV : Nat} {Locus : Type}
-    (b : IntBuf nM nCV Locus) (rest : List (IntBuf nM nCV Locus)) :
-    let dt := clampNonneg b.availDt
-    let dq := sliceQty b.q dt (clampBandwidth b.bandwidth)
-    let res := stepOneIntBufList b.edgeId (b :: rest)
-    res.1 = { b with q := b.q - dq, availDt := 0 } :: rest ∧
-    (dq = 0 → res.2 = []) ∧
-    (dq ≠ 0 → res.2 = [{ targetNode := b.targetNode, measureId := b.measureId, amount := dq
-                       , refScale := dq, locus := b.locus, isContinuous := true
-                       , streamKey := .intEdge b.edgeId, remDt := dt, zeroHops := 0 }]) := by
-  dsimp only [stepOneIntBufList]
-  simp only [↓reduceIte]
-  refine ⟨trivial, ?_, ?_⟩
-  · intro h; simp [h]
-  · intro h; simp [h]
+theorem engine_stepOneIntBuf_exact_law {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (w : W)
+    (b : IntBuf nM nCV Locus) (rest : List (IntBuf nM nCV Locus))
+    (vr : VerifiedRun cg W Locus) (tickDt : Rat) :
+    let dq := b.q * pipeVolume (pipeSchedule b)
+    let q' := b.q - dq
+    let res := stepOneIntBufList adp w b.edgeId (b :: rest)
+    let rawPool := if b.pendingLoci.isEmpty then [(b.locus, b.q)] else b.pendingLoci
+    let posPool := rawPool.filter (fun p => decide (p.2 > 0))
+    let pLoc := resolvePoolLocus adp w b.locus none posPool
+    (dq = 0 → res = (w, { b with q := q', arrivals := [], availDt := 0 } :: rest, [])) ∧
+    (dq ≠ 0 →
+      res = (pLoc.1,
+             { b with q := q', locus := pLoc.2, pendingLoci := if q' > 0 then [(pLoc.2, q')] else [],
+                      arrivals := [], availDt := 0 } :: rest,
+             (pipeSchedule b).map (pipeToken b pLoc.2))) ∧
+    (∀ ib ∈ (vrResetTickFlags vr tickDt).run.intBufs,
+      (ib.q ≤ 0 → ib.availDt = 0) ∧ (ib.q > 0 → ib.availDt = tickDt)) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro h; unfold stepOneIntBufList; simp [h]
+  · intro h; unfold stepOneIntBufList; simp [h, resolvePoolLocus, List.filter_filter]
+  · intro ib hib
+    unfold vrResetTickFlags at hib; dsimp only at hib
+    rw [List.mem_map] at hib
+    rcases hib with ⟨b0, _, rfl⟩
+    refine ⟨?_, ?_⟩
+    · intro hle
+      have hnot : ¬ (b0.q > 0) := Rat.not_lt.mpr hle
+      simp [hnot]
+    · intro hgt
+      simp [hgt]
 
 /-! ## 7. Stage-3 Keep-Alive (Fuel-Truncation Safe), Dead-State Flush & Trickle Protection -/
 
@@ -937,7 +1086,7 @@ theorem engine_stage3_keepAlive_and_flush {nM nC nCV : Nat}
     have hsum0 : sumNodesAcc cg (vrCheckTerminationAndFlush adp vr).run.nodeAcc (cg.nodes v).measure = 0 := by
       unfold physicalHeld at hheld0
       have hN : (0 : Rat) ≤ sumNodesAcc cg (vrCheckTerminationAndFlush adp vr).run.nodeAcc (cg.nodes v).measure :=
-        foldl_ite_nonneg _ _ _ (fun u _ => hnn.1 u)
+        foldl_ite_nonneg _ _ _ (fun u _ => (hnn.1 u).1)
       have hI : (0 : Rat) ≤ sumIntBufs (vrCheckTerminationAndFlush adp vr).run.intBufs (cg.nodes v).measure :=
         foldl_ite_nonneg _ _ _ hnn.2.1
       have hO : (0 : Rat) ≤ sumOutBufs (vrCheckTerminationAndFlush adp vr).run.outChannels (cg.nodes v).measure :=
@@ -974,7 +1123,7 @@ theorem engine_stage3_keepAlive_and_flush {nM nC nCV : Nat}
           simp only [List.foldl_cons]
           rw [foldl_ite_add_shift]
           have hrest0 : (0 : Rat) ≤ us.foldl (fun acc x => if (cg.nodes x).measure = (cg.nodes v).measure then acc + (vrCheckTerminationAndFlush adp vr).run.nodeAcc x else acc) 0 :=
-            foldl_ite_nonneg _ _ _ (fun x _ => hnn.1 x)
+            foldl_ite_nonneg _ _ _ (fun x _ => (hnn.1 x).1)
           cases hm with
           | head =>
             simp only [↓reduceIte, Rat.zero_add]
@@ -984,7 +1133,7 @@ theorem engine_stage3_keepAlive_and_flush {nM nC nCV : Nat}
             have hih := ih hmt
             have hhead0 : (0 : Rat) ≤ (if (cg.nodes u).measure = (cg.nodes v).measure then (0 : Rat) + (vrCheckTerminationAndFlush adp vr).run.nodeAcc u else 0) := by
               split
-              · rw [Rat.zero_add]; exact hnn.1 u
+              · rw [Rat.zero_add]; exact (hnn.1 u).1
               · exact Rat.le_refl
             have h1 := add_le_add (α := Rat) hhead0 hih
             change (0 : Rat) + (vrCheckTerminationAndFlush adp vr).run.nodeAcc v ≤
@@ -993,17 +1142,418 @@ theorem engine_stage3_keepAlive_and_flush {nM nC nCV : Nat}
             rwa [Rat.zero_add] at h1
       exact hmem_le (List.finRange nCV) (List.mem_finRange v)
     rw [hsum0] at hv_le
-    exact Rat.le_antisymm hv_le (hnn.1 v)
+    exact Rat.le_antisymm hv_le ((hnn.1 v).1)
 
-/-- Whenever a leaky LIF node decays below $\varepsilon \cdot \Theta_v$ ($\varepsilon > 0$), the
-decay-cutoff selector preserves exact `rawDelta` while any upstream supply remains live
-(`upstreamLive = true`, protecting slow trickles), and flushes full `curA` once upstream is dead. -/
+/-- On a positive decay interval, a subthreshold leaky LIF with live upstream supply
+uses the exact model loss `rawDelta` in `decayVisit`, even below the relative dust cutoff.
+With no live upstream supply, a positive cutoff flushes the full charge when the
+remainder is below it. Both cases include the update of the node's decay clock. -/
 @[ogmr_prop lifecycle_termination 20 "Sub-Epsilon LIF Trickle Protection Under Live Upstream"]
-theorem engine_lif_trickle_protection_exact (curA rawDelta qEps theta : Rat)
-    (hq : (0 : Rat) < qEps) (hrem : curA - rawDelta < qEps * theta) :
-    (if !true ∧ qEps > 0 ∧ (curA - rawDelta) < qEps * theta then curA else rawDelta) = rawDelta ∧
-    (if !false ∧ qEps > 0 ∧ (curA - rawDelta) < qEps * theta then curA else rawDelta) = curA := by
-  simp [hq, hrem]
+theorem engine_lif_trickle_protection_exact {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W Locus : Type} (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+    (dTau : Rat) (useRemaining : Bool) (cur : VerifiedRun cg W Locus) (v : Fin nCV)
+    (m : Fin nM) (theta gamma : Rat) (hnode : cg.nodes v = .lif m theta gamma)
+    (hactive : gamma > 0 ∧ cur.run.nodeAcc v > 0 ∧ cur.run.nodeAcc v < theta)
+    (hdt : 0 < (if useRemaining then clampNonneg (dTau - cur.run.nodeDecayedDt v) else dTau)) :
+    let effDt := if useRemaining then clampNonneg (dTau - cur.run.nodeDecayedDt v) else dTau
+    let curA := cur.run.nodeAcc v
+    let rawDelta := (1 - fclamp (cfg.decayModel.eval gamma effDt).1 0 1) * curA
+    let qEps := clampNonneg cfg.quantumEpsilon
+    let afterLeak := fun delta =>
+      let leaked := vrLeakNode adp cur v delta effDt true
+      vrSetNodeDecayedDt leaked (fun u => if u = v then dTau else leaked.run.nodeDecayedDt u)
+    (upstreamLiveFor cg cur.run v = true →
+      decayVisit adp cfg dTau useRemaining cur v = afterLeak rawDelta) ∧
+    (upstreamLiveFor cg cur.run v = false → qEps > 0 → curA - rawDelta < qEps * theta →
+      decayVisit adp cfg dTau useRemaining cur v = afterLeak curA) := by
+  dsimp only
+  unfold decayVisit
+  simp only [Rat.not_le.mpr hdt, hnode, hactive, ↓reduceIte]
+  constructor
+  · intro hlive
+    simp [hlive]
+  · intro hdead hq hrem
+    simp [hdead, hq, hrem]
+
+/-- A positive firing strictly reduces the firing node's own positive clean
+    balance, including when the balance is smaller than the pulse. -/
+@[ogmr_prop lifecycle_termination 34 "Local Clean Charge at the Firing Node"]
+theorem engine_clean_firing_progress {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} (adp : Adapter nM nC W L) (vr : VerifiedRun cg W L)
+    (v : Fin nCV) (amt dt : Rat) (loc : L) (es : List (CoreEdge nCV))
+    (ha : 0 < amt) (hle : amt ≤ vr.run.nodeAcc v) (hc : 0 < vr.run.nodeCleanAcc v) :
+    (vrFireFromNode adp vr v amt dt loc es ⟨Rat.le_of_lt ha, hle⟩).run.nodeCleanAcc v <
+      vr.run.nodeCleanAcc v := by
+  simp only [vrFireFromNode, ↓reduceIte]
+  by_cases hp : 0 ≤ vr.run.nodeCleanAcc v - amt
+  · rw [clampNonneg_of_nonneg hp, r_sub_eq_add_neg]
+    have hneg := Rat.neg_lt_neg ha
+    simpa only [Rat.neg_zero, Rat.add_zero] using
+      (Rat.add_lt_add_left (c := vr.run.nodeCleanAcc v)).mpr hneg
+  · rw [clampNonneg_of_nonpos (Rat.le_of_lt (Rat.not_le.mp hp))]
+    exact hc
+
+/-- Clean charge held by all LIF accumulators and eligible pending tokens of one measure. -/
+def totalCleanCharge {nM nC nCV : Nat} {L : Type} (cg : CoreGraph nM nC nCV)
+    (r : RunState nM nC nCV L) (m : Fin nM) : Rat :=
+  sumNodesAcc cg r.nodeCleanAcc m +
+    sumTokens (r.pendingTokens.filter (fun t => t.cleanCredit && t.zeroRejected.isEmpty)) m
+
+private def cleanTokens {nM nCV : Nat} {L : Type} (ts : List (Token nM nCV L)) (m : Fin nM) :=
+  sumTokens (ts.filter (fun t => t.cleanCredit && t.zeroRejected.isEmpty)) m
+
+private theorem cleanTokens_cons {nM nCV : Nat} {L : Type}
+    (t : Token nM nCV L) (ts : List (Token nM nCV L)) (m : Fin nM) :
+    cleanTokens (t :: ts) m = cleanTokens ts m +
+      (if (t.cleanCredit && t.zeroRejected.isEmpty) ∧ t.measureId = m then t.amount else 0) := by
+  unfold cleanTokens
+  rw [List.filter_cons]
+  by_cases h : (t.cleanCredit && t.zeroRejected.isEmpty) = true <;>
+    simp [h, sumTokens_cons, Rat.zero_add, Rat.add_comm]
+
+-- Finite pipes store a share outside the zero-time queue. Bound the entire resulting
+-- queue and identify the new prefix separately so old tokens cannot mask a bad emission.
+private theorem routeAllocated_clean {nM nC nCV : Nat} {W L : Type}
+    (adp : Adapter nM nC W L) (w : W) (m0 : Fin nM) (loc : L) (ic : Bool)
+    (sk : StreamKey) (dt : Rat) (al : List (CoreEdge nCV × Rat))
+    (bs : List (IntBuf nM nCV L)) (ts : List (Token nM nCV L))
+    (zh : Nat) (ref : Rat) (zr : List (ZeroVisit nCV L)) (span : Option Rat) (credit : Bool)
+    (hn : ∀ p ∈ al, (0 : Rat) ≤ p.2) :
+    let out := (routeAllocated adp w m0 loc ic sk dt al bs ts zh ref zr span credit).2.2
+    (∃ added, out = added ++ ts ∧ ∀ t ∈ added, t.cleanCredit = (credit && zr.isEmpty)) ∧
+    ∀ m, cleanTokens out m ≤ cleanTokens ts m +
+      (if credit ∧ m0 = m then al.foldl (fun a p => a + p.2) 0 else 0) := by
+  induction al generalizing w bs ts with
+  | nil => exact ⟨⟨[], rfl, by simp⟩, fun m => by simp [routeAllocated, Rat.add_zero]⟩
+  | cons p ps ih =>
+    obtain ⟨e, s⟩ := p
+    have hs : 0 ≤ s := hn _ (.head _)
+    have hp : ∀ p ∈ ps, (0 : Rat) ≤ p.2 := fun p h => hn p (.tail _ h)
+    simp only [routeAllocated, List.foldl_cons, Rat.zero_add]
+    rw [foldl_add_shift (fun p : CoreEdge nCV × Rat => p.2) ps s]
+    split
+    · rename_i h
+      rw [h, Rat.zero_add]
+      exact ih w bs ts hp
+    cases e.bandwidth with
+    | finite b =>
+      have skip (w' : W) (bs' : List (IntBuf nM nCV L)) :=
+        (ih w' bs' ts hp)
+      cases addToIntBuf adp w e.edgeId m0 s loc dt (arrivalSpan ic dt span) bs with
+      | none | some _ =>
+        refine ⟨(skip _ _).1, fun m => Rat.le_trans ((skip _ _).2 m) ?_⟩
+        split <;> grind
+    | infinite =>
+      let x : Token nM nCV L :=
+        { targetNode := e.toNode, measureId := m0, amount := s, refScale := ref, locus := loc
+          isContinuous := ic, streamKey := sk, remDt := dt, spanDt := span.getD (continuousSpan ic dt)
+          zeroHops := zh, zeroRejected := zr, cleanCredit := credit && zr.isEmpty }
+      obtain ⟨⟨added, heq, hall⟩, hbound⟩ := ih w bs (x :: ts) hp
+      refine ⟨⟨added ++ [x], heq.trans (by simp), ?_⟩, fun m => Rat.le_trans (hbound m) ?_⟩
+      · intro t ht
+        rcases List.mem_append.mp ht with h | h
+        · exact hall t h
+        · rw [List.mem_singleton.mp h]
+      · rw [cleanTokens_cons]
+        dsimp only [x]
+        grind
+
+private theorem allocate_clean_bound {nM nC nCV : Nat} {W L : Type}
+    (adp : Adapter nM nC W L) (w : W) (m0 : Fin nM) (loc : L) (ic : Bool)
+    (sk : StreamKey) (dt : Rat) (es : List (CoreEdge nCV)) (amt : Rat)
+    (bs : List (IntBuf nM nCV L)) (ts : List (Token nM nCV L))
+    (zh : Nat) (ref : Rat) (zr : List (ZeroVisit nCV L)) (span : Option Rat) (credit : Bool)
+    (hn : 0 ≤ amt) :
+    let out := (routeAllocated adp w m0 loc ic sk dt (allocateEdges es amt).1 bs ts zh ref zr span credit).2.2
+    (∃ added, out = added ++ ts ∧ ∀ t ∈ added, t.cleanCredit = (credit && zr.isEmpty)) ∧
+    ∀ m, cleanTokens out m ≤ cleanTokens ts m + (if credit ∧ m0 = m then amt else 0) := by
+  have hal := allocateEdges_nonneg es hn
+  obtain ⟨hprefix, hbound⟩ := routeAllocated_clean adp w m0 loc ic sk dt _ bs ts zh ref zr span credit hal.1
+  refine ⟨hprefix, fun m => Rat.le_trans (hbound m) (Rat.add_le_add_left.mpr ?_)⟩
+  split
+  · have h := allocateEdges_sum es amt
+    have hrem := hal.2
+    grind
+  · exact Rat.le_refl
+
+private theorem clean_debit {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
+    (acc : Fin nCV → Rat) (v : Fin nCV) (amt : Rat) (m : Fin nM) :
+    sumNodesAcc cg (fun u => if u = v then clampNonneg (acc u - amt) else acc u) m =
+      sumNodesAcc cg acc m + (if (cg.nodes v).measure = m then clampNonneg (acc v - amt) - acc v else 0) := by
+  rw [← sumNodesAcc_update]
+  congr 1
+  funext u
+  split
+  · subst u; rw [Rat.add_comm, r_sub_add_cancel]
+  · rfl
+
+/-- Firing cannot increase clean charge on any measure, counting every accumulator
+    and pending token. A mixed pulse strictly reduces the total on its measure.
+    Whenever the clean balance falls short, every newly emitted token lacks credit. -/
+@[ogmr_prop lifecycle_termination 38 "Global Clean Charge Across LIF Firing"]
+theorem engine_fire_totalCleanCharge {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} (adp : Adapter nM nC W L) (vr : VerifiedRun cg W L)
+    (v : Fin nCV) (amt dt : Rat) (loc : L) (es : List (CoreEdge nCV))
+    (ha : 0 ≤ amt ∧ amt ≤ vr.run.nodeAcc v) :
+    let r := (vrFireFromNode adp vr v amt dt loc es ha).run
+    let m0 := (cg.nodes v).measure
+    (∀ m, totalCleanCharge cg r m ≤ totalCleanCharge cg vr.run m) ∧
+    (0 < vr.run.nodeCleanAcc v → vr.run.nodeCleanAcc v < amt →
+      totalCleanCharge cg r m0 < totalCleanCharge cg vr.run m0) ∧
+    (vr.run.nodeCleanAcc v < amt → ∃ added, r.pendingTokens = added ++ vr.run.pendingTokens ∧
+      ∀ t ∈ added, t.cleanCredit = false) := by
+  let zr := if vr.run.nodeCleanAcc v > 0 then [] else vr.run.nodeZeroRejected v
+  let credit := decide (vr.run.nodeCleanAcc v ≥ amt) && zr.isEmpty
+  obtain ⟨⟨added, heq, hall⟩, hbound⟩ := allocate_clean_bound adp vr.world (cg.nodes v).measure
+    loc false (.lifPulse v.val) dt es amt vr.run.intBufs vr.run.pendingTokens 0 amt zr none credit ha.1
+  have hc := (vr.inv.2.1.1 v).2.1
+  have short (h : vr.run.nodeCleanAcc v < amt) : credit = false := by
+    simp [credit, show ¬ vr.run.nodeCleanAcc v ≥ amt from Rat.not_le.mpr h]
+  dsimp only [totalCleanCharge, vrFireFromNode]
+  refine ⟨?_, ?_, ?_⟩
+  · intro m
+    rw [clean_debit]
+    apply Rat.le_trans (Rat.add_le_add_left.mpr (hbound m))
+    change _ ≤ _ + cleanTokens vr.run.pendingTokens m
+    by_cases h : amt ≤ vr.run.nodeCleanAcc v
+    · rw [clampNonneg_of_nonneg (r_sub_nonneg h)]
+      grind
+    · have hneg : vr.run.nodeCleanAcc v - amt ≤ 0 := by grind
+      rw [clampNonneg_of_nonpos hneg, short (Rat.not_le.mp h)]
+      grind
+  · intro hp h
+    have hneg : vr.run.nodeCleanAcc v - amt ≤ 0 := by grind
+    rw [clean_debit, clampNonneg_of_nonpos hneg]
+    have hb := hbound (cg.nodes v).measure
+    rw [short h] at hb
+    change _ + cleanTokens _ _ < _ + cleanTokens vr.run.pendingTokens _
+    grind
+  · intro h
+    exact ⟨added, heq, fun t ht => by rw [hall t ht, short h]; rfl⟩
+
+/-- Routing preserves the global upper bound on clean charge, including the
+    dust cutoff, arbitrary edge splits and transfers into finite pipes. -/
+@[ogmr_prop lifecycle_termination 39 "Clean Charge Through Routers"]
+theorem engine_route_totalCleanCharge {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} (adp : Adapter nM nC W L) (vr : VerifiedRun cg W L)
+    (dt eps : Rat) (ht : ∃ t ts, vr.run.pendingTokens = t :: ts) (m : Fin nM) :
+    totalCleanCharge cg (vrRouteHeadInternal adp vr dt eps ht).run m ≤
+      totalCleanCharge cg vr.run m := by
+  unfold vrRouteHeadInternal
+  split
+  · rename_i h; obtain ⟨_, _, he⟩ := ht; rw [he] at h; cases h
+  · rename_i t ts h
+    have hn := vr.inv.2.1.2.2.2.1 t (by rw [h]; exact .head _)
+    have hinput := congrArg (fun xs => cleanTokens xs m) h
+    rw [cleanTokens_cons] at hinput
+    dsimp only
+    split
+    · change _ + cleanTokens ts m ≤ _ + cleanTokens vr.run.pendingTokens m
+      rw [hinput]
+      apply Rat.add_le_add_left.mpr
+      split <;> grind
+    · change _ + cleanTokens _ m ≤ _ + cleanTokens vr.run.pendingTokens m
+      rw [hinput]
+      exact Rat.add_le_add_left.mpr ((allocate_clean_bound adp vr.world t.measureId t.locus
+        t.isContinuous t.streamKey dt (coreOutEdges cg t.targetNode) t.amount vr.run.intBufs
+        ts (t.zeroHops + 1) t.refScale t.zeroRejected (some (fmin t.spanDt dt))
+        (t.cleanCredit && t.zeroRejected.isEmpty) hn).2 m)
+
+/-- LIF integration never increases global clean charge. A token without credit
+    leaves every clean accumulator unchanged even when its visit history is empty. -/
+@[ogmr_prop lifecycle_termination 40 "Clean Charge Through LIF Integration"]
+theorem engine_accumulate_totalCleanCharge {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} [DecidableEq L] (adp : Adapter nM nC W L) (decay : DecayModel)
+    (vr : VerifiedRun cg W L) (gamma : Rat) (t : Token nM nCV L) (ts : List (Token nM nCV L))
+    (ht : vr.run.pendingTokens = t :: ts) (hm : t.measureId = (cg.nodes t.targetNode).measure) :
+    let r := (vrAccumulateHeadToNode adp decay vr gamma ⟨t, ts, ht, hm⟩).run
+    (∀ m, totalCleanCharge cg r m ≤ totalCleanCharge cg vr.run m) ∧
+    (t.cleanCredit = false → r.nodeCleanAcc = vr.run.nodeCleanAcc) := by
+  unfold vrAccumulateHeadToNode
+  split
+  · rename_i h; rw [ht] at h; cases h
+  · rename_i t' ts' h; rw [ht] at h; cases h
+    dsimp only
+    refine ⟨fun m => ?_, ?_⟩
+    · let beta := if t.isContinuous && decide (gamma > 0) && decide (t.effSpan > 0) then
+          fclamp (decay.eval gamma t.effSpan).2 0 1 else 1
+      have hb : beta ≤ 1 := by
+        unfold beta; split
+        · exact (r_fclamp_bounds (show (0 : Rat) ≤ 1 by decide +kernel)).2
+        · exact Rat.le_refl
+      have hn := vr.inv.2.1.2.2.2.1 t (by rw [ht]; exact .head _)
+      have hk : beta * t.amount ≤ 1 * t.amount := mul_le_mul_of_nonneg_right (α := Rat) hb hn
+      rw [Rat.one_mul] at hk
+      change sumNodesAcc cg (fun u => if u = t.targetNode ∧ (t.cleanCredit && t.zeroRejected.isEmpty)
+        then vr.run.nodeCleanAcc u + beta * t.amount else vr.run.nodeCleanAcc u) m + cleanTokens ts m ≤
+        sumNodesAcc cg vr.run.nodeCleanAcc m + cleanTokens vr.run.pendingTokens m
+      rw [ht, cleanTokens_cons, hm]
+      by_cases hc : (t.cleanCredit && t.zeroRejected.isEmpty) = true
+      · simp only [hc, and_true, true_and, sumNodesAcc_update]
+        split <;> grind
+      · simp [hc, Rat.add_zero]
+    · intro hc; simp [hc]
+
+/-- Merging two positive rejected contributions preserves exactly the visits
+    from either branch, even when the histories are disjoint. -/
+@[ogmr_prop lifecycle_termination 36 "Union of Rejection Histories"]
+theorem engine_mergeRejections_mem_iff {α : Type} [DecidableEq α]
+    (old incoming : List α) (a k : Rat) (ha : 0 < a) (hk : 0 < k) (x : α) :
+    x ∈ mergeRejections a k old incoming ↔ x ∈ old ∨ x ∈ incoming := by
+  cases incoming <;> simp [mergeRejections, ha, hk, List.mem_eraseDups]
+
+/-- A rejected token adds no fresh charge to a LIF accumulator with zero clean charge. -/
+@[ogmr_prop lifecycle_termination 37 "Rejected Inflow Preserves Zero Clean Charge"]
+theorem engine_accumulate_rejected_clean_zero {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} [DecidableEq L] (adp : Adapter nM nC W L) (decay : DecayModel)
+    (vr : VerifiedRun cg W L) (gamma : Rat) (t : Token nM nCV L) (ts : List (Token nM nCV L))
+    (ht : vr.run.pendingTokens = t :: ts) (hm : t.measureId = (cg.nodes t.targetNode).measure)
+    (hr : t.zeroRejected.isEmpty = false) (hc : vr.run.nodeCleanAcc t.targetNode = 0) :
+    (vrAccumulateHeadToNode adp decay vr gamma ⟨t, ts, ht, hm⟩).run.nodeCleanAcc t.targetNode = 0 := by
+  unfold vrAccumulateHeadToNode
+  split
+  · rename_i h; rw [ht] at h; cases h
+  · rename_i t' ts' h; rw [ht] at h; cases h
+    simp only [hr, Bool.and_false, Bool.false_eq_true, and_false, ↓reduceIte, hc]
+
+/-- Once fresh charge is exhausted, the pulse inherits the exact rejection list.
+    Emptying the accumulator retires the history. -/
+@[ogmr_prop lifecycle_termination 35 "Rejection History Across a Threshold Bridge"]
+theorem engine_bridge_rejection_history {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W L : Type} (adp : Adapter nM nC W L) (vr : VerifiedRun cg W L)
+    (v : Fin nCV) (amt dt : Rat) (loc : L) (e : CoreEdge nCV)
+    (hw : e.weight = 1) (hb : e.bandwidth = .infinite)
+    (ha : 0 < amt) (hle : amt ≤ vr.run.nodeAcc v) (hc : vr.run.nodeCleanAcc v = 0) :
+    let res := vrFireFromNode adp vr v amt dt loc [e] ⟨Rat.le_of_lt ha, hle⟩
+    (∃ t, res.run.pendingTokens = t :: vr.run.pendingTokens ∧ t.targetNode = e.toNode ∧
+      t.amount = amt ∧ t.zeroRejected = vr.run.nodeZeroRejected v ∧
+      (ZeroVisit.node e.toNode ∈ vr.run.nodeZeroRejected v → ZeroVisit.node t.targetNode ∈ t.zeroRejected)) ∧
+    res.run.nodeZeroRejected v =
+      if vr.run.nodeAcc v - amt = 0 then [] else vr.run.nodeZeroRejected v := by
+  have h1 : clampNonneg 1 = 1 := by decide +kernel
+  have hne := (Rat.ne_of_lt ha).symm
+  simp only [vrFireFromNode, allocateEdges, List.map_cons, List.map_nil,
+    List.foldl_cons, List.foldl_nil, hw, h1, Rat.zero_add, Rat.le_refl, ↓reduceIte,
+    Rat.one_mul, routeAllocated, hne, hb, true_and, hc, Rat.lt_irrefl]
+  exact ⟨⟨_, rfl, rfl, rfl, rfl, fun h => h⟩, trivial⟩
+
+private theorem leak_other_dead {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W L : Type}
+    (adp : Adapter nM nC W L) (cur : VerifiedRun cg W L) (v u : Fin nCV)
+    (hne : v ≠ u) (delta dt : Rat) (hd : upstreamLiveFor cg cur.run v = false) :
+    let res := vrLeakNode adp cur u delta dt true
+    res.run.nodeAcc v = cur.run.nodeAcc v ∧
+    res.run.nodeDecayedDt v = cur.run.nodeDecayedDt v ∧
+    upstreamLiveFor cg res.run v = false := by
+  simp only [vrLeakNode, ↓reduceIte]
+  split
+  · exact ⟨rfl, rfl, hd⟩
+  · refine ⟨by simp [hne], rfl, ?_⟩
+    unfold upstreamLiveFor at hd ⊢
+    rw [Bool.or_eq_false_iff] at hd ⊢
+    refine ⟨hd.1, List.any_eq_false.mpr ?_⟩
+    intro x hx hx'
+    apply List.any_eq_false.mp hd.2 x hx
+    have hle : (if x = u then cur.run.nodeAcc x + -fclamp delta 0 (cur.run.nodeAcc u)
+                else cur.run.nodeAcc x) ≤ cur.run.nodeAcc x := by
+      split
+      · have h := Rat.neg_le_neg (r_fclamp_bounds (x := delta) (cur.inv.2.1.1 u).1).1
+        have ha := (Rat.add_le_add_left (c := cur.run.nodeAcc x)).mpr h
+        simpa [Rat.neg_zero, Rat.add_zero] using ha
+      · exact Rat.le_refl
+    simp only [Bool.and_eq_true] at hx' ⊢
+    refine ⟨⟨hx'.1.1, ?_⟩, hx'.2⟩
+    cases hg : cg.nodes x with
+    | lif m th gm =>
+      have ht := hx'.1.2
+      rw [hg] at ht
+      simp only [decide_eq_true_eq] at ht ⊢
+      exact ⟨ht.1, Rat.le_trans ht.2 hle⟩
+    | _ => have ht := hx'.1.2; rw [hg] at ht; cases ht
+
+private theorem decay_other_dead {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W L : Type}
+    (adp : Adapter nM nC W L) (cfg : RunConfig) (dt : Rat) (cur : VerifiedRun cg W L)
+    (v u : Fin nCV) (hne : v ≠ u) (hd : upstreamLiveFor cg cur.run v = false) :
+    let res := decayVisit adp cfg dt true cur u
+    res.run.nodeAcc v = cur.run.nodeAcc v ∧
+    res.run.nodeDecayedDt v = cur.run.nodeDecayedDt v ∧
+    upstreamLiveFor cg res.run v = false := by
+  simp only [decayVisit, ↓reduceIte]
+  cases cg.nodes u with
+  | lif m th gm =>
+    dsimp only
+    split
+    · split
+      · exact leak_other_dead adp cur v u hne _ _ hd
+      · exact ⟨rfl, rfl, hd⟩
+    · split
+      · simp only [vrSetNodeDecayedDt, hne, ↓reduceIte]
+        exact leak_other_dead adp cur v u hne _ _ hd
+      · exact ⟨rfl, rfl, hd⟩
+  | _ => split <;> exact ⟨rfl, rfl, hd⟩
+
+/-- On a positive exact-substep tick, a leaky subthreshold accumulator below the
+relative epsilon cutoff with no live upstream supply is flushed by the final decay
+pass even if integration has already used its entire decay allowance. -/
+@[ogmr_prop lifecycle_termination 25 "Dead-Upstream Dust Removal After Full Integration"]
+theorem engine_final_decay_dust {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W L : Type}
+    (adp : Adapter nM nC W L) (cfg : RunConfig) (dt : Rat) (vr : VerifiedRun cg W L)
+    (v : Fin nCV) (m : Fin nM) (th gm : Rat) (ht : 0 < dt)
+    (hn : cg.nodes v = .lif m th gm) (hg : 0 < gm)
+    (ha : 0 < vr.run.nodeAcc v) (hb : vr.run.nodeAcc v < th)
+    (hd : upstreamLiveFor cg vr.run v = false) (he : 0 < clampNonneg cfg.quantumEpsilon)
+    (hs : vr.run.nodeAcc v < clampNonneg cfg.quantumEpsilon * th)
+    (hdt : vr.run.nodeDecayedDt v = dt) :
+    (vrDecayAllNodes adp cfg vr dt true).run.nodeAcc v = 0 := by
+  let visit := decayVisit (cg := cg) adp cfg dt true
+  have other : ∀ (xs : List (Fin nCV)) (cur : VerifiedRun cg W L), v ∉ xs →
+      upstreamLiveFor cg cur.run v = false →
+      let res := xs.foldl visit cur
+      res.run.nodeAcc v = cur.run.nodeAcc v ∧
+      res.run.nodeDecayedDt v = cur.run.nodeDecayedDt v ∧
+      upstreamLiveFor cg res.run v = false := by
+    intro xs
+    induction xs with
+    | nil => intro cur _ h; exact ⟨rfl, rfl, h⟩
+    | cons u us ih =>
+      intro cur h hdead
+      simp only [List.mem_cons, not_or] at h
+      have h1 := decay_other_dead adp cfg dt cur v u h.1 hdead
+      have h2 := ih (visit cur u) h.2 h1.2.2
+      exact ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2⟩
+  obtain ⟨xs, ys, heq⟩ := List.mem_iff_append.mp (List.mem_finRange v)
+  have nd := List.nodup_finRange nCV
+  rw [heq, List.nodup_append, List.nodup_cons] at nd
+  have hx : v ∉ xs := fun hx => nd.2.2 v hx v (List.Mem.head _) rfl
+  have hpre := other xs vr hx hd
+  let cur := xs.foldl visit vr
+  have had : cur.run.nodeAcc v = vr.run.nodeAcc v := hpre.1
+  have htime : cur.run.nodeDecayedDt v = dt := hpre.2.1.trans hdt
+  have hdead : upstreamLiveFor cg cur.run v = false := hpre.2.2
+  have hvisit : visit cur v = vrLeakNode adp cur v (cur.run.nodeAcc v) 0 true := by
+    have hz : clampNonneg 0 ≤ 0 := by decide +kernel
+    simp only [visit, decayVisit, ↓reduceIte, hn, htime, Rat.sub_self, hz, had, hg, ha, hb,
+      hdead, Bool.not_false, he, hs, and_self]
+  have hzero : (visit cur v).run.nodeAcc v = 0 := by
+    rw [hvisit]
+    have hcl : fclamp (cur.run.nodeAcc v) 0 (cur.run.nodeAcc v) = cur.run.nodeAcc v :=
+      fclamp_eq_self (α := Rat) (cur.inv.2.1.1 v).1 Rat.le_refl
+    have hpos : ¬ cur.run.nodeAcc v ≤ 0 := Rat.not_le.mpr (had ▸ ha)
+    simp only [vrLeakNode, hcl, hpos, ↓reduceIte, Rat.add_neg_cancel]
+  have hpost : upstreamLiveFor cg (visit cur v).run v = false := by
+    rw [hvisit]
+    simp only [vrLeakNode, ↓reduceIte]
+    split
+    · exact hdead
+    · unfold upstreamLiveFor at hdead ⊢
+      rw [Bool.or_eq_false_iff] at hdead ⊢
+      refine ⟨hdead.1, List.any_eq_false.mpr ?_⟩
+      intro x hx
+      by_cases hxv : x = v
+      · simp [hxv]
+      · simpa only [hxv, ↓reduceIte] using List.any_eq_false.mp hdead.2 x hx
+  unfold vrDecayAllNodes
+  rw [ite_eq_right (Rat.not_le.mpr ht), heq, List.foldl_append, List.foldl_cons]
+  exact (other ys (visit cur v) nd.2.1.1 hpost).1.trans hzero
 
 /-! ## 8. Contractive-Cycle `quantumEpsilon` Cutoff vs Acyclic DAG Tiny-Slice Preservation -/
 
@@ -1373,7 +1923,7 @@ private theorem vrStepInChannels_cap_foldl {nM nC nCV : Nat}
             (ch.measureId = m →
               ∃ b, ch.effB = .finite b ∧ (0 : Rat) ≤ b ∧ (0 : Rat) ≤ supplied ∧ supplied ≤ b * clampNonneg dTau) →
             let w2 := if isClosing then adp.closeChannel w1
-                { channel := mkCh cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
+                { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
                 , conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag }
               else w1
             let r2 : RunState nM nC nCV Locus :=
@@ -1397,7 +1947,7 @@ private theorem vrStepInChannels_cap_foldl {nM nC nCV : Nat}
           intro w1 supplied loc1 isClosing hsupB
           dsimp only
           let w2 := if isClosing then adp.closeChannel w1
-              { channel := mkCh cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
+              { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
               , conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag }
             else w1
           let r2 : RunState nM nC nCV Locus :=

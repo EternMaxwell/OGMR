@@ -2,7 +2,7 @@
 
 > Tier 0 (Frozen at 1.0 · Pure Kernel-Proved) — Continuous Measure-Flow Algebra, Skorokhod Reflection, Continuous LIF, and Discretization Bridge
 
-This document defines the **pure continuous mathematical essence** of OGMR. All core laws are stated and proved in continuous time $t \ge 0$ over any linearly ordered field with **zero external trust assumptions**; Section 5 then establishes exact sampling and quantitative convergence bounds for discrete tick simulation.
+This document defines the **pure continuous mathematical essence** of OGMR. Laws over linearly ordered fields hold under their stated hypotheses, including existence of the trajectories being compared. Section 5 then establishes exact sampling and quantitative convergence bounds for discrete tick simulation.
 
 For surface graph validation, Core IR lowering, operational channel roles (`IN` / `OUT(concept)` / `OUT(NONE)`), and world-adapter design patterns, see [runtime.md](runtime.md).
 
@@ -20,7 +20,7 @@ For surface graph validation, Core IR lowering, operational channel roles (`IN` 
 
 ## 1. Closed Measure Lexicon and Lyapunov Valuation Theory
 
-A closed Lexicon defines scalar measures, parameter ranges, and directed lossy conversion edges, proving a global no-arbitrage iff characterization that makes multi-hop conversion strictly Lyapunov-monotone and selects unique canonical optimal routes.
+A closed Lexicon defines scalar measures, parameter ranges, and directed conversion edges. The no-arbitrage characterization guarantees that total Lyapunov value never increases (output plus waste ≤ input). Canonical tie-breaking selects a unique optimal route.
 
 ### Measures, Concepts, Parameter Ranges, and Conversion Edges
 
@@ -121,7 +121,7 @@ never exceeds the initial valued input at $s$:
 
 $$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
 
-Thus measure conversions act as a strict Lyapunov monotone functional over the Lexicon.
+The total Lyapunov value is non-increasing along every valid conversion path. Equality is allowed.
 
 <details>
 <summary>Formal Lean 4 Proof (main theorem <code>OGMR.theorem2_no_arbitrage_iff</code> + 2 attached property theorems)</summary>
@@ -234,7 +234,7 @@ theorem OGMR.CompiledLexicon.route_rateProd_pos :
 
 ## 2. Continuous Conservative Transport Conduit (Skorokhod Reflection)
 
-Every conservative transport conduit is uniquely characterized in continuous time by the Skorokhod reflection variational principle (unifying smooth streams and Dirac impulses), guaranteeing strict uniqueness, capacity monotonicity, and closed-form constant-inflow trajectories.
+For arbitrary linearly ordered fields, Skorokhod uniqueness and capacity monotonicity assume solutions exist. Existence for arbitrary admissible inflow uses completeness, as on ℝ. Finite step inputs and piecewise-constant rates with finitely many changes admit direct constructions over the field. The constant-inflow solution is given below.
 
 ### Continuous-Time Skorokhod Reflection Conduit
 
@@ -676,7 +676,7 @@ theorem OGMR.Theory.continuous_global_lyapunov_bound :
 
 ## 5. Continuous-to-Discrete Exactness and Convergence Bridge
 
-The bridge theorems below formally relate discrete tick simulation ($\Delta\tau \ge 0$) to the continuous core: exact Refill-Then-Slice sampling, time-varying inflow sandwich bounds, fourth-order L-stable Padé `[0/3]` LIF convergence, and $O(\Delta\tau)$ mid-flight collision-close bounds.
+The bridge theorems below formally relate discrete tick simulation ($\Delta\tau \ge 0$) to the continuous core: exact Refill-Then-Slice sampling, time-varying inflow sandwich bounds, positive-real monotone Padé `[0/3]` damping with 0 < R(x) ≤ 1 and R(x) → 0 as x → ∞, fourth-order local one-step error O(x⁴) (third-order global for constant coefficients over a fixed real time interval), and $O(\Delta\tau)$ mid-flight collision-close bounds.
 
 ### Exact Skorokhod Sampling and Non-Constant Inflow Convergence
 
@@ -744,10 +744,11 @@ theorem OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound :
           OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero Imin →
             (∀ {t : α},
                 OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero t →
-                  OGMR.LinearOrderedField.le (OGMR.LinearOrderedField.mul Imin t)
-                      (Ain.val t) ∧
-                    OGMR.LinearOrderedField.le (Ain.val t)
-                      (OGMR.LinearOrderedField.mul Imax t)) →
+                  OGMR.LinearOrderedField.le t dt →
+                    OGMR.LinearOrderedField.le (OGMR.LinearOrderedField.mul Imin t)
+                        (Ain.val t) ∧
+                      OGMR.LinearOrderedField.le (Ain.val t)
+                        (OGMR.LinearOrderedField.mul Imax t)) →
               OGMR.Theory.IsSkorokhodSolution Q0 Ain (OGMR.Bandwidth.finite b) Q Φ →
                 have Φdisc :=
                   OGMR.sliceQty (OGMR.LinearOrderedField.add Q0 (Ain.val dt)) dt
@@ -762,7 +763,7 @@ theorem OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound :
 
 </details>
 
-### Discrete LIF Sampling and Padé [0/3] Fourth-Order Convergence
+### Discrete LIF Sampling and Padé [0/3] Fourth-Order Local Error
 
 Evaluating the discrete LIF update with exact exponential decay factor $\alpha(\Delta\tau) = \text{decay}(\gamma\Delta\tau)$
 reproduces continuous LIF evolution identically across any subdivision $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$.
@@ -771,16 +772,18 @@ reproduces continuous LIF evolution identically across any subdivision $\Delta\t
 
 **Verified Properties (Lean 4 Theorems)**
 
-- **Padé [0/3] Fourth-Order Accuracy, LIF Error Bound, and L-Stability** (`OGMR.Theory.bridge_pade03_fourth_order_and_l_stable`): For every dimensionless stiffness $x = \gamma\Delta\tau \ge 0$ over any linearly ordered field
+- **Padé [0/3] Fourth-Order Local Error and Positive-Real Damping** (`OGMR.Theory.bridge_pade03_local_error_and_damping`): For every dimensionless stiffness $x = \gamma\Delta\tau \ge 0$ over any linearly ordered field
 with `ExpSemigroup α`, the rational Padé `[0/3]` kernel $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$
-satisfies:
+is positive and decreases to zero along the positive real axis. The one-step error is
+$O(x^4)$, corresponding to third-order global accuracy over fixed real time intervals
+for constant coefficients. The theorem establishes the following one-step estimates.
 
 1. **Universal Fourth-Order Local Decay Error Bound**:
    $$0 \;\le\; \alpha_{\text{Padé}}(x) - \text{decay}(x) \;\le\; \frac{x^4}{24}$$
-2. **Full LIF State Fourth-Order Convergence Bound**: for any $\gamma > 0$, $\Delta\tau \ge 0$, $I$, $A_0$,
+2. **Full LIF State Fourth-Order Local Error Bound**: for any $\gamma > 0$, $\Delta\tau \ge 0$, $I$, $A_0$,
    and deviation bound $|A_0 - I/\gamma| \le d$ ($d \ge 0$),
    $$\left|\text{lifNext}\!\left(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)\right) - A_{\text{LIF}}(\Delta\tau)\right| \;\le\; \frac{(\gamma\Delta\tau)^4}{24}\,d$$
-3. **Strict L-Stability and Zero Oscillation** (for all $x > 0$):
+3. **Positive-Real Monotone Damping** (for all $x > 0$):
    $$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
    and $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$.
 
@@ -809,7 +812,7 @@ theorem OGMR.Theory.bridge_lif_exact_semigroup :
 ```
 
 ```lean
-theorem OGMR.Theory.bridge_pade03_fourth_order_and_l_stable :
+theorem OGMR.Theory.bridge_pade03_local_error_and_damping :
   ∀ {α : Type} [F : OGMR.LinearOrderedField α] [E : OGMR.ExpSemigroup α] (x : α),
     OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero x →
       OGMR.LinearOrderedField.le OGMR.LinearOrderedField.zero

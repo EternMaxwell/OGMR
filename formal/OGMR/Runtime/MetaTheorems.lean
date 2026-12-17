@@ -188,9 +188,64 @@ def m1eExplicitGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
     { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite }
   ]
 
+/-- Codex Track 1 #4 cyclic self-loop router graph:
+    `Entry(0) --(w=1, B=1)--> Router(1) --(w=1/2, B=100)--> Router(1)` and
+    `Router(1) --(w=1/2, B=∞)--> WorldOut(2)`. Exact steady-state fixed point: `S(1) = 2`, `topoOut(2) = 1`. -/
+def cyclicSelfLoopGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) :
+    FlowGraph nM nC 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m, conceptId := none }
+    | 1 => { measure := m, conceptId := none }
+    | _ => { measure := m, conceptId := some c, params := ps }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .finite 1 },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .finite 100 },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
+  ]
+
+/-- Unit-weight router `R0(1)` spliced into the entry edge of `cyclicSelfLoopGraph`:
+    `Entry(0) --(w=1, B=1)--> R0(1) --(w=1, B=∞)--> Router(2) --(w=1/2, B=100)--> Router(2)`,
+    `Router(2) --(w=1/2, B=∞)--> WorldOut(3)`. Exact steady-state fixed point MUST stay `topoOut(3) = 1`. -/
+def cyclicSelfLoopSplicedGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) :
+    FlowGraph nM nC 4 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m, conceptId := none }
+    | 1 => { measure := m, conceptId := none }
+    | 2 => { measure := m, conceptId := none }
+    | _ => { measure := m, conceptId := some c, params := ps }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .finite 1 },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .finite 100 },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
+  ]
+
+private theorem bw_pos_of_valid : ∀ (b : Bandwidth Rat), validInternalBandwidth b = true →
+    (match b with | .infinite => .infinite | .finite q => if 0 < q then .finite q else .infinite) = b
+  | .infinite, _ => rfl
+  | .finite q, h => by
+    simp only [validInternalBandwidth, decide_eq_true_eq] at h
+    simp [h]
+
+private theorem bwMin_valid_rat {a b : Bandwidth Rat}
+    (ha : validInternalBandwidth a = true) (hb : validInternalBandwidth b = true) :
+    validInternalBandwidth (bwMin a b) = true := by
+  cases a with
+  | infinite => exact hb
+  | finite x =>
+    cases b with
+    | infinite => exact ha
+    | finite y =>
+      simp only [bwMin]
+      split
+      · exact ha
+      · exact hb
+
+set_option maxHeartbeats 1200000 in
 private theorem router_splice_end_to_end {nM nC : Nat}
     (clex : CompiledLexicon nM nC) (m : Fin nM) (c : Fin nC) (ps : List Rat)
-    (b1 b2 : Bandwidth Rat) :
+    (b1 b2 : Bandwidth Rat)
+    (_hb1 : validInternalBandwidth b1 = true) (_hb2 : validInternalBandwidth b2 = true) :
     topoInBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨0, by omega⟩ =
       topoInBandwidth clex (directBridgeGraph m c ps (bwMin b1 b2)) ⟨0, by omega⟩ ∧
     topoOutBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨2, by omega⟩ =
@@ -201,42 +256,67 @@ private theorem router_splice_end_to_end {nM nC : Nat}
   have hnot0 : ¬ ((0 : Rat) > 0) := by decide +kernel
   have hfr2 : List.finRange 2 = [⟨0, by omega⟩, ⟨1, by omega⟩] := rfl
   have hfr3 : List.finRange 3 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩] := rfl
+  have hfr4 : List.finRange 4 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩] := rfl
+  have hfr6 : List.finRange 6 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩, ⟨4, by omega⟩, ⟨5, by omega⟩] := rfl
+  have hf43 : ((3 : Fin 4) : Nat) = 3 := rfl
+  have hf63 : ((3 : Fin 6) : Nat) = 3 := rfl
+  have hf64 : ((4 : Fin 6) : Nat) = 4 := rfl
+  have hf65 : ((5 : Fin 6) : Nat) = 5 := rfl
+  have hdir : lowerIntEdges (directBridgeGraph m c ps (bwMin b1 b2)) =
+      ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := bwMin b1 b2 }], 1) := by
+    cases b1 <;> cases b2 <;> rfl
+  have hspl : lowerIntEdges (routerSplicedGraph m c ps b1 b2) =
+      ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := b1 },
+        { edgeId := 1, fromNode := 1, toNode := 2, bandwidth := b2 }], 2) := by
+    cases b1 <;> cases b2 <;> rfl
   have hdirIn : topoInBandwidth clex (directBridgeGraph m c ps (bwMin b1 b2)) ⟨0, by omega⟩ = bwMin b1 b2 := by
-    unfold topoInBandwidth lowerGraph directBridgeGraph
-    dsimp only
+    unfold topoInBandwidth lowerGraph
+    rw [hdir]
+    dsimp only [directBridgeGraph]
     have hcanon : canonicalAutoInNodes clex (directBridgeGraph m c ps (bwMin b1 b2)) = [⟨0, by omega⟩] := by
       simp [canonicalAutoInNodes, autoInNodes, inEdges, directBridgeGraph, hfr2, sortBySig, insertBySig]
     simp only [directBridgeGraph] at hcanon
     rw [hcanon]
-    simp [isWorldActionNode, hfr2, coreDrainCap, hnot0, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one]
+    simp [isWorldActionNode, hfr2, hfr4, coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep,
+          hnot0, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, hf43]
   have hdirOut : topoOutBandwidth clex (directBridgeGraph m c ps (bwMin b1 b2)) ⟨1, by omega⟩ = bwMin b1 b2 := by
-    unfold topoOutBandwidth lowerGraph directBridgeGraph
-    dsimp only
+    unfold topoOutBandwidth lowerGraph
+    rw [hdir]
+    dsimp only [directBridgeGraph]
     have hcanon : canonicalAutoInNodes clex (directBridgeGraph m c ps (bwMin b1 b2)) = [⟨0, by omega⟩] := by
       simp [canonicalAutoInNodes, autoInNodes, inEdges, directBridgeGraph, hfr2, sortBySig, insertBySig]
     simp only [directBridgeGraph] at hcanon
     rw [hcanon]
-    simp [isWorldActionNode, hfr2, coreWorldOutTopoB, coreSupplyCap, coreDrainCap, hself, hnot0, hlt1,
-          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left]
+    simp [isWorldActionNode, hfr2, hfr4, coreWorldOutTopoB, coreSupplyCapExact,
+          coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hself, hnot0, hlt1,
+          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, hf43]
   have hsplIn : topoInBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨0, by omega⟩ = bwMin b1 b2 := by
-    unfold topoInBandwidth lowerGraph routerSplicedGraph
-    dsimp only
+    unfold topoInBandwidth lowerGraph
+    rw [hspl]
+    dsimp only [routerSplicedGraph]
     have hcanon : canonicalAutoInNodes clex (routerSplicedGraph m c ps b1 b2) = [⟨0, by omega⟩] := by
       simp [canonicalAutoInNodes, autoInNodes, inEdges, routerSplicedGraph, hfr3, sortBySig, insertBySig]
     simp only [routerSplicedGraph] at hcanon
     rw [hcanon]
-    simp [isWorldActionNode, hfr3, coreDrainCap, hself, hnot0, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one]
+    simp [isWorldActionNode, hfr3, hfr6, coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep,
+          hself, hnot0, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, hf63, hf64, hf65]
   have hsplOut : topoOutBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨2, by omega⟩ = bwMin b1 b2 := by
-    unfold topoOutBandwidth lowerGraph routerSplicedGraph
-    dsimp only
+    have hacyclic : activeRoutersAcyclic (nCV := 6)
+        [{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := b1 },
+         { edgeId := 1, fromNode := 1, toNode := 2, bandwidth := b2 }] [1] = true := by rfl
+    unfold topoOutBandwidth lowerGraph
+    rw [hspl]
+    dsimp only [routerSplicedGraph]
     have hcanon : canonicalAutoInNodes clex (routerSplicedGraph m c ps b1 b2) = [⟨0, by omega⟩] := by
       simp [canonicalAutoInNodes, autoInNodes, inEdges, routerSplicedGraph, hfr3, sortBySig, insertBySig]
     simp only [routerSplicedGraph] at hcanon
     rw [hcanon]
-    simp [isWorldActionNode, hfr3, coreWorldOutTopoB, coreSupplyCap, coreDrainCap, hself, hnot0, hlt1,
-          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, bwMin_comm]
+    simp [isWorldActionNode, hfr3, hfr6, coreWorldOutTopoB, coreSupplyCapExact, coreSupplyCap_zero, coreSupplyCap_succ_eq, coreSupplyCapStep,
+          coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hself, hnot0, hlt1,
+          hacyclic, bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, bwMin_comm, hf63, hf64, hf65]
   exact ⟨hsplIn.trans hdirIn.symm, hsplOut.trans hdirOut.symm, hsplIn⟩
 
+set_option maxHeartbeats 1200000 in
 private theorem lif_worldOut_sugar_end_to_end {nM nC : Nat}
     (clex : CompiledLexicon nM nC) (m : Fin nM) (c : Fin nC) (ps : List Rat)
     (theta gamma : Rat) (hth : (0 : Rat) < theta) (bIn : Bandwidth Rat) :
@@ -250,81 +330,195 @@ private theorem lif_worldOut_sugar_end_to_end {nM nC : Nat}
   have hth_gt : theta > 0 := hth
   have hfr2 : List.finRange 2 = [⟨0, by omega⟩, ⟨1, by omega⟩] := rfl
   have hfr3 : List.finRange 3 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩] := rfl
+  have hfr4 : List.finRange 4 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩] := rfl
+  have hfr6 : List.finRange 6 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩, ⟨4, by omega⟩, ⟨5, by omega⟩] := rfl
+  have hf43 : ((3 : Fin 4) : Nat) = 3 := rfl
+  have hf63 : ((3 : Fin 6) : Nat) = 3 := rfl
+  have hf64 : ((4 : Fin 6) : Nat) = 4 := rfl
+  have hf65 : ((5 : Fin 6) : Nat) = 5 := rfl
+  have hsugar : lowerIntEdges (m1eSugarGraph m c ps theta gamma bIn) =
+      ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := bIn }], 1) := by
+    cases bIn <;> rfl
+  have hexplicit : lowerIntEdges (m1eExplicitGraph m c ps theta gamma bIn) =
+      ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := bIn },
+        { edgeId := 1, fromNode := 1, toNode := 2 }], 2) := by
+    cases bIn <;> rfl
   have h1In : topoInBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨0, by omega⟩ = bIn := by
-    unfold topoInBandwidth lowerGraph m1eSugarGraph
-    dsimp only
+    unfold topoInBandwidth lowerGraph
+    rw [hsugar]
+    dsimp only [m1eSugarGraph]
     have hcanon : canonicalAutoInNodes clex (m1eSugarGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
       simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eSugarGraph, hfr2, sortBySig, insertBySig]
     simp only [m1eSugarGraph] at hcanon
     rw [hcanon]
-    simp [isWorldActionNode, hfr2, coreDrainCap, hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one]
+    simp [isWorldActionNode, lowerOutSlot, hfr2, hfr4, coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep,
+          hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, hf43]
   have h2In : topoInBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨0, by omega⟩ = bIn := by
-    unfold topoInBandwidth lowerGraph m1eExplicitGraph
-    dsimp only
+    unfold topoInBandwidth lowerGraph
+    rw [hexplicit]
+    dsimp only [m1eExplicitGraph]
     have hcanon : canonicalAutoInNodes clex (m1eExplicitGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
       simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eExplicitGraph, hfr3, sortBySig, insertBySig]
     simp only [m1eExplicitGraph] at hcanon
     rw [hcanon]
-    simp [isWorldActionNode, hfr3, coreDrainCap, hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one]
+    simp [isWorldActionNode, hfr3, hfr6, coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep,
+          hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, hf63, hf64, hf65]
   have h1Out : topoOutBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨1, by omega⟩ = .infinite := by
-    unfold topoOutBandwidth lowerGraph m1eSugarGraph
-    dsimp only
+    unfold topoOutBandwidth lowerGraph
+    rw [hsugar]
+    dsimp only [m1eSugarGraph]
     have hcanon : canonicalAutoInNodes clex (m1eSugarGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
       simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eSugarGraph, hfr2, sortBySig, insertBySig]
     simp only [m1eSugarGraph] at hcanon
     rw [hcanon]
-    simp [isWorldActionNode, hfr2, coreWorldOutTopoB, coreSupplyCap, coreDrainCap, hnot0, hth_gt, hlt1,
-          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left]
-    have hval : ((3 : Fin 4) : Nat) = 3 := rfl
-    simp [hval, hth_gt, hself, bwScalePos_one]
+    simp [isWorldActionNode, lowerOutSlot, hfr2, hfr4, coreWorldOutTopoB, coreSupplyCapExact,
+          coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hnot0, hth_gt, hlt1,
+          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, hf43, hself]
   have h2Out : topoOutBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨2, by omega⟩ = .infinite := by
-    unfold topoOutBandwidth lowerGraph m1eExplicitGraph
-    dsimp only
+    unfold topoOutBandwidth lowerGraph
+    rw [hexplicit]
+    dsimp only [m1eExplicitGraph]
     have hcanon : canonicalAutoInNodes clex (m1eExplicitGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
       simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eExplicitGraph, hfr3, sortBySig, insertBySig]
     simp only [m1eExplicitGraph] at hcanon
     rw [hcanon]
-    simp [isWorldActionNode, hfr3, coreWorldOutTopoB, coreSupplyCap, coreDrainCap, hself, hnot0, hth_gt, hlt1,
-          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left]
+    simp [isWorldActionNode, hfr3, hfr6, coreWorldOutTopoB, coreSupplyCapExact,
+          coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hself, hnot0, hth_gt, hlt1,
+          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, hf63, hf64, hf65]
   exact ⟨h1In.trans h2In.symm, h1Out.trans h2Out.symm⟩
 
-/-- Local capacity identities and structural lowering invariants for Core-derived topological
-bandwidths:
+def cyclicSpliceLex : Lexicon 1 1 where
+  measureNames := fun _ => "m"
+  converts := []
+  concepts := fun _ => { name := "c", measure := some ⟨0, by omega⟩, params := [] }
 
-1. **Arbitrary-graph filtered local router capacity identities**: on any `CoreGraph` edge list,
-   for any non-entry stateless `.router` node $r$ whose filtered incoming and outgoing positive-weight
-   edges are singletons `[e1]` ($u \to r$, $w = 1$) and `[e2]` ($r \to v$, $w = 1$) with equal
-   measures, `bwMin e1.bandwidth (coreDrainCap ... (k + 1) r)` equals
-   `bwMin (bwMin e1.bandwidth e2.bandwidth) downV` and
-   `bwMin e2.bandwidth (coreSupplyCap ... (k + 1) r)` equals
-   `bwMin (bwMin e1.bandwidth e2.bandwidth) (coreSupplyCap ... k u)` (accounting for one hop of
-   recursion fuel over the same edge list);
-2. **Arbitrary-graph threshold-and-concept lowering**: in any `FlowGraph` of any size, lowering a
+def cyclicSpliceClex : CompiledLexicon 1 1 := compileLexiconChecked cyclicSpliceLex
+
+def unfedCyclicRouterGraph (m : Fin 1) (c : Fin 1) (ps : List Rat) : FlowGraph 1 1 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m, conceptId := none }
+    | 1 => { measure := m, conceptId := none }
+    | _ => { measure := m, conceptId := some c, params := ps }
+  edges := [
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .finite 100 },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .finite 7 }
+  ]
+
+def infLoopUnfedGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) :
+    FlowGraph nM nC 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m, conceptId := none }
+    | 1 => { measure := m, conceptId := none }
+    | _ => { measure := m, conceptId := some c, params := ps }
+  edges := [
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
+  ]
+
+def infLoopFedGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) :
+    FlowGraph nM nC 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := m, conceptId := none }
+    | 1 => { measure := m, conceptId := none }
+    | _ => { measure := m, conceptId := some c, params := ps }
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .finite 1 },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
+  ]
+
+private theorem cyclic_router_splice_end_to_end :
+    let m : Fin 1 := ⟨0, by omega⟩
+    let c : Fin 1 := ⟨0, by omega⟩
+    validateGraph cyclicSpliceClex (cyclicSelfLoopGraph m c []) = true ∧
+    validateGraph cyclicSpliceClex (cyclicSelfLoopSplicedGraph m c []) = true ∧
+    topoOutBandwidth cyclicSpliceClex (cyclicSelfLoopGraph m c []) ⟨2, by omega⟩ = .finite 1 ∧
+    topoOutBandwidth cyclicSpliceClex (cyclicSelfLoopSplicedGraph m c []) ⟨3, by omega⟩ = .finite 1 ∧
+    topoInBandwidth cyclicSpliceClex (cyclicSelfLoopGraph m c []) ⟨0, by omega⟩ = .finite 1 ∧
+    topoInBandwidth cyclicSpliceClex (cyclicSelfLoopSplicedGraph m c []) ⟨0, by omega⟩ = .finite 1 ∧
+    validateGraph cyclicSpliceClex (unfedCyclicRouterGraph m c []) = true ∧
+    topoOutBandwidth cyclicSpliceClex (unfedCyclicRouterGraph m c []) ⟨2, by omega⟩ = .finite 0 ∧
+    validateGraph cyclicSpliceClex (infLoopUnfedGraph m c []) = true ∧
+    topoOutBandwidth cyclicSpliceClex (infLoopUnfedGraph m c []) ⟨2, by omega⟩ = .finite 0 ∧
+    validateGraph cyclicSpliceClex (infLoopFedGraph m c []) = true ∧
+    topoOutBandwidth cyclicSpliceClex (infLoopFedGraph m c []) ⟨2, by omega⟩ = .finite 1 := by
+  decide +kernel
+
+/-- Exact fixed-point topological bandwidth soundness and invariance under stateless router splicing
+and combined-node lowering:
+
+1. **General executable solver soundness**:
+   - On **every** graph with edge weights $\le 1$ and positive internal bandwidths (in particular every
+     validated `FlowGraph`), `coreDrainCapExact` unconditionally attains the **exact greatest fixed
+     point** of `coreDrainCapStep` and is strictly positive (`> 0` or `+∞`) at every slot;
+   - Whenever `coreSupplyCapExact` satisfies `coreSupplyCapStep S u = S u` on `activeRouters`, it
+     satisfies the exact `coreSupplyCapStep` fixed-point equation at **all** `nCV` slots; and
+     whenever `activeRoutersAcyclic` holds and the `activeRouters.length`-step fast path converges
+     (`coreSupplyCapStep sN = sN` on `activeRouters`), `coreSupplyCapExact` attains the **exact
+     greatest fixed point** of `coreSupplyCapStep`;
+2. **Arbitrary-graph exact fixed-point router splice identities** (covering both acyclic and cyclic
+   graphs with zero fuel shift): for any fixed points $D$ of `coreDrainCapStep` and $S$ of
+   `coreSupplyCapStep` on any `CoreGraph` edge list, splicing a non-entry stateless `.router` $r$
+   with singleton unit-weight incoming `[e1]` ($u \to r$) and outgoing `[e2]` ($r \to v$) of equal
+   measure satisfies `bwMin e1.bandwidth (D r) = bwMin (bwMin e1.bandwidth e2.bandwidth) downV` and
+   `bwMin e2.bandwidth (S r) = bwMin (bwMin e1.bandwidth e2.bandwidth) (S u)`;
+3. **Arbitrary-graph threshold-and-concept lowering**: in any `FlowGraph` of any size, lowering a
    combined surface node `Node(Θ > 0, γ, concept c)` splits it into `.lif` at `vLif` and
    `.worldOut` at `vOut`, whose filtered incoming edge list in `cg.edges` is the **exact singleton**
    `[{ edgeId := eid, fromNode := vLif, toNode := vOut, exit := none, weight := 1, bandwidth := .infinite }]`;
-3. **End-to-end `topoInBandwidth` / `topoOutBandwidth` invariance on canonical graph families**:
-   both the parameterized 3-node router-spliced conduit (`routerSplicedGraph` vs
-   `directBridgeGraph` with `min(b₁, b₂)`) and the combined `Node(Θ > 0, γ, c)` sugar
-   (`m1eSugarGraph` vs explicit `m1eExplicitGraph`) yield identically equal `topoInBandwidth` and
-   `topoOutBandwidth`. -/
-@[ogmr_prop core_topo_bw 20 "Topological Bandwidth Invariance Under Stateless Router Splice"]
+4. **End-to-end acyclic, cyclic, and unfed-SCC verification**: the acyclic 3-node router-spliced
+   conduit (`routerSplicedGraph` vs `directBridgeGraph` with `min(b₁, b₂)`), the combined
+   `Node(Θ > 0, γ, c)` sugar (`m1eSugarGraph` vs `m1eExplicitGraph`), the finite-B and infinite-B
+   fed contractive self-loop routers (`cyclicSelfLoopGraph`, `cyclicSelfLoopSplicedGraph`,
+   `infLoopFedGraph` -> exact steady-state limit `1`), and the finite-B and infinite-B dead unfed
+   contractive router SCCs (`unfedCyclicRouterGraph`, `infLoopUnfedGraph` -> exact steady-state
+   supply `0`) all yield exact fixed-point `topoInBandwidth` and `topoOutBandwidth`. -/
+@[ogmr_prop core_topo_bw 20 "Exact Fixed-Point Soundness and Stateless Router Splice Invariance"]
 theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
     (clex : CompiledLexicon nM nC) :
     (∀ {nCV : Nat} (slotMeasure : Fin nCV → Fin nM)
+        (isRouter isWorldOutSlot : Fin nCV → Bool) (edges : List (CoreEdge nCV)),
+        (∀ ce ∈ edges, ce.weight ≤ 1) →
+        (∀ ce ∈ edges, validInternalBandwidth ce.bandwidth = true) →
+        let D := coreDrainCapExact clex slotMeasure isRouter isWorldOutSlot edges
+        (∀ u : Fin nCV,
+          coreDrainCapStep clex slotMeasure isRouter isWorldOutSlot edges D u = D u) ∧
+        (∀ (X : Fin nCV → Bandwidth Rat),
+          (∀ u, bwLe (X u) (coreDrainCapStep clex slotMeasure isRouter isWorldOutSlot edges X u)) →
+          ∀ u, bwLe (X u) (D u)) ∧
+        (∀ u : Fin nCV, validInternalBandwidth (D u) = true)) ∧
+    (∀ {nCV : Nat} (slotMeasure : Fin nCV → Fin nM)
+        (isRouter isEntrySlot : Fin nCV → Bool) (edges : List (CoreEdge nCV)),
+        let activeRouters := (List.finRange nCV).filter (fun u =>
+          isRouter u && !isEntrySlot u &&
+          !(edges.filter (fun ce => decide (ce.toNode = u ∧ 0 < ce.weight))).isEmpty)
+        let S := coreSupplyCapExact clex slotMeasure isRouter isEntrySlot edges
+        ((∀ u ∈ activeRouters, coreSupplyCapStep clex slotMeasure isRouter isEntrySlot edges S u = S u) →
+          ∀ u : Fin nCV, coreSupplyCapStep clex slotMeasure isRouter isEntrySlot edges S u = S u) ∧
+        (activeRoutersAcyclic edges activeRouters = true ∧
+          activeRouters.all (fun u =>
+            decide (coreSupplyCapStep clex slotMeasure isRouter isEntrySlot edges
+              (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges activeRouters.length) u =
+              coreSupplyCap clex slotMeasure isRouter isEntrySlot edges activeRouters.length u)) = true →
+          (∀ u : Fin nCV, coreSupplyCapStep clex slotMeasure isRouter isEntrySlot edges S u = S u) ∧
+          (∀ (X : Fin nCV → Bandwidth Rat),
+            (∀ u, bwLe (X u) (coreSupplyCapStep clex slotMeasure isRouter isEntrySlot edges X u)) →
+            ∀ u, bwLe (X u) (S u)))) ∧
+    (∀ {nCV : Nat} (slotMeasure : Fin nCV → Fin nM)
         (isRouter isWorldOutSlot isEntrySlot : Fin nCV → Bool)
-        (edges : List (CoreEdge nCV)) (u r v : Fin nCV) (e1 e2 : CoreEdge nCV) (k : Nat),
+        (edges : List (CoreEdge nCV)) (u r v : Fin nCV) (e1 e2 : CoreEdge nCV)
+        (D S : Fin nCV → Bandwidth Rat),
+        (∀ x, coreDrainCapStep clex slotMeasure isRouter isWorldOutSlot edges D x = D x) →
+        (∀ x, coreSupplyCapStep clex slotMeasure isRouter isEntrySlot edges S x = S x) →
         isRouter r = true → isEntrySlot r = false →
         slotMeasure u = slotMeasure r → slotMeasure r = slotMeasure v →
         e1.fromNode = u → e1.weight = 1 → e2.toNode = v → e2.weight = 1 →
         edges.filter (fun ce => decide (ce.fromNode = r ∧ 0 < ce.weight) &&
           (if isWorldOutSlot r then decide (ce.exit = some .flow) else true)) = [e2] →
         edges.filter (fun ce => decide (ce.toNode = r ∧ 0 < ce.weight)) = [e1] →
-        let downV := if isRouter v then coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges k v else .infinite
-        bwMin e1.bandwidth (coreDrainCap clex slotMeasure isRouter isWorldOutSlot edges (k + 1) r) =
-          bwMin (bwMin e1.bandwidth e2.bandwidth) downV ∧
-        bwMin e2.bandwidth (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges (k + 1) r) =
-          bwMin (bwMin e1.bandwidth e2.bandwidth) (coreSupplyCap clex slotMeasure isRouter isEntrySlot edges k u)) ∧
+        let downV := if isRouter v then D v else .infinite
+        bwMin e1.bandwidth (D r) = bwMin (bwMin e1.bandwidth e2.bandwidth) downV ∧
+        bwMin e2.bandwidth (S r) = bwMin (bwMin e1.bandwidth e2.bandwidth) (S u)) ∧
     (∀ {nV : Nat} (g : FlowGraph nM nC nV) (v : Fin nV) (c : Fin nC),
         (g.nodes v).threshold > 0 → (g.nodes v).conceptId = some c →
         let cg := lowerGraph clex g
@@ -336,6 +530,7 @@ theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
           cg.edges.filter (fun ce => decide (ce.toNode = vOut)) =
             [{ edgeId := eid, fromNode := vLif, toNode := vOut, exit := none, weight := 1, bandwidth := .infinite }])) ∧
     (∀ (m : Fin nM) (c : Fin nC) (ps : List Rat) (b1 b2 : Bandwidth Rat),
+        validInternalBandwidth b1 = true → validInternalBandwidth b2 = true →
         topoInBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨0, by omega⟩ =
           topoInBandwidth clex (directBridgeGraph m c ps (bwMin b1 b2)) ⟨0, by omega⟩ ∧
         topoOutBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨2, by omega⟩ =
@@ -346,19 +541,36 @@ theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
         topoInBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨0, by omega⟩ =
           topoInBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨0, by omega⟩ ∧
         topoOutBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨1, by omega⟩ =
-          topoOutBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨2, by omega⟩) := by
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · intro nCV slotMeasure isRouter isWorldOutSlot isEntrySlot edges u r v e1 e2 k
-      hr hn hmur hmrv he1f he1w he2t he2w ho hi
+          topoOutBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨2, by omega⟩) ∧
+    (validateGraph cyclicSpliceClex (cyclicSelfLoopGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) = true ∧
+     validateGraph cyclicSpliceClex (cyclicSelfLoopSplicedGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) = true ∧
+     topoOutBandwidth cyclicSpliceClex (cyclicSelfLoopGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) ⟨2, by omega⟩ = .finite 1 ∧
+     topoOutBandwidth cyclicSpliceClex (cyclicSelfLoopSplicedGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) ⟨3, by omega⟩ = .finite 1 ∧
+     topoInBandwidth cyclicSpliceClex (cyclicSelfLoopGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) ⟨0, by omega⟩ = .finite 1 ∧
+     topoInBandwidth cyclicSpliceClex (cyclicSelfLoopSplicedGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) ⟨0, by omega⟩ = .finite 1 ∧
+     validateGraph cyclicSpliceClex (unfedCyclicRouterGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) = true ∧
+     topoOutBandwidth cyclicSpliceClex (unfedCyclicRouterGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) ⟨2, by omega⟩ = .finite 0 ∧
+     validateGraph cyclicSpliceClex (infLoopUnfedGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) = true ∧
+     topoOutBandwidth cyclicSpliceClex (infLoopUnfedGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) ⟨2, by omega⟩ = .finite 0 ∧
+     validateGraph cyclicSpliceClex (infLoopFedGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) = true ∧
+     topoOutBandwidth cyclicSpliceClex (infLoopFedGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) ⟨2, by omega⟩ = .finite 1) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro nCV slotMeasure isRouter isWorldOutSlot edges hW hBw
+    exact coreDrainCapExact_fixedPoint_of_valid clex slotMeasure isRouter isWorldOutSlot edges hW hBw
+  · intro nCV slotMeasure isRouter isEntrySlot edges
+    exact coreSupplyCapExact_fixedPoint_of_active clex slotMeasure isRouter isEntrySlot edges
+  · intro nCV slotMeasure isRouter isWorldOutSlot isEntrySlot edges u r v e1 e2 D S
+      hD hS hr hn hmur hmrv he1f he1w he2t he2w ho hi
     have h := coreRouter_splice_cap_exact clex slotMeasure isRouter isWorldOutSlot isEntrySlot
-      edges u r v e1 e2 k (compiledLexicon_self_route clex) hr hn hmur hmrv he1f he1w he2t he2w ho hi
+      edges u r v e1 e2 D S hD hS (compiledLexicon_self_route clex) hr hn hmur hmrv he1f he1w he2t he2w ho hi
     exact ⟨h.2.1, h.2.2.2⟩
   · intro nV g v c hth hc
     exact lowerGraph_lifWorldOut_inCap_infinite clex g v c hth hc
-  · intro m c ps b1 b2
-    exact router_splice_end_to_end clex m c ps b1 b2
+  · intro m c ps b1 b2 hb1 hb2
+    exact router_splice_end_to_end clex m c ps b1 b2 hb1 hb2
   · intro m c ps theta gamma hth bIn
     exact lif_worldOut_sugar_end_to_end clex m c ps theta gamma hth bIn
+  · exact cyclic_router_splice_end_to_end
 
 private theorem foldl_add_snd_init {α : Type} (l : List (α × Rat)) (init : Rat) :
     l.foldl (fun acc p => acc + p.2) init = init + l.foldl (fun acc p => acc + p.2) 0 := by
@@ -742,7 +954,7 @@ theorem relative_quantumEpsilon_scale_invariant (lam : Rat) (hlam : (0 : Rat) < 
     (∀ {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Locus),
       ScaleInvariantMergeLoci adp → AdapterScalePair adp (scaleAdapter lam adp) lam) ∧
     (∀ {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
-      {W Locus : Type} (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig),
+      {W Locus : Type} [DecidableEq Locus] (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig),
       AdapterScalePair adp1 adp2 lam →
       ∀ (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
         vr2.world = vr1.world → vr2.run = scaleRunState lam vr1.run →
@@ -772,7 +984,7 @@ theorem relative_quantumEpsilon_scale_invariant (lam : Rat) (hlam : (0 : Rat) < 
     exact channelStep_scale gains B closing hlam
   · intro _ _ _ _ adp hmerge
     exact scaleAdapter_pair adp lam hlam hmerge
-  · intro _ _ _ clex cg _ _ adp1 adp2 cfg hdim vr1 vr2 hw hr
+  · intro _ _ _ clex cg _ _ _ adp1 adp2 cfg hdim vr1 vr2 hw hr
     exact ⟨engine_cancelRunCore_scale_homogeneous cg adp1 adp2 lam hdim vr1 vr2 hw hr,
            fun dTau => engine_stepRunCore_scale_homogeneous clex cg adp1 adp2 cfg lam hlam hdim vr1 vr2 hw hr dTau,
            fun schedule => engine_runStepsCore_scale_homogeneous clex cg adp1 adp2 cfg lam hlam hdim schedule vr1 vr2 hw hr⟩
@@ -825,13 +1037,13 @@ theorem maxWeightLocus_and_unbound_scale_invariant {nM nC : Nat} {Locus : Type}
 def flushedUnhandledChannels {nM nC nCV : Nat} {Locus : Type}
     (r : RunState nM nC nCV Locus) : List ChannelHandle :=
   r.unhandledChs.filterMap (fun u =>
-    if !u.closed && decide (u.pendingAmt > (0 : Rat)) then some (mkCh r.runId u.channelId) else none)
+    if !u.closed && decide (u.pendingAmt > (0 : Rat)) then some (mkCh r.contextId r.runId u.channelId) else none)
 
-private theorem nodup_filterMap_mkCh {nM : Nat} {Locus : Type} (runId : Nat)
+private theorem nodup_filterMap_mkCh {nM : Nat} {Locus : Type} (ctxId runId : Nat)
     (us : List (UnhandledChState nM Locus))
     (hnd : (us.map UnhandledChState.channelId).Nodup) :
     (us.filterMap (fun u =>
-      if !u.closed && decide (u.pendingAmt > (0 : Rat)) then some (mkCh runId u.channelId) else none)).Nodup := by
+      if !u.closed && decide (u.pendingAmt > (0 : Rat)) then some (mkCh ctxId runId u.channelId) else none)).Nodup := by
   induction us with
   | nil => exact List.Pairwise.nil
   | cons u rest ih =>
@@ -855,13 +1067,17 @@ private theorem nodup_filterMap_mkCh {nM : Nat} {Locus : Type} (runId : Nat)
 
 /-- Continuous unhandled dissipation (such as LIF decay leakage, continuous conversion loss, or
 unconnected continuous `MATCH`/`REST` spill) shares a persistent terminal `OUT(NONE)` channel keyed
-by stream origin. At the end of Stage 2, `vrFlushPersistentUnhandled` steps each distinct open
+by stream origin. This includes the unallocated REST of an immediately rejected continuous OUT.
+A feed reuses its live channel ID and contributes the incoming active span clipped to the
+available window. For an immediately rejected impulse, a positive REST spill instead emits
+`openCh`, `stepCh` with the available window, and `closeCh(.depleted)` immediately.
+At the end of Stage 2, `vrFlushPersistentUnhandled` steps each distinct open
 positive-pending persistent channel **at most once per tick**
 (`(flushedUnhandledChannels vr.run).Nodup`), preserves non-negativity across ticks, and drains every
 open persistent channel to **exact zero** (`u.pendingAmt = 0`), regardless of the Adapter's `stepChannel` reply. -/
 @[ogmr_unit runtimeLifecycle 50 lifecycle_firewall "Unrefusable Terminal Dissipation Sink, Status Guards, and Adversarial Clamping"]
 theorem persistent_unhandled_at_most_one_step_per_tick {nM nC nCV : Nat}
-    {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) :
     (flushedUnhandledChannels vr.run).Nodup ∧
     (∀ (w0 : W) (initLocus : Locus) (tag runId : Nat),
@@ -876,7 +1092,7 @@ theorem persistent_unhandled_at_most_one_step_per_tick {nM nC nCV : Nat}
     have hndAll := vr.inv.2.2.2.2.2
     unfold allRunChannelIds at hndAll
     rw [List.nodup_append] at hndAll
-    exact nodup_filterMap_mkCh vr.run.runId vr.run.unhandledChs hndAll.2.1
+    exact nodup_filterMap_mkCh vr.run.contextId vr.run.runId vr.run.unhandledChs hndAll.2.1
   · intro w0 initLocus tag runId u hu; cases hu
   · exact vrFlushPersistentUnhandled_exact_zero adp vr
   · intro clex cfg dTau
@@ -893,8 +1109,8 @@ theorem contract_joint_satisfiability_witnesses :
       validateGraph clex g = true ∧
       CoreGraphValid (lowerGraph clex g) ∧
       CoreGraphWellTyped clex (lowerGraph clex g) ∧
-      RunInv (lowerGraph clex g) (createRun clex g () ()).run ∧
-      ChannelIdInv (createRun clex g () ()).run ∧
+      RunInv (lowerGraph clex g) (createRun clex g () () 0 1).run ∧
+      ChannelIdInv (createRun clex g () () 0 1).run ∧
       SymmetricMergeLoci adp ∧
       ScaleInvariantMergeLoci adp ∧
       DimensionallySoundUnbound (fun c => (clex.lexicon.concepts c).measure) adp := by
@@ -910,6 +1126,6 @@ theorem contract_joint_satisfiability_witnesses :
     intro w xs ys _; rfl
   have hsc := maxWeightLocus_and_unbound_scale_invariant (fun c => (clex.lexicon.concepts c).measure) () 1
   exact ⟨clex, g, adp, hv, lowerGraph_preserves_valid clex g hv, lowerGraph_wellTyped clex g hv,
-         (createRun clex g () ()).inv, engine_createRunCore_channelIdInv _ _ _ _ _, hsym, hsc.1, hsc.2⟩
+         (createRun clex g () () 0 1).inv, engine_createRunCore_channelIdInv _ _ _ _ _, hsym, hsc.1, hsc.2⟩
 
 end OGMR.MetaTheorems

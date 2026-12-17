@@ -103,8 +103,8 @@ def theoryToRuntimeTable : List TheoryRuntimeRow := [
   { key := "lif",
     continuousPrimitive := "Continuous LIF Accumulator ($\\text{decay}(\\gamma t)$ & first-passage $\\tau_0$)",
     runtimeRealization := "Core IR `.lif` nodes parameterized by a `DecayModel` (analytical exponential $e^{-\\gamma\\Delta\\tau}$ in floating-point implementations; exact-rational Padé `[0/3]` `defaultDecayModel` in Lean 4), with selectable `FIXED` or `EXACT_SUBSTEP` intra-step crossing mode and relative `quantumEpsilon` dust flush.",
-    exactnessAndDev := "Padé `[0/3]` is L-stable with universal error $\\le (\\gamma\\Delta\\tau)^4 / 24$; `EXACT_SUBSTEP` solves crossing exactly for $\\gamma \\le 0$ and produces a 32-step rational evaluator endpoint bracket ($\\Delta\\tau / 2^{32}$ width on the configured `DecayModel`) when $\\Delta\\tau > 0$, $\\text{amt} > 0$, $\\gamma > 0$, and $\\text{evalAt}(0) < \\Theta \\le \\text{evalAt}(\\Delta\\tau)$, propagating $\\Delta\\tau_{\\text{rem}} = \\Delta\\tau - \\tau_0$; dust flush is scale-invariant.",
-    backing := [.proven `OGMR.Theory.bridge_pade03_fourth_order_and_l_stable, .proven `OGMR.bisectLifCrossing_bounds_and_zero_leak_exact, .proven `OGMR.engine_lif_trickle_protection_exact, .proven `OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant] },
+    exactnessAndDev := "Padé `[0/3]` has positive, monotone damping on the positive real axis, tends to zero at infinity and has local one-step error $\\le (\\gamma\\Delta\\tau)^4 / 24$; `EXACT_SUBSTEP` solves crossing exactly for $\\gamma \\le 0$ and produces a 32-step rational evaluator endpoint bracket ($\\Delta\\tau / 2^{32}$ width on the configured `DecayModel`) when $\\Delta\\tau > 0$, $\\text{amt} > 0$, $\\gamma > 0$, and $\\text{evalAt}(0) < \\Theta \\le \\text{evalAt}(\\Delta\\tau)$, propagating $\\Delta\\tau_{\\text{rem}} = \\Delta\\tau - \\tau_0$; dust flush is scale-invariant.",
+    backing := [.proven `OGMR.Theory.bridge_pade03_local_error_and_damping, .proven `OGMR.bisectLifCrossing_bounds_and_zero_leak_exact, .proven `OGMR.engine_lif_trickle_protection_exact, .proven `OGMR.engine_final_decay_dust, .proven `OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant] },
   { key := "causalWave",
     continuousPrimitive := "Simultaneous Continuous Multi-Stage Coupling",
     runtimeRealization := "Condensation-DAG Stage-2 causal rank wave (`OutCh(u) < IntBuf(u→v) < OutCh(v)`) with single-step-per-tick scheduling on finite-bandwidth internal edges and finite-bandwidth `OUT(concept)` channels (subsequent arrivals on an already-stepped finite edge or channel buffer for the next tick; infinite-bandwidth `OUT(concept)` channels on contractive zero-latency feedback cycles iterate synchronously under `quantumEpsilon` and `maxActivationsPerStep`).",
@@ -192,8 +192,8 @@ def abstractObjects : List AbstractObjectRow := [
     ownershipAndConcurrency := "First-class arena-owned boundary identity owned by its `Run` (valid until `Run` release; $O(1)$ owning-Run lookup; no independent refcount).",
     backing := [.proven `OGMR.channelHandle_disjoint_across_runs, .proven `OGMR.ApiContract.api_channelGetRun_exact, .tcb .gate4Conformance "Raw handle arena memory validity until `Run.Release` and $O(1)$ direct owning-Run lookup"] },
   { key := "CallbackTokens", objectName := "OpenScope / StepScope / LocusSink", profileTier := "Core",
-    ownershipAndConcurrency := "Stack-frame-scoped non-owning tokens valid strictly during their enclosing Adapter callback invocation.",
-    backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime, .tcb .gate4Conformance "Stack-frame host pointer/reference lifetime enforcement for scoped callback tokens"] },
+    ownershipAndConcurrency := "Non-owning tokens are valid only in their issuing Context during the enclosing Adapter callback.",
+    backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.ApiContract.api_cross_context_token_isolation, .proven `OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime, .tcb .gate4Conformance "Stack-frame host pointer/reference lifetime enforcement for scoped callback tokens"] },
   { key := "Pattern", objectName := "Pattern", profileTier := "Authoring",
     ownershipAndConcurrency := "Immutable reusable pure subgraph $G = (V, E)$ permitting zero auto-`IN` entries; lock-free concurrent reads.",
     backing := [.proven `OGMR.patternBuilderBuild_sound, .tcb .gate4Conformance "Atomic refcount & lock-free concurrent read sharing"] },
@@ -228,7 +228,7 @@ def abstractStatuses : List AbstractStatusRow := [
     semantics := "Duplicate symbol name within a Lexicon namespace or conflicting distinct-ID name collision during atomic `Import`.",
     backing := [.proven `OGMR.lexiconBuilderImport_collision_iff, .proven `OGMR.lexiconBuilder_import_and_build_sound] },
   { key := "reentrantCall", apiStatus := .reentrantCall, statusName := "REENTRANT_CALL",
-    semantics := "Runtime control call (`Step`, `Cancel`, or `Wake`) targeting a `Run` currently executing an Adapter callback.",
+    semantics := "Runtime control call (`Step`, `Cancel`, or `Wake`) targeting a `Run` executing an Adapter callback, or same-thread allocator callback reentry into a mutable builder.",
     backing := [.proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, .proven `OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime, .tcb .gate4Conformance "Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit"] },
   { key := "notFound", apiStatus := .notFound, statusName := "NOT_FOUND",
     semantics := "Unknown non-zero Measure, Concept, Node, or Instance ID (or absent symbol in query extensions).",
@@ -303,7 +303,7 @@ def abstractSanitizationFirewall : List FirewallRow := [
     diagCode := .matchGainClamped, diagEvent := "MATCH_GAIN_CLAMPED",
     backing := [.proven `OGMR.engine_diag_outStep_consumed_and_matchGain_exact, .proven `OGMR.engine_normalizeMatches_ratio_exact] },
   { key := "actLimit", source := "Synchronous cascade / wave activations",
-    invalidInput := "Reaches `maxActivationsPerStep`",
+    invalidInput := "Reaches `maxActivationsPerStep` with unfinished wave work remaining",
     coreAction := "Remaining ready tokens and LIF nodes preserved intact for next step",
     diagCode := .activationLimitHit, diagEvent := "ACTIVATION_LIMIT_HIT",
     backing := [.proven `OGMR.engine_diag_activationLimitHit_iff, .proven `OGMR.engine_stage3_keepAlive_and_flush] }
@@ -346,7 +346,7 @@ def worldPatternCards : List WorldPatternCard := [
   { key := "sc7", patternName := "Dual-Stream Coincidence Gate",
     coreMechanism := "Two sources (`spirit` + `lifespan`) → shared leaky LIF ($\\Theta = 90, \\gamma = 0.5$)",
     verifiedOutcome := "Single-source steady state $I/\\gamma < \\Theta$ prevents spam (`0`); staggered window $\\Delta t = 0.5$ fires (`90`), $\\Delta t = 5$ leaks (`0`).",
-    illustrates := [`OGMR.Theory.continuous_lif_properties, `OGMR.Theory.bridge_pade03_fourth_order_and_l_stable, `OGMR.engine_lif_trickle_protection_exact] }
+    illustrates := [`OGMR.Theory.continuous_lif_properties, `OGMR.Theory.bridge_pade03_local_error_and_damping, `OGMR.engine_lif_trickle_protection_exact] }
 ]
 
 /-- Completeness proof: `abstractStatuses` covers every `OGMR.ApiStatus` constructor with zero duplicates. -/

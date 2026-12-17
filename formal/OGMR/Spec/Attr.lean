@@ -79,7 +79,7 @@ inductive TcbGate where
   deriving DecidableEq, Repr, Inhabited
 
 def TcbGate.labelEn : TcbGate → String
-  | .gate3aC11Abi     => "Gate 3A (C11 ABI `_Static_assert`)"
+  | .gate3aC11Abi     => "Gate 3A (C11 ABI checks)"
   | .gate4Conformance => "Gate 4 (Host Conformance Suite)"
 
 /-- Typed formal backing reference for any structured spec row or C11 ABI contract. -/
