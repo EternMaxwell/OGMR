@@ -77,6 +77,34 @@ OgmrStatus runBuilderOp(Builder* builder, Fn&& fn) noexcept {
     return runSafe(fn);
 }
 
+template <class BuilderImpl, class OwnerImpl>
+OgmrStatus createBuilder(OwnerImpl* owner, BuilderImpl** outBuilder) noexcept {
+    if (outBuilder) *outBuilder = nullptr;
+    if (!owner || !outBuilder) return OGMR_STATUS_INVALID_ARGUMENT;
+    return runSafe([&]() -> OgmrStatus {
+        IntrusivePtr<OwnerImpl> ownerPtr(owner, /*addRef=*/true);
+        const AllocState alloc = ownerPtr->alloc;
+        auto* b = alloc.create<BuilderImpl>(alloc, ownerPtr);
+        clearBuilderReleaseFrames(b);
+        *outBuilder = b;
+        return OGMR_STATUS_OK;
+    });
+}
+
+template <class ProductImpl, class BuilderImpl, class BuildFn>
+OgmrStatus buildFromBuilder(BuilderImpl* builder, ProductImpl** outProduct, BuildFn&& fn) noexcept {
+    if (outProduct) *outProduct = nullptr;
+    return runBuilderOp(builder, [&]() -> OgmrStatus {
+        if (!outProduct) return OGMR_STATUS_INVALID_ARGUMENT;
+        IntrusivePtr<ProductImpl> product;
+        const OgmrStatus st = fn(*builder, product);
+        if (st == OGMR_STATUS_OK) {
+            *outProduct = product.detach();
+        }
+        return st;
+    });
+}
+
 } // namespace
 
 extern "C" {
@@ -135,17 +163,7 @@ OGMR_API void OGMR_CALL ogmrContextRelease(OgmrContext context) {
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderCreate(
     OgmrContext         context,
     OgmrLexiconBuilder* outBuilder) {
-    if (outBuilder) *outBuilder = nullptr;
-    if (!context || !outBuilder) return OGMR_STATUS_INVALID_ARGUMENT;
-
-    return runSafe([&]() -> OgmrStatus {
-        IntrusivePtr<OgmrContextImpl> ctxPtr(context, /*addRef=*/true);
-        const AllocState alloc = ctxPtr->alloc;
-        auto* b = alloc.create<OgmrLexiconBuilderImpl>(alloc, ctxPtr);
-        clearBuilderReleaseFrames(b);
-        *outBuilder = b;
-        return OGMR_STATUS_OK;
-    });
+    return createBuilder<OgmrLexiconBuilderImpl>(context, outBuilder);
 }
 
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderImport(
@@ -198,16 +216,8 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddConcept(
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderBuild(
     OgmrLexiconBuilder builder,
     OgmrLexicon*       outLexicon) {
-    if (outLexicon) *outLexicon = nullptr;
-    return runBuilderOp(builder, [&]() -> OgmrStatus {
-        if (!outLexicon) return OGMR_STATUS_INVALID_ARGUMENT;
-        IntrusivePtr<OgmrLexiconImpl> lex;
-        const OgmrStatus st = builder->build(lex);
-        if (st == OGMR_STATUS_OK) {
-            *outLexicon = lex.detach();
-        }
-        return st;
-    });
+    return buildFromBuilder<OgmrLexiconImpl>(
+        builder, outLexicon, [](auto& b, auto& out) { return b.build(out); });
 }
 
 OGMR_API void OGMR_CALL ogmrLexiconBuilderRelease(OgmrLexiconBuilder builder) {
@@ -227,17 +237,7 @@ OGMR_API void OGMR_CALL ogmrLexiconRelease(OgmrLexicon lexicon) {
 OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderCreate(
     OgmrLexicon         lexicon,
     OgmrPatternBuilder* outBuilder) {
-    if (outBuilder) *outBuilder = nullptr;
-    if (!lexicon || !outBuilder) return OGMR_STATUS_INVALID_ARGUMENT;
-
-    return runSafe([&]() -> OgmrStatus {
-        IntrusivePtr<OgmrLexiconImpl> lexPtr(lexicon, /*addRef=*/true);
-        const AllocState alloc = lexPtr->alloc;
-        auto* b = alloc.create<OgmrPatternBuilderImpl>(alloc, lexPtr);
-        clearBuilderReleaseFrames(b);
-        *outBuilder = b;
-        return OGMR_STATUS_OK;
-    });
+    return createBuilder<OgmrPatternBuilderImpl>(lexicon, outBuilder);
 }
 
 OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddNode(
@@ -263,31 +263,15 @@ OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddChannel(
 OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderBuild(
     OgmrPatternBuilder builder,
     OgmrPattern*       outPattern) {
-    if (outPattern) *outPattern = nullptr;
-    return runBuilderOp(builder, [&]() -> OgmrStatus {
-        if (!outPattern) return OGMR_STATUS_INVALID_ARGUMENT;
-        IntrusivePtr<OgmrPatternImpl> pat;
-        const OgmrStatus st = builder->buildPattern(pat);
-        if (st == OGMR_STATUS_OK) {
-            *outPattern = pat.detach();
-        }
-        return st;
-    });
+    return buildFromBuilder<OgmrPatternImpl>(
+        builder, outPattern, [](auto& b, auto& out) { return b.buildPattern(out); });
 }
 
 OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderBuildGraph(
     OgmrPatternBuilder builder,
     OgmrGraph*         outGraph) {
-    if (outGraph) *outGraph = nullptr;
-    return runBuilderOp(builder, [&]() -> OgmrStatus {
-        if (!outGraph) return OGMR_STATUS_INVALID_ARGUMENT;
-        IntrusivePtr<OgmrGraphImpl> graph;
-        const OgmrStatus st = builder->buildGraph(graph);
-        if (st == OGMR_STATUS_OK) {
-            *outGraph = graph.detach();
-        }
-        return st;
-    });
+    return buildFromBuilder<OgmrGraphImpl>(
+        builder, outGraph, [](auto& b, auto& out) { return b.buildGraph(out); });
 }
 
 OGMR_API void OGMR_CALL ogmrPatternBuilderRelease(OgmrPatternBuilder builder) {
@@ -307,17 +291,7 @@ OGMR_API void OGMR_CALL ogmrPatternRelease(OgmrPattern pattern) {
 OGMR_API OgmrStatus OGMR_CALL ogmrCompositionBuilderCreate(
     OgmrLexicon             lexicon,
     OgmrCompositionBuilder* outBuilder) {
-    if (outBuilder) *outBuilder = nullptr;
-    if (!lexicon || !outBuilder) return OGMR_STATUS_INVALID_ARGUMENT;
-
-    return runSafe([&]() -> OgmrStatus {
-        IntrusivePtr<OgmrLexiconImpl> lexPtr(lexicon, /*addRef=*/true);
-        const AllocState alloc = lexPtr->alloc;
-        auto* b = alloc.create<OgmrCompositionBuilderImpl>(alloc, lexPtr);
-        clearBuilderReleaseFrames(b);
-        *outBuilder = b;
-        return OGMR_STATUS_OK;
-    });
+    return createBuilder<OgmrCompositionBuilderImpl>(lexicon, outBuilder);
 }
 
 OGMR_API OgmrStatus OGMR_CALL ogmrCompositionBuilderAddInstance(
@@ -345,16 +319,8 @@ OGMR_API OgmrStatus OGMR_CALL ogmrCompositionBuilderAddWire(
 OGMR_API OgmrStatus OGMR_CALL ogmrCompositionBuilderBuildGraph(
     OgmrCompositionBuilder builder,
     OgmrGraph*             outGraph) {
-    if (outGraph) *outGraph = nullptr;
-    return runBuilderOp(builder, [&]() -> OgmrStatus {
-        if (!outGraph) return OGMR_STATUS_INVALID_ARGUMENT;
-        IntrusivePtr<OgmrGraphImpl> graph;
-        const OgmrStatus st = builder->buildGraph(graph);
-        if (st == OGMR_STATUS_OK) {
-            *outGraph = graph.detach();
-        }
-        return st;
-    });
+    return buildFromBuilder<OgmrGraphImpl>(
+        builder, outGraph, [](auto& b, auto& out) { return b.buildGraph(out); });
 }
 
 OGMR_API void OGMR_CALL ogmrCompositionBuilderRelease(OgmrCompositionBuilder builder) {

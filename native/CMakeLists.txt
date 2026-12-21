@@ -8,6 +8,9 @@ set(OGMR_CORE_SOURCES
     src/lexicon.cpp
     src/graph.cpp
     src/runtime.cpp
+    src/runtime_cycle_routing.cpp
+    src/runtime_out_channel.cpp
+    src/runtime_lif.cpp
 )
 
 # Internal core static library (never exported publicly; linked into ogmr)
@@ -155,7 +158,11 @@ if(OGMR_BUILD_TESTS)
 
     # 2. Lean-oracle differential runtime & authoring conformance tests
     add_executable(ogmr_conformance_tests
-        tests/test_runtime_conformance.cpp
+        tests/test_conformance_scenarios.cpp
+        tests/test_conformance_rounds_1_6.cpp
+        tests/test_conformance_rounds_7_12.cpp
+        tests/test_conformance_rounds_13_18.cpp
+        tests/test_conformance_round19.cpp
     )
     target_link_libraries(ogmr_conformance_tests PRIVATE ogmr GTest::gtest_main)
     target_include_directories(ogmr_conformance_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

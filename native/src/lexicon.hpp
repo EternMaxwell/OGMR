@@ -17,10 +17,10 @@ struct OgmrLexiconImpl : public ogmr::detail::RefCounted<OgmrLexiconImpl> {
     OgmrLexiconImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx) noexcept
         : RefCounted(a),
           context(std::move(ctx)),
-          measures(ogmr::detail::CoreAllocator<ogmr::detail::MeasureDef>{a}),
-          concepts(ogmr::detail::CoreAllocator<ogmr::detail::ConceptDef>{a}),
-          rawConversions(ogmr::detail::CoreAllocator<ogmr::detail::RawConvEdge>{a}),
-          routes(ogmr::detail::CoreAllocator<ogmr::detail::CompiledConvRoute>{a}),
+          measures(a),
+          concepts(a),
+          rawConversions(a),
+          routes(a),
           invVal(a) {}
 
     std::optional<uint32_t> findMeasureIdx(OgmrMeasureId id) const noexcept;
@@ -47,9 +47,9 @@ struct OgmrLexiconBuilderImpl : public ogmr::detail::RefCounted<OgmrLexiconBuild
     OgmrLexiconBuilderImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx) noexcept
         : RefCounted(a),
           context(std::move(ctx)),
-          measures(ogmr::detail::CoreAllocator<ogmr::detail::MeasureDef>{a}),
-          concepts(ogmr::detail::CoreAllocator<ogmr::detail::ConceptDef>{a}),
-          conversions(ogmr::detail::CoreAllocator<ogmr::detail::RawConvEdge>{a}) {}
+          measures(a),
+          concepts(a),
+          conversions(a) {}
 
     bool hasMeasureId(OgmrMeasureId id) const noexcept;
     bool hasMeasureName(std::string_view name) const noexcept;

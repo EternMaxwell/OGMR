@@ -553,25 +553,6 @@ theorem emitUnhandled_preserves_unhandledNonneg {nM nC : Nat} {W Locus : Type}
         | inl h1 => exact hnn u h1
         | inr h2 => rw [h2]; exact ⟨hamt0, clampNonneg_nonneg dTau⟩
 
-private theorem foldl_snoc_forall {W α : Type} (P : α → Prop)
-    (step : W × List α → α → W × List α)
-    (hstep : ∀ acc x, P x → ∃ w' x', step acc x = (w', acc.2 ++ [x']) ∧ P x') :
-    ∀ (xs : List α) (w0 : W) (acc0 : List α),
-      (∀ x ∈ acc0, P x) → (∀ x ∈ xs, P x) → ∀ x ∈ (xs.foldl step (w0, acc0)).2, P x := by
-  intro xs; induction xs with
-  | nil => intro _ _ ha _; exact ha
-  | cons x rest ih =>
-    intro w0 acc0 ha hxs
-    simp only [List.foldl_cons]
-    rcases hstep (w0, acc0) x (hxs x (List.Mem.head _)) with ⟨w', x', heq, hx'⟩
-    rw [heq]
-    apply ih w' (acc0 ++ [x']) _ (fun y hy => hxs y (List.Mem.tail _ hy))
-    intro y hy
-    rw [List.mem_append, List.mem_singleton] at hy
-    cases hy with
-    | inl h1 => exact ha y h1
-    | inr h2 => rw [h2]; exact hx'
-
 /-- Primitive 1: Inject inflow `s ≥ 0` from an `IN` channel into `pendingTokens` + `ledgerInflow`. -/
 def vrInflow {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (vr : VerifiedRun cg W Locus) (target : Fin nCV) (m0 : Fin nM) (s : Rat)
@@ -1659,12 +1640,7 @@ def cleanWeightSum {nCV : Nat} (es : List (CoreEdge nCV)) : Rat :=
   (es.map (fun e => (e, clampNonneg e.weight))).foldl (fun acc p => acc + p.2) 0
 
 def allocateFlow {nCV : Nat} (es : List (CoreEdge nCV)) (dq : Rat) : List (CoreEdge nCV × Rat) :=
-  let clean := es.map (fun e => (e, clampNonneg e.weight))
-  let W : Rat := clean.foldl (fun acc p => acc + p.2) 0
-  if W ≤ 1 then
-    clean.map (fun p => (p.1, p.2 * dq))
-  else
-    clean.map (fun p => (p.1, (p.2 / W) * dq))
+  (allocateEdges es dq).1
 
 private theorem cleanWeightSum_nonneg {nCV : Nat} (es : List (CoreEdge nCV)) :
     (0 : Rat) ≤ cleanWeightSum es := by
@@ -1683,59 +1659,24 @@ private theorem cleanWeightSum_nonneg {nCV : Nat} (es : List (CoreEdge nCV)) :
 theorem allocateFlow_sum {nCV : Nat} (es : List (CoreEdge nCV)) (dq : Rat) :
     (allocateFlow es dq).foldl (fun acc p => acc + p.2) 0 =
     fclamp (cleanWeightSum es) 0 1 * dq := by
+  have hsum := allocateEdges_sum es dq
+  have hW0 : (0 : Rat) ≤ cleanWeightSum es := cleanWeightSum_nonneg es
+  unfold fclamp
+  rw [fmax_eq_right (α := Rat) hW0]
   unfold allocateFlow cleanWeightSum
-  let clean := es.map (fun e => (e, clampNonneg e.weight))
-  let W : Rat := clean.foldl (fun acc p => acc + p.2) 0
-  have hW0 : (0 : Rat) ≤ W := cleanWeightSum_nonneg es
-  have hmax : fmax (0 : Rat) W = W := by
-    unfold fmax; split
-    · rfl
-    · rename_i hn; exact False.elim (hn hW0)
-  change (if W ≤ 1 then clean.map (fun p => (p.1, p.2 * dq))
-          else clean.map (fun p => (p.1, (p.2 / W) * dq))).foldl (fun acc p => acc + p.2) 0 =
-         fmin (1 : Rat) (fmax (0 : Rat) W) * dq
-  rw [hmax]
-  by_cases hW : W ≤ 1
-  · simp only [hW, ↓reduceIte, foldl_map_mul_snd]
+  unfold allocateEdges at hsum ⊢
+  dsimp only at hsum ⊢
+  by_cases hW : (es.map (fun e => (e, clampNonneg e.weight))).foldl (fun acc p => acc + p.2) 0 ≤ 1
+  · simp only [hW, ↓reduceIte] at hsum ⊢
     rw [fmin_eq_right (α := Rat) hW]
-  · simp only [hW, ↓reduceIte]
-    have h1leW : (1 : Rat) ≤ W := Rat.le_of_lt (Rat.not_le.mp hW)
-    rw [fmin_eq_left (α := Rat) h1leW, Rat.one_mul]
-    have hWne : W ≠ 0 := fun he => hW (by rw [he]; decide +kernel)
-    have hdiv : clean.map (fun p => (p.1, (p.2 / W) * dq)) =
-                clean.map (fun p => (p.1, p.2 * (dq / W))) := by
-      apply List.map_congr_left
-      intro p _
-      simp only [Prod.mk.injEq, true_and]
-      rw [Rat.div_def, Rat.div_def, Rat.mul_assoc, Rat.mul_comm W⁻¹ dq]
-    rw [hdiv, foldl_map_mul_snd, Rat.div_def, Rat.mul_comm dq W⁻¹, ← Rat.mul_assoc,
-        Rat.mul_inv_cancel W hWne, Rat.one_mul]
+    grind
+  · simp only [hW, ↓reduceIte] at hsum ⊢
+    rw [fmin_eq_left (α := Rat) (Rat.le_of_lt (Rat.not_le.mp hW))]
+    grind
 
 theorem allocateFlow_nonneg {nCV : Nat} (es : List (CoreEdge nCV)) {dq : Rat} (hdq : (0 : Rat) ≤ dq) :
-    ∀ p ∈ allocateFlow es dq, (0 : Rat) ≤ p.2 := by
-  unfold allocateFlow
-  let clean := es.map (fun e => (e, clampNonneg e.weight))
-  let W : Rat := clean.foldl (fun acc p => acc + p.2) 0
-  change ∀ p ∈ (if W ≤ 1 then clean.map (fun p => (p.1, p.2 * dq))
-                else clean.map (fun p => (p.1, (p.2 / W) * dq))), (0 : Rat) ≤ p.2
-  by_cases hW : W ≤ 1
-  · simp only [hW, ↓reduceIte]
-    intro p hp; rw [List.mem_map] at hp
-    rcases hp with ⟨q, hq, rfl⟩
-    rw [List.mem_map] at hq
-    rcases hq with ⟨e, _, rfl⟩
-    exact Rat.mul_nonneg (clampNonneg_nonneg e.weight) hdq
-  · simp only [hW, ↓reduceIte]
-    have hgt1 : (1 : Rat) < W := Rat.not_le.mp hW
-    have h0le : (0 : Rat) ≤ W := Rat.le_trans (show (0 : Rat) ≤ 1 by decide +kernel) (Rat.le_of_lt hgt1)
-    have hWne : W ≠ 0 := fun he => hW (by rw [he]; decide +kernel)
-    have hWinv := OGMR.inv_pos (α := Rat) ⟨h0le, hWne.symm⟩
-    intro p hp; rw [List.mem_map] at hp
-    rcases hp with ⟨q, hq, rfl⟩
-    rw [List.mem_map] at hq
-    rcases hq with ⟨e, _, rfl⟩
-    rw [Rat.div_def]
-    exact Rat.mul_nonneg (Rat.mul_nonneg (clampNonneg_nonneg e.weight) hWinv.1) hdq
+    ∀ p ∈ allocateFlow es dq, (0 : Rat) ≤ p.2 :=
+  (allocateEdges_nonneg es hdq).1
 
 def hasReadyLifNode {nM nC nCV : Nat} {Locus : Type}
     (cg : CoreGraph nM nC nCV) (r : RunState nM nC nCV Locus) : Bool :=
@@ -1873,113 +1814,156 @@ theorem outDuration_nonneg (wake : Bool) (bw : Bandwidth Rat) {q dt : Rat}
             exact Rat.mul_nonneg hq (OGMR.inv_pos (α := Rat) ⟨Rat.le_of_lt h.1.1, Rat.ne_of_lt h.1.1⟩).1
           · exact hd
 
+theorem activeDuration_nonneg (pieces : List PipePiece) {fallback : Rat} (hf : 0 ≤ fallback) :
+    0 ≤ activeDuration pieces fallback := by
+  unfold activeDuration
+  split
+  · exact hf
+  · exact clampNonneg_nonneg _
+
+/-- Pure pre-callback settlement geometry for `vrSettleOutChWorldRun` (zero Adapter calls). -/
+structure SettleOutPre (nCV : Nat) where
+  dt            : Rat
+  effBStep      : Bandwidth Rat
+  pieces        : List PipePiece
+  dtActual      : Rat
+  service       : Rat
+  flowEdges     : List (CoreEdge nCV)
+  matchEdges    : List (CoreEdge nCV)
+  restEdges     : List (CoreEdge nCV)
+  wFlow         : Rat
+  dq            : Rat
+  budget        : Rat
+  dtClose       : Rat
+  flowCont      : Bool
+  isFiniteDelay : Bool
+  stepped       : Bool
+
+def mkSettleOutPre {nM nC nCV : Nat} {Locus : Type}
+    (cg : CoreGraph nM nC nCV) (ch : OutChState nM nC nCV Locus)
+    (dTau : Rat) (isWakeAtZero : Bool) (closeRemDt : Rat) : SettleOutPre nCV :=
+  let dt := clampNonneg dTau
+  let effBStep : Bandwidth Rat := if isWakeAtZero then .finite 0 else clampBandwidth ch.effB
+  let pieces := outSupport ch dt effBStep
+  let dtActual := activeDuration pieces (outDuration isWakeAtZero ch.effB ch.q dt ch.streamKey ch.fedThisTick ch.activeSpan)
+  let service := serviceDuration pieces effBStep ch.q dtActual
+  let flowEdges := coreExitEdges cg ch.nodeId .flow
+  let wFlow : Rat := fclamp (cleanWeightSum flowEdges) 0 1
+  let dq := sliceQty ch.q service effBStep
+  { dt, effBStep, pieces, dtActual, service, flowEdges
+  , matchEdges := coreExitEdges cg ch.nodeId .match_
+  , restEdges := coreExitEdges cg ch.nodeId .rest
+  , wFlow, dq, budget := (1 - wFlow) * dq
+  , dtClose := if isWakeAtZero then clampNonneg closeRemDt
+               else match ch.effB with
+                 | .infinite => dt
+                 | .finite _ => lastEndRem pieces (clampNonneg (dt - dtActual))
+  , flowCont := ch.streamKey.isSome || (match ch.effB with | .finite b => decide (b > 0) | .infinite => false)
+  , isFiniteDelay := match effBStep with | .finite b => decide (b > 0 && dtActual > 0) | .infinite => false
+  , stepped := !isWakeAtZero && decide (ch.effB ≠ .infinite) }
+
+/-- Pure post-callback settlement plan for `vrSettleOutChWorldRun` (zero Adapter calls). -/
+structure SettleOutPost (nM nC nCV : Nat) (Locus : Type) where
+  finalLoc     : Locus
+  consumed     : Rat
+  normMatches  : List (MatchReport Locus)
+  gains        : List Rat
+  isWorldClose : Bool
+  closing      : Bool
+  out          : ChannelStepOut Rat
+  exitRemDt    : Rat
+  exitZeroHops : Nat
+  outRef       : Rat
+  matchPairs   : List (MatchReport Locus × Rat)
+  visits       : List (ZeroVisit nCV Locus)
+  exitZeroRej  : List (ZeroVisit nCV Locus)
+  flowAllocs   : List (CoreEdge nCV × Rat)
+  matchCont    : Bool
+  exitPieces   : List PipePiece
+  spillDt      : Rat
+  restAllocs   : List (CoreEdge nCV × Rat)
+  restRem      : Rat
+  chNext       : OutChState nM nC nCV Locus
+
+def mkSettleOutPost {nM nC nCV : Nat} {Locus : Type} [DecidableEq Locus]
+    (cg : CoreGraph nM nC nCV) (r : RunState nM nC nCV Locus)
+    (ch : OutChState nM nC nCV Locus) (p : SettleOutPre nCV)
+    (forceCloseIfEmpty isWakeAtZero : Bool) (stepRep : StepReply Locus) :
+    SettleOutPost nM nC nCV Locus :=
+  let finalLoc := stepRep.newLocus.getD ch.locus
+  let consumed := fclamp stepRep.amount 0 p.budget
+  let normMatches := normalizeMatches stepRep.matchList
+  let gains := normMatches.map (·.gain)
+  let isWorldClose := stepRep.shouldClose
+  let qAfter := ch.q - p.dq
+  let hasUpstreamDeferred := !r.pendingTokens.isEmpty || hasReadyLifNode cg r
+  let isDepletedClose :=
+    (!isWakeAtZero) && (qAfter = 0) &&
+    (forceCloseIfEmpty || ch.streamKey.isNone || (!ch.fedThisTick && decide (p.dt > 0) && !hasUpstreamDeferred))
+  let closing := isWorldClose || isDepletedClose
+  let out := channelStep ch.q p.service p.wFlow consumed gains p.effBStep closing
+  let exitRemDt : Rat := if closing then p.dtClose else p.dtActual
+  let exitZeroHops : Nat := if p.isFiniteDelay then 0 else ch.zeroHops + 1
+  let outRef : Rat := if p.isFiniteDelay then p.dq else fmax ch.refScale ch.q
+  let matchPairs := normMatches.zip out.mu_matches
+  let hasPosMatch : Bool := matchPairs.any (fun mp => decide (mp.2 > 0))
+  let visits := if !p.isFiniteDelay && decide (consumed = 0) then
+      (.matchVisit ch.nodeId ch.openLocus :: .matchVisit ch.nodeId ch.locus :: .matchVisit ch.nodeId finalLoc :: ch.zeroRejected).eraseDups
+    else []
+  let exitZeroRej : List (ZeroVisit nCV Locus) :=
+    if p.isFiniteDelay then []
+    else if decide (consumed = 0) then
+      if hasPosMatch then visits else (.node ch.nodeId :: ch.zeroRejected).eraseDups
+    else []
+  let matchCont := (!closing) || ((qAfter = 0) && ch.streamKey.isSome)
+  let restAl := allocateEdges p.restEdges out.mu_rest
+  { finalLoc, consumed, normMatches, gains, isWorldClose, closing, out, exitRemDt
+  , exitZeroHops, outRef, matchPairs, visits, exitZeroRej
+  , flowAllocs := allocateFlow p.flowEdges p.dq
+  , matchCont, exitPieces := if matchCont then p.pieces else []
+  , spillDt := if matchCont then p.dtActual else exitRemDt
+  , restAllocs := restAl.1, restRem := restAl.2
+  , chNext := { ch with q := out.q_next, locus := finalLoc, closed := closing, arrivals := []
+                      , steppedThisTick := ch.steppedThisTick || p.stepped, woken := false
+                      , zeroRejected := if closing || decide (out.q_next = 0) then [] else ch.zeroRejected } }
+
 /-- Pure computational body of `vrSettleOutChAt` (separated from `.inv` for fast kernel evaluation). -/
 def vrSettleOutChWorldRun {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
     (pre : List (OutChState nM nC nCV Locus)) (ch : OutChState nM nC nCV Locus) (suf : List (OutChState nM nC nCV Locus))
     (dTau : Rat) (forceCloseIfEmpty isWakeAtZero : Bool) (closeRemDt : Rat) :
     W × RunState nM nC nCV Locus :=
-    let v := ch.nodeId
-    let m0 := ch.measureId
-    let Q := ch.q
-    let dt := clampNonneg dTau
-    let effBStep : Bandwidth Rat := if isWakeAtZero then .finite 0 else clampBandwidth ch.effB
-    let pieces := outSupport ch dt effBStep
-    let dtActual := activeDuration pieces (outDuration isWakeAtZero ch.effB Q dt ch.streamKey ch.fedThisTick ch.activeSpan)
-    let service := serviceDuration pieces effBStep Q dtActual
-    let flowEdges := coreExitEdges cg v .flow
-    let matchEdges := coreExitEdges cg v .match_
-    let restEdges := coreExitEdges cg v .rest
-    let W_flow : Rat := fclamp (cleanWeightSum flowEdges) 0 1
-    let dq := sliceQty Q service effBStep
-    let budget := (1 - W_flow) * dq
-    letIn (vrCallOutStep adp vr.world isWakeAtZero vr.run.contextId vr.run.runId ch.channelId m0 ch.conceptId ch.params dtActual dq budget ch.locus vr.run.sourceTag) fun outCall =>
-    let w1 := outCall.1
-    let stepRep := outCall.2
-    let loc1 := stepRep.newLocus.getD ch.locus
-    let consumed := fclamp stepRep.amount 0 budget
-    let normMatches := normalizeMatches stepRep.matchList
-    let gains := normMatches.map (·.gain)
-    let isWorldClose := stepRep.shouldClose
-    let finalLoc := loc1
-    let q_after := Q - dq
-    let hasUpstreamDeferred := !vr.run.pendingTokens.isEmpty || hasReadyLifNode cg vr.run
-    let isDepletedClose :=
-      (!isWakeAtZero) && (q_after = 0) &&
-      (forceCloseIfEmpty || ch.streamKey.isNone || (!ch.fedThisTick && decide (dt > 0) && !hasUpstreamDeferred))
-    let closing := isWorldClose || isDepletedClose
-    let out := channelStep Q service W_flow consumed gains effBStep closing
-    let dtStream : Rat := dtActual
-    let dtClose : Rat :=
-      if isWakeAtZero then clampNonneg closeRemDt
-      else match ch.effB with
-        | .infinite => dt
-        | .finite _ => lastEndRem pieces (clampNonneg (dt - dtActual))
-    let exitRemDt : Rat := if closing then dtClose else dtStream
-    let isFiniteDelay : Bool :=
-      match effBStep with
-      | .finite b => decide (b > 0 && dtActual > 0)
-      | .infinite => false
-    let exitZeroHops : Nat := if isFiniteDelay then 0 else ch.zeroHops + 1
-    let outRef : Rat := if isFiniteDelay then dq else fmax ch.refScale Q
-    let matchPairs := normMatches.zip out.mu_matches
-    let hasPosMatch : Bool := matchPairs.any (fun p => decide (p.2 > 0))
-    -- All sibling shares carry the incoming locus and both sides of the step.
-    let visits := if !isFiniteDelay && decide (consumed = 0) then
-        (.matchVisit v ch.openLocus :: .matchVisit v ch.locus :: .matchVisit v finalLoc :: ch.zeroRejected).eraseDups
-      else []
-    let exitZeroRej : List (ZeroVisit nCV Locus) :=
-      if isFiniteDelay then []
-      else if decide (consumed = 0) then
-        if hasPosMatch then visits else (.node v :: ch.zeroRejected).eraseDups
-      else []
-    let sk := ch.flowStreamKey
-    let flowCont : Bool := ch.streamKey.isSome || (match ch.effB with | .finite b => decide (b > 0) | .infinite => false)
-    let flowAllocs := allocateFlow flowEdges dq
-    letIn (routeSupported pieces adp w1 m0 loc1 flowCont sk dt flowAllocs vr.run.intBufs vr.run.pendingTokens exitZeroHops outRef exitZeroRej (some (continuousSpan flowCont dtActual)) exitZeroRej.isEmpty) fun rt1 =>
-    let w2 := rt1.1; let bufs1 := rt1.2.1; let toks1 := rt1.2.2
-    let matchCont := (!closing) || ((q_after = 0) && ch.streamKey.isSome)
-    let exitPieces := if matchCont then pieces else []
-    letIn (routeMatchList adp w2 ch.channelId m0 matchCont sk exitRemDt matchEdges matchPairs bufs1 toks1 0 exitZeroHops outRef exitPieces visits) fun rm2 =>
-    let w3 := rm2.1; let bufs2 := rm2.2.1; let toks2 := rm2.2.2.1
-    let matchUnhList := rm2.2.2.2.1; let matchUnhSum := rm2.2.2.2.2
-    let restCont := matchCont
-    -- A continuous terminal callback reports service time, even on the closing slice.
-    let matchSpillDt := if matchCont then dtStream else exitRemDt
-    let restSpillDt := if restCont then dtStream else exitRemDt
-    let restAl := allocateEdges restEdges out.mu_rest
-    let restAllocs := restAl.1
-    let restRem := restAl.2
-    letIn (routeSupported exitPieces adp w3 m0 finalLoc restCont sk exitRemDt restAllocs bufs2 toks2 exitZeroHops outRef exitZeroRej none exitZeroRej.isEmpty) fun rt3 =>
-    let w4 := rt3.1; let bufs3 := rt3.2.1; let toks3 := rt3.2.2
-    let restPKey := if restCont then some (.restSpill v.val sk) else none
-    letIn ((indexFrom 0 matchUnhList).foldl (fun (acc : W × Nat × List (UnhandledChState nM Locus)) ip =>
-        let mpk := if matchCont then some (.matchSpill v.val ip.1 sk) else none
-        emitUnhandled adp acc.1 acc.2.1 acc.2.2 m0 matchSpillDt ip.2.2 ip.2.1 mpk vr.run.sourceTag vr.run.contextId vr.run.runId)
-        (w4, vr.run.nextChannelId, vr.run.unhandledChs)) fun eu2 =>
-    letIn (emitUnhandled adp eu2.1 eu2.2.1 eu2.2.2 m0 restSpillDt restRem finalLoc restPKey vr.run.sourceTag vr.run.contextId vr.run.runId) fun eu3 =>
-    let w5 :=
-      if closing then
-        let reason := if isWorldClose then CloseReason.byWorld else CloseReason.depleted
-        adp.closeChannel eu3.1
-          { channel := mkCh vr.run.contextId vr.run.runId ch.channelId, direction := .out, measureId := m0
-          , conceptId := some ch.conceptId, reason := reason, params := ch.params
-          , locus := finalLoc, sourceTag := vr.run.sourceTag }
-      else eu3.1
-    let ch' : OutChState nM nC nCV Locus :=
-      { ch with q := out.q_next, locus := finalLoc, closed := closing, arrivals := []
-              , steppedThisTick := ch.steppedThisTick || (!isWakeAtZero && decide (ch.effB ≠ .infinite))
-              , woken := false
-              , zeroRejected := if closing || decide (out.q_next = 0) then [] else ch.zeroRejected }
-    let unh := matchUnhSum + restRem
-    let r' : RunState nM nC nCV Locus :=
-      { vr.run with nextChannelId := eu3.2.1
-                  , unhandledChs := eu3.2.2
-                  , intBufs := bufs3
-                  , outChannels := pre ++ (ch' :: suf)
-                  , pendingTokens := toks3
-                  , ledger := ledgerWorldSettle vr.run.ledger m0 consumed unh }
-    (w5, r')
+  let v := ch.nodeId
+  let m0 := ch.measureId
+  let sk := ch.flowStreamKey
+  let p := mkSettleOutPre cg ch dTau isWakeAtZero closeRemDt
+  letIn (vrCallOutStep adp vr.world isWakeAtZero vr.run.contextId vr.run.runId ch.channelId m0 ch.conceptId ch.params p.dtActual p.dq p.budget ch.locus vr.run.sourceTag) fun outCall =>
+  let q := mkSettleOutPost cg vr.run ch p forceCloseIfEmpty isWakeAtZero outCall.2
+  letIn (routeSupported p.pieces adp outCall.1 m0 q.finalLoc p.flowCont sk p.dt q.flowAllocs vr.run.intBufs vr.run.pendingTokens q.exitZeroHops q.outRef q.exitZeroRej (some (continuousSpan p.flowCont p.dtActual)) q.exitZeroRej.isEmpty) fun rt1 =>
+  letIn (routeMatchList adp rt1.1 ch.channelId m0 q.matchCont sk q.exitRemDt p.matchEdges q.matchPairs rt1.2.1 rt1.2.2 0 q.exitZeroHops q.outRef q.exitPieces q.visits) fun rm2 =>
+  letIn (routeSupported q.exitPieces adp rm2.1 m0 q.finalLoc q.matchCont sk q.exitRemDt q.restAllocs rm2.2.1 rm2.2.2.1 q.exitZeroHops q.outRef q.exitZeroRej none q.exitZeroRej.isEmpty) fun rt3 =>
+  letIn ((indexFrom 0 rm2.2.2.2.1).foldl (fun (acc : W × Nat × List (UnhandledChState nM Locus)) ip =>
+      let mpk := if q.matchCont then some (.matchSpill v.val ip.1 sk) else none
+      emitUnhandled adp acc.1 acc.2.1 acc.2.2 m0 q.spillDt ip.2.2 ip.2.1 mpk vr.run.sourceTag vr.run.contextId vr.run.runId)
+      (rt3.1, vr.run.nextChannelId, vr.run.unhandledChs)) fun eu2 =>
+  let restPKey := if q.matchCont then some (.restSpill v.val sk) else none
+  letIn (emitUnhandled adp eu2.1 eu2.2.1 eu2.2.2 m0 q.spillDt q.restRem q.finalLoc restPKey vr.run.sourceTag vr.run.contextId vr.run.runId) fun eu3 =>
+  let w5 :=
+    if q.closing then
+      let reason := if q.isWorldClose then CloseReason.byWorld else CloseReason.depleted
+      adp.closeChannel eu3.1
+        { channel := mkCh vr.run.contextId vr.run.runId ch.channelId, direction := .out, measureId := m0
+        , conceptId := some ch.conceptId, reason := reason, params := ch.params
+        , locus := q.finalLoc, sourceTag := vr.run.sourceTag }
+    else eu3.1
+  let r' : RunState nM nC nCV Locus :=
+    { vr.run with nextChannelId := eu3.2.1
+                , unhandledChs := eu3.2.2
+                , intBufs := rt3.2.1
+                , outChannels := pre ++ (q.chNext :: suf)
+                , pendingTokens := rt3.2.2
+                , ledger := ledgerWorldSettle vr.run.ledger m0 q.consumed (rm2.2.2.2.2 + q.restRem) }
+  (w5, r')
 
 private theorem vrSettleOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (targetChId : Nat)
@@ -1998,212 +1982,131 @@ private theorem vrSettleOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph nM n
         let v := ch.nodeId
         let m0 := ch.measureId
         let Q := ch.q
-        let dt := clampNonneg dTau
-        let effBStep : Bandwidth Rat := if isWakeAtZero then .finite 0 else clampBandwidth ch.effB
-        let pieces := outSupport ch dt effBStep
-        let dtActual := activeDuration pieces (outDuration isWakeAtZero ch.effB Q dt ch.streamKey ch.fedThisTick ch.activeSpan)
-        let service := serviceDuration pieces effBStep Q dtActual
-        let flowEdges := coreExitEdges cg v .flow
-        let matchEdges := coreExitEdges cg v .match_
-        let restEdges := coreExitEdges cg v .rest
-        let W_flow : Rat := fclamp (cleanWeightSum flowEdges) 0 1
-        let dq := sliceQty Q service effBStep
-        let budget := (1 - W_flow) * dq
-        let w1 := outCall.1
-        let stepRep := outCall.2
-        let loc1 := stepRep.newLocus.getD ch.locus
-        let consumed := fclamp stepRep.amount 0 budget
-        let normMatches := normalizeMatches stepRep.matchList
-        let gains := normMatches.map (·.gain)
-        let isWorldClose := stepRep.shouldClose
-        let finalLoc := loc1
-        let q_after := Q - dq
-        let hasUpstreamDeferred := !vr.run.pendingTokens.isEmpty || hasReadyLifNode cg vr.run
-        let isDepletedClose :=
-          (!isWakeAtZero) && (q_after = 0) &&
-          (forceCloseIfEmpty || ch.streamKey.isNone || (!ch.fedThisTick && decide (dt > 0) && !hasUpstreamDeferred))
-        let closing := isWorldClose || isDepletedClose
-        let out := channelStep Q service W_flow consumed gains effBStep closing
-        let dtStream : Rat := dtActual
-        let dtClose : Rat :=
-          if isWakeAtZero then clampNonneg closeRemDt
-          else match ch.effB with
-            | .infinite => dt
-            | .finite _ => lastEndRem pieces (clampNonneg (dt - dtActual))
-        let exitRemDt : Rat := if closing then dtClose else dtStream
-        let isFiniteDelay : Bool :=
-          match effBStep with
-          | .finite b => decide (b > 0 && dtActual > 0)
-          | .infinite => false
-        let exitZeroHops : Nat := if isFiniteDelay then 0 else ch.zeroHops + 1
-        let outRef : Rat := if isFiniteDelay then dq else fmax ch.refScale Q
-        let matchPairs := normMatches.zip out.mu_matches
-        let hasPosMatch : Bool := matchPairs.any (fun p => decide (p.2 > 0))
-        let visits := if !isFiniteDelay && decide (consumed = 0) then
-            (.matchVisit v ch.openLocus :: .matchVisit v ch.locus :: .matchVisit v finalLoc :: ch.zeroRejected).eraseDups
-          else []
-        let exitZeroRej : List (ZeroVisit nCV Locus) :=
-          if isFiniteDelay then []
-          else if decide (consumed = 0) then
-            if hasPosMatch then visits else (.node v :: ch.zeroRejected).eraseDups
-          else []
         let sk := ch.flowStreamKey
-        let flowCont : Bool := ch.streamKey.isSome || (match ch.effB with | .finite b => decide (b > 0) | .infinite => false)
-        let flowAllocs := allocateFlow flowEdges dq
-        let w2 := rt1.1; let bufs1 := rt1.2.1; let toks1 := rt1.2.2
-        let matchCont := (!closing) || ((q_after = 0) && ch.streamKey.isSome)
-        let matchSpillDt := if matchCont then dtStream else exitRemDt
-        let exitPieces := if matchCont then pieces else []
-        let w3 := rm2.1; let bufs2 := rm2.2.1; let toks2 := rm2.2.2.1
-        let matchUnhList := rm2.2.2.2.1; let matchUnhSum := rm2.2.2.2.2
-        let restCont := matchCont
-        let restAl := allocateEdges restEdges out.mu_rest
-        let restAllocs := restAl.1
-        let restRem := restAl.2
-        let w4 := rt3.1; let bufs3 := rt3.2.1; let toks3 := rt3.2.2
-        let ch' : OutChState nM nC nCV Locus :=
-          { ch with q := out.q_next, locus := finalLoc, closed := closing, arrivals := []
-                  , steppedThisTick := ch.steppedThisTick || (!isWakeAtZero && decide (ch.effB ≠ .infinite))
-                  , woken := false
-                  , zeroRejected := if closing || decide (out.q_next = 0) then [] else ch.zeroRejected }
-        let keptRot : Rat := flowAllocs.foldl (fun a p => a + p.2) 0 +
-                             (sumList out.mu_matches - matchUnhSum) +
-                             restAllocs.foldl (fun a p => a + p.2) 0
-        let kept := keptRot + out.q_next
-        let unh := matchUnhSum + restRem
+        let p := mkSettleOutPre cg ch dTau isWakeAtZero closeRemDt
+        let q := mkSettleOutPost cg vr.run ch p forceCloseIfEmpty isWakeAtZero outCall.2
+        let keptRot : Rat := q.flowAllocs.foldl (fun a x => a + x.2) 0 +
+                             (sumList q.out.mu_matches - rm2.2.2.2.2) +
+                             q.restAllocs.foldl (fun a x => a + x.2) 0
+        let kept := keptRot + q.out.q_next
+        let unh := rm2.2.2.2.2 + q.restRem
         let r' : RunState nM nC nCV Locus :=
           { vr.run with nextChannelId := eu3.2.1
                       , unhandledChs := eu3.2.2
-                      , intBufs := bufs3
-                      , outChannels := pre ++ (ch' :: suf)
-                      , pendingTokens := toks3
-                      , ledger := ledgerWorldSettle vr.run.ledger m0 consumed unh }
+                      , intBufs := rt3.2.1
+                      , outChannels := pre ++ (q.chNext :: suf)
+                      , pendingTokens := rt3.2.2
+                      , ledger := ledgerWorldSettle vr.run.ledger m0 q.consumed unh }
         change RunInv cg r'
         have hcs_eq := splitActiveOutCh_eq targetChId vr.run.outChannels pre suf ch hsp
-        have hflow_sum : flowAllocs.foldl (fun a p => a + p.2) 0 + (0 : Rat) = out.mu_flow := by
-          dsimp only [flowAllocs, out, channelStep, W_flow, dq]
+        have hflow_sum : q.flowAllocs.foldl (fun a x => a + x.2) 0 + (0 : Rat) = q.out.mu_flow := by
+          dsimp only [q, mkSettleOutPost, p, mkSettleOutPre, channelStep]
           rw [Rat.add_zero]
-          exact allocateFlow_sum flowEdges (sliceQty Q service effBStep)
-        have hrest_sum := allocateEdges_sum restEdges out.mu_rest
+          exact allocateFlow_sum (coreExitEdges cg ch.nodeId .flow) _
+        have hrest_sum := allocateEdges_sum p.restEdges q.out.mu_rest
         dsimp only at hrest_sum
-        have hcons : (((out.mu_flow + consumed) + sumList out.mu_matches) + out.mu_rest) + out.q_next = Q :=
-          theorem1_conservation Q service W_flow consumed gains effBStep closing
-        have hQ_eq : (consumed + kept) + unh = Q := by
-          have hunh0 : unh = (0 : Rat) + matchUnhSum + restRem := by dsimp only [unh]; rw [Rat.zero_add]
+        have hcons : (((q.out.mu_flow + q.consumed) + sumList q.out.mu_matches) + q.out.mu_rest) + q.out.q_next = Q :=
+          theorem1_conservation Q p.service p.wFlow q.consumed q.gains p.effBStep q.closing
+        have hQ_eq : (q.consumed + kept) + unh = Q := by
+          have hunh0 : unh = (0 : Rat) + rm2.2.2.2.2 + q.restRem := by dsimp only [unh]; rw [Rat.zero_add]
           rw [hunh0]
-          change (consumed + (((flowAllocs.foldl (fun a p => a + p.2) 0 + (sumList out.mu_matches - matchUnhSum)) +
-                 restAllocs.foldl (fun a p => a + p.2) 0) + out.q_next)) + (((0 : Rat) + matchUnhSum) + restRem) = Q
+          change (q.consumed + (((q.flowAllocs.foldl (fun a x => a + x.2) 0 + (sumList q.out.mu_matches - rm2.2.2.2.2)) +
+                 q.restAllocs.foldl (fun a x => a + x.2) 0) + q.out.q_next)) + (((0 : Rat) + rm2.2.2.2.2) + q.restRem) = Q
           rw [r_settle_lhs, hflow_sum, r_sub_add_cancel]
-          change (((out.mu_flow + consumed) + sumList out.mu_matches) +
-                 ((allocateEdges restEdges out.mu_rest).1.foldl (fun a p => a + p.2) 0 + (allocateEdges restEdges out.mu_rest).2)) +
-                 out.q_next = Q
+          change (((q.out.mu_flow + q.consumed) + sumList q.out.mu_matches) +
+                 ((allocateEdges p.restEdges q.out.mu_rest).1.foldl (fun a x => a + x.2) 0 + (allocateEdges p.restEdges q.out.mu_rest).2)) +
+                 q.out.q_next = Q
           rw [hrest_sum]
           exact hcons
         have hHeld : ∀ m : Fin nM, physicalHeld cg r' m =
             if m = m0 then (physicalHeld cg vr.run m - Q) + kept else physicalHeld cg vr.run m := by
           intro m
-          have hrout1 := routeSupported_sum pieces adp w1 m0 loc1 flowCont sk dt flowAllocs vr.run.intBufs vr.run.pendingTokens m exitZeroHops outRef exitZeroRej (some (continuousSpan flowCont dtActual)) exitZeroRej.isEmpty
-          have hrout2 := routeMatchList_sum adp w2 ch.channelId m0 matchCont sk exitRemDt matchEdges matchPairs bufs1 toks1 m 0 exitZeroHops outRef exitPieces visits
-          have hrout3 := routeSupported_sum exitPieces adp w3 m0 finalLoc restCont sk exitRemDt restAllocs bufs2 toks2 m exitZeroHops outRef exitZeroRej none exitZeroRej.isEmpty
+          have hrout1 := routeSupported_sum p.pieces adp outCall.1 m0 q.finalLoc p.flowCont sk p.dt q.flowAllocs vr.run.intBufs vr.run.pendingTokens m q.exitZeroHops q.outRef q.exitZeroRej (some (continuousSpan p.flowCont p.dtActual)) q.exitZeroRej.isEmpty
+          have hrout2 := routeMatchList_sum adp rt1.1 ch.channelId m0 q.matchCont sk q.exitRemDt p.matchEdges q.matchPairs rt1.2.1 rt1.2.2 m 0 q.exitZeroHops q.outRef q.exitPieces q.visits
+          have hrout3 := routeSupported_sum q.exitPieces adp rm2.1 m0 q.finalLoc q.matchCont sk q.exitRemDt q.restAllocs rm2.2.1 rm2.2.2.1 m q.exitZeroHops q.outRef q.exitZeroRej none q.exitZeroRej.isEmpty
           rw [← hrt1] at hrout1
           rw [← hrm2] at hrout2
           rw [← hrt3] at hrout3
           dsimp only [m0] at hrout1 hrout2 hrout3
-          have hzip : matchPairs.map (·.2) = out.mu_matches := by
-            dsimp only [matchPairs, out, channelStep, gains]
+          have hzip : q.matchPairs.map (·.2) = q.out.mu_matches := by
+            dsimp only [q, mkSettleOutPost, channelStep]
             let f : Rat → Rat := fun g =>
-              g ⊠ (if closing then ((𝟙 ⊟ W_flow) ⊠ sliceQty Q service effBStep ⊟ consumed) ⊞ (Q ⊟ sliceQty Q service effBStep)
-                   else (𝟙 ⊟ W_flow) ⊠ sliceQty Q service effBStep ⊟ consumed)
-            change (normMatches.zip ((normMatches.map (·.gain)).map f)).map (·.2) = (normMatches.map (·.gain)).map f
+              g ⊠ (if q.closing then ((𝟙 ⊟ p.wFlow) ⊠ sliceQty Q p.service p.effBStep ⊟ q.consumed) ⊞ (Q ⊟ sliceQty Q p.service p.effBStep)
+                   else (𝟙 ⊟ p.wFlow) ⊠ sliceQty Q p.service p.effBStep ⊟ q.consumed)
+            change (q.normMatches.zip ((q.normMatches.map (·.gain)).map f)).map (·.2) = (q.normMatches.map (·.gain)).map f
             rw [List.map_map]
-            exact zip_map_snd normMatches (f ∘ (·.gain))
+            exact zip_map_snd q.normMatches (f ∘ (·.gain))
           rw [hzip] at hrout2
-          simp only [r', physicalHeld, hcs_eq, sumOutBufs_append, sumOutBufs_cons, ch', m0]
-          rw [r_rearr4 _ (sumIntBufs bufs3 m) _ (sumTokens toks3 m)]
+          simp only [r', physicalHeld, hcs_eq, sumOutBufs_append, sumOutBufs_cons, m0]
+          rw [r_rearr4 _ (sumIntBufs rt3.2.1 m) _ (sumTokens rt3.2.2 m)]
+          have hchM : q.chNext.measureId = ch.measureId := rfl
+          have hchQ : q.chNext.q = q.out.q_next := rfl
           by_cases hm : m = ch.measureId
           · subst hm
-            simp only [↓reduceIte] at hrout1 hrout2 hrout3 ⊢
+            simp only [hchM, hchQ, ↓reduceIte] at hrout1 hrout2 hrout3 ⊢
             rw [r_rearr4 (sumNodesAcc cg vr.run.nodeAcc _) (sumIntBufs vr.run.intBufs _)
                          (sumOutBufs pre _ + (ch.q + sumOutBufs suf _)) (sumTokens vr.run.pendingTokens _)]
             have h2' : sumIntBufs rm2.2.1 ch.measureId + sumTokens rm2.2.2.1 ch.measureId =
-                       sumIntBufs rt1.2.1 ch.measureId + sumTokens rt1.2.2 ch.measureId + (sumList out.mu_matches - matchUnhSum) := by
-              have := congrArg (fun z => z - matchUnhSum) hrout2
+                       sumIntBufs rt1.2.1 ch.measureId + sumTokens rt1.2.2 ch.measureId + (sumList q.out.mu_matches - rm2.2.2.2.2) := by
+              have := congrArg (fun z => z - rm2.2.2.2.2) hrout2
               rw [r_add_sub_cancel] at this
               exact this.trans (by rw [r_sub_eq_add_neg, Rat.add_assoc, ← r_sub_eq_add_neg])
             have hbuf3 : sumIntBufs rt3.2.1 ch.measureId + sumTokens rt3.2.2 ch.measureId =
                          sumIntBufs vr.run.intBufs ch.measureId + sumTokens vr.run.pendingTokens ch.measureId + keptRot := by
-              rw [hrout3]; dsimp only [bufs2, toks2]; rw [h2', hrout1]; dsimp only [keptRot]
-              rw [Rat.add_assoc, Rat.add_assoc]
-              congr 1; exact (Rat.add_assoc _ _ _).symm
-            rw [hbuf3]
-            have hpre_comm : ∀ (P x S : Rat), P + (x + S) = x + (P + S) := fun P x S => by
-              rw [← Rat.add_assoc P x S, Rat.add_comm P x, Rat.add_assoc x P S]
-            rw [hpre_comm (sumOutBufs pre ch.measureId) out.q_next (sumOutBufs suf ch.measureId)]
-            rw [hpre_comm (sumOutBufs pre ch.measureId) ch.q (sumOutBufs suf ch.measureId)]
-            have hfin : ∀ (N Orest B : Rat),
-                N + (out.q_next + Orest) + (B + keptRot) =
-                ((N + (Q + Orest) + B) - Q) + (keptRot + out.q_next) := fun N Orest B => by
-              have hsubQ : (N + (Q + Orest) + B) - Q = N + Orest + B := by
-                have : N + (Q + Orest) + B = (N + Orest + B) + Q := by
-                  rw [Rat.add_comm Q Orest, ← Rat.add_assoc N Orest Q,
-                      Rat.add_assoc (N + Orest) Q B, Rat.add_comm Q B, ← Rat.add_assoc (N + Orest) B Q]
-                rw [this, r_add_sub_cancel]
-              rw [hsubQ]
-              rw [Rat.add_comm out.q_next Orest, ← Rat.add_assoc N Orest out.q_next,
-                  Rat.add_assoc (N + Orest) out.q_next (B + keptRot),
-                  Rat.add_comm out.q_next (B + keptRot),
-                  Rat.add_assoc B keptRot out.q_next,
-                  ← Rat.add_assoc (N + Orest) B (keptRot + out.q_next)]
-            exact hfin _ _ _
+              rw [hrout3, h2', hrout1]; dsimp only [keptRot]
+              rw [Rat.add_assoc, Rat.add_assoc]; congr 1; exact (Rat.add_assoc _ _ _).symm
+            rw [hbuf3]; dsimp only [Q, kept]
+            have hfin : ∀ N P S B qn chQ kr : Rat,
+                N + (P + (qn + S)) + (B + kr) = ((N + (P + (chQ + S)) + B) - chQ) + (kr + qn) :=
+              fun N P S B qn chQ kr => by grind
+            exact hfin _ _ _ _ _ _ _
           · have hne : ch.measureId ≠ m := fun he => hm he.symm
-            simp only [hm, hne, ↓reduceIte, Rat.zero_add, Rat.add_zero] at hrout1 hrout2 hrout3 ⊢
+            simp only [hchM, hm, hne, ↓reduceIte, Rat.zero_add, Rat.add_zero] at hrout1 hrout2 hrout3 ⊢
             rw [r_rearr4 (sumNodesAcc cg vr.run.nodeAcc m) (sumIntBufs vr.run.intBufs m)
                          (sumOutBufs pre m + sumOutBufs suf m) (sumTokens vr.run.pendingTokens m)]
-            dsimp only [bufs3, toks3, bufs2, toks2, bufs1, toks1]
             rw [hrout3, hrout2, hrout1]
         have hch_mem : ch ∈ vr.run.outChannels := by
           rw [hcs_eq, List.mem_append]; exact Or.inr (List.Mem.head _)
         have hQ0 : (0 : Rat) ≤ Q := vr.inv.2.1.2.2.1 ch hch_mem
-        have hdt_nn : (0 : Rat) ≤ dt := clampNonneg_nonneg dTau
-        have hdtAct0 : (0 : Rat) ≤ dtActual := by
-          unfold dtActual activeDuration
-          split
-          · exact outDuration_nonneg _ _ _ _ _ hQ0 hdt_nn
-          · exact clampNonneg_nonneg _
-        have hservice : 0 ≤ service := serviceDuration_nonneg pieces effBStep Q dtActual hdtAct0
-        have hBStep : match (generalizing := false) effBStep with | .finite b => (0 : Rat) ≤ b | .infinite => True := by
+        have hdt_nn : (0 : Rat) ≤ p.dt := clampNonneg_nonneg dTau
+        have hdtAct0 : (0 : Rat) ≤ p.dtActual :=
+          activeDuration_nonneg p.pieces
+            (outDuration_nonneg isWakeAtZero ch.effB ch.streamKey ch.fedThisTick ch.activeSpan hQ0 hdt_nn)
+        have hservice : 0 ≤ p.service := serviceDuration_nonneg p.pieces p.effBStep Q p.dtActual hdtAct0
+        have hBStep : match (generalizing := false) p.effBStep with | .finite b => (0 : Rat) ≤ b | .infinite => True := by
           change match (if isWakeAtZero then Bandwidth.finite (0 : Rat) else clampBandwidth ch.effB) with
             | .finite b => (0 : Rat) ≤ b | .infinite => True
           cases isWakeAtZero
           · simp only [Bool.false_eq_true, ↓reduceIte]; exact clampBandwidth_nonneg ch.effB
           · simp only [↓reduceIte]; exact Rat.le_refl
-        have hWf : (0 : Rat) ≤ W_flow ∧ W_flow ≤ 1 :=
+        have hWf : (0 : Rat) ≤ p.wFlow ∧ p.wFlow ≤ 1 :=
           r_fclamp_bounds (show (0 : Rat) ≤ 1 by decide +kernel)
-        have hdq0 : (0 : Rat) ≤ dq := by
-          dsimp only [dq]
-          cases hB : effBStep with
+        have hdq0 : (0 : Rat) ≤ p.dq := by
+          change 0 ≤ sliceQty ch.q p.service p.effBStep
+          unfold sliceQty
+          cases hB : p.effBStep with
           | infinite => exact hQ0
           | finite b =>
-            rw [hB] at hBStep
-            exact le_fmin (α := Rat) hQ0 (Rat.mul_nonneg hBStep hservice)
-        have hbud0 : (0 : Rat) ≤ budget := Rat.mul_nonneg (r_sub_nonneg hWf.2) hdq0
-        have hcons_b := r_fclamp_bounds (x := stepRep.amount) hbud0
-        have hnm := normalizeMatches_bounds stepRep.matchList
-        have ht1 := theorem1_nonneg Q service W_flow consumed gains effBStep closing
-          hQ0 hservice (by cases hB : effBStep with | infinite => trivial | finite b => rw [hB] at hBStep; exact hBStep)
+            have hb0 : (0 : Rat) ≤ b := by rw [hB] at hBStep; exact hBStep
+            exact le_fmin (α := Rat) hQ0 (Rat.mul_nonneg hb0 hservice)
+        have hbud0 : (0 : Rat) ≤ p.budget := Rat.mul_nonneg (r_sub_nonneg hWf.2) hdq0
+        have hcons_b := r_fclamp_bounds (x := outCall.2.amount) hbud0
+        have hnm := normalizeMatches_bounds outCall.2.matchList
+        have ht1 := theorem1_nonneg Q p.service p.wFlow q.consumed q.gains p.effBStep q.closing
+          hQ0 hservice (by cases hB : p.effBStep with | infinite => trivial | finite b => rw [hB] at hBStep; exact hBStep)
           hWf.1 hWf.2 hcons_b.1 hcons_b.2 hnm.1 hnm.2
-        have hfl_nn := allocateFlow_nonneg flowEdges ht1.1
-        have hrt1_nn := routeSupported_nonneg pieces adp w1 m0 loc1 flowCont sk dt flowAllocs hfl_nn
-          vr.run.intBufs vr.inv.2.1.2.1 vr.run.pendingTokens vr.inv.2.1.2.2.2.1 exitZeroHops outRef exitZeroRej (some (continuousSpan flowCont dtActual)) exitZeroRej.isEmpty
+        have hfl_nn := allocateFlow_nonneg p.flowEdges ht1.1
+        have hrt1_nn := routeSupported_nonneg p.pieces adp outCall.1 m0 q.finalLoc p.flowCont sk p.dt q.flowAllocs hfl_nn
+          vr.run.intBufs vr.inv.2.1.2.1 vr.run.pendingTokens vr.inv.2.1.2.2.2.1 q.exitZeroHops q.outRef q.exitZeroRej (some (continuousSpan p.flowCont p.dtActual)) q.exitZeroRej.isEmpty
         rw [← hrt1] at hrt1_nn
-        have hmp_nn : ∀ p ∈ matchPairs, (0 : Rat) ≤ p.2 :=
-          fun p hp => ht1.2.2.2.2.2.1 p.2 (zip_snd_mem _ _ hp)
-        have hrm2_nn := routeMatchList_nonneg adp w2 ch.channelId m0 matchCont sk exitRemDt matchEdges matchPairs hmp_nn
-          bufs1 hrt1_nn.1 toks1 hrt1_nn.2 0 exitZeroHops outRef exitPieces visits
+        have hmp_nn : ∀ mp ∈ q.matchPairs, (0 : Rat) ≤ mp.2 :=
+          fun mp hmp => ht1.2.2.2.2.2.1 mp.2 (zip_snd_mem _ _ hmp)
+        have hrm2_nn := routeMatchList_nonneg adp rt1.1 ch.channelId m0 q.matchCont sk q.exitRemDt p.matchEdges q.matchPairs hmp_nn
+          rt1.2.1 hrt1_nn.1 rt1.2.2 hrt1_nn.2 0 q.exitZeroHops q.outRef q.exitPieces q.visits
         rw [← hrm2] at hrm2_nn
-        have hrest_nn := allocateEdges_nonneg restEdges ht1.2.2.2.2.2.2.1
-        have hrt3_nn := routeSupported_nonneg exitPieces adp w3 m0 finalLoc restCont sk exitRemDt restAllocs hrest_nn.1
-          bufs2 hrm2_nn.1 toks2 hrm2_nn.2.1 exitZeroHops outRef exitZeroRej none exitZeroRej.isEmpty
+        have hrest_nn := allocateEdges_nonneg p.restEdges ht1.2.2.2.2.2.2.1
+        have hrt3_nn := routeSupported_nonneg q.exitPieces adp rm2.1 m0 q.finalLoc q.matchCont sk q.exitRemDt q.restAllocs hrest_nn.1
+          rm2.2.1 hrm2_nn.1 rm2.2.2.1 hrm2_nn.2.1 q.exitZeroHops q.outRef q.exitZeroRej none q.exitZeroRej.isEmpty
         rw [← hrt3] at hrt3_nn
         have hO' : ∀ c ∈ r'.outChannels, (0 : Rat) ≤ c.q := by
           intro c hc
@@ -2224,11 +2127,11 @@ private theorem vrSettleOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph nM n
           exact foldl_preserves
             (fun (a : W × Nat × List (UnhandledChState nM Locus)) => ∀ u ∈ a.2.2, (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt)
             (fun a ip =>
-              let mpk := if matchCont then some (.matchSpill v.val ip.1 sk) else none
-              emitUnhandled adp a.1 a.2.1 a.2.2 m0 matchSpillDt ip.2.2 ip.2.1 mpk vr.run.sourceTag vr.run.contextId vr.run.runId)
-            (fun a ip ha => emitUnhandled_preserves_unhandledNonneg adp a.1 a.2.1 a.2.2 ha m0 matchSpillDt ip.2.2 ip.2.1 _ vr.run.sourceTag vr.run.contextId vr.run.runId)
-            (indexFrom 0 matchUnhList) (w4, vr.run.nextChannelId, vr.run.unhandledChs) vr.inv.2.1.2.2.2.2.2
-        refine ⟨ledgerWorldSettle_balanced vr.run.ledger (physicalHeld cg vr.run) (physicalHeld cg r') vr.inv.1 m0 Q consumed kept unh hQ_eq hHeld,
+              let mpk := if q.matchCont then some (.matchSpill v.val ip.1 sk) else none
+              emitUnhandled adp a.1 a.2.1 a.2.2 m0 q.spillDt ip.2.2 ip.2.1 mpk vr.run.sourceTag vr.run.contextId vr.run.runId)
+            (fun a ip ha => emitUnhandled_preserves_unhandledNonneg adp a.1 a.2.1 a.2.2 ha m0 q.spillDt ip.2.2 ip.2.1 _ vr.run.sourceTag vr.run.contextId vr.run.runId)
+            (indexFrom 0 rm2.2.2.2.1) (rt3.1, vr.run.nextChannelId, vr.run.unhandledChs) vr.inv.2.1.2.2.2.2.2
+        refine ⟨ledgerWorldSettle_balanced vr.run.ledger (physicalHeld cg vr.run) (physicalHeld cg r') vr.inv.1 m0 Q q.consumed kept unh hQ_eq hHeld,
                 ⟨vr.inv.2.1.1, hrt3_nn.1, hO', hrt3_nn.2,
                  ledgerWorldSettle_nonneg vr.run.ledger vr.inv.2.1.2.2.2.2.1 m0 hcons_b.1 hunh0, hunh_nn⟩,
                 ?_, ?_⟩
@@ -2241,12 +2144,12 @@ private theorem vrSettleOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph nM n
             cases hcs2 with
             | inl hch' =>
               rw [hch'] at hcl ⊢
-              change (if closing then (0 : Rat) else Q - dq) = 0
-              have hcl_eq : closing = true := hcl
+              change (if q.closing then (0 : Rat) else Q - p.dq) = 0
+              have hcl_eq : q.closing = true := hcl
               simp [hcl_eq]
             | inr hsuf =>
               exact vr.inv.2.2.1 hnc c (by rw [hcs_eq, List.mem_append]; exact Or.inr (List.Mem.tail _ hsuf)) hcl
-        · have hout_map : (pre ++ (ch' :: suf)).map OutChState.channelId = vr.run.outChannels.map OutChState.channelId := by
+        · have hout_map : (pre ++ (q.chNext :: suf)).map OutChState.channelId = vr.run.outChannels.map OutChState.channelId := by
             rw [hcs_eq, List.map_append, List.map_append]; rfl
           unfold ChannelIdInv allRunChannelIds
           dsimp only [r']
@@ -2254,16 +2157,16 @@ private theorem vrSettleOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph nM n
           have hfold : ∀ (items : List (Nat × (Locus × Rat))) (acc : W × Nat × List (UnhandledChState nM Locus)),
               IdsValid acc.2.1 (vr.run.inChannels.map InChState.channelId ++ vr.run.outChannels.map OutChState.channelId ++ acc.2.2.map UnhandledChState.channelId) →
               let eu := items.foldl (fun a ip =>
-                let mpk := if matchCont then some (.matchSpill v.val ip.1 sk) else none
-                emitUnhandled adp a.1 a.2.1 a.2.2 m0 matchSpillDt ip.2.2 ip.2.1 mpk vr.run.sourceTag vr.run.contextId vr.run.runId) acc
+                let mpk := if q.matchCont then some (.matchSpill v.val ip.1 sk) else none
+                emitUnhandled adp a.1 a.2.1 a.2.2 m0 q.spillDt ip.2.2 ip.2.1 mpk vr.run.sourceTag vr.run.contextId vr.run.runId) acc
               IdsValid eu.2.1 (vr.run.inChannels.map InChState.channelId ++ vr.run.outChannels.map OutChState.channelId ++ eu.2.2.map UnhandledChState.channelId) := by
             intro items; induction items with
             | nil => intro _ ha; exact ha
-            | cons q qs ih =>
+            | cons it qs ih =>
               intro acc ha; simp only [List.foldl_cons]
-              exact ih _ (emitUnhandled_idsValid adp acc.1 acc.2.1 _ _ acc.2.2 m0 matchSpillDt q.2.2 q.2.1 _ vr.run.sourceTag vr.run.contextId vr.run.runId ha)
+              exact ih _ (emitUnhandled_idsValid adp acc.1 acc.2.1 _ _ acc.2.2 m0 q.spillDt it.2.2 it.2.1 _ vr.run.sourceTag vr.run.contextId vr.run.runId ha)
           exact emitUnhandled_idsValid adp _ _ _ _ _ _ _ _ _ _ _ _ _
-            (hfold (indexFrom 0 matchUnhList) (w4, vr.run.nextChannelId, vr.run.unhandledChs) vr.inv.2.2.2)
+            (hfold (indexFrom 0 rm2.2.2.2.1) (rt3.1, vr.run.nextChannelId, vr.run.unhandledChs) vr.inv.2.2.2)
 
 def vrSettleOutChAt {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
@@ -2278,24 +2181,6 @@ def vrSettleOutChAt {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type
     , inv := vrSettleOutChWorldRun_inv adp vr targetChId pre ch suf hsp dTau forceCloseIfEmpty isWakeAtZero closeRemDt }
 
 /-! ## High-Level Core Runtime API (`createRunCore`, `wakeChannelCore`, `stepRunCore`, `cancelRunCore`) -/
-
-private theorem sumIntBufs_map_const_q {nM nCV : Nat} {Locus : Type}
-    (f : IntBuf nM nCV Locus → IntBuf nM nCV Locus)
-    (hf : ∀ b, (f b).measureId = b.measureId ∧ (f b).q = b.q)
-    (bs : List (IntBuf nM nCV Locus)) (m : Fin nM) :
-    sumIntBufs (bs.map f) m = sumIntBufs bs m := by
-  induction bs with
-  | nil => rfl
-  | cons b bs ih => simp only [List.map_cons, sumIntBufs_cons, (hf b).1, (hf b).2, ih]
-
-private theorem sumOutBufs_map_const_q {nM nC nCV : Nat} {Locus : Type}
-    (f : OutChState nM nC nCV Locus → OutChState nM nC nCV Locus)
-    (hf : ∀ c, (f c).measureId = c.measureId ∧ (f c).q = c.q)
-    (cs : List (OutChState nM nC nCV Locus)) (m : Fin nM) :
-    sumOutBufs (cs.map f) m = sumOutBufs cs m := by
-  induction cs with
-  | nil => rfl
-  | cons c cs ih => simp only [List.map_cons, sumOutBufs_cons, (hf c).1, (hf c).2, ih]
 
 def isOpenWakeTarget {nM nC nCV : Nat} {Locus : Type}
     (r : RunState nM nC nCV Locus) (cid : Nat) : Bool :=
@@ -2319,8 +2204,9 @@ def wakeChannelCore {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type
     , run := r'
     , inv := by
         have hHeld : ∀ m : Fin nM, physicalHeld cg r' m = physicalHeld cg vr.run m := by
-          intro m; dsimp only [r', physicalHeld]
-          rw [sumOutBufs_map_const_q _ (fun c => by split <;> exact ⟨rfl, rfl⟩)]
+          intro m; dsimp only [r', physicalHeld]; unfold sumOutBufs
+          rw [sumByMeasure_map OutChState.measureId OutChState.q]
+          intro c; split <;> exact ⟨rfl, rfl⟩
         have hO' : ∀ c ∈ r'.outChannels, (0 : Rat) ≤ c.q := by
           intro c hc; rw [List.mem_map] at hc
           rcases hc with ⟨c0, hc0, rfl⟩
@@ -2494,43 +2380,107 @@ def vrEnsureInEntriesOpened {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locu
             rw [List.map_append]; exact idsValid_snoc_front ha
         exact hf cg.inEntries (vr.world, [], vr.run.nextChannelId) h0 }
 
+/-- Stage 0a single-channel helper: wake one open `IN` channel at `dTau = 0, budget = 0, supplied = 0`. -/
+def wakeInChOne {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (cid : Nat) :
+    VerifiedRun cg W Locus :=
+  match cur.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
+  | none => cur
+  | some ch =>
+    let chHandle := mkCh cur.run.contextId cur.run.runId ch.channelId
+    let (w1raw, rep) := adp.stepChannel cur.world
+      { channel := chHandle, direction := .inp, measureId := ch.measureId
+      , conceptId := none, params := [], dTau := 0, budget := .finite 0
+      , locus := ch.locus, sourceTag := cur.run.sourceTag }
+    let w1 :=
+      if rep.amount ≠ 0 then adp.onDiagnostic w1raw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 }
+      else w1raw
+    let loc1 := rep.newLocus.getD ch.locus
+    let isClosing := rep.shouldClose
+    let w2 :=
+      if isClosing then
+        adp.closeChannel w1
+          { channel := chHandle, direction := .inp, measureId := ch.measureId
+          , conceptId := none, reason := .byWorld, params := [], locus := loc1
+          , sourceTag := cur.run.sourceTag }
+      else w1
+    let r' : RunState nM nC nCV Locus :=
+      { cur.run with inChannels := cur.run.inChannels.map (fun c =>
+          if c.channelId = cid then
+            { c with locus := loc1, closed := isClosing, woken := false }
+          else c) }
+    { world := w2
+    , run := r'
+    , inv := ⟨cur.inv.1, cur.inv.2.1, cur.inv.2.2.1,
+              channelIdInv_of_same_ids cur.run r' rfl
+                (by dsimp only [r']; rw [List.map_map]; apply List.map_congr_left; intro c _; dsimp only [Function.comp]; split <;> rfl)
+                rfl rfl cur.inv.2.2.2⟩ }
+
 /-- Stage 0a: Process woken `IN` channels strictly at `dTau = 0, budget = 0, supplied = 0`. -/
 def vrWakeInChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) :
     VerifiedRun cg W Locus :=
   let wokenIds := vr.run.inChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none)
-  wokenIds.foldl (fun cur cid =>
-    match cur.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
-    | none => cur
-    | some ch =>
-      let chHandle := mkCh cur.run.contextId cur.run.runId ch.channelId
-      let (w1raw, rep) := adp.stepChannel cur.world
-        { channel := chHandle, direction := .inp, measureId := ch.measureId
-        , conceptId := none, params := [], dTau := 0, budget := .finite 0
-        , locus := ch.locus, sourceTag := cur.run.sourceTag }
-      let w1 :=
-        if rep.amount ≠ 0 then adp.onDiagnostic w1raw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 }
-        else w1raw
-      let loc1 := rep.newLocus.getD ch.locus
-      let isClosing := rep.shouldClose
-      let w2 :=
-        if isClosing then
-          adp.closeChannel w1
+  wokenIds.foldl (wakeInChOne adp) vr
+
+/-- Stage 1 single-channel helper: step one open `IN` channel enforcing `0 ≤ supplied ≤ effB * dt`. -/
+def stepInChOne {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (dt : Rat) (cur : VerifiedRun cg W Locus) (cid : Nat) :
+    VerifiedRun cg W Locus :=
+  match cur.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
+  | none => cur
+  | some ch =>
+    let chHandle := mkCh cur.run.contextId cur.run.runId ch.channelId
+    let (w1, supplied, loc1, isClosing) :=
+      match ch.effB with
+      | .infinite =>
+        let (wRaw, rep) := adp.stepChannel cur.world
+          { channel := chHandle, direction := .inp, measureId := ch.measureId
+          , conceptId := none, params := [], dTau := dt, budget := .infinite
+          , locus := ch.locus, sourceTag := cur.run.sourceTag }
+        let w' :=
+          if rep.amount < 0 then adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 }
+          else wRaw
+        (w', clampNonneg rep.amount, rep.newLocus.getD ch.locus, rep.shouldClose)
+      | .finite b =>
+        let cap := b * dt
+        if cap > 0 then
+          let (wRaw, rep) := adp.stepChannel cur.world
             { channel := chHandle, direction := .inp, measureId := ch.measureId
-            , conceptId := none, reason := .byWorld, params := [], locus := loc1
-            , sourceTag := cur.run.sourceTag }
-        else w1
-      let r' : RunState nM nC nCV Locus :=
-        { cur.run with inChannels := cur.run.inChannels.map (fun c =>
-            if c.channelId = cid then
-              { c with locus := loc1, closed := isClosing, woken := false }
-            else c) }
+            , conceptId := none, params := [], dTau := dt, budget := .finite cap
+            , locus := ch.locus, sourceTag := cur.run.sourceTag }
+          let w' :=
+            if rep.amount < 0 ∨ rep.amount > cap then
+              adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle
+                                    , reported := rep.amount, clamped := fclamp rep.amount 0 cap }
+            else wRaw
+          (w', fclamp rep.amount 0 cap, rep.newLocus.getD ch.locus, rep.shouldClose)
+        else (cur.world, 0, ch.locus, false)
+    let w2 :=
+      if isClosing then
+        adp.closeChannel w1
+          { channel := chHandle, direction := .inp, measureId := ch.measureId
+          , conceptId := none, reason := .byWorld, params := [], locus := loc1
+          , sourceTag := cur.run.sourceTag }
+      else w1
+    let r2 : RunState nM nC nCV Locus :=
+      { cur.run with inChannels := cur.run.inChannels.map (fun c =>
+          if c.channelId = cid then
+            { c with locus := loc1, closed := isClosing, woken := false }
+          else c) }
+    let cur2 : VerifiedRun cg W Locus :=
       { world := w2
-      , run := r'
+      , run := r2
       , inv := ⟨cur.inv.1, cur.inv.2.1, cur.inv.2.2.1,
-                channelIdInv_of_same_ids cur.run r' rfl
-                  (by dsimp only [r']; rw [List.map_map]; apply List.map_congr_left; intro c _; dsimp only [Function.comp]; split <;> rfl)
-                  rfl rfl cur.inv.2.2.2⟩ }) vr
+                channelIdInv_of_same_ids cur.run r2 rfl
+                  (by dsimp only [r2]; rw [List.map_map]; apply List.map_congr_left; intro c _; dsimp only [Function.comp]; split <;> rfl)
+                  rfl rfl cur.inv.2.2.2⟩ }
+    let isCont : Bool := match ch.effB with
+      | .finite b => decide (b > 0)
+      | .infinite => !isClosing
+    if hsup : supplied > 0 then
+      vrInflow cur2 ch.targetNode ch.measureId supplied loc1 isCont (.inCh ch.channelId) dt (Rat.le_of_lt hsup)
+    else cur2
 
 /-- Stage 1: Step all active `IN` channels enforcing `0 ≤ supplied ≤ effB * dt`. -/
 def vrStepInChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
@@ -2538,61 +2488,7 @@ def vrStepInChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
     VerifiedRun cg W Locus :=
   let dt := clampNonneg dTau
   let chIds := vr.run.inChannels.filterMap (fun c => if !c.closed then some c.channelId else none)
-  chIds.foldl (fun cur cid =>
-    match cur.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
-    | none => cur
-    | some ch =>
-      let chHandle := mkCh cur.run.contextId cur.run.runId ch.channelId
-      let (w1, supplied, loc1, isClosing) :=
-        match ch.effB with
-        | .infinite =>
-          let (wRaw, rep) := adp.stepChannel cur.world
-            { channel := chHandle, direction := .inp, measureId := ch.measureId
-            , conceptId := none, params := [], dTau := dt, budget := .infinite
-            , locus := ch.locus, sourceTag := cur.run.sourceTag }
-          let w' :=
-            if rep.amount < 0 then adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 }
-            else wRaw
-          (w', clampNonneg rep.amount, rep.newLocus.getD ch.locus, rep.shouldClose)
-        | .finite b =>
-          let cap := b * dt
-          if cap > 0 then
-            let (wRaw, rep) := adp.stepChannel cur.world
-              { channel := chHandle, direction := .inp, measureId := ch.measureId
-              , conceptId := none, params := [], dTau := dt, budget := .finite cap
-              , locus := ch.locus, sourceTag := cur.run.sourceTag }
-            let w' :=
-              if rep.amount < 0 ∨ rep.amount > cap then
-                adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle
-                                      , reported := rep.amount, clamped := fclamp rep.amount 0 cap }
-              else wRaw
-            (w', fclamp rep.amount 0 cap, rep.newLocus.getD ch.locus, rep.shouldClose)
-          else (cur.world, 0, ch.locus, false)
-      let w2 :=
-        if isClosing then
-          adp.closeChannel w1
-            { channel := chHandle, direction := .inp, measureId := ch.measureId
-            , conceptId := none, reason := .byWorld, params := [], locus := loc1
-            , sourceTag := cur.run.sourceTag }
-        else w1
-      let r2 : RunState nM nC nCV Locus :=
-        { cur.run with inChannels := cur.run.inChannels.map (fun c =>
-            if c.channelId = cid then
-              { c with locus := loc1, closed := isClosing, woken := false }
-            else c) }
-      let cur2 : VerifiedRun cg W Locus :=
-        { world := w2
-        , run := r2
-        , inv := ⟨cur.inv.1, cur.inv.2.1, cur.inv.2.2.1,
-                  channelIdInv_of_same_ids cur.run r2 rfl
-                    (by dsimp only [r2]; rw [List.map_map]; apply List.map_congr_left; intro c _; dsimp only [Function.comp]; split <;> rfl)
-                    rfl rfl cur.inv.2.2.2⟩ }
-      let isCont : Bool := match ch.effB with
-        | .finite b => decide (b > 0)
-        | .infinite => !isClosing
-      if hsup : supplied > 0 then
-        vrInflow cur2 ch.targetNode ch.measureId supplied loc1 isCont (.inCh ch.channelId) dt (Rat.le_of_lt hsup)
-      else cur2) vr
+  chIds.foldl (stepInChOne adp dt) vr
 
 /-- Per-node reachable live-upstream predicate. -/
 def upstreamLiveFor {nM nC nCV : Nat} {Locus : Type}
@@ -3655,7 +3551,9 @@ def vrFlushPersistentUnhandled {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W L
   , run := r'
   , inv := ⟨vr.inv.1,
             ⟨vr.inv.2.1.1, vr.inv.2.1.2.1, vr.inv.2.1.2.2.1, vr.inv.2.1.2.2.2.1, vr.inv.2.1.2.2.2.2.1,
-             foldl_snoc_forall (fun (u : UnhandledChState nM Locus) => (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) stepFn
+             foldl_snoc_forall
+               (fun (u : UnhandledChState nM Locus) => (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt)
+               (fun (u : UnhandledChState nM Locus) => (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) stepFn
                (fun acc u hu => by
                  dsimp only [stepFn, flushUnhandledStep]; split
                  · exact ⟨_, { u with pendingAmt := 0, pendingDt := 0 }, rfl, ⟨Rat.le_refl, Rat.le_refl⟩⟩
@@ -3716,7 +3614,9 @@ def vrCloseDrainedChannels {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus
   , run := r'
   , inv := ⟨vr1.inv.1,
             ⟨vr1.inv.2.1.1, vr1.inv.2.1.2.1, vr1.inv.2.1.2.2.1, vr1.inv.2.1.2.2.2.1, vr1.inv.2.1.2.2.2.2.1,
-             foldl_snoc_forall (fun (u : UnhandledChState nM Locus) => (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) closeStep
+             foldl_snoc_forall
+               (fun (u : UnhandledChState nM Locus) => (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt)
+               (fun (u : UnhandledChState nM Locus) => (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) closeStep
                (fun acc u hu => by
                  dsimp only [closeStep, closeUnhandledStep]; split
                  · exact ⟨_, { u with closed := true }, rfl, hu⟩
@@ -3798,12 +3698,11 @@ def vrResetTickFlags {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
   , inv := by
       have hHeld : ∀ m : Fin nM, physicalHeld cg r' m = physicalHeld cg vr.run m := by
         intro m
-        dsimp only [r', physicalHeld]
-        rw [sumIntBufs_map_const_q (fun b => { b with arrivals := [], availDt := if decide (b.q > 0) then dt else 0 }) (fun _ => ⟨rfl, rfl⟩)]
-        rw [sumOutBufs_map_const_q (fun c => { c with fedThisTick := false, steppedThisTick := false, activeSpan := 0, arrivals := [], availDt := if !c.closed && decide (c.q > 0) then dt else 0 }) (fun _ => ⟨rfl, rfl⟩)]
-        unfold sumTokens
-        rw [List.foldl_map]
-        rfl
+        dsimp only [r', physicalHeld]; unfold sumIntBufs sumOutBufs sumTokens
+        rw [sumByMeasure_map IntBuf.measureId IntBuf.q,
+            sumByMeasure_map OutChState.measureId OutChState.q,
+            sumByMeasure_map Token.measureId Token.amount]
+        all_goals exact fun _ => ⟨rfl, rfl⟩
       have htoks : ∀ t ∈ r'.pendingTokens, (0 : Rat) ≤ t.amount := by
         intro t ht
         rcases List.mem_map.mp ht with ⟨t0, h0, rfl⟩
@@ -3965,44 +3864,22 @@ def cancelRunCore {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
     { world := res3.1
     , run := r'
     , inv := by
-        have hout_eq : ∀ (cs : List (OutChState nM nC nCV Locus)) (wInit : W) (accInit : List (OutChState nM nC nCV Locus)),
-            (∀ m, sumOutBufs (cs.foldl outStep (wInit, accInit)).2 m = sumOutBufs accInit m + sumOutBufs cs m) ∧
-            ((∀ x ∈ accInit, (0 : Rat) ≤ x.q) → (∀ x ∈ cs, (0 : Rat) ≤ x.q) →
-              ∀ x ∈ (cs.foldl outStep (wInit, accInit)).2, (0 : Rat) ≤ x.q) := by
-          intro cs
-          induction cs with
-          | nil =>
-            intro _ accInit
-            exact ⟨fun m => by simp [sumOutBufs, Rat.add_zero], fun hacc _ => hacc⟩
-          | cons c cs ih =>
-            intro wInit accInit
-            simp only [List.foldl_cons]
-            refine ⟨?_, ?_⟩
-            · intro m
-              dsimp only [outStep, cancelOutStep]; split
-              · rw [(ih _ _).1 m, sumOutBufs_append, sumOutBufs_cons, sumOutBufs_cons]
-                simp [sumOutBufs, Rat.add_zero, Rat.add_assoc]
-              · rw [(ih _ _).1 m, sumOutBufs_append, sumOutBufs_cons, sumOutBufs_cons]
-                simp [sumOutBufs, Rat.add_zero, Rat.add_assoc]
-            · intro hacc hcs
-              have hc0 := hcs c (List.Mem.head _)
-              have hcs_rest : ∀ x ∈ cs, (0 : Rat) ≤ x.q := fun x hx => hcs x (List.Mem.tail _ hx)
-              dsimp only [outStep, cancelOutStep]; split
-              · apply (ih _ _).2 _ hcs_rest
-                intro x hx; rw [List.mem_append, List.mem_singleton] at hx
-                cases hx with | inl h1 => exact hacc x h1 | inr h2 => rw [h2]; exact hc0
-              · apply (ih _ _).2 _ hcs_rest
-                intro x hx; rw [List.mem_append, List.mem_singleton] at hx
-                cases hx with | inl h1 => exact hacc x h1 | inr h2 => rw [h2]; exact hc0
         have hHeld : ∀ m : Fin nM, physicalHeld cg r' m = physicalHeld cg vr.run m := by
           intro m
-          simp only [r', physicalHeld, res2]
-          rw [(hout_eq vr.run.outChannels res1.1 []).1 m]
-          simp only [sumOutBufs, List.foldl_nil, Rat.zero_add]
+          simp only [r', physicalHeld, res2]; unfold sumOutBufs
+          rw [foldl_snoc_sumByMeasure OutChState.measureId OutChState.q outStep
+                (fun acc c => by dsimp only [outStep, cancelOutStep]; split; exact ⟨_, { c with closed := true, woken := false }, rfl, rfl, rfl⟩; exact ⟨_, c, rfl, rfl, rfl⟩)
+                vr.run.outChannels res1.1 [] m]
+          simp only [List.foldl_nil, Rat.zero_add]
         have hO' : ∀ x ∈ r'.outChannels, (0 : Rat) ≤ x.q :=
-          (hout_eq vr.run.outChannels res1.1 []).2 (fun _ h => by cases h) vr.inv.2.1.2.2.1
+          foldl_snoc_forall (fun (c : OutChState nM nC nCV Locus) => (0 : Rat) ≤ c.q)
+            (fun (c : OutChState nM nC nCV Locus) => (0 : Rat) ≤ c.q) outStep
+            (fun acc c hc => by dsimp only [outStep, cancelOutStep]; split; exact ⟨_, { c with closed := true, woken := false }, rfl, hc⟩; exact ⟨_, c, rfl, hc⟩)
+            vr.run.outChannels res1.1 [] (fun _ h => by cases h) vr.inv.2.1.2.2.1
         have hU' : UnhandledNonneg r' :=
-          foldl_snoc_forall (fun (u : UnhandledChState nM Locus) => (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) unhStep
+          foldl_snoc_forall
+            (fun (u : UnhandledChState nM Locus) => (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt)
+            (fun (u : UnhandledChState nM Locus) => (0 : Rat) ≤ u.pendingAmt ∧ (0 : Rat) ≤ u.pendingDt) unhStep
             (fun acc u hu => by
               dsimp only [unhStep, cancelUnhandledStep]; split
               · exact ⟨_, { u with closed := true }, rfl, hu⟩

@@ -812,9 +812,12 @@ private def formatScopeList (ui : SpecDocStrings) (scopes : List String) : Strin
 private def escapeMdPipes (s : String) : String :=
   s.replace "|" "\\|"
 
+private def pickZh {α : Type} (isZh : Bool) (zh : Option α) (en : α) : α :=
+  if isZh then zh.getD en else en
+
 private def renderTcbTable (ui : SpecDocStrings) (isZh : Bool) (entries : List TcbInventoryEntry) : List String :=
   let rows := entries.map fun e =>
-    let obl := escapeMdPipes (if isZh then (tcbObligationZh e.obligation).getD e.obligation else e.obligation)
+    let obl := escapeMdPipes (pickZh isZh (tcbObligationZh e.obligation) e.obligation)
     let gate := escapeMdPipes (if isZh then tcbGateLabelZh e.gate else e.gate.labelEn)
     s!"| {escapeMdPipes (formatScopeList ui e.scopes)} | {obl} | {gate} |"
   [ s!"| {ui.tcbColScope} | {ui.tcbColObligation} | {ui.tcbColGate} |",
@@ -822,17 +825,13 @@ private def renderTcbTable (ui : SpecDocStrings) (isZh : Bool) (entries : List T
   ] ++ rows
 
 private def renderUnitBlock (ui : SpecDocStrings) (isZh : Bool) (headingPrefix : String) (u : ReflectedUnit) : String :=
-  let (title, body) :=
-    if isZh then (declZh u.name.toString).getD (u.entry.title, u.docEn)
-    else (u.entry.title, u.docEn)
+  let (title, body) := pickZh isZh (declZh u.name.toString) (u.entry.title, u.docEn)
   let kLbl := kindLabel ui u.kindKey
   let propBullets : List String :=
     if u.props.isEmpty then []
     else
       let items := u.props.map fun p =>
-        let (pTitle, pBody) :=
-          if isZh then (declZh p.name.toString).getD (p.entry.title, p.docEn)
-          else (p.entry.title, p.docEn)
+        let (pTitle, pBody) := pickZh isZh (declZh p.name.toString) (p.entry.title, p.docEn)
         s!"- **{pTitle}** (`{p.name}`){ui.colonSep}{pBody}"
       ["", ui.lblVerifiedProps, ""] ++ items
   let summaryLine := match u.kind with
@@ -868,15 +867,11 @@ private def renderZoneUnits (ui : SpecDocStrings) (isZh : Bool) (headingPrefix :
 private def emitReadmeDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditStats)
     (tcbTier2 tcbTier3 : List TcbInventoryEntry) : String :=
   let tierRows : List String := stabilityTiers.map fun r =>
-    let (badge, doc, aud, pol) :=
-      if isZh then (stabilityTierZh r.key).getD (r.tierBadge, r.document, r.audience, r.freezePolicy)
-      else (r.tierBadge, r.document, r.audience, r.freezePolicy)
+    let (badge, doc, aud, pol) := pickZh isZh (stabilityTierZh r.key) (r.tierBadge, r.document, r.audience, r.freezePolicy)
     let fname := doc.replace "`" ""
     s!"| {badge} | [{fname}]({fname}) | {aud} | {pol} |"
   let verRows : List String := versioningPolicyRows.map fun r =>
-    let (trk, fmt, rule, coup) :=
-      if isZh then (versioningTrackZh r.key).getD (r.track, r.format, r.incrementRule, r.crossLayer)
-      else (r.track, r.format, r.incrementRule, r.crossLayer)
+    let (trk, fmt, rule, coup) := pickZh isZh (versioningTrackZh r.key) (r.track, r.format, r.incrementRule, r.crossLayer)
     s!"| **{trk}** | {fmt} | {rule} | {coup} |"
   -- Merge unique TCB obligations across Tier 2 + Tier 3 for the overview table
   let mergedTcb := (tcbTier2 ++ tcbTier3).foldl (init := ([] : List TcbInventoryEntry)) fun acc e =>
@@ -1001,19 +996,16 @@ private def emitTheoryDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditStat
 private def emitRuntimeDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditStats) (byZone : SpecZone → List ReflectedUnit) : IO String := do
   let mut corrRows : List String := []
   for r in theoryToRuntimeTable do
-    let (p, real, ex) := if isZh then (theoryToRuntimeZh r.key).getD (r.continuousPrimitive, r.runtimeRealization, r.exactnessAndDev)
-                         else (r.continuousPrimitive, r.runtimeRealization, r.exactnessAndDev)
+    let (p, real, ex) := pickZh isZh (theoryToRuntimeZh r.key) (r.continuousPrimitive, r.runtimeRealization, r.exactnessAndDev)
     let backingStr ← formatBackingZeroTcb s!"theoryToRuntimeTable.{r.key}" r.backing
     corrRows := corrRows ++ [s!"| {p} | {real} | {ex} | {backingStr} |"]
   let mut roleRows : List String := []
   for r in operationalChannelRoles do
-    let (role, sem, auth) := if isZh then (operationalRoleZh r.key).getD (r.channelRole, r.lifecycleAndSemantics, r.adapterAuthority)
-                             else (r.channelRole, r.lifecycleAndSemantics, r.adapterAuthority)
+    let (role, sem, auth) := pickZh isZh (operationalRoleZh r.key) (r.channelRole, r.lifecycleAndSemantics, r.adapterAuthority)
     let backingStr ← formatBackingZeroTcb s!"operationalChannelRoles.{r.key}" r.backing
     roleRows := roleRows ++ [s!"| {role} | {sem} | {auth} | {backingStr} |"]
   let patRows : List String := worldPatternCards.map fun r =>
-    let (nm, mech, out) := if isZh then (worldPatternCardZh r.key).getD (r.patternName, r.coreMechanism, r.verifiedOutcome)
-                           else (r.patternName, r.coreMechanism, r.verifiedOutcome)
+    let (nm, mech, out) := pickZh isZh (worldPatternCardZh r.key) (r.patternName, r.coreMechanism, r.verifiedOutcome)
     let thms := String.intercalate ", " (r.illustrates.map fun nm => s!"`{shortThmName nm}`")
     s!"| **{nm}** | {mech} | {out} | {thms} |"
   return joinLines ([
@@ -1098,23 +1090,19 @@ private def emitRuntimeDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditSta
 private def emitInterfaceDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditStats)
     (byZone : SpecZone → List ReflectedUnit) (tcbTier2 : List TcbInventoryEntry) : String :=
   let profRows : List String := interfaceProfiles.map fun r =>
-    let (cls, sc, st) := if isZh then (interfaceProfileZh r.key).getD (r.profileClass, r.scope, r.statusAndRules)
-                         else (r.profileClass, r.scope, r.statusAndRules)
+    let (cls, sc, st) := pickZh isZh (interfaceProfileZh r.key) (r.profileClass, r.scope, r.statusAndRules)
     s!"| **{cls}** | {sc} | {st} |"
   let objRows : List String := abstractObjects.map fun r =>
-    let (nm, tr, ow) := if isZh then (abstractObjectZh r.key).getD (r.objectName, r.profileTier, r.ownershipAndConcurrency)
-                        else (r.objectName, r.profileTier, r.ownershipAndConcurrency)
+    let (nm, tr, ow) := pickZh isZh (abstractObjectZh r.key) (r.objectName, r.profileTier, r.ownershipAndConcurrency)
     s!"| `{nm}` | {tr} | {ow} | {formatBackingCompact ui isZh r.backing} |"
   let stRows : List String := abstractStatuses.map fun r =>
-    let sem := if isZh then (abstractStatusZh r.key).getD r.semantics else r.semantics
+    let sem := pickZh isZh (abstractStatusZh r.key) r.semantics
     s!"| `{r.statusName}` | {sem} | {formatBackingCompact ui isZh r.backing} |"
   let scRows : List String := abstractScopedMatrix.map fun r =>
-    let (cIn, cOc, cOn, cOos) := if isZh then (abstractScopedZh r.key).getD (r.inCh, r.outConcept, r.outNone, r.outOfScope)
-                                 else (r.inCh, r.outConcept, r.outNone, r.outOfScope)
+    let (cIn, cOc, cOn, cOos) := pickZh isZh (abstractScopedZh r.key) (r.inCh, r.outConcept, r.outNone, r.outOfScope)
     s!"| `{r.action}` | {cIn} | {cOc} | {cOn} | {cOos} | {formatBackingCompact ui isZh r.backing} |"
   let fwRows : List String := abstractSanitizationFirewall.map fun r =>
-    let (src, inv, act) := if isZh then (abstractFirewallZh r.key).getD (r.source, r.invalidInput, r.coreAction)
-                           else (r.source, r.invalidInput, r.coreAction)
+    let (src, inv, act) := pickZh isZh (abstractFirewallZh r.key) (r.source, r.invalidInput, r.coreAction)
     s!"| {src} | {inv} | {act} | `{r.diagEvent}` | {formatBackingCompact ui isZh r.backing} |"
   joinLines ([
     s!"# {ui.ifaceTitle}",
@@ -1214,36 +1202,24 @@ private def emitInterfaceDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditS
 private def emitCApiDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditStats)
     (tcbTier3 : List TcbInventoryEntry) : String :=
   let generalBullets : List String := generalAbiContracts.map fun c =>
-    if isZh then
-      let (t, d) := (generalContractZh c.key).getD (c.key, c.doc)
-      s!"- **{t}**{ui.colonSep}{d}"
-    else
-      s!"- **{generalContractTitleEn c.key}**{ui.colonSep}{c.doc}"
+    let (t, d) := pickZh isZh (generalContractZh c.key) (generalContractTitleEn c.key, c.doc)
+    s!"- **{t}**{ui.colonSep}{d}"
   let allocBullets : List String := allocatorContract.map fun c =>
-    let d := if isZh then (allocatorContractZh c.key).getD c.doc else c.doc
-    s!"- {d}"
+    s!"- {pickZh isZh (allocatorContractZh c.key) c.doc}"
   let handleRows : List String := opaqueHandles.map fun (hName, hCat, hDoc) =>
-    let cat := if isZh then (handleCategoryZh hCat).getD hCat else hCat
-    let doc := if isZh then (handleDocZh hName).getD hDoc else hDoc
-    s!"| `{hName}` | {cat} | {doc} |"
+    s!"| `{hName}` | {pickZh isZh (handleCategoryZh hCat) hCat} | {pickZh isZh (handleDocZh hName) hDoc} |"
   let valueIdRows : List String := valueIds.map fun (vName, vTy, vDoc) =>
-    let doc := if isZh then (valueIdDocZh vName).getD vDoc else vDoc
-    s!"| `{vName}` | `{vTy}` | {doc} |"
+    s!"| `{vName}` | `{vTy}` | {pickZh isZh (valueIdDocZh vName) vDoc} |"
   let scopedRows : List String := scopedContextMatrix.map fun r =>
-    let (cIn, cOutC, cOutN, cOos) :=
-      if isZh then (scopedMatrixRowZh r.key).getD (r.inCh, r.outConcept, r.outNone, r.outOfScope)
-      else (r.inCh, r.outConcept, r.outNone, r.outOfScope)
+    let (cIn, cOutC, cOutN, cOos) := pickZh isZh (scopedMatrixRowZh r.key) (r.inCh, r.outConcept, r.outNone, r.outOfScope)
     s!"| `{r.funcName}` | {cIn} | {cOutC} | {cOutN} | {cOos} | {formatBackingCompact ui isZh r.backing} |"
   let firewallRows : List String := clampingFirewallTable.map fun r =>
-    let (src, inv, act) :=
-      if isZh then (firewallRowZh r.key).getD (r.source, r.invalidInput, r.coreAction)
-      else (r.source, r.invalidInput, r.coreAction)
+    let (src, inv, act) := pickZh isZh (firewallRowZh r.key) (r.source, r.invalidInput, r.coreAction)
     s!"| {src} | {inv} | {act} | `{r.cDiagName}` | {formatBackingCompact ui isZh r.backing} |"
   let enumBlocks : List String := allEnums.flatMap fun e =>
-    let eDoc := if isZh then (enumDocZh e.name).getD e.doc else e.doc
+    let eDoc := pickZh isZh (enumDocZh e.name) e.doc
     let rows := e.items.map fun it =>
-      let itDoc := if isZh then (enumItemDocZh it.name).getD it.doc else it.doc
-      s!"| `{it.name}` | {formatHexOrDec it.value} | {itDoc} |"
+      s!"| `{it.name}` | {formatHexOrDec it.value} | {pickZh isZh (enumItemDocZh it.name) it.doc} |"
     [ s!"### `{e.name}`",
       "",
       eDoc,
@@ -1252,14 +1228,12 @@ private def emitCApiDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditStats)
       "|---|---|---|"
     ] ++ rows ++ [""]
   let structSummaryRows : List String := allStructs.map fun s =>
-    let sDoc := if isZh then (structDocZh s.name).getD s.doc else s.doc
-    s!"| `{s.name}` | `{s.sizeOf}` | `{s.alignOf}` | `{s.paddingBytes}` | {sDoc} |"
+    s!"| `{s.name}` | `{s.sizeOf}` | `{s.alignOf}` | `{s.paddingBytes}` | {pickZh isZh (structDocZh s.name) s.doc} |"
   let structDetailBlocks : List String := allStructs.flatMap fun s =>
-    let sDoc := if isZh then (structDocZh s.name).getD s.doc else s.doc
+    let sDoc := pickZh isZh (structDocZh s.name) s.doc
     let offs := s.fieldOffsets
     let fieldRows := (s.fields.zip offs).map fun (f, (_, off)) =>
-      let fDoc := if isZh then (fieldDocZh s.name f.name).getD f.doc else f.doc
-      s!"| `+{off}` | `{f.name}` | `{f.cType}` | `{f.kind.size64}` | {fDoc} |"
+      s!"| `+{off}` | `{f.name}` | `{f.cType}` | `{f.kind.size64}` | {pickZh isZh (fieldDocZh s.name f.name) f.doc} |"
     [ s!"#### `{s.name}`",
       "",
       ui.fmtStructSubtitle sDoc s.sizeOf s.alignOf s.paddingBytes,
@@ -1271,9 +1245,7 @@ private def emitCApiDoc (ui : SpecDocStrings) (isZh : Bool) (stats : AuditStats)
     let gLabel := if isZh then funcGroupLabelZh grp else grp.labelEn
     let fns := allFunctions.filter (fun fn => fn.group == grp)
     let fnBlocks : List String := fns.flatMap fun fn =>
-      let (fDoc, fPre, fMat) :=
-        if isZh then (funcSpecZh fn.name).getD (fn.doc, fn.preconditions, fn.statusMatrix)
-        else (fn.doc, fn.preconditions, fn.statusMatrix)
+      let (fDoc, fPre, fMat) := pickZh isZh (funcSpecZh fn.name) (fn.doc, fn.preconditions, fn.statusMatrix)
       let proto := s!"OGMR_API {fn.retType} OGMR_CALL {fn.name}({emitParamList fn.params});"
       let preLines := fPre.map (fun p => s!"- {p}")
       let matLines : List String :=

@@ -25,28 +25,6 @@ open scoped FieldOps
 
 /-! ## 1. `dt = 0` Channel Preservation & Zero Finite Drain -/
 
-private theorem nodup_find?_unique {nM nCV : Nat} {Locus : Type}
-    {cs : List (InChState nM nCV Locus)} (hnd : (cs.map (·.channelId)).Nodup)
-    {c1 c2 : InChState nM nCV Locus} (h1 : c1 ∈ cs) (h2 : c2 ∈ cs)
-    (hid : c1.channelId = c2.channelId) : c1 = c2 := by
-  induction cs with
-  | nil => cases h1
-  | cons x xs ih =>
-    simp only [List.map_cons, List.nodup_cons] at hnd
-    cases h1 with
-    | head =>
-      cases h2 with
-      | head => rfl
-      | tail _ hm2 =>
-        exfalso
-        exact hnd.1 (by rw [hid]; exact List.mem_map.mpr ⟨c2, hm2, rfl⟩)
-    | tail _ hm1 =>
-      cases h2 with
-      | head =>
-        exfalso
-        exact hnd.1 (by rw [← hid]; exact List.mem_map.mpr ⟨c1, hm1, rfl⟩)
-      | tail _ hm2 => exact ih hnd.2 hm1 hm2
-
 private theorem inChannels_nodup_of_inv {nM nC nCV : Nat} {Locus : Type}
     {r : RunState nM nC nCV Locus} (hinv : ChannelIdInv r) :
     (r.inChannels.map (·.channelId)).Nodup := by
@@ -62,76 +40,12 @@ private theorem list_map_id_of_eq {α : Type} (f : α → α) (l : List α)
   | cons x xs ih =>
     simp only [List.map_cons, h x (List.Mem.head _), ih (fun y hy => h y (List.Mem.tail _ hy))]
 
-private def stepInChIter {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (dt : Rat) (cur : VerifiedRun cg W Locus) (cid : Nat) :
-    VerifiedRun cg W Locus :=
-  match cur.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
-  | none => cur
-  | some ch =>
-    let chHandle := mkCh cur.run.contextId cur.run.runId ch.channelId
-    let (w1, supplied, loc1, isClosing) :=
-      match ch.effB with
-      | .infinite =>
-        let (wRaw, rep) := adp.stepChannel cur.world
-          { channel := chHandle, direction := .inp, measureId := ch.measureId
-          , conceptId := none, params := [], dTau := dt, budget := .infinite
-          , locus := ch.locus, sourceTag := cur.run.sourceTag }
-        let w' :=
-          if rep.amount < 0 then adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 }
-          else wRaw
-        (w', clampNonneg rep.amount, rep.newLocus.getD ch.locus, rep.shouldClose)
-      | .finite b =>
-        let cap := b * dt
-        if cap > 0 then
-          let (wRaw, rep) := adp.stepChannel cur.world
-            { channel := chHandle, direction := .inp, measureId := ch.measureId
-            , conceptId := none, params := [], dTau := dt, budget := .finite cap
-            , locus := ch.locus, sourceTag := cur.run.sourceTag }
-          let w' :=
-            if rep.amount < 0 ∨ rep.amount > cap then
-              adp.onDiagnostic wRaw { code := .suppliedClamped, channel := some chHandle
-                                    , reported := rep.amount, clamped := fclamp rep.amount 0 cap }
-            else wRaw
-          (w', fclamp rep.amount 0 cap, rep.newLocus.getD ch.locus, rep.shouldClose)
-        else (cur.world, 0, ch.locus, false)
-    let w2 :=
-      if isClosing then
-        adp.closeChannel w1
-          { channel := chHandle, direction := .inp, measureId := ch.measureId
-          , conceptId := none, reason := .byWorld, params := [], locus := loc1
-          , sourceTag := cur.run.sourceTag }
-      else w1
-    let r2 : RunState nM nC nCV Locus :=
-      { cur.run with inChannels := cur.run.inChannels.map (fun c =>
-          if c.channelId = cid then
-            { c with locus := loc1, closed := isClosing, woken := false }
-          else c) }
-    let cur2 : VerifiedRun cg W Locus :=
-      { world := w2
-      , run := r2
-      , inv := ⟨cur.inv.1, cur.inv.2.1, cur.inv.2.2.1,
-                channelIdInv_of_same_ids cur.run r2 rfl
-                  (by dsimp only [r2]; rw [List.map_map]; apply List.map_congr_left; intro c _; dsimp only [Function.comp]; split <;> rfl)
-                  rfl rfl cur.inv.2.2.2⟩ }
-    let isCont : Bool := match ch.effB with
-      | .finite b => decide (b > 0)
-      | .infinite => !isClosing
-    if hsup : supplied > 0 then
-      vrInflow cur2 ch.targetNode ch.measureId supplied loc1 isCont (.inCh ch.channelId) dt (Rat.le_of_lt hsup)
-    else cur2
-
-private theorem vrStepInChannels_eq_foldl {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (dTau : Rat) :
-    vrStepInChannels adp vr dTau =
-      (vr.run.inChannels.filterMap (fun c => if !c.closed then some c.channelId else none)).foldl
-        (stepInChIter adp (clampNonneg dTau)) vr := rfl
-
 private theorem vrStepInChannels_dt_zero_foldl {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (ids : List Nat)
     (cur : VerifiedRun cg (W × List (CallbackEvent nM nC Locus)) Locus)
     (hfin : ∀ c ∈ cur.run.inChannels, c.closed = false → ∃ b, c.effB = .finite b) :
-    let res := ids.foldl (stepInChIter (traceAdapter adp) 0) cur
+    let res := ids.foldl (stepInChOne (traceAdapter adp) 0) cur
     res.world = cur.world ∧
     res.run.ledger = cur.run.ledger ∧
     res.run.inChannels = cur.run.inChannels.map (fun c =>
@@ -145,14 +59,14 @@ private theorem vrStepInChannels_dt_zero_foldl {nM nC nCV : Nat}
   | cons cid rest ih =>
     dsimp only [List.foldl_cons]
     have hstep_one :
-        let cur1 := stepInChIter (traceAdapter adp) 0 cur cid
+        let cur1 := stepInChOne (traceAdapter adp) 0 cur cid
         cur1.world = cur.world ∧
         cur1.run.ledger = cur.run.ledger ∧
         cur1.run.inChannels = cur.run.inChannels.map (fun c =>
           if c.channelId = cid ∧ !c.closed then { c with woken := false } else c) ∧
         (∀ c ∈ cur1.run.inChannels, c.closed = false → ∃ b, c.effB = .finite b) := by
       dsimp only
-      unfold stepInChIter
+      unfold stepInChOne
       cases hf : cur.run.inChannels.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true)) with
       | none =>
         refine ⟨rfl, rfl, ?_, hfin⟩
@@ -177,7 +91,7 @@ private theorem vrStepInChannels_dt_zero_foldl {nM nC nCV : Nat}
           apply List.map_congr_left
           intro c hc
           by_cases heq : c.channelId = cid
-          · have hceq : c = ch := nodup_find?_unique hnd hc hmem (heq.trans hpred.1.symm)
+          · have hceq : c = ch := mem_map_nodup_unique InChState.channelId hnd hc hmem (heq.trans hpred.1.symm)
             subst hceq
             simp [heq, hopen]
           · simp [heq]
@@ -191,7 +105,7 @@ private theorem vrStepInChannels_dt_zero_foldl {nM nC nCV : Nat}
         · simp only [hcond] at hco ⊢
           exact hfin c0 hc0 hco
     rcases hstep_one with ⟨hw1, hl1, hch1, hfin1⟩
-    rcases ih (stepInChIter (traceAdapter adp) 0 cur cid) hfin1 with ⟨hw2, hl2, hch2⟩
+    rcases ih (stepInChOne (traceAdapter adp) 0 cur cid) hfin1 with ⟨hw2, hl2, hch2⟩
     refine ⟨hw2.trans hw1, hl2.trans hl1, ?_⟩
     rw [hch2, hch1, List.map_map]
     apply List.map_congr_left
@@ -255,7 +169,8 @@ theorem engine_dt_zero_preserves_channels {nM nC nCV : Nat}
     have hdt0 : clampNonneg dt = 0 := clampNonneg_of_nonpos hdt
     have hfold := vrStepInChannels_dt_zero_foldl adp
       (vr.run.inChannels.filterMap (fun c => if !c.closed then some c.channelId else none)) vrT hfin
-    rw [vrStepInChannels_eq_foldl, hdt0]
+    unfold vrStepInChannels
+    rw [hdt0]
     refine ⟨hfold.1, hfold.2.1, ?_⟩
     rw [hfold.2.2]
     apply List.map_congr_left
@@ -496,18 +411,6 @@ private theorem traceAdapter_foldl_emitUnhandled_append {nM nC : Nat} {W Locus :
     rcases ih eu.1.1 eu.1.2 eu.2.1 eu.2.2 with ⟨s2, hs2⟩
     exact ⟨s1 ++ s2, by rw [hs2, hs1, List.append_assoc]⟩
 
-private theorem mem_allocateFlow_edge {nCV : Nat} (es : List (CoreEdge nCV)) (dq : Rat)
-    {p : CoreEdge nCV × Rat} (hp : p ∈ allocateFlow es dq) : p.1 ∈ es := by
-  unfold allocateFlow at hp
-  dsimp only at hp
-  split at hp <;> {
-    rw [List.mem_map] at hp
-    rcases hp with ⟨q, hq, rfl⟩
-    rw [List.mem_map] at hq
-    rcases hq with ⟨e, he, rfl⟩
-    exact he
-  }
-
 private theorem mem_allocateEdges_edge {nCV : Nat} (es : List (CoreEdge nCV)) (amt : Rat)
     {p : CoreEdge nCV × Rat} (hp : p ∈ (allocateEdges es amt).1) : p.1 ∈ es := by
   unfold allocateEdges at hp
@@ -520,6 +423,10 @@ private theorem mem_allocateEdges_edge {nCV : Nat} (es : List (CoreEdge nCV)) (a
     rcases hq with ⟨e, he, rfl⟩
     exact he
   }
+
+private theorem mem_allocateFlow_edge {nCV : Nat} (es : List (CoreEdge nCV)) (dq : Rat)
+    {p : CoreEdge nCV × Rat} (hp : p ∈ allocateFlow es dq) : p.1 ∈ es :=
+  mem_allocateEdges_edge es dq hp
 
 private theorem routeAllocated_tokens_provenance {nM nC nCV : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W) (m0 : Fin nM) (loc : Locus) (ic : Bool)
@@ -598,10 +505,6 @@ private theorem routeMatchList_tokens_provenance {nM nC nCV : Nat} {W Locus : Ty
         rcases hProp1 t hm1 with ⟨hr, _, hsk, q, hq, htgt⟩
         exact ⟨hr, ⟨slotIdx, hsk⟩, q.1, mem_allocateEdges_edge matchEdges mu hq, htgt⟩
       | inr hm2 => exact hProp2 t hm2
-
-private theorem pred_letIn_fst {W R α : Type} (P : W → Prop) (x : α) (f : α → W × R)
-    (h : ∀ a, a = x → P (f a).1) : P (letIn x f).1 :=
-  h x rfl
 
 private theorem pred_letIn_both {W R α : Type} (P : W × R → Prop) (x : α) (f : α → W × R)
     (h : ∀ a, a = x → P (f a)) : P (letIn x f) :=
@@ -682,9 +585,6 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
     change ch.q * b⁻¹ ≺ (b * clampNonneg dTau) * b⁻¹ at hmul
     rw [Rat.mul_comm b (clampNonneg dTau), Rat.mul_assoc, Rat.mul_inv_cancel b hbne, Rat.mul_one, ← Rat.div_def] at hmul
     exact Rat.lt_iff_le_and_ne.mpr ⟨hmul.1, hmul.2⟩
-  have hdt_pos : (0 : Rat) < clampNonneg dTau :=
-    Rat.lt_iff_le_and_ne.mpr ⟨Rat.le_trans (Rat.le_of_lt hdtAct_pos) (Rat.le_of_lt hdtAct_lt), fun h => by
-      rw [← h] at hdtAct_lt; exact Rat.not_lt.mpr (Rat.le_of_lt hdtAct_pos) hdtAct_lt⟩
   have hbdt : b * (ch.q / b) = ch.q := by
     rw [Rat.div_def, Rat.mul_comm ch.q b⁻¹, ← Rat.mul_assoc, Rat.mul_inv_cancel b hbne, Rat.one_mul]
   have hdq : sliceQty ch.q (ch.q / b) (.finite b) = ch.q := by
@@ -750,7 +650,7 @@ theorem engine_out_early_depletion_exact_time {nM nC nCV : Nat}
         (∀ t ∈ restToks, t.remDt = clampNonneg (clampNonneg dTau - ch.q / b) ∧ t.streamKey = ch.flowStreamKey ∧
           ∃ e ∈ coreExitEdges cg ch.nodeId .rest, t.targetNode = e.toNode))
   have hexec : P (vrSettleOutChWorldRun (traceAdapter adp) vr pre ch suf dTau forceCloseIfEmpty false dTau) := by
-    unfold vrSettleOutChWorldRun
+    unfold vrSettleOutChWorldRun mkSettleOutPre mkSettleOutPost
     dsimp only
     apply pred_letIn_both P; intro outCall houtCall
     apply pred_letIn_both P; intro rt1 hrt1
@@ -1675,39 +1575,18 @@ private theorem openFiniteInCapSum_cons {nM nCV : Nat} {Locus : Type}
          | .finite b => b * clampNonneg dTau
          | .infinite => 0
        else 0) + openFiniteInCapSum cs m dTau := by
-  unfold openFiniteInCapSum
-  have hshift : ∀ (l : List (InChState nM nCV Locus)) (a : Rat),
-      l.foldl (fun acc x =>
-        if (!x.closed) && decide (x.measureId = m) then
-          match x.effB with
-          | .finite b => acc + b * clampNonneg dTau
-          | .infinite => acc
-        else acc) a =
-      a + l.foldl (fun acc x =>
-        if (!x.closed) && decide (x.measureId = m) then
-          match x.effB with
-          | .finite b => acc + b * clampNonneg dTau
-          | .infinite => acc
-        else acc) 0 := by
-    intro l; induction l with
-    | nil => intro a; exact (Rat.add_zero a).symm
-    | cons x xs ih =>
-      intro a
-      simp only [List.foldl_cons]
-      by_cases hc : ((!x.closed) && decide (x.measureId = m)) = true
-      · simp only [hc, ↓reduceIte]
-        cases x.effB with
-        | infinite => exact ih a
-        | finite b =>
-          rw [ih (a + b * clampNonneg dTau), ih (0 + b * clampNonneg dTau), Rat.zero_add, Rat.add_assoc]
-      · simp only [hc, Bool.false_eq_true, ↓reduceIte]; exact ih a
-  simp only [List.foldl_cons]
-  by_cases hc : ((!c.closed) && decide (c.measureId = m)) = true
-  · simp only [hc, ↓reduceIte]
-    cases c.effB with
-    | infinite => rw [Rat.zero_add]
-    | finite b => rw [hshift cs (0 + b * clampNonneg dTau), Rat.zero_add]
-  · simp only [hc, Bool.false_eq_true, ↓reduceIte]; rw [Rat.zero_add]
+  let f : InChState nM nCV Locus → Rat := fun x =>
+    if (!x.closed) && decide (x.measureId = m) then
+      match x.effB with | .finite b => b * clampNonneg dTau | .infinite => 0
+    else 0
+  have hfn : (fun acc x =>
+      if (!x.closed) && decide (x.measureId = m) then
+        match x.effB with | .finite b => acc + b * clampNonneg dTau | .infinite => acc
+      else acc) = fun acc x => acc + f x := by
+    funext acc x; dsimp only [f]; split
+    · cases x.effB <;> simp [Rat.add_zero]
+    · simp [Rat.add_zero]
+  unfold openFiniteInCapSum; rw [hfn, List.foldl_cons, Rat.zero_add, foldl_add_shift]
 
 private theorem filterMap_open_nodup {nM nCV : Nat} {Locus : Type}
     (cs : List (InChState nM nCV Locus)) (hnd : (cs.map (·.channelId)).Nodup) :
@@ -1752,50 +1631,28 @@ private theorem inCapForIds_cons {nM nCV : Nat} {Locus : Type}
            | .infinite => 0
          else 0
        | none => 0) + inCapForIds cs rest m dTau := by
-  unfold inCapForIds
-  have hshift : ∀ (l : List Nat) (a : Rat),
-      l.foldl (fun acc id0 =>
-        match cs.find? (fun c => c.channelId = id0 ∧ !c.closed) with
-        | some ch =>
-          if ch.measureId = m then
-            match ch.effB with
-            | .finite b => acc + b * clampNonneg dTau
-            | .infinite => acc
-          else acc
-        | none => acc) a =
-      a + l.foldl (fun acc id0 =>
-        match cs.find? (fun c => c.channelId = id0 ∧ !c.closed) with
-        | some ch =>
-          if ch.measureId = m then
-            match ch.effB with
-            | .finite b => acc + b * clampNonneg dTau
-            | .infinite => acc
-          else acc
-        | none => acc) 0 := by
-    intro l; induction l with
-    | nil => intro a; exact (Rat.add_zero a).symm
-    | cons x xs ih =>
-      intro a
-      simp only [List.foldl_cons]
-      cases cs.find? (fun c => decide (c.channelId = x ∧ (!c.closed) = true)) with
-      | none => exact ih a
+  let f : Nat → Rat := fun id0 =>
+    match cs.find? (fun c => c.channelId = id0 ∧ !c.closed) with
+    | some ch =>
+      if ch.measureId = m then
+        match ch.effB with | .finite b => b * clampNonneg dTau | .infinite => 0
+      else 0
+    | none => 0
+  have hfn : (fun acc id0 =>
+      match cs.find? (fun c => c.channelId = id0 ∧ !c.closed) with
       | some ch =>
-        by_cases hm : ch.measureId = m
-        · simp only [hm, ↓reduceIte]
-          cases ch.effB with
-          | infinite => exact ih a
-          | finite b => rw [ih (a + b * clampNonneg dTau), ih (0 + b * clampNonneg dTau), Rat.zero_add, Rat.add_assoc]
-        · simp only [hm, ↓reduceIte]; exact ih a
-  simp only [List.foldl_cons]
-  cases cs.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true)) with
-  | none => rw [Rat.zero_add]
-  | some ch =>
-    by_cases hm : ch.measureId = m
-    · simp only [hm, ↓reduceIte]
-      cases ch.effB with
-      | infinite => rw [Rat.zero_add]
-      | finite b => rw [hshift rest (0 + b * clampNonneg dTau), Rat.zero_add]
-    · simp only [hm, ↓reduceIte]; rw [Rat.zero_add]
+        if ch.measureId = m then
+          match ch.effB with | .finite b => acc + b * clampNonneg dTau | .infinite => acc
+        else acc
+      | none => acc) = fun acc id0 => acc + f id0 := by
+    funext acc id0; dsimp only [f]
+    cases cs.find? _ with
+    | none => simp [Rat.add_zero]
+    | some ch =>
+      by_cases hm : ch.measureId = m
+      · simp only [hm, ↓reduceIte]; cases ch.effB <;> simp [Rat.add_zero]
+      · simp [hm, Rat.add_zero]
+  unfold inCapForIds; rw [hfn, List.foldl_cons, Rat.zero_add, foldl_add_shift]
 
 private theorem find?_map_other_cid {nM nCV : Nat} {Locus : Type}
     (cs : List (InChState nM nCV Locus)) (cid cid' : Nat) (hne : cid' ≠ cid)
@@ -1881,21 +1738,21 @@ private theorem vrStepInChannels_cap_foldl {nM nC nCV : Nat}
     (ids : List Nat) (hndIds : ids.Nodup)
     (cur : VerifiedRun cg W Locus)
     (hfin : ∀ c ∈ cur.run.inChannels, c.closed = false → c.measureId = m → ∃ b, c.effB = .finite b ∧ (0 : Rat) ≤ b) :
-    let res := ids.foldl (stepInChIter adp (clampNonneg dTau)) cur
+    let res := ids.foldl (stepInChOne adp (clampNonneg dTau)) cur
     let delta := (res.run.ledger m).inflow - (cur.run.ledger m).inflow
     (0 : Rat) ≤ delta ∧ delta ≤ inCapForIds cur.run.inChannels ids m dTau := by
+  have hzero : ∀ x : Rat, x - x = 0 := fun x => by grind
+  have hsub : ∀ x s : Rat, (x ⊞ s) - x = s := fun x s => by change (x + s) - x = s; grind
   induction ids generalizing cur with
   | nil =>
     dsimp only [List.foldl_nil, inCapForIds]
-    have hz : (cur.run.ledger m).inflow - (cur.run.ledger m).inflow = 0 := by
-      rw [Rat.sub_eq_add_neg, Rat.add_neg_cancel]
-    rw [hz]; exact ⟨Rat.le_refl, Rat.le_refl⟩
+    rw [hzero]; exact ⟨Rat.le_refl, Rat.le_refl⟩
   | cons cid rest ih =>
     simp only [List.nodup_cons] at hndIds
     rw [inCapForIds_cons]
     dsimp only [List.foldl_cons]
     have hstep1 :
-        let cur1 := stepInChIter adp (clampNonneg dTau) cur cid
+        let cur1 := stepInChOne adp (clampNonneg dTau) cur cid
         let d1 := (cur1.run.ledger m).inflow - (cur.run.ledger m).inflow
         let cap1 := match cur.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
           | some ch =>
@@ -1907,12 +1764,10 @@ private theorem vrStepInChannels_cap_foldl {nM nC nCV : Nat}
         (∀ c ∈ cur1.run.inChannels, c.closed = false → c.measureId = m → ∃ b, c.effB = .finite b ∧ (0 : Rat) ≤ b) ∧
         inCapForIds cur1.run.inChannels rest m dTau = inCapForIds cur.run.inChannels rest m dTau := by
       dsimp only
-      unfold stepInChIter
+      unfold stepInChOne
       cases hf : cur.run.inChannels.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true)) with
       | none =>
-        have hz : (cur.run.ledger m).inflow - (cur.run.ledger m).inflow = 0 := by
-          rw [Rat.sub_eq_add_neg, Rat.add_neg_cancel]
-        rw [hz]; exact ⟨Rat.le_refl, Rat.le_refl, hfin, rfl⟩
+        rw [hzero]; exact ⟨Rat.le_refl, Rat.le_refl, hfin, rfl⟩
       | some ch =>
         have hmem : ch ∈ cur.run.inChannels := List.mem_of_find?_eq_some hf
         have hpred := List.find?_some hf
@@ -1973,7 +1828,7 @@ private theorem vrStepInChannels_cap_foldl {nM nC nCV : Nat}
             rcases hc with ⟨c0, hc0, rfl⟩
             by_cases heq : c0.channelId = cid
             · simp only [heq, ↓reduceIte] at hco hcm ⊢
-              have hceq : c0 = ch := nodup_find?_unique (inChannels_nodup_of_inv cur.inv.2.2.2) hc0 hmem (heq.trans hpred.1.symm)
+              have hceq : c0 = ch := mem_map_nodup_unique InChState.channelId (inChannels_nodup_of_inv cur.inv.2.2.2) hc0 hmem (heq.trans hpred.1.symm)
               subst hceq; exact hfin c0 hc0 hopen hcm
             · simp only [heq, ↓reduceIte] at hco hcm ⊢
               exact hfin c0 hc0 hco hcm
@@ -1983,51 +1838,23 @@ private theorem vrStepInChannels_cap_foldl {nM nC nCV : Nat}
           · by_cases hm : ch.measureId = m
             · rcases hsupB hm with ⟨_, _, _, h0, _⟩
               split
-              · unfold vrInflow ledgerInflow
-                simp only [hm, ↓reduceIte]
-                have hsub : ((cur.run.ledger m).inflow + supplied) - (cur.run.ledger m).inflow = supplied := by
-                  rw [Rat.add_comm, r_add_sub_cancel]
-                change (0 : Rat) ≤ ((cur.run.ledger m).inflow + supplied) - (cur.run.ledger m).inflow
-                rw [hsub]; exact h0
-              · have hz : (cur.run.ledger m).inflow - (cur.run.ledger m).inflow = 0 := by
-                  rw [Rat.sub_eq_add_neg, Rat.add_neg_cancel]
-                change (0 : Rat) ≤ (cur.run.ledger m).inflow - (cur.run.ledger m).inflow
-                rw [hz]; exact Rat.le_refl
+              · unfold vrInflow ledgerInflow; simp only [hm, ↓reduceIte]; rw [hsub]; exact h0
+              · rw [hzero]; exact Rat.le_refl
             · have hneq : m ≠ ch.measureId := fun h => hm h.symm
               split
-              · unfold vrInflow ledgerInflow
-                simp only [hneq, ↓reduceIte]
-                have hz : (cur.run.ledger m).inflow - (cur.run.ledger m).inflow = 0 := by
-                  rw [Rat.sub_eq_add_neg, Rat.add_neg_cancel]
-                rw [hz]; exact Rat.le_refl
-              · have hz : (cur.run.ledger m).inflow - (cur.run.ledger m).inflow = 0 := by
-                  rw [Rat.sub_eq_add_neg, Rat.add_neg_cancel]
-                rw [hz]; exact Rat.le_refl
+              · unfold vrInflow ledgerInflow; simp only [hneq, ↓reduceIte]; rw [hzero]; exact Rat.le_refl
+              · rw [hzero]; exact Rat.le_refl
           · by_cases hm : ch.measureId = m
             · rcases hsupB hm with ⟨b, hbe, hb0, _, hle⟩
               simp only [hm, ↓reduceIte, hbe]
               split
-              · unfold vrInflow ledgerInflow
-                simp only [↓reduceIte]
-                have hsub : ((cur.run.ledger m).inflow + supplied) - (cur.run.ledger m).inflow = supplied := by
-                  rw [Rat.add_comm, r_add_sub_cancel]
-                change ((cur.run.ledger m).inflow + supplied) - (cur.run.ledger m).inflow ≤ b * clampNonneg dTau
-                rw [hsub]; exact hle
-              · have hz : (cur.run.ledger m).inflow - (cur.run.ledger m).inflow = 0 := by
-                  rw [Rat.sub_eq_add_neg, Rat.add_neg_cancel]
-                change (cur.run.ledger m).inflow - (cur.run.ledger m).inflow ≤ b * clampNonneg dTau
-                rw [hz]; exact Rat.mul_nonneg hb0 (clampNonneg_nonneg dTau)
+              · unfold vrInflow ledgerInflow; simp only [↓reduceIte]; rw [hsub]; exact hle
+              · rw [hzero]; exact Rat.mul_nonneg hb0 (clampNonneg_nonneg dTau)
             · have hneq : m ≠ ch.measureId := fun h => hm h.symm
               simp only [hm, ↓reduceIte]
               split
-              · unfold vrInflow ledgerInflow
-                simp only [hneq, ↓reduceIte]
-                have hz : (cur.run.ledger m).inflow - (cur.run.ledger m).inflow = 0 := by
-                  rw [Rat.sub_eq_add_neg, Rat.add_neg_cancel]
-                rw [hz]; exact Rat.le_refl
-              · have hz : (cur.run.ledger m).inflow - (cur.run.ledger m).inflow = 0 := by
-                  rw [Rat.sub_eq_add_neg, Rat.add_neg_cancel]
-                rw [hz]; exact Rat.le_refl
+              · unfold vrInflow ledgerInflow; simp only [hneq, ↓reduceIte]; rw [hzero]; exact Rat.le_refl
+              · rw [hzero]; exact Rat.le_refl
         apply hgen
         intro hm
         rcases hfin ch hmem hopen hm with ⟨b, hbe, hb0⟩
@@ -2038,17 +1865,11 @@ private theorem vrStepInChannels_cap_foldl {nM nC nCV : Nat}
         · simp only [hcap, ↓reduceIte]; exact r_fclamp_bounds hcap0
         · simp only [hcap, ↓reduceIte]; exact ⟨Rat.le_refl, hcap0⟩
     rcases hstep1 with ⟨hd1_nn, hd1_le, hfin1, hcap1⟩
-    rcases ih hndIds.2 (stepInChIter adp (clampNonneg dTau) cur cid) hfin1 with ⟨hd2_nn, hd2_le⟩
+    rcases ih hndIds.2 (stepInChOne adp (clampNonneg dTau) cur cid) hfin1 with ⟨hd2_nn, hd2_le⟩
     rw [hcap1] at hd2_le
-    have htel : ∀ a b c : Rat, (c - a) = (b - a) + (c - b) := by
-      intro a b c
-      rw [Rat.sub_eq_add_neg, Rat.sub_eq_add_neg, Rat.sub_eq_add_neg,
-          Rat.add_assoc, Rat.add_comm (-a) (c + -b), ← Rat.add_assoc,
-          Rat.add_comm c (-b), ← Rat.add_assoc, Rat.add_neg_cancel, Rat.zero_add]
-    rw [htel (cur.run.ledger m).inflow ((stepInChIter adp (clampNonneg dTau) cur cid).run.ledger m).inflow _]
-    have haddLe : ∀ x1 y1 x2 y2 : Rat, x1 ≤ y1 → x2 ≤ y2 → x1 + x2 ≤ y1 + y2 := fun x1 y1 x2 y2 h1 h2 =>
-      Rat.le_trans ((Rat.add_le_add_right (c := x2)).mpr h1) ((Rat.add_le_add_left (c := y1)).mpr h2)
-    exact ⟨Rat.add_nonneg hd1_nn hd2_nn, haddLe _ _ _ _ hd1_le hd2_le⟩
+    have htel : ∀ a b c : Rat, c - a = (b - a) + (c - b) := fun a b c => by grind
+    rw [htel (cur.run.ledger m).inflow ((stepInChOne adp (clampNonneg dTau) cur cid).run.ledger m).inflow _]
+    exact ⟨Rat.add_nonneg hd1_nn hd2_nn, add_le_add (α := Rat) hd1_le hd2_le⟩
 
 /-- Under any arbitrary or adversarial Adapter, stepping **any** multi-channel Run whose open `IN`
 channels for measure $m$ carry finite non-negative bandwidths increments `(ledger m).inflow` by an
@@ -2067,7 +1888,8 @@ theorem engine_stepInChannel_supply_cap_clamped {nM nC nCV : Nat}
   have hidsNd := filterMap_open_nodup vr.run.inChannels hnd
   have hfold := vrStepInChannels_cap_foldl adp m dTau
     (vr.run.inChannels.filterMap (fun c => if !c.closed then some c.channelId else none)) hidsNd vr hfin
-  rw [vrStepInChannels_eq_foldl, ← inCapForIds_filterMap_eq vr.run.inChannels hnd m dTau]
+  unfold vrStepInChannels
+  rw [← inCapForIds_filterMap_eq vr.run.inChannels hnd m dTau]
   exact hfold
 
 /-- Pointwise monotonicity predicate on `MeasureLedger`: every cumulative accounting counter is

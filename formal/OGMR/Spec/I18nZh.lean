@@ -460,10 +460,9 @@ def declZhEntries : List (String × (String × String)) := [
       "对任意非重入的存活 `RunEntry e`，经由 `ChannelIdInv` 保证调用 `ctxChannelWake` 针对其内部任意已关闭 `IN` 信道、任意已关闭 `OUT(concept)` 信道或任意终端 `OUT(NONE)` 信道（无论开闭）均无条件返回 `INVALID_STATE`。"))
 ]
 
-def declZhKeys : List String := declZhEntries.map Prod.fst
+private def lookupZh {α : Type} (xs : List (String × α)) (k : String) : Option α := xs.lookup k
 
-def declZh (k : String) : Option (String × String) :=
-  (declZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def declZh (k : String) : Option (String × String) := lookupZh declZhEntries k
 
 /-! ## 2. Chinese Translations for `AbiSpec` Handles, IDs, Contracts & Firewall Tables -/
 
@@ -474,8 +473,7 @@ def handleCategoryZhEntries : List (String × String) := [
   ("Scoped Callback Tokens",    "回调栈帧作用域令牌")
 ]
 
-def handleCategoryZh (k : String) : Option String :=
-  (handleCategoryZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def handleCategoryZh (k : String) : Option String := lookupZh handleCategoryZhEntries k
 
 def handleDocZhEntries : List (String × String) := [
   ("OgmrContext",            "持有内存分配器配置、数值/激活上限守卫及上下文全局测度/概念 ID 分配器。"),
@@ -492,8 +490,7 @@ def handleDocZhEntries : List (String × String) := [
   ("OgmrLocusSink",          "仅在单次 mergeLoci 回调栈帧内有效的非拥有输出写入令牌。")
 ]
 
-def handleDocZh (k : String) : Option String :=
-  (handleDocZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def handleDocZh (k : String) : Option String := lookupZh handleDocZhEntries k
 
 def valueIdDocZhEntries : List (String × String) := [
   ("OgmrMeasureId",  "上下文全局单调递增的测度标识符（0 = OGMR_MEASURE_ID_NONE）。"),
@@ -502,8 +499,7 @@ def valueIdDocZhEntries : List (String × String) := [
   ("OgmrInstanceId", "单个 OgmrComposition 内的 1-based 局部实例标识符（0 = OGMR_INSTANCE_ID_NONE）。")
 ]
 
-def valueIdDocZh (k : String) : Option String :=
-  (valueIdDocZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def valueIdDocZh (k : String) : Option String := lookupZh valueIdDocZhEntries k
 
 def generalContractZhEntries : List (String × (String × String)) := [
   ("outputClearing",  ("输出指针入口清零", "凡接收非 NULL 输出句柄或 ID 指针（`out*`）的函数，均在校验任何其他参数之前，于入口处无条件将其清零为 `NULL` 或 `0`（`OGMR_*_ID_NONE`）。")),
@@ -513,8 +509,7 @@ def generalContractZhEntries : List (String × (String × String)) := [
   ("concurrency",     ("并发与线程安全模型", "不可变编译资产（`OgmrLexicon`、`OgmrPattern`、`OgmrGraph`）支持跨线程无锁并发共享读取。可变构建器、`OgmrContext` ID 分配以及单个 `OgmrRun` 若跨线程共享须由调用方自行加锁同步。"))
 ]
 
-def generalContractZh (k : String) : Option (String × String) :=
-  (generalContractZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def generalContractZh (k : String) : Option (String × String) := lookupZh generalContractZhEntries k
 
 def allocatorContractZhEntries : List (String × String) := [
   ("allThreeRequired",  "当 `OgmrContextDesc.allocator` 非 `NULL` 时，三个回调（`allocate`、`reallocate`、`deallocate`）**必须**全部非 `NULL`，否则 `ogmrContextCreate` 返回 `OGMR_STATUS_INVALID_ARGUMENT`。"),
@@ -523,8 +518,7 @@ def allocatorContractZhEntries : List (String × String) := [
   ("userdataLifetime",  "`allocator.userdata` 的生命周期必须长于 `OgmrContext` 及由其派生的一切 Lexicon、Pattern、Graph、Builder 与 Run。")
 ]
 
-def allocatorContractZh (k : String) : Option String :=
-  (allocatorContractZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def allocatorContractZh (k : String) : Option String := lookupZh allocatorContractZhEntries k
 
 def scopedMatrixRowZhEntries : List (String × (String × String × String × String)) := [
   ("openSetLocus", ("允许", "允许", "`INVALID_STATE`", "`INVALID_STATE`")),
@@ -535,8 +529,7 @@ def scopedMatrixRowZhEntries : List (String × (String × String × String × St
   ("locusWrite",   ("不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "`INVALID_STATE`"))
 ]
 
-def scopedMatrixRowZh (k : String) : Option (String × String × String × String) :=
-  (scopedMatrixRowZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def scopedMatrixRowZh (k : String) : Option (String × String × String × String) := lookupZh scopedMatrixRowZhEntries k
 
 def firewallRowZhEntries : List (String × (String × String × String)) := [
   ("bwClamped",   ("`openChannel` 返回值（`B_eff`）", "`NaN` 或 `< 0.0`", "钳制为 `0.0`（自动 `IN` 立即以 `BY_WORLD` 关闭）")),
@@ -546,8 +539,7 @@ def firewallRowZhEntries : List (String × (String × String × String)) := [
   ("actLimit",    ("同步级联 / 波推进上限", "激活次数达到 `maxActivationsPerStep` 且仍有未完成就绪波任务", "剩余就绪令牌与 LIF 节点完好保留至下一拍 `ogmrRunStep`"))
 ]
 
-def firewallRowZh (k : String) : Option (String × String × String) :=
-  (firewallRowZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def firewallRowZh (k : String) : Option (String × String × String) := lookupZh firewallRowZhEntries k
 
 /-! ## 3. Chinese Translations for All 7 Enums & Enumerators -/
 
@@ -561,8 +553,7 @@ def enumDocZhEntries : List (String × String) := [
   ("OgmrDiagnosticCode",   "运行时钳制与激活上限诊断码。")
 ]
 
-def enumDocZh (k : String) : Option String :=
-  (enumDocZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def enumDocZh (k : String) : Option String := lookupZh enumDocZhEntries k
 
 def enumItemDocZhEntries : List (String × String) := [
   -- OgmrStatus
@@ -609,8 +600,7 @@ def enumItemDocZhEntries : List (String × String) := [
   ("OGMR_DIAGNOSTIC_CODE_FORCE32",              "强制 32 位枚举宽度。")
 ]
 
-def enumItemDocZh (k : String) : Option String :=
-  (enumItemDocZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def enumItemDocZh (k : String) : Option String := lookupZh enumItemDocZhEntries k
 
 /-! ## 4. Chinese Translations for All 16 Standard-Layout Structs & Every Field -/
 
@@ -633,8 +623,7 @@ def structDocZhEntries : List (String × String) := [
   ("OgmrAdapter",         "纯回调适配器虚表，于 ogmrRunCreate 时按值拷贝（48 字节，零填充）。")
 ]
 
-def structDocZh (k : String) : Option String :=
-  (structDocZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def structDocZh (k : String) : Option String := lookupZh structDocZhEntries k
 
 def fieldDocZhEntries : List (String × String) := [
   -- OgmrBytesView
@@ -733,8 +722,7 @@ def fieldDocZhEntries : List (String × String) := [
   ("OgmrAdapter.onDiagnostic", "可选：接收运行时钳制与激活上限诊断通知。")
 ]
 
-def fieldDocZh (s f : String) : Option String :=
-  (fieldDocZhEntries.find? (fun p => p.1 == s!"{s}.{f}")).map Prod.snd
+def fieldDocZh (s f : String) : Option String := lookupZh fieldDocZhEntries s!"{s}.{f}"
 
 /-! ## 5. Chinese Translations for All 6 Function Groups & All Core Exported Functions -/
 
@@ -1000,10 +988,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        ("OGMR_STATUS_REENTRANT_CALL", "在所属 `OgmrRun` 当前回调栈内发生重入调用。")]))
 ]
 
-def funcSpecZhKeys : List String := funcSpecZhEntries.map Prod.fst
-
-def funcSpecZh (k : String) : Option (String × List String × List (String × String)) :=
-  (funcSpecZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def funcSpecZh (k : String) : Option (String × List String × List (String × String)) := lookupZh funcSpecZhEntries k
 
 /-! ## 6. Chinese Translations for `OGMR.Interface.Spec` Tables -/
 
@@ -1014,8 +999,7 @@ def stabilityTierZhEntries : List (String × (String × String × String × Stri
   ("tier3", ("Tier 3（语言绑定 ABI）", "`c-api.zh-CN.md`",     "C11 / FFI 集成开发者",               "Tier 2 向 `ogmr.h` 与 64 位 ABI `_Static_assert` 的机械投影，附显式 ABI/宿主 TCB 清单。"))
 ]
 
-def stabilityTierZh (k : String) : Option (String × String × String × String) :=
-  (stabilityTierZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def stabilityTierZh (k : String) : Option (String × String × String × String) := lookupZh stabilityTierZhEntries k
 
 def versioningTrackZhEntries : List (String × (String × String × String × String)) := [
   ("specBaseline", (
@@ -1035,8 +1019,7 @@ def versioningTrackZhEntries : List (String × (String × String × String × St
       "与形式化套件解耦：**不触碰** `formal/` 与 `spec/*.md`（Gate 3A 仅锁定 `MAJOR` 与 `MINOR`）。"))
 ]
 
-def versioningTrackZh (k : String) : Option (String × String × String × String) :=
-  (versioningTrackZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def versioningTrackZh (k : String) : Option (String × String × String × String) := lookupZh versioningTrackZhEntries k
 
 def theoryToRuntimeZhEntries : List (String × (String × String × String)) := [
   ("conduit", (
@@ -1065,8 +1048,7 @@ def theoryToRuntimeZhEntries : List (String × (String × String × String)) := 
       "常定流入二级串联管道严格满足半群不变性，跨强连通分量边严格按凝聚 DAG 最小键调度；含环反馈在每条有限带宽边与有限带宽 `OUT(concept)` 信道常规 Stage-2 派发每拍至多步进一次（除任意 Stage-0 唤醒外）及 `maxActivationsPerStep` 守卫下确定性推进。"))
 ]
 
-def theoryToRuntimeZh (k : String) : Option (String × String × String) :=
-  (theoryToRuntimeZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def theoryToRuntimeZh (k : String) : Option (String × String × String) := lookupZh theoryToRuntimeZhEntries k
 
 def operationalRoleZhEntries : List (String × (String × String × String)) := [
   ("roleIn", (
@@ -1083,8 +1065,7 @@ def operationalRoleZhEntries : List (String × (String × String × String)) := 
       "只读观测与环境具象化（放热、火花、溢出、退款）；**不可**设定带宽、拒绝、添加命中、修改位置、唤醒或关闭。"))
 ]
 
-def operationalRoleZh (k : String) : Option (String × String × String) :=
-  (operationalRoleZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def operationalRoleZh (k : String) : Option (String × String × String) := lookupZh operationalRoleZhEntries k
 
 def interfaceProfileZhEntries : List (String × (String × String × String)) := [
   ("coreMinimal", (
@@ -1105,8 +1086,7 @@ def interfaceProfileZhEntries : List (String × (String × String × String)) :=
       "明确不属于形式化核心；待核心定型后再以同等优先级独立纳入 Lean 形式化与生成流水线。"))
 ]
 
-def interfaceProfileZh (k : String) : Option (String × String × String) :=
-  (interfaceProfileZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def interfaceProfileZh (k : String) : Option (String × String × String) := lookupZh interfaceProfileZhEntries k
 
 def abstractObjectZhEntries : List (String × (String × String × String)) := [
   ("Context",        ("Context", "核心", "持有分配器策略、`maxActivationsPerStep`/`quantumEpsilon` 守卫及上下文全局测度/概念 ID 命名空间。")),
@@ -1119,8 +1099,7 @@ def abstractObjectZhEntries : List (String × (String × String × String)) := [
   ("Builders",       ("Lexicon / Pattern / Composition Builders", "作者扩展", "单持有者可变暂存构建器，Build 后保持完整可继续复用；跨线程共享需外部同步。"))
 ]
 
-def abstractObjectZh (k : String) : Option (String × String × String) :=
-  (abstractObjectZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def abstractObjectZh (k : String) : Option (String × String × String) := lookupZh abstractObjectZhEntries k
 
 def abstractStatusZhEntries : List (String × String) := [
   ("ok",               "操作成功。"),
@@ -1133,8 +1112,7 @@ def abstractStatusZhEntries : List (String × String) := [
   ("outOfMemory",      "底层内存分配器无法满足内存分配请求。")
 ]
 
-def abstractStatusZh (k : String) : Option String :=
-  (abstractStatusZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def abstractStatusZh (k : String) : Option String := lookupZh abstractStatusZhEntries k
 
 def abstractScopedZhEntries : List (String × (String × String × String × String)) := [
   ("openSetLocus", ("允许", "允许", "`INVALID_STATE`", "`INVALID_STATE`")),
@@ -1145,8 +1123,7 @@ def abstractScopedZhEntries : List (String × (String × String × String × Str
   ("locusWrite",   ("不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "`INVALID_STATE`"))
 ]
 
-def abstractScopedZh (k : String) : Option (String × String × String × String) :=
-  (abstractScopedZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def abstractScopedZh (k : String) : Option (String × String × String × String) := lookupZh abstractScopedZhEntries k
 
 def abstractFirewallZhEntries : List (String × (String × String × String)) := [
   ("bwClamped",   ("`openChannel` 返回有效带宽 $B_{\\text{eff}}$", "`NaN` 或 $< 0$", "钳制为 $0$（自动 `IN` 立即以 `BY_WORLD` 关闭）")),
@@ -1156,8 +1133,7 @@ def abstractFirewallZhEntries : List (String × (String × String × String)) :=
   ("actLimit",    ("同步级联 / 波推进激活次数", "达到 `maxActivationsPerStep` 上限且仍有未完成波次工作", "剩余就绪令牌与 LIF 节点完好顺延至下一拍"))
 ]
 
-def abstractFirewallZh (k : String) : Option (String × String × String) :=
-  (abstractFirewallZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def abstractFirewallZh (k : String) : Option (String × String × String) := lookupZh abstractFirewallZhEntries k
 
 def worldPatternCardZhEntries : List (String × (String × String × String)) := [
   ("sc1", ("转换菱形与限流传感", "全源最优 `fire → mana → ice`、持久 `StreamKey`、限流 $B < I$", "$B = +\\infty$ 与 $B = 10^6$ 完全一致；$1\\times 1, 2\\times 0.5, 4\\times 0.25$ 及 $\\Delta\\tau = 0$ 切步恒等。")),
@@ -1169,8 +1145,7 @@ def worldPatternCardZhEntries : List (String × (String × String × String)) :=
   ("sc7", ("双源符合门与防刷漏出", "双源（`spirit` + `lifespan`）→ 共享漏积分门（$\\Theta = 90, \\gamma = 0.5$）", "单源稳态 $I/\\gamma < \\Theta$ 永不误触发；错峰 $\\Delta t = 0.5$ 触发（`90`），$\\Delta t = 5$ 漏出归零。"))
 ]
 
-def worldPatternCardZh (k : String) : Option (String × String × String) :=
-  (worldPatternCardZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def worldPatternCardZh (k : String) : Option (String × String × String) := lookupZh worldPatternCardZhEntries k
 
 /-! ## 6B. Chinese Translations for CompCert-Style Audited TCB Boundary Obligations -/
 
@@ -1230,10 +1205,7 @@ def zeroTcbForbiddenTokensZh : List String :=
    "宿主绑定", "原生绑定", "信任绑定", "绑定层", "回调栈", "嵌入实现", "宿主实现",
    "宿主运行时", "abi 义务"]
 
-def tcbObligationZhKeys : List String := tcbObligationZhEntries.map Prod.fst
-
-def tcbObligationZh (k : String) : Option String :=
-  (tcbObligationZhEntries.find? (fun p => p.1 == k)).map Prod.snd
+def tcbObligationZh (k : String) : Option String := lookupZh tcbObligationZhEntries k
 
 /-! ## 7. Localized Chrome & Structural Headings for All 5 Documents (`SpecDocStrings`) -/
 

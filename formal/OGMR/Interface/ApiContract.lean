@@ -78,13 +78,6 @@ def ContextInv {W Locus : Type} (ctx : MultiRunContext W Locus) : Prop :=
 def ctxEmpty {W Locus : Type} (w0 : W) (ctxId : Nat := 0) : MultiRunContext W Locus :=
   { contextId := ctxId, world := w0, nextRunId := 1, runs := [], activeCallbackRuns := [], nextScopeId := 1, activeScopeIds := [] }
 
-abbrev emptyContext {W Locus : Type} (w0 : W) (ctxId : Nat := 0) : MultiRunContext W Locus :=
-  ctxEmpty w0 ctxId
-
-theorem ctxEmpty_inv {W Locus : Type} (w0 : W) (ctxId : Nat := 0) :
-    ContextInv (ctxEmpty (Locus := Locus) w0 ctxId) :=
-  ⟨Nat.le_refl 1, (fun _ h => by cases h), List.Pairwise.nil, Nat.le_refl 1, (fun _ h => by cases h)⟩
-
 /-- Bind the owning context once, before any callback can expose a channel.
     Run and slot numbers are local to this context. -/
 def contextAdapter {nM nC : Nat} {W L : Type} (owner : Nat) (a : Adapter nM nC W L) :
@@ -844,6 +837,24 @@ inductive CallbackProg (W Locus : Type) where
       (onEnter : W → LocusSinkToken Locus → W) (body : CallbackProg W Locus)
       (onExit : W → Option Locus → W)
 
+/-- Canonical callback-frame entry state used by `execCallbackProg`, `dispatchOpenFrame`,
+    `dispatchStepFrame`, and `dispatchMergeFrame`: pushes `runId` onto `activeCallbackRuns`,
+    allocates fresh monotonic `scopeId := ctx.nextScopeId`, and pushes it onto `activeScopeIds`. -/
+def enterScopeFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (w' : W) (runId : Nat) :
+    MultiRunContext W Locus :=
+  { ctx with
+    world              := w'
+    activeCallbackRuns := runId :: ctx.activeCallbackRuns
+    nextScopeId        := ctx.nextScopeId + 1
+    activeScopeIds     := ctx.nextScopeId :: ctx.activeScopeIds }
+
+private def restoreScopeFrame {W Locus : Type} (ctx ctxOut : MultiRunContext W Locus) (w' : W) :
+    MultiRunContext W Locus :=
+  { ctxOut with
+    world              := w'
+    activeCallbackRuns := ctx.activeCallbackRuns
+    activeScopeIds     := ctx.activeScopeIds }
+
 /-- Execute a `CallbackProg` while monotonically threading `nextScopeId` and strictly scoping
     `activeCallbackRuns`, `activeScopeIds`, and live `ScopeFrames` across arbitrary nesting depth. -/
 def execCallbackProg {W Locus : Type} :
@@ -887,71 +898,32 @@ def execCallbackProg {W Locus : Type} :
   | .nestedOpen runId role onEnter body effB onExit, ctx, frames =>
     let sid := ctx.nextScopeId
     let tokIn : OpenScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := sid }
-    let ctxEntered : MultiRunContext W Locus :=
-      { ctx with
-        world              := onEnter ctx.world tokIn
-        activeCallbackRuns := runId :: ctx.activeCallbackRuns
-        nextScopeId        := sid + 1
-        activeScopeIds     := sid :: ctx.activeScopeIds }
-    let framesEntered : ScopeFrames Locus :=
+    let (ctxOut, framesOut) := execCallbackProg body (enterScopeFrame ctx (onEnter ctx.world tokIn) runId)
       { frames with openFrames := (sid, tokIn) :: frames.openFrames }
-    let (ctxOut, framesOut) := execCallbackProg body ctxEntered framesEntered
     let tokOut := ((framesOut.openFrames.find? (fun p => p.1 == sid)).map Prod.snd).getD tokIn
     let reply : OpenReply Locus :=
       { effectiveB := effB ctxOut.world, newLocus := tokOut.locus, shouldClose := tokOut.shouldClose }
-    let ctxRestored : MultiRunContext W Locus :=
-      { ctxOut with
-        world              := onExit ctxOut.world reply
-        activeCallbackRuns := ctx.activeCallbackRuns
-        activeScopeIds     := ctx.activeScopeIds }
-    let framesRestored : ScopeFrames Locus :=
-      { framesOut with openFrames := framesOut.openFrames.filter (fun p => p.1 != sid) }
-    (ctxRestored, framesRestored)
+    (restoreScopeFrame ctx ctxOut (onExit ctxOut.world reply),
+     { framesOut with openFrames := framesOut.openFrames.filter (fun p => p.1 != sid) })
   | .nestedStep runId role onEnter body amt onExit, ctx, frames =>
     let sid := ctx.nextScopeId
     let tokIn : StepScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := sid }
-    let ctxEntered : MultiRunContext W Locus :=
-      { ctx with
-        world              := onEnter ctx.world tokIn
-        activeCallbackRuns := runId :: ctx.activeCallbackRuns
-        nextScopeId        := sid + 1
-        activeScopeIds     := sid :: ctx.activeScopeIds }
-    let framesEntered : ScopeFrames Locus :=
+    let (ctxOut, framesOut) := execCallbackProg body (enterScopeFrame ctx (onEnter ctx.world tokIn) runId)
       { frames with stepFrames := (sid, tokIn) :: frames.stepFrames }
-    let (ctxOut, framesOut) := execCallbackProg body ctxEntered framesEntered
     let tokOut := ((framesOut.stepFrames.find? (fun p => p.1 == sid)).map Prod.snd).getD tokIn
     let reply : StepReply Locus :=
       { amount := amt ctxOut.world, newLocus := tokOut.locus
       , matchList := tokOut.matchReports, shouldClose := tokOut.shouldClose }
-    let ctxRestored : MultiRunContext W Locus :=
-      { ctxOut with
-        world              := onExit ctxOut.world reply
-        activeCallbackRuns := ctx.activeCallbackRuns
-        activeScopeIds     := ctx.activeScopeIds }
-    let framesRestored : ScopeFrames Locus :=
-      { framesOut with stepFrames := framesOut.stepFrames.filter (fun p => p.1 != sid) }
-    (ctxRestored, framesRestored)
+    (restoreScopeFrame ctx ctxOut (onExit ctxOut.world reply),
+     { framesOut with stepFrames := framesOut.stepFrames.filter (fun p => p.1 != sid) })
   | .nestedMerge runId onEnter body onExit, ctx, frames =>
     let sid := ctx.nextScopeId
     let tokIn : LocusSinkToken Locus := { contextId := ctx.contextId, active := true, scopeId := sid }
-    let ctxEntered : MultiRunContext W Locus :=
-      { ctx with
-        world              := onEnter ctx.world tokIn
-        activeCallbackRuns := runId :: ctx.activeCallbackRuns
-        nextScopeId        := sid + 1
-        activeScopeIds     := sid :: ctx.activeScopeIds }
-    let framesEntered : ScopeFrames Locus :=
+    let (ctxOut, framesOut) := execCallbackProg body (enterScopeFrame ctx (onEnter ctx.world tokIn) runId)
       { frames with mergeFrames := (sid, tokIn) :: frames.mergeFrames }
-    let (ctxOut, framesOut) := execCallbackProg body ctxEntered framesEntered
     let tokOut := ((framesOut.mergeFrames.find? (fun p => p.1 == sid)).map Prod.snd).getD tokIn
-    let ctxRestored : MultiRunContext W Locus :=
-      { ctxOut with
-        world              := onExit ctxOut.world tokOut.written
-        activeCallbackRuns := ctx.activeCallbackRuns
-        activeScopeIds     := ctx.activeScopeIds }
-    let framesRestored : ScopeFrames Locus :=
-      { framesOut with mergeFrames := framesOut.mergeFrames.filter (fun p => p.1 != sid) }
-    (ctxRestored, framesRestored)
+    (restoreScopeFrame ctx ctxOut (onExit ctxOut.world tokOut.written),
+     { framesOut with mergeFrames := framesOut.mergeFrames.filter (fun p => p.1 != sid) })
 
 /-- With distinct context IDs, all six operations reject retained tokens from the other
 context with INVALID_STATE. Even a live frame with the same local scope ID remains unchanged. -/
@@ -1032,51 +1004,34 @@ theorem execCallbackProg_preserves_inv_and_monotone {W Locus : Type}
     exact ⟨h2.1, Nat.le_trans h1.2.1 h2.2.1,
            h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
            h2.2.2.2.2.1.trans h1.2.2.2.2.1, h2.2.2.2.2.2.trans h1.2.2.2.2.2⟩
-  | callOpenSetLocus getTok getLoc =>
+  | callOpenSetLocus _ _ | callOpenClose _ | callStepSetLocus _ _
+  | callStepAddMatch _ _ _ | callStepClose _ | callLocusWrite _ _ =>
     intro ctx frames hinv; dsimp only [execCallbackProg]
     split <;> exact ⟨hinv, Nat.le_refl _, rfl, rfl, rfl, rfl⟩
-  | callOpenClose getTok =>
-    intro ctx frames hinv; dsimp only [execCallbackProg]
-    split <;> exact ⟨hinv, Nat.le_refl _, rfl, rfl, rfl, rfl⟩
-  | callStepSetLocus getTok getLoc =>
-    intro ctx frames hinv; dsimp only [execCallbackProg]
-    split <;> exact ⟨hinv, Nat.le_refl _, rfl, rfl, rfl, rfl⟩
-  | callStepAddMatch getTok getLoc getGain =>
-    intro ctx frames hinv; dsimp only [execCallbackProg]
-    split <;> exact ⟨hinv, Nat.le_refl _, rfl, rfl, rfl, rfl⟩
-  | callStepClose getTok =>
-    intro ctx frames hinv; dsimp only [execCallbackProg]
-    split <;> exact ⟨hinv, Nat.le_refl _, rfl, rfl, rfl, rfl⟩
-  | callLocusWrite getTok getLoc =>
-    intro ctx frames hinv; dsimp only [execCallbackProg]
-    split <;> exact ⟨hinv, Nat.le_refl _, rfl, rfl, rfl, rfl⟩
-  | nestedOpen runId role onEnter body effB onExit ih =>
-    intro ctx frames hinv
-    dsimp only [execCallbackProg]
+  | nestedOpen runId role onEnter body _ _ ih =>
+    intro ctx frames hinv; dsimp only [execCallbackProg, enterScopeFrame, restoreScopeFrame]
     let tokIn : OpenScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
-    let framesIn : ScopeFrames Locus := { frames with openFrames := (ctx.nextScopeId, tokIn) :: frames.openFrames }
-    have hEnter := contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runId
-    have hBody := ih _ framesIn hEnter
+    have hBody := ih (enterScopeFrame ctx (onEnter ctx.world tokIn) runId)
+      { frames with openFrames := (ctx.nextScopeId, tokIn) :: frames.openFrames }
+      (contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runId)
     exact ⟨contextInv_restoreFrame ctx _ _ hinv hBody.1 hBody.2.1,
            Nat.le_trans (Nat.le_succ _) hBody.2.1,
            rfl, rfl, hBody.2.2.2.2.1, hBody.2.2.2.2.2⟩
-  | nestedStep runId role onEnter body amt onExit ih =>
-    intro ctx frames hinv
-    dsimp only [execCallbackProg]
+  | nestedStep runId role onEnter body _ _ ih =>
+    intro ctx frames hinv; dsimp only [execCallbackProg, enterScopeFrame, restoreScopeFrame]
     let tokIn : StepScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
-    let framesIn : ScopeFrames Locus := { frames with stepFrames := (ctx.nextScopeId, tokIn) :: frames.stepFrames }
-    have hEnter := contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runId
-    have hBody := ih _ framesIn hEnter
+    have hBody := ih (enterScopeFrame ctx (onEnter ctx.world tokIn) runId)
+      { frames with stepFrames := (ctx.nextScopeId, tokIn) :: frames.stepFrames }
+      (contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runId)
     exact ⟨contextInv_restoreFrame ctx _ _ hinv hBody.1 hBody.2.1,
            Nat.le_trans (Nat.le_succ _) hBody.2.1,
            rfl, rfl, hBody.2.2.2.2.1, hBody.2.2.2.2.2⟩
-  | nestedMerge runId onEnter body onExit ih =>
-    intro ctx frames hinv
-    dsimp only [execCallbackProg]
+  | nestedMerge runId onEnter body _ ih =>
+    intro ctx frames hinv; dsimp only [execCallbackProg, enterScopeFrame, restoreScopeFrame]
     let tokIn : LocusSinkToken Locus := { contextId := ctx.contextId, active := true, scopeId := ctx.nextScopeId }
-    let framesIn : ScopeFrames Locus := { frames with mergeFrames := (ctx.nextScopeId, tokIn) :: frames.mergeFrames }
-    have hEnter := contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runId
-    have hBody := ih _ framesIn hEnter
+    have hBody := ih (enterScopeFrame ctx (onEnter ctx.world tokIn) runId)
+      { frames with mergeFrames := (ctx.nextScopeId, tokIn) :: frames.mergeFrames }
+      (contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runId)
     exact ⟨contextInv_restoreFrame ctx _ _ hinv hBody.1 hBody.2.1,
            Nat.le_trans (Nat.le_succ _) hBody.2.1,
            rfl, rfl, hBody.2.2.2.2.1, hBody.2.2.2.2.2⟩
@@ -1206,6 +1161,18 @@ theorem api_perRun_nonReentrancy_guard {W Locus : Type} [DecidableEq Locus] (ctx
             · simp only [hbad, ↓reduceIte]; intro h; cases h
             · simp only [hbad, Bool.false_eq_true, ↓reduceIte]; intro h; cases h
 
+private def dispatchFrameCore {W Locus Tok Rep : Type}
+    (ctx : MultiRunContext W Locus) (runId : Nat) (tokIn : Tok)
+    (onEnter : W → Tok → W) (mkFrames : Nat → Tok → ScopeFrames Locus)
+    (getFrame : ScopeFrames Locus → List (Nat × Tok))
+    (body : CallbackProg W Locus) (mkReply : W → Tok → Rep) (expire : Tok → Tok) :
+    MultiRunContext W Locus × Rep × Tok :=
+  let sid := ctx.nextScopeId
+  let (ctxOut, framesOut) := execCallbackProg body (enterScopeFrame ctx (onEnter ctx.world tokIn) runId)
+    (mkFrames sid tokIn)
+  let tokOut := (((getFrame framesOut).find? (fun p => p.1 == sid)).map Prod.snd).getD tokIn
+  (restoreScopeFrame ctx ctxOut ctxOut.world, mkReply ctxOut.world tokOut, expire tokOut)
+
 /-- Guarded execution frame for an `openChannel` callback: pushes `runId` onto
     `activeCallbackRuns`, allocates a fresh monotonic `scopeId := ctx.nextScopeId` onto
     `activeScopeIds`, executes an arbitrarily nested `CallbackProg`, restores both stacks while
@@ -1217,23 +1184,11 @@ def dispatchOpenFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (runId : 
     (body : CallbackProg W Locus)
     (effB : W → Bandwidth Rat) :
     MultiRunContext W Locus × OpenReply Locus × OpenScopeToken Locus :=
-  let sid := ctx.nextScopeId
-  let tokIn : OpenScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := sid }
-  let ctxEntered : MultiRunContext W Locus :=
-    { ctx with
-      world              := onEnter ctx.world tokIn
-      activeCallbackRuns := runId :: ctx.activeCallbackRuns
-      nextScopeId        := sid + 1
-      activeScopeIds     := sid :: ctx.activeScopeIds }
-  let (ctxOut, framesOut) := execCallbackProg body ctxEntered { openFrames := [(sid, tokIn)] }
-  let tokOut := ((framesOut.openFrames.find? (fun p => p.1 == sid)).map Prod.snd).getD tokIn
-  let ctxRestored : MultiRunContext W Locus :=
-    { ctxOut with
-      activeCallbackRuns := ctx.activeCallbackRuns
-      activeScopeIds     := ctx.activeScopeIds }
-  let reply : OpenReply Locus :=
-    { effectiveB := effB ctxOut.world, newLocus := tokOut.locus, shouldClose := tokOut.shouldClose }
-  (ctxRestored, reply, { tokOut with active := false })
+  dispatchFrameCore ctx runId
+    { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
+    onEnter (fun sid t => { openFrames := [(sid, t)] }) ScopeFrames.openFrames body
+    (fun w tokOut => { effectiveB := effB w, newLocus := tokOut.locus, shouldClose := tokOut.shouldClose })
+    (fun t => { t with active := false })
 
 /-- Guarded execution frame for a `stepChannel` callback: pushes `runId` onto
     `activeCallbackRuns`, allocates a fresh monotonic `scopeId := ctx.nextScopeId` onto
@@ -1246,24 +1201,11 @@ def dispatchStepFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (runId : 
     (body : CallbackProg W Locus)
     (amt : W → Rat) :
     MultiRunContext W Locus × StepReply Locus × StepScopeToken Locus :=
-  let sid := ctx.nextScopeId
-  let tokIn : StepScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := sid }
-  let ctxEntered : MultiRunContext W Locus :=
-    { ctx with
-      world              := onEnter ctx.world tokIn
-      activeCallbackRuns := runId :: ctx.activeCallbackRuns
-      nextScopeId        := sid + 1
-      activeScopeIds     := sid :: ctx.activeScopeIds }
-  let (ctxOut, framesOut) := execCallbackProg body ctxEntered { stepFrames := [(sid, tokIn)] }
-  let tokOut := ((framesOut.stepFrames.find? (fun p => p.1 == sid)).map Prod.snd).getD tokIn
-  let ctxRestored : MultiRunContext W Locus :=
-    { ctxOut with
-      activeCallbackRuns := ctx.activeCallbackRuns
-      activeScopeIds     := ctx.activeScopeIds }
-  let reply : StepReply Locus :=
-    { amount := amt ctxOut.world, newLocus := tokOut.locus
-    , matchList := tokOut.matchReports, shouldClose := tokOut.shouldClose }
-  (ctxRestored, reply, { tokOut with active := false })
+  dispatchFrameCore ctx runId
+    { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
+    onEnter (fun sid t => { stepFrames := [(sid, t)] }) ScopeFrames.stepFrames body
+    (fun w tokOut => { amount := amt w, newLocus := tokOut.locus, matchList := tokOut.matchReports, shouldClose := tokOut.shouldClose })
+    (fun t => { t with active := false })
 
 /-- Guarded execution frame for a `mergeLoci` callback: pushes `runId` onto
     `activeCallbackRuns`, allocates a fresh monotonic `scopeId := ctx.nextScopeId` onto
@@ -1274,68 +1216,11 @@ def dispatchMergeFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (runId :
     (onEnter : W → LocusSinkToken Locus → W)
     (body : CallbackProg W Locus) :
     MultiRunContext W Locus × Option Locus × LocusSinkToken Locus :=
-  let sid := ctx.nextScopeId
-  let tokIn : LocusSinkToken Locus := { contextId := ctx.contextId, active := true, scopeId := sid }
-  let ctxEntered : MultiRunContext W Locus :=
-    { ctx with
-      world              := onEnter ctx.world tokIn
-      activeCallbackRuns := runId :: ctx.activeCallbackRuns
-      nextScopeId        := sid + 1
-      activeScopeIds     := sid :: ctx.activeScopeIds }
-  let (ctxOut, framesOut) := execCallbackProg body ctxEntered { mergeFrames := [(sid, tokIn)] }
-  let tokOut := ((framesOut.mergeFrames.find? (fun p => p.1 == sid)).map Prod.snd).getD tokIn
-  let ctxRestored : MultiRunContext W Locus :=
-    { ctxOut with
-      activeCallbackRuns := ctx.activeCallbackRuns
-      activeScopeIds     := ctx.activeScopeIds }
-  (ctxRestored, tokOut.written, { tokOut with active := false })
-
-private theorem ctxOpenScopeSetLocus_of_not_mem {W Locus : Type}
-    (ctx : MultiRunContext W Locus) (tok : OpenScopeToken Locus) (loc : Locus)
-    (h : tok.scopeId ∉ ctx.activeScopeIds) :
-    ctxOpenScopeSetLocus ctx tok loc = .error .invalidState := by
-  simp [ctxOpenScopeSetLocus, h]
-
-private theorem ctxOpenScopeClose_of_not_mem {W Locus : Type}
-    (ctx : MultiRunContext W Locus) (tok : OpenScopeToken Locus)
-    (h : tok.scopeId ∉ ctx.activeScopeIds) :
-    ctxOpenScopeClose ctx tok = .error .invalidState := by
-  simp [ctxOpenScopeClose, h]
-
-private theorem ctxStepScopeSetLocus_of_not_mem {W Locus : Type}
-    (ctx : MultiRunContext W Locus) (tok : StepScopeToken Locus) (loc : Locus)
-    (h : tok.scopeId ∉ ctx.activeScopeIds) :
-    ctxStepScopeSetLocus ctx tok loc = .error .invalidState := by
-  simp [ctxStepScopeSetLocus, h]
-
-private theorem ctxStepScopeAddMatch_of_not_mem {W Locus : Type}
-    (ctx : MultiRunContext W Locus) (tok : StepScopeToken Locus) (loc : Locus) (g : Rat)
-    (h : tok.scopeId ∉ ctx.activeScopeIds) :
-    ctxStepScopeAddMatch ctx tok loc g = .error .invalidState := by
-  simp [ctxStepScopeAddMatch, h]
-
-private theorem ctxStepScopeClose_of_not_mem {W Locus : Type}
-    (ctx : MultiRunContext W Locus) (tok : StepScopeToken Locus)
-    (h : tok.scopeId ∉ ctx.activeScopeIds) :
-    ctxStepScopeClose ctx tok = .error .invalidState := by
-  simp [ctxStepScopeClose, h]
-
-private theorem ctxLocusSinkWrite_of_not_mem {W Locus : Type}
-    (ctx : MultiRunContext W Locus) (tok : LocusSinkToken Locus) (loc : Locus)
-    (h : tok.scopeId ∉ ctx.activeScopeIds) :
-    ctxLocusSinkWrite ctx tok loc = .error .invalidState := by
-  simp [ctxLocusSinkWrite, h]
-
-/-- Canonical callback-frame entry state used by `dispatchOpenFrame`, `dispatchStepFrame`, and
-    `dispatchMergeFrame`: pushes `runId` onto `activeCallbackRuns`, allocates fresh monotonic
-    `scopeId := ctx.nextScopeId`, and pushes it onto `activeScopeIds`. -/
-def enterScopeFrame {W Locus : Type} (ctx : MultiRunContext W Locus) (w' : W) (runId : Nat) :
-    MultiRunContext W Locus :=
-  { ctx with
-    world              := w'
-    activeCallbackRuns := runId :: ctx.activeCallbackRuns
-    nextScopeId        := ctx.nextScopeId + 1
-    activeScopeIds     := ctx.nextScopeId :: ctx.activeScopeIds }
+  dispatchFrameCore ctx runId
+    { contextId := ctx.contextId, active := true, scopeId := ctx.nextScopeId }
+    onEnter (fun sid t => { mergeFrames := [(sid, t)] }) ScopeFrames.mergeFrames body
+    (fun _ tokOut => tokOut.written)
+    (fun t => { t with active := false })
 
 private theorem enterScopeFrame_preserves_excluded {W Locus : Type}
     (ctx : MultiRunContext W Locus) (w' : W) (runId lo hi : Nat)
@@ -1384,14 +1269,58 @@ private theorem allRetiredScopeOpsRejected_of_not_mem {W Locus : Type}
     AllRetiredScopeOpsRejected c sid := by
   refine ⟨h, ?_, ?_, ?_⟩
   · intro tok hEq; subst hEq
-    exact ⟨ctxOpenScopeClose_of_not_mem c tok h,
-           fun loc => ctxOpenScopeSetLocus_of_not_mem c tok loc h⟩
+    exact ⟨by simp [ctxOpenScopeClose, h], fun loc => by simp [ctxOpenScopeSetLocus, h]⟩
   · intro tok hEq; subst hEq
-    exact ⟨ctxStepScopeClose_of_not_mem c tok h,
-           fun loc => ⟨ctxStepScopeSetLocus_of_not_mem c tok loc h,
-                       fun g => ctxStepScopeAddMatch_of_not_mem c tok loc g h⟩⟩
+    exact ⟨by simp [ctxStepScopeClose, h],
+           fun loc => ⟨by simp [ctxStepScopeSetLocus, h], fun g => by simp [ctxStepScopeAddMatch, h]⟩⟩
   · intro tok hEq loc; subst hEq
-    exact ctxLocusSinkWrite_of_not_mem c tok loc h
+    simp [ctxLocusSinkWrite, h]
+
+private theorem dispatchFrameCore_scope_lifetime {W Locus Tok Rep : Type}
+    (ctx : MultiRunContext W Locus) (hinv : ContextInv ctx)
+    (runA runB : Nat) (tokIn : Tok) (onEnter : W → Tok → W)
+    (mkFrames : Nat → Tok → ScopeFrames Locus) (getFrame : ScopeFrames Locus → List (Nat × Tok))
+    (body : CallbackProg W Locus) (mkReply : W → Tok → Rep) (expire : Tok → Tok)
+    (gBody : CallbackProg W Locus) (w2 : W) (p2 : CallbackProg W Locus) (f2 : ScopeFrames Locus) :
+    let res := dispatchFrameCore ctx runA tokIn onEnter mkFrames getFrame body mkReply expire
+    let ctxG := withCallbackGuard res.1 runB gBody
+    let ctxEnter2 := enterScopeFrame ctxG w2 runB
+    let ctxExec2 := (execCallbackProg p2 ctxEnter2 f2).1
+    ContextInv res.1 ∧
+    ContextInv ctxG ∧
+    res.1.activeCallbackRuns = ctx.activeCallbackRuns ∧
+    res.1.activeScopeIds = ctx.activeScopeIds ∧
+    ctx.nextScopeId < res.1.nextScopeId ∧
+    res.1.nextScopeId ≤ ctxG.nextScopeId ∧
+    (∀ sid : Nat, ctx.nextScopeId ≤ sid → sid < res.1.nextScopeId →
+      AllRetiredScopeOpsRejected res.1 sid ∧
+      AllRetiredScopeOpsRejected ctxG sid ∧
+      AllRetiredScopeOpsRejected ctxEnter2 sid ∧
+      AllRetiredScopeOpsRejected ctxExec2 sid) := by
+  dsimp only [dispatchFrameCore, enterScopeFrame, restoreScopeFrame]
+  let ctxIn := enterScopeFrame ctx (onEnter ctx.world tokIn) runA
+  let resExec := execCallbackProg body ctxIn (mkFrames ctx.nextScopeId tokIn)
+  have hBody := execCallbackProg_preserves_inv_and_monotone body ctxIn (mkFrames ctx.nextScopeId tokIn)
+    (contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runA)
+  have hRestInv := contextInv_restoreFrame ctx resExec.1 resExec.1.world hinv hBody.1 hBody.2.1
+  have hLt : ctx.nextScopeId < resExec.1.nextScopeId := Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hBody.2.1
+  let ctxRest := restoreScopeFrame ctx resExec.1 resExec.1.world
+  have hexBase : ∀ s ∈ ctx.activeScopeIds, s < ctx.nextScopeId ∨ ctxRest.nextScopeId ≤ s :=
+    fun s hs => Or.inl (hinv.2.2.2.2 s hs).2
+  have hG := withCallbackGuard_preserves_excluded ctxRest runB ctx.nextScopeId ctxRest.nextScopeId gBody hRestInv (Nat.le_refl _) hexBase
+  have hE2 := enterScopeFrame_preserves_excluded (withCallbackGuard ctxRest runB gBody) w2 runB ctx.nextScopeId ctxRest.nextScopeId hG.1 hG.2.1 hG.2.2
+  have hP2 := execCallbackProg_preserves_inv_and_monotone p2 (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB) f2 hE2.1
+  refine ⟨hRestInv, hG.1, rfl, rfl, hLt, hG.2.1, ?_⟩
+  intro sid hge hlt
+  have h1 : sid ∉ ctx.activeScopeIds := fun hmem => Nat.not_lt.mpr hge (hinv.2.2.2.2 sid hmem).2
+  have h3 : sid ∉ (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB).activeScopeIds := fun hmem =>
+    (hE2.2.2 sid hmem).elim (Nat.not_lt.mpr hge) (Nat.not_lt.mpr · hlt)
+  have h4 : sid ∉ (execCallbackProg p2 (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB) f2).1.activeScopeIds := by
+    rw [hP2.2.2.2.1]; exact h3
+  exact ⟨allRetiredScopeOpsRejected_of_not_mem _ sid h1,
+         allRetiredScopeOpsRejected_of_not_mem _ sid h1,
+         allRetiredScopeOpsRejected_of_not_mem _ sid h3,
+         allRetiredScopeOpsRejected_of_not_mem _ sid h4⟩
 
 /-- Guarded callback dispatch (`dispatchOpenFrame`, `dispatchStepFrame`, `dispatchMergeFrame` over
 arbitrarily nested `CallbackProg`) under `ContextInv`:
@@ -1491,125 +1420,34 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type} [Deci
      (∀ runC : Nat, runC ≠ runA → runC ≠ runB → runC ∉ ctx.activeCallbackRuns →
        (∀ dTau : Rat, ctxStepRun ctxAB runC dTau ≠ .error .reentrantCall) ∧
        ctxCancelRun ctxAB runC ≠ .error .reentrantCall)) := by
-  have hnotMemOfGe : ∀ sid : Nat, ctx.nextScopeId ≤ sid → sid ∉ ctx.activeScopeIds := by
-    intro sid hge hmem
-    exact Nat.not_lt.mpr hge (hinv.2.2.2.2 sid hmem).2
-  have hnotMemFuture : ∀ (hi sid : Nat) (ids : List Nat),
-      ctx.nextScopeId ≤ sid → sid < hi →
-      (∀ s ∈ ids, s < ctx.nextScopeId ∨ hi ≤ s) → sid ∉ ids := by
-    intro hi sid ids hge hlt hall hmem
-    cases hall sid hmem with
-    | inl hl => exact Nat.not_lt.mpr hge hl
-    | inr hr => exact Nat.not_lt.mpr hr hlt
-  have hexBase : ∀ (hi : Nat), ∀ s ∈ ctx.activeScopeIds, s < ctx.nextScopeId ∨ hi ≤ s := by
-    intro hi s hs
-    exact Or.inl (hinv.2.2.2.2 s hs).2
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro onEnter body effB gBody w2 p2 f2
-    dsimp only [dispatchOpenFrame]
-    let tokIn : OpenScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
-    let ctxIn : MultiRunContext W Locus :=
-      { ctx with
-        world := onEnter ctx.world tokIn
-        activeCallbackRuns := runA :: ctx.activeCallbackRuns
-        nextScopeId := ctx.nextScopeId + 1
-        activeScopeIds := ctx.nextScopeId :: ctx.activeScopeIds }
-    let framesIn : ScopeFrames Locus := { openFrames := [(ctx.nextScopeId, tokIn)] }
-    have hEnter : ContextInv ctxIn := contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runA
-    have hBody := execCallbackProg_preserves_inv_and_monotone body ctxIn framesIn hEnter
-    have hRestInv := contextInv_restoreFrame ctx (execCallbackProg body ctxIn framesIn).1 (execCallbackProg body ctxIn framesIn).1.world hinv hBody.1 hBody.2.1
-    have hLt : ctx.nextScopeId < (execCallbackProg body ctxIn framesIn).1.nextScopeId :=
-      Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hBody.2.1
-    let ctxRest : MultiRunContext W Locus :=
-      { (execCallbackProg body ctxIn framesIn).1 with
-        activeCallbackRuns := ctx.activeCallbackRuns
-        activeScopeIds := ctx.activeScopeIds }
-    have hG := withCallbackGuard_preserves_excluded ctxRest runB ctx.nextScopeId ctxRest.nextScopeId gBody hRestInv (Nat.le_refl _) (hexBase _)
-    have hE2 := enterScopeFrame_preserves_excluded (withCallbackGuard ctxRest runB gBody) w2 runB ctx.nextScopeId ctxRest.nextScopeId hG.1 hG.2.1 hG.2.2
-    have hP2 := execCallbackProg_preserves_inv_and_monotone p2 (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB) f2 hE2.1
-    refine ⟨hRestInv, hG.1, rfl, rfl, hLt, hG.2.1, rfl, by simp [openScopeClose],
-            fun loc => by simp [openScopeSetLocus], ?_⟩
-    intro sid hge hlt
-    have h1 : sid ∉ ctx.activeScopeIds := hnotMemOfGe sid hge
-    have h2 : sid ∉ (withCallbackGuard ctxRest runB gBody).activeScopeIds := h1
-    have h3 : sid ∉ (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB).activeScopeIds :=
-      hnotMemFuture _ sid _ hge hlt hE2.2.2
-    have h4 : sid ∉ (execCallbackProg p2 (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB) f2).1.activeScopeIds := by
-      rw [hP2.2.2.2.1]; exact h3
-    exact ⟨allRetiredScopeOpsRejected_of_not_mem _ sid h1,
-           allRetiredScopeOpsRejected_of_not_mem _ sid h2,
-           allRetiredScopeOpsRejected_of_not_mem _ sid h3,
-           allRetiredScopeOpsRejected_of_not_mem _ sid h4⟩
+    have h := dispatchFrameCore_scope_lifetime (Rep := OpenReply Locus) ctx hinv runA runB
+      { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
+      onEnter (fun sid t => { openFrames := [(sid, t)] }) ScopeFrames.openFrames body
+      (fun w tokOut => { effectiveB := effB w, newLocus := tokOut.locus, shouldClose := tokOut.shouldClose })
+      (fun t => { t with active := false }) gBody w2 p2 f2
+    exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, rfl,
+           by simp [dispatchOpenFrame, dispatchFrameCore, openScopeClose],
+           fun loc => by simp [dispatchOpenFrame, dispatchFrameCore, openScopeSetLocus], h.2.2.2.2.2.2⟩
   · intro onEnter body amt gBody w2 p2 f2
-    dsimp only [dispatchStepFrame]
-    let tokIn : StepScopeToken Locus := { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
-    let ctxIn : MultiRunContext W Locus :=
-      { ctx with
-        world := onEnter ctx.world tokIn
-        activeCallbackRuns := runA :: ctx.activeCallbackRuns
-        nextScopeId := ctx.nextScopeId + 1
-        activeScopeIds := ctx.nextScopeId :: ctx.activeScopeIds }
-    let framesIn : ScopeFrames Locus := { stepFrames := [(ctx.nextScopeId, tokIn)] }
-    have hEnter : ContextInv ctxIn := contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runA
-    have hBody := execCallbackProg_preserves_inv_and_monotone body ctxIn framesIn hEnter
-    have hRestInv := contextInv_restoreFrame ctx (execCallbackProg body ctxIn framesIn).1 (execCallbackProg body ctxIn framesIn).1.world hinv hBody.1 hBody.2.1
-    have hLt : ctx.nextScopeId < (execCallbackProg body ctxIn framesIn).1.nextScopeId :=
-      Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hBody.2.1
-    let ctxRest : MultiRunContext W Locus :=
-      { (execCallbackProg body ctxIn framesIn).1 with
-        activeCallbackRuns := ctx.activeCallbackRuns
-        activeScopeIds := ctx.activeScopeIds }
-    have hG := withCallbackGuard_preserves_excluded ctxRest runB ctx.nextScopeId ctxRest.nextScopeId gBody hRestInv (Nat.le_refl _) (hexBase _)
-    have hE2 := enterScopeFrame_preserves_excluded (withCallbackGuard ctxRest runB gBody) w2 runB ctx.nextScopeId ctxRest.nextScopeId hG.1 hG.2.1 hG.2.2
-    have hP2 := execCallbackProg_preserves_inv_and_monotone p2 (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB) f2 hE2.1
-    refine ⟨hRestInv, hG.1, rfl, rfl, hLt, hG.2.1, rfl, by simp [stepScopeClose],
-            fun loc => ⟨by simp [stepScopeSetLocus], fun g => by simp [stepScopeAddMatch]⟩, ?_⟩
-    intro sid hge hlt
-    have h1 : sid ∉ ctx.activeScopeIds := hnotMemOfGe sid hge
-    have h2 : sid ∉ (withCallbackGuard ctxRest runB gBody).activeScopeIds := h1
-    have h3 : sid ∉ (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB).activeScopeIds :=
-      hnotMemFuture _ sid _ hge hlt hE2.2.2
-    have h4 : sid ∉ (execCallbackProg p2 (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB) f2).1.activeScopeIds := by
-      rw [hP2.2.2.2.1]; exact h3
-    exact ⟨allRetiredScopeOpsRejected_of_not_mem _ sid h1,
-           allRetiredScopeOpsRejected_of_not_mem _ sid h2,
-           allRetiredScopeOpsRejected_of_not_mem _ sid h3,
-           allRetiredScopeOpsRejected_of_not_mem _ sid h4⟩
+    have h := dispatchFrameCore_scope_lifetime (Rep := StepReply Locus) ctx hinv runA runB
+      { contextId := ctx.contextId, active := true, role := role, scopeId := ctx.nextScopeId }
+      onEnter (fun sid t => { stepFrames := [(sid, t)] }) ScopeFrames.stepFrames body
+      (fun w tokOut => { amount := amt w, newLocus := tokOut.locus, matchList := tokOut.matchReports, shouldClose := tokOut.shouldClose })
+      (fun t => { t with active := false }) gBody w2 p2 f2
+    exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, rfl,
+           by simp [dispatchStepFrame, dispatchFrameCore, stepScopeClose],
+           fun loc => ⟨by simp [dispatchStepFrame, dispatchFrameCore, stepScopeSetLocus],
+                       fun g => by simp [dispatchStepFrame, dispatchFrameCore, stepScopeAddMatch]⟩, h.2.2.2.2.2.2⟩
   · intro onEnter body gBody w2 p2 f2
-    dsimp only [dispatchMergeFrame]
-    let tokIn : LocusSinkToken Locus := { contextId := ctx.contextId, active := true, scopeId := ctx.nextScopeId }
-    let ctxIn : MultiRunContext W Locus :=
-      { ctx with
-        world := onEnter ctx.world tokIn
-        activeCallbackRuns := runA :: ctx.activeCallbackRuns
-        nextScopeId := ctx.nextScopeId + 1
-        activeScopeIds := ctx.nextScopeId :: ctx.activeScopeIds }
-    let framesIn : ScopeFrames Locus := { mergeFrames := [(ctx.nextScopeId, tokIn)] }
-    have hEnter : ContextInv ctxIn := contextInv_pushFrame ctx hinv (onEnter ctx.world tokIn) runA
-    have hBody := execCallbackProg_preserves_inv_and_monotone body ctxIn framesIn hEnter
-    have hRestInv := contextInv_restoreFrame ctx (execCallbackProg body ctxIn framesIn).1 (execCallbackProg body ctxIn framesIn).1.world hinv hBody.1 hBody.2.1
-    have hLt : ctx.nextScopeId < (execCallbackProg body ctxIn framesIn).1.nextScopeId :=
-      Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hBody.2.1
-    let ctxRest : MultiRunContext W Locus :=
-      { (execCallbackProg body ctxIn framesIn).1 with
-        activeCallbackRuns := ctx.activeCallbackRuns
-        activeScopeIds := ctx.activeScopeIds }
-    have hG := withCallbackGuard_preserves_excluded ctxRest runB ctx.nextScopeId ctxRest.nextScopeId gBody hRestInv (Nat.le_refl _) (hexBase _)
-    have hE2 := enterScopeFrame_preserves_excluded (withCallbackGuard ctxRest runB gBody) w2 runB ctx.nextScopeId ctxRest.nextScopeId hG.1 hG.2.1 hG.2.2
-    have hP2 := execCallbackProg_preserves_inv_and_monotone p2 (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB) f2 hE2.1
-    refine ⟨hRestInv, hG.1, rfl, rfl, hLt, hG.2.1, rfl,
-            fun loc => by simp [locusSinkWrite], ?_⟩
-    intro sid hge hlt
-    have h1 : sid ∉ ctx.activeScopeIds := hnotMemOfGe sid hge
-    have h2 : sid ∉ (withCallbackGuard ctxRest runB gBody).activeScopeIds := h1
-    have h3 : sid ∉ (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB).activeScopeIds :=
-      hnotMemFuture _ sid _ hge hlt hE2.2.2
-    have h4 : sid ∉ (execCallbackProg p2 (enterScopeFrame (withCallbackGuard ctxRest runB gBody) w2 runB) f2).1.activeScopeIds := by
-      rw [hP2.2.2.2.1]; exact h3
-    exact ⟨allRetiredScopeOpsRejected_of_not_mem _ sid h1,
-           allRetiredScopeOpsRejected_of_not_mem _ sid h2,
-           allRetiredScopeOpsRejected_of_not_mem _ sid h3,
-           allRetiredScopeOpsRejected_of_not_mem _ sid h4⟩
+    have h := dispatchFrameCore_scope_lifetime ctx hinv runA runB
+      { contextId := ctx.contextId, active := true, scopeId := ctx.nextScopeId }
+      onEnter (fun sid t => { mergeFrames := [(sid, t)] }) ScopeFrames.mergeFrames body
+      (fun _ tokOut => tokOut.written)
+      (fun t => { t with active := false }) gBody w2 p2 f2
+    exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, rfl,
+           fun loc => by simp [dispatchMergeFrame, dispatchFrameCore, locusSinkWrite], h.2.2.2.2.2.2⟩
   · dsimp only
     let ctxA := { ctx with activeCallbackRuns := runA :: ctx.activeCallbackRuns }
     let ctxAB := { ctxA with activeCallbackRuns := runB :: ctxA.activeCallbackRuns }

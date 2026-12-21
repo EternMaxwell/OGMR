@@ -107,6 +107,29 @@ struct AllocRecord {
     size_t align = 0;
 };
 
+struct InTrackingAllocGuard {
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+    bool prev;
+    InTrackingAllocGuard() noexcept : prev(g_inTrackingAlloc) { g_inTrackingAlloc = true; }
+    ~InTrackingAllocGuard() noexcept { g_inTrackingAlloc = prev; }
+#endif
+};
+
+struct ForbidGlobalNewGuard {
+#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+    bool prev;
+    size_t startViolations;
+    ForbidGlobalNewGuard() noexcept
+        : prev(g_forbidGlobalNew), startViolations(g_globalNewViolations) {
+        g_forbidGlobalNew = true;
+    }
+    ~ForbidGlobalNewGuard() noexcept { g_forbidGlobalNew = prev; }
+    size_t violations() const noexcept { return g_globalNewViolations - startViolations; }
+#else
+    size_t violations() const noexcept { return 0u; }
+#endif
+};
+
 struct TrackingAllocator {
     std::mutex mu;
     std::map<void*, AllocRecord> live;
@@ -130,13 +153,7 @@ struct TrackingAllocator {
     }
 
     static void* OGMR_CALL doAlloc(void* ud, size_t size, size_t align) {
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-        struct ScopeGuard {
-            bool prev;
-            ScopeGuard() noexcept : prev(g_inTrackingAlloc) { g_inTrackingAlloc = true; }
-            ~ScopeGuard() noexcept { g_inTrackingAlloc = prev; }
-        } guard;
-#endif
+        [[maybe_unused]] InTrackingAllocGuard guard;
         auto* self = static_cast<TrackingAllocator*>(ud);
         std::lock_guard<std::mutex> lk(self->mu);
         if (size == 0 || align == 0 || !std::has_single_bit(align)) {
@@ -159,13 +176,7 @@ struct TrackingAllocator {
     }
 
     static void* OGMR_CALL doRealloc(void* ud, void* ptr, size_t oldSize, size_t newSize, size_t align) {
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-        struct ScopeGuard {
-            bool prev;
-            ScopeGuard() noexcept : prev(g_inTrackingAlloc) { g_inTrackingAlloc = true; }
-            ~ScopeGuard() noexcept { g_inTrackingAlloc = prev; }
-        } guard;
-#endif
+        [[maybe_unused]] InTrackingAllocGuard guard;
         auto* self = static_cast<TrackingAllocator*>(ud);
         std::lock_guard<std::mutex> lk(self->mu);
         if (!ptr || oldSize == 0 || newSize == 0 || align == 0 || !std::has_single_bit(align)) {
@@ -194,13 +205,7 @@ struct TrackingAllocator {
     }
 
     static void OGMR_CALL doDealloc(void* ud, void* ptr, size_t size, size_t align) {
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-        struct ScopeGuard {
-            bool prev;
-            ScopeGuard() noexcept : prev(g_inTrackingAlloc) { g_inTrackingAlloc = true; }
-            ~ScopeGuard() noexcept { g_inTrackingAlloc = prev; }
-        } guard;
-#endif
+        [[maybe_unused]] InTrackingAllocGuard guard;
         auto* self = static_cast<TrackingAllocator*>(ud);
         std::lock_guard<std::mutex> lk(self->mu);
         if (!ptr || size == 0 || align == 0 || !std::has_single_bit(align)) {
@@ -1813,16 +1818,13 @@ TEST(CApiTcb, Round2_OrderBZeroGlobalAllocAndAllocatorReentryOnReleaseAndScopedM
             ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &nid), OGMR_STATUS_OK);
         }
         OgmrGraph g = nullptr;
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-        g_globalNewViolations = 0;
-        g_forbidGlobalNew = true;
-#endif
-        const OgmrStatus buildSt = ogmrPatternBuilderBuildGraph(pb, &g);
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-        g_forbidGlobalNew = false;
-        EXPECT_EQ(g_globalNewViolations, 0u)
-            << "Order-B 2049-node build bypassed custom OgmrAllocator via global ::operator new!";
-#endif
+        OgmrStatus buildSt = OGMR_STATUS_INVALID_STATE;
+        {
+            ForbidGlobalNewGuard noGlobalNew;
+            buildSt = ogmrPatternBuilderBuildGraph(pb, &g);
+            EXPECT_EQ(noGlobalNew.violations(), 0u)
+                << "Order-B 2049-node build bypassed custom OgmrAllocator via global ::operator new!";
+        }
         ASSERT_EQ(buildSt, OGMR_STATUS_OK);
         ogmrPatternBuilderRelease(pb);
         ogmrGraphRelease(g);
@@ -2476,16 +2478,13 @@ TEST(CApiTcb, Round5_Cyclic256SccZeroGlobalNewAndEmptyMergeLocusAlignment) {
         }
 
         OgmrGraph g = nullptr;
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-        g_globalNewViolations = 0;
-        g_forbidGlobalNew = true;
-#endif
-        const OgmrStatus buildSt = ogmrPatternBuilderBuildGraph(pb, &g);
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-        g_forbidGlobalNew = false;
-        EXPECT_EQ(g_globalNewViolations, 0u)
-            << "coreSupplyCapExact bypassed custom OgmrAllocator via global ::operator new!";
-#endif
+        OgmrStatus buildSt = OGMR_STATUS_INVALID_STATE;
+        {
+            ForbidGlobalNewGuard noGlobalNew;
+            buildSt = ogmrPatternBuilderBuildGraph(pb, &g);
+            EXPECT_EQ(noGlobalNew.violations(), 0u)
+                << "coreSupplyCapExact bypassed custom OgmrAllocator via global ::operator new!";
+        }
         ASSERT_EQ(buildSt, OGMR_STATUS_OK);
         ogmrPatternBuilderRelease(pb);
 
@@ -2717,25 +2716,24 @@ static void runConversionAllocationCase(bool direct, bool extended, size_t failS
 
     // Cover creation, growth to 2^3700, return to 2^1000 and destruction.
     OgmrRun run = nullptr;
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-    g_globalNewViolations = 0;
-    g_forbidGlobalNew = true;
-#endif
-    const auto createStatus = ogmrRunCreate(graph, &adp, nullptr, &run);
-    const size_t before = ta.totalAllocOps;
-    const size_t bytesBefore = ta.totalBytes;
-    if (failSite) ta.failAtCall = before + failSite - 1;
-    const auto stepStatus = run ? ogmrRunStep(run, 1.0) : OGMR_STATUS_INVALID_STATE;
-    costs = {ta.totalAllocOps - before, ta.totalBytes - bytesBefore};
-    ta.failAtCall = std::numeric_limits<size_t>::max();
-    const auto finalStatus = stepStatus == OGMR_STATUS_OUT_OF_MEMORY ? ogmrRunStep(run, 1.0) : stepStatus;
-    const auto state = run ? ogmrRunGetState(run) : OGMR_RUN_STATE_ACTIVE;
-    const bool balanced = run && run->isLedgerBalanced(0.0);
-    ogmrRunRelease(run);
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-    g_forbidGlobalNew = false;
-    EXPECT_EQ(g_globalNewViolations, 0u);
-#endif
+    OgmrStatus createStatus{}, stepStatus{}, finalStatus{};
+    OgmrRunState state = OGMR_RUN_STATE_ACTIVE;
+    bool balanced = false;
+    {
+        ForbidGlobalNewGuard noGlobalNew;
+        createStatus = ogmrRunCreate(graph, &adp, nullptr, &run);
+        const size_t before = ta.totalAllocOps;
+        const size_t bytesBefore = ta.totalBytes;
+        if (failSite) ta.failAtCall = before + failSite - 1;
+        stepStatus = run ? ogmrRunStep(run, 1.0) : OGMR_STATUS_INVALID_STATE;
+        costs = {ta.totalAllocOps - before, ta.totalBytes - bytesBefore};
+        ta.failAtCall = std::numeric_limits<size_t>::max();
+        finalStatus = stepStatus == OGMR_STATUS_OUT_OF_MEMORY ? ogmrRunStep(run, 1.0) : stepStatus;
+        state = run ? ogmrRunGetState(run) : OGMR_RUN_STATE_ACTIVE;
+        balanced = run && run->isLedgerBalanced(0.0);
+        ogmrRunRelease(run);
+        EXPECT_EQ(noGlobalNew.violations(), 0u);
+    }
     EXPECT_TRUE(balanced);
     EXPECT_EQ(createStatus, OGMR_STATUS_OK);
     EXPECT_EQ(stepStatus, failSite ? OGMR_STATUS_OUT_OF_MEMORY : OGMR_STATUS_OK);
@@ -3613,16 +3611,12 @@ TEST(CApiTcb, Round16_AllRound13CoreCounterexamples) {
             result.reserveWords(amount.wordCount() + weight.wordCount() + 1);
             const auto calls = check.memory.totalAllocOps;
             const auto frees = check.memory.deallocCount;
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-            const auto global = g_globalNewViolations;
-            g_forbidGlobalNew = true;
-#endif
-            if (direct) ExactScalar::exactMulNoAlloc(amount, weight, result);
-            else exactMul(amount, weight, result);
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
-            g_forbidGlobalNew = false;
-            EXPECT_EQ(g_globalNewViolations, global);
-#endif
+            {
+                ForbidGlobalNewGuard noGlobalNew;
+                if (direct) ExactScalar::exactMulNoAlloc(amount, weight, result);
+                else exactMul(amount, weight, result);
+                EXPECT_EQ(noGlobalNew.violations(), 0u);
+            }
             EXPECT_EQ(check.memory.totalAllocOps, calls);
             EXPECT_EQ(check.memory.deallocCount, frees);
             ASSERT_EQ(result.isFinite(), expected.isFinite());
@@ -3701,4 +3695,188 @@ TEST(CApiTcb, Round16_AllRound13CoreCounterexamples) {
     product(inf, merged, inf);
     product(one, inf, inf);
     product(nan, wide, nan);
+
+    // ExactScalar::cmp(double) parity with ExactScalar::cmp(ExactScalar(double)) across extreme scales
+    {
+        const double probes[] = {
+            0.0, -0.0, std::numeric_limits<double>::denorm_min(), -std::numeric_limits<double>::denorm_min(),
+            0x1p-1022, -0x1p-1022, 0.5, -0.5, 1.0, -1.0, 1.0 + 0x1p-52,
+            std::numeric_limits<double>::max(), -std::numeric_limits<double>::max(),
+            std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+            std::numeric_limits<double>::quiet_NaN()
+        };
+        CoreVec<ExactScalar> samples(alloc);
+        samples.push_back(zero);
+        samples.push_back(one);
+        samples.push_back(ExactScalar(alloc, -1.0));
+        samples.push_back(ExactScalar::smallestPositive());
+        samples.push_back(ExactScalar(alloc, std::numeric_limits<double>::denorm_min()));
+        {
+            auto subPlus = ExactScalar(alloc, std::numeric_limits<double>::denorm_min());
+            subPlus.add(ExactScalar::smallestPositive());
+            samples.push_back(std::move(subPlus));
+        }
+        {
+            auto onePlus = one;
+            onePlus.add(ExactScalar::smallestPositive());
+            samples.push_back(onePlus);
+            auto negOneMinus = zero;
+            negOneMinus.sub(onePlus);
+            samples.push_back(std::move(negOneMinus));
+        }
+        samples.push_back(power(3000));
+        samples.push_back(power(-7000));
+        // Extreme negative baseWord_ values below INT64_MIN / 32 (where baseWord_ * 32 would overflow int64_t)
+        {
+            const auto minPow2 = ExactScalar::fromPow2(INT64_MIN, alloc);
+            ExactScalar belowMin(alloc);
+            ExactScalar::exactMulDoubleNoAlloc(minPow2, 0.5, belowMin);
+            EXPECT_EQ(belowMin.baseWord(), INT64_MIN / 32 - 1);
+            EXPECT_EQ(belowMin.toDouble(), 0.0);
+            EXPECT_EQ(belowMin.toDoubleFloor(), 0.0);
+            // 2^(INT64_MIN - 1) = 0.5 * 2^INT64_MIN is representable as normalized ScaledPos
+            const ScaledPos belowScaled = belowMin.absToScaledPos();
+            EXPECT_FALSE(belowScaled.isInf);
+            EXPECT_EQ(belowScaled.mant, 0.5);
+            EXPECT_EQ(belowScaled.exp2, INT64_MIN);
+            EXPECT_EQ(belowMin.lowestBit(), INT64_MIN);
+            EXPECT_THROW((void)belowMin.toExactPosRat(alloc), std::bad_alloc);
+            samples.push_back(belowMin);
+
+            // Rounding carry from (2 - 2^-53) * 2^(INT64_MIN - 2) promotes exp2 to INT64_MIN on RNE,
+            // while floor stays below INT64_MIN and underflows ScaledPos to zero.
+            ExactScalar belowMinQuarter(alloc);
+            ExactScalar::exactMulDoubleNoAlloc(belowMin, 0.5, belowMinQuarter);
+            EXPECT_EQ(belowMinQuarter.baseWord(), INT64_MIN / 32 - 1);
+            EXPECT_EQ(belowMinQuarter.wordAtAbsolute(belowMinQuarter.baseWord()), 0x40000000u);
+            EXPECT_LT(belowMinQuarter.cmp(belowMin), 0);
+            EXPECT_TRUE(belowMinQuarter.absToScaledPos().isZero());
+
+            ExactScalar roundUpToMin = belowMin;
+            ExactScalar epsMin(alloc);
+            ExactScalar::exactMulDoubleNoAlloc(belowMin, 0x1p-54, epsMin);
+            roundUpToMin.sub(epsMin);
+            const ScaledPos rneUp = roundUpToMin.absToScaledPos(false);
+            EXPECT_FALSE(rneUp.isInf);
+            EXPECT_EQ(rneUp.mant, 0.5);
+            EXPECT_EQ(rneUp.exp2, INT64_MIN);
+            EXPECT_TRUE(roundUpToMin.absToScaledPos(true).isZero());
+
+            // mulDivFloorNoAlloc & mulRatPipePrefixNoAlloc on belowMin * 2^1 -> exact 2^INT64_MIN
+            {
+                ExactScalar::PipePrefixScratch scratch(alloc);
+                scratch.reserveRatioFloor(4u, belowMin.wordCount(), 1u, 1u);
+                const auto u1 = BigUint::fromU64(alloc, 1ull);
+                ExactScalar res(alloc);
+                EXPECT_TRUE(ExactScalar::mulDivFloorNoAlloc(belowMin, u1, u1, 1, INT64_MIN / 32, res, scratch));
+                check.sameBits(res, minPow2);
+
+                ExactScalar::PipePrefixScratch pipeScratch(alloc);
+                pipeScratch.reserve(4u, 1u, 1u);
+                ExactScalar pipeRes(alloc);
+                ExactScalar::mulRatPipePrefixNoAlloc(belowMin, ExactPosRat(u1, u1, 1), pipeRes, pipeScratch);
+                check.sameBits(pipeRes, minPow2);
+            }
+
+            const auto wrapZeroWord = ExactScalar::fromUnitWord(-(int64_t{1} << 59), alloc);
+            EXPECT_EQ(wrapZeroWord.toDouble(), 0.0);
+            EXPECT_EQ(wrapZeroWord.toDoubleFloor(), 0.0);
+            EXPECT_TRUE(wrapZeroWord.absToScaledPos().isZero());
+            ExactScalar wrapMul(alloc);
+            ExactScalar::exactMulDoubleNoAlloc(wrapZeroWord, 0.5, wrapMul);
+            EXPECT_EQ(wrapMul.baseWord(), -(int64_t{1} << 59) - 1);
+            EXPECT_EQ(wrapMul.wordAtAbsolute(wrapMul.baseWord()), 0x80000000u);
+            samples.push_back(wrapZeroWord);
+
+            // Minimum-word multiplication boundaries (INT64_MIN and INT64_MIN + 1 with carry skip)
+            const auto minWord = ExactScalar::fromUnitWord(INT64_MIN, alloc);
+            ExactScalar twoMinWord(alloc), backMinWord(alloc);
+            ExactScalar::exactMulDoubleNoAlloc(minWord, 2.0, twoMinWord);
+            ExactScalar::exactMulDoubleNoAlloc(twoMinWord, 0.5, backMinWord);
+            EXPECT_EQ(backMinWord.cmp(minWord), 0);
+            EXPECT_EQ(backMinWord.baseWord(), INT64_MIN);
+            EXPECT_EQ(backMinWord.wordCount(), 1u);
+            EXPECT_EQ(backMinWord.wordAtAbsolute(INT64_MIN), 1u);
+
+            ExactScalar minPlus1Shift(alloc);
+            ExactScalar::exactMulDoubleNoAlloc(ExactScalar::fromUnitWord(INT64_MIN + 1, alloc), 0x1p22, minPlus1Shift);
+            ExactScalar w54(alloc, 0.5);
+            w54.add(power(-54));
+            ExactScalar prodMin(alloc);
+            ExactScalar::exactMulNoAlloc(minPlus1Shift, w54, prodMin);
+            EXPECT_EQ(prodMin.baseWord(), INT64_MIN);
+            EXPECT_EQ(prodMin.wordCount(), 2u);
+            EXPECT_EQ(prodMin.wordAtAbsolute(INT64_MIN), 1u);
+            EXPECT_EQ(prodMin.wordAtAbsolute(INT64_MIN + 1), 1u << 21);
+
+            // Huge coordinate span in add() must throw std::bad_alloc cleanly without signed overflow
+            {
+                ExactScalar hugeGap = minWord;
+                EXPECT_THROW(hugeGap.add(1.0), std::bad_alloc);
+            }
+
+            // Subnormal rational (7/3) * 2^(INT64_MIN + 105) has working grid INT64_MIN (representable)
+            {
+                const auto subRat = check.fraction(7, 3, INT64_MIN + 105);
+                const auto rneSub = ExactScalar::fromExactPosRatRne(subRat);
+                EXPECT_TRUE(rneSub.isPositive());
+                EXPECT_EQ(rneSub.baseWord(), INT64_MIN / 32);
+                EXPECT_EQ(rneSub.wordAtAbsolute(INT64_MIN / 32) & 1u, 1u);
+            }
+
+            ExactScalar negMinWord(alloc);
+            exactMulDouble(minWord, -1.0, negMinWord);
+            EXPECT_EQ(negMinWord.toDouble(), 0.0);
+            EXPECT_TRUE(std::signbit(negMinWord.toDouble()));
+            EXPECT_EQ(negMinWord.toDoubleFloor(), 0.0);
+            samples.push_back(minWord);
+            samples.push_back(negMinWord);
+        }
+        samples.push_back(inf);
+        samples.push_back(ExactScalar(alloc, -std::numeric_limits<double>::infinity()));
+        samples.push_back(nan);
+        for (const auto& s : samples) {
+            for (double d : probes) {
+                EXPECT_EQ(s.cmp(d), s.cmp(ExactScalar(alloc, d))) << "d=" << d;
+            }
+        }
+    }
+
+    // BigUint::cmpShifted word-level shift boundaries (0, 1, 31, 32, 33, 63, 64, 65, UINT64_MAX)
+    {
+        const auto u1 = BigUint::fromU64(alloc, 1ull);
+        const auto uPat = BigUint::fromU64(alloc, 0x8000000100000003ull);
+        for (uint64_t sh : {0ull, 1ull, 31ull, 32ull, 33ull, 63ull, 64ull, 65ull}) {
+            BigUint shifted = uPat;
+            shifted.shlInPlace(sh);
+            EXPECT_EQ(BigUint::cmpShifted(uPat, sh, shifted, 0ull), 0) << "sh=" << sh;
+            EXPECT_EQ(BigUint::cmpShifted(shifted, 0ull, uPat, sh), 0) << "sh=" << sh;
+            BigUint plus1 = shifted;
+            plus1.addU64(1ull);
+            EXPECT_EQ(BigUint::cmpShifted(uPat, sh, plus1, 0ull), -1) << "sh=" << sh;
+            EXPECT_EQ(BigUint::cmpShifted(plus1, 0ull, uPat, sh), 1) << "sh=" << sh;
+        }
+        EXPECT_EQ(BigUint::cmpShifted(u1, UINT64_MAX, u1, 0ull), 1);
+        EXPECT_EQ(BigUint::cmpShifted(u1, 0ull, u1, UINT64_MAX), -1);
+        EXPECT_EQ(BigUint::cmpShifted(u1, UINT64_MAX, u1, UINT64_MAX), 0);
+    }
+
+    // ExactScalar non-extensible overflow-to-infinity must clear all written inline limbs (inlineLen_ invariant)
+    {
+        ExactScalar a = ExactScalar::fromScaledPos({false, 0.75, 2272});
+        ExactScalar rhs = ExactScalar::fromScaledPos({false, 0.5, -1089});
+        rhs.addNoAlloc(a);
+        a.addNoAlloc(rhs);
+        EXPECT_FALSE(a.isFinite());
+        EXPECT_EQ(a.toDouble(), std::numeric_limits<double>::infinity());
+        a.set(1.0);
+        EXPECT_EQ(a.cmp(1.0), 0);
+        EXPECT_EQ(a.wordAtAbsolute(a.baseWord() + static_cast<int64_t>(ExactScalar::kInlineWords) - 1), 0u);
+        ExactScalar hiProbe(alloc, 1.0);
+        hiProbe.add(power(2303));
+        ExactScalar reused(alloc);
+        reused.assignNoAlloc(a);
+        reused.add(power(2303));
+        check.sameBits(reused, hiProbe);
+    }
 }
