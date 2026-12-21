@@ -20,8 +20,8 @@ struct ApspCandidate {
     explicit ApspCandidate(AllocState a)
         : rateProd(ExactPosRat::one(a)),
           retentionProd(ExactPosRat::one(a)),
-          verts(CoreAllocator<uint32_t>{a}),
-          edges(CoreAllocator<CompiledConvEdge>{a}) {}
+          verts(a),
+          edges(a) {}
 };
 
 // Exact canonical 4-tuple lexicographic dominance (zero epsilon override, zero overflow/underflow):
@@ -67,7 +67,7 @@ bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
         uint32_t v;
         ExactPosRat gain; // exact rate / (1 - loss)
     };
-    CoreVec<ExactEdgeGain> gains{CoreAllocator<ExactEdgeGain>{a}};
+    CoreVec<ExactEdgeGain> gains{a};
     gains.reserve(edges.size());
     for (const auto& e : edges) {
         ExactPosRat r = ExactPosRat::fromPositiveDouble(a, e.rate);
@@ -324,7 +324,7 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
     const uint32_t nM = static_cast<uint32_t>(lex->measures.size());
 
     // Map conversions to dense indices 0..nM-1
-    CoreVec<CompiledConvEdge> denseEdges{CoreAllocator<CompiledConvEdge>{alloc}};
+    CoreVec<CompiledConvEdge> denseEdges{alloc};
     denseEdges.reserve(lex->rawConversions.size());
     for (const auto& re : lex->rawConversions) {
         auto uOpt = lex->findMeasureIdx(re.fromId);
@@ -346,12 +346,10 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
         ExactPosRat exactRate;
         ExactPosRat exactRet;
     };
-    CoreVec<BestDirectEdge> bestDirect{CoreAllocator<BestDirectEdge>{alloc}};
+    CoreVec<BestDirectEdge> bestDirect{alloc};
     if (nM > 0) {
         const size_t nM2 = checkedMulSize(static_cast<size_t>(nM), static_cast<size_t>(nM));
-        CoreVec<std::optional<CompiledConvEdge>> directMat(
-            nM2, std::nullopt,
-            CoreAllocator<std::optional<CompiledConvEdge>>{alloc});
+        CoreVec<std::optional<CompiledConvEdge>> directMat(nM2, std::nullopt, alloc);
         for (const auto& e : denseEdges) {
             if (e.u == e.v) continue; // self-route is always 0-hop identity under no-arbitrage
             auto& slot = directMat[static_cast<size_t>(e.u) * nM + e.v];
@@ -383,7 +381,7 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
     }
 
     for (uint32_t s = 0; s < nM; ++s) {
-        CoreVec<ApspCandidate> cur{CoreAllocator<ApspCandidate>{alloc}};
+        CoreVec<ApspCandidate> cur{alloc};
         cur.reserve(nM);
         for (uint32_t v = 0; v < nM; ++v) cur.emplace_back(alloc);
 
@@ -419,13 +417,12 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
             if (!changed) break;
         }
 
-        const ExactPosRat kOneRat = ExactPosRat::one(alloc);
         for (uint32_t t = 0; t < nM; ++t) {
             auto& dst = lex->routes[static_cast<size_t>(s) * nM + t];
             dst.exists = cur[t].exists;
             dst.exactRateProd = std::move(cur[t].rateProd);
             dst.exactRetentionProd = std::move(cur[t].retentionProd);
-            dst.rateProdLtOne = dst.exists && (ExactPosRat::cmp(dst.exactRateProd, kOneRat) < 0);
+            dst.rateProdLtOne = dst.exists && (dst.exactRateProd.cmpOne() < 0);
             dst.rateProd = dst.exactRateProd.toDouble();
             dst.retentionProd = dst.exactRetentionProd.toDouble();
             dst.hops = cur[t].hops;

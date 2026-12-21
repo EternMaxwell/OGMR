@@ -55,7 +55,7 @@ OGMR anchors all four specification tiers to a single shared compatibility versi
 | Normative Units & Proofs (`Def` / `Unit` / `Prop` / `Example`) | `13` defs + `16` theorem units + `100` property theorems (+ `7` non-normative examples) |
 | Tier Breakdown (Theory / Runtime / Interface / Examples) | `31` / `79` / `19` / `7` |
 | CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3) | Tier 0-1: `0` (strictly zero TCB) / Tier 2: `12` host boundary obligations / Tier 3: `16` ABI & host boundary obligations |
-| Source-Ranged Theorems, Excluding Projections and Generated Names (Public / Total) | `663` / `1019` |
+| Source-Ranged Theorems, Excluding Projections and Generated Names (Public / Total) | `677` / `1016` |
 | Foundational Axioms Used | `propext`, `Classical.choice`, `Quot.sound` |
 | C11 Binary ABI Conformance | `_Static_assert` checks macro values, the values and widths of 7 enum types, and 16 struct layouts on 64-bit targets. Under strict compiler diagnostics, typed function-pointer checks verify 36 exported signatures (`CheckFn_`) and 8 callback signatures (`CheckCb_`). |
 

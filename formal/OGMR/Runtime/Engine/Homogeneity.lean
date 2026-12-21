@@ -173,6 +173,79 @@ theorem bandwidth_scale_eq_inf_iff (lam : Rat) (B : Bandwidth Rat) :
     (B.scale lam = .infinite) ↔ (B = .infinite) := by
   cases B <;> simp [Bandwidth.scale]
 
+@[local simp] private theorem decide_rat_mul_gt_zero {lam a : Rat} (hlam : (0 : Rat) < lam)
+    {d1 : Decidable (lam * a > 0)} [Decidable (a > 0)] :
+    @decide (lam * a > 0) d1 = decide (a > 0) :=
+  decide_eq_decide.mpr (rat_mul_gt_zero_iff hlam)
+
+@[local simp] private theorem decide_rat_mul_pos {lam a : Rat} (hlam : (0 : Rat) < lam)
+    {d1 : Decidable ((0 : Rat) < lam * a)} [Decidable ((0 : Rat) < a)] :
+    @decide ((0 : Rat) < lam * a) d1 = decide ((0 : Rat) < a) :=
+  decide_eq_decide.mpr (rat_mul_pos_iff hlam)
+
+@[local simp] private theorem decide_rat_mul_ge_mul {lam a b : Rat} (hlam : (0 : Rat) < lam)
+    {d1 : Decidable (lam * a ≥ lam * b)} [Decidable (a ≥ b)] :
+    @decide (lam * a ≥ lam * b) d1 = decide (a ≥ b) :=
+  decide_eq_decide.mpr (rat_mul_ge_mul_iff_left hlam)
+
+@[local simp] private theorem decide_rat_mul_lt_mul {lam a b : Rat} (hlam : (0 : Rat) < lam)
+    {d1 : Decidable (lam * a < lam * b)} [Decidable (a < b)] :
+    @decide (lam * a < lam * b) d1 = decide (a < b) :=
+  decide_eq_decide.mpr (rat_mul_lt_mul_iff_left hlam)
+
+@[local simp] private theorem decide_rat_mul_eq_zero {lam a : Rat} (hlam : (0 : Rat) < lam)
+    {d1 : Decidable (lam * a = 0)} [Decidable (a = 0)] :
+    @decide (lam * a = 0) d1 = decide (a = 0) :=
+  decide_eq_decide.mpr (rat_mul_eq_zero_iff hlam)
+
+@[local simp] private theorem decide_bwScale_inf (lam : Rat) (B : Bandwidth Rat)
+    {d1 : Decidable (B.scale lam = .infinite)} [Decidable (B = .infinite)] :
+    @decide (B.scale lam = .infinite) d1 = decide (B = .infinite) :=
+  decide_eq_decide.mpr (bandwidth_scale_eq_inf_iff lam B)
+
+@[local simp] private theorem decide_bwScale_zero {lam : Rat} (hlam : (0 : Rat) < lam) (B : Bandwidth Rat)
+    {d1 : Decidable (B.scale lam = .finite 0)} [Decidable (B = .finite 0)] :
+    @decide (B.scale lam = .finite 0) d1 = decide (B = .finite 0) :=
+  decide_eq_decide.mpr (bandwidth_scale_eq_zero_iff hlam B)
+
+@[local simp] private theorem decide_bwScale_ne_inf (lam : Rat) (B : Bandwidth Rat)
+    {d1 : Decidable (B.scale lam ≠ .infinite)} [Decidable (B ≠ .infinite)] :
+    @decide (B.scale lam ≠ .infinite) d1 = decide (B ≠ .infinite) :=
+  decide_eq_decide.mpr (not_congr (bandwidth_scale_eq_inf_iff lam B))
+
+@[local simp] private theorem decide_bwScale_ne_zero {lam : Rat} (hlam : (0 : Rat) < lam) (B : Bandwidth Rat)
+    {d1 : Decidable (B.scale lam ≠ .finite 0)} [Decidable (B ≠ .finite 0)] :
+    @decide (B.scale lam ≠ .finite 0) d1 = decide (B ≠ .finite 0) :=
+  decide_eq_decide.mpr (not_congr (bandwidth_scale_eq_zero_iff hlam B))
+
+private theorem rat_mul_comm_left (a lam b : Rat) : a * (lam * b) = lam * (a * b) := by
+  rw [← Rat.mul_assoc, Rat.mul_comm a lam, Rat.mul_assoc]
+
+private theorem list_any_map_eq {α β : Type} (f : α → β) (p : β → Bool) (q : α → Bool)
+    (h : ∀ x, p (f x) = q x) (xs : List α) :
+    (xs.map f).any p = xs.any q := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp only [List.map_cons, List.any_cons, h, ih]
+
+private theorem list_find?_map_eq {α β : Type} (f : α → β) (p : β → Bool) (q : α → Bool)
+    (h : ∀ x, p (f x) = q x) (xs : List α) :
+    (xs.map f).find? p = (xs.find? q).map f := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons, List.find?_cons, h]
+    cases q x <;> simp [ih]
+
+private theorem list_filterMap_map_eq {α β γ : Type} (f : α → β) (p : β → Option γ) (q : α → Option γ)
+    (h : ∀ x, p (f x) = q x) (xs : List α) :
+    (xs.map f).filterMap p = xs.filterMap q := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons, List.filterMap_cons, h]
+    cases q x <;> simp [ih]
+
 theorem channelStep_scale {lam Q dt w_flow consumed : Rat} (gains : List Rat)
     (B : Bandwidth Rat) (closing : Bool) (hlam : (0 : Rat) < lam) :
     let out := channelStep Q dt w_flow consumed gains B closing
@@ -409,6 +482,62 @@ def scaleVerifiedRun {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) {W Locus : Typ
   world := vr.world
   run := scaleRunState lam vr.run
   inv := runInv_scale lam hlam cg vr.run vr.inv
+
+@[local simp] private theorem scaleVerifiedRun_world {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (lam : Rat) (hlam : (0 : Rat) < lam) (vr : VerifiedRun cg W Locus) :
+    (scaleVerifiedRun cg lam hlam vr).world = vr.world := rfl
+
+@[local simp] private theorem scaleVerifiedRun_run {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (lam : Rat) (hlam : (0 : Rat) < lam) (vr : VerifiedRun cg W Locus) :
+    (scaleVerifiedRun cg lam hlam vr).run = scaleRunState lam vr.run := rfl
+
+private theorem verifiedRun_eq_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (lam : Rat) (hlam : (0 : Rat) < lam)
+    {vr1 : VerifiedRun cg W Locus} {vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus}
+    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
+    vr2 = scaleVerifiedRun cg lam hlam vr1 :=
+  VerifiedRun.ext hw hr
+
+private theorem scale_foldl_vr {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus α : Type}
+    (lam : Rat) (hlam : (0 : Rat) < lam)
+    (f1 : VerifiedRun cg W Locus → α → VerifiedRun cg W Locus)
+    (f2 : VerifiedRun (scaleCoreGraph lam cg) W Locus → α → VerifiedRun (scaleCoreGraph lam cg) W Locus)
+    (hstep : ∀ cur x, f2 (scaleVerifiedRun cg lam hlam cur) x = scaleVerifiedRun cg lam hlam (f1 cur x))
+    (xs : List α) (vr : VerifiedRun cg W Locus) :
+    xs.foldl f2 (scaleVerifiedRun cg lam hlam vr) = scaleVerifiedRun cg lam hlam (xs.foldl f1 vr) := by
+  induction xs generalizing vr with
+  | nil => rfl
+  | cons x xs ih => simp only [List.foldl_cons, hstep, ih]
+
+private theorem anyIn_open_scale {nM nCV : Nat} {Locus : Type} (lam : Rat) (cs : List (InChState nM nCV Locus)) :
+    (cs.map (scaleInCh lam)).any (fun c => !c.closed) = cs.any (fun c => !c.closed) :=
+  list_any_map_eq (scaleInCh lam) _ _ (fun _ => rfl) cs
+
+private theorem anyOut_open_scale {nM nC nCV : Nat} {Locus : Type} (lam : Rat) (cs : List (OutChState nM nC nCV Locus)) :
+    (cs.map (scaleOutCh lam)).any (fun c => !c.closed) = cs.any (fun c => !c.closed) :=
+  list_any_map_eq (scaleOutCh lam) _ _ (fun _ => rfl) cs
+
+private theorem anyUnh_open_scale {nM : Nat} {Locus : Type} (lam : Rat) (cs : List (UnhandledChState nM Locus)) :
+    (cs.map (scaleUnhandledCh lam)).any (fun c => !c.closed) = cs.any (fun c => !c.closed) :=
+  list_any_map_eq (scaleUnhandledCh lam) _ _ (fun _ => rfl) cs
+
+private theorem anyIntBuf_pos_scale {nM nCV : Nat} {Locus : Type} (lam : Rat) (hlam : (0 : Rat) < lam)
+    (bs : List (IntBuf nM nCV Locus)) :
+    (bs.map (scaleIntBuf lam)).any (fun b => decide (b.q > 0)) = bs.any (fun b => decide (b.q > 0)) :=
+  list_any_map_eq (scaleIntBuf lam) _ _ (fun _ => decide_rat_mul_gt_zero hlam) bs
+
+private theorem anyOutCh_pos_scale {nM nC nCV : Nat} {Locus : Type} (lam : Rat) (hlam : (0 : Rat) < lam)
+    (cs : List (OutChState nM nC nCV Locus)) :
+    (cs.map (scaleOutCh lam)).any (fun c => !c.closed && decide (c.q > 0)) =
+    cs.any (fun c => !c.closed && decide (c.q > 0)) :=
+  list_any_map_eq (scaleOutCh lam) _ _ (fun c => by
+    change (!c.closed && decide (lam * c.q > 0)) = (!c.closed && decide (c.q > 0))
+    rw [decide_rat_mul_gt_zero hlam]) cs
+
+private theorem pending_isEmpty_scale {nM nCV : Nat} {Locus : Type} (lam : Rat)
+    (ts : List (Token nM nCV Locus)) :
+    (ts.map (scaleToken lam)).isEmpty = ts.isEmpty := by
+  cases ts <;> rfl
 
 /-! ## 3. Layer-2 Homogeneous Adapter Contract (`AdapterScalePair` & `scaleAdapter`) -/
 
@@ -990,25 +1119,8 @@ private theorem allocateEdges_scale {nCV : Nat} (lam amt : Rat) (es : List (Core
 
 private theorem allocateFlow_scale {nCV : Nat} (lam dq : Rat) (es : List (CoreEdge nCV)) :
     allocateFlow (es.map (scaleCoreEdge lam)) (lam * dq) =
-    (allocateFlow es dq).map (fun p => (scaleCoreEdge lam p.1, lam * p.2)) := by
-  have hmap_w : (es.map (scaleCoreEdge lam)).map (fun e => (e, clampNonneg e.weight)) =
-                (es.map (fun e => (e, clampNonneg e.weight))).map (fun p => (scaleCoreEdge lam p.1, p.2)) := by
-    rw [List.map_map, List.map_map]; rfl
-  have hsum : ∀ (xs : List (CoreEdge nCV × Rat)) (init : Rat),
-      (xs.map (fun p => (scaleCoreEdge lam p.1, p.2))).foldl (fun a p => a + p.2) init =
-      xs.foldl (fun a p => a + p.2) init := by
-    intro xs; induction xs with
-    | nil => intro _; rfl
-    | cons p ps ih => intro init; simp only [List.map_cons, List.foldl_cons]; exact ih _
-  unfold allocateFlow
-  rw [hmap_w]; dsimp only; rw [hsum]
-  split
-  · simp only [List.map_map]
-    apply List.map_congr_left; intro e _; dsimp only [Function.comp]
-    rw [← Rat.mul_assoc, Rat.mul_comm (clampNonneg e.weight) lam, Rat.mul_assoc]
-  · simp only [List.map_map]
-    apply List.map_congr_left; intro e _; dsimp only [Function.comp]
-    rw [← Rat.mul_assoc, Rat.mul_comm (clampNonneg e.weight / _) lam, Rat.mul_assoc]
+    (allocateFlow es dq).map (fun p => (scaleCoreEdge lam p.1, lam * p.2)) :=
+  congrArg Prod.fst (allocateEdges_scale lam dq es)
 
 private theorem routeAllocated_scale {nM nC nCV : Nat} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
@@ -1018,7 +1130,7 @@ private theorem routeAllocated_scale {nM nC nCV : Nat} {W Locus : Type}
     (isCont : Bool) (sk : StreamKey) (remDt : Rat) (allocs : List (CoreEdge nCV × Rat))
     (bufs : List (IntBuf nM nCV Locus)) (toks : List (Token nM nCV Locus))
     (nzh : Nat) (refS : Rat) (zeroRej : List (ZeroVisit nCV Locus))
-    (spanDt : Option Rat := none) (cleanCredit : Bool := true) :
+    (spanDt : Option Rat) (cleanCredit : Bool) :
     routeAllocated adp2 w m0 loc isCont sk remDt
       (allocs.map (fun p => (scaleCoreEdge lam p.1, lam * p.2)))
       (bufs.map (scaleIntBuf lam)) (toks.map (scaleToken lam)) nzh (lam * refS) zeroRej spanDt cleanCredit =
@@ -1202,954 +1314,601 @@ private theorem hasReadyLifNode_scale {nM nC nCV : Nat} {Locus : Type}
         h ⟨(rat_mul_pos_iff hlam).mp hh.1, (rat_mul_le_mul_iff_left hlam).mp hh.2⟩
       simp [h, h']
 
+private def scaleSettleOutPre {nCV : Nat} (lam : Rat) (p : SettleOutPre nCV) : SettleOutPre nCV :=
+  { p with effBStep := p.effBStep.scale lam
+         , flowEdges := p.flowEdges.map (scaleCoreEdge lam)
+         , matchEdges := p.matchEdges.map (scaleCoreEdge lam)
+         , restEdges := p.restEdges.map (scaleCoreEdge lam)
+         , dq := lam * p.dq
+         , budget := lam * p.budget }
+
+private theorem mkSettleOutPre_scale {nM nC nCV : Nat} {Locus : Type}
+    (cg : CoreGraph nM nC nCV) (ch : OutChState nM nC nCV Locus)
+    (lam : Rat) (hlam : (0 : Rat) < lam) (dTau : Rat) (wz : Bool) (crd : Rat) :
+    mkSettleOutPre (scaleCoreGraph lam cg) (scaleOutCh lam ch) dTau wz crd =
+    scaleSettleOutPre lam (mkSettleOutPre cg ch dTau wz crd) := by
+  unfold mkSettleOutPre scaleSettleOutPre scaleOutCh
+  dsimp only
+  have heffB : (if wz = true then Bandwidth.finite 0 else clampBandwidth (ch.effB.scale lam)) =
+               (if wz = true then Bandwidth.finite 0 else clampBandwidth ch.effB).scale lam := by
+    cases wz with
+    | true => simp [bwScale_finite, Rat.mul_zero]
+    | false => exact clampBandwidth_scale hlam ch.effB
+  have hdtAct :
+      outDuration wz (ch.effB.scale lam) (lam * ch.q) (clampNonneg dTau) ch.streamKey ch.fedThisTick ch.activeSpan =
+      outDuration wz ch.effB ch.q (clampNonneg dTau) ch.streamKey ch.fedThisTick ch.activeSpan := by
+    cases ch.effB with
+    | infinite => rfl
+    | finite b =>
+      simp only [outDuration, bwScale_finite, Rat.mul_assoc, rat_mul_gt_zero_iff hlam,
+        rat_mul_lt_mul_iff_left hlam, rat_mul_le_mul_iff_left hlam, rat_mul_div_mul_left hlam]
+  have hps : outSupport (scaleOutCh lam ch) (clampNonneg dTau)
+      ((if wz = true then Bandwidth.finite 0 else clampBandwidth ch.effB).scale lam) =
+      outSupport ch (clampNonneg dTau) (if wz = true then Bandwidth.finite 0 else clampBandwidth ch.effB) :=
+    outSupport_scale hlam _ _ _
+  have hisFin : ∀ (B : Bandwidth Rat) (dur : Rat),
+      (match B.scale lam with | .finite b => decide (b > 0 && dur > 0) | .infinite => false) =
+      (match B with | .finite b => decide (b > 0 && dur > 0) | .infinite => false) := by
+    intro B dur; cases B with
+    | infinite => rfl
+    | finite b => simp [bwScale_finite, hlam]
+  dsimp only [scaleOutCh] at hps
+  simp only [heffB, hps, hdtAct, serviceDuration_scale hlam, coreExitEdges_scale, cleanWeightSum_scale,
+    sliceQty_scale hlam, rat_mul_comm_left, decide_bwScale_ne_inf]
+  congr 1
+  · cases wz <;> cases ch.effB <;> rfl
+  · cases ch.effB with | infinite => rfl | finite b => simp [bwScale_finite, hlam]
+  · exact hisFin _ _
+
+private def scaleSettleOutPost {nM nC nCV : Nat} {Locus : Type} (lam : Rat)
+    (q : SettleOutPost nM nC nCV Locus) : SettleOutPost nM nC nCV Locus :=
+  { q with consumed := lam * q.consumed
+         , out := { q.out with dq := lam * q.out.dq, q_after := lam * q.out.q_after
+                             , mu_flow := lam * q.out.mu_flow, budget := lam * q.out.budget
+                             , r_slice := lam * q.out.r_slice
+                             , mu_matches := q.out.mu_matches.map (fun x => lam * x)
+                             , mu_rest := lam * q.out.mu_rest, q_next := lam * q.out.q_next }
+         , outRef := lam * q.outRef
+         , matchPairs := q.matchPairs.map (fun p => (p.1, lam * p.2))
+         , flowAllocs := q.flowAllocs.map (fun p => (scaleCoreEdge lam p.1, lam * p.2))
+         , restAllocs := q.restAllocs.map (fun p => (scaleCoreEdge lam p.1, lam * p.2))
+         , restRem := lam * q.restRem
+         , chNext := scaleOutCh lam q.chNext }
+
+private theorem mkSettleOutPost_scale {nM nC nCV : Nat} {Locus : Type} [DecidableEq Locus]
+    (cg : CoreGraph nM nC nCV) (r : RunState nM nC nCV Locus) (ch : OutChState nM nC nCV Locus)
+    (p : SettleOutPre nCV) (lam : Rat) (hlam : (0 : Rat) < lam)
+    (fc wz : Bool) (rep : StepReply Locus) :
+    mkSettleOutPost (scaleCoreGraph lam cg) (scaleRunState lam r) (scaleOutCh lam ch)
+      (scaleSettleOutPre lam p) fc wz { rep with amount := lam * rep.amount } =
+    scaleSettleOutPost lam (mkSettleOutPost cg r ch p fc wz rep) := by
+  unfold mkSettleOutPost scaleSettleOutPost scaleSettleOutPre scaleOutCh
+  dsimp only
+  rw [hasReadyLifNode_scale lam hlam cg r]
+  dsimp only [scaleRunState]
+  have hcons : fclamp (lam * rep.amount) 0 (lam * p.budget) = lam * fclamp rep.amount 0 p.budget :=
+    rat_fclamp_zero_mul_left hlam
+  have hzip : ∀ (ms : List (MatchReport Locus)) (mus : List Rat),
+      ms.zip (mus.map (fun x => lam * x)) = (ms.zip mus).map (fun x => (x.1, lam * x.2)) := by
+    intro ms; induction ms with
+    | nil => intro _; rfl
+    | cons m ms ih => intro mus; cases mus with | nil => rfl | cons u us => simp [ih]
+  have hposMatch : ∀ (ps : List (MatchReport Locus × Rat)),
+      (ps.map (fun x => (x.1, lam * x.2))).any (fun x => decide (x.2 > 0)) =
+      ps.any (fun x => decide (x.2 > 0)) :=
+    list_any_map_eq _ _ _ (fun _ => decide_rat_mul_gt_zero hlam)
+  have houtRef : (if p.isFiniteDelay = true then lam * p.dq else fmax (lam * ch.refScale) (lam * ch.q)) =
+                 lam * (if p.isFiniteDelay = true then p.dq else fmax ch.refScale ch.q) := by
+    rw [rat_fmax_mul_left hlam]; split <;> rfl
+  have hout_eq : ∀ (cl : Bool),
+      channelStep (lam * ch.q) p.service p.wFlow (lam * fclamp rep.amount 0 p.budget)
+        ((normalizeMatches rep.matchList).map (·.gain)) (p.effBStep.scale lam) cl =
+      let o := channelStep ch.q p.service p.wFlow (fclamp rep.amount 0 p.budget)
+        ((normalizeMatches rep.matchList).map (·.gain)) p.effBStep cl
+      { dq := lam * o.dq, q_after := lam * o.q_after, mu_flow := lam * o.mu_flow
+      , budget := lam * o.budget, r_slice := lam * o.r_slice
+      , mu_matches := o.mu_matches.map (fun x => lam * x)
+      , mu_rest := lam * o.mu_rest, q_next := lam * o.q_next } := by
+    intro cl
+    have hcs := channelStep_scale (lam := lam) (Q := ch.q) (dt := p.service) (w_flow := p.wFlow)
+      (consumed := fclamp rep.amount 0 p.budget) (gains := (normalizeMatches rep.matchList).map (·.gain))
+      (B := p.effBStep) (closing := cl) hlam
+    dsimp only at hcs
+    cases h1 : channelStep (lam * ch.q) p.service p.wFlow (lam * fclamp rep.amount 0 p.budget)
+        ((normalizeMatches rep.matchList).map (·.gain)) (p.effBStep.scale lam) cl
+    cases h2 : channelStep ch.q p.service p.wFlow (fclamp rep.amount 0 p.budget)
+        ((normalizeMatches rep.matchList).map (·.gain)) p.effBStep cl
+    rw [h1, h2] at hcs
+    rcases hcs with ⟨c1, c2, c3, c4, c5, c6, c7, c8⟩
+    dsimp only at c1 c2 c3 c4 c5 c6 c7 c8
+    rw [c1, c2, c3, c4, c5, c6, c7, c8]
+  simp only [hcons, ← rat_mul_sub, decide_rat_mul_eq_zero hlam, pending_isEmpty_scale,
+    hout_eq, hzip, hposMatch, houtRef, allocateFlow_scale, allocateEdges_scale, List.map_nil]
+
 private theorem vrSettleOutChAt_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus)
     (cid : Nat) (dTau : Rat) (fc wz : Bool) (crd : Rat) :
-    (vrSettleOutChAt adp2 vr2 cid dTau fc wz crd).world = (vrSettleOutChAt adp1 vr1 cid dTau fc wz crd).world ∧
-    (vrSettleOutChAt adp2 vr2 cid dTau fc wz crd).run =
-      scaleRunState lam (vrSettleOutChAt adp1 vr1 cid dTau fc wz crd).run := by
-  have hsp_eq : splitActiveOutCh cid vr2.run.outChannels =
-      (splitActiveOutCh cid vr1.run.outChannels).map
-        (fun p => (p.1.map (scaleOutCh lam), scaleOutCh lam p.2.1, p.2.2.map (scaleOutCh lam))) := by
-    rw [hr]; exact splitActiveOutCh_scale lam cid vr1.run.outChannels
-  have hnone : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus),
-      splitActiveOutCh cid vr0.run.outChannels = none →
-      vrSettleOutChAt adp0 vr0 cid dTau fc wz crd = vr0 := by
-    intro cg0 adp0 vr0 hn
-    unfold vrSettleOutChAt; split
-    · rfl
-    · rename_i pre ch suf hs; rw [hn] at hs; cases hs
-  have hsome : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus)
-      (pre : List (OutChState nM nC nCV Locus)) (ch : OutChState nM nC nCV Locus) (suf : List (OutChState nM nC nCV Locus)),
-      splitActiveOutCh cid vr0.run.outChannels = some (pre, ch, suf) →
-      (vrSettleOutChAt adp0 vr0 cid dTau fc wz crd).world = (vrSettleOutChWorldRun adp0 vr0 pre ch suf dTau fc wz crd).1 ∧
-      (vrSettleOutChAt adp0 vr0 cid dTau fc wz crd).run = (vrSettleOutChWorldRun adp0 vr0 pre ch suf dTau fc wz crd).2 := by
-    intro cg0 adp0 vr0 pre ch suf hs
-    unfold vrSettleOutChAt; split
-    · rename_i hn; rw [hs] at hn; cases hn
-    · rename_i pre' ch' suf' hs'; rw [hs] at hs'; cases hs'; exact ⟨rfl, rfl⟩
-  cases hsp1 : splitActiveOutCh cid vr1.run.outChannels with
-  | none =>
-    have hsp2 : splitActiveOutCh cid vr2.run.outChannels = none := by rw [hsp_eq, hsp1]; rfl
-    rw [hnone adp1 vr1 hsp1, hnone adp2 vr2 hsp2]
-    exact ⟨hw, hr⟩
-  | some p =>
-    rcases p with ⟨pre, ch, suf⟩
-    have hsp2 : splitActiveOutCh cid vr2.run.outChannels =
-        some (pre.map (scaleOutCh lam), scaleOutCh lam ch, suf.map (scaleOutCh lam)) := by
-      rw [hsp_eq, hsp1]; rfl
-    rw [(hsome adp1 vr1 pre ch suf hsp1).1, (hsome adp1 vr1 pre ch suf hsp1).2,
-        (hsome adp2 vr2 _ _ _ hsp2).1, (hsome adp2 vr2 _ _ _ hsp2).2]
-    have hbody :
-        vrSettleOutChWorldRun adp2 vr2 (pre.map (scaleOutCh lam)) (scaleOutCh lam ch) (suf.map (scaleOutCh lam)) dTau fc wz crd =
+    vrSettleOutChAt adp2 (scaleVerifiedRun cg lam hlam vr) cid dTau fc wz crd =
+    scaleVerifiedRun cg lam hlam (vrSettleOutChAt adp1 vr cid dTau fc wz crd) := by
+  have hsp_eq : splitActiveOutCh cid (scaleVerifiedRun cg lam hlam vr).run.outChannels =
+      (splitActiveOutCh cid vr.run.outChannels).map
+        (fun p => (p.1.map (scaleOutCh lam), scaleOutCh lam p.2.1, p.2.2.map (scaleOutCh lam))) :=
+    splitActiveOutCh_scale lam cid vr.run.outChannels
+  unfold vrSettleOutChAt
+  split <;> split
+  · rfl
+  · rename_i h2 pre ch suf h1; rw [hsp_eq, h1] at h2; cases h2
+  · rename_i pre ch suf h2 h1; rw [hsp_eq, h1] at h2; cases h2
+  · rename_i pre2 ch2 suf2 h2 pre ch suf h1
+    rw [hsp_eq, h1] at h2
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
+    rcases h2 with ⟨rfl, rfl, rfl⟩
+    suffices hbody :
+        vrSettleOutChWorldRun adp2 (scaleVerifiedRun cg lam hlam vr)
+          (pre.map (scaleOutCh lam)) (scaleOutCh lam ch) (suf.map (scaleOutCh lam)) dTau fc wz crd =
         (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
-          (vrSettleOutChWorldRun adp1 vr1 pre ch suf dTau fc wz crd) := by
-      unfold vrSettleOutChWorldRun
+          (vrSettleOutChWorldRun adp1 vr pre ch suf dTau fc wz crd) by
+      apply VerifiedRun.ext <;> simp only [scaleVerifiedRun_world, scaleVerifiedRun_run] <;> rw [hbody]
+    unfold vrSettleOutChWorldRun
+    dsimp only [scaleVerifiedRun]
+    rw [mkSettleOutPre_scale cg ch lam hlam dTau wz crd]
+    let p := mkSettleOutPre cg ch dTau wz crd
+    apply letIn_map_post (fun x : W × StepReply Locus => (x.1, { x.2 with amount := lam * x.2.amount }))
+      (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
+    · exact vrCallOutStep_scale adp1 adp2 lam hlam hdim vr.world wz vr.run.contextId vr.run.runId
+        ch.channelId ch.measureId ch.conceptId ch.params p.dtActual p.dq p.budget ch.locus vr.run.sourceTag
+    · intro outCall
       dsimp only
-      rw [hw, hr]
-      dsimp only [scaleRunState, scaleOutCh]
-      simp only [coreExitEdges_scale, cleanWeightSum_scale]
-      have heffB : (if wz = true then Bandwidth.finite 0 else clampBandwidth (ch.effB.scale lam)) =
-                   (if wz = true then Bandwidth.finite 0 else clampBandwidth ch.effB).scale lam := by
-        cases wz with
-        | true => simp [bwScale_finite, Rat.mul_zero]
-        | false => exact clampBandwidth_scale hlam ch.effB
-      have hdtAct :
-          outDuration wz (ch.effB.scale lam) (lam * ch.q) (clampNonneg dTau) ch.streamKey ch.fedThisTick ch.activeSpan =
-          outDuration wz ch.effB ch.q (clampNonneg dTau) ch.streamKey ch.fedThisTick ch.activeSpan := by
-        cases ch.effB with
-        | infinite => rfl
-        | finite b =>
-          simp only [outDuration, bwScale_finite, Rat.mul_assoc, rat_mul_gt_zero_iff hlam,
-            rat_mul_lt_mul_iff_left hlam, rat_mul_le_mul_iff_left hlam, rat_mul_div_mul_left hlam]
-      have hdtClose (ps : List PipePiece) (dur : Rat) :
-          (if wz = true then clampNonneg crd
-           else match ch.effB.scale lam with
-             | .infinite => clampNonneg dTau
-             | .finite _ => lastEndRem ps (clampNonneg (clampNonneg dTau - dur))) =
-          (if wz = true then clampNonneg crd
-           else match ch.effB with
-             | .infinite => clampNonneg dTau
-             | .finite _ => lastEndRem ps (clampNonneg (clampNonneg dTau - dur))) := by
-        cases wz <;> cases ch.effB <;> rfl
-      have hflowCont :
-          (ch.streamKey.isSome || match ch.effB.scale lam with | .finite b => decide (b > 0) | .infinite => false) =
-          (ch.streamKey.isSome || match ch.effB with | .finite b => decide (b > 0) | .infinite => false) := by
-        cases ch.effB with
-        | infinite => rfl
-        | finite b =>
-          simp only [bwScale_finite]
-          by_cases h : b > 0
-          · simp [h, (rat_mul_pos_iff hlam).mpr h]
-          · have h' : ¬ (lam * b > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-            simp [h, h']
-      have hstepped : (!wz && decide (ch.effB.scale lam ≠ .infinite)) = (!wz && decide (ch.effB ≠ .infinite)) := by
-        cases ch.effB <;> simp [bwScale_inf, bwScale_finite]
-      have hhasUp : (!(vr1.run.pendingTokens.map (scaleToken lam)).isEmpty ||
-                     hasReadyLifNode (scaleCoreGraph lam cg) (scaleRunState lam vr1.run)) =
-                    (!vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run) := by
-        rw [hasReadyLifNode_scale lam hlam cg vr1.run]
-        cases vr1.run.pendingTokens <;> rfl
-      have hne_fin : ∀ (effB0 : Bandwidth Rat) (dtA : Rat),
-          (match effB0.scale lam with | .finite b => decide (b > 0 && dtA > 0) | .infinite => false) =
-          (match effB0 with | .finite b => decide (b > 0 && dtA > 0) | .infinite => false) := by
-        intro effB0 dtA
-        cases effB0 with
-        | infinite => rfl
-        | finite b =>
-          simp only [bwScale_finite]
-          by_cases h : b > 0
-          · simp [h, (rat_mul_pos_iff hlam).mpr h]
-          · have h' : ¬ (lam * b > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-            simp [h, h']
-      have hbody_core : ∀ (pieces : List PipePiece) (effB1 effB2 : Bandwidth Rat)
-          (svc1 svc2 dtA1 dtA2 dtC1 dtC2 : Rat)
-          (fCont1 fCont2 isFin1 isFin2 step1 step2 : Bool),
-          effB2 = effB1.scale lam → svc2 = svc1 → dtA2 = dtA1 → dtC2 = dtC1 →
-          fCont2 = fCont1 → isFin2 = isFin1 → step2 = step1 →
-          let W_flow := fclamp (cleanWeightSum (coreExitEdges cg ch.nodeId .flow)) 0 1
-          let dq1 := sliceQty ch.q svc1 effB1
-          let dq2 := sliceQty (lam * ch.q) svc2 effB2
-          let bud1 := (1 - W_flow) * dq1
-          let bud2 := (1 - W_flow) * dq2
-          (letIn (vrCallOutStep adp2 vr1.world wz vr1.run.contextId vr1.run.runId ch.channelId ch.measureId ch.conceptId ch.params dtA2 dq2 bud2 ch.locus vr1.run.sourceTag) fun outCall =>
-            let loc1 := outCall.2.newLocus.getD ch.locus
-            let consumed := fclamp outCall.2.amount 0 bud2
-            let normMatches := normalizeMatches outCall.2.matchList
-            let gains := normMatches.map (·.gain)
-            let q_after := lam * ch.q - dq2
-            let hasUp := !(vr1.run.pendingTokens.map (scaleToken lam)).isEmpty || hasReadyLifNode (scaleCoreGraph lam cg) (scaleRunState lam vr1.run)
-            let closing := outCall.2.shouldClose || ((!wz) && decide (q_after = 0) && (fc || ch.streamKey.isNone || (!ch.fedThisTick && decide (clampNonneg dTau > 0) && !hasUp)))
-            let out := channelStep (lam * ch.q) svc2 W_flow consumed gains effB2 closing
-            let exitRemDt := if closing then dtC2 else dtA2
-            let exitZeroHops := if isFin2 then 0 else ch.zeroHops + 1
-            let outRef := if isFin2 then dq2 else fmax (lam * ch.refScale) (lam * ch.q)
-            let matchPairs := normMatches.zip out.mu_matches
-            let hasPosMatch : Bool := matchPairs.any (fun p => decide (p.2 > 0))
-            let visits := if !isFin2 && decide (consumed = 0) then
-                (.matchVisit ch.nodeId ch.openLocus :: .matchVisit ch.nodeId ch.locus :: .matchVisit ch.nodeId loc1 :: ch.zeroRejected).eraseDups
-              else []
-            let exitZeroRej : List (ZeroVisit nCV Locus) :=
-              if isFin2 then []
-              else if decide (consumed = 0) then
-                if hasPosMatch then visits else (.node ch.nodeId :: ch.zeroRejected).eraseDups
-              else []
-            letIn (routeSupported pieces adp2 outCall.1 ch.measureId loc1 fCont2 ch.flowStreamKey (clampNonneg dTau) (allocateFlow ((coreExitEdges cg ch.nodeId .flow).map (scaleCoreEdge lam)) dq2) (vr1.run.intBufs.map (scaleIntBuf lam)) (vr1.run.pendingTokens.map (scaleToken lam)) exitZeroHops outRef exitZeroRej (some (continuousSpan fCont2 dtA2)) exitZeroRej.isEmpty) fun rt1 =>
-            let mCont := (!closing) || (decide (q_after = 0) && ch.streamKey.isSome)
-            let spillDt := if mCont then dtA2 else exitRemDt
-            letIn (routeMatchList adp2 rt1.1 ch.channelId ch.measureId mCont ch.flowStreamKey exitRemDt ((coreExitEdges cg ch.nodeId .match_).map (scaleCoreEdge lam)) matchPairs rt1.2.1 rt1.2.2 0 exitZeroHops outRef (if mCont then pieces else []) visits) fun rm2 =>
-            let restAl := allocateEdges ((coreExitEdges cg ch.nodeId .rest).map (scaleCoreEdge lam)) out.mu_rest
-            letIn (routeSupported (if mCont then pieces else []) adp2 rm2.1 ch.measureId loc1 mCont ch.flowStreamKey exitRemDt restAl.1 rm2.2.1 rm2.2.2.1 exitZeroHops outRef exitZeroRej none exitZeroRej.isEmpty) fun rt3 =>
-            letIn ((indexFrom 0 rm2.2.2.2.1).foldl (fun (acc : W × Nat × List (UnhandledChState nM Locus)) ip =>
-              let mpk := if mCont then some (.matchSpill ch.nodeId.val ip.1 ch.flowStreamKey) else none
-              emitUnhandled adp2 acc.1 acc.2.1 acc.2.2 ch.measureId spillDt ip.2.2 ip.2.1 mpk vr1.run.sourceTag vr1.run.contextId vr1.run.runId) (rt3.1, vr1.run.nextChannelId, vr1.run.unhandledChs.map (scaleUnhandledCh lam))) fun eu2 =>
-            let rpk := if mCont then some (.restSpill ch.nodeId.val ch.flowStreamKey) else none
-            letIn (emitUnhandled adp2 eu2.1 eu2.2.1 eu2.2.2 ch.measureId spillDt restAl.2 loc1 rpk vr1.run.sourceTag vr1.run.contextId vr1.run.runId) fun eu3 =>
-            let wFin := if closing then adp2.closeChannel eu3.1 { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .out, measureId := ch.measureId, conceptId := ch.conceptId, reason := if outCall.2.shouldClose then .byWorld else .depleted, params := ch.params, locus := loc1, sourceTag := vr1.run.sourceTag } else eu3.1
-            let ch' : OutChState nM nC nCV Locus := { ch with effB := ch.effB.scale lam, q := out.q_next, arrivals := [], refScale := lam * ch.refScale, locus := loc1, steppedThisTick := ch.steppedThisTick || step2, closed := closing, woken := false, zeroRejected := if closing || decide (out.q_next = 0) then [] else ch.zeroRejected }
-            (wFin, { vr1.run with nextChannelId := eu3.2.1, unhandledChs := eu3.2.2, nodeAcc := fun v => lam * vr1.run.nodeAcc v, nodeCleanAcc := fun v => lam * vr1.run.nodeCleanAcc v, intBufs := rt3.2.1, inChannels := vr1.run.inChannels.map (scaleInCh lam), outChannels := pre.map (scaleOutCh lam) ++ (ch' :: suf.map (scaleOutCh lam)), pendingTokens := rt3.2.2, ledger := ledgerWorldSettle (fun m => scaleLedger lam (vr1.run.ledger m)) ch.measureId consumed (rm2.2.2.2.2 + restAl.2) })) =
+      rw [mkSettleOutPost_scale cg vr.run ch p lam hlam fc wz outCall.2]
+      let q := mkSettleOutPost cg vr.run ch p fc wz outCall.2
+      dsimp only [scaleSettleOutPre, scaleSettleOutPost, scaleRunState, scaleOutCh]
+      apply letIn_map_post (fun x : W × List (IntBuf nM nCV Locus) × List (Token nM nCV Locus) =>
+          (x.1, x.2.1.map (scaleIntBuf lam), x.2.2.map (scaleToken lam)))
+        (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
+      · exact routeSupported_scale p.pieces adp1 adp2 lam hlam hdim.1 _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      · intro rt1; dsimp only
+        apply letIn_map_post (fun x : W × List (IntBuf nM nCV Locus) × List (Token nM nCV Locus) × List (Locus × Rat) × Rat =>
+            (x.1, x.2.1.map (scaleIntBuf lam), x.2.2.1.map (scaleToken lam),
+             x.2.2.2.1.map (fun z => (z.1, lam * z.2)), lam * x.2.2.2.2))
           (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
-          (letIn (vrCallOutStep adp1 vr1.world wz vr1.run.contextId vr1.run.runId ch.channelId ch.measureId ch.conceptId ch.params dtA1 dq1 bud1 ch.locus vr1.run.sourceTag) fun outCall =>
-            let loc1 := outCall.2.newLocus.getD ch.locus
-            let consumed := fclamp outCall.2.amount 0 bud1
-            let normMatches := normalizeMatches outCall.2.matchList
-            let gains := normMatches.map (·.gain)
-            let q_after := ch.q - dq1
-            let hasUp := !vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run
-            let closing := outCall.2.shouldClose || ((!wz) && decide (q_after = 0) && (fc || ch.streamKey.isNone || (!ch.fedThisTick && decide (clampNonneg dTau > 0) && !hasUp)))
-            let out := channelStep ch.q svc1 W_flow consumed gains effB1 closing
-            let exitRemDt := if closing then dtC1 else dtA1
-            let exitZeroHops := if isFin1 then 0 else ch.zeroHops + 1
-            let outRef := if isFin1 then dq1 else fmax ch.refScale ch.q
-            let matchPairs := normMatches.zip out.mu_matches
-            let hasPosMatch : Bool := matchPairs.any (fun p => decide (p.2 > 0))
-            let visits := if !isFin1 && decide (consumed = 0) then
-                (.matchVisit ch.nodeId ch.openLocus :: .matchVisit ch.nodeId ch.locus :: .matchVisit ch.nodeId loc1 :: ch.zeroRejected).eraseDups
-              else []
-            let exitZeroRej : List (ZeroVisit nCV Locus) :=
-              if isFin1 then []
-              else if decide (consumed = 0) then
-                if hasPosMatch then visits else (.node ch.nodeId :: ch.zeroRejected).eraseDups
-              else []
-            letIn (routeSupported pieces adp1 outCall.1 ch.measureId loc1 fCont1 ch.flowStreamKey (clampNonneg dTau) (allocateFlow (coreExitEdges cg ch.nodeId .flow) dq1) vr1.run.intBufs vr1.run.pendingTokens exitZeroHops outRef exitZeroRej (some (continuousSpan fCont1 dtA1)) exitZeroRej.isEmpty) fun rt1 =>
-            let mCont := (!closing) || (decide (q_after = 0) && ch.streamKey.isSome)
-            let spillDt := if mCont then dtA1 else exitRemDt
-            letIn (routeMatchList adp1 rt1.1 ch.channelId ch.measureId mCont ch.flowStreamKey exitRemDt (coreExitEdges cg ch.nodeId .match_) matchPairs rt1.2.1 rt1.2.2 0 exitZeroHops outRef (if mCont then pieces else []) visits) fun rm2 =>
-            let restAl := allocateEdges (coreExitEdges cg ch.nodeId .rest) out.mu_rest
-            letIn (routeSupported (if mCont then pieces else []) adp1 rm2.1 ch.measureId loc1 mCont ch.flowStreamKey exitRemDt restAl.1 rm2.2.1 rm2.2.2.1 exitZeroHops outRef exitZeroRej none exitZeroRej.isEmpty) fun rt3 =>
-            letIn ((indexFrom 0 rm2.2.2.2.1).foldl (fun (acc : W × Nat × List (UnhandledChState nM Locus)) ip =>
-              let mpk := if mCont then some (.matchSpill ch.nodeId.val ip.1 ch.flowStreamKey) else none
-              emitUnhandled adp1 acc.1 acc.2.1 acc.2.2 ch.measureId spillDt ip.2.2 ip.2.1 mpk vr1.run.sourceTag vr1.run.contextId vr1.run.runId) (rt3.1, vr1.run.nextChannelId, vr1.run.unhandledChs)) fun eu2 =>
-            let rpk := if mCont then some (.restSpill ch.nodeId.val ch.flowStreamKey) else none
-            letIn (emitUnhandled adp1 eu2.1 eu2.2.1 eu2.2.2 ch.measureId spillDt restAl.2 loc1 rpk vr1.run.sourceTag vr1.run.contextId vr1.run.runId) fun eu3 =>
-            let wFin := if closing then adp1.closeChannel eu3.1 { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .out, measureId := ch.measureId, conceptId := ch.conceptId, reason := if outCall.2.shouldClose then .byWorld else .depleted, params := ch.params, locus := loc1, sourceTag := vr1.run.sourceTag } else eu3.1
-            let ch' : OutChState nM nC nCV Locus := { ch with q := out.q_next, arrivals := [], locus := loc1, steppedThisTick := ch.steppedThisTick || step1, closed := closing, woken := false, zeroRejected := if closing || decide (out.q_next = 0) then [] else ch.zeroRejected }
-            (wFin, { vr1.run with nextChannelId := eu3.2.1, unhandledChs := eu3.2.2, intBufs := rt3.2.1, outChannels := pre ++ (ch' :: suf), pendingTokens := rt3.2.2, ledger := ledgerWorldSettle vr1.run.ledger ch.measureId consumed (rm2.2.2.2.2 + restAl.2) })) := by
-        intro pieces effB1 effB2 svc1 svc2 dtA1 dtA2 dtC1 dtC2 fCont1 fCont2 isFin1 isFin2 step1 step2 hE hSvc hA hC hF hI hS
-        subst effB2 svc2 dtA2 dtC2 fCont2 isFin2 step2
-        dsimp only
-        let W_flow0 := fclamp (cleanWeightSum (coreExitEdges cg ch.nodeId .flow)) 0 1
-        let dq0 := sliceQty ch.q svc1 effB1
-        let bud0 := (1 - W_flow0) * dq0
-        have hslice_eq : sliceQty (lam * ch.q) svc1 (effB1.scale lam) = lam * dq0 := sliceQty_scale hlam effB1
-        have hbud_eq : (1 - fclamp (cleanWeightSum (coreExitEdges cg ch.nodeId .flow)) 0 1) * (lam * dq0) = lam * bud0 := by
-          dsimp only [bud0, W_flow0]; rw [← Rat.mul_assoc, Rat.mul_comm (1 - _) lam, Rat.mul_assoc]
-        apply letIn_map_post (fun p : W × StepReply Locus => (p.1, { p.2 with amount := lam * p.2.amount }))
-          (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
-        · rw [hslice_eq, hbud_eq]
-          exact vrCallOutStep_scale adp1 adp2 lam hlam hdim vr1.world wz vr1.run.contextId vr1.run.runId ch.channelId
-            ch.measureId ch.conceptId ch.params dtA1 dq0 bud0 ch.locus vr1.run.sourceTag
-        · intro outCall
-          dsimp only
-          have hcl_eq : fclamp (lam * outCall.2.amount) 0 ((1 - fclamp (cleanWeightSum (coreExitEdges cg ch.nodeId .flow)) 0 1) * (lam * dq0)) =
-                        lam * fclamp outCall.2.amount 0 bud0 := by
-            rw [hbud_eq, rat_fclamp_zero_mul_left hlam]
-          simp only [hslice_eq, hcl_eq, ← rat_mul_sub, rat_mul_eq_zero_iff hlam, hhasUp]
-          let closing0 := outCall.2.shouldClose ||
-            ((!wz) && decide (ch.q - dq0 = 0) &&
-              (fc || ch.streamKey.isNone || (!ch.fedThisTick && decide (clampNonneg dTau > 0) &&
-                !(!vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run))))
-          have hcs := channelStep_scale (lam := lam) (Q := ch.q) (dt := svc1) (w_flow := W_flow0)
-                        (consumed := fclamp outCall.2.amount 0 bud0)
-                        (gains := (normalizeMatches outCall.2.matchList).map (·.gain))
-                        (B := effB1) (closing := closing0) hlam
-          dsimp only [W_flow0, dq0, bud0, closing0] at hcs ⊢
-          have houtRef : (if isFin1 = true then lam * dq0 else fmax (lam * ch.refScale) (lam * ch.q)) =
-                         lam * (if isFin1 = true then dq0 else fmax ch.refScale ch.q) := by
-            rw [rat_fmax_mul_left hlam]; split <;> rfl
-          have hzip : (normalizeMatches outCall.2.matchList).zip
-                        (channelStep (lam * ch.q) svc1 W_flow0 (lam * fclamp outCall.2.amount 0 bud0)
-                          ((normalizeMatches outCall.2.matchList).map (·.gain)) (effB1.scale lam) closing0).mu_matches =
-                      ((normalizeMatches outCall.2.matchList).zip
-                        (channelStep ch.q svc1 W_flow0 (fclamp outCall.2.amount 0 bud0)
-                          ((normalizeMatches outCall.2.matchList).map (·.gain)) effB1 closing0).mu_matches).map (fun p => (p.1, lam * p.2)) := by
-            rw [hcs.2.2.2.2.2.1]
-            generalize normalizeMatches outCall.2.matchList = ms
-            generalize (channelStep ch.q svc1 W_flow0 (fclamp outCall.2.amount 0 bud0)
-                          (ms.map (·.gain)) effB1 closing0).mu_matches = mus
-            induction ms generalizing mus with
-            | nil => rfl
-            | cons m ms' ih => cases mus with | nil => rfl | cons u us => simp [ih]
-          have hposMatch :
-              (((normalizeMatches outCall.2.matchList).zip
-                (channelStep ch.q svc1 W_flow0 (fclamp outCall.2.amount 0 bud0)
-                  ((normalizeMatches outCall.2.matchList).map (·.gain)) effB1 closing0).mu_matches).map (fun p => (p.1, lam * p.2))).any (fun p => decide (p.2 > 0)) =
-              ((normalizeMatches outCall.2.matchList).zip
-                (channelStep ch.q svc1 W_flow0 (fclamp outCall.2.amount 0 bud0)
-                  ((normalizeMatches outCall.2.matchList).map (·.gain)) effB1 closing0).mu_matches).any (fun p => decide (p.2 > 0)) := by
-            generalize (normalizeMatches outCall.2.matchList).zip
-                (channelStep ch.q svc1 W_flow0 (fclamp outCall.2.amount 0 bud0)
-                  ((normalizeMatches outCall.2.matchList).map (·.gain)) effB1 closing0).mu_matches = ps
-            induction ps with
-            | nil => rfl
-            | cons p ps ih =>
-              simp only [List.map_cons, List.any_cons, decide_eq_decide.mpr (rat_mul_pos_iff hlam), ih]
-          rw [houtRef, hzip, hposMatch]
-          apply letIn_map_post (fun p : W × List (IntBuf nM nCV Locus) × List (Token nM nCV Locus) =>
-            (p.1, p.2.1.map (scaleIntBuf lam), p.2.2.map (scaleToken lam)))
+        · exact routeMatchList_scale _ adp1 adp2 lam hlam hdim.1 _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        · intro rm2; dsimp only
+          apply letIn_map_post (fun x : W × List (IntBuf nM nCV Locus) × List (Token nM nCV Locus) =>
+              (x.1, x.2.1.map (scaleIntBuf lam), x.2.2.map (scaleToken lam)))
             (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
-          · rw [allocateFlow_scale]
-            exact routeSupported_scale pieces adp1 adp2 lam hlam hdim.1 _ _ _ _ _ _ _ _ _ _ _ _ _ _
-          · intro rt1
-            dsimp only
-            apply letIn_map_post (fun p : W × List (IntBuf nM nCV Locus) × List (Token nM nCV Locus) × List (Locus × Rat) × Rat =>
-              (p.1, p.2.1.map (scaleIntBuf lam), p.2.2.1.map (scaleToken lam),
-               p.2.2.2.1.map (fun q => (q.1, lam * q.2)), lam * p.2.2.2.2))
+          · exact routeSupported_scale _ adp1 adp2 lam hlam hdim.1 _ _ _ _ _ _ _ _ _ _ _ _ _ _
+          · intro rt3; dsimp only
+            apply letIn_map_post (fun x : W × Nat × List (UnhandledChState nM Locus) =>
+                (x.1, x.2.1, x.2.2.map (scaleUnhandledCh lam)))
               (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
-            · exact routeMatchList_scale _ adp1 adp2 lam hlam hdim.1 _ _ _ _ _ _ _ _ _ _ _ _ _ _
-            · intro rm2
-              dsimp only
-              apply letIn_map_post (fun p : W × List (IntBuf nM nCV Locus) × List (Token nM nCV Locus) =>
-                (p.1, p.2.1.map (scaleIntBuf lam), p.2.2.map (scaleToken lam)))
+            · have hfold_eu : ∀ (idx0 : Nat) (xs : List (Locus × Rat)) (wA : W) (nidA : Nat)
+                  (uchsA : List (UnhandledChState nM Locus)),
+                  (indexFrom idx0 (xs.map (fun z => (z.1, lam * z.2)))).foldl
+                    (fun (acc : W × Nat × List (UnhandledChState nM Locus)) ip =>
+                      let mpk := if q.matchCont then some (.matchSpill ch.nodeId.val ip.1 ch.flowStreamKey) else none
+                      emitUnhandled adp2 acc.1 acc.2.1 acc.2.2 ch.measureId q.spillDt ip.2.2 ip.2.1 mpk vr.run.sourceTag vr.run.contextId vr.run.runId)
+                    (wA, nidA, uchsA.map (scaleUnhandledCh lam)) =
+                  let res := (indexFrom idx0 xs).foldl
+                    (fun (acc : W × Nat × List (UnhandledChState nM Locus)) ip =>
+                      let mpk := if q.matchCont then some (.matchSpill ch.nodeId.val ip.1 ch.flowStreamKey) else none
+                      emitUnhandled adp1 acc.1 acc.2.1 acc.2.2 ch.measureId q.spillDt ip.2.2 ip.2.1 mpk vr.run.sourceTag vr.run.contextId vr.run.runId)
+                    (wA, nidA, uchsA)
+                  (res.1, res.2.1, res.2.2.map (scaleUnhandledCh lam)) := by
+                intro idx0 xs; induction xs generalizing idx0 with
+                | nil => intros; rfl
+                | cons x xs ih =>
+                  intro wA nidA uchsA
+                  simp only [List.map_cons, indexFrom, List.foldl_cons, emitUnhandled_scale adp1 adp2 lam hlam hdim]
+                  exact ih (idx0 + 1) _ _ _
+              exact hfold_eu 0 rm2.2.2.2.1 rt3.1 vr.run.nextChannelId vr.run.unhandledChs
+            · intro eu2; dsimp only
+              apply letIn_map_post (fun x : W × Nat × List (UnhandledChState nM Locus) =>
+                  (x.1, x.2.1, x.2.2.map (scaleUnhandledCh lam)))
                 (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
-              · rw [hcs.2.2.2.2.2.2.1, allocateEdges_scale]
-                exact routeSupported_scale _ adp1 adp2 lam hlam hdim.1 _ _ _ _ _ _ _ _ _ _ _ _ _ _
-              · intro rt3
-                dsimp only
-                apply letIn_map_post (fun p : W × Nat × List (UnhandledChState nM Locus) =>
-                  (p.1, p.2.1, p.2.2.map (scaleUnhandledCh lam)))
-                  (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
-                · have hfold_eu : ∀ (idx0 : Nat) (xs : List (Locus × Rat)) (wA : W) (nidA : Nat)
-                      (uchsA : List (UnhandledChState nM Locus)) (mCont : Bool) (remDt0 : Rat),
-                      (indexFrom idx0 (xs.map (fun p => (p.1, lam * p.2)))).foldl
-                        (fun (acc : W × Nat × List (UnhandledChState nM Locus)) ip =>
-                          let mpk := if mCont then some (.matchSpill ch.nodeId.val ip.1 ch.flowStreamKey) else none
-                          emitUnhandled adp2 acc.1 acc.2.1 acc.2.2 ch.measureId remDt0 ip.2.2 ip.2.1 mpk vr1.run.sourceTag vr1.run.contextId vr1.run.runId)
-                        (wA, nidA, uchsA.map (scaleUnhandledCh lam)) =
-                      let res := (indexFrom idx0 xs).foldl
-                        (fun (acc : W × Nat × List (UnhandledChState nM Locus)) ip =>
-                          let mpk := if mCont then some (.matchSpill ch.nodeId.val ip.1 ch.flowStreamKey) else none
-                          emitUnhandled adp1 acc.1 acc.2.1 acc.2.2 ch.measureId remDt0 ip.2.2 ip.2.1 mpk vr1.run.sourceTag vr1.run.contextId vr1.run.runId)
-                        (wA, nidA, uchsA)
-                      (res.1, res.2.1, res.2.2.map (scaleUnhandledCh lam)) := by
-                    intro idx0 xs; induction xs generalizing idx0 with
-                    | nil => intros; rfl
-                    | cons x xs ih =>
-                      intro wA nidA uchsA mCont remDt0
-                      simp only [List.map_cons, indexFrom, List.foldl_cons]
-                      rw [emitUnhandled_scale adp1 adp2 lam hlam hdim]
-                      exact ih (idx0 + 1) _ _ _ mCont remDt0
-                  exact hfold_eu 0 rm2.2.2.2.1 rt3.1 vr1.run.nextChannelId vr1.run.unhandledChs _ _
-                · intro eu2
-                  dsimp only
-                  apply letIn_map_post (fun p : W × Nat × List (UnhandledChState nM Locus) =>
-                    (p.1, p.2.1, p.2.2.map (scaleUnhandledCh lam)))
-                    (fun res : W × RunState nM nC nCV Locus => (res.1, scaleRunState lam res.2))
-                  · rw [hcs.2.2.2.2.2.2.1, allocateEdges_scale]
-                    exact emitUnhandled_scale adp1 adp2 lam hlam hdim _ _ _ _ _ _ _ _ _ _ _
-                  · intro eu3
-                    dsimp only
-                    rw [hdim.2.2.2.1, hcs.2.2.2.2.2.2.1, hcs.2.2.2.2.2.2.2, allocateEdges_scale,
-                        ← Rat.mul_add, ledgerWorldSettle_scale]
-                    simp only [scaleRunState, List.map_append, List.map_cons, List.map_nil, scaleOutCh, rat_mul_eq_zero_iff hlam]
-      let effB1_v := if wz = true then Bandwidth.finite 0 else clampBandwidth ch.effB
-      let effB2_v := if wz = true then Bandwidth.finite 0 else clampBandwidth (ch.effB.scale lam)
-      let ps := outSupport ch (clampNonneg dTau) effB1_v
-      have hps : outSupport (scaleOutCh lam ch) (clampNonneg dTau) effB2_v = ps := by
-        dsimp only [effB2_v, ps, effB1_v]
-        rw [heffB, outSupport_scale hlam]
-      let dtA1_v := activeDuration ps (outDuration wz ch.effB ch.q (clampNonneg dTau) ch.streamKey ch.fedThisTick ch.activeSpan)
-      let dtA2_v := activeDuration ps (outDuration wz (ch.effB.scale lam) (lam * ch.q) (clampNonneg dTau) ch.streamKey ch.fedThisTick ch.activeSpan)
-      let svc1 := serviceDuration ps effB1_v ch.q dtA1_v
-      let svc2 := serviceDuration ps effB2_v (lam * ch.q) dtA2_v
-      have hAct : dtA2_v = dtA1_v := congrArg (activeDuration ps) hdtAct
-      have hSvc : svc2 = svc1 := by
-        dsimp only [svc2, svc1, effB2_v, effB1_v]
-        rw [hAct, heffB, serviceDuration_scale hlam]
-      let dtC1_v := if wz = true then clampNonneg crd else match ch.effB with | .infinite => clampNonneg dTau | .finite _ => lastEndRem ps (clampNonneg (clampNonneg dTau - dtA1_v))
-      let dtC2_v := if wz = true then clampNonneg crd else match ch.effB.scale lam with | .infinite => clampNonneg dTau | .finite _ => lastEndRem ps (clampNonneg (clampNonneg dTau - dtA2_v))
-      let fCont1_v := ch.streamKey.isSome || match ch.effB with | .finite b => decide (b > 0) | .infinite => false
-      let fCont2_v := ch.streamKey.isSome || match ch.effB.scale lam with | .finite b => decide (b > 0) | .infinite => false
-      let isFin1_v := match effB1_v with | .finite b => decide (b > 0 && dtA1_v > 0) | .infinite => false
-      let isFin2_v := match effB2_v with | .finite b => decide (b > 0 && dtA2_v > 0) | .infinite => false
-      let step1_v := !wz && decide (ch.effB ≠ .infinite)
-      let step2_v := !wz && decide (ch.effB.scale lam ≠ .infinite)
-      have hne_fin_step : isFin2_v = isFin1_v := by
-        simp only [isFin2_v, isFin1_v, effB2_v, effB1_v, dtA2_v, dtA1_v, heffB, hdtAct]
-        exact hne_fin _ _
-      dsimp only [scaleOutCh, effB2_v] at hps
-      simp only [hps]
-      exact hbody_core ps effB1_v effB2_v svc1 svc2 dtA1_v dtA2_v dtC1_v dtC2_v fCont1_v fCont2_v
-        isFin1_v isFin2_v step1_v step2_v heffB hSvc hAct
-        (by dsimp only [dtC2_v, dtC1_v]; rw [hAct]; exact hdtClose ps _) hflowCont hne_fin_step hstepped
-    exact ⟨by rw [hbody], by rw [hbody]⟩
+              · exact emitUnhandled_scale adp1 adp2 lam hlam hdim _ _ _ _ _ _ _ _ _ _ _
+              · intro eu3; dsimp only
+                rw [hdim.2.2.2.1, ← Rat.mul_add, ledgerWorldSettle_scale]
+                simp only [scaleRunState, List.map_append, List.map_cons, scaleOutCh]
+                rfl
 
 private theorem vrInflow_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (lam : Rat)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
+    (lam : Rat) (hlam : (0 : Rat) < lam) (vr : VerifiedRun cg W Locus)
     (tn : Fin nCV) (m0 : Fin nM) (s : Rat) (loc : Locus) (ic : Bool) (sk : StreamKey) (dt : Rat)
     (hs : (0 : Rat) ≤ s) (hs' : (0 : Rat) ≤ lam * s) :
-    (vrInflow vr2 tn m0 (lam * s) loc ic sk dt hs').world = (vrInflow vr1 tn m0 s loc ic sk dt hs).world ∧
-    (vrInflow vr2 tn m0 (lam * s) loc ic sk dt hs').run =
-      scaleRunState lam (vrInflow vr1 tn m0 s loc ic sk dt hs).run := by
-  unfold vrInflow; dsimp only; rw [hw, hr]
-  refine ⟨rfl, ?_⟩
-  simp only [scaleRunState, List.map_cons, scaleToken, ledgerInflow_scale]
-  rfl
+    vrInflow (scaleVerifiedRun cg lam hlam vr) tn m0 (lam * s) loc ic sk dt hs' =
+    scaleVerifiedRun cg lam hlam (vrInflow vr tn m0 s loc ic sk dt hs) := by
+  apply VerifiedRun.ext
+  · rfl
+  · simp only [vrInflow, scaleVerifiedRun_run, scaleRunState, List.map_cons, scaleToken, ledgerInflow_scale]; rfl
 
 private theorem vrConvertHeadHop_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus)
     (e : ConvEdge nM Rat) (dTau : Rat)
-    (htok1 : ∃ t ts, vr1.run.pendingTokens = t :: ts ∧ t.measureId = e.u)
-    (htok2 : ∃ t ts, vr2.run.pendingTokens = t :: ts ∧ t.measureId = e.u) :
-    (vrConvertHeadHop adp2 vr2 e dTau htok2).world = (vrConvertHeadHop adp1 vr1 e dTau htok1).world ∧
-    (vrConvertHeadHop adp2 vr2 e dTau htok2).run =
-      scaleRunState lam (vrConvertHeadHop adp1 vr1 e dTau htok1).run := by
-  have hproj : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus)
-      (htok : ∃ t ts, vr0.run.pendingTokens = t :: ts ∧ t.measureId = e.u)
-      (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) (heq : vr0.run.pendingTokens = t :: ts),
-      let r := clampNonneg e.rate
-      let l := fclamp e.loss 0 1
-      let pKey := if t.isContinuous then some (.convLoss t.targetNode.val e.u.val e.v.val t.streamKey) else none
-      let eu := emitUnhandled adp0 vr0.world vr0.run.nextChannelId vr0.run.unhandledChs e.u (t.terminalDt dTau) (l * t.amount) t.locus pKey vr0.run.sourceTag vr0.run.contextId vr0.run.runId
-      let t' : Token nM nCV Locus := { t with measureId := e.v, amount := r * t.amount, refScale := r * t.refScale, lociWeights := t.lociWeights.map (fun p => (p.1, r * p.2)) }
-      (vrConvertHeadHop adp0 vr0 e dTau htok).world = eu.1 ∧
-      (vrConvertHeadHop adp0 vr0 e dTau htok).run =
-        { vr0.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2, pendingTokens := t' :: ts
-                     , ledger := ledgerConvertHop vr0.run.ledger e.u e.v r l t.amount } := by
-    intro cg0 adp0 vr0 htok t ts heq
-    rcases vr0 with ⟨w0, r0, inv0⟩
-    cases r0; dsimp only at heq htok ⊢; subst heq
-    exact ⟨rfl, rfl⟩
+    (htok1 : ∃ t ts, vr.run.pendingTokens = t :: ts ∧ t.measureId = e.u)
+    (htok2 : ∃ t ts, (scaleVerifiedRun cg lam hlam vr).run.pendingTokens = t :: ts ∧ t.measureId = e.u) :
+    vrConvertHeadHop adp2 (scaleVerifiedRun cg lam hlam vr) e dTau htok2 =
+    scaleVerifiedRun cg lam hlam (vrConvertHeadHop adp1 vr e dTau htok1) := by
   rcases htok1 with ⟨t, ts, h1, hmu⟩
-  have h2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam) := by
-    rw [hr]; simp [scaleRunState, h1]
-  have hp1 := hproj adp1 vr1 ⟨t, ts, h1, hmu⟩ t ts h1
-  have hp2 := hproj adp2 vr2 htok2 (scaleToken lam t) (ts.map (scaleToken lam)) h2
-  rw [hp1.1, hp1.2, hp2.1, hp2.2]
-  dsimp only
-  rw [hw, hr]
-  dsimp only [scaleRunState, scaleToken]
-  have hloss : fclamp e.loss 0 1 * (lam * t.amount) = lam * (fclamp e.loss 0 1 * t.amount) := by
-    rw [← Rat.mul_assoc, Rat.mul_comm (fclamp e.loss 0 1) lam, Rat.mul_assoc]
-  rw [hloss, emitUnhandled_scale adp1 adp2 lam hlam hdim]
-  refine ⟨rfl, ?_⟩
-  have hrate_a : clampNonneg e.rate * (lam * t.amount) = lam * (clampNonneg e.rate * t.amount) := by
-    rw [← Rat.mul_assoc, Rat.mul_comm (clampNonneg e.rate) lam, Rat.mul_assoc]
-  have hrate_r : clampNonneg e.rate * (lam * t.refScale) = lam * (clampNonneg e.rate * t.refScale) := by
-    rw [← Rat.mul_assoc, Rat.mul_comm (clampNonneg e.rate) lam, Rat.mul_assoc]
-  have hlw : (t.lociWeights.map (fun p => (p.1, lam * p.2))).map (fun p => (p.1, clampNonneg e.rate * p.2)) =
-             (t.lociWeights.map (fun p => (p.1, clampNonneg e.rate * p.2))).map (fun p => (p.1, lam * p.2)) := by
-    rw [List.map_map, List.map_map]; apply List.map_congr_left; intro p _
-    dsimp only [Function.comp]; rw [← Rat.mul_assoc, Rat.mul_comm (clampNonneg e.rate) lam, Rat.mul_assoc]
-  simp only [List.map_cons, scaleToken, hrate_a, hrate_r, hlw, ledgerConvertHop_scale]
-  rfl
+  rcases vr with ⟨w0, r0, inv0⟩; cases r0; dsimp only at h1 htok2 ⊢; subst h1
+  unfold vrConvertHeadHop
+  dsimp only [scaleVerifiedRun, scaleRunState, List.map]
+  apply VerifiedRun.ext
+  · simp only [scaleToken, Token.terminalDt, Token.effSpan, rat_mul_comm_left, emitUnhandled_scale adp1 adp2 lam hlam hdim]; rfl
+  · simp only [scaleToken, Token.terminalDt, Token.effSpan, rat_mul_comm_left,
+               emitUnhandled_scale adp1 adp2 lam hlam hdim, ledgerConvertHop_scale]
+    congr 1; congr 1; congr 1
+    rw [List.map_map, List.map_map]
+    apply List.map_congr_left; intro p _; simp only [Function.comp, rat_mul_comm_left]
 
 private theorem vrConvertHeadAlong_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (route : List (ConvEdge nM Rat)) (dTau : Rat) :
-    ∀ (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
-      vr2.world = vr1.world → vr2.run = scaleRunState lam vr1.run →
-      (vrConvertHeadAlong adp2 vr2 route dTau).world = (vrConvertHeadAlong adp1 vr1 route dTau).world ∧
-      (vrConvertHeadAlong adp2 vr2 route dTau).run =
-        scaleRunState lam (vrConvertHeadAlong adp1 vr1 route dTau).run := by
-  induction route with
-  | nil => intro vr1 vr2 hw hr; exact ⟨hw, hr⟩
+    (hdim : AdapterScalePair adp1 adp2 lam) (route : List (ConvEdge nM Rat)) (dTau : Rat)
+    (vr : VerifiedRun cg W Locus) :
+    vrConvertHeadAlong adp2 (scaleVerifiedRun cg lam hlam vr) route dTau =
+    scaleVerifiedRun cg lam hlam (vrConvertHeadAlong adp1 vr route dTau) := by
+  induction route generalizing vr with
+  | nil => rfl
   | cons e es ih =>
-    intro vr1 vr2 hw hr
-    have hnil : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus),
-        vr0.run.pendingTokens = [] → vrConvertHeadAlong adp0 vr0 (e :: es) dTau = vr0 := by
-      intro cg0 adp0 vr0 h0; unfold vrConvertHeadAlong; split
-      · rfl
-      · rename_i t ts hc; rw [h0] at hc; cases hc
-    have hcons : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus)
-        (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) (h0 : vr0.run.pendingTokens = t :: ts),
-        vrConvertHeadAlong adp0 vr0 (e :: es) dTau =
-          if hm : t.measureId = e.u then
-            vrConvertHeadAlong adp0 (vrConvertHeadHop adp0 vr0 e dTau ⟨t, ts, h0, hm⟩) es dTau
-          else vr0 := by
-      intro cg0 adp0 vr0 t ts h0
-      rcases vr0 with ⟨w0, r0, inv0⟩
-      cases r0; dsimp only at h0 ⊢; subst h0
-      rfl
-    cases h1 : vr1.run.pendingTokens with
-    | nil =>
-      have h2 : vr2.run.pendingTokens = [] := by rw [hr]; simp [scaleRunState, h1]
-      rw [hnil adp1 vr1 h1, hnil adp2 vr2 h2]; exact ⟨hw, hr⟩
+    rcases vr with ⟨w0, r0, inv0⟩; cases r0
+    rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc pt led
+    cases pt with
+    | nil => unfold vrConvertHeadAlong; dsimp only [scaleVerifiedRun, scaleRunState, List.map]
     | cons t ts =>
-      have h2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam) := by
-        rw [hr]; simp [scaleRunState, h1]
-      rw [hcons adp1 vr1 t ts h1, hcons adp2 vr2 (scaleToken lam t) (ts.map (scaleToken lam)) h2]
+      let vr0 : VerifiedRun cg W Locus :=
+        ⟨w0, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv0⟩
+      change (if hmu : t.measureId = e.u then
+                vrConvertHeadAlong adp2 (vrConvertHeadHop adp2 (scaleVerifiedRun cg lam hlam vr0) e dTau
+                  ⟨scaleToken lam t, ts.map (scaleToken lam), rfl, hmu⟩) es dTau
+              else scaleVerifiedRun cg lam hlam vr0) =
+             scaleVerifiedRun cg lam hlam (if hmu : t.measureId = e.u then
+                vrConvertHeadAlong adp1 (vrConvertHeadHop adp1 vr0 e dTau ⟨t, ts, rfl, hmu⟩) es dTau
+              else vr0)
       by_cases hm : t.measureId = e.u
-      · have hm2 : (scaleToken lam t).measureId = e.u := hm
-        simp only [hm, hm2, ↓reduceDIte]
-        have hhop := vrConvertHeadHop_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr e dTau ⟨t, ts, h1, hm⟩ ⟨_, _, h2, hm2⟩
-        exact ih _ _ hhop.1 hhop.2
-      · have hm2 : ¬ ((scaleToken lam t).measureId = e.u) := hm
-        simp only [hm, hm2, ↓reduceDIte]; exact ⟨hw, hr⟩
+      · rw [dite_eq_left hm, dite_eq_left hm, vrConvertHeadHop_scale adp1 adp2 lam hlam hdim]; exact ih _
+      · rw [dite_eq_right hm, dite_eq_right hm]
 
 private theorem vrLeakNode_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus)
     (v : Fin nCV) (delta dTau : Rat) (isCont : Bool) :
-    (vrLeakNode adp2 vr2 v (lam * delta) dTau isCont).world = (vrLeakNode adp1 vr1 v delta dTau isCont).world ∧
-    (vrLeakNode adp2 vr2 v (lam * delta) dTau isCont).run =
-      scaleRunState lam (vrLeakNode adp1 vr1 v delta dTau isCont).run := by
-  have hle_eq : (fclamp (lam * delta) 0 (vr2.run.nodeAcc v) ≤ 0) ↔ (fclamp delta 0 (vr1.run.nodeAcc v) ≤ 0) := by
-    have hacc2 : vr2.run.nodeAcc v = lam * vr1.run.nodeAcc v := by rw [hr]; rfl
-    rw [hacc2, rat_fclamp_zero_mul_left hlam, rat_mul_le_zero_iff hlam]
-  have hle_proj : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus) (d0 : Rat),
-      fclamp d0 0 (vr0.run.nodeAcc v) ≤ 0 → vrLeakNode adp0 vr0 v d0 dTau isCont = vr0 := by
-    intro cg0 adp0 vr0 d0 h; unfold vrLeakNode; simp [h]
-  have hgt_proj : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus) (d0 : Rat),
-      ¬ (fclamp d0 0 (vr0.run.nodeAcc v) ≤ 0) →
-      let leak := fclamp d0 0 (vr0.run.nodeAcc v)
-      let m := (cg0.nodes v).measure
-      let loc := (vr0.run.nodeLocus v).getD vr0.run.initLocus
-      let pKey := if isCont then some (.nodeLeak v.val) else none
-      let eu := emitUnhandled adp0 vr0.world vr0.run.nextChannelId vr0.run.unhandledChs m dTau leak loc pKey vr0.run.sourceTag vr0.run.contextId vr0.run.runId
-      (vrLeakNode adp0 vr0 v d0 dTau isCont).world = eu.1 ∧
-      (vrLeakNode adp0 vr0 v d0 dTau isCont).run =
-        { vr0.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2
-                     , nodeAcc := fun u => if u = v then vr0.run.nodeAcc u + (-leak) else vr0.run.nodeAcc u
-                     , nodeCleanAcc := fun u => if u = v then
-                         fmin (vr0.run.nodeCleanAcc u) (vr0.run.nodeAcc u - leak) else vr0.run.nodeCleanAcc u
-                     , nodeZeroRejected := fun u => if u = v ∧ vr0.run.nodeAcc u - leak = 0 then []
-                         else vr0.run.nodeZeroRejected u
-                     , ledger := ledgerUnhandled vr0.run.ledger m leak } := by
-    intro cg0 adp0 vr0 d0 h; unfold vrLeakNode; dsimp only; rw [ite_eq_right h]; exact ⟨rfl, rfl⟩
-  by_cases hle : fclamp delta 0 (vr1.run.nodeAcc v) ≤ 0
-  · rw [hle_proj adp1 vr1 delta hle, hle_proj adp2 vr2 (lam * delta) (hle_eq.mpr hle)]
-    exact ⟨hw, hr⟩
-  · have hle2 : ¬ (fclamp (lam * delta) 0 (vr2.run.nodeAcc v) ≤ 0) := fun hh => hle (hle_eq.mp hh)
-    have hp1 := hgt_proj adp1 vr1 delta hle
-    have hp2 := hgt_proj adp2 vr2 (lam * delta) hle2
-    rw [hp1.1, hp1.2, hp2.1, hp2.2]
-    dsimp only
-    rw [hw, hr]
-    dsimp only [scaleRunState, scaleCoreGraph]
-    simp only [scaleCoreNode_measure, rat_fclamp_zero_mul_left hlam, emitUnhandled_scale adp1 adp2 lam hlam hdim]
-    refine ⟨trivial, ?_⟩
-    simp only [ledgerUnhandled_scale, ← rat_mul_sub, rat_mul_eq_zero_iff hlam, rat_fmin_mul_left hlam]
-    congr 1 <;> funext u <;> split <;> simp only [Rat.mul_add, Rat.mul_neg] <;> rfl
+    vrLeakNode adp2 (scaleVerifiedRun cg lam hlam vr) v (lam * delta) dTau isCont =
+    scaleVerifiedRun cg lam hlam (vrLeakNode adp1 vr v delta dTau isCont) := by
+  unfold vrLeakNode
+  by_cases hle : fclamp delta 0 (vr.run.nodeAcc v) ≤ 0
+  · have hle2 : fclamp (lam * delta) 0 ((scaleVerifiedRun cg lam hlam vr).run.nodeAcc v) ≤ 0 := by
+      change fclamp (lam * delta) 0 (lam * vr.run.nodeAcc v) ≤ 0
+      rw [rat_fclamp_zero_mul_left hlam, rat_mul_le_zero_iff hlam]; exact hle
+    rw [ite_eq_left hle, ite_eq_left hle2]
+  · have hle2 : ¬ (fclamp (lam * delta) 0 ((scaleVerifiedRun cg lam hlam vr).run.nodeAcc v) ≤ 0) := by
+      change ¬ (fclamp (lam * delta) 0 (lam * vr.run.nodeAcc v) ≤ 0)
+      rw [rat_fclamp_zero_mul_left hlam, rat_mul_le_zero_iff hlam]; exact hle
+    rw [ite_eq_right hle, ite_eq_right hle2]
+    apply VerifiedRun.ext
+    · dsimp only [scaleVerifiedRun, scaleRunState, scaleCoreGraph]
+      rw [scaleCoreNode_measure, rat_fclamp_zero_mul_left hlam, emitUnhandled_scale adp1 adp2 lam hlam hdim]
+    · dsimp only [scaleVerifiedRun, scaleRunState, scaleCoreGraph]
+      simp only [scaleCoreNode_measure, rat_fclamp_zero_mul_left hlam, emitUnhandled_scale adp1 adp2 lam hlam hdim,
+                 ledgerUnhandled_scale, ← rat_mul_sub, rat_mul_eq_zero_iff hlam, rat_fmin_mul_left hlam]
+      congr 1 <;> funext u <;> split <;> simp only [Rat.mul_add, Rat.mul_neg] <;> rfl
 
 private theorem vrAccumulateHeadToNode_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp1 adp2 : Adapter nM nC W Locus) (decay : DecayModel) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) (gamma : Rat)
-    (htok1 : ∃ t ts, vr1.run.pendingTokens = t :: ts ∧ t.measureId = (cg.nodes t.targetNode).measure)
-    (htok2 : ∃ t ts, vr2.run.pendingTokens = t :: ts ∧ t.measureId = ((scaleCoreGraph lam cg).nodes t.targetNode).measure) :
-    (vrAccumulateHeadToNode adp2 decay vr2 gamma htok2).world = (vrAccumulateHeadToNode adp1 decay vr1 gamma htok1).world ∧
-    (vrAccumulateHeadToNode adp2 decay vr2 gamma htok2).run =
-      scaleRunState lam (vrAccumulateHeadToNode adp1 decay vr1 gamma htok1).run := by
-  have hproj : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus)
-      (htok : ∃ t ts, vr0.run.pendingTokens = t :: ts ∧ t.measureId = (cg0.nodes t.targetNode).measure)
-      (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) (heq : vr0.run.pendingTokens = t :: ts),
-      let v := t.targetNode
-      let m := (cg0.nodes v).measure
-      let beta := if t.isContinuous && decide (gamma > 0) && decide (t.effSpan > 0) then fclamp (decay.eval gamma t.effSpan).2 0 1 else 1
-      let kept := beta * t.amount
-      let leaked := t.amount - kept
-      let acc0 := vr0.run.nodeAcc v
-      let p0 := if decide (leaked > 0) || !(decide (acc0 > 0) && decide (kept > 0)) then resolvePoolLocus adp0 vr0.world t.locus none (tokenWeightedLoci t 1) else (vr0.world, t.locus)
-      let eu := emitUnhandled adp0 p0.1 vr0.run.nextChannelId vr0.run.unhandledChs m t.effSpan leaked p0.2 (some (.nodeLeak v.val)) vr0.run.sourceTag vr0.run.contextId vr0.run.runId
-      let m2 := if acc0 > 0 ∧ kept > 0 then
-                  let existingOpt := match vr0.run.nodeLocus v with | some oldL => some (oldL, acc0) | none => none
-                  let (w1, ml) := resolvePoolLocus adp0 eu.1 p0.2 existingOpt (tokenWeightedLoci t beta)
-                  (w1, some ml)
-                else if acc0 > 0 then (eu.1, vr0.run.nodeLocus v) else (eu.1, some p0.2)
-      (vrAccumulateHeadToNode adp0 decay vr0 gamma htok).world = m2.1 ∧
-      (vrAccumulateHeadToNode adp0 decay vr0 gamma htok).run =
-        { vr0.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2
-                     , nodeCleanAcc := fun u => if u = v ∧ (t.cleanCredit && t.zeroRejected.isEmpty) then
-                         vr0.run.nodeCleanAcc u + kept else vr0.run.nodeCleanAcc u
-                     , nodeZeroRejected := fun u => if u = v then
-                         mergeRejections acc0 kept (vr0.run.nodeZeroRejected u) t.zeroRejected
-                         else vr0.run.nodeZeroRejected u
-                     , nodeAcc := fun u => if u = v then vr0.run.nodeAcc u + kept else vr0.run.nodeAcc u
-                     , nodeLocus := fun u => if u = v then m2.2 else vr0.run.nodeLocus u
-                     , pendingTokens := ts, ledger := ledgerUnhandled vr0.run.ledger m leaked } := by
-    intro cg0 adp0 vr0 htok t ts heq
-    rcases vr0 with ⟨w0, r0, inv0⟩
-    cases r0; dsimp only at heq htok ⊢; subst heq
-    exact ⟨rfl, rfl⟩
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus) (gamma : Rat)
+    (htok1 : ∃ t ts, vr.run.pendingTokens = t :: ts ∧ t.measureId = (cg.nodes t.targetNode).measure)
+    (htok2 : ∃ t ts, (scaleVerifiedRun cg lam hlam vr).run.pendingTokens = t :: ts ∧ t.measureId = ((scaleCoreGraph lam cg).nodes t.targetNode).measure) :
+    vrAccumulateHeadToNode adp2 decay (scaleVerifiedRun cg lam hlam vr) gamma htok2 =
+    scaleVerifiedRun cg lam hlam (vrAccumulateHeadToNode adp1 decay vr gamma htok1) := by
   rcases htok1 with ⟨t, ts, h1, hmeq⟩
-  have h2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam) := by
-    rw [hr]; simp [scaleRunState, h1]
-  have hp1 := hproj adp1 vr1 ⟨t, ts, h1, hmeq⟩ t ts h1
-  have hp2 := hproj adp2 vr2 htok2 (scaleToken lam t) (ts.map (scaleToken lam)) h2
-  rw [hp1.1, hp1.2, hp2.1, hp2.2]
-  dsimp only
-  rw [hw, hr]
-  simp only [show (scaleToken lam t).effSpan = t.effSpan from rfl]
-  dsimp only [scaleRunState, scaleCoreGraph, scaleToken]
-  rw [scaleCoreNode_measure]
+  rcases vr with ⟨w0, r0, inv0⟩; cases r0; dsimp only at h1 htok2 ⊢; subst h1
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc led
+  unfold vrAccumulateHeadToNode
+  dsimp only [scaleVerifiedRun, scaleRunState, scaleCoreGraph, List.map]
   let beta0 : Rat := if t.isContinuous && decide (gamma > 0) && decide (t.effSpan > 0) then fclamp (decay.eval gamma t.effSpan).2 0 1 else 1
-  have hkept : beta0 * (lam * t.amount) = lam * (beta0 * t.amount) := by
-    rw [← Rat.mul_assoc, Rat.mul_comm beta0 lam, Rat.mul_assoc]
-  have hleak : lam * t.amount - lam * (beta0 * t.amount) = lam * (t.amount - beta0 * t.amount) := rat_mul_sub.symm
-  have hlpos : decide (lam * (t.amount - beta0 * t.amount) > 0) = decide (t.amount - beta0 * t.amount > 0) := by
-    by_cases h : t.amount - beta0 * t.amount > 0
-    · simp [h, (rat_mul_pos_iff hlam).mpr h]
-    · have h' : ¬ (lam * (t.amount - beta0 * t.amount) > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-      simp [h, h']
-  have ha0pos : decide (lam * vr1.run.nodeAcc t.targetNode > 0) = decide (vr1.run.nodeAcc t.targetNode > 0) := by
-    by_cases h : vr1.run.nodeAcc t.targetNode > 0
-    · simp [h, (rat_mul_pos_iff hlam).mpr h]
-    · have h' : ¬ (lam * vr1.run.nodeAcc t.targetNode > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-      simp [h, h']
-  have hkpos : decide (lam * (beta0 * t.amount) > 0) = decide (beta0 * t.amount > 0) := by
-    by_cases h : beta0 * t.amount > 0
-    · simp [h, (rat_mul_pos_iff hlam).mpr h]
-    · have h' : ¬ (lam * (beta0 * t.amount) > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-      simp [h, h']
   have htw1 : tokenWeightedLoci (scaleToken lam t) 1 = (tokenWeightedLoci t 1).map (fun p => (p.1, lam * p.2)) :=
     tokenWeightedLoci_scale lam hlam t 1
   have htwb : tokenWeightedLoci (scaleToken lam t) beta0 = (tokenWeightedLoci t beta0).map (fun p => (p.1, lam * p.2)) :=
     tokenWeightedLoci_scale lam hlam t beta0
-  have hrp0 := resolvePoolLocus_scale adp1 adp2 lam hlam hdim.1 vr1.world t.locus none (tokenWeightedLoci t 1)
-  simp only [Option.map_none] at hrp0
-  have hp0_eq :
-      (if (decide (lam * (t.amount - beta0 * t.amount) > 0) ||
-           !(decide (lam * vr1.run.nodeAcc t.targetNode > 0) && decide (lam * (beta0 * t.amount) > 0))) = true then
-         resolvePoolLocus adp2 vr1.world t.locus none (tokenWeightedLoci (scaleToken lam t) 1)
-       else (vr1.world, t.locus)) =
+  have hrp0 : resolvePoolLocus adp2 w0 (scaleToken lam t).locus none ((tokenWeightedLoci t 1).map (fun p => (p.1, lam * p.2))) =
+              resolvePoolLocus adp1 w0 t.locus none (tokenWeightedLoci t 1) := by
+    simpa [Option.map_none, scaleToken] using resolvePoolLocus_scale adp1 adp2 lam hlam hdim.1 w0 t.locus none (tokenWeightedLoci t 1)
+  have hneed :
+      (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) ||
+        !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) =
+      (decide (t.amount - beta0 * t.amount > 0) ||
+        !(decide (na t.targetNode > 0) && decide (beta0 * t.amount > 0))) := by
+    apply Bool.eq_iff_iff.mpr
+    simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not]
+    simp only [scaleToken, rat_mul_comm_left, ← rat_mul_sub, rat_mul_gt_zero_iff hlam]
+  have hbatch :
+      (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) ||
+            !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true
+       then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1)
+       else (w0, (scaleToken lam t).locus)) =
       (if (decide (t.amount - beta0 * t.amount > 0) ||
-           !(decide (vr1.run.nodeAcc t.targetNode > 0) && decide (beta0 * t.amount > 0))) = true then
-         resolvePoolLocus adp1 vr1.world t.locus none (tokenWeightedLoci t 1)
-       else (vr1.world, t.locus)) := by
-    rw [hlpos, ha0pos, hkpos, htw1, hrp0]
-  change
-    (let p0 := if (decide (lam * t.amount - beta0 * (lam * t.amount) > 0) ||
-                   !(decide (lam * vr1.run.nodeAcc t.targetNode > 0) && decide (beta0 * (lam * t.amount) > 0))) = true then
-                 resolvePoolLocus adp2 vr1.world t.locus none (tokenWeightedLoci (scaleToken lam t) 1)
-               else (vr1.world, t.locus)
-     let eu := emitUnhandled adp2 p0.1 vr1.run.nextChannelId (vr1.run.unhandledChs.map (scaleUnhandledCh lam))
-                 (cg.nodes t.targetNode).measure t.effSpan (lam * t.amount - beta0 * (lam * t.amount)) p0.2
-                 (some (.nodeLeak t.targetNode.val)) vr1.run.sourceTag vr1.run.contextId vr1.run.runId
-     let m2 := if lam * vr1.run.nodeAcc t.targetNode > 0 ∧ beta0 * (lam * t.amount) > 0 then
-                 let existingOpt := match vr1.run.nodeLocus t.targetNode with
-                   | some oldL => some (oldL, lam * vr1.run.nodeAcc t.targetNode)
-                   | none => none
-                 let (w1, ml) := resolvePoolLocus adp2 eu.1 p0.2 existingOpt (tokenWeightedLoci (scaleToken lam t) beta0)
-                 (w1, some ml)
-               else if lam * vr1.run.nodeAcc t.targetNode > 0 then (eu.1, vr1.run.nodeLocus t.targetNode)
-               else (eu.1, some p0.2)
-     m2.1) = _ ∧
-    (let p0 := if (decide (lam * t.amount - beta0 * (lam * t.amount) > 0) ||
-                   !(decide (lam * vr1.run.nodeAcc t.targetNode > 0) && decide (beta0 * (lam * t.amount) > 0))) = true then
-                 resolvePoolLocus adp2 vr1.world t.locus none (tokenWeightedLoci (scaleToken lam t) 1)
-               else (vr1.world, t.locus)
-     let eu := emitUnhandled adp2 p0.1 vr1.run.nextChannelId (vr1.run.unhandledChs.map (scaleUnhandledCh lam))
-                 (cg.nodes t.targetNode).measure t.effSpan (lam * t.amount - beta0 * (lam * t.amount)) p0.2
-                 (some (.nodeLeak t.targetNode.val)) vr1.run.sourceTag vr1.run.contextId vr1.run.runId
-     let m2 := if lam * vr1.run.nodeAcc t.targetNode > 0 ∧ beta0 * (lam * t.amount) > 0 then
-                 let existingOpt := match vr1.run.nodeLocus t.targetNode with
-                   | some oldL => some (oldL, lam * vr1.run.nodeAcc t.targetNode)
-                   | none => none
-                 let (w1, ml) := resolvePoolLocus adp2 eu.1 p0.2 existingOpt (tokenWeightedLoci (scaleToken lam t) beta0)
-                 (w1, some ml)
-               else if lam * vr1.run.nodeAcc t.targetNode > 0 then (eu.1, vr1.run.nodeLocus t.targetNode)
-               else (eu.1, some p0.2)
-     ({ vr1.run with
-        nextChannelId := eu.2.1, unhandledChs := eu.2.2
-      , nodeAcc := fun u => if u = t.targetNode then lam * vr1.run.nodeAcc u + beta0 * (lam * t.amount) else lam * vr1.run.nodeAcc u
-      , nodeCleanAcc := fun u => if u = t.targetNode ∧ (t.cleanCredit && t.zeroRejected.isEmpty) then
-          lam * vr1.run.nodeCleanAcc u + beta0 * (lam * t.amount) else lam * vr1.run.nodeCleanAcc u
-      , nodeZeroRejected := fun u => if u = t.targetNode then
-          mergeRejections (lam * vr1.run.nodeAcc t.targetNode) (beta0 * (lam * t.amount))
-            (vr1.run.nodeZeroRejected u) t.zeroRejected else vr1.run.nodeZeroRejected u
-      , nodeLocus := fun u => if u = t.targetNode then m2.2 else vr1.run.nodeLocus u
-      , intBufs := vr1.run.intBufs.map (scaleIntBuf lam), inChannels := vr1.run.inChannels.map (scaleInCh lam)
-      , outChannels := vr1.run.outChannels.map (scaleOutCh lam), pendingTokens := ts.map (scaleToken lam)
-      , ledger := ledgerUnhandled (fun m => scaleLedger lam (vr1.run.ledger m)) (cg.nodes t.targetNode).measure (lam * t.amount - beta0 * (lam * t.amount)) } : RunState nM nC nCV Locus)) = _
-  rw [hkept, hleak, hp0_eq]
-  dsimp only
-  rw [emitUnhandled_scale adp1 adp2 lam hlam hdim]
-  let p0 := if (decide (t.amount - beta0 * t.amount > 0) ||
-                !(decide (vr1.run.nodeAcc t.targetNode > 0) && decide (beta0 * t.amount > 0))) = true then
-              resolvePoolLocus adp1 vr1.world t.locus none (tokenWeightedLoci t 1)
-            else (vr1.world, t.locus)
-  let eu0 := emitUnhandled adp1 p0.1 vr1.run.nextChannelId vr1.run.unhandledChs (cg.nodes t.targetNode).measure t.effSpan
-               (t.amount - beta0 * t.amount) p0.2 (some (.nodeLeak t.targetNode.val)) vr1.run.sourceTag vr1.run.contextId vr1.run.runId
-  have hmerge2 :
-      (if lam * vr1.run.nodeAcc t.targetNode > 0 ∧ lam * (beta0 * t.amount) > 0 then
-        let existingOpt := match vr1.run.nodeLocus t.targetNode with
-          | some oldL => some (oldL, lam * vr1.run.nodeAcc t.targetNode)
-          | none => none
-        let (w1, ml) := resolvePoolLocus adp2 eu0.1 p0.2 existingOpt (tokenWeightedLoci (scaleToken lam t) beta0)
+            !(decide (na t.targetNode > 0) && decide (beta0 * t.amount > 0))) = true
+       then resolvePoolLocus adp1 w0 t.locus none (tokenWeightedLoci t 1)
+       else (w0, t.locus)) := by
+    rw [hneed, htw1, hrp0]; rfl
+  have hmerge2 : ∀ wA (locA : Locus),
+      (if lam * na (scaleToken lam t).targetNode > 0 ∧ beta0 * (scaleToken lam t).amount > 0 then
+        let existingOpt := match nl (scaleToken lam t).targetNode with | some oldL => some (oldL, lam * na (scaleToken lam t).targetNode) | none => none
+        let (w1, ml) := resolvePoolLocus adp2 wA locA existingOpt (tokenWeightedLoci (scaleToken lam t) beta0)
         (w1, some ml)
-      else if lam * vr1.run.nodeAcc t.targetNode > 0 then (eu0.1, vr1.run.nodeLocus t.targetNode)
-      else (eu0.1, some p0.2)) =
-      (if vr1.run.nodeAcc t.targetNode > 0 ∧ beta0 * t.amount > 0 then
-        let existingOpt := match vr1.run.nodeLocus t.targetNode with
-          | some oldL => some (oldL, vr1.run.nodeAcc t.targetNode)
-          | none => none
-        let (w1, ml) := resolvePoolLocus adp1 eu0.1 p0.2 existingOpt (tokenWeightedLoci t beta0)
+      else if lam * na (scaleToken lam t).targetNode > 0 then (wA, nl (scaleToken lam t).targetNode) else (wA, some locA)) =
+      (if na t.targetNode > 0 ∧ beta0 * t.amount > 0 then
+        let existingOpt := match nl t.targetNode with | some oldL => some (oldL, na t.targetNode) | none => none
+        let (w1, ml) := resolvePoolLocus adp1 wA locA existingOpt (tokenWeightedLoci t beta0)
         (w1, some ml)
-      else if vr1.run.nodeAcc t.targetNode > 0 then (eu0.1, vr1.run.nodeLocus t.targetNode)
-      else (eu0.1, some p0.2)) := by
-    have h1' : (lam * vr1.run.nodeAcc t.targetNode > 0) ↔ (vr1.run.nodeAcc t.targetNode > 0) := rat_mul_pos_iff hlam
-    have h2' : (lam * (beta0 * t.amount) > 0) ↔ (beta0 * t.amount > 0) := rat_mul_pos_iff hlam
-    by_cases ha : vr1.run.nodeAcc t.targetNode > 0
-    · by_cases hk : beta0 * t.amount > 0
-      · simp only [ha, hk, h1'.mpr ha, h2'.mpr hk, and_self, ↓reduceIte, htwb]
-        have hex : (match vr1.run.nodeLocus t.targetNode with
-                    | some oldL => some (oldL, lam * vr1.run.nodeAcc t.targetNode)
-                    | none => none) =
-                   (match vr1.run.nodeLocus t.targetNode with
-                    | some oldL => some (oldL, vr1.run.nodeAcc t.targetNode)
-                    | none => none).map (fun p : Locus × Rat => (p.1, lam * p.2)) := by
-          cases vr1.run.nodeLocus t.targetNode <;> rfl
-        rw [hex, resolvePoolLocus_scale adp1 adp2 lam hlam hdim.1]
-      · have hk' : ¬ (lam * (beta0 * t.amount) > 0) := fun hp => hk (h2'.mp hp)
-        simp [ha, hk, h1'.mpr ha, hk']
-    · have ha' : ¬ (lam * vr1.run.nodeAcc t.targetNode > 0) := fun hp => ha (h1'.mp hp)
-      simp [ha, ha']
-  dsimp only
-  rw [hmerge2]
-  refine ⟨rfl, ?_⟩
-  simp only [ledgerUnhandled_scale, mergeRejections, rat_mul_gt_zero_iff hlam]
-  congr 1 <;> funext u <;> split <;> simp only [Rat.mul_add] <;> rfl
+      else if na t.targetNode > 0 then (wA, nl t.targetNode) else (wA, some locA)) := by
+    intro wA locA
+    have hcond1 : (lam * na (scaleToken lam t).targetNode > 0 ∧ beta0 * (scaleToken lam t).amount > 0) ↔
+                  (na t.targetNode > 0 ∧ beta0 * t.amount > 0) := by
+      change (lam * na t.targetNode > 0 ∧ beta0 * (lam * t.amount) > 0) ↔ _
+      rw [rat_mul_comm_left, rat_mul_gt_zero_iff hlam, rat_mul_gt_zero_iff hlam]
+    have hcond2 : (lam * na (scaleToken lam t).targetNode > 0) ↔ (na t.targetNode > 0) :=
+      rat_mul_gt_zero_iff hlam
+    by_cases h1c : na t.targetNode > 0 ∧ beta0 * t.amount > 0
+    · rw [ite_eq_left h1c, ite_eq_left (hcond1.mpr h1c)]
+      have hex : (match nl (scaleToken lam t).targetNode with | some oldL => some (oldL, lam * na (scaleToken lam t).targetNode) | none => none) =
+                 (match nl t.targetNode with | some oldL => some (oldL, na t.targetNode) | none => none).map (fun p : Locus × Rat => (p.1, lam * p.2)) := by
+        dsimp only [scaleToken]; cases nl t.targetNode <;> rfl
+      dsimp only
+      rw [hex, htwb, resolvePoolLocus_scale adp1 adp2 lam hlam hdim.1]
+    · rw [ite_eq_right h1c, ite_eq_right (mt hcond1.mp h1c)]
+      by_cases h2c : na t.targetNode > 0
+      · rw [ite_eq_left h2c, ite_eq_left (hcond2.mpr h2c)]; rfl
+      · rw [ite_eq_right h2c, ite_eq_right (mt hcond2.mp h2c)]
+  have hbe_eq : (if (scaleToken lam t).isContinuous && decide (gamma > 0) && decide ((scaleToken lam t).effSpan > 0) then fclamp (decay.eval gamma (scaleToken lam t).effSpan).2 0 1 else 1) = beta0 := rfl
+  have hleak_eq : (scaleToken lam t).amount - beta0 * (scaleToken lam t).amount = lam * (t.amount - beta0 * t.amount) := by
+    change lam * t.amount - beta0 * (lam * t.amount) = _
+    rw [rat_mul_comm_left, ← rat_mul_sub]
+  have hkept_eq : beta0 * (scaleToken lam t).amount = lam * (beta0 * t.amount) := by
+    change beta0 * (lam * t.amount) = _; exact rat_mul_comm_left ..
+  have hmeas_eq : ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure = (cg.nodes t.targetNode).measure :=
+    scaleCoreNode_measure lam (cg.nodes t.targetNode)
+  apply VerifiedRun.ext
+  · change (let wb := if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)
+            let eu := emitUnhandled adp2 wb.1 nid (uc.map (scaleUnhandledCh lam)) ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure (scaleToken lam t).effSpan ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount) wb.2 (some (.nodeLeak (scaleToken lam t).targetNode.val)) stg ctx rid
+            (if lam * na (scaleToken lam t).targetNode > 0 ∧ beta0 * (scaleToken lam t).amount > 0 then
+              let existingOpt := match nl (scaleToken lam t).targetNode with | some oldL => some (oldL, lam * na (scaleToken lam t).targetNode) | none => none
+              let (w1, ml) := resolvePoolLocus adp2 eu.1 wb.2 existingOpt (tokenWeightedLoci (scaleToken lam t) beta0)
+              (w1, some ml)
+            else if lam * na (scaleToken lam t).targetNode > 0 then (eu.1, nl (scaleToken lam t).targetNode) else (eu.1, some wb.2)).1) = _
+    dsimp only
+    rw [hbatch, hmeas_eq, hleak_eq, emitUnhandled_scale adp1 adp2 lam hlam hdim]
+    exact congrArg Prod.fst (hmerge2 _ _)
+  · change ({ contextId := ctx, runId := rid, status := st, inEntriesOpened := io, initLocus := il, sourceTag := stg
+            , nextChannelId := (emitUnhandled adp2 (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).1 nid (uc.map (scaleUnhandledCh lam)) ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure (scaleToken lam t).effSpan ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount) (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).2 (some (.nodeLeak (scaleToken lam t).targetNode.val)) stg ctx rid).2.1
+            , nodeAcc := fun u => if u = (scaleToken lam t).targetNode then lam * na u + beta0 * (scaleToken lam t).amount else lam * na u
+            , nodeLocus := fun u => if u = (scaleToken lam t).targetNode then
+                (if lam * na (scaleToken lam t).targetNode > 0 ∧ beta0 * (scaleToken lam t).amount > 0 then
+                  let existingOpt := match nl (scaleToken lam t).targetNode with | some oldL => some (oldL, lam * na (scaleToken lam t).targetNode) | none => none
+                  let (w1, ml) := resolvePoolLocus adp2 (emitUnhandled adp2 (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).1 nid (uc.map (scaleUnhandledCh lam)) ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure (scaleToken lam t).effSpan ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount) (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).2 (some (.nodeLeak (scaleToken lam t).targetNode.val)) stg ctx rid).1 (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).2 existingOpt (tokenWeightedLoci (scaleToken lam t) beta0)
+                  (w1, some ml)
+                else if lam * na (scaleToken lam t).targetNode > 0 then ((emitUnhandled adp2 (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).1 nid (uc.map (scaleUnhandledCh lam)) ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure (scaleToken lam t).effSpan ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount) (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).2 (some (.nodeLeak (scaleToken lam t).targetNode.val)) stg ctx rid).1, nl (scaleToken lam t).targetNode)
+                else ((emitUnhandled adp2 (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).1 nid (uc.map (scaleUnhandledCh lam)) ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure (scaleToken lam t).effSpan ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount) (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).2 (some (.nodeLeak (scaleToken lam t).targetNode.val)) stg ctx rid).1, some (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).2)).2
+              else nl u
+            , nodeDecayedDt := ndd
+            , nodeCleanAcc := fun u => if u = (scaleToken lam t).targetNode ∧ ((scaleToken lam t).cleanCredit && (scaleToken lam t).zeroRejected.isEmpty) = true then lam * nca u + beta0 * (scaleToken lam t).amount else lam * nca u
+            , nodeZeroRejected := fun u => if u = (scaleToken lam t).targetNode then mergeRejections (lam * na (scaleToken lam t).targetNode) (beta0 * (scaleToken lam t).amount) (nzr u) (scaleToken lam t).zeroRejected else nzr u
+            , intBufs := ib.map (scaleIntBuf lam), inChannels := ic.map (scaleInCh lam), outChannels := oc.map (scaleOutCh lam)
+            , unhandledChs := (emitUnhandled adp2 (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).1 nid (uc.map (scaleUnhandledCh lam)) ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure (scaleToken lam t).effSpan ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount) (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).2 (some (.nodeLeak (scaleToken lam t).targetNode.val)) stg ctx rid).2.2
+            , pendingTokens := ts.map (scaleToken lam)
+            , ledger := ledgerUnhandled (fun m => scaleLedger lam (led m)) ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount) } : RunState nM nC nCV Locus) = _
+    rw [hbatch, hmeas_eq, hleak_eq, emitUnhandled_scale adp1 adp2 lam hlam hdim, ledgerUnhandled_scale]
+    congr 1
+    · funext u; rw [hkept_eq]
+      change (if u = t.targetNode then lam * na u + lam * (beta0 * t.amount) else lam * na u) =
+             lam * (if u = t.targetNode then na u + beta0 * t.amount else na u)
+      by_cases hu : u = t.targetNode <;> simp only [hu, ↓reduceIte, Rat.mul_add]
+    · funext u; change (if u = t.targetNode then _ else nl u) = _
+      by_cases hu : u = t.targetNode
+      · simp only [hu, ↓reduceIte]; exact congrArg Prod.snd (hmerge2 _ _)
+      · simp only [hu, ↓reduceIte]
+    · funext u; rw [hkept_eq]
+      change (if u = t.targetNode ∧ (t.cleanCredit && t.zeroRejected.isEmpty) = true then lam * nca u + lam * (beta0 * t.amount) else lam * nca u) =
+             lam * (if u = t.targetNode ∧ (t.cleanCredit && t.zeroRejected.isEmpty) = true then nca u + beta0 * t.amount else nca u)
+      by_cases hu : u = t.targetNode ∧ (t.cleanCredit && t.zeroRejected.isEmpty) = true
+      · rw [ite_eq_left hu, ite_eq_left hu, Rat.mul_add]
+      · rw [ite_eq_right hu, ite_eq_right hu]
+    · funext u; rw [hkept_eq]
+      change (if u = t.targetNode then mergeRejections (lam * na t.targetNode) (lam * (beta0 * t.amount)) (nzr u) t.zeroRejected else nzr u) =
+             (if u = t.targetNode then mergeRejections (na t.targetNode) (beta0 * t.amount) (nzr u) t.zeroRejected else nzr u)
+      by_cases hu : u = t.targetNode <;> simp only [hu, ↓reduceIte, mergeRejections, rat_mul_gt_zero_iff hlam]
 
 private theorem vrFireFromNode_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus)
     (v : Fin nCV) (amt dTau : Rat) (loc : Locus) (es : List (CoreEdge nCV))
-    (hamt1 : (0 : Rat) ≤ amt ∧ amt ≤ vr1.run.nodeAcc v)
-    (hamt2 : (0 : Rat) ≤ lam * amt ∧ lam * amt ≤ vr2.run.nodeAcc v) :
-    (vrFireFromNode adp2 vr2 v (lam * amt) dTau loc (es.map (scaleCoreEdge lam)) hamt2).world =
-      (vrFireFromNode adp1 vr1 v amt dTau loc es hamt1).world ∧
-    (vrFireFromNode adp2 vr2 v (lam * amt) dTau loc (es.map (scaleCoreEdge lam)) hamt2).run =
-      scaleRunState lam (vrFireFromNode adp1 vr1 v amt dTau loc es hamt1).run := by
-  unfold vrFireFromNode; dsimp only; rw [hw, hr]
-  dsimp only [scaleRunState, scaleCoreGraph]
-  simp only [rat_mul_gt_zero_iff hlam, rat_mul_ge_mul_iff_left hlam]
-  rw [scaleCoreNode_measure, allocateEdges_scale, routeAllocated_scale adp1 adp2 lam hlam hdim.1 (cleanCredit := _), emitUnhandled_scale adp1 adp2 lam hlam hdim]
-  refine ⟨rfl, ?_⟩
-  simp only [ledgerUnhandled_scale, ← rat_mul_sub, rat_mul_eq_zero_iff hlam, rat_clampNonneg_mul_left hlam]
-  congr 1 <;> funext u <;> split <;> simp only [Rat.mul_add, Rat.mul_neg] <;> rfl
-
-private theorem vrRouteHeadInternal_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
-    (dTau qEps : Rat)
-    (htok1 : ∃ t ts, vr1.run.pendingTokens = t :: ts)
-    (htok2 : ∃ t ts, vr2.run.pendingTokens = t :: ts) :
-    (vrRouteHeadInternal adp2 vr2 dTau qEps htok2).world = (vrRouteHeadInternal adp1 vr1 dTau qEps htok1).world ∧
-    (vrRouteHeadInternal adp2 vr2 dTau qEps htok2).run =
-      scaleRunState lam (vrRouteHeadInternal adp1 vr1 dTau qEps htok1).run := by
-  have hproj : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus)
-      (htok : ∃ t ts, vr0.run.pendingTokens = t :: ts)
-      (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) (heq : vr0.run.pendingTokens = t :: ts),
-      let pKey := if t.isContinuous then some (.routerSpill t.targetNode.val t.streamKey) else none
-      if (decide (t.zeroHops ≥ nCV) && decide (qEps > 0) && decide (t.amount < qEps * t.refScale)) = true then
-        let eu := emitUnhandled adp0 vr0.world vr0.run.nextChannelId vr0.run.unhandledChs t.measureId (t.terminalDt dTau) t.amount t.locus pKey vr0.run.sourceTag vr0.run.contextId vr0.run.runId
-        (vrRouteHeadInternal adp0 vr0 dTau qEps htok).world = eu.1 ∧
-        (vrRouteHeadInternal adp0 vr0 dTau qEps htok).run =
-          { vr0.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2, pendingTokens := ts
-                       , ledger := ledgerUnhandled vr0.run.ledger t.measureId t.amount }
-      else
-        let al := allocateEdges (coreOutEdges cg0 t.targetNode) t.amount
-        let rt := routeAllocated adp0 vr0.world t.measureId t.locus t.isContinuous t.streamKey dTau al.1 vr0.run.intBufs ts (t.zeroHops + 1) t.refScale t.zeroRejected (some (fmin t.spanDt dTau)) (t.cleanCredit && t.zeroRejected.isEmpty)
-        let eu := emitUnhandled adp0 rt.1 vr0.run.nextChannelId vr0.run.unhandledChs t.measureId (t.terminalDt dTau) al.2 t.locus pKey vr0.run.sourceTag vr0.run.contextId vr0.run.runId
-        (vrRouteHeadInternal adp0 vr0 dTau qEps htok).world = eu.1 ∧
-        (vrRouteHeadInternal adp0 vr0 dTau qEps htok).run =
-          { vr0.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2, intBufs := rt.2.1, pendingTokens := rt.2.2
-                       , ledger := ledgerUnhandled vr0.run.ledger t.measureId al.2 } := by
-    intro cg0 adp0 vr0 htok t ts heq
-    rcases vr0 with ⟨w0, r0, inv0⟩
-    cases r0; dsimp only at heq htok ⊢; subst heq
-    unfold vrRouteHeadInternal
-    dsimp only
-    by_cases hlt : (decide (t.zeroHops ≥ nCV) && decide (qEps > 0) && decide (t.amount < qEps * t.refScale)) = true
-    · rw [ite_eq_left hlt, ite_eq_left hlt]; exact ⟨rfl, rfl⟩
-    · rw [ite_eq_right hlt, ite_eq_right hlt]; exact ⟨rfl, rfl⟩
-  rcases htok1 with ⟨t, ts, h1⟩
-  have h2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam) := by
-    rw [hr]; simp [scaleRunState, h1]
-  have hp1 := hproj adp1 vr1 ⟨t, ts, h1⟩ t ts h1
-  have hp2 := hproj adp2 vr2 htok2 (scaleToken lam t) (ts.map (scaleToken lam)) h2
-  have hlt_iff : ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale) ↔ (t.amount < qEps * t.refScale) := by
-    dsimp only [scaleToken]
-    have hcomm : qEps * (lam * t.refScale) = lam * (qEps * t.refScale) := by
-      rw [← Rat.mul_assoc, Rat.mul_comm qEps lam, Rat.mul_assoc]
-    rw [hcomm, rat_mul_lt_mul_iff_left hlam]
-  have hcond_eq : (decide ((scaleToken lam t).zeroHops ≥ nCV) && decide (qEps > 0) && decide ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale)) =
-                  (decide (t.zeroHops ≥ nCV) && decide (qEps > 0) && decide (t.amount < qEps * t.refScale)) := by
-    have hd : decide ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale) = decide (t.amount < qEps * t.refScale) := by
-      by_cases h : t.amount < qEps * t.refScale
-      · simp [h, hlt_iff.mpr h]
-      · have h' : ¬ ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale) := fun hh => h (hlt_iff.mp hh)
-        simp [h, h']
-    rw [hd]; rfl
-  by_cases hlt : (decide (t.zeroHops ≥ nCV) && decide (qEps > 0) && decide (t.amount < qEps * t.refScale)) = true
-  · have hlt2 : (decide ((scaleToken lam t).zeroHops ≥ nCV) && decide (qEps > 0) && decide ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale)) = true :=
-      hcond_eq.trans hlt
-    dsimp only at hp1 hp2
-    rw [ite_eq_left hlt] at hp1; rw [ite_eq_left hlt2] at hp2
-    rw [hp1.1, hp1.2, hp2.1, hp2.2, hw, hr]; dsimp only [scaleRunState, scaleToken]
-    rw [emitUnhandled_scale adp1 adp2 lam hlam hdim]
-    exact ⟨rfl, by simp only [ledgerUnhandled_scale]; rfl⟩
-  · have hlt2 : ¬ ((decide ((scaleToken lam t).zeroHops ≥ nCV) && decide (qEps > 0) && decide ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale)) = true) :=
-      fun hh => hlt (hcond_eq.symm.trans hh)
-    dsimp only at hp1 hp2
-    rw [ite_eq_right hlt] at hp1; rw [ite_eq_right hlt2] at hp2
-    rw [hp1.1, hp1.2, hp2.1, hp2.2, hw, hr]; dsimp only [scaleRunState, scaleToken]
-    rw [coreOutEdges_scale, allocateEdges_scale, routeAllocated_scale adp1 adp2 lam hlam hdim.1 (cleanCredit := _) (spanDt := some (fmin t.spanDt dTau)),
+    (hamt1 : (0 : Rat) ≤ amt ∧ amt ≤ vr.run.nodeAcc v)
+    (hamt2 : (0 : Rat) ≤ lam * amt ∧ lam * amt ≤ (scaleVerifiedRun cg lam hlam vr).run.nodeAcc v) :
+    vrFireFromNode adp2 (scaleVerifiedRun cg lam hlam vr) v (lam * amt) dTau loc (es.map (scaleCoreEdge lam)) hamt2 =
+    scaleVerifiedRun cg lam hlam (vrFireFromNode adp1 vr v amt dTau loc es hamt1) := by
+  apply VerifiedRun.ext
+  · unfold vrFireFromNode; dsimp only [scaleVerifiedRun_world, scaleVerifiedRun_run, scaleRunState, scaleCoreGraph]
+    simp only [rat_mul_gt_zero_iff hlam, rat_mul_ge_mul_iff_left hlam]
+    rw [scaleCoreNode_measure, allocateEdges_scale,
+        routeAllocated_scale adp1 adp2 lam hlam hdim.1,
         emitUnhandled_scale adp1 adp2 lam hlam hdim]
-    exact ⟨rfl, by simp only [ledgerUnhandled_scale]; rfl⟩
-
-private theorem vrStepOneIntBuf_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) (eid : Nat) :
-    (vrStepOneIntBuf adp2 vr2 eid).world = (vrStepOneIntBuf adp1 vr1 eid).world ∧
-    (vrStepOneIntBuf adp2 vr2 eid).run = scaleRunState lam (vrStepOneIntBuf adp1 vr1 eid).run := by
-  unfold vrStepOneIntBuf; dsimp only; rw [hw, hr]; dsimp only [scaleRunState]
-  rw [stepOneIntBufList_scale adp1 adp2 lam hlam hdim.1]
-  exact ⟨rfl, by simp [List.map_append]⟩
+  · unfold vrFireFromNode; dsimp only [scaleVerifiedRun_world, scaleVerifiedRun_run, scaleRunState, scaleCoreGraph]
+    simp only [rat_mul_gt_zero_iff hlam, rat_mul_ge_mul_iff_left hlam]
+    rw [scaleCoreNode_measure, allocateEdges_scale,
+        routeAllocated_scale adp1 adp2 lam hlam hdim.1,
+        emitUnhandled_scale adp1 adp2 lam hlam hdim]
+    simp only [ledgerUnhandled_scale, ← rat_mul_sub, rat_mul_eq_zero_iff hlam, rat_clampNonneg_mul_left hlam]
+    congr 1 <;> funext u <;> split <;> simp only [Rat.mul_add, Rat.mul_neg] <;> rfl
 
 private theorem vrDropHeadUnhandled_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus)
     (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus))
-    (h1 : vr1.run.pendingTokens = t :: ts)
-    (h2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam))
+    (h1 : vr.run.pendingTokens = t :: ts)
+    (h2 : (scaleVerifiedRun cg lam hlam vr).run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam))
     (dTau : Rat) (pk : Option UnhandledKey) :
-    (vrDropHeadUnhandled adp2 vr2 (scaleToken lam t) (ts.map (scaleToken lam)) h2 dTau pk).world =
-      (vrDropHeadUnhandled adp1 vr1 t ts h1 dTau pk).world ∧
-    (vrDropHeadUnhandled adp2 vr2 (scaleToken lam t) (ts.map (scaleToken lam)) h2 dTau pk).run =
-      scaleRunState lam (vrDropHeadUnhandled adp1 vr1 t ts h1 dTau pk).run := by
-  unfold vrDropHeadUnhandled; dsimp only; rw [hw, hr]; dsimp only [scaleRunState, scaleToken]
-  rw [emitUnhandled_scale adp1 adp2 lam hlam hdim]
-  exact ⟨rfl, by simp [ledgerUnhandled_scale]⟩
+    vrDropHeadUnhandled adp2 (scaleVerifiedRun cg lam hlam vr) (scaleToken lam t) (ts.map (scaleToken lam)) h2 dTau pk =
+    scaleVerifiedRun cg lam hlam (vrDropHeadUnhandled adp1 vr t ts h1 dTau pk) := by
+  apply VerifiedRun.ext <;>
+    simp only [vrDropHeadUnhandled, scaleVerifiedRun, scaleRunState, scaleToken,
+      emitUnhandled_scale adp1 adp2 lam hlam hdim, ledgerUnhandled_scale]
+
+private theorem vrRouteHeadInternal_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus) (dTau qEps : Rat)
+    (htok1 : ∃ t ts, vr.run.pendingTokens = t :: ts)
+    (htok2 : ∃ t ts, (scaleVerifiedRun cg lam hlam vr).run.pendingTokens = t :: ts) :
+    vrRouteHeadInternal adp2 (scaleVerifiedRun cg lam hlam vr) dTau qEps htok2 =
+    scaleVerifiedRun cg lam hlam (vrRouteHeadInternal adp1 vr dTau qEps htok1) := by
+  rcases htok1 with ⟨t, ts, h1⟩
+  rcases vr with ⟨w0, r0, inv0⟩; cases r0; dsimp only at h1 htok2 ⊢; subst h1
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc led
+  let vr0 : VerifiedRun cg W Locus :=
+    ⟨w0, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv0⟩
+  unfold vrRouteHeadInternal
+  change (if (decide ((scaleToken lam t).zeroHops ≥ nCV) && decide (qEps > 0) && decide ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale)) = true then
+            vrDropHeadUnhandled adp2 (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl ((scaleToken lam t).terminalDt dTau)
+              (if (scaleToken lam t).isContinuous then some (.routerSpill (scaleToken lam t).targetNode.val (scaleToken lam t).streamKey) else none)
+          else _) =
+         scaleVerifiedRun cg lam hlam
+          (if (decide (t.zeroHops ≥ nCV) && decide (qEps > 0) && decide (t.amount < qEps * t.refScale)) = true then
+            vrDropHeadUnhandled adp1 vr0 t ts rfl (t.terminalDt dTau)
+              (if t.isContinuous then some (.routerSpill t.targetNode.val t.streamKey) else none)
+          else _)
+  have hcond :
+      (decide ((scaleToken lam t).zeroHops ≥ nCV) && decide (qEps > 0) && decide ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale)) =
+      (decide (t.zeroHops ≥ nCV) && decide (qEps > 0) && decide (t.amount < qEps * t.refScale)) := by
+    apply Bool.eq_iff_iff.mpr
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    simp only [scaleToken, rat_mul_comm_left, rat_mul_lt_mul_iff_left hlam]
+  by_cases hc : (decide (t.zeroHops ≥ nCV) && decide (qEps > 0) && decide (t.amount < qEps * t.refScale)) = true
+  · have hc2 : (decide ((scaleToken lam t).zeroHops ≥ nCV) && decide (qEps > 0) && decide ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale)) = true := by
+      rw [hcond]; exact hc
+    rw [ite_eq_left hc, ite_eq_left hc2]
+    exact vrDropHeadUnhandled_scale adp1 adp2 lam hlam hdim vr0 t ts rfl rfl (t.terminalDt dTau)
+      (if t.isContinuous then some (.routerSpill t.targetNode.val t.streamKey) else none)
+  · have hc2 : ¬ ((decide ((scaleToken lam t).zeroHops ≥ nCV) && decide (qEps > 0) && decide ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale)) = true) := by
+      rw [hcond]; exact hc
+    rw [ite_eq_right hc, ite_eq_right hc2]
+    dsimp only [vr0, scaleVerifiedRun, scaleRunState]
+    apply VerifiedRun.ext
+    · simp only [scaleToken, Token.terminalDt, Token.effSpan, coreOutEdges_scale, allocateEdges_scale]
+      rw [routeAllocated_scale adp1 adp2 lam hlam hdim.1, emitUnhandled_scale adp1 adp2 lam hlam hdim]; rfl
+    · simp only [scaleToken, Token.terminalDt, Token.effSpan, coreOutEdges_scale, allocateEdges_scale]
+      rw [routeAllocated_scale adp1 adp2 lam hlam hdim.1, emitUnhandled_scale adp1 adp2 lam hlam hdim, ledgerUnhandled_scale]; rfl
+
+private theorem vrStepOneIntBuf_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus) (eid : Nat) :
+    vrStepOneIntBuf adp2 (scaleVerifiedRun cg lam hlam vr) eid =
+    scaleVerifiedRun cg lam hlam (vrStepOneIntBuf adp1 vr eid) := by
+  apply VerifiedRun.ext <;>
+    simp only [vrStepOneIntBuf, scaleVerifiedRun, scaleRunState,
+      stepOneIntBufList_scale adp1 adp2 lam hlam hdim.1, List.map_append]
 
 private theorem vrFeedHeadToOutCh_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
-    (htok1 : ∃ t ts, vr1.run.pendingTokens = t :: ts)
-    (htok2 : ∃ t ts, vr2.run.pendingTokens = t :: ts)
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus)
+    (htok1 : ∃ t ts, vr.run.pendingTokens = t :: ts)
+    (htok2 : ∃ t ts, (scaleVerifiedRun cg lam hlam vr).run.pendingTokens = t :: ts)
     (cId : Fin nC) (params : List Rat) (topoB : Bandwidth Rat) (tickDt : Rat) :
-    (vrFeedHeadToOutCh adp2 vr2 htok2 cId params (topoB.scale lam) tickDt).world =
-      (vrFeedHeadToOutCh adp1 vr1 htok1 cId params topoB tickDt).world ∧
-    (vrFeedHeadToOutCh adp2 vr2 htok2 cId params (topoB.scale lam) tickDt).run =
-      scaleRunState lam (vrFeedHeadToOutCh adp1 vr1 htok1 cId params topoB tickDt).run := by
-  have hproj : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus)
-      (htok : ∃ t ts, vr0.run.pendingTokens = t :: ts) (tB : Bandwidth Rat)
-      (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) (heq : vr0.run.pendingTokens = t :: ts),
-      let r := vrFeedHeadToOutCh adp0 vr0 htok cId params tB tickDt
-      let wr := if t.blockedAt t.targetNode then
-          let d := vrDropBlockedOutHead adp0 vr0 t ts heq tickDt
-          (d.world, d.run)
-        else vrFeedHeadToOutChWorldRun adp0 vr0 t ts cId params tB tickDt
-      r.world = wr.1 ∧ r.run = wr.2 := by
-    intro cg0 adp0 vr0 htok tB t ts heq
-    dsimp only
-    unfold vrFeedHeadToOutCh; split
-    · rename_i hnil; rw [heq] at hnil; cases hnil
-    · rename_i t' ts' hcons; rw [heq] at hcons; cases hcons; split <;> exact ⟨rfl, rfl⟩
+    vrFeedHeadToOutCh adp2 (scaleVerifiedRun cg lam hlam vr) htok2 cId params (topoB.scale lam) tickDt =
+    scaleVerifiedRun cg lam hlam (vrFeedHeadToOutCh adp1 vr htok1 cId params topoB tickDt) := by
   rcases htok1 with ⟨t, ts, h1⟩
-  have h2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam) := by
-    rw [hr]; simp [scaleRunState, h1]
-  have hp1 := hproj adp1 vr1 ⟨t, ts, h1⟩ topoB t ts h1
-  have hp2 := hproj adp2 vr2 htok2 (topoB.scale lam) _ _ h2
-  rw [hp1.1, hp1.2, hp2.1, hp2.2]
+  rcases vr with ⟨w0, r0, inv0⟩; cases r0; dsimp only at h1 htok2 ⊢; subst h1
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc led
+  let vr0 : VerifiedRun cg W Locus :=
+    ⟨w0, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv0⟩
+  unfold vrFeedHeadToOutCh
+  change (if (scaleToken lam t).blockedAt (scaleToken lam t).targetNode = true then
+            vrDropBlockedOutHead adp2 (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl tickDt
+          else _) =
+         scaleVerifiedRun cg lam hlam
+          (if t.blockedAt t.targetNode = true then
+            vrDropBlockedOutHead adp1 vr0 t ts rfl tickDt
+          else _)
   have hblock : (scaleToken lam t).blockedAt (scaleToken lam t).targetNode = t.blockedAt t.targetNode := rfl
-  rw [hblock]
-  split
-  · exact vrDropHeadUnhandled_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr t ts h1 h2 (t.terminalDt (clampNonneg (fmin t.remDt tickDt))) (if t.isContinuous then some (.restSpill t.targetNode.val t.streamKey) else none)
-  have hbody :
-      vrFeedHeadToOutChWorldRun adp2 vr2 (scaleToken lam t) (ts.map (scaleToken lam)) cId params (topoB.scale lam) tickDt =
-      let res := vrFeedHeadToOutChWorldRun adp1 vr1 t ts cId params topoB tickDt
-      (res.1, scaleRunState lam res.2) := by
+  by_cases hbl : t.blockedAt t.targetNode = true
+  · rw [ite_eq_left hbl, ite_eq_left (by rw [hblock]; exact hbl)]
+    unfold vrDropBlockedOutHead
+    exact vrDropHeadUnhandled_scale adp1 adp2 lam hlam hdim vr0 t ts rfl rfl (t.terminalDt (clampNonneg (fmin t.remDt tickDt)))
+      (if t.isContinuous then some (.restSpill t.targetNode.val t.streamKey) else none)
+  · rw [ite_eq_right hbl, ite_eq_right (by rw [hblock]; exact hbl)]
+    suffices hbody :
+        vrFeedHeadToOutChWorldRun adp2 (scaleVerifiedRun cg lam hlam vr0)
+          (scaleToken lam t) (ts.map (scaleToken lam)) cId params (topoB.scale lam) tickDt =
+        let res := vrFeedHeadToOutChWorldRun adp1 vr0 t ts cId params topoB tickDt
+        (res.1, scaleRunState lam res.2) by
+      have h1 := congrArg Prod.fst hbody
+      have h2 := congrArg Prod.snd hbody
+      apply VerifiedRun.ext
+      · exact h1
+      · exact h2
     rcases adp1 with ⟨o1, s1, c1, m1, d1⟩
     rcases adp2 with ⟨o2, s2, c2, m2, d2⟩
-    dsimp only [AdapterScalePair] at hdim
-    unfold vrFeedHeadToOutChWorldRun; dsimp only; rw [hw, hr]; dsimp only [scaleRunState]
-    rw [refillOutCh_scale ⟨o1, s1, c1, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hdim.1]
-    cases href : refillOutCh ⟨o1, s1, c1, m1, d1⟩ vr1.world t tickDt vr1.run.outChannels with
+    rcases hdim with ⟨hm, ho, hs, hcEq, hd⟩
+    subst hcEq
+    have hdim' : AdapterScalePair ⟨o1, s1, c2, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam := ⟨hm, ho, hs, rfl, hd⟩
+    unfold vrFeedHeadToOutChWorldRun; dsimp only [vr0, scaleVerifiedRun, scaleRunState]
+    rw [refillOutCh_scale ⟨o1, s1, c2, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hm]
+    cases refillOutCh ⟨o1, s1, c2, m1, d1⟩ w0 t tickDt oc with
     | some p => simp only [Option.map_some]
     | none =>
       simp only [Option.map_none]
-      have htw := tokenWeightedLoci_scale lam hlam t 1
-      have hrp := resolvePoolLocus_scale ⟨o1, s1, c1, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hdim.1 vr1.world t.locus none (tokenWeightedLoci t 1)
-      simp only [Option.map_none] at hrp
-      have hrp' : resolvePoolLocus ⟨o2, s2, c2, m2, d2⟩ vr1.world (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) =
-                  resolvePoolLocus ⟨o1, s1, c1, m1, d1⟩ vr1.world t.locus none (tokenWeightedLoci t 1) := by
-        rw [htw]; exact hrp
-      rw [hrp']
-      simp only [scaleToken]
-      let p0 := resolvePoolLocus ⟨o1, s1, c1, m1, d1⟩ vr1.world t.locus none (tokenWeightedLoci t 1)
-      have hop := hdim.2.1 p0.1
-        { channel := mkCh vr1.run.contextId vr1.run.runId vr1.run.nextChannelId, direction := .out
-        , measureId := t.measureId, conceptId := some cId
-        , params := params, topologyBandwidth := topoB, locus := p0.2, sourceTag := vr1.run.sourceTag }
+      have hrp' : resolvePoolLocus ⟨o2, s2, c2, m2, d2⟩ w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) =
+                  resolvePoolLocus ⟨o1, s1, c2, m1, d1⟩ w0 t.locus none (tokenWeightedLoci t 1) := by
+        rw [tokenWeightedLoci_scale lam hlam]
+        simpa [Option.map_none, scaleToken] using resolvePoolLocus_scale ⟨o1, s1, c2, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hm w0 t.locus none (tokenWeightedLoci t 1)
+      rw [hrp']; simp only [scaleToken]
+      let p0 := resolvePoolLocus ⟨o1, s1, c2, m1, d1⟩ w0 t.locus none (tokenWeightedLoci t 1)
+      have hop := ho p0.1
+        { channel := mkCh ctx rid nid, direction := .out, measureId := t.measureId, conceptId := some cId
+        , params := params, topologyBandwidth := topoB, locus := p0.2, sourceTag := stg }
       cases h1o : o1 p0.1
-        { channel := mkCh vr1.run.contextId vr1.run.runId vr1.run.nextChannelId, direction := .out
-        , measureId := t.measureId, conceptId := some cId
-        , params := params, topologyBandwidth := topoB, locus := p0.2, sourceTag := vr1.run.sourceTag } with
+        { channel := mkCh ctx rid nid, direction := .out, measureId := t.measureId, conceptId := some cId
+        , params := params, topologyBandwidth := topoB, locus := p0.2, sourceTag := stg } with
       | mk w1raw rep =>
-        simp only [h1o] at hop
-        dsimp only [p0] at hop
-        simp only [hop]
-        have hclose_rest :
-            ∀ (w1' : W) (eb : Bandwidth Rat),
-            (let fsk := if t.isContinuous = true then t.streamKey else StreamKey.outFlow vr1.run.nextChannelId
-             let wClose := c2 w1' { channel := mkCh vr1.run.contextId vr1.run.runId vr1.run.nextChannelId, direction := .out, measureId := t.measureId, conceptId := some cId, reason := .byWorld, params := params, locus := rep.newLocus.getD p0.2, sourceTag := vr1.run.sourceTag }
-             let restAl := allocateEdges (coreExitEdges (scaleCoreGraph lam cg) t.targetNode .rest) (lam * t.amount)
-             let avail0 := clampNonneg (fmin t.remDt tickDt)
-             let restSpan := if t.isContinuous then fmin t.effSpan avail0 else 0
-             let routeSpan := if t.isContinuous then some restSpan else none
-             let spillDt := if t.isContinuous then restSpan else avail0
-             let spillKey := if t.isContinuous then some (UnhandledKey.restSpill t.targetNode.val fsk) else none
-             let rt := routeAllocated ⟨o2, s2, c2, m2, d2⟩ wClose t.measureId (rep.newLocus.getD p0.2) t.isContinuous fsk avail0 restAl.1 (vr1.run.intBufs.map (scaleIntBuf lam)) (ts.map (scaleToken lam)) (t.zeroHops + 1) (lam * t.refScale) (.node t.targetNode :: t.zeroRejected) routeSpan false
-             let eu := emitUnhandled ⟨o2, s2, c2, m2, d2⟩ rt.1 (vr1.run.nextChannelId + 1) (vr1.run.unhandledChs.map (scaleUnhandledCh lam)) t.measureId spillDt restAl.2 (rep.newLocus.getD p0.2) spillKey vr1.run.sourceTag vr1.run.contextId vr1.run.runId
-             let ch : OutChState nM nC nCV Locus := { channelId := vr1.run.nextChannelId, nodeId := t.targetNode, measureId := t.measureId, conceptId := cId, params := params, effB := clampBandwidth (eb.scale lam), q := 0, refScale := lam * t.refScale, openLocus := p0.2, locus := rep.newLocus.getD p0.2, streamKey := none, flowStreamKey := fsk, fedThisTick := true, steppedThisTick := true, closed := true, availDt := 0, zeroHops := t.zeroHops, zeroRejected := [] }
-             (eu.1, { vr1.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2, nodeAcc := fun v => lam * vr1.run.nodeAcc v, nodeCleanAcc := fun v => lam * vr1.run.nodeCleanAcc v, intBufs := rt.2.1, inChannels := vr1.run.inChannels.map (scaleInCh lam), outChannels := vr1.run.outChannels.map (scaleOutCh lam) ++ [ch], pendingTokens := rt.2.2, ledger := ledgerUnhandled (fun m => scaleLedger lam (vr1.run.ledger m)) t.measureId restAl.2 })) =
-            (let fsk := if t.isContinuous = true then t.streamKey else StreamKey.outFlow vr1.run.nextChannelId
-             let wClose := c1 w1' { channel := mkCh vr1.run.contextId vr1.run.runId vr1.run.nextChannelId, direction := .out, measureId := t.measureId, conceptId := some cId, reason := .byWorld, params := params, locus := rep.newLocus.getD p0.2, sourceTag := vr1.run.sourceTag }
-             let restAl := allocateEdges (coreExitEdges cg t.targetNode .rest) t.amount
-             let avail0 := clampNonneg (fmin t.remDt tickDt)
-             let restSpan := if t.isContinuous then fmin t.effSpan avail0 else 0
-             let routeSpan := if t.isContinuous then some restSpan else none
-             let spillDt := if t.isContinuous then restSpan else avail0
-             let spillKey := if t.isContinuous then some (UnhandledKey.restSpill t.targetNode.val fsk) else none
-             let rt := routeAllocated ⟨o1, s1, c1, m1, d1⟩ wClose t.measureId (rep.newLocus.getD p0.2) t.isContinuous fsk avail0 restAl.1 vr1.run.intBufs ts (t.zeroHops + 1) t.refScale (.node t.targetNode :: t.zeroRejected) routeSpan false
-             let eu := emitUnhandled ⟨o1, s1, c1, m1, d1⟩ rt.1 (vr1.run.nextChannelId + 1) vr1.run.unhandledChs t.measureId spillDt restAl.2 (rep.newLocus.getD p0.2) spillKey vr1.run.sourceTag vr1.run.contextId vr1.run.runId
-             let ch : OutChState nM nC nCV Locus := { channelId := vr1.run.nextChannelId, nodeId := t.targetNode, measureId := t.measureId, conceptId := cId, params := params, effB := clampBandwidth eb, q := 0, refScale := t.refScale, openLocus := p0.2, locus := rep.newLocus.getD p0.2, streamKey := none, flowStreamKey := fsk, fedThisTick := true, steppedThisTick := true, closed := true, availDt := 0, zeroHops := t.zeroHops, zeroRejected := [] }
-             (eu.1, scaleRunState lam { vr1.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2, intBufs := rt.2.1, outChannels := vr1.run.outChannels ++ [ch], pendingTokens := rt.2.2, ledger := ledgerUnhandled vr1.run.ledger t.measureId restAl.2 })) := by
-          intro w1' eb
-          simp only [coreExitEdges_scale, allocateEdges_scale]
-          have hwc : c2 w1' { channel := mkCh vr1.run.contextId vr1.run.runId vr1.run.nextChannelId, direction := .out, measureId := t.measureId, conceptId := some cId, reason := .byWorld, params := params, locus := rep.newLocus.getD p0.2, sourceTag := vr1.run.sourceTag } =
-                     c1 w1' { channel := mkCh vr1.run.contextId vr1.run.runId vr1.run.nextChannelId, direction := .out, measureId := t.measureId, conceptId := some cId, reason := .byWorld, params := params, locus := rep.newLocus.getD p0.2, sourceTag := vr1.run.sourceTag } :=
-            congrFun (congrFun hdim.2.2.2.1 w1') _
-          rw [hwc,
-              routeAllocated_scale ⟨o1, s1, c1, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hdim.1 (spanDt := _) (cleanCredit := false),
-              emitUnhandled_scale ⟨o1, s1, c1, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hdim,
-              clampBandwidth_scale hlam]
-          simp only [scaleRunState, List.map_append, List.map_cons, List.map_nil, scaleOutCh, Rat.mul_zero, ledgerUnhandled_scale]
-        cases hEB : rep.effectiveB with
+        simp only [h1o] at hop; dsimp only [p0] at hop; simp only [hop]
+        have hdiag : ∀ b0 : Rat,
+            (if lam * b0 < 0 then d2 w1raw { code := .bandwidthClamped, channel := some (mkCh ctx rid nid), reported := lam * b0, clamped := 0 } else w1raw) =
+            (if b0 < 0 then d1 w1raw { code := .bandwidthClamped, channel := some (mkCh ctx rid nid), reported := b0, clamped := 0 } else w1raw) := fun b0 => by
+          simp only [rat_mul_lt_zero_iff hlam]
+          split
+          · simpa [Rat.mul_zero] using (hd w1raw { code := .bandwidthClamped, channel := some (mkCh ctx rid nid), reported := b0, clamped := 0 }).1 (Or.inl rfl)
+          · rfl
+        cases rep.effectiveB with
         | infinite =>
           simp only [bwScale_inf]
           cases rep.shouldClose with
           | true =>
-            simp only [↓reduceIte]
-            have h := hclose_rest w1raw .infinite
-            simp only [bwScale_inf] at h
-            exact h
+            simp only [↓reduceIte, coreExitEdges_scale, allocateEdges_scale,
+              routeAllocated_scale ⟨o1, s1, c2, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hm,
+              emitUnhandled_scale ⟨o1, s1, c2, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hdim',
+              clampBandwidth, bwScale_inf, List.map_append, List.map_cons, List.map_nil,
+              scaleOutCh, Rat.mul_zero, ledgerUnhandled_scale]; rfl
           | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte, List.map_append, List.map_cons, List.map_nil, scaleOutCh, clampBandwidth, bwScale_inf, recordArrival, rat_mul_gt_zero_iff hlam]
+            simp only [Bool.false_eq_true, ↓reduceIte, clampBandwidth, bwScale_inf,
+              List.map_append, List.map_cons, List.map_nil, scaleOutCh, recordArrival, rat_mul_gt_zero_iff hlam]
             by_cases ht : t.amount > 0 <;> simp only [ht, ↓reduceIte] <;> rfl
         | finite b0 =>
-          simp only [bwScale_finite]
-          have hcb : clampBandwidth (.finite (lam * b0)) = (clampBandwidth (.finite b0)).scale lam := by
-            simpa only [bwScale_finite] using clampBandwidth_scale hlam (.finite b0)
-          by_cases hneg : b0 < 0
-          · have hneg' : lam * b0 < 0 := (rat_mul_lt_zero_iff hlam).mpr hneg
-            have hd := (hdim.2.2.2.2 w1raw { code := .bandwidthClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId vr1.run.nextChannelId), reported := b0, clamped := 0 }).1 (Or.inl rfl)
-            simp only [Rat.mul_zero] at hd
-            simp only [hneg, hneg', ↓reduceIte, hd]
-            cases rep.shouldClose with
-            | true =>
-              simp only [↓reduceIte]
-              have h := hclose_rest (d1 w1raw { code := .bandwidthClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId vr1.run.nextChannelId), reported := b0, clamped := 0 }) (.finite b0)
-              simp only [bwScale_finite] at h
-              exact h
-            | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte, List.map_append, List.map_cons, List.map_nil, scaleOutCh, hcb, recordArrival, rat_mul_gt_zero_iff hlam]
-              by_cases ht : t.amount > 0 <;> simp only [ht, ↓reduceIte] <;> rfl
-          · have hneg' : ¬ (lam * b0 < 0) := fun hp => hneg ((rat_mul_lt_zero_iff hlam).mp hp)
-            simp only [hneg, hneg', ↓reduceIte]
-            cases rep.shouldClose with
-            | true =>
-              simp only [↓reduceIte]
-              have h := hclose_rest w1raw (.finite b0)
-              simp only [bwScale_finite] at h
-              exact h
-            | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte, List.map_append, List.map_cons, List.map_nil, scaleOutCh, hcb, recordArrival, rat_mul_gt_zero_iff hlam]
-              by_cases ht : t.amount > 0 <;> simp only [ht, ↓reduceIte] <;> rfl
-  exact ⟨by rw [hbody], by rw [hbody]⟩
+          simp only [bwScale_finite, hdiag]
+          cases rep.shouldClose with
+          | true =>
+            simp only [↓reduceIte, coreExitEdges_scale, allocateEdges_scale,
+              routeAllocated_scale ⟨o1, s1, c2, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hm,
+              emitUnhandled_scale ⟨o1, s1, c2, m1, d1⟩ ⟨o2, s2, c2, m2, d2⟩ lam hlam hdim',
+              clampBandwidth, rat_clampNonneg_mul_left hlam, bwScale_finite, List.map_append, List.map_cons, List.map_nil,
+              scaleOutCh, Rat.mul_zero, ledgerUnhandled_scale]; rfl
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte, clampBandwidth, rat_clampNonneg_mul_left hlam, bwScale_finite,
+              List.map_append, List.map_cons, List.map_nil, scaleOutCh, recordArrival, rat_mul_gt_zero_iff hlam]
+            by_cases ht : t.amount > 0 <;> simp only [ht, ↓reduceIte] <;> rfl
 
 private theorem vrPromoteByPred_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (lam : Rat) (p1 p2 : Token nM nCV Locus → Bool)
-    (hp : ∀ t, p2 (scaleToken lam t) = p1 t)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrPromoteByPred (scaleCoreGraph lam cg) p2 vr2).world = (vrPromoteByPred cg p1 vr1).world ∧
-    (vrPromoteByPred (scaleCoreGraph lam cg) p2 vr2).run =
-      scaleRunState lam (vrPromoteByPred cg p1 vr1).run := by
+    (lam : Rat) (hlam : (0 : Rat) < lam) (p1 p2 : Token nM nCV Locus → Bool)
+    (hp : ∀ t, p2 (scaleToken lam t) = p1 t) (vr : VerifiedRun cg W Locus) :
+    vrPromoteByPred (scaleCoreGraph lam cg) p2 (scaleVerifiedRun cg lam hlam vr) =
+    scaleVerifiedRun cg lam hlam (vrPromoteByPred cg p1 vr) := by
   have hex : ∀ ts : List (Token nM nCV Locus),
       extractFirst p2 (ts.map (scaleToken lam)) =
       (extractFirst p1 ts).map (fun q => (scaleToken lam q.1, q.2.map (scaleToken lam))) := by
@@ -2159,55 +1918,29 @@ private theorem vrPromoteByPred_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nC
       simp only [List.map_cons, extractFirst, hp]
       cases p1 x with
       | true => rfl
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte, ih]
-        cases extractFirst p1 xs <;> rfl
-  have hex_eq : extractFirst p2 vr2.run.pendingTokens =
-      (extractFirst p1 vr1.run.pendingTokens).map
-        (fun q => (scaleToken lam q.1, q.2.map (scaleToken lam))) := by
-    rw [hr]; exact hex vr1.run.pendingTokens
-  have hnone : ∀ {cg0 : CoreGraph nM nC nCV} (p0 : Token nM nCV Locus → Bool) (vr0 : VerifiedRun cg0 W Locus),
-      extractFirst p0 vr0.run.pendingTokens = none →
-      vrPromoteByPred cg0 p0 vr0 = vr0 := by
-    intro cg0 p0 vr0 hn; unfold vrPromoteByPred; split
-    · rfl
-    · rename_i pt rest hs; rw [hn] at hs; cases hs
-  have hsome : ∀ {cg0 : CoreGraph nM nC nCV} (p0 : Token nM nCV Locus → Bool) (vr0 : VerifiedRun cg0 W Locus)
-      (pt : Token nM nCV Locus) (rest : List (Token nM nCV Locus)),
-      extractFirst p0 vr0.run.pendingTokens = some (pt, rest) →
-      (vrPromoteByPred cg0 p0 vr0).world = vr0.world ∧
-      (vrPromoteByPred cg0 p0 vr0).run = { vr0.run with pendingTokens := pt :: rest } := by
-    intro cg0 p0 vr0 pt rest hs; unfold vrPromoteByPred; split
-    · rename_i hn; rw [hs] at hn; cases hn
-    · rename_i pt' rest' hs'; rw [hs] at hs'; cases hs'; exact ⟨rfl, rfl⟩
-  cases h1 : extractFirst p1 vr1.run.pendingTokens with
-  | none =>
-    have h2 : extractFirst p2 vr2.run.pendingTokens = none := by rw [hex_eq, h1]; rfl
-    rw [hnone p1 vr1 h1, hnone p2 vr2 h2]; exact ⟨hw, hr⟩
-  | some q =>
-    rcases q with ⟨pt, rest⟩
-    have h2 : extractFirst p2 vr2.run.pendingTokens =
-        some (scaleToken lam pt, rest.map (scaleToken lam)) := by rw [hex_eq, h1]; rfl
-    rw [(hsome p1 vr1 pt rest h1).1, (hsome p1 vr1 pt rest h1).2,
-        (hsome p2 vr2 _ _ h2).1, (hsome p2 vr2 _ _ h2).2]
-    rw [hw, hr]; simp [scaleRunState, List.map_cons]
+      | false => simp only [Bool.false_eq_true, ↓reduceIte, ih]; cases extractFirst p1 xs <;> rfl
+  have hex_eq : extractFirst p2 (scaleVerifiedRun cg lam hlam vr).run.pendingTokens =
+      (extractFirst p1 vr.run.pendingTokens).map (fun q => (scaleToken lam q.1, q.2.map (scaleToken lam))) :=
+    hex vr.run.pendingTokens
+  unfold vrPromoteByPred
+  split <;> split
+  · rfl
+  · rename_i h2 pt rest h1; rw [hex_eq, h1] at h2; cases h2
+  · rename_i pt rest h2 h1; rw [hex_eq, h1] at h2; cases h2
+  · rename_i pt2 rest2 h2 pt rest h1
+    rw [hex_eq, h1] at h2; simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
+    rcases h2 with ⟨rfl, rfl⟩
+    apply VerifiedRun.ext <;> simp only [scaleVerifiedRun, scaleRunState, List.map_cons]
 
 private theorem vrPromotePassThrough_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (lam : Rat) (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrPromotePassThrough (scaleCoreGraph lam cg) vr2).world = (vrPromotePassThrough cg vr1).world ∧
-    (vrPromotePassThrough (scaleCoreGraph lam cg) vr2).run =
-      scaleRunState lam (vrPromotePassThrough cg vr1).run := by
-  apply vrPromoteByPred_scale lam (isPassThroughToken cg) (isPassThroughToken (scaleCoreGraph lam cg)) _ vr1 vr2 hw hr
-  intro t; unfold isPassThroughToken scaleCoreGraph scaleToken
-  dsimp only
-  have hisp_nd : ∀ nd : CoreNode nM nC,
-      (decide (t.measureId ≠ (scaleCoreNode lam nd).measure) ||
-        match scaleCoreNode lam nd with | .router _ => true | _ => false) =
-      (decide (t.measureId ≠ nd.measure) ||
-        match nd with | .router _ => true | _ => false) := by
-    intro nd; cases nd <;> rfl
-  exact hisp_nd (cg.nodes t.targetNode)
+    (lam : Rat) (hlam : (0 : Rat) < lam) (vr : VerifiedRun cg W Locus) :
+    vrPromotePassThrough (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr) =
+    scaleVerifiedRun cg lam hlam (vrPromotePassThrough cg vr) := by
+  apply vrPromoteByPred_scale lam hlam (isPassThroughToken cg) (isPassThroughToken (scaleCoreGraph lam cg)) _ vr
+  intro t; unfold isPassThroughToken scaleCoreGraph scaleToken; dsimp only
+  apply Bool.eq_iff_iff.mpr
+  simp only [Bool.or_eq_true, decide_eq_true_eq, scaleCoreNode_measure]
+  cases cg.nodes t.targetNode <;> simp [scaleCoreNode]
 
 private theorem hasUpstreamReadyStage2_scale {nM nC nCV : Nat} {Locus : Type}
     (lam : Rat) (hlam : (0 : Rat) < lam) (cg : CoreGraph nM nC nCV)
@@ -2215,55 +1948,22 @@ private theorem hasUpstreamReadyStage2_scale {nM nC nCV : Nat} {Locus : Type}
     hasUpstreamReadyStage2 (scaleCoreGraph lam cg) (scaleRunState lam r) se v =
     hasUpstreamReadyStage2 cg r se v := by
   unfold hasUpstreamReadyStage2
-  have h1 : (r.intBufs.map (scaleIntBuf lam)).any (fun b =>
-      !(se.contains b.edgeId) && decide (b.q > 0) && decide (b.availDt > 0) &&
-      coreReach (scaleCoreGraph lam cg) b.targetNode v) =
-      r.intBufs.any (fun b =>
-      !(se.contains b.edgeId) && decide (b.q > 0) && decide (b.availDt > 0) &&
-      coreReach cg b.targetNode v) := by
-    induction r.intBufs with
-    | nil => rfl
-    | cons b bs ih =>
-      simp only [List.map_cons, List.any_cons, ih]
-      have hq : decide ((scaleIntBuf lam b).q > 0) = decide (b.q > 0) :=
-        decide_eq_decide.mpr (rat_mul_pos_iff hlam)
-      have he : (scaleIntBuf lam b).edgeId = b.edgeId := rfl
-      have hd : (scaleIntBuf lam b).availDt = b.availDt := rfl
-      have ht : (scaleIntBuf lam b).targetNode = b.targetNode := rfl
-      rw [hq, he, hd, ht, coreReach_scaleCoreGraph]
-  have h2 : (r.outChannels.map (scaleOutCh lam)).any (fun c =>
-      !c.closed && !c.steppedThisTick && decide (c.q > 0) &&
-      (decide (c.effB = .infinite) || (decide (c.availDt > 0) && decide (c.effB ≠ .finite 0))) &&
-      coreReach (scaleCoreGraph lam cg) c.nodeId v) =
-      r.outChannels.any (fun c =>
-      !c.closed && !c.steppedThisTick && decide (c.q > 0) &&
-      (decide (c.effB = .infinite) || (decide (c.availDt > 0) && decide (c.effB ≠ .finite 0))) &&
-      coreReach cg c.nodeId v) := by
-    induction r.outChannels with
-    | nil => rfl
-    | cons c cs ih =>
-      simp only [List.map_cons, List.any_cons, ih]
-      have hq : decide ((scaleOutCh lam c).q > 0) = decide (c.q > 0) :=
-        decide_eq_decide.mpr (rat_mul_pos_iff hlam)
-      have hinf : decide ((scaleOutCh lam c).effB = .infinite) = decide (c.effB = .infinite) :=
-        decide_eq_decide.mpr (bandwidth_scale_eq_inf_iff lam c.effB)
-      have hnz : decide ((scaleOutCh lam c).effB ≠ .finite 0) = decide (c.effB ≠ .finite 0) :=
-        decide_eq_decide.mpr (not_congr (bandwidth_scale_eq_zero_iff hlam c.effB))
-      have hcl : (scaleOutCh lam c).closed = c.closed := rfl
-      have hst : (scaleOutCh lam c).steppedThisTick = c.steppedThisTick := rfl
-      have hdt : (scaleOutCh lam c).availDt = c.availDt := rfl
-      have hnd : (scaleOutCh lam c).nodeId = c.nodeId := rfl
-      rw [hcl, hst, hq, hinf, hnz, hdt, hnd, coreReach_scaleCoreGraph]
   dsimp only [scaleRunState]
-  rw [h1, h2]
+  rw [List.any_map, List.any_map, List.any_map]
   congr 1
-  rw [List.any_map]
-  apply list_any_congr
-  intro t _
-  simp only [Function.comp, scaleToken, coreReach_scaleCoreGraph]
-  change ((match scaleCoreNode lam (cg.nodes t.targetNode) with
-      | .worldOut _ _ _ _ => true | _ => false) && _) = _
-  cases cg.nodes t.targetNode <;> rfl
+  · congr 1
+    · apply list_any_congr; intro b _
+      apply Bool.eq_iff_iff.mpr
+      simp only [Function.comp, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+      simp only [scaleIntBuf, coreReach_scaleCoreGraph, rat_mul_gt_zero_iff hlam]
+    · apply list_any_congr; intro c _
+      apply Bool.eq_iff_iff.mpr
+      simp only [Function.comp, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+      simp only [scaleOutCh, coreReach_scaleCoreGraph, rat_mul_gt_zero_iff hlam,
+                 bandwidth_scale_eq_inf_iff, ne_eq, bandwidth_scale_eq_zero_iff hlam]
+  · apply list_any_congr; intro t _; cases t
+    dsimp only [Function.comp, scaleCoreGraph, scaleToken, coreReach_scaleCoreGraph]
+    cases cg.nodes _ <;> rfl
 
 private theorem isDeferredExactLifToken_scale {nM nC nCV : Nat} {Locus : Type}
     (lam : Rat) (hlam : (0 : Rat) < lam) (cg : CoreGraph nM nC nCV)
@@ -2393,251 +2093,175 @@ private theorem lifNextEventOpt_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nC
     lifNextEventOpt (scaleCoreGraph lam cg) cfg (scaleRunState lam r) tickDt (scaleToken lam tok) =
       lifNextEventOpt cg cfg r tickDt tok := by
   rcases tok with ⟨tn, mid, amt, rs, loc, lw, ic, sk, rdt, span, zh, zr⟩
-  unfold lifNextEventOpt scaleToken scaleRunState
-  dsimp only
-  have hndEq : (scaleCoreGraph lam cg).nodes tn = scaleCoreNode lam (cg.nodes tn) := rfl
-  rw [hndEq]
-  cases hnd : cg.nodes tn with
-  | router _ => dsimp only [scaleCoreNode]
-  | worldOut _ _ _ _ => dsimp only [scaleCoreNode]
+  unfold lifNextEventOpt scaleToken scaleRunState; dsimp only
+  change (match scaleCoreNode lam (cg.nodes tn) with | .lif _ _ _ => _ | _ => none) = _
+  cases cg.nodes tn with
+  | router _ | worldOut _ _ _ _ => rfl
   | lif m0 theta gamma =>
     dsimp only [scaleCoreNode]
-    have hth : decide (lam * theta > 0) = decide (theta > 0) :=
-      decide_eq_decide.mpr (rat_mul_gt_zero_iff hlam)
-    rw [hth]
-    by_cases hskip : (decide (mid ≠ m0) || !decide (theta > 0)) = true
-    · simp only [hskip, ↓reduceIte]
-    · simp only [hskip, Bool.false_eq_true, ↓reduceIte]
-      have hmaxRem : ∀ (xs : List (Token nM nCV Locus)) (init : Rat),
-          (xs.map (scaleToken lam)).foldl (fun acc x =>
-            if decide (x.targetNode = tn ∧ x.measureId = m0) then fmax acc x.remDt else acc) init =
-          xs.foldl (fun acc x =>
-            if decide (x.targetNode = tn ∧ x.measureId = m0) then fmax acc x.remDt else acc) init := by
-        intro xs; induction xs with
-        | nil => intro _; rfl
-        | cons x xs ih => intro init; simp only [List.map_cons, List.foldl_cons, scaleToken]; exact ih _
-      rw [hmaxRem r.pendingTokens rdt]
-      generalize hmrDef : r.pendingTokens.foldl (fun acc x =>
-        if decide (x.targetNode = tn ∧ x.measureId = m0) then fmax acc x.remDt else acc) rdt = maxRem
-      have hge0 : decide (lam * r.nodeAcc tn ≥ lam * theta) = decide (r.nodeAcc tn ≥ theta) := by
-        exact decide_eq_decide.mpr (rat_mul_ge_mul_iff_left hlam)
-      rw [hge0]
-      by_cases hready : decide (r.nodeAcc tn ≥ theta) = true
-      · simp [hready]
-      · simp only [hready, Bool.false_eq_true, ↓reduceIte]
-        have hany : ∀ (xs : List (Token nM nCV Locus)),
-            (xs.map (scaleToken lam)).any (fun x =>
-              decide (x.targetNode = tn ∧ x.measureId = m0 ∧ x.remDt = maxRem) && !x.isContinuous) =
-            xs.any (fun x =>
-              decide (x.targetNode = tn ∧ x.measureId = m0 ∧ x.remDt = maxRem) && !x.isContinuous) := by
-          intro xs; induction xs with
-          | nil => rfl
-          | cons x xs ih => simp only [List.map_cons, List.any_cons, scaleToken]; rw [ih]
-        rw [hany r.pendingTokens]
-        have hposAcc : decide (lam * r.nodeAcc tn > 0) = decide (r.nodeAcc tn > 0) :=
-          decide_eq_decide.mpr (rat_mul_gt_zero_iff hlam)
-        have hltAcc : decide (lam * r.nodeAcc tn < lam * theta) = decide (r.nodeAcc tn < theta) :=
-          decide_eq_decide.mpr (rat_mul_lt_mul_iff_left hlam)
-        generalize hstepPre : fmin (clampNonneg (clampNonneg (tickDt - clampNonneg maxRem) - r.nodeDecayedDt tn))
-            (clampNonneg (tickDt - r.nodeDecayedDt tn)) = stepPre
-        have haPre :
-            (if (decide (gamma > 0) && decide (lam * r.nodeAcc tn > 0) &&
-                 decide (lam * r.nodeAcc tn < lam * theta) && decide (stepPre > 0)) = true
-             then fclamp (cfg.decayModel.eval gamma stepPre).1 0 1 * (lam * r.nodeAcc tn)
-             else lam * r.nodeAcc tn) =
-            lam * (if (decide (gamma > 0) && decide (r.nodeAcc tn > 0) &&
-                       decide (r.nodeAcc tn < theta) && decide (stepPre > 0)) = true
-                   then fclamp (cfg.decayModel.eval gamma stepPre).1 0 1 * r.nodeAcc tn
-                   else r.nodeAcc tn) := by
-          rw [hposAcc, hltAcc]
+    have hmax : (r.pendingTokens.map (scaleToken lam)).foldl (fun acc x =>
+        if decide (x.targetNode = tn ∧ x.measureId = m0) then fmax acc x.remDt else acc) rdt =
+        r.pendingTokens.foldl (fun acc x =>
+        if decide (x.targetNode = tn ∧ x.measureId = m0) then fmax acc x.remDt else acc) rdt := by
+      rw [List.foldl_map]; rfl
+    rw [decide_rat_mul_gt_zero hlam, hmax]
+    cases hth : decide (theta > 0) with
+    | false => simp only [Bool.not_false, Bool.or_true, ↓reduceIte]
+    | true =>
+      simp only [Bool.not_true, Bool.or_false]
+      cases decide (mid ≠ m0) with
+      | true => rfl
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        generalize r.pendingTokens.foldl (fun acc x =>
+          if decide (x.targetNode = tn ∧ x.measureId = m0) then fmax acc x.remDt else acc) rdt = maxRem
+        rw [decide_rat_mul_ge_mul hlam]
+        cases hacc : decide (r.nodeAcc tn ≥ theta) with
+        | true => rfl
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          rw [List.any_map]
+          change (if r.pendingTokens.any (fun x => decide (x.targetNode = tn ∧ x.measureId = m0 ∧ x.remDt = maxRem) && !x.isContinuous) = true then _ else _) = _
+          generalize fmin (clampNonneg (clampNonneg (tickDt - clampNonneg maxRem) - r.nodeDecayedDt tn))
+              (clampNonneg (tickDt - r.nodeDecayedDt tn)) = stepPre
+          have haPre :
+              (if (decide (gamma > 0) && decide (lam * r.nodeAcc tn > 0) &&
+                   decide (lam * r.nodeAcc tn < lam * theta) && decide (stepPre > 0)) = true
+               then fclamp (cfg.decayModel.eval gamma stepPre).1 0 1 * (lam * r.nodeAcc tn)
+               else lam * r.nodeAcc tn) =
+              lam * (if (decide (gamma > 0) && decide (r.nodeAcc tn > 0) &&
+                         decide (r.nodeAcc tn < theta) && decide (stepPre > 0)) = true
+                     then fclamp (cfg.decayModel.eval gamma stepPre).1 0 1 * r.nodeAcc tn
+                     else r.nodeAcc tn) := by
+            simp only [decide_rat_mul_gt_zero hlam, decide_rat_mul_lt_mul hlam]
+            split
+            · exact rat_mul_comm_left _ lam _
+            · rfl
           split
-          · rw [← Rat.mul_assoc, Rat.mul_comm _ lam, Rat.mul_assoc]
           · rfl
-        by_cases hdisc : r.pendingTokens.any (fun x =>
-            decide (x.targetNode = tn ∧ x.measureId = m0 ∧ x.remDt = maxRem) && !x.isContinuous) = true
-        · simp only [hdisc, ↓reduceIte]
-        · simp only [hdisc, Bool.false_eq_true, ↓reduceIte, findNextLifRemDt_scale]
-          let width := clampNonneg (maxRem - (findNextLifRemDt tn m0 maxRem r.pendingTokens).getD 0)
-          let active := fun x : Token nM nCV Locus =>
-            decide (x.targetNode = tn ∧ x.measureId = m0 ∧ x.remDt = maxRem) && x.isContinuous
-          let add := fun (acc : Rat) (x : Token nM nCV Locus) =>
-            if active x then acc + x.amount * (width / x.effSpan) else acc
-          have hsum : ∀ (xs : List (Token nM nCV Locus)) (init : Rat),
-              (xs.map (scaleToken lam)).foldl add (lam * init) = lam * xs.foldl add init := by
-            intro xs
-            induction xs with
-            | nil => intro _; rfl
-            | cons x xs ih =>
-              intro init
-              simp only [List.map_cons, List.foldl_cons]
-              rw [show add (lam * init) (scaleToken lam x) = lam * add init x by
-                unfold add
-                rw [show active (scaleToken lam x) = active x from rfl]
-                split
-                · rw [Rat.mul_add, show (scaleToken lam x).amount = lam * x.amount from rfl,
-                      Rat.mul_assoc]; rfl
-                · rfl]
-              exact ih _
-          have hsa := hsum r.pendingTokens 0
-          rw [Rat.mul_zero] at hsa
-          dsimp only [add, active, width] at hsa
-          rw [haPre, hsa, decide_eq_decide.mpr (rat_mul_lt_mul_iff_left hlam),
-              decide_eq_decide.mpr (rat_mul_gt_zero_iff hlam)]
-          have hend (a b u w : Rat) :
-              a * (lam * u) + b * (lam * w) = lam * (a * u + b * w) := by
-            rw [Rat.mul_add, ← Rat.mul_assoc a lam, Rat.mul_comm a lam, Rat.mul_assoc lam,
-                ← Rat.mul_assoc b lam, Rat.mul_comm b lam, Rat.mul_assoc lam]
-          rw [hend, decide_eq_decide.mpr (rat_mul_ge_mul_iff_left hlam),
-              bisectLifCrossing_scale _ _ _ _ _ _ _ lam hlam]
+          · simp only [findNextLifRemDt_scale]
+            let width := clampNonneg (maxRem - (findNextLifRemDt tn m0 maxRem r.pendingTokens).getD 0)
+            let add := fun (acc : Rat) (x : Token nM nCV Locus) =>
+              if decide (x.targetNode = tn ∧ x.measureId = m0 ∧ x.remDt = maxRem) && x.isContinuous
+              then acc + x.amount * (width / x.effSpan) else acc
+            have hsum : ∀ (xs : List (Token nM nCV Locus)) (init : Rat),
+                (xs.map (scaleToken lam)).foldl add (lam * init) = lam * xs.foldl add init := by
+              intro xs; induction xs with
+              | nil => intro _; rfl
+              | cons x xs ih =>
+                intro init; simp only [List.map_cons, List.foldl_cons]
+                rw [show add (lam * init) (scaleToken lam x) = lam * add init x by
+                  cases x; dsimp only [add, scaleToken, Token.effSpan]
+                  split
+                  · rw [Rat.mul_add, Rat.mul_assoc]
+                  · rfl]
+                exact ih _
+            have hsa := hsum r.pendingTokens 0; rw [Rat.mul_zero] at hsa
+            dsimp only [add, width] at hsa
+            have hend (a b u w : Rat) : a * (lam * u) + b * (lam * w) = lam * (a * u + b * w) := by
+              rw [rat_mul_comm_left a, rat_mul_comm_left b, ← Rat.mul_add]
+            rw [haPre, hsa, decide_rat_mul_lt_mul hlam, decide_rat_mul_gt_zero hlam,
+                hend, decide_rat_mul_ge_mul hlam, bisectLifCrossing_scale _ _ _ _ _ _ _ lam hlam]
 
 private theorem vrPromoteEarliestLifEvent_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (lam : Rat) (hlam : (0 : Rat) < lam) (cfg : RunConfig) (defOpt : Option (List Nat)) (tickDt : Rat)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrPromoteEarliestLifEvent (scaleCoreGraph lam cg) cfg defOpt tickDt vr2).world =
-      (vrPromoteEarliestLifEvent cg cfg defOpt tickDt vr1).world ∧
-    (vrPromoteEarliestLifEvent (scaleCoreGraph lam cg) cfg defOpt tickDt vr2).run =
-      scaleRunState lam (vrPromoteEarliestLifEvent cg cfg defOpt tickDt vr1).run := by
+    (vr : VerifiedRun cg W Locus) :
+    vrPromoteEarliestLifEvent (scaleCoreGraph lam cg) cfg defOpt tickDt (scaleVerifiedRun cg lam hlam vr) =
+    scaleVerifiedRun cg lam hlam (vrPromoteEarliestLifEvent cg cfg defOpt tickDt vr) := by
   unfold vrPromoteEarliestLifEvent
-  cases hmode : cfg.stepMode with
-  | fixed => exact ⟨hw, hr⟩
+  cases cfg.stepMode with
+  | fixed => rfl
   | exactSubstep =>
-    cases hpt : vr1.run.pendingTokens with
-    | nil =>
-      have hpt2 : vr2.run.pendingTokens = [] := by rw [hr]; simp [scaleRunState, hpt]
-      rw [hpt2]; exact ⟨hw, hr⟩
+    have hpt_eq : (scaleVerifiedRun cg lam hlam vr).run.pendingTokens = vr.run.pendingTokens.map (scaleToken lam) := rfl
+    cases hpt : vr.run.pendingTokens with
+    | nil => simp only [hpt_eq, hpt, List.map_nil]
     | cons t ts =>
-      have hpt2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam) := by
-        rw [hr]; simp [scaleRunState, hpt]
-      rw [hpt2]
-      have hdef : isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt vr2.run (scaleToken lam t) =
-                  isCascadeTokenDeferred cg cfg defOpt vr1.run t := by
-        rw [hr]; exact isCascadeTokenDeferred_scale lam hlam cg cfg defOpt vr1.run t
-      by_cases hd : isCascadeTokenDeferred cg cfg defOpt vr1.run t = true
-      · have hd2 : isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt vr2.run (scaleToken lam t) = true := hdef.trans hd
-        simp only [hd, hd2]; exact ⟨hw, hr⟩
-      · have hd2 : ¬ (isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt vr2.run (scaleToken lam t) = true) := by
-          rw [hdef]; exact hd
-        simp only [hd, hd2, Bool.false_eq_true, ↓reduceIte]
-        have hnd : (scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode = scaleCoreNode lam (cg.nodes t.targetNode) := rfl
-        rw [hnd]
-        cases hnode : cg.nodes t.targetNode with
-        | router _ => exact ⟨hw, hr⟩
-        | worldOut _ _ _ _ => exact ⟨hw, hr⟩
-        | lif m0 theta gamma =>
+      simp only [hpt_eq, hpt, List.map_cons]
+      have hdef : isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt (scaleVerifiedRun cg lam hlam vr).run (scaleToken lam t) =
+                  isCascadeTokenDeferred cg cfg defOpt vr.run t :=
+        isCascadeTokenDeferred_scale lam hlam cg cfg defOpt vr.run t
+      by_cases hd : isCascadeTokenDeferred cg cfg defOpt vr.run t = true
+      · rw [ite_eq_left hd, ite_eq_left (by rw [hdef]; exact hd)]
+      · rw [ite_eq_right hd, ite_eq_right (by rw [hdef]; exact hd)]
+        change (match scaleCoreNode lam (cg.nodes t.targetNode) with | .lif _ _ _ => _ | _ => _) = _
+        cases hnd : cg.nodes t.targetNode with
+        | router _ | worldOut _ _ _ _ => rfl
+        | lif m0 _ _ =>
           dsimp only [scaleCoreNode]
-          have hmeas : (scaleToken lam t).measureId = t.measureId := rfl
-          rw [hmeas]
-          by_cases hm : t.measureId ≠ m0
-          · rw [ite_eq_left hm, ite_eq_left hm]; exact ⟨hw, hr⟩
-          · rw [ite_eq_right hm, ite_eq_right hm]
-            let k1 := lifEventKey cg cfg defOpt vr1.run tickDt
-            let k2 := lifEventKey (scaleCoreGraph lam cg) cfg defOpt vr2.run tickDt
-            have hkey (x : Token nM nCV Locus) : k2 (scaleToken lam x) = k1 x := by
-              unfold k2 k1 lifEventKey
-              rw [hr, isCascadeTokenDeferred_scale lam hlam cg cfg defOpt vr1.run x,
-                  lifNextEventOpt_scale lam hlam cfg vr1.run tickDt x,
-                  hasStrictUpstreamPendingTok_scale lam vr1.run x]
-            have hkeys : (scaleToken lam t :: ts.map (scaleToken lam)).map k2 = (t :: ts).map k1 := by
-              rw [← List.map_cons, List.map_map, show k2 ∘ scaleToken lam = k1 from funext hkey]
-            rw [hkeys]
-            cases ((t :: ts).map k1).foldl bestLifEvent none with
-            | none => exact ⟨hw, hr⟩
+          by_cases hne : t.measureId ≠ m0
+          · have hne2 : (scaleToken lam t).measureId ≠ m0 := hne
+            rw [ite_eq_left hne2, ite_eq_left hne]
+          · have hne2 : ¬ ((scaleToken lam t).measureId ≠ m0) := hne
+            rw [ite_eq_right hne2, ite_eq_right hne]
+            have hkey (x : Token nM nCV Locus) :
+                lifEventKey (scaleCoreGraph lam cg) cfg defOpt (scaleVerifiedRun cg lam hlam vr).run tickDt (scaleToken lam x) =
+                lifEventKey cg cfg defOpt vr.run tickDt x := by
+              unfold lifEventKey; dsimp only [scaleVerifiedRun]
+              simp only [isCascadeTokenDeferred_scale lam hlam, lifNextEventOpt_scale lam hlam, hasStrictUpstreamPendingTok_scale]
+            have hkeys : (scaleToken lam t :: ts.map (scaleToken lam)).map (lifEventKey (scaleCoreGraph lam cg) cfg defOpt (scaleVerifiedRun cg lam hlam vr).run tickDt) =
+                         (t :: ts).map (lifEventKey cg cfg defOpt vr.run tickDt) := by
+              rw [← List.map_cons (f := scaleToken lam), List.map_map, show _ ∘ scaleToken lam = _ from funext hkey]
+            have hfold : ((scaleToken lam t :: ts.map (scaleToken lam)).map (lifEventKey (scaleCoreGraph lam cg) cfg defOpt (scaleVerifiedRun cg lam hlam vr).run tickDt)).foldl bestLifEvent none =
+                         ((t :: ts).map (lifEventKey cg cfg defOpt vr.run tickDt)).foldl bestLifEvent none :=
+              congrArg (fun l => l.foldl bestLifEvent none) hkeys
+            simp only [List.map_cons] at hfold
+            rw [hfold]
+            cases (lifEventKey cg cfg defOpt vr.run tickDt t :: ts.map (lifEventKey cg cfg defOpt vr.run tickDt)).foldl bestLifEvent none with
+            | none => rfl
             | some best =>
-              apply vrPromoteByPred_scale lam
-              · intro x
-                change decide (k2 (scaleToken lam x) = some best) = decide (k1 x = some best)
-                rw [hkey]
-              · exact hw
-              · exact hr
+              exact vrPromoteByPred_scale lam hlam _ _ (fun x => by rw [hkey]) vr
 
 private theorem vrPromoteEarliestLifWindow_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (lam : Rat) (hlam : (0 : Rat) < lam) (cfg : RunConfig) (defOpt : Option (List Nat))
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrPromoteEarliestLifWindow (scaleCoreGraph lam cg) cfg defOpt vr2).world =
-      (vrPromoteEarliestLifWindow cg cfg defOpt vr1).world ∧
-    (vrPromoteEarliestLifWindow (scaleCoreGraph lam cg) cfg defOpt vr2).run =
-      scaleRunState lam (vrPromoteEarliestLifWindow cg cfg defOpt vr1).run := by
+    (vr : VerifiedRun cg W Locus) :
+    vrPromoteEarliestLifWindow (scaleCoreGraph lam cg) cfg defOpt (scaleVerifiedRun cg lam hlam vr) =
+    scaleVerifiedRun cg lam hlam (vrPromoteEarliestLifWindow cg cfg defOpt vr) := by
   unfold vrPromoteEarliestLifWindow
-  cases hmode : cfg.stepMode with
-  | fixed => exact ⟨hw, hr⟩
+  cases cfg.stepMode with
+  | fixed => rfl
   | exactSubstep =>
-    cases hpt : vr1.run.pendingTokens with
-    | nil =>
-      have hpt2 : vr2.run.pendingTokens = [] := by rw [hr]; simp [scaleRunState, hpt]
-      rw [hpt2]; exact ⟨hw, hr⟩
+    have hpt_eq : (scaleVerifiedRun cg lam hlam vr).run.pendingTokens = vr.run.pendingTokens.map (scaleToken lam) := rfl
+    cases hpt : vr.run.pendingTokens with
+    | nil => simp only [hpt_eq, hpt, List.map_nil]
     | cons t ts =>
-      have hpt2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam) := by
-        rw [hr]; simp [scaleRunState, hpt]
-      rw [hpt2]
-      have hdef : isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt vr2.run (scaleToken lam t) =
-                  isCascadeTokenDeferred cg cfg defOpt vr1.run t := by
-        rw [hr]; exact isCascadeTokenDeferred_scale lam hlam cg cfg defOpt vr1.run t
-      by_cases hd : isCascadeTokenDeferred cg cfg defOpt vr1.run t = true
-      · have hd2 : isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt vr2.run (scaleToken lam t) = true :=
-          hdef.trans hd
-        simp only [hd, hd2]; exact ⟨hw, hr⟩
-      · have hd2 : ¬ (isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt vr2.run (scaleToken lam t) = true) := by
-          rw [hdef]; exact hd
-        simp only [hd, hd2, Bool.false_eq_true, ↓reduceIte]
-        have hnd : (scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode = scaleCoreNode lam (cg.nodes t.targetNode) := rfl
-        have hmeas : ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure = (cg.nodes t.targetNode).measure :=
-          scaleCoreNode_measure lam (cg.nodes t.targetNode)
-        rw [hmeas, hnd]
-        cases hnode : cg.nodes t.targetNode with
-        | router _ => exact ⟨hw, hr⟩
-        | worldOut _ _ _ _ => exact ⟨hw, hr⟩
-        | lif m0 theta gamma =>
+      simp only [hpt_eq, hpt, List.map_cons]
+      have hdef : isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt (scaleVerifiedRun cg lam hlam vr).run (scaleToken lam t) =
+                  isCascadeTokenDeferred cg cfg defOpt vr.run t :=
+        isCascadeTokenDeferred_scale lam hlam cg cfg defOpt vr.run t
+      by_cases hd : isCascadeTokenDeferred cg cfg defOpt vr.run t = true
+      · rw [ite_eq_left hd, ite_eq_left (by rw [hdef]; exact hd)]
+      · rw [ite_eq_right hd, ite_eq_right (by rw [hdef]; exact hd)]
+        change (match scaleCoreNode lam (cg.nodes t.targetNode) with | .lif _ _ _ => _ | _ => _) = _
+        cases hnd : cg.nodes t.targetNode with
+        | router _ | worldOut _ _ _ _ => rfl
+        | lif m0 th0 gm0 =>
           dsimp only [scaleCoreNode]
-          have hfold_rem : ∀ (xs : List (Token nM nCV Locus)) (init : Rat),
-              (xs.map (scaleToken lam)).foldl (fun acc x =>
-                if decide (x.targetNode = (scaleToken lam t).targetNode ∧ x.measureId = (scaleToken lam t).measureId) then fmax acc x.remDt else acc) init =
-              xs.foldl (fun acc x =>
-                if decide (x.targetNode = t.targetNode ∧ x.measureId = t.measureId) then fmax acc x.remDt else acc) init := by
-            intro xs; induction xs with
-            | nil => intro _; rfl
-            | cons x xs ih => intro init; simp only [List.map_cons, List.foldl_cons, scaleToken]; exact ih _
-          have hany_disc : ∀ (xs : List (Token nM nCV Locus)) (mr : Rat),
-              (xs.map (scaleToken lam)).any (fun x =>
-                decide (x.targetNode = (scaleToken lam t).targetNode ∧ x.measureId = (scaleToken lam t).measureId ∧ x.remDt = mr) && !x.isContinuous) =
-              xs.any (fun x =>
-                decide (x.targetNode = t.targetNode ∧ x.measureId = t.measureId ∧ x.remDt = mr) && !x.isContinuous) := by
-            intro xs mr; induction xs with
-            | nil => rfl
-            | cons x xs ih => simp only [List.map_cons, List.any_cons]; rw [ih]; rfl
-          by_cases hm : t.measureId ≠ m0
-          · have hm1 : t.measureId ≠ (CoreNode.lif (nC := nC) m0 theta gamma).measure := hm
-            have hm2 : (scaleToken lam t).measureId ≠ (CoreNode.lif (nC := nC) m0 theta gamma).measure := hm
-            rw [ite_eq_left hm1, ite_eq_left hm2]; exact ⟨hw, hr⟩
-          · have hm1 : ¬ (t.measureId ≠ (CoreNode.lif (nC := nC) m0 theta gamma).measure) := hm
-            have hm2 : ¬ ((scaleToken lam t).measureId ≠ (CoreNode.lif (nC := nC) m0 theta gamma).measure) := hm
-            rw [ite_eq_right hm1, ite_eq_right hm2]
-            let mr1 := ts.foldl (fun acc x =>
-              if decide (x.targetNode = t.targetNode ∧ x.measureId = t.measureId) then fmax acc x.remDt else acc) t.remDt
+          have hmeas : ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure = m0 := by
+            change (scaleCoreNode lam (cg.nodes t.targetNode)).measure = m0; rw [hnd]; rfl
+          by_cases hne : t.measureId ≠ m0
+          · have hne2 : (scaleToken lam t).measureId ≠ ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure := by
+              change t.measureId ≠ _; rw [hmeas]; exact hne
+            have hne1 : t.measureId ≠ (CoreNode.lif m0 th0 gm0 : CoreNode nM nC).measure := hne
+            rw [ite_eq_left hne2, ite_eq_left hne1]
+          · have hne2 : ¬ ((scaleToken lam t).measureId ≠ ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure) := by
+              change ¬ (t.measureId ≠ _); rw [hmeas]; exact hne
+            have hne1 : ¬ (t.measureId ≠ (CoreNode.lif m0 th0 gm0 : CoreNode nM nC).measure) := hne
+            rw [ite_eq_right hne2, ite_eq_right hne1]
             have hmr : (ts.map (scaleToken lam)).foldl (fun acc x =>
-              if decide (x.targetNode = (scaleToken lam t).targetNode ∧ x.measureId = (scaleToken lam t).measureId) then fmax acc x.remDt else acc) (scaleToken lam t).remDt = mr1 :=
-              hfold_rem ts t.remDt
-            have hd_eq : (scaleToken lam t :: ts.map (scaleToken lam)).any (fun x =>
-                decide (x.targetNode = (scaleToken lam t).targetNode ∧ x.measureId = (scaleToken lam t).measureId ∧ x.remDt = mr1) && !x.isContinuous) =
+                if decide (x.targetNode = (scaleToken lam t).targetNode ∧ x.measureId = (scaleToken lam t).measureId) then fmax acc x.remDt else acc) (scaleToken lam t).remDt =
+                ts.foldl (fun acc x =>
+                if decide (x.targetNode = t.targetNode ∧ x.measureId = t.measureId) then fmax acc x.remDt else acc) t.remDt := by
+              rw [List.foldl_map]; rfl
+            have hd_eq : ∀ mr,
+                (scaleToken lam t :: ts.map (scaleToken lam)).any (fun x =>
+                  decide (x.targetNode = (scaleToken lam t).targetNode ∧ x.measureId = (scaleToken lam t).measureId ∧ x.remDt = mr) && !x.isContinuous) =
                 (t :: ts).any (fun x =>
-                decide (x.targetNode = t.targetNode ∧ x.measureId = t.measureId ∧ x.remDt = mr1) && !x.isContinuous) := by
-              have := hany_disc (t :: ts) mr1
-              simpa [List.map_cons] using this
-            apply vrPromoteByPred_scale lam
-            · intro tok
-              change (decide (tok.targetNode = (scaleToken lam t).targetNode ∧ tok.measureId = (scaleToken lam t).measureId ∧
-                tok.remDt = (ts.map (scaleToken lam)).foldl (fun acc x =>
-                  if decide (x.targetNode = (scaleToken lam t).targetNode ∧ x.measureId = (scaleToken lam t).measureId) then fmax acc x.remDt else acc) (scaleToken lam t).remDt) &&
-                if ((scaleToken lam t :: ts.map (scaleToken lam)).any (fun x =>
-                  decide (x.targetNode = (scaleToken lam t).targetNode ∧ x.measureId = (scaleToken lam t).measureId ∧
-                    x.remDt = (ts.map (scaleToken lam)).foldl (fun acc x =>
-                      if decide (x.targetNode = (scaleToken lam t).targetNode ∧ x.measureId = (scaleToken lam t).measureId) then fmax acc x.remDt else acc) (scaleToken lam t).remDt) && !x.isContinuous)) = true
-                then !tok.isContinuous else true) = _
-              rw [hmr, hd_eq]
-              rfl
-            · exact hw
-            · exact hr
+                  decide (x.targetNode = t.targetNode ∧ x.measureId = t.measureId ∧ x.remDt = mr) && !x.isContinuous) := fun mr => by
+              rw [← List.map_cons (f := scaleToken lam), List.any_map]; rfl
+            exact vrPromoteByPred_scale lam hlam _ _ (fun tok => by
+              change (decide (tok.targetNode = t.targetNode ∧ tok.measureId = t.measureId ∧ tok.remDt = (ts.map (scaleToken lam)).foldl _ (scaleToken lam t).remDt) &&
+                      (if (scaleToken lam t :: ts.map (scaleToken lam)).any _ = true then !tok.isContinuous else true)) = _
+              rw [hd_eq, hmr]) vr
 
 private theorem mixedLifEvent_scale {nM nC nCV : Nat} {Locus : Type}
     (lam : Rat) (hlam : 0 < lam) (cg : CoreGraph nM nC nCV) (cfg : RunConfig)
@@ -2657,9 +2281,7 @@ private theorem alignLifInputs_scale {nM nC nCV : Nat} {Locus : Type}
     (alignLifInputs cg mode xs eventRem).map (scaleToken lam) := by
   have hportion (t : Token nM nCV Locus) (f r d : Rat) :
       (scaleToken lam t).portion f r d = scaleToken lam (t.portion f r d) := by
-    have hmul (a : Rat) : f * (lam * a) = lam * (f * a) := by
-      rw [← Rat.mul_assoc, Rat.mul_comm f lam, Rat.mul_assoc]
-    simp only [Token.portion, scaleToken, List.map_map, Function.comp_def, hmul]
+    simp only [Token.portion, scaleToken, List.map_map, Function.comp_def, rat_mul_comm_left]
   have hpiece (t x : Token nM nCV Locus) (w : Rat) :
       alignLifToken (scaleToken lam t) w (scaleToken lam x) =
       (alignLifToken t w x).map (scaleToken lam) := by
@@ -2680,8 +2302,7 @@ private theorem alignLifInputs_scale {nM nC nCV : Nat} {Locus : Type}
     | nil => rfl
     | cons t ts =>
       simp only [List.map_cons, alignLifInputs]
-      rw [show (scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode =
-            scaleCoreNode lam (cg.nodes t.targetNode) from rfl]
+      rw [show (scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode = scaleCoreNode lam (cg.nodes t.targetNode) from rfl]
       cases cg.nodes t.targetNode with
       | router _ | worldOut _ _ _ _ => rfl
       | lif m th g =>
@@ -2690,365 +2311,221 @@ private theorem alignLifInputs_scale {nM nC nCV : Nat} {Locus : Type}
             show (scaleToken lam t).measureId = t.measureId from rfl]
         split
         · rw [← List.map_cons, List.flatMap_map, List.map_flatMap]
-          congr 1
-          funext x
-          rw [List.foldl_map]
-          exact hpiece t x _
+          congr 1; funext x; rw [List.foldl_map]; exact hpiece t x _
         · rfl
 
 private theorem vrPromoteCascadeReady_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (lam : Rat) (hlam : (0 : Rat) < lam) (cfg : RunConfig) (defOpt : Option (List Nat)) (tickDt : Rat)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrPromoteCascadeReady (scaleCoreGraph lam cg) cfg defOpt tickDt vr2).world =
-      (vrPromoteCascadeReady cg cfg defOpt tickDt vr1).world ∧
-    (vrPromoteCascadeReady (scaleCoreGraph lam cg) cfg defOpt tickDt vr2).run =
-      scaleRunState lam (vrPromoteCascadeReady cg cfg defOpt tickDt vr1).run := by
+    (vr : VerifiedRun cg W Locus) :
+    vrPromoteCascadeReady (scaleCoreGraph lam cg) cfg defOpt tickDt (scaleVerifiedRun cg lam hlam vr) =
+    scaleVerifiedRun cg lam hlam (vrPromoteCascadeReady cg cfg defOpt tickDt vr) := by
   unfold vrPromoteCascadeReady
-  have hp := vrPromotePassThrough_scale lam vr1 vr2 hw hr
-  have hp1 :
-      (match cfg.stepMode, defOpt with
-       | .exactSubstep, some stepped =>
-         vrPromoteByPred (scaleCoreGraph lam cg)
-           (fun tok => !isDeferredExactLifToken (scaleCoreGraph lam cg) (vrPromotePassThrough (scaleCoreGraph lam cg) vr2).run stepped tok)
-           (vrPromotePassThrough (scaleCoreGraph lam cg) vr2)
-       | _, _ => vrPromotePassThrough (scaleCoreGraph lam cg) vr2).world =
-      (match cfg.stepMode, defOpt with
-       | .exactSubstep, some stepped =>
-         vrPromoteByPred cg (fun tok => !isDeferredExactLifToken cg (vrPromotePassThrough cg vr1).run stepped tok)
-           (vrPromotePassThrough cg vr1)
-       | _, _ => vrPromotePassThrough cg vr1).world ∧
-      (match cfg.stepMode, defOpt with
-       | .exactSubstep, some stepped =>
-         vrPromoteByPred (scaleCoreGraph lam cg)
-           (fun tok => !isDeferredExactLifToken (scaleCoreGraph lam cg) (vrPromotePassThrough (scaleCoreGraph lam cg) vr2).run stepped tok)
-           (vrPromotePassThrough (scaleCoreGraph lam cg) vr2)
-       | _, _ => vrPromotePassThrough (scaleCoreGraph lam cg) vr2).run =
-      scaleRunState lam
-        (match cfg.stepMode, defOpt with
-         | .exactSubstep, some stepped =>
-           vrPromoteByPred cg (fun tok => !isDeferredExactLifToken cg (vrPromotePassThrough cg vr1).run stepped tok)
-             (vrPromotePassThrough cg vr1)
-         | _, _ => vrPromotePassThrough cg vr1).run := by
-    cases cfg.stepMode with
-    | fixed => exact hp
-    | exactSubstep =>
-      cases defOpt with
-      | none => exact hp
-      | some stepped =>
-        apply vrPromoteByPred_scale lam
-          (fun tok => !isDeferredExactLifToken cg (vrPromotePassThrough cg vr1).run stepped tok)
-          (fun tok => !isDeferredExactLifToken (scaleCoreGraph lam cg) (vrPromotePassThrough (scaleCoreGraph lam cg) vr2).run stepped tok)
-          (fun tok => by rw [hp.2, isDeferredExactLifToken_scale lam hlam cg _ stepped tok])
-          _ _ hp.1 hp.2
-  have hp2 :
-      ∀ (u1 : VerifiedRun cg W Locus) (u2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
-        u2.world = u1.world → u2.run = scaleRunState lam u1.run →
-        (match cfg.stepMode with
-         | .exactSubstep =>
-           vrPromoteByPred (scaleCoreGraph lam cg) (fun tok =>
-             !isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt u2.run tok &&
-             !hasStrictUpstreamPendingTok (scaleCoreGraph lam cg) u2.run tok) u2
-         | .fixed => u2).world =
-        (match cfg.stepMode with
-         | .exactSubstep =>
-           vrPromoteByPred cg (fun tok =>
-             !isCascadeTokenDeferred cg cfg defOpt u1.run tok &&
-             !hasStrictUpstreamPendingTok cg u1.run tok) u1
-         | .fixed => u1).world ∧
-        (match cfg.stepMode with
-         | .exactSubstep =>
-           vrPromoteByPred (scaleCoreGraph lam cg) (fun tok =>
-             !isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt u2.run tok &&
-             !hasStrictUpstreamPendingTok (scaleCoreGraph lam cg) u2.run tok) u2
-         | .fixed => u2).run =
-        scaleRunState lam
-          (match cfg.stepMode with
-           | .exactSubstep =>
-             vrPromoteByPred cg (fun tok =>
-               !isCascadeTokenDeferred cg cfg defOpt u1.run tok &&
-               !hasStrictUpstreamPendingTok cg u1.run tok) u1
-           | .fixed => u1).run := by
-    intro u1 u2 huw hur
-    cases cfg.stepMode with
-    | fixed => exact ⟨huw, hur⟩
-    | exactSubstep =>
-      apply vrPromoteByPred_scale lam
-        (fun tok => !isCascadeTokenDeferred cg cfg defOpt u1.run tok && !hasStrictUpstreamPendingTok cg u1.run tok)
-        (fun tok => !isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt u2.run tok && !hasStrictUpstreamPendingTok (scaleCoreGraph lam cg) u2.run tok)
-        (fun tok => by rw [hur, isCascadeTokenDeferred_scale lam hlam cg cfg defOpt u1.run tok, hasStrictUpstreamPendingTok_scale lam u1.run tok])
-        u1 u2 huw hur
-  have hp2' := hp2 _ _ hp1.1 hp1.2
-  have hp3 := vrPromoteEarliestLifEvent_scale lam hlam cfg defOpt tickDt _ _ hp2'.1 hp2'.2
-  have hp4 := vrPromoteEarliestLifWindow_scale lam hlam cfg defOpt _ _ hp3.1 hp3.2
-  have halign (a : VerifiedRun cg W Locus) (b : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-      (he : b.run = scaleRunState lam a.run) :
-      (vrAlignLifInputs cfg.stepMode b (mixedLifEvent (scaleCoreGraph lam cg) cfg b.run tickDt)).run =
-        scaleRunState lam (vrAlignLifInputs cfg.stepMode a (mixedLifEvent cg cfg a.run tickDt)).run := by
-    unfold vrAlignLifInputs
+  have hfinish : ∀ u : VerifiedRun cg W Locus,
+      vrAlignLifInputs cfg.stepMode (vrPromoteEarliestLifWindow (scaleCoreGraph lam cg) cfg defOpt
+        (vrPromoteEarliestLifEvent (scaleCoreGraph lam cg) cfg defOpt tickDt (scaleVerifiedRun cg lam hlam u)))
+        (mixedLifEvent (scaleCoreGraph lam cg) cfg
+          (vrPromoteEarliestLifWindow (scaleCoreGraph lam cg) cfg defOpt
+            (vrPromoteEarliestLifEvent (scaleCoreGraph lam cg) cfg defOpt tickDt (scaleVerifiedRun cg lam hlam u))).run tickDt) =
+      scaleVerifiedRun cg lam hlam (vrAlignLifInputs cfg.stepMode (vrPromoteEarliestLifWindow cg cfg defOpt
+        (vrPromoteEarliestLifEvent cg cfg defOpt tickDt u))
+        (mixedLifEvent cg cfg (vrPromoteEarliestLifWindow cg cfg defOpt (vrPromoteEarliestLifEvent cg cfg defOpt tickDt u)).run tickDt)) := by
+    intro u
+    rw [vrPromoteEarliestLifEvent_scale lam hlam, vrPromoteEarliestLifWindow_scale lam hlam]
+    apply VerifiedRun.ext
+    · rfl
+    · rw [scaleVerifiedRun_run, mixedLifEvent_scale lam hlam]
+      simp only [vrAlignLifInputs, scaleVerifiedRun_run, scaleRunState, alignLifInputs_scale]
+  dsimp only
+  rw [vrPromotePassThrough_scale lam hlam]
+  cases hm : cfg.stepMode with
+  | fixed =>
     dsimp only
-    rw [he, mixedLifEvent_scale lam hlam]
-    simp only [scaleRunState, alignLifInputs_scale]
-  exact ⟨hp4.1, halign _ _ hp4.2⟩
+    simpa only [hm] using hfinish (vrPromotePassThrough cg vr)
+  | exactSubstep =>
+    cases defOpt with
+    | none =>
+      dsimp only
+      rw [vrPromoteByPred_scale lam hlam _ _ (fun tok => by
+            change (!isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg none (scaleRunState lam _) (scaleToken lam tok) &&
+                    !hasStrictUpstreamPendingTok (scaleCoreGraph lam cg) (scaleRunState lam _) (scaleToken lam tok)) = _
+            rw [isCascadeTokenDeferred_scale lam hlam, hasStrictUpstreamPendingTok_scale])]
+      simpa only [hm] using hfinish _
+    | some stepped =>
+      dsimp only
+      rw [vrPromoteByPred_scale lam hlam _ _ (fun tok => by
+            change (!isDeferredExactLifToken (scaleCoreGraph lam cg) (scaleRunState lam _) stepped (scaleToken lam tok)) = _
+            rw [isDeferredExactLifToken_scale lam hlam]),
+          vrPromoteByPred_scale lam hlam _ _ (fun tok => by
+            change (!isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg (some stepped) (scaleRunState lam _) (scaleToken lam tok) &&
+                    !hasStrictUpstreamPendingTok (scaleCoreGraph lam cg) (scaleRunState lam _) (scaleToken lam tok)) = _
+            rw [isCascadeTokenDeferred_scale lam hlam, hasStrictUpstreamPendingTok_scale])]
+      simpa only [hm] using hfinish _
 
-private theorem vrCoalesceWithHead_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (lam : Rat) (hlam : (0 : Rat) < lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
-    (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus))
-    (h1 : vr1.run.pendingTokens = t :: ts)
-    (h2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam)) :
-    (vrCoalesceWithHead (scaleCoreGraph lam cg) vr2 (scaleToken lam t) (ts.map (scaleToken lam)) h2).world =
-      (vrCoalesceWithHead cg vr1 t ts h1).world ∧
-    (vrCoalesceWithHead (scaleCoreGraph lam cg) vr2 (scaleToken lam t) (ts.map (scaleToken lam)) h2).run =
-      scaleRunState lam (vrCoalesceWithHead cg vr1 t ts h1).run := by
-  have hcan : ∀ t2 : Token nM nCV Locus,
-      canCoalesceToken (scaleCoreGraph lam cg) (scaleToken lam t) (scaleToken lam t2) =
-      canCoalesceToken cg t t2 := by
-    intro t2; unfold canCoalesceToken scaleCoreGraph scaleToken
-    dsimp only; generalize cg.nodes t.targetNode = nd; cases nd <;> rfl
+private theorem coalesceHeadTokens_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {Locus : Type} [DecidableEq Locus]
+    (lam : Rat) (hlam : (0 : Rat) < lam) (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) :
+    coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam)) =
+    let r := coalesceHeadTokens cg t ts
+    (scaleToken lam r.1, r.2.map (scaleToken lam)) := by
+  have hcan (t2 : Token nM nCV Locus) :
+      canCoalesceToken (scaleCoreGraph lam cg) (scaleToken lam t) (scaleToken lam t2) = canCoalesceToken cg t t2 := by
+    unfold canCoalesceToken scaleCoreGraph scaleToken; dsimp only; cases cg.nodes t.targetNode <;> rfl
   have hsp : ∀ xs : List (Token nM nCV Locus),
       splitCoalesce (canCoalesceToken (scaleCoreGraph lam cg) (scaleToken lam t)) (xs.map (scaleToken lam)) =
       let p := splitCoalesce (canCoalesceToken cg t) xs
       (p.1.map (scaleToken lam), p.2.map (scaleToken lam)) := by
     intro xs; induction xs with
     | nil => rfl
-    | cons x xs ih =>
-      simp only [List.map_cons, splitCoalesce, hcan, ih]
-      cases canCoalesceToken cg t x <;> rfl
+    | cons x xs ih => simp only [List.map_cons, splitCoalesce, hcan, ih]; cases canCoalesceToken cg t x <;> rfl
   have hfold_amt : ∀ (xs : List (Token nM nCV Locus)) (init : Rat),
-      (xs.map (scaleToken lam)).foldl (fun a x => a + x.amount) (lam * init) =
-      lam * xs.foldl (fun a x => a + x.amount) init := by
+      (xs.map (scaleToken lam)).foldl (fun a x => a + x.amount) (lam * init) = lam * xs.foldl (fun a x => a + x.amount) init := by
     intro xs; induction xs with
     | nil => intro _; rfl
     | cons x xs ih => intro init; simp only [List.map_cons, List.foldl_cons, scaleToken, ← Rat.mul_add]; exact ih _
   have hfold_ref : ∀ (xs : List (Token nM nCV Locus)) (init : Rat),
-      (xs.map (scaleToken lam)).foldl (fun a x => fmax a x.refScale) (lam * init) =
-      lam * xs.foldl (fun a x => fmax a x.refScale) init := by
+      (xs.map (scaleToken lam)).foldl (fun a x => fmax a x.refScale) (lam * init) = lam * xs.foldl (fun a x => fmax a x.refScale) init := by
     intro xs; induction xs with
     | nil => intro _; rfl
-    | cons x xs ih =>
-      intro init
-      simp only [List.map_cons, List.foldl_cons, scaleToken, rat_fmax_mul_left hlam]
-      exact ih _
-  have hfold_zh : ∀ (xs : List (Token nM nCV Locus)) (init : Nat),
-      (xs.map (scaleToken lam)).foldl (fun a x => max a x.zeroHops) init =
-      xs.foldl (fun a x => max a x.zeroHops) init := by
-    intro xs; induction xs with
-    | nil => intro _; rfl
-    | cons x xs ih => intro init; simp only [List.map_cons, List.foldl_cons, scaleToken]; exact ih _
-  have hfold_dt : ∀ (xs : List (Token nM nCV Locus)) (init : Rat),
-      (xs.map (scaleToken lam)).foldl (fun a x => fmax a x.remDt) init =
-      xs.foldl (fun a x => fmax a x.remDt) init := by
-    intro xs; induction xs with
-    | nil => intro _; rfl
-    | cons x xs ih => intro init; simp only [List.map_cons, List.foldl_cons, scaleToken]; exact ih _
-  have hraw : ∀ x : Token nM nCV Locus,
-      rawTokenLoci (scaleToken lam x) = (rawTokenLoci x).map (fun p => (p.1, lam * p.2)) := by
-    intro x; unfold rawTokenLoci scaleToken; cases x.lociWeights <;> rfl
+    | cons x xs ih => intro init; simp only [List.map_cons, List.foldl_cons, scaleToken, rat_fmax_mul_left hlam]; exact ih _
   have hflat : ∀ xs : List (Token nM nCV Locus),
-      (xs.map (scaleToken lam)).flatMap rawTokenLoci =
-      (xs.flatMap rawTokenLoci).map (fun p => (p.1, lam * p.2)) := by
+      (xs.map (scaleToken lam)).flatMap rawTokenLoci = (xs.flatMap rawTokenLoci).map (fun p => (p.1, lam * p.2)) := by
     intro xs; induction xs with
     | nil => rfl
-    | cons x xs ih => simp [List.map_cons, List.flatMap_cons, hraw, ih, List.map_append]
-  have hcoal :
-      coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam)) =
-      let r := coalesceHeadTokens cg t ts
-      (scaleToken lam r.1, r.2.map (scaleToken lam)) := by
-    unfold coalesceHeadTokens
-    rw [hsp]
-    dsimp only
-    cases hms : (splitCoalesce (canCoalesceToken cg t) ts).1 with
-    | nil => rfl
-    | cons m ms =>
-      simp only [List.map_cons]
-      have ha0 := hfold_amt (m :: ms) 0; rw [Rat.mul_zero] at ha0
-      have href := hfold_ref (m :: ms) t.refScale
-      change (List.map (scaleToken lam) (m :: ms)).foldl (fun a x => fmax a x.refScale)
-        (scaleToken lam t).refScale = _ at href
-      have hzh := hfold_zh (m :: ms) t.zeroHops
-      have hdt := hfold_dt (m :: ms) t.remDt
-      have hfl := hflat (t :: m :: ms)
-      simp only [List.map_cons] at hfl ha0 href hzh hdt
-      have hzh' : List.foldl (fun a x => max a x.zeroHops) (scaleToken lam t).zeroHops (scaleToken lam m :: ms.map (scaleToken lam)) =
-                  List.foldl (fun a x => max a x.zeroHops) t.zeroHops (m :: ms) := hzh
-      have hdt' : List.foldl (fun a x => fmax a x.remDt) (scaleToken lam t).remDt (scaleToken lam m :: ms.map (scaleToken lam)) =
-                  List.foldl (fun a x => fmax a x.remDt) t.remDt (m :: ms) := hdt
-      have hzr : (scaleToken lam m :: ms.map (scaleToken lam)).flatMap (·.zeroRejected) =
-          (m :: ms).flatMap (·.zeroRejected) := by
-        rw [← List.map_cons, List.flatMap_map]
-        rfl
-      have hspan : List.foldl (fun a x => fmax a x.spanDt) (scaleToken lam t).spanDt
-            (scaleToken lam m :: ms.map (scaleToken lam)) =
-          List.foldl (fun a x => fmax a x.spanDt) t.spanDt (m :: ms) := by
-        rw [← List.map_cons, List.foldl_map]
-        rfl
-      rw [ha0, href, hzh', hdt', hspan, hfl, hzr]
-      dsimp only [scaleToken]
-      rw [maxWeightLocus_scale_invariant t.locus lam hlam]
-      simp only [← Rat.mul_add]
-  unfold vrCoalesceWithHead; dsimp only; rw [hw, hr, hcoal]
-  exact ⟨rfl, by simp [scaleRunState, List.map_cons]⟩
+    | cons x xs ih =>
+      have hraw : rawTokenLoci (scaleToken lam x) = (rawTokenLoci x).map (fun p => (p.1, lam * p.2)) := by
+        unfold rawTokenLoci scaleToken; cases x.lociWeights <;> rfl
+      simp [List.map_cons, List.flatMap_cons, hraw, ih, List.map_append]
+  unfold coalesceHeadTokens; rw [hsp]; dsimp only
+  cases (splitCoalesce (canCoalesceToken cg t) ts).1 with
+  | nil => rfl
+  | cons m ms =>
+    have ha0 := hfold_amt (m :: ms) 0; rw [Rat.mul_zero] at ha0
+    have href : ((m :: ms).map (scaleToken lam)).foldl (fun a x => fmax a x.refScale) (scaleToken lam t).refScale =
+                lam * (m :: ms).foldl (fun a x => fmax a x.refScale) t.refScale := hfold_ref (m :: ms) t.refScale
+    have hfl := hflat (t :: m :: ms)
+    have hzh : ((m :: ms).map (scaleToken lam)).foldl (fun a x => max a x.zeroHops) (scaleToken lam t).zeroHops =
+               (m :: ms).foldl (fun a x => max a x.zeroHops) t.zeroHops := by
+      rw [List.foldl_map]; rfl
+    have hrem : ((m :: ms).map (scaleToken lam)).foldl (fun a x => fmax a x.remDt) (scaleToken lam t).remDt =
+                (m :: ms).foldl (fun a x => fmax a x.remDt) t.remDt := by
+      rw [List.foldl_map]; rfl
+    have hspn : ((m :: ms).map (scaleToken lam)).foldl (fun a x => fmax a x.spanDt) (scaleToken lam t).spanDt =
+                (m :: ms).foldl (fun a x => fmax a x.spanDt) t.spanDt := by
+      rw [List.foldl_map]; rfl
+    have hzr : ((m :: ms).map (scaleToken lam)).flatMap (fun x => x.zeroRejected) =
+               (m :: ms).flatMap (fun x => x.zeroRejected) := by
+      rw [List.flatMap_map]; rfl
+    simp only [List.map_cons] at hfl ha0 href hzh hrem hspn hzr ⊢
+    rw [ha0, href, hzh, hrem, hspn, hzr, hfl]
+    dsimp only [scaleToken]
+    rw [maxWeightLocus_scale_invariant t.locus lam hlam, ← Rat.mul_add]
+
+private theorem vrCoalesceWithHead_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+    (lam : Rat) (hlam : (0 : Rat) < lam) (vr : VerifiedRun cg W Locus)
+    (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus))
+    (h1 : vr.run.pendingTokens = t :: ts)
+    (h2 : (scaleVerifiedRun cg lam hlam vr).run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam)) :
+    vrCoalesceWithHead (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr) (scaleToken lam t) (ts.map (scaleToken lam)) h2 =
+    scaleVerifiedRun cg lam hlam (vrCoalesceWithHead cg vr t ts h1) := by
+  apply VerifiedRun.ext <;>
+    simp only [vrCoalesceWithHead, scaleVerifiedRun, scaleRunState, coalesceHeadTokens_scale lam hlam, List.map_cons]
 
 private theorem vrDecaySingleLifNode_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus)
     (v : Fin nCV) (theta gamma tau tickDt : Rat) :
-    (vrDecaySingleLifNode adp2 cfg vr2 v (lam * theta) gamma tau tickDt).world =
-      (vrDecaySingleLifNode adp1 cfg vr1 v theta gamma tau tickDt).world ∧
-    (vrDecaySingleLifNode adp2 cfg vr2 v (lam * theta) gamma tau tickDt).run =
-      scaleRunState lam (vrDecaySingleLifNode adp1 cfg vr1 v theta gamma tau tickDt).run := by
+    vrDecaySingleLifNode adp2 cfg (scaleVerifiedRun cg lam hlam vr) v (lam * theta) gamma tau tickDt =
+    scaleVerifiedRun cg lam hlam (vrDecaySingleLifNode adp1 cfg vr v theta gamma tau tickDt) := by
   unfold vrDecaySingleLifNode
-  have hdec : vr2.run.nodeDecayedDt v = vr1.run.nodeDecayedDt v := by rw [hr]; rfl
-  rw [hdec]
-  by_cases hle : fmin (clampNonneg tau) (clampNonneg (tickDt - vr1.run.nodeDecayedDt v)) ≤ 0
-  · simp only [hle, ↓reduceIte]; exact ⟨hw, hr⟩
-  · simp only [hle, ↓reduceIte]
-    have hmark_w : (vrSetNodeDecayedDt vr2 (fun u => if u = v then vr2.run.nodeDecayedDt u + fmin (clampNonneg tau) (clampNonneg (tickDt - vr1.run.nodeDecayedDt v)) else vr2.run.nodeDecayedDt u)).world =
-                   (vrSetNodeDecayedDt vr1 (fun u => if u = v then vr1.run.nodeDecayedDt u + fmin (clampNonneg tau) (clampNonneg (tickDt - vr1.run.nodeDecayedDt v)) else vr1.run.nodeDecayedDt u)).world := hw
-    have hmark_r : (vrSetNodeDecayedDt vr2 (fun u => if u = v then vr2.run.nodeDecayedDt u + fmin (clampNonneg tau) (clampNonneg (tickDt - vr1.run.nodeDecayedDt v)) else vr2.run.nodeDecayedDt u)).run =
-                   scaleRunState lam (vrSetNodeDecayedDt vr1 (fun u => if u = v then vr1.run.nodeDecayedDt u + fmin (clampNonneg tau) (clampNonneg (tickDt - vr1.run.nodeDecayedDt v)) else vr1.run.nodeDecayedDt u)).run := by
-      unfold vrSetNodeDecayedDt; dsimp only; rw [hr]; rfl
-    have hcond : (gamma > 0 ∧ lam * vr1.run.nodeAcc v > 0 ∧ lam * vr1.run.nodeAcc v < lam * theta) ↔
+  by_cases hdt : fmin (clampNonneg tau) (clampNonneg (tickDt - vr.run.nodeDecayedDt v)) ≤ 0
+  · rw [ite_eq_left hdt, ite_eq_left (show fmin (clampNonneg tau) (clampNonneg (tickDt - (scaleVerifiedRun cg lam hlam vr).run.nodeDecayedDt v)) ≤ 0 from hdt)]
+  · rw [ite_eq_right hdt, ite_eq_right (show ¬ (fmin (clampNonneg tau) (clampNonneg (tickDt - (scaleVerifiedRun cg lam hlam vr).run.nodeDecayedDt v)) ≤ 0) from hdt)]
+    let dt := fmin (clampNonneg tau) (clampNonneg (tickDt - vr.run.nodeDecayedDt v))
+    let fnd := fun u => if u = v then vr.run.nodeDecayedDt u + dt else vr.run.nodeDecayedDt u
+    have hmark : vrSetNodeDecayedDt (scaleVerifiedRun cg lam hlam vr) fnd =
+                 scaleVerifiedRun cg lam hlam (vrSetNodeDecayedDt vr fnd) :=
+      VerifiedRun.ext rfl rfl
+    change (let vr1 := vrSetNodeDecayedDt (scaleVerifiedRun cg lam hlam vr) fnd;
+            if gamma > 0 ∧ vr1.run.nodeAcc v > 0 ∧ vr1.run.nodeAcc v < lam * theta then
+              vrLeakNode adp2 vr1 v ((1 - fclamp (cfg.decayModel.eval gamma dt).1 0 1) * vr1.run.nodeAcc v) dt true
+            else vr1) =
+           scaleVerifiedRun cg lam hlam (let vr1 := vrSetNodeDecayedDt vr fnd;
+            if gamma > 0 ∧ vr1.run.nodeAcc v > 0 ∧ vr1.run.nodeAcc v < theta then
+              vrLeakNode adp1 vr1 v ((1 - fclamp (cfg.decayModel.eval gamma dt).1 0 1) * vr1.run.nodeAcc v) dt true
+            else vr1)
+    dsimp only; rw [hmark]
+    let vr1 := vrSetNodeDecayedDt vr fnd
+    have hcond : (gamma > 0 ∧ (scaleVerifiedRun cg lam hlam vr1).run.nodeAcc v > 0 ∧ (scaleVerifiedRun cg lam hlam vr1).run.nodeAcc v < lam * theta) ↔
                  (gamma > 0 ∧ vr1.run.nodeAcc v > 0 ∧ vr1.run.nodeAcc v < theta) := by
+      change (gamma > 0 ∧ lam * vr1.run.nodeAcc v > 0 ∧ lam * vr1.run.nodeAcc v < lam * theta) ↔ _
       rw [rat_mul_gt_zero_iff hlam, rat_mul_lt_mul_iff_left hlam]
-    have hacc2 : (vrSetNodeDecayedDt vr2 (fun u => if u = v then vr2.run.nodeDecayedDt u + fmin (clampNonneg tau) (clampNonneg (tickDt - vr1.run.nodeDecayedDt v)) else vr2.run.nodeDecayedDt u)).run.nodeAcc v =
-                 lam * vr1.run.nodeAcc v := by rw [hmark_r]; rfl
-    have hacc1 : (vrSetNodeDecayedDt vr1 (fun u => if u = v then vr1.run.nodeDecayedDt u + fmin (clampNonneg tau) (clampNonneg (tickDt - vr1.run.nodeDecayedDt v)) else vr1.run.nodeDecayedDt u)).run.nodeAcc v =
-                 vr1.run.nodeAcc v := rfl
-    rw [hacc2, hacc1]
     by_cases hc : gamma > 0 ∧ vr1.run.nodeAcc v > 0 ∧ vr1.run.nodeAcc v < theta
     · rw [ite_eq_left hc, ite_eq_left (hcond.mpr hc)]
-      have hraw : (1 - fclamp (cfg.decayModel.eval gamma (fmin (clampNonneg tau) (clampNonneg (tickDt - vr1.run.nodeDecayedDt v)))).1 0 1) * (lam * vr1.run.nodeAcc v) =
-                  lam * ((1 - fclamp (cfg.decayModel.eval gamma (fmin (clampNonneg tau) (clampNonneg (tickDt - vr1.run.nodeDecayedDt v)))).1 0 1) * vr1.run.nodeAcc v) := by
-        rw [← Rat.mul_assoc, Rat.mul_comm (1 - _) lam, Rat.mul_assoc]
-      rw [hraw]
-      exact vrLeakNode_scale adp1 adp2 lam hlam hdim _ _ hmark_w hmark_r v _ _ true
-    · have hc' : ¬ (gamma > 0 ∧ lam * vr1.run.nodeAcc v > 0 ∧ lam * vr1.run.nodeAcc v < lam * theta) :=
-        fun hh => hc (hcond.mp hh)
-      simp only [hc, hc', ↓reduceIte]
-      exact ⟨hmark_w, hmark_r⟩
+      change vrLeakNode adp2 (scaleVerifiedRun cg lam hlam vr1) v
+        ((1 - fclamp (cfg.decayModel.eval gamma dt).1 0 1) * (lam * vr1.run.nodeAcc v)) dt true = _
+      rw [rat_mul_comm_left]
+      exact vrLeakNode_scale adp1 adp2 lam hlam hdim vr1 v _ dt true
+    · rw [ite_eq_right hc, ite_eq_right (mt hcond.mp hc)]
 
 private theorem vrSplitHeadToken_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (lam : Rat) (hlam : (0 : Rat) < lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
-    (amt1Raw tau0 remDt2 : Rat)
-    (htok1 : ∃ t ts, vr1.run.pendingTokens = t :: ts)
-    (htok2 : ∃ t ts, vr2.run.pendingTokens = t :: ts) :
-    (vrSplitHeadToken vr2 (lam * amt1Raw) tau0 remDt2 htok2).world =
-      (vrSplitHeadToken vr1 amt1Raw tau0 remDt2 htok1).world ∧
-    (vrSplitHeadToken vr2 (lam * amt1Raw) tau0 remDt2 htok2).run =
-      scaleRunState lam (vrSplitHeadToken vr1 amt1Raw tau0 remDt2 htok1).run := by
-  have hproj : ∀ {cg0 : CoreGraph nM nC nCV} (vr0 : VerifiedRun cg0 W Locus) (a1Raw : Rat)
-      (htok : ∃ t ts, vr0.run.pendingTokens = t :: ts)
-      (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) (heq : vr0.run.pendingTokens = t :: ts),
-      let a1 := fclamp a1Raw 0 t.amount
-      let a2 := t.amount - a1
-      let frac1 := if t.amount > 0 then a1 / t.amount else 0
-      let frac2 := if t.amount > 0 then a2 / t.amount else 0
-      let t1 : Token nM nCV Locus := { t with amount := a1, refScale := frac1 * t.refScale, lociWeights := t.lociWeights.map (fun p => (p.1, frac1 * p.2)), remDt := tau0, spanDt := if t.isContinuous then tau0 else 0 }
-      let t2 : Token nM nCV Locus := { t with amount := a2, refScale := frac2 * t.refScale, lociWeights := t.lociWeights.map (fun p => (p.1, frac2 * p.2)), remDt := remDt2, spanDt := t.tailSpan remDt2 }
-      (vrSplitHeadToken vr0 a1Raw tau0 remDt2 htok).world = vr0.world ∧
-      (vrSplitHeadToken vr0 a1Raw tau0 remDt2 htok).run =
-        { vr0.run with pendingTokens := if a2 = 0 then t1 :: ts else t1 :: t2 :: ts } := by
-    intro cg0 vr0 a1Raw htok t ts heq
-    rcases vr0 with ⟨w0, r0, inv0⟩
-    cases r0; dsimp only at heq htok ⊢; subst heq
-    unfold vrSplitHeadToken splitHeadTokenFirst splitHeadTokenTail
-    by_cases hz : t.amount - fclamp a1Raw 0 t.amount = 0 <;> simp [hz]
+    (lam : Rat) (hlam : (0 : Rat) < lam) (vr : VerifiedRun cg W Locus) (amt1Raw tau0 remDt2 : Rat)
+    (htok1 : ∃ t ts, vr.run.pendingTokens = t :: ts)
+    (htok2 : ∃ t ts, (scaleVerifiedRun cg lam hlam vr).run.pendingTokens = t :: ts) :
+    vrSplitHeadToken (scaleVerifiedRun cg lam hlam vr) (lam * amt1Raw) tau0 remDt2 htok2 =
+    scaleVerifiedRun cg lam hlam (vrSplitHeadToken vr amt1Raw tau0 remDt2 htok1) := by
   rcases htok1 with ⟨t, ts, h1⟩
-  have h2 : vr2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam) := by
-    rw [hr]; simp [scaleRunState, h1]
-  have hp1 := hproj vr1 amt1Raw ⟨t, ts, h1⟩ t ts h1
-  have hp2 := hproj vr2 (lam * amt1Raw) htok2 (scaleToken lam t) (ts.map (scaleToken lam)) h2
-  rw [hp1.1, hp1.2, hp2.1, hp2.2]
-  dsimp only
-  rw [hw, hr]; dsimp only [scaleRunState, scaleToken]
-  simp only [rat_fclamp_zero_mul_left hlam, ← rat_mul_sub]
-  have hpos : (lam * t.amount > 0) ↔ (t.amount > 0) := rat_mul_pos_iff hlam
-  have hf1 : (if lam * t.amount > 0 then (lam * fclamp amt1Raw 0 t.amount) / (lam * t.amount) else 0) =
-             (if t.amount > 0 then fclamp amt1Raw 0 t.amount / t.amount else 0) := by
-    by_cases h : t.amount > 0
-    · simp [h, hpos.mpr h, rat_mul_div_mul_left hlam]
-    · have h' : ¬ (lam * t.amount > 0) := fun hp => h (hpos.mp hp)
-      simp [h, h']
-  have hf2 : (if lam * t.amount > 0 then (lam * (t.amount - fclamp amt1Raw 0 t.amount)) / (lam * t.amount) else 0) =
-             (if t.amount > 0 then (t.amount - fclamp amt1Raw 0 t.amount) / t.amount else 0) := by
-    by_cases h : t.amount > 0
-    · simp [h, hpos.mpr h, rat_mul_div_mul_left hlam]
-    · have h' : ¬ (lam * t.amount > 0) := fun hp => h (hpos.mp hp)
-      simp [h, h']
-  simp only [hf1, hf2, rat_mul_eq_zero_iff hlam]
-  refine ⟨trivial, ?_⟩
-  have hsc_comm : ∀ (f : Rat),
-      f * (lam * t.refScale) = lam * (f * t.refScale) ∧
+  rcases vr with ⟨w0, r0, inv0⟩; cases r0; dsimp only at h1 htok2 ⊢; subst h1
+  unfold vrSplitHeadToken splitHeadTokenFirst splitHeadTokenTail
+  dsimp only [scaleVerifiedRun, scaleRunState, List.map]
+  have hlw (f : Rat) :
       (t.lociWeights.map (fun p => (p.1, lam * p.2))).map (fun p => (p.1, f * p.2)) =
-      (t.lociWeights.map (fun p => (p.1, f * p.2))).map (fun p => (p.1, lam * p.2)) := fun f => by
-    refine ⟨by rw [← Rat.mul_assoc, Rat.mul_comm f lam, Rat.mul_assoc], ?_⟩
-    rw [List.map_map, List.map_map]; apply List.map_congr_left; intro p _
-    dsimp only [Function.comp]; rw [← Rat.mul_assoc, Rat.mul_comm f lam, Rat.mul_assoc]
-  by_cases hz : t.amount - fclamp amt1Raw 0 t.amount = 0
-  · simp only [hz, ↓reduceIte, List.map_cons, scaleToken,
-               (hsc_comm _).1, (hsc_comm _).2] <;> rfl
-  · simp only [hz, ↓reduceIte, List.map_cons, scaleToken,
-               (hsc_comm _).1, (hsc_comm _).2] <;> rfl
+      (t.lociWeights.map (fun p => (p.1, f * p.2))).map (fun p => (p.1, lam * p.2)) := by
+    rw [List.map_map, List.map_map]; apply List.map_congr_left; intro p _; simp only [Function.comp, rat_mul_comm_left]
+  apply VerifiedRun.ext
+  · rfl
+  · by_cases hpos : t.amount > 0
+    · by_cases hrem : t.amount - fclamp amt1Raw 0 t.amount = 0
+      · simp only [scaleToken, rat_fclamp_zero_mul_left hlam, ← rat_mul_sub, rat_mul_eq_zero_iff hlam,
+          rat_mul_gt_zero_iff hlam, rat_mul_div_mul_left hlam, hpos, hrem, ↓reduceIte,
+          rat_mul_comm_left, hlw]; rfl
+      · simp only [scaleToken, rat_fclamp_zero_mul_left hlam, ← rat_mul_sub, rat_mul_eq_zero_iff hlam,
+          rat_mul_gt_zero_iff hlam, rat_mul_div_mul_left hlam, hpos, hrem, ↓reduceIte,
+          List.map_cons, rat_mul_comm_left, hlw]; rfl
+    · by_cases hrem : t.amount - fclamp amt1Raw 0 t.amount = 0
+      · simp only [scaleToken, rat_fclamp_zero_mul_left hlam, ← rat_mul_sub, rat_mul_eq_zero_iff hlam,
+          rat_mul_gt_zero_iff hlam, hpos, hrem, ↓reduceIte,
+          rat_mul_comm_left, hlw]; rfl
+      · simp only [scaleToken, rat_fclamp_zero_mul_left hlam, ← rat_mul_sub, rat_mul_eq_zero_iff hlam,
+          rat_mul_gt_zero_iff hlam, hpos, hrem, ↓reduceIte,
+          List.map_cons, rat_mul_comm_left, hlw]; rfl
 
 private theorem vrFireWhileReady_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam) (v : Fin nCV) (theta remDt : Rat) (fuel : Nat) :
-    ∀ (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
-      vr2.world = vr1.world → vr2.run = scaleRunState lam vr1.run →
-      let r1 := vrFireWhileReady adp1 v theta remDt vr1 fuel
-      let r2 := vrFireWhileReady adp2 v (lam * theta) remDt vr2 fuel
-      r2.1.world = r1.1.world ∧ r2.1.run = scaleRunState lam r1.1.run ∧ r2.2 = r1.2 := by
-  induction fuel with
-  | zero => intro vr1 vr2 hw hr; exact ⟨hw, hr, rfl⟩
+    (hdim : AdapterScalePair adp1 adp2 lam) (v : Fin nCV) (theta remDt : Rat) (fuel : Nat)
+    (vr : VerifiedRun cg W Locus) :
+    vrFireWhileReady adp2 v (lam * theta) remDt (scaleVerifiedRun cg lam hlam vr) fuel =
+    let r := vrFireWhileReady adp1 v theta remDt vr fuel
+    (scaleVerifiedRun cg lam hlam r.1, r.2) := by
+  induction fuel generalizing vr with
+  | zero => rfl
   | succ fuel' ih =>
-    intro vr1 vr2 hw hr
-    dsimp only
     unfold vrFireWhileReady
-    have hcond : (lam * theta > 0 ∧ vr2.run.nodeAcc v ≥ lam * theta) ↔
-                 (theta > 0 ∧ vr1.run.nodeAcc v ≥ theta) := by
-      rw [hr]; dsimp only [scaleRunState]
-      rw [rat_mul_gt_zero_iff hlam, rat_mul_ge_mul_iff_left hlam]
-    by_cases hc : theta > 0 ∧ vr1.run.nodeAcc v ≥ theta
-    · have hc2 : lam * theta > 0 ∧ vr2.run.nodeAcc v ≥ lam * theta := hcond.mpr hc
-      rw [dite_eq_left hc, dite_eq_left hc2]
-      have hloc : vr2.run.nodeLocus v = vr1.run.nodeLocus v := by rw [hr]; rfl
-      have hinit : vr2.run.initLocus = vr1.run.initLocus := by rw [hr]; rfl
-      have hf := vrFireFromNode_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr v theta remDt
-                   ((vr1.run.nodeLocus v).getD vr1.run.initLocus) (coreOutEdges cg v)
-                   ⟨Rat.le_of_lt hc.1, hc.2⟩ ⟨Rat.le_of_lt hc2.1, hc2.2⟩
-      have hstep_eq :
-          vrFireFromNode adp2 vr2 v (lam * theta) remDt ((vr2.run.nodeLocus v).getD vr2.run.initLocus)
-            (coreOutEdges (scaleCoreGraph lam cg) v) ⟨Rat.le_of_lt hc2.1, hc2.2⟩ =
-          vrFireFromNode adp2 vr2 v (lam * theta) remDt ((vr1.run.nodeLocus v).getD vr1.run.initLocus)
-            ((coreOutEdges cg v).map (scaleCoreEdge lam)) ⟨Rat.le_of_lt hc2.1, hc2.2⟩ := by
-        rw [hloc, hinit, coreOutEdges_scale]
+    have hcond : (lam * theta > 0 ∧ (scaleVerifiedRun cg lam hlam vr).run.nodeAcc v ≥ lam * theta) ↔
+                 (theta > 0 ∧ vr.run.nodeAcc v ≥ theta) := by
+      simp only [scaleVerifiedRun_run, scaleRunState, rat_mul_gt_zero_iff hlam, rat_mul_ge_mul_iff_left hlam]
+    by_cases hc : theta > 0 ∧ vr.run.nodeAcc v ≥ theta
+    · rw [dite_eq_left hc, dite_eq_left (hcond.mpr hc)]
+      have hfeq : vrFireFromNode adp2 (scaleVerifiedRun cg lam hlam vr) v (lam * theta) remDt
+            (((scaleVerifiedRun cg lam hlam vr).run.nodeLocus v).getD (scaleVerifiedRun cg lam hlam vr).run.initLocus)
+            (coreOutEdges (scaleCoreGraph lam cg) v) ⟨Rat.le_of_lt (hcond.mpr hc).1, (hcond.mpr hc).2⟩ =
+          scaleVerifiedRun cg lam hlam (vrFireFromNode adp1 vr v theta remDt
+            ((vr.run.nodeLocus v).getD vr.run.initLocus) (coreOutEdges cg v) ⟨Rat.le_of_lt hc.1, hc.2⟩) := by
+        simp only [scaleVerifiedRun_run, scaleRunState, coreOutEdges_scale]
+        exact vrFireFromNode_scale adp1 adp2 lam hlam hdim vr v theta remDt _ _ _ _
       dsimp only
-      rw [hstep_eq]
-      exact ih _ _ hf.1 hf.2
-    · have hc2 : ¬ (lam * theta > 0 ∧ vr2.run.nodeAcc v ≥ lam * theta) := fun hh => hc (hcond.mp hh)
-      rw [dite_eq_right hc, dite_eq_right hc2]
-      exact ⟨hw, hr, rfl⟩
+      rw [hfeq]; exact ih _
+    · rw [dite_eq_right hc, dite_eq_right (mt hcond.mp hc)]
 
 /-! ## 6. Full `vrResolveCascade` & 4-Stage Pipeline Homogeneity -/
-
-private theorem decide_rat_mul_gt_zero {lam a : Rat} (hlam : (0 : Rat) < lam) :
-    decide (lam * a > 0) = decide (a > 0) :=
-  decide_eq_decide.mpr (rat_mul_gt_zero_iff hlam)
-
-private theorem decide_rat_mul_ge_mul {lam a b : Rat} (hlam : (0 : Rat) < lam) :
-    decide (lam * a ≥ lam * b) = decide (a ≥ b) :=
-  decide_eq_decide.mpr (rat_mul_ge_mul_iff_left hlam)
-
-private theorem decide_rat_mul_lt_mul {lam a b : Rat} (hlam : (0 : Rat) < lam) :
-    decide (lam * a < lam * b) = decide (a < b) :=
-  decide_eq_decide.mpr (rat_mul_lt_mul_iff_left hlam)
 
 private theorem foldl_worldList_scale {W α β : Type} (sc : α → β)
     (f1 : W × List α → α → W × List α)
@@ -3080,1435 +2557,1195 @@ private theorem foldl_worldListNat_scale {W α α' β β' : Type} (scIn : α →
     intro w acc n; simp only [List.map_cons, List.foldl_cons]
     rw [hstep w acc n x]; exact ih _ _ _
 
-private theorem vrDropHeadUnhandled_congr {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
-    {t1 t2 : Token nM nCV Locus} {ts1 ts2 : List (Token nM nCV Locus)}
-    (ht : t1 = t2) (hts : ts1 = ts2)
-    (h1 : vr.run.pendingTokens = t1 :: ts1) (h2 : vr.run.pendingTokens = t2 :: ts2)
-    (dt1 dt2 : Rat) (hdt : dt1 = dt2)
-    (pk1 pk2 : Option UnhandledKey) (hpk : pk1 = pk2) :
-    vrDropHeadUnhandled adp vr t1 ts1 h1 dt1 pk1 = vrDropHeadUnhandled adp vr t2 ts2 h2 dt2 pk2 := by
-  subst ht; subst hts; subst hdt; subst hpk; rfl
-
 private theorem vrAccumulateLifWindow_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W Locus : Type} [DecidableEq Locus] (adp1 adp2 : Adapter nM nC W Locus)
     (dm : DecayModel) (head : Token nM nCV Locus)
     (lam : Rat) (hlam : 0 < lam) (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run)
-    (gm : Rat) (ht1 ht2) :
-    (vrAccumulateLifWindow adp2 dm (scaleToken lam head) vr2 gm ht2).world =
-      (vrAccumulateLifWindow adp1 dm head vr1 gm ht1).world ∧
-    (vrAccumulateLifWindow adp2 dm (scaleToken lam head) vr2 gm ht2).run =
-      scaleRunState lam (vrAccumulateLifWindow adp1 dm head vr1 gm ht1).run := by
-  let a1 := vrAccumulateHeadToNode adp1 dm vr1 gm ht1
-  let a2 := vrAccumulateHeadToNode adp2 dm vr2 gm ht2
-  let b1 := vrPromoteByPred cg head.complementaryWindow a1
-  let b2 := vrPromoteByPred (scaleCoreGraph lam cg) (scaleToken lam head).complementaryWindow a2
-  have ha := vrAccumulateHeadToNode_scale adp1 adp2 dm lam hlam hdim vr1 vr2 hw hr gm ht1 ht2
-  have hb := vrPromoteByPred_scale lam head.complementaryWindow (scaleToken lam head).complementaryWindow
-    (fun _ => rfl) a1 a2 ha.1 ha.2
-  have hp : b2.run.pendingTokens = b1.run.pendingTokens.map (scaleToken lam) := by
-    unfold b2; rw [hb.2]; rfl
+    (vr : VerifiedRun cg W Locus) (gm : Rat) (ht1 ht2) :
+    vrAccumulateLifWindow adp2 dm (scaleToken lam head) (scaleVerifiedRun cg lam hlam vr) gm ht2 =
+    scaleVerifiedRun cg lam hlam (vrAccumulateLifWindow adp1 dm head vr gm ht1) := by
   unfold vrAccumulateLifWindow
-  dsimp only
-  split
-  · rename_i h2
-    split
-    · exact ha
-    · rename_i t ts h1; rw [h1] at hp; rw [hp] at h2; cases h2
-  · rename_i t2 ts2 h2
-    split <;> rename_i hv <;> split
-    all_goals
-      first
-      | rename_i t ts h1
-        have he : scaleToken lam t :: ts.map (scaleToken lam) = t2 :: ts2 := by
-          rw [← List.map_cons, ← h1, ← hp]; exact h2
-        injection he with ht hts
-        subst t2 ts2
-        have hc := vrCoalesceWithHead_scale lam hlam b1 b2 hb.1 hb.2 t ts h1 h2
-        have hm : ((scaleToken lam head).complementaryWindow (scaleToken lam t) = true ∧
-            (scaleToken lam t).measureId = ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure) ↔
-            (head.complementaryWindow t = true ∧ t.measureId = (cg.nodes t.targetNode).measure) := by
-          change (head.complementaryWindow t = true ∧ t.measureId = (scaleCoreNode lam (cg.nodes t.targetNode)).measure) ↔ _
-          rw [scaleCoreNode_measure]
-        first
-        | rw [dite_eq_left (hm.mp hv)]
-          exact vrAccumulateHeadToNode_scale adp1 adp2 dm lam hlam hdim _ _ hc.1 hc.2 gm _ _
-        | rw [dite_eq_right (mt hm.mpr hv)]
-          exact ha
-      | rename_i h1; rw [h1] at hp; rw [hp] at h2; cases h2
+  suffices hstep : ∀ (a1 : VerifiedRun cg W Locus) (a2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
+      a2 = scaleVerifiedRun cg lam hlam a1 →
+      (let b := vrPromoteByPred (scaleCoreGraph lam cg) (scaleToken lam head).complementaryWindow a2
+       match h : b.run.pendingTokens with
+       | [] => a2
+       | t :: ts =>
+         if hv : (scaleToken lam head).complementaryWindow t = true ∧
+                 t.measureId = ((scaleCoreGraph lam cg).nodes t.targetNode).measure then
+           let c := vrCoalesceWithHead (scaleCoreGraph lam cg) b t ts h
+           have hm : (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).1.measureId =
+               ((scaleCoreGraph lam cg).nodes (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).1.targetNode).measure := by
+             have hmt := coalesceHeadTokens_meta (scaleCoreGraph lam cg) t ts
+             rw [hmt.1, hmt.2]; exact hv.2
+           vrAccumulateHeadToNode adp2 dm c gm ⟨_, _, vrCoalesceWithHead_pendingTokens _ _ t ts h, hm⟩
+         else a2) =
+      scaleVerifiedRun cg lam hlam
+      (let b := vrPromoteByPred cg head.complementaryWindow a1
+       match h : b.run.pendingTokens with
+       | [] => a1
+       | t :: ts =>
+         if hv : head.complementaryWindow t = true ∧ t.measureId = (cg.nodes t.targetNode).measure then
+           let c := vrCoalesceWithHead cg b t ts h
+           have hm : (coalesceHeadTokens cg t ts).1.measureId =
+               (cg.nodes (coalesceHeadTokens cg t ts).1.targetNode).measure := by
+             have hmt := coalesceHeadTokens_meta cg t ts
+             rw [hmt.1, hmt.2]; exact hv.2
+           vrAccumulateHeadToNode adp1 dm c gm ⟨_, _, vrCoalesceWithHead_pendingTokens _ _ t ts h, hm⟩
+         else a1) by
+    exact hstep _ _ (vrAccumulateHeadToNode_scale adp1 adp2 dm lam hlam hdim vr gm ht1 ht2)
+  intro a1 a2 ha; subst ha
+  suffices hstep2 : ∀ (b1 : VerifiedRun cg W Locus) (b2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
+      b2 = scaleVerifiedRun cg lam hlam b1 →
+      (match h : b2.run.pendingTokens with
+       | [] => scaleVerifiedRun cg lam hlam a1
+       | t :: ts =>
+         if hv : (scaleToken lam head).complementaryWindow t = true ∧
+                 t.measureId = ((scaleCoreGraph lam cg).nodes t.targetNode).measure then
+           let c := vrCoalesceWithHead (scaleCoreGraph lam cg) b2 t ts h
+           have hm : (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).1.measureId =
+               ((scaleCoreGraph lam cg).nodes (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).1.targetNode).measure := by
+             have hmt := coalesceHeadTokens_meta (scaleCoreGraph lam cg) t ts
+             rw [hmt.1, hmt.2]; exact hv.2
+           vrAccumulateHeadToNode adp2 dm c gm ⟨_, _, vrCoalesceWithHead_pendingTokens _ _ t ts h, hm⟩
+         else scaleVerifiedRun cg lam hlam a1) =
+      scaleVerifiedRun cg lam hlam
+      (match h : b1.run.pendingTokens with
+       | [] => a1
+       | t :: ts =>
+         if hv : head.complementaryWindow t = true ∧ t.measureId = (cg.nodes t.targetNode).measure then
+           let c := vrCoalesceWithHead cg b1 t ts h
+           have hm : (coalesceHeadTokens cg t ts).1.measureId =
+               (cg.nodes (coalesceHeadTokens cg t ts).1.targetNode).measure := by
+             have hmt := coalesceHeadTokens_meta cg t ts
+             rw [hmt.1, hmt.2]; exact hv.2
+           vrAccumulateHeadToNode adp1 dm c gm ⟨_, _, vrCoalesceWithHead_pendingTokens _ _ t ts h, hm⟩
+         else a1) by
+    exact hstep2 _ _ (vrPromoteByPred_scale lam hlam head.complementaryWindow (scaleToken lam head).complementaryWindow (fun _ => rfl) a1)
+  intro b1 b2 hb; subst hb
+  rcases b1 with ⟨w, r, inv⟩; cases r
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc pt led
+  cases pt with
+  | nil => rfl
+  | cons t ts =>
+    let b0 : VerifiedRun cg W Locus :=
+      ⟨w, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv⟩
+    change (if hv : (scaleToken lam head).complementaryWindow (scaleToken lam t) = true ∧
+                     (scaleToken lam t).measureId = ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure then
+              let c2 := vrCoalesceWithHead (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam b0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
+              vrAccumulateHeadToNode adp2 dm c2 gm _
+            else scaleVerifiedRun cg lam hlam a1) =
+           scaleVerifiedRun cg lam hlam (if hv : head.complementaryWindow t = true ∧ t.measureId = (cg.nodes t.targetNode).measure then
+              let c1 := vrCoalesceWithHead cg b0 t ts rfl
+              vrAccumulateHeadToNode adp1 dm c1 gm _
+            else a1)
+    have hm : ((scaleToken lam head).complementaryWindow (scaleToken lam t) = true ∧
+        (scaleToken lam t).measureId = ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure) ↔
+        (head.complementaryWindow t = true ∧ t.measureId = (cg.nodes t.targetNode).measure) := by
+      change (head.complementaryWindow t = true ∧ t.measureId = (scaleCoreNode lam (cg.nodes t.targetNode)).measure) ↔ _
+      rw [scaleCoreNode_measure]
+    by_cases hv : head.complementaryWindow t = true ∧ t.measureId = (cg.nodes t.targetNode).measure
+    · rw [dite_eq_left hv, dite_eq_left (hm.mpr hv)]
+      dsimp only
+      have hc := vrCoalesceWithHead_scale lam hlam b0 t ts rfl rfl
+      suffices hacc : ∀ (c1 : VerifiedRun cg W Locus) (c2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
+          (hc1 : ∃ t ts, c1.run.pendingTokens = t :: ts ∧ t.measureId = (cg.nodes t.targetNode).measure)
+          (hc2 : ∃ t ts, c2.run.pendingTokens = t :: ts ∧ t.measureId = ((scaleCoreGraph lam cg).nodes t.targetNode).measure),
+          c2 = scaleVerifiedRun cg lam hlam c1 →
+          vrAccumulateHeadToNode adp2 dm c2 gm hc2 = scaleVerifiedRun cg lam hlam (vrAccumulateHeadToNode adp1 dm c1 gm hc1) by
+        exact hacc _ _ _ _ hc
+      intro c1 c2 hc1 hc2 hceq; subst hceq
+      exact vrAccumulateHeadToNode_scale adp1 adp2 dm lam hlam hdim c1 gm hc1 hc2
+    · rw [dite_eq_right hv, dite_eq_right (mt hm.mp hv)]
 
 private theorem vrResolveLifExactStep_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig)
     (lam : Rat) (hlam : (0 : Rat) < lam) (hdim : AdapterScalePair adp1 adp2 lam)
-    (vrC1 : VerifiedRun cg W Locus) (vrC2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vrC2.world = vrC1.world) (hr : vrC2.run = scaleRunState lam vrC1.run)
-    (v : Fin nCV) (theta gamma tickDt : Rat)
-    (tC1 : Token nM nCV Locus) (tsC1 : List (Token nM nCV Locus))
-    (tC2 : Token nM nCV Locus) (tsC2 : List (Token nM nCV Locus))
-    (htC : tC2 = scaleToken lam tC1) (htsC : tsC2 = tsC1.map (scaleToken lam))
-    (hC1 : vrC1.run.pendingTokens = tC1 :: tsC1) (hC2 : vrC2.run.pendingTokens = tC2 :: tsC2)
-    (hmC1 : tC1.measureId = (cg.nodes tC1.targetNode).measure)
-    (hmC2 : tC2.measureId = ((scaleCoreGraph lam cg).nodes tC2.targetNode).measure)
+    (vrC : VerifiedRun cg W Locus) (v : Fin nCV) (theta gamma tickDt : Rat)
+    (tC : Token nM nCV Locus) (tsC : List (Token nM nCV Locus))
+    (hC1 : vrC.run.pendingTokens = tC :: tsC)
+    (hC2 : (scaleVerifiedRun cg lam hlam vrC).run.pendingTokens = scaleToken lam tC :: tsC.map (scaleToken lam))
+    (hmC1 : tC.measureId = (cg.nodes tC.targetNode).measure)
+    (hmC2 : (scaleToken lam tC).measureId = ((scaleCoreGraph lam cg).nodes (scaleToken lam tC).targetNode).measure)
     (fuel' : Nat) :
-    let r1 := vrResolveLifExactStep adp1 cfg vrC1 v theta gamma tickDt tC1 tsC1 hC1 hmC1 fuel'
-    let r2 := vrResolveLifExactStep adp2 cfg vrC2 v (lam * theta) gamma tickDt tC2 tsC2 hC2 hmC2 fuel'
-    r2.1.world = r1.1.world ∧ r2.1.run = scaleRunState lam r1.1.run ∧ r2.2 = r1.2 := by
-  subst htC; subst htsC
+    vrResolveLifExactStep adp2 cfg (scaleVerifiedRun cg lam hlam vrC) v (lam * theta) gamma tickDt
+      (scaleToken lam tC) (tsC.map (scaleToken lam)) hC2 hmC2 fuel' =
+    let r := vrResolveLifExactStep adp1 cfg vrC v theta gamma tickDt tC tsC hC1 hmC1 fuel'
+    (scaleVerifiedRun cg lam hlam r.1, r.2) := by
   unfold vrResolveLifExactStep
-  dsimp only
-  have ha0 : vrC2.run.nodeAcc v = lam * vrC1.run.nodeAcc v := by rw [hr]; rfl
-  have hdec0 : vrC2.run.nodeDecayedDt v = vrC1.run.nodeDecayedDt v := by rw [hr]; rfl
-  have hrem : (scaleToken lam tC1).remDt = tC1.remDt := rfl
-  have hspan : (scaleToken lam tC1).effSpan = tC1.effSpan := rfl
-  simp only [ha0, hdec0, hrem, hspan, decide_rat_mul_gt_zero hlam, decide_rat_mul_ge_mul hlam]
-  by_cases hfire0 : (decide (theta > 0) && decide (vrC1.run.nodeAcc v ≥ theta)) = true
-  · rw [ite_eq_left hfire0, ite_eq_left hfire0]
-    have hfw := vrFireWhileReady_scale adp1 adp2 lam hlam hdim v theta tC1.remDt fuel' vrC1 vrC2 hw hr
-    exact ⟨hfw.1, hfw.2.1, congrArg (min · fuel') hfw.2.2⟩
-  · rw [ite_eq_right hfire0, ite_eq_right hfire0]
-    let preDecay := clampNonneg (clampNonneg (tickDt - clampNonneg tC1.remDt) - vrC1.run.nodeDecayedDt v)
-    let vrPre1 := vrDecaySingleLifNode adp1 cfg vrC1 v theta gamma preDecay tickDt
-    let vrPre2 := vrDecaySingleLifNode adp2 cfg vrC2 v (lam * theta) gamma preDecay tickDt
-    have hpre := vrDecaySingleLifNode_scale adp1 adp2 cfg lam hlam hdim vrC1 vrC2 hw hr v theta gamma preDecay tickDt
-    have haPre : vrPre2.run.nodeAcc v = lam * vrPre1.run.nodeAcc v := by
-      dsimp only [vrPre2, vrPre1]; rw [hpre.2]; rfl
-    have hdecPre : vrPre2.run.nodeDecayedDt v = vrPre1.run.nodeDecayedDt v := by
-      dsimp only [vrPre2, vrPre1]; rw [hpre.2]; rfl
-    have hcont_eq :
-        ((scaleToken lam tC1).isContinuous && decide (theta > 0) && decide (vrPre2.run.nodeAcc v < lam * theta) &&
-         decide (tC1.remDt > 0) && decide ((scaleToken lam tC1).amount > 0)) =
-        (tC1.isContinuous && decide (theta > 0) && decide (vrPre1.run.nodeAcc v < theta) &&
-         decide (tC1.remDt > 0) && decide (tC1.amount > 0)) := by
-      congr 1
-      · congr 1
-        · congr 1
-          · rw [haPre]; exact decide_rat_mul_lt_mul hlam
-      · exact decide_rat_mul_gt_zero hlam
-    by_cases hcontB : (tC1.isContinuous && decide (theta > 0) && decide (vrPre1.run.nodeAcc v < theta) &&
-           decide (tC1.remDt > 0) && decide (tC1.amount > 0)) = true
-    · have hcontB2 : ((scaleToken lam tC1).isContinuous && decide (theta > 0) && decide (vrPre2.run.nodeAcc v < lam * theta) &&
-           decide (tC1.remDt > 0) && decide ((scaleToken lam tC1).amount > 0)) = true :=
-        hcont_eq.trans hcontB
-      rw [ite_eq_left hcontB, ite_eq_left hcontB2]
-      let availDecay := clampNonneg (tickDt - vrPre1.run.nodeDecayedDt v)
-      let nextRemOpt := findNextLifRemDt v tC1.measureId tC1.remDt (tC1 :: tsC1)
-      let nextRemOpt2 := findNextLifRemDt v (scaleToken lam tC1).measureId tC1.remDt
-        (scaleToken lam tC1 :: tsC1.map (scaleToken lam))
-      have hnextOpt : nextRemOpt2 = nextRemOpt :=
-        findNextLifRemDt_scale lam v tC1.measureId tC1.remDt (tC1 :: tsC1)
-      let rNext : Rat := nextRemOpt.getD 0
-      let rNext2 : Rat := nextRemOpt2.getD 0
-      have hrNext : rNext2 = rNext := congrArg (Option.getD · 0) hnextOpt
-      have hisSome : nextRemOpt2.isSome = nextRemOpt.isSome := congrArg Option.isSome hnextOpt
-      let winDt : Rat := clampNonneg (tC1.remDt - rNext)
-      let winDt2 : Rat := clampNonneg (tC1.remDt - rNext2)
-      have hwinDt : winDt2 = winDt := by dsimp only [winDt2, winDt]; rw [hrNext]
-      let winAmt1 : Rat := if nextRemOpt.isSome then tC1.amount * (winDt / tC1.effSpan) else tC1.amount
-      let winAmt2 : Rat := if nextRemOpt2.isSome then (scaleToken lam tC1).amount * (winDt2 / tC1.effSpan) else (scaleToken lam tC1).amount
-      have hwinAmt : winAmt2 = lam * winAmt1 := by
-        dsimp only [winAmt2, winAmt1, scaleToken]
-        rw [hisSome, hwinDt]
-        cases nextRemOpt.isSome with
-        | false => rfl
-        | true => simp only [↓reduceIte, Rat.mul_assoc]
-      let effWinDecay := fmin winDt availDecay
-      let aWin := if decide (effWinDecay > 0) && decide (gamma > 0)
-                  then fclamp (cfg.decayModel.eval gamma effWinDecay).1 0 1 else 1
-      let bWin := if decide (gamma > 0)
-                  then fclamp (cfg.decayModel.eval gamma winDt).2 0 1 else 1
-      have haEnd :
-          (if (decide (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v)) > 0) && decide (gamma > 0)) = true
-           then fclamp (cfg.decayModel.eval gamma (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v)))).1 0 1 else 1) * vrPre2.run.nodeAcc v +
-          (if decide (gamma > 0) = true then fclamp (cfg.decayModel.eval gamma winDt2).2 0 1 else 1) * winAmt2 =
-          lam * (aWin * vrPre1.run.nodeAcc v + bWin * winAmt1) := by
-        rw [hwinDt, haPre, hdecPre, hwinAmt]
-        dsimp only [aWin, bWin, effWinDecay, availDecay]
-        rw [Rat.mul_add, ← Rat.mul_assoc _ lam, Rat.mul_comm _ lam, Rat.mul_assoc lam,
-            ← Rat.mul_assoc _ lam, Rat.mul_comm _ lam, Rat.mul_assoc lam]
-      have hpre1 : vrPre1.run.pendingTokens = tC1 :: tsC1 :=
-        (vrDecaySingleLifNode_pendingTokens adp1 cfg vrC1 v theta gamma preDecay tickDt).trans hC1
-      have hpre2 : vrPre2.run.pendingTokens = scaleToken lam tC1 :: tsC1.map (scaleToken lam) :=
-        (vrDecaySingleLifNode_pendingTokens adp2 cfg vrC2 v (lam * theta) gamma preDecay tickDt).trans hC2
-      by_cases hcross : aWin * vrPre1.run.nodeAcc v + bWin * winAmt1 ≥ theta
-      · have hcross2 :
-            (if (decide (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v)) > 0) && decide (gamma > 0)) = true
-             then fclamp (cfg.decayModel.eval gamma (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v)))).1 0 1 else 1) * vrPre2.run.nodeAcc v +
-            (if decide (gamma > 0) = true then fclamp (cfg.decayModel.eval gamma winDt2).2 0 1 else 1) * winAmt2 ≥ lam * theta := by
-          rw [haEnd]; exact (rat_mul_ge_mul_iff_left hlam).mpr hcross
-        rw [ite_eq_left hcross, ite_eq_left hcross2]
-        have htau : bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2 =
-                    bisectLifCrossing cfg.decayModel effWinDecay theta gamma (vrPre1.run.nodeAcc v) winAmt1 winDt := by
-          rw [hwinDt, hdecPre, haPre, hwinAmt]; exact bisectLifCrossing_scale cfg.decayModel effWinDecay theta gamma _ winAmt1 winDt lam hlam
-        let tau0 := bisectLifCrossing cfg.decayModel effWinDecay theta gamma (vrPre1.run.nodeAcc v) winAmt1 winDt
-        let remAfter := clampNonneg (tC1.remDt - tau0)
-        have hsp_eq : vrSplitHeadToken vrPre2
-            ((scaleToken lam tC1).amount * (bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2 / tC1.effSpan))
-            (bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2)
-            (clampNonneg (tC1.remDt - bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2))
-            ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩ =
-            vrSplitHeadToken vrPre2 (lam * (tC1.amount * (tau0 / tC1.effSpan))) tau0 remAfter
-              ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩ := by
-          rw [htau]; dsimp only [scaleToken, tau0, remAfter]; rw [Rat.mul_assoc]
-        have hsp := vrSplitHeadToken_scale lam hlam vrPre1 vrPre2 hpre.1 hpre.2
-          (tC1.amount * (tau0 / tC1.effSpan)) tau0 remAfter ⟨tC1, tsC1, hpre1⟩ ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩
-        have hdec2 := vrDecaySingleLifNode_scale adp1 adp2 cfg lam hlam hdim _ _ hsp.1 hsp.2 v theta gamma tau0 tickDt
-        let vrSp1 := vrSplitHeadToken vrPre1 (tC1.amount * (tau0 / tC1.effSpan)) tau0 remAfter ⟨tC1, tsC1, hpre1⟩
-        let vrDec1 := vrDecaySingleLifNode adp1 cfg vrSp1 v theta gamma tau0 tickDt
-        let vrSp2 := vrSplitHeadToken vrPre2
-          ((scaleToken lam tC1).amount * (bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2 / tC1.effSpan))
-          (bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2)
-          (clampNonneg (tC1.remDt - bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2))
-          ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩
-        let vrDec2 := vrDecaySingleLifNode adp2 cfg vrSp2 v (lam * theta) gamma
-          (bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2) tickDt
-        have hdec_rw : vrDec2 = vrDecaySingleLifNode adp2 cfg
-              (vrSplitHeadToken vrPre2 (lam * (tC1.amount * (tau0 / tC1.effSpan))) tau0 remAfter ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩)
-              v (lam * theta) gamma tau0 tickDt := by
-          dsimp only [vrDec2, vrSp2]; rw [hsp_eq, htau]
-        have hacc := vrAccumulateHeadToNode_scale adp1 adp2 cfg.decayModel lam hlam hdim vrDec1 vrDec2
-          (by rw [hdec_rw]; exact hdec2.1) (by rw [hdec_rw]; exact hdec2.2) gamma
-          ⟨_, _, (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp1 v theta gamma tau0 tickDt).trans
-            (vrSplitHeadToken_pendingTokens vrPre1 _ _ _ tC1 tsC1 hpre1), hmC1⟩
-          ⟨_, _, (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp2 v (lam * theta) gamma _ tickDt).trans
-            (vrSplitHeadToken_pendingTokens vrPre2 _ _ _ (scaleToken lam tC1) (tsC1.map (scaleToken lam)) hpre2), hmC2⟩
-        let vrA1 := vrAccumulateHeadToNode adp1 cfg.decayModel vrDec1 gamma
-          ⟨_, _, (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp1 v theta gamma tau0 tickDt).trans
-            (vrSplitHeadToken_pendingTokens vrPre1 _ _ _ tC1 tsC1 hpre1), hmC1⟩
-        let vrA2 := vrAccumulateHeadToNode adp2 cfg.decayModel vrDec2 gamma
-          ⟨_, _, (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp2 v (lam * theta) gamma _ tickDt).trans
-            (vrSplitHeadToken_pendingTokens vrPre2 _ _ _ (scaleToken lam tC1) (tsC1.map (scaleToken lam)) hpre2), hmC2⟩
-        have hrem_eq : clampNonneg (tC1.remDt - bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2) =
-                       remAfter := by rw [htau]
-        have hfw := vrFireWhileReady_scale adp1 adp2 lam hlam hdim v theta remAfter fuel' vrA1 vrA2 hacc.1 hacc.2
-        have hfw_eq : vrFireWhileReady adp2 v (lam * theta)
-            (clampNonneg (tC1.remDt - bisectLifCrossing cfg.decayModel (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v))) (lam * theta) gamma (vrPre2.run.nodeAcc v) winAmt2 winDt2))
-            vrA2 fuel' = vrFireWhileReady adp2 v (lam * theta) remAfter vrA2 fuel' := by
-          rw [hrem_eq]
-        exact ⟨(congrArg (fun p => p.1.world) hfw_eq).trans hfw.1,
-               (congrArg (fun p => p.1.run) hfw_eq).trans hfw.2.1,
-               congrArg (min · fuel') ((congrArg Prod.snd hfw_eq).trans hfw.2.2)⟩
-      · have hcross2 : ¬ (
-            (if (decide (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v)) > 0) && decide (gamma > 0)) = true
-             then fclamp (cfg.decayModel.eval gamma (fmin winDt2 (clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v)))).1 0 1 else 1) * vrPre2.run.nodeAcc v +
-            (if decide (gamma > 0) = true then fclamp (cfg.decayModel.eval gamma winDt2).2 0 1 else 1) * winAmt2 ≥ lam * theta) := by
-          rw [haEnd]; exact fun hh => hcross ((rat_mul_ge_mul_iff_left hlam).mp hh)
-        rw [ite_eq_right hcross, ite_eq_right hcross2]
-        by_cases hsome : nextRemOpt.isSome = true
-        · have hsome2 : nextRemOpt2.isSome = true := hisSome.trans hsome
-          rw [ite_eq_left hsome, ite_eq_left hsome2]
-          have hsp_eq : vrSplitHeadToken vrPre2 winAmt2 winDt2 rNext2 ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩ =
-              vrSplitHeadToken vrPre2 (lam * winAmt1) winDt rNext ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩ := by
-            rw [hwinAmt, hwinDt, hrNext]
-          have hsp := vrSplitHeadToken_scale lam hlam vrPre1 vrPre2 hpre.1 hpre.2
-            winAmt1 winDt rNext ⟨tC1, tsC1, hpre1⟩ ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩
-          have hdec2 := vrDecaySingleLifNode_scale adp1 adp2 cfg lam hlam hdim _ _ hsp.1 hsp.2 v theta gamma winDt tickDt
-          let vrSp1 := vrSplitHeadToken vrPre1 winAmt1 winDt rNext ⟨tC1, tsC1, hpre1⟩
-          let vrDec1 := vrDecaySingleLifNode adp1 cfg vrSp1 v theta gamma winDt tickDt
-          let vrSp2 := vrSplitHeadToken vrPre2 winAmt2 winDt2 rNext2 ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩
-          let vrDec2 := vrDecaySingleLifNode adp2 cfg vrSp2 v (lam * theta) gamma winDt2 tickDt
-          have hdec_rw : vrDec2 = vrDecaySingleLifNode adp2 cfg
-                (vrSplitHeadToken vrPre2 (lam * winAmt1) winDt rNext ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), hpre2⟩)
-                v (lam * theta) gamma winDt tickDt := by
-            dsimp only [vrDec2, vrSp2]; rw [hsp_eq, hwinDt]
-          have hacc := vrAccumulateLifWindow_scale adp1 adp2 cfg.decayModel tC1 lam hlam hdim vrDec1 vrDec2
-            (by rw [hdec_rw]; exact hdec2.1) (by rw [hdec_rw]; exact hdec2.2) gamma
-            ⟨_, _, (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp1 v theta gamma winDt tickDt).trans
-              (vrSplitHeadToken_pendingTokens vrPre1 _ _ _ tC1 tsC1 hpre1), hmC1⟩
-            ⟨_, _, (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp2 v (lam * theta) gamma winDt2 tickDt).trans
-              (vrSplitHeadToken_pendingTokens vrPre2 _ _ _ (scaleToken lam tC1) (tsC1.map (scaleToken lam)) hpre2), hmC2⟩
-          let vrA1 := vrAccumulateLifWindow adp1 cfg.decayModel tC1 vrDec1 gamma
-            ⟨_, _, (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp1 v theta gamma winDt tickDt).trans
-              (vrSplitHeadToken_pendingTokens vrPre1 _ _ _ tC1 tsC1 hpre1), hmC1⟩
-          let vrA2 := vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC1) vrDec2 gamma
-            ⟨_, _, (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp2 v (lam * theta) gamma winDt2 tickDt).trans
-              (vrSplitHeadToken_pendingTokens vrPre2 _ _ _ (scaleToken lam tC1) (tsC1.map (scaleToken lam)) hpre2), hmC2⟩
-          have hfw := vrFireWhileReady_scale adp1 adp2 lam hlam hdim v theta rNext fuel' vrA1 vrA2 hacc.1 hacc.2
-          have hfw_eq : vrFireWhileReady adp2 v (lam * theta) rNext2 vrA2 fuel' =
-              vrFireWhileReady adp2 v (lam * theta) rNext vrA2 fuel' := by rw [hrNext]
-          exact ⟨(congrArg (fun p => p.1.world) hfw_eq).trans hfw.1,
-                 (congrArg (fun p => p.1.run) hfw_eq).trans hfw.2.1,
-                 congrArg (min · fuel') ((congrArg Prod.snd hfw_eq).trans hfw.2.2)⟩
-        · have hsome2 : ¬ (nextRemOpt2.isSome = true) := by rw [hisSome]; exact hsome
-          rw [ite_eq_right hsome, ite_eq_right hsome2]
-          have hdec2 := vrDecaySingleLifNode_scale adp1 adp2 cfg lam hlam hdim vrPre1 vrPre2 hpre.1 hpre.2 v theta gamma tC1.remDt tickDt
-          have hacc := vrAccumulateLifWindow_scale adp1 adp2 cfg.decayModel tC1 lam hlam hdim _ _ hdec2.1 hdec2.2 gamma
-            ⟨tC1, tsC1, (vrDecaySingleLifNode_pendingTokens ..).trans ((vrDecaySingleLifNode_pendingTokens ..).trans hC1), hmC1⟩
-            ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), (vrDecaySingleLifNode_pendingTokens ..).trans ((vrDecaySingleLifNode_pendingTokens ..).trans hC2), hmC2⟩
-          have hfw := vrFireWhileReady_scale adp1 adp2 lam hlam hdim v theta (clampNonneg (tC1.remDt - tC1.effSpan)) fuel' _ _ hacc.1 hacc.2
-          exact ⟨hfw.1, hfw.2.1, congrArg (min · fuel') hfw.2.2⟩
-    · have hcontB2 : ¬ (((scaleToken lam tC1).isContinuous && decide (theta > 0) && decide (vrPre2.run.nodeAcc v < lam * theta) &&
-           decide (tC1.remDt > 0) && decide ((scaleToken lam tC1).amount > 0)) = true) :=
-        fun hh => hcontB (hcont_eq.symm.trans hh)
-      rw [ite_eq_right hcontB, ite_eq_right hcontB2]
-      have hacc := vrAccumulateHeadToNode_scale adp1 adp2 cfg.decayModel lam hlam hdim vrPre1 vrPre2 hpre.1 hpre.2 gamma
-        ⟨tC1, tsC1, (vrDecaySingleLifNode_pendingTokens ..).trans hC1, hmC1⟩
-        ⟨scaleToken lam tC1, tsC1.map (scaleToken lam), (vrDecaySingleLifNode_pendingTokens ..).trans hC2, hmC2⟩
-      have hfw := vrFireWhileReady_scale adp1 adp2 lam hlam hdim v theta tC1.remDt fuel' _ _ hacc.1 hacc.2
-      exact ⟨hfw.1, hfw.2.1, congrArg (min · fuel') hfw.2.2⟩
-
-private theorem vrResolvePendingStep_nil {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (clex : CompiledLexicon nM nC) (adp : Adapter nM nC W Locus) (cfg : RunConfig)
-    (vr : VerifiedRun cg W Locus) (tickDt : Rat) (fuel' : Nat)
-    (defOpt : Option (List Nat) := none)
-    (h : (vrPromoteCascadeReady cg cfg defOpt tickDt vr).run.pendingTokens = []) :
-    vrResolvePendingStep clex adp cfg vr tickDt fuel' defOpt =
-    let vrP := vrPromoteCascadeReady cg cfg defOpt tickDt vr
-    .inl vrP := by
-  unfold vrResolvePendingStep; dsimp only; split
-  · rfl
-  · rename_i _ _ hc; rw [h] at hc; cases hc
-
-private theorem vrResolvePendingStep_cons {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (clex : CompiledLexicon nM nC) (adp : Adapter nM nC W Locus) (cfg : RunConfig)
-    (vr : VerifiedRun cg W Locus) (tickDt : Rat) (fuel' : Nat)
-    (defOpt : Option (List Nat) := none)
-    (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus))
-    (h : (vrPromoteCascadeReady cg cfg defOpt tickDt vr).run.pendingTokens = t :: ts) :
-    vrResolvePendingStep clex adp cfg vr tickDt fuel' defOpt =
-    let vrP := vrPromoteCascadeReady cg cfg defOpt tickDt vr
-    if isCascadeTokenDeferred cg cfg defOpt vrP.run t then .inl vrP
-    else
-      let v := t.targetNode
-      if hne : t.measureId ≠ (cg.nodes v).measure then
-        match clex.routes t.measureId (cg.nodes v).measure with
-        | some route => .inr (vrConvertHeadAlong adp vrP route.edges (fmin t.remDt tickDt), fuel')
-        | none => .inr (vrDropHeadUnhandled adp vrP t ts h (t.terminalDt (fmin t.remDt tickDt)) none, fuel')
-      else
-        have hmeq : t.measureId = (cg.nodes v).measure := Classical.byContradiction hne
-        let qEps := clampNonneg cfg.quantumEpsilon
-        match cg.nodes v with
-        | .router _ => .inr (vrRouteHeadInternal adp vrP (fmin t.remDt tickDt) qEps ⟨t, ts, h⟩, fuel')
-        | .lif _ theta gamma =>
-          let vrC := vrCoalesceWithHead cg vrP t ts h
-          let tC := (coalesceHeadTokens cg t ts).1
-          let tsC := (coalesceHeadTokens cg t ts).2
-          have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vrP t ts h
-          have hmeta := coalesceHeadTokens_meta cg t ts
-          have hmC : tC.measureId = (cg.nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2]; exact hmeq
-          match cfg.stepMode with
-          | .fixed =>
-            let vr1 := vrAccumulateHeadToNode adp cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
-            let fireRes := vrFireWhileReady adp v theta tC.remDt vr1 fuel'
-            .inr (fireRes.1, min fireRes.2 fuel')
-          | .exactSubstep =>
-            .inr (vrResolveLifExactStep adp cfg vrC v theta gamma tickDt tC tsC hC hmC fuel')
-        | .worldOut _ conceptId params topoB =>
-          let vrC := vrCoalesceWithHead cg vrP t ts h
-          let tC := (coalesceHeadTokens cg t ts).1
-          let tsC := (coalesceHeadTokens cg t ts).2
-          have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vrP t ts h
-          if tC.blockedAt v then
-            .inr (vrDropBlockedOutHead adp vrC tC tsC hC tickDt, fuel')
-          else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
-            let pKey := if tC.isContinuous then some (.routerSpill v.val tC.streamKey) else none
-            .inr (vrDropHeadUnhandled adp vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
-          else
-            .inr (vrFeedHeadToOutCh adp vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel') := by
-  unfold vrResolvePendingStep; dsimp only; split
-  · rename_i hc; rw [h] at hc; cases hc
-  · rename_i t' ts' hc
-    have hpair : t' = t ∧ ts' = ts := by rw [h] at hc; cases hc; exact ⟨rfl, rfl⟩
-    rcases hpair with ⟨rfl, rfl⟩; rfl
+  have hready :
+      (decide (lam * theta > 0) && decide ((scaleVerifiedRun cg lam hlam vrC).run.nodeAcc v ≥ lam * theta)) =
+      (decide (theta > 0) && decide (vrC.run.nodeAcc v ≥ theta)) := by
+    apply Bool.eq_iff_iff.mpr
+    simp only [scaleVerifiedRun_run, scaleRunState, Bool.and_eq_true, decide_eq_true_eq,
+               rat_mul_gt_zero_iff hlam, rat_mul_ge_mul_iff_left hlam]
+  by_cases hr0 : (decide (theta > 0) && decide (vrC.run.nodeAcc v ≥ theta)) = true
+  · rw [ite_eq_left hr0, ite_eq_left (by rw [hready]; exact hr0)]
+    simp only [scaleToken, vrFireWhileReady_scale adp1 adp2 lam hlam hdim]
+  · rw [ite_eq_right hr0, ite_eq_right (by rw [hready]; exact hr0)]
+    have hAcc : ∀ (u1 : VerifiedRun cg W Locus) (u2 : VerifiedRun (scaleCoreGraph lam cg) W Locus) (ht1 ht2),
+        u2 = scaleVerifiedRun cg lam hlam u1 →
+        vrAccumulateHeadToNode adp2 cfg.decayModel u2 gamma ht2 =
+        scaleVerifiedRun cg lam hlam (vrAccumulateHeadToNode adp1 cfg.decayModel u1 gamma ht1) := by
+      intro u1 u2 ht1 ht2 heq; subst heq
+      exact vrAccumulateHeadToNode_scale adp1 adp2 cfg.decayModel lam hlam hdim u1 gamma ht1 ht2
+    have hWin : ∀ (u1 : VerifiedRun cg W Locus) (u2 : VerifiedRun (scaleCoreGraph lam cg) W Locus) (ht1 ht2),
+        u2 = scaleVerifiedRun cg lam hlam u1 →
+        vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC) u2 gamma ht2 =
+        scaleVerifiedRun cg lam hlam (vrAccumulateLifWindow adp1 cfg.decayModel tC u1 gamma ht1) := by
+      intro u1 u2 ht1 ht2 heq; subst heq
+      exact vrAccumulateLifWindow_scale adp1 adp2 cfg.decayModel tC lam hlam hdim u1 gamma ht1 ht2
+    have hSp : ∀ (u1 : VerifiedRun cg W Locus) (u2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
+        (a tau r2 : Rat) (ht1 ht2),
+        u2 = scaleVerifiedRun cg lam hlam u1 →
+        vrSplitHeadToken u2 (lam * a) tau r2 ht2 = scaleVerifiedRun cg lam hlam (vrSplitHeadToken u1 a tau r2 ht1) := by
+      intro u1 u2 a tau r2 ht1 ht2 heq; subst heq
+      exact vrSplitHeadToken_scale lam hlam u1 a tau r2 ht1 ht2
+    have hDec : ∀ (u1 : VerifiedRun cg W Locus) (u2 : VerifiedRun (scaleCoreGraph lam cg) W Locus) (tau : Rat),
+        u2 = scaleVerifiedRun cg lam hlam u1 →
+        vrDecaySingleLifNode adp2 cfg u2 v (lam * theta) gamma tau tickDt =
+        scaleVerifiedRun cg lam hlam (vrDecaySingleLifNode adp1 cfg u1 v theta gamma tau tickDt) := by
+      intro u1 u2 tau heq; subst heq
+      exact vrDecaySingleLifNode_scale adp1 adp2 cfg lam hlam hdim u1 v theta gamma tau tickDt
+    have hFire : ∀ (u1 : VerifiedRun cg W Locus) (u2 : VerifiedRun (scaleCoreGraph lam cg) W Locus) (rem : Rat),
+        u2 = scaleVerifiedRun cg lam hlam u1 →
+        (let r := vrFireWhileReady adp2 v (lam * theta) rem u2 fuel'; (r.1, min r.2 fuel')) =
+        (let r := vrFireWhileReady adp1 v theta rem u1 fuel'; (scaleVerifiedRun cg lam hlam r.1, min r.2 fuel')) := by
+      intro u1 u2 rem heq; subst heq
+      simp only [vrFireWhileReady_scale adp1 adp2 lam hlam hdim]
+    suffices hbody : ∀ (vrPre1 : VerifiedRun cg W Locus) (vrPre2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
+        (hpre1 : vrPre1.run.pendingTokens = tC :: tsC)
+        (hpre2 : vrPre2.run.pendingTokens = scaleToken lam tC :: tsC.map (scaleToken lam)),
+        vrPre2 = scaleVerifiedRun cg lam hlam vrPre1 →
+        (let aPre := vrPre2.run.nodeAcc v
+         let availDecay := clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v)
+         if (scaleToken lam tC).isContinuous && decide (lam * theta > 0) && decide (aPre < lam * theta) &&
+            decide ((scaleToken lam tC).remDt > 0) && decide ((scaleToken lam tC).amount > 0) then
+           let nextRemOpt := findNextLifRemDt v (scaleToken lam tC).measureId (scaleToken lam tC).remDt (scaleToken lam tC :: tsC.map (scaleToken lam))
+           let rNext : Rat := nextRemOpt.getD 0
+           let winDt : Rat := clampNonneg ((scaleToken lam tC).remDt - rNext)
+           let winAmt : Rat := if nextRemOpt.isSome then (scaleToken lam tC).amount * (winDt / (scaleToken lam tC).effSpan) else (scaleToken lam tC).amount
+           let effWinDecay := fmin winDt availDecay
+           let aWin := if decide (effWinDecay > 0) && decide (gamma > 0)
+                       then fclamp (cfg.decayModel.eval gamma effWinDecay).1 0 1 else 1
+           let bWin := if decide (gamma > 0)
+                       then fclamp (cfg.decayModel.eval gamma winDt).2 0 1 else 1
+           let aEnd := aWin * aPre + bWin * winAmt
+           if aEnd ≥ lam * theta then
+             let tau0 := bisectLifCrossing cfg.decayModel effWinDecay (lam * theta) gamma aPre winAmt winDt
+             let remAfter := clampNonneg ((scaleToken lam tC).remDt - tau0)
+             let amt1 := (scaleToken lam tC).amount * (tau0 / (scaleToken lam tC).effSpan)
+             let vrSp := vrSplitHeadToken vrPre2 amt1 tau0 remAfter ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2⟩
+             let vrDec := vrDecaySingleLifNode adp2 cfg vrSp v (lam * theta) gamma tau0 tickDt
+             have hdec : vrDec.run.pendingTokens =
+                 splitHeadTokenFirst (scaleToken lam tC) amt1 tau0 :: splitHeadTokenTail (scaleToken lam tC) (tsC.map (scaleToken lam)) amt1 remAfter :=
+               (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp v (lam * theta) gamma tau0 tickDt).trans
+                 (vrSplitHeadToken_pendingTokens vrPre2 amt1 tau0 remAfter (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2)
+             let vrAcc := vrAccumulateHeadToNode adp2 cfg.decayModel vrDec gamma ⟨_, _, hdec, hmC2⟩
+             let fireRes := vrFireWhileReady adp2 v (lam * theta) remAfter vrAcc fuel'
+             (fireRes.1, min fireRes.2 fuel')
+           else if nextRemOpt.isSome then
+             let vrSp := vrSplitHeadToken vrPre2 winAmt winDt rNext ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2⟩
+             let vrDec := vrDecaySingleLifNode adp2 cfg vrSp v (lam * theta) gamma winDt tickDt
+             have hdec : vrDec.run.pendingTokens =
+                 splitHeadTokenFirst (scaleToken lam tC) winAmt winDt :: splitHeadTokenTail (scaleToken lam tC) (tsC.map (scaleToken lam)) winAmt rNext :=
+               (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp v (lam * theta) gamma winDt tickDt).trans
+                 (vrSplitHeadToken_pendingTokens vrPre2 winAmt winDt rNext (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2)
+             let vrAcc := vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC) vrDec gamma ⟨_, _, hdec, hmC2⟩
+             let fireRes := vrFireWhileReady adp2 v (lam * theta) rNext vrAcc fuel'
+             (fireRes.1, min fireRes.2 fuel')
+           else
+             let vrDec := vrDecaySingleLifNode adp2 cfg vrPre2 v (lam * theta) gamma (scaleToken lam tC).remDt tickDt
+             have hdec : vrDec.run.pendingTokens = scaleToken lam tC :: tsC.map (scaleToken lam) :=
+               (vrDecaySingleLifNode_pendingTokens adp2 cfg vrPre2 v (lam * theta) gamma (scaleToken lam tC).remDt tickDt).trans hpre2
+             let vrAcc := vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC) vrDec gamma ⟨scaleToken lam tC, tsC.map (scaleToken lam), hdec, hmC2⟩
+             let fireRes := vrFireWhileReady adp2 v (lam * theta) (clampNonneg ((scaleToken lam tC).remDt - (scaleToken lam tC).effSpan)) vrAcc fuel'
+             (fireRes.1, min fireRes.2 fuel')
+         else
+           let vr1 := vrAccumulateHeadToNode adp2 cfg.decayModel vrPre2 gamma ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2, hmC2⟩
+           let fireRes := vrFireWhileReady adp2 v (lam * theta) (scaleToken lam tC).remDt vr1 fuel'
+           (fireRes.1, min fireRes.2 fuel')) =
+        (let r :=
+          (let aPre := vrPre1.run.nodeAcc v
+           let availDecay := clampNonneg (tickDt - vrPre1.run.nodeDecayedDt v)
+           if tC.isContinuous && decide (theta > 0) && decide (aPre < theta) &&
+              decide (tC.remDt > 0) && decide (tC.amount > 0) then
+             let nextRemOpt := findNextLifRemDt v tC.measureId tC.remDt (tC :: tsC)
+             let rNext : Rat := nextRemOpt.getD 0
+             let winDt : Rat := clampNonneg (tC.remDt - rNext)
+             let winAmt : Rat := if nextRemOpt.isSome then tC.amount * (winDt / tC.effSpan) else tC.amount
+             let effWinDecay := fmin winDt availDecay
+             let aWin := if decide (effWinDecay > 0) && decide (gamma > 0)
+                         then fclamp (cfg.decayModel.eval gamma effWinDecay).1 0 1 else 1
+             let bWin := if decide (gamma > 0)
+                         then fclamp (cfg.decayModel.eval gamma winDt).2 0 1 else 1
+             let aEnd := aWin * aPre + bWin * winAmt
+             if aEnd ≥ theta then
+               let tau0 := bisectLifCrossing cfg.decayModel effWinDecay theta gamma aPre winAmt winDt
+               let remAfter := clampNonneg (tC.remDt - tau0)
+               let amt1 := tC.amount * (tau0 / tC.effSpan)
+               let vrSp := vrSplitHeadToken vrPre1 amt1 tau0 remAfter ⟨tC, tsC, hpre1⟩
+               let vrDec := vrDecaySingleLifNode adp1 cfg vrSp v theta gamma tau0 tickDt
+               have hdec : vrDec.run.pendingTokens =
+                   splitHeadTokenFirst tC amt1 tau0 :: splitHeadTokenTail tC tsC amt1 remAfter :=
+                 (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp v theta gamma tau0 tickDt).trans
+                   (vrSplitHeadToken_pendingTokens vrPre1 amt1 tau0 remAfter tC tsC hpre1)
+               let vrAcc := vrAccumulateHeadToNode adp1 cfg.decayModel vrDec gamma ⟨_, _, hdec, hmC1⟩
+               let fireRes := vrFireWhileReady adp1 v theta remAfter vrAcc fuel'
+               (fireRes.1, min fireRes.2 fuel')
+             else if nextRemOpt.isSome then
+               let vrSp := vrSplitHeadToken vrPre1 winAmt winDt rNext ⟨tC, tsC, hpre1⟩
+               let vrDec := vrDecaySingleLifNode adp1 cfg vrSp v theta gamma winDt tickDt
+               have hdec : vrDec.run.pendingTokens =
+                   splitHeadTokenFirst tC winAmt winDt :: splitHeadTokenTail tC tsC winAmt rNext :=
+                 (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp v theta gamma winDt tickDt).trans
+                   (vrSplitHeadToken_pendingTokens vrPre1 winAmt winDt rNext tC tsC hpre1)
+               let vrAcc := vrAccumulateLifWindow adp1 cfg.decayModel tC vrDec gamma ⟨_, _, hdec, hmC1⟩
+               let fireRes := vrFireWhileReady adp1 v theta rNext vrAcc fuel'
+               (fireRes.1, min fireRes.2 fuel')
+             else
+               let vrDec := vrDecaySingleLifNode adp1 cfg vrPre1 v theta gamma tC.remDt tickDt
+               have hdec : vrDec.run.pendingTokens = tC :: tsC :=
+                 (vrDecaySingleLifNode_pendingTokens adp1 cfg vrPre1 v theta gamma tC.remDt tickDt).trans hpre1
+               let vrAcc := vrAccumulateLifWindow adp1 cfg.decayModel tC vrDec gamma ⟨tC, tsC, hdec, hmC1⟩
+               let fireRes := vrFireWhileReady adp1 v theta (clampNonneg (tC.remDt - tC.effSpan)) vrAcc fuel'
+               (fireRes.1, min fireRes.2 fuel')
+           else
+             let vr1 := vrAccumulateHeadToNode adp1 cfg.decayModel vrPre1 gamma ⟨tC, tsC, hpre1, hmC1⟩
+             let fireRes := vrFireWhileReady adp1 v theta tC.remDt vr1 fuel'
+             (fireRes.1, min fireRes.2 fuel'))
+         (scaleVerifiedRun cg lam hlam r.1, r.2)) by
+      exact hbody _ _
+        ((vrDecaySingleLifNode_pendingTokens adp1 cfg vrC v theta gamma _ tickDt).trans hC1)
+        ((vrDecaySingleLifNode_pendingTokens adp2 cfg (scaleVerifiedRun cg lam hlam vrC) v (lam * theta) gamma _ tickDt).trans hC2)
+        (vrDecaySingleLifNode_scale adp1 adp2 cfg lam hlam hdim vrC v theta gamma _ tickDt)
+    intro vrPre1 vrPre2 hpre1 hpre2 hpreEq; subst hpreEq
+    have hcont :
+        ((scaleToken lam tC).isContinuous && decide (lam * theta > 0) &&
+         decide ((scaleVerifiedRun cg lam hlam vrPre1).run.nodeAcc v < lam * theta) &&
+         decide ((scaleToken lam tC).remDt > 0) && decide ((scaleToken lam tC).amount > 0)) =
+        (tC.isContinuous && decide (theta > 0) && decide (vrPre1.run.nodeAcc v < theta) &&
+         decide (tC.remDt > 0) && decide (tC.amount > 0)) := by
+      apply Bool.eq_iff_iff.mpr
+      simp only [Bool.and_eq_true, decide_eq_true_eq]
+      simp only [scaleToken, scaleVerifiedRun_run, scaleRunState, rat_mul_gt_zero_iff hlam, rat_mul_lt_mul_iff_left hlam]
+    dsimp only
+    by_cases hct : (tC.isContinuous && decide (theta > 0) && decide (vrPre1.run.nodeAcc v < theta) &&
+                    decide (tC.remDt > 0) && decide (tC.amount > 0)) = true
+    · rw [ite_eq_left hct, ite_eq_left (by rw [hcont]; exact hct)]
+      have hnextOpt : findNextLifRemDt v (scaleToken lam tC).measureId (scaleToken lam tC).remDt (scaleToken lam tC :: tsC.map (scaleToken lam)) =
+                      findNextLifRemDt v tC.measureId tC.remDt (tC :: tsC) := by
+        change findNextLifRemDt v tC.measureId tC.remDt ((tC :: tsC).map (scaleToken lam)) = _
+        exact findNextLifRemDt_scale lam v tC.measureId tC.remDt (tC :: tsC)
+      let nextRemOpt := findNextLifRemDt v tC.measureId tC.remDt (tC :: tsC)
+      let rNext := nextRemOpt.getD 0
+      let winDt := clampNonneg (tC.remDt - rNext)
+      let winAmt := if nextRemOpt.isSome then tC.amount * (winDt / tC.effSpan) else tC.amount
+      let effWinDecay := fmin winDt (clampNonneg (tickDt - vrPre1.run.nodeDecayedDt v))
+      let aWin := if decide (effWinDecay > 0) && decide (gamma > 0) then fclamp (cfg.decayModel.eval gamma effWinDecay).1 0 1 else 1
+      let bWin := if decide (gamma > 0) then fclamp (cfg.decayModel.eval gamma winDt).2 0 1 else 1
+      let winDt2 := clampNonneg ((scaleToken lam tC).remDt - rNext)
+      let effWinDecay2 := fmin winDt2 (clampNonneg (tickDt - (scaleVerifiedRun cg lam hlam vrPre1).run.nodeDecayedDt v))
+      let aWin2 := if decide (effWinDecay2 > 0) && decide (gamma > 0) then fclamp (cfg.decayModel.eval gamma effWinDecay2).1 0 1 else 1
+      let bWin2 := if decide (gamma > 0) then fclamp (cfg.decayModel.eval gamma winDt2).2 0 1 else 1
+      let winAmt2 := if nextRemOpt.isSome then (scaleToken lam tC).amount * (winDt2 / (scaleToken lam tC).effSpan) else (scaleToken lam tC).amount
+      have haWin_eq : aWin2 = aWin := rfl
+      have hbWin_eq : bWin2 = bWin := rfl
+      have hwinAmt : winAmt2 = lam * winAmt := by
+        change (if nextRemOpt.isSome then (lam * tC.amount) * (winDt / tC.effSpan) else lam * tC.amount) = _
+        dsimp only [winAmt]; split
+        · exact Rat.mul_assoc ..
+        · rfl
+      have haEnd : aWin * ((scaleVerifiedRun cg lam hlam vrPre1).run.nodeAcc v) + bWin * (lam * winAmt) =
+                   lam * (aWin * vrPre1.run.nodeAcc v + bWin * winAmt) := by
+        change aWin * (lam * vrPre1.run.nodeAcc v) + bWin * (lam * winAmt) = _
+        rw [rat_mul_comm_left aWin, rat_mul_comm_left bWin, ← Rat.mul_add]
+      simp only [hnextOpt]
+      have hcross : (aWin2 * (scaleVerifiedRun cg lam hlam vrPre1).run.nodeAcc v + bWin2 * winAmt2 ≥ lam * theta) ↔
+                    (aWin * vrPre1.run.nodeAcc v + bWin * winAmt ≥ theta) := by
+        rw [haWin_eq, hbWin_eq, hwinAmt, haEnd, rat_mul_ge_mul_iff_left hlam]
+      by_cases hcr : aWin * vrPre1.run.nodeAcc v + bWin * winAmt ≥ theta
+      · rw [ite_eq_left hcr, ite_eq_left (hcross.mpr hcr)]
+        have hbis : bisectLifCrossing cfg.decayModel effWinDecay2 (lam * theta) gamma
+            ((scaleVerifiedRun cg lam hlam vrPre1).run.nodeAcc v) winAmt2 winDt2 =
+            bisectLifCrossing cfg.decayModel effWinDecay theta gamma (vrPre1.run.nodeAcc v) winAmt winDt := by
+          rw [hwinAmt]
+          exact bisectLifCrossing_scale cfg.decayModel effWinDecay theta gamma (vrPre1.run.nodeAcc v) winAmt winDt lam hlam
+        suffices htau : ∀ (tau1 tau2 : Rat), tau2 = tau1 →
+            (let remAfter := clampNonneg ((scaleToken lam tC).remDt - tau2)
+             let amt1 := (scaleToken lam tC).amount * (tau2 / (scaleToken lam tC).effSpan)
+             let vrSp := vrSplitHeadToken (scaleVerifiedRun cg lam hlam vrPre1) amt1 tau2 remAfter ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2⟩
+             let vrDec := vrDecaySingleLifNode adp2 cfg vrSp v (lam * theta) gamma tau2 tickDt
+             have hdec : vrDec.run.pendingTokens =
+                 splitHeadTokenFirst (scaleToken lam tC) amt1 tau2 :: splitHeadTokenTail (scaleToken lam tC) (tsC.map (scaleToken lam)) amt1 remAfter :=
+               (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp v (lam * theta) gamma tau2 tickDt).trans
+                 (vrSplitHeadToken_pendingTokens (scaleVerifiedRun cg lam hlam vrPre1) amt1 tau2 remAfter (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2)
+             let vrAcc := vrAccumulateHeadToNode adp2 cfg.decayModel vrDec gamma ⟨_, _, hdec, hmC2⟩
+             let fireRes := vrFireWhileReady adp2 v (lam * theta) remAfter vrAcc fuel'
+             (fireRes.1, min fireRes.2 fuel')) =
+            (let remAfter := clampNonneg (tC.remDt - tau1)
+             let amt1 := tC.amount * (tau1 / tC.effSpan)
+             let vrSp := vrSplitHeadToken vrPre1 amt1 tau1 remAfter ⟨tC, tsC, hpre1⟩
+             let vrDec := vrDecaySingleLifNode adp1 cfg vrSp v theta gamma tau1 tickDt
+             have hdec : vrDec.run.pendingTokens =
+                 splitHeadTokenFirst tC amt1 tau1 :: splitHeadTokenTail tC tsC amt1 remAfter :=
+               (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp v theta gamma tau1 tickDt).trans
+                 (vrSplitHeadToken_pendingTokens vrPre1 amt1 tau1 remAfter tC tsC hpre1)
+             let vrAcc := vrAccumulateHeadToNode adp1 cfg.decayModel vrDec gamma ⟨_, _, hdec, hmC1⟩
+             let fireRes := vrFireWhileReady adp1 v theta remAfter vrAcc fuel'
+             (scaleVerifiedRun cg lam hlam fireRes.1, min fireRes.2 fuel')) by
+          exact htau _ _ hbis
+        intro tau1 tau2 hteq; subst hteq
+        have hamt : (scaleToken lam tC).amount * (tau2 / (scaleToken lam tC).effSpan) =
+                    lam * (tC.amount * (tau2 / tC.effSpan)) := by
+          change (lam * tC.amount) * _ = _; exact Rat.mul_assoc ..
+        dsimp only
+        rw [hamt]
+        exact hFire _ _ _ (hAcc _ _ _ _ (hDec _ _ _ (hSp _ _ _ _ _ _ _ rfl)))
+      · rw [ite_eq_right hcr, ite_eq_right (mt hcross.mp hcr)]
+        suffices hwa_body : ∀ (isS : Bool) (w1 w2 : Rat), w2 = lam * w1 →
+            (if isS = true then
+               let vrSp := vrSplitHeadToken (scaleVerifiedRun cg lam hlam vrPre1) w2 winDt2 rNext ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2⟩
+               let vrDec := vrDecaySingleLifNode adp2 cfg vrSp v (lam * theta) gamma winDt2 tickDt
+               have hdec : vrDec.run.pendingTokens =
+                   splitHeadTokenFirst (scaleToken lam tC) w2 winDt2 :: splitHeadTokenTail (scaleToken lam tC) (tsC.map (scaleToken lam)) w2 rNext :=
+                 (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp v (lam * theta) gamma winDt2 tickDt).trans
+                   (vrSplitHeadToken_pendingTokens (scaleVerifiedRun cg lam hlam vrPre1) w2 winDt2 rNext (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2)
+               let vrAcc := vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC) vrDec gamma ⟨_, _, hdec, hmC2⟩
+               let fireRes := vrFireWhileReady adp2 v (lam * theta) rNext vrAcc fuel'
+               (fireRes.1, min fireRes.2 fuel')
+             else
+               let vrDec := vrDecaySingleLifNode adp2 cfg (scaleVerifiedRun cg lam hlam vrPre1) v (lam * theta) gamma (scaleToken lam tC).remDt tickDt
+               have hdec : vrDec.run.pendingTokens = scaleToken lam tC :: tsC.map (scaleToken lam) :=
+                 (vrDecaySingleLifNode_pendingTokens adp2 cfg (scaleVerifiedRun cg lam hlam vrPre1) v (lam * theta) gamma (scaleToken lam tC).remDt tickDt).trans hpre2
+               let vrAcc := vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC) vrDec gamma ⟨scaleToken lam tC, tsC.map (scaleToken lam), hdec, hmC2⟩
+               let fireRes := vrFireWhileReady adp2 v (lam * theta) (clampNonneg ((scaleToken lam tC).remDt - (scaleToken lam tC).effSpan)) vrAcc fuel'
+               (fireRes.1, min fireRes.2 fuel')) =
+            (let r :=
+              (if isS = true then
+                 let vrSp := vrSplitHeadToken vrPre1 w1 winDt rNext ⟨tC, tsC, hpre1⟩
+                 let vrDec := vrDecaySingleLifNode adp1 cfg vrSp v theta gamma winDt tickDt
+                 have hdec : vrDec.run.pendingTokens =
+                     splitHeadTokenFirst tC w1 winDt :: splitHeadTokenTail tC tsC w1 rNext :=
+                   (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp v theta gamma winDt tickDt).trans
+                     (vrSplitHeadToken_pendingTokens vrPre1 w1 winDt rNext tC tsC hpre1)
+                 let vrAcc := vrAccumulateLifWindow adp1 cfg.decayModel tC vrDec gamma ⟨_, _, hdec, hmC1⟩
+                 let fireRes := vrFireWhileReady adp1 v theta rNext vrAcc fuel'
+                 (fireRes.1, min fireRes.2 fuel')
+               else
+                 let vrDec := vrDecaySingleLifNode adp1 cfg vrPre1 v theta gamma tC.remDt tickDt
+                 have hdec : vrDec.run.pendingTokens = tC :: tsC :=
+                   (vrDecaySingleLifNode_pendingTokens adp1 cfg vrPre1 v theta gamma tC.remDt tickDt).trans hpre1
+                 let vrAcc := vrAccumulateLifWindow adp1 cfg.decayModel tC vrDec gamma ⟨tC, tsC, hdec, hmC1⟩
+                 let fireRes := vrFireWhileReady adp1 v theta (clampNonneg (tC.remDt - tC.effSpan)) vrAcc fuel'
+                 (fireRes.1, min fireRes.2 fuel'))
+             (scaleVerifiedRun cg lam hlam r.1, r.2)) by
+          exact hwa_body nextRemOpt.isSome winAmt winAmt2 hwinAmt
+        intro isS w1 w2 hw; subst hw
+        cases isS with
+        | true =>
+          dsimp only [↓reduceIte]
+          exact hFire _ _ _ (hWin _ _ _ _ (hDec _ _ _ (hSp _ _ _ _ _ _ _ rfl)))
+        | false =>
+          dsimp only [Bool.false_eq_true, ↓reduceIte]
+          exact hFire _ _ _ (hWin _ _ _ _ (hDec _ _ _ rfl))
+    · rw [ite_eq_right hct, ite_eq_right (by rw [hcont]; exact hct)]
+      exact hFire _ _ _ (hAcc _ _ _ _ rfl)
 
 private theorem vrResolvePendingStep_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (clex : CompiledLexicon nM nC) (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig)
     (lam : Rat) (hlam : (0 : Rat) < lam) (hdim : AdapterScalePair adp1 adp2 lam)
-    (tickDt : Rat) (fuel' : Nat) (defOpt : Option (List Nat) := none)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    match vrResolvePendingStep clex adp1 cfg vr1 tickDt fuel' defOpt,
-          vrResolvePendingStep clex adp2 cfg vr2 tickDt fuel' defOpt with
-    | .inl d1, .inl d2 => d2.world = d1.world ∧ d2.run = scaleRunState lam d1.run
-    | .inr (n1, f1), .inr (n2, f2) => n2.world = n1.world ∧ n2.run = scaleRunState lam n1.run ∧ f2 = f1
-    | _, _ => False := by
-  have hp := vrPromoteCascadeReady_scale lam hlam cfg defOpt tickDt vr1 vr2 hw hr
-  let vrP1 := vrPromoteCascadeReady cg cfg defOpt tickDt vr1
-  let vrP2 := vrPromoteCascadeReady (scaleCoreGraph lam cg) cfg defOpt tickDt vr2
-  cases h1 : vrP1.run.pendingTokens with
-  | nil =>
-    have h2 : vrP2.run.pendingTokens = [] := by
-      dsimp only [vrP2]; rw [hp.2]; simp [scaleRunState, vrP1, h1]
-    rw [vrResolvePendingStep_nil clex adp1 cfg vr1 tickDt fuel' defOpt h1,
-        vrResolvePendingStep_nil clex adp2 cfg vr2 tickDt fuel' defOpt h2]
-    exact hp
+    (tickDt : Rat) (fuel' : Nat) (defOpt : Option (List Nat)) (vr : VerifiedRun cg W Locus) :
+    vrResolvePendingStep clex adp2 cfg (scaleVerifiedRun cg lam hlam vr) tickDt fuel' defOpt =
+    (vrResolvePendingStep clex adp1 cfg vr tickDt fuel' defOpt).map
+      (scaleVerifiedRun cg lam hlam) (fun p => (scaleVerifiedRun cg lam hlam p.1, p.2)) := by
+  unfold vrResolvePendingStep
+  suffices hbody : ∀ (vrP1 : VerifiedRun cg W Locus) (vrP2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
+      vrP2 = scaleVerifiedRun cg lam hlam vrP1 →
+      (match h : vrP2.run.pendingTokens with
+       | [] => Sum.inl vrP2
+       | t :: ts =>
+         if isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt vrP2.run t then Sum.inl vrP2
+         else
+           let v := t.targetNode
+           let nd := (scaleCoreGraph lam cg).nodes v
+           if hne : t.measureId ≠ nd.measure then
+             match clex.routes t.measureId nd.measure with
+             | some route => Sum.inr (vrConvertHeadAlong adp2 vrP2 route.edges (fmin t.remDt tickDt), fuel')
+             | none => Sum.inr (vrDropHeadUnhandled adp2 vrP2 t ts h (t.terminalDt (fmin t.remDt tickDt)) none, fuel')
+           else
+             have hmeq : t.measureId = ((scaleCoreGraph lam cg).nodes v).measure := Classical.byContradiction hne
+             let qEps := clampNonneg cfg.quantumEpsilon
+             match (scaleCoreGraph lam cg).nodes v with
+             | .router _ => Sum.inr (vrRouteHeadInternal adp2 vrP2 (fmin t.remDt tickDt) qEps ⟨t, ts, h⟩, fuel')
+             | .lif _ theta gamma =>
+               let vrC := vrCoalesceWithHead (scaleCoreGraph lam cg) vrP2 t ts h
+               let tC := (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).1
+               let tsC := (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).2
+               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens (scaleCoreGraph lam cg) vrP2 t ts h
+               have hmeta := coalesceHeadTokens_meta (scaleCoreGraph lam cg) t ts
+               have hmC : tC.measureId = ((scaleCoreGraph lam cg).nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2]; exact hmeq
+               match cfg.stepMode with
+               | .fixed =>
+                 let vr1 := vrAccumulateHeadToNode adp2 cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
+                 let fireRes := vrFireWhileReady adp2 v theta tC.remDt vr1 fuel'
+                 Sum.inr (fireRes.1, min fireRes.2 fuel')
+               | .exactSubstep =>
+                 Sum.inr (vrResolveLifExactStep adp2 cfg vrC v theta gamma tickDt tC tsC hC hmC fuel')
+             | .worldOut _ conceptId params topoB =>
+               let vrC := vrCoalesceWithHead (scaleCoreGraph lam cg) vrP2 t ts h
+               let tC := (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).1
+               let tsC := (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).2
+               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens (scaleCoreGraph lam cg) vrP2 t ts h
+               if tC.blockedAt v then Sum.inr (vrDropBlockedOutHead adp2 vrC tC tsC hC tickDt, fuel')
+               else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
+                 let pKey := if tC.isContinuous then some (.routerSpill v.val tC.streamKey) else none
+                 Sum.inr (vrDropHeadUnhandled adp2 vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
+               else
+                 Sum.inr (vrFeedHeadToOutCh adp2 vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')
+             : Sum (VerifiedRun (scaleCoreGraph lam cg) W Locus) (VerifiedRun (scaleCoreGraph lam cg) W Locus × Nat)) =
+      Sum.map (scaleVerifiedRun cg lam hlam) (fun p => (scaleVerifiedRun cg lam hlam p.1, p.2))
+      (match h : vrP1.run.pendingTokens with
+       | [] => Sum.inl vrP1
+       | t :: ts =>
+         if isCascadeTokenDeferred cg cfg defOpt vrP1.run t then Sum.inl vrP1
+         else
+           let v := t.targetNode
+           let nd := cg.nodes v
+           if hne : t.measureId ≠ nd.measure then
+             match clex.routes t.measureId nd.measure with
+             | some route => Sum.inr (vrConvertHeadAlong adp1 vrP1 route.edges (fmin t.remDt tickDt), fuel')
+             | none => Sum.inr (vrDropHeadUnhandled adp1 vrP1 t ts h (t.terminalDt (fmin t.remDt tickDt)) none, fuel')
+           else
+             have hmeq : t.measureId = (cg.nodes v).measure := Classical.byContradiction hne
+             let qEps := clampNonneg cfg.quantumEpsilon
+             match cg.nodes v with
+             | .router _ => Sum.inr (vrRouteHeadInternal adp1 vrP1 (fmin t.remDt tickDt) qEps ⟨t, ts, h⟩, fuel')
+             | .lif _ theta gamma =>
+               let vrC := vrCoalesceWithHead cg vrP1 t ts h
+               let tC := (coalesceHeadTokens cg t ts).1
+               let tsC := (coalesceHeadTokens cg t ts).2
+               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vrP1 t ts h
+               have hmeta := coalesceHeadTokens_meta cg t ts
+               have hmC : tC.measureId = (cg.nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2]; exact hmeq
+               match cfg.stepMode with
+               | .fixed =>
+                 let vr1 := vrAccumulateHeadToNode adp1 cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
+                 let fireRes := vrFireWhileReady adp1 v theta tC.remDt vr1 fuel'
+                 Sum.inr (fireRes.1, min fireRes.2 fuel')
+               | .exactSubstep =>
+                 Sum.inr (vrResolveLifExactStep adp1 cfg vrC v theta gamma tickDt tC tsC hC hmC fuel')
+             | .worldOut _ conceptId params topoB =>
+               let vrC := vrCoalesceWithHead cg vrP1 t ts h
+               let tC := (coalesceHeadTokens cg t ts).1
+               let tsC := (coalesceHeadTokens cg t ts).2
+               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vrP1 t ts h
+               if tC.blockedAt v then Sum.inr (vrDropBlockedOutHead adp1 vrC tC tsC hC tickDt, fuel')
+               else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
+                 let pKey := if tC.isContinuous then some (.routerSpill v.val tC.streamKey) else none
+                 Sum.inr (vrDropHeadUnhandled adp1 vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
+               else
+                 Sum.inr (vrFeedHeadToOutCh adp1 vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')) by
+    exact hbody _ _ (vrPromoteCascadeReady_scale lam hlam cfg defOpt tickDt vr)
+  intro vrP1 vrP2 hp; subst hp
+  rcases vrP1 with ⟨w, r, inv⟩; cases r
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc pt led
+  cases pt with
+  | nil => rfl
   | cons t ts =>
-    have hc2 : vrP2.run.pendingTokens = scaleToken lam t :: ts.map (scaleToken lam) := by
-      dsimp only [vrP2]; rw [hp.2]; simp [scaleRunState, vrP1, h1]
-    rw [vrResolvePendingStep_cons clex adp1 cfg vr1 tickDt fuel' defOpt t ts h1,
-        vrResolvePendingStep_cons clex adp2 cfg vr2 tickDt fuel' defOpt (scaleToken lam t) (ts.map (scaleToken lam)) hc2]
-    dsimp only
-    have hdef_eq : isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt vrP2.run (scaleToken lam t) =
-                   isCascadeTokenDeferred cg cfg defOpt vrP1.run t := by
-      dsimp only [vrP2]; rw [hp.2]
-      exact isCascadeTokenDeferred_scale lam hlam cg cfg defOpt vrP1.run t
-    rw [hdef_eq]
-    cases isCascadeTokenDeferred cg cfg defOpt vrP1.run t with
-    | true => simp only [↓reduceIte]; exact hp
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      have hmeas_eq : ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure = (cg.nodes t.targetNode).measure :=
+    let vr0 : VerifiedRun cg W Locus :=
+      ⟨w, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv⟩
+    have hdef : isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt (scaleVerifiedRun cg lam hlam vr0).run (scaleToken lam t) =
+                isCascadeTokenDeferred cg cfg defOpt vr0.run t :=
+      isCascadeTokenDeferred_scale lam hlam cg cfg defOpt vr0.run t
+    change (if isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt (scaleVerifiedRun cg lam hlam vr0).run (scaleToken lam t) = true then Sum.inl (scaleVerifiedRun cg lam hlam vr0) else _) =
+           Sum.map (scaleVerifiedRun cg lam hlam) (fun (p : VerifiedRun cg W Locus × Nat) => (scaleVerifiedRun cg lam hlam p.1, p.2))
+             (if isCascadeTokenDeferred cg cfg defOpt vr0.run t = true then Sum.inl vr0 else _)
+    by_cases hd : isCascadeTokenDeferred cg cfg defOpt vr0.run t = true
+    · rw [ite_eq_left hd, ite_eq_left (by rw [hdef]; exact hd)]; rfl
+    · rw [ite_eq_right hd, ite_eq_right (by rw [hdef]; exact hd)]
+      have hmeas : ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure = (cg.nodes t.targetNode).measure :=
         scaleCoreNode_measure lam (cg.nodes t.targetNode)
       by_cases hne : t.measureId ≠ (cg.nodes t.targetNode).measure
       · have hne2 : (scaleToken lam t).measureId ≠ ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure := by
-          rw [hmeas_eq]; exact hne
+          change t.measureId ≠ _; rw [hmeas]; exact hne
         rw [dite_eq_left hne, dite_eq_left hne2]
-        have htm : (scaleToken lam t).measureId = t.measureId := rfl
-        have htdt : (scaleToken lam t).remDt = t.remDt := rfl
-        simp only [htm, hmeas_eq, htdt]
+        rw [hmeas, show (scaleToken lam t).measureId = t.measureId from rfl]
         cases clex.routes t.measureId (cg.nodes t.targetNode).measure with
         | some route =>
-          have hconv := vrConvertHeadAlong_scale adp1 adp2 lam hlam hdim route.edges (fmin t.remDt tickDt) vrP1 vrP2 hp.1 hp.2
-          exact ⟨hconv.1, hconv.2, rfl⟩
+          simp only [Sum.map_inr, scaleToken, vrConvertHeadAlong_scale adp1 adp2 lam hlam hdim]
         | none =>
-          have hdrop := vrDropHeadUnhandled_scale adp1 adp2 lam hlam hdim vrP1 vrP2 hp.1 hp.2 t ts h1 hc2 (t.terminalDt (fmin t.remDt tickDt)) none
-          exact ⟨hdrop.1, hdrop.2, rfl⟩
-      · have heq : t.measureId = (cg.nodes t.targetNode).measure := Classical.byContradiction hne
-        have hne2 : ¬ ((scaleToken lam t).measureId ≠ ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure) := by
-          rw [hmeas_eq]; exact hne
+          simp only [Sum.map_inr]
+          exact congrArg (fun x => Sum.inr (x, fuel')) (vrDropHeadUnhandled_scale adp1 adp2 lam hlam hdim vr0 t ts rfl rfl (t.terminalDt (fmin t.remDt tickDt)) none)
+      · have hne2 : ¬ ((scaleToken lam t).measureId ≠ ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure) := by
+          change ¬ (t.measureId ≠ _); rw [hmeas]; exact hne
         rw [dite_eq_right hne, dite_eq_right hne2]
-        have hnd_cases : (∃ m, cg.nodes t.targetNode = .router m) ∨
-            (∃ m conceptId params topoB, cg.nodes t.targetNode = .worldOut m conceptId params topoB) ∨
-            (∃ m theta gamma, cg.nodes t.targetNode = .lif m theta gamma) := by
-          cases cg.nodes t.targetNode with
-          | router m => exact Or.inl ⟨m, rfl⟩
-          | worldOut m c ps tb => exact Or.inr (Or.inl ⟨m, c, ps, tb, rfl⟩)
-          | lif m th gm => exact Or.inr (Or.inr ⟨m, th, gm, rfl⟩)
-        rcases hnd_cases with ⟨m, hnd⟩ | ⟨m, conceptId, params, topoB, hnd⟩ | ⟨m, theta, gamma, hnd⟩
-        · have hnd2 : (scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode = .router m := by
-            change scaleCoreNode lam (cg.nodes t.targetNode) = _; rw [hnd]; rfl
-          simp only [hnd, hnd2]
-          have htdt : (scaleToken lam t).remDt = t.remDt := rfl
-          rw [htdt]
-          have hrt := vrRouteHeadInternal_scale adp1 adp2 lam hlam hdim vrP1 vrP2 hp.1 hp.2 (fmin t.remDt tickDt) (clampNonneg cfg.quantumEpsilon) ⟨t, ts, h1⟩ ⟨_, _, hc2⟩
-          exact ⟨hrt.1, hrt.2, trivial⟩
-        · have hnd2 : (scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode = .worldOut m conceptId params (topoB.scale lam) := by
-            change scaleCoreNode lam (cg.nodes t.targetNode) = _; rw [hnd]; rfl
-          simp only [hnd, hnd2]
-          have hco := vrCoalesceWithHead_scale lam hlam vrP1 vrP2 hp.1 hp.2 t ts h1 hc2
-          let vrC1 := vrCoalesceWithHead cg vrP1 t ts h1
-          let vrC2 := vrCoalesceWithHead (scaleCoreGraph lam cg) vrP2 (scaleToken lam t) (ts.map (scaleToken lam)) hc2
-          have htC_eq : (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1 =
-                        scaleToken lam (coalesceHeadTokens cg t ts).1 := by
-            have hrun := congrArg RunState.pendingTokens hco.2
-            simp only [vrCoalesceWithHead, scaleRunState, List.map_cons, List.cons.injEq] at hrun; exact hrun.1
-          have htsC_eq : (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).2 =
-                         (coalesceHeadTokens cg t ts).2.map (scaleToken lam) := by
-            have hrun := congrArg RunState.pendingTokens hco.2
-            simp only [vrCoalesceWithHead, scaleRunState, List.map_cons, List.cons.injEq] at hrun; exact hrun.2
-          let tC1 := (coalesceHeadTokens cg t ts).1
-          let tsC1 := (coalesceHeadTokens cg t ts).2
-          have hzr_eq : (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.blockedAt (scaleToken lam t).targetNode =
-                        tC1.blockedAt t.targetNode := by
-            rw [htC_eq]; rfl
-          rw [hzr_eq]
-          cases tC1.blockedAt t.targetNode with
-          | true =>
-            simp only [↓reduceIte, vrDropBlockedOutHead]
-            have hdrop := vrDropHeadUnhandled_scale adp1 adp2 lam hlam hdim vrC1 vrC2 hco.1 hco.2 tC1 tsC1 rfl (by rw [hco.2]; rfl) (tC1.terminalDt (clampNonneg (fmin tC1.remDt tickDt))) (if tC1.isContinuous then some (.restSpill tC1.targetNode.val tC1.streamKey) else none)
-            have hdrop' := vrDropHeadUnhandled_congr adp2 vrC2 htC_eq htsC_eq (vrCoalesceWithHead_pendingTokens ..) (by rw [hco.2]; rfl)
-              ((coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.terminalDt (clampNonneg (fmin (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.remDt tickDt)))
-              (tC1.terminalDt (clampNonneg (fmin tC1.remDt tickDt))) (by rw [htC_eq]; rfl)
-              (if (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.isContinuous then some (.restSpill (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.targetNode.val (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.streamKey) else none)
-              (if tC1.isContinuous then some (.restSpill tC1.targetNode.val tC1.streamKey) else none)
-              (by rw [htC_eq]; rfl)
-            rw [hdrop']; exact ⟨hdrop.1, hdrop.2, trivial⟩
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte]
-            have hqcond_eq :
-                (decide ((coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.zeroHops ≥ nCV) &&
-                 decide (clampNonneg cfg.quantumEpsilon > 0) &&
-                 decide ((coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.amount <
-                   clampNonneg cfg.quantumEpsilon * (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.refScale)) =
-                (decide (tC1.zeroHops ≥ nCV) && decide (clampNonneg cfg.quantumEpsilon > 0) &&
-                 decide (tC1.amount < clampNonneg cfg.quantumEpsilon * tC1.refScale)) := by
-              rw [htC_eq]
-              congr 1
-              apply decide_eq_decide.mpr
-              change lam * tC1.amount < clampNonneg cfg.quantumEpsilon * (lam * tC1.refScale) ↔
-                     tC1.amount < clampNonneg cfg.quantumEpsilon * tC1.refScale
-              have hc : clampNonneg cfg.quantumEpsilon * (lam * tC1.refScale) =
-                        lam * (clampNonneg cfg.quantumEpsilon * tC1.refScale) := by
-                rw [← Rat.mul_assoc, Rat.mul_comm _ lam, Rat.mul_assoc]
-              rw [hc, rat_mul_lt_mul_iff_left hlam]
-            rw [hqcond_eq]
-            cases (decide (tC1.zeroHops ≥ nCV) && decide (clampNonneg cfg.quantumEpsilon > 0) &&
-                   decide (tC1.amount < clampNonneg cfg.quantumEpsilon * tC1.refScale)) with
-            | true =>
-              simp only [↓reduceIte]
-              have hdrop := vrDropHeadUnhandled_scale adp1 adp2 lam hlam hdim vrC1 vrC2 hco.1 hco.2 tC1 tsC1 rfl (by rw [hco.2]; rfl) (tC1.terminalDt (fmin tC1.remDt tickDt))
-                (if tC1.isContinuous then some (.routerSpill t.targetNode.val tC1.streamKey) else none)
-              have hdrop' := vrDropHeadUnhandled_congr adp2 vrC2 htC_eq htsC_eq (vrCoalesceWithHead_pendingTokens ..) (by rw [hco.2]; rfl)
-                ((coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.terminalDt (fmin (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.remDt tickDt))
-                (tC1.terminalDt (fmin tC1.remDt tickDt)) (by rw [htC_eq]; rfl)
-                (if (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.isContinuous
-                 then some (.routerSpill (scaleToken lam t).targetNode.val (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.streamKey) else none)
-                (if tC1.isContinuous then some (.routerSpill t.targetNode.val tC1.streamKey) else none)
-                (by rw [htC_eq]; rfl)
-              rw [hdrop']; exact ⟨hdrop.1, hdrop.2, trivial⟩
-            | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte]
-              have hfeed := vrFeedHeadToOutCh_scale adp1 adp2 lam hlam hdim vrC1 vrC2 hco.1 hco.2
-                ⟨tC1, tsC1, vrCoalesceWithHead_pendingTokens ..⟩ ⟨_, _, vrCoalesceWithHead_pendingTokens ..⟩ conceptId params topoB tickDt
-              exact ⟨hfeed.1, hfeed.2, trivial⟩
-        · have hnd2 : (scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode = .lif m (lam * theta) gamma := by
-            change scaleCoreNode lam (cg.nodes t.targetNode) = _; rw [hnd]; rfl
-          simp only [hnd, hnd2]
-          have hco := vrCoalesceWithHead_scale lam hlam vrP1 vrP2 hp.1 hp.2 t ts h1 hc2
-          let vrC1 := vrCoalesceWithHead cg vrP1 t ts h1
-          let vrC2 := vrCoalesceWithHead (scaleCoreGraph lam cg) vrP2 (scaleToken lam t) (ts.map (scaleToken lam)) hc2
-          have htC_eq : (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1 =
-                        scaleToken lam (coalesceHeadTokens cg t ts).1 := by
-            have hrun := congrArg RunState.pendingTokens hco.2
-            simp only [vrCoalesceWithHead, scaleRunState, List.map_cons, List.cons.injEq] at hrun; exact hrun.1
-          have htsC_eq : (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).2 =
-                         (coalesceHeadTokens cg t ts).2.map (scaleToken lam) := by
-            have hrun := congrArg RunState.pendingTokens hco.2
-            simp only [vrCoalesceWithHead, scaleRunState, List.map_cons, List.cons.injEq] at hrun; exact hrun.2
-          let tC1 := (coalesceHeadTokens cg t ts).1
-          let tsC1 := (coalesceHeadTokens cg t ts).2
-          have hrem_eq : (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1.remDt = tC1.remDt := by
-            rw [htC_eq]; rfl
+        suffices hnode : ∀ (nd : CoreNode nM nC)
+            (hndEq : cg.nodes t.targetNode = nd)
+            (hmeq1 : t.measureId = nd.measure)
+            (hmeq2 : (scaleToken lam t).measureId = (scaleCoreNode lam nd).measure),
+            (let qEps := clampNonneg cfg.quantumEpsilon
+             match scaleCoreNode lam nd with
+             | .router _ => Sum.inr (vrRouteHeadInternal adp2 (scaleVerifiedRun cg lam hlam vr0) (fmin (scaleToken lam t).remDt tickDt) qEps ⟨scaleToken lam t, ts.map (scaleToken lam), rfl⟩, fuel')
+             | .lif _ theta gamma =>
+               let vrC := vrCoalesceWithHead (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
+               let tC := (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1
+               let tsC := (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).2
+               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
+               have hmeta := coalesceHeadTokens_meta (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))
+               have hmC : tC.measureId = ((scaleCoreGraph lam cg).nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2]; change (scaleToken lam t).measureId = (scaleCoreNode lam (cg.nodes t.targetNode)).measure; rw [hndEq]; exact hmeq2
+               match cfg.stepMode with
+               | .fixed =>
+                 let vr1 := vrAccumulateHeadToNode adp2 cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
+                 let fireRes := vrFireWhileReady adp2 (scaleToken lam t).targetNode theta tC.remDt vr1 fuel'
+                 Sum.inr (fireRes.1, min fireRes.2 fuel')
+               | .exactSubstep =>
+                 Sum.inr (vrResolveLifExactStep adp2 cfg vrC (scaleToken lam t).targetNode theta gamma tickDt tC tsC hC hmC fuel')
+             | .worldOut _ conceptId params topoB =>
+               let vrC := vrCoalesceWithHead (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
+               let tC := (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1
+               let tsC := (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).2
+               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
+               if tC.blockedAt (scaleToken lam t).targetNode then Sum.inr (vrDropBlockedOutHead adp2 vrC tC tsC hC tickDt, fuel')
+               else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
+                 let pKey := if tC.isContinuous then some (.routerSpill (scaleToken lam t).targetNode.val tC.streamKey) else none
+                 Sum.inr (vrDropHeadUnhandled adp2 vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
+               else
+                 Sum.inr (vrFeedHeadToOutCh adp2 vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')
+             : Sum (VerifiedRun (scaleCoreGraph lam cg) W Locus) (VerifiedRun (scaleCoreGraph lam cg) W Locus × Nat)) =
+            Sum.map (scaleVerifiedRun cg lam hlam) (fun (p : VerifiedRun cg W Locus × Nat) => (scaleVerifiedRun cg lam hlam p.1, p.2))
+            (let qEps := clampNonneg cfg.quantumEpsilon
+             match nd with
+             | .router _ => Sum.inr (vrRouteHeadInternal adp1 vr0 (fmin t.remDt tickDt) qEps ⟨t, ts, rfl⟩, fuel')
+             | .lif _ theta gamma =>
+               let vrC := vrCoalesceWithHead cg vr0 t ts rfl
+               let tC := (coalesceHeadTokens cg t ts).1
+               let tsC := (coalesceHeadTokens cg t ts).2
+               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vr0 t ts rfl
+               have hmeta := coalesceHeadTokens_meta cg t ts
+               have hmC : tC.measureId = (cg.nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2, hndEq]; exact hmeq1
+               match cfg.stepMode with
+               | .fixed =>
+                 let vr1 := vrAccumulateHeadToNode adp1 cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
+                 let fireRes := vrFireWhileReady adp1 t.targetNode theta tC.remDt vr1 fuel'
+                 Sum.inr (fireRes.1, min fireRes.2 fuel')
+               | .exactSubstep =>
+                 Sum.inr (vrResolveLifExactStep adp1 cfg vrC t.targetNode theta gamma tickDt tC tsC hC hmC fuel')
+             | .worldOut _ conceptId params topoB =>
+               let vrC := vrCoalesceWithHead cg vr0 t ts rfl
+               let tC := (coalesceHeadTokens cg t ts).1
+               let tsC := (coalesceHeadTokens cg t ts).2
+               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vr0 t ts rfl
+               if tC.blockedAt t.targetNode then Sum.inr (vrDropBlockedOutHead adp1 vrC tC tsC hC tickDt, fuel')
+               else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
+                 let pKey := if tC.isContinuous then some (.routerSpill t.targetNode.val tC.streamKey) else none
+                 Sum.inr (vrDropHeadUnhandled adp1 vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
+               else
+                 Sum.inr (vrFeedHeadToOutCh adp1 vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')) by
+          exact hnode (cg.nodes t.targetNode) rfl (Classical.byContradiction hne) (Classical.byContradiction hne2)
+        intro nd hndEq hmeq1 hmeq2
+        cases nd with
+        | router m0 =>
+          simp only [scaleCoreNode, Sum.map_inr]
+          exact congrArg (fun x => Sum.inr (x, fuel')) (vrRouteHeadInternal_scale adp1 adp2 lam hlam hdim vr0 (fmin t.remDt tickDt) (clampNonneg cfg.quantumEpsilon) ⟨t, ts, rfl⟩ ⟨scaleToken lam t, ts.map (scaleToken lam), rfl⟩)
+        | lif m0 theta gamma =>
+          simp only [scaleCoreNode]
+          have hco := vrCoalesceWithHead_scale lam hlam vr0 t ts rfl rfl
+          have hct := coalesceHeadTokens_scale (cg := cg) lam hlam t ts
+          suffices hlif : ∀ (vrC1 : VerifiedRun cg W Locus) (vrC2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
+              (t1 : Token nM nCV Locus) (ts1 : List (Token nM nCV Locus))
+              (t2 : Token nM nCV Locus) (ts2 : List (Token nM nCV Locus))
+              (hC1 : vrC1.run.pendingTokens = t1 :: ts1) (hC2 : vrC2.run.pendingTokens = t2 :: ts2)
+              (hmC1 : t1.measureId = (cg.nodes t1.targetNode).measure)
+              (hmC2 : t2.measureId = ((scaleCoreGraph lam cg).nodes t2.targetNode).measure),
+              vrC2 = scaleVerifiedRun cg lam hlam vrC1 → t2 = scaleToken lam t1 → ts2 = ts1.map (scaleToken lam) →
+              (match cfg.stepMode with
+               | .fixed =>
+                 let vr1 := vrAccumulateHeadToNode adp2 cfg.decayModel vrC2 gamma ⟨t2, ts2, hC2, hmC2⟩
+                 let fireRes := vrFireWhileReady adp2 t.targetNode (lam * theta) t2.remDt vr1 fuel'
+                 Sum.inr (fireRes.1, min fireRes.2 fuel')
+               | .exactSubstep =>
+                 Sum.inr (vrResolveLifExactStep adp2 cfg vrC2 t.targetNode (lam * theta) gamma tickDt t2 ts2 hC2 hmC2 fuel')) =
+              Sum.map (scaleVerifiedRun cg lam hlam) (fun p => (scaleVerifiedRun cg lam hlam p.1, p.2))
+              (match cfg.stepMode with
+               | .fixed =>
+                 let vr1 := vrAccumulateHeadToNode adp1 cfg.decayModel vrC1 gamma ⟨t1, ts1, hC1, hmC1⟩
+                 let fireRes := vrFireWhileReady adp1 t.targetNode theta t1.remDt vr1 fuel'
+                 Sum.inr (fireRes.1, min fireRes.2 fuel')
+               | .exactSubstep =>
+                 Sum.inr (vrResolveLifExactStep adp1 cfg vrC1 t.targetNode theta gamma tickDt t1 ts1 hC1 hmC1 fuel')) by
+            exact hlif _ _ _ _ _ _ _ _ _ _ hco (congrArg Prod.fst hct) (congrArg Prod.snd hct)
+          intro vrC1 vrC2 t1 ts1 t2 ts2 hC1 hC2 hmC1 hmC2 hCeq ht2 hts2
+          subst hCeq ht2 hts2
           cases cfg.stepMode with
           | fixed =>
-            dsimp only
-            rw [hrem_eq]
-            have hacc := vrAccumulateHeadToNode_scale adp1 adp2 cfg.decayModel lam hlam hdim vrC1 vrC2 hco.1 hco.2 gamma
-              ⟨tC1, tsC1, vrCoalesceWithHead_pendingTokens .., by have hm := coalesceHeadTokens_meta cg t ts; rw [hm.1, hm.2]; exact heq⟩
-              ⟨_, _, vrCoalesceWithHead_pendingTokens .., by have hm := coalesceHeadTokens_meta (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam)); rw [hm.1, hm.2, hmeas_eq]; exact heq⟩
-            have hfw := vrFireWhileReady_scale adp1 adp2 lam hlam hdim t.targetNode theta tC1.remDt fuel' _ _ hacc.1 hacc.2
-            exact ⟨hfw.1, hfw.2.1, congrArg (min · fuel') hfw.2.2⟩
+            simp only [Sum.map_inr, scaleToken, vrAccumulateHeadToNode_scale adp1 adp2 cfg.decayModel lam hlam hdim vrC1 gamma ⟨t1, ts1, hC1, hmC1⟩ ⟨scaleToken lam t1, ts1.map (scaleToken lam), hC2, hmC2⟩,
+                       vrFireWhileReady_scale adp1 adp2 lam hlam hdim]
           | exactSubstep =>
-            exact vrResolveLifExactStep_scale adp1 adp2 cfg lam hlam hdim vrC1 vrC2 hco.1 hco.2
-              t.targetNode theta gamma tickDt tC1 tsC1 _ _ htC_eq htsC_eq
-              (vrCoalesceWithHead_pendingTokens ..) (vrCoalesceWithHead_pendingTokens ..)
-              (by have hm := coalesceHeadTokens_meta cg t ts; rw [hm.1, hm.2]; exact heq)
-              (by have hm := coalesceHeadTokens_meta (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam)); rw [hm.1, hm.2, hmeas_eq]; exact heq)
-              fuel'
+            simp only [Sum.map_inr]
+            exact congrArg Sum.inr (vrResolveLifExactStep_scale adp1 adp2 cfg lam hlam hdim vrC1 t.targetNode theta gamma tickDt t1 ts1 hC1 hC2 hmC1 hmC2 fuel')
+        | worldOut m0 conceptId params topoB =>
+          simp only [scaleCoreNode]
+          have hco := vrCoalesceWithHead_scale lam hlam vr0 t ts rfl rfl
+          have hct := coalesceHeadTokens_scale (cg := cg) lam hlam t ts
+          suffices hout : ∀ (vrC1 : VerifiedRun cg W Locus) (vrC2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
+              (t1 : Token nM nCV Locus) (ts1 : List (Token nM nCV Locus))
+              (t2 : Token nM nCV Locus) (ts2 : List (Token nM nCV Locus))
+              (hC1 : vrC1.run.pendingTokens = t1 :: ts1) (hC2 : vrC2.run.pendingTokens = t2 :: ts2),
+              vrC2 = scaleVerifiedRun cg lam hlam vrC1 → t2 = scaleToken lam t1 → ts2 = ts1.map (scaleToken lam) →
+              (if t2.blockedAt t.targetNode then Sum.inr (vrDropBlockedOutHead adp2 vrC2 t2 ts2 hC2 tickDt, fuel')
+               else if decide (t2.zeroHops ≥ nCV) && decide (clampNonneg cfg.quantumEpsilon > 0) && decide (t2.amount < clampNonneg cfg.quantumEpsilon * t2.refScale) then
+                 let pKey := if t2.isContinuous then some (.routerSpill t.targetNode.val t2.streamKey) else none
+                 Sum.inr (vrDropHeadUnhandled adp2 vrC2 t2 ts2 hC2 (t2.terminalDt (fmin t2.remDt tickDt)) pKey, fuel')
+               else
+                 Sum.inr (vrFeedHeadToOutCh adp2 vrC2 ⟨t2, ts2, hC2⟩ conceptId params (topoB.scale lam) tickDt, fuel')) =
+              Sum.map (scaleVerifiedRun cg lam hlam) (fun p => (scaleVerifiedRun cg lam hlam p.1, p.2))
+              (if t1.blockedAt t.targetNode then Sum.inr (vrDropBlockedOutHead adp1 vrC1 t1 ts1 hC1 tickDt, fuel')
+               else if decide (t1.zeroHops ≥ nCV) && decide (clampNonneg cfg.quantumEpsilon > 0) && decide (t1.amount < clampNonneg cfg.quantumEpsilon * t1.refScale) then
+                 let pKey := if t1.isContinuous then some (.routerSpill t.targetNode.val t1.streamKey) else none
+                 Sum.inr (vrDropHeadUnhandled adp1 vrC1 t1 ts1 hC1 (t1.terminalDt (fmin t1.remDt tickDt)) pKey, fuel')
+               else
+                 Sum.inr (vrFeedHeadToOutCh adp1 vrC1 ⟨t1, ts1, hC1⟩ conceptId params topoB tickDt, fuel')) by
+            exact hout _ _ _ _ _ _ _ _ hco (congrArg Prod.fst hct) (congrArg Prod.snd hct)
+          intro vrC1 vrC2 t1 ts1 t2 ts2 hC1 hC2 hCeq ht2 hts2
+          subst hCeq ht2 hts2
+          have hblk : (scaleToken lam t1).blockedAt t.targetNode = t1.blockedAt t.targetNode := rfl
+          by_cases hbl : t1.blockedAt t.targetNode = true
+          · rw [ite_eq_left hbl, ite_eq_left (by rw [hblk]; exact hbl)]
+            unfold vrDropBlockedOutHead
+            simp only [Sum.map_inr]
+            exact congrArg (fun x => Sum.inr (x, fuel')) (vrDropHeadUnhandled_scale adp1 adp2 lam hlam hdim vrC1 t1 ts1 hC1 hC2 (t1.terminalDt (clampNonneg (fmin t1.remDt tickDt))) (if t1.isContinuous then some (.restSpill t1.targetNode.val t1.streamKey) else none))
+          · rw [ite_eq_right hbl, ite_eq_right (by rw [hblk]; exact hbl)]
+            have htiny :
+                (decide ((scaleToken lam t1).zeroHops ≥ nCV) && decide (clampNonneg cfg.quantumEpsilon > 0) &&
+                 decide ((scaleToken lam t1).amount < clampNonneg cfg.quantumEpsilon * (scaleToken lam t1).refScale)) =
+                (decide (t1.zeroHops ≥ nCV) && decide (clampNonneg cfg.quantumEpsilon > 0) &&
+                 decide (t1.amount < clampNonneg cfg.quantumEpsilon * t1.refScale)) := by
+              apply Bool.eq_iff_iff.mpr
+              simp only [Bool.and_eq_true, decide_eq_true_eq]
+              simp only [scaleToken, rat_mul_comm_left, rat_mul_lt_mul_iff_left hlam]
+            by_cases htn : (decide (t1.zeroHops ≥ nCV) && decide (clampNonneg cfg.quantumEpsilon > 0) &&
+                            decide (t1.amount < clampNonneg cfg.quantumEpsilon * t1.refScale)) = true
+            · rw [ite_eq_left htn, ite_eq_left (by rw [htiny]; exact htn)]
+              simp only [Sum.map_inr]
+              exact congrArg (fun x => Sum.inr (x, fuel')) (vrDropHeadUnhandled_scale adp1 adp2 lam hlam hdim vrC1 t1 ts1 hC1 hC2 (t1.terminalDt (fmin t1.remDt tickDt)) (if t1.isContinuous then some (.routerSpill t.targetNode.val t1.streamKey) else none))
+            · rw [ite_eq_right htn, ite_eq_right (by rw [htiny]; exact htn)]
+              simp only [Sum.map_inr]
+              rw [vrFeedHeadToOutCh_scale adp1 adp2 lam hlam hdim vrC1 ⟨t1, ts1, hC1⟩ ⟨scaleToken lam t1, ts1.map (scaleToken lam), hC2⟩ conceptId params topoB tickDt]
 
 private theorem vrResolveCascadeStep_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (clex : CompiledLexicon nM nC) (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig)
     (lam : Rat) (hlam : (0 : Rat) < lam) (hdim : AdapterScalePair adp1 adp2 lam)
-    (tickDt : Rat) (fuel' : Nat) (defOpt : Option (List Nat) := none)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    match vrResolveCascadeStep clex adp1 cfg vr1 tickDt fuel' defOpt,
-          vrResolveCascadeStep clex adp2 cfg vr2 tickDt fuel' defOpt with
-    | .inl d1, .inl d2 => d2.world = d1.world ∧ d2.run = scaleRunState lam d1.run
-    | .inr (n1, f1), .inr (n2, f2) => n2.world = n1.world ∧ n2.run = scaleRunState lam n1.run ∧ f2 = f1
-    | _, _ => False := by
+    (tickDt : Rat) (fuel' : Nat) (defOpt : Option (List Nat)) (vr : VerifiedRun cg W Locus) :
+    vrResolveCascadeStep clex adp2 cfg (scaleVerifiedRun cg lam hlam vr) tickDt fuel' defOpt =
+    (vrResolveCascadeStep clex adp1 cfg vr tickDt fuel' defOpt).map
+      (scaleVerifiedRun cg lam hlam) (fun p => (scaleVerifiedRun cg lam hlam p.1, p.2)) := by
   unfold vrResolveCascadeStep
-  have hfind : firstReadyLif (scaleCoreGraph lam cg) vr2.run = firstReadyLif cg vr1.run := by
-    unfold firstReadyLif
-    congr 1; funext v; rw [hr]; dsimp only [scaleCoreGraph, scaleRunState]
+  have hfind : firstReadyLif (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr).run = firstReadyLif cg vr.run := by
+    unfold firstReadyLif; congr 1; funext v; dsimp only [scaleVerifiedRun, scaleCoreGraph, scaleRunState]
     cases cg.nodes v with
-    | router _ => rfl | worldOut _ _ _ _ => rfl
+    | router _ | worldOut _ _ _ _ => rfl
     | lif _ th _ =>
       simp only [scaleCoreNode]
       exact decide_eq_decide.mpr ⟨fun hh => ⟨(rat_mul_gt_zero_iff hlam).mp hh.1, (rat_mul_ge_mul_iff_left hlam).mp hh.2⟩,
                                   fun hh => ⟨(rat_mul_gt_zero_iff hlam).mpr hh.1, (rat_mul_ge_mul_iff_left hlam).mpr hh.2⟩⟩
   rw [hfind]
-  cases firstReadyLif cg vr1.run with
-  | none => exact vrResolvePendingStep_scale clex adp1 adp2 cfg lam hlam hdim tickDt fuel' defOpt vr1 vr2 hw hr
+  cases firstReadyLif cg vr.run with
+  | none => exact vrResolvePendingStep_scale clex adp1 adp2 cfg lam hlam hdim tickDt fuel' defOpt vr
   | some v =>
-    dsimp only
-    have hnd_eq : (scaleCoreGraph lam cg).nodes v = scaleCoreNode lam (cg.nodes v) := rfl
-    rw [hnd_eq]
-    cases cg.nodes v with
-    | router _ => simp only [scaleCoreNode]; exact ⟨hw, hr⟩
-    | worldOut _ _ _ _ => simp only [scaleCoreNode]; exact ⟨hw, hr⟩
-    | lif _ th gm =>
-      simp only [scaleCoreNode]
-      have hcond : (lam * th > 0 ∧ vr2.run.nodeAcc v ≥ lam * th) ↔ (th > 0 ∧ vr1.run.nodeAcc v ≥ th) := by
-        rw [hr]; dsimp only [scaleRunState]
+    have hnd_sc : (scaleCoreGraph lam cg).nodes v = scaleCoreNode lam (cg.nodes v) := rfl
+    cases hnd : cg.nodes v with
+    | router _ | worldOut _ _ _ _ => simp only [hnd_sc, hnd, scaleCoreNode, Sum.map_inl]
+    | lif m0 th gm =>
+      simp only [hnd_sc, hnd, scaleCoreNode]
+      have hcond : (lam * th > 0 ∧ (scaleVerifiedRun cg lam hlam vr).run.nodeAcc v ≥ lam * th) ↔
+                   (th > 0 ∧ vr.run.nodeAcc v ≥ th) := by
+        change (lam * th > 0 ∧ lam * vr.run.nodeAcc v ≥ lam * th) ↔ _
         rw [rat_mul_gt_zero_iff hlam, rat_mul_ge_mul_iff_left hlam]
-      by_cases hc : th > 0 ∧ vr1.run.nodeAcc v ≥ th
-      · have hc2 : lam * th > 0 ∧ vr2.run.nodeAcc v ≥ lam * th := hcond.mpr hc
-        rw [dite_eq_left hc, dite_eq_left hc2]
-        have hloc : vr2.run.nodeLocus v = vr1.run.nodeLocus v := by rw [hr]; rfl
-        have hinit : vr2.run.initLocus = vr1.run.initLocus := by rw [hr]; rfl
-        have hf := vrFireFromNode_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr v th tickDt
-          ((vr1.run.nodeLocus v).getD vr1.run.initLocus) (coreOutEdges cg v)
-          ⟨Rat.le_of_lt hc.1, hc.2⟩ ⟨Rat.le_of_lt hc2.1, hc2.2⟩
-        have hfeq : vrFireFromNode adp2 vr2 v (lam * th) tickDt ((vr2.run.nodeLocus v).getD vr2.run.initLocus)
-            (coreOutEdges (scaleCoreGraph lam cg) v) ⟨Rat.le_of_lt hc2.1, hc2.2⟩ =
-            vrFireFromNode adp2 vr2 v (lam * th) tickDt ((vr1.run.nodeLocus v).getD vr1.run.initLocus)
-            ((coreOutEdges cg v).map (scaleCoreEdge lam)) ⟨Rat.le_of_lt hc2.1, hc2.2⟩ := by
-          rw [hloc, hinit, coreOutEdges_scale]
-        rw [hfeq]; exact ⟨hf.1, hf.2, rfl⟩
-      · have hc2 : ¬ (lam * th > 0 ∧ vr2.run.nodeAcc v ≥ lam * th) := fun hh => hc (hcond.mp hh)
-        rw [dite_eq_right hc, dite_eq_right hc2]; exact ⟨hw, hr⟩
+      by_cases hc : th > 0 ∧ vr.run.nodeAcc v ≥ th
+      · rw [dite_eq_left hc, dite_eq_left (hcond.mpr hc)]
+        simp only [Sum.map_inr, coreOutEdges_scale]
+        have hloc : ((scaleVerifiedRun cg lam hlam vr).run.nodeLocus v).getD (scaleVerifiedRun cg lam hlam vr).run.initLocus =
+                    (vr.run.nodeLocus v).getD vr.run.initLocus := rfl
+        rw [hloc, vrFireFromNode_scale adp1 adp2 lam hlam hdim vr v th tickDt _ _ ⟨Rat.le_of_lt hc.1, hc.2⟩]
+      · rw [dite_eq_right hc, dite_eq_right (mt hcond.mp hc)]; rfl
 
 private theorem vrResolveCascade_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (clex : CompiledLexicon nM nC) (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig)
     (lam : Rat) (hlam : (0 : Rat) < lam) (hdim : AdapterScalePair adp1 adp2 lam) (tickDt : Rat)
-    (defOpt : Option (List Nat) := none) :
-    ∀ (fuel : Nat) (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
-      vr2.world = vr1.world → vr2.run = scaleRunState lam vr1.run →
-      let r1 := vrResolveCascade clex adp1 cfg vr1 tickDt fuel defOpt
-      let r2 := vrResolveCascade clex adp2 cfg vr2 tickDt fuel defOpt
-      r2.1.world = r1.1.world ∧ r2.1.run = scaleRunState lam r1.1.run ∧ r2.2 = r1.2 := by
-  intro fuel
-  induction fuel using Nat.strongRecOn with
+    (defOpt : Option (List Nat)) (fuel : Nat) (vr : VerifiedRun cg W Locus) :
+    vrResolveCascade clex adp2 cfg (scaleVerifiedRun cg lam hlam vr) tickDt fuel defOpt =
+    let r := vrResolveCascade clex adp1 cfg vr tickDt fuel defOpt
+    (scaleVerifiedRun cg lam hlam r.1, r.2) := by
+  induction fuel using Nat.strongRecOn generalizing vr with
   | ind fuel ih =>
-    intro vr1 vr2 hw hr
     cases fuel with
-    | zero => unfold vrResolveCascade; exact ⟨hw, hr, rfl⟩
+    | zero => unfold vrResolveCascade; rfl
     | succ fuel' =>
-      dsimp only
       conv => lhs; unfold vrResolveCascade
       conv => rhs; unfold vrResolveCascade
-      have hs := vrResolveCascadeStep_scale clex adp1 adp2 cfg lam hlam hdim tickDt fuel' defOpt vr1 vr2 hw hr
-      cases h1 : vrResolveCascadeStep clex adp1 cfg vr1 tickDt fuel' defOpt with
-      | inl d1 =>
-        rw [h1] at hs
-        cases h2 : vrResolveCascadeStep clex adp2 cfg vr2 tickDt fuel' defOpt with
-        | inl d2 => rw [h2] at hs; exact ⟨hs.1, hs.2, rfl⟩
-        | inr _ => rw [h2] at hs; exact False.elim hs
-      | inr p1 =>
-        rw [h1] at hs
-        cases h2 : vrResolveCascadeStep clex adp2 cfg vr2 tickDt fuel' defOpt with
-        | inl _ => rw [h2] at hs; exact False.elim hs
-        | inr p2 =>
-          rw [h2] at hs
-          rcases p1 with ⟨n1, f1⟩; rcases p2 with ⟨n2, f2⟩
-          dsimp only at hs ⊢
-          rw [hs.2.2]
-          exact ih (min f1 fuel') (Nat.lt_succ_of_le (Nat.min_le_right _ _)) n1 n2 hs.1 hs.2.1
+      rw [vrResolveCascadeStep_scale clex adp1 adp2 cfg lam hlam hdim tickDt fuel' defOpt vr]
+      cases vrResolveCascadeStep clex adp1 cfg vr tickDt fuel' defOpt with
+      | inl d => rfl
+      | inr p => exact ih (min p.2 fuel') (Nat.lt_succ_of_le (Nat.min_le_right _ _)) p.1
 
 private theorem vrEnsureInEntriesOpened_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrEnsureInEntriesOpened adp2 vr2).world = (vrEnsureInEntriesOpened adp1 vr1).world ∧
-    (vrEnsureInEntriesOpened adp2 vr2).run = scaleRunState lam (vrEnsureInEntriesOpened adp1 vr1).run := by
-  have hop_eq : vr2.run.inEntriesOpened = vr1.run.inEntriesOpened := by rw [hr]; rfl
-  have htrue : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus),
-      vr0.run.inEntriesOpened = true → vrEnsureInEntriesOpened adp0 vr0 = vr0 := by
-    intro cg0 adp0 vr0 ht; unfold vrEnsureInEntriesOpened; simp [ht]
-  have hfalse : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus),
-      vr0.run.inEntriesOpened = false →
-      let res := cg0.inEntries.foldl (openAutoInStep adp0 vr0.run.contextId vr0.run.runId vr0.run.sourceTag vr0.run.initLocus) (vr0.world, [], vr0.run.nextChannelId)
-      (vrEnsureInEntriesOpened adp0 vr0).world = res.1 ∧
-      (vrEnsureInEntriesOpened adp0 vr0).run = { vr0.run with inEntriesOpened := true, nextChannelId := res.2.2, inChannels := res.2.1 } := by
-    intro cg0 adp0 vr0 hf; unfold vrEnsureInEntriesOpened; simp only [hf, Bool.false_eq_true, ↓reduceIte]; exact ⟨trivial, trivial⟩
-  cases hio : vr1.run.inEntriesOpened with
-  | true =>
-    rw [htrue adp1 vr1 hio, htrue adp2 vr2 (hop_eq.trans hio)]; exact ⟨hw, hr⟩
-  | false =>
-    have hp1 := hfalse adp1 vr1 hio
-    have hp2 := hfalse adp2 vr2 (hop_eq.trans hio)
-    rw [hp1.1, hp1.2, hp2.1, hp2.2]
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus) :
+    vrEnsureInEntriesOpened adp2 (scaleVerifiedRun cg lam hlam vr) =
+    scaleVerifiedRun cg lam hlam (vrEnsureInEntriesOpened adp1 vr) := by
+  unfold vrEnsureInEntriesOpened
+  by_cases hio : vr.run.inEntriesOpened = true
+  · rw [ite_eq_left hio, ite_eq_left (show (scaleVerifiedRun cg lam hlam vr).run.inEntriesOpened = true from hio)]
+  · rw [ite_eq_right hio, ite_eq_right (show ¬ ((scaleVerifiedRun cg lam hlam vr).run.inEntriesOpened = true) from hio)]
     rcases adp1 with ⟨o1, s1, c1, m1, d1⟩
     rcases adp2 with ⟨o2, s2, c2, m2, d2⟩
     dsimp only [AdapterScalePair] at hdim
     have hfold := foldl_worldListNat_scale (scaleInEntry lam) (scaleInCh lam)
-      (openAutoInStep ⟨o1, s1, c1, m1, d1⟩ vr1.run.contextId vr1.run.runId vr1.run.sourceTag vr1.run.initLocus)
-      (openAutoInStep ⟨o2, s2, c2, m2, d2⟩ vr1.run.contextId vr1.run.runId vr1.run.sourceTag vr1.run.initLocus)
+      (openAutoInStep ⟨o1, s1, c1, m1, d1⟩ vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.initLocus)
+      (openAutoInStep ⟨o2, s2, c2, m2, d2⟩ vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.initLocus)
       (fun wA chsA nidA p => by
         dsimp only [openAutoInStep, scaleInEntry]
         have hop := hdim.2.1 wA
-          { channel := mkCh vr1.run.contextId vr1.run.runId nidA, direction := .inp, measureId := p.measure, conceptId := none
-          , params := [], topologyBandwidth := p.topoB, locus := vr1.run.initLocus, sourceTag := vr1.run.sourceTag }
+          { channel := mkCh vr.run.contextId vr.run.runId nidA, direction := .inp, measureId := p.measure, conceptId := none
+          , params := [], topologyBandwidth := p.topoB, locus := vr.run.initLocus, sourceTag := vr.run.sourceTag }
         cases h1 : o1 wA
-          { channel := mkCh vr1.run.contextId vr1.run.runId nidA, direction := .inp, measureId := p.measure, conceptId := none
-          , params := [], topologyBandwidth := p.topoB, locus := vr1.run.initLocus, sourceTag := vr1.run.sourceTag } with
+          { channel := mkCh vr.run.contextId vr.run.runId nidA, direction := .inp, measureId := p.measure, conceptId := none
+          , params := [], topologyBandwidth := p.topoB, locus := vr.run.initLocus, sourceTag := vr.run.sourceTag } with
         | mk w1raw rep =>
-          simp only [h1] at hop
-          have hop' : o2 wA
-              { channel := mkCh vr1.run.contextId vr1.run.runId nidA, direction := .inp, measureId := p.measure, conceptId := none
-              , params := [], topologyBandwidth := p.topoB.scale lam, locus := vr1.run.initLocus, sourceTag := vr1.run.sourceTag } =
-              (w1raw, { rep with effectiveB := rep.effectiveB.scale lam }) := hop
-          rw [hop']; dsimp only
-          have hw1 :
-              (match rep.effectiveB.scale lam with
-               | .finite b => if b < 0 then d2 w1raw { code := .bandwidthClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId nidA), reported := b, clamped := 0 } else w1raw
-               | .infinite => w1raw) =
-              (match rep.effectiveB with
-               | .finite b => if b < 0 then d1 w1raw { code := .bandwidthClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId nidA), reported := b, clamped := 0 } else w1raw
-               | .infinite => w1raw) := by
-            cases rep.effectiveB with
-            | infinite => rfl
-            | finite b =>
-              simp only [bwScale_finite]
-              by_cases hn : b < 0
-              · simp only [hn, (rat_mul_lt_zero_iff hlam).mpr hn, ↓reduceIte]
-                have hdiag := (hdim.2.2.2.2 w1raw { code := .bandwidthClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId nidA), reported := b, clamped := 0 }).1 (Or.inl rfl)
-                simpa [Rat.mul_zero] using hdiag
-              · have hn' : ¬ (lam * b < 0) := fun hp => hn ((rat_mul_lt_zero_iff hlam).mp hp)
-                simp only [hn, hn', ↓reduceIte]
-          simp only [clampBandwidth_scale hlam, bandwidth_scale_eq_zero_iff hlam, hdim.2.2.2.1,
-                     List.map_append, List.map_singleton, scaleInCh]
-          cases hcl : (rep.shouldClose || decide (clampBandwidth rep.effectiveB = .finite 0))
-          · simp only [Bool.false_eq_true, ↓reduceIte]
-            exact Prod.ext hw1 rfl
-          · simp only [↓reduceIte]
-            exact Prod.ext (congrArg (fun w => c1 w _) hw1) rfl)
-      cg.inEntries vr1.world [] vr1.run.nextChannelId
+          simp only [h1] at hop; rw [hop]; dsimp only
+          have hdiag : ∀ b0 : Rat,
+              (if lam * b0 < 0 then d2 w1raw { code := .bandwidthClamped, channel := some (mkCh vr.run.contextId vr.run.runId nidA), reported := lam * b0, clamped := 0 } else w1raw) =
+              (if b0 < 0 then d1 w1raw { code := .bandwidthClamped, channel := some (mkCh vr.run.contextId vr.run.runId nidA), reported := b0, clamped := 0 } else w1raw) := fun b0 => by
+            simp only [rat_mul_lt_zero_iff hlam]
+            split
+            · simpa [Rat.mul_zero] using (hdim.2.2.2.2 w1raw { code := .bandwidthClamped, channel := some (mkCh vr.run.contextId vr.run.runId nidA), reported := b0, clamped := 0 }).1 (Or.inl rfl)
+            · rfl
+          cases rep.effectiveB with
+          | infinite =>
+            simp only [bwScale_inf, clampBandwidth, hdim.2.2.2.1, List.map_append, List.map_singleton, scaleInCh, bwScale_inf]; rfl
+          | finite b0 =>
+            simp only [bwScale_finite, hdiag, clampBandwidth, rat_clampNonneg_mul_left hlam,
+                       Bandwidth.finite.injEq, rat_mul_eq_zero_iff hlam, hdim.2.2.2.1,
+                       List.map_append, List.map_singleton, scaleInCh, bwScale_finite])
+      cg.inEntries vr.world [] vr.run.nextChannelId
     simp only [List.map_nil] at hfold
-    dsimp only; rw [hw, hr]; dsimp only [scaleRunState, scaleCoreGraph]
-    rw [hfold]; exact ⟨rfl, rfl⟩
+    apply VerifiedRun.ext <;> simp only [scaleVerifiedRun, scaleRunState, scaleCoreGraph, hfold]
 
 private theorem vrWakeInChannels_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrWakeInChannels adp2 vr2).world = (vrWakeInChannels adp1 vr1).world ∧
-    (vrWakeInChannels adp2 vr2).run = scaleRunState lam (vrWakeInChannels adp1 vr1).run := by
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus) :
+    vrWakeInChannels adp2 (scaleVerifiedRun cg lam hlam vr) =
+    scaleVerifiedRun cg lam hlam (vrWakeInChannels adp1 vr) := by
+  unfold vrWakeInChannels
+  have hids :
+      ((scaleVerifiedRun cg lam hlam vr).run.inChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none)) =
+      (vr.run.inChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none)) :=
+    list_filterMap_map_eq (scaleInCh lam) _ _ (fun _ => rfl) vr.run.inChannels
+  rw [hids]
+  apply scale_foldl_vr lam hlam (wakeInChOne adp1) (wakeInChOne adp2)
+  intro cur cid
   rcases adp1 with ⟨o1, s1, c1, m1, d1⟩
   rcases adp2 with ⟨o2, s2, c2, m2, d2⟩
   dsimp only [AdapterScalePair] at hdim
-  unfold vrWakeInChannels
-  have hids : (vr2.run.inChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none)) =
-              (vr1.run.inChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none)) := by
-    rw [hr]; dsimp only [scaleRunState]
-    induction vr1.run.inChannels with
-    | nil => rfl
-    | cons c cs ih =>
-      rw [List.map_cons, List.filterMap_cons, List.filterMap_cons, ih]
-      rfl
-  rw [hids]; clear hids
-  generalize vr1.run.inChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none) = ids
-  induction ids generalizing vr1 vr2 with
-  | nil => exact ⟨hw, hr⟩
-  | cons cid ids ih =>
-    simp only [List.foldl_cons]
-    have hfind : (vr2.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed)) =
-                 (vr1.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed)).map (scaleInCh lam) := by
-      rw [hr]; dsimp only [scaleRunState]
-      induction vr1.run.inChannels with
-      | nil => rfl
-      | cons c cs ihc =>
-        simp only [List.map_cons, List.find?_cons]
-        have hd : decide ((scaleInCh lam c).channelId = cid ∧ (!(scaleInCh lam c).closed) = true) =
-                  decide (c.channelId = cid ∧ (!c.closed) = true) := rfl
-        rw [hd]
-        cases decide (c.channelId = cid ∧ (!c.closed) = true) with
-        | true => rfl
-        | false => exact ihc
-    apply ih
-    · rw [hfind]
-      cases vr1.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
-      | none => exact hw
-      | some ch =>
-        simp only [Option.map_some]
-        rw [hw, hr]; dsimp only [scaleRunState, scaleInCh]
-        have hst := hdim.2.2.1 vr1.world
-          { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-          , conceptId := none, params := [], dTau := 0, budget := .finite 0, locus := ch.locus, sourceTag := vr1.run.sourceTag }
-        rw [bwScale_finite, Rat.mul_zero] at hst
-        cases h1 : s1 vr1.world
-          { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-          , conceptId := none, params := [], dTau := 0, budget := .finite 0, locus := ch.locus, sourceTag := vr1.run.sourceTag } with
-        | mk w1raw rep =>
-          simp only [h1] at hst
-          have hw1 :
-              (if lam * rep.amount ≠ 0 then d2 w1raw { code := .suppliedClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId ch.channelId), reported := lam * rep.amount, clamped := 0 } else w1raw) =
-              (if rep.amount ≠ 0 then d1 w1raw { code := .suppliedClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId ch.channelId), reported := rep.amount, clamped := 0 } else w1raw) := by
-            by_cases hnz : rep.amount ≠ 0
-            · have hnz' : lam * rep.amount ≠ 0 := fun hh => hnz ((rat_mul_eq_zero_iff hlam).mp hh)
-              rw [ite_eq_left hnz, ite_eq_left hnz']
-              have hd := (hdim.2.2.2.2 w1raw { code := .suppliedClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId ch.channelId), reported := rep.amount, clamped := 0 }).1 (Or.inr (Or.inl rfl))
-              simpa [Rat.mul_zero] using hd
-            · have hnz' : ¬ (lam * rep.amount ≠ 0) := fun hh => hnz (fun h0 => hh (by rw [h0, Rat.mul_zero]))
-              rw [ite_eq_right hnz, ite_eq_right hnz']
-          simp only [hst]; rw [hw1, hdim.2.2.2.1]
-    · rw [hfind]
-      cases vr1.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
-      | none => exact hr
-      | some ch =>
-        simp only [Option.map_some]
-        rw [hw, hr]; dsimp only [scaleRunState, scaleInCh]
-        have hst := hdim.2.2.1 vr1.world
-          { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-          , conceptId := none, params := [], dTau := 0, budget := .finite 0, locus := ch.locus, sourceTag := vr1.run.sourceTag }
-        rw [bwScale_finite, Rat.mul_zero] at hst
-        cases h1 : s1 vr1.world
-          { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-          , conceptId := none, params := [], dTau := 0, budget := .finite 0, locus := ch.locus, sourceTag := vr1.run.sourceTag } with
-        | mk w1raw rep =>
-          simp only [h1] at hst
-          rw [hst]
-          congr 1
-          rw [List.map_map, List.map_map]
-          apply List.map_congr_left; intro c _; dsimp only [Function.comp]
-          by_cases hcid : c.channelId = cid
-          · simp only [hcid, ↓reduceIte, scaleInCh]
-          · simp only [hcid, ↓reduceIte, scaleInCh]
+  unfold wakeInChOne
+  have hfind :
+      ((scaleVerifiedRun cg lam hlam cur).run.inChannels.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true))) =
+      (cur.run.inChannels.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true))).map (scaleInCh lam) :=
+    list_find?_map_eq (scaleInCh lam) (fun c => decide (c.channelId = cid ∧ (!c.closed) = true))
+      (fun c => decide (c.channelId = cid ∧ (!c.closed) = true)) (fun _ => rfl) cur.run.inChannels
+  rw [hfind]
+  cases cur.run.inChannels.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true)) with
+  | none => rfl
+  | some ch =>
+    dsimp only [Option.map_some, scaleInCh]
+    have hst := hdim.2.2.1 cur.world
+      { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
+      , conceptId := none, params := [], dTau := 0, budget := .finite 0, locus := ch.locus, sourceTag := cur.run.sourceTag }
+    dsimp only [bwScale_finite] at hst; rw [Rat.mul_zero] at hst
+    suffices hstep : ∀ (res1 res2 : W × StepReply Locus),
+        res2 = (res1.1, { res1.2 with amount := lam * res1.2.amount }) →
+        (let w1 := if res2.2.amount ≠ 0 then d2 res2.1 { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := res2.2.amount, clamped := 0 } else res2.1
+         let loc1 := res2.2.newLocus.getD ch.locus
+         let w2 := if res2.2.shouldClose then c2 w1 { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag } else w1
+         w2) =
+        (let w1 := if res1.2.amount ≠ 0 then d1 res1.1 { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := res1.2.amount, clamped := 0 } else res1.1
+         let loc1 := res1.2.newLocus.getD ch.locus
+         let w2 := if res1.2.shouldClose then c1 w1 { channel := mkCh cur.run.contextId cur.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag } else w1
+         w2) ∧
+        (let loc1 := res2.2.newLocus.getD ch.locus
+         let isCl := res2.2.shouldClose
+         { (scaleVerifiedRun cg lam hlam cur).run with inChannels := (scaleVerifiedRun cg lam hlam cur).run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }) =
+        scaleRunState lam
+        (let loc1 := res1.2.newLocus.getD ch.locus
+         let isCl := res1.2.shouldClose
+         { cur.run with inChannels := cur.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }) by
+      have hp := hstep _ _ hst
+      apply VerifiedRun.ext
+      · exact hp.1
+      · exact hp.2
+    intro res1 res2 hres; rcases res1 with ⟨w1raw, rep⟩; subst hres
+    dsimp only
+    constructor
+    · have hw1 :
+          (if lam * rep.amount ≠ 0 then d2 w1raw { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := lam * rep.amount, clamped := 0 } else w1raw) =
+          (if rep.amount ≠ 0 then d1 w1raw { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := rep.amount, clamped := 0 } else w1raw) := by
+        simp only [ne_eq, rat_mul_eq_zero_iff hlam]
+        split
+        · simpa [Rat.mul_zero] using (hdim.2.2.2.2 w1raw { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId ch.channelId), reported := rep.amount, clamped := 0 }).1 (Or.inr (Or.inl rfl))
+        · rfl
+      rw [hw1, hdim.2.2.2.1]
+    · dsimp only [scaleVerifiedRun, scaleRunState]
+      congr 1; rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _
+      dsimp only [Function.comp, scaleInCh]; by_cases hc : c.channelId = cid <;> simp [hc]
 
 private theorem vrStepInChannels_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam) (dTau : Rat)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrStepInChannels adp2 vr2 dTau).world = (vrStepInChannels adp1 vr1 dTau).world ∧
-    (vrStepInChannels adp2 vr2 dTau).run = scaleRunState lam (vrStepInChannels adp1 vr1 dTau).run := by
+    (hdim : AdapterScalePair adp1 adp2 lam) (dTau : Rat) (vr : VerifiedRun cg W Locus) :
+    vrStepInChannels adp2 (scaleVerifiedRun cg lam hlam vr) dTau =
+    scaleVerifiedRun cg lam hlam (vrStepInChannels adp1 vr dTau) := by
+  unfold vrStepInChannels
+  have hids :
+      ((scaleVerifiedRun cg lam hlam vr).run.inChannels.filterMap (fun c => if !c.closed then some c.channelId else none)) =
+      (vr.run.inChannels.filterMap (fun c => if !c.closed then some c.channelId else none)) :=
+    list_filterMap_map_eq (scaleInCh lam) _ _ (fun _ => rfl) vr.run.inChannels
+  rw [hids]
+  apply scale_foldl_vr lam hlam (stepInChOne adp1 (clampNonneg dTau)) (stepInChOne adp2 (clampNonneg dTau))
+  intro cur cid
   rcases adp1 with ⟨o1, s1, c1, m1, d1⟩
   rcases adp2 with ⟨o2, s2, c2, m2, d2⟩
   dsimp only [AdapterScalePair] at hdim
-  unfold vrStepInChannels
-  have hids : (vr2.run.inChannels.filterMap (fun c => if !c.closed then some c.channelId else none)) =
-              (vr1.run.inChannels.filterMap (fun c => if !c.closed then some c.channelId else none)) := by
-    rw [hr]; dsimp only [scaleRunState]
-    induction vr1.run.inChannels with
-    | nil => rfl
-    | cons c cs ih =>
-      rw [List.map_cons, List.filterMap_cons, List.filterMap_cons, ih]
-      rfl
-  rw [hids]; clear hids
-  generalize vr1.run.inChannels.filterMap (fun c => if !c.closed then some c.channelId else none) = ids
-  induction ids generalizing vr1 vr2 with
-  | nil => exact ⟨hw, hr⟩
-  | cons cid ids ih =>
-    simp only [List.foldl_cons]
-    have hfind : (vr2.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed)) =
-                 (vr1.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed)).map (scaleInCh lam) := by
-      rw [hr]; dsimp only [scaleRunState]
-      induction vr1.run.inChannels with
-      | nil => rfl
-      | cons c cs ihc =>
-        simp only [List.map_cons, List.find?_cons]
-        have hd : decide ((scaleInCh lam c).channelId = cid ∧ (!(scaleInCh lam c).closed) = true) =
-                  decide (c.channelId = cid ∧ (!c.closed) = true) := rfl
-        rw [hd]
-        cases decide (c.channelId = cid ∧ (!c.closed) = true) with
-        | true => rfl
-        | false => exact ihc
-    have hstep_body : ∀ (wA1 : W) (rA1 : RunState nM nC nCV Locus) (ch : InChState nM nCV Locus),
-          let chHandle := mkCh rA1.contextId rA1.runId ch.channelId
-          let res1 := match ch.effB with
-            | .infinite =>
-              let (wRaw, rep) := s1 wA1 { channel := chHandle, direction := .inp, measureId := ch.measureId, conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite, locus := ch.locus, sourceTag := rA1.sourceTag }
-              let w' := if rep.amount < 0 then d1 wRaw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 } else wRaw
-              (w', clampNonneg rep.amount, rep.newLocus.getD ch.locus, rep.shouldClose)
-            | .finite b =>
-              let cap := b * clampNonneg dTau
-              if cap > 0 then
-                let (wRaw, rep) := s1 wA1 { channel := chHandle, direction := .inp, measureId := ch.measureId, conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite cap, locus := ch.locus, sourceTag := rA1.sourceTag }
-                let w' := if rep.amount < 0 ∨ rep.amount > cap then d1 wRaw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := fclamp rep.amount 0 cap } else wRaw
-                (w', fclamp rep.amount 0 cap, rep.newLocus.getD ch.locus, rep.shouldClose)
-              else (wA1, 0, ch.locus, false)
-          let res2 := match (scaleInCh lam ch).effB with
-            | .infinite =>
-              let (wRaw, rep) := s2 wA1 { channel := chHandle, direction := .inp, measureId := ch.measureId, conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite, locus := ch.locus, sourceTag := rA1.sourceTag }
-              let w' := if rep.amount < 0 then d2 wRaw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := 0 } else wRaw
-              (w', clampNonneg rep.amount, rep.newLocus.getD ch.locus, rep.shouldClose)
-            | .finite b =>
-              let cap := b * clampNonneg dTau
-              if cap > 0 then
-                let (wRaw, rep) := s2 wA1 { channel := chHandle, direction := .inp, measureId := ch.measureId, conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite cap, locus := ch.locus, sourceTag := rA1.sourceTag }
-                let w' := if rep.amount < 0 ∨ rep.amount > cap then d2 wRaw { code := .suppliedClamped, channel := some chHandle, reported := rep.amount, clamped := fclamp rep.amount 0 cap } else wRaw
-                (w', fclamp rep.amount 0 cap, rep.newLocus.getD ch.locus, rep.shouldClose)
-              else (wA1, 0, ch.locus, false)
-          res2 = (res1.1, lam * res1.2.1, res1.2.2.1, res1.2.2.2) := by
-      intro wA1 rA1 ch
-      dsimp only [scaleInCh]
-      cases hb : ch.effB with
-      | infinite =>
-        rw [bwScale_inf]; dsimp only
-        have hst := hdim.2.2.1 wA1
-          { channel := mkCh rA1.contextId rA1.runId ch.channelId, direction := .inp, measureId := ch.measureId
-          , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite
-          , locus := ch.locus, sourceTag := rA1.sourceTag }
-        rw [bwScale_inf] at hst
-        cases h1 : s1 wA1
-          { channel := mkCh rA1.contextId rA1.runId ch.channelId, direction := .inp, measureId := ch.measureId
-          , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite
-          , locus := ch.locus, sourceTag := rA1.sourceTag } with
-        | mk wRaw rep =>
-          simp only [h1] at hst
-          simp only [hst]
-          rw [rat_clampNonneg_mul_left hlam]
-          have hw' :
-              (if lam * rep.amount < 0 then d2 wRaw { code := .suppliedClamped, channel := some (mkCh rA1.contextId rA1.runId ch.channelId), reported := lam * rep.amount, clamped := 0 } else wRaw) =
-              (if rep.amount < 0 then d1 wRaw { code := .suppliedClamped, channel := some (mkCh rA1.contextId rA1.runId ch.channelId), reported := rep.amount, clamped := 0 } else wRaw) := by
-            by_cases hn : rep.amount < 0
-            · simp only [hn, (rat_mul_lt_zero_iff hlam).mpr hn, ↓reduceIte]
-              have hd := (hdim.2.2.2.2 wRaw { code := .suppliedClamped, channel := some (mkCh rA1.contextId rA1.runId ch.channelId), reported := rep.amount, clamped := 0 }).1 (Or.inr (Or.inl rfl))
-              simpa [Rat.mul_zero] using hd
-            · have hn' : ¬ (lam * rep.amount < 0) := fun hp => hn ((rat_mul_lt_zero_iff hlam).mp hp)
-              simp only [hn, hn', ↓reduceIte]
-          rw [hw']
-      | finite b =>
-        rw [bwScale_finite]; dsimp only
-        rw [Rat.mul_assoc]
-        by_cases hcap : b * clampNonneg dTau > 0
-        · simp only [hcap, (rat_mul_pos_iff hlam).mpr hcap, ↓reduceIte]
-          have hst := hdim.2.2.1 wA1
-            { channel := mkCh rA1.contextId rA1.runId ch.channelId, direction := .inp, measureId := ch.measureId
-            , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite (b * clampNonneg dTau)
-            , locus := ch.locus, sourceTag := rA1.sourceTag }
-          rw [bwScale_finite] at hst
-          cases h1 : s1 wA1
-            { channel := mkCh rA1.contextId rA1.runId ch.channelId, direction := .inp, measureId := ch.measureId
-            , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite (b * clampNonneg dTau)
-            , locus := ch.locus, sourceTag := rA1.sourceTag } with
-          | mk wRaw rep =>
-            simp only [h1] at hst
-            simp only [hst]
-            rw [rat_fclamp_zero_mul_left hlam]
-            have hcond : (lam * rep.amount < 0 ∨ lam * rep.amount > lam * (b * clampNonneg dTau)) ↔
-                         (rep.amount < 0 ∨ rep.amount > b * clampNonneg dTau) := by
-              rw [rat_mul_lt_zero_iff hlam]
-              exact ⟨fun h => h.imp id (rat_mul_lt_mul_iff_left hlam).mp, fun h => h.imp id (rat_mul_lt_mul_iff_left hlam).mpr⟩
-            by_cases hcl : rep.amount < 0 ∨ rep.amount > b * clampNonneg dTau
-            · simp only [hcl, hcond.mpr hcl, ↓reduceIte]
-              rw [(hdim.2.2.2.2 wRaw { code := .suppliedClamped, channel := some (mkCh rA1.contextId rA1.runId ch.channelId)
-                                     , reported := rep.amount, clamped := fclamp rep.amount 0 (b * clampNonneg dTau) }).1 (Or.inr (Or.inl rfl))]
-            · have hcl' : ¬ (lam * rep.amount < 0 ∨ lam * rep.amount > lam * (b * clampNonneg dTau)) :=
-                fun hh => hcl (hcond.mp hh)
-              simp only [hcl, hcl', ↓reduceIte]
-        · have hcap' : ¬ (lam * (b * clampNonneg dTau) > 0) := fun hp => hcap ((rat_mul_pos_iff hlam).mp hp)
-          simp [hcap, hcap', Rat.mul_zero]
-    have hctx : vr2.run.contextId = vr1.run.contextId := by rw [hr]; rfl
-    have hrid : vr2.run.runId = vr1.run.runId := by rw [hr]; rfl
-    have hstag : vr2.run.sourceTag = vr1.run.sourceTag := by rw [hr]; rfl
-    rw [hfind]
-    cases vr1.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
-    | none => exact ih vr1 vr2 hw hr
-    | some ch =>
-      simp only [Option.map_some, hw]
-      have hcur_r : ∀ (loc1 : Locus) (isCl : Bool),
-          ({ vr2.run with inChannels := vr2.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) } : RunState nM nC nCV Locus) =
-          scaleRunState lam { vr1.run with inChannels := vr1.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) } := by
-        intro loc1 isCl; rw [hr]; simp only [scaleRunState]
-        congr 1; rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _
-        dsimp only [Function.comp]
-        by_cases hc : c.channelId = cid
-        · simp only [hc, ↓reduceIte, scaleInCh]
-        · simp only [hc, ↓reduceIte, scaleInCh]
-      have hclose_eq : ∀ (w1 : W) (loc1 : Locus) (isCl : Bool),
-          (if isCl = true then
-            c2 w1 { channel := mkCh vr2.run.contextId vr2.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr2.run.sourceTag }
-           else w1) =
-          (if isCl = true then
-            c1 w1 { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr1.run.sourceTag }
-           else w1) := by
-        intro w1 loc1 isCl; rw [hctx, hrid, hstag, hdim.2.2.2.1]
-      dsimp only [scaleInCh]
-      have hcasesB : ch.effB = .infinite ∨ ∃ b, ch.effB = .finite b := by
-        cases ch.effB with
-        | infinite => exact Or.inl rfl
-        | finite b => exact Or.inr ⟨b, rfl⟩
-      rcases hcasesB with hB | ⟨b, hB⟩
-      · simp only [hB, bwScale_inf]
-        have hs := hdim.2.2.1 vr1.world
-          { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-          , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite
-          , locus := ch.locus, sourceTag := vr1.run.sourceTag }
-        simp only [bwScale_inf] at hs
-        have hs2 : s2 vr1.world
-            { channel := mkCh vr2.run.contextId vr2.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-            , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite
-            , locus := ch.locus, sourceTag := vr2.run.sourceTag } =
-            let r := s1 vr1.world
-              { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-              , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite
-              , locus := ch.locus, sourceTag := vr1.run.sourceTag }
-            (r.1, { r.2 with amount := lam * r.2.amount }) := by rw [hctx, hrid, hstag]; exact hs
-        let s1v := s1 vr1.world
-          { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-          , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite
-          , locus := ch.locus, sourceTag := vr1.run.sourceTag }
-        simp only [hs2]
-        have hw' :
-            (if lam * s1v.2.amount < 0 then
-              d2 s1v.1 { code := .suppliedClamped, channel := some (mkCh vr2.run.contextId vr2.run.runId ch.channelId), reported := lam * s1v.2.amount, clamped := 0 }
-             else s1v.1) =
-            (if s1v.2.amount < 0 then
-              d1 s1v.1 { code := .suppliedClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId ch.channelId), reported := s1v.2.amount, clamped := 0 }
-             else s1v.1) := by
-          rw [hctx, hrid]
-          by_cases hneg : s1v.2.amount < 0
-          · simp only [hneg, (rat_mul_lt_zero_iff hlam).mpr hneg, ↓reduceIte]
-            have hd := (hdim.2.2.2.2 s1v.1 { code := .suppliedClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId ch.channelId), reported := s1v.2.amount, clamped := 0 }).1 (Or.inr (Or.inl rfl))
-            simpa [Rat.mul_zero] using hd
-          · have hneg' : ¬ (lam * s1v.2.amount < 0) := fun hp => hneg ((rat_mul_lt_zero_iff hlam).mp hp)
-            simp only [hneg, hneg', ↓reduceIte]
-        have hcl : clampNonneg (lam * s1v.2.amount) = lam * clampNonneg s1v.2.amount := rat_clampNonneg_mul_left hlam
-        have hstep_res : ∀ (w1' : W) (sup1 : Rat) (loc1 : Locus) (isCl : Bool)
-            (inv2 : RunInv (scaleCoreGraph lam cg) { vr2.run with inChannels := vr2.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) })
-            (inv1 : RunInv cg { vr1.run with inChannels := vr1.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }),
-            let vr2' : VerifiedRun (scaleCoreGraph lam cg) W Locus :=
-              if hsup : lam * sup1 > 0 then
-                vrInflow { world := if isCl = true then c2 w1' { channel := mkCh vr2.run.contextId vr2.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr2.run.sourceTag } else w1', run := { vr2.run with inChannels := vr2.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }, inv := inv2 } ch.targetNode ch.measureId (lam * sup1) loc1 (!isCl) (.inCh ch.channelId) (clampNonneg dTau) (Rat.le_of_lt hsup)
-              else { world := if isCl = true then c2 w1' { channel := mkCh vr2.run.contextId vr2.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr2.run.sourceTag } else w1', run := { vr2.run with inChannels := vr2.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }, inv := inv2 }
-            let vr1' : VerifiedRun cg W Locus :=
-              if hsup : sup1 > 0 then
-                vrInflow { world := if isCl = true then c1 w1' { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr1.run.sourceTag } else w1', run := { vr1.run with inChannels := vr1.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }, inv := inv1 } ch.targetNode ch.measureId sup1 loc1 (!isCl) (.inCh ch.channelId) (clampNonneg dTau) (Rat.le_of_lt hsup)
-              else { world := if isCl = true then c1 w1' { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr1.run.sourceTag } else w1', run := { vr1.run with inChannels := vr1.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }, inv := inv1 }
-            vr2'.world = vr1'.world ∧ vr2'.run = scaleRunState lam vr1'.run := by
-          intro w1' sup1 loc1 isCl inv2 inv1
-          by_cases hsup : sup1 > 0
-          · rw [dite_eq_left hsup, dite_eq_left ((rat_mul_gt_zero_iff hlam).mpr hsup)]
-            exact vrInflow_scale lam _ _ (hclose_eq w1' loc1 isCl) (hcur_r loc1 isCl) ch.targetNode ch.measureId sup1 loc1 (!isCl) (.inCh ch.channelId) (clampNonneg dTau) (Rat.le_of_lt hsup) (Rat.le_of_lt ((rat_mul_gt_zero_iff hlam).mpr hsup))
-          · have hsup' : ¬ (lam * sup1 > 0) := fun hp => hsup ((rat_mul_gt_zero_iff hlam).mp hp)
-            rw [dite_eq_right hsup, dite_eq_right hsup']
-            exact ⟨hclose_eq w1' loc1 isCl, hcur_r loc1 isCl⟩
-        dsimp only [s1v] at hw' hcl
-        simp only [hw', hcl]
-        apply ih
-        · exact (hstep_res _ _ _ _ _ _).1
-        · exact (hstep_res _ _ _ _ _ _).2
-      · simp only [hB, bwScale_finite]
-        have hcap_mul : lam * b * clampNonneg dTau = lam * (b * clampNonneg dTau) := Rat.mul_assoc lam b _
-        have hbpos : decide (lam * b > 0) = decide (b > 0) := by
-          by_cases h : b > 0
-          · simp [h, (rat_mul_pos_iff hlam).mpr h]
-          · have h' : ¬ (lam * b > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-            simp [h, h']
-        by_cases hcap : b * clampNonneg dTau > 0
-        · have hcap' : lam * b * clampNonneg dTau > 0 := by rw [hcap_mul]; exact (rat_mul_pos_iff hlam).mpr hcap
-          simp only [hcap, hcap', ↓reduceIte]
-          have hs := hdim.2.2.1 vr1.world
-            { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-            , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite (b * clampNonneg dTau)
-            , locus := ch.locus, sourceTag := vr1.run.sourceTag }
-          simp only [bwScale_finite] at hs
-          rw [← hcap_mul] at hs
-          have hs2 : s2 vr1.world
-              { channel := mkCh vr2.run.contextId vr2.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-              , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite (lam * b * clampNonneg dTau)
-              , locus := ch.locus, sourceTag := vr2.run.sourceTag } =
-              let r := s1 vr1.world
-                { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-                , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite (b * clampNonneg dTau)
-                , locus := ch.locus, sourceTag := vr1.run.sourceTag }
-              (r.1, { r.2 with amount := lam * r.2.amount }) := by rw [hctx, hrid, hstag]; exact hs
-          let s1v := s1 vr1.world
-            { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId
-            , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite (b * clampNonneg dTau)
-            , locus := ch.locus, sourceTag := vr1.run.sourceTag }
-          simp only [hs2]
-          have hcl : fclamp (lam * s1v.2.amount) 0 (lam * b * clampNonneg dTau) = lam * fclamp s1v.2.amount 0 (b * clampNonneg dTau) := by
-            rw [hcap_mul, rat_fclamp_zero_mul_left hlam]
-          have hw' :
-              (if lam * s1v.2.amount < 0 ∨ lam * s1v.2.amount > lam * b * clampNonneg dTau then
-                d2 s1v.1 { code := .suppliedClamped, channel := some (mkCh vr2.run.contextId vr2.run.runId ch.channelId), reported := lam * s1v.2.amount, clamped := lam * fclamp s1v.2.amount 0 (b * clampNonneg dTau) }
-               else s1v.1) =
-              (if s1v.2.amount < 0 ∨ s1v.2.amount > b * clampNonneg dTau then
-                d1 s1v.1 { code := .suppliedClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId ch.channelId), reported := s1v.2.amount, clamped := fclamp s1v.2.amount 0 (b * clampNonneg dTau) }
-               else s1v.1) := by
-            rw [hctx, hrid, hcap_mul]
-            have hcond : (lam * s1v.2.amount < 0 ∨ lam * s1v.2.amount > lam * (b * clampNonneg dTau)) ↔
-                         (s1v.2.amount < 0 ∨ s1v.2.amount > b * clampNonneg dTau) := by
-              rw [rat_mul_lt_zero_iff hlam]
-              exact ⟨fun h => h.imp id (rat_mul_lt_mul_iff_left hlam).mp, fun h => h.imp id (rat_mul_lt_mul_iff_left hlam).mpr⟩
-            by_cases hc : s1v.2.amount < 0 ∨ s1v.2.amount > b * clampNonneg dTau
-            · simp only [hc, hcond.mpr hc, ↓reduceIte]
-              exact (hdim.2.2.2.2 s1v.1 { code := .suppliedClamped, channel := some (mkCh vr1.run.contextId vr1.run.runId ch.channelId), reported := s1v.2.amount, clamped := fclamp s1v.2.amount 0 (b * clampNonneg dTau) }).1 (Or.inr (Or.inl rfl))
-            · have hc' : ¬ (lam * s1v.2.amount < 0 ∨ lam * s1v.2.amount > lam * (b * clampNonneg dTau)) := fun hh => hc (hcond.mp hh)
-              simp only [hc, hc', ↓reduceIte]
-          have hstep_res : ∀ (w1' : W) (sup1 : Rat) (loc1 : Locus) (isCl : Bool)
-              (inv2 : RunInv (scaleCoreGraph lam cg) { vr2.run with inChannels := vr2.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) })
-              (inv1 : RunInv cg { vr1.run with inChannels := vr1.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }),
-              let vr2' : VerifiedRun (scaleCoreGraph lam cg) W Locus :=
-                if hsup : lam * sup1 > 0 then
-                  vrInflow { world := if isCl = true then c2 w1' { channel := mkCh vr2.run.contextId vr2.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr2.run.sourceTag } else w1', run := { vr2.run with inChannels := vr2.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }, inv := inv2 } ch.targetNode ch.measureId (lam * sup1) loc1 (decide (lam * b > 0)) (.inCh ch.channelId) (clampNonneg dTau) (Rat.le_of_lt hsup)
-                else { world := if isCl = true then c2 w1' { channel := mkCh vr2.run.contextId vr2.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr2.run.sourceTag } else w1', run := { vr2.run with inChannels := vr2.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }, inv := inv2 }
-              let vr1' : VerifiedRun cg W Locus :=
-                if hsup : sup1 > 0 then
-                  vrInflow { world := if isCl = true then c1 w1' { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr1.run.sourceTag } else w1', run := { vr1.run with inChannels := vr1.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }, inv := inv1 } ch.targetNode ch.measureId sup1 loc1 (decide (b > 0)) (.inCh ch.channelId) (clampNonneg dTau) (Rat.le_of_lt hsup)
-                else { world := if isCl = true then c1 w1' { channel := mkCh vr1.run.contextId vr1.run.runId ch.channelId, direction := .inp, measureId := ch.measureId, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr1.run.sourceTag } else w1', run := { vr1.run with inChannels := vr1.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }, inv := inv1 }
-              vr2'.world = vr1'.world ∧ vr2'.run = scaleRunState lam vr1'.run := by
-            intro w1' sup1 loc1 isCl inv2 inv1
-            by_cases hsup : sup1 > 0
-            · rw [dite_eq_left hsup, dite_eq_left ((rat_mul_gt_zero_iff hlam).mpr hsup), hbpos]
-              exact vrInflow_scale lam _ _ (hclose_eq w1' loc1 isCl) (hcur_r loc1 isCl) ch.targetNode ch.measureId sup1 loc1 (decide (b > 0)) (.inCh ch.channelId) (clampNonneg dTau) (Rat.le_of_lt hsup) (Rat.le_of_lt ((rat_mul_gt_zero_iff hlam).mpr hsup))
-            · have hsup' : ¬ (lam * sup1 > 0) := fun hp => hsup ((rat_mul_gt_zero_iff hlam).mp hp)
-              rw [dite_eq_right hsup, dite_eq_right hsup']
-              exact ⟨hclose_eq w1' loc1 isCl, hcur_r loc1 isCl⟩
-          dsimp only [s1v] at hw' hcl
-          simp only [hcl, hw']
-          apply ih
-          · exact (hstep_res _ _ _ _ _ _).1
-          · exact (hstep_res _ _ _ _ _ _).2
-        · have hcap' : ¬ (lam * b * clampNonneg dTau > 0) := by rw [hcap_mul]; exact fun hp => hcap ((rat_mul_pos_iff hlam).mp hp)
-          simp only [hcap, hcap', ↓reduceIte, Bool.false_eq_true]
-          have h0 : ¬ ((0 : Rat) > 0) := by decide
-          rw [dite_eq_right h0, dite_eq_right h0]
-          apply ih
-          · rfl
-          · exact hcur_r ch.locus false
+  unfold stepInChOne
+  have hfind :
+      ((scaleVerifiedRun cg lam hlam cur).run.inChannels.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true))) =
+      (cur.run.inChannels.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true))).map (scaleInCh lam) :=
+    list_find?_map_eq (scaleInCh lam) (fun c => decide (c.channelId = cid ∧ (!c.closed) = true))
+      (fun c => decide (c.channelId = cid ∧ (!c.closed) = true)) (fun _ => rfl) cur.run.inChannels
+  rw [hfind]
+  cases cur.run.inChannels.find? (fun c => decide (c.channelId = cid ∧ (!c.closed) = true)) with
+  | none => rfl
+  | some ch =>
+    cases ch with
+    | mk chId tn mid effB loc cl wk =>
+      dsimp only [Option.map_some, scaleInCh]
+      have hcur_eq : ∀ (w1' : W) (loc1 : Locus) (isCl : Bool) (inv1 inv2),
+          ({ world := if isCl = true then c2 w1' { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag } else w1'
+           , run := { (scaleVerifiedRun cg lam hlam cur).run with inChannels := (scaleVerifiedRun cg lam hlam cur).run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }
+           , inv := inv2 } : VerifiedRun (scaleCoreGraph lam cg) W Locus) =
+          scaleVerifiedRun cg lam hlam
+            { world := if isCl = true then c1 w1' { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag } else w1'
+            , run := { cur.run with inChannels := cur.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }
+            , inv := inv1 } := by
+        intro w1' loc1 isCl inv1 inv2
+        apply VerifiedRun.ext
+        · dsimp only [scaleVerifiedRun]; rw [hdim.2.2.2.1]
+        · simp only [scaleVerifiedRun, scaleRunState]
+          congr 1; rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _
+          dsimp only [Function.comp, scaleInCh]; by_cases hc : c.channelId = cid <;> simp [hc]
+      have hstep_res : ∀ (w1' : W) (sup1 : Rat) (loc1 : Locus) (isCl isCont1 isCont2 : Bool) (inv1 inv2),
+          isCont2 = isCont1 →
+          (let vr2' : VerifiedRun (scaleCoreGraph lam cg) W Locus :=
+             { world := if isCl = true then c2 w1' { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag } else w1'
+             , run := { (scaleVerifiedRun cg lam hlam cur).run with inChannels := (scaleVerifiedRun cg lam hlam cur).run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }
+             , inv := inv2 }
+           if hsup : lam * sup1 > 0 then vrInflow vr2' tn mid (lam * sup1) loc1 isCont2 (.inCh chId) (clampNonneg dTau) (Rat.le_of_lt hsup) else vr2') =
+          scaleVerifiedRun cg lam hlam
+            (let vr1' : VerifiedRun cg W Locus :=
+               { world := if isCl = true then c1 w1' { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag } else w1'
+               , run := { cur.run with inChannels := cur.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isCl, woken := false } else c) }
+               , inv := inv1 }
+             if hsup : sup1 > 0 then vrInflow vr1' tn mid sup1 loc1 isCont1 (.inCh chId) (clampNonneg dTau) (Rat.le_of_lt hsup) else vr1') := by
+        intro w1' sup1 loc1 isCl isCont1 isCont2 inv1 inv2 hcont; subst hcont
+        dsimp only
+        rw [hcur_eq w1' loc1 isCl inv1 inv2]
+        by_cases hsup : sup1 > 0
+        · rw [dite_eq_left hsup, dite_eq_left ((rat_mul_gt_zero_iff hlam).mpr hsup)]
+          exact vrInflow_scale lam hlam _ _ _ _ _ _ _ _ _ _
+        · rw [dite_eq_right hsup, dite_eq_right (mt (rat_mul_gt_zero_iff hlam).mp hsup)]
+      suffices hquad : ∀ (q1 q2 : W × Rat × Locus × Bool),
+          q2 = (q1.1, lam * q1.2.1, q1.2.2.1, q1.2.2.2) →
+          (let w1 := q2.1; let supplied := q2.2.1; let loc1 := q2.2.2.1; let isClosing := q2.2.2.2
+           let w2 := if isClosing then c2 w1 { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag } else w1
+           let r2 : RunState nM nC nCV Locus := { (scaleVerifiedRun cg lam hlam cur).run with inChannels := (scaleVerifiedRun cg lam hlam cur).run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isClosing, woken := false } else c) }
+           let cur2 : VerifiedRun (scaleCoreGraph lam cg) W Locus :=
+             { world := w2, run := r2
+             , inv := ⟨(scaleVerifiedRun cg lam hlam cur).inv.1, (scaleVerifiedRun cg lam hlam cur).inv.2.1, (scaleVerifiedRun cg lam hlam cur).inv.2.2.1,
+                       channelIdInv_of_same_ids (scaleVerifiedRun cg lam hlam cur).run r2 rfl
+                         (by dsimp only [r2]; rw [List.map_map]; apply List.map_congr_left; intro c _; dsimp only [Function.comp]; split <;> rfl)
+                         rfl rfl (scaleVerifiedRun cg lam hlam cur).inv.2.2.2⟩ }
+           let isCont : Bool := match effB.scale lam with | .finite b => decide (b > 0) | .infinite => !isClosing
+           if hsup : supplied > 0 then vrInflow cur2 tn mid supplied loc1 isCont (.inCh chId) (clampNonneg dTau) (Rat.le_of_lt hsup) else cur2) =
+          scaleVerifiedRun cg lam hlam
+          (let w1 := q1.1; let supplied := q1.2.1; let loc1 := q1.2.2.1; let isClosing := q1.2.2.2
+           let w2 := if isClosing then c1 w1 { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid, conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := cur.run.sourceTag } else w1
+           let r2 : RunState nM nC nCV Locus := { cur.run with inChannels := cur.run.inChannels.map (fun c => if c.channelId = cid then { c with locus := loc1, closed := isClosing, woken := false } else c) }
+           let cur2 : VerifiedRun cg W Locus :=
+             { world := w2, run := r2
+             , inv := ⟨cur.inv.1, cur.inv.2.1, cur.inv.2.2.1,
+                       channelIdInv_of_same_ids cur.run r2 rfl
+                         (by dsimp only [r2]; rw [List.map_map]; apply List.map_congr_left; intro c _; dsimp only [Function.comp]; split <;> rfl)
+                         rfl rfl cur.inv.2.2.2⟩ }
+           let isCont : Bool := match effB with | .finite b => decide (b > 0) | .infinite => !isClosing
+           if hsup : supplied > 0 then vrInflow cur2 tn mid supplied loc1 isCont (.inCh chId) (clampNonneg dTau) (Rat.le_of_lt hsup) else cur2) by
+        apply hquad _ _
+        cases effB with
+        | infinite =>
+          dsimp only [bwScale_inf]
+          have hs := hdim.2.2.1 cur.world
+            { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid
+            , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite, locus := loc, sourceTag := cur.run.sourceTag }
+          dsimp only [bwScale_inf] at hs
+          cases h1 : s1 cur.world
+            { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid
+            , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .infinite, locus := loc, sourceTag := cur.run.sourceTag } with
+          | mk w1raw rep =>
+            simp only [h1] at hs; dsimp only [scaleVerifiedRun_world, scaleVerifiedRun_run, scaleRunState]
+            simp only [hs, Prod.mk.injEq, rat_clampNonneg_mul_left hlam, and_true, rat_mul_lt_zero_iff hlam]; split
+            · simpa [Rat.mul_zero] using (hdim.2.2.2.2 w1raw { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId chId), reported := rep.amount, clamped := 0 }).1 (Or.inr (Or.inl rfl))
+            · rfl
+        | finite b =>
+          dsimp only [bwScale_finite]
+          have hbd : (lam * b * clampNonneg dTau > 0) ↔ (b * clampNonneg dTau > 0) := by
+            rw [Rat.mul_assoc, rat_mul_gt_zero_iff hlam]
+          by_cases hpos : b * clampNonneg dTau > 0
+          · rw [ite_eq_left hpos, ite_eq_left (hbd.mpr hpos)]
+            have hs := hdim.2.2.1 cur.world
+              { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid
+              , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite (b * clampNonneg dTau), locus := loc, sourceTag := cur.run.sourceTag }
+            dsimp only [bwScale_finite] at hs
+            cases h1 : s1 cur.world
+              { channel := mkCh cur.run.contextId cur.run.runId chId, direction := .inp, measureId := mid
+              , conceptId := none, params := [], dTau := clampNonneg dTau, budget := .finite (b * clampNonneg dTau), locus := loc, sourceTag := cur.run.sourceTag } with
+            | mk w1raw rep =>
+              simp only [h1] at hs; dsimp only [scaleVerifiedRun_world, scaleVerifiedRun_run, scaleRunState]
+              simp only [Rat.mul_assoc, hs, Prod.mk.injEq, rat_fclamp_zero_mul_left hlam, and_true,
+                         rat_mul_lt_zero_iff hlam, rat_mul_lt_mul_iff_left hlam]; split
+              · exact (hdim.2.2.2.2 w1raw { code := .suppliedClamped, channel := some (mkCh cur.run.contextId cur.run.runId chId), reported := rep.amount, clamped := fclamp rep.amount 0 (b * clampNonneg dTau) }).1 (Or.inr (Or.inl rfl))
+              · rfl
+          · rw [ite_eq_right hpos, ite_eq_right (mt hbd.mp hpos)]
+            simp only [scaleVerifiedRun_world, Rat.mul_zero]
+      intro q1 q2 hq; rcases q1 with ⟨w1', sup1, loc1, isCl⟩; subst hq
+      have hisCont : (match effB.scale lam with | .finite b => decide (b > 0) | .infinite => !isCl) =
+                     (match effB with | .finite b => decide (b > 0) | .infinite => !isCl) := by
+        cases effB with
+        | infinite => rfl
+        | finite b => exact decide_rat_mul_gt_zero hlam
+      exact hstep_res w1' sup1 loc1 isCl _ _ _ _ hisCont
 
 private theorem upstreamLiveFor_scale {nM nC nCV : Nat} {Locus : Type}
     (lam : Rat) (hlam : (0 : Rat) < lam) (cg : CoreGraph nM nC nCV)
     (r : RunState nM nC nCV Locus) (v : Fin nCV) :
     upstreamLiveFor (scaleCoreGraph lam cg) (scaleRunState lam r) v = upstreamLiveFor cg r v := by
   unfold upstreamLiveFor
-  have h1 : (r.inChannels.map (scaleInCh lam)).any (fun c => !c.closed && coreReach (scaleCoreGraph lam cg) c.targetNode v) =
-            r.inChannels.any (fun c => !c.closed && coreReach cg c.targetNode v) := by
-    induction r.inChannels with
-    | nil => rfl
-    | cons c cs ih => simp only [List.map_cons, List.any_cons, ih]; rw [coreReach_scaleCoreGraph]; rfl
-  have h2 : (r.intBufs.map (scaleIntBuf lam)).any (fun b => decide (b.q > 0) && coreReach (scaleCoreGraph lam cg) b.targetNode v) =
-            r.intBufs.any (fun b => decide (b.q > 0) && coreReach cg b.targetNode v) := by
-    induction r.intBufs with
-    | nil => rfl
-    | cons b bs ih =>
-      simp only [List.map_cons, List.any_cons, ih]; rw [coreReach_scaleCoreGraph]
-      dsimp only [scaleIntBuf]
-      by_cases h : b.q > 0
-      · simp [h, (rat_mul_gt_zero_iff hlam).mpr h]
-      · have h' : ¬ (lam * b.q > 0) := fun hp => h ((rat_mul_gt_zero_iff hlam).mp hp)
-        simp [h, h']
-  have h3 : (r.pendingTokens.map (scaleToken lam)).any (fun t => coreReach (scaleCoreGraph lam cg) t.targetNode v) =
-            r.pendingTokens.any (fun t => coreReach cg t.targetNode v) := by
-    induction r.pendingTokens with
-    | nil => rfl
-    | cons t ts ih => simp only [List.map_cons, List.any_cons, ih]; rw [coreReach_scaleCoreGraph]; rfl
-  have hedges : ∀ (u : Fin nCV),
+  dsimp only [scaleRunState]
+  have h1 := list_any_map_eq (scaleInCh lam) (fun c => !c.closed && coreReach (scaleCoreGraph lam cg) c.targetNode v)
+    (fun c => !c.closed && coreReach cg c.targetNode v) (fun _ => rfl) r.inChannels
+  have h2 := list_any_map_eq (scaleIntBuf lam) (fun b => decide (b.q > 0) && coreReach (scaleCoreGraph lam cg) b.targetNode v)
+    (fun b => decide (b.q > 0) && coreReach cg b.targetNode v) (fun b => by
+      cases b; apply Bool.eq_iff_iff.mpr
+      simp only [scaleIntBuf, Bool.and_eq_true, decide_eq_true_eq, coreReach_scaleCoreGraph, rat_mul_gt_zero_iff hlam]) r.intBufs
+  have h3 := list_any_map_eq (scaleToken lam) (fun t => coreReach (scaleCoreGraph lam cg) t.targetNode v)
+    (fun t => coreReach cg t.targetNode v) (fun _ => rfl) r.pendingTokens
+  have hedges (u : Fin nCV) :
       ((scaleCoreGraph lam cg).edges.any (fun ce => decide (ce.fromNode = u ∧ 0 < ce.weight) && coreReach (scaleCoreGraph lam cg) ce.toNode v)) =
-      (cg.edges.any (fun ce => decide (ce.fromNode = u ∧ 0 < ce.weight) && coreReach cg ce.toNode v)) := by
-    intro u
-    have haux : ∀ (es : List (CoreEdge nCV)),
-        (es.map (scaleCoreEdge lam)).any (fun ce => decide (ce.fromNode = u ∧ 0 < ce.weight) && coreReach (scaleCoreGraph lam cg) ce.toNode v) =
-        es.any (fun ce => decide (ce.fromNode = u ∧ 0 < ce.weight) && coreReach cg ce.toNode v) := by
-      intro es; induction es with
-      | nil => rfl
-      | cons e es ih => simp only [List.map_cons, List.any_cons, ih]; rw [coreReach_scaleCoreGraph]; rfl
-    exact haux cg.edges
-  have h4 : (r.outChannels.map (scaleOutCh lam)).any (fun c => !c.closed && decide (c.q > 0) &&
-              ((scaleCoreGraph lam cg).edges.any (fun ce => decide (ce.fromNode = c.nodeId ∧ 0 < ce.weight) && coreReach (scaleCoreGraph lam cg) ce.toNode v))) =
-            r.outChannels.any (fun c => !c.closed && decide (c.q > 0) &&
-              (cg.edges.any (fun ce => decide (ce.fromNode = c.nodeId ∧ 0 < ce.weight) && coreReach cg ce.toNode v))) := by
-    induction r.outChannels with
-    | nil => rfl
-    | cons c cs ih =>
-      simp only [List.map_cons, List.any_cons, ih]
-      have hq : decide ((scaleOutCh lam c).q > 0) = decide (c.q > 0) := by
-        dsimp only [scaleOutCh]
-        by_cases h : c.q > 0
-        · simp [h, (rat_mul_pos_iff hlam).mpr h]
-        · have h' : ¬ (lam * c.q > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-          simp [h, h']
-      have he : ((scaleCoreGraph lam cg).edges.any (fun ce => decide (ce.fromNode = (scaleOutCh lam c).nodeId ∧ 0 < ce.weight) && coreReach (scaleCoreGraph lam cg) ce.toNode v)) =
-                (cg.edges.any (fun ce => decide (ce.fromNode = c.nodeId ∧ 0 < ce.weight) && coreReach cg ce.toNode v)) := hedges c.nodeId
-      rw [hq, he]; rfl
+      (cg.edges.any (fun ce => decide (ce.fromNode = u ∧ 0 < ce.weight) && coreReach cg ce.toNode v)) :=
+    list_any_map_eq (scaleCoreEdge lam) _ _ (fun _ => rfl) cg.edges
+  have h4 := list_any_map_eq (scaleOutCh lam)
+    (fun c => !c.closed && decide (c.q > 0) && (scaleCoreGraph lam cg).edges.any (fun ce => decide (ce.fromNode = c.nodeId ∧ 0 < ce.weight) && coreReach (scaleCoreGraph lam cg) ce.toNode v))
+    (fun c => !c.closed && decide (c.q > 0) && cg.edges.any (fun ce => decide (ce.fromNode = c.nodeId ∧ 0 < ce.weight) && coreReach cg ce.toNode v))
+    (fun c => by
+      have h1c : (!(scaleOutCh lam c).closed && decide ((scaleOutCh lam c).q > 0)) = (!c.closed && decide (c.q > 0)) := by
+        apply Bool.eq_iff_iff.mpr
+        simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+        simp only [scaleOutCh, rat_mul_gt_zero_iff hlam]
+      have h2c : (scaleCoreGraph lam cg).edges.any (fun ce => decide (ce.fromNode = (scaleOutCh lam c).nodeId ∧ 0 < ce.weight) && coreReach (scaleCoreGraph lam cg) ce.toNode v) =
+                 cg.edges.any (fun ce => decide (ce.fromNode = c.nodeId ∧ 0 < ce.weight) && coreReach cg ce.toNode v) := by
+        change (scaleCoreGraph lam cg).edges.any (fun ce => decide (ce.fromNode = c.nodeId ∧ 0 < ce.weight) && coreReach (scaleCoreGraph lam cg) ce.toNode v) = _
+        exact hedges c.nodeId
+      rw [h1c, h2c]) r.outChannels
+  rw [h1, h2, h3, h4]
   congr 1
-  · dsimp only [scaleRunState]
-    rw [h1, h2, h3, h4]
-  · apply list_any_congr; intro u _
-    rw [coreReach_scaleCoreGraph]
-    dsimp only [scaleCoreGraph, scaleRunState]
-    cases cg.nodes u with
-    | router _ => rfl
-    | worldOut _ _ _ _ => rfl
-    | lif _ th _ =>
-      simp only [scaleCoreNode]
-      by_cases h : th > 0 ∧ r.nodeAcc u ≥ th
-      · have h2 : lam * th > 0 ∧ lam * r.nodeAcc u ≥ lam * th :=
-          ⟨(rat_mul_gt_zero_iff hlam).mpr h.1, (rat_mul_ge_mul_iff_left hlam).mpr h.2⟩
-        simp [h, h2]
-      · have h' : ¬ (lam * th > 0 ∧ lam * r.nodeAcc u ≥ lam * th) :=
-          fun hh => h ⟨(rat_mul_gt_zero_iff hlam).mp hh.1, (rat_mul_ge_mul_iff_left hlam).mp hh.2⟩
-        simp [h, h']
+  apply list_any_congr; intro u _
+  rw [coreReach_scaleCoreGraph]
+  change (decide (u ≠ v) && (match scaleCoreNode lam (cg.nodes u) with | .lif _ theta _ => decide (theta > 0 ∧ lam * r.nodeAcc u ≥ theta) | _ => false) && coreReach cg u v) = _
+  cases cg.nodes u with
+  | router _ | worldOut _ _ _ _ => rfl
+  | lif _ th _ =>
+    dsimp only [scaleCoreNode]
+    apply Bool.eq_iff_iff.mpr
+    simp only [Bool.and_eq_true, decide_eq_true_eq, rat_mul_gt_zero_iff hlam, rat_mul_ge_mul_iff_left hlam]
 
-set_option maxHeartbeats 800000 in
-private theorem vrDecayAllNodes_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+private theorem decayVisit_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig) (lam : Rat) (hlam : (0 : Rat) < lam)
     (hdim : AdapterScalePair adp1 adp2 lam) (dTau : Rat) (ou : Bool)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrDecayAllNodes adp2 cfg vr2 dTau ou).world = (vrDecayAllNodes adp1 cfg vr1 dTau ou).world ∧
-    (vrDecayAllNodes adp2 cfg vr2 dTau ou).run = scaleRunState lam (vrDecayAllNodes adp1 cfg vr1 dTau ou).run := by
-  unfold vrDecayAllNodes decayVisit
+    (vr : VerifiedRun cg W Locus) (v : Fin nCV) :
+    decayVisit adp2 cfg dTau ou (scaleVerifiedRun cg lam hlam vr) v =
+    scaleVerifiedRun cg lam hlam (decayVisit adp1 cfg dTau ou vr v) := by
+  unfold decayVisit
+  have hnd_sc : (scaleCoreGraph lam cg).nodes v = scaleCoreNode lam (cg.nodes v) := rfl
+  by_cases hdt : (if ou = true then clampNonneg (dTau - vr.run.nodeDecayedDt v) else dTau) ≤ 0
+  · rw [ite_eq_left hdt, ite_eq_left (show (if ou = true then clampNonneg (dTau - (scaleVerifiedRun cg lam hlam vr).run.nodeDecayedDt v) else dTau) ≤ 0 from hdt)]
+    cases hnd : cg.nodes v with
+    | router _ | worldOut _ _ _ _ => simp only [hnd_sc, hnd, scaleCoreNode]
+    | lif m0 th gm =>
+      simp only [hnd_sc, hnd, scaleCoreNode]
+      have hcond :
+          (gm > 0 ∧ (scaleVerifiedRun cg lam hlam vr).run.nodeAcc v > 0 ∧
+           (scaleVerifiedRun cg lam hlam vr).run.nodeAcc v < lam * th ∧
+           (!upstreamLiveFor (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr).run v) = true ∧
+           clampNonneg cfg.quantumEpsilon > 0 ∧
+           (scaleVerifiedRun cg lam hlam vr).run.nodeAcc v < clampNonneg cfg.quantumEpsilon * (lam * th)) ↔
+          (gm > 0 ∧ vr.run.nodeAcc v > 0 ∧ vr.run.nodeAcc v < th ∧
+           (!upstreamLiveFor cg vr.run v) = true ∧
+           clampNonneg cfg.quantumEpsilon > 0 ∧
+           vr.run.nodeAcc v < clampNonneg cfg.quantumEpsilon * th) := by
+        change (gm > 0 ∧ lam * vr.run.nodeAcc v > 0 ∧ lam * vr.run.nodeAcc v < lam * th ∧
+                (!upstreamLiveFor (scaleCoreGraph lam cg) (scaleRunState lam vr.run) v) = true ∧
+                clampNonneg cfg.quantumEpsilon > 0 ∧
+                lam * vr.run.nodeAcc v < clampNonneg cfg.quantumEpsilon * (lam * th)) ↔ _
+        rw [upstreamLiveFor_scale lam hlam, rat_mul_comm_left, rat_mul_gt_zero_iff hlam, rat_mul_lt_mul_iff_left hlam, rat_mul_lt_mul_iff_left hlam]
+      by_cases hc : gm > 0 ∧ vr.run.nodeAcc v > 0 ∧ vr.run.nodeAcc v < th ∧
+                    (!upstreamLiveFor cg vr.run v) = true ∧ clampNonneg cfg.quantumEpsilon > 0 ∧
+                    vr.run.nodeAcc v < clampNonneg cfg.quantumEpsilon * th
+      · rw [ite_eq_left hc, ite_eq_left (hcond.mpr hc)]
+        exact vrLeakNode_scale adp1 adp2 lam hlam hdim vr v (vr.run.nodeAcc v) 0 true
+      · rw [ite_eq_right hc, ite_eq_right (mt hcond.mp hc)]
+  · rw [ite_eq_right hdt, ite_eq_right (show ¬ ((if ou = true then clampNonneg (dTau - (scaleVerifiedRun cg lam hlam vr).run.nodeDecayedDt v) else dTau) ≤ 0) from hdt)]
+    cases hnd : cg.nodes v with
+    | router _ | worldOut _ _ _ _ => simp only [hnd_sc, hnd, scaleCoreNode]
+    | lif m0 th gm =>
+      simp only [hnd_sc, hnd, scaleCoreNode]
+      have hcond :
+          (gm > 0 ∧ (scaleVerifiedRun cg lam hlam vr).run.nodeAcc v > 0 ∧ (scaleVerifiedRun cg lam hlam vr).run.nodeAcc v < lam * th) ↔
+          (gm > 0 ∧ vr.run.nodeAcc v > 0 ∧ vr.run.nodeAcc v < th) := by
+        change (gm > 0 ∧ lam * vr.run.nodeAcc v > 0 ∧ lam * vr.run.nodeAcc v < lam * th) ↔ _
+        rw [rat_mul_gt_zero_iff hlam, rat_mul_lt_mul_iff_left hlam]
+      by_cases hc : gm > 0 ∧ vr.run.nodeAcc v > 0 ∧ vr.run.nodeAcc v < th
+      · rw [ite_eq_left hc, ite_eq_left (hcond.mpr hc)]
+        let dtEff := if ou = true then clampNonneg (dTau - vr.run.nodeDecayedDt v) else dTau
+        suffices hleak : ∀ (d1 d2 : Rat), d2 = lam * d1 →
+            vrSetNodeDecayedDt (vrLeakNode adp2 (scaleVerifiedRun cg lam hlam vr) v d2 dtEff true)
+              (fun u => if u = v then dTau else (vrLeakNode adp2 (scaleVerifiedRun cg lam hlam vr) v d2 dtEff true).run.nodeDecayedDt u) =
+            scaleVerifiedRun cg lam hlam
+              (vrSetNodeDecayedDt (vrLeakNode adp1 vr v d1 dtEff true)
+                (fun u => if u = v then dTau else (vrLeakNode adp1 vr v d1 dtEff true).run.nodeDecayedDt u)) by
+          apply hleak _ _
+          change (if (!upstreamLiveFor (scaleCoreGraph lam cg) (scaleRunState lam vr.run) v) = true ∧
+                     clampNonneg cfg.quantumEpsilon > 0 ∧
+                     lam * vr.run.nodeAcc v - (1 - fclamp (cfg.decayModel.eval gm dtEff).1 0 1) * (lam * vr.run.nodeAcc v) < clampNonneg cfg.quantumEpsilon * (lam * th)
+                  then lam * vr.run.nodeAcc v
+                  else (1 - fclamp (cfg.decayModel.eval gm dtEff).1 0 1) * (lam * vr.run.nodeAcc v)) = _
+          simp only [upstreamLiveFor_scale lam hlam, rat_mul_comm_left, ← rat_mul_sub, rat_mul_lt_mul_iff_left hlam]
+          split <;> rfl
+        intro d1 d2 hd; subst hd
+        rw [vrLeakNode_scale adp1 adp2 lam hlam hdim]
+        apply VerifiedRun.ext <;> rfl
+      · rw [ite_eq_right hc, ite_eq_right (mt hcond.mp hc)]
+
+private theorem vrDecayAllNodes_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig) (lam : Rat) (hlam : (0 : Rat) < lam)
+    (hdim : AdapterScalePair adp1 adp2 lam) (dTau : Rat) (ou : Bool) (vr : VerifiedRun cg W Locus) :
+    vrDecayAllNodes adp2 cfg (scaleVerifiedRun cg lam hlam vr) dTau ou =
+    scaleVerifiedRun cg lam hlam (vrDecayAllNodes adp1 cfg vr dTau ou) := by
+  unfold vrDecayAllNodes
   by_cases hdt : dTau ≤ 0
-  · simp only [hdt, ↓reduceIte]; exact ⟨hw, hr⟩
-  · simp only [hdt, ↓reduceIte]
-    generalize List.finRange nCV = vs
-    induction vs generalizing vr1 vr2 with
-    | nil => exact ⟨hw, hr⟩
-    | cons v vs ih =>
-      simp only [List.foldl_cons]
-      have hdec : vr2.run.nodeDecayedDt v = vr1.run.nodeDecayedDt v := by rw [hr]; rfl
-      rw [hdec]
-      by_cases hrem : (if ou = true then clampNonneg (dTau - vr1.run.nodeDecayedDt v) else dTau) ≤ 0
-      · simp only [hrem, ↓reduceIte]
-        rw [show (scaleCoreGraph lam cg).nodes v = scaleCoreNode lam (cg.nodes v) from rfl]
-        cases cg.nodes v with
-        | router _ | worldOut _ _ _ _ => exact ih vr1 vr2 hw hr
-        | lif _ th gm =>
-          have hacc : vr2.run.nodeAcc v = lam * vr1.run.nodeAcc v := by rw [hr]; rfl
-          have hup : upstreamLiveFor (scaleCoreGraph lam cg) vr2.run v = upstreamLiveFor cg vr1.run v := by
-            rw [hr]; exact upstreamLiveFor_scale lam hlam cg vr1.run v
-          have hq : clampNonneg cfg.quantumEpsilon * (lam * th) = lam * (clampNonneg cfg.quantumEpsilon * th) := by
-            rw [← Rat.mul_assoc, Rat.mul_comm _ lam, Rat.mul_assoc]
-          simp only [scaleCoreNode, hacc, hup, hq, rat_mul_gt_zero_iff hlam, rat_mul_lt_mul_iff_left hlam]
-          by_cases hc : gm > 0 ∧ vr1.run.nodeAcc v > 0 ∧ vr1.run.nodeAcc v < th ∧
-              (!upstreamLiveFor cg vr1.run v) = true ∧ clampNonneg cfg.quantumEpsilon > 0 ∧
-              vr1.run.nodeAcc v < clampNonneg cfg.quantumEpsilon * th
-          · rw [ite_eq_left hc, ite_eq_left hc]
-            have hl := vrLeakNode_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr v (vr1.run.nodeAcc v) 0 true
-            exact ih _ _ hl.1 hl.2
-          · rw [ite_eq_right hc, ite_eq_right hc]
-            exact ih vr1 vr2 hw hr
-      · simp only [hrem, ↓reduceIte]
-        have hnd_eq : (scaleCoreGraph lam cg).nodes v = scaleCoreNode lam (cg.nodes v) := rfl
-        rw [hnd_eq]
-        cases hnd : cg.nodes v with
-        | router _ => simp only [scaleCoreNode]; exact ih vr1 vr2 hw hr
-        | worldOut _ _ _ _ => simp only [scaleCoreNode]; exact ih vr1 vr2 hw hr
-        | lif _ th gm =>
-          simp only [scaleCoreNode]
-          have hacc : vr2.run.nodeAcc v = lam * vr1.run.nodeAcc v := by rw [hr]; rfl
-          rw [hacc]
-          have hcond : (gm > 0 ∧ lam * vr1.run.nodeAcc v > 0 ∧ lam * vr1.run.nodeAcc v < lam * th) ↔
-                       (gm > 0 ∧ vr1.run.nodeAcc v > 0 ∧ vr1.run.nodeAcc v < th) := by
-            rw [rat_mul_gt_zero_iff hlam, rat_mul_lt_mul_iff_left hlam]
-          by_cases hc : gm > 0 ∧ vr1.run.nodeAcc v > 0 ∧ vr1.run.nodeAcc v < th
-          · simp only [hc, hcond.mpr hc]
-            have hup : upstreamLiveFor (scaleCoreGraph lam cg) vr2.run v = upstreamLiveFor cg vr1.run v := by
-              rw [hr]; exact upstreamLiveFor_scale lam hlam cg vr1.run v
-            rw [hup]
-            let remDt0 := if ou = true then clampNonneg (dTau - vr1.run.nodeDecayedDt v) else dTau
-            have hraw : (1 - fclamp (cfg.decayModel.eval gm remDt0).1 0 1) * (lam * vr1.run.nodeAcc v) =
-                        lam * ((1 - fclamp (cfg.decayModel.eval gm remDt0).1 0 1) * vr1.run.nodeAcc v) := by
-              rw [← Rat.mul_assoc, Rat.mul_comm (1 - _) lam, Rat.mul_assoc]
-            rw [hraw, ← rat_mul_sub]
-            have hq_comm : clampNonneg cfg.quantumEpsilon * (lam * th) = lam * (clampNonneg cfg.quantumEpsilon * th) := by
-              rw [← Rat.mul_assoc, Rat.mul_comm _ lam, Rat.mul_assoc]
-            have hdelta :
-                (if ((!upstreamLiveFor cg vr1.run v) = true ∧ clampNonneg cfg.quantumEpsilon > 0 ∧
-                    lam * (vr1.run.nodeAcc v - (1 - fclamp (cfg.decayModel.eval gm remDt0).1 0 1) * vr1.run.nodeAcc v) <
-                    clampNonneg cfg.quantumEpsilon * (lam * th)) then lam * vr1.run.nodeAcc v
-                 else lam * ((1 - fclamp (cfg.decayModel.eval gm remDt0).1 0 1) * vr1.run.nodeAcc v)) =
-                lam * (if ((!upstreamLiveFor cg vr1.run v) = true ∧ clampNonneg cfg.quantumEpsilon > 0 ∧
-                    vr1.run.nodeAcc v - (1 - fclamp (cfg.decayModel.eval gm remDt0).1 0 1) * vr1.run.nodeAcc v <
-                    clampNonneg cfg.quantumEpsilon * th) then vr1.run.nodeAcc v
-                 else (1 - fclamp (cfg.decayModel.eval gm remDt0).1 0 1) * vr1.run.nodeAcc v) := by
-              simp only [hq_comm, rat_mul_lt_mul_iff_left hlam]
-              split <;> rfl
-            rw [hdelta]
-            let delta0 : Rat :=
-              if ((!upstreamLiveFor cg vr1.run v) = true ∧ clampNonneg cfg.quantumEpsilon > 0 ∧
-                  vr1.run.nodeAcc v - (1 - fclamp (cfg.decayModel.eval gm remDt0).1 0 1) * vr1.run.nodeAcc v <
-                  clampNonneg cfg.quantumEpsilon * th) then vr1.run.nodeAcc v
-              else (1 - fclamp (cfg.decayModel.eval gm remDt0).1 0 1) * vr1.run.nodeAcc v
-            have hlk := vrLeakNode_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr v delta0 remDt0 true
-            let nd2 : Fin nCV → Rat := fun u => if u = v then dTau else (vrLeakNode adp2 vr2 v (lam * delta0) remDt0 true).run.nodeDecayedDt u
-            let nd1 : Fin nCV → Rat := fun u => if u = v then dTau else (vrLeakNode adp1 vr1 v delta0 remDt0 true).run.nodeDecayedDt u
-            have hnd_eq : nd2 = nd1 := by
-              funext u; dsimp only [nd2, nd1]; rw [hlk.2]; rfl
-            have hset_w : (vrSetNodeDecayedDt (vrLeakNode adp2 vr2 v (lam * delta0) remDt0 true) nd2).world =
-                          (vrSetNodeDecayedDt (vrLeakNode adp1 vr1 v delta0 remDt0 true) nd1).world := hlk.1
-            have hset_r : (vrSetNodeDecayedDt (vrLeakNode adp2 vr2 v (lam * delta0) remDt0 true) nd2).run =
-                          scaleRunState lam (vrSetNodeDecayedDt (vrLeakNode adp1 vr1 v delta0 remDt0 true) nd1).run := by
-              unfold vrSetNodeDecayedDt; dsimp only; rw [hlk.2, hnd_eq]; rfl
-            exact ih _ _ hset_w hset_r
-          · have hc' : ¬ (gm > 0 ∧ lam * vr1.run.nodeAcc v > 0 ∧ lam * vr1.run.nodeAcc v < lam * th) :=
-              fun hh => hc (hcond.mp hh)
-            simp only [hc, hc', ↓reduceIte]
-            exact ih vr1 vr2 hw hr
+  · rw [ite_eq_left hdt, ite_eq_left hdt]
+  · rw [ite_eq_right hdt, ite_eq_right hdt]
+    exact scale_foldl_vr lam hlam _ _ (decayVisit_scale adp1 adp2 cfg lam hlam hdim dTau ou) (List.finRange nCV) vr
 
 private theorem pickNextStage2Item_scale {nM nC nCV : Nat} {Locus : Type}
     (lam : Rat) (hlam : (0 : Rat) < lam) (cg : CoreGraph nM nC nCV)
     (r : RunState nM nC nCV Locus) (se : List Nat) :
     pickNextStage2Item (scaleCoreGraph lam cg) (scaleRunState lam r) se =
     pickNextStage2Item cg r se := by
+  have hcand : stage2Candidates (scaleCoreGraph lam cg) (scaleRunState lam r) se = stage2Candidates cg r se := by
+    unfold stage2Candidates
+    dsimp only [scaleRunState]
+    have hfind (eid : Nat) :
+        (scaleCoreGraph lam cg).edges.find? (fun ce => decide (ce.edgeId = eid)) =
+        (cg.edges.find? (fun ce => decide (ce.edgeId = eid))).map (scaleCoreEdge lam) :=
+      list_find?_map_eq (scaleCoreEdge lam) _ _ (fun _ => rfl) cg.edges
+    congr 1
+    · exact list_filterMap_map_eq (scaleIntBuf lam) _ _ (fun b => by
+        have hc : (!se.contains (scaleIntBuf lam b).edgeId && decide ((scaleIntBuf lam b).q > 0) && decide ((scaleIntBuf lam b).availDt > 0)) =
+                  (!se.contains b.edgeId && decide (b.q > 0) && decide (b.availDt > 0)) := by
+          apply Bool.eq_iff_iff.mpr
+          simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+          simp only [scaleIntBuf, rat_mul_gt_zero_iff hlam]
+        rw [hc, show (scaleIntBuf lam b).edgeId = b.edgeId from rfl, hfind]
+        cases cg.edges.find? (fun ce => decide (ce.edgeId = b.edgeId)) <;> rfl) r.intBufs
+    · exact list_filterMap_map_eq (scaleOutCh lam) _ _ (fun c => by
+        have hc1 : (!(scaleOutCh lam c).closed && !(scaleOutCh lam c).steppedThisTick && decide ((scaleOutCh lam c).q > 0)) =
+                   (!c.closed && !c.steppedThisTick && decide (c.q > 0)) := by
+          apply Bool.eq_iff_iff.mpr
+          simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+          simp only [scaleOutCh, rat_mul_gt_zero_iff hlam]
+        have hc2 : decide ((scaleOutCh lam c).effB = .infinite) = decide (c.effB = .infinite) := by
+          apply Bool.eq_iff_iff.mpr; simp only [decide_eq_true_eq]; simp only [scaleOutCh, bandwidth_scale_eq_inf_iff]
+        have hc3 : (decide ((scaleOutCh lam c).availDt > 0) && decide ((scaleOutCh lam c).effB ≠ .finite 0)) =
+                   (decide (c.availDt > 0) && decide (c.effB ≠ .finite 0)) := by
+          apply Bool.eq_iff_iff.mpr
+          simp only [Bool.and_eq_true, decide_eq_true_eq]
+          simp only [scaleOutCh, ne_eq, bandwidth_scale_eq_zero_iff hlam]
+        rw [hc1, hc2, hc3, show (scaleOutCh lam c).nodeId = c.nodeId from rfl,
+            show (scaleOutCh lam c).channelId = c.channelId from rfl, coreNodeStage2Rank_scale]) r.outChannels
   unfold pickNextStage2Item
-  have hib :
-      ((scaleRunState lam r).intBufs.filterMap (fun b =>
-        if !(se.contains b.edgeId) && decide (b.q > 0) && decide (b.availDt > 0) then
-          let rk := match (scaleCoreGraph lam cg).edges.find? (fun ce => decide (ce.edgeId = b.edgeId)) with
-            | some ce => coreEdgeStage2Rank (scaleCoreGraph lam cg) ce | none => 0
-          some ((rk, 1), Stage2Choice.intBuf b.edgeId)
-        else none)) =
-      (r.intBufs.filterMap (fun b =>
-        if !(se.contains b.edgeId) && decide (b.q > 0) && decide (b.availDt > 0) then
-          let rk := match cg.edges.find? (fun ce => decide (ce.edgeId = b.edgeId)) with
-            | some ce => coreEdgeStage2Rank cg ce | none => 0
-          some ((rk, 1), Stage2Choice.intBuf b.edgeId)
-        else none)) := by
-    have hfind : ∀ eid : Nat,
-        ((scaleCoreGraph lam cg).edges.find? (fun ce => decide (ce.edgeId = eid))) =
-        (cg.edges.find? (fun ce => decide (ce.edgeId = eid))).map (scaleCoreEdge lam) := by
-      intro eid; dsimp only [scaleCoreGraph]
-      induction cg.edges with
-      | nil => rfl
-      | cons e es ih =>
-        simp only [List.map_cons, List.find?_cons]
-        have hd : decide ((scaleCoreEdge lam e).edgeId = eid) = decide (e.edgeId = eid) := rfl
-        rw [hd]
-        cases decide (e.edgeId = eid) with
-        | true => rfl
-        | false => exact ih
-    dsimp only [scaleRunState]
-    induction r.intBufs with
-    | nil => rfl
-    | cons b bs ih =>
-      rw [List.map_cons, List.filterMap_cons, List.filterMap_cons, ih]
-      have hq : decide ((scaleIntBuf lam b).q > 0) = decide (b.q > 0) := by
-        dsimp only [scaleIntBuf]
-        by_cases h : b.q > 0
-        · simp [h, (rat_mul_gt_zero_iff hlam).mpr h]
-        · have h' : ¬ (lam * b.q > 0) := fun hp => h ((rat_mul_gt_zero_iff hlam).mp hp)
-          simp [h, h']
-      have heid : (scaleIntBuf lam b).edgeId = b.edgeId := rfl
-      have hdt : (scaleIntBuf lam b).availDt = b.availDt := rfl
-      rw [hq, heid, hdt]
-      by_cases hcond : (!se.contains b.edgeId && decide (b.q > 0) && decide (b.availDt > 0)) = true
-      · simp only [hcond, ↓reduceIte, hfind]
-        cases cg.edges.find? (fun ce => decide (ce.edgeId = b.edgeId)) with
-        | none => rfl
-        | some ce => simp only [Option.map_some, coreEdgeStage2Rank_scale]
-      · rw [ite_eq_right hcond, ite_eq_right hcond]
-  have hout :
-      ((scaleRunState lam r).outChannels.filterMap (fun c =>
-        if !c.closed && !c.steppedThisTick && decide (c.q > 0) then
-          if decide (c.effB = .infinite) then
-            some ((coreNodeStage2Rank (scaleCoreGraph lam cg) c.nodeId, 0), Stage2Choice.outCh c.channelId)
-          else if decide (c.availDt > 0) && decide (c.effB ≠ .finite 0) then
-            some ((coreNodeStage2Rank (scaleCoreGraph lam cg) c.nodeId, 2), Stage2Choice.outCh c.channelId)
-          else none
-        else none)) =
-      (r.outChannels.filterMap (fun c =>
-        if !c.closed && !c.steppedThisTick && decide (c.q > 0) then
-          if decide (c.effB = .infinite) then
-            some ((coreNodeStage2Rank cg c.nodeId, 0), Stage2Choice.outCh c.channelId)
-          else if decide (c.availDt > 0) && decide (c.effB ≠ .finite 0) then
-            some ((coreNodeStage2Rank cg c.nodeId, 2), Stage2Choice.outCh c.channelId)
-          else none
-        else none)) := by
-    dsimp only [scaleRunState]
-    induction r.outChannels with
-    | nil => rfl
-    | cons c cs ih =>
-      rw [List.map_cons, List.filterMap_cons, List.filterMap_cons, ih]
-      have hq : decide ((scaleOutCh lam c).q > 0) = decide (c.q > 0) := by
-        dsimp only [scaleOutCh]
-        by_cases h : c.q > 0
-        · simp [h, (rat_mul_gt_zero_iff hlam).mpr h]
-        · have h' : ¬ (lam * c.q > 0) := fun hp => h ((rat_mul_gt_zero_iff hlam).mp hp)
-          simp [h, h']
-      have hinf_gen : ∀ b : Bandwidth Rat, decide (b.scale lam = .infinite) = decide (b = .infinite) := by
-        intro b; cases b <;> simp [bwScale_inf, bwScale_finite]
-      have hnz_gen : ∀ b : Bandwidth Rat, decide (b.scale lam ≠ .finite 0) = decide (b ≠ .finite 0) := by
-        intro b; cases b with
-        | infinite => simp [bwScale_inf]
-        | finite v => simp [bwScale_finite, rat_mul_eq_zero_iff hlam]
-      have hinf : decide ((scaleOutCh lam c).effB = .infinite) = decide (c.effB = .infinite) := hinf_gen c.effB
-      have hnz : decide ((scaleOutCh lam c).effB ≠ .finite 0) = decide (c.effB ≠ .finite 0) := hnz_gen c.effB
-      have hcl : (scaleOutCh lam c).closed = c.closed := rfl
-      have hst : (scaleOutCh lam c).steppedThisTick = c.steppedThisTick := rfl
-      have hnid : (scaleOutCh lam c).nodeId = c.nodeId := rfl
-      have hcid : (scaleOutCh lam c).channelId = c.channelId := rfl
-      have hdt : (scaleOutCh lam c).availDt = c.availDt := rfl
-      rw [hcl, hst, hq, hinf, hnz, hnid, hcid, hdt, coreNodeStage2Rank_scale]
-  have hcat : (scaleRunState lam r).intBufs.filterMap (fun b =>
-        if !(se.contains b.edgeId) && decide (b.q > 0) && decide (b.availDt > 0) then
-          let rk := match (scaleCoreGraph lam cg).edges.find? (fun ce => decide (ce.edgeId = b.edgeId)) with
-            | some ce => coreEdgeStage2Rank (scaleCoreGraph lam cg) ce | none => 0
-          some ((rk, 1), Stage2Choice.intBuf b.edgeId)
-        else none) ++
-      (scaleRunState lam r).outChannels.filterMap (fun c =>
-        if !c.closed && !c.steppedThisTick && decide (c.q > 0) then
-          if decide (c.effB = .infinite) then
-            some ((coreNodeStage2Rank (scaleCoreGraph lam cg) c.nodeId, 0), Stage2Choice.outCh c.channelId)
-          else if decide (c.availDt > 0) && decide (c.effB ≠ .finite 0) then
-            some ((coreNodeStage2Rank (scaleCoreGraph lam cg) c.nodeId, 2), Stage2Choice.outCh c.channelId)
-          else none
-        else none) =
-      r.intBufs.filterMap (fun b =>
-        if !(se.contains b.edgeId) && decide (b.q > 0) && decide (b.availDt > 0) then
-          let rk := match cg.edges.find? (fun ce => decide (ce.edgeId = b.edgeId)) with
-            | some ce => coreEdgeStage2Rank cg ce | none => 0
-          some ((rk, 1), Stage2Choice.intBuf b.edgeId)
-        else none) ++
-      r.outChannels.filterMap (fun c =>
-        if !c.closed && !c.steppedThisTick && decide (c.q > 0) then
-          if decide (c.effB = .infinite) then
-            some ((coreNodeStage2Rank cg c.nodeId, 0), Stage2Choice.outCh c.channelId)
-          else if decide (c.availDt > 0) && decide (c.effB ≠ .finite 0) then
-            some ((coreNodeStage2Rank cg c.nodeId, 2), Stage2Choice.outCh c.channelId)
-          else none
-        else none) := by rw [hib, hout]
-  exact congrArg (fun (xs : List ((Nat × Nat) × Stage2Choice)) => match xs with
-    | [] => none
-    | first :: rest => some (rest.foldl (fun (best cur : (Nat × Nat) × Stage2Choice) => if stage2KeyLt cur.1 best.1 then cur else best) first).2) hcat
+  rw [hcand]
 
 private theorem vrRunStage2Wave_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (clex : CompiledLexicon nM nC) (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig)
     (lam : Rat) (hlam : (0 : Rat) < lam) (hdim : AdapterScalePair adp1 adp2 lam) (tickDt : Rat)
-    (wf : Nat) :
-    ∀ (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-      (se : List Nat) (fl : Nat),
-      vr2.world = vr1.world → vr2.run = scaleRunState lam vr1.run →
-      let r1 := vrRunStage2Wave clex adp1 cfg vr1 tickDt se fl wf
-      let r2 := vrRunStage2Wave clex adp2 cfg vr2 tickDt se fl wf
-      r2.1.world = r1.1.world ∧ r2.1.run = scaleRunState lam r1.1.run ∧ r2.2.1 = r1.2.1 ∧ r2.2.2 = r1.2.2 := by
-  induction wf with
-  | zero => intro vr1 vr2 se fl hw hr; exact ⟨hw, hr, rfl, rfl⟩
+    (wf : Nat) (vr : VerifiedRun cg W Locus) (se : List Nat) (fl : Nat) :
+    vrRunStage2Wave clex adp2 cfg (scaleVerifiedRun cg lam hlam vr) tickDt se fl wf =
+    let r := vrRunStage2Wave clex adp1 cfg vr tickDt se fl wf
+    (scaleVerifiedRun cg lam hlam r.1, r.2) := by
+  induction wf generalizing vr se fl with
+  | zero => rfl
   | succ wf ih =>
-    intro vr1 vr2 se fl hw hr
-    dsimp only
     unfold vrRunStage2Wave
     by_cases hfl : fl = 0
-    · rw [ite_eq_left hfl, ite_eq_left hfl]; exact ⟨hw, hr, rfl, rfl⟩
+    · rw [ite_eq_left hfl, ite_eq_left hfl]
     · rw [ite_eq_right hfl, ite_eq_right hfl]
-      have hpick : pickNextStage2Item (scaleCoreGraph lam cg) vr2.run se = pickNextStage2Item cg vr1.run se := by
-        rw [hr]; exact pickNextStage2Item_scale lam hlam cg vr1.run se
-      rw [hpick]
-      cases pickNextStage2Item cg vr1.run se with
-      | none => exact ⟨hw, hr, rfl, rfl⟩
+      rw [show pickNextStage2Item (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr).run se = pickNextStage2Item cg vr.run se from
+        pickNextStage2Item_scale lam hlam cg vr.run se]
+      cases pickNextStage2Item cg vr.run se with
+      | none => rfl
       | some choice =>
         cases choice with
         | intBuf eid =>
           dsimp only
-          by_cases hzero : tickDt ≤ 0
-          · rw [ite_eq_left hzero, ite_eq_left hzero]; exact ⟨hw, hr, rfl, rfl⟩
-          · rw [ite_eq_right hzero, ite_eq_right hzero]
-            have hst := vrStepOneIntBuf_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr eid
-            have hcas := vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim tickDt (some (eid :: se)) fl _ _ hst.1 hst.2
-            dsimp only at hcas
-            rw [hcas.2.2]
-            exact ih _ _ (eid :: se) _ hcas.1 hcas.2.1
+          by_cases hdt : tickDt ≤ 0
+          · rw [ite_eq_left hdt, ite_eq_left hdt]
+          · rw [ite_eq_right hdt, ite_eq_right hdt]
+            simp only [vrStepOneIntBuf_scale adp1 adp2 lam hlam hdim, vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim]
+            exact ih _ _ _
         | outCh cid =>
           dsimp only
-          have hfind : (vr2.run.outChannels.find? (fun c => decide (c.channelId = cid) && !c.closed)) =
-                       (vr1.run.outChannels.find? (fun c => decide (c.channelId = cid) && !c.closed)).map (scaleOutCh lam) := by
-            rw [hr]; dsimp only [scaleRunState]
-            induction vr1.run.outChannels with
-            | nil => rfl
-            | cons c cs ihc =>
-              simp only [List.map_cons, List.find?_cons]
-              have hd : (decide ((scaleOutCh lam c).channelId = cid) && !(scaleOutCh lam c).closed) =
-                        (decide (c.channelId = cid) && !c.closed) := rfl
-              rw [hd]
-              cases (decide (c.channelId = cid) && !c.closed) with
-              | true => rfl
-              | false => exact ihc
+          have hfind :
+              ((scaleVerifiedRun cg lam hlam vr).run.outChannels.find? (fun c => decide (c.channelId = cid) && !c.closed)) =
+              (vr.run.outChannels.find? (fun c => decide (c.channelId = cid) && !c.closed)).map (scaleOutCh lam) :=
+            list_find?_map_eq (scaleOutCh lam) (fun c => decide (c.channelId = cid) && !c.closed)
+              (fun c => decide (c.channelId = cid) && !c.closed) (fun _ => rfl) vr.run.outChannels
           rw [hfind]
-          cases vr1.run.outChannels.find? (fun c => decide (c.channelId = cid) && !c.closed) with
+          cases vr.run.outChannels.find? (fun c => decide (c.channelId = cid) && !c.closed) with
           | none =>
-            simp only [Option.map_none]
-            have hset := vrSettleOutChAt_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr cid 0 false false 0
-            have hcas := vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim tickDt (some se) (fl - 1) _ _ hset.1 hset.2
-            dsimp only at hcas
-            rw [hcas.2.2]
-            exact ih _ _ se _ hcas.1 hcas.2.1
+            dsimp only [Option.map_none]
+            simp only [vrSettleOutChAt_scale adp1 adp2 lam hlam hdim, vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim]
+            exact ih _ _ _
           | some ch =>
-            simp only [Option.map_some, scaleOutCh]
-            have hset := vrSettleOutChAt_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr cid ch.availDt false false ch.availDt
-            have hcas := vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim tickDt (some se) (fl - 1) _ _ hset.1 hset.2
-            dsimp only at hcas
-            rw [hcas.2.2]
-            exact ih _ _ se _ hcas.1 hcas.2.1
+            dsimp only [Option.map_some, scaleOutCh]
+            simp only [vrSettleOutChAt_scale adp1 adp2 lam hlam hdim, vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim]
+            exact ih _ _ _
 
 private theorem vrFlushPersistentUnhandled_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrFlushPersistentUnhandled adp2 vr2).world = (vrFlushPersistentUnhandled adp1 vr1).world ∧
-    (vrFlushPersistentUnhandled adp2 vr2).run = scaleRunState lam (vrFlushPersistentUnhandled adp1 vr1).run := by
-  unfold vrFlushPersistentUnhandled; dsimp only; rw [hw, hr]; dsimp only [scaleRunState]
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus) :
+    vrFlushPersistentUnhandled adp2 (scaleVerifiedRun cg lam hlam vr) =
+    scaleVerifiedRun cg lam hlam (vrFlushPersistentUnhandled adp1 vr) := by
+  unfold vrFlushPersistentUnhandled; dsimp only [scaleVerifiedRun, scaleRunState]
   have hf := foldl_worldList_scale (scaleUnhandledCh lam)
-    (flushUnhandledStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag)
-    (flushUnhandledStep adp2 vr1.run.contextId vr1.run.runId vr1.run.sourceTag)
+    (flushUnhandledStep adp1 vr.run.contextId vr.run.runId vr.run.sourceTag)
+    (flushUnhandledStep adp2 vr.run.contextId vr.run.runId vr.run.sourceTag)
     (fun wA accA u => by
       dsimp only [flushUnhandledStep, scaleUnhandledCh]
       rw [decide_rat_mul_gt_zero hlam]
@@ -4517,380 +3754,278 @@ private theorem vrFlushPersistentUnhandled_scale {nM nC nCV : Nat} {cg : CoreGra
       | true =>
         simp only [↓reduceIte]
         have hst := hdim.2.2.1 wA
-          { channel := mkCh vr1.run.contextId vr1.run.runId u.channelId, direction := .out, measureId := u.measureId
+          { channel := mkCh vr.run.contextId vr.run.runId u.channelId, direction := .out, measureId := u.measureId
           , conceptId := none, params := [], dTau := u.pendingDt, budget := .finite u.pendingAmt
-          , locus := u.locus, sourceTag := vr1.run.sourceTag }
-        rw [bwScale_finite] at hst
+          , locus := u.locus, sourceTag := vr.run.sourceTag }
+        dsimp only [bwScale_finite] at hst
         cases h1 : adp1.stepChannel wA
-          { channel := mkCh vr1.run.contextId vr1.run.runId u.channelId, direction := .out, measureId := u.measureId
+          { channel := mkCh vr.run.contextId vr.run.runId u.channelId, direction := .out, measureId := u.measureId
           , conceptId := none, params := [], dTau := u.pendingDt, budget := .finite u.pendingAmt
-          , locus := u.locus, sourceTag := vr1.run.sourceTag } with
+          , locus := u.locus, sourceTag := vr.run.sourceTag } with
         | mk w1 rep =>
           simp only [h1] at hst
-          exact Prod.ext (by change (adp2.stepChannel wA _).1 = (adp1.stepChannel wA _).1; rw [hst, h1])
-            (by simp [List.map_append, scaleUnhandledCh, Rat.mul_zero]))
-    vr1.run.unhandledChs vr1.world []
+          change ((adp2.stepChannel wA _).1, _) = ((adp1.stepChannel wA _).1, _)
+          rw [hst, h1]; simp only [List.map_append, List.map_singleton, scaleUnhandledCh, Rat.mul_zero])
+    vr.run.unhandledChs vr.world []
   simp only [List.map_nil] at hf
-  rw [hf]; exact ⟨rfl, rfl⟩
+  apply VerifiedRun.ext <;> simp only [hf]
 
 private theorem vrEmitMaxActDiag_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (cfg : RunConfig) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam) (se : List Nat) (ff : Nat)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrEmitMaxActDiag adp2 cfg se ff vr2).1.world = (vrEmitMaxActDiag adp1 cfg se ff vr1).1.world ∧
-    (vrEmitMaxActDiag adp2 cfg se ff vr2).1.run = scaleRunState lam (vrEmitMaxActDiag adp1 cfg se ff vr1).1.run ∧
-    (vrEmitMaxActDiag adp2 cfg se ff vr2).2 = (vrEmitMaxActDiag adp1 cfg se ff vr1).2 := by
-  have h1 : vr2.run.pendingTokens.isEmpty = vr1.run.pendingTokens.isEmpty := by
-    rw [hr]; dsimp only [scaleRunState]; cases vr1.run.pendingTokens <;> rfl
-  have h2 : hasReadyLifNode (scaleCoreGraph lam cg) vr2.run = hasReadyLifNode cg vr1.run := by
-    rw [hr]; exact hasReadyLifNode_scale lam hlam cg vr1.run
-  have h3 : vr2.run.intBufs.any (fun b => !(se.contains b.edgeId) && decide (b.q > 0) && decide (b.availDt > 0)) =
-            vr1.run.intBufs.any (fun b => !(se.contains b.edgeId) && decide (b.q > 0) && decide (b.availDt > 0)) := by
-    rw [hr]; dsimp only [scaleRunState]
-    induction vr1.run.intBufs with
-    | nil => rfl
-    | cons b bs ih =>
-      simp only [List.map_cons, List.any_cons, scaleIntBuf, ih]
-      by_cases h : b.q > 0
-      · simp [h, (rat_mul_pos_iff hlam).mpr h]
-      · have h' : ¬ (lam * b.q > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-        simp [h, h']
-  have h4 : vr2.run.outChannels.any (fun c => !c.closed && !c.steppedThisTick && decide (c.q > 0) &&
-              (decide (c.effB = .infinite) || (decide (c.availDt > 0) && decide (c.effB ≠ .finite 0)))) =
-            vr1.run.outChannels.any (fun c => !c.closed && !c.steppedThisTick && decide (c.q > 0) &&
-              (decide (c.effB = .infinite) || (decide (c.availDt > 0) && decide (c.effB ≠ .finite 0)))) := by
-    rw [hr]; dsimp only [scaleRunState]
-    induction vr1.run.outChannels with
-    | nil => rfl
-    | cons c cs ih =>
-      simp only [List.map_cons, List.any_cons, scaleOutCh, ih]
-      have hq : decide (lam * c.q > 0) = decide (c.q > 0) := by
-        by_cases h : c.q > 0
-        · simp [h, (rat_mul_pos_iff hlam).mpr h]
-        · have h' : ¬ (lam * c.q > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-          simp [h, h']
-      have hinf : decide (c.effB.scale lam = .infinite) = decide (c.effB = .infinite) := by
-        cases c.effB <;> simp [bwScale_inf, bwScale_finite]
-      have hnz : decide (c.effB.scale lam ≠ .finite 0) = decide (c.effB ≠ .finite 0) := by
-        cases c.effB with
-        | infinite => simp [bwScale_inf]
-        | finite b => simp [bwScale_finite, rat_mul_eq_zero_iff hlam]
-      rw [hq, hinf, hnz]
-  unfold vrEmitMaxActDiag hasUnfinishedWork
-  dsimp only
-  rw [h1, h2, h3, h4]
-  split
-  · dsimp only; rw [hw, hr]
-    exact ⟨(hdim.2.2.2.2 vr1.world { code := .activationLimitHit, channel := none, reported := cfg.maxActivationsPerStep, clamped := cfg.maxActivationsPerStep }).2 (Or.inl rfl), rfl, rfl⟩
-  · exact ⟨hw, hr, rfl⟩
+    (hdim : AdapterScalePair adp1 adp2 lam) (se : List Nat) (ff : Nat) (vr : VerifiedRun cg W Locus) :
+    vrEmitMaxActDiag adp2 cfg se ff (scaleVerifiedRun cg lam hlam vr) =
+    let r := vrEmitMaxActDiag adp1 cfg se ff vr
+    (scaleVerifiedRun cg lam hlam r.1, r.2) := by
+  have hunf : hasUnfinishedWork (scaleCoreGraph lam cg) (scaleRunState lam vr.run) se = hasUnfinishedWork cg vr.run se := by
+    unfold hasUnfinishedWork
+    rw [hasReadyLifNode_scale lam hlam]
+    dsimp only [scaleRunState]
+    rw [pending_isEmpty_scale, List.any_map, List.any_map]
+    congr 1
+    · congr 1
+      apply list_any_congr; intro b _
+      apply Bool.eq_iff_iff.mpr
+      simp only [Function.comp, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+      simp only [scaleIntBuf, rat_mul_gt_zero_iff hlam]
+    · apply list_any_congr; intro c _
+      apply Bool.eq_iff_iff.mpr
+      simp only [Function.comp, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+      simp only [scaleOutCh, rat_mul_gt_zero_iff hlam, bandwidth_scale_eq_inf_iff, ne_eq, bandwidth_scale_eq_zero_iff hlam]
+  unfold vrEmitMaxActDiag
+  by_cases hc : (decide (ff = 0) && hasUnfinishedWork cg vr.run se) = true
+  · have hc2 : (decide (ff = 0) && hasUnfinishedWork (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr).run se) = true := by
+      change (decide (ff = 0) && hasUnfinishedWork (scaleCoreGraph lam cg) (scaleRunState lam vr.run) se) = true
+      rw [hunf]; exact hc
+    rw [ite_eq_left hc, ite_eq_left hc2]
+    refine Prod.ext (VerifiedRun.ext ?_ rfl) rfl
+    exact (hdim.2.2.2.2 vr.world { code := .activationLimitHit, channel := none, reported := cfg.maxActivationsPerStep, clamped := cfg.maxActivationsPerStep }).2 (Or.inl rfl)
+  · have hc2 : ¬ ((decide (ff = 0) && hasUnfinishedWork (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr).run se) = true) := by
+      change ¬ ((decide (ff = 0) && hasUnfinishedWork (scaleCoreGraph lam cg) (scaleRunState lam vr.run) se) = true)
+      rw [hunf]; exact hc
+    rw [ite_eq_right hc, ite_eq_right hc2]
 
 private theorem vrCloseDrainedChannels_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam) (dt : Rat) (hl : Bool)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrCloseDrainedChannels adp2 vr2 dt hl).world = (vrCloseDrainedChannels adp1 vr1 dt hl).world ∧
-    (vrCloseDrainedChannels adp2 vr2 dt hl).run = scaleRunState lam (vrCloseDrainedChannels adp1 vr1 dt hl).run := by
+    (hdim : AdapterScalePair adp1 adp2 lam) (dt : Rat) (hl : Bool) (vr : VerifiedRun cg W Locus) :
+    vrCloseDrainedChannels adp2 (scaleVerifiedRun cg lam hlam vr) dt hl =
+    scaleVerifiedRun cg lam hlam (vrCloseDrainedChannels adp1 vr dt hl) := by
   unfold vrCloseDrainedChannels
-  have hAnyIn : ∀ r : RunState nM nC nCV Locus, (r.inChannels.map (scaleInCh lam)).any (fun c => !c.closed) = r.inChannels.any (fun c => !c.closed) := by
-    intro r; induction r.inChannels with | nil => rfl | cons c cs ih => simp only [List.map_cons, List.any_cons, scaleInCh, ih]
-  have hAnyOut : ∀ r : RunState nM nC nCV Locus, (r.outChannels.map (scaleOutCh lam)).any (fun c => !c.closed) = r.outChannels.any (fun c => !c.closed) := by
-    intro r; induction r.outChannels with | nil => rfl | cons c cs ih => simp only [List.map_cons, List.any_cons, scaleOutCh, ih]
-  have hAnyBuf : ∀ r : RunState nM nC nCV Locus, (r.intBufs.map (scaleIntBuf lam)).any (fun b => decide (b.q > 0)) = r.intBufs.any (fun b => decide (b.q > 0)) := by
-    intro r; induction r.intBufs with
-    | nil => rfl
-    | cons b bs ih =>
-      simp only [List.map_cons, List.any_cons, scaleIntBuf, ih]
-      by_cases h : b.q > 0
-      · simp [h, (rat_mul_pos_iff hlam).mpr h]
-      · have h' : ¬ (lam * b.q > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-        simp [h, h']
-  have hAnyOutQ : ∀ r : RunState nM nC nCV Locus, (r.outChannels.map (scaleOutCh lam)).any (fun c => !c.closed && decide (c.q > 0)) = r.outChannels.any (fun c => !c.closed && decide (c.q > 0)) := by
-    intro r; induction r.outChannels with
-    | nil => rfl
-    | cons c cs ih =>
-      simp only [List.map_cons, List.any_cons, scaleOutCh, ih]
-      by_cases h : c.q > 0
-      · simp [h, (rat_mul_pos_iff hlam).mpr h]
-      · have h' : ¬ (lam * c.q > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-        simp [h, h']
-  have hAnyLeak : ∀ r : RunState nM nC nCV Locus,
-      (List.finRange nCV).any (fun v => match (scaleCoreGraph lam cg).nodes v with | .lif _ _ gamma => decide (gamma > 0 ∧ (scaleRunState lam r).nodeAcc v > 0) | _ => false) =
-      (List.finRange nCV).any (fun v => match cg.nodes v with | .lif _ _ gamma => decide (gamma > 0 ∧ r.nodeAcc v > 0) | _ => false) := by
-    intro r; apply list_any_congr; intro v _
-    dsimp only [scaleCoreGraph, scaleRunState]
-    cases cg.nodes v with
-    | router _ => rfl
-    | worldOut _ _ _ _ => rfl
+  have htrunc :
+      (hl || !(scaleVerifiedRun cg lam hlam vr).run.pendingTokens.isEmpty ||
+       hasReadyLifNode (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr).run) =
+      (hl || !vr.run.pendingTokens.isEmpty || hasReadyLifNode cg vr.run) := by
+    dsimp only [scaleVerifiedRun]; rw [hasReadyLifNode_scale lam hlam]; dsimp only [scaleRunState]; rw [pending_isEmpty_scale]
+  have hcan :
+      ((scaleVerifiedRun cg lam hlam vr).run.inChannels.any (fun c => !c.closed) ||
+       (scaleVerifiedRun cg lam hlam vr).run.intBufs.any (fun b => decide (b.q > 0)) ||
+       (scaleVerifiedRun cg lam hlam vr).run.outChannels.any (fun c => !c.closed && decide (c.q > 0)) ||
+       (hl || !(scaleVerifiedRun cg lam hlam vr).run.pendingTokens.isEmpty ||
+        hasReadyLifNode (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr).run)) =
+      (vr.run.inChannels.any (fun c => !c.closed) ||
+       vr.run.intBufs.any (fun b => decide (b.q > 0)) ||
+       vr.run.outChannels.any (fun c => !c.closed && decide (c.q > 0)) ||
+       (hl || !vr.run.pendingTokens.isEmpty || hasReadyLifNode cg vr.run)) := by
+    rw [htrunc]; dsimp only [scaleVerifiedRun, scaleRunState]
+    rw [anyIn_open_scale, anyIntBuf_pos_scale lam hlam, anyOutCh_pos_scale lam hlam]
+  have hids :
+      ((scaleVerifiedRun cg lam hlam vr).run.outChannels.filterMap (fun c =>
+        if (!c.closed) = true ∧ c.q = 0 ∧
+           (!( (scaleVerifiedRun cg lam hlam vr).run.inChannels.any (fun c => !c.closed) ||
+               (scaleVerifiedRun cg lam hlam vr).run.intBufs.any (fun b => decide (b.q > 0)) ||
+               (scaleVerifiedRun cg lam hlam vr).run.outChannels.any (fun c => !c.closed && decide (c.q > 0)) ||
+               (hl || !(scaleVerifiedRun cg lam hlam vr).run.pendingTokens.isEmpty ||
+                hasReadyLifNode (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr).run)) ||
+            (decide (dt > 0) && !c.fedThisTick &&
+             !(hl || !(scaleVerifiedRun cg lam hlam vr).run.pendingTokens.isEmpty ||
+               hasReadyLifNode (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr).run))) = true
+        then some c.channelId else none)) =
+      (vr.run.outChannels.filterMap (fun c =>
+        if (!c.closed) = true ∧ c.q = 0 ∧
+           (!( vr.run.inChannels.any (fun c => !c.closed) ||
+               vr.run.intBufs.any (fun b => decide (b.q > 0)) ||
+               vr.run.outChannels.any (fun c => !c.closed && decide (c.q > 0)) ||
+               (hl || !vr.run.pendingTokens.isEmpty || hasReadyLifNode cg vr.run)) ||
+            (decide (dt > 0) && !c.fedThisTick &&
+             !(hl || !vr.run.pendingTokens.isEmpty || hasReadyLifNode cg vr.run))) = true
+        then some c.channelId else none)) := by
+    rw [hcan, htrunc]
+    exact list_filterMap_map_eq (scaleOutCh lam) _ _ (fun c => by
+      cases c; simp only [scaleOutCh, rat_mul_eq_zero_iff hlam]) vr.run.outChannels
+  have hfold1 : ∀ (ids : List Nat) (a : VerifiedRun cg W Locus),
+      ids.foldl (fun cur cid => vrSettleOutChAt adp2 cur cid 0 true) (scaleVerifiedRun cg lam hlam a) =
+      scaleVerifiedRun cg lam hlam (ids.foldl (fun cur cid => vrSettleOutChAt adp1 cur cid 0 true) a) :=
+    fun ids a => scale_foldl_vr lam hlam _ _ (fun cur cid => vrSettleOutChAt_scale adp1 adp2 lam hlam hdim cur cid 0 true false 0) ids a
+  suffices htail : ∀ (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
+      vr2 = scaleVerifiedRun cg lam hlam vr1 →
+      (let hasOpenIn1 := vr2.run.inChannels.any (fun c => !c.closed)
+       let hasOpenOut1 := vr2.run.outChannels.any (fun c => !c.closed)
+       let hasIntBuf1 := vr2.run.intBufs.any (fun b => b.q > 0)
+       let hasPending1 := !vr2.run.pendingTokens.isEmpty
+       let hasReadyLif1 := hasReadyLifNode (scaleCoreGraph lam cg) vr2.run
+       let truncated1 := hl || hasPending1 || hasReadyLif1
+       let hasLeaking1 := (List.finRange nCV).any (fun v =>
+         match (scaleCoreGraph lam cg).nodes v with
+         | .lif _ _ gamma => decide (gamma > 0 ∧ vr2.run.nodeAcc v > 0)
+         | _ => false)
+       let anyActiveSource := hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1
+       let closeStep := closeUnhandledStep adp2 vr2.run.contextId vr2.run.runId vr2.run.sourceTag anyActiveSource (decide (dt > 0)) truncated1
+       let res := vr2.run.unhandledChs.foldl closeStep (vr2.world, [])
+       res.1) =
+      (let hasOpenIn1 := vr1.run.inChannels.any (fun c => !c.closed)
+       let hasOpenOut1 := vr1.run.outChannels.any (fun c => !c.closed)
+       let hasIntBuf1 := vr1.run.intBufs.any (fun b => b.q > 0)
+       let hasPending1 := !vr1.run.pendingTokens.isEmpty
+       let hasReadyLif1 := hasReadyLifNode cg vr1.run
+       let truncated1 := hl || hasPending1 || hasReadyLif1
+       let hasLeaking1 := (List.finRange nCV).any (fun v =>
+         match cg.nodes v with
+         | .lif _ _ gamma => decide (gamma > 0 ∧ vr1.run.nodeAcc v > 0)
+         | _ => false)
+       let anyActiveSource := hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1
+       let closeStep := closeUnhandledStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag anyActiveSource (decide (dt > 0)) truncated1
+       let res := vr1.run.unhandledChs.foldl closeStep (vr1.world, [])
+       res.1) ∧
+      (let hasOpenIn1 := vr2.run.inChannels.any (fun c => !c.closed)
+       let hasOpenOut1 := vr2.run.outChannels.any (fun c => !c.closed)
+       let hasIntBuf1 := vr2.run.intBufs.any (fun b => b.q > 0)
+       let hasPending1 := !vr2.run.pendingTokens.isEmpty
+       let hasReadyLif1 := hasReadyLifNode (scaleCoreGraph lam cg) vr2.run
+       let truncated1 := hl || hasPending1 || hasReadyLif1
+       let hasLeaking1 := (List.finRange nCV).any (fun v =>
+         match (scaleCoreGraph lam cg).nodes v with
+         | .lif _ _ gamma => decide (gamma > 0 ∧ vr2.run.nodeAcc v > 0)
+         | _ => false)
+       let anyActiveSource := hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1
+       let closeStep := closeUnhandledStep adp2 vr2.run.contextId vr2.run.runId vr2.run.sourceTag anyActiveSource (decide (dt > 0)) truncated1
+       let res := vr2.run.unhandledChs.foldl closeStep (vr2.world, [])
+       ({ vr2.run with unhandledChs := res.2 } : RunState nM nC nCV Locus)) =
+      scaleRunState lam
+      (let hasOpenIn1 := vr1.run.inChannels.any (fun c => !c.closed)
+       let hasOpenOut1 := vr1.run.outChannels.any (fun c => !c.closed)
+       let hasIntBuf1 := vr1.run.intBufs.any (fun b => b.q > 0)
+       let hasPending1 := !vr1.run.pendingTokens.isEmpty
+       let hasReadyLif1 := hasReadyLifNode cg vr1.run
+       let truncated1 := hl || hasPending1 || hasReadyLif1
+       let hasLeaking1 := (List.finRange nCV).any (fun v =>
+         match cg.nodes v with
+         | .lif _ _ gamma => decide (gamma > 0 ∧ vr1.run.nodeAcc v > 0)
+         | _ => false)
+       let anyActiveSource := hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1
+       let closeStep := closeUnhandledStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag anyActiveSource (decide (dt > 0)) truncated1
+       let res := vr1.run.unhandledChs.foldl closeStep (vr1.world, [])
+       { vr1.run with unhandledChs := res.2 }) by
+    apply VerifiedRun.ext
+    · exact (htail _ _ (by rw [hids, hfold1])).1
+    · exact (htail _ _ (by rw [hids, hfold1])).2
+  intro vr1 vr2 hveq; subst hveq
+  dsimp only [scaleVerifiedRun]
+  rw [hasReadyLifNode_scale lam hlam]
+  dsimp only [scaleRunState]
+  rw [anyIn_open_scale, anyOut_open_scale, anyIntBuf_pos_scale lam hlam, pending_isEmpty_scale]
+  suffices hfold : ∀ (s1 s2 : Bool), s2 = s1 →
+      (let res2 := (vr1.run.unhandledChs.map (scaleUnhandledCh lam)).foldl
+         (closeUnhandledStep adp2 vr1.run.contextId vr1.run.runId vr1.run.sourceTag s2 (decide (dt > 0)) (hl || !vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run))
+         (vr1.world, [])
+       let res1 := vr1.run.unhandledChs.foldl
+         (closeUnhandledStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag s1 (decide (dt > 0)) (hl || !vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run))
+         (vr1.world, [])
+       res2.1 = res1.1 ∧
+       ({ scaleRunState lam vr1.run with unhandledChs := res2.2 } : RunState nM nC nCV Locus) =
+       scaleRunState lam { vr1.run with unhandledChs := res1.2 }) by
+    apply hfold _ _
+    congr 1; apply list_any_congr; intro v _
+    dsimp only [scaleCoreGraph]; cases cg.nodes v with
+    | router _ | worldOut _ _ _ _ => rfl
     | lif _ _ gm =>
       simp only [scaleCoreNode]
-      by_cases h : gm > 0 ∧ r.nodeAcc v > 0
-      · simp [h.1, h.2, (rat_mul_pos_iff hlam).mpr h.2]
-      · have h' : ¬ (gm > 0 ∧ lam * r.nodeAcc v > 0) := fun hh => h ⟨hh.1, (rat_mul_pos_iff hlam).mp hh.2⟩
-        simp [h, h']
-  have hPend : ∀ r : RunState nM nC nCV Locus, (r.pendingTokens.map (scaleToken lam)).isEmpty = r.pendingTokens.isEmpty := by
-    intro r; cases r.pendingTokens <;> rfl
-  have htoClose : ∀ (cs : List (OutChState nM nC nCV Locus)) (canFeed truncUp : Bool),
-      ((cs.map (scaleOutCh lam)).filterMap (fun c =>
-        if !c.closed ∧ c.q = 0 ∧ (!canFeed || (decide (dt > 0) && !c.fedThisTick && !truncUp))
-        then some c.channelId else none)) =
-      (cs.filterMap (fun c =>
-        if !c.closed ∧ c.q = 0 ∧ (!canFeed || (decide (dt > 0) && !c.fedThisTick && !truncUp))
-        then some c.channelId else none)) := by
-    intro cs canFeed truncUp
-    induction cs with
-    | nil => rfl
-    | cons c cs ih =>
-      rw [List.map_cons, List.filterMap_cons, List.filterMap_cons, ih]
-      dsimp only [scaleOutCh]
-      simp only [rat_mul_eq_zero_iff hlam]
-  have hfoldSettle : ∀ (ids : List Nat) (a1 : VerifiedRun cg W Locus) (a2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
-      a2.world = a1.world → a2.run = scaleRunState lam a1.run →
-      (ids.foldl (fun cur cid => vrSettleOutChAt adp2 cur cid 0 true) a2).world =
-        (ids.foldl (fun cur cid => vrSettleOutChAt adp1 cur cid 0 true) a1).world ∧
-      (ids.foldl (fun cur cid => vrSettleOutChAt adp2 cur cid 0 true) a2).run =
-        scaleRunState lam (ids.foldl (fun cur cid => vrSettleOutChAt adp1 cur cid 0 true) a1).run := by
-    intro ids; induction ids with
-    | nil => intro a1 a2 hw0 hr0; exact ⟨hw0, hr0⟩
-    | cons cid ids ih =>
-      intro a1 a2 hw0 hr0; simp only [List.foldl_cons]
-      have hs := vrSettleOutChAt_scale adp1 adp2 lam hlam hdim a1 a2 hw0 hr0 cid 0 true false 0
-      exact ih _ _ hs.1 hs.2
-  have hids_eq :
-      (vr2.run.outChannels.filterMap (fun c =>
-        if !c.closed ∧ c.q = 0 ∧ (!(vr2.run.inChannels.any (fun c => !c.closed) || vr2.run.intBufs.any (fun b => decide (b.q > 0)) ||
-            vr2.run.outChannels.any (fun c => !c.closed && decide (c.q > 0)) || (hl || !vr2.run.pendingTokens.isEmpty || hasReadyLifNode (scaleCoreGraph lam cg) vr2.run)) ||
-            (decide (dt > 0) && !c.fedThisTick && !(hl || !vr2.run.pendingTokens.isEmpty || hasReadyLifNode (scaleCoreGraph lam cg) vr2.run)))
-        then some c.channelId else none)) =
-      (vr1.run.outChannels.filterMap (fun c =>
-        if !c.closed ∧ c.q = 0 ∧ (!(vr1.run.inChannels.any (fun c => !c.closed) || vr1.run.intBufs.any (fun b => decide (b.q > 0)) ||
-            vr1.run.outChannels.any (fun c => !c.closed && decide (c.q > 0)) || (hl || !vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run)) ||
-            (decide (dt > 0) && !c.fedThisTick && !(hl || !vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run)))
-        then some c.channelId else none)) := by
-    rw [hr, hasReadyLifNode_scale lam hlam]
-    simp only [scaleRunState, hAnyIn, hAnyBuf, hAnyOutQ, hPend]
-    exact htoClose vr1.run.outChannels _ _
-  let ids0 : List Nat := vr1.run.outChannels.filterMap (fun c =>
-    if !c.closed ∧ c.q = 0 ∧ (!(vr1.run.inChannels.any (fun c => !c.closed) || vr1.run.intBufs.any (fun b => decide (b.q > 0)) ||
-        vr1.run.outChannels.any (fun c => !c.closed && decide (c.q > 0)) || (hl || !vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run)) ||
-        (decide (dt > 0) && !c.fedThisTick && !(hl || !vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run)))
-    then some c.channelId else none)
-  dsimp only
-  rw [hids_eq]
-  have hs1 := hfoldSettle ids0 vr1 vr2 hw hr
-  let r1_1 := ids0.foldl (fun cur cid => vrSettleOutChAt adp1 cur cid 0 true) vr1
-  rw [hs1.1, hs1.2, hasReadyLifNode_scale lam hlam]
-  have hclose_pair : ∀ (anyS1 anyS2 tr1 tr2 : Bool), anyS2 = anyS1 → tr2 = tr1 →
-      let f2 := (scaleRunState lam r1_1.run).unhandledChs.foldl
-        (closeUnhandledStep adp2 r1_1.run.contextId (scaleRunState lam r1_1.run).runId (scaleRunState lam r1_1.run).sourceTag anyS2 (decide (dt > 0)) tr2) (r1_1.world, [])
-      let f1 := r1_1.run.unhandledChs.foldl
-        (closeUnhandledStep adp1 r1_1.run.contextId r1_1.run.runId r1_1.run.sourceTag anyS1 (decide (dt > 0)) tr1) (r1_1.world, [])
-      f2.1 = f1.1 ∧
-      { scaleRunState lam r1_1.run with unhandledChs := f2.2 } =
-        scaleRunState lam { r1_1.run with unhandledChs := f1.2 } := by
-    intro anyS1 anyS2 tr1 tr2 hS hT; subst anyS2; subst tr2
-    have hfc := foldl_worldList_scale (scaleUnhandledCh lam)
-      (closeUnhandledStep adp1 r1_1.run.contextId r1_1.run.runId r1_1.run.sourceTag anyS1 (decide (dt > 0)) tr1)
-      (closeUnhandledStep adp2 r1_1.run.contextId r1_1.run.runId r1_1.run.sourceTag anyS1 (decide (dt > 0)) tr1)
-      (fun wA accA u => by
-        dsimp only [closeUnhandledStep, scaleUnhandledCh]
-        split
-        · simp only [hdim.2.2.2.1, List.map_append, List.map_singleton, scaleUnhandledCh]
-        · simp only [List.map_append, List.map_singleton, scaleUnhandledCh])
-      r1_1.run.unhandledChs r1_1.world []
-    simp only [List.map_nil] at hfc
-    dsimp only [scaleRunState]
-    refine ⟨by rw [hfc], ?_⟩
-    congr 1; rw [hfc]
-  apply hclose_pair
-  · rw [show (scaleRunState lam r1_1.run).inChannels.any (fun c => !c.closed) = r1_1.run.inChannels.any (fun c => !c.closed) from hAnyIn r1_1.run,
-        show (scaleRunState lam r1_1.run).outChannels.any (fun c => !c.closed) = r1_1.run.outChannels.any (fun c => !c.closed) from hAnyOut r1_1.run,
-        show (scaleRunState lam r1_1.run).intBufs.any (fun b => decide (b.q > 0)) = r1_1.run.intBufs.any (fun b => decide (b.q > 0)) from hAnyBuf r1_1.run,
-        show (scaleRunState lam r1_1.run).pendingTokens.isEmpty = r1_1.run.pendingTokens.isEmpty from hPend r1_1.run]
-    congr 1
-    apply list_any_congr; intro v _
-    dsimp only [scaleCoreGraph]
-    cases cg.nodes v with
-    | router _ => rfl
-    | worldOut _ _ _ _ => rfl
-    | lif _ _ gm =>
-      simp only [scaleCoreNode]
-      apply decide_eq_decide.mpr
-      change (gm > 0 ∧ lam * r1_1.run.nodeAcc v > 0) ↔ (gm > 0 ∧ r1_1.run.nodeAcc v > 0)
-      exact ⟨fun hh => ⟨hh.1, (rat_mul_pos_iff hlam).mp hh.2⟩, fun hh => ⟨hh.1, (rat_mul_pos_iff hlam).mpr hh.2⟩⟩
-  · rw [show (scaleRunState lam r1_1.run).pendingTokens.isEmpty = r1_1.run.pendingTokens.isEmpty from hPend r1_1.run]
+      exact decide_eq_decide.mpr ⟨fun h => ⟨h.1, (rat_mul_gt_zero_iff hlam).mp h.2⟩,
+                                  fun h => ⟨h.1, (rat_mul_gt_zero_iff hlam).mpr h.2⟩⟩
+  intro s1 s2 hs; subst hs
+  have hfc := foldl_worldList_scale (scaleUnhandledCh lam)
+    (closeUnhandledStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag s2 (decide (dt > 0)) (hl || !vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run))
+    (closeUnhandledStep adp2 vr1.run.contextId vr1.run.runId vr1.run.sourceTag s2 (decide (dt > 0)) (hl || !vr1.run.pendingTokens.isEmpty || hasReadyLifNode cg vr1.run))
+    (fun wA accA u => by
+      dsimp only [closeUnhandledStep, scaleUnhandledCh]
+      split <;> simp only [hdim.2.2.2.1, List.map_append, List.map_singleton, scaleUnhandledCh])
+    vr1.run.unhandledChs vr1.world []
+  simp only [List.map_nil] at hfc
+  dsimp only; rw [hfc]; exact ⟨rfl, rfl⟩
 
 private theorem vrCheckTerminationAndFlush_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrCheckTerminationAndFlush adp2 vr2).world = (vrCheckTerminationAndFlush adp1 vr1).world ∧
-    (vrCheckTerminationAndFlush adp2 vr2).run = scaleRunState lam (vrCheckTerminationAndFlush adp1 vr1).run := by
-  have hkeep_eq :
-      (decide (vr2.run.status = .cancelled) || vr2.run.inChannels.any (fun c => !c.closed) ||
-       vr2.run.outChannels.any (fun c => !c.closed) || vr2.run.unhandledChs.any (fun c => !c.closed) ||
-       vr2.run.intBufs.any (fun b => decide (b.q > 0)) || !vr2.run.pendingTokens.isEmpty ||
-       hasReadyLifNode (scaleCoreGraph lam cg) vr2.run ||
-       (List.finRange nCV).any (fun v => match (scaleCoreGraph lam cg).nodes v with | .lif _ _ gamma => decide (gamma > 0 ∧ vr2.run.nodeAcc v > 0) | _ => false)) =
-      (decide (vr1.run.status = .cancelled) || vr1.run.inChannels.any (fun c => !c.closed) ||
-       vr1.run.outChannels.any (fun c => !c.closed) || vr1.run.unhandledChs.any (fun c => !c.closed) ||
-       vr1.run.intBufs.any (fun b => decide (b.q > 0)) || !vr1.run.pendingTokens.isEmpty ||
-       hasReadyLifNode cg vr1.run ||
-       (List.finRange nCV).any (fun v => match cg.nodes v with | .lif _ _ gamma => decide (gamma > 0 ∧ vr1.run.nodeAcc v > 0) | _ => false)) := by
-    rw [hr, hasReadyLifNode_scale lam hlam]
-    congr 1
-    · dsimp only [scaleRunState]
-      have h1 : (vr1.run.inChannels.map (scaleInCh lam)).any (fun c => !c.closed) = vr1.run.inChannels.any (fun c => !c.closed) := by
-        induction vr1.run.inChannels with | nil => rfl | cons c cs ih => simp only [List.map_cons, List.any_cons, scaleInCh, ih]
-      have h2 : (vr1.run.outChannels.map (scaleOutCh lam)).any (fun c => !c.closed) = vr1.run.outChannels.any (fun c => !c.closed) := by
-        induction vr1.run.outChannels with | nil => rfl | cons c cs ih => simp only [List.map_cons, List.any_cons, scaleOutCh, ih]
-      have h3 : (vr1.run.unhandledChs.map (scaleUnhandledCh lam)).any (fun c => !c.closed) = vr1.run.unhandledChs.any (fun c => !c.closed) := by
-        induction vr1.run.unhandledChs with | nil => rfl | cons c cs ih => simp only [List.map_cons, List.any_cons, scaleUnhandledCh, ih]
-      have h4 : (vr1.run.intBufs.map (scaleIntBuf lam)).any (fun b => decide (b.q > 0)) = vr1.run.intBufs.any (fun b => decide (b.q > 0)) := by
-        induction vr1.run.intBufs with
-        | nil => rfl
-        | cons b bs ih =>
-          simp only [List.map_cons, List.any_cons, scaleIntBuf, ih]
-          by_cases h : b.q > 0
-          · simp [h, (rat_mul_pos_iff hlam).mpr h]
-          · have h' : ¬ (lam * b.q > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-            simp [h, h']
-      have h5 : (vr1.run.pendingTokens.map (scaleToken lam)).isEmpty = vr1.run.pendingTokens.isEmpty := by
-        cases vr1.run.pendingTokens <;> rfl
-      rw [h1, h2, h3, h4, h5]
-      rfl
-    · apply list_any_congr; intro v _
-      dsimp only [scaleCoreGraph, scaleRunState]; cases cg.nodes v with
-      | router _ => rfl | worldOut _ _ _ _ => rfl
-      | lif _ _ gm =>
-        simp only [scaleCoreNode]
-        by_cases h : gm > 0 ∧ vr1.run.nodeAcc v > 0
-        · simp [h.1, h.2, (rat_mul_pos_iff hlam).mpr h.2]
-        · have h' : ¬ (gm > 0 ∧ lam * vr1.run.nodeAcc v > 0) := fun hh => h ⟨hh.1, (rat_mul_pos_iff hlam).mp hh.2⟩
-          simp [h, h']
-  have hkeep_true : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus),
-      (decide (vr0.run.status = .cancelled) || vr0.run.inChannels.any (fun c => !c.closed) ||
-       vr0.run.outChannels.any (fun c => !c.closed) || vr0.run.unhandledChs.any (fun c => !c.closed) ||
-       vr0.run.intBufs.any (fun b => decide (b.q > 0)) || !vr0.run.pendingTokens.isEmpty ||
-       hasReadyLifNode cg0 vr0.run ||
-       (List.finRange nCV).any (fun v => match cg0.nodes v with | .lif _ _ gamma => decide (gamma > 0 ∧ vr0.run.nodeAcc v > 0) | _ => false)) = true →
-      vrCheckTerminationAndFlush adp0 vr0 = vr0 := by
-    intro cg0 adp0 vr0 ht; unfold vrCheckTerminationAndFlush; dsimp only; split
-    · rfl
-    · rename_i hneg
-      exfalso; apply hneg
-      rw [← ht]
-      congr 1
-  have hkeep_false : ∀ {cg0 : CoreGraph nM nC nCV} (adp0 : Adapter nM nC W Locus) (vr0 : VerifiedRun cg0 W Locus),
-      ¬ ((decide (vr0.run.status = .cancelled) || vr0.run.inChannels.any (fun c => !c.closed) ||
-          vr0.run.outChannels.any (fun c => !c.closed) || vr0.run.unhandledChs.any (fun c => !c.closed) ||
-          vr0.run.intBufs.any (fun b => decide (b.q > 0)) || !vr0.run.pendingTokens.isEmpty ||
-          hasReadyLifNode cg0 vr0.run ||
-          (List.finRange nCV).any (fun v => match cg0.nodes v with | .lif _ _ gamma => decide (gamma > 0 ∧ vr0.run.nodeAcc v > 0) | _ => false)) = true) →
-      let vrF := (List.finRange nCV).foldl (fun cur v => if cur.run.nodeAcc v > 0 then vrLeakNode adp0 cur v (cur.run.nodeAcc v) 0 false else cur) vr0
-      (vrCheckTerminationAndFlush adp0 vr0).world = vrF.world ∧
-      (vrCheckTerminationAndFlush adp0 vr0).run = { vrF.run with status := .finished } := by
-    intro cg0 adp0 vr0 hf; unfold vrCheckTerminationAndFlush; dsimp only; split
-    · rename_i hpos
-      exfalso; apply hf
-      rw [← hpos]
-      congr 1
-    · exact ⟨rfl, rfl⟩
-  by_cases hk : (decide (vr1.run.status = .cancelled) || vr1.run.inChannels.any (fun c => !c.closed) ||
-       vr1.run.outChannels.any (fun c => !c.closed) || vr1.run.unhandledChs.any (fun c => !c.closed) ||
-       vr1.run.intBufs.any (fun b => decide (b.q > 0)) || !vr1.run.pendingTokens.isEmpty ||
-       hasReadyLifNode cg vr1.run ||
-       (List.finRange nCV).any (fun v => match cg.nodes v with | .lif _ _ gamma => decide (gamma > 0 ∧ vr1.run.nodeAcc v > 0) | _ => false)) = true
-  · rw [hkeep_true adp1 vr1 hk, hkeep_true adp2 vr2 (hkeep_eq.trans hk)]
-    exact ⟨hw, hr⟩
-  · have hk2 : ¬ (_ = true) := fun hh => hk (hkeep_eq.symm.trans hh)
-    have hp1 := hkeep_false adp1 vr1 hk
-    have hp2 := hkeep_false adp2 vr2 hk2
-    rw [hp1.1, hp1.2, hp2.1, hp2.2]
-    have hfold : ∀ (vs : List (Fin nCV)) (a1 : VerifiedRun cg W Locus) (a2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
-        a2.world = a1.world → a2.run = scaleRunState lam a1.run →
-        (vs.foldl (fun cur v => if cur.run.nodeAcc v > 0 then vrLeakNode adp2 cur v (cur.run.nodeAcc v) 0 false else cur) a2).world =
-          (vs.foldl (fun cur v => if cur.run.nodeAcc v > 0 then vrLeakNode adp1 cur v (cur.run.nodeAcc v) 0 false else cur) a1).world ∧
-        (vs.foldl (fun cur v => if cur.run.nodeAcc v > 0 then vrLeakNode adp2 cur v (cur.run.nodeAcc v) 0 false else cur) a2).run =
-          scaleRunState lam (vs.foldl (fun cur v => if cur.run.nodeAcc v > 0 then vrLeakNode adp1 cur v (cur.run.nodeAcc v) 0 false else cur) a1).run := by
-      intro vs; induction vs with
-      | nil => intro a1 a2 hw0 hr0; exact ⟨hw0, hr0⟩
-      | cons v vs ih =>
-        intro a1 a2 hw0 hr0; simp only [List.foldl_cons]
-        have hacc : a2.run.nodeAcc v = lam * a1.run.nodeAcc v := by rw [hr0]; rfl
-        rw [hacc]
-        by_cases hgt : a1.run.nodeAcc v > 0
-        · simp only [hgt, (rat_mul_pos_iff hlam).mpr hgt, ↓reduceIte]
-          have hlk := vrLeakNode_scale adp1 adp2 lam hlam hdim a1 a2 hw0 hr0 v (a1.run.nodeAcc v) 0 false
-          exact ih _ _ hlk.1 hlk.2
-        · have hgt' : ¬ (lam * a1.run.nodeAcc v > 0) := fun hp => hgt ((rat_mul_pos_iff hlam).mp hp)
-          simp only [hgt, hgt', ↓reduceIte]
-          exact ih a1 a2 hw0 hr0
-    have hf := hfold (List.finRange nCV) vr1 vr2 hw hr
-    refine ⟨hf.1, ?_⟩
-    dsimp only; rw [hf.2]; rfl
+    (hdim : AdapterScalePair adp1 adp2 lam) (vr : VerifiedRun cg W Locus) :
+    vrCheckTerminationAndFlush adp2 (scaleVerifiedRun cg lam hlam vr) =
+    scaleVerifiedRun cg lam hlam (vrCheckTerminationAndFlush adp1 vr) := by
+  unfold vrCheckTerminationAndFlush
+  dsimp only
+  split <;> split
+  · rfl
+  · rename_i h1 h2; exfalso; apply h2
+    rw [← h1]; dsimp only [scaleVerifiedRun]; rw [hasReadyLifNode_scale lam hlam]
+    dsimp only [scaleRunState]; rw [anyIn_open_scale, anyOut_open_scale, anyUnh_open_scale, anyIntBuf_pos_scale lam hlam, pending_isEmpty_scale]
+    congr 1; apply list_any_congr; intro v _
+    dsimp only [scaleCoreGraph]; cases cg.nodes v with
+    | router _ | worldOut _ _ _ _ => rfl
+    | lif _ _ gm =>
+      simp only [scaleCoreNode]
+      exact decide_eq_decide.mpr ⟨fun h => ⟨h.1, (rat_mul_gt_zero_iff hlam).mpr h.2⟩,
+                                  fun h => ⟨h.1, (rat_mul_gt_zero_iff hlam).mp h.2⟩⟩
+  · rename_i h1 h2; exfalso; apply h1
+    rw [← h2]; dsimp only [scaleVerifiedRun]; rw [hasReadyLifNode_scale lam hlam]
+    dsimp only [scaleRunState]; rw [anyIn_open_scale, anyOut_open_scale, anyUnh_open_scale, anyIntBuf_pos_scale lam hlam, pending_isEmpty_scale]
+    congr 1; apply list_any_congr; intro v _
+    dsimp only [scaleCoreGraph]; cases cg.nodes v with
+    | router _ | worldOut _ _ _ _ => rfl
+    | lif _ _ gm =>
+      simp only [scaleCoreNode]
+      exact decide_eq_decide.mpr ⟨fun h => ⟨h.1, (rat_mul_gt_zero_iff hlam).mp h.2⟩,
+                                  fun h => ⟨h.1, (rat_mul_gt_zero_iff hlam).mpr h.2⟩⟩
+  · have hfold := scale_foldl_vr lam hlam
+      (fun cur v => if cur.run.nodeAcc v > 0 then vrLeakNode adp1 cur v (cur.run.nodeAcc v) 0 false else cur)
+      (fun cur v => if cur.run.nodeAcc v > 0 then vrLeakNode adp2 cur v (cur.run.nodeAcc v) 0 false else cur)
+      (fun cur v => by
+        by_cases ha : cur.run.nodeAcc v > 0
+        · rw [ite_eq_left ha, ite_eq_left (show (scaleVerifiedRun cg lam hlam cur).run.nodeAcc v > 0 from (rat_mul_gt_zero_iff hlam).mpr ha)]
+          exact vrLeakNode_scale adp1 adp2 lam hlam hdim cur v (cur.run.nodeAcc v) 0 false
+        · rw [ite_eq_right ha, ite_eq_right (show ¬ ((scaleVerifiedRun cg lam hlam cur).run.nodeAcc v > 0) from mt (rat_mul_gt_zero_iff hlam).mp ha)])
+      (List.finRange nCV) vr
+    apply VerifiedRun.ext
+    · dsimp only [scaleVerifiedRun]; exact congrArg VerifiedRun.world hfold
+    · have hr := congrArg VerifiedRun.run hfold
+      dsimp only [scaleVerifiedRun] at hr ⊢
+      rw [hr]; rfl
 
 private theorem vrResetTickFlags_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (lam : Rat) (hlam : (0 : Rat) < lam) (dt : Rat)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrResetTickFlags vr2 dt).world = (vrResetTickFlags vr1 dt).world ∧
-    (vrResetTickFlags vr2 dt).run = scaleRunState lam (vrResetTickFlags vr1 dt).run := by
-  unfold vrResetTickFlags; dsimp only; rw [hw, hr]
-  refine ⟨rfl, ?_⟩
-  simp only [scaleRunState]
-  have h1 : (vr1.run.intBufs.map (scaleIntBuf lam)).map (fun b => { b with arrivals := [], availDt := if decide (b.q > 0) then dt else 0 }) =
-            (vr1.run.intBufs.map (fun b => { b with arrivals := [], availDt := if decide (b.q > 0) then dt else 0 })).map (scaleIntBuf lam) := by
-    rw [List.map_map, List.map_map]; apply List.map_congr_left; intro b _
-    dsimp only [Function.comp, scaleIntBuf]
-    by_cases h : b.q > 0
-    · simp [h, (rat_mul_pos_iff hlam).mpr h]
-    · have h' : ¬ (lam * b.q > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-      simp [h, h']
-  have h2 : (vr1.run.outChannels.map (scaleOutCh lam)).map (fun c => { c with fedThisTick := false, steppedThisTick := false, activeSpan := 0, arrivals := [], availDt := if !c.closed && decide (c.q > 0) then dt else 0 }) =
-            (vr1.run.outChannels.map (fun c => { c with fedThisTick := false, steppedThisTick := false, activeSpan := 0, arrivals := [], availDt := if !c.closed && decide (c.q > 0) then dt else 0 })).map (scaleOutCh lam) := by
-    rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _
-    dsimp only [Function.comp, scaleOutCh]
-    by_cases h : c.q > 0
-    · simp [h, (rat_mul_pos_iff hlam).mpr h]
-    · have h' : ¬ (lam * c.q > 0) := fun hp => h ((rat_mul_pos_iff hlam).mp hp)
-      simp [h, h']
-  have h3 : (vr1.run.unhandledChs.map (scaleUnhandledCh lam)).map (fun c => { c with fedThisTick := false, pendingAmt := 0, pendingDt := 0 }) =
-            (vr1.run.unhandledChs.map (fun c => { c with fedThisTick := false, pendingAmt := 0, pendingDt := 0 })).map (scaleUnhandledCh lam) := by
-    rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _
-    dsimp only [Function.comp, scaleUnhandledCh]; simp [Rat.mul_zero]
-  have htok : (vr1.run.pendingTokens.map (scaleToken lam)).map (clampTokenToTick dt) =
-      (vr1.run.pendingTokens.map (clampTokenToTick dt)).map (scaleToken lam) := by
-    rw [List.map_map, List.map_map]
-    rfl
-  rw [h1, h2, h3, htok]
+    (lam : Rat) (hlam : (0 : Rat) < lam) (dt : Rat) (vr : VerifiedRun cg W Locus) :
+    vrResetTickFlags (scaleVerifiedRun cg lam hlam vr) dt =
+    scaleVerifiedRun cg lam hlam (vrResetTickFlags vr dt) := by
+  apply VerifiedRun.ext
+  · rfl
+  · simp only [vrResetTickFlags, scaleVerifiedRun, scaleRunState]
+    congr 1
+    · rw [List.map_map, List.map_map]; apply List.map_congr_left; intro b _
+      dsimp only [Function.comp, scaleIntBuf]
+      simp only [List.map_nil, decide_eq_true_eq, rat_mul_gt_zero_iff hlam]
+    · rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _
+      dsimp only [Function.comp, scaleOutCh]
+      simp only [List.map_nil, Bool.and_eq_true, decide_eq_true_eq, rat_mul_gt_zero_iff hlam]
+    · rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _
+      dsimp only [Function.comp, scaleUnhandledCh]
+      simp only [Rat.mul_zero]
+    · rw [List.map_map, List.map_map]; rfl
 
 private theorem vrWakeOutChannels_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) (hlam : (0 : Rat) < lam)
-    (hdim : AdapterScalePair adp1 adp2 lam) (dt : Rat)
-    (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
-    (hw : vr2.world = vr1.world) (hr : vr2.run = scaleRunState lam vr1.run) :
-    (vrWakeOutChannels adp2 vr2 dt).world = (vrWakeOutChannels adp1 vr1 dt).world ∧
-    (vrWakeOutChannels adp2 vr2 dt).run = scaleRunState lam (vrWakeOutChannels adp1 vr1 dt).run := by
+    (hdim : AdapterScalePair adp1 adp2 lam) (dt : Rat) (vr : VerifiedRun cg W Locus) :
+    vrWakeOutChannels adp2 (scaleVerifiedRun cg lam hlam vr) dt =
+    scaleVerifiedRun cg lam hlam (vrWakeOutChannels adp1 vr dt) := by
   unfold vrWakeOutChannels
-  have hids : (vr2.run.outChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none)) =
-              (vr1.run.outChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none)) := by
-    rw [hr]; dsimp only [scaleRunState]
-    induction vr1.run.outChannels with
-    | nil => rfl
-    | cons c cs ih =>
-      rw [List.map_cons, List.filterMap_cons, List.filterMap_cons, ih]
-      rfl
-  rw [hids]; clear hids
-  generalize vr1.run.outChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none) = ids
-  induction ids generalizing vr1 vr2 with
-  | nil => exact ⟨hw, hr⟩
-  | cons cid ids ih =>
-    simp only [List.foldl_cons]
-    have hs := vrSettleOutChAt_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr cid 0 false true dt
-    exact ih _ _ hs.1 hs.2
+  have hids :
+      ((scaleVerifiedRun cg lam hlam vr).run.outChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none)) =
+      (vr.run.outChannels.filterMap (fun c => if !c.closed && c.woken then some c.channelId else none)) :=
+    list_filterMap_map_eq (scaleOutCh lam) _ _ (fun _ => rfl) vr.run.outChannels
+  rw [hids]
+  exact scale_foldl_vr lam hlam _ _ (fun cur cid => vrSettleOutChAt_scale adp1 adp2 lam hlam hdim cur cid 0 false true dt) _ vr
 
 /-! ## 7. Main Full-Engine M3 Unit-Rescaling Homogeneity Theorems -/
 
@@ -4917,36 +4052,17 @@ theorem engine_wakeChannelCore_scale_homogeneous {nM nC nCV : Nat} {cg : CoreGra
   have hcond : (decide (vr2.run.status ≠ .active) || decide (ch.contextId ≠ vr2.run.contextId) || decide (ch.runId ≠ vr2.run.runId)) =
                (decide (vr1.run.status ≠ .active) || decide (ch.contextId ≠ vr1.run.contextId) || decide (ch.runId ≠ vr1.run.runId)) := by
     rw [hr]; rfl
-  have hskip : ∀ {cg0 : CoreGraph nM nC nCV} (vr0 : VerifiedRun cg0 W Locus),
-      (decide (vr0.run.status ≠ .active) || decide (ch.contextId ≠ vr0.run.contextId) || decide (ch.runId ≠ vr0.run.runId)) = true →
-      wakeChannelCore vr0 ch = vr0 := by
-    intro cg0 vr0 ht; unfold wakeChannelCore; rw [ite_eq_left ht]
-  have hdo : ∀ {cg0 : CoreGraph nM nC nCV} (vr0 : VerifiedRun cg0 W Locus),
-      ¬ ((decide (vr0.run.status ≠ .active) || decide (ch.contextId ≠ vr0.run.contextId) || decide (ch.runId ≠ vr0.run.runId)) = true) →
-      (wakeChannelCore vr0 ch).world = vr0.world ∧
-      (wakeChannelCore vr0 ch).run =
-        { vr0.run with
-            inChannels := vr0.run.inChannels.map (fun c => if c.channelId = ch.slotId ∧ !c.closed then { c with woken := true } else c)
-          , outChannels := vr0.run.outChannels.map (fun c => if c.channelId = ch.slotId ∧ !c.closed then { c with woken := true } else c) } := by
-    intro cg0 vr0 hf; unfold wakeChannelCore; rw [ite_eq_right hf]; exact ⟨rfl, rfl⟩
+  unfold wakeChannelCore
   by_cases hc : (decide (vr1.run.status ≠ .active) || decide (ch.contextId ≠ vr1.run.contextId) || decide (ch.runId ≠ vr1.run.runId)) = true
-  · rw [hskip vr1 hc, hskip vr2 (hcond.trans hc)]; exact ⟨hw, hr⟩
-  · have hc' : ¬ ((decide (vr2.run.status ≠ .active) || decide (ch.contextId ≠ vr2.run.contextId) || decide (ch.runId ≠ vr2.run.runId)) = true) :=
-      fun hh => hc (hcond.symm.trans hh)
-    have hp1 := hdo vr1 hc
-    have hp2 := hdo vr2 hc'
-    rw [hp1.1, hp1.2, hp2.1, hp2.2, hw, hr]
-    refine ⟨rfl, ?_⟩
-    simp only [scaleRunState]
-    have h1 : (vr1.run.inChannels.map (scaleInCh lam)).map (fun c => if c.channelId = ch.slotId ∧ !c.closed then { c with woken := true } else c) =
-              (vr1.run.inChannels.map (fun c => if c.channelId = ch.slotId ∧ !c.closed then { c with woken := true } else c)).map (scaleInCh lam) := by
-      rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _; dsimp only [Function.comp]
-      cases hcl : c.closed <;> by_cases hid : c.channelId = ch.slotId <;> simp [hcl, hid, scaleInCh]
-    have h2 : (vr1.run.outChannels.map (scaleOutCh lam)).map (fun c => if c.channelId = ch.slotId ∧ !c.closed then { c with woken := true } else c) =
-              (vr1.run.outChannels.map (fun c => if c.channelId = ch.slotId ∧ !c.closed then { c with woken := true } else c)).map (scaleOutCh lam) := by
-      rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _; dsimp only [Function.comp]
-      cases hcl : c.closed <;> by_cases hid : c.channelId = ch.slotId <;> simp [hcl, hid, scaleOutCh]
-    rw [h1, h2]
+  · rw [ite_eq_left hc, ite_eq_left (by rw [hcond]; exact hc)]; exact ⟨hw, hr⟩
+  · rw [ite_eq_right hc, ite_eq_right (by rw [hcond]; exact hc)]
+    refine ⟨hw, ?_⟩
+    dsimp only; rw [hr]; simp only [scaleRunState]
+    congr 1
+    · rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _
+      dsimp only [Function.comp, scaleInCh]; by_cases h : c.channelId = ch.slotId ∧ c.closed = false <;> simp [h]
+    · rw [List.map_map, List.map_map]; apply List.map_congr_left; intro c _
+      dsimp only [Function.comp, scaleOutCh]; by_cases h : c.channelId = ch.slotId ∧ c.closed = false <;> simp [h]
 
 theorem engine_cancelRunCore_scale_homogeneous {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat)
@@ -4958,36 +4074,26 @@ theorem engine_cancelRunCore_scale_homogeneous {nM nC nCV : Nat} (cg : CoreGraph
     (cancelRunCore (scaleCoreGraph lam cg) adp2 vr2).run =
       scaleRunState lam (cancelRunCore cg adp1 vr1).run := by
   have hst_eq : vr2.run.status = vr1.run.status := by rw [hr]; rfl
-  unfold cancelRunCore
-  rw [hst_eq]
-  by_cases hna : vr1.run.status ≠ .active
-  · rw [ite_eq_left hna, ite_eq_left hna]; exact ⟨hw, hr⟩
-  · rw [ite_eq_right hna, ite_eq_right hna]
-    dsimp only; rw [hw, hr]; dsimp only [scaleRunState]
+  unfold cancelRunCore; rw [hst_eq]
+  split
+  · exact ⟨hw, hr⟩
+  · dsimp only; rw [hw, hr]; dsimp only [scaleRunState]
     have h1 := foldl_worldList_scale (scaleInCh lam)
       (cancelInStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag)
       (cancelInStep adp2 vr1.run.contextId vr1.run.runId vr1.run.sourceTag)
-      (fun wA accA c => by
-        dsimp only [cancelInStep, scaleInCh]
-        cases hcl : c.closed <;> simp [hcl, hdim.2.2.2.1, List.map_append, scaleInCh])
+      (fun _ _ c => by dsimp only [cancelInStep, scaleInCh]; cases hcl : c.closed <;> simp [hcl, hdim.2.2.2.1, List.map_append, scaleInCh])
       vr1.run.inChannels vr1.world []
-    simp only [List.map_nil] at h1
     have h2 := foldl_worldList_scale (scaleOutCh lam)
       (cancelOutStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag)
       (cancelOutStep adp2 vr1.run.contextId vr1.run.runId vr1.run.sourceTag)
-      (fun wA accA c => by
-        dsimp only [cancelOutStep, scaleOutCh]
-        cases hcl : c.closed <;> simp [hcl, hdim.2.2.2.1, List.map_append, scaleOutCh])
+      (fun _ _ c => by dsimp only [cancelOutStep, scaleOutCh]; cases hcl : c.closed <;> simp [hcl, hdim.2.2.2.1, List.map_append, scaleOutCh])
       vr1.run.outChannels (vr1.run.inChannels.foldl (cancelInStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag) (vr1.world, [])).1 []
-    simp only [List.map_nil] at h2
     have h3 := foldl_worldList_scale (scaleUnhandledCh lam)
       (cancelUnhandledStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag)
       (cancelUnhandledStep adp2 vr1.run.contextId vr1.run.runId vr1.run.sourceTag)
-      (fun wA accA u => by
-        dsimp only [cancelUnhandledStep, scaleUnhandledCh]
-        cases hcl : u.closed <;> simp [hcl, hdim.2.2.2.1, List.map_append, scaleUnhandledCh])
+      (fun _ _ u => by dsimp only [cancelUnhandledStep, scaleUnhandledCh]; cases hcl : u.closed <;> simp [hcl, hdim.2.2.2.1, List.map_append, scaleUnhandledCh])
       vr1.run.unhandledChs (vr1.run.outChannels.foldl (cancelOutStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag) ((vr1.run.inChannels.foldl (cancelInStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag) (vr1.world, [])).1, [])).1 []
-    simp only [List.map_nil] at h3
+    simp only [List.map_nil] at h1 h2 h3
     rw [h1, h2, h3]; exact ⟨rfl, rfl⟩
 
 /-- **Full-Engine Single-Step M3 Unit-Rescaling Homogeneity (`engine_stepRunCore_scale_homogeneous`)**:
@@ -5007,87 +4113,59 @@ theorem engine_stepRunCore_scale_homogeneous {nM nC nCV : Nat}
       (stepRunCore clex cg adp1 cfg vr1 dTau).world ∧
     (stepRunCore clex (scaleCoreGraph lam cg) adp2 cfg vr2 dTau).run =
       scaleRunState lam (stepRunCore clex cg adp1 cfg vr1 dTau).run := by
+  have hvr := verifiedRun_eq_scale lam hlam hw hr; subst hvr
+  suffices h : stepRunCore clex (scaleCoreGraph lam cg) adp2 cfg (scaleVerifiedRun cg lam hlam vr1) dTau =
+      scaleVerifiedRun cg lam hlam (stepRunCore clex cg adp1 cfg vr1 dTau) by
+    rw [h]; exact ⟨rfl, rfl⟩
   unfold stepRunCore
-  have hst : vr2.run.status = vr1.run.status := by rw [hr]; rfl
-  rw [hst]
-  by_cases hact : vr1.run.status ≠ .active
-  · rw [ite_eq_left hact, ite_eq_left hact]; exact ⟨hw, hr⟩
-  · rw [ite_eq_right hact, ite_eq_right hact]
+  by_cases hst : vr1.run.status ≠ .active
+  · rw [ite_eq_left hst, ite_eq_left (show (scaleVerifiedRun cg lam hlam vr1).run.status ≠ .active from hst)]
+  · rw [ite_eq_right hst, ite_eq_right (show ¬ ((scaleVerifiedRun cg lam hlam vr1).run.status ≠ .active) from hst)]
     dsimp only [letIn]
-    -- Stage 0
-    have hs0 : (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)).1.world = (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)).1.world ∧
-               (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)).1.run = scaleRunState lam (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)).1.run ∧
-               (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)).2 = (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)).2 := by
+    have hs0 : stepRunStage0 clex adp2 cfg (scaleVerifiedRun cg lam hlam vr1) (clampNonneg dTau) =
+        let p := stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)
+        (scaleVerifiedRun cg lam hlam p.1, p.2) := by
       unfold stepRunStage0
-      have ha := vrEnsureInEntriesOpened_scale adp1 adp2 lam hlam hdim vr1 vr2 hw hr
-      have hb := vrResetTickFlags_scale lam hlam (clampNonneg dTau) _ _ ha.1 ha.2
-      have hc := vrWakeInChannels_scale adp1 adp2 lam hlam hdim _ _ hb.1 hb.2
-      have hd := vrWakeOutChannels_scale adp1 adp2 lam hlam hdim (clampNonneg dTau) _ _ hc.1 hc.2
-      exact vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim (clampNonneg dTau)
-        (if cfg.stepMode == .exactSubstep then some [] else none) cfg.maxActivationsPerStep _ _ hd.1 hd.2
-    -- Stage 1
-    have hs1 : (stepRunStage1 clex adp2 cfg (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)) (clampNonneg dTau)).1.world =
-               (stepRunStage1 clex adp1 cfg (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)) (clampNonneg dTau)).1.world ∧
-               (stepRunStage1 clex adp2 cfg (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)) (clampNonneg dTau)).1.run =
-               scaleRunState lam (stepRunStage1 clex adp1 cfg (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)) (clampNonneg dTau)).1.run ∧
-               (stepRunStage1 clex adp2 cfg (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)) (clampNonneg dTau)).2 =
-               (stepRunStage1 clex adp1 cfg (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)) (clampNonneg dTau)).2 := by
+      simp only [vrEnsureInEntriesOpened_scale adp1 adp2 lam hlam hdim,
+                 vrResetTickFlags_scale lam hlam,
+                 vrWakeInChannels_scale adp1 adp2 lam hlam hdim,
+                 vrWakeOutChannels_scale adp1 adp2 lam hlam hdim]
+      exact vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim _ _ _ _
+    have hs1 : ∀ (p0 : VerifiedRun cg W Locus × Nat),
+        stepRunStage1 clex adp2 cfg (scaleVerifiedRun cg lam hlam p0.1, p0.2) (clampNonneg dTau) =
+        let p := stepRunStage1 clex adp1 cfg p0 (clampNonneg dTau)
+        (scaleVerifiedRun cg lam hlam p.1, p.2) := fun p0 => by
       unfold stepRunStage1
-      rw [hs0.2.2]
-      have hin := vrStepInChannels_scale adp1 adp2 lam hlam hdim (clampNonneg dTau) _ _ hs0.1 hs0.2.1
       cases cfg.stepMode with
       | fixed =>
-        have hdec := vrDecayAllNodes_scale adp1 adp2 cfg lam hlam hdim (clampNonneg dTau) false _ _ hin.1 hin.2
-        exact vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim (clampNonneg dTau) none _ _ _ hdec.1 hdec.2
+        simp only [vrStepInChannels_scale adp1 adp2 lam hlam hdim,
+                   vrDecayAllNodes_scale adp1 adp2 cfg lam hlam hdim]
+        exact vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim _ _ _ _
       | exactSubstep =>
-        exact vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim (clampNonneg dTau) (some []) _ _ _ hin.1 hin.2
-    -- Stage 2
-    have hs2 : (stepRunStage2 clex adp2 cfg (stepRunStage1 clex adp2 cfg (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).1.world =
-               (stepRunStage2 clex adp1 cfg (stepRunStage1 clex adp1 cfg (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).1.world ∧
-               (stepRunStage2 clex adp2 cfg (stepRunStage1 clex adp2 cfg (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).1.run =
-               scaleRunState lam (stepRunStage2 clex adp1 cfg (stepRunStage1 clex adp1 cfg (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).1.run ∧
-               (stepRunStage2 clex adp2 cfg (stepRunStage1 clex adp2 cfg (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).2 =
-               (stepRunStage2 clex adp1 cfg (stepRunStage1 clex adp1 cfg (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).2 := by
-      unfold stepRunStage2; dsimp only
-      let p1_1 := stepRunStage1 clex adp1 cfg (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)) (clampNonneg dTau)
-      let p1_2 := stepRunStage1 clex adp2 cfg (stepRunStage0 clex adp2 cfg vr2 (clampNonneg dTau)) (clampNonneg dTau)
-      have hwb : p1_2.1.run.intBufs.length + (scaleCoreGraph lam cg).edges.length + p1_2.2 + 16 =
-                 p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16 := by
-        dsimp only [p1_2, p1_1]; rw [hs1.2.1, hs1.2.2]
-        simp only [scaleRunState, scaleCoreGraph, List.length_map]
-      rw [hwb, hs1.2.2]
-      have hwv := vrRunStage2Wave_scale clex adp1 adp2 cfg lam hlam hdim (clampNonneg dTau)
-        (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16) p1_1.1 p1_2.1 [] p1_1.2 hs1.1 hs1.2.1
-      dsimp only at hwv
-      rw [hwv.2.2.1, hwv.2.2.2]
-      have hc := vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim (clampNonneg dTau) none
-        (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).2.1
-        _ _ hwv.1 hwv.2.1
-      dsimp only at hc
-      have hdec : (match cfg.stepMode with
-                   | .fixed => (vrResolveCascade clex adp2 cfg (vrRunStage2Wave clex adp2 cfg p1_2.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).1 (clampNonneg dTau) (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).2.1).1
-                   | .exactSubstep => vrDecayAllNodes adp2 cfg (vrResolveCascade clex adp2 cfg (vrRunStage2Wave clex adp2 cfg p1_2.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).1 (clampNonneg dTau) (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).2.1).1 (clampNonneg dTau) true).world =
-                  (match cfg.stepMode with
-                   | .fixed => (vrResolveCascade clex adp1 cfg (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).1 (clampNonneg dTau) (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).2.1).1
-                   | .exactSubstep => vrDecayAllNodes adp1 cfg (vrResolveCascade clex adp1 cfg (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).1 (clampNonneg dTau) (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).2.1).1 (clampNonneg dTau) true).world ∧
-                  (match cfg.stepMode with
-                   | .fixed => (vrResolveCascade clex adp2 cfg (vrRunStage2Wave clex adp2 cfg p1_2.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).1 (clampNonneg dTau) (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).2.1).1
-                   | .exactSubstep => vrDecayAllNodes adp2 cfg (vrResolveCascade clex adp2 cfg (vrRunStage2Wave clex adp2 cfg p1_2.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).1 (clampNonneg dTau) (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).2.1).1 (clampNonneg dTau) true).run =
-                  scaleRunState lam (match cfg.stepMode with
-                   | .fixed => (vrResolveCascade clex adp1 cfg (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).1 (clampNonneg dTau) (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).2.1).1
-                   | .exactSubstep => vrDecayAllNodes adp1 cfg (vrResolveCascade clex adp1 cfg (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).1 (clampNonneg dTau) (vrRunStage2Wave clex adp1 cfg p1_1.1 (clampNonneg dTau) [] p1_1.2 (p1_1.1.run.intBufs.length + cg.edges.length + p1_1.2 + 16)).2.1).1 (clampNonneg dTau) true).run := by
-        cases cfg.stepMode with
-        | fixed => exact ⟨hc.1, hc.2.1⟩
-        | exactSubstep => exact vrDecayAllNodes_scale adp1 adp2 cfg lam hlam hdim (clampNonneg dTau) true _ _ hc.1 hc.2.1
-      have hfl := vrFlushPersistentUnhandled_scale adp1 adp2 lam hlam hdim _ _ hdec.1 hdec.2
-      rw [hc.2.2]
-      exact vrEmitMaxActDiag_scale adp1 adp2 cfg lam hlam hdim _ _ _ _ hfl.1 hfl.2
-    -- Stage 3
-    rw [hs2.2.2]
-    have hcl := vrCloseDrainedChannels_scale adp1 adp2 lam hlam hdim (clampNonneg dTau)
-      (stepRunStage2 clex adp1 cfg (stepRunStage1 clex adp1 cfg (stepRunStage0 clex adp1 cfg vr1 (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).2
-      _ _ hs2.1 hs2.2.1
-    exact vrCheckTerminationAndFlush_scale adp1 adp2 lam hlam hdim _ _ hcl.1 hcl.2
+        simp only [vrStepInChannels_scale adp1 adp2 lam hlam hdim]
+        exact vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim _ _ _ _
+    have hs2 : ∀ (p1 : VerifiedRun cg W Locus × Nat),
+        stepRunStage2 clex adp2 cfg (scaleVerifiedRun cg lam hlam p1.1, p1.2) (clampNonneg dTau) =
+        let p := stepRunStage2 clex adp1 cfg p1 (clampNonneg dTau)
+        (scaleVerifiedRun cg lam hlam p.1, p.2) := fun p1 => by
+      unfold stepRunStage2
+      have hwf : ((scaleVerifiedRun cg lam hlam p1.1).run.intBufs.length + (scaleCoreGraph lam cg).edges.length + p1.2 + 16) =
+                 (p1.1.run.intBufs.length + cg.edges.length + p1.2 + 16) := by
+        simp only [scaleCoreGraph, scaleVerifiedRun, scaleRunState, List.length_map]
+      cases cfg.stepMode with
+      | fixed =>
+        simp only [hwf, vrRunStage2Wave_scale clex adp1 adp2 cfg lam hlam hdim,
+                   vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim,
+                   vrFlushPersistentUnhandled_scale adp1 adp2 lam hlam hdim,
+                   vrEmitMaxActDiag_scale adp1 adp2 cfg lam hlam hdim]
+      | exactSubstep =>
+        simp only [hwf, vrRunStage2Wave_scale clex adp1 adp2 cfg lam hlam hdim,
+                   vrResolveCascade_scale clex adp1 adp2 cfg lam hlam hdim,
+                   vrDecayAllNodes_scale adp1 adp2 cfg lam hlam hdim,
+                   vrFlushPersistentUnhandled_scale adp1 adp2 lam hlam hdim,
+                   vrEmitMaxActDiag_scale adp1 adp2 cfg lam hlam hdim]
+    rw [hs0, hs1, hs2, vrCloseDrainedChannels_scale adp1 adp2 lam hlam hdim,
+        vrCheckTerminationAndFlush_scale adp1 adp2 lam hlam hdim]
 
 /-- **Full-Engine Multi-Step M3 Unit-Rescaling Homogeneity (`engine_runStepsCore_scale_homogeneous`)**:
     Across ANY arbitrary multi-step execution schedule `(worldUpdate, wakeList, dTau)`, running

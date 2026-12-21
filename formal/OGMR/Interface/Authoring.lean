@@ -216,6 +216,32 @@ theorem lexiconBuilderImport_self_idempotent (b : LexiconBuilderState)
       foldl_dedup_by_id_noop (·.id) b.concepts b.concepts (fun c hc => ⟨c, hc, rfl⟩),
       foldl_dedup_eq_noop b.converts b.converts (fun _ h => h)]
 
+private theorem foldl_dedup_mem {α : Type} (has : List α → α → Bool) (P : List α → α → Prop)
+    (hhas : ∀ a x, has a x = true → P a x)
+    (hnew : ∀ a x, P (a ++ [x]) x)
+    (hmono : ∀ a x y, P a y → P (a ++ [x]) y)
+    (src acc : List α) :
+    ∀ x ∈ src, P (src.foldl (fun a s => if has a s then a else a ++ [s]) acc) x := by
+  have hpres : ∀ (l a : List α) (y : α), P a y →
+      P (l.foldl (fun a0 s0 => if has a0 s0 then a0 else a0 ++ [s0]) a) y := by
+    intro l; induction l with
+    | nil => intro _ _ h; exact h
+    | cons z zs ihz =>
+      intro a y h; simp only [List.foldl_cons]; apply ihz
+      split
+      · exact h
+      · exact hmono a z y h
+  induction src generalizing acc with
+  | nil => intro _ hx; cases hx
+  | cons s ss ih =>
+    intro x hx; simp only [List.foldl_cons]
+    cases hx with
+    | head =>
+      split
+      · rename_i hc; exact hpres ss acc s (hhas acc s hc)
+      · exact hpres ss (acc ++ [s]) s (hnew acc s)
+    | tail _ hrest => exact ih _ x hrest
+
 theorem lexiconBuilderImport_diamond_idempotent (dst base merged : LexiconBuilderState)
     (h1 : lexiconBuilderImport dst base = .ok merged)
     (hwf : WellFormedBuilder merged)
@@ -232,52 +258,18 @@ theorem lexiconBuilderImport_diamond_idempotent (dst base merged : LexiconBuilde
     · cases h1
       have hsubId : ∀ {α : Type} (idOf : α → Nat) (src acc : List α),
           ∀ s ∈ src, ∃ x ∈ src.foldl (fun a s0 => if a.any (fun y => decide (idOf y = idOf s0)) then a else a ++ [s0]) acc,
-            idOf x = idOf s := by
-        intro α idOf src
-        induction src with
-        | nil => intro _ _ hs; cases hs
-        | cons s ss ih =>
-          intro acc x hx; simp only [List.foldl_cons]
-          have hpres : ∀ (l a : List α) (k : Nat),
-              (∃ y ∈ a, idOf y = k) →
-              ∃ y ∈ l.foldl (fun a0 s0 => if a0.any (fun z => decide (idOf z = idOf s0)) then a0 else a0 ++ [s0]) a,
-                idOf y = k := by
-            intro l; induction l with
-            | nil => intro _ _ h; exact h
-            | cons z zs ihz =>
-              intro a k ⟨y, hy, hyk⟩; simp only [List.foldl_cons]; apply ihz
-              split
-              · exact ⟨y, hy, hyk⟩
-              · exact ⟨y, List.mem_append_left _ hy, hyk⟩
-          cases hx with
-          | head =>
-            split
-            · rename_i hany
-              simp only [List.any_eq_true, decide_eq_true_eq] at hany
-              exact hpres ss acc (idOf s) hany
-            · exact hpres ss (acc ++ [s]) (idOf s) ⟨s, List.mem_append_right _ (List.Mem.head _), rfl⟩
-          | tail _ hrest => exact ih _ x hrest
+            idOf x = idOf s := fun idOf src acc =>
+        foldl_dedup_mem (fun a s0 => a.any (fun y => decide (idOf y = idOf s0)))
+          (fun a s => ∃ x ∈ a, idOf x = idOf s)
+          (fun _ _ hc => by simpa only [List.any_eq_true, decide_eq_true_eq] using hc)
+          (fun a s => ⟨s, List.mem_append_right _ (List.Mem.head _), rfl⟩)
+          (fun a z _ ⟨y, hy, hyk⟩ => ⟨y, List.mem_append_left _ hy, hyk⟩) src acc
       have hsubEq : ∀ (src acc : List RawConvDef),
-          ∀ e ∈ src, e ∈ src.foldl (fun a e0 => if a.contains e0 then a else a ++ [e0]) acc := by
-        intro src; induction src with
-        | nil => intro _ _ he; cases he
-        | cons s ss ih =>
-          intro acc e he; simp only [List.foldl_cons]
-          have hpres : ∀ (l a : List RawConvDef) (e1 : RawConvDef), e1 ∈ a →
-              e1 ∈ l.foldl (fun a0 e0 => if a0.contains e0 then a0 else a0 ++ [e0]) a := by
-            intro l; induction l with
-            | nil => intro _ _ h; exact h
-            | cons z zs ihz =>
-              intro a e1 h; simp only [List.foldl_cons]; apply ihz
-              split
-              · exact h
-              · exact List.mem_append_left _ h
-          cases he with
-          | head =>
-            split
-            · rename_i hc; exact hpres ss acc s (List.contains_iff_mem.mp hc)
-            · exact hpres ss (acc ++ [s]) s (List.mem_append_right _ (List.Mem.head _))
-          | tail _ hrest => exact ih _ e hrest
+          ∀ e ∈ src, e ∈ src.foldl (fun a e0 => if a.contains e0 then a else a ++ [e0]) acc := fun src acc =>
+        foldl_dedup_mem (fun a e0 => a.contains e0) (fun a e => e ∈ a)
+          (fun _ _ hc => List.contains_iff_mem.mp hc)
+          (fun a s => List.mem_append_right _ (List.Mem.head _))
+          (fun a _ _ h => List.mem_append_left _ h) src acc
       let mm := base.measures.foldl (fun acc m => if acc.any (fun x => decide (x.id = m.id)) then acc else acc ++ [m]) dst.measures
       let mc := base.concepts.foldl (fun acc c => if acc.any (fun x => decide (x.id = c.id)) then acc else acc ++ [c]) dst.concepts
       let me := base.converts.foldl (fun acc e => if acc.contains e then acc else acc ++ [e]) dst.converts
@@ -290,9 +282,7 @@ theorem lexiconBuilderImport_diamond_idempotent (dst base merged : LexiconBuilde
           simp only [List.any_eq_true, decide_eq_true_eq] at h
           rcases h with ⟨sm, hsm, dm, hdm, hname, hne⟩
           rcases hsubId (·.id) base.measures dst.measures sm hsm with ⟨xm, hxm, hxid⟩
-          have hxname : xm.name = sm.name := hIdM xm hxm sm hsm hxid
-          have hdx_id : dm.id = xm.id := hwf.1 dm hdm xm hxm (hname.trans hxname.symm)
-          exact False.elim (hne (hdx_id.trans hxid))
+          exact False.elim (hne ((hwf.1 dm hdm xm hxm (hname.trans (hIdM xm hxm sm hsm hxid).symm)).trans hxid))
       have hcc : hasConceptNameCollision mc base.concepts = false := by
         cases h : hasConceptNameCollision mc base.concepts
         · rfl
@@ -300,9 +290,7 @@ theorem lexiconBuilderImport_diamond_idempotent (dst base merged : LexiconBuilde
           simp only [List.any_eq_true, decide_eq_true_eq] at h
           rcases h with ⟨sc, hsc, dc, hdc, hname, hne⟩
           rcases hsubId (·.id) base.concepts dst.concepts sc hsc with ⟨xc, hxc, hxid⟩
-          have hxname : xc.name = sc.name := hIdC xc hxc sc hsc hxid
-          have hdc_id : dc.id = xc.id := hwf.2 dc hdc xc hxc (hname.trans hxname.symm)
-          exact False.elim (hne (hdc_id.trans hxid))
+          exact False.elim (hne ((hwf.2 dc hdc xc hxc (hname.trans (hIdC xc hxc sc hsc hxid).symm)).trans hxid))
       rw [hmc, hcc]
       simp only [Bool.or_self, Bool.false_eq_true, ↓reduceIte]
       rw [foldl_dedup_by_id_noop (·.id) mm base.measures (hsubId (·.id) base.measures dst.measures),
@@ -398,39 +386,27 @@ theorem sorted_distinct_strict_lt {α : Type} (idOf : α → Nat) (xs : List α)
         simp only [List.getElem_cons_succ]
         exact ih hsort.2 hnd.2 ⟨i', hi'⟩ ⟨j', hj'⟩ (by dsimp only; omega)
 
+private theorem mem_eq_of_map_nodup {α β : Type} {f : α → β} {xs : List α}
+    (hnd : (xs.map f).Nodup) {x y : α} (hx : x ∈ xs) (hy : y ∈ xs) (hf : f x = f y) : x = y := by
+  induction xs with
+  | nil => cases hx
+  | cons a as ih =>
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    cases hx <;> cases hy
+    · rfl
+    · rename_i hm; exact False.elim (hnd.1 ⟨y, hm, hf.symm⟩)
+    · rename_i hm; exact False.elim (hnd.1 ⟨x, hm, hf⟩)
+    · exact ih hnd.2 ‹_› ‹_›
+
 /-- Strictly ordered lists with unique keys that are permutations of each other are identical. -/
 theorem sorted_distinct_perm_eq {α : Type} (idOf : α → Nat) (xs ys : List α)
     (hperm : List.Perm xs ys)
     (hsx : xs.Pairwise (fun a b => idOf a ≤ idOf b))
     (hsy : ys.Pairwise (fun a b => idOf a ≤ idOf b))
     (hnd : (xs.map idOf).Nodup) :
-    xs = ys := by
-  induction xs generalizing ys with
-  | nil => exact List.Perm.nil_eq hperm
-  | cons x xs ih =>
-    cases ys with
-    | nil => exact False.elim (by cases hperm.length_eq)
-    | cons y ys =>
-      rw [List.pairwise_cons] at hsx hsy
-      simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
-      have hxy_mem : x ∈ y :: ys := hperm.mem_iff.mp (List.Mem.head _)
-      have hyx_mem : y ∈ x :: xs := hperm.mem_iff.mpr (List.Mem.head _)
-      have hxy_le : idOf y ≤ idOf x := by
-        cases hxy_mem with
-        | head => exact Nat.le_refl _
-        | tail _ hm => exact hsy.1 x hm
-      have hyx_le : idOf x ≤ idOf y := by
-        cases hyx_mem with
-        | head => exact Nat.le_refl _
-        | tail _ hm => exact hsx.1 y hm
-      have hid_eq : idOf x = idOf y := Nat.le_antisymm hyx_le hxy_le
-      have hxy_eq : x = y := by
-        cases hyx_mem with
-        | head => rfl
-        | tail _ hm => exact False.elim (hnd.1 ⟨y, hm, hid_eq.symm⟩)
-      subst hxy_eq
-      congr 1
-      exact ih ys ((List.perm_cons x).mp hperm) hsx.2 hsy.2 hnd.2
+    xs = ys :=
+  List.Perm.eq_of_pairwise (fun _ _ hx hy h1 h2 =>
+    mem_eq_of_map_nodup hnd hx (hperm.mem_iff.mpr hy) (Nat.le_antisymm h1 h2)) hsx hsy hperm
 
 theorem sortById_perm_eq {α : Type} (idOf : α → Nat) (xs ys : List α)
     (hperm : List.Perm xs ys) (hnd : (xs.map idOf).Nodup) :
@@ -446,38 +422,6 @@ def findFinIdx {α : Type} (p : α → Bool) : (xs : List α) → Option (Fin xs
   | x :: xs =>
     if p x then some ⟨0, Nat.zero_lt_succ _⟩
     else (findFinIdx p xs).map (fun i => ⟨i.val + 1, Nat.succ_lt_succ i.isLt⟩)
-
-theorem findFinIdx_spec {α : Type} (p : α → Bool) (xs : List α) (i : Fin xs.length)
-    (h : findFinIdx p xs = some i) : p xs[i.val] = true := by
-  induction xs with
-  | nil => cases h
-  | cons x xs ih =>
-    unfold findFinIdx at h
-    split at h
-    · rename_i hpx; cases h; exact hpx
-    · cases hf : findFinIdx p xs with
-      | none => rw [hf] at h; cases h
-      | some j =>
-        rw [hf] at h; simp only [Option.map_some, Option.some.injEq] at h
-        subst h; exact ih j hf
-
-theorem findFinIdx_some_of_mem {α : Type} (p : α → Bool) (xs : List α)
-    (x : α) (hx : x ∈ xs) (hpx : p x = true) :
-    (findFinIdx p xs).isSome = true := by
-  induction xs with
-  | nil => cases hx
-  | cons y ys ih =>
-    unfold findFinIdx
-    by_cases hpy : p y = true
-    · simp [hpy]
-    · simp only [hpy]
-      cases hx with
-      | head => exact False.elim (hpy hpx)
-      | tail _ hm =>
-        have hsub := ih hm
-        cases hf : findFinIdx p ys with
-        | none => rw [hf] at hsub; cases hsub
-        | some _ => rfl
 
 def resolveRawConvs {nM : Nat} (lookupM : Nat → Option (Fin nM)) :
     List RawConvDef → Option (List (ConvEdge nM Rat))
@@ -1667,70 +1611,31 @@ theorem composition_swap_instances_iso {nM nC : Nat}
           simp only [h1, h2, ↓reduceDIte, compLookupNode, hn2, hn12, hn21]
           congr 1; apply Fin.ext; dsimp only; omega
     · dsimp only [compLiftInternalEdges]
-      simp only [List.map_append]
-      let mapP (e : EdgeDef (compTotalNodes (i1 :: i2 :: rest))) : EdgeDef (compTotalNodes (i2 :: i1 :: rest)) :=
-        { fromNode := π e.fromNode, toNode := π e.toNode, exit := e.exit, weight := e.weight, bandwidth := e.bandwidth }
-      have hL1 : (i1.pattern.edges.map (fun (e : EdgeDef i1.nV) =>
-          ({ fromNode := ⟨e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes]; omega⟩
-           , toNode := ⟨e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes]; omega⟩
-           , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i1 :: i2 :: rest))))).map mapP =
-          (i1.pattern.edges.map (fun (e : EdgeDef i1.nV) =>
-            ({ fromNode := ⟨e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes]; omega⟩
-             , toNode := ⟨e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes]; omega⟩
-             , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i1 :: rest))))).map (fun (e : EdgeDef (compTotalNodes (i1 :: rest))) =>
-              ({ fromNode := ⟨i2.nV + e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes] at this ⊢; omega⟩
-               , toNode := ⟨i2.nV + e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes] at this ⊢; omega⟩
-               , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i2 :: i1 :: rest)))) := by
-        rw [List.map_map, List.map_map]
-        apply List.map_congr_left; intro e _
-        simp only [Function.comp, mapP, π, swapFirstTwoBlock, e.fromNode.isLt, e.toNode.isLt, ↓reduceDIte]
-        rfl
-      have hL2 : ((i2.pattern.edges.map (fun (e : EdgeDef i2.nV) =>
-          ({ fromNode := ⟨e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes]; omega⟩
-           , toNode := ⟨e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes]; omega⟩
-           , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i2 :: rest))))).map (fun (e : EdgeDef (compTotalNodes (i2 :: rest))) =>
-            ({ fromNode := ⟨i1.nV + e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes] at this ⊢; omega⟩
-             , toNode := ⟨i1.nV + e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes] at this ⊢; omega⟩
-             , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i1 :: i2 :: rest))))).map mapP =
-          i2.pattern.edges.map (fun (e : EdgeDef i2.nV) =>
-            ({ fromNode := ⟨e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes]; omega⟩
-             , toNode := ⟨e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes]; omega⟩
-             , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i2 :: i1 :: rest)))) := by
-        rw [List.map_map, List.map_map]
-        apply List.map_congr_left; intro e _
-        have hnf : ¬ (i1.nV + e.fromNode.val < i1.nV) := by omega
-        have hlf : i1.nV + e.fromNode.val < i1.nV + i2.nV := by have := e.fromNode.isLt; omega
-        have hnt : ¬ (i1.nV + e.toNode.val < i1.nV) := by omega
-        have hlt : i1.nV + e.toNode.val < i1.nV + i2.nV := by have := e.toNode.isLt; omega
-        simp only [Function.comp, mapP, π, swapFirstTwoBlock, hnf, hlf, hnt, hlt, ↓reduceDIte]
-        congr 1 <;> (apply Fin.ext; dsimp only; omega)
-      have hLR : (((compLiftInternalEdges rest).map (fun (e : EdgeDef (compTotalNodes rest)) =>
-          ({ fromNode := ⟨i2.nV + e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes]; omega⟩
-           , toNode := ⟨i2.nV + e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes]; omega⟩
-           , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i2 :: rest))))).map (fun (e : EdgeDef (compTotalNodes (i2 :: rest))) =>
-            ({ fromNode := ⟨i1.nV + e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes] at this ⊢; omega⟩
-             , toNode := ⟨i1.nV + e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes] at this ⊢; omega⟩
-             , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i1 :: i2 :: rest))))).map mapP =
-          ((compLiftInternalEdges rest).map (fun (e : EdgeDef (compTotalNodes rest)) =>
-            ({ fromNode := ⟨i1.nV + e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes]; omega⟩
-             , toNode := ⟨i1.nV + e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes]; omega⟩
-             , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i1 :: rest))))).map (fun (e : EdgeDef (compTotalNodes (i1 :: rest))) =>
-              ({ fromNode := ⟨i2.nV + e.fromNode.val, by have := e.fromNode.isLt; simp only [compTotalNodes] at this ⊢; omega⟩
-               , toNode := ⟨i2.nV + e.toNode.val, by have := e.toNode.isLt; simp only [compTotalNodes] at this ⊢; omega⟩
-               , exit := e.exit, weight := e.weight, bandwidth := e.bandwidth } : EdgeDef (compTotalNodes (i2 :: i1 :: rest)))) := by
-        rw [List.map_map, List.map_map, List.map_map]
-        apply List.map_congr_left; intro e _
+      simp only [List.map_append, List.map_map]
+      apply List.Perm.append_right
+      rw [← List.append_assoc, ← List.append_assoc]
+      refine (List.Perm.append_right _ List.perm_append_comm).trans ?_
+      have hpeq : ∀ {a b : List (EdgeDef (compTotalNodes (i2 :: i1 :: rest)))}, a = b → a.Perm b :=
+        fun h => by subst h; exact List.Perm.refl _
+      apply hpeq
+      congr 1
+      · congr 1
+        · apply List.map_congr_left; intro e _
+          simp only [Function.comp, π, swapFirstTwoBlock, e.fromNode.isLt, e.toNode.isLt, ↓reduceDIte]; rfl
+        · apply List.map_congr_left; intro e _
+          have hnf : ¬ (i1.nV + e.fromNode.val < i1.nV) := by omega
+          have hlf : i1.nV + e.fromNode.val < i1.nV + i2.nV := by have := e.fromNode.isLt; omega
+          have hnt : ¬ (i1.nV + e.toNode.val < i1.nV) := by omega
+          have hlt : i1.nV + e.toNode.val < i1.nV + i2.nV := by have := e.toNode.isLt; omega
+          simp only [Function.comp, π, swapFirstTwoBlock, hnf, hlf, hnt, hlt, ↓reduceDIte]
+          congr 1 <;> (apply Fin.ext; dsimp only; omega)
+      · apply List.map_congr_left; intro e _
         have hnf1 : ¬ (i1.nV + (i2.nV + e.fromNode.val) < i1.nV) := by omega
         have hnf2 : ¬ (i1.nV + (i2.nV + e.fromNode.val) < i1.nV + i2.nV) := by omega
         have hnt1 : ¬ (i1.nV + (i2.nV + e.toNode.val) < i1.nV) := by omega
         have hnt2 : ¬ (i1.nV + (i2.nV + e.toNode.val) < i1.nV + i2.nV) := by omega
-        simp only [Function.comp, mapP, π, swapFirstTwoBlock, hnf1, hnf2, hnt1, hnt2, ↓reduceDIte]
+        simp only [Function.comp, π, swapFirstTwoBlock, hnf1, hnf2, hnt1, hnt2, ↓reduceDIte]
         congr 1 <;> (apply Fin.ext; dsimp only; omega)
-      rw [hL1, hL2, hLR]
-      apply List.Perm.append_right
-      -- Goal: Perm (A2 ++ (A1 ++ AR)) (A1 ++ (A2 ++ AR))
-      rw [← List.append_assoc, ← List.append_assoc]
-      exact List.Perm.append_right _ List.perm_append_comm
 
 /-- Reusable modular subgraphs (`Pattern`, permitting zero automatic `IN` entries), `PatternBuilder`,
 and multi-instance wired `Composition`s lower cleanly into OGMR's unified Core IR with zero origin-ID

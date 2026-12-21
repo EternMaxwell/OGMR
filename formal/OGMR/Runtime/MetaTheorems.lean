@@ -68,20 +68,7 @@ theorem bwMin_inf_left (x : Bandwidth Rat) : bwMin .infinite x = x := rfl
 theorem bwMin_inf_right (x : Bandwidth Rat) : bwMin x .infinite = x := by
   cases x <;> rfl
 
-theorem bwMin_comm (a b : Bandwidth Rat) : bwMin a b = bwMin b a := by
-  cases a with
-  | infinite => cases b <;> rfl
-  | finite x =>
-    cases b with
-    | infinite => rfl
-    | finite y =>
-      simp only [bwMin]
-      by_cases hxy : x ≤ y
-      · by_cases hyx : y ≤ x
-        · simp [Rat.le_antisymm hxy hyx]
-        · simp [hxy, hyx]
-      · have hyx : y ≤ x := Rat.le_of_lt (Rat.not_le.mp hxy)
-        simp [hxy, hyx]
+theorem bwMin_comm (a b : Bandwidth Rat) : bwMin a b = bwMin b a := bwMin_comm_rat a b
 
 theorem bwDivPos_one (x : Bandwidth Rat) : bwDivPos 1 x = x := bwDivPos_one_rat x
 theorem bwScalePos_one (x : Bandwidth Rat) : bwScalePos 1 x = x := bwScalePos_one_rat x
@@ -220,26 +207,14 @@ def cyclicSelfLoopSplicedGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : Lis
     { fromNode := ⟨2, by omega⟩, toNode := ⟨3, by omega⟩, weight := (1 : Rat) / 2, bandwidth := .infinite }
   ]
 
-private theorem bw_pos_of_valid : ∀ (b : Bandwidth Rat), validInternalBandwidth b = true →
-    (match b with | .infinite => .infinite | .finite q => if 0 < q then .finite q else .infinite) = b
-  | .infinite, _ => rfl
-  | .finite q, h => by
-    simp only [validInternalBandwidth, decide_eq_true_eq] at h
-    simp [h]
-
-private theorem bwMin_valid_rat {a b : Bandwidth Rat}
-    (ha : validInternalBandwidth a = true) (hb : validInternalBandwidth b = true) :
-    validInternalBandwidth (bwMin a b) = true := by
-  cases a with
-  | infinite => exact hb
-  | finite x =>
-    cases b with
-    | infinite => exact ha
-    | finite y =>
-      simp only [bwMin]
-      split
-      · exact ha
-      · exact hb
+private theorem finRange_2 : List.finRange 2 = [⟨0, by omega⟩, ⟨1, by omega⟩] := rfl
+private theorem finRange_3 : List.finRange 3 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩] := rfl
+private theorem finRange_4 : List.finRange 4 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩] := rfl
+private theorem finRange_6 : List.finRange 6 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩, ⟨4, by omega⟩, ⟨5, by omega⟩] := rfl
+private theorem fin4_val3 : ((3 : Fin 4) : Nat) = 3 := rfl
+private theorem fin6_val3 : ((3 : Fin 6) : Nat) = 3 := rfl
+private theorem fin6_val4 : ((4 : Fin 6) : Nat) = 4 := rfl
+private theorem fin6_val5 : ((5 : Fin 6) : Nat) = 5 := rfl
 
 set_option maxHeartbeats 1200000 in
 private theorem router_splice_end_to_end {nM nC : Nat}
@@ -254,14 +229,6 @@ private theorem router_splice_end_to_end {nM nC : Nat}
   have hself := compiledLexicon_self_route clex m
   have hlt1 : (0 : Rat) < 1 := by decide +kernel
   have hnot0 : ¬ ((0 : Rat) > 0) := by decide +kernel
-  have hfr2 : List.finRange 2 = [⟨0, by omega⟩, ⟨1, by omega⟩] := rfl
-  have hfr3 : List.finRange 3 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩] := rfl
-  have hfr4 : List.finRange 4 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩] := rfl
-  have hfr6 : List.finRange 6 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩, ⟨4, by omega⟩, ⟨5, by omega⟩] := rfl
-  have hf43 : ((3 : Fin 4) : Nat) = 3 := rfl
-  have hf63 : ((3 : Fin 6) : Nat) = 3 := rfl
-  have hf64 : ((4 : Fin 6) : Nat) = 4 := rfl
-  have hf65 : ((5 : Fin 6) : Nat) = 5 := rfl
   have hdir : lowerIntEdges (directBridgeGraph m c ps (bwMin b1 b2)) =
       ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := bwMin b1 b2 }], 1) := by
     cases b1 <;> cases b2 <;> rfl
@@ -269,51 +236,37 @@ private theorem router_splice_end_to_end {nM nC : Nat}
       ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := b1 },
         { edgeId := 1, fromNode := 1, toNode := 2, bandwidth := b2 }], 2) := by
     cases b1 <;> cases b2 <;> rfl
+  have hcanonDir : canonicalAutoInNodes clex (directBridgeGraph m c ps (bwMin b1 b2)) = [⟨0, by omega⟩] := by
+    simp [canonicalAutoInNodes, autoInNodes, inEdges, directBridgeGraph, finRange_2, sortBySig, insertBySig]
+  have hcanonSpl : canonicalAutoInNodes clex (routerSplicedGraph m c ps b1 b2) = [⟨0, by omega⟩] := by
+    simp [canonicalAutoInNodes, autoInNodes, inEdges, routerSplicedGraph, finRange_3, sortBySig, insertBySig]
   have hdirIn : topoInBandwidth clex (directBridgeGraph m c ps (bwMin b1 b2)) ⟨0, by omega⟩ = bwMin b1 b2 := by
     unfold topoInBandwidth lowerGraph
-    rw [hdir]
-    dsimp only [directBridgeGraph]
-    have hcanon : canonicalAutoInNodes clex (directBridgeGraph m c ps (bwMin b1 b2)) = [⟨0, by omega⟩] := by
-      simp [canonicalAutoInNodes, autoInNodes, inEdges, directBridgeGraph, hfr2, sortBySig, insertBySig]
-    simp only [directBridgeGraph] at hcanon
-    rw [hcanon]
-    simp [isWorldActionNode, hfr2, hfr4, coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep,
-          hnot0, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, hf43]
+    rw [hdir, hcanonDir]
+    simp [directBridgeGraph, isWorldActionNode, finRange_2, finRange_4, coreDrainCapExact, coreDrainCap_zero,
+          coreDrainCap_succ_eq, coreDrainCapStep, hnot0, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, fin4_val3]
   have hdirOut : topoOutBandwidth clex (directBridgeGraph m c ps (bwMin b1 b2)) ⟨1, by omega⟩ = bwMin b1 b2 := by
     unfold topoOutBandwidth lowerGraph
-    rw [hdir]
-    dsimp only [directBridgeGraph]
-    have hcanon : canonicalAutoInNodes clex (directBridgeGraph m c ps (bwMin b1 b2)) = [⟨0, by omega⟩] := by
-      simp [canonicalAutoInNodes, autoInNodes, inEdges, directBridgeGraph, hfr2, sortBySig, insertBySig]
-    simp only [directBridgeGraph] at hcanon
-    rw [hcanon]
-    simp [isWorldActionNode, hfr2, hfr4, coreWorldOutTopoB, coreSupplyCapExact,
+    rw [hdir, hcanonDir]
+    simp [directBridgeGraph, isWorldActionNode, finRange_2, finRange_4, coreWorldOutTopoB, coreSupplyCapExact,
           coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hself, hnot0, hlt1,
-          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, hf43]
+          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, fin4_val3]
   have hsplIn : topoInBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨0, by omega⟩ = bwMin b1 b2 := by
     unfold topoInBandwidth lowerGraph
-    rw [hspl]
-    dsimp only [routerSplicedGraph]
-    have hcanon : canonicalAutoInNodes clex (routerSplicedGraph m c ps b1 b2) = [⟨0, by omega⟩] := by
-      simp [canonicalAutoInNodes, autoInNodes, inEdges, routerSplicedGraph, hfr3, sortBySig, insertBySig]
-    simp only [routerSplicedGraph] at hcanon
-    rw [hcanon]
-    simp [isWorldActionNode, hfr3, hfr6, coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep,
-          hself, hnot0, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, hf63, hf64, hf65]
+    rw [hspl, hcanonSpl]
+    simp [routerSplicedGraph, isWorldActionNode, finRange_3, finRange_6, coreDrainCapExact, coreDrainCap_zero,
+          coreDrainCap_succ_eq, coreDrainCapStep, hself, hnot0, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one,
+          fin6_val3, fin6_val4, fin6_val5]
   have hsplOut : topoOutBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨2, by omega⟩ = bwMin b1 b2 := by
     have hacyclic : activeRoutersAcyclic (nCV := 6)
         [{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := b1 },
          { edgeId := 1, fromNode := 1, toNode := 2, bandwidth := b2 }] [1] = true := by rfl
     unfold topoOutBandwidth lowerGraph
-    rw [hspl]
-    dsimp only [routerSplicedGraph]
-    have hcanon : canonicalAutoInNodes clex (routerSplicedGraph m c ps b1 b2) = [⟨0, by omega⟩] := by
-      simp [canonicalAutoInNodes, autoInNodes, inEdges, routerSplicedGraph, hfr3, sortBySig, insertBySig]
-    simp only [routerSplicedGraph] at hcanon
-    rw [hcanon]
-    simp [isWorldActionNode, hfr3, hfr6, coreWorldOutTopoB, coreSupplyCapExact, coreSupplyCap_zero, coreSupplyCap_succ_eq, coreSupplyCapStep,
-          coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hself, hnot0, hlt1,
-          hacyclic, bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, bwMin_comm, hf63, hf64, hf65]
+    rw [hspl, hcanonSpl]
+    simp [routerSplicedGraph, isWorldActionNode, finRange_3, finRange_6, coreWorldOutTopoB, coreSupplyCapExact,
+          coreSupplyCap_zero, coreSupplyCap_succ_eq, coreSupplyCapStep, coreDrainCapExact, coreDrainCap_zero,
+          coreDrainCap_succ_eq, coreDrainCapStep, hself, hnot0, hlt1, hacyclic, bwMin_inf_right, bwScalePos_one,
+          bwAdd_zero_left, bwMin_comm, fin6_val3, fin6_val4, fin6_val5]
   exact ⟨hsplIn.trans hdirIn.symm, hsplOut.trans hdirOut.symm, hsplIn⟩
 
 set_option maxHeartbeats 1200000 in
@@ -328,14 +281,6 @@ private theorem lif_worldOut_sugar_end_to_end {nM nC : Nat}
   have hlt1 : (0 : Rat) < 1 := by decide +kernel
   have hnot0 : ¬ ((0 : Rat) > 0) := by decide +kernel
   have hth_gt : theta > 0 := hth
-  have hfr2 : List.finRange 2 = [⟨0, by omega⟩, ⟨1, by omega⟩] := rfl
-  have hfr3 : List.finRange 3 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩] := rfl
-  have hfr4 : List.finRange 4 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩] := rfl
-  have hfr6 : List.finRange 6 = [⟨0, by omega⟩, ⟨1, by omega⟩, ⟨2, by omega⟩, ⟨3, by omega⟩, ⟨4, by omega⟩, ⟨5, by omega⟩] := rfl
-  have hf43 : ((3 : Fin 4) : Nat) = 3 := rfl
-  have hf63 : ((3 : Fin 6) : Nat) = 3 := rfl
-  have hf64 : ((4 : Fin 6) : Nat) = 4 := rfl
-  have hf65 : ((5 : Fin 6) : Nat) = 5 := rfl
   have hsugar : lowerIntEdges (m1eSugarGraph m c ps theta gamma bIn) =
       ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := bIn }], 1) := by
     cases bIn <;> rfl
@@ -343,48 +288,33 @@ private theorem lif_worldOut_sugar_end_to_end {nM nC : Nat}
       ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := bIn },
         { edgeId := 1, fromNode := 1, toNode := 2 }], 2) := by
     cases bIn <;> rfl
+  have hcanonSug : canonicalAutoInNodes clex (m1eSugarGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
+    simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eSugarGraph, finRange_2, sortBySig, insertBySig]
+  have hcanonExp : canonicalAutoInNodes clex (m1eExplicitGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
+    simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eExplicitGraph, finRange_3, sortBySig, insertBySig]
   have h1In : topoInBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨0, by omega⟩ = bIn := by
     unfold topoInBandwidth lowerGraph
-    rw [hsugar]
-    dsimp only [m1eSugarGraph]
-    have hcanon : canonicalAutoInNodes clex (m1eSugarGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
-      simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eSugarGraph, hfr2, sortBySig, insertBySig]
-    simp only [m1eSugarGraph] at hcanon
-    rw [hcanon]
-    simp [isWorldActionNode, lowerOutSlot, hfr2, hfr4, coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep,
-          hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, hf43]
+    rw [hsugar, hcanonSug]
+    simp [m1eSugarGraph, isWorldActionNode, lowerOutSlot, finRange_2, finRange_4, coreDrainCapExact, coreDrainCap_zero,
+          coreDrainCap_succ_eq, coreDrainCapStep, hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, fin4_val3]
   have h2In : topoInBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨0, by omega⟩ = bIn := by
     unfold topoInBandwidth lowerGraph
-    rw [hexplicit]
-    dsimp only [m1eExplicitGraph]
-    have hcanon : canonicalAutoInNodes clex (m1eExplicitGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
-      simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eExplicitGraph, hfr3, sortBySig, insertBySig]
-    simp only [m1eExplicitGraph] at hcanon
-    rw [hcanon]
-    simp [isWorldActionNode, hfr3, hfr6, coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep,
-          hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, hf63, hf64, hf65]
+    rw [hexplicit, hcanonExp]
+    simp [m1eExplicitGraph, isWorldActionNode, finRange_3, finRange_6, coreDrainCapExact, coreDrainCap_zero,
+          coreDrainCap_succ_eq, coreDrainCapStep, hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one,
+          fin6_val3, fin6_val4, fin6_val5]
   have h1Out : topoOutBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨1, by omega⟩ = .infinite := by
     unfold topoOutBandwidth lowerGraph
-    rw [hsugar]
-    dsimp only [m1eSugarGraph]
-    have hcanon : canonicalAutoInNodes clex (m1eSugarGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
-      simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eSugarGraph, hfr2, sortBySig, insertBySig]
-    simp only [m1eSugarGraph] at hcanon
-    rw [hcanon]
-    simp [isWorldActionNode, lowerOutSlot, hfr2, hfr4, coreWorldOutTopoB, coreSupplyCapExact,
+    rw [hsugar, hcanonSug]
+    simp [m1eSugarGraph, isWorldActionNode, lowerOutSlot, finRange_2, finRange_4, coreWorldOutTopoB, coreSupplyCapExact,
           coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hnot0, hth_gt, hlt1,
-          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, hf43, hself]
+          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, fin4_val3, hself]
   have h2Out : topoOutBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨2, by omega⟩ = .infinite := by
     unfold topoOutBandwidth lowerGraph
-    rw [hexplicit]
-    dsimp only [m1eExplicitGraph]
-    have hcanon : canonicalAutoInNodes clex (m1eExplicitGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
-      simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eExplicitGraph, hfr3, sortBySig, insertBySig]
-    simp only [m1eExplicitGraph] at hcanon
-    rw [hcanon]
-    simp [isWorldActionNode, hfr3, hfr6, coreWorldOutTopoB, coreSupplyCapExact,
+    rw [hexplicit, hcanonExp]
+    simp [m1eExplicitGraph, isWorldActionNode, finRange_3, finRange_6, coreWorldOutTopoB, coreSupplyCapExact,
           coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hself, hnot0, hth_gt, hlt1,
-          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, hf63, hf64, hf65]
+          bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, fin6_val3, fin6_val4, fin6_val5]
   exact ⟨h1In.trans h2In.symm, h1Out.trans h2Out.symm⟩
 
 def cyclicSpliceLex : Lexicon 1 1 where
@@ -572,19 +502,6 @@ theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
     exact lif_worldOut_sugar_end_to_end clex m c ps theta gamma hth bIn
   · exact cyclic_router_splice_end_to_end
 
-private theorem foldl_add_snd_init {α : Type} (l : List (α × Rat)) (init : Rat) :
-    l.foldl (fun acc p => acc + p.2) init = init + l.foldl (fun acc p => acc + p.2) 0 := by
-  induction l generalizing init with
-  | nil => simp [Rat.add_zero]
-  | cons p ps ih =>
-    simp only [List.foldl_cons, Rat.zero_add]
-    rw [ih (init + p.2), ih p.2, Rat.add_assoc]
-
-private theorem foldl_add_snd_append {α : Type} (xs ys : List (α × Rat)) :
-    (xs ++ ys).foldl (fun acc p => acc + p.2) 0 =
-      xs.foldl (fun acc p => acc + p.2) 0 + ys.foldl (fun acc p => acc + p.2) 0 := by
-  rw [List.foldl_append, foldl_add_snd_init]
-
 /-- Inside **any** outgoing edge list `pre ++ [e1, e2] ++ suf`, replacing two parallel non-negative
 edges `e1, e2` of weights $w_1, w_2 \ge 0$ by a single merged edge `eMerged` of weight $w_1 + w_2$
 preserves the total allocated measure, the exact remainder, the `FLOW` allocation sum, every
@@ -608,17 +525,13 @@ theorem parallel_edge_superposition_equiv {nCV : Nat}
   dsimp only
   have hc1 : clampNonneg w1 = w1 := clampNonneg_of_nonneg hw1
   have hc2 : clampNonneg w2 = w2 := clampNonneg_of_nonneg hw2
-  have hw12 : (0 : Rat) ≤ w1 + w2 := by
-    have h := add_le_add (α := Rat) hw1 hw2
-    change (0 : Rat) + 0 ≤ w1 + w2 at h
-    rwa [Rat.zero_add] at h
-  have hc12 : clampNonneg (w1 + w2) = w1 + w2 := clampNonneg_of_nonneg hw12
+  have hc12 : clampNonneg (w1 + w2) = w1 + w2 := clampNonneg_of_nonneg (Rat.add_nonneg hw1 hw2)
   let mkClean (l : List (CoreEdge nCV)) := l.map (fun e => (e, clampNonneg e.weight))
   have hW : (mkClean (pre ++ [e1, e2] ++ suf)).foldl (fun acc p => acc + p.2) 0 =
             (mkClean (pre ++ [eMerged] ++ suf)).foldl (fun acc p => acc + p.2) 0 := by
     dsimp only [mkClean]
     simp only [List.map_append, List.map_cons, List.map_nil, he1, he2, hem, hc1, hc2, hc12,
-               foldl_add_snd_append, List.foldl_cons, List.foldl_nil, Rat.zero_add]
+               foldl_add_append_fn Prod.snd, List.foldl_cons, List.foldl_nil, Rat.zero_add]
   have hsum_scale : ∀ (l1 l2 : List (CoreEdge nCV × Rat)) (k : Rat),
       l1.foldl (fun acc p => acc + p.2) 0 = l2.foldl (fun acc p => acc + p.2) 0 →
       (l1.map (fun p => (p.1, p.2 * k))).foldl (fun acc p => acc + p.2) 0 =
@@ -638,7 +551,7 @@ theorem parallel_edge_superposition_equiv {nCV : Nat}
     exact hsum_scale l1 l2 (W⁻¹ * k) hEq
   have hW_raw : ((pre ++ [eMerged] ++ suf).map (fun e => (e, clampNonneg e.weight))).foldl (fun acc p => acc + p.2) 0 =
                 ((pre ++ [e1, e2] ++ suf).map (fun e => (e, clampNonneg e.weight))).foldl (fun acc p => acc + p.2) 0 := hW.symm
-  unfold allocateEdges allocateFlow
+  unfold allocateFlow allocateEdges
   dsimp only
   rw [hW_raw]
   generalize ((pre ++ [e1, e2] ++ suf).map (fun e => (e, clampNonneg e.weight))).foldl (fun acc p => acc + p.2) 0 = W
@@ -909,7 +822,7 @@ theorem allocate_homogeneous {nCV : Nat} (es : List (CoreEdge nCV)) (lam amt : R
     split
     · rw [← Rat.mul_assoc, Rat.mul_comm (1 - _) lam, Rat.mul_assoc]
     · simp [Rat.mul_zero]
-  · unfold allocateFlow
+  · unfold allocateFlow allocateEdges
     dsimp only
     split
     · exact hscale _ id

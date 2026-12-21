@@ -66,11 +66,6 @@ def SpecZone.requiredModulePrefix : SpecZone → String
   | .runtimeCoreIR | .runtimeAdapter | .runtimeLifecycle | .runtimeScenarios       => "OGMR.Runtime."
   | .interfaceModel | .interfaceAuthoring | .interfaceFirewall                     => "OGMR.Interface."
 
-def SpecZone.tierIndex : SpecZone → Nat
-  | .theoryLexicon | .theoryConduit | .theoryLif | .theoryBoundary | .theoryBridge => 0
-  | .runtimeCoreIR | .runtimeAdapter | .runtimeLifecycle | .runtimeScenarios       => 1
-  | .interfaceModel | .interfaceAuthoring | .interfaceFirewall                     => 2
-
 /-- CompCert-style host/ABI verification gate for explicitly audited TCB boundary obligations
     (strictly forbidden in Tier 0 and Tier 1; explicitly inventoried in Tier 2 and Tier 3). -/
 inductive TcbGate where
@@ -87,10 +82,6 @@ inductive BackingRef where
   | proven (thm : Name)
   | tcb    (gate : TcbGate) (obligation : String)
   deriving DecidableEq, Repr, Inhabited
-
-def BackingRef.isTcb : BackingRef → Bool
-  | .proven _ => false
-  | .tcb _ _  => true
 
 /-- Anchor metadata for `@[ogmr_def]`, `@[ogmr_unit]`, and `@[ogmr_example]`. -/
 structure SpecAnchorEntry where
@@ -171,24 +162,6 @@ inductive AnchorKind where
   | exampleAnchor
   deriving DecidableEq, Repr, Inhabited
 
-/-- All unit anchors (`@[ogmr_def]` + `@[ogmr_unit]`) in `zone`, sorted by ascending `(order, name)`. -/
-def getAnchorsForZone (env : Environment) (zone : SpecZone) :
-    List (Name × AnchorKind × SpecAnchorEntry) :=
-  let all : List (Name × AnchorKind × SpecAnchorEntry) :=
-    env.constants.fold (init := []) fun acc declName _ =>
-      let acc1 := match ogmrDefExt.getParam? env declName with
-        | some e => if e.zone == zone then (declName, .defAnchor, e) :: acc else acc
-        | none => acc
-      let acc2 := match ogmrUnitExt.getParam? env declName with
-        | some e => if e.zone == zone then (declName, .unitAnchor, e) :: acc1 else acc1
-        | none => acc1
-      match ogmrExampleExt.getParam? env declName with
-      | some e => if e.zone == zone then (declName, .exampleAnchor, e) :: acc2 else acc2
-      | none => acc2
-  all.mergeSort (fun a b =>
-    if a.2.2.order != b.2.2.order then a.2.2.order < b.2.2.order
-    else a.1.toString < b.1.toString)
-
 /-- All unit anchors across all zones. -/
 def getAllAnchors (env : Environment) : List (Name × AnchorKind × SpecAnchorEntry) :=
   let all : List (Name × AnchorKind × SpecAnchorEntry) :=
@@ -203,17 +176,6 @@ def getAllAnchors (env : Environment) : List (Name × AnchorKind × SpecAnchorEn
       | some e => (declName, .exampleAnchor, e) :: acc2
       | none => acc2
   all.mergeSort (fun a b => a.1.toString < b.1.toString)
-
-/-- All `@[ogmr_prop]` theorems attached to `unitKey`, sorted by ascending `(order, name)`. -/
-def getPropsForUnit (env : Environment) (unitKey : String) : List (Name × SpecPropEntry) :=
-  let all : List (Name × SpecPropEntry) :=
-    env.constants.fold (init := []) fun acc declName _ =>
-      match ogmrPropExt.getParam? env declName with
-      | some e => if e.unitKey == unitKey then (declName, e) :: acc else acc
-      | none => acc
-  all.mergeSort (fun a b =>
-    if a.2.order != b.2.order then a.2.order < b.2.order
-    else a.1.toString < b.1.toString)
 
 /-- All `@[ogmr_prop]` theorems across the entire environment. -/
 def getAllProps (env : Environment) : List (Name × SpecPropEntry) :=

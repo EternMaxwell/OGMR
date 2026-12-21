@@ -219,18 +219,22 @@ structure RunState (nM nC nCV : Nat) (Locus : Type) where
 
 /-! ## Physical Measure Accounting, Channel Slot Invariant & Unified `RunInv` -/
 
+abbrev sumByMeasure {α : Type} {nM : Nat} (meas : α → Fin nM) (qty : α → Rat)
+    (xs : List α) (m : Fin nM) : Rat :=
+  xs.foldl (fun acc x => if meas x = m then acc + qty x else acc) 0
+
 def sumNodesAcc {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
     (nodeAcc : Fin nCV → Rat) (m : Fin nM) : Rat :=
   (List.finRange nCV).foldl (fun acc v => if (cg.nodes v).measure = m then acc + nodeAcc v else acc) 0
 
 def sumIntBufs {nM nCV : Nat} {Locus : Type} (bufs : List (IntBuf nM nCV Locus)) (m : Fin nM) : Rat :=
-  bufs.foldl (fun acc b => if b.measureId = m then acc + b.q else acc) 0
+  sumByMeasure IntBuf.measureId IntBuf.q bufs m
 
 def sumOutBufs {nM nC nCV : Nat} {Locus : Type} (chs : List (OutChState nM nC nCV Locus)) (m : Fin nM) : Rat :=
-  chs.foldl (fun acc c => if c.measureId = m then acc + c.q else acc) 0
+  sumByMeasure OutChState.measureId OutChState.q chs m
 
 def sumTokens {nM nCV : Nat} {Locus : Type} (toks : List (Token nM nCV Locus)) (m : Fin nM) : Rat :=
-  toks.foldl (fun acc t => if t.measureId = m then acc + t.amount else acc) 0
+  sumByMeasure Token.measureId Token.amount toks m
 
 def physicalHeld {nM nC nCV : Nat} {Locus : Type} (cg : CoreGraph nM nC nCV)
     (r : RunState nM nC nCV Locus) (m : Fin nM) : Rat :=
@@ -316,15 +320,16 @@ structure VerifiedRun {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) (W Locus : Ty
     (vr : VerifiedRun cg W Locus) (m : Fin nM) : Rat :=
   physicalHeld cg vr.run m
 
+theorem VerifiedRun.ext {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    {a b : VerifiedRun cg W Locus} (hw : a.world = b.world) (hr : a.run = b.run) : a = b := by
+  cases a; cases b; cases hw; cases hr; rfl
+
 /-! ## Compact Algebraic, Order & List Accounting Helpers -/
 
 theorem r_rearr4 (x y z w : Rat) : x + y + z + w = x + z + (y + w) := by
   rw [Rat.add_assoc x y z, Rat.add_comm y z, ← Rat.add_assoc x z y, Rat.add_assoc (x + z) y w]
 
-theorem r_shift_d4 (N I O S d : Rat) : (N + d) + I + O + S = N + I + O + (d + S) := by
-  rw [Rat.add_assoc N d I, Rat.add_comm d I, ← Rat.add_assoc N I d]
-  rw [Rat.add_assoc (N + I) d O, Rat.add_comm d O, ← Rat.add_assoc (N + I) O d]
-  rw [Rat.add_assoc (N + I + O) d S]
+theorem r_shift_d4 (N I O S d : Rat) : (N + d) + I + O + S = N + I + O + (d + S) := by grind
 
 theorem r_shift_end4 (N I O S d : Rat) : (N + d) + I + O + S = N + I + O + S + d := by
   rw [r_shift_d4, Rat.add_comm d S, ← Rat.add_assoc]
@@ -348,23 +353,7 @@ theorem r_sub_nonneg {a b : Rat} (h : b ≤ a) : (0 : Rat) ≤ a - b :=
 theorem r_settle_lhs (c x1 x2 x3 x4 y1 y2 y3 : Rat) :
     (c + (((x1 + x2) + x3) + x4)) + ((y1 + y2) + y3) =
     ((((x1 + y1) + c) + (x2 + y2)) + (x3 + y3)) + x4 := by
-  have p1 : (c + (((x1 + x2) + x3) + x4)) + ((y1 + y2) + y3) =
-            (c + ((x1 + x2) + x3)) + ((y1 + y2) + y3) + x4 := by
-    rw [← Rat.add_assoc c ((x1 + x2) + x3) x4,
-        Rat.add_assoc (c + ((x1 + x2) + x3)) x4 ((y1 + y2) + y3),
-        Rat.add_comm x4 ((y1 + y2) + y3), ← Rat.add_assoc]
-  rw [p1]; congr 1
-  have p2 : (c + ((x1 + x2) + x3)) + ((y1 + y2) + y3) =
-            ((c + (x1 + x2)) + (y1 + y2)) + (x3 + y3) := by
-    rw [← Rat.add_assoc c (x1 + x2) x3, ← Rat.add_assoc (c + (x1 + x2) + x3) (y1 + y2) y3]
-    rw [Rat.add_assoc (c + (x1 + x2)) x3 (y1 + y2), Rat.add_comm x3 (y1 + y2),
-        ← Rat.add_assoc (c + (x1 + x2)) (y1 + y2) x3, Rat.add_assoc _ x3 y3]
-  rw [p2]; congr 1
-  rw [← Rat.add_assoc c x1 x2, ← Rat.add_assoc (c + x1 + x2) y1 y2]
-  rw [Rat.add_assoc (c + x1) x2 y1, Rat.add_comm x2 y1,
-      ← Rat.add_assoc (c + x1) y1 x2, Rat.add_assoc _ x2 y2]
-  congr 1
-  rw [Rat.add_comm c x1, Rat.add_assoc x1 c y1, Rat.add_comm c y1, ← Rat.add_assoc x1 y1 c]
+  grind
 
 theorem foldl_add_shift {β : Type} (f : β → Rat) (xs : List β) (init : Rat) :
     xs.foldl (fun acc x => acc + f x) init = init + xs.foldl (fun acc x => acc + f x) 0 := by
@@ -415,53 +404,67 @@ theorem physicalHeld_nonneg {nM nC nCV : Nat} {Locus : Type}
       (foldl_ite_nonneg _ _ _ hnn.2.2.1))
     (foldl_ite_nonneg _ _ _ hnn.2.2.2.1)
 
-theorem sumTokens_cons {nM nCV : Nat} {Locus : Type}
-    (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) (m : Fin nM) :
-    sumTokens (t :: ts) m = (if t.measureId = m then t.amount else 0) + sumTokens ts m := by
-  unfold sumTokens
+theorem sumByMeasure_cons {α : Type} {nM : Nat} (meas : α → Fin nM) (qty : α → Rat)
+    (x : α) (xs : List α) (m : Fin nM) :
+    sumByMeasure meas qty (x :: xs) m = (if meas x = m then qty x else 0) + sumByMeasure meas qty xs m := by
   simp only [List.foldl_cons]
   split
   · rw [Rat.zero_add, foldl_ite_add_shift]
   · rw [Rat.zero_add]
+
+theorem sumByMeasure_append {α : Type} {nM : Nat} (meas : α → Fin nM) (qty : α → Rat)
+    (xs1 xs2 : List α) (m : Fin nM) :
+    sumByMeasure meas qty (xs1 ++ xs2) m = sumByMeasure meas qty xs1 m + sumByMeasure meas qty xs2 m := by
+  induction xs1 with
+  | nil => simp [Rat.zero_add]
+  | cons x xs ih => simp only [List.cons_append, sumByMeasure_cons, ih, Rat.add_assoc]
+
+theorem sumByMeasure_zero {α : Type} {nM : Nat} (meas : α → Fin nM) (qty : α → Rat)
+    (xs : List α) (m : Fin nM) (h : ∀ x ∈ xs, qty x = 0) :
+    sumByMeasure meas qty xs m = 0 := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [sumByMeasure_cons, h x (List.Mem.head _), ih (fun y hy => h y (List.Mem.tail _ hy))]
+    split <;> exact Rat.add_zero 0
+
+theorem sumByMeasure_map {α : Type} {nM : Nat} (meas : α → Fin nM) (qty : α → Rat)
+    {f : α → α} {xs : List α} {m : Fin nM}
+    (hf : ∀ x, meas (f x) = meas x ∧ qty (f x) = qty x) :
+    sumByMeasure meas qty (xs.map f) m = sumByMeasure meas qty xs m := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp only [List.map_cons, sumByMeasure_cons, (hf x).1, (hf x).2, ih]
+
+theorem sumTokens_cons {nM nCV : Nat} {Locus : Type}
+    (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus)) (m : Fin nM) :
+    sumTokens (t :: ts) m = (if t.measureId = m then t.amount else 0) + sumTokens ts m :=
+  sumByMeasure_cons _ _ t ts m
 
 theorem sumTokens_append {nM nCV : Nat} {Locus : Type}
     (ts1 ts2 : List (Token nM nCV Locus)) (m : Fin nM) :
-    sumTokens (ts1 ++ ts2) m = sumTokens ts1 m + sumTokens ts2 m := by
-  induction ts1 with
-  | nil => simp [sumTokens, Rat.zero_add]
-  | cons t ts ih => simp only [List.cons_append, sumTokens_cons, ih, Rat.add_assoc]
+    sumTokens (ts1 ++ ts2) m = sumTokens ts1 m + sumTokens ts2 m :=
+  sumByMeasure_append _ _ ts1 ts2 m
 
 theorem sumIntBufs_cons {nM nCV : Nat} {Locus : Type}
     (b : IntBuf nM nCV Locus) (bs : List (IntBuf nM nCV Locus)) (m : Fin nM) :
-    sumIntBufs (b :: bs) m = (if b.measureId = m then b.q else 0) + sumIntBufs bs m := by
-  unfold sumIntBufs
-  simp only [List.foldl_cons]
-  split
-  · rw [Rat.zero_add, foldl_ite_add_shift]
-  · rw [Rat.zero_add]
+    sumIntBufs (b :: bs) m = (if b.measureId = m then b.q else 0) + sumIntBufs bs m :=
+  sumByMeasure_cons _ _ b bs m
 
 theorem sumIntBufs_append {nM nCV : Nat} {Locus : Type}
     (bs1 bs2 : List (IntBuf nM nCV Locus)) (m : Fin nM) :
-    sumIntBufs (bs1 ++ bs2) m = sumIntBufs bs1 m + sumIntBufs bs2 m := by
-  induction bs1 with
-  | nil => simp [sumIntBufs, Rat.zero_add]
-  | cons b bs ih => simp only [List.cons_append, sumIntBufs_cons, ih, Rat.add_assoc]
+    sumIntBufs (bs1 ++ bs2) m = sumIntBufs bs1 m + sumIntBufs bs2 m :=
+  sumByMeasure_append _ _ bs1 bs2 m
 
 theorem sumOutBufs_cons {nM nC nCV : Nat} {Locus : Type}
     (c : OutChState nM nC nCV Locus) (cs : List (OutChState nM nC nCV Locus)) (m : Fin nM) :
-    sumOutBufs (c :: cs) m = (if c.measureId = m then c.q else 0) + sumOutBufs cs m := by
-  unfold sumOutBufs
-  simp only [List.foldl_cons]
-  split
-  · rw [Rat.zero_add, foldl_ite_add_shift]
-  · rw [Rat.zero_add]
+    sumOutBufs (c :: cs) m = (if c.measureId = m then c.q else 0) + sumOutBufs cs m :=
+  sumByMeasure_cons _ _ c cs m
 
 theorem sumOutBufs_append {nM nC nCV : Nat} {Locus : Type}
     (cs1 cs2 : List (OutChState nM nC nCV Locus)) (m : Fin nM) :
-    sumOutBufs (cs1 ++ cs2) m = sumOutBufs cs1 m + sumOutBufs cs2 m := by
-  induction cs1 with
-  | nil => simp [sumOutBufs, Rat.zero_add]
-  | cons c cs ih => simp only [List.cons_append, sumOutBufs_cons, ih, Rat.add_assoc]
+    sumOutBufs (cs1 ++ cs2) m = sumOutBufs cs1 m + sumOutBufs cs2 m :=
+  sumByMeasure_append _ _ cs1 cs2 m
 
 theorem sumNodesAcc_update {nM nC nCV : Nat}
     (cg : CoreGraph nM nC nCV) (acc : Fin nCV → Rat) (v0 : Fin nCV) (delta : Rat) (m : Fin nM) :
@@ -753,58 +756,73 @@ theorem nodup_drop_prefix : ∀ (P S : List Nat), (P ++ S).Nodup → S.Nodup
     cases h with
     | cons _ htl => exact nodup_drop_prefix ps S htl
 
+theorem idsValid_insert_mid {nextId : Nat} {L R : List Nat}
+    (h : IdsValid nextId (L ++ R)) :
+    IdsValid (nextId + 1) (L ++ [nextId] ++ R) := by
+  refine ⟨Nat.le_succ_of_le h.1, ?_, ?_⟩
+  · intro cid hm
+    rw [List.mem_append, List.mem_append, List.mem_singleton] at hm
+    rcases hm with (h1 | h2) | h3
+    · have hm0 := List.mem_append_left R h1
+      exact ⟨(h.2.1 cid hm0).1, Nat.lt_succ_of_lt (h.2.1 cid hm0).2⟩
+    · rw [h2]; exact ⟨h.1, Nat.lt_succ_self nextId⟩
+    · have hm0 := List.mem_append_right L h3
+      exact ⟨(h.2.1 cid hm0).1, Nat.lt_succ_of_lt (h.2.1 cid hm0).2⟩
+  · exact nodup_insert_mid L R nextId h.2.2 (fun x hx he => Nat.lt_irrefl nextId (he ▸ (h.2.1 x hx).2))
+
 theorem idsValid_snoc_end {nextId : Nat} {A B C : List Nat}
     (h : IdsValid nextId (A ++ B ++ C)) :
     IdsValid (nextId + 1) (A ++ B ++ (C ++ [nextId])) := by
-  have h1 : 1 ≤ nextId + 1 := Nat.le_succ_of_le h.1
   have heq : A ++ B ++ (C ++ [nextId]) = (A ++ B ++ C) ++ [nextId] ++ [] := by simp [List.append_assoc]
-  rw [heq]
-  refine ⟨h1, ?_, ?_⟩
-  · intro cid hm
-    rw [List.append_nil, List.mem_append, List.mem_singleton] at hm
-    cases hm with
-    | inl hmem => exact ⟨(h.2.1 cid hmem).1, Nat.lt_succ_of_lt (h.2.1 cid hmem).2⟩
-    | inr hmeq => rw [hmeq]; exact ⟨h.1, Nat.lt_succ_self nextId⟩
-  · apply nodup_insert_mid (A ++ B ++ C) [] nextId
-    · simpa using h.2.2
-    · intro x hx he
-      rw [List.append_nil] at hx
-      exact Nat.lt_irrefl nextId (he ▸ (h.2.1 x hx).2)
+  rw [heq]; exact idsValid_insert_mid (by simpa using h)
 
 theorem idsValid_snoc_mid {nextId : Nat} {A B C : List Nat}
     (h : IdsValid nextId (A ++ B ++ C)) :
     IdsValid (nextId + 1) (A ++ (B ++ [nextId]) ++ C) := by
   have heq : A ++ (B ++ [nextId]) ++ C = (A ++ B) ++ [nextId] ++ C := by simp [List.append_assoc]
-  rw [heq]
-  refine ⟨Nat.le_succ_of_le h.1, ?_, ?_⟩
-  · intro cid hm
-    rw [List.mem_append, List.mem_append, List.mem_singleton] at hm
-    rcases hm with (h1 | h2) | h3
-    · have hm0 : cid ∈ A ++ B ++ C := List.mem_append_left _ h1
-      exact ⟨(h.2.1 cid hm0).1, Nat.lt_succ_of_lt (h.2.1 cid hm0).2⟩
-    · rw [h2]; exact ⟨h.1, Nat.lt_succ_self nextId⟩
-    · have hm0 : cid ∈ A ++ B ++ C := List.mem_append_right _ h3
-      exact ⟨(h.2.1 cid hm0).1, Nat.lt_succ_of_lt (h.2.1 cid hm0).2⟩
-  · exact nodup_insert_mid (A ++ B) C nextId h.2.2 (fun x hx he => Nat.lt_irrefl nextId (he ▸ (h.2.1 x hx).2))
+  rw [heq]; exact idsValid_insert_mid h
 
 theorem idsValid_snoc_front {nextId : Nat} {A B C : List Nat}
     (h : IdsValid nextId (A ++ B ++ C)) :
     IdsValid (nextId + 1) ((A ++ [nextId]) ++ B ++ C) := by
-  have heq0 : A ++ B ++ C = A ++ (B ++ C) := by simp [List.append_assoc]
   have heq1 : (A ++ [nextId]) ++ B ++ C = A ++ [nextId] ++ (B ++ C) := by simp [List.append_assoc]
-  rw [heq1]
-  refine ⟨Nat.le_succ_of_le h.1, ?_, ?_⟩
-  · intro cid hm
-    rw [List.mem_append, List.mem_append, List.mem_singleton] at hm
-    rcases hm with (h1 | h2) | h3
-    · have hm0 : cid ∈ A ++ B ++ C := List.mem_append_left _ (List.mem_append_left _ h1)
-      exact ⟨(h.2.1 cid hm0).1, Nat.lt_succ_of_lt (h.2.1 cid hm0).2⟩
-    · rw [h2]; exact ⟨h.1, Nat.lt_succ_self nextId⟩
-    · rw [heq0] at h
-      have hm0 : cid ∈ A ++ (B ++ C) := List.mem_append_right _ h3
-      exact ⟨(h.2.1 cid hm0).1, Nat.lt_succ_of_lt (h.2.1 cid hm0).2⟩
-  · rw [heq0] at h
-    exact nodup_insert_mid A (B ++ C) nextId h.2.2 (fun x hx he => Nat.lt_irrefl nextId (he ▸ (h.2.1 x hx).2))
+  rw [heq1]; exact idsValid_insert_mid (by simpa [List.append_assoc] using h)
+
+theorem foldl_snoc_forall {W α : Type} (P Q : α → Prop)
+    (step : W × List α → α → W × List α)
+    (hstep : ∀ acc x, P x → ∃ w' x', step acc x = (w', acc.2 ++ [x']) ∧ Q x') :
+    ∀ (xs : List α) (w0 : W) (acc0 : List α),
+      (∀ x ∈ acc0, Q x) → (∀ x ∈ xs, P x) → ∀ x ∈ (xs.foldl step (w0, acc0)).2, Q x := by
+  intro xs; induction xs with
+  | nil => intro _ _ ha _; exact ha
+  | cons x rest ih =>
+    intro w0 acc0 ha hxs
+    simp only [List.foldl_cons]
+    rcases hstep (w0, acc0) x (hxs x (List.Mem.head _)) with ⟨w', x', heq, hx'⟩
+    rw [heq]
+    apply ih w' (acc0 ++ [x']) _ (fun y hy => hxs y (List.Mem.tail _ hy))
+    intro y hy
+    rw [List.mem_append, List.mem_singleton] at hy
+    cases hy with
+    | inl h1 => exact ha y h1
+    | inr h2 => rw [h2]; exact hx'
+
+theorem foldl_snoc_sumByMeasure {W α : Type} {nM : Nat}
+    (meas : α → Fin nM) (qty : α → Rat)
+    (step : W × List α → α → W × List α)
+    (hstep : ∀ acc x, ∃ w' x', step acc x = (w', acc.2 ++ [x']) ∧ meas x' = meas x ∧ qty x' = qty x)
+    (xs : List α) :
+    ∀ (w0 : W) (acc0 : List α) (m : Fin nM),
+      sumByMeasure meas qty (xs.foldl step (w0, acc0)).2 m =
+      sumByMeasure meas qty acc0 m + sumByMeasure meas qty xs m := by
+  induction xs with
+  | nil => intro _ acc0 m; simp [Rat.add_zero]
+  | cons x xs ih =>
+    intro w0 acc0 m
+    rw [List.foldl_cons]
+    rcases hstep (w0, acc0) x with ⟨w', x', heq, hm, hq⟩
+    rw [heq, ih, sumByMeasure_append, sumByMeasure_cons, sumByMeasure_cons, hm, hq]
+    simp [Rat.add_zero, Rat.add_assoc]
 
 theorem foldl_snoc_map_id {W α : Type} (idOf : α → Nat)
     (step : W × List α → α → W × List α)

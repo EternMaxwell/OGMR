@@ -176,10 +176,6 @@ inline bool isValidStepModeRaw(uint32_t rawMode) noexcept {
            rawMode == static_cast<uint32_t>(OGMR_STEP_MODE_EXACT_SUBSTEP);
 }
 
-inline bool isValidStepMode(OgmrStepMode m) noexcept {
-    return isValidStepModeRaw(loadRawEnumU32(&m));
-}
-
 inline double clampNonneg(double x) noexcept {
     return (x > 0.0) ? x : 0.0;
 }
@@ -188,37 +184,6 @@ inline double clampFinite(double x, double lo, double hi) noexcept {
     if (x < lo) return lo;
     if (x > hi) return hi;
     return x;
-}
-
-inline double sliceQty(double q, double dt, double bw) noexcept {
-    if (q <= 0.0) return 0.0;
-    if (std::isinf(bw) && bw > 0.0) return q;
-    if (bw <= 0.0 || dt <= 0.0) return 0.0;
-    const double cap = bw * dt;
-    return (q < cap) ? q : cap;
-}
-
-inline double bwMin(double a, double b) noexcept {
-    if (std::isinf(a) && a > 0.0) return b;
-    if (std::isinf(b) && b > 0.0) return a;
-    return (a < b) ? a : b;
-}
-
-inline double bwAdd(double a, double b) noexcept {
-    if ((std::isinf(a) && a > 0.0) || (std::isinf(b) && b > 0.0)) {
-        return std::numeric_limits<double>::infinity();
-    }
-    return a + b;
-}
-
-inline double bwScalePos(double k, double b) noexcept {
-    if (std::isinf(b) && b > 0.0) return std::numeric_limits<double>::infinity();
-    return k * b;
-}
-
-inline double bwDivPos(double w, double b) noexcept {
-    if (std::isinf(b) && b > 0.0) return std::numeric_limits<double>::infinity();
-    return b / w;
 }
 
 /* ========================================================================= */
@@ -272,7 +237,7 @@ struct MeasureDef {
     OgmrMeasureId id = 0;
     CoreString name;
 
-    explicit MeasureDef(AllocState a) : name(CoreAllocator<char>{a}) {}
+    explicit MeasureDef(AllocState a) : name(a) {}
 };
 
 struct ConceptDef {
@@ -281,8 +246,7 @@ struct ConceptDef {
     OgmrMeasureId boundMeasure = OGMR_MEASURE_ID_NONE;
     CoreVec<OgmrRange> paramRanges;
 
-    explicit ConceptDef(AllocState a)
-        : name(CoreAllocator<char>{a}), paramRanges(CoreAllocator<OgmrRange>{a}) {}
+    explicit ConceptDef(AllocState a) : name(a), paramRanges(a) {}
 };
 
 struct RawConvEdge {
@@ -313,7 +277,7 @@ struct CompiledConvRoute {
     explicit CompiledConvRoute(AllocState a)
         : exactRateProd(ExactPosRat::one(a)),
           exactRetentionProd(ExactPosRat::one(a)),
-          edges(CoreAllocator<CompiledConvEdge>{a}) {}
+          edges(a) {}
 };
 
 /* ========================================================================= */
@@ -327,7 +291,7 @@ struct SurfaceNode {
     double leak = 0.0;
     CoreVec<double> params; // raw finite params (clamped on lowering)
 
-    explicit SurfaceNode(AllocState a) : params(CoreAllocator<double>{a}) {}
+    explicit SurfaceNode(AllocState a) : params(a) {}
 };
 
 struct SurfaceEdge {
@@ -354,7 +318,7 @@ struct CoreNode {
     double topoB = std::numeric_limits<double>::infinity();
     CoreVec<double> clampedParams;
 
-    explicit CoreNode(AllocState a) : clampedParams(CoreAllocator<double>{a}) {}
+    explicit CoreNode(AllocState a) : clampedParams(a) {}
 };
 
 struct CoreEdge {

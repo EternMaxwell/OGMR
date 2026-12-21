@@ -79,78 +79,27 @@ theorem engine_cancelRun_all_closed {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
   unfold cancelRunCore
   simp only [hne, ↓reduceIte]
   refine ⟨trivial, ?_, ?_, ?_⟩
-  · have hfold : ∀ (cs : List (InChState nM nCV Locus)) (wInit : W) (accInit : List (InChState nM nCV Locus)),
-        (∀ x ∈ accInit, x.closed = true) →
-        ∀ x ∈ (cs.foldl (fun (acc : W × List (InChState nM nCV Locus)) c =>
-          if !c.closed then
-            let w' := adp.closeChannel acc.1
-              { channel := mkCh vr.run.contextId vr.run.runId c.channelId, direction := .inp, measureId := c.measureId
-              , conceptId := none, reason := .cancelled, params := [], locus := c.locus
-              , sourceTag := vr.run.sourceTag }
-            (w', acc.2 ++ [{ c with closed := true, woken := false }])
-          else (acc.1, acc.2 ++ [c])) (wInit, accInit)).2, x.closed = true := by
-      intro cs
-      induction cs with
-      | nil => intro _ _ hacc; exact hacc
-      | cons c cs ih =>
-        intro wInit accInit hacc
-        simp only [List.foldl_cons]
-        cases hc : c.closed
-        · simp only [Bool.not_false, ↓reduceIte]
-          apply ih; intro x hx; simp only [List.mem_append, List.mem_singleton] at hx
-          cases hx with | inl h1 => exact hacc x h1 | inr h2 => rw [h2]
-        · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-          apply ih; intro x hx; simp only [List.mem_append, List.mem_singleton] at hx
-          cases hx with | inl h1 => exact hacc x h1 | inr h2 => rw [h2]; exact hc
-    exact hfold vr.run.inChannels vr.world [] (fun _ h => by cases h)
-  · have hfold : ∀ (cs : List (OutChState nM nC nCV Locus)) (wInit : W) (accInit : List (OutChState nM nC nCV Locus)),
-        (∀ x ∈ accInit, x.closed = true) →
-        ∀ x ∈ (cs.foldl (fun (acc : W × List (OutChState nM nC nCV Locus)) c =>
-          if !c.closed then
-            let w' := adp.closeChannel acc.1
-              { channel := mkCh vr.run.contextId vr.run.runId c.channelId, direction := .out, measureId := c.measureId
-              , conceptId := some c.conceptId, reason := .cancelled, params := c.params
-              , locus := c.locus, sourceTag := vr.run.sourceTag }
-            (w', acc.2 ++ [{ c with closed := true, woken := false }])
-          else (acc.1, acc.2 ++ [c])) (wInit, accInit)).2, x.closed = true := by
-      intro cs
-      induction cs with
-      | nil => intro _ _ hacc; exact hacc
-      | cons c cs ih =>
-        intro wInit accInit hacc
-        simp only [List.foldl_cons]
-        cases hc : c.closed
-        · simp only [Bool.not_false, ↓reduceIte]
-          apply ih; intro x hx; simp only [List.mem_append, List.mem_singleton] at hx
-          cases hx with | inl h1 => exact hacc x h1 | inr h2 => rw [h2]
-        · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-          apply ih; intro x hx; simp only [List.mem_append, List.mem_singleton] at hx
-          cases hx with | inl h1 => exact hacc x h1 | inr h2 => rw [h2]; exact hc
-    exact hfold vr.run.outChannels _ [] (fun _ h => by cases h)
-  · have hfold : ∀ (cs : List (UnhandledChState nM Locus)) (wInit : W) (accInit : List (UnhandledChState nM Locus)),
-        (∀ x ∈ accInit, x.closed = true) →
-        ∀ x ∈ (cs.foldl (fun (acc : W × List (UnhandledChState nM Locus)) u =>
-          if !u.closed then
-            let w' := adp.closeChannel acc.1
-              { channel := mkCh vr.run.contextId vr.run.runId u.channelId, direction := .out, measureId := u.measureId
-              , conceptId := none, reason := .cancelled, params := [], locus := u.locus
-              , sourceTag := vr.run.sourceTag }
-            (w', acc.2 ++ [{ u with closed := true }])
-          else (acc.1, acc.2 ++ [u])) (wInit, accInit)).2, x.closed = true := by
-      intro cs
-      induction cs with
-      | nil => intro _ _ hacc; exact hacc
-      | cons u cs ih =>
-        intro wInit accInit hacc
-        simp only [List.foldl_cons]
-        cases hu : u.closed
-        · simp only [Bool.not_false, ↓reduceIte]
-          apply ih; intro x hx; simp only [List.mem_append, List.mem_singleton] at hx
-          cases hx with | inl h1 => exact hacc x h1 | inr h2 => rw [h2]
-        · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-          apply ih; intro x hx; simp only [List.mem_append, List.mem_singleton] at hx
-          cases hx with | inl h1 => exact hacc x h1 | inr h2 => rw [h2]; exact hu
-    exact hfold vr.run.unhandledChs _ [] (fun _ h => by cases h)
+  · exact foldl_snoc_forall (fun _ => True) (fun (c : InChState nM nCV Locus) => c.closed = true)
+      (cancelInStep adp vr.run.contextId vr.run.runId vr.run.sourceTag)
+      (fun acc c _ => by
+        dsimp only [cancelInStep]; cases hc : c.closed
+        · simp only [Bool.not_false, ↓reduceIte]; exact ⟨_, _, rfl, rfl⟩
+        · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl, hc⟩)
+      vr.run.inChannels vr.world [] (fun _ h => by cases h) (fun _ _ => trivial)
+  · exact foldl_snoc_forall (fun _ => True) (fun (c : OutChState nM nC nCV Locus) => c.closed = true)
+      (cancelOutStep adp vr.run.contextId vr.run.runId vr.run.sourceTag)
+      (fun acc c _ => by
+        dsimp only [cancelOutStep]; cases hc : c.closed
+        · simp only [Bool.not_false, ↓reduceIte]; exact ⟨_, _, rfl, rfl⟩
+        · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl, hc⟩)
+      vr.run.outChannels _ [] (fun _ h => by cases h) (fun _ _ => trivial)
+  · exact foldl_snoc_forall (fun _ => True) (fun (u : UnhandledChState nM Locus) => u.closed = true)
+      (cancelUnhandledStep adp vr.run.contextId vr.run.runId vr.run.sourceTag)
+      (fun acc u _ => by
+        dsimp only [cancelUnhandledStep]; cases hu : u.closed
+        · simp only [Bool.not_false, ↓reduceIte]; exact ⟨_, _, rfl, rfl⟩
+        · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl, hu⟩)
+      vr.run.unhandledChs _ [] (fun _ h => by cases h) (fun _ _ => trivial)
 
 theorem engine_finished_all_closed {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
@@ -279,27 +228,7 @@ theorem pade03_bounds {x : Rat} (hx : (0 : Rat) < x) :
     have hden_pos : (0 : Rat) < pade03Den x :=
       rat_lt_of_fpos (OGMR.expTaylor3_pos (α := Rat) (Rat.le_of_lt hx))
     have hdiff_eq : pade03Den x = pade03PolyP x + (x / 2 + (x * x) / 3 + (x * x * x) / 6) := by
-      rw [pade03Den_rat, pade03PolyP_rat]
-      have hhalf : x = x / 2 + x / 2 := by
-        have h : ((1 : Rat) / 2 + (1 : Rat) / 2) * x = 1 * x := by congr 1; decide +kernel
-        rw [Rat.one_mul, Rat.add_mul] at h
-        have hd : ((1 : Rat) / 2) * x = x / 2 := by rw [Rat.div_def, Rat.div_def, Rat.one_mul, Rat.mul_comm]
-        rw [hd] at h; exact h.symm
-      have hsq : (x * x) / 2 = (x * x) / 6 + (x * x) / 3 := by
-        have h : ((1 : Rat) / 6 + (1 : Rat) / 3) * (x * x) = ((1 : Rat) / 2) * (x * x) := by congr 1; decide +kernel
-        rw [Rat.add_mul] at h
-        have hd : ∀ c : Rat, ((1 : Rat) / c) * (x * x) = (x * x) / c := fun c => by
-          rw [Rat.div_def, Rat.div_def, Rat.one_mul, Rat.mul_comm]
-        rw [hd, hd, hd] at h; exact h.symm
-      have hrearr : ∀ (a b1 b2 c1 c2 d : Rat),
-          a + (b1 + b2) + (c1 + c2) + d = (a + b1 + c1) + (b2 + c2 + d) := fun a b1 b2 c1 c2 d => by
-        rw [← Rat.add_assoc a b1 b2, Rat.add_assoc (a + b1) b2 (c1 + c2),
-            ← Rat.add_assoc b2 c1 c2, Rat.add_comm b2 c1, Rat.add_assoc c1 b2 c2,
-            ← Rat.add_assoc (a + b1) c1 (b2 + c2), Rat.add_assoc (a + b1 + c1) (b2 + c2) d]
-      calc 1 + x + (x * x) / 2 + (x * x * x) / 6
-          = 1 + (x / 2 + x / 2) + ((x * x) / 6 + (x * x) / 3) + (x * x * x) / 6 := by
-            rw [← hhalf, ← hsq]
-        _ = (1 + x / 2 + (x * x) / 6) + (x / 2 + (x * x) / 3 + (x * x * x) / 6) := hrearr _ _ _ _ _ _
+      rw [pade03Den_rat, pade03PolyP_rat]; grind
     have hrem_pos : (0 : Rat) < x / 2 + (x * x) / 3 + (x * x * x) / 6 := by
       have hx2 : (0 : Rat) ≺ x / 2 := OGMR.div_pos (α := Rat) hfx (rat_fpos_of_lt (by decide +kernel))
       have hx3 : (0 : Rat) ≺ (x * x) / 3 := OGMR.div_pos (α := Rat) (OGMR.mul_pos (α := Rat) hfx hfx) (rat_fpos_of_lt (by decide +kernel))
@@ -358,39 +287,7 @@ theorem pade03Beta_strictAnti {x y : Rat} (hx : (0 : Rat) < x) (hxy : x < y) :
       have := congrArg (· + x) h
       rw [Rat.zero_add, r_sub_add_cancel] at this; exact this))
   have hPdiff : pade03PolyP y - pade03PolyP x = (y - x) * ((1 : Rat) / 2 + (y + x) / 6) := by
-    rw [pade03PolyP_rat, pade03PolyP_rat]
-    have hlin : (1 + y / 2) - (1 + x / 2) = (y - x) * ((1 : Rat) / 2) := by
-      calc (1 + y / 2) - (1 + x / 2)
-          = (y / 2 + 1) + (-1 + -(x / 2)) := by
-              rw [Rat.sub_eq_add_neg, Rat.neg_add, Rat.add_comm 1 (y / 2)]
-        _ = y / 2 + (1 + -1) + -(x / 2) := by
-              rw [← Rat.add_assoc (y / 2 + 1) (-1) (-(x / 2)), Rat.add_assoc (y / 2) 1 (-1)]
-        _ = y / 2 - x / 2 := by
-              rw [Rat.add_neg_cancel, Rat.add_zero, ← Rat.sub_eq_add_neg]
-        _ = (y - x) * ((1 : Rat) / 2) := by
-              rw [Rat.div_def y, Rat.div_def x, Rat.div_def 1, Rat.one_mul,
-                  Rat.sub_eq_add_neg, Rat.sub_eq_add_neg, Rat.add_mul, Rat.neg_mul]
-    have hquad : (y * y) / 6 - (x * x) / 6 = (y - x) * ((y + x) / 6) := by
-      have hdiff_sq : y * y - x * x = (y - x) * (y + x) := by
-        symm
-        calc (y - x) * (y + x)
-            = (y * y + -(x * y)) + (y * x + -(x * x)) := by
-                rw [Rat.sub_eq_add_neg, Rat.mul_add, Rat.add_mul, Rat.add_mul, Rat.neg_mul, Rat.neg_mul]
-          _ = y * y + (-(y * x) + y * x) + -(x * x) := by
-                rw [Rat.mul_comm x y, ← Rat.add_assoc (y * y + -(y * x)) (y * x) (-(x * x)),
-                    Rat.add_assoc (y * y) (-(y * x)) (y * x)]
-          _ = y * y - x * x := by
-                rw [Rat.add_comm (-(y * x)) (y * x), Rat.add_neg_cancel, Rat.add_zero, ← Rat.sub_eq_add_neg]
-      rw [Rat.div_def (y * y), Rat.div_def (x * x), Rat.sub_eq_add_neg, ← Rat.neg_mul,
-          ← Rat.add_mul, ← Rat.sub_eq_add_neg, hdiff_sq, Rat.div_def (y + x), Rat.mul_assoc]
-    have hsplit : (1 + y / 2 + (y * y) / 6) - (1 + x / 2 + (x * x) / 6) =
-        ((1 + y / 2) - (1 + x / 2)) + ((y * y) / 6 - (x * x) / 6) := by
-      let A := 1 + y / 2; let B := (y * y) / 6; let C := 1 + x / 2; let D := (x * x) / 6
-      change (A + B) - (C + D) = (A - C) + (B - D)
-      rw [Rat.sub_eq_add_neg, Rat.neg_add, Rat.add_assoc A B (-C + -D),
-          ← Rat.add_assoc B (-C) (-D), Rat.add_comm B (-C), Rat.add_assoc (-C) B (-D),
-          ← Rat.add_assoc A (-C) (B + -D), ← Rat.sub_eq_add_neg, ← Rat.sub_eq_add_neg]
-    rw [hsplit, hlin, hquad, ← Rat.mul_add]
+    rw [pade03PolyP_rat, pade03PolyP_rat]; grind
   have hPx_ge : 1 + x / 2 ≤ pade03PolyP x := by
     rw [pade03PolyP_rat]
     have hsq0 : (0 : Rat) ≤ (x * x) / 6 := Rat.le_of_lt (rat_div_pos (rat_mul_pos hx hx) (by decide +kernel))
@@ -441,24 +338,9 @@ theorem pade03Beta_strictAnti {x y : Rat} (hx : (0 : Rat) < x) (hxy : x < y) :
     rwa [Rat.add_zero, Rat.add_comm ((y - x) * _), r_sub_add_cancel] at h
   have hadd1 := (Rat.add_lt_add_left (c := pade03PolyP x + x * (pade03PolyP x * pade03PolyP y))).mpr hmul_lt
   have hlhs : (pade03PolyP x + x * (pade03PolyP x * pade03PolyP y)) + (pade03PolyP y - pade03PolyP x) =
-      pade03PolyP y * (1 + x * pade03PolyP x) := by
-    let Px := pade03PolyP x; let Py := pade03PolyP y
-    calc (Px + x * (Px * Py)) + (Py - Px)
-        = x * (Px * Py) + (Py - Px + Px) := by
-            rw [Rat.add_comm Px (x * _), Rat.add_assoc, Rat.add_comm (Py - Px) Px]
-      _ = Py * 1 + Py * (x * Px) := by
-            rw [r_sub_add_cancel, Rat.mul_one, Rat.add_comm (x * (Px * Py)) Py,
-                ← Rat.mul_assoc x Px Py, Rat.mul_comm (x * Px) Py]
-      _ = Py * (1 + x * Px) := (Rat.mul_add Py 1 (x * Px)).symm
+      pade03PolyP y * (1 + x * pade03PolyP x) := by grind
   have hrhs : (pade03PolyP x + x * (pade03PolyP x * pade03PolyP y)) + (y - x) * (pade03PolyP x * pade03PolyP y) =
-      pade03PolyP x * (1 + y * pade03PolyP y) := by
-    let Px := pade03PolyP x; let Py := pade03PolyP y
-    calc (Px + x * (Px * Py)) + (y - x) * (Px * Py)
-        = Px * 1 + (y - x + x) * (Px * Py) := by
-            rw [Rat.mul_one, Rat.add_assoc, ← Rat.add_mul x (y - x), Rat.add_comm x (y - x)]
-      _ = Px * 1 + Px * (y * Py) := by
-            rw [r_sub_add_cancel, ← Rat.mul_assoc y Px Py, Rat.mul_comm y Px, Rat.mul_assoc]
-      _ = Px * (1 + y * Py) := (Rat.mul_add Px 1 (y * Py)).symm
+      pade03PolyP x * (1 + y * pade03PolyP y) := by grind
   rwa [hlhs, hrhs] at hadd1
 
 /-! ## `normalizeMatches` Exact Preservation & Unity Saturation -/
@@ -646,26 +528,10 @@ theorem engine_finished_zero_held {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {
             simp only [List.foldl_cons, hflushAll.1 v, Rat.add_zero]
             split <;> exact ih
         exact hz (List.finRange nCV)
-      have hI0 : sumIntBufs vr.run.intBufs m = 0 := by
-        unfold sumIntBufs
-        have hz : ∀ (bs : List (IntBuf nM nCV Locus)), (∀ b ∈ bs, b.q = 0) →
-            bs.foldl (fun acc b => if b.measureId = m then acc + b.q else acc) 0 = 0 := by
-          intro bs; induction bs with
-          | nil => intro _; rfl
-          | cons b bs ih =>
-            intro hbs; simp only [List.foldl_cons, hbs b (List.Mem.head _), Rat.add_zero]
-            split <;> exact ih (fun x hx => hbs x (List.Mem.tail _ hx))
-        exact hz vr.run.intBufs hintZero
-      have hO0 : sumOutBufs vr.run.outChannels m = 0 := by
-        unfold sumOutBufs
-        have hz : ∀ (cs : List (OutChState nM nC nCV Locus)), (∀ c ∈ cs, c.q = 0) →
-            cs.foldl (fun acc c => if c.measureId = m then acc + c.q else acc) 0 = 0 := by
-          intro cs; induction cs with
-          | nil => intro _; rfl
-          | cons c cs ih =>
-            intro hcs; simp only [List.foldl_cons, hcs c (List.Mem.head _), Rat.add_zero]
-            split <;> exact ih (fun x hx => hcs x (List.Mem.tail _ hx))
-        exact hz vr.run.outChannels houtZero
+      have hI0 : sumIntBufs vr.run.intBufs m = 0 :=
+        sumByMeasure_zero IntBuf.measureId IntBuf.q vr.run.intBufs m hintZero
+      have hO0 : sumOutBufs vr.run.outChannels m = 0 :=
+        sumByMeasure_zero OutChState.measureId OutChState.q vr.run.outChannels m houtZero
       have hT0 : sumTokens ([] : List (Token nM nCV Locus)) m = 0 := rfl
       rw [hN0, hI0, hO0, hT0]
       decide +kernel
@@ -677,384 +543,458 @@ theorem engine_finished_zero_held {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {
     rw [hphys0, Rat.add_zero] at hbal
     exact ⟨hphys0, hbal⟩
 
-private theorem vrSettleOutChAt_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus)
-    (cid : Nat) (dt0 : Rat) (fc wz : Bool) (crd : Rat) :
-    (vrSettleOutChAt adp cur cid dt0 fc wz crd).run.status = cur.run.status := by
-  unfold vrSettleOutChAt; split <;> rfl
+/-! ## Parametric Engine Stage Invariant (`SameStatusConv` & `EngineStageInv`) -/
 
-private theorem vrLeakNode_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+/-- Two run states agree on every measure's cumulative conversion counters (`convIn`, `convOut`). -/
+abbrev SameConv {nM nC nCV : Nat} {Locus : Type}
+    (r1 r2 : RunState nM nC nCV Locus) : Prop :=
+  ∀ m, (r2.ledger m).convIn = (r1.ledger m).convIn ∧
+       (r2.ledger m).convOut = (r1.ledger m).convOut
+
+/-- Two run states agree on both lifecycle `status` and all conversion counters. -/
+abbrev SameStatusConv {nM nC nCV : Nat} {Locus : Type}
+    (r1 r2 : RunState nM nC nCV Locus) : Prop :=
+  r2.status = r1.status ∧ SameConv r1 r2
+
+theorem SameConv.refl {nM nC nCV : Nat} {Locus : Type} (r : RunState nM nC nCV Locus) :
+    SameConv r r := fun _ => ⟨rfl, rfl⟩
+
+theorem SameConv.trans {nM nC nCV : Nat} {Locus : Type} {r1 r2 r3 : RunState nM nC nCV Locus}
+    (h12 : SameConv r1 r2) (h23 : SameConv r2 r3) : SameConv r1 r3 :=
+  fun m => ⟨(h23 m).1.trans (h12 m).1, (h23 m).2.trans (h12 m).2⟩
+
+theorem SameStatusConv.refl {nM nC nCV : Nat} {Locus : Type} (r : RunState nM nC nCV Locus) :
+    SameStatusConv r r := ⟨rfl, SameConv.refl r⟩
+
+theorem SameStatusConv.trans {nM nC nCV : Nat} {Locus : Type} {r1 r2 r3 : RunState nM nC nCV Locus}
+    (h12 : SameStatusConv r1 r2) (h23 : SameStatusConv r2 r3) : SameStatusConv r1 r3 :=
+  ⟨h23.1.trans h12.1, h12.2.trans h23.2⟩
+
+theorem SameStatusConv.of_eq {nM nC nCV : Nat} {Locus : Type} {r1 r2 : RunState nM nC nCV Locus}
+    (hs : r2.status = r1.status) (hl : r2.ledger = r1.ledger) : SameStatusConv r1 r2 :=
+  ⟨hs, fun _ => hl ▸ ⟨rfl, rfl⟩⟩
+
+private theorem ledgerInflow_conv_eq {nM : Nat} (L : Fin nM → MeasureLedger Rat) (m0 : Fin nM) (s : Rat) :
+    ∀ m, (ledgerInflow L m0 s m).convIn = (L m).convIn ∧ (ledgerInflow L m0 s m).convOut = (L m).convOut := by
+  intro m; unfold ledgerInflow; split <;> exact ⟨rfl, rfl⟩
+
+private theorem ledgerUnhandled_conv_eq {nM : Nat} (L : Fin nM → MeasureLedger Rat) (m0 : Fin nM) (d : Rat) :
+    ∀ m, (ledgerUnhandled L m0 d m).convIn = (L m).convIn ∧ (ledgerUnhandled L m0 d m).convOut = (L m).convOut := by
+  intro m; unfold ledgerUnhandled; split <;> exact ⟨rfl, rfl⟩
+
+private theorem ledgerWorldSettle_conv_eq {nM : Nat} (L : Fin nM → MeasureLedger Rat) (m0 : Fin nM) (c u : Rat) :
+    ∀ m, (ledgerWorldSettle L m0 c u m).convIn = (L m).convIn ∧ (ledgerWorldSettle L m0 c u m).convOut = (L m).convOut := by
+  intro m; unfold ledgerWorldSettle; split <;> exact ⟨rfl, rfl⟩
+
+private theorem vrSettleOutChAt_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (cid : Nat) (dt0 : Rat) (fc wz : Bool) (crd : Rat) :
+    SameStatusConv cur.run (vrSettleOutChAt adp cur cid dt0 fc wz crd).run := by
+  unfold vrSettleOutChAt; split
+  · exact SameStatusConv.refl _
+  · exact ⟨rfl, ledgerWorldSettle_conv_eq _ _ _ _⟩
+
+private theorem vrLeakNode_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (v : Fin nCV) (d dt0 : Rat) (ic : Bool) :
-    (vrLeakNode adp cur v d dt0 ic).run.status = cur.run.status := by
-  unfold vrLeakNode; dsimp only; split <;> rfl
+    SameStatusConv cur.run (vrLeakNode adp cur v d dt0 ic).run := by
+  unfold vrLeakNode; dsimp only; split
+  · exact SameStatusConv.refl _
+  · exact ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩
 
-private theorem vrFireWhileReady_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+private theorem vrFireFromNode_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (v : Fin nCV) (th dt0 : Rat)
+    (loc : Locus) (es : List (CoreEdge nCV)) (h) :
+    SameStatusConv cur.run (vrFireFromNode adp cur v th dt0 loc es h).run :=
+  ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩
+
+private theorem vrFireWhileReady_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (v : Fin nCV) (th rdt : Rat) (cur : VerifiedRun cg W Locus) (fl : Nat) :
-    (vrFireWhileReady adp v th rdt cur fl).1.run.status = cur.run.status := by
+    SameStatusConv cur.run (vrFireWhileReady adp v th rdt cur fl).1.run := by
   induction fl generalizing cur with
-  | zero => rfl
+  | zero => exact SameStatusConv.refl _
   | succ fl ih =>
     unfold vrFireWhileReady; split
-    · rw [ih]; rfl
-    · rfl
+    · exact (vrFireFromNode_same adp cur v th rdt _ _ _).trans (ih _)
+    · exact SameStatusConv.refl _
 
-private theorem vrConvertHeadHop_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (e : ConvEdge nM Rat) (dt0 : Rat) (ht) :
-    (vrConvertHeadHop adp cur e dt0 ht).run.status = cur.run.status := by
-  unfold vrConvertHeadHop; split
-  · rename_i hnil; rcases ht with ⟨_, _, heq, _⟩; rw [hnil] at heq; cases heq
-  · rfl
-
-private theorem vrConvertHeadAlong_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (rt : List (ConvEdge nM Rat)) (cur : VerifiedRun cg W Locus) (dt0 : Rat) :
-    (vrConvertHeadAlong adp cur rt dt0).run.status = cur.run.status := by
-  induction rt generalizing cur with
-  | nil => rfl
-  | cons e es ih =>
-    unfold vrConvertHeadAlong; split
-    · rfl
-    · dsimp only; split
-      · rw [ih]; exact vrConvertHeadHop_status adp cur e dt0 _
-      · rfl
-
-private theorem vrAccumulateHeadToNode_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+private theorem vrAccumulateHeadToNode_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (dm : DecayModel) (cur : VerifiedRun cg W Locus) (gm : Rat) (ht) :
-    (vrAccumulateHeadToNode adp dm cur gm ht).run.status = cur.run.status := by
+    SameStatusConv cur.run (vrAccumulateHeadToNode adp dm cur gm ht).run := by
   unfold vrAccumulateHeadToNode; split
   · rename_i hnil; rcases ht with ⟨_, _, heq, _⟩; rw [hnil] at heq; cases heq
-  · rfl
+  · exact ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩
 
-private theorem vrRouteHeadInternal_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+private theorem vrRouteHeadInternal_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (dt0 qe : Rat) (ht) :
-    (vrRouteHeadInternal adp cur dt0 qe ht).run.status = cur.run.status := by
+    SameStatusConv cur.run (vrRouteHeadInternal adp cur dt0 qe ht).run := by
   unfold vrRouteHeadInternal; split
   · rename_i hnil; rcases ht with ⟨_, _, heq⟩; rw [hnil] at heq; cases heq
-  · dsimp only; split <;> rfl
+  · dsimp only; split <;> exact ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩
 
-private theorem vrFeedHeadToOutCh_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+private theorem vrFeedHeadToOutCh_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (ht)
     (cid0 : Fin nC) (ps : List Rat) (tb : Bandwidth Rat) (tdt : Rat) :
-    (vrFeedHeadToOutCh adp cur ht cid0 ps tb tdt).run.status = cur.run.status := by
+    SameStatusConv cur.run (vrFeedHeadToOutCh adp cur ht cid0 ps tb tdt).run := by
   unfold vrFeedHeadToOutCh; split
   · rename_i hnil; rcases ht with ⟨_, _, heq⟩; rw [hnil] at heq; cases heq
   · split
-    · rfl
+    · exact ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩
     unfold vrFeedHeadToOutChWorldRun; dsimp only; split
-    · rfl
-    · split <;> rfl
+    · exact SameStatusConv.refl _
+    · split
+      · exact ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩
+      · exact SameStatusConv.refl _
 
-private theorem vrSplitHeadToken_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+private theorem vrSplitHeadToken_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (cur : VerifiedRun cg W Locus) (a1 t0 r2 : Rat) (ht) :
-    (vrSplitHeadToken cur a1 t0 r2 ht).run.status = cur.run.status := by
+    SameStatusConv cur.run (vrSplitHeadToken cur a1 t0 r2 ht).run := by
   unfold vrSplitHeadToken; split
   · rename_i hnil; rcases ht with ⟨_, _, heq⟩; rw [hnil] at heq; cases heq
-  · rfl
+  · exact SameStatusConv.refl _
 
-private theorem vrDecaySingleLifNode_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+private theorem vrDecaySingleLifNode_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (cfg : RunConfig) (cur : VerifiedRun cg W Locus)
     (v : Fin nCV) (th gm t0 tdt : Rat) :
-    (vrDecaySingleLifNode adp cfg cur v th gm t0 tdt).run.status = cur.run.status := by
+    SameStatusConv cur.run (vrDecaySingleLifNode adp cfg cur v th gm t0 tdt).run := by
   unfold vrDecaySingleLifNode; dsimp only; split
-  · rfl
+  · exact SameStatusConv.refl _
   · split
-    · exact vrLeakNode_status adp _ _ _ _ _
-    · rfl
+    · exact vrLeakNode_same adp _ _ _ _ _
+    · exact SameStatusConv.refl _
 
-private theorem vrPromoteByPred_status {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
+private theorem vrPromoteByPred_same {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (pred : Token nM nCV Locus → Bool) (cur : VerifiedRun cg W Locus) :
-    (vrPromoteByPred cg pred cur).run.status = cur.run.status := by
-  unfold vrPromoteByPred; split <;> rfl
+    SameStatusConv cur.run (vrPromoteByPred cg pred cur).run := by
+  unfold vrPromoteByPred; split <;> exact SameStatusConv.refl _
 
-private theorem vrPromotePassThrough_status {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
-    {W Locus : Type} (cur : VerifiedRun cg W Locus) :
-    (vrPromotePassThrough cg cur).run.status = cur.run.status :=
-  vrPromoteByPred_status cg (isPassThroughToken cg) cur
-
-private theorem vrCoalesceWithHead_status {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
-    {W Locus : Type} [DecidableEq Locus] (cur : VerifiedRun cg W Locus) (t : Token nM nCV Locus) (ts : List (Token nM nCV Locus))
-    (h : cur.run.pendingTokens = t :: ts) :
-    (vrCoalesceWithHead cg cur t ts h).run.status = cur.run.status := rfl
-
-private theorem vrFlushPersistentUnhandled_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) :
-    (vrFlushPersistentUnhandled adp cur).run.status = cur.run.status := rfl
-
-private theorem vrAccumulateLifWindow_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+private theorem vrAccumulateLifWindow_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (dm : DecayModel)
     (head : Token nM nCV Locus) (vr : VerifiedRun cg W Locus) (gm : Rat) (ht) :
-    (vrAccumulateLifWindow adp dm head vr gm ht).run.status = vr.run.status := by
-  have ha := vrAccumulateHeadToNode_status adp dm vr gm ht
-  unfold vrAccumulateLifWindow; dsimp only
-  split
+    SameStatusConv vr.run (vrAccumulateLifWindow adp dm head vr gm ht).run := by
+  have ha := vrAccumulateHeadToNode_same adp dm vr gm ht
+  unfold vrAccumulateLifWindow; dsimp only; split
   · exact ha
   · split
-    · rw [vrAccumulateHeadToNode_status, vrCoalesceWithHead_status]
-      unfold vrPromoteByPred; split <;> exact ha
+    · exact (ha.trans (vrPromoteByPred_same cg _ _)).trans (vrAccumulateHeadToNode_same adp dm _ gm _)
     · exact ha
 
-private theorem vrResolveLifExactStep_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+private theorem vrResolveLifExactStep_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (cfg : RunConfig) (vrC : VerifiedRun cg W Locus)
     (v : Fin nCV) (theta gamma tickDt : Rat) (tC : Token nM nCV Locus) (tsC : List (Token nM nCV Locus))
     (hC : vrC.run.pendingTokens = tC :: tsC) (hmC : tC.measureId = (cg.nodes tC.targetNode).measure)
     (fl' : Nat) :
-    (vrResolveLifExactStep adp cfg vrC v theta gamma tickDt tC tsC hC hmC fl').1.run.status =
-      vrC.run.status := by
+    SameStatusConv vrC.run (vrResolveLifExactStep adp cfg vrC v theta gamma tickDt tC tsC hC hmC fl').1.run := by
   have hite : ∀ {α : Type} (P : α → Prop) (c : Prop) [Decidable c] (a b : α),
-      P a → P b → P (if c then a else b) := by
-    intro α P c _ a b ha hb; by_cases hc : c <;> simp [hc, ha, hb]
+      P a → P b → P (if c then a else b) := fun _ c _ _ _ ha hb => by by_cases hc : c <;> simp [hc, ha, hb]
   unfold vrResolveLifExactStep; dsimp only
-  apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = vrC.run.status)
-  · exact vrFireWhileReady_status adp _ _ _ _ _
-  · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = vrC.run.status)
-    · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = vrC.run.status)
-      · rw [vrFireWhileReady_status, vrAccumulateHeadToNode_status, vrDecaySingleLifNode_status,
-            vrSplitHeadToken_status, vrDecaySingleLifNode_status]
-      · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => x.1.run.status = vrC.run.status)
-        · rw [vrFireWhileReady_status, vrAccumulateLifWindow_status, vrDecaySingleLifNode_status,
-              vrSplitHeadToken_status, vrDecaySingleLifNode_status]
-        · rw [vrFireWhileReady_status, vrAccumulateLifWindow_status, vrDecaySingleLifNode_status,
-              vrDecaySingleLifNode_status]
-    · rw [vrFireWhileReady_status, vrAccumulateHeadToNode_status, vrDecaySingleLifNode_status]
+  apply hite (fun (x : VerifiedRun cg W Locus × Nat) => SameStatusConv vrC.run x.1.run)
+  · exact vrFireWhileReady_same adp _ _ _ _ _
+  · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => SameStatusConv vrC.run x.1.run)
+    · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => SameStatusConv vrC.run x.1.run)
+      · exact (((((vrDecaySingleLifNode_same adp cfg vrC _ _ _ _ _).trans
+          (vrSplitHeadToken_same _ _ _ _ _)).trans
+          (vrDecaySingleLifNode_same adp cfg _ _ _ _ _ _)).trans
+          (vrAccumulateHeadToNode_same adp _ _ _ _)).trans
+          (vrFireWhileReady_same adp _ _ _ _ _))
+      · apply hite (fun (x : VerifiedRun cg W Locus × Nat) => SameStatusConv vrC.run x.1.run)
+        · exact (((((vrDecaySingleLifNode_same adp cfg vrC _ _ _ _ _).trans
+            (vrSplitHeadToken_same _ _ _ _ _)).trans
+            (vrDecaySingleLifNode_same adp cfg _ _ _ _ _ _)).trans
+            (vrAccumulateLifWindow_same adp _ _ _ _ _)).trans
+            (vrFireWhileReady_same adp _ _ _ _ _))
+        · exact ((((vrDecaySingleLifNode_same adp cfg vrC _ _ _ _ _).trans
+            (vrDecaySingleLifNode_same adp cfg _ _ _ _ _ _)).trans
+            (vrAccumulateLifWindow_same adp _ _ _ _ _)).trans
+            (vrFireWhileReady_same adp _ _ _ _ _))
+    · exact ((vrDecaySingleLifNode_same adp cfg vrC _ _ _ _ _).trans
+        (vrAccumulateHeadToNode_same adp _ _ _ _)).trans
+        (vrFireWhileReady_same adp _ _ _ _ _)
 
-private theorem vrPromoteEarliestLifEvent_status {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) {W Locus : Type}
-    (cfg : RunConfig) (defOpt : Option (List Nat)) (tickDt : Rat) (vr : VerifiedRun cg W Locus) :
-    (vrPromoteEarliestLifEvent cg cfg defOpt tickDt vr).run.status = vr.run.status := by
-  unfold vrPromoteEarliestLifEvent
-  split
-  · split
-    · rfl
+private theorem vrPromoteCascadeReady_same {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) {W Locus : Type}
+    (cfg : RunConfig) (defOpt : Option (List Nat)) (tdt : Rat) (cur : VerifiedRun cg W Locus) :
+    SameStatusConv cur.run (vrPromoteCascadeReady cg cfg defOpt tdt cur).run := by
+  have h1 : ∀ vr1 : VerifiedRun cg W Locus, SameStatusConv vr1.run (vrPromoteEarliestLifEvent cg cfg defOpt tdt vr1).run := by
+    intro vr1; unfold vrPromoteEarliestLifEvent
+    split
     · split
+      · exact SameStatusConv.refl _
       · split
-        · rfl
-        · dsimp only
-          split
-          · rfl
-          · exact vrPromoteByPred_status cg _ vr
-      · rfl
-  · rfl
-
-private theorem vrPromoteEarliestLifWindow_status {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV) {W Locus : Type}
-    (cfg : RunConfig) (defOpt : Option (List Nat)) (vr : VerifiedRun cg W Locus) :
-    (vrPromoteEarliestLifWindow cg cfg defOpt vr).run.status = vr.run.status := by
-  unfold vrPromoteEarliestLifWindow
+        · split
+          · exact SameStatusConv.refl _
+          · dsimp only; split
+            · exact SameStatusConv.refl _
+            · exact vrPromoteByPred_same cg _ vr1
+        · exact SameStatusConv.refl _
+    · exact SameStatusConv.refl _
+  have h2 : ∀ vr1 : VerifiedRun cg W Locus, SameStatusConv vr1.run (vrPromoteEarliestLifWindow cg cfg defOpt vr1).run := by
+    intro vr1; unfold vrPromoteEarliestLifWindow
+    split
+    · split
+      · exact SameStatusConv.refl _
+      · dsimp only; split
+        · split
+          · exact SameStatusConv.refl _
+          · exact vrPromoteByPred_same cg _ vr1
+        · exact SameStatusConv.refl _
+    · exact SameStatusConv.refl _
+  have h3 : ∀ vr1 : VerifiedRun cg W Locus,
+      SameStatusConv vr1.run
+        (match cfg.stepMode with
+         | .exactSubstep =>
+           vrPromoteByPred cg (fun tok =>
+             !isCascadeTokenDeferred cg cfg defOpt vr1.run tok &&
+             !hasStrictUpstreamPendingTok cg vr1.run tok) vr1
+         | .fixed => vr1).run := by
+    intro vr1; cases cfg.stepMode with
+    | fixed => exact SameStatusConv.refl _
+    | exactSubstep => exact vrPromoteByPred_same cg _ vr1
+  unfold vrPromoteCascadeReady vrAlignLifInputs; dsimp only
+  refine ((?_: SameStatusConv cur.run _).trans (h3 _)).trans ((h1 _).trans (h2 _))
   split
-  · split
-    · rfl
-    · dsimp only
-      split
-      · split
-        · rfl
-        · exact vrPromoteByPred_status cg _ vr
-      · rfl
-  · rfl
+  · exact (vrPromoteByPred_same cg (isPassThroughToken cg) cur).trans (vrPromoteByPred_same cg _ _)
+  · exact vrPromoteByPred_same cg (isPassThroughToken cg) cur
 
-private theorem vrResolveCascade_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (clex : CompiledLexicon nM nC) (adp : Adapter nM nC W Locus) (cfg : RunConfig)
-    (fl : Nat) (cur : VerifiedRun cg W Locus) (tdt : Rat) (defOpt : Option (List Nat)) :
-    (vrResolveCascade clex adp cfg cur tdt fl defOpt).1.run.status = cur.run.status := by
+private theorem vrWakeInChannels_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) :
+    SameStatusConv cur.run (vrWakeInChannels adp cur).run := by
+  unfold vrWakeInChannels; dsimp only
+  exact foldl_preserves (fun c => SameStatusConv cur.run c.run) (wakeInChOne adp)
+    (fun c cid hc => by
+      unfold wakeInChOne; cases c.run.inChannels.find? _ with
+      | none => exact hc
+      | some _ => exact hc) _ cur (SameStatusConv.refl _)
+
+private theorem vrStepInChannels_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (dt0 : Rat) :
+    SameStatusConv cur.run (vrStepInChannels adp cur dt0).run := by
+  unfold vrStepInChannels; dsimp only
+  exact foldl_preserves (fun c => SameStatusConv cur.run c.run) (stepInChOne adp (clampNonneg dt0))
+    (fun c cid hc => by
+      unfold stepInChOne; cases c.run.inChannels.find? _ with
+      | none => exact hc
+      | some ch =>
+        have hdite : ∀ (p : Prop) [Decidable p] (c2 : VerifiedRun cg W Locus)
+            (sup : Rat) (loc : Locus) (ic : Bool) (hfn : p → (0 : Rat) ≤ sup),
+            SameStatusConv cur.run c2.run →
+            SameStatusConv cur.run (if h : p then vrInflow c2 ch.targetNode ch.measureId sup loc ic (.inCh ch.channelId) (clampNonneg dt0) (hfn h) else c2).run := by
+          intro p _ c2 sup loc ic hfn hc2; split
+          · exact hc2.trans ⟨rfl, ledgerInflow_conv_eq c2.run.ledger ch.measureId sup⟩
+          · exact hc2
+        dsimp only; exact hdite _ _ _ _ _ _ hc) _ cur (SameStatusConv.refl _)
+
+private theorem vrDecayAllNodes_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (cur : VerifiedRun cg W Locus) (dt0 : Rat) (ou : Bool) :
+    SameStatusConv cur.run (vrDecayAllNodes adp cfg cur dt0 ou).run := by
+  unfold vrDecayAllNodes; split
+  · exact SameStatusConv.refl _
+  · exact foldl_preserves (fun c => SameStatusConv cur.run c.run) (decayVisit adp cfg dt0 ou)
+      (fun c v hc => by
+        unfold decayVisit; dsimp only
+        generalize (if ou then clampNonneg (dt0 - c.run.nodeDecayedDt v) else dt0) = effDt
+        split
+        · cases cg.nodes v with
+          | lif _ _ _ => dsimp only; split; exact hc.trans (vrLeakNode_same adp c v _ _ true); exact hc
+          | _ => exact hc
+        · cases cg.nodes v with
+          | lif _ _ _ => dsimp only; split; exact hc.trans (vrLeakNode_same adp c v _ _ true); exact hc
+          | _ => exact hc) _ cur (SameStatusConv.refl _)
+
+private theorem foldSettleOutCh_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+    (adp : Adapter nM nC W Locus) (ids : List Nat) (cur : VerifiedRun cg W Locus)
+    (dt0 : Rat) (fc wz : Bool) (crd : Rat) :
+    SameStatusConv cur.run (ids.foldl (fun c1 cid => vrSettleOutChAt adp c1 cid dt0 fc wz crd) cur).run :=
+  foldl_preserves (fun c => SameStatusConv cur.run c.run) _
+    (fun c cid hc => hc.trans (vrSettleOutChAt_same adp c cid dt0 fc wz crd)) ids cur (SameStatusConv.refl _)
+
+private theorem vrCloseDrainedChannels_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (dt0 : Rat) (hl : Bool) :
+    SameStatusConv cur.run (vrCloseDrainedChannels adp cur dt0 hl).run := by
+  unfold vrCloseDrainedChannels; dsimp only
+  exact foldSettleOutCh_same adp _ cur 0 true false 0
+
+theorem vrCheckTerminationAndFlush_sameConv {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) :
+    SameConv vr.run (vrCheckTerminationAndFlush adp vr).run := by
+  unfold vrCheckTerminationAndFlush; dsimp only; split
+  · exact SameConv.refl _
+  · exact foldl_preserves (fun c => SameConv vr.run c.run)
+      (fun c v => if c.run.nodeAcc v > 0 then vrLeakNode adp c v (c.run.nodeAcc v) 0 false else c)
+      (fun c v hc => by
+        split
+        · exact hc.trans (vrLeakNode_same adp c v _ 0 false).2
+        · exact hc) (List.finRange nCV) vr (SameConv.refl _)
+
+/-- Parametric invariant preserved across every pre-termination stage of `stepRunCore`:
+    any predicate `P : RunState → Prop` preserved by `SameStatusConv` transitions and by
+    valid Lexicon conversion hops `vrConvertHeadHop` is automatically preserved across
+    `vrResolveCascade`, `vrRunStage2Wave`, `stepRunStage0/1/2`, and `vrCloseDrainedChannels`. -/
+structure EngineStageInv {nM nC nCV : Nat} (clex : CompiledLexicon nM nC)
+    (cg : CoreGraph nM nC nCV) (W Locus : Type)
+    (P : RunState nM nC nCV Locus → Prop) : Prop where
+  sameStatusConv : ∀ r1 r2 : RunState nM nC nCV Locus, SameStatusConv r1 r2 → P r1 → P r2
+  convertHop : ∀ (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
+    (e : ConvEdge nM Rat) (dt : Rat) (htok),
+    e ∈ clex.lexicon.converts → P vr.run → P (vrConvertHeadHop adp vr e dt htok).run
+
+private theorem walkEdges_mem {nM : Nat} {edges : List (ConvEdge nM Rat)} {u v : Fin nM}
+    (w : Walk edges u v) : ∀ e ∈ walkEdges w, e ∈ edges := by
+  induction w with
+  | nil _ => intro _ h; cases h
+  | cons e he _ _ _ ih =>
+    intro e' he'; cases he' with | head => exact he | tail _ hm => exact ih e' hm
+
+theorem EngineStageInv.preserves_convertHeadAlong {nM nC nCV : Nat} {clex : CompiledLexicon nM nC}
+    {cg : CoreGraph nM nC nCV} {W Locus : Type} {P : RunState nM nC nCV Locus → Prop}
+    (hinv : EngineStageInv clex cg W Locus P) (adp : Adapter nM nC W Locus)
+    (route : List (ConvEdge nM Rat)) (hmem : ∀ e ∈ route, e ∈ clex.lexicon.converts)
+    (cur : VerifiedRun cg W Locus) (dt0 : Rat) (hP : P cur.run) :
+    P (vrConvertHeadAlong adp cur route dt0).run := by
+  induction route generalizing cur with
+  | nil => exact hP
+  | cons e es ih =>
+    unfold vrConvertHeadAlong; split
+    · exact hP
+    · dsimp only; split
+      · exact ih (fun e' hm => hmem e' (List.Mem.tail _ hm)) _
+          (hinv.convertHop adp cur e dt0 _ (hmem e (List.Mem.head _)) hP)
+      · exact hP
+
+theorem EngineStageInv.preserves_resolveCascade {nM nC nCV : Nat} {clex : CompiledLexicon nM nC}
+    {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+    {P : RunState nM nC nCV Locus → Prop}
+    (hinv : EngineStageInv clex cg W Locus P) (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+    (fl : Nat) (cur : VerifiedRun cg W Locus) (tdt : Rat) (defOpt : Option (List Nat))
+    (hP : P cur.run) :
+    P (vrResolveCascade clex adp cfg cur tdt fl defOpt).1.run := by
   induction fl using Nat.strongRecOn generalizing cur with
   | ind fl ih =>
     cases fl with
-    | zero => unfold vrResolveCascade; rfl
+    | zero => unfold vrResolveCascade; exact hP
     | succ fl' =>
       unfold vrResolveCascade
-      have hpst : (vrPromoteCascadeReady cg cfg defOpt tdt cur).run.status = cur.run.status := by
-        unfold vrPromoteCascadeReady; dsimp only
-        unfold vrAlignLifInputs; dsimp only
-        rw [vrPromoteEarliestLifWindow_status, vrPromoteEarliestLifEvent_status]
-        have hP2 : ∀ vr1 : VerifiedRun cg W Locus,
-            (match cfg.stepMode with
-             | .exactSubstep =>
-               vrPromoteByPred cg (fun tok =>
-                 !isCascadeTokenDeferred cg cfg defOpt vr1.run tok &&
-                 !hasStrictUpstreamPendingTok cg vr1.run tok) vr1
-             | .fixed => vr1).run.status = vr1.run.status := by
-          intro vr1; cases cfg.stepMode with
-          | fixed => rfl
-          | exactSubstep => exact vrPromoteByPred_status cg _ vr1
-        refine (hP2 _).trans ?_
-        split
-        · rw [vrPromoteByPred_status]; exact vrPromotePassThrough_status cg cur
-        · exact vrPromotePassThrough_status cg cur
-      let P : Sum (VerifiedRun cg W Locus) (VerifiedRun cg W Locus × Nat) → Prop :=
-        fun x => match x with | .inl d => d.run.status = cur.run.status | .inr (n, _) => n.run.status = cur.run.status
-      have hstep : P (vrResolveCascadeStep clex adp cfg cur tdt fl' defOpt) := by
-        unfold vrResolveCascadeStep
-        split
-        · unfold vrResolvePendingStep; dsimp only
-          split
-          · exact hpst
-          · split
-            · exact hpst
+      have hP0 : P (vrPromoteCascadeReady cg cfg defOpt tdt cur).run :=
+        hinv.sameStatusConv _ _ (vrPromoteCascadeReady_same cg cfg defOpt tdt cur) hP
+      let Q : Sum (VerifiedRun cg W Locus) (VerifiedRun cg W Locus × Nat) → Prop :=
+        fun x => match x with | .inl d => P d.run | .inr (n, _) => P n.run
+      have hstep : Q (vrResolveCascadeStep clex adp cfg cur tdt fl' defOpt) := by
+        unfold vrResolveCascadeStep; split
+        · unfold vrResolvePendingStep; dsimp only; split
+          · exact hP0
+          · rename_i t ts htok; split
+            · exact hP0
             · split
-              · split
-                · dsimp only [P]; rw [vrConvertHeadAlong_status]; exact hpst
-                · exact hpst
-              · split
-                · dsimp only [P]; rw [vrRouteHeadInternal_status]; exact hpst
+              · cases hrt : clex.routes t.measureId (cg.nodes t.targetNode).measure with
+                | none => exact hinv.sameStatusConv (vrPromoteCascadeReady cg cfg defOpt tdt cur).run _ ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩ hP0
+                | some route =>
+                  have hrt_apsp : compileApsp clex.lexicon.converts t.measureId (cg.nodes t.targetNode).measure = some route := by
+                    rw [← clex.routes_eq]; exact hrt
+                  rcases compileApsp_sound clex.lexicon.converts _ _ route hrt_apsp with ⟨w, hw⟩
+                  exact hinv.preserves_convertHeadAlong adp route.edges (hw ▸ walkEdges_mem w) _ _ hP0
+              · have hPc : P (vrCoalesceWithHead cg (vrPromoteCascadeReady cg cfg defOpt tdt cur) t ts (Eq.trans htok rfl)).run :=
+                  hinv.sameStatusConv (vrPromoteCascadeReady cg cfg defOpt tdt cur).run _ (SameStatusConv.of_eq rfl rfl) hP0
+                split
+                · exact hinv.sameStatusConv _ _ (vrRouteHeadInternal_same adp _ _ _ _) hP0
                 · split
-                  · dsimp only [P]; rw [vrFireWhileReady_status, vrAccumulateHeadToNode_status, vrCoalesceWithHead_status]
-                    exact hpst
-                  · dsimp only [P]; rw [vrResolveLifExactStep_status, vrCoalesceWithHead_status]; exact hpst
+                  · exact hinv.sameStatusConv _ _
+                      ((vrAccumulateHeadToNode_same adp _ _ _ _).trans (vrFireWhileReady_same adp _ _ _ _ _)) hPc
+                  · dsimp only [Q]
+                    exact hinv.sameStatusConv _ _ (vrResolveLifExactStep_same adp cfg _ _ _ _ tdt _ _ _ _ fl') hPc
                 · split
-                  · exact hpst
+                  · exact hinv.sameStatusConv (vrPromoteCascadeReady cg cfg defOpt tdt cur).run _ ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩ hP0
                   · split
-                    · exact hpst
-                    · dsimp only [P]; rw [vrFeedHeadToOutCh_status, vrCoalesceWithHead_status]; exact hpst
+                    · exact hinv.sameStatusConv (vrPromoteCascadeReady cg cfg defOpt tdt cur).run _ ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩ hP0
+                    · exact hinv.sameStatusConv _ _ (vrFeedHeadToOutCh_same adp _ _ _ _ _ _) hPc
         · split
           · split
-            · rfl
-            · rfl
-          · rfl
+            · exact hinv.sameStatusConv _ _ (vrFireFromNode_same adp _ _ _ _ _ _ _) hP
+            · exact hP
+          · exact hP
       cases hres : vrResolveCascadeStep clex adp cfg cur tdt fl' defOpt with
       | inl vrDone => rw [hres] at hstep; exact hstep
       | inr p =>
-        rw [hres] at hstep; dsimp only [P] at hstep ⊢
-        rw [ih (min p.2 fl') (Nat.lt_succ_of_le (Nat.min_le_right _ _))]
-        exact hstep
+        rw [hres] at hstep; dsimp only [Q] at hstep ⊢
+        exact ih (min p.2 fl') (Nat.lt_succ_of_le (Nat.min_le_right _ _)) p.1 hstep
 
-private theorem vrRunStage2Wave_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (clex : CompiledLexicon nM nC) (adp : Adapter nM nC W Locus) (cfg : RunConfig)
-    (wf : Nat) (cur : VerifiedRun cg W Locus) (tdt : Rat) (se : List Nat) (fl : Nat) :
-    (vrRunStage2Wave clex adp cfg cur tdt se fl wf).1.run.status = cur.run.status := by
+theorem EngineStageInv.preserves_runStage2Wave {nM nC nCV : Nat} {clex : CompiledLexicon nM nC}
+    {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+    {P : RunState nM nC nCV Locus → Prop}
+    (hinv : EngineStageInv clex cg W Locus P) (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+    (wf : Nat) (cur : VerifiedRun cg W Locus) (tdt : Rat) (se : List Nat) (fl : Nat)
+    (hP : P cur.run) :
+    P (vrRunStage2Wave clex adp cfg cur tdt se fl wf).1.run := by
   induction wf generalizing cur se fl with
-  | zero => rfl
+  | zero => exact hP
   | succ wf ih =>
     unfold vrRunStage2Wave; split
-    · rfl
+    · exact hP
     · cases pickNextStage2Item cg cur.run se with
-      | none => rfl
+      | none => exact hP
       | some choice =>
         cases choice with
         | intBuf eid =>
           dsimp only; split
-          · rfl
-          · rw [ih, vrResolveCascade_status]; rfl
+          · exact hP
+          · exact ih _ _ _ (hinv.preserves_resolveCascade adp cfg fl _ tdt (some (eid :: se))
+              (hinv.sameStatusConv cur.run (vrStepOneIntBuf adp cur eid).run (SameStatusConv.of_eq rfl rfl) hP))
         | outCh cid =>
-          dsimp only; rw [ih, vrResolveCascade_status, vrSettleOutChAt_status]
+          exact ih _ _ _ (hinv.preserves_resolveCascade adp cfg (fl - 1) _ tdt (some se)
+            (hinv.sameStatusConv _ _ (vrSettleOutChAt_same adp cur cid _ false false _) hP))
 
-private theorem vrEnsureInEntriesOpened_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) :
-    (vrEnsureInEntriesOpened adp vr).run.status = vr.run.status := by
-  unfold vrEnsureInEntriesOpened; split <;> rfl
+theorem EngineStageInv.preserves_stepRunBeforeTerm {nM nC nCV : Nat} {clex : CompiledLexicon nM nC}
+    {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+    {P : RunState nM nC nCV Locus → Prop}
+    (hinv : EngineStageInv clex cg W Locus P) (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+    (vr : VerifiedRun cg W Locus) (dt : Rat) (hP : P vr.run) :
+    let st2 := stepRunStage2 clex adp cfg (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr dt) dt) dt
+    P (vrCloseDrainedChannels adp st2.1 dt st2.2).run := by
+  have h0 : P (stepRunStage0 clex adp cfg vr dt).1.run := by
+    unfold stepRunStage0
+    apply hinv.preserves_resolveCascade
+    refine hinv.sameStatusConv _ _ (foldSettleOutCh_same adp _ _ 0 false true dt) ?_
+    refine hinv.sameStatusConv _ _ (vrWakeInChannels_same adp _) ?_
+    refine hinv.sameStatusConv (vrEnsureInEntriesOpened adp vr).run _ (SameStatusConv.of_eq rfl rfl) ?_
+    exact hinv.sameStatusConv vr.run (vrEnsureInEntriesOpened adp vr).run
+      (by unfold vrEnsureInEntriesOpened; split <;> exact SameStatusConv.of_eq rfl rfl) hP
+  have h1 : P (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr dt) dt).1.run := by
+    unfold stepRunStage1
+    cases cfg.stepMode with
+    | fixed =>
+      exact hinv.preserves_resolveCascade adp cfg _ _ dt none
+        (hinv.sameStatusConv _ _ ((vrStepInChannels_same adp _ dt).trans (vrDecayAllNodes_same adp cfg _ dt false)) h0)
+    | exactSubstep =>
+      exact hinv.preserves_resolveCascade adp cfg _ _ dt (some [])
+        (hinv.sameStatusConv _ _ (vrStepInChannels_same adp _ dt) h0)
+  have h2 : P (stepRunStage2 clex adp cfg (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr dt) dt) dt).1.run := by
+    let p1 := stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr dt) dt
+    change P (stepRunStage2 clex adp cfg p1 dt).1.run
+    unfold stepRunStage2; dsimp only
+    have hWave := hinv.preserves_runStage2Wave adp cfg (p1.1.run.intBufs.length + cg.edges.length + p1.2 + 16) p1.1 dt [] p1.2 h1
+    generalize hW : vrRunStage2Wave clex adp cfg p1.1 dt [] p1.2 (p1.1.run.intBufs.length + cg.edges.length + p1.2 + 16) = wRes at hWave ⊢
+    rcases wRes with ⟨vr5, fuel3, se⟩; dsimp only at hWave ⊢
+    have hCas := hinv.preserves_resolveCascade adp cfg fuel3 vr5 dt none hWave
+    generalize hC : vrResolveCascade clex adp cfg vr5 dt fuel3 = cRes at hCas ⊢
+    rcases cRes with ⟨vr6a, fuelFinal⟩; dsimp only at hCas ⊢
+    have hEmit : ∀ (vraw : VerifiedRun cg W Locus), P vraw.run →
+        P (vrEmitMaxActDiag adp cfg se fuelFinal (vrFlushPersistentUnhandled adp vraw)).1.run := by
+      intro vraw hv
+      have hf : P (vrFlushPersistentUnhandled adp vraw).run :=
+        hinv.sameStatusConv vraw.run (vrFlushPersistentUnhandled adp vraw).run (SameStatusConv.of_eq rfl rfl) hv
+      unfold vrEmitMaxActDiag; split <;> exact hf
+    apply hEmit
+    cases cfg.stepMode with
+    | fixed => exact hCas
+    | exactSubstep => exact hinv.sameStatusConv _ _ (vrDecayAllNodes_same adp cfg vr6a dt true) hCas
+  exact hinv.sameStatusConv _ _ (vrCloseDrainedChannels_same adp _ dt _) h2
 
-private theorem vrResetTickFlags_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (vr : VerifiedRun cg W Locus) (dt : Rat) :
-    (vrResetTickFlags vr dt).run.status = vr.run.status := rfl
-
-private theorem vrWakeInChannels_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) :
-    (vrWakeInChannels adp cur).run.status = cur.run.status := by
-  unfold vrWakeInChannels; dsimp only
-  generalize (cur.run.inChannels.filterMap (fun c => if (!c.closed && c.woken) = true then some c.channelId else none)) = ids
-  induction ids generalizing cur with
-  | nil => rfl
-  | cons cid ids ih =>
-    simp only [List.foldl_cons]; rw [ih]
-    cases cur.run.inChannels.find? _ <;> rfl
-
-private theorem vrStepInChannels_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (dt0 : Rat) :
-    (vrStepInChannels adp cur dt0).run.status = cur.run.status := by
-  unfold vrStepInChannels; dsimp only
-  generalize (cur.run.inChannels.filterMap (fun c => if (!c.closed) = true then some c.channelId else none)) = ids
-  induction ids generalizing cur with
-  | nil => rfl
-  | cons cid ids ih =>
-    simp only [List.foldl_cons]; rw [ih]
-    cases cur.run.inChannels.find? _ with
-    | none => rfl
-    | some ch =>
-      have hdite : ∀ (p : Prop) [Decidable p] (c2 : VerifiedRun cg W Locus)
-          (tn : Fin nCV) (m0 : Fin nM) (sup : Rat) (loc : Locus) (ic : Bool) (sk : StreamKey) (dt1 : Rat)
-          (hfn : p → (0 : Rat) ≤ sup),
-          (if h : p then vrInflow c2 tn m0 sup loc ic sk dt1 (hfn h) else c2).run.status = c2.run.status := by
-        intros; split <;> rfl
-      dsimp only
-      rw [hdite]
-
-private theorem vrDecayAllNodes_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (cur : VerifiedRun cg W Locus) (dt0 : Rat) (ou : Bool) :
-    (vrDecayAllNodes adp cfg cur dt0 ou).run.status = cur.run.status := by
-  unfold vrDecayAllNodes decayVisit; split
-  · rfl
-  · dsimp only
-    generalize List.finRange nCV = vs
-    induction vs generalizing cur with
-    | nil => rfl
-    | cons v vs ih =>
-      simp only [List.foldl_cons]; rw [ih]
-      generalize (if ou then clampNonneg (dt0 - cur.run.nodeDecayedDt v) else dt0) = effDt
-      split
-      · cases cg.nodes v with
-        | router _ => rfl
-        | worldOut _ _ _ _ => rfl
-        | lif _ _ _ =>
-          dsimp only
-          split
-          · exact vrLeakNode_status adp cur v _ _ true
-          · rfl
-      · cases cg.nodes v with
-        | router _ => rfl
-        | worldOut _ _ _ _ => rfl
-        | lif _ th gm =>
-          by_cases hcond : gm > 0 ∧ cur.run.nodeAcc v > 0 ∧ cur.run.nodeAcc v < th
-          · simp only [hcond]
-            exact vrLeakNode_status adp cur v _ _ true
-          · simp only [hcond, ↓reduceIte]
-
-private theorem foldSettleOutCh_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (adp : Adapter nM nC W Locus) (ids : List Nat) (cur : VerifiedRun cg W Locus)
-    (dt0 : Rat) (fc wz : Bool) (crd : Rat) :
-    (ids.foldl (fun c1 cid => vrSettleOutChAt adp c1 cid dt0 fc wz crd) cur).run.status = cur.run.status := by
-  induction ids generalizing cur with
-  | nil => rfl
-  | cons cid ids ih =>
-    simp only [List.foldl_cons]; rw [ih, vrSettleOutChAt_status]
-
-private theorem vrCloseDrainedChannels_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (dt0 : Rat) (hl : Bool) :
-    (vrCloseDrainedChannels adp cur dt0 hl).run.status = cur.run.status := by
-  unfold vrCloseDrainedChannels; dsimp only
-  exact foldSettleOutCh_status adp _ cur 0 true false 0
-
-private theorem vrWakeOutChannels_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (dt : Rat) :
-    (vrWakeOutChannels adp cur dt).run.status = cur.run.status :=
-  foldSettleOutCh_status adp _ cur 0 false true dt
-
-private theorem vrEmitMaxActDiag_status {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cfg : RunConfig) (se : List Nat) (ff : Nat) (vraw : VerifiedRun cg W Locus) :
-    (vrEmitMaxActDiag adp cfg se ff vraw).1.run.status = vraw.run.status := by
-  unfold vrEmitMaxActDiag hasUnfinishedWork; dsimp only; split <;> rfl
-
-private theorem stepRunStage0_status {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV}
-    {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig) (vr : VerifiedRun cg W Locus) (dt : Rat) :
-    (stepRunStage0 clex adp cfg vr dt).1.run.status = vr.run.status := by
-  unfold stepRunStage0
-  rw [vrResolveCascade_status, vrWakeOutChannels_status, vrWakeInChannels_status,
-      vrResetTickFlags_status, vrEnsureInEntriesOpened_status]
-
-private theorem stepRunStage1_status {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV}
-    {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig) (p0 : VerifiedRun cg W Locus × Nat) (dt : Rat) :
-    (stepRunStage1 clex adp cfg p0 dt).1.run.status = p0.1.run.status := by
-  unfold stepRunStage1
-  cases cfg.stepMode with
-  | fixed =>
-    rw [vrResolveCascade_status, vrDecayAllNodes_status, vrStepInChannels_status]
-  | exactSubstep =>
-    rw [vrResolveCascade_status, vrStepInChannels_status]
-
-private theorem stepRunStage2_status {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) {cg : CoreGraph nM nC nCV}
-    {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig) (p1 : VerifiedRun cg W Locus × Nat) (dt : Rat) :
-    (stepRunStage2 clex adp cfg p1 dt).1.run.status = p1.1.run.status := by
-  unfold stepRunStage2; dsimp only
-  rw [vrEmitMaxActDiag_status, vrFlushPersistentUnhandled_status]
-  cases cfg.stepMode with
-  | fixed =>
-    rw [vrResolveCascade_status, vrRunStage2Wave_status]
-  | exactSubstep =>
-    rw [vrDecayAllNodes_status, vrResolveCascade_status, vrRunStage2Wave_status]
+private theorem statusStageInv {nM nC nCV : Nat} (clex : CompiledLexicon nM nC)
+    (cg : CoreGraph nM nC nCV) (W Locus : Type) (s0 : RunStatus) :
+    EngineStageInv clex cg W Locus (fun r => r.status = s0) :=
+  { sameStatusConv := fun _ _ h hs => h.1.trans hs
+    convertHop := fun adp vr e dt htok _ hs => by
+      have : (vrConvertHeadHop adp vr e dt htok).run.status = vr.run.status := by
+        unfold vrConvertHeadHop; split
+        · rename_i hnil; rcases htok with ⟨_, _, heq, _⟩; rw [hnil] at heq; cases heq
+        · rfl
+      exact this.trans hs }
 
 /-- Whenever an active Run finishes naturally (`status = .finished`), **every** boundary channel
 (`IN`, `OUT(concept)`, and `OUT(NONE)`) is closed, all physical buffers and accumulators are
@@ -1080,11 +1020,11 @@ theorem engine_stepRunCore_finished_exact_conservation
   unfold stepRunCore at hfin ⊢
   have hne : ¬ (vr.run.status ≠ .active) := fun h => h hact
   simp only [hne, ↓reduceIte, letIn] at hfin ⊢
-  generalize hst2 : stepRunStage2 clex adp cfg (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau) = st2 at hfin ⊢
-  have hst2_st : st2.1.run.status = .active := by
-    rw [← hst2, stepRunStage2_status, stepRunStage1_status, stepRunStage0_status, hact]
-  have h7 : (vrCloseDrainedChannels adp st2.1 (clampNonneg dTau) st2.2).run.status = .active := by
-    rw [vrCloseDrainedChannels_status, hst2_st]
+  have h7 : (vrCloseDrainedChannels adp
+      (stepRunStage2 clex adp cfg (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).1
+      (clampNonneg dTau)
+      (stepRunStage2 clex adp cfg (stepRunStage1 clex adp cfg (stepRunStage0 clex adp cfg vr (clampNonneg dTau)) (clampNonneg dTau)) (clampNonneg dTau)).2).run.status = .active :=
+    (statusStageInv clex cg W Locus .active).preserves_stepRunBeforeTerm adp cfg vr (clampNonneg dTau) hact
   exact ⟨engine_finished_all_closed adp _ h7 hfin, engine_finished_zero_held adp _ h7 hfin⟩
 
 theorem engine_terminal_state_rejects_invalid_state {nM nC nCV : Nat}
@@ -1154,7 +1094,7 @@ theorem engine_unhandled_unrefusable_firewall {nM nC : Nat} {W1 W2 Locus : Type}
         split <;> rfl
       · exact ⟨rfl, rfl⟩
 
-private theorem mem_map_nodup_unique {α β : Type} (f : α → β) {xs : List α} (hnd : (xs.map f).Nodup)
+theorem mem_map_nodup_unique {α β : Type} (f : α → β) {xs : List α} (hnd : (xs.map f).Nodup)
     {a b : α} (ha : a ∈ xs) (hb : b ∈ xs) (heq : f a = f b) : a = b := by
   induction xs with
   | nil => cases ha
@@ -1458,54 +1398,52 @@ theorem engine_openClose_skips_concept_step {nM nC nCV : Nat}
           simp only [↓reduceIte, ledgerUnhandled]
           by_cases hm : m = t.measureId <;> simp [hm]
 
+theorem vrEnsureInEntriesOpened_inChannels_forall {nM nC nCV : Nat}
+    {cg : CoreGraph nM nC nCV} {W Locus : Type}
+    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
+    (hnot : vr.run.inEntriesOpened = false)
+    (Q : InChState nM nCV Locus → Prop)
+    (hstep : ∀ (w : W) (cid : Nat) (p : InEntryDef nM nCV),
+      let chHandle := mkCh vr.run.contextId vr.run.runId cid
+      let openInfo : ChannelOpenInfo nM nC Locus :=
+        { channel := chHandle, direction := .inp, measureId := p.measure, conceptId := none
+        , params := [], topologyBandwidth := p.topoB, locus := vr.run.initLocus, sourceTag := vr.run.sourceTag }
+      let rep := (adp.openChannel w openInfo).2
+      let effB := clampBandwidth rep.effectiveB
+      Q { channelId := cid, targetNode := p.targetNode, measureId := p.measure
+        , effB := effB, locus := rep.newLocus.getD vr.run.initLocus
+        , closed := rep.shouldClose || decide (effB = .finite 0) }) :
+    ∀ c ∈ (vrEnsureInEntriesOpened adp vr).run.inChannels, Q c := by
+  unfold vrEnsureInEntriesOpened
+  simp only [hnot, Bool.false_eq_true, ↓reduceIte]
+  have hfold : ∀ (es : List (InEntryDef nM nCV)) (acc : W × List (InChState nM nCV Locus) × Nat),
+      (∀ c ∈ acc.2.1, Q c) →
+      ∀ c ∈ (es.foldl (openAutoInStep adp vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.initLocus) acc).2.1, Q c := by
+    intro es; induction es with
+    | nil => intro _ hacc; exact hacc
+    | cons p ps ih =>
+      intro acc hacc; simp only [List.foldl_cons]
+      apply ih; intro c hc
+      dsimp only [openAutoInStep] at hc
+      rw [List.mem_append, List.mem_singleton] at hc
+      cases hc with
+      | inl hm => exact hacc c hm
+      | inr heq => rw [heq]; exact hstep acc.1 acc.2.2 p
+  exact hfold cg.inEntries (vr.world, [], vr.run.nextChannelId) (fun _ h => by cases h)
+
 theorem engine_inZeroBandwidth_immediate_close {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
     (hnot : vr.run.inEntriesOpened = false)
     (hzero : ∀ (w : W) (info : ChannelOpenInfo nM nC Locus), info.direction = .inp →
       clampBandwidth (adp.openChannel w info).2.effectiveB = .finite 0) :
-    ∀ c ∈ (vrEnsureInEntriesOpened adp vr).run.inChannels, c.closed = true := by
-  unfold vrEnsureInEntriesOpened
-  simp only [hnot, Bool.false_eq_true, ↓reduceIte]
-  have hfold : ∀ (es : List (InEntryDef nM nCV)) (acc : W × List (InChState nM nCV Locus) × Nat),
-      (∀ c ∈ acc.2.1, c.closed = true) →
-      ∀ c ∈ (es.foldl (fun (a : W × List (InChState nM nCV Locus) × Nat) p =>
-        let cid := a.2.2
-        let chHandle := mkCh vr.run.contextId vr.run.runId cid
-        let openInfo : ChannelOpenInfo nM nC Locus :=
-          { channel := chHandle, direction := .inp
-          , measureId := p.measure, conceptId := none, params := []
-          , topologyBandwidth := p.topoB, locus := vr.run.initLocus, sourceTag := vr.run.sourceTag }
-        let (w1raw, rep) := adp.openChannel a.1 openInfo
-        let w1 := match rep.effectiveB with
-          | .finite b => if b < 0 then adp.onDiagnostic w1raw { code := .bandwidthClamped, channel := some chHandle, reported := b, clamped := 0 } else w1raw
-          | .infinite => w1raw
-        let effB := clampBandwidth rep.effectiveB
-        let loc1 := rep.newLocus.getD vr.run.initLocus
-        let closed0 := rep.shouldClose || decide (effB = .finite 0)
-        let w2 := if closed0 then adp.closeChannel w1
-          { channel := chHandle, direction := .inp, measureId := p.measure
-          , conceptId := none, reason := .byWorld, params := [], locus := loc1, sourceTag := vr.run.sourceTag } else w1
-        let ch : InChState nM nCV Locus :=
-          { channelId := cid, targetNode := p.targetNode, measureId := p.measure
-          , effB := effB, locus := loc1, closed := closed0 }
-        (w2, a.2.1 ++ [ch], cid + 1)) acc).2.1, c.closed = true := by
-    intro es; induction es with
-    | nil => intro acc hacc; exact hacc
-    | cons p ps ih =>
-      intro acc hacc; simp only [List.foldl_cons]
-      apply ih
-      intro c hc
-      rw [List.mem_append, List.mem_singleton] at hc
-      cases hc with
-      | inl hm => exact hacc c hm
-      | inr heq =>
-        rw [heq]; dsimp only
-        have hz := hzero acc.1
-          { channel := mkCh vr.run.contextId vr.run.runId acc.2.2, direction := .inp
-          , measureId := p.measure, conceptId := none, params := []
-          , topologyBandwidth := p.topoB, locus := vr.run.initLocus, sourceTag := vr.run.sourceTag } rfl
-        simp [hz]
-  exact hfold cg.inEntries (vr.world, [], vr.run.nextChannelId) (fun _ h => by cases h)
+    ∀ c ∈ (vrEnsureInEntriesOpened adp vr).run.inChannels, c.closed = true :=
+  vrEnsureInEntriesOpened_inChannels_forall adp vr hnot (fun c => c.closed = true) fun w cid p => by
+    dsimp only
+    have hz := hzero w
+      { channel := mkCh vr.run.contextId vr.run.runId cid, direction := .inp, measureId := p.measure
+      , conceptId := none, params := [], topologyBandwidth := p.topoB, locus := vr.run.initLocus
+      , sourceTag := vr.run.sourceTag } rfl
+    simp [hz]
 
 end OGMR

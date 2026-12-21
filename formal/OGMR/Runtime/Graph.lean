@@ -111,13 +111,6 @@ def lexLeRat : List Rat → List Rat → Bool
     else if y < x then false
     else lexLeRat xs ys
 
-theorem lexLeRat_refl (a : List Rat) : lexLeRat a a = true := by
-  induction a with
-  | nil => rfl
-  | cons x xs ih =>
-    have hnot : ¬ (x < x) := Rat.lt_irrefl
-    simp [lexLeRat, hnot, ih]
-
 theorem lexLeRat_total (a b : List Rat) : lexLeRat a b = true ∨ lexLeRat b a = true := by
   induction a generalizing b with
   | nil => exact Or.inl rfl
@@ -133,12 +126,6 @@ theorem lexLeRat_total (a b : List Rat) : lexLeRat a b = true ∨ lexLeRat b a =
         · simp only [hxy, hyx, ↓reduceIte]
           exact ih ys
 
-private theorem rat_lt_trans_local {a b c : Rat} (h1 : a < b) (h2 : b < c) : a < c := by
-  have hle : a ≤ c := Rat.le_trans (Rat.le_of_lt h1) (Rat.le_of_lt h2)
-  exact Rat.lt_iff_le_and_ne.mpr ⟨hle, fun heq => by
-    subst heq
-    exact Rat.ne_of_lt h1 (Rat.le_antisymm (Rat.le_of_lt h1) (Rat.le_of_lt h2))⟩
-
 theorem lexLeRat_antisymm (a b : List Rat)
     (hab : lexLeRat a b = true) (hba : lexLeRat b a = true) : a = b := by
   induction a generalizing b with
@@ -152,7 +139,7 @@ theorem lexLeRat_antisymm (a b : List Rat)
     | cons y ys =>
       unfold lexLeRat at hab hba
       by_cases hxy : x < y
-      · have hyx : ¬ (y < x) := fun h => Rat.lt_irrefl (rat_lt_trans_local hxy h)
+      · have hyx : ¬ (y < x) := fun h => Rat.lt_irrefl (rat_lt_trans hxy h)
         simp [hxy, hyx] at hba
       · by_cases hyx : y < x
         · simp [hxy, hyx] at hab
@@ -175,7 +162,7 @@ theorem lexLeRat_trans (a b c : List Rat)
         by_cases hxy : x < y
         · simp only [hxy, ↓reduceIte] at hab
           by_cases hyz : y < z
-          · have hxz : x < z := rat_lt_trans_local hxy hyz
+          · have hxz : x < z := rat_lt_trans hxy hyz
             simp [hxz]
           · by_cases hzy : z < y
             · simp [hyz, hzy] at hbc
@@ -193,77 +180,6 @@ theorem lexLeRat_trans (a b c : List Rat)
               · simp [hxz, hzx] at hbc
               · simp only [hxz, hzx, ↓reduceIte] at hbc ⊢
                 exact ih ys zs hab hbc
-
-def insertLex (x : List Rat) : List (List Rat) → List (List Rat)
-  | [] => [x]
-  | y :: ys => if lexLeRat x y then x :: y :: ys else y :: insertLex x ys
-
-def sortLex : List (List Rat) → List (List Rat)
-  | [] => []
-  | x :: xs => insertLex x (sortLex xs)
-
-theorem insertLex_comm (x y : List Rat) (l : List (List Rat)) :
-    insertLex x (insertLex y l) = insertLex y (insertLex x l) := by
-  induction l with
-  | nil =>
-    simp only [insertLex]
-    cases hxy : lexLeRat x y with
-    | true =>
-      cases hyx : lexLeRat y x with
-      | true =>
-        have heq := lexLeRat_antisymm x y hxy hyx
-        subst heq; rfl
-      | false => rfl
-    | false =>
-      have hyx : lexLeRat y x = true := by
-        cases lexLeRat_total x y with
-        | inl h => rw [h] at hxy; cases hxy
-        | inr h => exact h
-      simp [hyx]
-  | cons z zs ih =>
-    simp only [insertLex]
-    cases hyz : lexLeRat y z with
-    | true =>
-      cases hxz : lexLeRat x z with
-      | true =>
-        simp only [↓reduceIte, insertLex]
-        cases hxy : lexLeRat x y with
-        | true =>
-          cases hyx : lexLeRat y x with
-          | true =>
-            have heq := lexLeRat_antisymm x y hxy hyx
-            subst heq; rfl
-          | false => simp [hyz]
-        | false =>
-          have hyx : lexLeRat y x = true := by
-            cases lexLeRat_total x y with
-            | inl h => rw [h] at hxy; cases hxy
-            | inr h => exact h
-          simp [hyx, hxz]
-      | false =>
-        have hxy : lexLeRat x y = false := by
-          cases h : lexLeRat x y
-          · rfl
-          · have := lexLeRat_trans x y z h hyz; rw [this] at hxz; cases hxz
-        simp [insertLex, hxy, hyz, hxz]
-    | false =>
-      cases hxz : lexLeRat x z with
-      | true =>
-        have hyx : lexLeRat y x = false := by
-          cases h : lexLeRat y x
-          · rfl
-          · have := lexLeRat_trans y x z h hxz; rw [this] at hyz; cases hyz
-        simp [insertLex, hyx, hyz, hxz]
-      | false =>
-        simp [insertLex, hyz, hxz, ih]
-
-theorem sortLex_perm_eq {l1 l2 : List (List Rat)} (hp : List.Perm l1 l2) :
-    sortLex l1 = sortLex l2 := by
-  induction hp with
-  | nil => rfl
-  | cons x _ ih => simp [sortLex, ih]
-  | swap x y l => simp only [sortLex]; exact insertLex_comm y x (sortLex l)
-  | trans _ _ ih1 ih2 => exact ih1.trans ih2
 
 private def encodeExitRat : Option ExitKind → Rat
   | none => 0
@@ -403,25 +319,6 @@ theorem sortBySig_isEmpty {α : Type} (sig : α → List Rat) (xs : List α) :
     | cons y ys =>
       simp only [insertBySig]
       split <;> rfl
-
-theorem mem_insertBySig {α : Type} (sig : α → List Rat) (x z : α) (xs : List α) :
-    z ∈ insertBySig sig x xs ↔ z = x ∨ z ∈ xs := by
-  induction xs with
-  | nil => simp [insertBySig]
-  | cons y ys ih =>
-    simp only [insertBySig]
-    split
-    · simp [List.mem_cons]
-    · simp only [List.mem_cons, ih]
-      exact ⟨fun h => match h with | Or.inl h1 => Or.inr (Or.inl h1) | Or.inr (Or.inl h2) => Or.inl h2 | Or.inr (Or.inr h3) => Or.inr (Or.inr h3),
-             fun h => match h with | Or.inl h1 => Or.inr (Or.inl h1) | Or.inr (Or.inl h2) => Or.inl h2 | Or.inr (Or.inr h3) => Or.inr (Or.inr h3)⟩
-
-theorem mem_sortBySig {α : Type} (sig : α → List Rat) (z : α) (xs : List α) :
-    z ∈ sortBySig sig xs ↔ z ∈ xs := by
-  induction xs with
-  | nil => simp [sortBySig]
-  | cons x xs ih =>
-    simp only [sortBySig, mem_insertBySig, List.mem_cons, ih]
 
 def mapEdgeIso {nV : Nat} (π : Fin nV → Fin nV) (e : EdgeDef nV) : EdgeDef nV :=
   { fromNode := π e.fromNode
@@ -1448,40 +1345,6 @@ private theorem bwMin_valid {a b : Bandwidth Rat}
       simp only [bwMin, validInternalBandwidth, decide_eq_true_eq] at ha hb ⊢
       split <;> assumption
 
-private theorem rat_lt_of_lt_of_le {a b c : Rat} (h1 : a < b) (h2 : b ≤ c) : a < c := by
-  have hle : a ≤ c := Rat.le_trans (Rat.le_of_lt h1) h2
-  apply rat_lt_of_le_ne hle
-  intro heq
-  subst heq
-  exact Rat.ne_of_lt h1 (Rat.le_antisymm (Rat.le_of_lt h1) h2)
-
-private theorem bwAdd_pos {a b : Bandwidth Rat}
-    (ha : match a with | .infinite => True | .finite x => (0 : Rat) ≤ x)
-    (hb : validInternalBandwidth b = true) :
-    validInternalBandwidth (bwAdd a b) = true := by
-  cases a with
-  | infinite => rfl
-  | finite x =>
-    cases b with
-    | infinite => rfl
-    | finite y =>
-      simp only [bwAdd, validInternalBandwidth, decide_eq_true_eq] at hb ⊢
-      have h1 : (0 : Rat) + y ≤ x + y := by
-        rw [Rat.add_comm 0 y, Rat.add_comm x y]
-        exact (Rat.add_le_add_left (c := y)).mpr ha
-      have h2 : (0 : Rat) < 0 + y := by simpa [Rat.zero_add] using hb
-      exact rat_lt_of_lt_of_le h2 h1
-
-private theorem bwScalePos_valid {r : Rat} {b : Bandwidth Rat}
-    (hr : (0 : Rat) < r) (hb : validInternalBandwidth b = true) :
-    validInternalBandwidth (bwScalePos r b) = true := by
-  cases b with
-  | infinite => rfl
-  | finite x =>
-    simp only [bwScalePos, validInternalBandwidth, decide_eq_true_eq] at hb ⊢
-    have hmul := OGMR.mul_pos (α := Rat) ⟨Rat.le_of_lt hr, Rat.ne_of_lt hr⟩ ⟨Rat.le_of_lt hb, Rat.ne_of_lt hb⟩
-    exact rat_lt_of_le_ne hmul.1 hmul.2
-
 private theorem bwDivPos_valid {r : Rat} {b : Bandwidth Rat}
     (hr : (0 : Rat) < r) (hb : validInternalBandwidth b = true) :
     validInternalBandwidth (bwDivPos r b) = true := by
@@ -1662,10 +1525,17 @@ private theorem bwScalePos_bwMin {r : Rat} (hr : (0 : Rat) < r) (a b : Bandwidth
             simp [hxy, heq]
           · simp [hxy, hrx]
 
-private theorem rat_mul_nonneg {a b : Rat} (ha : (0 : Rat) ≤ a) (hb : (0 : Rat) ≤ b) : (0 : Rat) ≤ a * b := by
-  have h := mul_le_mul_of_nonneg_left (α := Rat) hb ha
-  change a * 0 ≤ a * b at h
-  rwa [Rat.mul_zero] at h
+private theorem bwDivPos_eq_bwScalePos (r : Rat) (b : Bandwidth Rat) :
+    bwDivPos r b = bwScalePos r⁻¹ b := by
+  cases b with
+  | infinite => rfl
+  | finite x => simp only [bwDivPos, bwScalePos, Rat.div_def, Rat.mul_comm]
+
+private theorem bwDivPos_bwMin {r : Rat} (hr : (0 : Rat) < r) (a b : Bandwidth Rat) :
+    bwDivPos r (bwMin a b) = bwMin (bwDivPos r a) (bwDivPos r b) := by
+  have hinv : (0 : Rat) < r⁻¹ := rat_lt_of_fpos (OGMR.inv_pos (α := Rat) (rat_fpos_of_lt hr))
+  simp only [bwDivPos_eq_bwScalePos]
+  exact bwScalePos_bwMin hinv a b
 
 private theorem rat_mul_left_cancel {c a b : Rat} (hc : c ≠ 0) (h : c * a = c * b) : a = b := by
   have h1 := congrArg (c⁻¹ * ·) h
@@ -1693,7 +1563,7 @@ private theorem bwScalePos_nonneg {r : Rat} (hr : (0 : Rat) ≤ r) {b : Bandwidt
   | infinite => rfl
   | finite x =>
     simp only [bwScalePos, validTopoBandwidth, decide_eq_true_eq] at hb ⊢
-    exact rat_mul_nonneg hr hb
+    exact Rat.mul_nonneg hr hb
 
 private theorem bwMin_nonneg {a b : Bandwidth Rat}
     (ha : validTopoBandwidth a = true) (hb : validTopoBandwidth b = true) :
@@ -1755,7 +1625,7 @@ private theorem clex_route_valuation_bound {nM nC : Nat} (clex : CompiledLexicon
         have hve := hVal.2 e he
         have hEdgeValid := hE e he
         have hloss_nn : (0 : Rat) ≤ e.loss * bf clex.lexicon.converts nM e.u :=
-          rat_mul_nonneg hEdgeValid.2.1 (hVal.1 e.u).1
+          Rat.mul_nonneg hEdgeValid.2.1 (hVal.1 e.u).1
         have hstep : e.rate * bf clex.lexicon.converts nM e.v ≤ bf clex.lexicon.converts nM e.u := by
           have h1 : (0 : Rat) + e.rate * bf clex.lexicon.converts nM e.v ≤
               e.loss * bf clex.lexicon.converts nM e.u + e.rate * bf clex.lexicon.converts nM e.v := by
@@ -1936,7 +1806,7 @@ theorem coreDrainCap_stabilizes_of_valid {nM nC nCV : Nat}
         rw [Rat.mul_assoc]
         have h1 : w * (rt.rateProd * V (slotMeasure v)) ≤ 1 * (rt.rateProd * V (slotMeasure v)) := by
           have hrVnn : (0 : Rat) ≤ rt.rateProd * V (slotMeasure v) :=
-            rat_mul_nonneg (Rat.le_of_lt hrtPos) (Rat.le_of_lt (hVpos _))
+            Rat.mul_nonneg (Rat.le_of_lt hrtPos) (Rat.le_of_lt (hVpos _))
           rw [Rat.mul_comm w, Rat.mul_comm (1 : Rat)]
           exact mul_le_mul_of_nonneg_left (α := Rat) hw1 hrVnn
         rw [Rat.one_mul] at h1
@@ -1956,25 +1826,10 @@ theorem coreDrainCap_stabilizes_of_valid {nM nC nCV : Nat}
         have hne : w * rt.rateProd ≠ 0 := Rat.ne_of_gt hwrPos
         rw [Rat.inv_mul_cancel _ hne, Rat.one_mul]
       have hrhs : (w * rt.rateProd)⁻¹ * (V (slotMeasure u) * q) = V (slotMeasure u) * (q / rt.rateProd / w) := by
-        have hwne : w ≠ 0 := Rat.ne_of_gt hwpos
-        have hrne : rt.rateProd ≠ 0 := Rat.ne_of_gt hrtPos
-        rw [Rat.div_def, Rat.div_def]
-        have hinv_mul : (w * rt.rateProd)⁻¹ = rt.rateProd⁻¹ * w⁻¹ := by
-          apply rat_mul_left_cancel (c := w * rt.rateProd) (Rat.ne_of_gt hwrPos)
-          rw [Rat.mul_inv_cancel _ (Rat.ne_of_gt hwrPos)]
-          symm
-          calc (w * rt.rateProd) * (rt.rateProd⁻¹ * w⁻¹)
-              = w * ((rt.rateProd * rt.rateProd⁻¹) * w⁻¹) := by
-                rw [Rat.mul_assoc, Rat.mul_assoc]
-            _ = w * (1 * w⁻¹) := by rw [Rat.mul_inv_cancel _ hrne]
-            _ = w * w⁻¹ := by rw [Rat.one_mul]
-            _ = 1 := Rat.mul_inv_cancel _ hwne
-        rw [hinv_mul]
-        calc (rt.rateProd⁻¹ * w⁻¹) * (V (slotMeasure u) * q)
-            = V (slotMeasure u) * (q * (rt.rateProd⁻¹ * w⁻¹)) := by
-              rw [Rat.mul_comm (rt.rateProd⁻¹ * w⁻¹), Rat.mul_assoc]
-          _ = V (slotMeasure u) * (q * rt.rateProd⁻¹ * w⁻¹) := by
-              rw [Rat.mul_assoc q rt.rateProd⁻¹ w⁻¹]
+        rw [Rat.div_def, Rat.div_def,
+            show (w * rt.rateProd)⁻¹ = rt.rateProd⁻¹ * w⁻¹ from
+              OGMR.inv_mul_rev (α := Rat) (Rat.ne_of_gt hwpos) (Rat.ne_of_gt hrtPos)]
+        rw [Rat.mul_comm (rt.rateProd⁻¹ * w⁻¹), Rat.mul_assoc, Rat.mul_assoc q rt.rateProd⁻¹ w⁻¹]
       rw [hlhs, hrhs] at hscaled
       exact hscaled
   -- Inductively settle `k` distinct vertices by step `k` (`∀ k ≤ nCV`)
@@ -2080,37 +1935,10 @@ theorem coreDrainCap_stabilizes_of_valid {nM nC nCV : Nat}
                 cases hc : S.contains ce.toNode with
                 | false => rfl
                 | true => exact False.elim (hToS (List.contains_iff_mem.mp hc))
-              -- Expand `bwDivPos ce.weight (bwMin ce.bandwidth downCap)` = `bwMin (bwDivPos ce.weight ce.bandwidth) (bwDivPos ce.weight downCap)`
-              have hDivMin : ∀ (a b : Bandwidth Rat),
-                  bwDivPos ce.weight (bwMin a b) = bwMin (bwDivPos ce.weight a) (bwDivPos ce.weight b) := by
-                intro a b
-                apply bwLe_antisymm
-                · exact le_bwMin (bwDivPos_mono hceWPos (bwMin_le_left a b)) (bwDivPos_mono hceWPos (bwMin_le_right a b))
-                · cases a with
-                  | infinite => exact bwMin_le_right _ _
-                  | finite x =>
-                    cases b with
-                    | infinite => exact bwMin_le_left _ _
-                    | finite y =>
-                      simp only [bwMin, bwDivPos, bwLe]
-                      have hinv : (0 : Rat) ≤ ce.weight⁻¹ :=
-                        (OGMR.inv_pos (α := Rat) ⟨Rat.le_of_lt hceWPos, Rat.ne_of_lt hceWPos⟩).1
-                      by_cases hxy : x ≤ y
-                      · have hd : x / ce.weight ≤ y / ce.weight := by
-                          rw [Rat.div_def, Rat.div_def, Rat.mul_comm x, Rat.mul_comm y]
-                          exact mul_le_mul_of_nonneg_left (α := Rat) hxy hinv
-                        simp [hxy, hd]
-                      · have hyx : y ≤ x := Rat.le_of_lt (Rat.not_le.mp hxy)
-                        have hd : y / ce.weight ≤ x / ce.weight := by
-                          rw [Rat.div_def, Rat.div_def, Rat.mul_comm y, Rat.mul_comm x]
-                          exact mul_le_mul_of_nonneg_left (α := Rat) hyx hinv
-                        by_cases hdx : x / ce.weight ≤ y / ce.weight
-                        · simp [hxy, Rat.le_antisymm hdx hd]
-                        · simp [hxy, hdx]
               simp only [termAt] at hWStarLeU ⊢
-              rw [hDivMin, bwScalePos_bwMin hVuPos]
+              rw [bwDivPos_bwMin hceWPos, bwScalePos_bwMin hVuPos]
               apply le_bwMin
-              · rw [hDivMin, bwScalePos_bwMin hVuPos] at hWStarLeU
+              · rw [bwDivPos_bwMin hceWPos, bwScalePos_bwMin hVuPos] at hWStarLeU
                 exact bwLe_trans hWStarLeU (bwMin_le_left _ _)
               · split
                 · cases hrt : clex.routes (slotMeasure u) (slotMeasure ce.toNode) with
@@ -2242,6 +2070,34 @@ private theorem coreDrainCapExact_nonneg {nM nC nCV : Nat}
     · decide
     · exact validInternalBandwidth_imp_topo (coreDrainCap_valid clex slotMeasure isRouter isWorldOutSlot edges hEdges nCV u)
 
+private theorem activeIn_bwAdd_nonneg {nM nC nCV : Nat}
+    (clex : CompiledLexicon nM nC) (slotMeasure : Fin nCV → Fin nM)
+    (edges : List (CoreEdge nCV)) (hEdges : ∀ ce ∈ edges, validInternalBandwidth ce.bandwidth = true)
+    (cur : Fin nCV → Bandwidth Rat) (hCur : ∀ x, validTopoBandwidth (cur x) = true) (u : Fin nCV) :
+    ∀ (es : List (CoreEdge nCV)) (acc : Bandwidth Rat),
+      (∀ ce ∈ es, ce ∈ edges ∧ (0 : Rat) < ce.weight) →
+      validTopoBandwidth acc = true →
+      validTopoBandwidth (es.foldl (fun a ce =>
+        let srcShare := bwMin ce.bandwidth (bwScalePos ce.weight (cur ce.fromNode))
+        let converted :=
+          match clex.routes (slotMeasure ce.fromNode) (slotMeasure u) with
+          | some rt => bwScalePos rt.rateProd srcShare
+          | none => .infinite
+        bwAdd a converted) acc) = true := by
+  intro es; induction es with
+  | nil => intro acc _ hacc; exact hacc
+  | cons ce es ihe =>
+    intro acc hes hacc; simp only [List.foldl_cons]
+    apply ihe _ (fun x hx => hes x (List.Mem.tail _ hx))
+    have hce := hes ce (List.Mem.head _)
+    apply bwAdd_nonneg hacc
+    have hsrc : validTopoBandwidth (bwMin ce.bandwidth (bwScalePos ce.weight (cur ce.fromNode))) = true :=
+      bwMin_nonneg (validInternalBandwidth_imp_topo (hEdges ce hce.1))
+        (bwScalePos_nonneg (Rat.le_of_lt hce.2) (hCur ce.fromNode))
+    cases hrt : clex.routes (slotMeasure ce.fromNode) (slotMeasure u) with
+    | none => rfl
+    | some rt => exact bwScalePos_nonneg (Rat.le_of_lt (clex.route_rateProd_pos _ _ rt hrt)) hsrc
+
 private theorem coreSupplyCapStep_nonneg {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (slotMeasure : Fin nCV → Fin nM)
     (isRouter isEntrySlot : Fin nCV → Bool) (edges : List (CoreEdge nCV))
@@ -2253,30 +2109,7 @@ private theorem coreSupplyCapStep_nonneg {nM nC nCV : Nat}
   · rfl
   · dsimp only; split
     · rfl
-    · have hfold : ∀ (es : List (CoreEdge nCV)) (acc : Bandwidth Rat),
-          (∀ ce ∈ es, ce ∈ edges ∧ (0 : Rat) < ce.weight) →
-          validTopoBandwidth acc = true →
-          validTopoBandwidth (es.foldl (fun a ce =>
-            let srcShare := bwMin ce.bandwidth (bwScalePos ce.weight (cur ce.fromNode))
-            let converted :=
-              match clex.routes (slotMeasure ce.fromNode) (slotMeasure u) with
-              | some rt => bwScalePos rt.rateProd srcShare
-              | none => .infinite
-            bwAdd a converted) acc) = true := by
-        intro es; induction es with
-        | nil => intro acc _ hacc; exact hacc
-        | cons ce es ihe =>
-          intro acc hes hacc; simp only [List.foldl_cons]
-          apply ihe _ (fun x hx => hes x (List.Mem.tail _ hx))
-          have hce := hes ce (List.Mem.head _)
-          apply bwAdd_nonneg hacc
-          have hsrc : validTopoBandwidth (bwMin ce.bandwidth (bwScalePos ce.weight (cur ce.fromNode))) = true :=
-            bwMin_nonneg (validInternalBandwidth_imp_topo (hEdges ce hce.1))
-              (bwScalePos_nonneg (Rat.le_of_lt hce.2) (hCur ce.fromNode))
-          cases hrt : clex.routes (slotMeasure ce.fromNode) (slotMeasure u) with
-          | none => rfl
-          | some rt => exact bwScalePos_nonneg (Rat.le_of_lt (clex.route_rateProd_pos _ _ rt hrt)) hsrc
-      apply hfold _ (.finite 0) _ (by decide)
+    · apply activeIn_bwAdd_nonneg clex slotMeasure edges hEdges cur hCur u _ (.finite 0) _ (by decide)
       intro ce hmem
       rw [List.mem_filter] at hmem
       simp only [decide_eq_true_eq] at hmem
@@ -2582,32 +2415,9 @@ private theorem coreWorldOutTopoB_valid {nM nC nCV : Nat}
   · dsimp only
     split
     · rfl
-    · have hsup := coreSupplyCapExact_nonneg clex slotMeasure isRouter isEntrySlot edges hEdges
-      have hfold : ∀ (es : List (CoreEdge nCV)) (acc : Bandwidth Rat),
-          (∀ ce ∈ es, ce ∈ edges ∧ (0 : Rat) < ce.weight) →
-          validTopoBandwidth acc = true →
-          validTopoBandwidth (es.foldl (fun a ce =>
-            let srcShare := bwMin ce.bandwidth (bwScalePos ce.weight (coreSupplyCapExact clex slotMeasure isRouter isEntrySlot edges ce.fromNode))
-            let converted :=
-              match clex.routes (slotMeasure ce.fromNode) (slotMeasure w) with
-              | some rt => bwScalePos rt.rateProd srcShare
-              | none => .infinite
-            bwAdd a converted) acc) = true := by
-        intro es; induction es with
-        | nil => intro acc _ hacc; exact hacc
-        | cons ce es ihe =>
-          intro acc hes hacc; simp only [List.foldl_cons]
-          apply ihe _ (fun x hx => hes x (List.Mem.tail _ hx))
-          have hce := hes ce (List.Mem.head _)
-          apply bwAdd_nonneg hacc
-          have hsrc : validTopoBandwidth (bwMin ce.bandwidth (bwScalePos ce.weight
-              (coreSupplyCapExact clex slotMeasure isRouter isEntrySlot edges ce.fromNode))) = true :=
-            bwMin_nonneg (validInternalBandwidth_imp_topo (hEdges ce hce.1))
-              (bwScalePos_nonneg (Rat.le_of_lt hce.2) (hsup ce.fromNode))
-          cases hrt : clex.routes (slotMeasure ce.fromNode) (slotMeasure w) with
-          | none => rfl
-          | some rt => exact bwScalePos_nonneg (Rat.le_of_lt (clex.route_rateProd_pos _ _ rt hrt)) hsrc
-      apply hfold _ (.finite 0) _ (by decide)
+    · apply activeIn_bwAdd_nonneg clex slotMeasure edges hEdges
+        (coreSupplyCapExact clex slotMeasure isRouter isEntrySlot edges)
+        (coreSupplyCapExact_nonneg clex slotMeasure isRouter isEntrySlot edges hEdges) w _ (.finite 0) _ (by decide)
       intro ce hmem
       rw [List.mem_filter] at hmem
       simp only [decide_eq_true_eq] at hmem
@@ -2617,18 +2427,10 @@ private theorem coreWorldOutTopoB_valid {nM nC nCV : Nat}
 def sumCoreEdgeWeights {nCV : Nat} (es : List (CoreEdge nCV)) : Rat :=
   es.foldl (fun acc e => acc + e.weight) 0
 
-private theorem foldl_add_shift {α : Type} (f : α → Rat) (xs : List α) (init : Rat) :
-    xs.foldl (fun acc x => acc + f x) init = init + xs.foldl (fun acc x => acc + f x) 0 := by
-  induction xs generalizing init with
-  | nil => simp [Rat.add_zero]
-  | cons x xs ih =>
-    simp only [List.foldl_cons, Rat.zero_add]
-    rw [ih (init + f x), ih (f x), Rat.add_assoc]
-
 private theorem sumCore_append {nCV : Nat} (a b : List (CoreEdge nCV)) :
     sumCoreEdgeWeights (a ++ b) = sumCoreEdgeWeights a + sumCoreEdgeWeights b := by
   unfold sumCoreEdgeWeights
-  rw [List.foldl_append, foldl_add_shift CoreEdge.weight b]
+  rw [List.foldl_append, foldl_add_shift_fn CoreEdge.weight b]
 
 private theorem addOrMergeInfEdge_all {n : Nat} (acc : List (CoreEdge n) × Nat)
     (u v : Fin n) (ex : Option ExitKind) (w : Rat) (bw : Bandwidth Rat)
@@ -2703,7 +2505,7 @@ private theorem addOrMergeInfEdge_ids {n : Nat} (acc : List (CoreEdge n) × Nat)
 private theorem sumCore_cons {n : Nat} (c : CoreEdge n) (cs : List (CoreEdge n)) :
     sumCoreEdgeWeights (c :: cs) = c.weight + sumCoreEdgeWeights cs := by
   unfold sumCoreEdgeWeights
-  rw [List.foldl_cons, Rat.zero_add, foldl_add_shift CoreEdge.weight]
+  rw [List.foldl_cons, Rat.zero_add, foldl_add_shift_fn CoreEdge.weight]
 
 private theorem addOrMergeInfEdge_sum {n : Nat} (p : Fin n → Option ExitKind → Bool)
     (acc : List (CoreEdge n) × Nat) (u v : Fin n) (ex : Option ExitKind) (w : Rat) (bw : Bandwidth Rat) :
@@ -2745,7 +2547,7 @@ private theorem lowerIntEdges_sum {nM nC nV : Nat} (g : FlowGraph nM nC nV)
     rw [List.foldl_cons, ih, addOrMergeInfEdge_sum p, List.filter_cons]
     split
     · simp only [sumEdgeWeights, List.foldl_cons, Rat.zero_add]
-      rw [foldl_add_shift EdgeDef.weight (es.filter _) e.weight, Rat.add_assoc]
+      rw [foldl_add_shift_fn EdgeDef.weight (es.filter _) e.weight, Rat.add_assoc]
     · rw [Rat.add_zero]
 
 private theorem weight_le_sumCore {n : Nat} {cs : List (CoreEdge n)}
@@ -3330,13 +3132,6 @@ def zeroWalkAppend {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g : FlowGrap
   | .nil _, w2 => w2
   | .cons e he hzl hu hv rt hrt r1, w2 =>
     .cons e he hzl hu hv rt hrt (zeroWalkAppend r1 w2)
-
-def zeroWalkInterVerts {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g : FlowGraph nM nC nV}
-    {u v : Fin nV} : ZeroWalk clex g u v → List (Fin nV)
-  | .nil _ => []
-  | .cons _ _ _ _ _ _ _ (.nil _) => []
-  | .cons (m := m) _ _ _ _ _ _ _ (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2) =>
-    m :: zeroWalkInterVerts (.cons e2 he2 hzl2 hu2 hv2 rt2 hrt2 r2)
 
 theorem zeroWalkLen_append {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g : FlowGraph nM nC nV}
     {u m v : Fin nV} (w1 : ZeroWalk clex g u m) (w2 : ZeroWalk clex g m v) :
@@ -4288,25 +4083,8 @@ private theorem dirWalk_of_dup_cycle {nV : Nat} {es : List (Fin nV × Fin nV × 
 
 private theorem nodup_fin_length_le {nV : Nat} (xs : List (Fin nV)) (hnd : xs.Nodup) :
     xs.length ≤ nV := by
-  have hsub : xs ⊆ List.finRange nV := fun x _ => List.mem_finRange x
-  -- Since `xs.Nodup`, every element of `xs` appears in `List.finRange nV`, so `xs.length ≤ (List.finRange nV).length = nV`
-  have hgen : ∀ (a b : List (Fin nV)), a.Nodup → (∀ x ∈ a, x ∈ b) → a.length ≤ b.length := by
-    intro a; induction a with
-    | nil => intro _ _ _; exact Nat.zero_le _
-    | cons x xs' ih =>
-      intro b hnda hsub'
-      rw [List.nodup_cons] at hnda
-      have hxb : x ∈ b := hsub' x (List.Mem.head _)
-      have hlen_er := List.length_erase_of_mem hxb
-      have hsub_er : ∀ y ∈ xs', y ∈ b.erase x := by
-        intro y hy
-        have hne : y ≠ x := fun he => hnda.1 (he ▸ hy)
-        exact (List.mem_erase_of_ne hne).mpr (hsub' y (List.Mem.tail _ hy))
-      have hih := ih (b.erase x) hnda.2 hsub_er
-      have hb_pos : 0 < b.length := List.length_pos_of_mem hxb
-      simp only [List.length_cons]; omega
-  have h := hgen xs (List.finRange nV) hnd hsub
-  rwa [List.length_finRange] at h
+  simpa only [List.length_finRange] using
+    nodup_length_le_of_subset xs (List.finRange nV) hnd (fun x _ => List.mem_finRange x)
 
 /-- **General Rule-4 DAG Theorem**: on **ANY** `FlowGraph` whose zero-latency edges form a DAG
     (`∀ u, rule4Reach (rule4ZeroEdges clex g) u u = false`):
@@ -4381,6 +4159,21 @@ private theorem bwMin_assoc_rat (a b c : Bandwidth Rat) : bwMin (bwMin a b) c = 
             have hnotxz : ¬ (x ≤ z) := fun hxz => hxy (Rat.le_trans hxz hzy)
             simp [hxy, hyz, hnotxz]
 
+theorem bwMin_comm_rat (a b : Bandwidth Rat) : bwMin a b = bwMin b a := by
+  cases a with
+  | infinite => cases b <;> rfl
+  | finite x =>
+    cases b with
+    | infinite => rfl
+    | finite y =>
+      simp only [bwMin]
+      by_cases hxy : x ≤ y
+      · by_cases hyx : y ≤ x
+        · simp [Rat.le_antisymm hxy hyx]
+        · simp [hxy, hyx]
+      · have hyx : y ≤ x := Rat.le_of_lt (Rat.not_le.mp hxy)
+        simp [hxy, hyx]
+
 theorem bwDivPos_one_rat (x : Bandwidth Rat) : bwDivPos 1 x = x := by
   cases x with
   | infinite => rfl
@@ -4448,22 +4241,7 @@ theorem coreRouter_splice_cap_exact {nM nC nCV : Nat}
                he1_from, he1_w, hm_ur, hself, bwScalePos_one_rat, bwAdd_zero_left_rat]
   refine ⟨hdrain, ?_, hsup, ?_⟩
   · rw [hdrain, ← bwMin_assoc_rat]
-  · rw [hsup, ← bwMin_assoc_rat]
-    have hcomm : bwMin e2.bandwidth e1.bandwidth = bwMin e1.bandwidth e2.bandwidth := by
-      cases e1.bandwidth with
-      | infinite => cases e2.bandwidth <;> rfl
-      | finite x =>
-        cases e2.bandwidth with
-        | infinite => rfl
-        | finite y =>
-          simp only [bwMin]
-          by_cases hxy : x ≤ y
-          · by_cases hyx : y ≤ x
-            · simp [Rat.le_antisymm hxy hyx]
-            · simp [hxy, hyx]
-          · have hyx : y ≤ x := Rat.le_of_lt (Rat.not_le.mp hxy)
-            simp [hxy, hyx]
-    rw [hcomm]
+  · rw [hsup, ← bwMin_assoc_rat, bwMin_comm_rat e2.bandwidth e1.bandwidth]
 
 /-- **Arbitrary-Graph LIF+Concept Surface Sugar Lowering (`lowerGraph_lifWorldOut_inCap_infinite`)**:
     In ANY `FlowGraph` of ANY size `nV`, lowering a combined node `v` with both `threshold > 0`
@@ -4602,7 +4380,7 @@ theorem lowerGraph_lifWorldOut_inCap_infinite {nM nC nV : Nat}
   exact hbridge_mem (List.finRange nV) _ (List.nodup_finRange nV) (List.mem_finRange v)
     (hfilter_nil_of_lt _ hint_lt)
 
-/-! ## 7. Example-Independent Static Validation & Lowering Soundness Laws -/
+/-! ## 10. Example-Independent Static Validation & Lowering Soundness Laws -/
 
 /-- Any `FlowGraph` containing an internal edge with non-positive finite bandwidth ($b \le 0$)
 is universally rejected by both `validatePattern` and `validateGraph`, preventing internal zombie deadlocks. -/

@@ -20,8 +20,8 @@ struct OgmrPatternImpl : public ogmr::detail::RefCounted<OgmrPatternImpl> {
     OgmrPatternImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lex) noexcept
         : RefCounted(a),
           lexicon(std::move(lex)),
-          nodes(ogmr::detail::CoreAllocator<ogmr::detail::SurfaceNode>{a}),
-          edges(ogmr::detail::CoreAllocator<ogmr::detail::SurfaceEdge>{a}) {}
+          nodes(a),
+          edges(a) {}
 };
 
 struct OgmrGraphImpl : public ogmr::detail::RefCounted<OgmrGraphImpl> {
@@ -50,22 +50,22 @@ struct OgmrGraphImpl : public ogmr::detail::RefCounted<OgmrGraphImpl> {
     OgmrGraphImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lex) noexcept
         : RefCounted(a),
           lexicon(std::move(lex)),
-          nodes(ogmr::detail::CoreAllocator<ogmr::detail::CoreNode>{a}),
-          inEntries(ogmr::detail::CoreAllocator<ogmr::detail::InEntryDef>{a}),
-          edges(ogmr::detail::CoreAllocator<ogmr::detail::CoreEdge>{a}),
-          reachArr(ogmr::detail::CoreAllocator<uint8_t>{a}),
+          nodes(a),
+          inEntries(a),
+          edges(a),
+          reachArr(a),
           zeroReachArr(a),
           zeroActiveReachArr(a),
-          topoRankArr(ogmr::detail::CoreAllocator<uint32_t>{a}),
+          topoRankArr(a),
           exitDist(a),
           contractDist(a),
           delayDist(a),
           fallbackDist(a),
           nodeExitConvShift(a),
           dissipDist(a),
-          outEdgeIndices(ogmr::detail::CoreAllocator<ogmr::detail::CoreVec<uint32_t>>{a}),
+          outEdgeIndices(a),
           inEdgeIndices(a),
-          exitEdgeIndices(ogmr::detail::CoreAllocator<std::array<ogmr::detail::CoreVec<uint32_t>, 3>>{a}) {}
+          exitEdgeIndices(a) {}
 
     inline bool reaches(uint32_t u, uint32_t v) const noexcept {
         if (u >= nCV || v >= nCV) return false;
@@ -175,8 +175,8 @@ struct OgmrPatternBuilderImpl : public ogmr::detail::RefCounted<OgmrPatternBuild
     OgmrPatternBuilderImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lex) noexcept
         : RefCounted(a),
           lexicon(std::move(lex)),
-          nodes(ogmr::detail::CoreAllocator<ogmr::detail::SurfaceNode>{a}),
-          edges(ogmr::detail::CoreAllocator<ogmr::detail::SurfaceEdge>{a}) {}
+          nodes(a),
+          edges(a) {}
 
     OgmrStatus addNode(const OgmrNodeDesc& desc, OgmrNodeId& outNodeId);
     OgmrStatus addChannel(const OgmrChannelDesc& desc);
@@ -194,8 +194,8 @@ struct OgmrCompositionBuilderImpl : public ogmr::detail::RefCounted<OgmrComposit
     OgmrCompositionBuilderImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lex) noexcept
         : RefCounted(a),
           lexicon(std::move(lex)),
-          instances(ogmr::detail::CoreAllocator<ogmr::detail::IntrusivePtr<OgmrPatternImpl>>{a}),
-          wires(ogmr::detail::CoreAllocator<OgmrWireDesc>{a}) {}
+          instances(a),
+          wires(a) {}
 
     OgmrStatus addInstance(const ogmr::detail::IntrusivePtr<OgmrPatternImpl>& pattern, OgmrInstanceId& outInstanceId);
     OgmrStatus addWire(const OgmrWireDesc& desc);

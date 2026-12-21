@@ -50,7 +50,7 @@ struct OgmrStepContextImpl {
         : alloc(a),
           role(r),
           newLocus(a),
-          matches(ogmr::detail::CoreAllocator<MatchReportItem>{a}) {}
+          matches(a) {}
 };
 
 struct OgmrLocusSinkImpl {
@@ -153,7 +153,7 @@ struct RuntimeToken {
 
     explicit RuntimeToken(AllocState a) noexcept
         : amount(a), refScale(a), locus(a),
-          lociWeights(CoreAllocator<WeightedLocus>{a}),
+          lociWeights(a),
           zeroRejected(a) {}
 };
 static_assert(std::is_nothrow_move_constructible_v<RuntimeToken> &&
@@ -249,8 +249,8 @@ public:
 
     explicit ChannelArena(AllocState a) noexcept
         : alloc_(a),
-          blocks_(CoreAllocator<OgmrChannelImpl*>{a}),
-          spareBlocks_(CoreAllocator<OgmrChannelImpl*>{a}) {}
+          blocks_(a),
+          spareBlocks_(a) {}
 
     ~ChannelArena() noexcept {
         for (OgmrChannelImpl* blk : blocks_) {
@@ -547,7 +547,7 @@ private:
         ogmr::detail::CoreVec<MatchReportItem> matches;
         bool shouldClose = false;
         explicit StepReplyLocal(ogmr::detail::AllocState a) noexcept
-            : newLocus(a), matches(ogmr::detail::CoreAllocator<MatchReportItem>{a}) {}
+            : newLocus(a), matches(a) {}
     };
 
     // Guarded callback dispatchers

@@ -141,27 +141,6 @@ struct AllocState {
 };
 
 /**
- * Lightweight allocator tag carrying AllocState for CoreVec / CoreString construction.
- */
-template <typename T>
-class CoreAllocator {
-public:
-    using value_type = T;
-    AllocState state;
-
-    CoreAllocator() noexcept = default;
-    explicit CoreAllocator(AllocState s) noexcept : state(s) {}
-
-    template <typename U>
-    CoreAllocator(const CoreAllocator<U>& o) noexcept : state(o.state) {}
-
-    template <typename U>
-    bool operator==(const CoreAllocator<U>& o) const noexcept {
-        return state == o.state;
-    }
-};
-
-/**
  * Zero-proxy dynamic array routed exclusively through AllocState.
  * Empty construction is unconditionally noexcept with ZERO heap allocation in ALL build modes
  * (eliminating MSVC Debug _Container_proxy global operator new entirely).
@@ -177,21 +156,8 @@ public:
 
     CoreVec() noexcept = default;
     explicit CoreVec(AllocState a) noexcept : alloc_(a) {}
-    explicit CoreVec(CoreAllocator<T> a) noexcept : alloc_(a.state) {}
 
     CoreVec(size_t count, const T& val, AllocState a) : alloc_(a) {
-        try {
-            assign(count, val);
-        } catch (...) {
-            destroyAll();
-            if (data_) alloc_.deallocate(data_, cap_ * sizeof(T), alignof(T));
-            data_ = nullptr;
-            cap_ = 0;
-            throw;
-        }
-    }
-
-    CoreVec(size_t count, const T& val, CoreAllocator<T> a) : alloc_(a.state) {
         try {
             assign(count, val);
         } catch (...) {
@@ -254,7 +220,6 @@ public:
         }
     }
 
-    CoreAllocator<T> get_allocator() const noexcept { return CoreAllocator<T>{alloc_}; }
     const AllocState& allocState() const noexcept { return alloc_; }
 
     T* data() noexcept { return data_; }
@@ -392,29 +357,8 @@ public:
         return data_[size_++];
     }
 
-    void push_back(const T& val) {
-        if (size_ == cap_) {
-            T tmp(val);
-            reserve(growCap(size_ + 1));
-            ::new (static_cast<void*>(data_ + size_)) T(std::move(tmp));
-            ++size_;
-            return;
-        }
-        ::new (static_cast<void*>(data_ + size_)) T(val);
-        ++size_;
-    }
-
-    void push_back(T&& val) {
-        if (size_ == cap_) {
-            T tmp(std::move(val));
-            reserve(growCap(size_ + 1));
-            ::new (static_cast<void*>(data_ + size_)) T(std::move(tmp));
-            ++size_;
-            return;
-        }
-        ::new (static_cast<void*>(data_ + size_)) T(std::move(val));
-        ++size_;
-    }
+    void push_back(const T& val) { emplace_back(val); }
+    void push_back(T&& val) { emplace_back(std::move(val)); }
 
     void pop_back() noexcept {
         if (size_ > 0) {
@@ -551,8 +495,10 @@ private:
     }
 
     void destroyAll() noexcept {
-        for (size_t i = size_; i > 0; --i) {
-            data_[i - 1].~T();
+        if constexpr (!std::is_trivially_destructible_v<T>) {
+            for (size_t i = size_; i > 0; --i) {
+                data_[i - 1].~T();
+            }
         }
         size_ = 0;
     }
@@ -578,15 +524,12 @@ class CoreString {
 public:
     CoreString() noexcept = default;
     explicit CoreString(AllocState a) noexcept : buf_(a) {}
-    explicit CoreString(CoreAllocator<char> a) noexcept : buf_(a) {}
 
     void assign(const char* s, size_t n) {
         buf_.clear();
         if (n > 0 && s) {
-            buf_.reserve(n);
-            for (size_t i = 0; i < n; ++i) {
-                buf_.push_back(s[i]);
-            }
+            buf_.resize(n);
+            std::memcpy(buf_.data(), s, n);
         }
     }
 
@@ -602,10 +545,6 @@ public:
 
     bool operator==(const CoreString& o) const noexcept {
         return std::string_view{*this} == std::string_view{o};
-    }
-
-    bool operator!=(const CoreString& o) const noexcept {
-        return !(*this == o);
     }
 
 private:
