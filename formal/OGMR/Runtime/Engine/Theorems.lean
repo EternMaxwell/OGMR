@@ -37,6 +37,9 @@ theorem engine_stepRun_preserves_inv {nM nC nV : Nat} (clex : CompiledLexicon nM
     RunInv (lowerGraph clex g) (stepRun clex g adp cfg vr dTau).run :=
   (stepRun clex g adp cfg vr dTau).inv
 
+/-- Executing any finite multi-step schedule via `runSteps` inductively preserves `RunInv` across
+all ticks, external world mutations, and interleaved channel wakeups. -/
+@[ogmr_prop lifecycle_tick 10 "Multi-Step RunInv Preservation Across Arbitrary Schedules"]
 theorem engine_runSteps_preserves_inv {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g : FlowGraph nM nC nV) {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus)
     (cfg : RunConfig) (vr : VerifiedRun (lowerGraph clex g) W Locus)
@@ -55,6 +58,10 @@ theorem engine_createRunCore_channelIdInv {nM nC nCV : Nat} (cg : CoreGraph nM n
     ChannelIdInv (createRunCore cg w0 initLocus tag runId).run :=
   (createRunCore cg w0 initLocus tag runId).inv.2.2.2
 
+/-- All three core runtime lifecycle transitions (`wakeChannelCore`, `stepRunCore`, and
+`cancelRunCore`) unconditionally preserve the 1-based bounded collision-free channel identifier
+invariant `ChannelIdInv` (all allocated channel IDs lie in `1 ≤ id < nextChannelId` and are pairwise distinct). -/
+@[ogmr_prop lifecycle_tick 20 "ChannelIdInv Preservation Across Wake, Step, and Cancel"]
 theorem engine_lifecycle_preserves_channelIdInv {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)

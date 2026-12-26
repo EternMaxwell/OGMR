@@ -189,7 +189,7 @@ theorem OGMR.ApiContract.api_stepRun_cancelRun_guards_complete :
 
 ## 3. 作者层抽象与扩展 API 降阶完备性
 
-作者层抽象必须无损降阶，且不得泄露来源 ID。`compileExtension clex lowerExt ext` 返回 `some cg` 当且仅当存在图 `g`，使 `lowerExt ext = some g`、`validateGraph clex g = true` 且 `cg = lowerGraph clex g`。编译成功后保留核心图与执行不变式。降阶结果相同的扩展在相同调度下产生相同的运行轨迹。
+本节列出多源词典构建、可复用模式组合与未来语法糖扩展向 Core IR 无损降阶的内核验证契约。
 
 ### 多源词典构建、菱形导入与编译完备性
 
@@ -475,7 +475,7 @@ theorem OGMR.extension_lowering_soundness :
 
 ## 4. 抽象状态码、回调防火墙与数值消毒契约
 
-任何语言绑定在向宿主适配器暴露回调入口时，均必须强制实施以下状态码判别、按 Run 非重入保护、作用域权限矩阵、不可拒绝 `OUT(NONE)` 防火墙以及非有限/越界数值消毒。
+本节列出下述受审表项与形式化定理所规定的抽象状态码、按 Run 非重入保护、作用域权限矩阵、不可拒绝 `OUT(NONE)` 防火墙以及数值消毒规则。
 
 ### 4.1 语言无关状态结果集
 
@@ -1005,18 +1005,19 @@ theorem OGMR.ApiContract.ctxChannelWake_rejects_foreign_context :
 
 ## 5. 语言绑定投影准则
 
-编写任意宿主语言绑定时均必须遵守以下投影准则：
+以下列出经 Lean 声明并由定理背书的宿主语言绑定投影准则：
 
-1. **忠实投影核心最小接口**：保留零回调 `Run.Create`/`Release`、一等内存池归属 `Channel`、按 `Run` 非重入与全部 8 个抽象状态结果；
-2. **严守图正交性**：禁止向适配器回调暴露 `Pattern` 实例 ID、节点 ID 或图拓扑结构；
-3. **扩展先证后加**：新增任何简化构建器、批处理语法糖或数据加载器时，先在 `formal/OGMR/Interface/` 证明其降阶满足 `extension_lowering_soundness`，再同步投影到绑定层；
-4. **参考绑定**：权威参考原生二进制 ABI 投影见 [c-api.zh-CN.md](c-api.zh-CN.md)。JSON 数据交换与只读词典/图查询接口暂缓，待核心锁定后作为独立扩展规范纳入 Lean 验证。
+1. **忠实投影核心最小接口**：保留零回调 `Run.Create`/`Release`、一等内存池归属 `Channel`、按 `Run` 非重入与全部 8 个抽象状态结果。 (`api_createRun_and_releaseRun_zero_callbacks`; `api_perRun_nonReentrancy_guard`; `api_channelGetRun_exact`)
+2. **严守图正交性**：禁止向适配器回调暴露 `Pattern` 实例 ID、节点 ID 或图拓扑结构。 (`authoring_builder_and_composition_sound`; TCB（门禁 4（宿主一致性测试套件））)
+3. **扩展先证后加**：新增任何简化构建器、批处理语法糖或数据加载器时，先在 `formal/OGMR/Interface/` 证明其降阶满足 `extension_lowering_soundness`，再同步投影到绑定层。 (`extension_lowering_soundness`)
+
+> **参考绑定与非核心扩展**：权威参考原生二进制 ABI 投影见 [c-api.zh-CN.md](c-api.zh-CN.md)。JSON 数据交换与只读词典/图查询接口暂缓，待核心锁定后作为独立扩展规范纳入 Lean 验证。
 
 ---
 
 ## 6. 宿主接口层受审 TCB 边界清单
 
-> **Tier 0 与 Tier 1 的显式 TCB 义务为零**。内核在所列前提下验证 `@[ogmr_prop]` 的形式命题，审计检查定理引用、来源层级及公理依赖。审计无法保证文字和表格涵盖全部运行时行为。
+> **Tier 0 与 Tier 1 的显式 TCB 义务为零**。内核在所列前提下验证 `@[ogmr_prop]` 的形式命题，审计检查定理引用、来源层级及公理依赖。审计无法保证文字和表格涵盖全部运行时行为。仅语言无关宿主接口层（Tier 2）与具体绑定 ABI 层（Tier 3）引入下文明确列出的受审宿主/ABI 边界义务。
 
 | 涉及对象 / API | 宿主 / ABI 边界义务 | 验证门禁 |
 |---|---|---|
@@ -1032,6 +1033,7 @@ theorem OGMR.ApiContract.ctxChannelWake_rejects_foreign_context :
 | `BANDWIDTH_CLAMPED` | IEEE-754 `NaN` 带宽返回值消毒钳制为 `0` | 门禁 4（宿主一致性测试套件） |
 | `SUPPLIED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` 供给返回值消毒钳制为 `0` | 门禁 4（宿主一致性测试套件） |
 | `CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` 消耗返回值消毒钳制为 `0` | 门禁 4（宿主一致性测试套件） |
+| `BindingProjection.graphOrthogonality` | 具体宿主绑定回调载荷不包含模式实例 ID、节点 ID 与内部图拓扑 | 门禁 4（宿主一致性测试套件） |
 
 ---
 

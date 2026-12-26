@@ -1,10 +1,11 @@
 import OGMR.Bindings.AbiSpec
+import OGMR.Spec.DocStrings
 
 /-!
   # OGMR.Spec.I18nZh — Isolated Chinese (`zh-CN`) Translation Registry (100% Coverage Enforced)
 
   This is the ONLY file in `formal/` containing Chinese prose, keeping all core proof modules,
-  `InterfaceSpec.lean`, `AbiSpec.lean`, and `SpecGen.lean` strictly English (zero CJK).
+  `InterfaceSpec.lean`, `AbiSpec.lean`, `DocStrings.lean`, and `SpecGen.lean` strictly English (zero CJK).
   `ogmr_spec_gen` requires 100% lookup coverage for EVERY `@[ogmr_def]` / `@[ogmr_unit]` /
   `@[ogmr_prop]` / `@[ogmr_example]` Lean declaration, EVERY `InterfaceSpec` & `AbiSpec` entry,
   and EVERY CompCert-style `.tcb` obligation string, failing hard on any missing or orphan key.
@@ -12,11 +13,14 @@ import OGMR.Bindings.AbiSpec
 
 namespace OGMR.Spec.I18nZh
 
+open OGMR.Spec.Attr
 open OGMR.AbiSpec
 open OGMR.Interface.Spec
+open OGMR.Spec.DocStrings
 
 /-! ## 1. Chinese Translations for All `@[ogmr_def]`, `@[ogmr_unit]`, `@[ogmr_prop]`, `@[ogmr_example]` Declarations -/
 
+@[ogmr_zh_registry declZh]
 def declZhEntries : List (String × (String × String)) := [
   -- ==========================================================================
   -- TIER 0: spec/theory.zh-CN.md (Pure Continuous Core Theory & Bridge; 0 TCB)
@@ -215,7 +219,7 @@ def declZhEntries : List (String × (String × String)) := [
       "运行时为词典中每种测度 $m$ 维护五个累计非负列（`inflow`、`convIn`、`convOut`、`absorbed`、`unhandled`）。瞬时持仓 `held` 绝不重复存储，而是直接由节点累积器、内部管道缓冲、开放输出缓冲与在途令牌实时求和导出：\n\n$$\\text{inflow}(m) + \\text{convIn}(m) = \\text{absorbed}(m) + \\text{held}(m) + \\text{unhandled}(m) + \\text{convOut}(m)$$")),
   ("OGMR.engine_stepRun_preserves_inv", (
       "跨拍归纳保持 `RunInv` 不变式",
-      "每一次 `stepRun` 步进均归纳保持统一强不变式 `RunInv`：针对实时导出物理 `held` 的逐测度账本精确守恒、全量非负性（含 `UnhandledNonneg`）、`ClosedOutZeroQ` 与 1-based 单调无碰撞 `ChannelIdInv`。")),
+      "每一次 `stepRun` 步进均归纳保持统一强不变式 `RunInv`：针对实时导出物理 `held` 的逐测度账本精确守恒、全量非负性（含 `UnhandledNonneg`）、`ClosedOutZeroQ` 与 1-based 有界无碰撞 `ChannelIdInv`。")),
   ("OGMR.engine_runStepsCore_global_lyapunov_bound", (
       "端到端全局热力学李雅普诺夫界",
       "对任意已编译词典、Core IR 图、世界 $W$、任意（含对抗性）适配器、配置与有限多拍调度，词典的严格正 Bellman-Ford 估值 $V$ 针对实时物理 `held` 强制满足全局热力学李雅普诺夫界 $\\sum_m V(m)(\\text{absorbed}(m) + \\text{held}(m) + \\text{unhandled}(m)) \\le \\sum_m V(m)\\,\\text{inflow}(m)$。")),
@@ -228,6 +232,15 @@ def declZhEntries : List (String × (String × String)) := [
   ("OGMR.engine_autoIn_reopen_zero_callbacks", (
       "首拍自动 `IN` 开启幂等性（零重复开启）",
       "首拍自动 `IN` 入口开启完毕（`inEntriesOpened = true`）后，后续所有拍次调用 `vrEnsureInEntriesOpened` 均为严格空操作，产生零次适配器回调。")),
+  ("OGMR.stepRunCore", (
+      "确定性四阶段步进流水线",
+      "本节说明 `OGMR.stepRunCore`（定义于 `formal/OGMR/Runtime/Engine/Step.lean`）的可执行操作参考语义；经内核证明的通用性质见下方**已验证性质**及后续 Stage-2、终止、取消与防火墙分节。\n\n每拍依次处理唤醒（`stepRunStage0`）、流入（`stepRunStage1`）、级联与信道传输（`stepRunStage2`）、排空信道关闭与终止。跨拍令牌的剩余时长以新拍时长为上限，活动时长以剩余时长为上限。已达阈值的 LIF 节点在待处理令牌消耗激活额度之前发放脉冲。\n\n在 `EXACT_SUBSTEP` 下，连续令牌的活动区间为 `[tickDt - remDt, tickDt - remDt + spanDt]`，脉冲时长为零。剩余时长最大的可调度事件最早发生。事件包括未达阈值的脉冲、跨阈以及输入开始或结束的边界。同一时刻优先处理严格上游没有待处理令牌的节点，再优先处理直接事件。\n\n管道补充时保存原始加权位置。仅当排放量为正（`dq > 0`）且至少两项权重为正时，调用一次 `mergeLoci`。OUT 中继为 FLOW 保留各段排放区间。MATCH 和 REST 在信道未关闭或流信道无积压关闭时保留相同的区间。若有限带宽中继在拍初有连续流余额 `Q > 0`、带宽 `b > 0` 且本拍无新到达量，则排放区间为 `[0, min(tickDt, Q/b)]`。若流提前排空，三个出口均从拍初开始排放。有限带宽的中继在关闭时若需刷出剩余积压量或脉冲，则 MATCH 和 REST 以最后一段排放的终点为时间戳。连续 MATCH 和 REST 即使在关闭时溢出，终端 `dTau` 仍取各段活动排放时长之和，排除间隔。关闭时的剩余时间窗用于调度下游令牌。\n\n若 `openChannel` 在开启 OUT 时立即拒绝，适配器会在任何溢出之前收到 `closeChannel`，且概念信道不会步进。REST 保留按可用时间窗截取的来流区间。未分配的正连续余量按节点、流来源和度量开启或复用同一持久 `OUT(NONE)` 信道。拍末刷出时使用截取后的活动时长，多次补充取最大值。路由脉冲的时长为零，其正终端余量立即依次触发 `openCh`、`stepCh`（`dTau = avail0`）和 `closeCh(.depleted)`。\n\n零耗时拒绝会标记动作节点。若结算耗时和消耗量均为零且 MATCH 有正输出，则 FLOW、MATCH 和 REST 的每个正份额均保留已有访问记录，并将动作节点分别与三个位置配对后去重。这三个位置依次为 `openChannel` 替换前的传入位置、步进前的信道位置和步进后的最终位置。空信道重新补充时更新传入位置。返回已标记的节点或已访问的节点与位置组合时，令牌溢出至 `OUT(NONE)`。不同节点或新位置仍可继续推进。新鲜令牌与返回令牌分别累积，同时到达的流共用跨阈时刻。返回令牌的记录取并集。正的新鲜累积量允许重试，节点排空时清空记录。补充正的新鲜量也允许再次尝试。\n\n有效衰减时长为正时，若 `upstreamLiveFor` 成立，`decayVisit` 对有正累积量且未达阈值的漏出型 LIF 仅扣除模型给出的 `rawDelta`。若上游已枯竭、相对微尘阈值为正且余量低于该阈值，则清空全部累积量。")),
+  ("OGMR.engine_runSteps_preserves_inv", (
+      "任意多拍调度下跨步保持 `RunInv`",
+      "经 `runSteps` 执行任意有限多拍调度（含外部世界变更与穿插信道唤醒）均归纳保持完整运行不变式 `RunInv`。")),
+  ("OGMR.engine_lifecycle_preserves_channelIdInv", (
+      "唤醒、步进与取消全生命周期保持 `ChannelIdInv`",
+      "全部三类核心运行时生命周期转移（`wakeChannelCore`、`stepRunCore` 与 `cancelRunCore`）均无条件保持 1-based 有界无碰撞信道标识符不变式 `ChannelIdInv`（已分配信道 ID 均满足 `1 ≤ id < nextChannelId` 且两两互异）。")),
   ("OGMR.engine_openAutoInStep_exact_trace", (
       "自动 `IN` 规范开启回调轨迹与零带宽即时关闭",
       "`openAutoInStep` 对每条自动入口精确发出 1 次规范 `openChannel`，当且仅当返回负有限带宽时发出 `BANDWIDTH_CLAMPED`，当且仅当请求关闭或有效带宽钳制为 $0$ 时立即发出 `closeChannel(BY_WORLD)`，且产生零次 `stepChannel` 回调。")),
@@ -391,7 +404,7 @@ def declZhEntries : List (String × (String × String)) := [
       "**拓扑与机制**：可逆魔法护盾（`shield`）从 `50` 魔力缓冲中以 `10/s` 速率持续支付维持费，其 `REST` 出口连接反噬冲击节点。\n\n**示例运行结果**：\n- **自然耗尽**：支付全部 `50` 维持费，以 `DEPLETED` 关闭并撤销护盾状态，触发 `0` 反噬伤害；\n- **经 `Wake` 外部击碎**：在 $t = 2$ 唤醒关闭（无论 $\\Delta\\tau = 0$ 还是 $\\Delta\\tau = 1$）均支付 `20` 维持费，以 `BY_WORLD` 关闭撤销护盾，并将密封余量 `30` 导向 `bossRecoilDmg = 30`；\n- **显式 `Cancel`**：立即以 `CANCELLED` 关闭撤销护盾，且不触发任何反噬（零 `stepChannel`、零级联）。")),
   ("OGMR.Examples.Ex7.ex7_coincidence_summon_verified", (
       "场景 7：双源符合门、防刷漏出与时间窗激活",
-      "**拓扑与机制**：两条独立测度来源（`spirit` 与 `lifespan`）转换汇聚至共享漏积分符合门（$\\Theta = 90, \\gamma = 0.5$）并驱动召唤节点。\n\n**示例运行结果**：\n- **双源符合时间窗**（见下方代表定理）：两路在时间窗内错峰到达（$\\Delta t = 0.5\\text{ s}$）可跨阈触发召唤（`energy = 90`，合并溯源 `[\"spirit\", \"lifespan\"]`），而间隔过宽（$\\Delta t = 5\\text{ s}$）则衰减至阈值以下（`summonCount = 0`）；\n- **单源防刷**（伴随定理 `Ex7.ex7_coincidence_join_verified`、`Ex7.ex7_single_source_cheat_impossible`）：仅反复灌注 `spirit` 时，其稳态极限 $I / \\gamma$ 严格低于 $\\Theta$，永不误触发（`summonCount = 0`）。")),
+      "**拓扑与机制**：两条独立测度来源（`spirit` 与 `lifespan`）转换汇聚至共享漏积分符合门（$\\Theta = 90, \\gamma = 0.5$）并驱动召唤节点。\n\n**示例运行结果**：\n- **双源符合时间窗**（见下方代表定理）：两路在时间窗内错峰到达（$\\Delta t = 0.5\\text{ s}$）可跨阈触发召唤（`energy = 90`，合并溯源 `[\"spirit\", \"lifespan\"]`），而间隔过宽（$\\Delta t = 5\\text{ s}$）则衰减至阈值以下（`summonCount = 0`）；\n- **单源防刷**（伴随定理 `Ex7.ex7_coincidence_join_verified`、`Ex7.ex7_single_source_cheat_impossible`）：可执行离散递推上界（对任意 `k : Nat` 恒满足 `pulseIterate ≤ 59 < 90`，与连续稳态直觉 $I / \\gamma < \\Theta$ 一致）确保仅反复灌注 `spirit` 永不跨阈误触发（`summonCount = 0`）。")),
 
   -- ==========================================================================
   -- TIER 2: spec/interface.zh-CN.md (Language-Agnostic Abstract Interface)
@@ -460,12 +473,9 @@ def declZhEntries : List (String × (String × String)) := [
       "对任意非重入的存活 `RunEntry e`，经由 `ChannelIdInv` 保证调用 `ctxChannelWake` 针对其内部任意已关闭 `IN` 信道、任意已关闭 `OUT(concept)` 信道或任意终端 `OUT(NONE)` 信道（无论开闭）均无条件返回 `INVALID_STATE`。"))
 ]
 
-private def lookupZh {α : Type} (xs : List (String × α)) (k : String) : Option α := xs.lookup k
-
-def declZh (k : String) : Option (String × String) := lookupZh declZhEntries k
-
 /-! ## 2. Chinese Translations for `AbiSpec` Handles, IDs, Contracts & Firewall Tables -/
 
+@[ogmr_zh_registry handleCategoryZh]
 def handleCategoryZhEntries : List (String × String) := [
   ("Engine & Immutable Assets", "引擎上下文与不可变编译资产"),
   ("Authoring Builders",        "单持有者可变构建器"),
@@ -473,8 +483,7 @@ def handleCategoryZhEntries : List (String × String) := [
   ("Scoped Callback Tokens",    "回调栈帧作用域令牌")
 ]
 
-def handleCategoryZh (k : String) : Option String := lookupZh handleCategoryZhEntries k
-
+@[ogmr_zh_registry handleDocZh]
 def handleDocZhEntries : List (String × String) := [
   ("OgmrContext",            "持有内存分配器配置、数值/激活上限守卫及上下文全局测度/概念 ID 分配器。"),
   ("OgmrLexicon",            "已编译的不可变无套利词典，内置规范四元全源转换路由；支持多线程无锁共享读取。"),
@@ -490,8 +499,7 @@ def handleDocZhEntries : List (String × String) := [
   ("OgmrLocusSink",          "仅在单次 mergeLoci 回调栈帧内有效的非拥有输出写入令牌。")
 ]
 
-def handleDocZh (k : String) : Option String := lookupZh handleDocZhEntries k
-
+@[ogmr_zh_registry valueIdDocZh]
 def valueIdDocZhEntries : List (String × String) := [
   ("OgmrMeasureId",  "上下文全局单调递增的测度标识符（0 = OGMR_MEASURE_ID_NONE）。"),
   ("OgmrConceptId",  "上下文全局单调递增的概念标识符（0 = OGMR_CONCEPT_ID_NONE）。"),
@@ -499,18 +507,38 @@ def valueIdDocZhEntries : List (String × String) := [
   ("OgmrInstanceId", "单个 OgmrComposition 内的 1-based 局部实例标识符（0 = OGMR_INSTANCE_ID_NONE）。")
 ]
 
-def valueIdDocZh (k : String) : Option String := lookupZh valueIdDocZhEntries k
+@[ogmr_zh_registry abiHeaderConventionZh]
+def abiHeaderConventionZhEntries : List (String × (String × String)) := [
+  ("versionMacros",
+   ("版本宏",
+    s!"`OGMR_VERSION_MAJOR = {versionMajor}` 与 `OGMR_VERSION_MINOR = {versionMinor}` 由 Gate 3A `_Static_assert` 严格锁定至规范基线 `v{versionString}`；`OGMR_VERSION_PATCH` 为独立的 12 位（`0..4095`）原生实现修订位（初值 `0`，由 Tier 3 `AbiSpec.nativeVersionPatch` 生成至 `ogmr.h`），随 bug 修复与性能优化独立递增而不影响 `formalRev`、Tier 0–2 证明或 `spec/*.md`。")),
+  ("linkageAndCallConv",
+   ("调用与可见性宏",
+    "导出函数统一声明为 `OGMR_API <ret> OGMR_CALL <name>(...)`。")),
+  ("scalarSentinels",
+   ("基础标量与哨兵",
+    "`OgmrBool` 为 4 字节 `uint32_t`（`OGMR_FALSE = 0`、`OGMR_TRUE = 1`）；`OGMR_STRLEN = SIZE_MAX` 用于指示 `OgmrStringView` 按以 `\\0` 结尾的 C 字符串自动测长。"))
+]
 
+@[ogmr_zh_registry generalContractZh]
 def generalContractZhEntries : List (String × (String × String)) := [
   ("outputClearing",  ("输出指针入口清零", "凡接收非 NULL 输出句柄或 ID 指针（`out*`）的函数，均在校验任何其他参数之前，于入口处无条件将其清零为 `NULL` 或 `0`（`OGMR_*_ID_NONE`）。")),
   ("nullSafeRelease", ("空安全释放与任意释放序", "全部 8 个 `ogmr*Release` 函数对 `NULL` 均为空操作。不可变编译资产（`OgmrLexicon`、`OgmrPattern`、`OgmrGraph`）由依赖对象内部保活，可按任意顺序释放。")),
-  ("locusAlignment",  ("Locus 16 字节对齐保证", "核心传入适配器回调的每个非空 `OgmrBytesView.data` 均保证至少按 `max(16, alignof(max_align_t))` 字节对齐（64 位平台为 16 字节；`size == 0` 时 `data == NULL`），C/C++ 适配器可直接安全强转为标准布局结构体而无未对齐访问 UB。")),
+  ("locusAlignment",  ("Locus 16 字节对齐保证", "核心传入适配器回调的每个非空 `OgmrBytesView.data` 均保证至少按 `max(16, alignof(max_align_t))` 字节对齐（64 位平台为 16 字节；`size == 0` 时 `data == NULL`），满足标准布局结构体的 C11 对齐前提（有效类型、对象表示与生命周期规则仍由宿主代码负责）。")),
   ("countBeforePtr",  ("计数在前指针在后约定", "所有数组视图统一遵循 `(count, ptr)` 顺序，且要求 `count == 0 || ptr != NULL`。")),
-  ("concurrency",     ("并发与线程安全模型", "不可变编译资产（`OgmrLexicon`、`OgmrPattern`、`OgmrGraph`）支持跨线程无锁并发共享读取。可变构建器、`OgmrContext` ID 分配以及单个 `OgmrRun` 若跨线程共享须由调用方自行加锁同步。"))
+  ("concurrency",     ("并发与线程安全模型", "不可变编译资产（`OgmrLexicon`、`OgmrPattern`、`OgmrGraph`）支持跨线程无锁并发共享读取。可变构建器、`OgmrContext` ID 分配以及单个 `OgmrRun` 若跨线程共享须由调用方自行加锁同步。")),
+  ("compileTimeExactness",
+   ("编译期精确校验与单次舍入物化",
+    "全部构建期校验与图编译判定（`ogmrLexiconBuilderBuild`、`ogmrPatternBuilderBuild`、`ogmrPatternBuilderBuildGraph`、`ogmrCompositionBuilderBuildGraph`）——含亚马尔可夫权重和、无套利环检测、规范 APSP 路径、平行无限边合并、零延迟环严格收缩判别与拓扑带宽求解——均基于传入的 IEEE-754 输入执行精确有理数运算，有限正 `topologyBandwidth` 以单次就近偶舍入物化并夹紧至 `[DBL_TRUE_MIN, DBL_MAX]`。")),
+  ("runtimeBinary64Boundary",
+   ("运行期 IEEE-754 Binary64 ABI 边界与严格不造量",
+    "实时步进（`ogmrRunStep`）保证单步有界终止（受 `maxActivationsPerStep` 与有限图/信道基数约束）、全合法输入无条件严格不造量（通过向下安全的内部扣减与回调预算确保实收总额永不超过供给）、零因果前缀与公开容量超额支付，以及回调后的零分配状态提交。在回调边界上，无限带宽信道的 `dTau` 严格向下投影剩余子步时长（精确拍末为 `0.0`），有限带宽信道的 `dTau` 向上投影实际服务时长并夹紧至步长，同时在 `dTau > 0.0` 时将公开 `budget` 限制为不超过 `effB * dTau`，并将未服务余量保守留存于信道缓冲中（正但小于 `DBL_TRUE_MIN` 致 `dTau` 下溢为 `0.0` 的极短时长仍受内部步长约束）。超过 `DBL_MAX` 的极端未处理汇溢出按有界 `DBL_MAX` 分片与尾数回调排空（每汇每拍合计至多 20 次回调，超过 `16 * DBL_MAX` 时有界饱和）。内部测度守恒与 IEEE-754 `double` 回调支付量化明确分离：(a) `budget <= DBL_MAX` 的满额消费或单步支付允许单次回调向下舍入 `< 1 ULP`，且绝不吞没溢出；(b) 小于 `DBL_TRUE_MIN` 的边界量仅在回调边界向下舍入，不改变内部路由；(c) 非二进 `double` 输入按其精确 IEEE-754 binary64 值求值。")),
+  ("runtimePrecisionAndDecay",
+   ("运行期定宽精度边界与解析指数衰减",
+    "实时执行路径采用零堆分配的定宽扩展精度算术，不引入动态任意精度大整数。在定宽可表达域内，内部节点累加器、内部管道队列与持久信道缓冲均保守守恒可表达余量，绝不凭空造量，也不将正缓冲余额当作微尘丢弃。对于正漏率 LIF 节点（`gamma > 0`），原生运行时采用解析指数衰减（`exp(-gamma * dTau)`），而 Lean 4 参考求值器采用有理 Padé `[0/3]` 衰减模型。因此，指数衰减与有理衰减在临界阈值处的微小触发差异，以及超出定宽可表达域的极端精度边界（如超深位抵消或极深非二进重汇合），均作为显式文档化的宿主运行期 TCB 边界，并无条件受保守向下不造量约束。"))
 ]
 
-def generalContractZh (k : String) : Option (String × String) := lookupZh generalContractZhEntries k
-
+@[ogmr_zh_registry allocatorContractZh]
 def allocatorContractZhEntries : List (String × String) := [
   ("allThreeRequired",  "当 `OgmrContextDesc.allocator` 非 `NULL` 时，三个回调（`allocate`、`reallocate`、`deallocate`）**必须**全部非 `NULL`，否则 `ogmrContextCreate` 返回 `OGMR_STATUS_INVALID_ARGUMENT`。"),
   ("powerOfTwoAlign",   "核心保证 `alignment` 恒为非零 2 的幂次；`size` 不保证是 `alignment` 的整数倍。"),
@@ -518,8 +546,7 @@ def allocatorContractZhEntries : List (String × String) := [
   ("userdataLifetime",  "`allocator.userdata` 的生命周期必须长于 `OgmrContext` 及由其派生的一切 Lexicon、Pattern、Graph、Builder 与 Run。")
 ]
 
-def allocatorContractZh (k : String) : Option String := lookupZh allocatorContractZhEntries k
-
+@[ogmr_zh_registry scopedMatrixRowZh]
 def scopedMatrixRowZhEntries : List (String × (String × String × String × String)) := [
   ("openSetLocus", ("允许", "允许", "`INVALID_STATE`", "`INVALID_STATE`")),
   ("openClose",    ("允许（以 `BY_WORLD` 关闭）", "允许（跳过 step 直交 `REST`）", "`INVALID_STATE`", "`INVALID_STATE`")),
@@ -529,8 +556,7 @@ def scopedMatrixRowZhEntries : List (String × (String × String × String × St
   ("locusWrite",   ("不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "`INVALID_STATE`"))
 ]
 
-def scopedMatrixRowZh (k : String) : Option (String × String × String × String) := lookupZh scopedMatrixRowZhEntries k
-
+@[ogmr_zh_registry firewallRowZh]
 def firewallRowZhEntries : List (String × (String × String × String)) := [
   ("bwClamped",   ("`openChannel` 返回值（`B_eff`）", "`NaN` 或 `< 0.0`", "钳制为 `0.0`（自动 `IN` 立即以 `BY_WORLD` 关闭）")),
   ("supClamped",  ("`IN` `stepChannel` 返回值（`supplied`）", "`NaN`、`+-INFINITY`、`< 0.0` 或 `> budget`", "非有限或 `< 0.0` 钳为 `0.0`；`> budget` 钳为 `budget`")),
@@ -539,10 +565,9 @@ def firewallRowZhEntries : List (String × (String × String × String)) := [
   ("actLimit",    ("同步级联 / 波推进上限", "激活次数达到 `maxActivationsPerStep` 且仍有未完成就绪波任务", "剩余就绪令牌与 LIF 节点完好保留至下一拍 `ogmrRunStep`"))
 ]
 
-def firewallRowZh (k : String) : Option (String × String × String) := lookupZh firewallRowZhEntries k
-
 /-! ## 3. Chinese Translations for All 7 Enums & Enumerators -/
 
+@[ogmr_zh_registry enumDocZh]
 def enumDocZhEntries : List (String × String) := [
   ("OgmrStatus",           "覆盖构建、作用域回调及运行时的统一 C11 状态码。"),
   ("OgmrExitKind",         "内部信道与组合连线的出边出口类别约束。"),
@@ -553,8 +578,7 @@ def enumDocZhEntries : List (String × String) := [
   ("OgmrDiagnosticCode",   "运行时钳制与激活上限诊断码。")
 ]
 
-def enumDocZh (k : String) : Option String := lookupZh enumDocZhEntries k
-
+@[ogmr_zh_registry enumItemDocZh]
 def enumItemDocZhEntries : List (String × String) := [
   -- OgmrStatus
   ("OGMR_STATUS_OK",                "操作成功。"),
@@ -574,7 +598,7 @@ def enumItemDocZhEntries : List (String × String) := [
   ("OGMR_EXIT_KIND_FORCE32", "强制 32 位枚举宽度。"),
   -- OgmrStepMode
   ("OGMR_STEP_MODE_FIXED",         "单步先注水后切片。限定半群律要求常定流入、固定消耗比例及满足半群律的世界动作。"),
-  ("OGMR_STEP_MODE_EXACT_SUBSTEP", "对 gamma <= 0 精确解析求解步内 LIF 跨阈时刻 tau0；当 dTau > 0、amt > 0、gamma > 0 且满足 evalAt(0) < theta <= evalAt(dTau) 时，原生运行时基于解析指数模型求根并迭代精化至 binary64 精度（Lean 4 有理数参考求值器则在所配置衰减模型上给出宽度为 dTau / 2^32 的 32 步端点夹逼区间），并向下游传播剩余时长 remDt = dTau - tau0（除 Stage-0 唤醒外，每条有限带宽信道每步至多触发 1 次常规 Stage-2 派发）。"),
+  ("OGMR_STEP_MODE_EXACT_SUBSTEP", "在步内 LIF 跨阈时刻 tau0 处切分演化，并将保守剩余步长（dTau - tau0）向下游传播。零漏跨阈直接求解线性根；对正漏率（gamma > 0），原生运行时求解解析指数跨阈时刻，而 Lean 4 参考求值器在衰减模型上计算宽度为 dTau / 2^32 的 32 步有理夹逼区间。除 Stage-0 唤醒外，每条有限带宽信道每步至多触发 1 次常规 Stage-2 派发。"),
   ("OGMR_STEP_MODE_FORCE32",       "强制 32 位枚举宽度。"),
   -- OgmrRunState
   ("OGMR_RUN_STATE_FINISHED",  "自然排空终止态（对 NULL 句柄亦返回此值）。"),
@@ -600,10 +624,9 @@ def enumItemDocZhEntries : List (String × String) := [
   ("OGMR_DIAGNOSTIC_CODE_FORCE32",              "强制 32 位枚举宽度。")
 ]
 
-def enumItemDocZh (k : String) : Option String := lookupZh enumItemDocZhEntries k
-
 /-! ## 4. Chinese Translations for All 16 Standard-Layout Structs & Every Field -/
 
+@[ogmr_zh_registry structDocZh]
 def structDocZhEntries : List (String × String) := [
   ("OgmrBytesView",       "非拥有不透明字节切片，表示世界上下文 Locus x（核心传入非空切片时保证 16 字节对齐）。"),
   ("OgmrStringView",      "非拥有 UTF-8 字节切片（以 NUL 结尾的 C 字符串可传 OGMR_STRLEN）。"),
@@ -623,8 +646,7 @@ def structDocZhEntries : List (String × String) := [
   ("OgmrAdapter",         "纯回调适配器虚表，于 ogmrRunCreate 时按值拷贝（48 字节，零填充）。")
 ]
 
-def structDocZh (k : String) : Option String := lookupZh structDocZhEntries k
-
+@[ogmr_zh_registry fieldDocZh]
 def fieldDocZhEntries : List (String × String) := [
   -- OgmrBytesView
   ("OgmrBytesView.data", "字节指针（仅当 size == 0 时允许为 NULL）。"),
@@ -691,8 +713,8 @@ def fieldDocZhEntries : List (String × String) := [
   ("OgmrChannelStep.conceptId",  "0 = IN 或终端 OUT(NONE) 耗散汇。"),
   ("OgmrChannelStep.paramCount", "已钳制参数个数。"),
   ("OgmrChannelStep.params",     "不可变已钳制参数数组。"),
-  ("OgmrChannelStep.dTau",       "精确生效时长（Stage-0 唤醒时为 0.0；EXACT_SUBSTEP 或提前排空时为子步时长）。"),
-  ("OgmrChannelStep.budget",     "有限 IN 和 OUT(concept) 的预算为向下安全的有限 binary64 传输上限（不超过精确实数容量，且以 DBL_MAX 封顶）。无上限 IN 为 +INFINITY；Stage-0 唤醒为 0.0。对 OUT(NONE) 耗散汇，超出 DBL_MAX 的余量按精确 DBL_MAX 分片顺延至后续拍（每汇每拍至多 1 次步进），最终 <= DBL_MAX 的余量经 IEEE-754 RNE 投影为 double（当 0 < 余量 < 0.5 * DBL_TRUE_MIN 时仍派发 budget = 0.0 而绝不静默跳过回调）。"),
+  ("OgmrChannelStep.dTau",       "以 binary64 表示的有效步进时长（Stage-0 唤醒时为 0.0）。对无限带宽信道，为向下舍入的剩余子步时长（精确拍末为 0.0），确保推演已逝时刻不早于数学事件时刻。对有限带宽信道，为向上舍入并夹紧至步长的实际服务时长，确保在 dTau > 0.0 时公开的 budget 不超过 effB * dTau。"),
+  ("OgmrChannelStep.budget",     "本次回调可传输的向下安全最大测度上限（无上限 IN 为 +INFINITY；Stage-0 唤醒为 0.0；其余情形均为不超过 DBL_MAX 且绝不向上舍入的有限值）。在 [DBL_TRUE_MIN, DBL_MAX] 范围内，持久 OUT(NONE) 耗散汇每拍至多合并步进 1 次并将正余量跨拍结转。超过 DBL_MAX 的极端 OUT(NONE) 溢出以有界 DBL_MAX 分片加尾数回调排空（每汇每拍合计至多 20 次回调，超过 16 * DBL_MAX 时有界饱和）。"),
   ("OgmrChannelStep.locus",      "16 字节对齐的实时上下文位置。"),
   ("OgmrChannelStep.sourceTag",  "所属 Run 的 sourceTag。"),
   -- OgmrChannelClose
@@ -722,8 +744,6 @@ def fieldDocZhEntries : List (String × String) := [
   ("OgmrAdapter.onDiagnostic", "可选：接收运行时钳制与激活上限诊断通知。")
 ]
 
-def fieldDocZh (s f : String) : Option String := lookupZh fieldDocZhEntries s!"{s}.{f}"
-
 /-! ## 5. Chinese Translations for All 6 Function Groups & All Core Exported Functions -/
 
 def funcGroupLabelZh : CFuncGroup → String
@@ -736,6 +756,7 @@ def funcGroupLabelZh : CFuncGroup → String
 
 /-- Structured table of `(fnName, docZh, preconditionsZh, statusMatrixZh)` for all exported C11 functions
     (list-backed so `ogmr_spec_gen` enforces both 100% forward coverage and 0 orphan/duplicate keys). -/
+@[ogmr_zh_registry funcSpecZh]
 def funcSpecZhEntries : List (String × (String × List String × List (String × String))) := [
   -- Context (2)
   ("ogmrContextCreate", (
@@ -765,6 +786,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
       [("OGMR_STATUS_OK", "符号与转换边合并完成。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`、`sourceLexicon == NULL` 或跨上下文不匹配。"),
        ("OGMR_STATUS_ALREADY_EXISTS", "测度或概念命名空间内存在不同 ID 同名冲突（`builder` 保持未修改）。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败（`builder` 保持未修改）。")])),
   ("ogmrLexiconBuilderAddMeasure", (
       "在测度命名空间中注册非空唯一 UTF-8 测度名，并分配上下文唯一的 `OgmrMeasureId`。",
@@ -773,6 +795,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
       [("OGMR_STATUS_OK", "测度注册成功并写入 `*outMeasureId`。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "空句柄/输出指针，或 `name` 为空/非法。"),
        ("OGMR_STATUS_ALREADY_EXISTS", "`builder` 中已存在精确同名的测度。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败，或上下文测度 ID 空间（`UINT32_MAX`）耗尽。")])),
   ("ogmrLexiconBuilderAddConversion", (
       "添加有向转换边 `(fromMeasureId -> toMeasureId)`，指定转换率 `rate` 与损耗比例 `loss`。允许同对测度间存在多条平行边，编译期自动择优。",
@@ -780,6 +803,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        "`rate` 有限且 `> 0.0`；`loss` 有限且 `0.0 <= loss < 1.0`。"],
       [("OGMR_STATUS_OK", "转换边添加成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`、哨兵 `0` ID，或 `rate` / `loss` 超出合法值域。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_NOT_FOUND", "`fromMeasureId` 或 `toMeasureId` 未注册于 `builder`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrLexiconBuilderAddConcept", (
@@ -791,6 +815,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        ("OGMR_STATUS_INVALID_ARGUMENT", "空指针、空名称或非法 UTF-8 `name`、非零计数配空 `paramRanges`，或非法 `OgmrRange`。"),
        ("OGMR_STATUS_NOT_FOUND", "非零 `desc->measureId` 未注册于 `builder`。"),
        ("OGMR_STATUS_ALREADY_EXISTS", "`builder` 中已存在精确同名的概念。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败，或上下文概念 ID 空间（`UINT32_MAX`）耗尽。")])),
   ("ogmrLexiconBuilderBuild", (
       "执行全局 Bellman-Ford 无套利校验（任意环满足 `prod(rate / (1 - loss)) <= 1`）并预计算规范四元全源最优转换路由，生成不可变 `OgmrLexicon`。构建器保持完整可继续编辑。",
@@ -798,6 +823,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
       [("OGMR_STATUS_OK", "不可变 `OgmrLexicon` 构建成功并写入 `*outLexicon`。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` 或 `outLexicon == NULL`。"),
        ("OGMR_STATUS_VALIDATION_FAILED", "转换图中存在套利环（`prod(rate / (1 - loss)) > 1`）。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrLexiconBuilderRelease", (
       "释放可变 `OgmrLexiconBuilder`（`NULL` 安全空操作）。",
@@ -822,6 +848,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        "若 `conceptId == 0`：`measureId != 0` 且 `paramCount == 0`；若 `conceptId != 0`：`paramCount == concept.paramRangeCount` 且全部 `params[i]` 必须有限（允许负数并将按所声明的 `OgmrRange` 钳制）。若 `concept` 已绑定测度，`measureId` 须为 `0`（继承）或等于 `concept.measureId`；若 `concept` 未绑定测度，`measureId` 必须为非零已注册测度 ID。"],
       [("OGMR_STATUS_OK", "节点添加成功并将 1-based ID 写入 `*outNodeId`。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "空指针、内部节点或未绑定概念节点缺测度、绑定测度冲突、参数个数不符、负/非有限 `threshold` 或 `leak`，或非有限概念参数 `params[i]`。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_NOT_FOUND", "非零 `measureId` 或 `conceptId` 不存在于构建器所属 `OgmrLexicon`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrPatternBuilderAddChannel", (
@@ -831,6 +858,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        "`weight` 有限且位于 `[0.0, 1.0]`；`bandwidth > 0.0`（有限或 `+INFINITY`，不可为 `NaN`）。"],
       [("OGMR_STATUS_OK", "内部信道添加成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "空指针、哨兵 `0` 节点 ID、`exitKind` 不匹配、非法权重，或 `bandwidth <= 0` / `NaN`。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_NOT_FOUND", "`fromNodeId` 或 `toNodeId` 在 `builder` 中不存在。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrPatternBuilderBuild", (
@@ -839,6 +867,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
       [("OGMR_STATUS_OK", "不可变 `OgmrPattern` 编译成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` 或 `outPattern == NULL`。"),
        ("OGMR_STATUS_VALIDATION_FAILED", "空模式、出边权重和 `> 1.0`、测度转换不可达，或存在非压缩无穷带宽环。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrPatternBuilderBuildGraph", (
       "将独立模式直接编译为可执行 Core IR `OgmrGraph`：推导规范自动 `IN` 入口（要求 `>= 1`）与自动 `OUT` 节点，校验权重和、APSP 可达性与零延迟压缩环，并推导传递式 `topologyBandwidth`。",
@@ -846,6 +875,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
       [("OGMR_STATUS_OK", "可执行 `OgmrGraph` 编译成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` 或 `outGraph == NULL`。"),
        ("OGMR_STATUS_VALIDATION_FAILED", "缺少自动 `IN` 入口、出边权重和 `> 1.0`、转换不可达，或存在非压缩无穷带宽环。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrPatternBuilderRelease", (
       "释放 `OgmrPatternBuilder`（`NULL` 安全空操作）。",
@@ -868,6 +898,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
       ["`builder`、`pattern` 与 `outInstanceId` 必须非 `NULL`（入口处 `*outInstanceId` 清零为 `0`）。"],
       [("OGMR_STATUS_OK", "模式实例化成功并写入 `*outInstanceId`。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "空指针或跨上下文 `pattern`。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_NOT_FOUND", "`pattern` 引用的某测度或概念 ID 未包含在目标 `OgmrLexicon` 中。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrCompositionBuilderAddWire", (
@@ -876,6 +907,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        "`exitKind`、`weight ∈ [0, 1]` 与 `bandwidth > 0` 遵循与 `ogmrPatternBuilderAddChannel` 相同的校验规则。"],
       [("OGMR_STATUS_OK", "跨实例连线添加成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "空指针、哨兵 `0` ID、`exitKind` 不匹配、非法权重，或 `bandwidth <= 0` / `NaN`。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_NOT_FOUND", "未知实例 ID 或目标模式中不存在对应节点 ID。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrCompositionBuilderBuildGraph", (
@@ -884,6 +916,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
       [("OGMR_STATUS_OK", "可执行 `OgmrGraph` 编译成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` 或 `outGraph == NULL`。"),
        ("OGMR_STATUS_VALIDATION_FAILED", "无实例、缺少自动 `IN` 入口、合并权重和 `> 1.0`、跨实例转换不可达，或存在非压缩无穷带宽环。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrCompositionBuilderRelease", (
       "释放 `OgmrCompositionBuilder`（`NULL` 安全空操作）。",
@@ -988,10 +1021,9 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        ("OGMR_STATUS_REENTRANT_CALL", "在所属 `OgmrRun` 当前回调栈内发生重入调用。")]))
 ]
 
-def funcSpecZh (k : String) : Option (String × List String × List (String × String)) := lookupZh funcSpecZhEntries k
-
 /-! ## 6. Chinese Translations for `OGMR.Interface.Spec` Tables -/
 
+@[ogmr_zh_registry stabilityTierZh]
 def stabilityTierZhEntries : List (String × (String × String × String × String)) := [
   ("tier0", ("Tier 0（1.0 后冻结）",  "`theory.zh-CN.md`",    "理论研究者、形式化验证者、内核架构师", "纯连续数学核心与离散逼近桥接；零 TCB；数学形式化定型并发布 1.0 后冻结。")),
   ("tier1", ("Tier 1（高度稳定）",    "`runtime.zh-CN.md`",   "世界设计者、适配器作者、运行时使用者", "离散操作模型、信道角色与世界协作指南；零 TCB；全量示例无关通用定理证明。")),
@@ -999,8 +1031,7 @@ def stabilityTierZhEntries : List (String × (String × String × String × Stri
   ("tier3", ("Tier 3（语言绑定 ABI）", "`c-api.zh-CN.md`",     "C11 / FFI 集成开发者",               "Tier 2 向 `ogmr.h` 与 64 位 ABI `_Static_assert` 的机械投影，附显式 ABI/宿主 TCB 清单。"))
 ]
 
-def stabilityTierZh (k : String) : Option (String × String × String × String) := lookupZh stabilityTierZhEntries k
-
+@[ogmr_zh_registry versioningTrackZh]
 def versioningTrackZhEntries : List (String × (String × String × String × String)) := [
   ("specBaseline", (
       "协议与规范基线（`spec/*.md`、`spec/schemas/`）",
@@ -1011,16 +1042,15 @@ def versioningTrackZhEntries : List (String × (String × String × String × St
       "形式化证明套件（`formal/` 与规范文字勘误）",
       s!"`MAJOR.MINOR.F`（当前 `{formalVersionString}`，记录于 `formal/lakefile.toml` 与规范页脚）",
       "强化或新增 Lean 4 定理、重构证明、升级 Lean 工具链、加固 `SpecGen` 门禁或修复文档/翻译勘误（**零规范语义变更、零 ABI 变更**）。",
-      "与原生实现解耦：**不触碰** `native/` 与 `ogmr.h`。")),
+      "与原生实现解耦：**不触碰** `native/src/` 且不改变 `ogmr.h` ABI（仅共享 `AbiSpec` 文档注释更新时同步注释）。")),
   ("implPatch", (
       "原生实现与 C11 表面（`native/` 与 `ogmr.h`）",
       "`MAJOR.MINOR.P`（`OGMR_VERSION_MAJOR` / `MINOR` / `PATCH`，12 位 `P`）",
-      "原生实现 bug 修复、性能优化、分配器/编译器兼容修复或头文件非 ABI 注释/宏卫生修补（**零语义变更、零 ABI 变更**）。",
-      "与形式化套件解耦：**不触碰** `formal/` 与 `spec/*.md`（Gate 3A 仅锁定 `MAJOR` 与 `MINOR`）。"))
+      "原生实现 bug 修复、性能优化、分配器/编译器兼容修复或头文件非 ABI 卫生修补（**零语义变更、零 ABI 变更**）。",
+      "与 `formalRev` 及 `spec/*.md` 解耦：经由 Tier 3 `AbiSpec.nativeVersionPatch` 生成至 `ogmr.h` 推进 `OGMR_VERSION_PATCH`，不修改 `formalRev`、Tier 0–2 证明或 `spec/*.md`。"))
 ]
 
-def versioningTrackZh (k : String) : Option (String × String × String × String) := lookupZh versioningTrackZhEntries k
-
+@[ogmr_zh_registry theoryToRuntimeZh]
 def theoryToRuntimeZhEntries : List (String × (String × String × String)) := [
   ("conduit", (
       "内部保守传输管（$B \\in (0, +\\infty]$）",
@@ -1048,8 +1078,7 @@ def theoryToRuntimeZhEntries : List (String × (String × String × String)) := 
       "常定流入二级串联管道严格满足半群不变性，跨强连通分量边严格按凝聚 DAG 最小键调度；含环反馈在每条有限带宽边与有限带宽 `OUT(concept)` 信道常规 Stage-2 派发每拍至多步进一次（除任意 Stage-0 唤醒外）及 `maxActivationsPerStep` 守卫下确定性推进。"))
 ]
 
-def theoryToRuntimeZh (k : String) : Option (String × String × String) := lookupZh theoryToRuntimeZhEntries k
-
+@[ogmr_zh_registry operationalRoleZh]
 def operationalRoleZhEntries : List (String × (String × String × String)) := [
   ("roleIn", (
       "`IN` 供给信道（`conceptId = none`）",
@@ -1065,8 +1094,7 @@ def operationalRoleZhEntries : List (String × (String × String × String)) := 
       "只读观测与环境具象化（放热、火花、溢出、退款）；**不可**设定带宽、拒绝、添加命中、修改位置、唤醒或关闭。"))
 ]
 
-def operationalRoleZh (k : String) : Option (String × String × String) := lookupZh operationalRoleZhEntries k
-
+@[ogmr_zh_registry interfaceProfileZh]
 def interfaceProfileZhEntries : List (String × (String × String × String)) := [
   ("coreMinimal", (
       "核心最小接口（Core Minimal）",
@@ -1086,8 +1114,7 @@ def interfaceProfileZhEntries : List (String × (String × String × String)) :=
       "明确不属于形式化核心；待核心定型后再以同等优先级独立纳入 Lean 形式化与生成流水线。"))
 ]
 
-def interfaceProfileZh (k : String) : Option (String × String × String) := lookupZh interfaceProfileZhEntries k
-
+@[ogmr_zh_registry abstractObjectZh]
 def abstractObjectZhEntries : List (String × (String × String × String)) := [
   ("Context",        ("Context", "核心", "持有分配器策略、`maxActivationsPerStep`/`quantumEpsilon` 守卫及上下文全局测度/概念 ID 命名空间。")),
   ("Lexicon",        ("Lexicon", "核心", "不可变无套利词典，内置规范四元全源最优转换路由；支持多线程无锁共享读取。")),
@@ -1099,8 +1126,7 @@ def abstractObjectZhEntries : List (String × (String × String × String)) := [
   ("Builders",       ("Lexicon / Pattern / Composition Builders", "作者扩展", "单持有者可变暂存构建器，Build 后保持完整可继续复用；跨线程共享需外部同步。"))
 ]
 
-def abstractObjectZh (k : String) : Option (String × String × String) := lookupZh abstractObjectZhEntries k
-
+@[ogmr_zh_registry abstractStatusZh]
 def abstractStatusZhEntries : List (String × String) := [
   ("ok",               "操作成功。"),
   ("invalidArgument",  "缺少必填输入、空名称、越界或非有限标量、$B \\le 0$、负/非有限 $\\Delta\\tau$、跨上下文资产或哨兵 0 ID。"),
@@ -1112,8 +1138,7 @@ def abstractStatusZhEntries : List (String × String) := [
   ("outOfMemory",      "底层内存分配器无法满足内存分配请求。")
 ]
 
-def abstractStatusZh (k : String) : Option String := lookupZh abstractStatusZhEntries k
-
+@[ogmr_zh_registry abstractScopedZh]
 def abstractScopedZhEntries : List (String × (String × String × String × String)) := [
   ("openSetLocus", ("允许", "允许", "`INVALID_STATE`", "`INVALID_STATE`")),
   ("openClose",    ("允许（以 `BY_WORLD` 关闭）", "允许（跳过 step 直交 `REST`）", "`INVALID_STATE`", "`INVALID_STATE`")),
@@ -1123,8 +1148,7 @@ def abstractScopedZhEntries : List (String × (String × String × String × Str
   ("locusWrite",   ("不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "不适用（仅 `mergeLoci`）", "`INVALID_STATE`"))
 ]
 
-def abstractScopedZh (k : String) : Option (String × String × String × String) := lookupZh abstractScopedZhEntries k
-
+@[ogmr_zh_registry abstractFirewallZh]
 def abstractFirewallZhEntries : List (String × (String × String × String)) := [
   ("bwClamped",   ("`openChannel` 返回有效带宽 $B_{\\text{eff}}$", "`NaN` 或 $< 0$", "钳制为 $0$（自动 `IN` 立即以 `BY_WORLD` 关闭）")),
   ("supClamped",  ("`IN` `stepChannel` 返回供给量", "`NaN`、$\\pm\\infty$、$< 0$ 或 $> \\text{budget}$", "非有限或 $< 0 \\to 0$；$> \\text{budget} \\to \\text{budget}$")),
@@ -1133,8 +1157,20 @@ def abstractFirewallZhEntries : List (String × (String × String × String)) :=
   ("actLimit",    ("同步级联 / 波推进激活次数", "达到 `maxActivationsPerStep` 上限且仍有未完成波次工作", "剩余就绪令牌与 LIF 节点完好顺延至下一拍"))
 ]
 
-def abstractFirewallZh (k : String) : Option (String × String × String) := lookupZh abstractFirewallZhEntries k
+@[ogmr_zh_registry bindingProjectionRuleZh]
+def bindingProjectionRuleZhEntries : List (String × (String × String)) := [
+  ("faithfulCore",
+   ("忠实投影核心最小接口",
+    "保留零回调 `Run.Create`/`Release`、一等内存池归属 `Channel`、按 `Run` 非重入与全部 8 个抽象状态结果。")),
+  ("graphOrthogonality",
+   ("严守图正交性",
+    "禁止向适配器回调暴露 `Pattern` 实例 ID、节点 ID 或图拓扑结构。")),
+  ("proveBeforeExtending",
+   ("扩展先证后加",
+    "新增任何简化构建器、批处理语法糖或数据加载器时，先在 `formal/OGMR/Interface/` 证明其降阶满足 `extension_lowering_soundness`，再同步投影到绑定层。"))
+]
 
+@[ogmr_zh_registry worldPatternCardZh]
 def worldPatternCardZhEntries : List (String × (String × String × String)) := [
   ("sc1", ("转换菱形与限流传感", "全源最优 `fire → mana → ice`、持久 `StreamKey`、限流 $B < I$", "$B = +\\infty$ 与 $B = 10^6$ 完全一致；$1\\times 1, 2\\times 0.5, 4\\times 0.25$ 及 $\\Delta\\tau = 0$ 切步恒等。")),
   ("sc2", ("弹道载体、穿透与引爆", "有限带宽飞行信道（`FLOW` 光环、`MATCH` 穿透、`REST` 引爆/自环）", "裸弹道、多目标穿透、最大射程与部分阈值引爆全量 100 精确守恒。")),
@@ -1142,13 +1178,12 @@ def worldPatternCardZhEntries : List (String × (String × String × String)) :=
   ("sc4", ("蓄能激光与步内跨阈", "`.lif`（$\\Theta = 30, \\gamma = 0.1$）→ `IntBuf(B = 10)` → `OUT`（`FIXED` vs `EXACT_SUBSTEP`）", "自动推导 `topologyBandwidth = 10`；`IN` 关闭后继续排空；跨空管零开关抖动（`opens = 1`）。")),
   ("sc5", ("压缩反馈回声环", "分流路由器 `N_A`（$w = 1/2$ 至 `N_Pulse`，$w = 1/2, B = 20$ 至 LIF `N_B`（$\\Theta = 10, \\gamma = 0$）并回馈至 `N_A`）", "确定性回声序列 `[50, 5, ..., 5]`（`absorbed = 95`），Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）。")),
   ("sc6", ("可逆护盾、破碎与回滚", "持续维持费（`10/s`）+ `REST` 破碎反噬 vs `Cancel` 回滚", "自然耗尽 `DEPLETED`（`0` 反噬）、`Wake` 击碎（`30` 反噬）、`Cancel` 回滚（`status = cancelled`、`shieldActive = false`、`upkeep = 20`、`0` 反噬、`reason = cancelled`）。")),
-  ("sc7", ("双源符合门与防刷漏出", "双源（`spirit` + `lifespan`）→ 共享漏积分门（$\\Theta = 90, \\gamma = 0.5$）", "单源稳态 $I/\\gamma < \\Theta$ 永不误触发；错峰 $\\Delta t = 0.5$ 触发（`90`），$\\Delta t = 5$ 漏出归零。"))
+  ("sc7", ("双源符合门与防刷漏出", "双源（`spirit` + `lifespan`）→ 共享漏积分门（$\\Theta = 90, \\gamma = 0.5$）", "离散递推界阻止单源连发（`0`，呼应连续稳态 $I/\\gamma < \\Theta$ 直觉）；错峰 $\\Delta t = 0.5$ 触发（`90`），$\\Delta t = 5$ 漏出归零。"))
 ]
-
-def worldPatternCardZh (k : String) : Option (String × String × String) := lookupZh worldPatternCardZhEntries k
 
 /-! ## 6B. Chinese Translations for CompCert-Style Audited TCB Boundary Obligations -/
 
+@[ogmr_zh_registry tcbObligationZh]
 def tcbObligationZhEntries : List (String × String) := [
   ("Host memory allocator & thread-safe immutable handle sharing",
    "宿主内存分配器与不可变句柄的无锁跨线程共享"),
@@ -1193,7 +1228,15 @@ def tcbObligationZhEntries : List (String × String) := [
   ("Raw OgmrChannel arena memory validity until ogmrRunRelease and O(1) owning-Run pointer lookup",
    "裸 `OgmrChannel` 句柄在所属 `ogmrRunRelease` 前的内存池有效性及 $O(1)$ 所属 Run 指针查找"),
   ("Host runtime callback dispatch pushes/pops the owning Run on the per-Run active callback stack across every callback entry and exit",
-   "宿主运行时回调派发在每次适配器回调入口与出口精确压栈/出栈所属 Run 的活跃回调栈")
+   "宿主运行时回调派发在每次适配器回调入口与出口精确压栈/出栈所属 Run 的活跃回调栈"),
+  ("Concrete host-binding callback payloads omit Pattern instance IDs, node IDs, and internal graph topology",
+   "具体宿主绑定回调载荷不包含模式实例 ID、节点 ID 与内部图拓扑"),
+  ("Exact rational build-time validation, APSP, topology bandwidth solver, and single-rounding binary64 materialization",
+   "构建期精确有理数校验、规范 APSP、拓扑带宽求解与单次偶舍入 binary64 物化"),
+  ("Runtime binary64 ABI boundary: bounded termination, unconditional strict non-creation, causal-prefix and published-capacity safe dTau/budget projection, zero-allocation post-callback commit, <=20-callback overflow saturation, and <1 ULP callback payment quantization",
+   "运行期 binary64 ABI 边界：有界终止、无条件严格不造量、因果前缀与公开容量安全的 `dTau`/`budget` 投影、回调后零分配提交、至多 20 次回调溢出饱和及 `< 1 ULP` 回调支付量化"),
+  ("Fixed-width zero-heap runtime arithmetic, conservative remainder conservation, analytical exponential LIF decay vs rational Pade [0/3] reference, and out-of-domain conservative non-creation",
+   "定宽零堆运行期算术、保守余量守恒、原生解析指数 LIF 衰减与有理 Padé `[0/3]` 参考模型差异及域外保守不造量")
 ]
 
 def tcbGateLabelZh : OGMR.Spec.Attr.TcbGate → String
@@ -1205,208 +1248,7 @@ def zeroTcbForbiddenTokensZh : List String :=
    "宿主绑定", "原生绑定", "信任绑定", "绑定层", "回调栈", "嵌入实现", "宿主实现",
    "宿主运行时", "abi 义务"]
 
-def tcbObligationZh (k : String) : Option String := lookupZh tcbObligationZhEntries k
-
-/-! ## 7. Localized Chrome & Structural Headings for All 5 Documents (`SpecDocStrings`) -/
-
-structure SpecDocStrings where
-  -- Shared
-  tocHeading            : String
-  fmtDetailsExample     : String → String → String
-  fmtDetailsDef         : String → String → Nat → String
-  fmtDetailsUnit        : String → Nat → String
-  lblVerifiedProps      : String
-  lblMainTheorem        : String
-  lblFormalBacking      : String
-  lblProvenBy           : String
-  lblAuditedTcb         : String
-  colFormalBacking      : String
-  kindStructure         : String
-  kindInductive         : String
-  kindTheorem           : String
-  kindDef               : String
-  kindClass             : String
-  verifHeading          : String
-  verifColMetric        : String
-  verifColValue         : String
-  verifSpecUnits        : String
-  verifTierBreakdown    : String
-  verifTcbBreakdown     : String
-  verifUserThms         : String
-  verifAxioms           : String
-  verifAxiomsNone       : String
-  verifAbiCheck         : String
-  verifAbiCheckVal      : String
-  autoGenFooter         : String
-  fmtFooterWithAxioms   : String → String
-  colonSep              : String
-  fmtSpecUnitsSummary   : Nat → Nat → Nat → Nat → String
-  fmtTierBreakdown      : Nat → Nat → Nat → Nat → String
-  fmtTcbBreakdown       : Nat → Nat → String
-  fmtStructSubtitle     : String → Nat → Nat → Nat → String
-  -- CompCert-style TCB inventory chrome
-  tcbHeading            : String
-  tcbZeroTier01Note     : String
-  tcbColScope           : String
-  tcbColObligation      : String
-  tcbColGate            : String
-  fmtTcbGateTag         : String → String
-  fmtScopeOverflow      : String → Nat → String
-  -- 1. spec/README.md
-  readmeTitle           : String
-  readmeSubtitle        : String
-  readmeIntro           : String
-  readmeMapHeading      : String
-  readmeDiagram         : String
-  readmeTiersHeading    : String
-  colTier               : String
-  colDocument           : String
-  colAudience           : String
-  colFreezePolicy       : String
-  readmeVerHeading      : String
-  readmeVerIntro        : String
-  colVerTrack           : String
-  colVerFormat          : String
-  colVerRule            : String
-  colVerCoupling        : String
-  readmeVerMilestone    : String
-  readmeNonCoreHeading  : String
-  readmeNonCoreBody     : String
-  -- 2. spec/theory.md (Tier 0)
-  theoryTitle           : String
-  theorySubtitle        : String
-  theoryIntro           : String
-  theoryScopeNote       : String
-  theorySec1Heading     : String
-  theorySec1Intro       : String
-  theorySec2Heading     : String
-  theorySec2Intro       : String
-  theorySec3Heading     : String
-  theorySec3Intro       : String
-  theorySec4Heading     : String
-  theorySec4Intro       : String
-  theorySec5Heading     : String
-  theorySec5Intro       : String
-  -- 3. spec/runtime.md (Tier 1)
-  runtimeTitle          : String
-  runtimeSubtitle       : String
-  runtimeIntro          : String
-  runtimeSec1Heading    : String
-  runtimeSec1Intro      : String
-  runtimeDiagram        : String
-  runtimeCorrHeading    : String
-  colContPrim           : String
-  colRuntimeReal        : String
-  colExactDev           : String
-  runtimeSec2Heading    : String
-  runtimeSec2Intro      : String
-  runtimeSec3Heading    : String
-  runtimeSec3Intro      : String
-  runtimeRolesHeading   : String
-  colChannelRole        : String
-  colLifecycleSem       : String
-  colAdapterAuth        : String
-  runtimeSec4Heading    : String
-  runtimeSec4Intro      : String
-  runtimeSec5Heading    : String
-  runtimeSec5Intro      : String
-  runtimeScenariosNote  : String
-  runtimePatternsHead   : String
-  colPatternName        : String
-  colCoreMech           : String
-  colVerifiedOut        : String
-  colIllustratesThms    : String
-  -- 4. spec/interface.md (Tier 2)
-  ifaceTitle            : String
-  ifaceSubtitle         : String
-  ifaceIntro            : String
-  ifaceSec1Heading      : String
-  ifaceSec1Intro        : String
-  colProfileClass       : String
-  colProfileScope       : String
-  colProfileStatus      : String
-  ifaceSec2Heading      : String
-  ifaceSec2ObjectsHead  : String
-  colObjName            : String
-  colObjTier            : String
-  colObjOwner           : String
-  ifaceSec2FormalHead   : String
-  ifaceSec3Heading      : String
-  ifaceSec3Intro        : String
-  ifaceSec4Heading      : String
-  ifaceSec4Intro        : String
-  ifaceSec4StatusHead   : String
-  ifaceSec4MatrixHead   : String
-  ifaceSec4FirewallHead : String
-  ifaceSec4FormalHead   : String
-  ifaceSec5Heading      : String
-  ifaceSec5Body         : String
-  ifaceSec6TcbHeading   : String
-  -- 5. spec/c-api.md (Tier 3)
-  capiTitle             : String
-  capiSubtitle          : String
-  capiIntro             : String
-  capiVerifFunctions    : String
-  capiVerifHandles      : String
-  capiVerifEnums        : String
-  capiVerifStructs      : String
-  capiSec1Heading       : String
-  capiSec1HeaderBody    : String
-  capiSec1GeneralHead   : String
-  capiSec1AllocHead     : String
-  capiSec2Heading       : String
-  capiSec2HandlesHead   : String
-  capiSec2ValueIdsHead  : String
-  capiSec3Heading       : String
-  capiSec3Intro         : String
-  capiSec3MatrixHead    : String
-  capiSec3FirewallHead  : String
-  capiSec4Heading       : String
-  capiSec4Intro         : String
-  capiSec5Heading       : String
-  capiSec5Intro         : String
-  capiSec5SummaryHead   : String
-  capiSec5DetailHead    : String
-  capiSec6Heading       : String
-  capiSec6Intro         : String
-  capiSec7Heading       : String
-  capiSec7Intro         : String
-  capiSec8TcbHeading    : String
-  -- Table column headers & labels
-  colHandle             : String
-  colCategory           : String
-  colRole               : String
-  colType               : String
-  colUnderlying         : String
-  colAction             : String
-  colFunction           : String
-  colInCh               : String
-  colOutConcept         : String
-  colOutNone            : String
-  colOutOfScope         : String
-  colSource             : String
-  colInvalidInput       : String
-  colCoreAction         : String
-  colDiagEvent          : String
-  colDiagCode           : String
-  colEnumerator         : String
-  colValue              : String
-  colSemantics          : String
-  colStruct             : String
-  colSize64             : String
-  colAlign64            : String
-  colPadding            : String
-  colPurpose            : String
-  colOffset             : String
-  colField              : String
-  colCType              : String
-  colBytes              : String
-  colDescription        : String
-  lblPreconditions      : String
-  lblStatusMatrix       : String
-  colStatus             : String
-  colCondition          : String
-  lblNoStatusReturn     : String
+/-! ## 7. Localized Chinese Chrome (`zhStrings : SpecDocStrings`) -/
 
 def zhStrings : SpecDocStrings :=
   { tocHeading           := "目录"
@@ -1436,7 +1278,8 @@ def zhStrings : SpecDocStrings :=
   , verifAxioms          := "基础公理集合"
   , verifAxiomsNone      := "仅标准逻辑内核（无额外公理）"
   , verifAbiCheck        := "C11 二进制 ABI 校验"
-  , verifAbiCheckVal     := s!"`_Static_assert` 校验宏值、{allEnums.length} 个枚举的取值与宽度以及 64 位平台上 {allStructs.length} 个结构体的布局。严格编译器诊断下的类型化函数指针检查校验 {allFunctions.length} 个导出函数签名（`CheckFn_`）和 {allCallbackTypedefs.length} 个回调签名（`CheckCb_`）。"
+  , fmtVerifAbiCheckVal  := fun nEnums nStructs nFns nCbs =>
+      s!"`_Static_assert` 校验宏值、{nEnums} 个枚举的取值与宽度以及 64 位平台上 {nStructs} 个结构体的布局。严格编译器诊断下的类型化函数指针检查校验 {nFns} 个导出函数签名（`CheckFn_`）和 {nCbs} 个回调签名（`CheckCb_`）。"
   , autoGenFooter        := s!"本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v{formalVersionString}`）直接反射已编译的 Lean 4 四层内核环境自动生成。"
   , fmtFooterWithAxioms  := fun ax => s!"本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v{formalVersionString}`）直接反射已编译的 Lean 4 四层内核环境自动生成（基础公理集合：{ax}）。"
   , colonSep             := "："
@@ -1445,7 +1288,7 @@ def zhStrings : SpecDocStrings :=
   , fmtTcbBreakdown      := fun t2 t3 => s!"Tier 0–1: `0`（严格零 TCB） / Tier 2: `{t2}` 项宿主边界义务 / Tier 3: `{t3}` 项 ABI 与宿主边界义务"
   , fmtStructSubtitle    := fun doc sz al pad => s!"{doc} 64 位二进制布局：`sizeof = {sz}`、`alignof = {al}`、填充字节 = `{pad}`。"
   , tcbHeading           := "受审计可信计算基（CompCert 式 TCB 边界清单）"
-  , tcbZeroTier01Note    := "> **Tier 0 与 Tier 1 的显式 TCB 义务为零**。内核在所列前提下验证 `@[ogmr_prop]` 的形式命题，审计检查定理引用、来源层级及公理依赖。审计无法保证文字和表格涵盖全部运行时行为。"
+  , tcbZeroTier01Note    := "> **Tier 0 与 Tier 1 的显式 TCB 义务为零**。内核在所列前提下验证 `@[ogmr_prop]` 的形式命题，审计检查定理引用、来源层级及公理依赖。审计无法保证文字和表格涵盖全部运行时行为。仅语言无关宿主接口层（Tier 2）与具体绑定 ABI 层（Tier 3）引入下文明确列出的受审宿主/ABI 边界义务。"
   , tcbColScope          := "涉及对象 / API"
   , tcbColObligation     := "宿主 / ABI 边界义务"
   , tcbColGate           := "验证门禁"
@@ -1468,45 +1311,45 @@ def zhStrings : SpecDocStrings :=
   , colVerFormat         := "版本格式"
   , colVerRule           := "递增规则"
   , colVerCoupling       := "跨层联动"
-  , readmeVerMilestone   := "> **1.0 定型里程碑**：当前 `0.9` 为 1.0 前的形式化规范与 C11 ABI 稳定基线；待原生 C++23 引擎实现、真实可执行示例与 Gate 4 宿主一致性测试套件全部完备后统一升级至 `1.0`（规范 `1.0`、形式化套件 `1.0.0`、原生实现 `1.0.0`），届时 Tier 0 数学核心进入长期冻结态。"
+  , readmeVerMilestone   := s!"> **1.0 定型里程碑**：当前 `{versionString}` 为 1.0 前的形式化规范与 C11 ABI 稳定基线（原生 C++23 运行时与 Gate 4 宿主一致性测试套件均已落地）；待真实世界可执行示例与发布冻结验收全部完备后统一升级至 `1.0`（规范 `1.0`、形式化套件 `1.0.0`、原生实现 `1.0.0`），届时 Tier 0 数学核心进入长期冻结态。"
   , readmeNonCoreHeading := "非核心搁置模块说明"
-  , readmeNonCoreBody    := "- **JSON 数据交换（Schema / 测试向量 / `ogmr_json.h`）** 与 **词典/图只读自省查询接口** 均不属于形式化核心，待核心体系定型后将以同等优先级独立纳入 Lean 验证与自动生成流水线。\n- 现存草稿级 Draft 2020-12 Schema 与 63 组一致性向量位于 `spec/schemas/` 与 `spec/vectors/`，供回归验证使用。"
+  , readmeNonCoreBody    := "- **JSON 数据交换（Schema / 测试向量 / `ogmr_json.h`）** 与 **词典/图只读自省查询接口** 均不属于形式化核心，待核心体系定型后将以同等优先级独立纳入 Lean 验证与自动生成流水线。\n- 现存草稿级 Draft 2020-12 Schema 与 63 组向量位于 `spec/schemas/` 与 `spec/vectors/`，当前仅作结构级 Schema 校验（旧版 TypeScript 向量运行器留待 JSON 阶段统一对齐）。"
   -- 2. spec/theory.zh-CN.md
   , theoryTitle          := s!"OGMR 纯连续核心理论规范（v{versionString}）"
   , theorySubtitle       := "> Tier 0（1.0 后冻结 · 纯内核证明）——纯连续测度流代数、Skorokhod 反射、连续 LIF 与离散逼近桥接定理"
-  , theoryIntro          := "本文档定义 OGMR 内核的**纯连续数学本质**。全部核心性质均首先在连续时间 $t \\ge 0$ 与任意线性有序域上在各自前提下成立，涉及解的比较时假定相应解存在（零外部信任假设），随后在第 5 节严格建立离散步进模拟的精确性与收敛界桥接。\n\n如需了解图拓扑静态校验、Core IR 降阶与 `IN` / `OUT(concept)` / `OUT(NONE)` 信道协作语义，请参阅 [runtime.zh-CN.md](runtime.zh-CN.md)。"
-  , theoryScopeNote      := "> **最小数学原语边界（纯内核证明）**：在纯理论层，OGMR 仅包含两类不可再简化的数学对象——**内部保守传输管**（Skorokhod 容量反射 + 词典无套利转换）与**开放系统三出口边界算子**（边界注入与三出口守恒划分）。表面图结构、运行期工程分类（`IN`、`OUT(concept)`、`OUT(NONE)`、`StreamKey`、`Stage 0..3`）与作者层语法糖（`Pattern`、`Composition`、`Import`）均严格位于下游层级。"
+  , theoryIntro          := "本 Tier 0 文档汇集下文列出的连续时间形式化定义与 `@[ogmr_prop]` 定理（第 1–4 节）以及第 5 节的连续到离散桥接定理。\n\n如需了解图拓扑静态校验、Core IR 降阶与 `IN` / `OUT(concept)` / `OUT(NONE)` 信道协作语义，请参阅 [runtime.zh-CN.md](runtime.zh-CN.md)。"
+  , theoryScopeNote      := "> **文档范围**：本 Tier 0 文档按章节组织下文列出的连续测度词典、传输管、连续 LIF、三出口边界与离散桥接形式化条目。表面图结构、运行期信道分类（`IN`、`OUT(concept)`、`OUT(NONE)`、`StreamKey`、`Stage 0..3`）与作者层结构（`Pattern`、`Composition`、`Import`）均在下游层级规范中定义。"
   , theorySec1Heading    := "1. 封闭测度词典与李雅普诺夫估值理论"
-  , theorySec1Intro      := "封闭词典刻画运行时允许出现的所有标量测度、参数区间与有向耗散转换网络，通过全局无套利充要条件保证多跳转换的李雅普诺夫估值单调不增（输出与耗散之和 ≤ 输入），并确定唯一规范的全源最优路由。"
+  , theorySec1Intro      := "本节列出封闭词典、无套利李雅普诺夫估值与规范全源最优路由的形式化定义与定理。"
   , theorySec2Heading    := "2. 连续保守传输管与 Skorokhod 反射变分理论"
-  , theorySec2Intro      := "任意线性有序域上的 Skorokhod 唯一性与容量单调性以解存在为前提。对一般可接受流入，完备有序域（如 ℝ）保证存在性。有限阶跃或有限分段常定流入可直接构造解。下文给出常定流入闭式解。"
+  , theorySec2Intro      := "本节列出 Skorokhod 反射定义、唯一性、容量单调性与常定流入保守传输管闭式解的形式化定理。"
   , theorySec3Heading    := "3. 连续漏积分发放（LIF）动力学"
-  , theorySec3Intro      := "基于连续指数衰减半群 `ExpSemigroup`，连续 LIF 累积器在全部 $t \\ge 0$ 上满足精确守恒、乘法半群律、稳态防刷上限 $I / \\gamma$ 以及首次跨阈 $\\tau_0$ 瞬时切分守恒。"
+  , theorySec3Intro      := "本节列出公理化连续指数衰减半群 `ExpSemigroup` 及连续 LIF 守恒、半群律、稳态上限与首次跨阈切分的形式化定理。"
   , theorySec4Heading    := "4. 开放系统三出口边界算子与全局热力学定律"
-  , theorySec4Intro      := "开放系统与外部世界的一切测度交换均遵循统一三出口边界方程与密封缓冲律；与无套利估值联合后，在任意连续时刻推出全系统全局热力学第一+第二定律。"
+  , theorySec4Intro      := "本节列出三出口边界划分、密封缓冲连续律及全系统全局热力学定理。"
   , theorySec5Heading    := "5. 连续到离散的精确性与收敛桥接定理"
-  , theorySec5Intro      := "以下桥接定理严格界定离散步进模拟（步长 $\\Delta\\tau \\ge 0$）与连续核心理论之间的关系：涵盖先注水后切片精确性、变速率流入夹逼界、Padé `[0/3]` 正实轴单调阻尼（0 < R(x) ≤ 1，x → ∞ 时趋于零）、局部单步误差 O(x⁴) 与固定时段常系数情形下的全局三阶精度，以及碰撞关闭步的 $O(\\Delta\\tau)$ 收敛界。"
+  , theorySec5Intro      := "本节列出将离散步进模拟（步长 $\\Delta\\tau \\ge 0$）与连续核心理论相衔接的形式化桥接定理。"
   -- 3. spec/runtime.zh-CN.md
   , runtimeTitle         := s!"OGMR 运行时语义与世界协作指南（v{versionString}）"
   , runtimeSubtitle      := "> Tier 1（高度稳定 · 纯内核证明）——离散步进模型、信道角色分类、示例无关通用定理与参考场景"
   , runtimeIntro         := "本文档面向**世界设计者、适配器开发者与运行时使用者**，说明如何将 [theory.zh-CN.md](theory.zh-CN.md) 中的连续数学核心落地到离散帧步进引擎中，以及宿主世界如何通过概念适配器安全、正交地与内核协作。内核在各自前提下验证 `@[ogmr_prop]` 形式命题；文字说明规范，定理覆盖范围以实际命题为准。第 5 节提供七组说明性参考场景。\n\n如需了解跨语言抽象接口与扩展准入规则，请参阅 [interface.zh-CN.md](interface.zh-CN.md)；具体原生二进制 ABI 绑定请参阅 [c-api.zh-CN.md](c-api.zh-CN.md)。"
   , runtimeSec1Heading   := "1. 运行时心智模型与连续—离散对照"
-  , runtimeSec1Intro     := "真实仿真与游戏世界按离散时间步 $\\Delta\\tau$ 推进，且外部事件（命中、击碎、取消）发生在有限帧边界上。为便于使用者理解并清晰标明与连续理想的偏移，运行时将理论层的两个数学原语展开为清晰的信道角色与四阶段确定性流水线。"
-  , runtimeDiagram       := "```text\n        ┌── 宿主世界 W\n        │\n        │  Stage 1: IN 供给（0 <= amt <= B_eff * dTau）\n        ▼\n  ┌ ··▶ ├── Core IR（.router / .lif / .worldOut）\n  ·     │\n  ·     ├── Stage 2 末合并（每拍至多 1 次）· OUT(NONE)\n  ·     │     └──▶ 不可拒绝耗散汇（放热 / 火花 / 溢出 / 退款）\n  ·     │\n  ·     └── Stage 2: 因果秩波 · OUT(concept)\n  ·           └──▶ 世界动作 / 可逆调制（open / step / match / close）\n  ·                 │\n  └·················┘  1-bit Wake（下拍 Stage 0 以 dTau = 0 结算）\n```"
+  , runtimeSec1Intro     := "本节概述 Tier 0 连续数学原语向离散步进流水线与边界信道角色的对应关系。"
+  , runtimeDiagram       := "```text\n        ┌── 宿主世界 W\n        │\n        │  Stage 1: IN 供给（0 <= amt <= B_eff * dTau）\n        ▼\n  ┌ ··▶ ├── Core IR（.router / .lif / .worldOut）\n  ·     │\n  ·     ├── Stage 2 末（内核按拍合并）· OUT(NONE)\n  ·     │     └──▶ 不可拒绝耗散汇（放热 / 火花 / 溢出 / 退款）\n  ·     │\n  ·     └── Stage 2: 因果秩波 · OUT(concept)\n  ·           └──▶ 世界动作 / 可逆调制（open / step / match / close）\n  ·                 │\n  └·················┘  1-bit Wake（下拍 Stage 0 以 dTau = 0 结算）\n```"
   , runtimeCorrHeading   := "1.1 连续核心理论与离散运行时对照表"
   , colContPrim          := "Tier 0 连续理论原语"
   , colRuntimeReal       := "Tier 1 离散运行时实现"
   , colExactDev          := "精确一致性与离散偏移"
   , runtimeSec2Heading   := "2. 表面流图校验、Core IR 降阶与拓扑带宽"
-  , runtimeSec2Intro     := "编译期校验纯有向多重图 $G = (V, E)$ 的带宽、参数个数、绑定测度一致性与零延迟环压缩性，将其无损降阶为三变体 Core IR，并推导规范自动入口顺序（当各入口签名互异时满足图同构等变性）与传递式单位一致拓扑瓶颈带宽。"
+  , runtimeSec2Intro     := "本节列出表面流图定义、静态校验谓词、三变体 Core IR 降阶、规范自动入口排序与传递式拓扑带宽定理。"
   , runtimeSec3Heading   := "3. 操作信道角色与世界—适配器协作模型"
-  , runtimeSec3Intro     := "面向使用者时，所有边界交互清晰划分为三类角色：`IN` 供给信道、`OUT(concept)` 动作信道与 `OUT(NONE)` 不可拒绝耗散汇。适配器完全不感知图拓扑，仅凭信道局部元数据驱动世界状态演化。"
+  , runtimeSec3Intro     := "本节概述三类边界信道操作角色（`IN`、`OUT(concept)` 与终端 `OUT(NONE)`）并列出下方世界—适配器形式化定理。"
   , runtimeRolesHeading  := "3.1 三类边界信道操作角色总览"
   , colChannelRole       := "信道角色"
   , colLifecycleSem      := "生命周期与职责"
   , colAdapterAuth       := "适配器权限边界"
   , runtimeSec4Heading   := "4. 确定性四阶段步进流水线与账本生命周期"
-  , runtimeSec4Intro     := "每拍依次处理唤醒、流入、级联、信道传输与终止。跨拍令牌的剩余时长以新拍时长为上限，活动时长以剩余时长为上限。已达阈值的 LIF 节点在待处理令牌消耗激活额度之前发放脉冲。\n\n在 `EXACT_SUBSTEP` 下，连续令牌的活动区间为 `[tickDt - remDt, tickDt - remDt + spanDt]`，脉冲时长为零。剩余时长最大的可调度事件最早发生。事件包括未达阈值的脉冲、跨阈以及输入开始或结束的边界。同一时刻优先处理严格上游没有待处理令牌的节点，再优先处理直接事件。\n\n管道补充时保存原始加权位置。仅当排放量为正（`dq > 0`）且至少两项权重为正时，调用一次 `mergeLoci`。OUT 中继为 FLOW 保留各段排放区间。MATCH 和 REST 在信道未关闭或流信道无积压关闭时保留相同的区间。若有限带宽中继在拍初有连续流余额 `Q > 0`、带宽 `b > 0` 且本拍无新到达量，则排放区间为 `[0, min(tickDt, Q/b)]`。若流提前排空，三个出口均从拍初开始排放。有限带宽的中继在关闭时若需刷出剩余积压量或脉冲，则 MATCH 和 REST 以最后一段排放的终点为时间戳。连续 MATCH 和 REST 即使在关闭时溢出，终端 `dTau` 仍取各段活动排放时长之和，排除间隔。关闭时的剩余时间窗用于调度下游令牌。\n\n若 `openChannel` 在开启 OUT 时立即拒绝，适配器会在任何溢出之前收到 `closeChannel`，且概念信道不会步进。REST 保留按可用时间窗截取的来流区间。未分配的正连续余量按节点、流来源和度量开启或复用同一持久 `OUT(NONE)` 信道。拍末刷出时使用截取后的活动时长，多次补充取最大值。路由脉冲的时长为零，其正终端余量立即依次触发 `openCh`、`stepCh`（`dTau = avail0`）和 `closeCh(.depleted)`。\n\n零耗时拒绝会标记动作节点。若结算耗时和消耗量均为零且 MATCH 有正输出，则 FLOW、MATCH 和 REST 的每个正份额均保留已有访问记录，并将动作节点分别与三个位置配对后去重。这三个位置依次为 `openChannel` 替换前的传入位置、步进前的信道位置和步进后的最终位置。空信道重新补充时更新传入位置。返回已标记的节点或已访问的节点与位置组合时，令牌溢出至 `OUT(NONE)`。不同节点或新位置仍可继续推进。新鲜令牌与返回令牌分别累积，同时到达的流共用跨阈时刻。返回令牌的记录取并集。正的新鲜累积量允许重试，节点排空时清空记录。补充正的新鲜量也允许再次尝试。\n\n有效衰减时长为正时，若 `upstreamLiveFor` 成立，`decayVisit` 对有正累积量且未达阈值的漏出型 LIF 仅扣除模型给出的 `rawDelta`。若上游已枯竭、相对微尘阈值为正且余量低于该阈值，则清空全部累积量。"
+  , runtimeSec4Intro     := "本节给出离散运行时的账本结构、确定性四阶段步进流水线定义（`stepRunCore`）及其在任意调度下经内核验证的生命周期、因果波、终止、取消与防火墙定理。"
   , runtimeSec5Heading   := "5. 说明性世界建模参考场景（非规范示例）"
   , runtimeSec5Intro     := "以下七组端到端世界场景演示 OGMR 在典型游戏与仿真模式中的组合用法，所有场景本身也在 Lean 4 内核中机器验证通过。"
   , runtimeScenariosNote := "> **非规范说明性示例**：本节七组场景仅作为世界建模教学参考，不承担任何规范条文的唯一验证职责。第 5.1 节中的具体场景数值结果均由下方对应的 `Examples.lean` 示例定理直接证明，而最右列引用第 1–4 节中与之相关的通用 Tier 0–1 定理（由 `SpecGen` 校验其模块归属、层级上限与公理纯净度）。"
@@ -1531,43 +1374,44 @@ def zhStrings : SpecDocStrings :=
   , colObjOwner          := "生命周期与并发语义"
   , ifaceSec2FormalHead  := "2.2 形式化对象模型与多 Run 隔离契约"
   , ifaceSec3Heading     := "3. 作者层抽象与扩展 API 降阶完备性"
-  , ifaceSec3Intro       := "作者层抽象必须无损降阶，且不得泄露来源 ID。`compileExtension clex lowerExt ext` 返回 `some cg` 当且仅当存在图 `g`，使 `lowerExt ext = some g`、`validateGraph clex g = true` 且 `cg = lowerGraph clex g`。编译成功后保留核心图与执行不变式。降阶结果相同的扩展在相同调度下产生相同的运行轨迹。"
+  , ifaceSec3Intro       := "本节列出多源词典构建、可复用模式组合与未来语法糖扩展向 Core IR 无损降阶的内核验证契约。"
   , ifaceSec4Heading     := "4. 抽象状态码、回调防火墙与数值消毒契约"
-  , ifaceSec4Intro       := "任何语言绑定在向宿主适配器暴露回调入口时，均必须强制实施以下状态码判别、按 Run 非重入保护、作用域权限矩阵、不可拒绝 `OUT(NONE)` 防火墙以及非有限/越界数值消毒。"
+  , ifaceSec4Intro       := "本节列出下述受审表项与形式化定理所规定的抽象状态码、按 Run 非重入保护、作用域权限矩阵、不可拒绝 `OUT(NONE)` 防火墙以及数值消毒规则。"
   , ifaceSec4StatusHead  := "4.1 语言无关状态结果集"
   , ifaceSec4MatrixHead  := "4.2 回调栈帧作用域权限矩阵"
   , ifaceSec4FirewallHead := "4.3 数值消毒与诊断事件防火墙"
   , ifaceSec4FormalHead  := "4.4 形式化非重入与防火墙定理"
   , ifaceSec5Heading     := "5. 语言绑定投影准则"
-  , ifaceSec5Body        := "编写任意宿主语言绑定时均必须遵守以下投影准则：\n\n1. **忠实投影核心最小接口**：保留零回调 `Run.Create`/`Release`、一等内存池归属 `Channel`、按 `Run` 非重入与全部 8 个抽象状态结果；\n2. **严守图正交性**：禁止向适配器回调暴露 `Pattern` 实例 ID、节点 ID 或图拓扑结构；\n3. **扩展先证后加**：新增任何简化构建器、批处理语法糖或数据加载器时，先在 `formal/OGMR/Interface/` 证明其降阶满足 `extension_lowering_soundness`，再同步投影到绑定层；\n4. **参考绑定**：权威参考原生二进制 ABI 投影见 [c-api.zh-CN.md](c-api.zh-CN.md)。JSON 数据交换与只读词典/图查询接口暂缓，待核心锁定后作为独立扩展规范纳入 Lean 验证。"
+  , ifaceSec5Intro       := "以下列出经 Lean 声明并由定理背书的宿主语言绑定投影准则："
+  , ifaceSec5Outro       := "> **参考绑定与非核心扩展**：权威参考原生二进制 ABI 投影见 [c-api.zh-CN.md](c-api.zh-CN.md)。JSON 数据交换与只读词典/图查询接口暂缓，待核心锁定后作为独立扩展规范纳入 Lean 验证。"
   , ifaceSec6TcbHeading  := "6. 宿主接口层受审 TCB 边界清单"
   -- 5. spec/c-api.zh-CN.md
   , capiTitle            := s!"OGMR C11 表面 API 与二进制 ABI 规范（v{versionString}）"
   , capiSubtitle         := "> Tier 3（C11 绑定投影 · 显式 ABI/宿主 TCB）——`native/include/ogmr/ogmr.h` 权威接口契约与 64 位标准布局 ABI"
-  , capiIntro            := s!"本文档是 [interface.zh-CN.md](interface.zh-CN.md) 向 C11 头文件 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（规范基线 `v{versionString}`）的权威机械投影，完整规定 {opaqueHandles.length} 个不透明句柄、{valueIds.length} 个值标识符、C11 回调防火墙映射、{allEnums.length} 个 32 位定宽枚举、{allStructs.length} 个 64 位已证标准布局结构体及全部 {allFunctions.length} 个核心导出函数。\n\n协议数学本质见 [theory.zh-CN.md](theory.zh-CN.md)，运行时世界协作见 [runtime.zh-CN.md](runtime.zh-CN.md)，语言无关接口与形式化隔离定理见 [interface.zh-CN.md](interface.zh-CN.md)。"
+  , fmtCapiIntro         := fun nHandles nVIds nEnums nStructs nFns =>
+      s!"本文档是 [interface.zh-CN.md](interface.zh-CN.md) 向 C11 头文件 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（规范基线 `v{versionString}`）的权威机械投影，完整规定 {nHandles} 个不透明句柄、{nVIds} 个值标识符、C11 回调防火墙映射、{nEnums} 个 32 位定宽枚举、{nStructs} 个 64 位已证标准布局结构体及全部 {nFns} 个核心导出函数。\n\n协议数学本质见 [theory.zh-CN.md](theory.zh-CN.md)，运行时世界协作见 [runtime.zh-CN.md](runtime.zh-CN.md)，语言无关接口与形式化隔离定理见 [interface.zh-CN.md](interface.zh-CN.md)。"
   , capiVerifFunctions   := "导出 C11 函数数量"
   , capiVerifHandles     := "不透明句柄 / 值标识符"
   , capiVerifEnums       := "定宽 4 字节枚举（`*_FORCE32`）"
-  , capiVerifStructs     := "标准布局结构体（64 位 `sizeof`/`offsetof` 已证）"
+  , capiVerifStructs     := "标准布局结构体（64 位模型 `sizeof`/`alignof`/填充已证；字段 `offsetof` 经 C11 `_Static_assert` 校验）"
   , capiSec1Heading      := "1. 头文件约定、通用 ABI 契约与自定义分配器"
-  , capiSec1HeaderBody   := s!"- **版本宏**：`OGMR_VERSION_MAJOR = {versionMajor}` 与 `OGMR_VERSION_MINOR = {versionMinor}` 由 Gate 3A `_Static_assert` 严格锁定至规范基线 `v{versionString}`；`OGMR_VERSION_PATCH` 为独立的 12 位（`0..4095`）原生实现修订位（初值 `0`），随 bug 修复与性能优化独立递增而不影响 `formal/`；\n- **调用与可见性宏**：导出函数统一声明为 `OGMR_API <ret> OGMR_CALL <name>(...)`；\n- **基础标量与哨兵**：`OgmrBool` 为 4 字节 `uint32_t`（`OGMR_FALSE = 0`、`OGMR_TRUE = 1`）；`OGMR_STRLEN = SIZE_MAX` 用于指示 `OgmrStringView` 按以 `\\0` 结尾的 C 字符串自动测长。"
   , capiSec1GeneralHead  := "1.1 通用 ABI 契约"
   , capiSec1AllocHead    := "1.2 自定义内存分配器契约（`OgmrAllocator`）"
   , capiSec2Heading      := "2. 不透明句柄与值标识符映射"
-  , capiSec2HandlesHead  := s!"2.1 不透明指针句柄（{opaqueHandles.length} 个）"
-  , capiSec2ValueIdsHead := s!"2.2 值标识符类型（{valueIds.length} 个）"
+  , fmtCapiSec2HandlesHead  := fun n => s!"2.1 不透明指针句柄（{n} 个）"
+  , fmtCapiSec2ValueIdsHead := fun n => s!"2.2 值标识符类型（{n} 个）"
   , capiSec3Heading      := "3. C11 回调作用域矩阵与 IEEE-754 防火墙映射"
   , capiSec3Intro        := "下表机械投影自 [interface.zh-CN.md](interface.zh-CN.md) §4 的抽象回调权限与数值消毒契约，精确对应 C11 函数名与 `OgmrDiagnosticCode` 枚举值（形式化非重入与防火墙定理详见 [interface.zh-CN.md](interface.zh-CN.md) §4.4）。"
   , capiSec3MatrixHead   := "3.1 C11 回调栈帧作用域权限矩阵"
   , capiSec3FirewallHead := "3.2 C11 IEEE-754 数值消毒与诊断防火墙表"
-  , capiSec4Heading      := s!"4. 权威枚举定义（{allEnums.length} 个 `*_FORCE32` 4 字节枚举）"
-  , capiSec4Intro        := "所有枚举均包含 `0x7FFFFFFF` 哨兵成员以确保在主流 C11/C++ ABI 下固定占用 4 字节（`sizeof == 4`）。"
-  , capiSec5Heading      := s!"5. 标准布局结构体与已验证 64 位二进制 ABI（{allStructs.length} 个结构体）"
-  , capiSec5Intro        := s!"全部 {allStructs.length} 个公开结构体均采用零隐式依赖的 C11 标准布局；以下 `sizeof`、`alignof`、填充字节与逐字段 `offsetof` 均由 Lean 4 内核计算并通过 C11 `_Static_assert` 与 `ogmr.h` 逐一交叉锁定（LP64 / LLP64 64 位目标平台）。"
+  , fmtCapiSec4Heading   := fun n => s!"4. 权威枚举定义（{n} 个 `*_FORCE32` 4 字节枚举）"
+  , capiSec4Intro        := "所有枚举均包含 `0x7FFFFFFF` 哨兵成员，在标准 64 位 LP64/LLP64 C11/C++ 目标平台上强制 4 字节宽度（并由 `_Static_assert(sizeof(...) == 4)` 逐一静态校验）。"
+  , fmtCapiSec5Heading   := fun n => s!"5. 标准布局结构体与已验证 64 位二进制 ABI（{n} 个结构体）"
+  , fmtCapiSec5Intro     := fun n => s!"全部 {n} 个公开结构体均采用零隐式依赖的 C11 标准布局（要求自然平台对齐，禁止 `#pragma pack(1)`）；每个结构体的 `sizeof`、`alignof` 与填充字节数由 `OGMR.AbiSpec` 64 位布局模型内核证明，且 `sizeof`、`alignof` 与逐字段 `offsetof` 均通过 C11 `_Static_assert` 在 64 位 LP64/LLP64 目标平台上与 `ogmr.h` 交叉校验。"
   , capiSec5SummaryHead  := "5.1 64 位布局总览"
   , capiSec5DetailHead   := "5.2 逐结构体字段与偏移定义"
-  , capiSec6Heading      := s!"6. 完整核心导出函数参考（共 {allFunctions.length} 个函数）"
-  , capiSec6Intro        := s!"以下按功能分组列出 `ogmr.h` 全部 {allFunctions.length} 个核心导出 C11 函数的精确原型、前置条件、语义契约、`OgmrStatus` 返回矩阵与形式化/TCB 支撑（只读符号自省查询与 JSON 辅助头均属非核心搁置扩展）。"
+  , fmtCapiSec6Heading   := fun n => s!"6. 完整核心导出函数参考（共 {n} 个函数）"
+  , fmtCapiSec6Intro     := fun n => s!"以下按功能分组列出 `ogmr.h` 全部 {n} 个核心导出 C11 函数的精确原型、前置条件、语义契约、`OgmrStatus` 返回矩阵与形式化/TCB 支撑（只读符号自省查询与 JSON 辅助头均属非核心搁置扩展）。"
   , capiSec7Heading      := "7. 最小完整 C11 调用示例"
   , capiSec7Intro        := "以下片段演示从创建 `OgmrContext`、注册词典、构建二节点图、运行单脉冲步进循环到按序释放资源的完整最小流程。"
   , capiSec8TcbHeading   := "8. C11 绑定层受审 TCB 边界清单"

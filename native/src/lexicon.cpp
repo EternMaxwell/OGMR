@@ -1,4 +1,5 @@
 #include "lexicon.hpp"
+#include "compile_exact.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,94 +12,154 @@ using namespace ogmr::detail;
 
 struct ApspCandidate {
     bool exists = false;
-    ExactPosRat rateProd;
-    ExactPosRat retentionProd;
+    double rateProd = 1.0;
+    double retentionProd = 1.0;
+    CompileRat rateExact;
+    CompileRat retExact;
     uint32_t hops = 0;
     CoreVec<uint32_t> verts;
     CoreVec<CompiledConvEdge> edges;
 
     explicit ApspCandidate(AllocState a)
-        : rateProd(ExactPosRat::one(a)),
-          retentionProd(ExactPosRat::one(a)),
+        : rateExact(CompileRat::one(a)),
+          retExact(CompileRat::one(a)),
           verts(a),
           edges(a) {}
 };
 
-// Exact canonical 4-tuple lexicographic dominance (zero epsilon override, zero overflow/underflow):
-// (1) max rateProd, (2) max retentionProd (= min loss), (3) min hops, (4) lex-smallest vertex ID sequence.
+// Canonical 4-tuple lexicographic dominance (exact CompileRat arithmetic — zero tolerance):
+// (1) max rateProd, (2) max retentionProd (= min loss), (3) min hops, (4) lex-smallest vertex sequence.
 bool isBetterCandidate(const ApspCandidate& a, const ApspCandidate& b) {
     if (!a.exists) return false;
     if (!b.exists) return true;
-    const int rCmp = ExactPosRat::cmp(a.rateProd, b.rateProd);
-    if (rCmp != 0) {
-        return rCmp > 0;
-    }
-    const int retCmp = ExactPosRat::cmp(a.retentionProd, b.retentionProd);
-    if (retCmp != 0) {
-        return retCmp > 0;
-    }
-    if (a.hops != b.hops) {
-        return a.hops < b.hops;
-    }
-    const size_t n = (a.verts.size() < b.verts.size()) ? a.verts.size() : b.verts.size();
+    const int rCmp = CompileRat::cmpExact(a.rateExact, b.rateExact);
+    if (rCmp != 0) return rCmp > 0;
+    const int retCmp = CompileRat::cmpExact(a.retExact, b.retExact);
+    if (retCmp != 0) return retCmp > 0;
+    if (a.hops != b.hops) return a.hops < b.hops;
+    const size_t n = std::min(a.verts.size(), b.verts.size());
     for (size_t i = 0; i < n; ++i) {
-        if (a.verts[i] != b.verts[i]) {
-            return a.verts[i] < b.verts[i];
-        }
+        if (a.verts[i] != b.verts[i]) return a.verts[i] < b.verts[i];
     }
     return a.verts.size() < b.verts.size();
 }
 
-// Exact Theorem 2 global no-arbitrage validation via exact rational Bellman-Ford:
-// Every directed cycle satisfies prod(rate / (1 - loss)) <= 1 iff there exists positive invV(m) = 1/V(m)
-// satisfying invV(u) * (rate / (1 - loss)) <= invV(v) for every directed edge (u -> v).
-// Zero log/exp overflow, zero floating-point tolerance loopholes.
+// Theorem 2 global no-arbitrage check via per-SCC exact CompileRat Bellman-Ford (zero tolerance):
+// Every directed cycle satisfies prod(rate / (1 - loss)) <= 1 iff there exist exact positive potentials
+// invVal(m) such that invVal(u) * (rate / (1 - loss)) <= invVal(v) for every directed edge (u -> v).
 bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
-                         AllocState a, CoreVec<ExactPosRat>& invV) {
-    invV.clear();
-    invV.reserve(nM);
-    for (uint32_t m = 0; m < nM; ++m) {
-        invV.push_back(ExactPosRat::one(a));
-    }
+                         AllocState a, CoreVec<CompileRat>& invVal) {
+    invVal.clear();
+    invVal.reserve(nM);
+    for (uint32_t i = 0; i < nM; ++i) invVal.push_back(CompileRat::one(a));
     if (nM == 0 || edges.empty()) return true;
 
-    struct ExactEdgeGain {
+    struct EdgeGain {
         uint32_t u;
         uint32_t v;
-        ExactPosRat gain; // exact rate / (1 - loss)
+        CompileRat gain;
     };
-    CoreVec<ExactEdgeGain> gains{a};
+    CoreVec<EdgeGain> gains{a};
     gains.reserve(edges.size());
+    const CompileRat kOne = CompileRat::one(a);
     for (const auto& e : edges) {
-        ExactPosRat r = ExactPosRat::fromPositiveDouble(a, e.rate);
-        ExactPosRat ret = ExactPosRat::fromOneMinusLoss(a, e.loss);
-        ExactPosRat g = ExactPosRat::div(r, ret);
-        if (e.u == e.v && g.cmpOne() > 0) {
+        const CompileRat ret = CompileRat::oneMinusDouble(e.loss, a);
+        if (!ret.isFinitePos()) return false;
+        CompileRat g = CompileRat::fromDouble(e.rate, a) / ret;
+        if (!g.isFinitePos()) return false;
+        if (e.u == e.v && CompileRat::cmpExact(g, kOne) > 0) {
             return false;
         }
-        gains.push_back(ExactEdgeGain{e.u, e.v, std::move(g)});
+        gains.push_back(EdgeGain{e.u, e.v, std::move(g)});
     }
 
-    // Strict exact rational Bellman-Ford (nM - 1 rounds with early convergence):
-    // Zero binary64 rounding slack -> exact parity with Lean validateLexicon_sound.
-    for (uint32_t iter = 0; iter + 1 < nM; ++iter) {
+    // 1. Decompose into SCCs so isolated measures and unrelated components stay O(k * |E_scc|).
+    const size_t nM2 = checkedMulSize(static_cast<size_t>(nM), static_cast<size_t>(nM));
+    CoreVec<uint8_t> reach(nM2, 0u, a);
+    for (const auto& eg : gains) {
+        reach[static_cast<size_t>(eg.u) * nM + eg.v] = 1u;
+    }
+    for (uint32_t k = 0; k < nM; ++k) {
+        const size_t rowK = static_cast<size_t>(k) * nM;
+        for (uint32_t i = 0; i < nM; ++i) {
+            const size_t rowI = static_cast<size_t>(i) * nM;
+            if (!reach[rowI + k]) continue;
+            for (uint32_t j = 0; j < nM; ++j) {
+                reach[rowI + j] = static_cast<uint8_t>(reach[rowI + j] | reach[rowK + j]);
+            }
+        }
+    }
+
+    CoreVec<uint8_t> visited(nM, 0u, a);
+    CoreVec<uint32_t> sccVerts{a};
+    CoreVec<int32_t> inSccIdx(nM, -1, a);
+    CoreVec<EdgeGain> sccEdges{a};
+
+    for (uint32_t root = 0; root < nM; ++root) {
+        if (visited[root]) continue;
+        sccVerts.clear();
+        for (uint32_t x = 0; x < nM; ++x) {
+            const bool same = (x == root) ||
+                (reach[static_cast<size_t>(root) * nM + x] && reach[static_cast<size_t>(x) * nM + root]);
+            if (same) {
+                visited[x] = 1u;
+                inSccIdx[x] = static_cast<int32_t>(sccVerts.size());
+                sccVerts.push_back(x);
+            }
+        }
+        const uint32_t k = static_cast<uint32_t>(sccVerts.size());
+        if (k <= 1u) {
+            for (uint32_t x : sccVerts) inSccIdx[x] = -1;
+            continue;
+        }
+
+        sccEdges.clear();
+        for (const auto& eg : gains) {
+            const int32_t lu = inSccIdx[eg.u];
+            const int32_t lv = inSccIdx[eg.v];
+            if (lu >= 0 && lv >= 0) {
+                sccEdges.push_back(EdgeGain{static_cast<uint32_t>(lu), static_cast<uint32_t>(lv), eg.gain});
+            }
+        }
+
+        CoreVec<CompileRat> pot{a};
+        pot.reserve(k);
+        for (uint32_t i = 0; i < k; ++i) pot.push_back(CompileRat::one(a));
+
+        for (uint32_t iter = 0; iter + 1u < k; ++iter) {
+            bool updated = false;
+            for (const auto& eg : sccEdges) {
+                CompileRat cand = pot[eg.u] * eg.gain;
+                if (CompileRat::cmpExact(cand, pot[eg.v]) > 0) {
+                    pot[eg.v] = std::move(cand);
+                    updated = true;
+                }
+            }
+            if (!updated) break;
+        }
+
+        // Exact Bellman-Ford theorem: pass k strictly improves iff a directed cycle has product > 1.
+        for (const auto& eg : sccEdges) {
+            const CompileRat cand = pot[eg.u] * eg.gain;
+            if (CompileRat::cmpExact(cand, pot[eg.v]) > 0) {
+                return false;
+            }
+        }
+
+        for (uint32_t x : sccVerts) inSccIdx[x] = -1;
+    }
+
+    // 2. Compute exact globally consistent potentials across all measures (at most nM - 1 passes).
+    for (uint32_t iter = 0; iter + 1u < nM; ++iter) {
         bool updated = false;
         for (const auto& eg : gains) {
-            ExactPosRat cand = ExactPosRat::mul(invV[eg.u], eg.gain);
-            if (ExactPosRat::cmp(cand, invV[eg.v]) > 0) {
-                invV[eg.v] = std::move(cand);
+            CompileRat cand = invVal[eg.u] * eg.gain;
+            if (CompileRat::cmpExact(cand, invVal[eg.v]) > 0) {
+                invVal[eg.v] = std::move(cand);
                 updated = true;
             }
         }
-        if (!updated) return true;
-    }
-
-    // Final exact relaxation check: any strict increase implies a mathematical arbitrage cycle
-    for (const auto& eg : gains) {
-        ExactPosRat cand = ExactPosRat::mul(invV[eg.u], eg.gain);
-        if (ExactPosRat::cmp(cand, invV[eg.v]) > 0) {
-            return false;
-        }
+        if (!updated) break;
     }
     return true;
 }
@@ -108,6 +169,13 @@ bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
 /* ========================================================================= */
 /* OgmrLexiconImpl                                                           */
 /* ========================================================================= */
+
+OgmrLexiconImpl::~OgmrLexiconImpl() noexcept {
+    if (exactData) {
+        alloc.destroy(exactData);
+        exactData = nullptr;
+    }
+}
 
 std::optional<uint32_t> OgmrLexiconImpl::findMeasureIdx(OgmrMeasureId id) const noexcept {
     if (id == OGMR_MEASURE_ID_NONE) return std::nullopt;
@@ -158,7 +226,6 @@ OgmrStatus OgmrLexiconBuilderImpl::importFrom(const OgmrLexiconImpl& src) {
     if (src.context.get() != context.get()) {
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
-    // Check Measure and Concept namespace collisions BEFORE any mutation (atomic on error).
     for (const auto& sm : src.measures) {
         for (const auto& dm : measures) {
             if (dm.name == sm.name && dm.id != sm.id) {
@@ -174,7 +241,6 @@ OgmrStatus OgmrLexiconBuilderImpl::importFrom(const OgmrLexiconImpl& src) {
         }
     }
 
-    // Build staged copies so OOM never leaves builder partially mutated.
     CoreVec<MeasureDef> nextMeasures = measures;
     CoreVec<ConceptDef> nextConcepts = concepts;
     CoreVec<RawConvEdge> nextConvs = conversions;
@@ -182,29 +248,17 @@ OgmrStatus OgmrLexiconBuilderImpl::importFrom(const OgmrLexiconImpl& src) {
     for (const auto& sm : src.measures) {
         bool exists = false;
         for (const auto& dm : nextMeasures) {
-            if (dm.id == sm.id) {
-                exists = true;
-                break;
-            }
+            if (dm.id == sm.id) { exists = true; break; }
         }
-        if (!exists) {
-            nextMeasures.push_back(sm);
-        }
+        if (!exists) nextMeasures.push_back(sm);
     }
-
     for (const auto& sc : src.concepts) {
         bool exists = false;
         for (const auto& dc : nextConcepts) {
-            if (dc.id == sc.id) {
-                exists = true;
-                break;
-            }
+            if (dc.id == sc.id) { exists = true; break; }
         }
-        if (!exists) {
-            nextConcepts.push_back(sc);
-        }
+        if (!exists) nextConcepts.push_back(sc);
     }
-
     for (const auto& se : src.rawConversions) {
         bool dup = false;
         for (const auto& de : nextConvs) {
@@ -214,12 +268,9 @@ OgmrStatus OgmrLexiconBuilderImpl::importFrom(const OgmrLexiconImpl& src) {
                 break;
             }
         }
-        if (!dup) {
-            nextConvs.push_back(se);
-        }
+        if (!dup) nextConvs.push_back(se);
     }
 
-    // Commit atomically via noexcept swap.
     measures.swap(nextMeasures);
     concepts.swap(nextConcepts);
     conversions.swap(nextConvs);
@@ -232,7 +283,6 @@ OgmrStatus OgmrLexiconBuilderImpl::addMeasure(std::string_view name, OgmrMeasure
     }
     MeasureDef m(alloc);
     m.name.assign(name.data(), name.size());
-    // Reserve vector space BEFORE consuming Context ID so OOM does not mutate builder.
     measures.reserve(measures.size() + 1);
     OgmrMeasureId id = OGMR_MEASURE_ID_NONE;
     if (!OgmrContextImpl::tryAllocateSymbolId(context->nextMeasureId, id)) {
@@ -246,7 +296,6 @@ OgmrStatus OgmrLexiconBuilderImpl::addMeasure(std::string_view name, OgmrMeasure
 
 OgmrStatus OgmrLexiconBuilderImpl::addConversion(OgmrMeasureId fromId, OgmrMeasureId toId,
                                                  double rate, double loss) {
-    // Sentinel 0 and scalar domain checks strictly precede existence lookups.
     if (fromId == OGMR_MEASURE_ID_NONE || toId == OGMR_MEASURE_ID_NONE ||
         !isValidConvEdgeParams(rate, loss)) {
         return OGMR_STATUS_INVALID_ARGUMENT;
@@ -301,17 +350,14 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
     const AllocState lexAlloc = alloc;
     IntrusivePtr<OgmrLexiconImpl> lex(lexAlloc.create<OgmrLexiconImpl>(lexAlloc, ctxHold));
 
-    // Copy & sort measures strictly ascending by Context-unique OgmrMeasureId
     lex->measures = measures;
     std::sort(lex->measures.begin(), lex->measures.end(),
         [](const MeasureDef& a, const MeasureDef& b) { return a.id < b.id; });
 
-    // Copy & sort concepts strictly ascending by Context-unique OgmrConceptId
     lex->concepts = concepts;
     std::sort(lex->concepts.begin(), lex->concepts.end(),
         [](const ConceptDef& a, const ConceptDef& b) { return a.id < b.id; });
 
-    // Preserve raw conversions sorted deterministically for order-invariant re-import
     lex->rawConversions = conversions;
     std::sort(lex->rawConversions.begin(), lex->rawConversions.end(),
         [](const RawConvEdge& a, const RawConvEdge& b) {
@@ -323,7 +369,6 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
 
     const uint32_t nM = static_cast<uint32_t>(lex->measures.size());
 
-    // Map conversions to dense indices 0..nM-1
     CoreVec<CompiledConvEdge> denseEdges{alloc};
     denseEdges.reserve(lex->rawConversions.size());
     for (const auto& re : lex->rawConversions) {
@@ -335,49 +380,44 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
         denseEdges.push_back(CompiledConvEdge{*uOpt, *vOpt, re.rate, re.loss});
     }
 
-    // Global Theorem 2 no-arbitrage check + exact Bellman-Ford Lyapunov inverse valuation
-    if (!validateNoArbitrage(nM, denseEdges, alloc, lex->invVal)) {
+    lex->exactData = lexAlloc.create<LexiconExactData>(lexAlloc);
+    if (!validateNoArbitrage(nM, denseEdges, lexAlloc, lex->exactData->invVal)) {
         return OGMR_STATUS_VALIDATION_FAILED;
     }
 
-    // Collapse parallel edges (u -> v) canonically (exact max rate, then exact min loss)
-    struct BestDirectEdge {
+    struct DirectEdgeInfo {
         CompiledConvEdge edge;
-        ExactPosRat exactRate;
-        ExactPosRat exactRet;
+        CompileRat rateExact;
+        CompileRat retExact;
     };
-    CoreVec<BestDirectEdge> bestDirect{alloc};
+    CoreVec<DirectEdgeInfo> bestDirect{alloc};
     if (nM > 0) {
         const size_t nM2 = checkedMulSize(static_cast<size_t>(nM), static_cast<size_t>(nM));
         CoreVec<std::optional<CompiledConvEdge>> directMat(nM2, std::nullopt, alloc);
         for (const auto& e : denseEdges) {
-            if (e.u == e.v) continue; // self-route is always 0-hop identity under no-arbitrage
+            if (e.u == e.v) continue;
             auto& slot = directMat[static_cast<size_t>(e.u) * nM + e.v];
-            if (!slot) {
+            if (!slot || e.rate > slot->rate || (e.rate == slot->rate && e.loss < slot->loss)) {
                 slot = e;
-            } else {
-                // Exact comparison: higher rate strictly wins; exact equal rate breaks by lower loss (= higher 1 - loss)
-                if (e.rate > slot->rate || (e.rate == slot->rate && e.loss < slot->loss)) {
-                    slot = e;
-                }
             }
         }
         for (const auto& slot : directMat) {
             if (slot) {
-                bestDirect.push_back(BestDirectEdge{
+                bestDirect.push_back(DirectEdgeInfo{
                     *slot,
-                    ExactPosRat::fromPositiveDouble(alloc, slot->rate),
-                    ExactPosRat::fromOneMinusLoss(alloc, slot->loss)
+                    CompileRat::fromDouble(slot->rate, alloc),
+                    CompileRat::oneMinusDouble(slot->loss, alloc)
                 });
             }
         }
     }
 
-    // Compute canonical 4-tuple lexicographic APSP for every source s in 0..nM-1
     const size_t nMRoutes = checkedMulSize(static_cast<size_t>(nM), static_cast<size_t>(nM));
     lex->routes.reserve(nMRoutes);
+    lex->exactData->routeRates.reserve(nMRoutes);
     for (size_t i = 0; i < nMRoutes; ++i) {
         lex->routes.emplace_back(alloc);
+        lex->exactData->routeRates.push_back(CompileRat::zero(lexAlloc));
     }
 
     for (uint32_t s = 0; s < nM; ++s) {
@@ -386,23 +426,23 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
         for (uint32_t v = 0; v < nM; ++v) cur.emplace_back(alloc);
 
         cur[s].exists = true;
-        cur[s].rateProd = ExactPosRat::one(alloc);
-        cur[s].retentionProd = ExactPosRat::one(alloc);
+        cur[s].rateProd = 1.0;
+        cur[s].retentionProd = 1.0;
+        cur[s].rateExact = CompileRat::one(alloc);
+        cur[s].retExact  = CompileRat::one(alloc);
         cur[s].hops = 0;
         cur[s].verts.push_back(s);
 
-        // Synchronous DP over hop counts 1..(nM-1) -> 100% edge-order permutation invariant
         for (uint32_t step = 1; step < nM; ++step) {
             CoreVec<ApspCandidate> next = cur;
             bool changed = false;
-            for (const auto& be : bestDirect) {
-                const auto& e = be.edge;
-                if (!cur[e.u].exists) continue;
-                if (e.v == s) continue; // (s, s) is strictly 0-hop identity
+            for (const auto& de : bestDirect) {
+                const auto& e = de.edge;
+                if (!cur[e.u].exists || e.v == s) continue;
                 ApspCandidate cand(alloc);
                 cand.exists = true;
-                cand.rateProd = ExactPosRat::mul(cur[e.u].rateProd, be.exactRate);
-                cand.retentionProd = ExactPosRat::mul(cur[e.u].retentionProd, be.exactRet);
+                cand.rateExact = cur[e.u].rateExact * de.rateExact;
+                cand.retExact  = cur[e.u].retExact * de.retExact;
                 cand.hops = cur[e.u].hops + 1;
                 cand.verts = cur[e.u].verts;
                 cand.verts.push_back(e.v);
@@ -418,21 +458,17 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
         }
 
         for (uint32_t t = 0; t < nM; ++t) {
-            auto& dst = lex->routes[static_cast<size_t>(s) * nM + t];
+            const size_t flat = static_cast<size_t>(s) * nM + t;
+            auto& dst = lex->routes[flat];
             dst.exists = cur[t].exists;
-            dst.exactRateProd = std::move(cur[t].rateProd);
-            dst.exactRetentionProd = std::move(cur[t].retentionProd);
-            dst.rateProdLtOne = dst.exists && (dst.exactRateProd.cmpOne() < 0);
-            dst.rateProd = dst.exactRateProd.toDouble();
-            dst.retentionProd = dst.exactRetentionProd.toDouble();
-            dst.hops = cur[t].hops;
-            dst.edges = std::move(cur[t].edges);
-            // Cache the exact Rule 4 comparison here so edgeExitDist never
-            // allocates. The exact retention is below one iff any hop loses.
-            if (dst.exists && s != t) {
-                dst.contractive = dst.exactRetentionProd.cmpOne() < 0 ||
-                    ExactPosRat::cmp(ExactPosRat::mul(dst.exactRateProd, lex->invVal[s]),
-                                     lex->invVal[t]) < 0;
+            if (cur[t].exists) {
+                dst.rateScaled = cur[t].rateExact.toScaledPos();
+                dst.retentionScaled = cur[t].retExact.toScaledPos();
+                dst.rateProd = dst.rateScaled.toDoubleSaturated();
+                dst.retentionProd = dst.retentionScaled.toDoubleSaturated();
+                dst.hops = cur[t].hops;
+                dst.edges = std::move(cur[t].edges);
+                lex->exactData->routeRates[flat] = std::move(cur[t].rateExact);
             }
         }
     }

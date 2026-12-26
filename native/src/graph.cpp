@@ -1,4 +1,5 @@
 #include "graph.hpp"
+#include "compile_exact.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,8 @@
 namespace {
 
 using namespace ogmr::detail;
+
+constexpr double kInf = std::numeric_limits<double>::infinity();
 
 int exitKindCode(OgmrExitKind ex) noexcept {
     switch (ex) {
@@ -25,10 +28,7 @@ void warshallReach(uint32_t n, CoreVec<uint8_t>& reach) noexcept {
         const size_t rowK = static_cast<size_t>(k) * n;
         bool anyK = false;
         for (uint32_t j = 0; j < n; ++j) {
-            if (reach[rowK + j]) {
-                anyK = true;
-                break;
-            }
+            if (reach[rowK + j]) { anyK = true; break; }
         }
         if (!anyK) continue;
         for (uint32_t i = 0; i < n; ++i) {
@@ -41,9 +41,16 @@ void warshallReach(uint32_t n, CoreVec<uint8_t>& reach) noexcept {
     }
 }
 
-// Exact Perron-Frobenius Rule 4 check over all B = +INFINITY, w > 0 edges
+// Cold-path exact CompileRat helpers (zero tolerance; ABI saturation only at final materialization).
+inline const CompileRat* getExactRouteRate(const OgmrLexiconImpl& lex, uint32_t fromIdx, uint32_t toIdx) noexcept {
+    if (!lex.getRoute(fromIdx, toIdx) || !lex.exactData) return nullptr;
+    const uint32_t nM = static_cast<uint32_t>(lex.measures.size());
+    return &lex.exactData->routeRates[static_cast<size_t>(fromIdx) * nM + toIdx];
+}
+
+// Perron-Frobenius Rule 4 check over all B = +INFINITY, w > 0 edges
 // from pure internal nodes (.router / .lif) and FLOW exits of world-action nodes.
-// The normalized gain of u -> v is rate * invVal[u] / invVal[v].
+// Normalized edge gain is w * rate(u -> v) * invVal[u] / invVal[v] in exact CompileRat.
 bool validateRule4ZeroLatencyCycles(const OgmrLexiconImpl& lex,
                                     const CoreVec<SurfaceNode>& nodes,
                                     const CoreVec<uint32_t>& nodeMeasureIdx,
@@ -52,8 +59,7 @@ bool validateRule4ZeroLatencyCycles(const OgmrLexiconImpl& lex,
     const uint32_t nV = static_cast<uint32_t>(nodes.size());
     CoreVec<const SurfaceEdge*> zeroEdges(alloc);
     for (const auto& e : edges) {
-        if (!(std::isinf(e.bandwidth) && e.bandwidth > 0.0)) continue;
-        if (!(e.weight > 0.0)) continue;
+        if (!isInfPositive(e.bandwidth) || !(e.weight > 0.0)) continue;
         const bool isAction = (nodes[e.fromNode].conceptId != OGMR_CONCEPT_ID_NONE);
         if (isAction && e.exitKind != OGMR_EXIT_KIND_FLOW) continue;
         zeroEdges.push_back(&e);
@@ -67,9 +73,10 @@ bool validateRule4ZeroLatencyCycles(const OgmrLexiconImpl& lex,
     }
     warshallReach(nV, reach);
 
+    const CompileRat kOne = CompileRat::one(alloc);
     CoreVec<uint8_t> visited(nV, 0u, alloc);
     for (uint32_t u = 0; u < nV; ++u) {
-        const auto inComponent = [&](uint32_t x) {
+        const auto inComponent = [&](uint32_t x) noexcept {
             return reach[static_cast<size_t>(u) * nV + x] && reach[static_cast<size_t>(x) * nV + u];
         };
         if (visited[u] || !inComponent(u)) continue;
@@ -77,35 +84,22 @@ bool validateRule4ZeroLatencyCycles(const OgmrLexiconImpl& lex,
         for (uint32_t x = 0; x < nV; ++x) {
             if (!inComponent(x)) continue;
             visited[x] = 1u;
-            const auto mu = nodeMeasureIdx[x];
-            ExactScalar local(alloc);
-            std::optional<ExactPosRat> converted;
+            const uint32_t mu = nodeMeasureIdx[x];
+            CompileRat rowSum = CompileRat::zero(alloc);
             for (const auto* e : zeroEdges) {
                 if (e->fromNode != x || !inComponent(e->toNode)) continue;
-                const auto mv = nodeMeasureIdx[e->toNode];
-                // Identity conversion has valuation ratio one. Accumulate
-                // these dyadic weights directly, even for many parallel edges.
+                const uint32_t mv = nodeMeasureIdx[e->toNode];
+                const CompileRat wR = CompileRat::fromDouble(e->weight, alloc);
                 if (mu == mv) {
-                    local.add(e->weight);
-                    continue;
-                }
-                const auto* rt = lex.getRoute(mu, mv);
-                if (!rt) return false;
-                const auto ratio = ExactPosRat::div(lex.invVal[mu], lex.invVal[mv]);
-                auto gain = ExactPosRat::mul(ExactPosRat::fromPositiveDouble(alloc, e->weight),
-                                             ExactPosRat::mul(rt->exactRateProd, ratio));
-                gain.reduce();
-                if (!converted) converted = std::move(gain);
-                else {
-                    // Equal denominators are shared by add(). Reduce cross
-                    // products before another edge can multiply them again.
-                    const bool cross = converted->den != gain.den;
-                    *converted = ExactPosRat::add(*converted, gain);
-                    if (cross) converted->reduce();
+                    rowSum = rowSum + wR;
+                } else {
+                    const CompileRat* rateR = getExactRouteRate(lex, mu, mv);
+                    if (!rateR || !lex.exactData) return false;
+                    const CompileRat term = (wR * (*rateR) * lex.exactData->invVal[mu]) / lex.exactData->invVal[mv];
+                    rowSum = rowSum + term;
                 }
             }
-            const int cmp = converted ? ExactPosRat::add(*converted, local.toExactPosRat(alloc)).cmpOne()
-                                      : local.cmp(1.0);
+            const int cmp = CompileRat::cmpExact(rowSum, kOne);
             if (cmp > 0) return false;
             if (cmp < 0) anyLtOne = true;
         }
@@ -144,9 +138,7 @@ bool validateFlowGraph(const OgmrLexiconImpl& lex,
             if (cdef.boundMeasure != OGMR_MEASURE_ID_NONE && nd.measureId != cdef.boundMeasure) {
                 return false;
             }
-            if (nd.params.size() != cdef.paramRanges.size()) {
-                return false;
-            }
+            if (nd.params.size() != cdef.paramRanges.size()) return false;
             for (double p : nd.params) {
                 if (!std::isfinite(p)) return false;
             }
@@ -155,11 +147,10 @@ bool validateFlowGraph(const OgmrLexiconImpl& lex,
         }
     }
 
-    // Track per-node outgoing weight sums EXACTLY (zero epsilon free-energy loophole):
-    // [0]=NONE, [1]=FLOW, [2]=MATCH, [3]=REST
-    CoreVec<std::array<ExactScalar, 4>> outSum(nV, std::array<ExactScalar, 4>{},
-                                               alloc);
-
+    CoreVec<CompileRat> outSum{alloc};
+    const size_t nSumSlots = checkedMulSize(static_cast<size_t>(nV), 4u);
+    outSum.reserve(nSumSlots);
+    for (size_t i = 0; i < nSumSlots; ++i) outSum.push_back(CompileRat::zero(alloc));
     for (const auto& e : edges) {
         if (e.fromNode >= nV || e.toNode >= nV) return false;
         if (!isValidInternalBandwidth(e.bandwidth)) return false;
@@ -169,24 +160,23 @@ bool validateFlowGraph(const OgmrLexiconImpl& lex,
 
         if (outInDeg[e.toNode] == UINT32_MAX) return false;
         ++outInDeg[e.toNode];
-        outSum[e.fromNode][static_cast<size_t>(exitKindCode(e.exitKind))].add(e.weight);
+        const size_t slot = static_cast<size_t>(e.fromNode) * 4u + static_cast<size_t>(exitKindCode(e.exitKind));
+        outSum[slot] = outSum[slot] + CompileRat::fromDouble(e.weight, alloc);
     }
 
+    const CompileRat kOne = CompileRat::one(alloc);
     bool hasAutoIn = false;
     for (uint32_t v = 0; v < nV; ++v) {
+        const size_t base = static_cast<size_t>(v) * 4u;
         if (nodes[v].conceptId != OGMR_CONCEPT_ID_NONE) {
-            if (outSum[v][1].cmp(1.0) > 0 ||
-                outSum[v][2].cmp(1.0) > 0 ||
-                outSum[v][3].cmp(1.0) > 0) {
+            if (CompileRat::cmpExact(outSum[base + 1u], kOne) > 0 ||
+                CompileRat::cmpExact(outSum[base + 2u], kOne) > 0 ||
+                CompileRat::cmpExact(outSum[base + 3u], kOne) > 0) {
                 return false;
             }
         } else {
-            if (outSum[v][0].cmp(1.0) > 0) {
-                return false;
-            }
-            if (outInDeg[v] == 0u) {
-                hasAutoIn = true;
-            }
+            if (CompileRat::cmpExact(outSum[base + 0u], kOne) > 0) return false;
+            if (outInDeg[v] == 0u) hasAutoIn = true;
         }
     }
     if (requireAutoIn && !hasAutoIn) return false;
@@ -203,7 +193,6 @@ CoreVec<uint32_t> computeCanonicalAutoInNodes(const OgmrLexiconImpl& lex,
                                               AllocState alloc) {
     const uint32_t nV = static_cast<uint32_t>(nodes.size());
 
-    // Round zero uses encodeNodeLocal in measure, concept, threshold, leak, parameter order.
     CoreVec<CoreVec<double>> localEnc{alloc};
     localEnc.reserve(nV);
     for (uint32_t v = 0; v < nV; ++v) {
@@ -233,27 +222,17 @@ CoreVec<uint32_t> computeCanonicalAutoInNodes(const OgmrLexiconImpl& lex,
     std::sort(order.begin(), order.end(), localLess);
     uint32_t curRank = 0;
     for (uint32_t i = 0; i < nV; ++i) {
-        if (i > 0 && localLess(order[i - 1], order[i])) {
-            ++curRank;
-        }
+        if (i > 0 && localLess(order[i - 1], order[i])) ++curRank;
         rank[order[i]] = curRank;
     }
 
-    // Pre-index positive-weight outgoing edges per node
     CoreVec<CoreVec<uint32_t>> posOut{alloc};
     posOut.reserve(nV);
-    for (uint32_t v = 0; v < nV; ++v) {
-        posOut.emplace_back(alloc);
-    }
+    for (uint32_t v = 0; v < nV; ++v) posOut.emplace_back(alloc);
     for (uint32_t ei = 0; ei < static_cast<uint32_t>(edges.size()); ++ei) {
-        if (edges[ei].weight > 0.0) {
-            posOut[edges[ei].fromNode].push_back(ei);
-        }
+        if (edges[ei].weight > 0.0) posOut[edges[ei].fromNode].push_back(ei);
     }
 
-    // Graph.lean encodes infinity as [0] and finite bandwidth as [1, b].
-    // The tag determines the code length, so comparing tuples agrees with
-    // comparing the flattened codes. Only the destination rank changes.
     const auto edgeCode = [&](uint32_t ei) noexcept {
         const auto& e = edges[ei];
         return std::tuple{exitKindCode(e.exitKind), e.weight, std::isfinite(e.bandwidth),
@@ -265,21 +244,15 @@ CoreVec<uint32_t> computeCanonicalAutoInNodes(const OgmrLexiconImpl& lex,
                                             posOut[b].begin(), posOut[b].end(), edgeLess);
     };
 
-    // Each Weisfeiler-Leman key starts with its old color. Only vertices
-    // tied in that color can change relative order in the next round.
     CoreVec<uint32_t> nextRank(nV, 0u, alloc);
     for (uint32_t round = 0; round < nV; ++round) {
         uint32_t r = 0;
         for (uint32_t begin = 0; begin < nV;) {
             uint32_t end = begin + 1;
             while (end < nV && rank[order[end]] == rank[order[begin]]) ++end;
-            // An empty suffix sorts first. This keeps the per-round cost
-            // linear in V plus sorting work on at most E nonempty keys.
             auto first = order.begin() + begin;
             auto last = order.begin() + end;
-            auto nonempty = std::partition(first, last, [&](uint32_t v) {
-                return posOut[v].empty();
-            });
+            auto nonempty = std::partition(first, last, [&](uint32_t v) { return posOut[v].empty(); });
             if (last - nonempty > 1) {
                 for (auto it = nonempty; it != last; ++it) {
                     auto& out = posOut[*it];
@@ -294,7 +267,6 @@ CoreVec<uint32_t> computeCanonicalAutoInNodes(const OgmrLexiconImpl& lex,
             begin = end;
         }
         rank.swap(nextRank);
-        // No split means the dense ranks are identical for all remaining rounds.
         if (r == curRank) break;
         curRank = r;
     }
@@ -305,101 +277,93 @@ CoreVec<uint32_t> computeCanonicalAutoInNodes(const OgmrLexiconImpl& lex,
             autoIn.push_back(v);
         }
     }
-    // In-place sort with explicit (rank[a], a) key preserves exact tie order with zero global heap allocation.
-    std::sort(autoIn.begin(), autoIn.end(),
-        [&](uint32_t a, uint32_t b) noexcept {
-            if (rank[a] != rank[b]) return rank[a] < rank[b];
-            return a < b;
-        });
+    std::sort(autoIn.begin(), autoIn.end(), [&](uint32_t a, uint32_t b) noexcept {
+        if (rank[a] != rank[b]) return rank[a] < rank[b];
+        return a < b;
+    });
     return autoIn;
 }
 
-bool exactBwEq(const ExactBw& a, const ExactBw& b) {
-    if (a.isInf != b.isInf) return false;
-    if (a.isInf) return true;
-    return ExactPosRat::cmp(a.val, b.val) == 0;
-}
-
-ExactBw sumIncomingSupplyCap(const OgmrLexiconImpl& lex,
-                             const CoreVec<CoreEdge>& edges,
-                             const CoreVec<uint32_t>& incoming,
-                             const CoreVec<uint32_t>& slotMeasure,
-                             const CoreVec<ExactBw>& cur,
-                             uint32_t dstSlot,
-                             AllocState alloc,
-                             bool* anyActiveOut = nullptr) {
-    const ExactBw kInfBw = ExactBw::infinity(alloc);
+CompileRat sumIncomingSupplyCap(const OgmrLexiconImpl& lex,
+                                const CoreVec<CoreEdge>& edges,
+                                const CoreVec<CompileRat>& exactWeights,
+                                const CoreVec<uint32_t>& incoming,
+                                const CoreVec<uint32_t>& slotMeasure,
+                                const CoreVec<CompileRat>& cur,
+                                uint32_t dstSlot,
+                                AllocState alloc,
+                                bool* anyActiveOut = nullptr) {
     bool anyActive = false;
-    ExactBw acc = ExactBw::zero(alloc);
+    CompileRat acc = CompileRat::zero(alloc);
     for (uint32_t ei : incoming) {
         const auto& ce = edges[ei];
-        if (!ce.weight.isPositive()) continue;
+        const CompileRat& wR = exactWeights[ei];
+        if (wR.isZero()) continue;
         anyActive = true;
-        const ExactBw bwEdge = ExactBw::fromDouble(alloc, ce.bandwidth);
-        const ExactBw srcShare = ExactBw::min(
-            bwEdge, ExactBw::mul(ExactBw::fromExactPosRat(ce.weight.toExactPosRat(alloc)), cur[ce.fromNode]));
-        const CompiledConvRoute* rt = lex.getRoute(slotMeasure[ce.fromNode], slotMeasure[dstSlot]);
-        const ExactBw converted = rt
-            ? ExactBw::mul(ExactBw::fromExactPosRat(rt->exactRateProd), srcShare)
-            : kInfBw;
-        acc = ExactBw::add(acc, converted);
-        if (!acc.isInf) acc.val.reduce();
+        const CompileRat bR = CompileRat::fromDouble(ce.bandwidth, alloc);
+        const CompileRat srcShare = CompileRat::minVal(bR, wR * cur[ce.fromNode]);
+        const CompileRat* rateR = getExactRouteRate(lex, slotMeasure[ce.fromNode], slotMeasure[dstSlot]);
+        const CompileRat converted = rateR ? ((*rateR) * srcShare) : CompileRat::inf(alloc);
+        acc = acc + converted;
     }
     if (anyActiveOut) *anyActiveOut = anyActive;
     return acc;
 }
 
-// Exact fixed-point `coreDrainCapExact` matching Lean Graph.lean:
-// Run nCV Bellman-Ford rounds, then check round nCV + 1 for amplifying finite-cap router cycles.
-CoreVec<ExactBw> computeDrainCapExact(const OgmrLexiconImpl& lex,
-                                      const OgmrGraphImpl& cg,
-                                      const CoreVec<uint32_t>& slotMeasure,
-                                      const CoreVec<uint8_t>& isRouterSlot,
-                                      const CoreVec<uint8_t>& isWorldOutSlot,
-                                      AllocState alloc) {
+CoreVec<CompileRat> computeDrainCap(const OgmrLexiconImpl& lex,
+                                    const OgmrGraphImpl& cg,
+                                    const CoreVec<CompileRat>& exactWeights,
+                                    const CoreVec<uint32_t>& slotMeasure,
+                                    const CoreVec<uint8_t>& isRouterSlot,
+                                    const CoreVec<uint8_t>& isWorldOutSlot,
+                                    AllocState alloc) {
     const uint32_t nCV = cg.nCV;
-    auto evalDrainStep = [&](const CoreVec<ExactBw>& cur, CoreVec<ExactBw>& out) -> bool {
+    auto evalDrainStep = [&](const CoreVec<CompileRat>& cur, CoreVec<CompileRat>& out) -> bool {
         bool changed = false;
         for (uint32_t u = 0; u < nCV; ++u) {
-            ExactBw acc = ExactBw::infinity(alloc);
+            CompileRat acc = CompileRat::inf(alloc);
             for (uint32_t ei : cg.outEdgeIndices[u]) {
                 const auto& ce = cg.edges[ei];
-                if (!ce.weight.isPositive()) continue;
+                const CompileRat& wR = exactWeights[ei];
+                if (wR.isZero()) continue;
                 if (isWorldOutSlot[u] && ce.exitKind != OGMR_EXIT_KIND_FLOW) continue;
-                ExactBw downCap = ExactBw::infinity(alloc);
+                CompileRat downCap = CompileRat::inf(alloc);
                 if (isRouterSlot[ce.toNode]) {
-                    const CompiledConvRoute* rt = lex.getRoute(slotMeasure[u], slotMeasure[ce.toNode]);
-                    if (rt) {
-                        downCap = ExactBw::divPos(cur[ce.toNode], ExactBw::fromExactPosRat(rt->exactRateProd));
+                    if (const CompileRat* rateR = getExactRouteRate(lex, slotMeasure[u], slotMeasure[ce.toNode])) {
+                        downCap = cur[ce.toNode] / (*rateR);
                     }
                 }
-                const ExactBw bwEdge = ExactBw::fromDouble(alloc, ce.bandwidth);
-                const ExactBw effEdge = ExactBw::min(bwEdge, downCap);
-                ExactBw edgeCap = ExactBw::divPos(effEdge, ExactBw::fromExactPosRat(ce.weight.toExactPosRat(alloc)));
-                if (!edgeCap.isInf) edgeCap.val.reduce();
-                acc = ExactBw::min(acc, edgeCap);
+                const CompileRat effEdge = CompileRat::minVal(CompileRat::fromDouble(ce.bandwidth, alloc), downCap);
+                const CompileRat edgeCap = effEdge / wR;
+                acc = CompileRat::minVal(acc, edgeCap);
             }
-            if (!changed && !exactBwEq(acc, cur[u])) changed = true;
+            if (!changed && CompileRat::cmpExact(acc, cur[u]) != 0) changed = true;
             out[u] = std::move(acc);
         }
         return changed;
     };
 
-    const ExactBw kInfBw = ExactBw::infinity(alloc);
-    CoreVec<ExactBw> drainCur(nCV, kInfBw, alloc);
-    CoreVec<ExactBw> drainNext(nCV, kInfBw, alloc);
+    CoreVec<CompileRat> drainCur{alloc};
+    CoreVec<CompileRat> drainNext{alloc};
+    drainCur.reserve(nCV);
+    drainNext.reserve(nCV);
+    for (uint32_t u = 0; u < nCV; ++u) {
+        drainCur.push_back(CompileRat::inf(alloc));
+        drainNext.push_back(CompileRat::inf(alloc));
+    }
     bool drainConverged = false;
     for (uint32_t step = 0; step < nCV; ++step) {
-        if (!evalDrainStep(drainCur, drainNext)) {
+        const bool chg = evalDrainStep(drainCur, drainNext);
+        drainCur.swap(drainNext);
+        if (!chg) {
             drainConverged = true;
             break;
         }
-        drainCur.swap(drainNext);
     }
     if (!drainConverged && evalDrainStep(drainCur, drainNext)) {
         CoreVec<uint8_t> amp(nCV, 0u, alloc);
         for (uint32_t u = 0; u < nCV; ++u) {
-            if (!exactBwEq(drainNext[u], drainCur[u])) amp[u] = 1u;
+            if (CompileRat::cmpExact(drainNext[u], drainCur[u]) != 0) amp[u] = 1u;
         }
         for (uint32_t step = 0; step < nCV; ++step) {
             bool ampChanged = false;
@@ -407,7 +371,7 @@ CoreVec<ExactBw> computeDrainCapExact(const OgmrLexiconImpl& lex,
                 if (amp[u]) continue;
                 for (uint32_t ei : cg.outEdgeIndices[u]) {
                     const auto& ce = cg.edges[ei];
-                    if (!ce.weight.isPositive()) continue;
+                    if (exactWeights[ei].isZero()) continue;
                     if (isWorldOutSlot[u] && ce.exitKind != OGMR_EXIT_KIND_FLOW) continue;
                     if (isRouterSlot[ce.toNode] && amp[ce.toNode] &&
                         lex.getRoute(slotMeasure[u], slotMeasure[ce.toNode]) != nullptr) {
@@ -420,31 +384,68 @@ CoreVec<ExactBw> computeDrainCapExact(const OgmrLexiconImpl& lex,
             if (!ampChanged) break;
         }
         for (uint32_t u = 0; u < nCV; ++u) {
-            if (amp[u]) drainCur[u] = ExactBw::zero(alloc);
+            if (amp[u]) drainCur[u] = CompileRat::zero(alloc);
         }
     }
     return drainCur;
 }
 
-// Exact fixed-point `coreSupplyCapExact` matching Lean Graph.lean:
-// Fast-path convergence check on `activeRouters` first, falling into sparse exact rational
-// Howard Policy Iteration with SCC-topological M-matrix Gaussian elimination on cyclic router graphs.
-CoreVec<ExactBw> computeSupplyCapExact(const OgmrLexiconImpl& lex,
-                                       const OgmrGraphImpl& cg,
-                                       const CoreVec<CoreVec<uint32_t>>& inEdgeIndices,
-                                       const CoreVec<uint32_t>& slotMeasure,
-                                       const CoreVec<uint8_t>& isRouterSlot,
-                                       const CoreVec<uint8_t>& isEntrySlot,
-                                       AllocState alloc) {
+// Exact positive-form M-matrix elimination for (I - A) x = b (A >= 0, b >= 0) in CompileRat:
+// 100% node-order-invariant, zero rounding error, zero pivot cutoff, sparse zero-skip.
+bool trySolveExactMMatrix(size_t k, CoreVec<CompileRat>& matA, CoreVec<CompileRat>& rhs, AllocState alloc) {
+    const CompileRat kOne = CompileRat::one(alloc);
+    CoreVec<CompileRat> pivs{alloc};
+    pivs.reserve(k);
+    for (size_t i = 0; i < k; ++i) pivs.push_back(CompileRat::zero(alloc));
+    for (size_t i = 0; i < k; ++i) {
+        auto pivOpt = kOne.sub(matA[i * k + i]);
+        if (!pivOpt || !pivOpt->isFinitePos()) return false;
+        const CompileRat piv = std::move(*pivOpt);
+        pivs[i] = piv;
+        for (size_t r = i + 1; r < k; ++r) {
+            if (matA[r * k + i].isZero()) continue;
+            const CompileRat factor = matA[r * k + i] / piv;
+            matA[r * k + i] = CompileRat::zero(alloc);
+            for (size_t c = i + 1; c < k; ++c) {
+                if (!matA[i * k + c].isZero()) {
+                    matA[r * k + c] = matA[r * k + c] + (factor * matA[i * k + c]);
+                }
+            }
+            if (!rhs[i].isZero()) {
+                rhs[r] = rhs[r] + (factor * rhs[i]);
+            }
+        }
+    }
+    for (size_t i = k; i-- > 0;) {
+        CompileRat acc = rhs[i];
+        for (size_t c = i + 1; c < k; ++c) {
+            if (!matA[i * k + c].isZero() && !rhs[c].isZero()) {
+                acc = acc + (matA[i * k + c] * rhs[c]);
+            }
+        }
+        CompileRat x = acc / pivs[i];
+        if (x.isInf) return false;
+        rhs[i] = std::move(x);
+    }
+    return true;
+}
+
+CoreVec<CompileRat> computeSupplyCap(const OgmrLexiconImpl& lex,
+                                     const OgmrGraphImpl& cg,
+                                     const CoreVec<CompileRat>& exactWeights,
+                                     const CoreVec<CoreVec<uint32_t>>& inEdgeIndices,
+                                     const CoreVec<uint32_t>& slotMeasure,
+                                     const CoreVec<uint8_t>& isRouterSlot,
+                                     const CoreVec<uint8_t>& isEntrySlot,
+                                     AllocState alloc) {
     const uint32_t nCV = cg.nCV;
-    const ExactBw kInfBw = ExactBw::infinity(alloc);
     CoreVec<uint32_t> activeRouters{alloc};
     CoreVec<int32_t> routerToActiveIdx(nCV, -1, alloc);
     for (uint32_t u = 0; u < nCV; ++u) {
         if (!isRouterSlot[u] || isEntrySlot[u]) continue;
         bool hasActiveIn = false;
         for (uint32_t ei : inEdgeIndices[u]) {
-            if (cg.edges[ei].weight.isPositive()) { hasActiveIn = true; break; }
+            if (!exactWeights[ei].isZero()) { hasActiveIn = true; break; }
         }
         if (hasActiveIn) {
             routerToActiveIdx[u] = static_cast<int32_t>(activeRouters.size());
@@ -452,28 +453,30 @@ CoreVec<ExactBw> computeSupplyCapExact(const OgmrLexiconImpl& lex,
         }
     }
 
-    CoreVec<ExactBw> supCur(nCV, kInfBw, alloc);
+    CoreVec<CompileRat> supCur{alloc};
+    supCur.reserve(nCV);
+    for (uint32_t u = 0; u < nCV; ++u) supCur.push_back(CompileRat::inf(alloc));
     if (activeRouters.empty()) return supCur;
 
-    auto evalSupplyStep = [&](const CoreVec<ExactBw>& cur, CoreVec<ExactBw>& out) -> bool {
+    auto evalSupplyStep = [&](const CoreVec<CompileRat>& cur, CoreVec<CompileRat>& out) -> bool {
         bool changed = false;
         for (uint32_t u : activeRouters) {
-            ExactBw acc = sumIncomingSupplyCap(lex, cg.edges, inEdgeIndices[u], slotMeasure, cur, u, alloc);
-            if (!changed && !exactBwEq(acc, cur[u])) changed = true;
+            CompileRat acc = sumIncomingSupplyCap(
+                lex, cg.edges, exactWeights, inEdgeIndices[u], slotMeasure, cur, u, alloc);
+            if (!changed && CompileRat::cmpExact(acc, cur[u]) != 0) changed = true;
             out[u] = std::move(acc);
         }
         return changed;
     };
 
     const size_t m = activeRouters.size();
-    // An infinite initial estimate may be a spurious fixed point on a
-    // contractive cycle. Only the induced active-router DAG may use it.
-    const bool activeRoutersAcyclic = [&] {
+    const bool acyclic = [&] {
         CoreVec<uint8_t> reach(checkedMulSize(m, m), 0u, alloc);
-        for (const auto& ce : cg.edges) {
+        for (uint32_t ei = 0; ei < static_cast<uint32_t>(cg.edges.size()); ++ei) {
+            const auto& ce = cg.edges[ei];
             const int32_t i = routerToActiveIdx[ce.fromNode];
             const int32_t j = routerToActiveIdx[ce.toNode];
-            if (ce.weight.isPositive() && i >= 0 && j >= 0) {
+            if (!exactWeights[ei].isZero() && i >= 0 && j >= 0) {
                 reach[static_cast<size_t>(i) * m + static_cast<size_t>(j)] = 1u;
             }
         }
@@ -484,32 +487,32 @@ CoreVec<ExactBw> computeSupplyCapExact(const OgmrLexiconImpl& lex,
         return true;
     }();
 
-    CoreVec<ExactBw> supNext(nCV, kInfBw, alloc);
-    bool supConverged = false;
-    if (activeRoutersAcyclic) {
+    CoreVec<CompileRat> supNext{alloc};
+    supNext.reserve(nCV);
+    for (uint32_t u = 0; u < nCV; ++u) supNext.push_back(CompileRat::inf(alloc));
+    if (acyclic) {
         for (size_t step = 0; step <= m; ++step) {
-            if (!evalSupplyStep(supCur, supNext)) {
-                supConverged = true;
-                break;
-            }
+            const bool chg = evalSupplyStep(supCur, supNext);
             supCur.swap(supNext);
+            if (!chg) return supCur;
         }
+        return supCur;
     }
-    if (supConverged) return supCur;
 
-    supCur.assign(nCV, kInfBw);
-    const size_t maxPolicySteps = checkedAddSize(cg.edges.size(), 1u);
-
+    // Howard Policy Iteration with SCC-topological exact CompileRat M-matrix solve.
     struct PolicyRow {
         bool infInit = false;
-        ExactPosRat bVal;
-        CoreVec<std::pair<size_t, ExactPosRat>> aRow;
-
-        explicit PolicyRow(AllocState a)
-            : infInit(false), bVal(ExactPosRat::zero(a)), aRow(a) {}
+        CompileRat bVal;
+        CoreVec<std::pair<size_t, CompileRat>> aRow;
+        explicit PolicyRow(AllocState a) : bVal(CompileRat::zero(a)), aRow(a) {}
     };
 
-    auto runPolicyStep = [&](const CoreVec<ExactBw>& prevS, CoreVec<ExactBw>& outS) -> bool {
+    const size_t maxPolicySteps = checkedAddSize(checkedMulSize(cg.edges.size(), 2u), 16u);
+    CoreVec<CompileRat> supVerify{alloc};
+    supVerify.reserve(nCV);
+    for (uint32_t u = 0; u < nCV; ++u) supVerify.push_back(CompileRat::inf(alloc));
+
+    for (size_t step = 0; step < maxPolicySteps; ++step) {
         CoreVec<PolicyRow> rows{alloc};
         rows.reserve(m);
         for (size_t i = 0; i < m; ++i) {
@@ -517,82 +520,64 @@ CoreVec<ExactBw> computeSupplyCapExact(const OgmrLexiconImpl& lex,
             PolicyRow pr(alloc);
             for (uint32_t ei : inEdgeIndices[u]) {
                 const auto& ce = cg.edges[ei];
-                if (!ce.weight.isPositive()) continue;
-                const CompiledConvRoute* rt = lex.getRoute(slotMeasure[ce.fromNode], slotMeasure[u]);
-                if (!rt) {
-                    pr.infInit = true;
-                    break;
-                }
-                ExactPosRat aE = ExactPosRat::mul(rt->exactRateProd, ce.weight.toExactPosRat(alloc));
-                aE.reduce();
-                const ExactBw cE = ExactBw::mul(ExactBw::fromExactPosRat(rt->exactRateProd),
-                                                ExactBw::fromDouble(alloc, ce.bandwidth));
+                const CompileRat& wR = exactWeights[ei];
+                if (wR.isZero()) continue;
+                const CompileRat* rateR = getExactRouteRate(lex, slotMeasure[ce.fromNode], slotMeasure[u]);
+                if (!rateR) { pr.infInit = true; break; }
+                const CompileRat aE = (*rateR) * wR;
+                const CompileRat cE = (*rateR) * CompileRat::fromDouble(ce.bandwidth, alloc);
                 bool useCap = false;
                 if (!cE.isInf) {
-                    if (prevS[ce.fromNode].isInf) {
-                        useCap = true;
-                    } else {
-                        const ExactPosRat rhs = ExactPosRat::mul(aE, prevS[ce.fromNode].val);
-                        useCap = (ExactPosRat::cmp(cE.val, rhs) <= 0);
-                    }
+                    const CompileRat flowCap = aE * supCur[ce.fromNode];
+                    useCap = supCur[ce.fromNode].isInf || (CompileRat::cmpExact(cE, flowCap) <= 0);
                 }
                 if (useCap) {
-                    pr.bVal = ExactPosRat::add(pr.bVal, cE.val);
-                    pr.bVal.reduce();
+                    pr.bVal = pr.bVal + cE;
+                    if (pr.bVal.isInf) { pr.infInit = true; break; }
                 } else {
                     const int32_t j = routerToActiveIdx[ce.fromNode];
                     if (j < 0) pr.infInit = true;
-                    else pr.aRow.emplace_back(static_cast<size_t>(j), std::move(aE));
+                    else pr.aRow.emplace_back(static_cast<size_t>(j), aE);
                 }
             }
             rows.push_back(std::move(pr));
         }
 
-        // Propagate `.infinite` over the m active routers
         CoreVec<uint8_t> inf0(m, 0u, alloc);
         for (size_t i = 0; i < m; ++i) inf0[i] = rows[i].infInit ? 1u : 0u;
-        for (size_t step = 0; step < m; ++step) {
+        for (size_t iter = 0; iter < m; ++iter) {
             bool chg = false;
             for (size_t i = 0; i < m; ++i) {
                 if (inf0[i]) continue;
                 for (const auto& [j, coef] : rows[i].aRow) {
-                    if (!coef.isZero() && inf0[j]) {
-                        inf0[i] = 1u;
-                        chg = true;
-                        break;
-                    }
+                    if (!coef.isZero() && inf0[j]) { inf0[i] = 1u; chg = true; break; }
                 }
             }
             if (!chg) break;
         }
 
         const size_t m2 = checkedMulSize(m, m);
-        CoreVec<ExactPosRat> matA(m2, ExactPosRat::zero(alloc), alloc);
+        CoreVec<CompileRat> matA{alloc};
+        matA.reserve(m2);
+        for (size_t i = 0; i < m2; ++i) matA.push_back(CompileRat::zero(alloc));
         for (size_t i = 0; i < m; ++i) {
             for (const auto& [j, coef] : rows[i].aRow) {
-                matA[i * m + j] = ExactPosRat::add(matA[i * m + j], coef);
-                matA[i * m + j].reduce();
+                matA[i * m + j] = matA[i * m + j] + coef;
             }
         }
         CoreVec<uint8_t> reach(m2, 0u, alloc);
         for (size_t p = 0; p < m; ++p) {
             if (inf0[p]) continue;
             for (size_t i = 0; i < m; ++i) {
-                if (!inf0[i] && !matA[i * m + p].isZero()) {
-                    reach[p * m + i] = 1u;
-                }
+                if (!inf0[i] && !matA[i * m + p].isZero()) reach[p * m + i] = 1u;
             }
         }
         warshallReach(static_cast<uint32_t>(m), reach);
 
-        auto sameScc = [&](size_t i, size_t j) noexcept -> bool {
-            return (i == j) || (reach[i * m + j] != 0u && reach[j * m + i] != 0u);
-        };
-
         struct SccGroup {
             size_t rank = 0;
             CoreVec<size_t> members;
-            explicit SccGroup(AllocState a) : rank(0), members(a) {}
+            explicit SccGroup(AllocState a) : members(a) {}
         };
         CoreVec<SccGroup> sccs{alloc};
         for (size_t i = 0; i < m; ++i) {
@@ -600,7 +585,7 @@ CoreVec<ExactBw> computeSupplyCapExact(const OgmrLexiconImpl& lex,
             SccGroup g(alloc);
             bool isRep = true;
             for (size_t j = 0; j < m; ++j) {
-                if (sameScc(i, j)) {
+                if (i == j || (reach[i * m + j] && reach[j * m + i])) {
                     if (j < i) { isRep = false; break; }
                     g.members.push_back(j);
                 }
@@ -608,22 +593,20 @@ CoreVec<ExactBw> computeSupplyCapExact(const OgmrLexiconImpl& lex,
             if (!isRep) continue;
             size_t strictAnc = 0;
             for (size_t p = 0; p < m; ++p) {
-                if (reach[p * m + i] != 0u && reach[i * m + p] == 0u) ++strictAnc;
+                if (reach[p * m + i] && !reach[i * m + p]) ++strictAnc;
             }
             g.rank = strictAnc;
             sccs.push_back(std::move(g));
         }
-        std::sort(sccs.begin(), sccs.end(),
-            [](const SccGroup& a, const SccGroup& b) noexcept {
-                if (a.rank != b.rank) return a.rank < b.rank;
-                const size_t repA = a.members.empty() ? 0u : a.members[0];
-                const size_t repB = b.members.empty() ? 0u : b.members[0];
-                return repA < repB;
-            });
+        std::sort(sccs.begin(), sccs.end(), [](const SccGroup& a, const SccGroup& b) noexcept {
+            if (a.rank != b.rank) return a.rank < b.rank;
+            return (a.members.empty() ? 0u : a.members[0]) < (b.members.empty() ? 0u : b.members[0]);
+        });
 
-        CoreVec<uint8_t> stInf(m, 0u, alloc);
-        CoreVec<ExactPosRat> stVal(m, ExactPosRat::zero(alloc), alloc);
-        for (size_t i = 0; i < m; ++i) stInf[i] = inf0[i];
+        CoreVec<uint8_t> stInf = inf0;
+        CoreVec<CompileRat> stVal{alloc};
+        stVal.reserve(m);
+        for (size_t i = 0; i < m; ++i) stVal.push_back(CompileRat::zero(alloc));
 
         for (const auto& scc : sccs) {
             const size_t kLen = scc.members.size();
@@ -633,93 +616,67 @@ CoreVec<ExactBw> computeSupplyCapExact(const OgmrLexiconImpl& lex,
             bool anyInfUp = false;
             for (size_t idx : scc.members) {
                 for (const auto& [p, coef] : rows[idx].aRow) {
-                    if (!inScc[p] && !coef.isZero() && stInf[p]) {
-                        anyInfUp = true;
-                        break;
-                    }
+                    if (!inScc[p] && !coef.isZero() && stInf[p]) { anyInfUp = true; break; }
                 }
                 if (anyInfUp) break;
             }
             if (anyInfUp) {
-                for (size_t idx : scc.members) { stInf[idx] = 1u; stVal[idx] = ExactPosRat::zero(alloc); }
+                for (size_t idx : scc.members) { stInf[idx] = 1u; stVal[idx] = CompileRat::zero(alloc); }
                 continue;
             }
 
-            CoreVec<ExactPosRat> rhsVec{alloc};
-            rhsVec.reserve(kLen);
-            for (size_t idx : scc.members) {
-                ExactPosRat rhs = rows[idx].bVal;
-                for (const auto& [p, coef] : rows[idx].aRow) {
-                    if (!inScc[p] && !coef.isZero() && !stVal[p].isZero()) {
-                        rhs = ExactPosRat::add(rhs, ExactPosRat::mul(coef, stVal[p]));
-                        rhs.reduce();
-                    }
-                }
-                rhsVec.push_back(std::move(rhs));
-            }
-
-            CoreVec<ExactSignedRat> mat(checkedMulSize(kLen, kLen), ExactSignedRat::zero(alloc), alloc);
-            CoreVec<ExactSignedRat> sol(kLen, ExactSignedRat::zero(alloc), alloc);
+            const size_t k2 = checkedMulSize(kLen, kLen);
+            CoreVec<CompileRat> subA{alloc};
+            subA.reserve(k2);
+            for (size_t i = 0; i < k2; ++i) subA.push_back(CompileRat::zero(alloc));
+            CoreVec<CompileRat> rhs{alloc};
+            rhs.reserve(kLen);
             for (size_t r = 0; r < kLen; ++r) {
                 const size_t uIdx = scc.members[r];
-                for (size_t c = 0; c < kLen; ++c) {
-                    const size_t pIdx = scc.members[c];
-                    const ExactSignedRat aUp = ExactSignedRat::fromPos(matA[uIdx * m + pIdx]);
-                    mat[r * kLen + c] = (r == c)
-                        ? ExactSignedRat::sub(ExactSignedRat::one(alloc), aUp)
-                        : ExactSignedRat::negate(aUp);
+                CompileRat b = rows[uIdx].bVal;
+                for (const auto& [p, coef] : rows[uIdx].aRow) {
+                    if (!inScc[p] && !coef.isZero() && !stVal[p].isZero()) {
+                        b = b + (coef * stVal[p]);
+                    }
                 }
-                sol[r] = ExactSignedRat::fromPos(rhsVec[r]);
+                rhs.push_back(std::move(b));
+                for (size_t c = 0; c < kLen; ++c) {
+                    subA[r * kLen + c] = matA[uIdx * m + scc.members[c]];
+                }
             }
 
-            std::exception_ptr failure;
-            const bool mMatrixOk = trySolveExactMMatrix(mat, sol, &failure);
-            if (failure) std::rethrow_exception(failure);
-
-            if (mMatrixOk) {
+            if (trySolveExactMMatrix(kLen, subA, rhs, alloc)) {
                 for (size_t r = 0; r < kLen; ++r) {
-                    const size_t idx = scc.members[r];
-                    stInf[idx] = 0u;
-                    stVal[idx] = sol[r].isPos() ? sol[r].mag : ExactPosRat::zero(alloc);
+                    stInf[scc.members[r]] = 0u;
+                    stVal[scc.members[r]] = std::move(rhs[r]);
                 }
             } else {
-                bool allPrevFin = true;
-                bool allZeroRhs = true;
+                bool allPrevFin = true, allZeroRhs = true;
                 for (size_t r = 0; r < kLen; ++r) {
-                    const uint32_t u = activeRouters[scc.members[r]];
-                    if (prevS[u].isInf) allPrevFin = false;
-                    if (!rhsVec[r].isZero()) allZeroRhs = false;
+                    if (supCur[activeRouters[scc.members[r]]].isInf) allPrevFin = false;
+                    if (!rhs[r].isZero()) allZeroRhs = false;
                 }
-                if (allPrevFin && allZeroRhs) {
-                    for (size_t idx : scc.members) {
-                        const uint32_t u = activeRouters[idx];
+                for (size_t idx : scc.members) {
+                    if (allPrevFin && allZeroRhs) {
                         stInf[idx] = 0u;
-                        stVal[idx] = prevS[u].val;
-                    }
-                } else {
-                    for (size_t idx : scc.members) {
+                        stVal[idx] = supCur[activeRouters[idx]];
+                    } else {
                         stInf[idx] = 1u;
-                        stVal[idx] = ExactPosRat::zero(alloc);
+                        stVal[idx] = CompileRat::zero(alloc);
                     }
                 }
             }
         }
 
         bool anyChanged = false;
-        for (uint32_t u = 0; u < nCV; ++u) outS[u] = kInfBw;
+        for (uint32_t u = 0; u < nCV; ++u) supNext[u] = CompileRat::inf(alloc);
         for (size_t i = 0; i < m; ++i) {
             const uint32_t u = activeRouters[i];
-            outS[u] = stInf[i] ? kInfBw : ExactBw(false, stVal[i]);
-            if (!anyChanged && !exactBwEq(outS[u], prevS[u])) anyChanged = true;
+            supNext[u] = stInf[i] ? CompileRat::inf(alloc) : stVal[i];
+            if (!anyChanged && CompileRat::cmpExact(supNext[u], supCur[u]) != 0) anyChanged = true;
         }
-        return anyChanged;
-    };
-
-    CoreVec<ExactBw> supVerify(nCV, kInfBw, alloc);
-    for (size_t step = 0; step < maxPolicySteps; ++step) {
-        const bool chg = runPolicyStep(supCur, supNext);
         supCur.swap(supNext);
-        if (!chg && !evalSupplyStep(supCur, supVerify)) break;
+        if (!anyChanged && !evalSupplyStep(supCur, supVerify)) break;
     }
     return supCur;
 }
@@ -775,24 +732,19 @@ OgmrStatus validateAndLowerFlowGraph(const IntrusivePtr<OgmrLexiconImpl>& lexPtr
         const bool hasThresh  = (nodes[v].threshold > 0.0);
         slotMeasure[v]      = nodeMeasureIdx[v];
         slotMeasure[nV + v] = nodeMeasureIdx[v];
-
-        isRouterSlot[v]      = (!hasConcept && !hasThresh) ? 1u : 0u;
-        isWorldOutSlot[v]    = (hasConcept && !hasThresh) ? 1u : 0u;
-
-        const bool sp = hasConcept && hasThresh;
+        isRouterSlot[v]     = (!hasConcept && !hasThresh) ? 1u : 0u;
+        isWorldOutSlot[v]   = (hasConcept && !hasThresh) ? 1u : 0u;
+        const bool sp       = hasConcept && hasThresh;
         isRouterSlot[nV + v]   = sp ? 0u : 1u;
         isWorldOutSlot[nV + v] = sp ? 1u : 0u;
     }
-    for (uint32_t v : canonIn) {
-        isEntrySlot[v] = 1u;
-    }
+    for (uint32_t v : canonIn) isEntrySlot[v] = 1u;
 
     const auto lexHold = lexPtr;
     const AllocState graphAlloc = alloc;
     IntrusivePtr<OgmrGraphImpl> cg(graphAlloc.create<OgmrGraphImpl>(graphAlloc, lexHold));
     cg->nCV = nCV;
 
-    // Build adjacency lists once for both lowering deduplication and runtime traversal
     cg->outEdgeIndices.reserve(nCV);
     cg->exitEdgeIndices.reserve(nCV);
     CoreVec<CoreVec<uint32_t>> inEdgeIndices{alloc};
@@ -800,69 +752,80 @@ OgmrStatus validateAndLowerFlowGraph(const IntrusivePtr<OgmrLexiconImpl>& lexPtr
     for (uint32_t u = 0; u < nCV; ++u) {
         cg->outEdgeIndices.emplace_back(alloc);
         cg->exitEdgeIndices.push_back(std::array<CoreVec<uint32_t>, 3>{
-            CoreVec<uint32_t>{alloc},
-            CoreVec<uint32_t>{alloc},
-            CoreVec<uint32_t>{alloc}
+            CoreVec<uint32_t>{alloc}, CoreVec<uint32_t>{alloc}, CoreVec<uint32_t>{alloc}
         });
         inEdgeIndices.emplace_back(alloc);
     }
 
-    // Construct lowered CoreEdges (surface edges first, then .lif -> .worldOut split bridges)
     cg->edges.reserve(edges.size() + nV);
+    CoreVec<CompileRat> exactEdgeWeights{alloc};
+    exactEdgeWeights.reserve(edges.size() + nV);
     uint32_t nextEid = 0;
     auto appendCoreEdge = [&](uint32_t fromSlot, uint32_t toSlot, OgmrExitKind ex,
-                              ExactScalar&& weight, double bandwidth) {
+                              double weight, double bandwidth) {
         const uint32_t id = nextEid++;
-        cg->edges.push_back(CoreEdge{id, fromSlot, toSlot, ex, std::move(weight), bandwidth});
+        CompileRat ew = CompileRat::fromDouble(weight, alloc);
+        const ScaledPos sw = ScaledPos::fromDouble(weight);
+        cg->edges.push_back(CoreEdge{id, fromSlot, toSlot, ex, weight, sw, bandwidth});
+        exactEdgeWeights.push_back(std::move(ew));
         cg->outEdgeIndices[fromSlot].push_back(id);
-        if (ex == OGMR_EXIT_KIND_FLOW) {
-            cg->exitEdgeIndices[fromSlot][0].push_back(id);
-        } else if (ex == OGMR_EXIT_KIND_MATCH) {
-            cg->exitEdgeIndices[fromSlot][1].push_back(id);
-        } else if (ex == OGMR_EXIT_KIND_REST) {
-            cg->exitEdgeIndices[fromSlot][2].push_back(id);
-        }
+        if (ex == OGMR_EXIT_KIND_FLOW) cg->exitEdgeIndices[fromSlot][0].push_back(id);
+        else if (ex == OGMR_EXIT_KIND_MATCH) cg->exitEdgeIndices[fromSlot][1].push_back(id);
+        else if (ex == OGMR_EXIT_KIND_REST) cg->exitEdgeIndices[fromSlot][2].push_back(id);
         inEdgeIndices[toSlot].push_back(id);
     };
-    for (const auto& e : edges) {
-        const auto fromSlot = outSlot(e.fromNode), toSlot = entrySlot(e.toNode);
-        if (std::isinf(e.bandwidth)) {
-            // Parallel instantaneous edges share the first edge's position and ID.
-            bool merged = false;
+    auto addOrMergeInfEdge = [&](uint32_t fromSlot, uint32_t toSlot, OgmrExitKind ex,
+                                 double weight, double bandwidth) {
+        if (isInfPositive(bandwidth)) {
             for (uint32_t ei : cg->outEdgeIndices[fromSlot]) {
                 auto& ce = cg->edges[ei];
-                if (ce.toNode == toSlot && ce.exitKind == e.exitKind && std::isinf(ce.bandwidth)) {
-                    ce.weight.add(e.weight);
-                    merged = true;
-                    break;
+                if (ce.toNode == toSlot && ce.exitKind == ex && isInfPositive(ce.bandwidth)) {
+                    exactEdgeWeights[ei] = exactEdgeWeights[ei] + CompileRat::fromDouble(weight, alloc);
+                    ce.weight = exactEdgeWeights[ei].toDoubleSaturated();
+                    ce.exactWeight = exactEdgeWeights[ei].toScaledPos();
+                    return;
                 }
             }
-            if (merged) continue;
         }
-        appendCoreEdge(fromSlot, toSlot, e.exitKind, ExactScalar(e.weight), e.bandwidth);
+        appendCoreEdge(fromSlot, toSlot, ex, weight, bandwidth);
+    };
+    for (const auto& e : edges) {
+        addOrMergeInfEdge(outSlot(e.fromNode), entrySlot(e.toNode), e.exitKind, e.weight, e.bandwidth);
     }
     for (uint32_t v = 0; v < nV; ++v) {
         if (isSplit(v)) {
-            appendCoreEdge(entrySlot(v), outSlot(v), OGMR_EXIT_KIND_NONE,
-                           ExactScalar(1.0), std::numeric_limits<double>::infinity());
+            appendCoreEdge(entrySlot(v), outSlot(v), OGMR_EXIT_KIND_NONE, 1.0, kInf);
         }
     }
 
-    const CoreVec<ExactBw> drainCur = computeDrainCapExact(
-        lex, *cg, slotMeasure, isRouterSlot, isWorldOutSlot, alloc);
-    const CoreVec<ExactBw> supCur = computeSupplyCapExact(
-        lex, *cg, inEdgeIndices, slotMeasure, isRouterSlot, isEntrySlot, alloc);
+    // Precompute exact compile-time full-split flags (exact weight sum == 1) for zero-alloc O(1) runtime lookup.
+    const CompileRat kOneExact = CompileRat::one(alloc);
+    cg->outFullSplit.assign(nCV, 0u);
+    cg->exitFullSplit.assign(nCV, std::array<uint8_t, 3>{0u, 0u, 0u});
+    for (uint32_t u = 0; u < nCV; ++u) {
+        CompileRat sumOut = CompileRat::zero(alloc);
+        for (uint32_t ei : cg->outEdgeIndices[u]) sumOut = sumOut + exactEdgeWeights[ei];
+        cg->outFullSplit[u] = (CompileRat::cmpExact(sumOut, kOneExact) >= 0) ? 1u : 0u;
+        for (size_t ex = 0; ex < 3u; ++ex) {
+            CompileRat sumEx = CompileRat::zero(alloc);
+            for (uint32_t ei : cg->exitEdgeIndices[u][ex]) sumEx = sumEx + exactEdgeWeights[ei];
+            cg->exitFullSplit[u][ex] = (CompileRat::cmpExact(sumEx, kOneExact) >= 0) ? 1u : 0u;
+        }
+    }
 
-    const ExactBw kInfBw = ExactBw::infinity(alloc);
+    const CoreVec<CompileRat> drainCur = computeDrainCap(
+        lex, *cg, exactEdgeWeights, slotMeasure, isRouterSlot, isWorldOutSlot, alloc);
+    const CoreVec<CompileRat> supCur = computeSupplyCap(
+        lex, *cg, exactEdgeWeights, inEdgeIndices, slotMeasure, isRouterSlot, isEntrySlot, alloc);
+
     auto calcWorldOutTopoB = [&](uint32_t w) -> double {
         bool anyActive = false;
-        ExactBw inAcc = sumIncomingSupplyCap(
-            lex, cg->edges, inEdgeIndices[w], slotMeasure, supCur, w, alloc, &anyActive);
-        const ExactBw inCap = anyActive ? std::move(inAcc) : kInfBw;
-        return ExactBw::min(inCap, drainCur[w]).projectTopoB();
+        const CompileRat inAcc = sumIncomingSupplyCap(
+            lex, cg->edges, exactEdgeWeights, inEdgeIndices[w], slotMeasure, supCur, w, alloc, &anyActive);
+        const CompileRat inCap = anyActive ? std::move(inAcc) : CompileRat::inf(alloc);
+        return CompileRat::minVal(inCap, drainCur[w]).toDoubleSaturated();
     };
 
-    // Populate lowered CoreNodes (2 * nV slots)
     cg->nodes.reserve(nCV);
     for (uint32_t idx = 0; idx < nCV; ++idx) {
         CoreNode cn(alloc);
@@ -889,52 +852,21 @@ OgmrStatus validateAndLowerFlowGraph(const IntrusivePtr<OgmrLexiconImpl>& lexPtr
         cg->nodes.push_back(std::move(cn));
     }
 
-    // Populate Order-B canonical auto-IN entries
     cg->inEntries.reserve(canonIn.size());
     for (uint32_t v : canonIn) {
-        InEntryDef entry;
-        entry.targetNode = entrySlot(v);
-        entry.measureIdx = nodeMeasureIdx[v];
-        entry.measureId  = nodes[v].measureId;
-        entry.topoB      = drainCur[entrySlot(v)].projectTopoB();
-        cg->inEntries.push_back(entry);
+        cg->inEntries.push_back(InEntryDef{
+            entrySlot(v), nodeMeasureIdx[v], nodes[v].measureId, drainCur[entrySlot(v)].toDoubleSaturated()
+        });
     }
 
-    // Compute Warshall reachability over positive-weight CoreEdges and condensation-DAG topoRankArr
     const size_t nCV2 = checkedMulSize(static_cast<size_t>(nCV), static_cast<size_t>(nCV));
     cg->reachArr.assign(nCV2, 0u);
-    cg->zeroReachArr.assign(nCV2, 0u);
-    cg->zeroActiveReachArr.assign(nCV2, 0u);
     for (const auto& ce : cg->edges) {
-        if (ce.weight.isPositive()) {
-            const size_t index = static_cast<size_t>(ce.fromNode) * nCV + ce.toNode;
-            cg->reachArr[index] = 1u;
-            if (std::isinf(ce.bandwidth)) {
-                cg->zeroReachArr[index] = 1u;
-                if (ce.exitKind != OGMR_EXIT_KIND_REST && ce.exitKind != OGMR_EXIT_KIND_MATCH)
-                    cg->zeroActiveReachArr[index] = 1u;
-            }
+        if (ce.weight > 0.0) {
+            cg->reachArr[static_cast<size_t>(ce.fromNode) * nCV + ce.toNode] = 1u;
         }
     }
     warshallReach(nCV, cg->reachArr);
-    warshallReach(nCV, cg->zeroReachArr);
-    warshallReach(nCV, cg->zeroActiveReachArr);
-
-    // Only reachable, amplifying conversions can expose sub-grid shares.
-    cg->nodeExitConvShift.assign(nCV, 0);
-    for (uint32_t v = 0; v < nCV; ++v) {
-        auto& shift = cg->nodeExitConvShift[v];
-        const auto from = cg->nodes[v].measureIdx;
-        for (uint32_t u = 0; u < nCV; ++u) {
-            const auto to = cg->nodes[u].measureIdx;
-            if (from == to || !cg->reaches(v, u)) continue;
-            const auto* route = lex.getRoute(from, to);
-            if (route && route->exactRateProd.cmpOne() > 0)
-                shift = std::max(shift, checkedExponent(route->exactRateProd.leadingExponent(), 1));
-        }
-    }
-
-    cg->computeRoutingDistances(std::move(inEdgeIndices));
 
     cg->topoRankArr.assign(nCV, 0u);
     for (uint32_t v = 0; v < nCV; ++v) {
@@ -942,9 +874,7 @@ OgmrStatus validateAndLowerFlowGraph(const IntrusivePtr<OgmrLexiconImpl>& lexPtr
         for (uint32_t u = 0; u < nCV; ++u) {
             const bool rUV = (u == v) || (cg->reachArr[static_cast<size_t>(u) * nCV + v] != 0u);
             const bool rVU = (v == u) || (cg->reachArr[static_cast<size_t>(v) * nCV + u] != 0u);
-            if (rUV && !rVU) {
-                ++r;
-            }
+            if (rUV && !rVU) ++r;
         }
         cg->topoRankArr[v] = r;
     }
@@ -960,35 +890,22 @@ OgmrStatus validateAndLowerFlowGraph(const IntrusivePtr<OgmrLexiconImpl>& lexPtr
 /* ========================================================================= */
 
 OgmrStatus OgmrPatternBuilderImpl::addNode(const OgmrNodeDesc& desc, OgmrNodeId& outNodeId) {
-    if (!isValidNodeBasic(desc.threshold, desc.leak)) {
-        return OGMR_STATUS_INVALID_ARGUMENT;
-    }
-    if (desc.paramCount > 0 && desc.params == nullptr) {
-        return OGMR_STATUS_INVALID_ARGUMENT;
-    }
+    if (!isValidNodeBasic(desc.threshold, desc.leak)) return OGMR_STATUS_INVALID_ARGUMENT;
+    if (desc.paramCount > 0 && desc.params == nullptr) return OGMR_STATUS_INVALID_ARGUMENT;
     for (uint32_t i = 0; i < desc.paramCount; ++i) {
-        if (!std::isfinite(desc.params[i])) {
-            return OGMR_STATUS_INVALID_ARGUMENT;
-        }
+        if (!std::isfinite(desc.params[i])) return OGMR_STATUS_INVALID_ARGUMENT;
     }
 
     OgmrMeasureId resolvedMeasure = OGMR_MEASURE_ID_NONE;
     if (desc.conceptId == OGMR_CONCEPT_ID_NONE) {
-        if (desc.paramCount != 0) {
+        if (desc.paramCount != 0 || desc.measureId == OGMR_MEASURE_ID_NONE) {
             return OGMR_STATUS_INVALID_ARGUMENT;
         }
-        if (desc.measureId == OGMR_MEASURE_ID_NONE) {
-            return OGMR_STATUS_INVALID_ARGUMENT;
-        }
-        if (!lexicon->findMeasureIdx(desc.measureId)) {
-            return OGMR_STATUS_NOT_FOUND;
-        }
+        if (!lexicon->findMeasureIdx(desc.measureId)) return OGMR_STATUS_NOT_FOUND;
         resolvedMeasure = desc.measureId;
     } else {
         auto cIdx = lexicon->findConceptIdx(desc.conceptId);
-        if (!cIdx) {
-            return OGMR_STATUS_NOT_FOUND;
-        }
+        if (!cIdx) return OGMR_STATUS_NOT_FOUND;
         const auto& cdef = lexicon->concepts[*cIdx];
         if (desc.paramCount != static_cast<uint32_t>(cdef.paramRanges.size())) {
             return OGMR_STATUS_INVALID_ARGUMENT;
@@ -997,14 +914,10 @@ OgmrStatus OgmrPatternBuilderImpl::addNode(const OgmrNodeDesc& desc, OgmrNodeId&
             if (cdef.boundMeasure != OGMR_MEASURE_ID_NONE && desc.measureId != cdef.boundMeasure) {
                 return OGMR_STATUS_INVALID_ARGUMENT;
             }
-            if (!lexicon->findMeasureIdx(desc.measureId)) {
-                return OGMR_STATUS_NOT_FOUND;
-            }
+            if (!lexicon->findMeasureIdx(desc.measureId)) return OGMR_STATUS_NOT_FOUND;
             resolvedMeasure = desc.measureId;
         } else {
-            if (cdef.boundMeasure == OGMR_MEASURE_ID_NONE) {
-                return OGMR_STATUS_INVALID_ARGUMENT;
-            }
+            if (cdef.boundMeasure == OGMR_MEASURE_ID_NONE) return OGMR_STATUS_INVALID_ARGUMENT;
             resolvedMeasure = cdef.boundMeasure;
         }
     }
@@ -1016,9 +929,7 @@ OgmrStatus OgmrPatternBuilderImpl::addNode(const OgmrNodeDesc& desc, OgmrNodeId&
     nd.threshold = desc.threshold;
     nd.leak      = desc.leak;
     nd.params.reserve(desc.paramCount);
-    for (uint32_t i = 0; i < desc.paramCount; ++i) {
-        nd.params.push_back(desc.params[i]);
-    }
+    for (uint32_t i = 0; i < desc.paramCount; ++i) nd.params.push_back(desc.params[i]);
     nodes.push_back(std::move(nd));
     outNodeId = static_cast<OgmrNodeId>(nodes.size());
     return OGMR_STATUS_OK;
@@ -1037,16 +948,11 @@ OgmrStatus OgmrPatternBuilderImpl::addChannel(const OgmrChannelDesc& desc) {
         return OGMR_STATUS_NOT_FOUND;
     }
     const auto& srcNd = nodes[desc.fromNodeId - 1u];
-    if (!isValidChannelExitRaw(srcNd.conceptId, rawExit)) {
-        return OGMR_STATUS_INVALID_ARGUMENT;
-    }
+    if (!isValidChannelExitRaw(srcNd.conceptId, rawExit)) return OGMR_STATUS_INVALID_ARGUMENT;
     if (!canAppendEdge(edges.size(), edgeLimit)) return OGMR_STATUS_OUT_OF_MEMORY;
     edges.push_back(SurfaceEdge{
-        desc.fromNodeId - 1u,
-        desc.toNodeId - 1u,
-        static_cast<OgmrExitKind>(rawExit),
-        desc.weight,
-        desc.bandwidth
+        desc.fromNodeId - 1u, desc.toNodeId - 1u,
+        static_cast<OgmrExitKind>(rawExit), desc.weight, desc.bandwidth
     });
     return OGMR_STATUS_OK;
 }
@@ -1055,7 +961,6 @@ OgmrStatus OgmrPatternBuilderImpl::buildPattern(IntrusivePtr<OgmrPatternImpl>& o
     CoreVec<uint32_t> mIdx{alloc};
     CoreVec<std::optional<uint32_t>> cIdx{alloc};
     CoreVec<uint32_t> inDeg{alloc};
-
     if (!validateFlowGraph(*lexicon, nodes, edges, /*requireAutoIn=*/false, alloc, mIdx, cIdx, inDeg)) {
         return OGMR_STATUS_VALIDATION_FAILED;
     }
@@ -1082,9 +987,7 @@ OgmrStatus OgmrCompositionBuilderImpl::addInstance(const IntrusivePtr<OgmrPatter
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
     for (const auto& nd : pattern->nodes) {
-        if (!lexicon->findMeasureIdx(nd.measureId)) {
-            return OGMR_STATUS_NOT_FOUND;
-        }
+        if (!lexicon->findMeasureIdx(nd.measureId)) return OGMR_STATUS_NOT_FOUND;
         if (nd.conceptId != OGMR_CONCEPT_ID_NONE && !lexicon->findConceptIdx(nd.conceptId)) {
             return OGMR_STATUS_NOT_FOUND;
         }
@@ -1115,9 +1018,7 @@ OgmrStatus OgmrCompositionBuilderImpl::addWire(const OgmrWireDesc& desc) {
         return OGMR_STATUS_NOT_FOUND;
     }
     const auto& srcNd = fromPat.nodes[desc.fromNodeId - 1u];
-    if (!isValidChannelExitRaw(srcNd.conceptId, rawExit)) {
-        return OGMR_STATUS_INVALID_ARGUMENT;
-    }
+    if (!isValidChannelExitRaw(srcNd.conceptId, rawExit)) return OGMR_STATUS_INVALID_ARGUMENT;
     OgmrWireDesc sanitized = desc;
     sanitized.exitKind = static_cast<OgmrExitKind>(rawExit);
     if (!canAppendEdge(wires.size(), edgeLimit)) return OGMR_STATUS_OUT_OF_MEMORY;
@@ -1147,16 +1048,10 @@ OgmrStatus OgmrCompositionBuilderImpl::buildGraph(IntrusivePtr<OgmrGraphImpl>& o
     for (size_t i = 0; i < instances.size(); ++i) {
         const auto& pat = *instances[i];
         const uint32_t base = offsets[i];
-        for (const auto& nd : pat.nodes) {
-            flatNodes.push_back(nd);
-        }
+        for (const auto& nd : pat.nodes) flatNodes.push_back(nd);
         for (const auto& e : pat.edges) {
             flatEdges.push_back(SurfaceEdge{
-                base + e.fromNode,
-                base + e.toNode,
-                e.exitKind,
-                e.weight,
-                e.bandwidth
+                base + e.fromNode, base + e.toNode, e.exitKind, e.weight, e.bandwidth
             });
         }
     }

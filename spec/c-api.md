@@ -25,25 +25,28 @@ See [theory.md](theory.md) for continuous mathematics, [runtime.md](runtime.md) 
 | Exported C11 Functions | `36` |
 | Opaque Handles / Value IDs | `12` / `4` |
 | Fixed-Width 4-Byte Enums (`*_FORCE32`) | `7` (`sizeof == 4`) |
-| Standard-Layout Structs (64-Bit Layouts Proved) | `16` |
-| CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3) | Tier 0-1: `0` (strictly zero TCB) / Tier 2: `12` host boundary obligations / Tier 3: `16` ABI & host boundary obligations |
+| Standard-Layout Structs (64-Bit Model Size/Align/Padding Proved; Field Offsets Checked via C11 _Static_assert) | `16` |
+| CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3) | Tier 0-1: `0` (strictly zero TCB) / Tier 2: `13` host boundary obligations / Tier 3: `19` ABI & host boundary obligations |
 | Foundational Axioms Used | `propext`, `Classical.choice`, `Quot.sound` |
 
 ---
 
 ## 1. Header Conventions, General ABI Contracts, and Custom Allocator
 
-- **Version Macros**: `OGMR_VERSION_MAJOR = 0` and `OGMR_VERSION_MINOR = 9` are locked by Gate 3A `_Static_assert` to spec baseline `v0.9`; `OGMR_VERSION_PATCH` is an independent 12-bit (`0..4095`) native implementation patch counter (starting at `0`) that advances for bug fixes and optimizations without modifying `formal/`;
-- **Linkage & Calling Convention**: Every exported function uses `OGMR_API <ret> OGMR_CALL <name>(...)`;
+- **Version Macros**: `OGMR_VERSION_MAJOR = 0` and `OGMR_VERSION_MINOR = 9` are locked by Gate 3A `_Static_assert` to spec baseline `v0.9`; `OGMR_VERSION_PATCH` is an independent 12-bit (`0..4095`) native implementation patch counter (starting at `0`, emitted from Tier 3 `AbiSpec.nativeVersionPatch` into `ogmr.h`) that advances for bug fixes and optimizations without modifying `formalRev`, Tiers 0–2 proofs, or `spec/*.md`.
+- **Linkage & Calling Convention**: Every exported function uses `OGMR_API <ret> OGMR_CALL <name>(...)`.
 - **Scalar Sentinels**: `OgmrBool` is a 4-byte `uint32_t` (`OGMR_FALSE = 0`, `OGMR_TRUE = 1`); `OGMR_STRLEN = SIZE_MAX` instructs `OgmrStringView` to measure a NUL-terminated C string via `strlen`.
 
 ### 1.1 General ABI Contracts
 
 - **Output-Pointer Entry Clearing**: Every function accepting a non-NULL output handle or ID pointer (`out*`) unconditionally clears it to `NULL` or `0` (`OGMR_*_ID_NONE`) on entry before validating any other arguments.
 - **NULL-Safe Release & Order Independence**: All eight `ogmr*Release` functions accept `NULL` as a safe no-op. Compiled immutable assets (`OgmrLexicon`, `OgmrPattern`, `OgmrGraph`) are retained internally by dependent objects and may be released in any order.
-- **16-Byte Locus Alignment Guarantee**: Every non-empty `OgmrBytesView.data` passed by Core to an Adapter callback is aligned to at least `max(16, alignof(max_align_t))` bytes (16 bytes on 64-bit platforms; `data == NULL` when `size == 0`), allowing direct safe casts to standard-layout structs.
+- **16-Byte Locus Alignment Guarantee**: Every non-empty `OgmrBytesView.data` passed by Core to an Adapter callback is aligned to at least `max(16, alignof(max_align_t))` bytes (16 bytes on 64-bit platforms; `data == NULL` when `size == 0`), satisfying C11 alignment prerequisites for standard-layout structs (host code remains responsible for effective-type, representation, and lifetime rules).
 - **Count-Before-Pointer Spans**: All array spans follow the count-before-pointer convention (`count`, `ptr`), requiring `count == 0 || ptr != NULL`.
 - **Concurrency & Thread-Safety Model**: Compiled immutable assets (`OgmrLexicon`, `OgmrPattern`, `OgmrGraph`) may be shared concurrently across threads without locks. Mutable builders, `OgmrContext` ID allocation, and each `OgmrRun` require external synchronization if shared across threads.
+- **Compile-Time Exact Validation & Single-Rounding Materialization**: All build-time validation and graph compilation checks (`ogmrLexiconBuilderBuild`, `ogmrPatternBuilderBuild`, `ogmrPatternBuilderBuildGraph`, `ogmrCompositionBuilderBuildGraph`) — including sub-Markovian weight sums, no-arbitrage cycle detection, canonical APSP routes, parallel infinite-edge merging, strict zero-latency cycle contraction, and topology bandwidth solving — execute in exact rational arithmetic over the supplied IEEE-754 inputs, materializing finite positive `topologyBandwidth` values via single round-to-nearest-even clamped to `[DBL_TRUE_MIN, DBL_MAX]`.
+- **Runtime IEEE-754 Binary64 ABI Boundary & Strict Non-Creation**: Real-time execution (`ogmrRunStep`) guarantees bounded per-step termination (governed by `maxActivationsPerStep` and finite graph/channel cardinality), unconditional strict measure non-creation (total observed payments never exceed supplied measure across all valid inputs via downward-safe internal debits and callback budgets), zero causal-prefix or published-capacity overpayment, and zero-allocation state commits after callbacks. At the callback boundary, `dTau` projects remaining sub-step time downward for infinite-bandwidth channels (`0.0` at exact tick end) and projects active service duration upward clamped to the step duration for finite-bandwidth channels, capping published `budget` so `budget <= effB * dTau` whenever `dTau > 0.0` while conserving any unserved remainder in the channel buffer (positive sub-`DBL_TRUE_MIN` durations that underflow `dTau` to `0.0` remain bounded by the internal step duration). Extreme unhandled sink overflows above `DBL_MAX` drain via bounded `DBL_MAX` chunks plus residual callbacks (`<= 20` callbacks total per sink per step, saturating above `16 * DBL_MAX`). Internal measure conservation is explicitly separated from IEEE-754 `double` callback payment quantization: (a) full-consumption or single-step payouts with `budget <= DBL_MAX` may round downward by `< 1 ULP` per callback without swallowing overflow; (b) sub-`DBL_TRUE_MIN` boundary amounts round downward at the callback boundary without altering internal routing; and (c) non-dyadic `double` inputs are evaluated at their exact IEEE-754 binary64 values.
+- **Runtime Fixed-Width Precision & Analytical LIF Decay**: Real-time execution uses zero-heap fixed-width extended-precision arithmetic without dynamic arbitrary-precision integers. Within the fixed-width representable domain, internal node accumulators, internal pipe queues, and persistent channel buffers conserve representable remainders conservatively without creating measure or discarding positive buffered balances as dust. For positive-leak LIF nodes (`gamma > 0`), native runtimes evaluate analytical exponential decay (`exp(-gamma * dTau)`), whereas the Lean 4 reference evaluator uses a rational Pade `[0/3]` decay model. Consequently, tiny near-threshold firing differences between exponential and rational decay, as well as extreme out-of-domain precision edges (such as extreme-depth cancellation or arbitrarily deep non-dyadic reconvergence), are explicitly documented host-runtime TCB boundaries governed unconditionally by conservative downward non-creation.
 
 ### 1.2 Custom Memory Allocator Contract (`OgmrAllocator`)
 
@@ -113,7 +116,7 @@ The tables below are mechanically projected from [interface.md](interface.md) §
 
 ## 4. Authoritative Enumerations (7 `*_FORCE32` 4-Byte Enums)
 
-Every enumeration includes a `0x7FFFFFFF` sentinel enumerator forcing a fixed 4-byte (`sizeof == 4`) representation across C11/C++ ABIs.
+Every enumeration includes a `0x7FFFFFFF` sentinel enumerator forcing a fixed 4-byte (`sizeof == 4`) representation on standard 64-bit LP64/LLP64 C11/C++ targets (statically verified via `_Static_assert(sizeof(...) == 4)`).
 
 ### `OgmrStatus`
 
@@ -150,7 +153,7 @@ Intra-step LIF threshold-crossing timing mode.
 | Enumerator | Integer Value | Normative Semantics |
 |---|---|---|
 | `OGMR_STEP_MODE_FIXED` | `0` | Single-step Refill-Then-Slice execution. The qualified semigroup law requires constant inflow, a stationary consumption fraction and a semigroup world action. |
-| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | Intra-step LIF threshold crossing splits at tau0 (exact linear root for gamma <= 0; when dTau > 0, amt > 0, gamma > 0, and evalAt(0) < theta <= evalAt(dTau), native runtimes solve the analytical exponential crossing and refine to binary64 precision, whereas the Lean 4 rational reference evaluator computes a 32-step endpoint bracket of width dTau / 2^32 on the configured DecayModel) and propagates remDt = dTau - tau0 downstream (at most 1 ordinary Stage-2 delivery per finite-bandwidth channel per step, in addition to any Stage-0 Wake). |
+| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | Splits intra-step LIF threshold crossings at crossing time tau0 and propagates the conservative remaining step time (dTau - tau0) downstream. Zero-leak crossings solve the linear root directly; for positive leak (gamma > 0), native runtimes compute the analytical exponential crossing time whereas the Lean 4 reference evaluator computes a 32-step rational bracket of width dTau / 2^32. Each finite-bandwidth channel receives at most 1 ordinary Stage-2 delivery per step in addition to any Stage-0 wake. |
 | `OGMR_STEP_MODE_FORCE32` | `0x7FFFFFFF` | Forces 32-bit enumeration width. |
 
 ### `OgmrRunState`
@@ -203,7 +206,7 @@ Runtime clamping and activation-budget diagnostic codes.
 
 ## 5. Standard-Layout Structures and Verified 64-Bit Binary ABI (16 Structs)
 
-All 16 public structs use C11 standard layout with zero hidden dependencies. Every `sizeof`, `alignof`, padding count, and per-field `offsetof` below is computed by the Lean 4 kernel and cross-checked against `ogmr.h` via C11 `_Static_assert` on 64-bit LP64/LLP64 targets.
+All 16 public structs use C11 standard layout with zero hidden dependencies (natural platform packing required). Every `sizeof`, `alignof`, and padding count is proved in the `OGMR.AbiSpec` 64-bit layout model, and `sizeof`, `alignof`, and per-field `offsetof` are cross-checked against `ogmr.h` via C11 `_Static_assert` on 64-bit LP64/LLP64 targets.
 
 ### 5.1 64-Bit Layout Summary
 
@@ -364,8 +367,8 @@ Unified measure transfer payload for all effective bandwidths in [0, +INFINITY] 
 | `+16` | `conceptId` | `OgmrConceptId` | `4` | 0 = IN or terminal OUT(NONE) sink. |
 | `+20` | `paramCount` | `uint32_t` | `4` | Clamped parameter count. |
 | `+24` | `params` | `const double*` | `8` | Immutable clamped parameter array. |
-| `+32` | `dTau` | `double` | `8` | Exact active duration (0.0 on Stage-0 wake; sub-step on EXACT_SUBSTEP or early depletion). |
-| `+40` | `budget` | `double` | `8` | Finite IN and OUT(concept) budgets are downward-safe finite binary64 transfer caps (<= exact real capacity, clamped at DBL_MAX). Unlimited IN uses +INFINITY and Stage-0 wake uses 0.0. On OUT(NONE) sinks, excesses above DBL_MAX carry over across ticks in exact DBL_MAX chunks (<= 1 step/tick per sink), and the final <= DBL_MAX remainder projects via IEEE-754 RNE double (delivering budget = 0.0 rather than suppressing the callback when 0 < remainder < 0.5 * DBL_TRUE_MIN). |
+| `+32` | `dTau` | `double` | `8` | Effective step duration in binary64 (0.0 on Stage-0 wake). For infinite-bandwidth channels, this is the remaining sub-step duration rounded downward (0.0 at exact tick end) so elapsed time never precedes the mathematical event time. For finite-bandwidth channels, this is the active service duration rounded upward and clamped to the step duration so published budget <= effB * dTau whenever dTau > 0.0. |
+| `+40` | `budget` | `double` | `8` | Downward-safe maximum measure transferable in this callback (+INFINITY for unlimited IN; 0.0 on Stage-0 wake; finite and capped at DBL_MAX otherwise, never rounded upward). Persistent OUT(NONE) sinks coalesce to at most 1 step per tick within [DBL_TRUE_MIN, DBL_MAX] and carry positive remainders across ticks. Extreme OUT(NONE) overflows above DBL_MAX drain in bounded DBL_MAX chunks plus residual callbacks (<= 20 callbacks total per sink per step, saturating above 16 * DBL_MAX). |
 | `+48` | `locus` | `OgmrBytesView` | `16` | 16-byte aligned live context locus. |
 | `+64` | `sourceTag` | `uint64_t` | `8` | Run sourceTag. |
 
@@ -510,6 +513,7 @@ Atomically imports all measures, concepts, and conversion edges from `sourceLexi
 | `OGMR_STATUS_OK` | All symbols and conversions merged. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`, `sourceLexicon == NULL`, or cross-Context mismatch. |
 | `OGMR_STATUS_ALREADY_EXISTS` | Distinct IDs share the same name within the Measure or Concept namespace (`builder` unmodified). |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed (`builder` unmodified). |
 
 **Formal Backing / TCB**: Proven: `lexiconBuilder_import_and_build_sound`, `lexiconBuilderImport_collision_iff` · Audited TCB: Gate 3A (C11 ABI checks): C11 macro, enum and layout assertions plus typed export and callback signature checks; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling
@@ -534,6 +538,7 @@ Registers a new measure with a non-empty unique UTF-8 name in the Measure namesp
 | `OGMR_STATUS_OK` | Measure registered and ID written to `*outMeasureId`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | NULL handle/output or empty/invalid `name`. |
 | `OGMR_STATUS_ALREADY_EXISTS` | A measure with exact UTF-8 `name` already exists in `builder`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed or Context measure ID space (`UINT32_MAX`) exhausted. |
 
 **Formal Backing / TCB**: Proven: `validateLexicon_sound`, `lexiconBuilder_import_and_build_sound` · Audited TCB: Gate 3A (C11 ABI checks): C11 macro, enum and layout assertions plus typed export and callback signature checks; Gate 4 (Host Conformance Suite): UTF-8 OgmrStringView length resolution (OGMR_STRLEN) and non-empty check; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling
@@ -557,6 +562,7 @@ Adds a directed conversion edge `(fromMeasureId -> toMeasureId)` with conversion
 |---|---|
 | `OGMR_STATUS_OK` | Conversion edge added. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`, sentinel `0` ID, or out-of-domain `rate` / `loss`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_NOT_FOUND` | `fromMeasureId` or `toMeasureId` is not registered in `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
@@ -584,6 +590,7 @@ Registers a new concept with a non-empty unique UTF-8 name in the Concept namesp
 | `OGMR_STATUS_INVALID_ARGUMENT` | NULL pointer, empty or malformed UTF-8 `name`, NULL `paramRanges` with non-zero count, or invalid `OgmrRange`. |
 | `OGMR_STATUS_NOT_FOUND` | Non-zero `desc->measureId` is not registered in `builder`. |
 | `OGMR_STATUS_ALREADY_EXISTS` | A concept with exact UTF-8 `desc->name` already exists in `builder`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed or Context concept ID space (`UINT32_MAX`) exhausted. |
 
 **Formal Backing / TCB**: Proven: `validateLexicon_sound`, `clamp_contains` · Audited TCB: Gate 3A (C11 ABI checks): C11 macro, enum and layout assertions plus typed export and callback signature checks; Gate 4 (Host Conformance Suite): UTF-8 OgmrStringView length resolution (OGMR_STRLEN) and non-empty check; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling
@@ -607,6 +614,7 @@ Runs global Bellman-Ford no-arbitrage validation (`prod(rate / (1 - loss)) <= 1`
 | `OGMR_STATUS_OK` | Immutable `OgmrLexicon` built and written to `*outLexicon`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outLexicon == NULL`. |
 | `OGMR_STATUS_VALIDATION_FAILED` | An arbitrage cycle (`prod(rate / (1 - loss)) > 1`) exists in the conversion graph. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
 **Formal Backing / TCB**: Proven: `lexiconBuilder_import_and_build_sound`, `theorem2_no_arbitrage_iff`, `compileApsp_canonical_optimal_and_invariant` · Audited TCB: Gate 3A (C11 ABI checks): C11 macro, enum and layout assertions plus typed export and callback signature checks; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling
@@ -687,6 +695,7 @@ Adds a surface node to `builder`, enforcing strict measure agreement with any bo
 |---|---|
 | `OGMR_STATUS_OK` | Node added and 1-based ID written to `*outNodeId`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | NULL pointer, missing measure on internal or unbound-concept node, bound-measure mismatch, wrong `paramCount`, negative/non-finite `threshold` or `leak`, or non-finite concept `params[i]`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_NOT_FOUND` | Non-zero `measureId` or `conceptId` not found in the builder's `OgmrLexicon`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
@@ -712,6 +721,7 @@ Adds a directed internal measure queue `(fromNodeId -> toNodeId)` with strictly 
 |---|---|
 | `OGMR_STATUS_OK` | Internal channel added. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | NULL pointer, sentinel `0` node ID, mismatched `exitKind`, invalid `weight`, or `bandwidth <= 0` / `NaN`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_NOT_FOUND` | `fromNodeId` or `toNodeId` does not exist in `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
@@ -736,6 +746,7 @@ Validates and compiles a reusable immutable `OgmrPattern` (zero automatic `IN` e
 | `OGMR_STATUS_OK` | Immutable `OgmrPattern` compiled. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outPattern == NULL`. |
 | `OGMR_STATUS_VALIDATION_FAILED` | Empty pattern, outgoing weight sum `> 1.0`, unreachable measure conversion, or non-contractive infinite-bandwidth cycle. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
 **Formal Backing / TCB**: Proven: `patternBuilderBuild_sound`, `authoring_builder_and_composition_sound` · Audited TCB: Gate 3A (C11 ABI checks): C11 macro, enum and layout assertions plus typed export and callback signature checks; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling
@@ -759,6 +770,7 @@ Compiles a standalone pattern directly into an executable Core IR `OgmrGraph`: d
 | `OGMR_STATUS_OK` | Executable `OgmrGraph` compiled. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outGraph == NULL`. |
 | `OGMR_STATUS_VALIDATION_FAILED` | Zero automatic `IN` entries, outgoing weight sum `> 1.0`, unreachable conversion, or non-contractive infinite-bandwidth cycle. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
 **Formal Backing / TCB**: Proven: `patternBuilderBuild_sound`, `lowerGraph_wellTyped`, `validateGraph_zeroLatencyCycles_contractive` · Audited TCB: Gate 3A (C11 ABI checks): C11 macro, enum and layout assertions plus typed export and callback signature checks; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling
@@ -837,6 +849,7 @@ Instantiates `pattern` inside `builder` and writes its 1-based local `OgmrInstan
 |---|---|
 | `OGMR_STATUS_OK` | Pattern instantiated and ID written to `*outInstanceId`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | NULL pointer or cross-Context `pattern`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_NOT_FOUND` | A Measure or Concept ID used by `pattern` is absent from `builder`'s target `OgmrLexicon`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
@@ -861,6 +874,7 @@ Adds a direct inter-instance internal channel `(fromInstanceId, fromNodeId, exit
 |---|---|
 | `OGMR_STATUS_OK` | Wire added. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | NULL pointer, sentinel `0` ID, mismatched `exitKind`, invalid `weight`, or `bandwidth <= 0` / `NaN`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_NOT_FOUND` | Unknown instance ID or node ID within the referenced Pattern. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
@@ -885,6 +899,7 @@ Flattens all instances and wires losslessly (with zero origin-ID leakage) into a
 | `OGMR_STATUS_OK` | Executable `OgmrGraph` compiled. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outGraph == NULL`. |
 | `OGMR_STATUS_VALIDATION_FAILED` | No instances, zero automatic `IN` entries, combined weight sum `> 1.0`, unreachable cross-instance conversion, or non-contractive infinite-bandwidth cycle. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
 **Formal Backing / TCB**: Proven: `authoring_builder_and_composition_sound`, `builders_status_matrix_sound` · Audited TCB: Gate 3A (C11 ABI checks): C11 macro, enum and layout assertions plus typed export and callback signature checks; Gate 4 (Host Conformance Suite): Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling
@@ -1243,46 +1258,50 @@ static void on_close(void* ud, const OgmrChannelClose* info) {
 
 void run_example(void) {
     OgmrContext ctx = NULL;
-    ogmrContextCreate(NULL, &ctx);
-
     OgmrLexiconBuilder lb = NULL;
-    ogmrLexiconBuilderCreate(ctx, &lb);
+    OgmrLexicon lex = NULL;
+    OgmrPatternBuilder pb = NULL;
+    OgmrGraph graph = NULL;
+    OgmrRun run = NULL;
+
+    if (ogmrContextCreate(NULL, &ctx) != OGMR_STATUS_OK) goto cleanup;
+
+    if (ogmrLexiconBuilderCreate(ctx, &lb) != OGMR_STATUS_OK) goto cleanup;
     OgmrMeasureId mMana = 0;
-    ogmrLexiconBuilderAddMeasure(lb, (OgmrStringView){ "mana", OGMR_STRLEN }, &mMana);
+    if (ogmrLexiconBuilderAddMeasure(lb, (OgmrStringView){ "mana", OGMR_STRLEN }, &mMana) != OGMR_STATUS_OK) goto cleanup;
 
     OgmrConceptDesc cDesc = { { "burn", OGMR_STRLEN }, mMana, 0, NULL };
     OgmrConceptId cBurn = 0;
-    ogmrLexiconBuilderAddConcept(lb, &cDesc, &cBurn);
+    if (ogmrLexiconBuilderAddConcept(lb, &cDesc, &cBurn) != OGMR_STATUS_OK) goto cleanup;
 
-    OgmrLexicon lex = NULL;
-    ogmrLexiconBuilderBuild(lb, &lex);
-    ogmrLexiconBuilderRelease(lb);
+    if (ogmrLexiconBuilderBuild(lb, &lex) != OGMR_STATUS_OK) goto cleanup;
 
-    OgmrPatternBuilder pb = NULL;
-    ogmrPatternBuilderCreate(lex, &pb);
+    if (ogmrPatternBuilderCreate(lex, &pb) != OGMR_STATUS_OK) goto cleanup;
     OgmrNodeId nIn = 0, nBurn = 0;
     OgmrNodeDesc inDesc   = { mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0, NULL };
     OgmrNodeDesc burnDesc = { 0,     cBurn,                0.0, 0.0, 0, NULL };
-    ogmrPatternBuilderAddNode(pb, &inDesc, &nIn);
-    ogmrPatternBuilderAddNode(pb, &burnDesc, &nBurn);
+    if (ogmrPatternBuilderAddNode(pb, &inDesc, &nIn) != OGMR_STATUS_OK) goto cleanup;
+    if (ogmrPatternBuilderAddNode(pb, &burnDesc, &nBurn) != OGMR_STATUS_OK) goto cleanup;
 
     OgmrChannelDesc edge = { nIn, nBurn, OGMR_EXIT_KIND_NONE, 1.0, (double)INFINITY };
-    ogmrPatternBuilderAddChannel(pb, &edge);
+    if (ogmrPatternBuilderAddChannel(pb, &edge) != OGMR_STATUS_OK) goto cleanup;
 
-    OgmrGraph graph = NULL;
-    ogmrPatternBuilderBuildGraph(pb, &graph);
-    ogmrPatternBuilderRelease(pb);
+    if (ogmrPatternBuilderBuildGraph(pb, &graph) != OGMR_STATUS_OK) goto cleanup;
 
     OgmrAdapter adapter = { NULL, on_open, on_step, on_close, NULL, NULL };
-    OgmrRun run = NULL;
-    ogmrRunCreate(graph, &adapter, NULL, &run);
+    if (ogmrRunCreate(graph, &adapter, NULL, &run) != OGMR_STATUS_OK) goto cleanup;
     while (ogmrRunGetState(run) == OGMR_RUN_STATE_ACTIVE) {
-        ogmrRunStep(run, 1.0 / 60.0);
+        if (ogmrRunStep(run, 1.0 / 60.0) != OGMR_STATUS_OK) {
+            break; /* stop cleanly on OOM or error instead of spinning */
+        }
     }
 
+cleanup:
     ogmrRunRelease(run);
     ogmrGraphRelease(graph);
+    ogmrPatternBuilderRelease(pb);
     ogmrLexiconRelease(lex);
+    ogmrLexiconBuilderRelease(lb);
     ogmrContextRelease(ctx);
 }
 ```
@@ -1295,17 +1314,20 @@ void run_example(void) {
 
 | Affected Object / API | Host / ABI Boundary Obligation | Verification Gate |
 |---|---|---|
+| `ABI.header.versionMacros`, `ABI.header.linkageAndCallConv`, `ABI.header.scalarSentinels`, ... (39 total) | C11 macro, enum and layout assertions plus typed export and callback signature checks | Gate 3A (C11 ABI checks) |
 | `ABI.outputClearing` | Output-pointer clearing to NULL / 0 on function entry | Gate 4 (Host Conformance Suite) |
 | `ABI.nullSafeRelease`, `ogmrContextRelease`, `ogmrLexiconBuilderRelease`, ... (9 total) | NULL-safe release no-ops and order-independent internal refcounting | Gate 4 (Host Conformance Suite) |
 | `ABI.locusAlignment` | Alignment >= max(16, alignof(max_align_t)) bytes for non-empty OgmrBytesView locus slices | Gate 4 (Host Conformance Suite) |
 | `ABI.countBeforePtr` | Count-before-pointer span validation (count == 0 \|\| ptr != NULL) | Gate 4 (Host Conformance Suite) |
 | `ABI.concurrency` | Host memory allocator & thread-safe immutable handle sharing | Gate 4 (Host Conformance Suite) |
+| `ABI.compileTimeExactness` | Exact rational build-time validation, APSP, topology bandwidth solver, and single-rounding binary64 materialization | Gate 4 (Host Conformance Suite) |
+| `ABI.runtimeBinary64Boundary` | Runtime binary64 ABI boundary: bounded termination, unconditional strict non-creation, causal-prefix and published-capacity safe dTau/budget projection, zero-allocation post-callback commit, <=20-callback overflow saturation, and <1 ULP callback payment quantization | Gate 4 (Host Conformance Suite) |
+| `ABI.runtimePrecisionAndDecay` | Fixed-width zero-heap runtime arithmetic, conservative remainder conservation, analytical exponential LIF decay vs rational Pade [0/3] reference, and out-of-domain conservative non-creation | Gate 4 (Host Conformance Suite) |
 | `OgmrAllocator.allThreeRequired`, `OgmrAllocator.powerOfTwoAlign`, `OgmrAllocator.nonZeroAndFailure`, ... (5 total) | Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime | Gate 4 (Host Conformance Suite) |
 | `ogmrStepContextAddMatch` | IEEE-754 non-finite `gain` rejected with `INVALID_ARGUMENT` | Gate 4 (Host Conformance Suite) |
 | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` | IEEE-754 `NaN` bandwidth sanitized to `0` | Gate 4 (Host Conformance Suite) |
 | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` supply sanitized to `0` | Gate 4 (Host Conformance Suite) |
 | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` consumption sanitized to `0` | Gate 4 (Host Conformance Suite) |
-| `ogmrContextCreate`, `ogmrContextRelease`, `ogmrLexiconBuilderCreate`, ... (36 total) | C11 macro, enum and layout assertions plus typed export and callback signature checks | Gate 3A (C11 ABI checks) |
 | `ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, ... (23 total) | Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling | Gate 4 (Host Conformance Suite) |
 | `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept` | UTF-8 OgmrStringView length resolution (OGMR_STRLEN) and non-empty check | Gate 4 (Host Conformance Suite) |
 | `ogmrOpenContextSetLocus`, `ogmrOpenContextClose`, `ogmrStepContextSetLocus`, ... (6 total) | Stack-frame C pointer lifetime enforcement for scoped callback contexts | Gate 4 (Host Conformance Suite) |

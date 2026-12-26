@@ -1552,12 +1552,12 @@ private theorem vrConvertHeadAlong_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC
   | nil => rfl
   | cons e es ih =>
     rcases vr with ⟨w0, r0, inv0⟩; cases r0
-    rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc pt led
+    rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc to_ pt led
     cases pt with
     | nil => unfold vrConvertHeadAlong; dsimp only [scaleVerifiedRun, scaleRunState, List.map]
     | cons t ts =>
       let vr0 : VerifiedRun cg W Locus :=
-        ⟨w0, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv0⟩
+        ⟨w0, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, to_, t :: ts, led⟩, inv0⟩
       change (if hmu : t.measureId = e.u then
                 vrConvertHeadAlong adp2 (vrConvertHeadHop adp2 (scaleVerifiedRun cg lam hlam vr0) e dTau
                   ⟨scaleToken lam t, ts.map (scaleToken lam), rfl, hmu⟩) es dTau
@@ -1602,7 +1602,7 @@ private theorem vrAccumulateHeadToNode_scale {nM nC nCV : Nat} {cg : CoreGraph n
     scaleVerifiedRun cg lam hlam (vrAccumulateHeadToNode adp1 decay vr gamma htok1) := by
   rcases htok1 with ⟨t, ts, h1, hmeq⟩
   rcases vr with ⟨w0, r0, inv0⟩; cases r0; dsimp only at h1 htok2 ⊢; subst h1
-  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc led
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc to_ led
   unfold vrAccumulateHeadToNode
   dsimp only [scaleVerifiedRun, scaleRunState, scaleCoreGraph, List.map]
   let beta0 : Rat := if t.isContinuous && decide (gamma > 0) && decide (t.effSpan > 0) then fclamp (decay.eval gamma t.effSpan).2 0 1 else 1
@@ -1695,6 +1695,7 @@ private theorem vrAccumulateHeadToNode_scale {nM nC nCV : Nat} {cg : CoreGraph n
             , nodeZeroRejected := fun u => if u = (scaleToken lam t).targetNode then mergeRejections (lam * na (scaleToken lam t).targetNode) (beta0 * (scaleToken lam t).amount) (nzr u) (scaleToken lam t).zeroRejected else nzr u
             , intBufs := ib.map (scaleIntBuf lam), inChannels := ic.map (scaleInCh lam), outChannels := oc.map (scaleOutCh lam)
             , unhandledChs := (emitUnhandled adp2 (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).1 nid (uc.map (scaleUnhandledCh lam)) ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure (scaleToken lam t).effSpan ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount) (if (decide ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount > 0) || !(decide (lam * na (scaleToken lam t).targetNode > 0) && decide (beta0 * (scaleToken lam t).amount > 0))) = true then resolvePoolLocus adp2 w0 (scaleToken lam t).locus none (tokenWeightedLoci (scaleToken lam t) 1) else (w0, (scaleToken lam t).locus)).2 (some (.nodeLeak (scaleToken lam t).targetNode.val)) stg ctx rid).2.2
+            , transientOrigins := to_
             , pendingTokens := ts.map (scaleToken lam)
             , ledger := ledgerUnhandled (fun m => scaleLedger lam (led m)) ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure ((scaleToken lam t).amount - beta0 * (scaleToken lam t).amount) } : RunState nM nC nCV Locus) = _
     rw [hbatch, hmeas_eq, hleak_eq, emitUnhandled_scale adp1 adp2 lam hlam hdim, ledgerUnhandled_scale]
@@ -1762,9 +1763,9 @@ private theorem vrRouteHeadInternal_scale {nM nC nCV : Nat} {cg : CoreGraph nM n
     scaleVerifiedRun cg lam hlam (vrRouteHeadInternal adp1 vr dTau qEps htok1) := by
   rcases htok1 with ⟨t, ts, h1⟩
   rcases vr with ⟨w0, r0, inv0⟩; cases r0; dsimp only at h1 htok2 ⊢; subst h1
-  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc led
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc to_ led
   let vr0 : VerifiedRun cg W Locus :=
-    ⟨w0, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv0⟩
+    ⟨w0, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, to_, t :: ts, led⟩, inv0⟩
   unfold vrRouteHeadInternal
   change (if (decide ((scaleToken lam t).zeroHops ≥ nCV) && decide (qEps > 0) && decide ((scaleToken lam t).amount < qEps * (scaleToken lam t).refScale)) = true then
             vrDropHeadUnhandled adp2 (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl ((scaleToken lam t).terminalDt dTau)
@@ -1816,9 +1817,9 @@ private theorem vrFeedHeadToOutCh_scale {nM nC nCV : Nat} {cg : CoreGraph nM nC 
     scaleVerifiedRun cg lam hlam (vrFeedHeadToOutCh adp1 vr htok1 cId params topoB tickDt) := by
   rcases htok1 with ⟨t, ts, h1⟩
   rcases vr with ⟨w0, r0, inv0⟩; cases r0; dsimp only at h1 htok2 ⊢; subst h1
-  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc led
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc to_ led
   let vr0 : VerifiedRun cg W Locus :=
-    ⟨w0, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv0⟩
+    ⟨w0, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, to_, t :: ts, led⟩, inv0⟩
   unfold vrFeedHeadToOutCh
   change (if (scaleToken lam t).blockedAt (scaleToken lam t).targetNode = true then
             vrDropBlockedOutHead adp2 (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl tickDt
@@ -2624,12 +2625,12 @@ private theorem vrAccumulateLifWindow_scale {nM nC nCV : Nat} {cg : CoreGraph nM
     exact hstep2 _ _ (vrPromoteByPred_scale lam hlam head.complementaryWindow (scaleToken lam head).complementaryWindow (fun _ => rfl) a1)
   intro b1 b2 hb; subst hb
   rcases b1 with ⟨w, r, inv⟩; cases r
-  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc pt led
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc to_ pt led
   cases pt with
   | nil => rfl
   | cons t ts =>
     let b0 : VerifiedRun cg W Locus :=
-      ⟨w, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv⟩
+      ⟨w, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, to_, t :: ts, led⟩, inv⟩
     change (if hv : (scaleToken lam head).complementaryWindow (scaleToken lam t) = true ∧
                      (scaleToken lam t).measureId = ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure then
               let c2 := vrCoalesceWithHead (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam b0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
@@ -2713,113 +2714,70 @@ private theorem vrResolveLifExactStep_scale {nM nC nCV : Nat} {cg : CoreGraph nM
         (let r := vrFireWhileReady adp1 v theta rem u1 fuel'; (scaleVerifiedRun cg lam hlam r.1, min r.2 fuel')) := by
       intro u1 u2 rem heq; subst heq
       simp only [vrFireWhileReady_scale adp1 adp2 lam hlam hdim]
+    let lifBody : ∀ (cg' : CoreGraph nM nC nCV) (adp : Adapter nM nC W Locus) (th : Rat)
+        (vrPre : VerifiedRun cg' W Locus) (t0 : Token nM nCV Locus) (ts0 : List (Token nM nCV Locus)),
+        vrPre.run.pendingTokens = t0 :: ts0 → t0.measureId = (cg'.nodes t0.targetNode).measure →
+        VerifiedRun cg' W Locus × Nat := fun cg' adp th vrPre t0 ts0 hpre hm0 =>
+      let aPre := vrPre.run.nodeAcc v
+      let availDecay := clampNonneg (tickDt - vrPre.run.nodeDecayedDt v)
+      if t0.isContinuous && decide (th > 0) && decide (aPre < th) &&
+         decide (t0.remDt > 0) && decide (t0.amount > 0) then
+        let nextRemOpt := findNextLifRemDt v t0.measureId t0.remDt (t0 :: ts0)
+        let rNext : Rat := nextRemOpt.getD 0
+        let winDt : Rat := clampNonneg (t0.remDt - rNext)
+        let winAmt : Rat := if nextRemOpt.isSome then t0.amount * (winDt / t0.effSpan) else t0.amount
+        let effWinDecay := fmin winDt availDecay
+        let aWin := if decide (effWinDecay > 0) && decide (gamma > 0)
+                    then fclamp (cfg.decayModel.eval gamma effWinDecay).1 0 1 else 1
+        let bWin := if decide (gamma > 0)
+                    then fclamp (cfg.decayModel.eval gamma winDt).2 0 1 else 1
+        let aEnd := aWin * aPre + bWin * winAmt
+        if aEnd ≥ th then
+          let tau0 := bisectLifCrossing cfg.decayModel effWinDecay th gamma aPre winAmt winDt
+          let remAfter := clampNonneg (t0.remDt - tau0)
+          let amt1 := t0.amount * (tau0 / t0.effSpan)
+          let vrSp := vrSplitHeadToken vrPre amt1 tau0 remAfter ⟨t0, ts0, hpre⟩
+          let vrDec := vrDecaySingleLifNode adp cfg vrSp v th gamma tau0 tickDt
+          have hdec : vrDec.run.pendingTokens =
+              splitHeadTokenFirst t0 amt1 tau0 :: splitHeadTokenTail t0 ts0 amt1 remAfter :=
+            (vrDecaySingleLifNode_pendingTokens adp cfg vrSp v th gamma tau0 tickDt).trans
+              (vrSplitHeadToken_pendingTokens vrPre amt1 tau0 remAfter t0 ts0 hpre)
+          let vrAcc := vrAccumulateHeadToNode adp cfg.decayModel vrDec gamma ⟨_, _, hdec, hm0⟩
+          let fireRes := vrFireWhileReady adp v th remAfter vrAcc fuel'
+          (fireRes.1, min fireRes.2 fuel')
+        else if nextRemOpt.isSome then
+          let vrSp := vrSplitHeadToken vrPre winAmt winDt rNext ⟨t0, ts0, hpre⟩
+          let vrDec := vrDecaySingleLifNode adp cfg vrSp v th gamma winDt tickDt
+          have hdec : vrDec.run.pendingTokens =
+              splitHeadTokenFirst t0 winAmt winDt :: splitHeadTokenTail t0 ts0 winAmt rNext :=
+            (vrDecaySingleLifNode_pendingTokens adp cfg vrSp v th gamma winDt tickDt).trans
+              (vrSplitHeadToken_pendingTokens vrPre winAmt winDt rNext t0 ts0 hpre)
+          let vrAcc := vrAccumulateLifWindow adp cfg.decayModel t0 vrDec gamma ⟨_, _, hdec, hm0⟩
+          let fireRes := vrFireWhileReady adp v th rNext vrAcc fuel'
+          (fireRes.1, min fireRes.2 fuel')
+        else
+          let vrDec := vrDecaySingleLifNode adp cfg vrPre v th gamma t0.remDt tickDt
+          have hdec : vrDec.run.pendingTokens = t0 :: ts0 :=
+            (vrDecaySingleLifNode_pendingTokens adp cfg vrPre v th gamma t0.remDt tickDt).trans hpre
+          let vrAcc := vrAccumulateLifWindow adp cfg.decayModel t0 vrDec gamma ⟨t0, ts0, hdec, hm0⟩
+          let fireRes := vrFireWhileReady adp v th (clampNonneg (t0.remDt - t0.effSpan)) vrAcc fuel'
+          (fireRes.1, min fireRes.2 fuel')
+      else
+        let vr1 := vrAccumulateHeadToNode adp cfg.decayModel vrPre gamma ⟨t0, ts0, hpre, hm0⟩
+        let fireRes := vrFireWhileReady adp v th t0.remDt vr1 fuel'
+        (fireRes.1, min fireRes.2 fuel')
     suffices hbody : ∀ (vrPre1 : VerifiedRun cg W Locus) (vrPre2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
         (hpre1 : vrPre1.run.pendingTokens = tC :: tsC)
         (hpre2 : vrPre2.run.pendingTokens = scaleToken lam tC :: tsC.map (scaleToken lam)),
         vrPre2 = scaleVerifiedRun cg lam hlam vrPre1 →
-        (let aPre := vrPre2.run.nodeAcc v
-         let availDecay := clampNonneg (tickDt - vrPre2.run.nodeDecayedDt v)
-         if (scaleToken lam tC).isContinuous && decide (lam * theta > 0) && decide (aPre < lam * theta) &&
-            decide ((scaleToken lam tC).remDt > 0) && decide ((scaleToken lam tC).amount > 0) then
-           let nextRemOpt := findNextLifRemDt v (scaleToken lam tC).measureId (scaleToken lam tC).remDt (scaleToken lam tC :: tsC.map (scaleToken lam))
-           let rNext : Rat := nextRemOpt.getD 0
-           let winDt : Rat := clampNonneg ((scaleToken lam tC).remDt - rNext)
-           let winAmt : Rat := if nextRemOpt.isSome then (scaleToken lam tC).amount * (winDt / (scaleToken lam tC).effSpan) else (scaleToken lam tC).amount
-           let effWinDecay := fmin winDt availDecay
-           let aWin := if decide (effWinDecay > 0) && decide (gamma > 0)
-                       then fclamp (cfg.decayModel.eval gamma effWinDecay).1 0 1 else 1
-           let bWin := if decide (gamma > 0)
-                       then fclamp (cfg.decayModel.eval gamma winDt).2 0 1 else 1
-           let aEnd := aWin * aPre + bWin * winAmt
-           if aEnd ≥ lam * theta then
-             let tau0 := bisectLifCrossing cfg.decayModel effWinDecay (lam * theta) gamma aPre winAmt winDt
-             let remAfter := clampNonneg ((scaleToken lam tC).remDt - tau0)
-             let amt1 := (scaleToken lam tC).amount * (tau0 / (scaleToken lam tC).effSpan)
-             let vrSp := vrSplitHeadToken vrPre2 amt1 tau0 remAfter ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2⟩
-             let vrDec := vrDecaySingleLifNode adp2 cfg vrSp v (lam * theta) gamma tau0 tickDt
-             have hdec : vrDec.run.pendingTokens =
-                 splitHeadTokenFirst (scaleToken lam tC) amt1 tau0 :: splitHeadTokenTail (scaleToken lam tC) (tsC.map (scaleToken lam)) amt1 remAfter :=
-               (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp v (lam * theta) gamma tau0 tickDt).trans
-                 (vrSplitHeadToken_pendingTokens vrPre2 amt1 tau0 remAfter (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2)
-             let vrAcc := vrAccumulateHeadToNode adp2 cfg.decayModel vrDec gamma ⟨_, _, hdec, hmC2⟩
-             let fireRes := vrFireWhileReady adp2 v (lam * theta) remAfter vrAcc fuel'
-             (fireRes.1, min fireRes.2 fuel')
-           else if nextRemOpt.isSome then
-             let vrSp := vrSplitHeadToken vrPre2 winAmt winDt rNext ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2⟩
-             let vrDec := vrDecaySingleLifNode adp2 cfg vrSp v (lam * theta) gamma winDt tickDt
-             have hdec : vrDec.run.pendingTokens =
-                 splitHeadTokenFirst (scaleToken lam tC) winAmt winDt :: splitHeadTokenTail (scaleToken lam tC) (tsC.map (scaleToken lam)) winAmt rNext :=
-               (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp v (lam * theta) gamma winDt tickDt).trans
-                 (vrSplitHeadToken_pendingTokens vrPre2 winAmt winDt rNext (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2)
-             let vrAcc := vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC) vrDec gamma ⟨_, _, hdec, hmC2⟩
-             let fireRes := vrFireWhileReady adp2 v (lam * theta) rNext vrAcc fuel'
-             (fireRes.1, min fireRes.2 fuel')
-           else
-             let vrDec := vrDecaySingleLifNode adp2 cfg vrPre2 v (lam * theta) gamma (scaleToken lam tC).remDt tickDt
-             have hdec : vrDec.run.pendingTokens = scaleToken lam tC :: tsC.map (scaleToken lam) :=
-               (vrDecaySingleLifNode_pendingTokens adp2 cfg vrPre2 v (lam * theta) gamma (scaleToken lam tC).remDt tickDt).trans hpre2
-             let vrAcc := vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC) vrDec gamma ⟨scaleToken lam tC, tsC.map (scaleToken lam), hdec, hmC2⟩
-             let fireRes := vrFireWhileReady adp2 v (lam * theta) (clampNonneg ((scaleToken lam tC).remDt - (scaleToken lam tC).effSpan)) vrAcc fuel'
-             (fireRes.1, min fireRes.2 fuel')
-         else
-           let vr1 := vrAccumulateHeadToNode adp2 cfg.decayModel vrPre2 gamma ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2, hmC2⟩
-           let fireRes := vrFireWhileReady adp2 v (lam * theta) (scaleToken lam tC).remDt vr1 fuel'
-           (fireRes.1, min fireRes.2 fuel')) =
-        (let r :=
-          (let aPre := vrPre1.run.nodeAcc v
-           let availDecay := clampNonneg (tickDt - vrPre1.run.nodeDecayedDt v)
-           if tC.isContinuous && decide (theta > 0) && decide (aPre < theta) &&
-              decide (tC.remDt > 0) && decide (tC.amount > 0) then
-             let nextRemOpt := findNextLifRemDt v tC.measureId tC.remDt (tC :: tsC)
-             let rNext : Rat := nextRemOpt.getD 0
-             let winDt : Rat := clampNonneg (tC.remDt - rNext)
-             let winAmt : Rat := if nextRemOpt.isSome then tC.amount * (winDt / tC.effSpan) else tC.amount
-             let effWinDecay := fmin winDt availDecay
-             let aWin := if decide (effWinDecay > 0) && decide (gamma > 0)
-                         then fclamp (cfg.decayModel.eval gamma effWinDecay).1 0 1 else 1
-             let bWin := if decide (gamma > 0)
-                         then fclamp (cfg.decayModel.eval gamma winDt).2 0 1 else 1
-             let aEnd := aWin * aPre + bWin * winAmt
-             if aEnd ≥ theta then
-               let tau0 := bisectLifCrossing cfg.decayModel effWinDecay theta gamma aPre winAmt winDt
-               let remAfter := clampNonneg (tC.remDt - tau0)
-               let amt1 := tC.amount * (tau0 / tC.effSpan)
-               let vrSp := vrSplitHeadToken vrPre1 amt1 tau0 remAfter ⟨tC, tsC, hpre1⟩
-               let vrDec := vrDecaySingleLifNode adp1 cfg vrSp v theta gamma tau0 tickDt
-               have hdec : vrDec.run.pendingTokens =
-                   splitHeadTokenFirst tC amt1 tau0 :: splitHeadTokenTail tC tsC amt1 remAfter :=
-                 (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp v theta gamma tau0 tickDt).trans
-                   (vrSplitHeadToken_pendingTokens vrPre1 amt1 tau0 remAfter tC tsC hpre1)
-               let vrAcc := vrAccumulateHeadToNode adp1 cfg.decayModel vrDec gamma ⟨_, _, hdec, hmC1⟩
-               let fireRes := vrFireWhileReady adp1 v theta remAfter vrAcc fuel'
-               (fireRes.1, min fireRes.2 fuel')
-             else if nextRemOpt.isSome then
-               let vrSp := vrSplitHeadToken vrPre1 winAmt winDt rNext ⟨tC, tsC, hpre1⟩
-               let vrDec := vrDecaySingleLifNode adp1 cfg vrSp v theta gamma winDt tickDt
-               have hdec : vrDec.run.pendingTokens =
-                   splitHeadTokenFirst tC winAmt winDt :: splitHeadTokenTail tC tsC winAmt rNext :=
-                 (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp v theta gamma winDt tickDt).trans
-                   (vrSplitHeadToken_pendingTokens vrPre1 winAmt winDt rNext tC tsC hpre1)
-               let vrAcc := vrAccumulateLifWindow adp1 cfg.decayModel tC vrDec gamma ⟨_, _, hdec, hmC1⟩
-               let fireRes := vrFireWhileReady adp1 v theta rNext vrAcc fuel'
-               (fireRes.1, min fireRes.2 fuel')
-             else
-               let vrDec := vrDecaySingleLifNode adp1 cfg vrPre1 v theta gamma tC.remDt tickDt
-               have hdec : vrDec.run.pendingTokens = tC :: tsC :=
-                 (vrDecaySingleLifNode_pendingTokens adp1 cfg vrPre1 v theta gamma tC.remDt tickDt).trans hpre1
-               let vrAcc := vrAccumulateLifWindow adp1 cfg.decayModel tC vrDec gamma ⟨tC, tsC, hdec, hmC1⟩
-               let fireRes := vrFireWhileReady adp1 v theta (clampNonneg (tC.remDt - tC.effSpan)) vrAcc fuel'
-               (fireRes.1, min fireRes.2 fuel')
-           else
-             let vr1 := vrAccumulateHeadToNode adp1 cfg.decayModel vrPre1 gamma ⟨tC, tsC, hpre1, hmC1⟩
-             let fireRes := vrFireWhileReady adp1 v theta tC.remDt vr1 fuel'
-             (fireRes.1, min fireRes.2 fuel'))
-         (scaleVerifiedRun cg lam hlam r.1, r.2)) by
+        lifBody (scaleCoreGraph lam cg) adp2 (lam * theta) vrPre2 (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2 hmC2 =
+        (let r := lifBody cg adp1 theta vrPre1 tC tsC hpre1 hmC1; (scaleVerifiedRun cg lam hlam r.1, r.2)) by
       exact hbody _ _
         ((vrDecaySingleLifNode_pendingTokens adp1 cfg vrC v theta gamma _ tickDt).trans hC1)
         ((vrDecaySingleLifNode_pendingTokens adp2 cfg (scaleVerifiedRun cg lam hlam vrC) v (lam * theta) gamma _ tickDt).trans hC2)
         (vrDecaySingleLifNode_scale adp1 adp2 cfg lam hlam hdim vrC v theta gamma _ tickDt)
     intro vrPre1 vrPre2 hpre1 hpre2 hpreEq; subst hpreEq
+    dsimp only [lifBody]
     have hcont :
         ((scaleToken lam tC).isContinuous && decide (lam * theta > 0) &&
          decide ((scaleVerifiedRun cg lam hlam vrPre1).run.nodeAcc v < lam * theta) &&
@@ -2829,7 +2787,6 @@ private theorem vrResolveLifExactStep_scale {nM nC nCV : Nat} {cg : CoreGraph nM
       apply Bool.eq_iff_iff.mpr
       simp only [Bool.and_eq_true, decide_eq_true_eq]
       simp only [scaleToken, scaleVerifiedRun_run, scaleRunState, rat_mul_gt_zero_iff hlam, rat_mul_lt_mul_iff_left hlam]
-    dsimp only
     by_cases hct : (tC.isContinuous && decide (theta > 0) && decide (vrPre1.run.nodeAcc v < theta) &&
                     decide (tC.remDt > 0) && decide (tC.amount > 0)) = true
     · rw [ite_eq_left hct, ite_eq_left (by rw [hcont]; exact hct)]
@@ -2871,83 +2828,65 @@ private theorem vrResolveLifExactStep_scale {nM nC nCV : Nat} {cg : CoreGraph nM
             bisectLifCrossing cfg.decayModel effWinDecay theta gamma (vrPre1.run.nodeAcc v) winAmt winDt := by
           rw [hwinAmt]
           exact bisectLifCrossing_scale cfg.decayModel effWinDecay theta gamma (vrPre1.run.nodeAcc v) winAmt winDt lam hlam
+        let crossBody : ∀ (cg' : CoreGraph nM nC nCV) (adp : Adapter nM nC W Locus) (th : Rat)
+            (vrPre : VerifiedRun cg' W Locus) (t0 : Token nM nCV Locus) (ts0 : List (Token nM nCV Locus)),
+            vrPre.run.pendingTokens = t0 :: ts0 → t0.measureId = (cg'.nodes t0.targetNode).measure → Rat →
+            VerifiedRun cg' W Locus × Nat := fun cg' adp th vrPre t0 ts0 hpre hm0 tau =>
+          let remAfter := clampNonneg (t0.remDt - tau)
+          let amt1 := t0.amount * (tau / t0.effSpan)
+          let vrSp := vrSplitHeadToken vrPre amt1 tau remAfter ⟨t0, ts0, hpre⟩
+          let vrDec := vrDecaySingleLifNode adp cfg vrSp v th gamma tau tickDt
+          have hdec : vrDec.run.pendingTokens =
+              splitHeadTokenFirst t0 amt1 tau :: splitHeadTokenTail t0 ts0 amt1 remAfter :=
+            (vrDecaySingleLifNode_pendingTokens adp cfg vrSp v th gamma tau tickDt).trans
+              (vrSplitHeadToken_pendingTokens vrPre amt1 tau remAfter t0 ts0 hpre)
+          let vrAcc := vrAccumulateHeadToNode adp cfg.decayModel vrDec gamma ⟨_, _, hdec, hm0⟩
+          let fireRes := vrFireWhileReady adp v th remAfter vrAcc fuel'
+          (fireRes.1, min fireRes.2 fuel')
         suffices htau : ∀ (tau1 tau2 : Rat), tau2 = tau1 →
-            (let remAfter := clampNonneg ((scaleToken lam tC).remDt - tau2)
-             let amt1 := (scaleToken lam tC).amount * (tau2 / (scaleToken lam tC).effSpan)
-             let vrSp := vrSplitHeadToken (scaleVerifiedRun cg lam hlam vrPre1) amt1 tau2 remAfter ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2⟩
-             let vrDec := vrDecaySingleLifNode adp2 cfg vrSp v (lam * theta) gamma tau2 tickDt
-             have hdec : vrDec.run.pendingTokens =
-                 splitHeadTokenFirst (scaleToken lam tC) amt1 tau2 :: splitHeadTokenTail (scaleToken lam tC) (tsC.map (scaleToken lam)) amt1 remAfter :=
-               (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp v (lam * theta) gamma tau2 tickDt).trans
-                 (vrSplitHeadToken_pendingTokens (scaleVerifiedRun cg lam hlam vrPre1) amt1 tau2 remAfter (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2)
-             let vrAcc := vrAccumulateHeadToNode adp2 cfg.decayModel vrDec gamma ⟨_, _, hdec, hmC2⟩
-             let fireRes := vrFireWhileReady adp2 v (lam * theta) remAfter vrAcc fuel'
-             (fireRes.1, min fireRes.2 fuel')) =
-            (let remAfter := clampNonneg (tC.remDt - tau1)
-             let amt1 := tC.amount * (tau1 / tC.effSpan)
-             let vrSp := vrSplitHeadToken vrPre1 amt1 tau1 remAfter ⟨tC, tsC, hpre1⟩
-             let vrDec := vrDecaySingleLifNode adp1 cfg vrSp v theta gamma tau1 tickDt
-             have hdec : vrDec.run.pendingTokens =
-                 splitHeadTokenFirst tC amt1 tau1 :: splitHeadTokenTail tC tsC amt1 remAfter :=
-               (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp v theta gamma tau1 tickDt).trans
-                 (vrSplitHeadToken_pendingTokens vrPre1 amt1 tau1 remAfter tC tsC hpre1)
-             let vrAcc := vrAccumulateHeadToNode adp1 cfg.decayModel vrDec gamma ⟨_, _, hdec, hmC1⟩
-             let fireRes := vrFireWhileReady adp1 v theta remAfter vrAcc fuel'
-             (scaleVerifiedRun cg lam hlam fireRes.1, min fireRes.2 fuel')) by
+            crossBody (scaleCoreGraph lam cg) adp2 (lam * theta) (scaleVerifiedRun cg lam hlam vrPre1) (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2 hmC2 tau2 =
+            (let r := crossBody cg adp1 theta vrPre1 tC tsC hpre1 hmC1 tau1; (scaleVerifiedRun cg lam hlam r.1, r.2)) by
           exact htau _ _ hbis
         intro tau1 tau2 hteq; subst hteq
         have hamt : (scaleToken lam tC).amount * (tau2 / (scaleToken lam tC).effSpan) =
                     lam * (tC.amount * (tau2 / tC.effSpan)) := by
           change (lam * tC.amount) * _ = _; exact Rat.mul_assoc ..
-        dsimp only
+        dsimp only [crossBody]
         rw [hamt]
         exact hFire _ _ _ (hAcc _ _ _ _ (hDec _ _ _ (hSp _ _ _ _ _ _ _ rfl)))
       · rw [ite_eq_right hcr, ite_eq_right (mt hcross.mp hcr)]
+        let noCrossBody : ∀ (cg' : CoreGraph nM nC nCV) (adp : Adapter nM nC W Locus) (th : Rat)
+            (vrPre : VerifiedRun cg' W Locus) (t0 : Token nM nCV Locus) (ts0 : List (Token nM nCV Locus)),
+            vrPre.run.pendingTokens = t0 :: ts0 → t0.measureId = (cg'.nodes t0.targetNode).measure →
+            Bool → Rat → Rat → VerifiedRun cg' W Locus × Nat := fun cg' adp th vrPre t0 ts0 hpre hm0 isS w wdt =>
+          if isS = true then
+            let vrSp := vrSplitHeadToken vrPre w wdt rNext ⟨t0, ts0, hpre⟩
+            let vrDec := vrDecaySingleLifNode adp cfg vrSp v th gamma wdt tickDt
+            have hdec : vrDec.run.pendingTokens =
+                splitHeadTokenFirst t0 w wdt :: splitHeadTokenTail t0 ts0 w rNext :=
+              (vrDecaySingleLifNode_pendingTokens adp cfg vrSp v th gamma wdt tickDt).trans
+                (vrSplitHeadToken_pendingTokens vrPre w wdt rNext t0 ts0 hpre)
+            let vrAcc := vrAccumulateLifWindow adp cfg.decayModel t0 vrDec gamma ⟨_, _, hdec, hm0⟩
+            let fireRes := vrFireWhileReady adp v th rNext vrAcc fuel'
+            (fireRes.1, min fireRes.2 fuel')
+          else
+            let vrDec := vrDecaySingleLifNode adp cfg vrPre v th gamma t0.remDt tickDt
+            have hdec : vrDec.run.pendingTokens = t0 :: ts0 :=
+              (vrDecaySingleLifNode_pendingTokens adp cfg vrPre v th gamma t0.remDt tickDt).trans hpre
+            let vrAcc := vrAccumulateLifWindow adp cfg.decayModel t0 vrDec gamma ⟨t0, ts0, hdec, hm0⟩
+            let fireRes := vrFireWhileReady adp v th (clampNonneg (t0.remDt - t0.effSpan)) vrAcc fuel'
+            (fireRes.1, min fireRes.2 fuel')
         suffices hwa_body : ∀ (isS : Bool) (w1 w2 : Rat), w2 = lam * w1 →
-            (if isS = true then
-               let vrSp := vrSplitHeadToken (scaleVerifiedRun cg lam hlam vrPre1) w2 winDt2 rNext ⟨scaleToken lam tC, tsC.map (scaleToken lam), hpre2⟩
-               let vrDec := vrDecaySingleLifNode adp2 cfg vrSp v (lam * theta) gamma winDt2 tickDt
-               have hdec : vrDec.run.pendingTokens =
-                   splitHeadTokenFirst (scaleToken lam tC) w2 winDt2 :: splitHeadTokenTail (scaleToken lam tC) (tsC.map (scaleToken lam)) w2 rNext :=
-                 (vrDecaySingleLifNode_pendingTokens adp2 cfg vrSp v (lam * theta) gamma winDt2 tickDt).trans
-                   (vrSplitHeadToken_pendingTokens (scaleVerifiedRun cg lam hlam vrPre1) w2 winDt2 rNext (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2)
-               let vrAcc := vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC) vrDec gamma ⟨_, _, hdec, hmC2⟩
-               let fireRes := vrFireWhileReady adp2 v (lam * theta) rNext vrAcc fuel'
-               (fireRes.1, min fireRes.2 fuel')
-             else
-               let vrDec := vrDecaySingleLifNode adp2 cfg (scaleVerifiedRun cg lam hlam vrPre1) v (lam * theta) gamma (scaleToken lam tC).remDt tickDt
-               have hdec : vrDec.run.pendingTokens = scaleToken lam tC :: tsC.map (scaleToken lam) :=
-                 (vrDecaySingleLifNode_pendingTokens adp2 cfg (scaleVerifiedRun cg lam hlam vrPre1) v (lam * theta) gamma (scaleToken lam tC).remDt tickDt).trans hpre2
-               let vrAcc := vrAccumulateLifWindow adp2 cfg.decayModel (scaleToken lam tC) vrDec gamma ⟨scaleToken lam tC, tsC.map (scaleToken lam), hdec, hmC2⟩
-               let fireRes := vrFireWhileReady adp2 v (lam * theta) (clampNonneg ((scaleToken lam tC).remDt - (scaleToken lam tC).effSpan)) vrAcc fuel'
-               (fireRes.1, min fireRes.2 fuel')) =
-            (let r :=
-              (if isS = true then
-                 let vrSp := vrSplitHeadToken vrPre1 w1 winDt rNext ⟨tC, tsC, hpre1⟩
-                 let vrDec := vrDecaySingleLifNode adp1 cfg vrSp v theta gamma winDt tickDt
-                 have hdec : vrDec.run.pendingTokens =
-                     splitHeadTokenFirst tC w1 winDt :: splitHeadTokenTail tC tsC w1 rNext :=
-                   (vrDecaySingleLifNode_pendingTokens adp1 cfg vrSp v theta gamma winDt tickDt).trans
-                     (vrSplitHeadToken_pendingTokens vrPre1 w1 winDt rNext tC tsC hpre1)
-                 let vrAcc := vrAccumulateLifWindow adp1 cfg.decayModel tC vrDec gamma ⟨_, _, hdec, hmC1⟩
-                 let fireRes := vrFireWhileReady adp1 v theta rNext vrAcc fuel'
-                 (fireRes.1, min fireRes.2 fuel')
-               else
-                 let vrDec := vrDecaySingleLifNode adp1 cfg vrPre1 v theta gamma tC.remDt tickDt
-                 have hdec : vrDec.run.pendingTokens = tC :: tsC :=
-                   (vrDecaySingleLifNode_pendingTokens adp1 cfg vrPre1 v theta gamma tC.remDt tickDt).trans hpre1
-                 let vrAcc := vrAccumulateLifWindow adp1 cfg.decayModel tC vrDec gamma ⟨tC, tsC, hdec, hmC1⟩
-                 let fireRes := vrFireWhileReady adp1 v theta (clampNonneg (tC.remDt - tC.effSpan)) vrAcc fuel'
-                 (fireRes.1, min fireRes.2 fuel'))
-             (scaleVerifiedRun cg lam hlam r.1, r.2)) by
+            noCrossBody (scaleCoreGraph lam cg) adp2 (lam * theta) (scaleVerifiedRun cg lam hlam vrPre1) (scaleToken lam tC) (tsC.map (scaleToken lam)) hpre2 hmC2 isS w2 winDt2 =
+            (let r := noCrossBody cg adp1 theta vrPre1 tC tsC hpre1 hmC1 isS w1 winDt; (scaleVerifiedRun cg lam hlam r.1, r.2)) by
           exact hwa_body nextRemOpt.isSome winAmt winAmt2 hwinAmt
         intro isS w1 w2 hw; subst hw
         cases isS with
         | true =>
-          dsimp only [↓reduceIte]
+          dsimp only [noCrossBody, ↓reduceIte]
           exact hFire _ _ _ (hWin _ _ _ _ (hDec _ _ _ (hSp _ _ _ _ _ _ _ rfl)))
         | false =>
-          dsimp only [Bool.false_eq_true, ↓reduceIte]
+          dsimp only [noCrossBody, Bool.false_eq_true, ↓reduceIte]
           exact hFire _ _ _ (hWin _ _ _ _ (hDec _ _ _ rfl))
     · rw [ite_eq_right hct, ite_eq_right (by rw [hcont]; exact hct)]
       exact hFire _ _ _ (hAcc _ _ _ _ rfl)
@@ -2960,101 +2899,63 @@ private theorem vrResolvePendingStep_scale {nM nC nCV : Nat} {cg : CoreGraph nM 
     (vrResolvePendingStep clex adp1 cfg vr tickDt fuel' defOpt).map
       (scaleVerifiedRun cg lam hlam) (fun p => (scaleVerifiedRun cg lam hlam p.1, p.2)) := by
   unfold vrResolvePendingStep
+  let pendBody : ∀ (cg' : CoreGraph nM nC nCV) (adp : Adapter nM nC W Locus) (vrP : VerifiedRun cg' W Locus),
+      Sum (VerifiedRun cg' W Locus) (VerifiedRun cg' W Locus × Nat) := fun cg' adp vrP =>
+    match h : vrP.run.pendingTokens with
+    | [] => Sum.inl vrP
+    | t :: ts =>
+      if isCascadeTokenDeferred cg' cfg defOpt vrP.run t then Sum.inl vrP
+      else
+        let v := t.targetNode
+        let nd := cg'.nodes v
+        if hne : t.measureId ≠ nd.measure then
+          match clex.routes t.measureId nd.measure with
+          | some route => Sum.inr (vrConvertHeadAlong adp vrP route.edges (fmin t.remDt tickDt), fuel')
+          | none => Sum.inr (vrDropHeadUnhandled adp vrP t ts h (t.terminalDt (fmin t.remDt tickDt)) none, fuel')
+        else
+          have hmeq : t.measureId = (cg'.nodes v).measure := Classical.byContradiction hne
+          let qEps := clampNonneg cfg.quantumEpsilon
+          match cg'.nodes v with
+          | .router _ => Sum.inr (vrRouteHeadInternal adp vrP (fmin t.remDt tickDt) qEps ⟨t, ts, h⟩, fuel')
+          | .lif _ theta gamma =>
+            let vrC := vrCoalesceWithHead cg' vrP t ts h
+            let tC := (coalesceHeadTokens cg' t ts).1
+            let tsC := (coalesceHeadTokens cg' t ts).2
+            have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg' vrP t ts h
+            have hmeta := coalesceHeadTokens_meta cg' t ts
+            have hmC : tC.measureId = (cg'.nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2]; exact hmeq
+            match cfg.stepMode with
+            | .fixed =>
+              let vr1 := vrAccumulateHeadToNode adp cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
+              let fireRes := vrFireWhileReady adp v theta tC.remDt vr1 fuel'
+              Sum.inr (fireRes.1, min fireRes.2 fuel')
+            | .exactSubstep =>
+              Sum.inr (vrResolveLifExactStep adp cfg vrC v theta gamma tickDt tC tsC hC hmC fuel')
+          | .worldOut _ conceptId params topoB =>
+            let vrC := vrCoalesceWithHead cg' vrP t ts h
+            let tC := (coalesceHeadTokens cg' t ts).1
+            let tsC := (coalesceHeadTokens cg' t ts).2
+            have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg' vrP t ts h
+            if tC.blockedAt v then Sum.inr (vrDropBlockedOutHead adp vrC tC tsC hC tickDt, fuel')
+            else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
+              let pKey := if tC.isContinuous then some (.routerSpill v.val tC.streamKey) else none
+              Sum.inr (vrDropHeadUnhandled adp vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
+            else
+              Sum.inr (vrFeedHeadToOutCh adp vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')
   suffices hbody : ∀ (vrP1 : VerifiedRun cg W Locus) (vrP2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
       vrP2 = scaleVerifiedRun cg lam hlam vrP1 →
-      (match h : vrP2.run.pendingTokens with
-       | [] => Sum.inl vrP2
-       | t :: ts =>
-         if isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt vrP2.run t then Sum.inl vrP2
-         else
-           let v := t.targetNode
-           let nd := (scaleCoreGraph lam cg).nodes v
-           if hne : t.measureId ≠ nd.measure then
-             match clex.routes t.measureId nd.measure with
-             | some route => Sum.inr (vrConvertHeadAlong adp2 vrP2 route.edges (fmin t.remDt tickDt), fuel')
-             | none => Sum.inr (vrDropHeadUnhandled adp2 vrP2 t ts h (t.terminalDt (fmin t.remDt tickDt)) none, fuel')
-           else
-             have hmeq : t.measureId = ((scaleCoreGraph lam cg).nodes v).measure := Classical.byContradiction hne
-             let qEps := clampNonneg cfg.quantumEpsilon
-             match (scaleCoreGraph lam cg).nodes v with
-             | .router _ => Sum.inr (vrRouteHeadInternal adp2 vrP2 (fmin t.remDt tickDt) qEps ⟨t, ts, h⟩, fuel')
-             | .lif _ theta gamma =>
-               let vrC := vrCoalesceWithHead (scaleCoreGraph lam cg) vrP2 t ts h
-               let tC := (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).1
-               let tsC := (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).2
-               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens (scaleCoreGraph lam cg) vrP2 t ts h
-               have hmeta := coalesceHeadTokens_meta (scaleCoreGraph lam cg) t ts
-               have hmC : tC.measureId = ((scaleCoreGraph lam cg).nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2]; exact hmeq
-               match cfg.stepMode with
-               | .fixed =>
-                 let vr1 := vrAccumulateHeadToNode adp2 cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
-                 let fireRes := vrFireWhileReady adp2 v theta tC.remDt vr1 fuel'
-                 Sum.inr (fireRes.1, min fireRes.2 fuel')
-               | .exactSubstep =>
-                 Sum.inr (vrResolveLifExactStep adp2 cfg vrC v theta gamma tickDt tC tsC hC hmC fuel')
-             | .worldOut _ conceptId params topoB =>
-               let vrC := vrCoalesceWithHead (scaleCoreGraph lam cg) vrP2 t ts h
-               let tC := (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).1
-               let tsC := (coalesceHeadTokens (scaleCoreGraph lam cg) t ts).2
-               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens (scaleCoreGraph lam cg) vrP2 t ts h
-               if tC.blockedAt v then Sum.inr (vrDropBlockedOutHead adp2 vrC tC tsC hC tickDt, fuel')
-               else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
-                 let pKey := if tC.isContinuous then some (.routerSpill v.val tC.streamKey) else none
-                 Sum.inr (vrDropHeadUnhandled adp2 vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
-               else
-                 Sum.inr (vrFeedHeadToOutCh adp2 vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')
-             : Sum (VerifiedRun (scaleCoreGraph lam cg) W Locus) (VerifiedRun (scaleCoreGraph lam cg) W Locus × Nat)) =
+      pendBody (scaleCoreGraph lam cg) adp2 vrP2 =
       Sum.map (scaleVerifiedRun cg lam hlam) (fun p => (scaleVerifiedRun cg lam hlam p.1, p.2))
-      (match h : vrP1.run.pendingTokens with
-       | [] => Sum.inl vrP1
-       | t :: ts =>
-         if isCascadeTokenDeferred cg cfg defOpt vrP1.run t then Sum.inl vrP1
-         else
-           let v := t.targetNode
-           let nd := cg.nodes v
-           if hne : t.measureId ≠ nd.measure then
-             match clex.routes t.measureId nd.measure with
-             | some route => Sum.inr (vrConvertHeadAlong adp1 vrP1 route.edges (fmin t.remDt tickDt), fuel')
-             | none => Sum.inr (vrDropHeadUnhandled adp1 vrP1 t ts h (t.terminalDt (fmin t.remDt tickDt)) none, fuel')
-           else
-             have hmeq : t.measureId = (cg.nodes v).measure := Classical.byContradiction hne
-             let qEps := clampNonneg cfg.quantumEpsilon
-             match cg.nodes v with
-             | .router _ => Sum.inr (vrRouteHeadInternal adp1 vrP1 (fmin t.remDt tickDt) qEps ⟨t, ts, h⟩, fuel')
-             | .lif _ theta gamma =>
-               let vrC := vrCoalesceWithHead cg vrP1 t ts h
-               let tC := (coalesceHeadTokens cg t ts).1
-               let tsC := (coalesceHeadTokens cg t ts).2
-               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vrP1 t ts h
-               have hmeta := coalesceHeadTokens_meta cg t ts
-               have hmC : tC.measureId = (cg.nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2]; exact hmeq
-               match cfg.stepMode with
-               | .fixed =>
-                 let vr1 := vrAccumulateHeadToNode adp1 cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
-                 let fireRes := vrFireWhileReady adp1 v theta tC.remDt vr1 fuel'
-                 Sum.inr (fireRes.1, min fireRes.2 fuel')
-               | .exactSubstep =>
-                 Sum.inr (vrResolveLifExactStep adp1 cfg vrC v theta gamma tickDt tC tsC hC hmC fuel')
-             | .worldOut _ conceptId params topoB =>
-               let vrC := vrCoalesceWithHead cg vrP1 t ts h
-               let tC := (coalesceHeadTokens cg t ts).1
-               let tsC := (coalesceHeadTokens cg t ts).2
-               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vrP1 t ts h
-               if tC.blockedAt v then Sum.inr (vrDropBlockedOutHead adp1 vrC tC tsC hC tickDt, fuel')
-               else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
-                 let pKey := if tC.isContinuous then some (.routerSpill v.val tC.streamKey) else none
-                 Sum.inr (vrDropHeadUnhandled adp1 vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
-               else
-                 Sum.inr (vrFeedHeadToOutCh adp1 vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')) by
+        (pendBody cg adp1 vrP1) by
     exact hbody _ _ (vrPromoteCascadeReady_scale lam hlam cfg defOpt tickDt vr)
   intro vrP1 vrP2 hp; subst hp
   rcases vrP1 with ⟨w, r, inv⟩; cases r
-  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc pt led
+  rename_i ctx rid st io il stg nid na nl ndd nca nzr ib ic oc uc to_ pt led
   cases pt with
   | nil => rfl
   | cons t ts =>
     let vr0 : VerifiedRun cg W Locus :=
-      ⟨w, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, t :: ts, led⟩, inv⟩
+      ⟨w, ⟨ctx, rid, st, io, il, stg, nid, na, nl, ndd, nca, nzr, ib, ic, oc, uc, to_, t :: ts, led⟩, inv⟩
     have hdef : isCascadeTokenDeferred (scaleCoreGraph lam cg) cfg defOpt (scaleVerifiedRun cg lam hlam vr0).run (scaleToken lam t) =
                 isCascadeTokenDeferred cg cfg defOpt vr0.run t :=
       isCascadeTokenDeferred_scale lam hlam cg cfg defOpt vr0.run t
@@ -3080,76 +2981,50 @@ private theorem vrResolvePendingStep_scale {nM nC nCV : Nat} {cg : CoreGraph nM 
       · have hne2 : ¬ ((scaleToken lam t).measureId ≠ ((scaleCoreGraph lam cg).nodes (scaleToken lam t).targetNode).measure) := by
           change ¬ (t.measureId ≠ _); rw [hmeas]; exact hne
         rw [dite_eq_right hne, dite_eq_right hne2]
-        suffices hnode : ∀ (nd : CoreNode nM nC)
-            (hndEq : cg.nodes t.targetNode = nd)
-            (hmeq1 : t.measureId = nd.measure)
-            (hmeq2 : (scaleToken lam t).measureId = (scaleCoreNode lam nd).measure),
-            (let qEps := clampNonneg cfg.quantumEpsilon
-             match scaleCoreNode lam nd with
-             | .router _ => Sum.inr (vrRouteHeadInternal adp2 (scaleVerifiedRun cg lam hlam vr0) (fmin (scaleToken lam t).remDt tickDt) qEps ⟨scaleToken lam t, ts.map (scaleToken lam), rfl⟩, fuel')
-             | .lif _ theta gamma =>
-               let vrC := vrCoalesceWithHead (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
-               let tC := (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1
-               let tsC := (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).2
-               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
-               have hmeta := coalesceHeadTokens_meta (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))
-               have hmC : tC.measureId = ((scaleCoreGraph lam cg).nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2]; change (scaleToken lam t).measureId = (scaleCoreNode lam (cg.nodes t.targetNode)).measure; rw [hndEq]; exact hmeq2
-               match cfg.stepMode with
-               | .fixed =>
-                 let vr1 := vrAccumulateHeadToNode adp2 cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
-                 let fireRes := vrFireWhileReady adp2 (scaleToken lam t).targetNode theta tC.remDt vr1 fuel'
-                 Sum.inr (fireRes.1, min fireRes.2 fuel')
-               | .exactSubstep =>
-                 Sum.inr (vrResolveLifExactStep adp2 cfg vrC (scaleToken lam t).targetNode theta gamma tickDt tC tsC hC hmC fuel')
-             | .worldOut _ conceptId params topoB =>
-               let vrC := vrCoalesceWithHead (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
-               let tC := (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).1
-               let tsC := (coalesceHeadTokens (scaleCoreGraph lam cg) (scaleToken lam t) (ts.map (scaleToken lam))).2
-               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens (scaleCoreGraph lam cg) (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl
-               if tC.blockedAt (scaleToken lam t).targetNode then Sum.inr (vrDropBlockedOutHead adp2 vrC tC tsC hC tickDt, fuel')
-               else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
-                 let pKey := if tC.isContinuous then some (.routerSpill (scaleToken lam t).targetNode.val tC.streamKey) else none
-                 Sum.inr (vrDropHeadUnhandled adp2 vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
-               else
-                 Sum.inr (vrFeedHeadToOutCh adp2 vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')
-             : Sum (VerifiedRun (scaleCoreGraph lam cg) W Locus) (VerifiedRun (scaleCoreGraph lam cg) W Locus × Nat)) =
+        let nodeBody : ∀ (cg' : CoreGraph nM nC nCV) (adp : Adapter nM nC W Locus) (vrP : VerifiedRun cg' W Locus)
+            (t0 : Token nM nCV Locus) (ts0 : List (Token nM nCV Locus)),
+            vrP.run.pendingTokens = t0 :: ts0 → t0.measureId = (cg'.nodes t0.targetNode).measure →
+            CoreNode nM nC → Sum (VerifiedRun cg' W Locus) (VerifiedRun cg' W Locus × Nat) := fun cg' adp vrP t0 ts0 h0 hmeq nd =>
+          let qEps := clampNonneg cfg.quantumEpsilon
+          match nd with
+          | .router _ => Sum.inr (vrRouteHeadInternal adp vrP (fmin t0.remDt tickDt) qEps ⟨t0, ts0, h0⟩, fuel')
+          | .lif _ theta gamma =>
+            let vrC := vrCoalesceWithHead cg' vrP t0 ts0 h0
+            let tC := (coalesceHeadTokens cg' t0 ts0).1
+            let tsC := (coalesceHeadTokens cg' t0 ts0).2
+            have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg' vrP t0 ts0 h0
+            have hmeta := coalesceHeadTokens_meta cg' t0 ts0
+            have hmC : tC.measureId = (cg'.nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2]; exact hmeq
+            match cfg.stepMode with
+            | .fixed =>
+              let vr1 := vrAccumulateHeadToNode adp cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
+              let fireRes := vrFireWhileReady adp t0.targetNode theta tC.remDt vr1 fuel'
+              Sum.inr (fireRes.1, min fireRes.2 fuel')
+            | .exactSubstep =>
+              Sum.inr (vrResolveLifExactStep adp cfg vrC t0.targetNode theta gamma tickDt tC tsC hC hmC fuel')
+          | .worldOut _ conceptId params topoB =>
+            let vrC := vrCoalesceWithHead cg' vrP t0 ts0 h0
+            let tC := (coalesceHeadTokens cg' t0 ts0).1
+            let tsC := (coalesceHeadTokens cg' t0 ts0).2
+            have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg' vrP t0 ts0 h0
+            if tC.blockedAt t0.targetNode then Sum.inr (vrDropBlockedOutHead adp vrC tC tsC hC tickDt, fuel')
+            else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
+              let pKey := if tC.isContinuous then some (.routerSpill t0.targetNode.val tC.streamKey) else none
+              Sum.inr (vrDropHeadUnhandled adp vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
+            else
+              Sum.inr (vrFeedHeadToOutCh adp vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')
+        suffices hnode : ∀ (nd : CoreNode nM nC),
+            nodeBody (scaleCoreGraph lam cg) adp2 (scaleVerifiedRun cg lam hlam vr0) (scaleToken lam t) (ts.map (scaleToken lam)) rfl (Classical.byContradiction hne2) (scaleCoreNode lam nd) =
             Sum.map (scaleVerifiedRun cg lam hlam) (fun (p : VerifiedRun cg W Locus × Nat) => (scaleVerifiedRun cg lam hlam p.1, p.2))
-            (let qEps := clampNonneg cfg.quantumEpsilon
-             match nd with
-             | .router _ => Sum.inr (vrRouteHeadInternal adp1 vr0 (fmin t.remDt tickDt) qEps ⟨t, ts, rfl⟩, fuel')
-             | .lif _ theta gamma =>
-               let vrC := vrCoalesceWithHead cg vr0 t ts rfl
-               let tC := (coalesceHeadTokens cg t ts).1
-               let tsC := (coalesceHeadTokens cg t ts).2
-               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vr0 t ts rfl
-               have hmeta := coalesceHeadTokens_meta cg t ts
-               have hmC : tC.measureId = (cg.nodes tC.targetNode).measure := by rw [hmeta.1, hmeta.2, hndEq]; exact hmeq1
-               match cfg.stepMode with
-               | .fixed =>
-                 let vr1 := vrAccumulateHeadToNode adp1 cfg.decayModel vrC gamma ⟨tC, tsC, hC, hmC⟩
-                 let fireRes := vrFireWhileReady adp1 t.targetNode theta tC.remDt vr1 fuel'
-                 Sum.inr (fireRes.1, min fireRes.2 fuel')
-               | .exactSubstep =>
-                 Sum.inr (vrResolveLifExactStep adp1 cfg vrC t.targetNode theta gamma tickDt tC tsC hC hmC fuel')
-             | .worldOut _ conceptId params topoB =>
-               let vrC := vrCoalesceWithHead cg vr0 t ts rfl
-               let tC := (coalesceHeadTokens cg t ts).1
-               let tsC := (coalesceHeadTokens cg t ts).2
-               have hC : vrC.run.pendingTokens = tC :: tsC := vrCoalesceWithHead_pendingTokens cg vr0 t ts rfl
-               if tC.blockedAt t.targetNode then Sum.inr (vrDropBlockedOutHead adp1 vrC tC tsC hC tickDt, fuel')
-               else if decide (tC.zeroHops ≥ nCV) && decide (qEps > 0) && decide (tC.amount < qEps * tC.refScale) then
-                 let pKey := if tC.isContinuous then some (.routerSpill t.targetNode.val tC.streamKey) else none
-                 Sum.inr (vrDropHeadUnhandled adp1 vrC tC tsC hC (tC.terminalDt (fmin tC.remDt tickDt)) pKey, fuel')
-               else
-                 Sum.inr (vrFeedHeadToOutCh adp1 vrC ⟨tC, tsC, hC⟩ conceptId params topoB tickDt, fuel')) by
-          exact hnode (cg.nodes t.targetNode) rfl (Classical.byContradiction hne) (Classical.byContradiction hne2)
-        intro nd hndEq hmeq1 hmeq2
+              (nodeBody cg adp1 vr0 t ts rfl (Classical.byContradiction hne) nd) by
+          exact hnode (cg.nodes t.targetNode)
+        intro nd
         cases nd with
         | router m0 =>
-          simp only [scaleCoreNode, Sum.map_inr]
+          simp only [nodeBody, scaleCoreNode, Sum.map_inr]
           exact congrArg (fun x => Sum.inr (x, fuel')) (vrRouteHeadInternal_scale adp1 adp2 lam hlam hdim vr0 (fmin t.remDt tickDt) (clampNonneg cfg.quantumEpsilon) ⟨t, ts, rfl⟩ ⟨scaleToken lam t, ts.map (scaleToken lam), rfl⟩)
         | lif m0 theta gamma =>
-          simp only [scaleCoreNode]
+          simp only [nodeBody, scaleCoreNode]
           have hco := vrCoalesceWithHead_scale lam hlam vr0 t ts rfl rfl
           have hct := coalesceHeadTokens_scale (cg := cg) lam hlam t ts
           suffices hlif : ∀ (vrC1 : VerifiedRun cg W Locus) (vrC2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
@@ -3185,7 +3060,7 @@ private theorem vrResolvePendingStep_scale {nM nC nCV : Nat} {cg : CoreGraph nM 
             simp only [Sum.map_inr]
             exact congrArg Sum.inr (vrResolveLifExactStep_scale adp1 adp2 cfg lam hlam hdim vrC1 t.targetNode theta gamma tickDt t1 ts1 hC1 hC2 hmC1 hmC2 fuel')
         | worldOut m0 conceptId params topoB =>
-          simp only [scaleCoreNode]
+          simp only [nodeBody, scaleCoreNode]
           have hco := vrCoalesceWithHead_scale lam hlam vr0 t ts rfl rfl
           have hct := coalesceHeadTokens_scale (cg := cg) lam hlam t ts
           suffices hout : ∀ (vrC1 : VerifiedRun cg W Locus) (vrC2 : VerifiedRun (scaleCoreGraph lam cg) W Locus)
@@ -3855,70 +3730,31 @@ private theorem vrCloseDrainedChannels_scale {nM nC nCV : Nat} {cg : CoreGraph n
       ids.foldl (fun cur cid => vrSettleOutChAt adp2 cur cid 0 true) (scaleVerifiedRun cg lam hlam a) =
       scaleVerifiedRun cg lam hlam (ids.foldl (fun cur cid => vrSettleOutChAt adp1 cur cid 0 true) a) :=
     fun ids a => scale_foldl_vr lam hlam _ _ (fun cur cid => vrSettleOutChAt_scale adp1 adp2 lam hlam hdim cur cid 0 true false 0) ids a
+  let tailClose : ∀ (cg' : CoreGraph nM nC nCV) (adp : Adapter nM nC W Locus) (vr' : VerifiedRun cg' W Locus),
+      W × RunState nM nC nCV Locus := fun cg' adp vr' =>
+    let hasOpenIn1 := vr'.run.inChannels.any (fun c => !c.closed)
+    let hasOpenOut1 := vr'.run.outChannels.any (fun c => !c.closed)
+    let hasIntBuf1 := vr'.run.intBufs.any (fun b => b.q > 0)
+    let hasPending1 := !vr'.run.pendingTokens.isEmpty
+    let hasReadyLif1 := hasReadyLifNode cg' vr'.run
+    let truncated1 := hl || hasPending1 || hasReadyLif1
+    let hasLeaking1 := (List.finRange nCV).any (fun v =>
+      match cg'.nodes v with
+      | .lif _ _ gamma => decide (gamma > 0 ∧ vr'.run.nodeAcc v > 0)
+      | _ => false)
+    let anyActiveSource := hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1
+    let closeStep := closeUnhandledStep adp vr'.run.contextId vr'.run.runId vr'.run.sourceTag anyActiveSource (decide (dt > 0)) truncated1
+    let res := vr'.run.unhandledChs.foldl closeStep (vr'.world, [])
+    (res.1, { vr'.run with unhandledChs := res.2 })
   suffices htail : ∀ (vr1 : VerifiedRun cg W Locus) (vr2 : VerifiedRun (scaleCoreGraph lam cg) W Locus),
       vr2 = scaleVerifiedRun cg lam hlam vr1 →
-      (let hasOpenIn1 := vr2.run.inChannels.any (fun c => !c.closed)
-       let hasOpenOut1 := vr2.run.outChannels.any (fun c => !c.closed)
-       let hasIntBuf1 := vr2.run.intBufs.any (fun b => b.q > 0)
-       let hasPending1 := !vr2.run.pendingTokens.isEmpty
-       let hasReadyLif1 := hasReadyLifNode (scaleCoreGraph lam cg) vr2.run
-       let truncated1 := hl || hasPending1 || hasReadyLif1
-       let hasLeaking1 := (List.finRange nCV).any (fun v =>
-         match (scaleCoreGraph lam cg).nodes v with
-         | .lif _ _ gamma => decide (gamma > 0 ∧ vr2.run.nodeAcc v > 0)
-         | _ => false)
-       let anyActiveSource := hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1
-       let closeStep := closeUnhandledStep adp2 vr2.run.contextId vr2.run.runId vr2.run.sourceTag anyActiveSource (decide (dt > 0)) truncated1
-       let res := vr2.run.unhandledChs.foldl closeStep (vr2.world, [])
-       res.1) =
-      (let hasOpenIn1 := vr1.run.inChannels.any (fun c => !c.closed)
-       let hasOpenOut1 := vr1.run.outChannels.any (fun c => !c.closed)
-       let hasIntBuf1 := vr1.run.intBufs.any (fun b => b.q > 0)
-       let hasPending1 := !vr1.run.pendingTokens.isEmpty
-       let hasReadyLif1 := hasReadyLifNode cg vr1.run
-       let truncated1 := hl || hasPending1 || hasReadyLif1
-       let hasLeaking1 := (List.finRange nCV).any (fun v =>
-         match cg.nodes v with
-         | .lif _ _ gamma => decide (gamma > 0 ∧ vr1.run.nodeAcc v > 0)
-         | _ => false)
-       let anyActiveSource := hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1
-       let closeStep := closeUnhandledStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag anyActiveSource (decide (dt > 0)) truncated1
-       let res := vr1.run.unhandledChs.foldl closeStep (vr1.world, [])
-       res.1) ∧
-      (let hasOpenIn1 := vr2.run.inChannels.any (fun c => !c.closed)
-       let hasOpenOut1 := vr2.run.outChannels.any (fun c => !c.closed)
-       let hasIntBuf1 := vr2.run.intBufs.any (fun b => b.q > 0)
-       let hasPending1 := !vr2.run.pendingTokens.isEmpty
-       let hasReadyLif1 := hasReadyLifNode (scaleCoreGraph lam cg) vr2.run
-       let truncated1 := hl || hasPending1 || hasReadyLif1
-       let hasLeaking1 := (List.finRange nCV).any (fun v =>
-         match (scaleCoreGraph lam cg).nodes v with
-         | .lif _ _ gamma => decide (gamma > 0 ∧ vr2.run.nodeAcc v > 0)
-         | _ => false)
-       let anyActiveSource := hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1
-       let closeStep := closeUnhandledStep adp2 vr2.run.contextId vr2.run.runId vr2.run.sourceTag anyActiveSource (decide (dt > 0)) truncated1
-       let res := vr2.run.unhandledChs.foldl closeStep (vr2.world, [])
-       ({ vr2.run with unhandledChs := res.2 } : RunState nM nC nCV Locus)) =
-      scaleRunState lam
-      (let hasOpenIn1 := vr1.run.inChannels.any (fun c => !c.closed)
-       let hasOpenOut1 := vr1.run.outChannels.any (fun c => !c.closed)
-       let hasIntBuf1 := vr1.run.intBufs.any (fun b => b.q > 0)
-       let hasPending1 := !vr1.run.pendingTokens.isEmpty
-       let hasReadyLif1 := hasReadyLifNode cg vr1.run
-       let truncated1 := hl || hasPending1 || hasReadyLif1
-       let hasLeaking1 := (List.finRange nCV).any (fun v =>
-         match cg.nodes v with
-         | .lif _ _ gamma => decide (gamma > 0 ∧ vr1.run.nodeAcc v > 0)
-         | _ => false)
-       let anyActiveSource := hasOpenIn1 || hasOpenOut1 || hasIntBuf1 || truncated1 || hasLeaking1
-       let closeStep := closeUnhandledStep adp1 vr1.run.contextId vr1.run.runId vr1.run.sourceTag anyActiveSource (decide (dt > 0)) truncated1
-       let res := vr1.run.unhandledChs.foldl closeStep (vr1.world, [])
-       { vr1.run with unhandledChs := res.2 }) by
+      (tailClose (scaleCoreGraph lam cg) adp2 vr2).1 = (tailClose cg adp1 vr1).1 ∧
+      (tailClose (scaleCoreGraph lam cg) adp2 vr2).2 = scaleRunState lam (tailClose cg adp1 vr1).2 by
     apply VerifiedRun.ext
     · exact (htail _ _ (by rw [hids, hfold1])).1
     · exact (htail _ _ (by rw [hids, hfold1])).2
   intro vr1 vr2 hveq; subst hveq
-  dsimp only [scaleVerifiedRun]
+  dsimp only [tailClose, scaleVerifiedRun]
   rw [hasReadyLifNode_scale lam hlam]
   dsimp only [scaleRunState]
   rw [anyIn_open_scale, anyOut_open_scale, anyIntBuf_pos_scale lam hlam, pending_isEmpty_scale]

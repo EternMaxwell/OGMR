@@ -2,11 +2,11 @@
 
 > Tier 0 (Frozen at 1.0 · Pure Kernel-Proved) — Continuous Measure-Flow Algebra, Skorokhod Reflection, Continuous LIF, and Discretization Bridge
 
-This document defines the **pure continuous mathematical essence** of OGMR. Laws over linearly ordered fields hold under their stated hypotheses, including existence of the trajectories being compared. Section 5 then establishes exact sampling and quantitative convergence bounds for discrete tick simulation.
+This Tier 0 document collects the formal continuous-time definitions and `@[ogmr_prop]` theorems below (Sections 1–4) together with the continuous-to-discrete bridge theorems in Section 5.
 
 For surface graph validation, Core IR lowering, operational channel roles (`IN` / `OUT(concept)` / `OUT(NONE)`), and world-adapter design patterns, see [runtime.md](runtime.md).
 
-> **Minimal Mathematical Primitives (Pure Kernel-Proved)**: At the pure theory layer, OGMR consists solely of two irreducible primitives — the **Conservative Transport Conduit** (Skorokhod capacity reflection + arbitrage-free Lexicon conversion) and the **Open-System 3-Exit Boundary Operator** (external flux injection and 3-exit conservative partition). Surface flow graphs, operational channel taxonomy (`IN`, `OUT(concept)`, `OUT(NONE)`, `StreamKey`, `Stage 0..3`), and authoring conveniences (`Pattern`, `Composition`, `Import`) strictly live in downstream tiers.
+> **Document Scope**: This Tier 0 document organizes the formal continuous lexicon, transport-conduit, continuous LIF, 3-exit boundary, and discretization-bridge items listed below. Surface flow graphs, operational channel taxonomy (`IN`, `OUT(concept)`, `OUT(NONE)`, `StreamKey`, `Stage 0..3`), and authoring conveniences (`Pattern`, `Composition`, `Import`) are specified in downstream tiers.
 
 ## Table of Contents
 
@@ -20,7 +20,7 @@ For surface graph validation, Core IR lowering, operational channel roles (`IN` 
 
 ## 1. Closed Measure Lexicon and Lyapunov Valuation Theory
 
-A closed Lexicon defines scalar measures, parameter ranges, and directed conversion edges. The no-arbitrage characterization guarantees that total Lyapunov value never increases (output plus waste ≤ input). Canonical tie-breaking selects a unique optimal route.
+This section presents the formal closed Lexicon definitions, no-arbitrage Lyapunov valuation theorems, and canonical all-pairs routing properties below.
 
 ### Measures, Concepts, Parameter Ranges, and Conversion Edges
 
@@ -234,7 +234,7 @@ theorem OGMR.CompiledLexicon.route_rateProd_pos :
 
 ## 2. Continuous Conservative Transport Conduit (Skorokhod Reflection)
 
-For arbitrary linearly ordered fields, Skorokhod uniqueness and capacity monotonicity assume solutions exist. Existence for arbitrary admissible inflow uses completeness, as on ℝ. Finite step inputs and piecewise-constant rates with finitely many changes admit direct constructions over the field. The constant-inflow solution is given below.
+This section presents the formal Skorokhod reflection definitions, uniqueness, monotonicity, and closed-form transport conduit theorems below.
 
 ### Continuous-Time Skorokhod Reflection Conduit
 
@@ -330,7 +330,7 @@ theorem OGMR.Theory.continuous_skorokhod_const_inflow_closed_form :
 
 ## 3. Continuous Leaky Integrate-and-Fire (LIF) Dynamics
 
-Powered by the axiomatized continuous exponential semigroup `ExpSemigroup`, continuous LIF accumulators obey exact conservation, semigroup composition, the steady-state anti-spam ceiling $I / \gamma$, and exact first-passage threshold splitting at $\tau_0$.
+This section presents the axiomatized continuous exponential semigroup `ExpSemigroup` together with the formal continuous LIF conservation, semigroup, steady-state ceiling, and threshold-splitting theorems below.
 
 ### Continuous Exponential Decay Semigroup and LIF Dynamics
 
@@ -458,7 +458,7 @@ theorem OGMR.Theory.continuous_lif_threshold_split :
 
 ## 4. Open-System 3-Exit Boundary Operator and Global Thermodynamic Law
 
-Every external boundary interaction follows the unified 3-exit partition and sealed-buffer continuity law. Combined with any arbitrage-free Lexicon valuation, this yields the continuous global first-and-second thermodynamic law across the entire open network.
+This section presents the formal 3-exit boundary partition, sealed-buffer continuity law, and global open-system thermodynamic theorems below.
 
 ### Unified 3-Exit Boundary Operator and Sealed-Buffer Law
 
@@ -676,7 +676,7 @@ theorem OGMR.Theory.continuous_global_lyapunov_bound :
 
 ## 5. Continuous-to-Discrete Exactness and Convergence Bridge
 
-The bridge theorems below formally relate discrete tick simulation ($\Delta\tau \ge 0$) to the continuous core: exact Refill-Then-Slice sampling, time-varying inflow sandwich bounds, positive-real monotone Padé `[0/3]` damping with 0 < R(x) ≤ 1 and R(x) → 0 as x → ∞, fourth-order local one-step error O(x⁴) (third-order global for constant coefficients over a fixed real time interval), and $O(\Delta\tau)$ mid-flight collision-close bounds.
+This section presents the formal continuous-to-discrete bridge theorems below, relating discrete tick simulation ($\Delta\tau \ge 0$) to the continuous core.
 
 ### Exact Skorokhod Sampling and Non-Constant Inflow Convergence
 

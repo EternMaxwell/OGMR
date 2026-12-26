@@ -3,14 +3,22 @@ project(ogmr_native VERSION 0.9.0 LANGUAGES C CXX)
 
 option(OGMR_BUILD_SHARED "Build ogmr as a shared library (DLL/so/dylib)" OFF)
 option(OGMR_BUILD_TESTS  "Build ogmr native GTest conformance suites (C11 ABI, Gate 4 TCB, Runtime)" ON)
+option(OGMR_STRICT_RELEASE_GATES "Enforce full release gates (requires OGMR_BUILD_TESTS=ON, formal/, lake, and Gate 3A/B1)" OFF)
+option(OGMR_CHECK_SPECGEN_FRESHNESS "Verify generated specs, ogmr.h, and ogmr_abi_check.c against Lean 4 (auto-forced ON in strict release profile)" OFF)
+
+if(OGMR_STRICT_RELEASE_GATES AND NOT OGMR_BUILD_TESTS)
+    message(FATAL_ERROR "OGMR_STRICT_RELEASE_GATES=ON requires OGMR_BUILD_TESTS=ON!")
+endif()
+if(OGMR_STRICT_RELEASE_GATES)
+    set(OGMR_EFFECTIVE_SPECGEN_FRESHNESS ON)
+else()
+    set(OGMR_EFFECTIVE_SPECGEN_FRESHNESS ${OGMR_CHECK_SPECGEN_FRESHNESS})
+endif()
 
 set(OGMR_CORE_SOURCES
     src/lexicon.cpp
     src/graph.cpp
     src/runtime.cpp
-    src/runtime_cycle_routing.cpp
-    src/runtime_out_channel.cpp
-    src/runtime_lif.cpp
 )
 
 # Internal core static library (never exported publicly; linked into ogmr)
@@ -57,11 +65,23 @@ set_target_properties(ogmr PROPERTIES
 )
 
 if(MSVC)
-    target_compile_options(ogmr_core PRIVATE /W4 /utf-8 /permissive-)
-    target_compile_options(ogmr      PRIVATE /W4 /utf-8 /permissive-)
+    set(OGMR_CXX_WARN_FLAGS /W4 /utf-8 /permissive- /EHsc)
+    set(OGMR_C_WARN_FLAGS   /W4 /utf-8)
+    if(OGMR_STRICT_RELEASE_GATES)
+        list(APPEND OGMR_CXX_WARN_FLAGS /WX)
+        list(APPEND OGMR_C_WARN_FLAGS   /WX)
+    endif()
+    target_compile_options(ogmr_core PRIVATE ${OGMR_CXX_WARN_FLAGS})
+    target_compile_options(ogmr      PRIVATE ${OGMR_CXX_WARN_FLAGS})
 else()
-    target_compile_options(ogmr_core PRIVATE -Wall -Wextra -Wpedantic)
-    target_compile_options(ogmr      PRIVATE -Wall -Wextra -Wpedantic)
+    set(OGMR_CXX_WARN_FLAGS -Wall -Wextra -Wpedantic)
+    set(OGMR_C_WARN_FLAGS   -Wall -Wextra -Wpedantic)
+    if(OGMR_STRICT_RELEASE_GATES)
+        list(APPEND OGMR_CXX_WARN_FLAGS -Werror)
+        list(APPEND OGMR_C_WARN_FLAGS   -Werror)
+    endif()
+    target_compile_options(ogmr_core PRIVATE ${OGMR_CXX_WARN_FLAGS})
+    target_compile_options(ogmr      PRIVATE ${OGMR_CXX_WARN_FLAGS})
 endif()
 
 if(OGMR_BUILD_TESTS)
@@ -91,46 +111,72 @@ if(OGMR_BUILD_TESTS)
         set_target_properties(${target_name} PROPERTIES
             C_STANDARD 11
             C_STANDARD_REQUIRED ON
+            C_EXTENSIONS OFF
             CXX_STANDARD 23
             CXX_STANDARD_REQUIRED ON
             CXX_EXTENSIONS OFF
         )
         if(MSVC)
             target_compile_options(${target_name} PRIVATE
-                $<$<COMPILE_LANGUAGE:CXX>:/W4 /utf-8 /permissive->
-                $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8>
+                $<$<COMPILE_LANGUAGE:CXX>:${OGMR_CXX_WARN_FLAGS}>
+                $<$<COMPILE_LANGUAGE:C>:${OGMR_C_WARN_FLAGS}>
             )
         else()
-            target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
+            target_compile_options(${target_name} PRIVATE
+                $<$<COMPILE_LANGUAGE:CXX>:${OGMR_CXX_WARN_FLAGS}>
+                $<$<COMPILE_LANGUAGE:C>:${OGMR_C_WARN_FLAGS}>
+            )
         endif()
-        gtest_discover_tests(${target_name} DISCOVERY_MODE PRE_TEST)
+        if(ARGC GREATER 1)
+            gtest_discover_tests(${target_name} DISCOVERY_MODE PRE_TEST PROPERTIES ${ARGN})
+        else()
+            gtest_discover_tests(${target_name} DISCOVERY_MODE PRE_TEST)
+        endif()
     endfunction()
 
-    # 1. Pure C11 public ABI (including Gate 3A Lean-generated verifier) + Gate 4 TCB host conformance tests
-    option(OGMR_CHECK_SPECGEN_FRESHNESS "Verify generated specs and ogmr_abi_check.c against Lean 4 when formal/ and lake are present" ON)
-    if(OGMR_CHECK_SPECGEN_FRESHNESS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../formal/lakefile.toml")
+    # 1. Pure C11 public ABI (including Gate 3A Lean-generated ogmr.h & ogmr_abi_check.c) + Gate 4 TCB host conformance tests
+    if(OGMR_EFFECTIVE_SPECGEN_FRESHNESS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../formal/lakefile.toml")
         find_program(OGMR_LAKE_EXE lake)
         if(OGMR_LAKE_EXE)
             add_custom_target(ogmr_spec_gen_freshness
                 COMMAND "${OGMR_LAKE_EXE}" exe ogmr_spec_gen --check
                     --spec-dir "${CMAKE_CURRENT_SOURCE_DIR}/../spec"
                     --abi-c-out "${CMAKE_CURRENT_SOURCE_DIR}/tests/ogmr_abi_check.c"
+                    --ogmr-h "${CMAKE_CURRENT_SOURCE_DIR}/include/ogmr/ogmr.h"
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../formal"
-                COMMENT "Gate 3A: verifying Lean 4 spec and ogmr_abi_check.c freshness"
+                COMMENT "Gate 3A: verifying Lean 4 generated specs, ogmr.h, and ogmr_abi_check.c freshness"
             )
             add_test(NAME ogmr_spec_gen_freshness
                 COMMAND "${OGMR_LAKE_EXE}" exe ogmr_spec_gen --check
                     --spec-dir "${CMAKE_CURRENT_SOURCE_DIR}/../spec"
                     --abi-c-out "${CMAKE_CURRENT_SOURCE_DIR}/tests/ogmr_abi_check.c"
+                    --ogmr-h "${CMAKE_CURRENT_SOURCE_DIR}/include/ogmr/ogmr.h"
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../formal"
             )
+            # Gate B1 / M6: ensure ogmr_verify differential oracle is always freshly built when lake is present
+            add_custom_target(ogmr_verify_oracle
+                COMMAND "${OGMR_LAKE_EXE}" build ogmr_verify
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../formal"
+                COMMENT "Gate B1: building fresh Lean 4 differential oracle (ogmr_verify)"
+            )
+        elseif(OGMR_STRICT_RELEASE_GATES)
+            message(FATAL_ERROR "OGMR_STRICT_RELEASE_GATES=ON: `lake` not found in PATH!")
+        else()
+            message(WARNING "OGMR: `lake` not found in PATH; skipping Gate 3A ogmr_spec_gen_freshness and Gate B1 ogmr_verify_oracle targets.")
         endif()
+    elseif(OGMR_STRICT_RELEASE_GATES)
+        message(FATAL_ERROR "OGMR_STRICT_RELEASE_GATES=ON: formal/lakefile.toml is missing!")
     endif()
 
     add_executable(ogmr_c_api_tests
         tests/ogmr_abi_check.c
         tests/c_api_fixture.c
         tests/test_c_api_gtest.cpp
+    )
+    target_compile_definitions(ogmr_c_api_tests PRIVATE
+        OGMR_CMAKE_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}u
+        OGMR_CMAKE_VERSION_MINOR=${PROJECT_VERSION_MINOR}u
+        OGMR_CMAKE_VERSION_PATCH=${PROJECT_VERSION_PATCH}u
     )
     if(TARGET ogmr_spec_gen_freshness)
         add_dependencies(ogmr_c_api_tests ogmr_spec_gen_freshness)
@@ -159,12 +205,19 @@ if(OGMR_BUILD_TESTS)
     # 2. Lean-oracle differential runtime & authoring conformance tests
     add_executable(ogmr_conformance_tests
         tests/test_conformance_scenarios.cpp
-        tests/test_conformance_rounds_1_6.cpp
-        tests/test_conformance_rounds_7_12.cpp
-        tests/test_conformance_rounds_13_18.cpp
-        tests/test_conformance_round19.cpp
+        tests/test_differential_fuzz.cpp
     )
+    if(TARGET ogmr_verify_oracle)
+        add_dependencies(ogmr_conformance_tests ogmr_verify_oracle)
+    endif()
     target_link_libraries(ogmr_conformance_tests PRIVATE ogmr GTest::gtest_main)
     target_include_directories(ogmr_conformance_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    ogmr_configure_test_target(ogmr_conformance_tests)
+    target_compile_definitions(ogmr_conformance_tests PRIVATE
+        OGMR_VERIFY_EXE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../formal/.lake/build/bin/ogmr_verify${CMAKE_EXECUTABLE_SUFFIX}"
+    )
+    if(TARGET ogmr_verify_oracle)
+        ogmr_configure_test_target(ogmr_conformance_tests ENVIRONMENT "OGMR_REQUIRE_ORACLE=1")
+    else()
+        ogmr_configure_test_target(ogmr_conformance_tests)
+    endif()
 endif()

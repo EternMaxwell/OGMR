@@ -25,25 +25,28 @@
 | 导出 C11 函数数量 | `36` |
 | 不透明句柄 / 值标识符 | `12` / `4` |
 | 定宽 4 字节枚举（`*_FORCE32`） | `7` (`sizeof == 4`) |
-| 标准布局结构体（64 位 `sizeof`/`offsetof` 已证） | `16` |
-| CompCert 式受审 TCB 边界（Tier 0–1 / Tier 2 / Tier 3） | Tier 0–1: `0`（严格零 TCB） / Tier 2: `12` 项宿主边界义务 / Tier 3: `16` 项 ABI 与宿主边界义务 |
+| 标准布局结构体（64 位模型 `sizeof`/`alignof`/填充已证；字段 `offsetof` 经 C11 `_Static_assert` 校验） | `16` |
+| CompCert 式受审 TCB 边界（Tier 0–1 / Tier 2 / Tier 3） | Tier 0–1: `0`（严格零 TCB） / Tier 2: `13` 项宿主边界义务 / Tier 3: `19` 项 ABI 与宿主边界义务 |
 | 基础公理集合 | `propext`, `Classical.choice`, `Quot.sound` |
 
 ---
 
 ## 1. 头文件约定、通用 ABI 契约与自定义分配器
 
-- **版本宏**：`OGMR_VERSION_MAJOR = 0` 与 `OGMR_VERSION_MINOR = 9` 由 Gate 3A `_Static_assert` 严格锁定至规范基线 `v0.9`；`OGMR_VERSION_PATCH` 为独立的 12 位（`0..4095`）原生实现修订位（初值 `0`），随 bug 修复与性能优化独立递增而不影响 `formal/`；
-- **调用与可见性宏**：导出函数统一声明为 `OGMR_API <ret> OGMR_CALL <name>(...)`；
+- **版本宏**：`OGMR_VERSION_MAJOR = 0` 与 `OGMR_VERSION_MINOR = 9` 由 Gate 3A `_Static_assert` 严格锁定至规范基线 `v0.9`；`OGMR_VERSION_PATCH` 为独立的 12 位（`0..4095`）原生实现修订位（初值 `0`，由 Tier 3 `AbiSpec.nativeVersionPatch` 生成至 `ogmr.h`），随 bug 修复与性能优化独立递增而不影响 `formalRev`、Tier 0–2 证明或 `spec/*.md`。
+- **调用与可见性宏**：导出函数统一声明为 `OGMR_API <ret> OGMR_CALL <name>(...)`。
 - **基础标量与哨兵**：`OgmrBool` 为 4 字节 `uint32_t`（`OGMR_FALSE = 0`、`OGMR_TRUE = 1`）；`OGMR_STRLEN = SIZE_MAX` 用于指示 `OgmrStringView` 按以 `\0` 结尾的 C 字符串自动测长。
 
 ### 1.1 通用 ABI 契约
 
 - **输出指针入口清零**：凡接收非 NULL 输出句柄或 ID 指针（`out*`）的函数，均在校验任何其他参数之前，于入口处无条件将其清零为 `NULL` 或 `0`（`OGMR_*_ID_NONE`）。
 - **空安全释放与任意释放序**：全部 8 个 `ogmr*Release` 函数对 `NULL` 均为空操作。不可变编译资产（`OgmrLexicon`、`OgmrPattern`、`OgmrGraph`）由依赖对象内部保活，可按任意顺序释放。
-- **Locus 16 字节对齐保证**：核心传入适配器回调的每个非空 `OgmrBytesView.data` 均保证至少按 `max(16, alignof(max_align_t))` 字节对齐（64 位平台为 16 字节；`size == 0` 时 `data == NULL`），C/C++ 适配器可直接安全强转为标准布局结构体而无未对齐访问 UB。
+- **Locus 16 字节对齐保证**：核心传入适配器回调的每个非空 `OgmrBytesView.data` 均保证至少按 `max(16, alignof(max_align_t))` 字节对齐（64 位平台为 16 字节；`size == 0` 时 `data == NULL`），满足标准布局结构体的 C11 对齐前提（有效类型、对象表示与生命周期规则仍由宿主代码负责）。
 - **计数在前指针在后约定**：所有数组视图统一遵循 `(count, ptr)` 顺序，且要求 `count == 0 || ptr != NULL`。
 - **并发与线程安全模型**：不可变编译资产（`OgmrLexicon`、`OgmrPattern`、`OgmrGraph`）支持跨线程无锁并发共享读取。可变构建器、`OgmrContext` ID 分配以及单个 `OgmrRun` 若跨线程共享须由调用方自行加锁同步。
+- **编译期精确校验与单次舍入物化**：全部构建期校验与图编译判定（`ogmrLexiconBuilderBuild`、`ogmrPatternBuilderBuild`、`ogmrPatternBuilderBuildGraph`、`ogmrCompositionBuilderBuildGraph`）——含亚马尔可夫权重和、无套利环检测、规范 APSP 路径、平行无限边合并、零延迟环严格收缩判别与拓扑带宽求解——均基于传入的 IEEE-754 输入执行精确有理数运算，有限正 `topologyBandwidth` 以单次就近偶舍入物化并夹紧至 `[DBL_TRUE_MIN, DBL_MAX]`。
+- **运行期 IEEE-754 Binary64 ABI 边界与严格不造量**：实时步进（`ogmrRunStep`）保证单步有界终止（受 `maxActivationsPerStep` 与有限图/信道基数约束）、全合法输入无条件严格不造量（通过向下安全的内部扣减与回调预算确保实收总额永不超过供给）、零因果前缀与公开容量超额支付，以及回调后的零分配状态提交。在回调边界上，无限带宽信道的 `dTau` 严格向下投影剩余子步时长（精确拍末为 `0.0`），有限带宽信道的 `dTau` 向上投影实际服务时长并夹紧至步长，同时在 `dTau > 0.0` 时将公开 `budget` 限制为不超过 `effB * dTau`，并将未服务余量保守留存于信道缓冲中（正但小于 `DBL_TRUE_MIN` 致 `dTau` 下溢为 `0.0` 的极短时长仍受内部步长约束）。超过 `DBL_MAX` 的极端未处理汇溢出按有界 `DBL_MAX` 分片与尾数回调排空（每汇每拍合计至多 20 次回调，超过 `16 * DBL_MAX` 时有界饱和）。内部测度守恒与 IEEE-754 `double` 回调支付量化明确分离：(a) `budget <= DBL_MAX` 的满额消费或单步支付允许单次回调向下舍入 `< 1 ULP`，且绝不吞没溢出；(b) 小于 `DBL_TRUE_MIN` 的边界量仅在回调边界向下舍入，不改变内部路由；(c) 非二进 `double` 输入按其精确 IEEE-754 binary64 值求值。
+- **运行期定宽精度边界与解析指数衰减**：实时执行路径采用零堆分配的定宽扩展精度算术，不引入动态任意精度大整数。在定宽可表达域内，内部节点累加器、内部管道队列与持久信道缓冲均保守守恒可表达余量，绝不凭空造量，也不将正缓冲余额当作微尘丢弃。对于正漏率 LIF 节点（`gamma > 0`），原生运行时采用解析指数衰减（`exp(-gamma * dTau)`），而 Lean 4 参考求值器采用有理 Padé `[0/3]` 衰减模型。因此，指数衰减与有理衰减在临界阈值处的微小触发差异，以及超出定宽可表达域的极端精度边界（如超深位抵消或极深非二进重汇合），均作为显式文档化的宿主运行期 TCB 边界，并无条件受保守向下不造量约束。
 
 ### 1.2 自定义内存分配器契约（`OgmrAllocator`）
 
@@ -113,7 +116,7 @@
 
 ## 4. 权威枚举定义（7 个 `*_FORCE32` 4 字节枚举）
 
-所有枚举均包含 `0x7FFFFFFF` 哨兵成员以确保在主流 C11/C++ ABI 下固定占用 4 字节（`sizeof == 4`）。
+所有枚举均包含 `0x7FFFFFFF` 哨兵成员，在标准 64 位 LP64/LLP64 C11/C++ 目标平台上强制 4 字节宽度（并由 `_Static_assert(sizeof(...) == 4)` 逐一静态校验）。
 
 ### `OgmrStatus`
 
@@ -150,7 +153,7 @@
 | 枚举成员 | 整型值 | 规范语义 |
 |---|---|---|
 | `OGMR_STEP_MODE_FIXED` | `0` | 单步先注水后切片。限定半群律要求常定流入、固定消耗比例及满足半群律的世界动作。 |
-| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | 对 gamma <= 0 精确解析求解步内 LIF 跨阈时刻 tau0；当 dTau > 0、amt > 0、gamma > 0 且满足 evalAt(0) < theta <= evalAt(dTau) 时，原生运行时基于解析指数模型求根并迭代精化至 binary64 精度（Lean 4 有理数参考求值器则在所配置衰减模型上给出宽度为 dTau / 2^32 的 32 步端点夹逼区间），并向下游传播剩余时长 remDt = dTau - tau0（除 Stage-0 唤醒外，每条有限带宽信道每步至多触发 1 次常规 Stage-2 派发）。 |
+| `OGMR_STEP_MODE_EXACT_SUBSTEP` | `1` | 在步内 LIF 跨阈时刻 tau0 处切分演化，并将保守剩余步长（dTau - tau0）向下游传播。零漏跨阈直接求解线性根；对正漏率（gamma > 0），原生运行时求解解析指数跨阈时刻，而 Lean 4 参考求值器在衰减模型上计算宽度为 dTau / 2^32 的 32 步有理夹逼区间。除 Stage-0 唤醒外，每条有限带宽信道每步至多触发 1 次常规 Stage-2 派发。 |
 | `OGMR_STEP_MODE_FORCE32` | `0x7FFFFFFF` | 强制 32 位枚举宽度。 |
 
 ### `OgmrRunState`
@@ -203,7 +206,7 @@
 
 ## 5. 标准布局结构体与已验证 64 位二进制 ABI（16 个结构体）
 
-全部 16 个公开结构体均采用零隐式依赖的 C11 标准布局；以下 `sizeof`、`alignof`、填充字节与逐字段 `offsetof` 均由 Lean 4 内核计算并通过 C11 `_Static_assert` 与 `ogmr.h` 逐一交叉锁定（LP64 / LLP64 64 位目标平台）。
+全部 16 个公开结构体均采用零隐式依赖的 C11 标准布局（要求自然平台对齐，禁止 `#pragma pack(1)`）；每个结构体的 `sizeof`、`alignof` 与填充字节数由 `OGMR.AbiSpec` 64 位布局模型内核证明，且 `sizeof`、`alignof` 与逐字段 `offsetof` 均通过 C11 `_Static_assert` 在 64 位 LP64/LLP64 目标平台上与 `ogmr.h` 交叉校验。
 
 ### 5.1 64 位布局总览
 
@@ -364,8 +367,8 @@
 | `+16` | `conceptId` | `OgmrConceptId` | `4` | 0 = IN 或终端 OUT(NONE) 耗散汇。 |
 | `+20` | `paramCount` | `uint32_t` | `4` | 已钳制参数个数。 |
 | `+24` | `params` | `const double*` | `8` | 不可变已钳制参数数组。 |
-| `+32` | `dTau` | `double` | `8` | 精确生效时长（Stage-0 唤醒时为 0.0；EXACT_SUBSTEP 或提前排空时为子步时长）。 |
-| `+40` | `budget` | `double` | `8` | 有限 IN 和 OUT(concept) 的预算为向下安全的有限 binary64 传输上限（不超过精确实数容量，且以 DBL_MAX 封顶）。无上限 IN 为 +INFINITY；Stage-0 唤醒为 0.0。对 OUT(NONE) 耗散汇，超出 DBL_MAX 的余量按精确 DBL_MAX 分片顺延至后续拍（每汇每拍至多 1 次步进），最终 <= DBL_MAX 的余量经 IEEE-754 RNE 投影为 double（当 0 < 余量 < 0.5 * DBL_TRUE_MIN 时仍派发 budget = 0.0 而绝不静默跳过回调）。 |
+| `+32` | `dTau` | `double` | `8` | 以 binary64 表示的有效步进时长（Stage-0 唤醒时为 0.0）。对无限带宽信道，为向下舍入的剩余子步时长（精确拍末为 0.0），确保推演已逝时刻不早于数学事件时刻。对有限带宽信道，为向上舍入并夹紧至步长的实际服务时长，确保在 dTau > 0.0 时公开的 budget 不超过 effB * dTau。 |
+| `+40` | `budget` | `double` | `8` | 本次回调可传输的向下安全最大测度上限（无上限 IN 为 +INFINITY；Stage-0 唤醒为 0.0；其余情形均为不超过 DBL_MAX 且绝不向上舍入的有限值）。在 [DBL_TRUE_MIN, DBL_MAX] 范围内，持久 OUT(NONE) 耗散汇每拍至多合并步进 1 次并将正余量跨拍结转。超过 DBL_MAX 的极端 OUT(NONE) 溢出以有界 DBL_MAX 分片加尾数回调排空（每汇每拍合计至多 20 次回调，超过 16 * DBL_MAX 时有界饱和）。 |
 | `+48` | `locus` | `OgmrBytesView` | `16` | 16 字节对齐的实时上下文位置。 |
 | `+64` | `sourceTag` | `uint64_t` | `8` | 所属 Run 的 sourceTag。 |
 
@@ -510,6 +513,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderImport(OgmrLexiconBuilder builde
 | `OGMR_STATUS_OK` | 符号与转换边合并完成。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`、`sourceLexicon == NULL` 或跨上下文不匹配。 |
 | `OGMR_STATUS_ALREADY_EXISTS` | 测度或概念命名空间内存在不同 ID 同名冲突（`builder` 保持未修改）。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败（`builder` 保持未修改）。 |
 
 **形式化支撑 / TCB**：已证明：`lexiconBuilder_import_and_build_sound`, `lexiconBuilderImport_collision_iff` · 受审 TCB：门禁 3A（C11 ABI 检查）: C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回
@@ -534,6 +538,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddMeasure(OgmrLexiconBuilder bu
 | `OGMR_STATUS_OK` | 测度注册成功并写入 `*outMeasureId`。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | 空句柄/输出指针，或 `name` 为空/非法。 |
 | `OGMR_STATUS_ALREADY_EXISTS` | `builder` 中已存在精确同名的测度。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败，或上下文测度 ID 空间（`UINT32_MAX`）耗尽。 |
 
 **形式化支撑 / TCB**：已证明：`validateLexicon_sound`, `lexiconBuilder_import_and_build_sound` · 受审 TCB：门禁 3A（C11 ABI 检查）: C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查; 门禁 4（宿主一致性测试套件）: UTF-8 `OgmrStringView` 长度解析（`OGMR_STRLEN`）与非空校验; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回
@@ -557,6 +562,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddConversion(OgmrLexiconBuilder
 |---|---|
 | `OGMR_STATUS_OK` | 转换边添加成功。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`、哨兵 `0` ID，或 `rate` / `loss` 超出合法值域。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_NOT_FOUND` | `fromMeasureId` 或 `toMeasureId` 未注册于 `builder`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
@@ -584,6 +590,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddConcept(OgmrLexiconBuilder bu
 | `OGMR_STATUS_INVALID_ARGUMENT` | 空指针、空名称或非法 UTF-8 `name`、非零计数配空 `paramRanges`，或非法 `OgmrRange`。 |
 | `OGMR_STATUS_NOT_FOUND` | 非零 `desc->measureId` 未注册于 `builder`。 |
 | `OGMR_STATUS_ALREADY_EXISTS` | `builder` 中已存在精确同名的概念。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败，或上下文概念 ID 空间（`UINT32_MAX`）耗尽。 |
 
 **形式化支撑 / TCB**：已证明：`validateLexicon_sound`, `clamp_contains` · 受审 TCB：门禁 3A（C11 ABI 检查）: C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查; 门禁 4（宿主一致性测试套件）: UTF-8 `OgmrStringView` 长度解析（`OGMR_STRLEN`）与非空校验; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回
@@ -607,6 +614,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderBuild(OgmrLexiconBuilder builder
 | `OGMR_STATUS_OK` | 不可变 `OgmrLexicon` 构建成功并写入 `*outLexicon`。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` 或 `outLexicon == NULL`。 |
 | `OGMR_STATUS_VALIDATION_FAILED` | 转换图中存在套利环（`prod(rate / (1 - loss)) > 1`）。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
 **形式化支撑 / TCB**：已证明：`lexiconBuilder_import_and_build_sound`, `theorem2_no_arbitrage_iff`, `compileApsp_canonical_optimal_and_invariant` · 受审 TCB：门禁 3A（C11 ABI 检查）: C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回
@@ -687,6 +695,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddNode(OgmrPatternBuilder build
 |---|---|
 | `OGMR_STATUS_OK` | 节点添加成功并将 1-based ID 写入 `*outNodeId`。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | 空指针、内部节点或未绑定概念节点缺测度、绑定测度冲突、参数个数不符、负/非有限 `threshold` 或 `leak`，或非有限概念参数 `params[i]`。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_NOT_FOUND` | 非零 `measureId` 或 `conceptId` 不存在于构建器所属 `OgmrLexicon`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
@@ -712,6 +721,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddChannel(OgmrPatternBuilder bu
 |---|---|
 | `OGMR_STATUS_OK` | 内部信道添加成功。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | 空指针、哨兵 `0` 节点 ID、`exitKind` 不匹配、非法权重，或 `bandwidth <= 0` / `NaN`。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_NOT_FOUND` | `fromNodeId` 或 `toNodeId` 在 `builder` 中不存在。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
@@ -736,6 +746,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderBuild(OgmrPatternBuilder builder
 | `OGMR_STATUS_OK` | 不可变 `OgmrPattern` 编译成功。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` 或 `outPattern == NULL`。 |
 | `OGMR_STATUS_VALIDATION_FAILED` | 空模式、出边权重和 `> 1.0`、测度转换不可达，或存在非压缩无穷带宽环。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
 **形式化支撑 / TCB**：已证明：`patternBuilderBuild_sound`, `authoring_builder_and_composition_sound` · 受审 TCB：门禁 3A（C11 ABI 检查）: C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回
@@ -759,6 +770,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderBuildGraph(OgmrPatternBuilder bu
 | `OGMR_STATUS_OK` | 可执行 `OgmrGraph` 编译成功。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` 或 `outGraph == NULL`。 |
 | `OGMR_STATUS_VALIDATION_FAILED` | 缺少自动 `IN` 入口、出边权重和 `> 1.0`、转换不可达，或存在非压缩无穷带宽环。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
 **形式化支撑 / TCB**：已证明：`patternBuilderBuild_sound`, `lowerGraph_wellTyped`, `validateGraph_zeroLatencyCycles_contractive` · 受审 TCB：门禁 3A（C11 ABI 检查）: C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回
@@ -837,6 +849,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrCompositionBuilderAddInstance(OgmrCompositionB
 |---|---|
 | `OGMR_STATUS_OK` | 模式实例化成功并写入 `*outInstanceId`。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | 空指针或跨上下文 `pattern`。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_NOT_FOUND` | `pattern` 引用的某测度或概念 ID 未包含在目标 `OgmrLexicon` 中。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
@@ -861,6 +874,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrCompositionBuilderAddWire(OgmrCompositionBuild
 |---|---|
 | `OGMR_STATUS_OK` | 跨实例连线添加成功。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | 空指针、哨兵 `0` ID、`exitKind` 不匹配、非法权重，或 `bandwidth <= 0` / `NaN`。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_NOT_FOUND` | 未知实例 ID 或目标模式中不存在对应节点 ID。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
@@ -885,6 +899,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrCompositionBuilderBuildGraph(OgmrCompositionBu
 | `OGMR_STATUS_OK` | 可执行 `OgmrGraph` 编译成功。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` 或 `outGraph == NULL`。 |
 | `OGMR_STATUS_VALIDATION_FAILED` | 无实例、缺少自动 `IN` 入口、合并权重和 `> 1.0`、跨实例转换不可达，或存在非压缩无穷带宽环。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
 **形式化支撑 / TCB**：已证明：`authoring_builder_and_composition_sound`, `builders_status_matrix_sound` · 受审 TCB：门禁 3A（C11 ABI 检查）: C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查; 门禁 4（宿主一致性测试套件）: 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回
@@ -1243,46 +1258,50 @@ static void on_close(void* ud, const OgmrChannelClose* info) {
 
 void run_example(void) {
     OgmrContext ctx = NULL;
-    ogmrContextCreate(NULL, &ctx);
-
     OgmrLexiconBuilder lb = NULL;
-    ogmrLexiconBuilderCreate(ctx, &lb);
+    OgmrLexicon lex = NULL;
+    OgmrPatternBuilder pb = NULL;
+    OgmrGraph graph = NULL;
+    OgmrRun run = NULL;
+
+    if (ogmrContextCreate(NULL, &ctx) != OGMR_STATUS_OK) goto cleanup;
+
+    if (ogmrLexiconBuilderCreate(ctx, &lb) != OGMR_STATUS_OK) goto cleanup;
     OgmrMeasureId mMana = 0;
-    ogmrLexiconBuilderAddMeasure(lb, (OgmrStringView){ "mana", OGMR_STRLEN }, &mMana);
+    if (ogmrLexiconBuilderAddMeasure(lb, (OgmrStringView){ "mana", OGMR_STRLEN }, &mMana) != OGMR_STATUS_OK) goto cleanup;
 
     OgmrConceptDesc cDesc = { { "burn", OGMR_STRLEN }, mMana, 0, NULL };
     OgmrConceptId cBurn = 0;
-    ogmrLexiconBuilderAddConcept(lb, &cDesc, &cBurn);
+    if (ogmrLexiconBuilderAddConcept(lb, &cDesc, &cBurn) != OGMR_STATUS_OK) goto cleanup;
 
-    OgmrLexicon lex = NULL;
-    ogmrLexiconBuilderBuild(lb, &lex);
-    ogmrLexiconBuilderRelease(lb);
+    if (ogmrLexiconBuilderBuild(lb, &lex) != OGMR_STATUS_OK) goto cleanup;
 
-    OgmrPatternBuilder pb = NULL;
-    ogmrPatternBuilderCreate(lex, &pb);
+    if (ogmrPatternBuilderCreate(lex, &pb) != OGMR_STATUS_OK) goto cleanup;
     OgmrNodeId nIn = 0, nBurn = 0;
     OgmrNodeDesc inDesc   = { mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0, NULL };
     OgmrNodeDesc burnDesc = { 0,     cBurn,                0.0, 0.0, 0, NULL };
-    ogmrPatternBuilderAddNode(pb, &inDesc, &nIn);
-    ogmrPatternBuilderAddNode(pb, &burnDesc, &nBurn);
+    if (ogmrPatternBuilderAddNode(pb, &inDesc, &nIn) != OGMR_STATUS_OK) goto cleanup;
+    if (ogmrPatternBuilderAddNode(pb, &burnDesc, &nBurn) != OGMR_STATUS_OK) goto cleanup;
 
     OgmrChannelDesc edge = { nIn, nBurn, OGMR_EXIT_KIND_NONE, 1.0, (double)INFINITY };
-    ogmrPatternBuilderAddChannel(pb, &edge);
+    if (ogmrPatternBuilderAddChannel(pb, &edge) != OGMR_STATUS_OK) goto cleanup;
 
-    OgmrGraph graph = NULL;
-    ogmrPatternBuilderBuildGraph(pb, &graph);
-    ogmrPatternBuilderRelease(pb);
+    if (ogmrPatternBuilderBuildGraph(pb, &graph) != OGMR_STATUS_OK) goto cleanup;
 
     OgmrAdapter adapter = { NULL, on_open, on_step, on_close, NULL, NULL };
-    OgmrRun run = NULL;
-    ogmrRunCreate(graph, &adapter, NULL, &run);
+    if (ogmrRunCreate(graph, &adapter, NULL, &run) != OGMR_STATUS_OK) goto cleanup;
     while (ogmrRunGetState(run) == OGMR_RUN_STATE_ACTIVE) {
-        ogmrRunStep(run, 1.0 / 60.0);
+        if (ogmrRunStep(run, 1.0 / 60.0) != OGMR_STATUS_OK) {
+            break; /* stop cleanly on OOM or error instead of spinning */
+        }
     }
 
+cleanup:
     ogmrRunRelease(run);
     ogmrGraphRelease(graph);
+    ogmrPatternBuilderRelease(pb);
     ogmrLexiconRelease(lex);
+    ogmrLexiconBuilderRelease(lb);
     ogmrContextRelease(ctx);
 }
 ```
@@ -1291,21 +1310,24 @@ void run_example(void) {
 
 ## 8. C11 绑定层受审 TCB 边界清单
 
-> **Tier 0 与 Tier 1 的显式 TCB 义务为零**。内核在所列前提下验证 `@[ogmr_prop]` 的形式命题，审计检查定理引用、来源层级及公理依赖。审计无法保证文字和表格涵盖全部运行时行为。
+> **Tier 0 与 Tier 1 的显式 TCB 义务为零**。内核在所列前提下验证 `@[ogmr_prop]` 的形式命题，审计检查定理引用、来源层级及公理依赖。审计无法保证文字和表格涵盖全部运行时行为。仅语言无关宿主接口层（Tier 2）与具体绑定 ABI 层（Tier 3）引入下文明确列出的受审宿主/ABI 边界义务。
 
 | 涉及对象 / API | 宿主 / ABI 边界义务 | 验证门禁 |
 |---|---|---|
+| `ABI.header.versionMacros`, `ABI.header.linkageAndCallConv`, `ABI.header.scalarSentinels` 等共 39 项 | C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查 | 门禁 3A（C11 ABI 检查） |
 | `ABI.outputClearing` | 全部输出句柄/ID 指针在函数入口先清零为 `NULL` / `0` | 门禁 4（宿主一致性测试套件） |
 | `ABI.nullSafeRelease`, `ogmrContextRelease`, `ogmrLexiconBuilderRelease` 等共 9 项 | `NULL` 安全释放空操作与无序释放下的内部引用计数保活 | 门禁 4（宿主一致性测试套件） |
 | `ABI.locusAlignment` | 非空 `OgmrBytesView` 位置视图满足至少 `max(16, alignof(max_align_t))` 字节（64 位平台 16 字节）对齐 | 门禁 4（宿主一致性测试套件） |
 | `ABI.countBeforePtr` | 计数在前数组视图（`count == 0 \|\| ptr != NULL`）校验 | 门禁 4（宿主一致性测试套件） |
 | `ABI.concurrency` | 宿主内存分配器与不可变句柄的无锁跨线程共享 | 门禁 4（宿主一致性测试套件） |
+| `ABI.compileTimeExactness` | 构建期精确有理数校验、规范 APSP、拓扑带宽求解与单次偶舍入 binary64 物化 | 门禁 4（宿主一致性测试套件） |
+| `ABI.runtimeBinary64Boundary` | 运行期 binary64 ABI 边界：有界终止、无条件严格不造量、因果前缀与公开容量安全的 `dTau`/`budget` 投影、回调后零分配提交、至多 20 次回调溢出饱和及 `< 1 ULP` 回调支付量化 | 门禁 4（宿主一致性测试套件） |
+| `ABI.runtimePrecisionAndDecay` | 定宽零堆运行期算术、保守余量守恒、原生解析指数 LIF 衰减与有理 Padé `[0/3]` 参考模型差异及域外保守不造量 | 门禁 4（宿主一致性测试套件） |
 | `OgmrAllocator.allThreeRequired`, `OgmrAllocator.powerOfTwoAlign`, `OgmrAllocator.nonZeroAndFailure` 等共 5 项 | 自定义 `OgmrAllocator` 三回调完整性、2 的幂对齐、非零尺寸与 `userdata` 生命周期约束 | 门禁 4（宿主一致性测试套件） |
 | `ogmrStepContextAddMatch` | 非有限 IEEE-754 `gain` 以 `INVALID_ARGUMENT` 严格拒绝 | 门禁 4（宿主一致性测试套件） |
 | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` | IEEE-754 `NaN` 带宽返回值消毒钳制为 `0` | 门禁 4（宿主一致性测试套件） |
 | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` 供给返回值消毒钳制为 `0` | 门禁 4（宿主一致性测试套件） |
 | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` 消耗返回值消毒钳制为 `0` | 门禁 4（宿主一致性测试套件） |
-| `ogmrContextCreate`, `ogmrContextRelease`, `ogmrLexiconBuilderCreate` 等共 36 项 | C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查 | 门禁 3A（C11 ABI 检查） |
 | `ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport` 等共 23 项 | 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回 | 门禁 4（宿主一致性测试套件） |
 | `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept` | UTF-8 `OgmrStringView` 长度解析（`OGMR_STRLEN`）与非空校验 | 门禁 4（宿主一致性测试套件） |
 | `ogmrOpenContextSetLocus`, `ogmrOpenContextClose`, `ogmrStepContextSetLocus` 等共 6 项 | 回调栈帧内作用域上下文 C 指针的瞬时生命周期约束 | 门禁 4（宿主一致性测试套件） |

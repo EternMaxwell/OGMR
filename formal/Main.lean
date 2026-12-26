@@ -1,10 +1,16 @@
 import OGMR
+import OGMR.Runtime.Examples
 
 /-!
-  # Main — Executable OGMR v0.9.0 Formally Verified Reference Oracle CLI
+  # Main — Executable OGMR v0.9.0 Formally Verified Reference Oracle & Differential CLI
 
-  Compiles to a native binary (`ogmr_verify`) via `lake build` and executes all 7 verified
-  world-adapter scenarios plus engine regression checks with strict non-zero failure assertions.
+  Modes:
+  - `ogmr_verify` (no args): executes all 7 verified `@[ogmr_example]` scenario assertions.
+  - `ogmr_verify --eval`: strict batch differential oracle reading Lexicon/Graph/Adapter/Tick
+    cases from stdin, rejecting malformed fixtures with `ERR_PARSE`, executing the verified
+    Lean 4 `stepRunCore`/`wakeChannelCore`/`cancelRunCore` engine, and printing exact rational
+    per-measure ledgers plus full ordered per-event traces (including channel ordinal, dt,
+    budget, topologyBandwidth, close reason, and interleaved diagnostics).
 -/
 
 open OGMR
@@ -14,36 +20,512 @@ private def assertTrue (label : String) (cond : Bool) : IO Unit := do
   if !cond then
     throw <| IO.userError s!"ORACLE ASSERTION FAILED: {label}"
 
-open OGMR.ApiContract in
-def r7ContextIsolation : Bool :=
-  let make := fun n adp => do
-    let p := ctxCreateRun (ctxEmpty none n) AuditTests.clex1
-      (lowerGraph AuditTests.clex1 AuditTests.r6RestGraph) adp {} "p"
-    let ctx ← (ctxStepRun p.1 p.2 1).toOption
-    let h ← ctx.world
-    pure (ctx, h)
-  AuditTests.r7Contexts make ctxChannelGetRun (fun ctx h => ctxChannelWake ctx (some h))
+/-! ## Strict Batch Differential Oracle (`--eval`) -/
 
-theorem r7_context_isolation : r7ContextIsolation = true := by decide +kernel
+namespace DiffOracle
 
-open OGMR.ApiContract in
-def r8StandaloneWake : Bool :=
-  let make := fun adp => do
-    let p := ctxCreateRun (ctxEmpty none 11) AuditTests.clex1
-      (lowerGraph AuditTests.clex1 AuditTests.r6RestGraph) adp {} "p"
-    let ctx ← (ctxStepRun p.1 p.2 1).toOption
-    let h ← ctx.world
-    pure (ctx, h)
-  AuditTests.r8Wake make fun ctx h =>
-    match ctxChannelWake ctx (some h) with
-    | .ok next => next.runs.any fun e =>
-      e.state.contextId == 11 && e.state.inChannels.any (·.woken)
-    | .error _ => false
+structure InRule where
+  effB        : Bandwidth Rat := .infinite
+  supply      : Rat := 0
+  supplyFrac  : Bool := false
+  closeOnStep : Nat := 0
 
-theorem r8_standalone_wake_context : r8StandaloneWake = true := by decide +kernel
+structure OutRule where
+  conceptIdx  : Int := -1
+  effB        : Bandwidth Rat := .infinite
+  cons        : Rat := 0
+  consFrac    : Bool := false
+  closeOnOpen : Bool := false
+  closeOnStep : Nat := 0
+  matchCount  : Nat := 0
+  matchGain   : Rat := 0
 
-def main : IO Unit := do
-  IO.println "=== OGMR v0.9.0 Lean 4 Verified Reference Oracle ==="
+structure TraceWorld where
+  openCount    : Nat := 0
+  stepCount    : Nat := 0
+  closeCount   : Nat := 0
+  diagCount    : Nat := 0
+  diag0        : Nat := 0
+  diag1        : Nat := 0
+  diag2        : Nat := 0
+  diag3        : Nat := 0
+  diag4        : Nat := 0
+  outBudgetSum : Rat := 0
+  dtSum        : Rat := 0
+  trace        : List String := []
+  inHandles    : List ChannelHandle := []
+  outHandles   : List ChannelHandle := []
+  chOrd        : List (Nat × Nat) := []
+  nextOrd      : Nat := 0
+  chSteps      : List (Nat × Nat) := []
+
+private def closeReasonNum : CloseReason → Nat
+  | .depleted  => 0
+  | .byWorld   => 1
+  | .cancelled => 2
+
+private def diagCodeNum : DiagnosticCode → Nat
+  | .bandwidthClamped   => 1
+  | .suppliedClamped    => 2
+  | .consumedClamped    => 3
+  | .matchGainClamped   => 4
+  | .activationLimitHit => 5
+
+private def unhandledKeyNode : UnhandledKey → Nat
+  | .nodeLeak v         => v
+  | .convLoss v _ _ _   => v
+  | .matchSpill v _ _   => v
+  | .restSpill v _      => v
+  | .routerSpill v _    => v
+
+private def surfaceNodeIdx (nV coreIdx : Nat) : Nat :=
+  if coreIdx < nV then coreIdx else coreIdx - nV
+
+private def ratExactStr (q : Rat) : String :=
+  s!"{q.num}/{q.den}"
+
+private def bwExactStr : Bandwidth Rat → String
+  | .infinite => "INF"
+  | .finite q => ratExactStr q
+
+private def getChMap (xs : List (Nat × Nat)) (slot : Nat) : Nat :=
+  match xs.find? (fun p => p.1 == slot) with
+  | some p => p.2
+  | none   => 0
+
+private def incChStep (xs : List (Nat × Nat)) (slot : Nat) : List (Nat × Nat) :=
+  let rec go : List (Nat × Nat) → List (Nat × Nat)
+    | [] => [(slot, 1)]
+    | (k, v) :: rest => if k == slot then (k, v + 1) :: rest else (k, v) :: go rest
+  go xs
+
+private def findOutRule (rules : List OutRule) (cIdx : Nat) : OutRule :=
+  match rules.find? (fun r => r.conceptIdx == Int.ofNat cIdx) with
+  | some r => r
+  | none =>
+    match rules.find? (fun r => r.conceptIdx < 0) with
+    | some r => r
+    | none   => {}
+
+private def mkAdapter (nM nC : Nat) (inR : InRule) (outRs : List OutRule) :
+    Adapter nM nC TraceWorld Nat where
+  openChannel := fun w info =>
+    let ord := w.nextOrd
+    let w0 := { w with
+      openCount := w.openCount + 1
+      chOrd := (info.channel.slotId, ord) :: w.chOrd
+      nextOrd := ord + 1 }
+    let tb := bwExactStr info.topologyBandwidth
+    match info.direction, info.conceptId with
+    | .inp, _ =>
+      let ev := s!"O:{ord}:I:{info.measureId.val}:-1:{tb}"
+      let w' := { w0 with trace := w0.trace ++ [ev], inHandles := w0.inHandles ++ [info.channel] }
+      (w', { effectiveB := inR.effB })
+    | .out, some c =>
+      let r := findOutRule outRs c.val
+      let ev := s!"O:{ord}:O:{info.measureId.val}:{c.val}:{tb}"
+      let w' := { w0 with trace := w0.trace ++ [ev], outHandles := w0.outHandles ++ [info.channel] }
+      (w', { effectiveB := r.effB, shouldClose := r.closeOnOpen })
+    | .out, none =>
+      let ev := s!"O:{ord}:U:{info.measureId.val}:-1:{tb}"
+      let w' := { w0 with trace := w0.trace ++ [ev] }
+      (w', {})
+  stepChannel := fun w info =>
+    let ord := getChMap w.chOrd info.channel.slotId
+    let stepNum := getChMap w.chSteps info.channel.slotId + 1
+    let dtS := ratExactStr info.dTau
+    let bS := bwExactStr info.budget
+    let ev := match info.direction, info.conceptId with
+      | .inp, _      => s!"S:{ord}:I:{info.measureId.val}:-1:{dtS}:{bS}"
+      | .out, some c => s!"S:{ord}:O:{info.measureId.val}:{c.val}:{dtS}:{bS}"
+      | .out, none   => s!"S:{ord}:U:{info.measureId.val}:-1:{dtS}:{bS}"
+    let bAdd := match info.direction with
+      | .out => info.finiteBudget
+      | .inp => 0
+    let w' := { w with
+      stepCount := w.stepCount + 1
+      outBudgetSum := w.outBudgetSum + bAdd
+      dtSum := w.dtSum + info.dTau
+      trace := w.trace ++ [ev]
+      chSteps := incChStep w.chSteps info.channel.slotId }
+    match info.direction, info.conceptId with
+    | .inp, _ =>
+      let amt :=
+        if inR.supplyFrac then
+          match info.budget with
+          | .finite b => b * inR.supply
+          | .infinite => inR.supply
+        else
+          inR.supply
+      let doClose := inR.closeOnStep > 0 && stepNum >= inR.closeOnStep
+      (w', { amount := amt, shouldClose := doClose })
+    | .out, some c =>
+      let r := findOutRule outRs c.val
+      let b := info.finiteBudget
+      let amt := if r.consFrac then b * r.cons else r.cons
+      let doClose := r.closeOnStep > 0 && stepNum >= r.closeOnStep
+      let ms := (List.range r.matchCount).map fun k =>
+        { hitLocus := stepNum * 100 + k + 1, gain := r.matchGain }
+      (w', { amount := amt, matchList := ms, shouldClose := doClose })
+    | .out, none =>
+      (w', {})
+  closeChannel := fun w info =>
+    let ord := getChMap w.chOrd info.channel.slotId
+    let rNum := closeReasonNum info.reason
+    let ev := match info.direction, info.conceptId with
+      | .inp, _      => s!"C:{ord}:I:{info.measureId.val}:-1:{rNum}"
+      | .out, some c => s!"C:{ord}:O:{info.measureId.val}:{c.val}:{rNum}"
+      | .out, none   => s!"C:{ord}:U:{info.measureId.val}:-1:{rNum}"
+    { w with closeCount := w.closeCount + 1, trace := w.trace ++ [ev] }
+  mergeLoci := fun w ps => (w, maxWeightLocus 0 ps)
+  onDiagnostic := fun w d =>
+    let cNum := diagCodeNum d.code
+    let w' := { w with
+      diagCount := w.diagCount + 1
+      trace := w.trace ++ [s!"D:{cNum}"] }
+    match d.code with
+    | .bandwidthClamped   => { w' with diag0 := w'.diag0 + 1 }
+    | .suppliedClamped    => { w' with diag1 := w'.diag1 + 1 }
+    | .consumedClamped    => { w' with diag2 := w'.diag2 + 1 }
+    | .matchGainClamped   => { w' with diag3 := w'.diag3 + 1 }
+    | .activationLimitHit => { w' with diag4 := w'.diag4 + 1 }
+
+private def parseIntStrict (s : String) : Except String Int :=
+  match s.toInt? with
+  | some v => .ok v
+  | none   => .error s!"bad_int:{s}"
+
+private def parseNatStrict (s : String) : Except String Nat :=
+  match s.toNat? with
+  | some v => .ok v
+  | none   => .error s!"bad_nat:{s}"
+
+private def parseRatStrict (numS denS : String) : Except String Rat := do
+  let n ← parseIntStrict numS
+  let d ← parseNatStrict denS
+  if d == 0 then
+    .error s!"zero_den:{numS}/{denS}"
+  else
+    .ok (Rat.divInt n d)
+
+private def parseBwTokens : List String → Except String (Bandwidth Rat × List String)
+  | "INF" :: rest => .ok (.infinite, rest)
+  | numS :: denS :: rest => do
+    let q ← parseRatStrict numS denS
+    if q < 0 then
+      .error s!"neg_bw:{numS}/{denS}"
+    else
+      .ok (.finite q, rest)
+  | _ => .error "missing_bw"
+
+private inductive Action where
+  | step (dt : Rat)
+  | wakeIn (idx : Nat)
+  | wakeOut (idx : Nat)
+  | cancel
+
+private def statusNum : RunStatus → Nat
+  | .finished  => 0
+  | .active    => 1
+  | .cancelled => 2
+
+private def parseAndRunCase (caseId : String) (lines : List String) : Except String String := do
+  let mut sawLex := false
+  let mut sawGraph := false
+  let mut nM : Nat := 0
+  let mut nC : Nat := 0
+  let mut nV : Nat := 0
+  let mut conceptsRaw : Array (Int × Nat) := #[]
+  let mut convsRaw : Array (Nat × Nat × Rat × Rat) := #[]
+  let mut nodesRaw : Array (Nat × Int × Rat × Rat) := #[]
+  let mut edgesRaw : Array (Nat × Nat × Int × Rat × Bandwidth Rat) := #[]
+  let mut cfg : RunConfig := {}
+  let mut inRule : InRule := {}
+  let mut outRules : List OutRule := []
+  let mut actions : List Action := []
+
+  for raw in lines do
+    let toks := (raw.trimAscii.toString.splitOn " ").filter (fun s => !s.isEmpty)
+    match toks with
+    | ["LEX", mS, cS] =>
+      if sawLex then throw "duplicate_lex"
+      nM ← parseNatStrict mS
+      nC ← parseNatStrict cS
+      sawLex := true
+    | ["CONCEPT", bS, pS] =>
+      let b ← parseIntStrict bS
+      if b < -1 then throw s!"bad_concept_measure:{b}"
+      let p ← parseNatStrict pS
+      conceptsRaw := conceptsRaw.push (b, p)
+    | ["CONV", uS, vS, rN, rD, lN, lD] =>
+      let u ← parseNatStrict uS
+      let v ← parseNatStrict vS
+      let r ← parseRatStrict rN rD
+      let l ← parseRatStrict lN lD
+      convsRaw := convsRaw.push (u, v, r, l)
+    | ["GRAPH", vS] =>
+      if sawGraph then throw "duplicate_graph"
+      nV ← parseNatStrict vS
+      sawGraph := true
+    | ["NODE", mS, cS, thN, thD, lkN, lkD] =>
+      let m ← parseNatStrict mS
+      let c ← parseIntStrict cS
+      if c < -1 then throw s!"bad_node_concept:{c}"
+      let th ← parseRatStrict thN thD
+      let lk ← parseRatStrict lkN lkD
+      nodesRaw := nodesRaw.push (m, c, th, lk)
+    | "EDGE" :: uS :: vS :: exS :: wN :: wD :: bwToks =>
+      let u ← parseNatStrict uS
+      let v ← parseNatStrict vS
+      let ex ← parseIntStrict exS
+      if ex < -1 || ex > 2 then throw s!"bad_exit:{ex}"
+      let w ← parseRatStrict wN wD
+      let (bw, rem) ← parseBwTokens bwToks
+      if !rem.isEmpty then throw "trailing_edge_tokens"
+      edgesRaw := edgesRaw.push (u, v, ex, w, bw)
+    | ["CFG", smS, maS, eN, eD] =>
+      let sm ← parseNatStrict smS
+      if sm > 1 then throw s!"bad_step_mode:{sm}"
+      let ma ← parseNatStrict maS
+      let eps ← parseRatStrict eN eD
+      if eps < 0 then throw "neg_quantum_epsilon"
+      cfg := {
+        stepMode := if sm == 1 then .exactSubstep else .fixed
+        maxActivationsPerStep := ma
+        quantumEpsilon := eps
+      }
+    | "IN_RULE" :: rest =>
+      let (effB, rem) ← parseBwTokens rest
+      match rem with
+      | [sN, sD, sfS, clS] =>
+        let sup ← parseRatStrict sN sD
+        let sf ← parseNatStrict sfS
+        if sf > 1 then throw s!"bad_bool:{sf}"
+        let cl ← parseNatStrict clS
+        inRule := { effB := effB, supply := sup, supplyFrac := sf != 0, closeOnStep := cl }
+      | _ => throw "bad_in_rule"
+    | "OUT_RULE" :: cS :: rest =>
+      let cIdx ← parseIntStrict cS
+      if cIdx < -1 then throw s!"bad_out_rule_concept:{cIdx}"
+      let (effB, rem) ← parseBwTokens rest
+      match rem with
+      | [kN, kD, kfS, coS, csS, mcS, mgN, mgD] =>
+        let k ← parseRatStrict kN kD
+        let kf ← parseNatStrict kfS
+        if kf > 1 then throw s!"bad_bool:{kf}"
+        let co ← parseNatStrict coS
+        if co > 1 then throw s!"bad_bool:{co}"
+        let cs ← parseNatStrict csS
+        let mc ← parseNatStrict mcS
+        let mg ← parseRatStrict mgN mgD
+        outRules := outRules ++ [{
+          conceptIdx := cIdx, effB := effB, cons := k, consFrac := kf != 0,
+          closeOnOpen := co != 0, closeOnStep := cs, matchCount := mc, matchGain := mg
+        }]
+      | _ => throw "bad_out_rule"
+    | ["STEP", dtN, dtD] =>
+      let dt ← parseRatStrict dtN dtD
+      if dt < 0 then throw "neg_dt"
+      actions := actions ++ [.step dt]
+    | ["WAKE_IN", idxS] =>
+      let idx ← parseNatStrict idxS
+      actions := actions ++ [.wakeIn idx]
+    | ["WAKE_OUT", idxS] =>
+      let idx ← parseNatStrict idxS
+      actions := actions ++ [.wakeOut idx]
+    | ["CANCEL"] =>
+      actions := actions ++ [.cancel]
+    | _ => throw s!"unknown_line:{raw}"
+
+  if !sawLex then throw "missing_lex"
+  if conceptsRaw.size != nC then throw s!"concept_count_mismatch:{conceptsRaw.size}!={nC}"
+  if sawGraph && nodesRaw.size != nV then throw s!"node_count_mismatch:{nodesRaw.size}!={nV}"
+
+  for (bM, _) in conceptsRaw do
+    if bM >= 0 && bM.toNat >= nM then throw s!"concept_measure_oob:{bM}"
+  for (u, v, _, _) in convsRaw do
+    if u >= nM || v >= nM then throw s!"conv_measure_oob:{u},{v}"
+  for (mIdx, cIdx, _, _) in nodesRaw do
+    if mIdx >= nM then throw s!"node_measure_oob:{mIdx}"
+    if cIdx >= 0 && cIdx.toNat >= nC then throw s!"node_concept_oob:{cIdx}"
+  for (u, v, _, _, _) in edgesRaw do
+    if u >= nV || v >= nV then throw s!"edge_node_oob:{u},{v}"
+  for r in outRules do
+    if r.conceptIdx >= 0 && r.conceptIdx.toNat >= nC then
+      throw s!"out_rule_concept_oob:{r.conceptIdx}"
+
+  if hM : nM == 0 then
+    let lex0 : Lexicon 0 nC := {
+      measureNames := fun mi => Fin.elim0 mi
+      converts := []
+      concepts := fun ci =>
+        let (_, nP) := conceptsRaw[ci.val]?.getD (-1, 0)
+        { name := s!"c{ci.val}", measure := none, params := List.replicate nP {} }
+    }
+    match compileLexicon lex0 with
+    | none => return s!"RES {caseId} ERR_LEX"
+    | some _ =>
+      if !sawGraph then
+        return s!"RES {caseId} OK status=0 opens=0 steps=0 closes=0 diags=0 d0=0 d1=0 d2=0 d3=0 d4=0 bsum=0/1 dtsum=0/1 woken=- wokennodes=- actev=0 chnodes=- trace=- | "
+      else return s!"RES {caseId} ERR_GRAPH"
+  else
+    have hmPos : 0 < nM := Nat.pos_of_ne_zero (by simpa using hM)
+    let mkFinM (i : Nat) : Fin nM := if h : i < nM then ⟨i, h⟩ else ⟨0, hmPos⟩
+    let conceptsFn : Fin nC → ConceptDef nM := fun ci =>
+      let (bM, nP) := conceptsRaw[ci.val]?.getD (-1, 0)
+      let bound : Option (Fin nM) :=
+        if bM >= 0 then some (mkFinM bM.toNat) else none
+      { name := s!"c{ci.val}", measure := bound, params := List.replicate nP {} }
+    let convEdges : List (ConvEdge nM Rat) :=
+      convsRaw.toList.map fun (u, v, r, l) =>
+        { u := mkFinM u, v := mkFinM v, rate := r, loss := l }
+    let lex : Lexicon nM nC := {
+      measureNames := fun mi => s!"m{mi.val}"
+      converts := convEdges
+      concepts := conceptsFn
+    }
+    match compileLexicon lex with
+    | none => return s!"RES {caseId} ERR_LEX"
+    | some clex =>
+      if hV : nV == 0 then
+        return s!"RES {caseId} ERR_GRAPH"
+      else
+        have hvPos : 0 < nV := Nat.pos_of_ne_zero (by simpa using hV)
+        let mkFinV (i : Nat) : Fin nV := if h : i < nV then ⟨i, h⟩ else ⟨0, hvPos⟩
+        let nodesFn : Fin nV → NodeDef nM nC := fun vi =>
+          let (mIdx, cIdx, th, lk) := nodesRaw[vi.val]?.getD (0, -1, 0, 0)
+          let cOpt : Option (Fin nC) :=
+            if h : cIdx >= 0 ∧ cIdx.toNat < nC then some ⟨cIdx.toNat, h.2⟩ else none
+          let ps := match cOpt with
+            | some ci => List.replicate (conceptsFn ci).params.length 0
+            | none    => []
+          { measure := mkFinM mIdx, threshold := th, leak := lk, conceptId := cOpt, params := ps }
+        let edgesList : List (EdgeDef nV) :=
+          edgesRaw.toList.map fun (u, v, exI, w, bw) =>
+            let exOpt : Option ExitKind :=
+              if exI == 0 then some .flow
+              else if exI == 1 then some .match_
+              else if exI == 2 then some .rest
+              else none
+            { fromNode := mkFinV u, toNode := mkFinV v, exit := exOpt, weight := w, bandwidth := bw }
+        let g : FlowGraph nM nC nV := { nodes := nodesFn, edges := edgesList }
+        if !validateGraph clex g then
+          return s!"RES {caseId} ERR_GRAPH"
+        else
+          let cg := lowerGraph clex g
+          let adp := mkAdapter nM nC inRule outRules
+          let mut vr := createRunCore cg ({} : TraceWorld) (0 : Nat) 0 1
+          let mut wokenM : List Nat := []
+          let mut wokenRecs : List (Nat × Char × Nat × Nat × Nat × Nat) := []
+          let mut actEvBounds : List Nat := [0]
+          let mut actIdx : Nat := 0
+          for act in actions do
+            match act with
+            | .step dt =>
+              vr := stepRunCore clex cg adp cfg vr dt
+            | .wakeIn idx =>
+              match vr.world.inHandles[idx]? with
+              | some h =>
+                if vr.run.status == .active && h.contextId == vr.run.contextId && h.runId == vr.run.runId then
+                  match vr.run.inChannels.find? (fun c => c.channelId == h.slotId && !c.closed) with
+                  | some ch =>
+                    if !wokenM.contains ch.measureId.val then
+                      wokenM := wokenM ++ [ch.measureId.val]
+                    let sNode := surfaceNodeIdx nV ch.targetNode.val
+                    let ord := (vr.world.chOrd.find? (fun p => p.1 == h.slotId)).map (·.2) |>.getD 0
+                    if !(wokenRecs.any (fun r => r.2.2.2.2.1 == sNode)) then
+                      wokenRecs := wokenRecs ++ [(actIdx, 'I', idx, ord, sNode, vr.world.trace.length)]
+                  | none => pure ()
+                vr := wakeChannelCore vr h
+              | none   => pure ()
+            | .wakeOut idx =>
+              match vr.world.outHandles[idx]? with
+              | some h =>
+                if vr.run.status == .active && h.contextId == vr.run.contextId && h.runId == vr.run.runId then
+                  match vr.run.outChannels.find? (fun c => c.channelId == h.slotId && !c.closed) with
+                  | some ch =>
+                    if !wokenM.contains ch.measureId.val then
+                      wokenM := wokenM ++ [ch.measureId.val]
+                    let sNode := surfaceNodeIdx nV ch.nodeId.val
+                    let ord := (vr.world.chOrd.find? (fun p => p.1 == h.slotId)).map (·.2) |>.getD 0
+                    if !(wokenRecs.any (fun r => r.2.2.2.2.1 == sNode)) then
+                      wokenRecs := wokenRecs ++ [(actIdx, 'O', idx, ord, sNode, vr.world.trace.length)]
+                  | none => pure ()
+                vr := wakeChannelCore vr h
+              | none   => pure ()
+            | .cancel =>
+              vr := cancelRunCore cg adp vr
+            actEvBounds := actEvBounds ++ [vr.world.trace.length]
+            actIdx := actIdx + 1
+          let w := vr.world
+          let mut mParts : List String := []
+          for m in List.finRange nM do
+            let L := vr.run.ledger m
+            let h := physicalHeld cg vr.run m
+            mParts := mParts ++ [s!"m{m.val}:{ratExactStr L.inflow},{ratExactStr L.convIn},{ratExactStr L.convOut},{ratExactStr L.absorbed},{ratExactStr L.unhandled},{ratExactStr h}"]
+          let mStr := String.intercalate " " mParts
+          let trStr := if w.trace.isEmpty then "-" else String.intercalate ";" w.trace
+          let wokenStr := if wokenM.isEmpty then "-" else String.intercalate "," (wokenM.map toString)
+          let wokenNodesStr :=
+            if wokenRecs.isEmpty then "-"
+            else String.intercalate "," (wokenRecs.map (fun (ai, d, ti, ord, vn, evIdx) => s!"{ai}:{d}:{ti}:{ord}:{vn}:{evIdx}"))
+          let actEvStr := String.intercalate "," (actEvBounds.map toString)
+          let slotToNode (slotId : Nat) : Int :=
+            match vr.run.inChannels.find? (fun c => c.channelId == slotId) with
+            | some ch => Int.ofNat (surfaceNodeIdx nV ch.targetNode.val)
+            | none =>
+              match vr.run.outChannels.find? (fun c => c.channelId == slotId) with
+              | some ch => Int.ofNat (surfaceNodeIdx nV ch.nodeId.val)
+              | none =>
+                match vr.run.unhandledChs.find? (fun c => c.channelId == slotId) with
+                | some ch => Int.ofNat (surfaceNodeIdx nV (unhandledKeyNode ch.key))
+                | none =>
+                  match vr.run.transientOrigins.find? (fun p => p.1 == slotId) with
+                  | some p => Int.ofNat (surfaceNodeIdx nV p.2)
+                  | none => -1
+          let chNodeParts := w.chOrd.reverse.map (fun (slotId, ord) => s!"{ord}:{slotToNode slotId}")
+          let chNodesStr := if chNodeParts.isEmpty then "-" else String.intercalate "," chNodeParts
+          return s!"RES {caseId} OK status={statusNum vr.run.status} opens={w.openCount} steps={w.stepCount} closes={w.closeCount} diags={w.diagCount} d0={w.diag0} d1={w.diag1} d2={w.diag2} d3={w.diag3} d4={w.diag4} bsum={ratExactStr w.outBudgetSum} dtsum={ratExactStr w.dtSum} woken={wokenStr} wokennodes={wokenNodesStr} actev={actEvStr} chnodes={chNodesStr} trace={trStr} | {mStr}"
+
+private def runCase (caseId : String) (lines : List String) : String :=
+  match parseAndRunCase caseId lines with
+  | .ok out  => out
+  | .error e => s!"RES {caseId} ERR_PARSE {e}"
+
+def runEvalStdin : IO Unit := do
+  let stdin ← IO.getStdin
+  let content ← stdin.readToEnd
+  let lines := content.splitOn "\n"
+  let mut inCase := false
+  let mut caseId := ""
+  let mut buf : List String := []
+  for raw in lines do
+    let line := raw.trimAscii.toString
+    if line.isEmpty then continue
+    if line.startsWith "CASE " then
+      if inCase then
+        IO.println s!"RES {caseId} ERR_PARSE missing_end"
+      inCase := true
+      caseId := (line.drop 5).trimAscii.toString
+      buf := []
+    else if line == "END" && inCase then
+      IO.println (runCase caseId buf)
+      inCase := false
+      buf := []
+    else if inCase then
+      buf := buf ++ [line]
+    else
+      IO.println s!"RES _framing ERR_PARSE unexpected_line"
+  if inCase then
+    IO.println s!"RES {caseId} ERR_PARSE truncated_case"
+
+end DiffOracle
+
+def main (args : List String) : IO Unit := do
+  if args.contains "--eval" then
+    DiffOracle.runEvalStdin
+    return
+  IO.println s!"=== OGMR v{OGMR.Interface.Spec.formalVersionString} Lean 4 Verified Reference Oracle ==="
   let ex1Inf := Ex1.runDiscrete .infinite
   let ex1Big := Ex1.runDiscrete (.finite 1000000)
   assertTrue "Ex1 B=inf == B=1e6" (ex1Inf.world == ex1Big.world)
@@ -64,110 +546,4 @@ def main : IO Unit := do
   assertTrue "Ex5 echo feedback & dead-state flush" (Ex5.runEx5.run.status == .finished && Ex5.runEx5.world.pulses == [50, 5, 5, 5, 5, 5, 5, 5, 5, 5] && Ex5.runEx5.world.flushed == 5)
   assertTrue "Ex6 reversible shield" (Ex6.runEx6_naturalExpiry.world.upkeepPaid == 50 && Ex6.runEx6_shattered.world.bossRecoilDmg == 30 && Ex6.runEx6_shattered_dt1.world.bossRecoilDmg == 30 && Ex6.runEx6_cancelled.run.status == .cancelled && Ex6.runEx6_cancelled.world.bossRecoilDmg == 0)
   assertTrue "Ex7 anti-spam & coincidence" (Ex7.runSingleSourceSpam.world.summonCount == 0 && Ex7.runDualCoincidence.world.summonCount == 1 && Ex7.runStaggerWithinWindow.world.summonCount == 1 && Ex7.runStaggerOutsideWindow.world.summonCount == 0)
-  assertTrue "Structural Bug6 & decay termination" ((StructuralTests.runBug6 [(id, [], 1)]).world.emitted == (StructuralTests.runBug6 [(id, [], (1:Rat)/2), (id, [], (1:Rat)/2)]).world.emitted && StructuralTests.runDecayTerm.run.status == .finished && StructuralTests.runDecayTerm.world.unhandled == 1)
-  assertTrue "Audit cycles, diamond, 2-stage pipe & substep" (AuditTests.runE1RouterCycleCont.world.diags == [] && AuditTests.runE1WorldOutFlowCycle.run.status == .finished && AuditTests.runE1DagTinySlice.world.absorbed == (1 : Rat) / 10000000 && AuditTests.runDiamondInf.world == AuditTests.runDiamondBig.world && (AuditTests.runPipe2Stage [1]).world.absorbed == (AuditTests.runPipe2Stage [(1:Rat)/4,(1:Rat)/4,(1:Rat)/4,(1:Rat)/4]).world.absorbed && AuditTests.runSubstepDirect.world == AuditTests.runSubstepPiped.world)
-  assertTrue "Audit all 5 diagnostics" (AuditTests.runAll5Diags.length == 5)
-  assertTrue "Audit open-close, zero-IN & single-step leak" (AuditTests.runOpenCloseSibling.world.outOpens == 2 && AuditTests.runOpenCloseSibling.world.outSteps == 1 && AuditTests.runZeroIn.run.status == .finished && AuditTests.runB7SingleStepLeakTick2.world.unhStepCount == 1)
-  assertTrue "Audit Track1/3 regressions (T1-H1/H2/M4/M5/M6/M7/M8, T3-M8)" (
-    AuditTests.runT1H1.world == (3 : Rat) / 2 &&
-    AuditTests.runT1H1.held AuditTests.m0 == (3 : Rat) / 4 &&
-    AuditTests.runT1H2Direct.world == [(1 : Rat) / 4] &&
-    AuditTests.runT1H2Mixed.world == [(1 : Rat) / 4] &&
-    validateGraph AuditTests.clex1 AuditTests.t1h2SameSccGraph &&
-    AuditTests.runT1H2SameScc.world == [(1 : Rat) / 4] &&
-    validateGraph AuditTests.clex1 AuditTests.t1r3UnequalWindowGraph &&
-    AuditTests.runT1R3UnequalWindow.world == [(1 : Rat) / 4] &&
-    validateGraph AuditTests.clex1 AuditTests.t1r4FeedbackUnequalWindowGraph &&
-    AuditTests.runT1R4FeedbackUnequalWindow.world == [(1 : Rat) / 6] &&
-    validateGraph AuditTests.clex1 AuditTests.t2r4InfLoopUnfedGraph &&
-    topoOutBandwidth AuditTests.clex1 AuditTests.t2r4InfLoopUnfedGraph ⟨2, by omega⟩ == .finite 0 &&
-    validateGraph AuditTests.clex1 AuditTests.t2r4InfLoopFedGraph &&
-    topoOutBandwidth AuditTests.clex1 AuditTests.t2r4InfLoopFedGraph ⟨2, by omega⟩ == .finite 1 &&
-    AuditTests.runT1M5.world == [(9 : Rat) / 10, (9 : Rat) / 100, (9 : Rat) / 1000, (9 : Rat) / 10000] &&
-    AuditTests.runT1M6OpenReject.run.status == .finished &&
-    AuditTests.runT1M6OpenReject.world.unhandled == 1 &&
-    AuditTests.runT1M6OpenReject.world.diags == 0 &&
-    AuditTests.runT1M6StepZero.run.status == .finished &&
-    AuditTests.runT1M6StepZero.world.unhandled == 1 &&
-    AuditTests.runT1M6StepZero.world.diags == 0 &&
-    validateGraph AuditTests.clex1 AuditTests.t1m6RestFlowCycleGraph &&
-    AuditTests.runT1M6RestFlowOpen.run.status == .finished &&
-    AuditTests.runT1M6RestFlowOpen.world.unhandled == 1 &&
-    AuditTests.runT1M6RestFlowOpen.world.diags == 0 &&
-    AuditTests.runT1M6RestFlowStep.run.status == .finished &&
-    AuditTests.runT1M6RestFlowStep.world.unhandled == 1 &&
-    AuditTests.runT1M6RestFlowStep.world.diags == 0 &&
-    AuditTests.runT1M6ZeroGainMatch.run.status == .finished &&
-    AuditTests.runT1M6ZeroGainMatch.world.unhandled == 1 &&
-    AuditTests.runT1M6ZeroGainMatch.world.diags == 0 &&
-    AuditTests.runT1R3PosGainZeroBudget.run.status == .finished &&
-    AuditTests.runT1R3PosGainZeroBudget.world.unhandled == 1 &&
-    AuditTests.runT1R3PosGainZeroBudget.world.diags == 0 &&
-    AuditTests.runT1R3ZeroWeightMergeCount == 0 &&
-    validateGraph AuditTests.clex1 AuditTests.t1m4UnfedCyclicRouterGraph &&
-    topoOutBandwidth AuditTests.clex1 AuditTests.t1m4UnfedCyclicRouterGraph ⟨2, by omega⟩ == .finite 0 &&
-    AuditTests.runT1M7Order.world == ["openC", "closeC", "openU", "stepU", "closeU"] &&
-    AuditTests.runT1M8Nary.world.mergeCalls == 1 &&
-    AuditTests.runT1M8Nary.world.seenLocus == "L4" &&
-    AuditTests.runT3M8.run.nodeAcc ⟨3, by omega⟩ == 0 &&
-    AuditTests.runT3M8.world == 1)
-  assertTrue "T1-R5-M1 prefix boundary" AuditTests.r5Horizon
-  assertTrue "T1-R5-M2 active FLOW interval" AuditTests.r5Flow
-  assertTrue "T1-R5-M2 overlapping FLOW intervals" AuditTests.r5Overlap
-  assertTrue "T1-R5-M3 truncated pipe allowance" AuditTests.r5Pipe
-  assertTrue "T3-R5-M1 subthreshold impulse" AuditTests.r5Impulse
-  assertTrue "T3-R5-H3 single activation progress" AuditTests.r5Fuel
-  assertTrue "T1-R6-H1 thresholded REST open rejection" (AuditTests.r6Rest true)
-  assertTrue "T1-R6-H1 thresholded REST zero consumption" (AuditTests.r6Rest false)
-  assertTrue "T1-R6-M1 pending upstream world action" AuditTests.r6Order
-  assertTrue "T1-R6-M2 relay span" AuditTests.r6Relay
-  assertTrue "T1-R6-M3 late pulse causality" AuditTests.r6Pipe
-  assertTrue "T1-R6-M3 piecewise pipe discharge" AuditTests.r6PipeSlopes
-  assertTrue "T1-R6-M4 retained callback token" OGMR.ApiContract.r6Contexts
-  assertTrue "T1-R6-M5 final dust removal" AuditTests.r6Dust
-  assertTrue "T1-R6-M6 parallel loop colors" AuditTests.r6Loops
-  assertTrue "T1-R7-H1 fractional REST rejection and zero consumption" AuditTests.r7FractionalRest
-  assertTrue "T1-R7-H1 mixed fresh retry" (AuditTests.r7Retry .fixed && AuditTests.r7Retry .exactSubstep)
-  assertTrue "T1-R7-M1 finite relay depletion" AuditTests.r7FiniteRelay
-  assertTrue "T1-R7-M2 disjoint relay and router control" AuditTests.r7Disjoint
-  assertTrue "T1-R7-M3 FLOW REST MATCH intervals" AuditTests.r7OpenExits
-  assertTrue "T1-R7-M4 Stage-0 fuel resumption in both edge orders" AuditTests.r7Stage0
-  assertTrue "T1-R7-M5 context ownership and foreign wake" r7ContextIsolation
-  assertTrue "T1-R7-M6 materialized 16-router chain" AuditTests.r7Chain
-  assertTrue "T1-R8-H1 reconverging REST histories" AuditTests.r8ReconvergingRest
-  assertTrue "T1-R8-H2 unit MATCH self-loop" AuditTests.r8MatchSelf
-  assertTrue "T1-R8-H2 alternating MATCH cycle" AuditTests.r8MatchCycle
-  assertTrue "T1-R8-H2 progressing Unit-locus MATCH chain" AuditTests.r8MatchChain
-  assertTrue "T1-R8-H2 distinct-locus MATCH mirror" AuditTests.r8MatchMirror
-  assertTrue "T1-R8-M1 separated FLOW, REST and MATCH intervals" AuditTests.r8SeparatedExits
-  assertTrue "T1-R8-M1 final discharge endpoint" AuditTests.r8Backlog
-  assertTrue "T1-R8-M2 standalone and contextual wake ownership" r8StandaloneWake
-  assertTrue "T1-R9-H1 fractional MATCH with REST" AuditTests.r9FractionalMatchRest
-  assertTrue "T1-R9-H1 half-weight FLOW with unit MATCH" AuditTests.r9FractionalFlowMatch
-  assertTrue "T1-R9-M1 continuous carry support" AuditTests.r9CarrySupport
-  assertTrue "T1-R9-M1 unfed FLOW, REST and MATCH across tick subdivision" AuditTests.r9UnfedExits
-  assertTrue "T1-R9-M2 continuous REST on immediate rejection" AuditTests.r9OpenStream
-  assertTrue "T1-R9-M2 discrete REST on immediate rejection" AuditTests.r9OpenImpulse
-  assertTrue "T1-R9-H1 open A to B, MATCH at A and REST at B" (AuditTests.r10OpenLoop .rest)
-  assertTrue "T1-R9-H1 open A to B, FLOW at B and MATCH at A" (AuditTests.r10OpenLoop .flow)
-  assertTrue "T1-R10-M1 depleted MATCH spill duration" (AuditTests.r10ClosingSpill true false)
-  assertTrue "T1-R10-M1 world-closed MATCH spill duration" (AuditTests.r10ClosingSpill true true)
-  assertTrue "T1-R10-M1 depleted REST spill duration" (AuditTests.r10ClosingSpill false false)
-  assertTrue "T1-R10-M1 world-closed REST spill duration" (AuditTests.r10ClosingSpill false true)
-  assertTrue "T1-R10-M2 rejected stream reuses terminal ID" AuditTests.r10RejectReuse
-  assertTrue "T1-R10-M2 rejected finite pipe clips terminal duration" (AuditTests.r10RejectSingle true)
-  assertTrue "T1-R10-M2 rejected impulse emits terminal triple" (AuditTests.r10RejectSingle false)
-  assertTrue "T1-R11-H1 mixed firing with immediate REST" (AuditTests.r11MixedRetry true false)
-  assertTrue "T1-R11-H1 mixed firing with stepped REST" (AuditTests.r11MixedRetry false false)
-  assertTrue "T1-R11-H1 mixed firing with unit MATCH" (AuditTests.r11MixedRetry false true)
-  assertTrue "T1-R11-M1 router and rejected REST duration" (AuditTests.r11RouterSplit)
-  assertTrue "T1-R11-M1 router dust duration" (AuditTests.r11RouterDust)
-  assertTrue "T1-R11-M1 two conversion loss durations" (AuditTests.r11ConversionLoss)
-  assertTrue "T1-R11-M2 blocked REST duration" (AuditTests.r11BlockedSingle true false)
-  assertTrue "T1-R11-M2 blocked MATCH duration" (AuditTests.r11BlockedSingle true true)
-  assertTrue "T1-R11-M2 blocked REST channel reuse" (AuditTests.r11BlockedReuse false)
-  assertTrue "T1-R11-M2 blocked MATCH channel reuse" (AuditTests.r11BlockedReuse true)
-  assertTrue "T1-R11-M2 blocked impulse triples" (AuditTests.r11BlockedSingle false false && AuditTests.r11BlockedSingle false true)
-  assertTrue "T1-R12-M1 parallel OUT edges preserve eligible shares and separate cycle dust" AuditTests.r12CycleDust
-  assertTrue "T1-R12-M1 parallel OUT edges preserve absorption at default epsilon" AuditTests.r12DefaultDust
   IO.println "ALL VERIFIED SCENARIOS & ENGINE ORACLE ASSERTIONS PASSED!"

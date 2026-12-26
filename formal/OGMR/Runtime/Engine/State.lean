@@ -197,6 +197,9 @@ structure RunConfig where
   quantumEpsilon        : Rat := (1 : Rat) / 1000000000
   stepMode              : StepMode := .fixed
 
+def recordTransientRange (prev : List (Nat × Nat)) (startId endId originNode : Nat) : List (Nat × Nat) :=
+  prev ++ (List.range (endId - startId)).map (fun k => (startId + k, originNode))
+
 structure RunState (nM nC nCV : Nat) (Locus : Type) where
   contextId           : Nat := 0
   runId               : Nat := 1
@@ -214,6 +217,7 @@ structure RunState (nM nC nCV : Nat) (Locus : Type) where
   inChannels          : List (InChState nM nCV Locus)
   outChannels         : List (OutChState nM nC nCV Locus)
   unhandledChs        : List (UnhandledChState nM Locus) := []
+  transientOrigins    : List (Nat × Nat) := []
   pendingTokens       : List (Token nM nCV Locus)
   ledger              : Fin nM → MeasureLedger Rat
 
