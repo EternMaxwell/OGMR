@@ -595,8 +595,3 @@ size_t ogmr_abi_verify_signatures_and_link(void) {
     { CheckFn_ogmrChannelWake p_ogmrChannelWake = &ogmrChannelWake; sink = (OgmrOpaqueFnPtr)p_ogmrChannelWake; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     return count;
 }
-
-void ogmr_abi_verify_signatures_compile_only(void);
-void ogmr_abi_verify_signatures_compile_only(void) {
-    (void)ogmr_abi_verify_signatures_and_link();
-}

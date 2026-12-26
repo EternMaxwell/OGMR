@@ -607,6 +607,8 @@ def vrConvertHeadHop {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Typ
     let r' : RunState nM nC nCV Locus :=
       { vr.run with nextChannelId := eu.2.1
                   , unhandledChs := eu.2.2
+                  , transientOrigins := if t.isContinuous then vr.run.transientOrigins
+                      else recordTransientRange vr.run.transientOrigins vr.run.nextChannelId eu.2.1 t.targetNode.val
                   , pendingTokens := t' :: ts
                   , ledger := ledgerConvertHop vr.run.ledger e.u e.v rate' loss' t.amount }
     { world := eu.1
@@ -786,6 +788,8 @@ def vrLeakNode {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     let r' : RunState nM nC nCV Locus :=
       { vr.run with nextChannelId := eu.2.1
                   , unhandledChs := eu.2.2
+                  , transientOrigins := if isCont then vr.run.transientOrigins
+                      else recordTransientRange vr.run.transientOrigins vr.run.nextChannelId eu.2.1 v.val
                   , nodeAcc := fun u => if u = v then vr.run.nodeAcc u + (-d) else vr.run.nodeAcc u
                   , nodeCleanAcc := fun u => if u = v then
                       fmin (vr.run.nodeCleanAcc u) (vr.run.nodeAcc u - d) else vr.run.nodeCleanAcc u
@@ -1044,6 +1048,7 @@ def vrFireFromNode {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
   let r' : RunState nM nC nCV Locus :=
     { vr.run with nextChannelId := eu.2.1
                 , unhandledChs := eu.2.2
+                , transientOrigins := recordTransientRange vr.run.transientOrigins vr.run.nextChannelId eu.2.1 v.val
                 , nodeAcc := fun u => if u = v then vr.run.nodeAcc u + (-amt) else vr.run.nodeAcc u
                 , nodeCleanAcc := fun u => if u = v then
                     clampNonneg (vr.run.nodeCleanAcc u - amt) else vr.run.nodeCleanAcc u
@@ -1117,7 +1122,11 @@ def vrDropHeadUnhandled {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : 
     VerifiedRun cg W Locus :=
   let eu := emitUnhandled adp vr.world vr.run.nextChannelId vr.run.unhandledChs t.measureId dTau t.amount t.locus pKey vr.run.sourceTag vr.run.contextId vr.run.runId
   let r1 : RunState nM nC nCV Locus :=
-    { vr.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2, pendingTokens := ts
+    { vr.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2
+                , transientOrigins := if pKey.isNone then
+                    recordTransientRange vr.run.transientOrigins vr.run.nextChannelId eu.2.1 t.targetNode.val
+                  else vr.run.transientOrigins
+                , pendingTokens := ts
                 , ledger := ledgerUnhandled vr.run.ledger t.measureId t.amount }
   { world := eu.1
   , run := r1
@@ -1166,6 +1175,8 @@ def vrRouteHeadInternal {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : 
       let r' : RunState nM nC nCV Locus :=
         { vr.run with nextChannelId := eu.2.1
                     , unhandledChs := eu.2.2
+                    , transientOrigins := if t.isContinuous then vr.run.transientOrigins
+                        else recordTransientRange vr.run.transientOrigins vr.run.nextChannelId eu.2.1 v.val
                     , intBufs := bufs'
                     , pendingTokens := toks'
                     , ledger := ledgerUnhandled vr.run.ledger m0 rem }
@@ -1299,6 +1310,8 @@ def vrFeedHeadToOutChWorldRun {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Lo
       (eu.1,
         { vr.run with nextChannelId := eu.2.1
                     , unhandledChs := eu.2.2
+                    , transientOrigins := if t.isContinuous then vr.run.transientOrigins
+                        else recordTransientRange vr.run.transientOrigins (cid + 1) eu.2.1 v.val
                     , intBufs := rt.2.1
                     , outChannels := vr.run.outChannels ++ [closedCh]
                     , pendingTokens := rt.2.2
@@ -1393,7 +1406,10 @@ private theorem vrFeedHeadToOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph 
         , fedThisTick := true, steppedThisTick := true, closed := true
         , woken := false, availDt := 0, zeroHops := t.zeroHops, zeroRejected := [] }
       let r' : RunState nM nC nCV Locus :=
-        { vr.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2, intBufs := rt.2.1
+        { vr.run with nextChannelId := eu.2.1, unhandledChs := eu.2.2
+                    , transientOrigins := if t.isContinuous then vr.run.transientOrigins
+                        else recordTransientRange vr.run.transientOrigins (cid + 1) eu.2.1 v.val
+                    , intBufs := rt.2.1
                     , outChannels := vr.run.outChannels ++ [closedCh], pendingTokens := rt.2.2
                     , ledger := ledgerUnhandled vr.run.ledger m0 rem }
       change RunInv cg r'
@@ -1959,6 +1975,8 @@ def vrSettleOutChWorldRun {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus 
   let r' : RunState nM nC nCV Locus :=
     { vr.run with nextChannelId := eu3.2.1
                 , unhandledChs := eu3.2.2
+                , transientOrigins := if q.matchCont then vr.run.transientOrigins
+                    else recordTransientRange vr.run.transientOrigins vr.run.nextChannelId eu3.2.1 v.val
                 , intBufs := rt3.2.1
                 , outChannels := pre ++ (q.chNext :: suf)
                 , pendingTokens := rt3.2.2
@@ -1993,6 +2011,8 @@ private theorem vrSettleOutChWorldRun_inv {nM nC nCV : Nat} {cg : CoreGraph nM n
         let r' : RunState nM nC nCV Locus :=
           { vr.run with nextChannelId := eu3.2.1
                       , unhandledChs := eu3.2.2
+                      , transientOrigins := if q.matchCont then vr.run.transientOrigins
+                          else recordTransientRange vr.run.transientOrigins vr.run.nextChannelId eu3.2.1 v.val
                       , intBufs := rt3.2.1
                       , outChannels := pre ++ (q.chNext :: suf)
                       , pendingTokens := rt3.2.2
@@ -3788,6 +3808,52 @@ def stepRunStage2 {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) {cg : CoreGra
       let vr6flushed := vrFlushPersistentUnhandled adp vr6dec
       vrEmitMaxActDiag adp cfg steppedEdges fuelFinal vr6flushed
 
+/-- Executable operational reference semantics of `OGMR.stepRunCore` (defined in
+`formal/OGMR/Runtime/Engine/Step.lean`; kernel-proved universal guarantees appear under
+**Verified Properties** below and in the subsequent Stage-2, termination, cancellation, and
+firewall subsections).
+
+Each tick advances an active Run through wakes (`stepRunStage0`), inflows (`stepRunStage1`),
+cascades and channel transfers (`stepRunStage2`), drained-channel closure, and termination. A
+carried token's remaining time is capped at the new tick duration, and its active span is capped at
+that remaining time. Ready LIF nodes fire before pending tokens consume activation fuel.
+
+In `EXACT_SUBSTEP`, a continuous token is active on `[tickDt - remDt, tickDt - remDt + spanDt]`. An
+impulse has zero span. The earliest eligible event has the largest remaining time. Events include
+subthreshold impulses, crossings, and boundaries where an input starts or ends. Ties favor nodes
+without a strictly upstream pending token, then direct events over passive boundaries.
+
+A pipe stores the weighted loci during refill. It calls `mergeLoci` once only when discharge is
+positive (`dq > 0`) and at least two entries have positive weights. OUT relays preserve each
+discharge interval for FLOW. MATCH and REST preserve the same intervals while open and when a
+stream closes with no backlog. A finite relay that starts a tick with stream balance `Q > 0`,
+bandwidth `b > 0` and no new arrivals serves `[0, min(tickDt, Q/b)]`. If the stream drains early,
+all three exits start at the tick boundary. A closing finite relay that flushes a remaining balance
+or an impulse timestamps MATCH and REST at the end of the final discharge interval. For continuous
+MATCH and REST spills, terminal `dTau` is the total active discharge time, excluding gaps, even on
+closure. The remaining window at closure schedules downstream tokens.
+
+If `openChannel` rejects an OUT immediately, the adapter receives `closeChannel` before any spill
+and no concept step. REST keeps the incoming stream interval clipped to the available window. A
+positive unallocated continuous remainder opens or reuses a persistent `OUT(NONE)` channel for the
+same node, stream origin and measure. The tick flush uses the clipped active span, taking the
+maximum across coalesced feeds. A routed impulse has zero span. Its positive terminal remainder
+emits `openCh`, `stepCh` with `dTau = avail0`, and `closeCh(.depleted)` immediately.
+
+A zero-time refusal marks the action node. When a zero-time settlement consumes nothing and MATCH
+has positive output, every positive FLOW, MATCH and REST share carries the prior visits plus the
+action node paired with each of three loci, deduplicated. These are the pre-open incoming locus
+before `openChannel` can replace it, the pre-step channel locus and the post-step final locus.
+Refilling an empty channel refreshes the incoming locus. A return to a marked node or a previously
+visited node and locus spills to `OUT(NONE)`. Different nodes or new loci can still make progress.
+Fresh and returning tokens stay separate through accumulation, with a shared crossing time for
+simultaneous streams. Returning histories combine by union. Positive fresh charge permits a retry,
+and draining a node clears its history. A positive clean refill also permits a fresh attempt.
+
+During a positive decay interval, `decayVisit` applies the model loss `rawDelta` to a charged,
+subthreshold leaky LIF whenever `upstreamLiveFor` holds. With no live upstream supply and a
+positive relative cutoff, a remainder below the cutoff triggers a full flush. -/
+@[ogmr_def runtimeLifecycle 15 lifecycle_tick "Deterministic Four-Stage Tick Execution Pipeline"]
 def stepRunCore {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
     (vr : VerifiedRun cg W Locus) (dTau : Rat) :

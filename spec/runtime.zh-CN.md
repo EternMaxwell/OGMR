@@ -18,7 +18,7 @@
 
 ## 1. 运行时心智模型与连续—离散对照
 
-真实仿真与游戏世界按离散时间步 $\Delta\tau$ 推进，且外部事件（命中、击碎、取消）发生在有限帧边界上。为便于使用者理解并清晰标明与连续理想的偏移，运行时将理论层的两个数学原语展开为清晰的信道角色与四阶段确定性流水线。
+本节概述 Tier 0 连续数学原语向离散步进流水线与边界信道角色的对应关系。
 
 ```text
         ┌── 宿主世界 W
@@ -27,7 +27,7 @@
         ▼
   ┌ ··▶ ├── Core IR（.router / .lif / .worldOut）
   ·     │
-  ·     ├── Stage 2 末合并（每拍至多 1 次）· OUT(NONE)
+  ·     ├── Stage 2 末（内核按拍合并）· OUT(NONE)
   ·     │     └──▶ 不可拒绝耗散汇（放热 / 火花 / 溢出 / 退款）
   ·     │
   ·     └── Stage 2: 因果秩波 · OUT(concept)
@@ -51,7 +51,7 @@
 
 ## 2. 表面流图校验、Core IR 降阶与拓扑带宽
 
-编译期校验纯有向多重图 $G = (V, E)$ 的带宽、参数个数、绑定测度一致性与零延迟环压缩性，将其无损降阶为三变体 Core IR，并推导规范自动入口顺序（当各入口签名互异时满足图同构等变性）与传递式单位一致拓扑瓶颈带宽。
+本节列出表面流图定义、静态校验谓词、三变体 Core IR 降阶、规范自动入口排序与传递式拓扑带宽定理。
 
 ### 表面流图 $G = (V, E)$ 与静态校验
 
@@ -475,7 +475,7 @@ theorem OGMR.MetaTheorems.parallel_edge_superposition_equiv :
 
 ## 3. 操作信道角色与世界—适配器协作模型
 
-面向使用者时，所有边界交互清晰划分为三类角色：`IN` 供给信道、`OUT(concept)` 动作信道与 `OUT(NONE)` 不可拒绝耗散汇。适配器完全不感知图拓扑，仅凭信道局部元数据驱动世界状态演化。
+本节概述三类边界信道操作角色（`IN`、`OUT(concept)` 与终端 `OUT(NONE)`）并列出下方世界—适配器形式化定理。
 
 ### 3.1 三类边界信道操作角色总览
 
@@ -829,17 +829,7 @@ theorem OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant :
 
 ## 4. 确定性四阶段步进流水线与账本生命周期
 
-每拍依次处理唤醒、流入、级联、信道传输与终止。跨拍令牌的剩余时长以新拍时长为上限，活动时长以剩余时长为上限。已达阈值的 LIF 节点在待处理令牌消耗激活额度之前发放脉冲。
-
-在 `EXACT_SUBSTEP` 下，连续令牌的活动区间为 `[tickDt - remDt, tickDt - remDt + spanDt]`，脉冲时长为零。剩余时长最大的可调度事件最早发生。事件包括未达阈值的脉冲、跨阈以及输入开始或结束的边界。同一时刻优先处理严格上游没有待处理令牌的节点，再优先处理直接事件。
-
-管道补充时保存原始加权位置。仅当排放量为正（`dq > 0`）且至少两项权重为正时，调用一次 `mergeLoci`。OUT 中继为 FLOW 保留各段排放区间。MATCH 和 REST 在信道未关闭或流信道无积压关闭时保留相同的区间。若有限带宽中继在拍初有连续流余额 `Q > 0`、带宽 `b > 0` 且本拍无新到达量，则排放区间为 `[0, min(tickDt, Q/b)]`。若流提前排空，三个出口均从拍初开始排放。有限带宽的中继在关闭时若需刷出剩余积压量或脉冲，则 MATCH 和 REST 以最后一段排放的终点为时间戳。连续 MATCH 和 REST 即使在关闭时溢出，终端 `dTau` 仍取各段活动排放时长之和，排除间隔。关闭时的剩余时间窗用于调度下游令牌。
-
-若 `openChannel` 在开启 OUT 时立即拒绝，适配器会在任何溢出之前收到 `closeChannel`，且概念信道不会步进。REST 保留按可用时间窗截取的来流区间。未分配的正连续余量按节点、流来源和度量开启或复用同一持久 `OUT(NONE)` 信道。拍末刷出时使用截取后的活动时长，多次补充取最大值。路由脉冲的时长为零，其正终端余量立即依次触发 `openCh`、`stepCh`（`dTau = avail0`）和 `closeCh(.depleted)`。
-
-零耗时拒绝会标记动作节点。若结算耗时和消耗量均为零且 MATCH 有正输出，则 FLOW、MATCH 和 REST 的每个正份额均保留已有访问记录，并将动作节点分别与三个位置配对后去重。这三个位置依次为 `openChannel` 替换前的传入位置、步进前的信道位置和步进后的最终位置。空信道重新补充时更新传入位置。返回已标记的节点或已访问的节点与位置组合时，令牌溢出至 `OUT(NONE)`。不同节点或新位置仍可继续推进。新鲜令牌与返回令牌分别累积，同时到达的流共用跨阈时刻。返回令牌的记录取并集。正的新鲜累积量允许重试，节点排空时清空记录。补充正的新鲜量也允许再次尝试。
-
-有效衰减时长为正时，若 `upstreamLiveFor` 成立，`decayVisit` 对有正累积量且未达阈值的漏出型 LIF 仅扣除模型给出的 `rawDelta`。若上游已枯竭、相对微尘阈值为正且余量低于该阈值，则清空全部累积量。
+本节给出离散运行时的账本结构、确定性四阶段步进流水线定义（`stepRunCore`）及其在任意调度下经内核验证的生命周期、因果波、终止、取消与防火墙定理。
 
 ### 开放系统守恒账本与归纳运行不变式
 
@@ -849,7 +839,7 @@ $$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{held}(m) + \t
 
 **已验证性质（Lean 4 定理）**
 
-- **跨拍归纳保持 `RunInv` 不变式** (`OGMR.engine_stepRun_preserves_inv`)：每一次 `stepRun` 步进均归纳保持统一强不变式 `RunInv`：针对实时导出物理 `held` 的逐测度账本精确守恒、全量非负性（含 `UnhandledNonneg`）、`ClosedOutZeroQ` 与 1-based 单调无碰撞 `ChannelIdInv`。
+- **跨拍归纳保持 `RunInv` 不变式** (`OGMR.engine_stepRun_preserves_inv`)：每一次 `stepRun` 步进均归纳保持统一强不变式 `RunInv`：针对实时导出物理 `held` 的逐测度账本精确守恒、全量非负性（含 `UnhandledNonneg`）、`ClosedOutZeroQ` 与 1-based 有界无碰撞 `ChannelIdInv`。
 - **端到端全局热力学李雅普诺夫界** (`OGMR.engine_runStepsCore_global_lyapunov_bound`)：对任意已编译词典、Core IR 图、世界 $W$、任意（含对抗性）适配器、配置与有限多拍调度，词典的严格正 Bellman-Ford 估值 $V$ 针对实时物理 `held` 强制满足全局热力学李雅普诺夫界 $\sum_m V(m)(\text{absorbed}(m) + \text{held}(m) + \text{unhandled}(m)) \le \sum_m V(m)\,\text{inflow}(m)$。
 - **累计账本计数器单调非降律** (`OGMR.ledger_primitives_monotone`)：全部四类原子账本变更原语（`ledgerInflow`、`ledgerUnhandled`、`ledgerWorldSettle`、`ledgerConvertHop`）在非负增量下均严格保持五项累计计数器单调非降。
 - **零回调 Run 创建与初始状态** (`OGMR.engine_createRunCore_zero_callbacks`)：`createRunCore` 绝不触发任何适配器回调（`world = w0`），将状态初始化为 `.active`、`inEntriesOpened = false`、`nextChannelId = 1`，记录 `runId` 与 `sourceTag`，并将全部测度账本清零。
@@ -974,6 +964,64 @@ theorem OGMR.engine_openAutoInStep_exact_trace :
           ev ∈ [OGMR.CallbackEvent.openCh openInfo] ++ diagEvs ++ closeEvs →
             ev.isStep = false) ∧
         res.snd.snd = cid + 1
+```
+
+</details>
+
+### 确定性四阶段步进流水线
+
+本节说明 `OGMR.stepRunCore`（定义于 `formal/OGMR/Runtime/Engine/Step.lean`）的可执行操作参考语义；经内核证明的通用性质见下方**已验证性质**及后续 Stage-2、终止、取消与防火墙分节。
+
+每拍依次处理唤醒（`stepRunStage0`）、流入（`stepRunStage1`）、级联与信道传输（`stepRunStage2`）、排空信道关闭与终止。跨拍令牌的剩余时长以新拍时长为上限，活动时长以剩余时长为上限。已达阈值的 LIF 节点在待处理令牌消耗激活额度之前发放脉冲。
+
+在 `EXACT_SUBSTEP` 下，连续令牌的活动区间为 `[tickDt - remDt, tickDt - remDt + spanDt]`，脉冲时长为零。剩余时长最大的可调度事件最早发生。事件包括未达阈值的脉冲、跨阈以及输入开始或结束的边界。同一时刻优先处理严格上游没有待处理令牌的节点，再优先处理直接事件。
+
+管道补充时保存原始加权位置。仅当排放量为正（`dq > 0`）且至少两项权重为正时，调用一次 `mergeLoci`。OUT 中继为 FLOW 保留各段排放区间。MATCH 和 REST 在信道未关闭或流信道无积压关闭时保留相同的区间。若有限带宽中继在拍初有连续流余额 `Q > 0`、带宽 `b > 0` 且本拍无新到达量，则排放区间为 `[0, min(tickDt, Q/b)]`。若流提前排空，三个出口均从拍初开始排放。有限带宽的中继在关闭时若需刷出剩余积压量或脉冲，则 MATCH 和 REST 以最后一段排放的终点为时间戳。连续 MATCH 和 REST 即使在关闭时溢出，终端 `dTau` 仍取各段活动排放时长之和，排除间隔。关闭时的剩余时间窗用于调度下游令牌。
+
+若 `openChannel` 在开启 OUT 时立即拒绝，适配器会在任何溢出之前收到 `closeChannel`，且概念信道不会步进。REST 保留按可用时间窗截取的来流区间。未分配的正连续余量按节点、流来源和度量开启或复用同一持久 `OUT(NONE)` 信道。拍末刷出时使用截取后的活动时长，多次补充取最大值。路由脉冲的时长为零，其正终端余量立即依次触发 `openCh`、`stepCh`（`dTau = avail0`）和 `closeCh(.depleted)`。
+
+零耗时拒绝会标记动作节点。若结算耗时和消耗量均为零且 MATCH 有正输出，则 FLOW、MATCH 和 REST 的每个正份额均保留已有访问记录，并将动作节点分别与三个位置配对后去重。这三个位置依次为 `openChannel` 替换前的传入位置、步进前的信道位置和步进后的最终位置。空信道重新补充时更新传入位置。返回已标记的节点或已访问的节点与位置组合时，令牌溢出至 `OUT(NONE)`。不同节点或新位置仍可继续推进。新鲜令牌与返回令牌分别累积，同时到达的流共用跨阈时刻。返回令牌的记录取并集。正的新鲜累积量允许重试，节点排空时清空记录。补充正的新鲜量也允许再次尝试。
+
+有效衰减时长为正时，若 `upstreamLiveFor` 成立，`decayVisit` 对有正累积量且未达阈值的漏出型 LIF 仅扣除模型给出的 `rawDelta`。若上游已枯竭、相对微尘阈值为正且余量低于该阈值，则清空全部累积量。
+
+**已验证性质（Lean 4 定理）**
+
+- **任意多拍调度下跨步保持 `RunInv`** (`OGMR.engine_runSteps_preserves_inv`)：经 `runSteps` 执行任意有限多拍调度（含外部世界变更与穿插信道唤醒）均归纳保持完整运行不变式 `RunInv`。
+- **唤醒、步进与取消全生命周期保持 `ChannelIdInv`** (`OGMR.engine_lifecycle_preserves_channelIdInv`)：全部三类核心运行时生命周期转移（`wakeChannelCore`、`stepRunCore` 与 `cancelRunCore`）均无条件保持 1-based 有界无碰撞信道标识符不变式 `ChannelIdInv`（已分配信道 ID 均满足 `1 ≤ id < nextChannelId` 且两两互异）。
+
+<details>
+<summary>形式化 Lean 4 规范（定义 <code>OGMR.stepRunCore</code> + 2 条已证明性质定理）</summary>
+
+```lean
+def OGMR.stepRunCore :
+  {nM nC nCV : Nat} →
+    OGMR.CompiledLexicon nM nC →
+      (cg : OGMR.CoreGraph nM nC nCV) →
+        {W Locus : Type} →
+          [DecidableEq Locus] →
+            OGMR.Adapter nM nC W Locus →
+              OGMR.RunConfig →
+                OGMR.VerifiedRun cg W Locus → Rat → OGMR.VerifiedRun cg W Locus
+```
+
+```lean
+theorem OGMR.engine_runSteps_preserves_inv :
+  ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC) (g : OGMR.FlowGraph nM nC nV)
+    {W Locus : Type} [inst : DecidableEq Locus] (adp : OGMR.Adapter nM nC W Locus)
+    (cfg : OGMR.RunConfig) (vr : OGMR.VerifiedRun (OGMR.lowerGraph clex g) W Locus)
+    (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
+    OGMR.RunInv (OGMR.lowerGraph clex g) (OGMR.runSteps clex g adp cfg vr schedule).run
+```
+
+```lean
+theorem OGMR.engine_lifecycle_preserves_channelIdInv :
+  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
+    {W Locus : Type} [inst : DecidableEq Locus] (adp : OGMR.Adapter nM nC W Locus)
+    (cfg : OGMR.RunConfig) (vr : OGMR.VerifiedRun cg W Locus) (dTau : Rat)
+    (ch : OGMR.ChannelHandle),
+    OGMR.ChannelIdInv (OGMR.wakeChannelCore vr ch).run ∧
+      OGMR.ChannelIdInv (OGMR.stepRunCore clex cg adp cfg vr dTau).run ∧
+        OGMR.ChannelIdInv (OGMR.cancelRunCore cg adp vr).run
 ```
 
 </details>
@@ -2307,7 +2355,7 @@ theorem OGMR.engine_diag_outStep_consumed_and_matchGain_exact :
 | **蓄能激光与步内跨阈** | `.lif`（$\Theta = 30, \gamma = 0.1$）→ `IntBuf(B = 10)` → `OUT`（`FIXED` vs `EXACT_SUBSTEP`） | 自动推导 `topologyBandwidth = 10`；`IN` 关闭后继续排空；跨空管零开关抖动（`opens = 1`）。 | `lowerGraph_topoBandwidth_and_clamped_params`, `bisectLifCrossing_bounds_and_zero_leak_exact`, `engine_stage3_keepAlive_and_flush` |
 | **压缩反馈回声环** | 分流路由器 `N_A`（$w = 1/2$ 至 `N_Pulse`，$w = 1/2, B = 20$ 至 LIF `N_B`（$\Theta = 10, \gamma = 0$）并回馈至 `N_A`） | 确定性回声序列 `[50, 5, ..., 5]`（`absorbed = 95`），Stage 3 自动刷出死态余量（`unhandled = 5`、`held = 0`）。 | `validateGraph_zeroLatencyCycles_contractive`, `engine_stepOneIntBuf_exact_law`, `engine_stepRunCore_finished_exact_conservation` |
 | **可逆护盾、破碎与回滚** | 持续维持费（`10/s`）+ `REST` 破碎反噬 vs `Cancel` 回滚 | 自然耗尽 `DEPLETED`（`0` 反噬）、`Wake` 击碎（`30` 反噬）、`Cancel` 回滚（`status = cancelled`、`shieldActive = false`、`upkeep = 20`、`0` 反噬、`reason = cancelled`）。 | `engine_cancelRun_exact_trace`, `engine_out_openShouldClose_exact_trace_and_rest` |
-| **双源符合门与防刷漏出** | 双源（`spirit` + `lifespan`）→ 共享漏积分门（$\Theta = 90, \gamma = 0.5$） | 单源稳态 $I/\gamma < \Theta$ 永不误触发；错峰 $\Delta t = 0.5$ 触发（`90`），$\Delta t = 5$ 漏出归零。 | `continuous_lif_properties`, `bridge_pade03_local_error_and_damping`, `engine_lif_trickle_protection_exact` |
+| **双源符合门与防刷漏出** | 双源（`spirit` + `lifespan`）→ 共享漏积分门（$\Theta = 90, \gamma = 0.5$） | 离散递推界阻止单源连发（`0`，呼应连续稳态 $I/\gamma < \Theta$ 直觉）；错峰 $\Delta t = 0.5$ 触发（`90`），$\Delta t = 5$ 漏出归零。 | `continuous_lif_properties`, `bridge_pade03_local_error_and_damping`, `engine_lif_trickle_protection_exact` |
 
 ### 场景 1：多测度转换菱形与限流连续传感
 
@@ -2518,7 +2566,7 @@ theorem OGMR.Examples.Ex6.ex6_reversible_modulation_verified :
 
 **示例运行结果**：
 - **双源符合时间窗**（见下方代表定理）：两路在时间窗内错峰到达（$\Delta t = 0.5\text{ s}$）可跨阈触发召唤（`energy = 90`，合并溯源 `["spirit", "lifespan"]`），而间隔过宽（$\Delta t = 5\text{ s}$）则衰减至阈值以下（`summonCount = 0`）；
-- **单源防刷**（伴随定理 `Ex7.ex7_coincidence_join_verified`、`Ex7.ex7_single_source_cheat_impossible`）：仅反复灌注 `spirit` 时，其稳态极限 $I / \gamma$ 严格低于 $\Theta$，永不误触发（`summonCount = 0`）。
+- **单源防刷**（伴随定理 `Ex7.ex7_coincidence_join_verified`、`Ex7.ex7_single_source_cheat_impossible`）：可执行离散递推上界（对任意 `k : Nat` 恒满足 `pulseIterate ≤ 59 < 90`，与连续稳态直觉 $I / \gamma < \Theta$ 一致）确保仅反复灌注 `spirit` 永不跨阈误触发（`summonCount = 0`）。
 
 <details>
 <summary>说明性 Lean 4 示例定理（定理 <code>OGMR.Examples.Ex7.ex7_coincidence_summon_verified</code>）</summary>

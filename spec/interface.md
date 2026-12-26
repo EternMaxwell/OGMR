@@ -212,7 +212,7 @@ theorem OGMR.ApiContract.api_stepRun_cancelRun_guards_complete :
 
 ## 3. Authoring Abstractions and Extension Lowering Soundness
 
-Authoring abstractions must lower losslessly without exposing origin IDs. `compileExtension clex lowerExt ext` returns `some cg` if and only if there is a graph `g` with `lowerExt ext = some g`, `validateGraph clex g = true` and `cg = lowerGraph clex g`. Successful compilation preserves the core graph and execution invariants. Extensions with the same lowering produce identical trajectories under the same schedule.
+This section specifies kernel-verified lossless lowering contracts for multi-source lexicon authoring, modular pattern composition, and future convenience extensions.
 
 ### Multi-Source Lexicon Authoring, Diamond Import, and Build Soundness
 
@@ -535,7 +535,7 @@ theorem OGMR.extension_lowering_soundness :
 
 ## 4. Abstract Statuses, Callback Firewall, and Numeric Sanitization
 
-Every language binding exposing Adapter callbacks MUST enforce these abstract status codes, per-Run non-reentrancy guards, scoped callback permissions, the unrefusable `OUT(NONE)` firewall, and numeric sanitization.
+This section presents the abstract status outcomes, per-Run non-reentrancy guards, scoped callback permissions, unrefusable `OUT(NONE)` firewall, and numeric sanitization rules specified by the audited tables and formal theorems below.
 
 ### 4.1 Language-Agnostic Status Outcomes
 
@@ -1103,12 +1103,13 @@ theorem OGMR.ApiContract.ctxChannelWake_rejects_foreign_context :
 
 ## 5. Language Binding Projection Rules
 
-Every concrete host-language binding MUST satisfy four projection rules:
+The Lean-declared, theorem-backed projection rules for concrete host-language bindings are listed below:
 
-1. **Faithful Core Projection**: Preserve zero-callback `Run.Create`/`Release`, first-class arena-owned `Channel` identity, per-Run non-reentrancy, and all 8 abstract status outcomes;
-2. **Strict Graph Orthogonality**: Never expose `Pattern` instance IDs, node IDs, or internal graph topology inside Adapter callbacks;
-3. **Prove Before Extending**: Any new authoring builder, domain sugar, or loader MUST first prove lowering soundness via `extension_lowering_soundness` in `formal/OGMR/Interface/` before exposing public APIs;
-4. **Reference Binding**: See [c-api.md](c-api.md) for the authoritative reference native binary ABI projection. JSON interchange helpers and read-only Lexicon/Graph inspection queries remain deferred non-core profiles to be formalized in Lean once the Core stabilizes.
+1. **Faithful Core Projection**: Preserve zero-callback `Run.Create`/`Release`, first-class arena-owned `Channel` identity, per-Run non-reentrancy, and all 8 abstract status outcomes. (`api_createRun_and_releaseRun_zero_callbacks`; `api_perRun_nonReentrancy_guard`; `api_channelGetRun_exact`)
+2. **Strict Graph Orthogonality**: Never expose `Pattern` instance IDs, node IDs, or internal graph topology inside Adapter callbacks. (`authoring_builder_and_composition_sound`; TCB (Gate 4 (Host Conformance Suite)))
+3. **Prove Before Extending**: Any new authoring builder, domain sugar, or loader MUST first prove lowering soundness via `extension_lowering_soundness` in `formal/OGMR/Interface/` before exposing public APIs. (`extension_lowering_soundness`)
+
+> **Reference Binding & Deferred Non-Core Profiles**: See [c-api.md](c-api.md) for the authoritative reference native binary ABI projection. JSON interchange helpers and read-only Lexicon/Graph inspection queries remain deferred non-core profiles to be formalized in Lean once the Core stabilizes.
 
 ---
 
@@ -1130,6 +1131,7 @@ Every concrete host-language binding MUST satisfy four projection rules:
 | `BANDWIDTH_CLAMPED` | IEEE-754 `NaN` bandwidth sanitized to `0` | Gate 4 (Host Conformance Suite) |
 | `SUPPLIED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` supply sanitized to `0` | Gate 4 (Host Conformance Suite) |
 | `CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` consumption sanitized to `0` | Gate 4 (Host Conformance Suite) |
+| `BindingProjection.graphOrthogonality` | Concrete host-binding callback payloads omit Pattern instance IDs, node IDs, and internal graph topology | Gate 4 (Host Conformance Suite) |
 
 ---
 

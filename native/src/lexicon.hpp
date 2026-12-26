@@ -5,14 +5,18 @@
 #include <optional>
 #include <string_view>
 
+namespace ogmr::detail {
+struct LexiconExactData;
+} // namespace ogmr::detail
+
 struct OgmrLexiconImpl : public ogmr::detail::RefCounted<OgmrLexiconImpl> {
     ogmr::detail::IntrusivePtr<OgmrContextImpl> context;
     ogmr::detail::CoreVec<ogmr::detail::MeasureDef> measures; // sorted strictly ascending by MeasureDef::id
     ogmr::detail::CoreVec<ogmr::detail::ConceptDef> concepts; // sorted strictly ascending by ConceptDef::id
     ogmr::detail::CoreVec<ogmr::detail::RawConvEdge> rawConversions; // preserved for Import
-    ogmr::detail::CoreVec<ogmr::detail::CompiledConvRoute> routes; // flat nM * nM matrix
-    // Exact inverse valuations satisfy rate * invVal[u] <= (1 - loss) * invVal[v].
-    ogmr::detail::CoreVec<ogmr::detail::ExactPosRat> invVal;
+    ogmr::detail::CoreVec<ogmr::detail::CompiledConvRoute> routes;   // flat nM * nM matrix
+    // Cold-path exact potentials & route rates (allocated via RefCounted::alloc, used ONLY by graph.cpp).
+    ogmr::detail::LexiconExactData* exactData = nullptr;
 
     OgmrLexiconImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx) noexcept
         : RefCounted(a),
@@ -20,8 +24,9 @@ struct OgmrLexiconImpl : public ogmr::detail::RefCounted<OgmrLexiconImpl> {
           measures(a),
           concepts(a),
           rawConversions(a),
-          routes(a),
-          invVal(a) {}
+          routes(a) {}
+
+    ~OgmrLexiconImpl() noexcept;
 
     std::optional<uint32_t> findMeasureIdx(OgmrMeasureId id) const noexcept;
     std::optional<uint32_t> findConceptIdx(OgmrConceptId id) const noexcept;
@@ -30,10 +35,6 @@ struct OgmrLexiconImpl : public ogmr::detail::RefCounted<OgmrLexiconImpl> {
         if (fromIdx >= nM || toIdx >= nM) return nullptr;
         const auto& r = routes[static_cast<size_t>(fromIdx) * nM + toIdx];
         return r.exists ? &r : nullptr;
-    }
-    inline bool isContractiveRoute(uint32_t u, uint32_t v) const noexcept {
-        const auto* route = getRoute(u, v);
-        return route && route->contractive;
     }
 };
 

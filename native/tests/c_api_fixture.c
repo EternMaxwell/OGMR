@@ -7,11 +7,18 @@
 #include <string.h>
 
 /* ========================================================================= */
-/* Pure C11 Compile-Time ABI Verification (_Static_assert)                   */
+/* Independent Frozen v0.9.0 C11 ABI Baseline & CMake Version Lock           */
+/* (Hand-maintained independently of Lean-generated ogmr_abi_check.c so a    */
+/*  coordinated edit in AbiSpec.lean cannot silently break the frozen ABI!)  */
 /* ========================================================================= */
 
 _Static_assert(OGMR_VERSION_MAJOR == 0u, "OGMR_VERSION_MAJOR mismatch");
 _Static_assert(OGMR_VERSION_MINOR == 9u, "OGMR_VERSION_MINOR mismatch");
+#ifdef OGMR_CMAKE_VERSION_MAJOR
+_Static_assert(OGMR_VERSION_MAJOR == OGMR_CMAKE_VERSION_MAJOR, "CMake PROJECT_VERSION_MAJOR != OGMR_VERSION_MAJOR");
+_Static_assert(OGMR_VERSION_MINOR == OGMR_CMAKE_VERSION_MINOR, "CMake PROJECT_VERSION_MINOR != OGMR_VERSION_MINOR");
+_Static_assert(OGMR_VERSION_PATCH == OGMR_CMAKE_VERSION_PATCH, "CMake PROJECT_VERSION_PATCH != OGMR_VERSION_PATCH");
+#endif
 _Static_assert(sizeof(OgmrStatus) == 4u, "OgmrStatus must be 32-bit");
 _Static_assert(sizeof(OgmrExitKind) == 4u, "OgmrExitKind must be 32-bit");
 _Static_assert(sizeof(OgmrStepMode) == 4u, "OgmrStepMode must be 32-bit");
@@ -19,24 +26,27 @@ _Static_assert(sizeof(OgmrRunState) == 4u, "OgmrRunState must be 32-bit");
 _Static_assert(sizeof(OgmrChannelDirection) == 4u, "OgmrChannelDirection must be 32-bit");
 _Static_assert(sizeof(OgmrCloseReason) == 4u, "OgmrCloseReason must be 32-bit");
 _Static_assert(sizeof(OgmrDiagnosticCode) == 4u, "OgmrDiagnosticCode must be 32-bit");
+_Static_assert(OGMR_STATUS_OK == 0 && OGMR_STATUS_OUT_OF_MEMORY == 7 && OGMR_STATUS_FORCE32 == 0x7FFFFFFF, "OgmrStatus baseline");
+_Static_assert(OGMR_RUN_STATE_FINISHED == 0 && OGMR_RUN_STATE_ACTIVE == 1 && OGMR_RUN_STATE_CANCELLED == 2, "OgmrRunState baseline");
+_Static_assert(OGMR_STEP_MODE_FIXED == 0 && OGMR_STEP_MODE_EXACT_SUBSTEP == 1, "OgmrStepMode baseline");
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
-_Static_assert(sizeof(OgmrBytesView) == 16u, "OgmrBytesView size");
-_Static_assert(sizeof(OgmrStringView) == 16u, "OgmrStringView size");
-_Static_assert(sizeof(OgmrRange) == 16u, "OgmrRange size");
-_Static_assert(sizeof(OgmrAllocator) == 32u, "OgmrAllocator size");
-_Static_assert(sizeof(OgmrContextDesc) == 24u, "OgmrContextDesc size");
-_Static_assert(sizeof(OgmrConceptDesc) == 32u, "OgmrConceptDesc size");
-_Static_assert(sizeof(OgmrNodeDesc) == 40u, "OgmrNodeDesc size");
-_Static_assert(sizeof(OgmrChannelDesc) == 32u, "OgmrChannelDesc size");
-_Static_assert(sizeof(OgmrWireDesc) == 40u, "OgmrWireDesc size");
-_Static_assert(sizeof(OgmrRunDesc) == 32u, "OgmrRunDesc size");
-_Static_assert(sizeof(OgmrChannelOpen) == 64u, "OgmrChannelOpen size");
-_Static_assert(sizeof(OgmrChannelStep) == 72u, "OgmrChannelStep size");
-_Static_assert(sizeof(OgmrChannelClose) == 64u, "OgmrChannelClose size");
-_Static_assert(sizeof(OgmrLocusMergeEntry) == 24u, "OgmrLocusMergeEntry size");
-_Static_assert(sizeof(OgmrDiagnostic) == 32u, "OgmrDiagnostic size");
-_Static_assert(sizeof(OgmrAdapter) == 48u, "OgmrAdapter size");
+_Static_assert(sizeof(OgmrBytesView) == 16u && offsetof(OgmrBytesView, size) == 8u, "OgmrBytesView baseline");
+_Static_assert(sizeof(OgmrStringView) == 16u && offsetof(OgmrStringView, length) == 8u, "OgmrStringView baseline");
+_Static_assert(sizeof(OgmrRange) == 16u && offsetof(OgmrRange, max) == 8u, "OgmrRange baseline");
+_Static_assert(sizeof(OgmrAllocator) == 32u && offsetof(OgmrAllocator, deallocate) == 24u, "OgmrAllocator baseline");
+_Static_assert(sizeof(OgmrContextDesc) == 24u && offsetof(OgmrContextDesc, quantumEpsilon) == 16u, "OgmrContextDesc baseline");
+_Static_assert(sizeof(OgmrConceptDesc) == 32u && offsetof(OgmrConceptDesc, paramRanges) == 24u, "OgmrConceptDesc baseline");
+_Static_assert(sizeof(OgmrNodeDesc) == 40u && offsetof(OgmrNodeDesc, params) == 32u, "OgmrNodeDesc baseline");
+_Static_assert(sizeof(OgmrChannelDesc) == 32u && offsetof(OgmrChannelDesc, bandwidth) == 24u, "OgmrChannelDesc baseline");
+_Static_assert(sizeof(OgmrWireDesc) == 40u && offsetof(OgmrWireDesc, bandwidth) == 32u, "OgmrWireDesc baseline");
+_Static_assert(sizeof(OgmrRunDesc) == 32u && offsetof(OgmrRunDesc, stepMode) == 24u, "OgmrRunDesc baseline");
+_Static_assert(sizeof(OgmrChannelOpen) == 64u && offsetof(OgmrChannelOpen, topologyBandwidth) == 32u && offsetof(OgmrChannelOpen, sourceTag) == 56u, "OgmrChannelOpen baseline");
+_Static_assert(sizeof(OgmrChannelStep) == 72u && offsetof(OgmrChannelStep, budget) == 40u && offsetof(OgmrChannelStep, sourceTag) == 64u, "OgmrChannelStep baseline");
+_Static_assert(sizeof(OgmrChannelClose) == 64u && offsetof(OgmrChannelClose, reason) == 20u && offsetof(OgmrChannelClose, sourceTag) == 56u, "OgmrChannelClose baseline");
+_Static_assert(sizeof(OgmrLocusMergeEntry) == 24u && offsetof(OgmrLocusMergeEntry, weight) == 16u, "OgmrLocusMergeEntry baseline");
+_Static_assert(sizeof(OgmrDiagnostic) == 32u && offsetof(OgmrDiagnostic, clamped) == 24u, "OgmrDiagnostic baseline");
+_Static_assert(sizeof(OgmrAdapter) == 48u && offsetof(OgmrAdapter, onDiagnostic) == 40u, "OgmrAdapter baseline");
 #endif
 
 /* ========================================================================= */

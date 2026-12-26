@@ -18,7 +18,7 @@ For the language-agnostic abstract interface and extension rules, see [interface
 
 ## 1. Operational Mental Model and Theory-to-Runtime Correspondence
 
-Real simulations advance in finite ticks $\Delta\tau$ where world events (hits, shatters, cancellations) arrive on frame boundaries. To make world integration intuitive and transparent about discrete approximations, the runtime unfolds the two mathematical primitives of Tier 0 into concrete channel roles and a deterministic four-stage pipeline.
+This section summarizes how the continuous primitives of Tier 0 map onto discrete tick execution, channel roles, and the four-stage pipeline specified below.
 
 ```text
         ┌── Host World W
@@ -27,7 +27,7 @@ Real simulations advance in finite ticks $\Delta\tau$ where world events (hits, 
         ▼
   ┌ ··▶ ├── Core IR (.router / .lif / .worldOut)
   ·     │
-  ·     ├── End of Stage 2 (coalesced <= 1/tick) · OUT(NONE)
+  ·     ├── End of Stage 2 (coalesced per tick in Core) · OUT(NONE)
   ·     │     └──▶ Unrefusable Dissipation Sink (heat, sparks, overflow, refund)
   ·     │
   ·     └── Stage 2: Causal Wave · OUT(concept)
@@ -51,7 +51,7 @@ Real simulations advance in finite ticks $\Delta\tau$ where world events (hits, 
 
 ## 2. Surface Flow Graph Validation, Core IR Lowering, and Topological Bandwidth
 
-Compilation validates pure portless multigraphs $G = (V, E)$ for bandwidth positivity, parameter arity, bound-measure agreement, and zero-latency cycle contraction, lowers them deterministically into a 3-variant Core IR, and derives canonical automatic entry order (isomorphism-equivariant when entry signatures are distinct) and transitive unit-consistent topological bottleneck bandwidths.
+This section presents the formal surface flow-graph definitions, validation predicates, 3-variant Core IR lowering, canonical entry ordering, and transitive topological bandwidth theorems below.
 
 ### Surface Flow Graph and Static Validation
 
@@ -560,7 +560,7 @@ theorem OGMR.MetaTheorems.parallel_edge_superposition_equiv :
 
 ## 3. Operational Channel Roles and World-Adapter Collaboration
 
-For practical world integration, every boundary channel belongs to one of three clear operational roles: `IN` supply channels, `OUT(concept)` world-action channels, or unrefusable terminal `OUT(NONE)` dissipation sinks. Adapters remain completely graph-orthogonal and act solely on local channel metadata.
+This section summarizes the three operational boundary channel roles (`IN`, `OUT(concept)`, and terminal `OUT(NONE)`) and the formal world-adapter theorems below.
 
 ### 3.1 Three Operational Boundary Channel Roles
 
@@ -987,17 +987,7 @@ theorem OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant :
 
 ## 4. Deterministic Four-Stage Tick Pipeline and Ledger Lifecycle
 
-Each tick advances an active Run through wakes, inflows, cascades, channel transfers and termination. A carried token's remaining time is capped at the new tick duration, and its active span is capped at that remaining time. Ready LIF nodes fire before pending tokens consume activation fuel.
-
-In `EXACT_SUBSTEP`, a continuous token is active on `[tickDt - remDt, tickDt - remDt + spanDt]`. An impulse has zero span. The earliest eligible event has the largest remaining time. Events include subthreshold impulses, crossings, and boundaries where an input starts or ends. Ties favor nodes without a strictly upstream pending token, then direct events over passive boundaries.
-
-A pipe stores the weighted loci during refill. It calls `mergeLoci` once only when discharge is positive (`dq > 0`) and at least two entries have positive weights. OUT relays preserve each discharge interval for FLOW. MATCH and REST preserve the same intervals while open and when a stream closes with no backlog. A finite relay that starts a tick with stream balance `Q > 0`, bandwidth `b > 0` and no new arrivals serves `[0, min(tickDt, Q/b)]`. If the stream drains early, all three exits start at the tick boundary. A closing finite relay that flushes a remaining balance or an impulse timestamps MATCH and REST at the end of the final discharge interval. For continuous MATCH and REST spills, terminal `dTau` is the total active discharge time, excluding gaps, even on closure. The remaining window at closure schedules downstream tokens.
-
-If `openChannel` rejects an OUT immediately, the adapter receives `closeChannel` before any spill and no concept step. REST keeps the incoming stream interval clipped to the available window. A positive unallocated continuous remainder opens or reuses a persistent `OUT(NONE)` channel for the same node, stream origin and measure. The tick flush uses the clipped active span, taking the maximum across coalesced feeds. A routed impulse has zero span. Its positive terminal remainder emits `openCh`, `stepCh` with `dTau = avail0`, and `closeCh(.depleted)` immediately.
-
-A zero-time refusal marks the action node. When a zero-time settlement consumes nothing and MATCH has positive output, every positive FLOW, MATCH and REST share carries the prior visits plus the action node paired with each of three loci, deduplicated. These are the pre-open incoming locus before `openChannel` can replace it, the pre-step channel locus and the post-step final locus. Refilling an empty channel refreshes the incoming locus. A return to a marked node or a previously visited node and locus spills to `OUT(NONE)`. Different nodes or new loci can still make progress. Fresh and returning tokens stay separate through accumulation, with a shared crossing time for simultaneous streams. Returning histories combine by union. Positive fresh charge permits a retry, and draining a node clears its history. A positive clean refill also permits a fresh attempt.
-
-During a positive decay interval, `decayVisit` applies the model loss `rawDelta` to a charged, subthreshold leaky LIF whenever `upstreamLiveFor` holds. With no live upstream supply and a positive relative cutoff, a remainder below the cutoff triggers a full flush.
+This section specifies the open-system conservation ledger, the deterministic four-stage tick pipeline (`stepRunCore`), and kernel-proved lifecycle, causal-wave, termination, cancellation, and firewall theorems.
 
 ### Open-System Conservation Ledger and Inductive Run Invariant
 
@@ -1156,6 +1146,99 @@ theorem OGMR.engine_openAutoInStep_exact_trace :
           ev ∈ [OGMR.CallbackEvent.openCh openInfo] ++ diagEvs ++ closeEvs →
             ev.isStep = false) ∧
         res.snd.snd = cid + 1
+```
+
+</details>
+
+### Deterministic Four-Stage Tick Execution Pipeline
+
+Executable operational reference semantics of `OGMR.stepRunCore` (defined in
+`formal/OGMR/Runtime/Engine/Step.lean`; kernel-proved universal guarantees appear under
+**Verified Properties** below and in the subsequent Stage-2, termination, cancellation, and
+firewall subsections).
+
+Each tick advances an active Run through wakes (`stepRunStage0`), inflows (`stepRunStage1`),
+cascades and channel transfers (`stepRunStage2`), drained-channel closure, and termination. A
+carried token's remaining time is capped at the new tick duration, and its active span is capped at
+that remaining time. Ready LIF nodes fire before pending tokens consume activation fuel.
+
+In `EXACT_SUBSTEP`, a continuous token is active on `[tickDt - remDt, tickDt - remDt + spanDt]`. An
+impulse has zero span. The earliest eligible event has the largest remaining time. Events include
+subthreshold impulses, crossings, and boundaries where an input starts or ends. Ties favor nodes
+without a strictly upstream pending token, then direct events over passive boundaries.
+
+A pipe stores the weighted loci during refill. It calls `mergeLoci` once only when discharge is
+positive (`dq > 0`) and at least two entries have positive weights. OUT relays preserve each
+discharge interval for FLOW. MATCH and REST preserve the same intervals while open and when a
+stream closes with no backlog. A finite relay that starts a tick with stream balance `Q > 0`,
+bandwidth `b > 0` and no new arrivals serves `[0, min(tickDt, Q/b)]`. If the stream drains early,
+all three exits start at the tick boundary. A closing finite relay that flushes a remaining balance
+or an impulse timestamps MATCH and REST at the end of the final discharge interval. For continuous
+MATCH and REST spills, terminal `dTau` is the total active discharge time, excluding gaps, even on
+closure. The remaining window at closure schedules downstream tokens.
+
+If `openChannel` rejects an OUT immediately, the adapter receives `closeChannel` before any spill
+and no concept step. REST keeps the incoming stream interval clipped to the available window. A
+positive unallocated continuous remainder opens or reuses a persistent `OUT(NONE)` channel for the
+same node, stream origin and measure. The tick flush uses the clipped active span, taking the
+maximum across coalesced feeds. A routed impulse has zero span. Its positive terminal remainder
+emits `openCh`, `stepCh` with `dTau = avail0`, and `closeCh(.depleted)` immediately.
+
+A zero-time refusal marks the action node. When a zero-time settlement consumes nothing and MATCH
+has positive output, every positive FLOW, MATCH and REST share carries the prior visits plus the
+action node paired with each of three loci, deduplicated. These are the pre-open incoming locus
+before `openChannel` can replace it, the pre-step channel locus and the post-step final locus.
+Refilling an empty channel refreshes the incoming locus. A return to a marked node or a previously
+visited node and locus spills to `OUT(NONE)`. Different nodes or new loci can still make progress.
+Fresh and returning tokens stay separate through accumulation, with a shared crossing time for
+simultaneous streams. Returning histories combine by union. Positive fresh charge permits a retry,
+and draining a node clears its history. A positive clean refill also permits a fresh attempt.
+
+During a positive decay interval, `decayVisit` applies the model loss `rawDelta` to a charged,
+subthreshold leaky LIF whenever `upstreamLiveFor` holds. With no live upstream supply and a
+positive relative cutoff, a remainder below the cutoff triggers a full flush.
+
+**Verified Properties (Lean 4 Theorems)**
+
+- **Multi-Step RunInv Preservation Across Arbitrary Schedules** (`OGMR.engine_runSteps_preserves_inv`): Executing any finite multi-step schedule via `runSteps` inductively preserves `RunInv` across
+all ticks, external world mutations, and interleaved channel wakeups.
+- **ChannelIdInv Preservation Across Wake, Step, and Cancel** (`OGMR.engine_lifecycle_preserves_channelIdInv`): All three core runtime lifecycle transitions (`wakeChannelCore`, `stepRunCore`, and
+`cancelRunCore`) unconditionally preserve the 1-based bounded collision-free channel identifier
+invariant `ChannelIdInv` (all allocated channel IDs lie in `1 ≤ id < nextChannelId` and are pairwise distinct).
+
+<details>
+<summary>Formal Lean 4 Specification (def <code>OGMR.stepRunCore</code> + 2 proved property theorems)</summary>
+
+```lean
+def OGMR.stepRunCore :
+  {nM nC nCV : Nat} →
+    OGMR.CompiledLexicon nM nC →
+      (cg : OGMR.CoreGraph nM nC nCV) →
+        {W Locus : Type} →
+          [DecidableEq Locus] →
+            OGMR.Adapter nM nC W Locus →
+              OGMR.RunConfig →
+                OGMR.VerifiedRun cg W Locus → Rat → OGMR.VerifiedRun cg W Locus
+```
+
+```lean
+theorem OGMR.engine_runSteps_preserves_inv :
+  ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC) (g : OGMR.FlowGraph nM nC nV)
+    {W Locus : Type} [inst : DecidableEq Locus] (adp : OGMR.Adapter nM nC W Locus)
+    (cfg : OGMR.RunConfig) (vr : OGMR.VerifiedRun (OGMR.lowerGraph clex g) W Locus)
+    (schedule : List ((W → W) × List OGMR.ChannelHandle × Rat)),
+    OGMR.RunInv (OGMR.lowerGraph clex g) (OGMR.runSteps clex g adp cfg vr schedule).run
+```
+
+```lean
+theorem OGMR.engine_lifecycle_preserves_channelIdInv :
+  ∀ {nM nC nCV : Nat} (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
+    {W Locus : Type} [inst : DecidableEq Locus] (adp : OGMR.Adapter nM nC W Locus)
+    (cfg : OGMR.RunConfig) (vr : OGMR.VerifiedRun cg W Locus) (dTau : Rat)
+    (ch : OGMR.ChannelHandle),
+    OGMR.ChannelIdInv (OGMR.wakeChannelCore vr ch).run ∧
+      OGMR.ChannelIdInv (OGMR.stepRunCore clex cg adp cfg vr dTau).run ∧
+        OGMR.ChannelIdInv (OGMR.cancelRunCore cg adp vr).run
 ```
 
 </details>
@@ -2653,7 +2736,7 @@ Seven machine-checked end-to-end walkthroughs illustrate idiomatic world modelin
 | **Charge-and-Beam LIF Laser** | `.lif` ($\Theta = 30, \gamma = 0.1$) → `IntBuf(B = 10)` → `OUT` (`FIXED` vs `EXACT_SUBSTEP`) | Derived `topologyBandwidth = 10`; keep-alive after `IN` close; single persistent laser channel (`opens = 1`). | `lowerGraph_topoBandwidth_and_clamped_params`, `bisectLifCrossing_bounds_and_zero_leak_exact`, `engine_stage3_keepAlive_and_flush` |
 | **Contractive Feedback Echo Loop** | Router splitter `N_A` ($w = 1/2$ to `N_Pulse`, $w = 1/2, B = 20$ to LIF `N_B` ($\Theta = 10, \gamma = 0$) feeding back to `N_A`) | Deterministic echo train `[50, 5, 5, ..., 5]` (`absorbed = 95`), automatic Stage-3 dead-state flush (`unhandled = 5`, `held = 0`). | `validateGraph_zeroLatencyCycles_contractive`, `engine_stepOneIntBuf_exact_law`, `engine_stepRunCore_finished_exact_conservation` |
 | **Reversible Upkeep Shield & Rollback** | Continuous upkeep (`10/s`) + `REST` recoil on shatter vs `Cancel` rollback | Natural `DEPLETED` (`recoil = 0`), `Wake` shatter (`recoil = 30`), and `Cancel` rollback (`status = cancelled`, `shieldActive = false`, `upkeep = 20`, `recoil = 0`, `reason = cancelled`). | `engine_cancelRun_exact_trace`, `engine_out_openShouldClose_exact_trace_and_rest` |
-| **Dual-Stream Coincidence Gate** | Two sources (`spirit` + `lifespan`) → shared leaky LIF ($\Theta = 90, \gamma = 0.5$) | Single-source steady state $I/\gamma < \Theta$ prevents spam (`0`); staggered window $\Delta t = 0.5$ fires (`90`), $\Delta t = 5$ leaks (`0`). | `continuous_lif_properties`, `bridge_pade03_local_error_and_damping`, `engine_lif_trickle_protection_exact` |
+| **Dual-Stream Coincidence Gate** | Two sources (`spirit` + `lifespan`) → shared leaky LIF ($\Theta = 90, \gamma = 0.5$) | Discrete recurrence bound prevents single-source spam (`0`, matching continuous $I/\gamma < \Theta$ intuition); staggered window $\Delta t = 0.5$ fires (`90`), $\Delta t = 5$ leaks (`0`). | `continuous_lif_properties`, `bridge_pade03_local_error_and_damping`, `engine_lif_trickle_protection_exact` |
 
 ### Scenario 1: Multi-Measure Conversion Diamond and Throttled Sensor
 
@@ -2904,8 +2987,8 @@ shared leaky coincidence gate ($\Theta = 90, \gamma = 0.5$) feeding a `summon` a
   crosses $\Theta$ and fires `summon` (`energy = 90`, merged provenance `["spirit", "lifespan"]`),
   whereas arrival outside the window ($\Delta t = 5\text{ s}$) leaks below threshold (`summonCount = 0`);
 - **Anti-spam resistance** (companions `Ex7.ex7_coincidence_join_verified`, `Ex7.ex7_single_source_cheat_impossible`):
-  feeding only `spirit` repeatedly cannot reach $\Theta$ because its steady-state limit $I / \gamma$
-  remains strictly below $\Theta$ (`summonCount = 0`).
+  the executable discrete recurrence bound (`pulseIterate ≤ 59 < 90` for all `k : Nat`, matching the continuous
+  steady-state intuition $I / \gamma < \Theta$) prevents single-source `spirit` pulses from ever reaching $\Theta$ (`summonCount = 0`).
 
 <details>
 <summary>Illustrative Lean 4 Proof (theorem <code>OGMR.Examples.Ex7.ex7_coincidence_summon_verified</code>)</summary>

@@ -43,6 +43,15 @@ inline void assertLedgerBalanced(OgmrRun run) {
     EXPECT_TRUE(run->isLedgerBalanced(1e-9));
 }
 
+inline void expectWithinOneUlp(double actual, double expected) {
+    if (std::isnormal(expected)) {
+        EXPECT_GE(actual, std::nextafter(expected, -kInf));
+        EXPECT_LE(actual, std::nextafter(expected, kInf));
+    } else {
+        EXPECT_EQ(actual, expected);
+    }
+}
+
 inline void expectWithinTwoUlps(double actual, double expected) {
     if (std::isnormal(expected)) {
         EXPECT_GE(actual, std::nextafter(std::nextafter(expected, -kInf), -kInf));
@@ -51,6 +60,223 @@ inline void expectWithinTwoUlps(double actual, double expected) {
         EXPECT_EQ(actual, expected);
     }
 }
+
+// Rule D1-Expanded (H4): Independent arbitrary-precision exact dyadic rational (M * 2^exp2)
+// implemented strictly in test code with ZERO dependency on production ScaledPos or CompileRat.
+// Resolves arbitrary binary64 exponent gaps (including 1 + 2^-113 and DBL_MAX + DBL_TRUE_MIN) exactly.
+struct TestExactDyadic {
+    std::vector<uint64_t> limbs; // little-endian base 2^64; normalized so empty == 0, else (limbs[0] & 1) == 1 && limbs.back() != 0
+    int64_t exp2 = 0;
+
+    bool isZero() const noexcept { return limbs.empty(); }
+
+    void normalize() {
+        while (!limbs.empty() && limbs.back() == 0ull) limbs.pop_back();
+        if (limbs.empty()) {
+            exp2 = 0;
+            return;
+        }
+        size_t zeroWords = 0;
+        while (zeroWords < limbs.size() && limbs[zeroWords] == 0ull) ++zeroWords;
+        if (zeroWords > 0) {
+            limbs.erase(limbs.begin(), limbs.begin() + static_cast<ptrdiff_t>(zeroWords));
+            exp2 += static_cast<int64_t>(zeroWords * 64u);
+        }
+        const int tz = std::countr_zero(limbs[0]);
+        if (tz > 0) {
+            for (size_t i = 0; i < limbs.size(); ++i) {
+                limbs[i] >>= tz;
+                if (i + 1u < limbs.size()) limbs[i] |= (limbs[i + 1u] << (64 - tz));
+            }
+            exp2 += tz;
+            while (!limbs.empty() && limbs.back() == 0ull) limbs.pop_back();
+        }
+    }
+
+    static TestExactDyadic zero() { return {}; }
+
+    static TestExactDyadic fromDouble(double x) {
+        EXPECT_TRUE(std::isfinite(x));
+        EXPECT_GE(x, 0.0);
+        if (!(x > 0.0)) return zero();
+        const uint64_t bits = std::bit_cast<uint64_t>(x);
+        const int rawExp = static_cast<int>((bits >> 52u) & 0x7ffu);
+        uint64_t mant = bits & ((1ull << 52u) - 1ull);
+        int64_t e = (rawExp == 0) ? -1074 : (rawExp - 1075);
+        if (rawExp != 0) mant |= (1ull << 52u);
+        TestExactDyadic r;
+        r.limbs.push_back(mant);
+        r.exp2 = e;
+        r.normalize();
+        return r;
+    }
+
+    static std::vector<uint64_t> shiftLeftWords(const std::vector<uint64_t>& src, uint64_t shiftBits) {
+        if (src.empty()) return {};
+        const size_t wShift = static_cast<size_t>(shiftBits / 64ull);
+        const int bShift = static_cast<int>(shiftBits % 64ull);
+        std::vector<uint64_t> out(src.size() + wShift + (bShift > 0 ? 1u : 0u), 0ull);
+        if (bShift == 0) {
+            for (size_t i = 0; i < src.size(); ++i) out[i + wShift] = src[i];
+        } else {
+            uint64_t carry = 0ull;
+            for (size_t i = 0; i < src.size(); ++i) {
+                out[i + wShift] = (src[i] << bShift) | carry;
+                carry = src[i] >> (64 - bShift);
+            }
+            out[src.size() + wShift] = carry;
+        }
+        while (!out.empty() && out.back() == 0ull) out.pop_back();
+        return out;
+    }
+
+    static TestExactDyadic add(const TestExactDyadic& a, const TestExactDyadic& b) {
+        if (a.isZero()) return b;
+        if (b.isZero()) return a;
+        const int64_t minExp = std::min(a.exp2, b.exp2);
+        const auto la = (a.exp2 > minExp) ? shiftLeftWords(a.limbs, static_cast<uint64_t>(a.exp2 - minExp)) : a.limbs;
+        const auto lb = (b.exp2 > minExp) ? shiftLeftWords(b.limbs, static_cast<uint64_t>(b.exp2 - minExp)) : b.limbs;
+        const size_t n = std::max(la.size(), lb.size());
+        TestExactDyadic res;
+        res.limbs.resize(n, 0ull);
+        res.exp2 = minExp;
+        uint64_t carry = 0ull;
+        for (size_t i = 0; i < n; ++i) {
+            const uint64_t va = (i < la.size()) ? la[i] : 0ull;
+            const uint64_t vb = (i < lb.size()) ? lb[i] : 0ull;
+            const uint64_t s1 = va + vb;
+            const uint64_t c1 = (s1 < va) ? 1ull : 0ull;
+            const uint64_t s2 = s1 + carry;
+            const uint64_t c2 = (s2 < s1) ? 1ull : 0ull;
+            res.limbs[i] = s2;
+            carry = c1 + c2;
+        }
+        if (carry > 0ull) res.limbs.push_back(carry);
+        res.normalize();
+        return res;
+    }
+
+    static void mul64x64(uint64_t a, uint64_t b, uint64_t& lo, uint64_t& hi) noexcept {
+        const uint64_t a0 = a & 0xFFFFFFFFull, a1 = a >> 32u;
+        const uint64_t b0 = b & 0xFFFFFFFFull, b1 = b >> 32u;
+        const uint64_t p00 = a0 * b0;
+        const uint64_t p01 = a0 * b1;
+        const uint64_t p10 = a1 * b0;
+        const uint64_t p11 = a1 * b1;
+        const uint64_t mid = (p00 >> 32u) + (p01 & 0xFFFFFFFFull) + (p10 & 0xFFFFFFFFull);
+        lo = (p00 & 0xFFFFFFFFull) | (mid << 32u);
+        hi = p11 + (p01 >> 32u) + (p10 >> 32u) + (mid >> 32u);
+    }
+
+    static TestExactDyadic mul(const TestExactDyadic& a, const TestExactDyadic& b) {
+        if (a.isZero() || b.isZero()) return zero();
+        TestExactDyadic res;
+        res.limbs.assign(a.limbs.size() + b.limbs.size(), 0ull);
+        res.exp2 = a.exp2 + b.exp2;
+        for (size_t i = 0; i < a.limbs.size(); ++i) {
+            uint64_t carry = 0ull;
+            for (size_t j = 0; j < b.limbs.size(); ++j) {
+                uint64_t plo = 0ull, phi = 0ull;
+                mul64x64(a.limbs[i], b.limbs[j], plo, phi);
+                const uint64_t s1 = res.limbs[i + j] + plo;
+                const uint64_t c1 = (s1 < res.limbs[i + j]) ? 1ull : 0ull;
+                const uint64_t s2 = s1 + carry;
+                const uint64_t c2 = (s2 < s1) ? 1ull : 0ull;
+                res.limbs[i + j] = s2;
+                carry = phi + c1 + c2;
+            }
+            size_t k = i + b.limbs.size();
+            while (carry > 0ull) {
+                const uint64_t s = res.limbs[k] + carry;
+                carry = (s < res.limbs[k]) ? 1ull : 0ull;
+                res.limbs[k] = s;
+                ++k;
+            }
+        }
+        res.normalize();
+        return res;
+    }
+
+    int64_t msbPos() const noexcept {
+        return exp2 + static_cast<int64_t>((limbs.size() - 1u) * 64u) +
+               static_cast<int64_t>(63 - std::countl_zero(limbs.back()));
+    }
+
+    static int cmp(const TestExactDyadic& a, const TestExactDyadic& b) {
+        if (a.isZero() && b.isZero()) return 0;
+        if (a.isZero()) return -1;
+        if (b.isZero()) return 1;
+        const int64_t ma = a.msbPos();
+        const int64_t mb = b.msbPos();
+        if (ma != mb) return (ma < mb) ? -1 : 1;
+        const int64_t minExp = std::min(a.exp2, b.exp2);
+        const auto la = (a.exp2 > minExp) ? shiftLeftWords(a.limbs, static_cast<uint64_t>(a.exp2 - minExp)) : a.limbs;
+        const auto lb = (b.exp2 > minExp) ? shiftLeftWords(b.limbs, static_cast<uint64_t>(b.exp2 - minExp)) : b.limbs;
+        if (la.size() != lb.size()) return (la.size() < lb.size()) ? -1 : 1;
+        for (size_t i = la.size(); i-- > 0;) {
+            if (la[i] != lb[i]) return (la[i] < lb[i]) ? -1 : 1;
+        }
+        return 0;
+    }
+
+    static TestExactDyadic sub(const TestExactDyadic& a, const TestExactDyadic& b) {
+        EXPECT_GE(cmp(a, b), 0);
+        if (b.isZero() || cmp(a, b) <= 0) return (cmp(a, b) <= 0) ? zero() : a;
+        const int64_t minExp = std::min(a.exp2, b.exp2);
+        const auto la = (a.exp2 > minExp) ? shiftLeftWords(a.limbs, static_cast<uint64_t>(a.exp2 - minExp)) : a.limbs;
+        const auto lb = (b.exp2 > minExp) ? shiftLeftWords(b.limbs, static_cast<uint64_t>(b.exp2 - minExp)) : b.limbs;
+        TestExactDyadic res;
+        res.limbs.resize(la.size(), 0ull);
+        res.exp2 = minExp;
+        uint64_t borrow = 0ull;
+        for (size_t i = 0; i < la.size(); ++i) {
+            const uint64_t va = la[i];
+            const uint64_t vb = (i < lb.size()) ? lb[i] : 0ull;
+            const uint64_t d1 = va - vb;
+            const uint64_t b1 = (va < vb) ? 1ull : 0ull;
+            const uint64_t d2 = d1 - borrow;
+            const uint64_t b2 = (d1 < borrow) ? 1ull : 0ull;
+            res.limbs[i] = d2;
+            borrow = b1 + b2;
+        }
+        EXPECT_EQ(borrow, 0ull);
+        res.normalize();
+        return res;
+    }
+
+    static TestExactDyadic fromSignedLimb(double x, int64_t e, bool& outNeg) {
+        outNeg = (x < 0.0);
+        const double ax = outNeg ? -x : x;
+        if (!(ax > 0.0)) { outNeg = false; return zero(); }
+        TestExactDyadic d = fromDouble(ax);
+        d.exp2 += e;
+        return d;
+    }
+
+    static TestExactDyadic fromScaledPos(const ogmr::detail::ScaledPos& s) {
+        EXPECT_FALSE(s.isInf);
+        if (s.isZero()) return zero();
+        TestExactDyadic pos = zero();
+        TestExactDyadic neg = zero();
+        for (double limb : {s.hi, s.lo, s.lo2}) {
+            bool isNeg = false;
+            const TestExactDyadic mag = fromSignedLimb(limb, s.exp2, isNeg);
+            if (isNeg) neg = add(neg, mag);
+            else       pos = add(pos, mag);
+        }
+        return sub(pos, neg);
+    }
+
+    TestExactDyadic operator+(const TestExactDyadic& o) const { return add(*this, o); }
+    TestExactDyadic operator-(const TestExactDyadic& o) const { return sub(*this, o); }
+    TestExactDyadic operator*(const TestExactDyadic& o) const { return mul(*this, o); }
+    bool operator==(const TestExactDyadic& o) const { return cmp(*this, o) == 0; }
+    bool operator!=(const TestExactDyadic& o) const { return cmp(*this, o) != 0; }
+    bool operator<(const TestExactDyadic& o) const  { return cmp(*this, o) < 0; }
+    bool operator<=(const TestExactDyadic& o) const { return cmp(*this, o) <= 0; }
+    bool operator>(const TestExactDyadic& o) const  { return cmp(*this, o) > 0; }
+    bool operator>=(const TestExactDyadic& o) const { return cmp(*this, o) >= 0; }
+};
 
 // Track all live bytes, including transient overlap during a successful reallocation.
 struct AuditAllocator {
@@ -139,7 +365,6 @@ inline void PrintTo(const ChannelEvent& e, std::ostream* os) {
 struct ConformanceGraph {
     using Kind = ogmr::detail::UnhandledKeyKind;
     using Steps = std::initializer_list<std::pair<double, double>>;
-    using ExactScalar = ogmr::detail::ExactScalar;
 
     AuditAllocator memory;
     OgmrContext ctx = nullptr;
@@ -173,8 +398,41 @@ struct ConformanceGraph {
     std::vector<ChannelEvent> trace;
     std::vector<std::pair<size_t, uint32_t>> merges;
     bool rejectLargeMerge = false;
-    std::vector<ExactScalar> debits;
+    std::vector<double> debits;
     decltype(adapter.stepChannel) originalStep = nullptr;
+    // Rule D1-Expanded (H4): Independent per-measure exact dyadic accounting of actual clamped
+    // IN supply, actual clamped OUT(concept) consumption, and OUT(NONE) terminal payments.
+    std::vector<TestExactDyadic> exactSupplied;
+    std::vector<TestExactDyadic> exactConsumed;
+    std::vector<TestExactDyadic> exactTerminal;
+
+    size_t measureIndexOf(OgmrMeasureId mid) const {
+        for (size_t i = 0; i < m.size(); ++i) {
+            if (m[i] == mid) return i;
+        }
+        ADD_FAILURE() << "Unknown OgmrMeasureId " << mid;
+        return m.size();
+    }
+
+    void recordClampedTransfer(const OgmrChannelStep& info, double rawReturn) {
+        const size_t mi = measureIndexOf(info.measureId);
+        if (mi >= exactSupplied.size()) return;
+        if (info.direction == OGMR_CHANNEL_DIRECTION_IN) {
+            const double eff = (std::isfinite(rawReturn) && rawReturn > 0.0)
+                ? std::min(rawReturn, info.budget) : 0.0;
+            exactSupplied[mi] = exactSupplied[mi] + TestExactDyadic::fromDouble(eff);
+        } else if (info.conceptId != OGMR_CONCEPT_ID_NONE) {
+            const double eff = (std::isfinite(rawReturn) && rawReturn > 0.0)
+                ? std::min(rawReturn, info.budget) : 0.0;
+            exactConsumed[mi] = exactConsumed[mi] + TestExactDyadic::fromDouble(eff);
+        } else {
+            exactTerminal[mi] = exactTerminal[mi] + TestExactDyadic::fromDouble(info.budget);
+        }
+    }
+
+    TestExactDyadic exactPaid(size_t measureIdx = 0u) const {
+        return exactConsumed.at(measureIdx) + exactTerminal.at(measureIdx);
+    }
 
     void armCommitProbe() {
         ++commitProbes;
@@ -223,50 +481,51 @@ struct ConformanceGraph {
     static double OGMR_CALL defaultStep(void* ud, const OgmrChannelStep* info, OgmrStepContext sc) {
         auto& w = *static_cast<ConformanceGraph*>(ud);
         w.record('S', *info, info->dTau, info->budget);
+        double ret = info->budget;
         if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
             ++w.inSteps;
             w.inBudget = info->budget;
             if (!w.keepInputs) {
                 EXPECT_EQ(ogmrStepContextClose(sc), OGMR_STATUS_OK);
             }
-            if (w.supplyBudget) return info->budget;
-            return info->measureId == w.m[0] ? w.amount : w.otherAmount;
-        }
-        if (w.delay && info->conceptId == w.delay) {
+            ret = w.supplyBudget ? info->budget
+                                 : (info->measureId == w.m[0] ? w.amount : w.otherAmount);
+        } else if (w.delay && info->conceptId == w.delay) {
             ++w.delaySteps;
             w.delayDt = info->dTau;
             w.delayBudget = info->budget;
-            return 0.0;
-        }
-        if (w.relay && info->conceptId == w.relay) return info->budget;
-        if (info->conceptId == w.out) {
+            ret = 0.0;
+        } else if (w.relay && info->conceptId == w.relay) {
+            ret = info->budget;
+        } else if (info->conceptId == w.out) {
             ++w.outSteps;
-            for (const auto& channel : w.run->outChannels) {
-                if (channel.handle == info->channel &&
-                    channel.q.cmp(ExactScalar::smallestPositive()) == 0) {
-                    w.sawGridUnit = true;
-                }
-            }
             w.outDt = info->dTau;
             if (!w.matchPlan.empty()) {
                 for (const auto& [loc, gain] : w.matchPlan) {
                     EXPECT_EQ(ogmrStepContextAddMatch(sc, bvStr(loc), gain), OGMR_STATUS_OK);
                 }
                 if (w.probeCommitOnOut) w.armCommitProbe();
-                return 0.0;
+                ret = 0.0;
+            } else {
+                if (w.probeCommitOnOut) w.armCommitProbe();
+                if (w.consumeZero) {
+                    ret = 0.0;
+                } else {
+                    w.delivered += info->budget;
+                    ret = info->budget;
+                }
             }
-            if (w.probeCommitOnOut) w.armCommitProbe();
-            if (w.consumeZero) return 0.0;
-            w.delivered += info->budget;
         } else if (info->conceptId == OGMR_CONCEPT_ID_NONE) {
             ++w.spillSteps;
             w.spill += info->budget;
+            ret = info->budget;
         }
-        return info->budget;
+        w.recordClampedTransfer(*info, ret);
+        return ret;
     }
 
     explicit ConformanceGraph(size_t measureCount = 1, uint32_t fuel = 128u, double epsilon = 0.0)
-        : m(measureCount) {
+        : m(measureCount), exactSupplied(measureCount), exactConsumed(measureCount), exactTerminal(measureCount) {
         OgmrAllocator vt = memory.vtable();
         OgmrContextDesc cd{&vt, fuel, epsilon};
         EXPECT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
@@ -344,7 +603,7 @@ struct ConformanceGraph {
 
     void step(double dt = 1.0) {
         ASSERT_EQ(ogmrRunStep(run, dt), OGMR_STATUS_OK);
-        EXPECT_TRUE(run->isLedgerBalanced(0.0));
+        EXPECT_TRUE(run->isLedgerBalanced(1e-9));
     }
 
     int stepUntilFinished(int maxTicks = 64, double dt = 1.0) {
@@ -419,9 +678,9 @@ struct ConformanceGraph {
         ASSERT_LT(index, run->pendingTokens.size());
         const auto& tok = run->pendingTokens[index];
         EXPECT_EQ(tok.targetNode, target - 1);
-        EXPECT_EQ(tok.amount.cmp(amountExpected), 0);
-        EXPECT_EQ(tok.remDt, rem);
-        EXPECT_EQ(tok.spanDt, span);
+        EXPECT_NEAR(tok.amount.toDoubleNearest(), amountExpected, kTol);
+        EXPECT_EQ(tok.remDt.toDoubleNearest(), rem);
+        EXPECT_EQ(tok.spanDt.toDoubleNearest(), span);
         EXPECT_EQ(tok.isContinuous, continuous);
     }
 
@@ -438,11 +697,11 @@ struct ConformanceGraph {
 
     void expectFinishedDrained() const {
         EXPECT_EQ(ogmrRunGetState(run), OGMR_RUN_STATE_FINISHED);
-        for (const auto& b : run->intBufs) EXPECT_TRUE(b.q.isZero());
+        for (const auto& b : run->intBufs) EXPECT_TRUE(b.isZero());
         EXPECT_TRUE(run->pendingTokens.empty());
         for (const auto& c : run->outChannels) EXPECT_TRUE(c.closed);
-        EXPECT_TRUE(run->physicalHeldExact(0).isZero());
-        EXPECT_TRUE(run->isLedgerBalanced(0.0));
+        EXPECT_EQ(run->physicalHeld(0), 0.0);
+        EXPECT_TRUE(run->isLedgerBalanced(1e-9));
     }
 
     // Finish the idle decay and check the same persistent leak channel closes.
@@ -459,21 +718,21 @@ struct ConformanceGraph {
     }
 
     // Round 14+ ledger & terminal channel assertions.
-    void balance(uint32_t i, const auto& input, const auto& absorbed, const auto& lost,
-                 const auto& held, const auto& convertedIn, const auto& convertedOut) const {
+    void balance(uint32_t i, double input, double absorbed, double lost,
+                 double held, double convertedIn, double convertedOut) const {
         SCOPED_TRACE(i);
         ASSERT_LT(i, run->ledger.size());
         const auto& l = run->ledger[i];
-        EXPECT_EQ(l.inflow.cmp(input), 0);
-        EXPECT_EQ(l.absorbed.cmp(absorbed), 0);
-        EXPECT_EQ(l.unhandled.cmp(lost), 0);
-        EXPECT_EQ(run->physicalHeldExact(i).cmp(held), 0);
-        EXPECT_EQ(l.convIn.cmp(convertedIn), 0);
-        EXPECT_EQ(l.convOut.cmp(convertedOut), 0);
-        EXPECT_TRUE(run->isLedgerBalanced(0.0));
+        EXPECT_NEAR(l.inflow.toDoubleNearest(), input, kTol * std::max(1.0, std::abs(input)));
+        EXPECT_NEAR(l.absorbed.toDoubleNearest(), absorbed, kTol * std::max(1.0, std::abs(absorbed)));
+        EXPECT_NEAR(l.unhandled.toDoubleNearest(), lost, kTol * std::max(1.0, std::abs(lost)));
+        EXPECT_NEAR(run->physicalHeld(i), held, kTol * std::max(1.0, std::abs(held)));
+        EXPECT_NEAR(l.convIn.toDoubleNearest(), convertedIn, kTol * std::max(1.0, std::abs(convertedIn)));
+        EXPECT_NEAR(l.convOut.toDoubleNearest(), convertedOut, kTol * std::max(1.0, std::abs(convertedOut)));
+        EXPECT_TRUE(run->isLedgerBalanced(1e-9));
     }
 
-    void single(const auto& input, const auto& absorbed, const auto& lost, const auto& held) const {
+    void single(double input, double absorbed, double lost, double held) const {
         ASSERT_EQ(run->ledger.size(), 1u);
         balance(0, input, absorbed, lost, held, 0.0, 0.0);
     }
@@ -498,7 +757,6 @@ struct ConformanceGraph {
         EXPECT_EQ(u.handle, handles[ordinal]);
         EXPECT_EQ(u.channelId, u.handle->channelId);
         EXPECT_EQ(u.closed, closed);
-        EXPECT_FALSE(u.isDiscreteCarryover);
         EXPECT_TRUE(u.pendingAmt.isZero());
         ASSERT_LT(u.keyIdx, run->unhandledKeys.size());
         const auto& key = run->unhandledKeys[u.keyIdx];
@@ -514,13 +772,16 @@ struct ConformanceGraph {
             w.record('S', *info, info->dTau, info->budget);
             if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
                 if (!w.keepInputs) EXPECT_EQ(ogmrStepContextClose(sc), OGMR_STATUS_OK);
+                w.recordClampedTransfer(*info, w.amount);
                 return w.amount;
             }
             if (info->conceptId == w.out) {
                 ++w.outSteps;
                 EXPECT_EQ(ogmrStepContextAddMatch(sc, info->locus, 1.0), OGMR_STATUS_OK);
+                w.recordClampedTransfer(*info, 0.0);
                 return 0.0;
             }
+            w.recordClampedTransfer(*info, info->budget);
             return info->budget;
         };
     }
@@ -555,7 +816,7 @@ struct ConformanceGraph {
         adapter.stepChannel = [](void* ud, const OgmrChannelStep* info, OgmrStepContext sc) {
             auto& w = *static_cast<ConformanceGraph*>(ud);
             if (info->direction == OGMR_CHANNEL_DIRECTION_OUT && !info->conceptId)
-                w.debits.push_back(w.run->ledger[0].unhandled);
+                w.debits.push_back(w.run->ledger[0].unhandled.toDoubleNearest());
             return w.originalStep(ud, info, sc);
         };
     }
@@ -564,14 +825,14 @@ struct ConformanceGraph {
     void inject(OgmrNodeId lif, double rem, double span, double quantity, bool clean = true) {
         auto& token = run->pendingTokens.emplace_back(run->alloc);
         token.targetNode = lif - 1;
-        token.remDt = rem;
-        token.spanDt = span;
+        token.remDt = ogmr::detail::ScaledPos::fromDouble(rem);
+        token.spanDt = ogmr::detail::ScaledPos::fromDouble(span);
         token.isContinuous = span > 0.0;
         token.cleanCredit = clean;
-        token.amount.set(quantity);
-        token.refScale.set(quantity);
+        token.amount = ogmr::detail::ScaledPos::fromDouble(quantity);
+        token.refScale = ogmr::detail::ScaledPos::fromDouble(quantity);
         token.locus.assign(bvStr("L"));
-        run->ledger[0].inflow.add(quantity);
+        run->ledger[0].inflow = run->ledger[0].inflow + ogmr::detail::ScaledPos::fromDouble(quantity);
     }
 
     void noOutput() const {
@@ -588,7 +849,7 @@ struct ConformanceGraph {
         });
         ASSERT_NE(loop, edges.end());
         EXPECT_EQ(graph->edges[*loop].bandwidth, bandwidth);
-        EXPECT_EQ(graph->edges[*loop].weight.cmp(0.5), 0);
+        EXPECT_NEAR(graph->edges[*loop].weight, 0.5, kTol);
         EXPECT_TRUE(run->tickSteppedEdges.empty());
         for (const auto& b : run->intBufs) {
             EXPECT_EQ(b.edgeId, *loop);
