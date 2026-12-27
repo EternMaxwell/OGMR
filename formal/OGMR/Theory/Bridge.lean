@@ -40,14 +40,15 @@ variable {α : Type} [F : LinearOrderedField α]
 
 /-! ## 1. Skorokhod Discrete Exactness & Subdivision Semigroup -/
 
-/-- For any initial buffer $Q_0 \ge 0$, constant inflow rate $I \ge 0$, finite capacity $b \ge 0$,
-and time increments $\Delta\tau_1, \Delta\tau_2 \ge 0$:
+/-- Let $Q_0 \ge 0$ be an initial buffer, $I \ge 0$ a constant inflow rate, $b \ge 0$ a finite
+capacity, and $\Delta\tau_1, \Delta\tau_2 \ge 0$ time increments.
 
-1. One discrete **Refill-Then-Slice** step ($\Delta q = \min(Q_0 + I\Delta\tau, b\Delta\tau)$)
-   equals the **unique Continuous Skorokhod Solution** $(\Phi^*(\Delta\tau), Q^*(\Delta\tau))$ identically;
-2. Subdividing $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$ yields the exact same cumulative outflow
-   ($\Delta q_1 + \Delta q_2 = \Delta q_T$) and final buffer ($q_2 = q_T$) as a single step. -/
-@[ogmr_unit theoryBridge 10 bridge_conduit "Exact Skorokhod Sampling and Non-Constant Inflow Convergence"]
+1. A single discrete Refill-Then-Slice step, $\Delta q = \min(Q_0 + I\Delta\tau, b\Delta\tau)$,
+   equals the unique Continuous Skorokhod Solution $(\Phi^*(\Delta\tau), Q^*(\Delta\tau))$.
+2. Splitting a step into $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$ produces the same cumulative
+   outflow ($\Delta q_1 + \Delta q_2 = \Delta q_T$) and final buffer ($q_2 = q_T$) as one combined
+   step. -/
+@[ogmr_unit theoryBridge 10 bridge_conduit "Exact Skorokhod Sampling and Inflow Convergence"]
 theorem bridge_skorokhod_refill_then_slice_exact (Q0 I b dt₁ dt₂ : α)
     (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 𝟘 ≼ b) (h1 : 𝟘 ≼ dt₁) (h2 : 𝟘 ≼ dt₂) :
     let Φc    := constSkorokhodOut Q0 I b hQ0 hI hb
@@ -128,17 +129,16 @@ theorem bridge_skorokhod_refill_then_slice_exact (Q0 I b dt₁ dt₂ : α)
 
 /-! ## 2. Non-Constant Continuous Inflow Discretization Error Bound -/
 
-/-- When a continuous inflow trajectory $A_{\text{in}}(t)$ is non-constant on $[0, \Delta\tau]$ with
-rate envelope $I_{\min} \cdot t \le A_{\text{in}}(t) \le I_{\max} \cdot t$ ($0 \le I_{\min} \le I_{\max}$),
-the true Continuous Skorokhod outflow $\Phi(\Delta\tau)$ and the single-step discrete
-Refill-Then-Slice approximation $\Phi_{\text{disc}}(\Delta\tau) = \min(Q_0 + A_{\text{in}}(\Delta\tau), b\Delta\tau)$
-satisfy the exact single-step quantitative sandwich bound:
+/-- Suppose a cumulative inflow $A_{\text{in}}(t)$ satisfies the rate envelope
+$I_{\min} \cdot t \le A_{\text{in}}(t) \le I_{\max} \cdot t$ on $[0, \Delta\tau]$, with
+$0 \le I_{\min} \le I_{\max}$. Then the true Continuous Skorokhod outflow $\Phi(\Delta\tau)$ and
+the discrete Refill-Then-Slice step
+$\Phi_{\text{disc}}(\Delta\tau) = \min(Q_0 + A_{\text{in}}(\Delta\tau), b\Delta\tau)$ satisfy:
 
 $$0 \;\le\; \Phi_{\text{disc}}(\Delta\tau) - \Phi(\Delta\tau) \;\le\; (I_{\max} - I_{\min}) \cdot \Delta\tau$$
 
-In particular, whenever the inflow rate spread on $[0, \Delta\tau]$ shrinks as $I_{\max} - I_{\min} \to 0$,
-the single-step discretization error vanishes faster than $\Delta\tau$ (and for $I_{\min} = I_{\max}$
-reduces to exact zero error). -/
+As the rate spread $I_{\max} - I_{\min} \to 0$, this one-step error vanishes faster than
+$\Delta\tau$. When $I_{\min} = I_{\max}$, the error is zero. -/
 @[ogmr_prop bridge_conduit 10 "Time-Varying Inflow Discretization Bound"]
 theorem bridge_skorokhod_nonconstant_inflow_bound
     (Q0 b dt Imin Imax : α) (Ain : CumulativeFlux α)
@@ -214,9 +214,11 @@ def lifNext (gamma I A alpha : α) : α :=
 def lifLeak (gamma I A dt alpha : α) : α :=
   (A ⊞ (I ⊠ dt)) ⊟ lifNext gamma I A alpha
 
-/-- Evaluating the discrete LIF update with exact exponential decay factor $\alpha(\Delta\tau) = \text{decay}(\gamma\Delta\tau)$
-reproduces continuous LIF evolution identically across any subdivision $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$. -/
-@[ogmr_unit theoryBridge 20 bridge_lif "Discrete LIF Sampling and Padé [0/3] Fourth-Order Local Error"]
+/-- With the exact decay factor $\alpha(\Delta\tau) = \text{decay}(\gamma\Delta\tau)$, the
+discrete LIF update (`lifNext`, `lifLeak`) equals continuous LIF evolution. Subdividing
+$\Delta\tau = \Delta\tau_1 + \Delta\tau_2$ produces the same final state and cumulative leak as
+one combined step. -/
+@[ogmr_unit theoryBridge 20 bridge_lif "LIF Sampling and Padé [0/3] Error"]
 theorem bridge_lif_exact_semigroup [E : ExpSemigroup α]
     (gamma I A0 dt₁ dt₂ : α) (hgamma : 𝟘 ≺ gamma) (h1 : 𝟘 ≼ dt₁) (h2 : 𝟘 ≼ dt₂) :
     let a1 := E.decay (gamma ⊠ dt₁)
@@ -408,21 +410,21 @@ theorem pade03_pure_field_properties (x y : α) :
     unfold pade03AlphaField fdiv
     rwa [F.one_mul, F.one_mul]
 
-/-- For every dimensionless stiffness $x = \gamma\Delta\tau \ge 0$ over any linearly ordered field
-with `ExpSemigroup α`, the rational Padé `[0/3]` kernel $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$
-is positive and decreases to zero along the positive real axis. The one-step error is
-$O(x^4)$, corresponding to third-order global accuracy over fixed real time intervals
-for constant coefficients. The theorem establishes the following one-step estimates.
+/-- Over any linearly ordered field with `ExpSemigroup α`, consider the rational Padé `[0/3]`
+kernel $\alpha_{\text{Padé}}(x) = \frac{1}{1 + x + \frac{x^2}{2} + \frac{x^3}{6}}$ for
+dimensionless stiffness $x = \gamma\Delta\tau \ge 0$. This kernel has $O(x^4)$ local one-step
+error, yielding third-order global accuracy over fixed time intervals with constant coefficients.
+Three one-step bounds hold:
 
-1. **Universal Fourth-Order Local Decay Error Bound**:
+1. Decay error:
    $$0 \;\le\; \alpha_{\text{Padé}}(x) - \text{decay}(x) \;\le\; \frac{x^4}{24}$$
-2. **Full LIF State Fourth-Order Local Error Bound**: for any $\gamma > 0$, $\Delta\tau \ge 0$, $I$, $A_0$,
-   and deviation bound $|A_0 - I/\gamma| \le d$ ($d \ge 0$),
+2. LIF state error: for any $\gamma > 0$, $\Delta\tau \ge 0$, $I$, $A_0$, and bound
+   $|A_0 - I/\gamma| \le d$ with $d \ge 0$,
    $$\left|\text{lifNext}\!\left(\gamma, I, A_0, \alpha_{\text{Padé}}(\gamma\Delta\tau)\right) - A_{\text{LIF}}(\Delta\tau)\right| \;\le\; \frac{(\gamma\Delta\tau)^4}{24}\,d$$
-3. **Positive-Real Monotone Damping** (for all $x > 0$):
-   $$0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$$
-   and $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$. -/
-@[ogmr_prop bridge_lif 10 "Padé [0/3] Fourth-Order Local Error and Positive-Real Damping"]
+3. Positive-real damping: for all $x > 0$,
+   $0 < \alpha_{\text{Padé}}(x) < \frac{1}{1 + x} < 1$ and
+   $\beta_{\text{Padé}}(x) = \frac{1 - \alpha_{\text{Padé}}(x)}{x} \in (0, 1]$. -/
+@[ogmr_prop bridge_lif 10 "Padé [0/3] Local Error and Damping"]
 theorem bridge_pade03_local_error_and_damping [E : ExpSemigroup α] (x : α) (hx : 𝟘 ≼ x) :
     (𝟘 ≼ pade03AlphaField x ⊟ E.decay x) ∧
     (pade03AlphaField x ⊟ E.decay x ≼ (((x ⊠ x) ⊠ (x ⊠ x)) ⊘ natCast 24)) ∧
@@ -489,15 +491,16 @@ theorem bridge_pade03_local_error_and_damping [E : ExpSemigroup α] (x : α) (hx
 
 /-! ## 4. Collision-Close Discretization Convergence Bound -/
 
-/-- When an open finite-capacity boundary closes mid-flight upon an external collision event
-(`closing = true`, $g = 1$), the discrete excess measure released into the collision pool
-$P = r_{\text{slice}} + q_{\text{after}}$ above the discrete post-slice remainder $q_{\text{after}}$
+/-- Suppose an open finite-capacity boundary closes mid-flight upon an external collision event
+(`closing = true`, $g = 1$). The excess measure released into the collision pool
+$P = r_{\text{slice}} + q_{\text{after}}$ above the post-slice remainder $q_{\text{after}}$
 satisfies:
 
 $$0 \;\le\; P - q_{\text{after}} \;\le\; (1 - W_{\text{flow}}) \cdot b \cdot \Delta\tau$$
 
-bounding the extra slice-period contribution inside the closing tick by $O(\Delta\tau)$ as $\Delta\tau \to 0$. -/
-@[ogmr_unit theoryBridge 30 bridge_collision "Mid-Flight Collision-Close Discretization Convergence"]
+The extra slice-period contribution during the closing step is therefore $O(\Delta\tau)$ as
+$\Delta\tau \to 0$. -/
+@[ogmr_unit theoryBridge 30 bridge_collision "Collision-Close Discretization Bound"]
 theorem bridge_collision_close_discretization_bound (Q b dt w_flow consumed : α)
     (_hQ : 𝟘 ≼ Q) (_hb : 𝟘 ≼ b) (_hdt : 𝟘 ≼ dt)
     (hw1 : w_flow ≼ 𝟙) (hc0 : 𝟘 ≼ consumed)

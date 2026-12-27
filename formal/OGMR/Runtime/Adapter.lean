@@ -1,24 +1,48 @@
 import OGMR.Theory.Boundary
 import OGMR.Theory.Bridge
+import OGMR.Theory.Lexicon
 import OGMR.Spec.Attr
 
 /-!
-  # OGMR.Adapter — Layer 2: World-Adapter Coupling Contract & First-Class `ChannelHandle` (v0.9.0)
+  # OGMR.Adapter — Layer 2: Split Bandwidth-Sliced World-Adapter Contract & Value `ChannelId` (v1.0.0)
 
-  Formalizes the **Adapter Layer** of OGMR's 3-layer architecture (`Core-Engine` / `Adapter` / `API`):
-  1. **First-Class `ChannelHandle` (`OgmrChannel` in C11)**:
-     - Arena-owned by its `OgmrRun` (`runId`) until `ogmrRunRelease`;
-     - `ChannelHandle.getRun` (`ogmrChannelGetRun`) resolves the owning `Run` in `O(1)`;
-     - Distinct concurrent `OgmrRun`s (`r1 ≠ r2`) have strictly disjoint `ChannelHandle`s (`channel_disjoint_across_runs`).
-  2. **Pure-Callback VTable (`openChannel` / `stepChannel` / `closeChannel` / `mergeLoci` / `onDiagnostic`)**:
+  Formalizes the **Adapter Layer** of OGMR's architecture (`Core-Engine` / `Adapter` / `API`):
+  1. **Pure Value `ChannelId` (`Nat`, 1-based monotonic per-Execution correlation key; `0` = none)**:
+     - Monotonic per-Execution allocation guarantees strictly non-zero, pairwise-distinct IDs
+       with zero sentinel collision (`channelId_allocSeq_valid_and_distinct`);
+     - Continuous output channels reuse their open `ChannelId` across ticks via a stable stream key;
+       pulse deliveries always open an independent channel.
+  2. **Split Pure-Callback VTable (`inChannelOpen` / `inChannelStep` / `inChannelClose` / `outChannelOpen` / `outChannelPulse` /
+     `outChannelStream` / `outChannelClose` / `mergeLoci` / `onDiagnostic`)**:
      - Zero `(instanceId, nodeId)` graph topology leakage (100% Graph-Adapter orthogonality);
-     - `openChannel` authoritatively returns `effectiveB : Bandwidth Rat`;
-     - `stepChannel` unifies measure transfer across all `B_eff ∈ [0, ∞]`.
+     - **Explicit `FlowKind` (`continuous` | `pulse`)**: derived purely from graph structure (`IN`
+       is always continuous; `.lif` fires pulses; finite pipes smooth into continuous flow; closing
+       an `OUT(concept)` with unsealed remainder or pulse origin emits a pulse downstream);
+     - **Locus Fiber Separation (`x_in ⊥ x_out`)**: channels isolate upstream arrival `inLocus`
+       from persistent world-owned `outLocus` (writable at `inChannelOpen`/`outChannelOpen`/`inChannelStep`/`outChannelPulse`/
+       `outChannelStream`, defaulting to `inLocus` until set, never feeding back into `inLocus`, read-only
+       on `OUT(NONE)`);
+     - **Bandwidth-Sliced Boundary Interaction**: `inChannelOpen`/`outChannelOpen` receive read-only
+       `topologyBandwidth` and optionally set `bandwidth` ($B_{\text{eff}} \in [0, +\infty]$,
+       defaulting to $+\infty$; explicit $0$ holds buffer sealed), `newOutLocus`, or `shouldClose`.
+       On `IN`, `inChannelStep` receives `budget = 0` when $\Delta\tau = 0$, else $B_{\text{eff}}\Delta\tau$
+       ($+\infty$ when unbounded). On `OUT(concept)`, Core slices $\Delta q$ up to $Q$ and remaining
+       per-tick finite capacity $\max(0, B_{\text{eff}}\Delta\tau - \text{dischargedThisTick})$
+       (or all of $Q$ when $B_{\text{eff}} = +\infty$), pre-splits `FLOW`, and passes
+       `budget = (1 - W_flow) * \Delta q` to `outChannelPulse` (instantaneous `PULSE + B_eff = +∞`, no
+       `dTau`) or `outChannelStream` (time-stepped continuous or finite-bandwidth channels).
+     - **Paired Lifecycle Teardown**: Natural termination and cancellation pair every opened `IN` /
+       `OUT(concept)` channel 1:1 with `inChannelClose` / `outChannelClose`; releasing an active Execution
+       intentionally discards remaining state without Adapter callbacks.
+     - **Unrefusable `OUT(NONE)` Dissipation**: routed directly to `outChannelPulse` (discrete) or
+       `outChannelStream` (coalesced continuous) with `conceptId = none` and NO `outChannelOpen`/`outChannelClose`.
   3. **Algebraic Adapter Laws (Layer-2 Formal Contracts)**:
-     - Core's firewall guarantees conservation & safety against **arbitrary/adversarial** `Adapter` functions;
+     - Core's firewall guarantees conservation and safety against **arbitrary/adversarial** `Adapter`
+       functions;
      - Well-behaved Adapters satisfying `SymmetricMergeLoci`, `ScaleInvariantMergeLoci`, and
-       `DimensionallySoundUnbound` (unbound `concept.measure = none` is dimensionless/1-homogeneous)
-       unlock whole-graph edge-order invariance and multi-measure unit-rescaling homogeneity (`M1`, `M3`).
+       `DimensionallySoundUnbound` (polymorphic `allowedMeasures.isEmpty` concepts are positively
+       1-homogeneous on `bandwidth` and `consumed`) unlock whole-graph edge-order invariance and
+       multi-measure unit-rescaling homogeneity.
 -/
 
 namespace OGMR
@@ -34,30 +58,66 @@ inductive ApiStatus where
   | outOfMemory
   deriving DecidableEq, Repr
 
-/-- First-class opaque boundary channel identity allocated inside its owning `Run` arena
-(`(contextId, runId, slotId)`, with `none` denoting absence). Continuous output channels additionally carry a
-stable `StreamKey` `(targetNode, parentChannelId, matchSlot)` so repeated continuous deliveries on the
-same stream reuse an already-open channel instead of churning channel identities across ticks. -/
-@[ogmr_def runtimeAdapter 10 adapter_channel_handle "First-Class Arena-Owned Channel Identity and Stream Persistence"]
-structure ChannelHandle where
-  contextId : Nat := 0
-  runId     : Nat := 1
-  slotId    : Nat
-  deriving DecidableEq, Repr
+/-- A `ChannelId` is a pure value key identifying a boundary channel within its owning Execution.
+Value `0` denotes the absence of a channel; live channels receive strictly positive monotonic
+identifiers (`1, 2, 3, ...`). Continuous output channels also carry a stable stream key so
+repeated deliveries on the same stream reuse their open `ChannelId` across ticks. -/
+@[ogmr_def runtimeAdapter 10 adapter_channel_handle "Channel Identity and Stream Correlation"]
+abbrev ChannelId := Nat
 
-/-- `O(1)` owning-Run projection (`ogmrChannelGetRun` in C11). -/
-def ChannelHandle.getRun (ch : ChannelHandle) : Nat := ch.runId
+/-- Sentinel value denoting absence of a channel (`0`). -/
+def ChannelId.none : ChannelId := 0
 
-/-- Handles belonging to distinct concurrent Runs (`c1.getRun ≠ c2.getRun`) never collide even
-when their local per-Run arena `slotId` indices coincide. -/
-@[ogmr_prop adapter_channel_handle 10 "Cross-Run Channel Handle Disjointness"]
-theorem channelHandle_disjoint_across_runs (c1 c2 : ChannelHandle)
-    (hrun : c1.getRun ≠ c2.getRun) : c1 ≠ c2 := by
-  exact fun heq => hrun (congrArg ChannelHandle.getRun heq)
+/-- Returns `true` iff a `ChannelId` denotes a valid live channel (`id ≠ 0`). -/
+def ChannelId.isValid (id : ChannelId) : Bool := id != 0
 
-inductive ChannelDirection where
-  | inp
-  | out
+/-- Monotonic per-Execution `ChannelId` allocation sequence `[next, next + 1, ..., next + count - 1]`. -/
+def ChannelId.allocSeq (next : ChannelId) : Nat → List ChannelId
+  | 0 => []
+  | k + 1 => next :: ChannelId.allocSeq (next + 1) k
+
+private theorem channelId_allocSeq_ge (next count : Nat) :
+    ∀ id ∈ ChannelId.allocSeq next count, next ≤ id := by
+  induction count generalizing next with
+  | zero => intro _ h; cases h
+  | succ k ih =>
+    intro id hid
+    cases hid with
+    | head => exact Nat.le_refl _
+    | tail _ hmem => exact Nat.le_trans (Nat.le_succ next) (ih (next + 1) id hmem)
+
+/-- Starting from any counter $\ge 1$, monotonic per-Execution allocation yields the requested
+number of strictly positive, pairwise-distinct `ChannelId` values, all disjoint from the
+absent-channel sentinel `0`. -/
+@[ogmr_prop adapter_channel_handle 10 "Non-Zero Pairwise-Distinct Channel IDs"]
+theorem channelId_allocSeq_valid_and_distinct (next count : Nat) (hpos : 1 ≤ next) :
+    let ids := ChannelId.allocSeq next count
+    ids.length = count ∧
+    (∀ id ∈ ids, id ≠ ChannelId.none ∧ ChannelId.isValid id = true) ∧
+    ids.Nodup := by
+  induction count generalizing next with
+  | zero => exact ⟨rfl, fun _ h => (by cases h), List.Pairwise.nil⟩
+  | succ k ih =>
+    have ih' := ih (next + 1) (Nat.le_trans hpos (Nat.le_succ next))
+    refine ⟨by simp [ChannelId.allocSeq, ih'.1], ?_, ?_⟩
+    · intro id hid
+      cases hid with
+      | head =>
+        have hne : next ≠ 0 := by omega
+        exact ⟨hne, by simp [ChannelId.isValid, hne]⟩
+      | tail _ hmem => exact ih'.2.1 id hmem
+    · simp only [ChannelId.allocSeq, List.nodup_cons]
+      refine ⟨fun hmem => ?_, ih'.2.2⟩
+      have hge := channelId_allocSeq_ge (next + 1) k next hmem
+      omega
+
+/-- Graph-derived delivery kind for an `OUT(concept)` channel:
+    - `continuous`: continuous flow arriving from an `IN` entry, a finite-bandwidth internal pipe,
+      or an ongoing `FLOW`/stream exit;
+    - `pulse`: discrete quantum arriving from a `.lif` threshold firing or an unsealing `OUT` close. -/
+inductive FlowKind where
+  | continuous
+  | pulse
   deriving DecidableEq, Repr
 
 inductive CloseReason where
@@ -66,43 +126,81 @@ inductive CloseReason where
   | cancelled
   deriving DecidableEq, Repr
 
-structure ChannelOpenInfo (nM nC : Nat) (Locus : Type) where
-  channel           : ChannelHandle
-  direction         : ChannelDirection
+structure InChannelOpenInfo (nM : Nat) (Locus : Type) where
+  channelId         : ChannelId
   measureId         : Fin nM
-  conceptId         : Option (Fin nC) -- none = auto-IN or terminal unhandled OUT(NONE) sink
-  params            : List Rat
-  topologyBandwidth : Bandwidth Rat   -- T2: Core-derived transitive topological bottleneck in [0, +∞]
-  locus             : Locus
+  topologyBandwidth : Bandwidth Rat   -- Core-derived transitive downstream drain cap in [0, +∞]
+  inLocus           : Locus           -- Initial arrival fiber x_in
   sourceTag         : Nat := 0
   deriving Repr
 
-structure ChannelStepInfo (nM nC : Nat) (Locus : Type) where
-  channel   : ChannelHandle
-  direction : ChannelDirection
+structure InChannelStepInfo (nM : Nat) (Locus : Type) where
+  channelId : ChannelId
   measureId : Fin nM
-  conceptId : Option (Fin nC)
-  params    : List Rat := []          -- Clamped concept params ([] for IN and OUT(NONE))
   dTau      : Rat
-  budget    : Bandwidth Rat           -- .infinite on unlimited IN; .finite cap otherwise
-  locus     : Locus
+  budget    : Bandwidth Rat           -- .finite 0 when dTau = 0; else B_eff * dTau (.infinite if B_eff = ∞)
+  inLocus   : Locus                   -- Fixed arrival fiber x_in
+  outLocus  : Locus                   -- Persistent world-owned fiber x_out (tracks inLocus until set)
   sourceTag : Nat := 0
   deriving Repr
 
-def ChannelStepInfo.finiteBudget {nM nC : Nat} {Locus : Type}
-    (info : ChannelStepInfo nM nC Locus) : Rat :=
-  match info.budget with
-  | .finite b => b
-  | .infinite => 0
-
-structure ChannelCloseInfo (nM nC : Nat) (Locus : Type) where
-  channel   : ChannelHandle
-  direction : ChannelDirection
+structure InChannelCloseInfo (nM : Nat) (Locus : Type) where
+  channelId : ChannelId
   measureId : Fin nM
-  conceptId : Option (Fin nC)
   reason    : CloseReason
-  params    : List Rat := []          -- Clamped concept params ([] for IN and OUT(NONE))
-  locus     : Locus
+  inLocus   : Locus
+  outLocus  : Locus
+  sourceTag : Nat := 0
+  deriving Repr
+
+structure OutChannelOpenInfo (nM nC : Nat) (Locus : Type) where
+  channelId         : ChannelId
+  flowKind          : FlowKind
+  measureId         : Fin nM
+  conceptId         : Fin nC          -- Always a valid concept (outChannelOpen is NEVER called for OUT(NONE))
+  params            : List Rat
+  topologyBandwidth : Bandwidth Rat   -- Core-derived transitive bottleneck in [0, +∞]
+  inLocus           : Locus           -- Upstream arrival fiber x_in (isolated from outLocus)
+  sourceTag         : Nat := 0
+  deriving Repr
+
+/-- Instantaneous pulse settlement payload (`flowKind = pulse ∧ B_eff = +∞`, or discrete `OUT(NONE)`).
+    Carries NO `dTau`: the entire pre-split budget settles atomically in zero duration. -/
+structure OutChannelPulseInfo (nM nC : Nat) (Locus : Type) where
+  channelId  : ChannelId
+  measureId  : Fin nM
+  conceptId  : Option (Fin nC)        -- none = discrete OUT(NONE) read-only dissipation
+  params     : List Rat := []         -- Clamped concept params ([] for OUT(NONE))
+  budget     : Rat                    -- Post-FLOW budget (1 - flowWeight) * Q (or Q for OUT(NONE))
+  flowWeight : Rat := 0               -- Static pre-split FLOW fraction W_flow ∈ [0, 1]
+  inLocus    : Locus                  -- Upstream arrival fiber x_in
+  outLocus   : Locus                  -- Persistent world-owned fiber x_out
+  sourceTag  : Nat := 0
+  deriving Repr
+
+/-- Time-stepped output settlement payload (`CONTINUOUS`, `PULSE` with finite `B_eff`, or coalesced
+    continuous `OUT(NONE)`). -/
+structure OutChannelStreamInfo (nM nC : Nat) (Locus : Type) where
+  channelId  : ChannelId
+  measureId  : Fin nM
+  conceptId  : Option (Fin nC)        -- none = continuous OUT(NONE) read-only dissipation
+  params     : List Rat := []         -- Clamped concept params ([] for OUT(NONE))
+  dTau       : Rat
+  budget     : Rat                    -- Post-FLOW sliced budget (1 - flowWeight) * dq (capped by Q & remaining per-tick B_eff * dTau)
+  flowWeight : Rat := 0               -- Static pre-split FLOW fraction W_flow ∈ [0, 1]
+  inLocus    : Locus                  -- Upstream arrival fiber x_in
+  outLocus   : Locus                  -- Persistent world-owned fiber x_out
+  sourceTag  : Nat := 0
+  deriving Repr
+
+structure OutChannelCloseInfo (nM nC : Nat) (Locus : Type) where
+  channelId : ChannelId
+  measureId : Fin nM
+  conceptId : Fin nC                  -- Always a valid concept (drain/cancel pairs outChannelClose 1:1 with outChannelOpen; Release skips callbacks)
+  reason    : CloseReason
+  params    : List Rat := []          -- Clamped concept params
+  inLocus   : Locus                   -- Final upstream arrival fiber x_in
+  outLocus  : Locus                   -- Final persistent world-owned fiber x_out
   sourceTag : Nat := 0
   deriving Repr
 
@@ -111,22 +209,35 @@ structure MatchReport (Locus : Type) where
   gain     : Rat
   deriving Repr
 
-/-- Mirrors B-Pure `double openChannel(...)` return (`effectiveB`) + scoped `OgmrOpenContext` (`SetLocus`, `Close`). -/
+/-- Reply from `inChannelOpen` / `outChannelOpen`: sets effective channel bandwidth (default `+∞`; explicit
+    `.finite 0` creates a sealed hold), optional initial `newOutLocus`, and optional immediate
+    `shouldClose` (skipping stepping and routing arriving `OUT` measure to `REST`). -/
 structure OpenReply (Locus : Type) where
-  effectiveB  : Bandwidth Rat := .infinite
-  newLocus    : Option Locus := none
+  bandwidth   : Bandwidth Rat := .infinite
+  newOutLocus : Option Locus := none
   shouldClose : Bool := false
   deriving Repr
 
-/-- Mirrors `double stepChannel(...)` return (`amount`) + scoped `OgmrStepContext` (`SetLocus`, `AddMatch`, `Close`). -/
-structure StepReply (Locus : Type) where
-  amount      : Rat := 0
-  newLocus    : Option Locus := none
+/-- Reply from `inChannelStep`: reports `supply` (clamped to `[0, budget]`), optional `newOutLocus`,
+    and optional `shouldClose` (`BY_WORLD`). -/
+structure InStepReply (Locus : Type) where
+  supply      : Rat := 0
+  newOutLocus : Option Locus := none
+  shouldClose : Bool := false
+  deriving Repr
+
+/-- Reply from `outChannelPulse` / `outChannelStream` on `OUT(concept)` (ignored for read-only `OUT(NONE)`):
+    reports `consumed` (clamped to `[0, budget]`), optional `newOutLocus`, contact `matchList`,
+    and optional `shouldClose` (ignored as a no-op during `outChannelPulse`, which always closes with
+    `DEPLETED`; during `outChannelStream`, closes with `BY_WORLD` and unseals `q_after`). -/
+structure OutStepReply (Locus : Type) where
+  consumed    : Rat := 0
+  newOutLocus : Option Locus := none
   matchList   : List (MatchReport Locus) := []
   shouldClose : Bool := false
   deriving Repr
 
-/-- Mirrors `OgmrDiagnosticCode` in `ogmr.h` v0.9.0 (`1 .. 5`) 1:1. -/
+/-- Diagnostic warning codes emitted by the runtime boundary firewall. -/
 inductive DiagnosticCode where
   | bandwidthClamped
   | suppliedClamped
@@ -136,13 +247,13 @@ inductive DiagnosticCode where
   deriving DecidableEq, Repr
 
 structure Diagnostic where
-  code     : DiagnosticCode
-  channel  : Option ChannelHandle := none -- none = NULL (e.g. ACTIVATION_LIMIT_HIT)
-  reported : Rat := 0
-  clamped  : Rat := 0
+  code      : DiagnosticCode
+  channelId : ChannelId := 0 -- 0 = no channel (e.g. activationLimitHit)
+  reported  : Rat := 0
+  clamped   : Rat := 0
   deriving DecidableEq, Repr
 
-/-- C11 default `mergeLoci == NULL` fallback: selects the locus with maximum weight
+/-- Default `mergeLoci` fallback: selects the locus with maximum weight
     (ties broken deterministically in favor of the first maximum-weight entry). -/
 def maxWeightLocus {Locus : Type} (fallback : Locus) : List (Locus × Rat) → Locus
   | [] => fallback
@@ -150,9 +261,9 @@ def maxWeightLocus {Locus : Type} (fallback : Locus) : List (Locus × Rat) → L
     (rest.foldl (fun (best : Locus × Rat) cur =>
       if best.2 < cur.2 then cur else best) (loc0, w0)).1
 
-/-- On any non-empty weighted locus list, `maxWeightLocus` always selects an element belonging to
-the input list whose weight achieves the global maximum across all entries. -/
-@[ogmr_prop adapter_locus 10 "Default Maximum-Weight Locus Maximality"]
+/-- On any non-empty weighted locus list, the default `maxWeightLocus` fallback selects an entry
+from the input list whose weight achieves the global maximum. -/
+@[ogmr_prop adapter_locus 10 "Default Maximum-Weight Locus Selection"]
 theorem maxWeightLocus_mem_and_max {Locus : Type} (fallback : Locus)
     (p0 : Locus × Rat) (ps : List (Locus × Rat)) :
     ∃ wBest, (maxWeightLocus fallback (p0 :: ps), wBest) ∈ (p0 :: ps) ∧
@@ -198,9 +309,9 @@ theorem maxWeightLocus_mem_and_max {Locus : Type} (fallback : Locus)
   let final := ps.foldl (fun (b : Locus × Rat) cur => if b.2 < cur.2 then cur else b) p0
   exact ⟨final.2, by simpa [final] using hres.1, by simpa [final] using hres.2⟩
 
-/-- Whenever the first entry `(loc0, w0)` attains the maximum weight across all entries
-(`∀ p ∈ ps, p.2 ≤ w0`), `maxWeightLocus` deterministically breaks ties in favor of the first occurrence `loc0`. -/
-@[ogmr_prop adapter_locus 20 "Deterministic First-Occurrence Tie-Break"]
+/-- Whenever the first entry attains the maximum weight across all entries, `maxWeightLocus`
+breaks ties in favor of that first occurrence. -/
+@[ogmr_prop adapter_locus 20 "First-Occurrence Tie-Break"]
 theorem maxWeightLocus_first_tie_break {Locus : Type} (fallback : Locus)
     (loc0 : Locus) (w0 : Rat) (ps : List (Locus × Rat))
     (hmax : ∀ p ∈ ps, p.2 ≤ w0) :
@@ -219,41 +330,58 @@ theorem maxWeightLocus_first_tie_break {Locus : Type} (fallback : Locus)
   dsimp only
   rw [hfold ps hmax]
 
-/-- Conceptual boundary interface coupling the pure OGMR Core to an arbitrary Target World $W$
-and context space `Locus` ($x$). Every world interaction is parameterized strictly by
-`(direction, measureId, conceptId, params, topologyBandwidth, locus, sourceTag)` — independent of
-graph topology, pattern instance IDs, or internal node IDs:
+/-- The `Adapter` defines the boundary between the pure OGMR Core and an arbitrary Target World $W$
+with context space `Locus` ($x$). Every callback receives only channel-local metadata
+(`channelId`, `flowKind`, `measureId`, `conceptId`, `params`, `topologyBandwidth`, `inLocus`,
+`outLocus`, and `sourceTag`), keeping the Target World decoupled from internal graph structure.
 
-- **Irreversible Transfers**: permanent world effects (e.g., energy expenditure, damage, impulse)
-  occur during `stepChannel` proportional to absorbed measure.
-- **Paired Reversible Modulations**: ongoing state effects (e.g., barriers, buffs, fields) apply
-  their modulation on `openChannel` / `stepChannel` and revert it upon `closeChannel` delivery
-  (`DEPLETED`, `BY_WORLD`, or `CANCELLED`).
-- **Irrefusable Terminal Dissipation**: channels with `conceptId = none` (`OUT(NONE)`) represent
-  unhandled measure returning to the environment (heat, waste, overflow, refunds). -/
-@[ogmr_def runtimeAdapter 20 adapter_boundary "Conceptual World-Adapter Boundary and Graph Orthogonality"]
+- Explicit flow kind (`CONTINUOUS` vs `PULSE`): `IN` channels are always continuous; `.lif`
+  accumulators fire discrete pulses; finite internal pipes smooth flow into continuous streams;
+  and closing an `OUT(concept)` channel with unsealed remainder or pulse origin emits a pulse.
+- Bandwidth-sliced boundary channels: `inChannelOpen` and `outChannelOpen` set an effective channel bandwidth
+  $B_{\text{eff}} \in [0, +\infty]$ (defaulting to $+\infty$; explicit $0$ holds buffer sealed),
+  optional `newOutLocus`, or immediate closure. On `IN`, `inChannelStep` receives `budget = 0` when
+  $\Delta\tau = 0$, else $B_{\text{eff}}\Delta\tau$ ($+\infty$ when unbounded). On `OUT(concept)`,
+  Core slices $\Delta q = \min(Q, \max(0, B_{\text{eff}}\Delta\tau - \text{dischargedThisTick}))$
+  (or $Q$ when $B_{\text{eff}} = +\infty$), pre-splits `FLOW`, and passes
+  `budget = (1 - W_{\text{flow}})\,\Delta q` to `outChannelPulse` (instantaneous `PULSE` with
+  $B_{\text{eff}} = +\infty$, no $\Delta\tau$) or `outChannelStream` (continuous streams and
+  finite-bandwidth carriers).
+- Paired teardown on drain and cancellation: natural termination and cancellation pair every opened
+  `IN` and `OUT(concept)` channel 1:1 with `inChannelClose` and `outChannelClose`, whereas destroying an active
+  Execution via `Release` intentionally discards remaining state without Adapter callbacks.
+- Locus fiber separation ($x_{\text{in}} \perp x_{\text{out}}$): `inLocus` records upstream
+  arrivals, while `outLocus` is a world-owned fiber writable during open and step callbacks.
+  Until explicitly set, `outLocus` defaults to `inLocus`; updates to `outLocus` stay on the
+  output fiber, and `outLocus` is read-only on `OUT(NONE)`.
+- Unrefusable terminal dissipation: `OUT(NONE)` deliveries bypass `outChannelOpen` and `outChannelClose` and
+  arrive directly at `outChannelPulse` (discrete) or `outChannelStream` (coalesced continuous) with
+  `conceptId = none` and read-only context. -/
+@[ogmr_def runtimeAdapter 20 adapter_boundary "World-Adapter Boundary and Graph Orthogonality"]
 structure Adapter (nM nC : Nat) (W Locus : Type) where
-  openChannel  : W → ChannelOpenInfo nM nC Locus → W × OpenReply Locus
-  stepChannel  : W → ChannelStepInfo nM nC Locus → W × StepReply Locus
-  closeChannel : W → ChannelCloseInfo nM nC Locus → W
+  inChannelOpen       : W → InChannelOpenInfo nM Locus → W × OpenReply Locus := fun w _ => (w, {})
+  inChannelStep       : W → InChannelStepInfo nM Locus → W × InStepReply Locus
+  inChannelClose      : W → InChannelCloseInfo nM Locus → W := fun w _ => w
+  outChannelOpen      : W → OutChannelOpenInfo nM nC Locus → W × OpenReply Locus
+  outChannelPulse    : W → OutChannelPulseInfo nM nC Locus → W × OutStepReply Locus
+  outChannelStream   : W → OutChannelStreamInfo nM nC Locus → W × OutStepReply Locus
+  outChannelClose     : W → OutChannelCloseInfo nM nC Locus → W
   mergeLoci    : W → List (Locus × Rat) → W × Locus
   onDiagnostic : W → Diagnostic → W := fun w _ => w
 
 /-! ## Layer-2 Formal Adapter Contract Predicates -/
 
-/-- When multiple measure streams merge into a shared scalar pool (a thresholded `.lif` accumulator,
-a finite-bandwidth internal pipe, or an active continuous `OUT` channel), the Core invokes the
-Adapter's $N$-ary barycenter operator `mergeLoci` with raw positive scalar measure weights
-$\{(x_i, w_i)\}_{i=1}^N$.
+/-- When multiple measure streams merge into a shared scalar pool (a LIF accumulator, a
+finite-bandwidth internal pipe, or the arrival fiber `inLocus` of a continuous `OUT` channel),
+the Core invokes `mergeLoci` with positive scalar weights $\{(x_i, w_i)\}_{i=1}^N$.
 
 Well-behaved Adapters satisfy two convex-space laws:
-1. **Permutation Symmetry (`SymmetricMergeLoci`)**: the merged locus is invariant under any
-   reordering of incoming branches;
-2. **Positive 1-Homogeneity (`ScaleInvariantMergeLoci`)**: scaling all weights by any $\lambda > 0$
-   leaves the merged locus unchanged.
 
-When no custom `mergeLoci` callback is provided, the Core uses `maxWeightLocus`. -/
-@[ogmr_def runtimeAdapter 30 adapter_locus "Convex Context Locus Space and N-ary Barycenter Laws"]
+1. Reordering the incoming weighted entries leaves the merged locus unchanged (permutation symmetry).
+2. Scaling all weights by any $\lambda > 0$ leaves the merged locus unchanged (positive 1-homogeneity).
+
+When no custom `mergeLoci` callback is supplied, the Core falls back to `maxWeightLocus`. -/
+@[ogmr_def runtimeAdapter 30 adapter_locus "Context Locus Space and N-ary Merge Laws"]
 def SymmetricMergeLoci {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Locus) : Prop :=
   ∀ (w : W) (xs ys : List (Locus × Rat)), List.Perm xs ys → adp.mergeLoci w xs = adp.mergeLoci w ys
 
@@ -262,29 +390,38 @@ def ScaleInvariantMergeLoci {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC 
   ∀ (w : W) (lam : Rat), (0 : Rat) < lam → ∀ (xs : List (Locus × Rat)),
     adp.mergeLoci w (xs.map (fun p => (p.1, lam * p.2))) = adp.mergeLoci w xs
 
-/-- Concepts that do not bind a specific measure (`measure = none`) may be instantiated on nodes
-carrying arbitrary user-defined measures and units. To preserve physical consistency across unit
-rescalings ($m \mapsto \lambda m$, $\lambda > 0$), an Adapter implementing an unbound concept obeys
-**positive 1-homogeneity**:
+/-- Concepts with an empty measure whitelist may be instantiated on nodes carrying any
+user-defined measure and unit. To preserve physical consistency under unit rescaling
+($m \mapsto \lambda m$, $\lambda > 0$), an Adapter implementing an unbound concept obeys
+positive 1-homogeneity:
 
-- `openChannel` returns effective bandwidth $0$, $+\infty$, or a multiple of `topologyBandwidth`
-  scaling linearly with $\lambda$;
-- `stepChannel` returns consumption $0$ or a fraction of `budget` scaling linearly with $\lambda$;
-- `matchList` gains and locus/close decisions remain invariant under $\lambda$-scaling. -/
+- Scaling `topologyBandwidth` by $\lambda$ in `outChannelOpen` scales the chosen `bandwidth` by $\lambda$
+  while leaving world state, `newOutLocus`, and `shouldClose` unchanged.
+- Scaling `budget` by $\lambda$ in `outChannelPulse` or `outChannelStream` scales `consumed` linearly by
+  $\lambda$ while keeping world state, `newOutLocus`, `matchList` hits and gains, and
+  `shouldClose` unchanged. -/
 @[ogmr_def runtimeAdapter 40 adapter_dimensional "Dimensional Soundness of Unbound Concepts"]
 def DimensionallySoundUnbound {nM nC : Nat} {W Locus : Type}
-    (concepts : Fin nC → Option (Fin nM)) (adp : Adapter nM nC W Locus) : Prop :=
-  ∀ (c : Fin nC), concepts c = none → ∀ (lam : Rat), (0 : Rat) < lam →
-    (∀ (w : W) (info : ChannelOpenInfo nM nC Locus), info.conceptId = some c →
-      let (w1, r1) := adp.openChannel w info
-      let (w2, r2) := adp.openChannel w { info with topologyBandwidth := info.topologyBandwidth.scale lam }
-      w2 = w1 ∧ r2.effectiveB = r1.effectiveB.scale lam ∧
-      r2.newLocus = r1.newLocus ∧ r2.shouldClose = r1.shouldClose) ∧
-    (∀ (w : W) (info : ChannelStepInfo nM nC Locus), info.conceptId = some c →
-      let (w1, r1) := adp.stepChannel w info
-      let (w2, r2) := adp.stepChannel w { info with budget := info.budget.scale lam }
-      w2 = w1 ∧ r2.amount = lam * r1.amount ∧
-      r2.newLocus = r1.newLocus ∧
+    (concepts : Fin nC → ConceptDef nM) (adp : Adapter nM nC W Locus) : Prop :=
+  ∀ (c : Fin nC), (concepts c).allowedMeasures.isEmpty = true → ∀ (lam : Rat), (0 : Rat) < lam →
+    (∀ (w : W) (info : OutChannelOpenInfo nM nC Locus), info.conceptId = c →
+      let (w1, r1) := adp.outChannelOpen w info
+      let (w2, r2) := adp.outChannelOpen w { info with topologyBandwidth := info.topologyBandwidth.scale lam }
+      w2 = w1 ∧ r2.bandwidth = r1.bandwidth.scale lam ∧
+      r2.newOutLocus = r1.newOutLocus ∧ r2.shouldClose = r1.shouldClose) ∧
+    (∀ (w : W) (info : OutChannelPulseInfo nM nC Locus), info.conceptId = some c →
+      let (w1, r1) := adp.outChannelPulse w info
+      let (w2, r2) := adp.outChannelPulse w { info with budget := lam * info.budget }
+      w2 = w1 ∧
+      r2.consumed = lam * r1.consumed ∧
+      r2.newOutLocus = r1.newOutLocus ∧
+      r2.matchList.map (fun m => (m.hitLocus, m.gain)) = r1.matchList.map (fun m => (m.hitLocus, m.gain))) ∧
+    (∀ (w : W) (info : OutChannelStreamInfo nM nC Locus), info.conceptId = some c →
+      let (w1, r1) := adp.outChannelStream w info
+      let (w2, r2) := adp.outChannelStream w { info with budget := lam * info.budget }
+      w2 = w1 ∧
+      r2.consumed = lam * r1.consumed ∧
+      r2.newOutLocus = r1.newOutLocus ∧
       r2.matchList.map (fun m => (m.hitLocus, m.gain)) = r1.matchList.map (fun m => (m.hitLocus, m.gain)) ∧
       r2.shouldClose = r1.shouldClose)
 
@@ -331,10 +468,10 @@ private theorem zipWith_add_map_mul (gains : List α) (r₁ r₂ : α) :
     simp only [List.map_cons, List.zipWith_cons_cons, ih, F.mul_add]
 
 
-/-! ## 3. P1 Continuous Adapter + Core 3-Exit Substep Invariance (ARBITRARY `gains : List α`!) -/
+/-! ## 3. Continuous Adapter + Core 3-Exit Substep Invariance (ARBITRARY `gains : List α`!) -/
 
-/-- Under Option P1 (`closing = false` seals `q_after`), coupling ANY rate-homogeneous continuous
-    Adapter (`consumed = c_ratio * budget`, **ARBITRARY** `gains : List α`!) to an open
+/-- Under open buffer sealing (`closing = false` seals `q_after`), coupling ANY rate-homogeneous
+    continuous Adapter (`consumed = c_ratio * budget`, **ARBITRARY** `gains : List α`!) to an open
     Skorokhod channel (`Q0 ≥ 0`, continuous inflow `I ≥ 0`, finite bandwidth `b ≥ 0`) across ANY
     step split `dt₁ + dt₂` produces:
     1. IDENTICAL cumulative `FLOW`,
@@ -369,7 +506,7 @@ theorem theorem_continuous_adapter_substep_invariance
                   (c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)))
                   gains (.finite b) false).q_next =
                 (Q0 ⊞ (I ⊠ dt₁)) ⊟ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b) := by
-    simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+    simp only [channelStep, controlVolumeStep, Bool.false_eq_true, ↓reduceIte]
   have hr_factor : ∀ (x : α), ((𝟙 ⊟ w_flow) ⊠ x) ⊟ (c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ x)) =
                               (𝟙 ⊟ c_ratio) ⊠ ((𝟙 ⊟ w_flow) ⊠ x) := fun x => by
     rw [sub_mul (𝟙 : α) c_ratio ((𝟙 ⊟ w_flow) ⊠ x), F.one_mul]
@@ -385,15 +522,15 @@ theorem theorem_continuous_adapter_substep_invariance
   dsimp only
   rw [hq1_eq]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-  · simp only [channelStep]; rw [← F.mul_add, hdq_sum]
+  · simp only [channelStep, controlVolumeStep]; rw [← F.mul_add, hdq_sum]
   · rw [← F.mul_add, ← F.mul_add, hdq_sum]
-  · simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+  · simp only [channelStep, controlVolumeStep, Bool.false_eq_true, ↓reduceIte]
     rw [zipWith_add_map_mul, hr_sum]
-  · simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+  · simp only [channelStep, controlVolumeStep, Bool.false_eq_true, ↓reduceIte]
     rw [sumList_map_mul, sumList_map_mul, sumList_map_mul, ← F.mul_add, hr_sum]
-  · simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+  · simp only [channelStep, controlVolumeStep, Bool.false_eq_true, ↓reduceIte]
     rw [← F.mul_add, hr_sum]
-  · simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+  · simp only [channelStep, controlVolumeStep, Bool.false_eq_true, ↓reduceIte]
     exact hq_eq
 
 /-! ## 4. Coupled Continuous World Adapter ⋈ Channel ⋈ Core Semigroup Theorem -/
@@ -415,7 +552,7 @@ structure ContinuousWorldAdapter (W α : Type) [LinearOrderedField α] where
   hg0       : ∀ g ∈ gains, 𝟘 ≼ g
   hG1       : sumList gains ≼ 𝟙
 
-/-- One coupled open-channel tick (`Refill → P1 ChannelStep → ContinuousWorldAdapter.stepW`). -/
+/-- One coupled open-channel tick (`Refill → ChannelStep → ContinuousWorldAdapter.stepW`). -/
 def coupledContinuousStep {W : Type} (adp : ContinuousWorldAdapter W α)
     (I b w_flow : α) (dt : α) (st : W × α) : W × ChannelStepOut α × α :=
   let (w, q0) := st
@@ -426,15 +563,12 @@ def coupledContinuousStep {W : Type} (adp : ContinuousWorldAdapter W α)
   let w' := adp.stepW dt c w
   (w', out, c)
 
-/-- When an arbitrary continuous Target World $W$ evolves via a two-parameter semigroup flow
-$\text{step}_W(\Delta\tau_1 + \Delta\tau_2, c_1 + c_2, w) = \text{step}_W(\Delta\tau_2, c_2, \text{step}_W(\Delta\tau_1, c_1, w))$
-coupled to an open bandwidth-sealed channel with stationary consumption fraction $c_{\text{ratio}} \in [0, 1]$
-and arbitrary normalized match gains, splitting any interval $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$
-yields:
-
-1. Identical final world state ($w_2 = w_T$) and identical final channel buffer ($q_2 = q_T$);
-2. Identical cumulative `FLOW`, consumed measure, per-target `MATCH` vector, and `REST`;
-3. Strict per-substep bandwidth compliance ($\le b \cdot \Delta\tau_i$) and exact open-system conservation. -/
+/-- Consider a continuous Target World $W$ evolving by a two-parameter semigroup flow coupled to an
+open bandwidth-sealed channel with stationary consumption fraction $c_{\text{ratio}} \in [0, 1]$
+and normalized match gains. Splitting any interval $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$
+preserves the final world state, final channel buffer, and cumulative `FLOW`, consumed, per-target
+`MATCH`, and `REST` totals, while maintaining per-substep bandwidth compliance
+($\le b \cdot \Delta\tau_i$) and exact open-system conservation. -/
 @[ogmr_prop adapter_boundary 10 "Coupled Continuous World Semigroup Invariance"]
 theorem theorem_coupled_continuous_system_invariance {W : Type}
     (adp : ContinuousWorldAdapter W α)
@@ -472,7 +606,7 @@ theorem theorem_coupled_continuous_system_invariance {W : Type}
                   (adp.c_ratio ⊠ ((𝟙 ⊟ w_flow) ⊠ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)))
                   adp.gains (.finite b) false).q_next =
                 (Q0 ⊞ (I ⊠ dt₁)) ⊟ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b) := by
-    simp only [channelStep, Bool.false_eq_true, ↓reduceIte]
+    simp only [channelStep, controlVolumeStep, Bool.false_eq_true, ↓reduceIte]
   have hQ2in0 : 𝟘 ≼ ((Q0 ⊞ (I ⊠ dt₁)) ⊟ sliceQty (Q0 ⊞ (I ⊠ dt₁)) dt₁ (.finite b)) ⊞ (I ⊠ dt₂) := by
     have := add_le_add hq1_0 (F.mul_nonneg hI h2)
     rwa [F.zero_add] at this

@@ -1,7 +1,7 @@
 {
   "name": "ogmr",
-  "version": "0.1.0",
-  "description": "Open Game Magic Representation: an engine-agnostic magic format plus one target-independent Performer",
+  "version": "1.0.0",
+  "description": "Open Game Magic Representation (OGMR) v1.0.0 — Lean 4 verified open-measure kernel, C++23 core, and Node-API TypeScript binding",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -10,17 +10,10 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "node --test --test-reporter=spec \"test/*.test.ts\"",
-    "bench": "node bench/blend.ts",
-    "scale": "node --max-old-space-size=6000 bench/scale.ts",
-    "fusion": "node bench/fusion.ts",
-    "vectors": "node scripts/vectors.ts",
-    "coverage": "node studies/noita/coverage.ts",
-    "gallery": "node examples/gallery-report.ts",
-    "explore": "node scripts/explore.ts",
-    "train": "node examples/learned/train.ts",
-    "check": "npm run typecheck && npm test",
-    "viz": "node viz/server.ts"
+    "test:node": "node --expose-gc --test bindings/node/test/binding.test.ts",
+    "examples:v1": "node examples/v1/run_all.ts",
+    "verify": "pwsh -NoProfile -File scripts/verify_release_gates.ps1",
+    "verify:full": "pwsh -NoProfile -File scripts/verify_release_gates.ps1 -Full"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",

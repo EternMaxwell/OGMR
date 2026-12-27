@@ -3,27 +3,30 @@ import OGMR.Theory.Lexicon
 import OGMR.Spec.Attr
 
 /-!
-  # OGMR.Graph — Pure `G = (V, E)` Authoring Graph, Auto-Boundaries, B-Pure T2 `topoB` & Algebraic `CoreGraph` IR (v0.9.0)
+  # OGMR.Graph — Pure `G = (V, E)` Authoring Graph, Auto-Boundaries, Derived `topoB` & Algebraic `CoreGraph` IR (v1.0.0)
 
   Cleanest possible mathematical form:
   - **Surface `FlowGraph` = Pure `G = (V, E)`**: ZERO `WORLD` endpoints, ZERO `AddEntry`, ZERO `AddWorldOut`, ZERO `Port`!
     - `NodeDef(measure, Θ, γ, conceptId?, params[])` (`Θ = 0, γ > 0` permitted for generators;
-      strict 3A param arity: `conceptId = none → params = []`, `conceptId = some c → params.length = c.params.length`)
+      strict param arity: `conceptId = none → params = []`, `conceptId = some c → params.length = c.params.length`,
+      and `c.acceptsMeasure measure = true`)
     - `EdgeDef(fromNode, toNode, exit?, weight, B > 0)` (strictly internal `Node → Node`!)
   - **Automatic Boundary Deduction**:
     - **Auto `IN`**: an untyped node with no incoming edges opens an `IN` channel for its measure.
     - **Auto `OUT`**: a typed node opens an `OUT` channel for its concept and parameters.
     - `Fin nV` indices (`v.val + 1` in one-based form) identify graph-internal slots.
-      Callback-visible `ChannelOpenInfo` exposes no internal node ID.
-  - **B-Pure + Dimensionally Consistent T2 `topologyBandwidth`**:
+      Callback-visible `InChannelOpenInfo` / `OutChannelOpenInfo` expose no internal node ID.
+  - **Dimensionally Consistent Derived `topologyBandwidth`**:
     - The Core derives read-only `topoB ∈ [0, +∞]` from transitive supply and drain caps.
       - Auto IN uses the transitive downstream drain cap across stateless routers, accounting for
         weights, bandwidths and conversion rates. Auto OUT takes the smaller of transitive supply
         and transitive FLOW drain. Unfed router cycles supply zero.
       - A thresholded action receives its pulses over an unbounded unit-weight bridge from the
         lowered LIF. Its incoming cap is infinite even when that LIF has a finite supply.
-    - Adapter authoritatively decides and returns `B_eff ∈ [0, ∞]` at `openChannel`!
-  - **Sound Perron–Frobenius Rule 4**: covers ALL `B = ∞, w > 0` edges from pure internal nodes (both `.router` and `.lif`)
+    - `topologyBandwidth` is presented as a read-only structural hint at `inChannelOpen` / `outChannelOpen`;
+      the Adapter chooses effective boundary bandwidth $B_{\text{eff}} \in [0, +\infty]$ at open
+      and reports consumption or supply during `inChannelStep` / `outChannelPulse` / `outChannelStream`.
+  - **Sound Perron–Frobenius contractive zero-latency cycle rule**: covers ALL `B = ∞, w > 0` edges from pure internal nodes (both `.router` and `.lif`)
     and `FLOW` edges from world-action nodes (preventing lossless `B = ∞` `.lif` infinite loops!).
   - **Static Validator (`validateGraph`)** + formal preservation theorem **`lowerGraph_preserves_valid`**.
 -/
@@ -55,15 +58,17 @@ structure EdgeDef (nV : Nat) where
   bandwidth : Bandwidth Rat := .infinite
   deriving DecidableEq, Repr
 
-/-- Surface flow graphs are pure directed multigraphs $G = (V, E)$ with zero explicit port
-declarations, zero sentinel `WORLD` edges, and zero boundary bandwidth fields.
+/-- A surface flow graph is a directed multigraph $G = (V, E)$ of typed nodes and weighted,
+capacity-bounded internal edges. External `IN` and `OUT` world boundaries are derived directly
+from node definitions and graph topology.
 
-- Each node carries `(measure, threshold Θ, leak γ, conceptId?, params[])`.
-- Each internal channel `(fromNode, toNode, exit?, weight, B)` connects two internal nodes
-  strictly within $V$.
-- **Exit Discipline**: nodes without a concept (`conceptId = none`) emit edges with `exit = none`;
-  nodes with a concept (`conceptId = some c`) partition outgoing edges across three disjoint exits:
-  `flow` (static pre-split), `match_` (contact/target coupling), and `rest` (residual complement). -/
+- Each node specifies a measure, activation threshold $\Theta \ge 0$, leak rate $\gamma \ge 0$,
+  an optional world concept, and concept parameters.
+- Each internal edge connects two nodes in $V$ with a weight, a capacity bandwidth
+  $B \in (0, +\infty]$, and an optional exit kind.
+- Internal nodes without a concept omit the exit kind, whereas world-action nodes partition
+  outgoing edges across three disjoint exits (`FLOW` for static pre-split, `MATCH` for target
+  coupling, and `REST` for the residual complement). -/
 @[ogmr_def runtimeCoreIR 10 core_surface_graph "Surface Flow Graph and Static Validation"]
 structure FlowGraph (nM nC nV : Nat) where
   nodes : Fin nV → NodeDef nM nC
@@ -88,11 +93,37 @@ def autoInNodes {nM nC nV : Nat} (g : FlowGraph nM nC nV) : List (Fin nV) :=
 def sumEdgeWeights {nV : Nat} (es : List (EdgeDef nV)) : Rat :=
   es.foldl (fun acc e => acc + e.weight) 0
 
-/-- Internal `Node → Node` pipes require strictly positive `B > 0` (or `∞`) to prevent zombie deadlocks! -/
+/-- Internal `Node → Node` pipes in lowered Core IR require strictly positive `B > 0` (or `∞`). -/
 def validInternalBandwidth (B : Bandwidth Rat) : Bool :=
   match B with
   | .infinite => true
   | .finite b => decide (0 < b)
+
+/-- At the surface authoring / JSON boundary, internal channel bandwidth accepts `0` as well as
+    `+∞` (zero-initialized C descriptors default to infinite bandwidth); negative values are rejected. -/
+def validAuthoringBandwidth (B : Bandwidth Rat) : Bool :=
+  match B with
+  | .infinite => true
+  | .finite b => decide (0 ≤ b)
+
+/-- Normalizes surface internal channel bandwidth: `0` lowers to `.infinite`. -/
+def normalizeAuthoringBandwidth (B : Bandwidth Rat) : Bandwidth Rat :=
+  match B with
+  | .infinite => .infinite
+  | .finite b => if b = 0 then .infinite else .finite b
+
+theorem normalizeAuthoringBandwidth_valid (B : Bandwidth Rat)
+    (h : validAuthoringBandwidth B = true) :
+    validInternalBandwidth (normalizeAuthoringBandwidth B) = true := by
+  cases B with
+  | infinite => rfl
+  | finite b =>
+    simp only [validAuthoringBandwidth, decide_eq_true_eq] at h
+    unfold normalizeAuthoringBandwidth
+    by_cases hz : b = 0
+    · simp [hz, validInternalBandwidth]
+    · simp only [hz, ↓reduceIte, validInternalBandwidth, decide_eq_true_eq]
+      exact Rat.lt_iff_le_and_ne.mpr ⟨h, fun h0 => hz h0.symm⟩
 
 /-- Clamp node parameters to Lexicon concept `[lo, hi]` bounds (Core does ONLY range clamping!). -/
 def clampParams (ranges : List ParamRange) (vals : List Rat) : List Rat :=
@@ -101,7 +132,7 @@ def clampParams (ranges : List ParamRange) (vals : List Rat) : List Rat :=
   | r :: rs, v :: vs => r.clamp v :: clampParams rs vs
   | r :: rs, [] => r.clamp 0 :: clampParams rs []
 
-/-! ## 2. Order-B Topology-Canonical `IN` Open Ordering (`topoSig` & `canonicalAutoInNodes`) -/
+/-! ## 2. Canonical Topological Entry Order (`topoSig` & `canonicalAutoInNodes`) -/
 
 def lexLeRat : List Rat → List Rat → Bool
   | [], _ => true
@@ -302,7 +333,7 @@ def sortBySig {α : Type} (sig : α → List Rat) : List α → List α
   | [] => []
   | x :: xs => insertBySig sig x (sortBySig sig xs)
 
-/-- Order-B topology-canonical `IN` entry list: sorts `autoInNodes g` by `nV`-round `topoSig`! -/
+/-- Canonical topological entry order `IN` list: sorts `autoInNodes g` by `nV`-round `topoSig`! -/
 def canonicalAutoInNodes {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) :
     List (Fin nV) :=
   let colors := colorTable clex g nV
@@ -376,7 +407,7 @@ private theorem rankCodes_iso {n : Nat} (π : Fin n → Fin n)
   rw [hlist g, hlist f, sortedCodes_perm he, Vector.getElem_ofFn, Vector.getElem_ofFn]
   simp only [Vector.getElem_ofFn, Fin.eta, h]
 
-/-- Meta-Theorem (Order-B Topological Signature Isomorphism Invariance):
+/-- Meta-Theorem (Canonical Topological Entry Order Signature Isomorphism Invariance):
     `topoSig` is 100% invariant under vertex relabeling `π` and edge-list permutations! -/
 theorem topoSig_iso_eq {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g1 g2 : FlowGraph nM nC nV) (π : Fin nV → Fin nV)
@@ -529,7 +560,7 @@ theorem sortBySig_map_eq {α β : Type} (sigB : β → List Rat) (f : α → β)
       · rfl
       · simp [ihy]
 
-/-- Meta-Theorem (Order-B Canonical `IN` Equivariance):
+/-- Meta-Theorem (Canonical Topological Entry Order `IN` Equivariance):
     For ANY isomorphic graph pair `FlowGraphIso g1 g2 π` whose entries have distinct topological signatures,
     `canonicalAutoInNodes clex g2` opens `IN` channels in the **EXACT SAME topological order**
     `(canonicalAutoInNodes clex g1).map π`, completely independent of `AddNode` / `AddInstance` / `AddChannel` order! -/
@@ -593,7 +624,7 @@ def bwDivPos (r : Rat) (b : Bandwidth Rat) : Bandwidth Rat :=
   | .infinite => .infinite
   | .finite x => .finite (x / r)
 
-/-! ## 3. Static Validator (Rules + Sound `O(n³)` Perron–Frobenius Rule 4 Covering `.lif` & `.worldOut` `FLOW` Cycles!) -/
+/-! ## 3. Static Validator (Rules + Sound `O(n³)` Perron–Frobenius Contractive Zero-Latency Cycle Rule Covering `.lif` & `.worldOut` `FLOW` Cycles!) -/
 
 def rule4ZeroEdges {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g : FlowGraph nM nC nV) : List (Fin nV × Fin nV × Rat) :=
@@ -671,8 +702,9 @@ def validChannelWeight (weight : Rat) : Bool :=
   decide (0 ≤ weight) && decide (weight ≤ 1)
 
 /-- Static pattern validator for reusable `FlowGraph` / `Pattern` modules:
-    validates all node/concept/param/weight/edge/conversion invariants and Perron–Frobenius Rule 4,
-    WITHOUT requiring an auto-`IN` entry (`hasEntry` is checked only when building a runnable `FlowGraph`). -/
+    validates all node/concept/param/weight/edge/conversion invariants and the Perron–Frobenius
+    contractive zero-latency cycle rule, WITHOUT requiring an auto-`IN` entry (`hasEntry` is
+    checked only when building a runnable `FlowGraph`). -/
 def validatePattern {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) : Bool :=
   let nonEmpty := decide (0 < nV)
   let nodesOk := (List.finRange nV).all (fun v =>
@@ -682,9 +714,7 @@ def validatePattern {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGra
       match nd.conceptId with
       | some c =>
         let cdef := clex.lexicon.concepts c
-        let mOk := match cdef.measure with
-          | some cm => decide (nd.measure = cm)
-          | none => true
+        let mOk := cdef.acceptsMeasure nd.measure
         let pOk := decide (nd.params.length = cdef.params.length)
         mOk && pOk
       | none =>
@@ -714,20 +744,22 @@ theorem validateGraph_eq_validatePattern_and_hasEntry {nM nC nV : Nat}
 
 /-! ## 4. Algebraically Pure Core IR (`CoreGraph`) & Deterministic Lowering (`lowerGraph`) -/
 
-/-- Compilation lowers every validated surface `FlowGraph` deterministically into an algebraically
-pure 3-variant Core IR (`CoreGraph`), eliminating surface sugar before execution:
+/-- Compilation lowers every validated surface graph into a three-variant Core IR before
+execution:
 
-1. **`.router (measure)`**: stateless zero-threshold internal router (`Θ = 0`, no concept);
-2. **`.lif (measure, threshold, leak)`**: stateful Leaky Integrate-and-Fire accumulator (`Θ > 0, γ ≥ 0`);
-3. **`.worldOut (measure, conceptId, params, topoB)`**: zero-threshold external world action node
-   carrying clamped parameters and derived topological bandwidth.
+1. Router: a stateless zero-threshold internal routing node ($\Theta = 0$, no concept).
+2. LIF Accumulator: a stateful Leaky Integrate-and-Fire node ($\Theta > 0$, $\gamma \ge 0$).
+3. World Action (`OUT`): a zero-threshold external action node carrying clamped concept
+   parameters and derived topological bandwidth.
 
-Any surface node combining both accumulation ($\Theta > 0$) and a world concept (`conceptId = some c`)
-is lowered into two connected Core IR nodes: `.lif →(weight = 1, B = +∞) .worldOut`.
+Any surface node combining accumulation ($\Theta > 0$) with a world concept lowers into two
+connected Core IR nodes: a LIF accumulator feeding a World Action node over a unit-weight
+infinite-bandwidth edge.
 
-Parallel `B = +∞` edges with the same source, destination and exit sum their weights at the
-first edge's position and ID. Finite-bandwidth pipes retain separate IDs and buffers. -/
-@[ogmr_def runtimeCoreIR 20 core_ir_lowering "Three-Variant Core IR and Deterministic Lowering"]
+Parallel infinite-bandwidth edges sharing source, destination, and exit combine into a single
+edge summing their weights at the first edge's position. Finite-bandwidth pipes remain distinct
+with separate buffers. -/
+@[ogmr_def runtimeCoreIR 20 core_ir_lowering "Three-Variant Core IR and Lowering"]
 inductive CoreNode (nM nC : Nat) where
   | router   (measure : Fin nM)
   | lif      (measure : Fin nM) (threshold : Rat) (leak : Rat)
@@ -1261,11 +1293,11 @@ theorem lowerGraph_congr {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
   unfold lowerGraph isWorldActionNode
   rw [hi, he, hn]
 
-/-- Replacing one infinite-bandwidth edge by any nonempty adjacent list of parallel edges
-with the same total weight preserves the internal edges and next ID exactly. If the surface
-automatic `IN` order is unchanged, the entire Core IR is identical. Every adapter then observes
-the same execution and callback trace, including the weighted lists passed to `mergeLoci`. -/
-@[ogmr_prop core_ir_lowering 40 "Exact Lowering Under Parallel Infinite-Bandwidth Subdivision"]
+/-- Subdividing an infinite-bandwidth edge into adjacent parallel edges with the same total weight
+produces the same lowered internal edges and edge identifiers. When the surface automatic `IN`
+order is unchanged, the lowered Core IR is identical, so every Adapter observes the same execution
+and callback trace (including weighted inputs to `mergeLoci`). -/
+@[ogmr_prop core_ir_lowering 40 "Lowering Under Parallel Infinite-Bandwidth Subdivision"]
 theorem lowerGraph_parallel_inf_merge {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g : FlowGraph nM nC nV) (pre post : List (EdgeDef nV)) (u v : Fin nV)
     (ex : Option ExitKind) (w : Rat) (ws : List Rat) :
@@ -1285,19 +1317,19 @@ theorem lowerGraph_parallel_inf_merge {nM nC nV : Nat} (clex : CompiledLexicon n
     simp only [List.map_cons, List.cons_append, List.sum_cons, ← Rat.add_assoc]
     rw [lowerIntEdges_parallel_inf g pre _ u v ex w a, ih]
 
-/-- Core derives a read-only, transitive, unit-consistent topological bottleneck bandwidth
-`topologyBandwidth` across stateless routers and presents it as a hint to `openChannel`
-(the Adapter retains full authority to return any effective bandwidth
-$B_{\text{eff}} \in [0, +\infty]$):
+/-- Compilation derives a read-only, unit-consistent topological bandwidth hint across stateless
+routers and presents it to `inChannelOpen` and `outChannelOpen`. The Adapter sets effective boundary bandwidth
+$B_{\text{eff}} \in [0, +\infty]$ at open (defaulting to $+\infty$; explicit $0$ creates a sealed
+hold) and reports supply or consumption during `inChannelStep`, `outChannelPulse`, and `outChannelStream`.
 
-- **Entry `IN` node**: $\in [0, +\infty]$, the exact greatest fixed-point downstream drain cap
-  $\min$ over active outgoing edges of $B_e / w_e$ (recursively traversing stateless routers and
-  scaling across measure conversions via the canonical APSP rate $R^*$).
-- **Action `OUT` node**: $\in [0, +\infty]$, $\min(\text{transitive supply cap}, \text{transitive FLOW drain cap})$,
-  where each active edge from $u$ is limited by its share of upstream supply $S(u)$ before conversion.
-  The incoming cap is $\sum_{e=(u,v),\,w_e>0} \min(B_e,w_e S(u)) \cdot R^*(m_u \to m_v)$ (with $+\infty$ when unthrottled, and exact $0$ on a dead
-  unfed pure-router cycle whose steady-state supply fixed point is $0$). -/
-@[ogmr_def runtimeCoreIR 30 core_topo_bw "Transitive Unit-Consistent Topological Bandwidth"]
+- Entry `IN` node: the greatest fixed-point downstream drain capacity in $[0, +\infty]$. At each
+  node it takes the minimum of $B_e / w_e$ over active outgoing edges, traversing stateless
+  routers recursively and scaling across measure conversions by the optimal conversion rate $R^*$.
+- Action `OUT` node: the minimum of its transitive upstream supply cap and its transitive `FLOW`
+  drain cap in $[0, +\infty]$. Each incoming active edge from $u$ contributes at most
+  $\min(B_e, w_e S(u)) \cdot R^*(m_u \to m_v)$, yielding $+\infty$ when unthrottled and $0$ on an
+  unfed pure-router cycle. -/
+@[ogmr_def runtimeCoreIR 30 core_topo_bw "Transitive Topological Bandwidth"]
 def topoInBandwidth {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) (v : Fin nV) :
     Bandwidth Rat :=
   let cg := lowerGraph clex g
@@ -1605,8 +1637,7 @@ private theorem clex_route_valuation_bound {nM nC : Nat} (clex : CompiledLexicon
       (∀ m : Fin nM, (0 : Rat) < val m) ∧
       (∀ (u v : Fin nM) (rt : ConvRoute nM), clex.routes u v = some rt → rt.rateProd * val v ≤ val u) := by
   have hs := validateLexicon_sound clex.lexicon clex.valid
-  have hE := hs.2.2.2.2.2.1
-  have hVal := hs.2.2.2.2.2.2
+  rcases hs with ⟨_, _, _, _, _, _, _, _, hE, hVal⟩
   refine ⟨bf clex.lexicon.converts nM, fun m => ?_, fun u v rt hrt => ?_⟩
   · have hp := hVal.1 m
     exact rat_lt_of_le_ne hp.1 hp.2
@@ -2686,7 +2717,7 @@ theorem lowerGraph_preserves_valid {nM nC nV : Nat}
           exact coreWorldOutTopoB_valid clex _ _ _ _ _ hAllEdgesBw idx
         · simp only [hth, ↓reduceIte]
       | none => trivial
-  · -- At least 1 auto-IN entry exists (preserved under Order-B canonical sort!)
+  · -- At least 1 auto-IN entry exists (preserved under canonical topological entry order sort!)
     unfold lowerGraph
     dsimp only
     rw [List.isEmpty_map, canonicalAutoInNodes, sortBySig_isEmpty]
@@ -2712,7 +2743,7 @@ def CoreGraphWellTyped {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : Co
   (cg.edges.map CoreEdge.edgeId).Nodup ∧
   (∀ v : Fin nCV, match cg.nodes v with
     | .worldOut m c params _ =>
-      (match (clex.lexicon.concepts c).measure with | some cm => m = cm | none => True) ∧
+      (clex.lexicon.concepts c).acceptsMeasure m = true ∧
       params.length = (clex.lexicon.concepts c).params.length ∧
       ∀ pr ∈ params.zip (clex.lexicon.concepts c).params, pr.2.contains pr.1
     | _ => True) ∧
@@ -2753,16 +2784,14 @@ theorem clampParams_spec (ranges : List ParamRange) (vals : List Rat)
         exact ParamRange.clamp_contains r v hr
       | inr htail => exact hih.2 pr htail
 
-/-- Static graph validation guarantees that every lowered `CoreGraph` is well-typed and structurally
-valid before any Run can be created:
-
-1. Every internal edge has strictly positive bandwidth $B \in (0, +\infty]$, non-negative weight,
-   and an APSP-reachable measure conversion route between its endpoint measures;
-2. Every node's outgoing weight sum is sub-Markovian ($\le 1$, per exit kind on world-out nodes);
-3. Every world-out node agrees with its concept's bound measure (if any) and carries exact-arity
-   parameters clamped inside the Lexicon's `[lo, hi]` parameter ranges;
-4. Every runnable graph has at least one automatic `IN` entry and strictly unique internal `edgeId`s. -/
-@[ogmr_prop core_ir_lowering 10 "Well-Typed Lowering, Unique Edge IDs, and Sub-Markovian Weights"]
+/-- Every statically validated graph lowers to a well-typed Core IR before any Execution begins.
+Every internal edge has strictly positive bandwidth $B \in (0, +\infty]$, non-negative weight, a
+unique edge identifier, and a valid conversion route between its endpoint measures. Outgoing
+weights sum to at most $1$ per node (and per exit kind on world-action nodes). Every world-action
+node uses an allowed measure for its concept and carries parameters matching its concept's arity,
+clamped to the Lexicon's valid ranges. Every runnable graph also has at least one automatic `IN`
+entry. -/
+@[ogmr_prop core_ir_lowering 10 "Well-Typed Lowering and Sub-Markovian Weights"]
 theorem lowerGraph_wellTyped {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validateGraph clex g = true) :
@@ -2775,7 +2804,7 @@ theorem lowerGraph_wellTyped {nM nC nV : Nat}
   have hparams : ∀ (c : Fin nC) (r : ParamRange), r ∈ (clex.lexicon.concepts c).params → r.valid = true := by
     intro c r hr
     have hc := List.all_eq_true.mp hvl.2 c (List.mem_finRange c)
-    exact List.all_eq_true.mp hc r hr
+    exact (ConceptDef.valid_sound _ hc).2.2.1 r hr
   unfold validateGraph validatePattern at hv
   simp only [Bool.and_eq_true] at hv
   rcases hv with ⟨_, ⟨⟨⟨_, hNodes⟩, hEdges⟩, _⟩⟩
@@ -2881,12 +2910,7 @@ theorem lowerGraph_wellTyped {nM nC nV : Nat}
           simp only [hc, Bool.and_eq_true, decide_eq_true_eq] at hcp
           have hspec := clampParams_spec ((clex.lexicon.concepts c).params) (g.nodes ⟨idx.val, hlo⟩).params
             (fun r hr => hparams c r hr) hcp.2
-          refine ⟨?_, hspec.1, hspec.2⟩
-          cases hcm : (clex.lexicon.concepts c).measure with
-          | none => trivial
-          | some cm =>
-            simp only [hcm, decide_eq_true_eq] at hcp
-            exact hcp.1
+          exact ⟨hcp.1, hspec.1, hspec.2⟩
     · simp only [hlo, ↓reduceDIte]
       have hsub : idx.val - nV < nV := by omega
       have hnd := List.all_eq_true.mp hNodes ⟨idx.val - nV, hsub⟩ (List.mem_finRange ⟨idx.val - nV, hsub⟩)
@@ -2900,12 +2924,7 @@ theorem lowerGraph_wellTyped {nM nC nV : Nat}
           simp only [hc, Bool.and_eq_true, decide_eq_true_eq] at hcp
           have hspec := clampParams_spec ((clex.lexicon.concepts c).params) (g.nodes ⟨idx.val - nV, hsub⟩).params
             (fun r hr => hparams c r hr) hcp.2
-          refine ⟨?_, hspec.1, hspec.2⟩
-          cases hcm : (clex.lexicon.concepts c).measure with
-          | none => trivial
-          | some cm =>
-            simp only [hcm, decide_eq_true_eq] at hcp
-            exact hcp.1
+          exact ⟨hcp.1, hspec.1, hspec.2⟩
         · simp [hth]
   · -- CoreEdge APSP route existence & strict ExitKind typing
     have hIntTyped : ∀ ce ∈ (lowerIntEdges g).1,
@@ -3097,7 +3116,7 @@ theorem lowerGraph_wellTyped {nM nC nV : Nat}
           rw [decide_eq_false_iff_not]
           exact fun heq => hsp ⟨u, hsu, heq⟩
 
-/-! ## 7. Formal Soundness of Perron–Frobenius Rule 4 (`validateRule4ZeroLatencyCycles_sound`) -/
+/-! ## 7. Formal Soundness of Perron–Frobenius Contractive Zero-Latency Cycle Rule (`validateRule4ZeroLatencyCycles_sound`) -/
 
 def isZeroLatencyEdge {nM nC nV : Nat} (g : FlowGraph nM nC nV) (e : EdgeDef nV) : Bool :=
   match e.bandwidth with
@@ -3519,7 +3538,7 @@ private def zeroWalkStepPairs {nM nC nV : Nat} {clex : CompiledLexicon nM nC} {g
   | .nil _ => []
   | .cons (u := x) (m := y) _ _ _ _ _ _ _ rest => (x, y) :: zeroWalkStepPairs rest
 
-/-- **Perron–Frobenius Rule 4 Soundness Theorem**:
+/-- **Perron–Frobenius Contractive Zero-Latency Cycle Rule Soundness Theorem**:
     Whenever `validatePattern clex g = true` (and hence whenever `validateGraph clex g = true`),
     **every non-empty zero-latency cycle `c` in `G₀` (`1 ≤ zeroWalkLen c`) is strictly contractive**:
     `zeroWalkGain c < 1`! -/
@@ -4030,7 +4049,7 @@ theorem coreTopoRank_strict_lt_of_interScc_edge {nM nC nCV : Nat}
     · simp [coreReach_refl]
     · simp [huv, hinter]
 
-/-! ### General Rule-4 DAG Acyclicity & Strict Walk-Length Bound (`zeroWalkLen < nV`) -/
+/-! ### General Contractive Zero-Latency Cycle Rule DAG Acyclicity & Strict Walk-Length Bound (`zeroWalkLen < nV`) -/
 
 private def dirWalkVerts {nV : Nat} {es : List (Fin nV × Fin nV × Rat)} :
     {u v : Fin nV} → DirWalk es u v → List (Fin nV)
@@ -4086,7 +4105,7 @@ private theorem nodup_fin_length_le {nV : Nat} (xs : List (Fin nV)) (hnd : xs.No
   simpa only [List.length_finRange] using
     nodup_length_le_of_subset xs (List.finRange nV) hnd (fun x _ => List.mem_finRange x)
 
-/-- **General Rule-4 DAG Theorem**: on **ANY** `FlowGraph` whose zero-latency edges form a DAG
+/-- **General Contractive Zero-Latency Cycle Rule DAG Theorem**: on **ANY** `FlowGraph` whose zero-latency edges form a DAG
     (`∀ u, rule4Reach (rule4ZeroEdges clex g) u u = false`):
     1. `validateRule4ZeroLatencyCycles clex g = true` unconditionally;
     2. Every directed walk on `rule4ZeroEdges clex g` has length `< nV` (strictly bounded, zero loops!). -/
@@ -4110,18 +4129,13 @@ theorem validateRule4_and_walk_bound_of_dag {nM nC nV : Nat}
         (rule4Reach_iff_walk (rule4ZeroEdges clex g) x x).mpr hx
       rw [hdag x] at hreach; cases hreach
 
-/-- Consider the zero-latency subgraph $G_0$ consisting of all positive-weight edges with
-$B = +\infty$ leaving internal nodes (or `FLOW` exits of world-action nodes). Static validation
-enforces via strongly connected component reachability and slack checks that:
-
-1. **Strict per-walk contraction**: whenever `validateGraph clex g = true`, **every** non-empty
-   closed walk $c$ in $G_0$ satisfies $\text{zeroWalkGain}(c) < 1$ (cumulative edge-weight $\times$
-   conversion-rate product strictly below $1$), rejecting lossless infinite-bandwidth loops at
-   compile time;
-2. **Acyclic completeness & walk-length bound**: whenever $G_0$ is a DAG
-   ($\forall u,\, \text{reach}_{G_0}(u, u) = \text{false}$), Rule 4 unconditionally accepts the
-   graph and every directed walk in $G_0$ has strictly bounded length $< |V|$. -/
-@[ogmr_prop core_surface_graph 30 "Contractive Zero-Latency Subgraph Guarantee"]
+/-- Consider the zero-latency subgraph $G_0$ formed by positive-weight infinite-bandwidth edges
+leaving internal nodes or `FLOW` exits of world-action nodes. Static validation checks that every
+non-empty closed walk in $G_0$ has cumulative weight-times-conversion gain strictly below $1$,
+rejecting non-contractive (gain $\ge 1$) infinite-bandwidth loops at compile time. Whenever $G_0$
+is acyclic, this check accepts the graph and every directed walk in $G_0$ has length strictly
+below $|V|$. -/
+@[ogmr_prop core_surface_graph 30 "Contractive Zero-Latency Subgraph"]
 theorem validateGraph_zeroLatencyCycles_contractive {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) :
     (validateGraph clex g = true →
@@ -4382,8 +4396,10 @@ theorem lowerGraph_lifWorldOut_inCap_infinite {nM nC nV : Nat}
 
 /-! ## 10. Example-Independent Static Validation & Lowering Soundness Laws -/
 
-/-- Any `FlowGraph` containing an internal edge with non-positive finite bandwidth ($b \le 0$)
-is universally rejected by both `validatePattern` and `validateGraph`, preventing internal zombie deadlocks. -/
+/-- Both pattern validation and full graph validation reject any flow graph containing an internal
+edge with non-positive finite bandwidth ($b \le 0$), preventing stalled zero-capacity internal pipes.
+Surface authoring lowers internal bandwidth `0` to $+\infty$ before Tier 1 Core graph validation,
+so every finite bandwidth remaining in the normalized Core graph must be strictly positive. -/
 @[ogmr_prop core_surface_graph 10 "Rejection of Non-Positive Internal Bandwidth"]
 theorem validatePattern_rejects_nonpos_bandwidth {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
@@ -4408,10 +4424,10 @@ theorem validatePattern_rejects_nonpos_bandwidth {nM nC nV : Nat}
     unfold validatePattern; simp [hall]
   exact ⟨hp, by unfold validateGraph; simp [hp]⟩
 
-/-- Whenever `validatePattern clex g = true`, every node satisfies $\Theta \ge 0$, $\gamma \ge 0$,
-empty `params` on concept-less nodes, exact parameter arity matching the Lexicon on concept-bearing nodes,
-and exact measure agreement whenever the concept binds a specific measure. -/
-@[ogmr_prop core_surface_graph 20 "Strict Parameter Arity and Bound-Concept Measure Agreement"]
+/-- Every validated graph satisfies $\Theta \ge 0$ and $\gamma \ge 0$ at every node. Nodes without a
+concept carry an empty parameter list. World-action nodes match their Lexicon concept's parameter
+count and use a measure accepted by that concept's whitelist. -/
+@[ogmr_prop core_surface_graph 20 "Parameter Arity and Measure Whitelists"]
 theorem validatePattern_node_contracts_sound {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validatePattern clex g = true) (v : Fin nV) :
@@ -4420,7 +4436,7 @@ theorem validatePattern_node_contracts_sound {nM nC nV : Nat}
     ((g.nodes v).conceptId = none → (g.nodes v).params = []) ∧
     (∀ c, (g.nodes v).conceptId = some c →
       (g.nodes v).params.length = (clex.lexicon.concepts c).params.length ∧
-      (∀ cm, (clex.lexicon.concepts c).measure = some cm → (g.nodes v).measure = cm)) := by
+      (clex.lexicon.concepts c).acceptsMeasure (g.nodes v).measure = true) := by
   unfold validatePattern at hv
   simp only [Bool.and_eq_true] at hv
   have hnd := List.all_eq_true.mp hv.1.1.2 v (List.mem_finRange v)
@@ -4434,14 +4450,10 @@ theorem validatePattern_node_contracts_sound {nM nC nV : Nat}
     have hc := hnd.1.2
     rw [hsome] at hc
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-    refine ⟨hc.2, ?_⟩
-    intro cm hcm
-    have hm := hc.1
-    rw [hcm] at hm
-    exact decide_eq_true_eq.mp hm
+    exact ⟨hc.2, hc.1⟩
 
-/-- Any concept-less node with $\Theta = 0$ (whether $\gamma = 0$ or $\gamma > 0$) lowers
-deterministically to `.router (g.nodes v).measure`. -/
+/-- Any node without a concept and with zero threshold ($\Theta = 0$) lowers to a stateless router
+of the same measure, regardless of its leak rate $\gamma$. -/
 @[ogmr_prop core_ir_lowering 20 "Zero-Threshold Lowering to Stateless Router"]
 theorem lowerGraph_zero_threshold_is_router {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) (v : Fin nV)
@@ -4453,11 +4465,11 @@ theorem lowerGraph_zero_threshold_is_router {nM nC nV : Nat}
   have hnotpos : ¬ ((g.nodes v).threshold > 0) := by rw [hth]; exact Rat.lt_irrefl
   simp [hlt, hnone, hnotpos]
 
-/-- Every validated `FlowGraph` lowers to a `CoreGraph` whose auto-`IN` entries carry strictly
-positive `topologyBandwidth` ($> 0$ or $+\infty$), whose `.worldOut` nodes carry non-negative
-`topologyBandwidth` ($\ge 0$ or $+\infty$), and whose `.worldOut` parameters have exact arity
-and lie inside each concept's validated `ParamRange`. -/
-@[ogmr_prop core_topo_bw 10 "Positivity/Non-Negativity of Derived Topological Bandwidth and Clamped Parameters"]
+/-- Every validated graph lowers so that automatic `IN` entries carry strictly positive topological
+bandwidth ($> 0$ or $+\infty$), while world-action nodes carry non-negative topological bandwidth
+($\ge 0$ or $+\infty$). World-action parameters match their concept's arity and lie within each
+parameter's validated Lexicon range. -/
+@[ogmr_prop core_topo_bw 10 "Topological Bandwidth Bounds and Clamped Parameters"]
 theorem lowerGraph_topoBandwidth_and_clamped_params {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)
     (hv : validateGraph clex g = true) :

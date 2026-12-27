@@ -50,16 +50,19 @@ def RateBounded (Φ : CumulativeFlux α) : Bandwidth α → Prop
       ∀ {s t : α}, 𝟘 ≼ s → s ≼ t → (Φ.val t ⊟ Φ.val s) ≼ b ⊠ (t ⊟ s)
   | .infinite => True
 
-/-- Given initial buffer $Q_0 \ge 0$, arbitrary cumulative inflow $A_{\text{in}}$ (continuous,
-piecewise, or impulsive), and transport capacity $B \in [0, +\infty]$, the pair $(Q, \Phi)$
-is a **Continuous Skorokhod Solution** if and only if:
+/-- Given an initial buffer $Q_0 \ge 0$, a non-negative non-decreasing cumulative inflow
+$A_{\text{in}}$ (continuous, piecewise, or impulsive), and a transport capacity
+$B \in [0, +\infty]$, the pair $(Q, \Phi)$ is a Continuous Skorokhod Solution if and only if
+it satisfies four axioms:
 
-1. **Exact Continuous Conservation**: $\forall t \ge 0,\; Q(t) + \Phi(t) = Q_0 + A_{\text{in}}(t)$;
-2. **Buffer Non-Negativity**: $\forall t \ge 0,\; Q(t) \ge 0$;
-3. **Capacity Feasibility**: $\Phi$ satisfies `RateBounded Φ B`;
-4. **Work-Conserving Maximality (Complementarity)**: for every feasible cumulative outflow $\Psi$
-   with `RateBounded Ψ B` and $\forall t \ge 0,\; \Psi(t) \le Q_0 + A_{\text{in}}(t)$, we have
-   $\forall t \ge 0,\; \Psi(t) \le \Phi(t)$. -/
+1. Exact conservation: $Q(t) + \Phi(t) = Q_0 + A_{\text{in}}(t)$ for all $t \ge 0$.
+2. Non-negativity: $Q(t) \ge 0$ for all $t \ge 0$.
+3. Capacity feasibility (`RateBounded Φ B`): for finite capacity $B = b$, $\Phi(0) = 0$ and
+   $\Phi(t) - \Phi(s) \le b(t - s)$ for all $0 \le s \le t$; for $B = +\infty$, instantaneous
+   transport is permitted.
+4. Maximality: for every capacity-feasible cumulative outflow $\Psi$ with
+   $\Psi(t) \le Q_0 + A_{\text{in}}(t)$ for all $t \ge 0$, we have $\Psi(t) \le \Phi(t)$
+   for all $t \ge 0$. -/
 @[ogmr_def theoryConduit 10 conduit_skorokhod "Continuous-Time Skorokhod Reflection Conduit"]
 structure IsSkorokhodSolution (Q0 : α) (Ain : CumulativeFlux α) (B : Bandwidth α)
     (Q : α → α) (Φ : CumulativeFlux α) : Prop where
@@ -129,14 +132,11 @@ theorem continuous_skorokhod_monotone_in_B {Q0 : α} {Ain : CumulativeFlux α} {
     exact sub_le_sub_left (Q0 ⊞ Ain.val t) hphi
   exact ⟨hphi, hq⟩
 
-/-- For any initial buffer $Q_0 \ge 0$, any cumulative inflow trajectory $A_{\text{in}}$ (continuous or
-impulsive), and any capacity $B \in [0, +\infty]$:
-
-1. **Strict Uniqueness**: any two Continuous Skorokhod Solutions $(Q_1, \Phi_1)$ and $(Q_2, \Phi_2)$
-   for the same $(Q_0, A_{\text{in}}, B)$ agree identically at every $t \ge 0$;
-2. **Capacity Monotonicity**: for all $B_1 \le B_2$ in $[0, +\infty]$ (both finite-to-finite and
-   finite-to-infinite), increasing capacity never decreases cumulative outflow ($\Phi_1(t) \le \Phi_2(t)$)
-   and never increases stored buffer ($Q_2(t) \le Q_1(t)$). -/
+/-- Over any linearly ordered field, suppose Continuous Skorokhod Solutions exist for an initial
+buffer $Q_0 \ge 0$ and cumulative inflow $A_{\text{in}}$. Any two solutions $(Q_1, \Phi_1)$ and
+$(Q_2, \Phi_2)$ for the same capacity $B \in [0, +\infty]$ agree at every $t \ge 0$:
+$\Phi_1(t) = \Phi_2(t)$ and $Q_1(t) = Q_2(t)$. Moreover, if $B_1 \le B_2$ in $[0, +\infty]$, then
+$\Phi_1(t) \le \Phi_2(t)$ and $Q_2(t) \le Q_1(t)$ for all $t \ge 0$. -/
 @[ogmr_prop conduit_skorokhod 10 "Uniqueness and Capacity Monotonicity"]
 theorem continuous_skorokhod_unique_and_monotone (Q0 : α) (Ain : CumulativeFlux α) :
     (∀ (B : Bandwidth α) (Q1 Q2 : α → α) (Φ1 Φ2 : CumulativeFlux α),
@@ -174,12 +174,13 @@ def constSkorokhodOut (Q0 I b : α) (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 
   nonneg := fun ht => le_fmin (by have := add_le_add hQ0 (F.mul_nonneg hI ht); rwa [F.zero_add] at this) (F.mul_nonneg hb ht)
   mono   := fun _ hst => fmin_le_fmin (F.add_le_add_left Q0 (mul_le_mul_of_nonneg_left hst hI)) (mul_le_mul_of_nonneg_left hst hb)
 
-/-- For arbitrary initial buffer $Q_0 \ge 0$, constant inflow rate $I \ge 0$, and finite capacity $b \ge 0$
-(covering both saturated $I \ge b$ and draining $I < b$ regimes), the continuous-time trajectory
+/-- For any initial buffer $Q_0 \ge 0$, constant inflow rate $I \ge 0$, and finite capacity
+$b \ge 0$, the closed-form trajectory
 
 $$\Phi^*(t) = \min(Q_0 + I t,\; b t), \qquad Q^*(t) = (Q_0 + I t) - \Phi^*(t)$$
 
-is the **unique Continuous Skorokhod Solution** on all $t \ge 0$. -/
+is the unique Continuous Skorokhod Solution on all $t \ge 0$, covering both saturated ($I \ge b$)
+and draining ($I < b$) regimes. -/
 @[ogmr_prop conduit_skorokhod 20 "Closed-Form Constant-Inflow Trajectory"]
 theorem continuous_skorokhod_const_inflow_closed_form (Q0 I b : α)
     (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 𝟘 ≼ b) :
@@ -248,16 +249,16 @@ $$L_{\text{LIF}}(t) = (A_0 + I t) - A_{\text{LIF}}(t)$$ -/
 def contLifLeak [E : ExpSemigroup α] (gamma I A0 t : α) : α :=
   (A0 ⊞ (I ⊠ t)) ⊟ contLifState gamma I A0 t
 
-/-- For every continuous time $t, t_1, t_2 \ge 0$, leak rate $\gamma > 0$, initial charge $A_0 \ge 0$,
-and constant inflow rate $I \ge 0$:
+/-- For every leak rate $\gamma > 0$, initial charge $A_0$, constant inflow rate $I$, and times
+$t, t_1, t_2 \ge 0$:
 
-1. **Exact Continuous Conservation**: $A_{\text{LIF}}(t) + L_{\text{LIF}}(t) = A_0 + I t$;
-2. **Exact Continuous Semigroup**: evolving on $[0, t_1]$ then $[t_1, t_1 + t_2]$ produces the
-   identical state $A_{\text{LIF}}(t_1 + t_2)$ and cumulative leak $L_{\text{LIF}}(t_1 + t_2)$;
-3. **Steady-State Anti-Spam Ceiling**: if $A_0 \le I / \gamma$, then $A_{\text{LIF}}(t) \le I / \gamma$
-   for **every** continuous time $t \ge 0$ (so any single source with $I / \gamma < \Theta$ can never
-   cross threshold $\Theta$). -/
-@[ogmr_prop lif_semigroup 10 "Continuous LIF Conservation, Semigroup Composition, and Steady-State Ceiling"]
+1. Exact conservation holds: $A_{\text{LIF}}(t) + L_{\text{LIF}}(t) = A_0 + I t$.
+2. Evolving over $[0, t_1]$ and then $[t_1, t_1 + t_2]$ yields the same state
+   $A_{\text{LIF}}(t_1 + t_2)$ and cumulative leak $L_{\text{LIF}}(t_1 + t_2)$ as a single
+   interval $[0, t_1 + t_2]$.
+3. If $A_0 \le I / \gamma$, then $A_{\text{LIF}}(t) \le I / \gamma$ for all $t \ge 0$. In
+   particular, when $I / \gamma < \Theta$, the charge stays strictly below threshold $\Theta$. -/
+@[ogmr_prop lif_semigroup 10 "LIF Conservation, Semigroup Law, and Ceiling"]
 theorem continuous_lif_properties [E : ExpSemigroup α]
     (gamma I A0 t1 t2 : α) (hgamma : 𝟘 ≺ gamma) (ht1 : 𝟘 ≼ t1) (ht2 : 𝟘 ≼ t2) :
     (contLifState gamma I A0 t1 ⊞ contLifLeak gamma I A0 t1 = A0 ⊞ (I ⊠ t1)) ∧
@@ -410,18 +411,18 @@ theorem contLifState_strictMono_of_lt_steady [E : ExpSemigroup α] (gamma I A0 t
   rw [hinv, hinv] at h1
   exact hmul.2 h1.symm
 
-/-- Whenever continuous LIF accumulation crosses threshold $\Theta$ at first-passage time
-$\tau_0 \ge 0$ (with $\gamma > 0$, $I \ge 0$, $A_0 \ge 0$):
+/-- Suppose continuous LIF accumulation reaches threshold $\Theta$ at time $\tau_0 \ge 0$, with
+$\gamma > 0$, $I \ge 0$, and $A_0 \ge 0$:
 
-1. **Exact Threshold-Split Conservation**: splitting the continuous evolution at $\tau_0$ and emitting
-   quantum $\Theta$ conserves total measure identically across $[0, \tau_0]$ and $[\tau_0, \tau_0 + \delta]$:
+1. Splitting the evolution at $\tau_0$ and emitting quantum $\Theta$ conserves total measure
+   across $[0, \tau_0]$ and $[\tau_0, \tau_0 + \delta]$:
    $$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$
-2. **Leakage Non-Negativity & Analytical Lower Bound**: cumulative leak satisfies $L_{\text{LIF}}(\tau_0) \ge 0$,
-   so for any $I > 0$ the crossing time strictly obeys $\frac{\Theta - A_0}{I} \le \tau_0$;
-3. **Strict First-Passage Uniqueness**: whenever $A_0 < I / \gamma$, $A_{\text{LIF}}(t)$ is strictly
-   increasing in $t \ge 0$, so any two crossing times $\tau_1, \tau_2 \ge 0$ with
+2. Cumulative leak satisfies $L_{\text{LIF}}(\tau_0) \ge 0$, and when $I > 0$ the crossing time
+   obeys $\frac{\Theta - A_0}{I} \le \tau_0$.
+3. Whenever $A_0 < I / \gamma$, $A_{\text{LIF}}(t)$ is strictly increasing for $t \ge 0$, so any
+   two crossing times $\tau_1, \tau_2 \ge 0$ with
    $A_{\text{LIF}}(\tau_1) = \Theta = A_{\text{LIF}}(\tau_2)$ satisfy $\tau_1 = \tau_2$. -/
-@[ogmr_prop lif_semigroup 20 "First-Passage Uniqueness, Lower Bound, and Exact Threshold Split"]
+@[ogmr_prop lif_semigroup 20 "First-Passage Uniqueness and Threshold Split"]
 theorem continuous_lif_threshold_split [E : ExpSemigroup α]
     (gamma I A0 Theta tau0 delta : α)
     (hcross : contLifState gamma I A0 tau0 = Theta) :
@@ -504,15 +505,20 @@ structure ContinuousOpenBalance (nM : Nat) (α : Type) [LinearOrderedField α] w
   balanced  : ∀ (m : Fin nM) {t : α}, 𝟘 ≼ t →
     inflow m t ⊞ convIn m t = ((absorbed m t ⊞ held m t) ⊞ diss m t) ⊞ convOut m t
 
-/-- Combining per-measure continuous open-system conservation with any valid no-arbitrage Lexicon
-valuation $V : M \to \alpha_{>0}$ yields a universal global Lyapunov inequality at every continuous
-time $t \ge 0$:
+/-- Suppose an open system satisfies the per-measure continuous conservation balance for every
+measure $m \in M$ at time $t \ge 0$:
+
+$$\Phi_{\text{in}, m}(t) + \Phi_{\text{convIn}, m}(t) = \Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t) + \Phi_{\text{convOut}, m}(t)$$
+
+For any valid no-arbitrage Lexicon valuation $V : M \to \alpha_{>0}$ under which valued conversion
+inflow never exceeds valued conversion outflow, summing across all measures yields the global
+Lyapunov inequality:
 
 $$\sum_{m \in M} V(m)\,\Big(\Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t)\Big) \;\le\; \sum_{m \in M} V(m)\,\Phi_{\text{in}, m}(t)$$
 
-No network topology, conversion cycle, or world-boundary interaction can create net valued measure
-out of nothing at any continuous instant. -/
-@[ogmr_unit theoryBoundary 20 boundary_thermo "Continuous Open-System Global Thermodynamic Law"]
+No network topology, conversion cycle, or boundary interaction can create net valued measure at
+any continuous time $t \ge 0$. -/
+@[ogmr_unit theoryBoundary 20 boundary_thermo "Continuous Open-System Thermodynamic Law"]
 theorem continuous_global_lyapunov_bound {nM : Nat}
     (bal : ContinuousOpenBalance nM α) (V : Fin nM → α)
     (t : α) (ht : 𝟘 ≼ t)

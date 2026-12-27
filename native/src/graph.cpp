@@ -135,10 +135,10 @@ bool validateFlowGraph(const OgmrLexiconImpl& lex,
             if (!cOpt) return false;
             outConceptIdx[v] = *cOpt;
             const auto& cdef = lex.concepts[*cOpt];
-            if (cdef.boundMeasure != OGMR_MEASURE_ID_NONE && nd.measureId != cdef.boundMeasure) {
+            if (!cdef.acceptsMeasure(nd.measureId)) {
                 return false;
             }
-            if (nd.params.size() != cdef.paramRanges.size()) return false;
+            if (nd.params.size() != cdef.params.size()) return false;
             for (double p : nd.params) {
                 if (!std::isfinite(p)) return false;
             }
@@ -203,9 +203,9 @@ CoreVec<uint32_t> computeCanonicalAutoInNodes(const OgmrLexiconImpl& lex,
         enc.push_back(nodes[v].leak);
         if (nodeConceptIdx[v]) {
             const auto& cdef = lex.concepts[*nodeConceptIdx[v]];
-            for (size_t i = 0; i < cdef.paramRanges.size(); ++i) {
+            for (size_t i = 0; i < cdef.params.size(); ++i) {
                 const double rawP = (i < nodes[v].params.size()) ? nodes[v].params[i] : 0.0;
-                enc.push_back(clampToRange(cdef.paramRanges[i], rawP));
+                enc.push_back(clampToRange(cdef.params[i].range, rawP));
             }
         }
         localEnc.push_back(std::move(enc));
@@ -685,10 +685,10 @@ void populateWorldOutNode(CoreNode& cn, const SurfaceNode& nd, const ConceptDef&
     cn.kind      = CoreNodeKind::WorldOut;
     cn.conceptId = nd.conceptId;
     cn.topoB     = topoB;
-    cn.clampedParams.reserve(cdef.paramRanges.size());
-    for (size_t i = 0; i < cdef.paramRanges.size(); ++i) {
+    cn.clampedParams.reserve(cdef.params.size());
+    for (size_t i = 0; i < cdef.params.size(); ++i) {
         const double rawP = (i < nd.params.size()) ? nd.params[i] : 0.0;
-        cn.clampedParams.push_back(clampToRange(cdef.paramRanges[i], rawP));
+        cn.clampedParams.push_back(clampToRange(cdef.params[i].range, rawP));
     }
 }
 
@@ -798,18 +798,68 @@ OgmrStatus validateAndLowerFlowGraph(const IntrusivePtr<OgmrLexiconImpl>& lexPtr
         }
     }
 
-    // Precompute exact compile-time full-split flags (exact weight sum == 1) for zero-alloc O(1) runtime lookup.
+    // Precompute exact compile-time full-split flags (exact weight sum == 1), FLOW weights,
+    // and complement weights (1 - sum exactWeight) for zero-alloc O(1) runtime lookup.
     const CompileRat kOneExact = CompileRat::one(alloc);
     cg->outFullSplit.assign(nCV, 0u);
     cg->exitFullSplit.assign(nCV, std::array<uint8_t, 3>{0u, 0u, 0u});
+    cg->exitFlowWeight.assign(nCV, 0.0);
+    cg->outRemWeight.assign(nCV, ScaledPos::one());
+    cg->exitRemWeight.assign(nCV, std::array<ScaledPos, 3>{ScaledPos::one(), ScaledPos::one(), ScaledPos::one()});
+    size_t maxDeg = 0u;
+    for (uint32_t u = 0; u < nCV; ++u) {
+        if (cg->outEdgeIndices[u].size() > maxDeg) maxDeg = cg->outEdgeIndices[u].size();
+        for (size_t ex = 0; ex < 3u; ++ex) {
+            if (cg->exitEdgeIndices[u][ex].size() > maxDeg) maxDeg = cg->exitEdgeIndices[u][ex].size();
+        }
+    }
+    cg->maxOutDegree = static_cast<uint32_t>(maxDeg);
+    CoreVec<ScaledPos> sumScratch(alloc);
+    if (maxDeg > 64u) {
+        sumScratch.resize(maxDeg, ScaledPos::zero());
+    }
+    ScaledPos* scratchPtr = sumScratch.empty() ? nullptr : sumScratch.data();
+    const size_t scratchCap = sumScratch.size();
+
     for (uint32_t u = 0; u < nCV; ++u) {
         CompileRat sumOut = CompileRat::zero(alloc);
         for (uint32_t ei : cg->outEdgeIndices[u]) sumOut = sumOut + exactEdgeWeights[ei];
         cg->outFullSplit[u] = (CompileRat::cmpExact(sumOut, kOneExact) >= 0) ? 1u : 0u;
+        if (cg->outFullSplit[u] != 0u) {
+            cg->outRemWeight[u] = ScaledPos::zero();
+        } else {
+            const auto& outE = cg->outEdgeIndices[u];
+            cg->outRemWeight[u] = ScaledPos::subSumExactOrderedDown(
+                ScaledPos::one(), outE.size(),
+                [&](size_t i) noexcept { return cg->edges[outE[i]].exactWeight; },
+                scratchPtr, scratchCap);
+        }
         for (size_t ex = 0; ex < 3u; ++ex) {
+            const auto& exE = cg->exitEdgeIndices[u][ex];
             CompileRat sumEx = CompileRat::zero(alloc);
-            for (uint32_t ei : cg->exitEdgeIndices[u][ex]) sumEx = sumEx + exactEdgeWeights[ei];
+            for (uint32_t ei : exE) sumEx = sumEx + exactEdgeWeights[ei];
             cg->exitFullSplit[u][ex] = (CompileRat::cmpExact(sumEx, kOneExact) >= 0) ? 1u : 0u;
+            if (cg->exitFullSplit[u][ex] != 0u) {
+                cg->exitRemWeight[u][ex] = ScaledPos::zero();
+            } else {
+                cg->exitRemWeight[u][ex] = ScaledPos::subSumExactOrderedDown(
+                    ScaledPos::one(), exE.size(),
+                    [&](size_t i) noexcept { return cg->edges[exE[i]].exactWeight; },
+                    scratchPtr, scratchCap);
+            }
+        }
+        if (cg->exitFullSplit[u][0] != 0u) {
+            cg->exitFlowWeight[u] = 1.0;
+        } else if (!cg->exitEdgeIndices[u][0].empty()) {
+            const auto& flowE = cg->exitEdgeIndices[u][0];
+            const ScaledPos wFlowSum = ScaledPos::minVal(
+                ScaledPos::sumExactOrderedUp(flowE.size(),
+                    [&](size_t i) noexcept { return cg->edges[flowE[i]].exactWeight; },
+                    scratchPtr, scratchCap),
+                ScaledPos::one());
+            double wFlowD = clampFinite(wFlowSum.toDoubleUp(), 0.0, 1.0);
+            if (wFlowD >= 1.0) wFlowD = std::nextafter(1.0, 0.0);
+            cg->exitFlowWeight[u] = wFlowD;
         }
     }
 
@@ -886,19 +936,65 @@ OgmrStatus validateAndLowerFlowGraph(const IntrusivePtr<OgmrLexiconImpl>& lexPtr
 } // namespace
 
 /* ========================================================================= */
+/* OgmrPatternImpl & OgmrGraphImpl Read-Only Queries                         */
+/* ========================================================================= */
+
+OgmrStatus OgmrPatternImpl::getNodeAt(uint32_t index, OgmrNodeInfo& outInfo) const noexcept {
+    outInfo = OgmrNodeInfo{};
+    if (index >= nodes.size()) return OGMR_STATUS_INVALID_ARGUMENT;
+    const auto& nd = nodes[index];
+    outInfo.id         = index + 1u;
+    outInfo.measureId  = nd.measureId;
+    outInfo.conceptId  = nd.conceptId;
+    outInfo.paramCount = static_cast<uint32_t>(nd.params.size());
+    outInfo.threshold  = nd.threshold;
+    outInfo.leak       = nd.leak;
+    outInfo.params     = nd.params.empty() ? nullptr : nd.params.data();
+    return OGMR_STATUS_OK;
+}
+
+OgmrStatus OgmrPatternImpl::getNodeInfo(OgmrNodeId nodeId, OgmrNodeInfo& outInfo) const noexcept {
+    outInfo = OgmrNodeInfo{};
+    if (nodeId == OGMR_NODE_ID_NONE) return OGMR_STATUS_INVALID_ARGUMENT;
+    if (nodeId > nodes.size()) return OGMR_STATUS_NOT_FOUND;
+    return getNodeAt(nodeId - 1u, outInfo);
+}
+
+OgmrStatus OgmrPatternImpl::getChannelAt(uint32_t index, OgmrChannelInfo& outInfo) const noexcept {
+    outInfo = OgmrChannelInfo{};
+    if (index >= edges.size()) return OGMR_STATUS_INVALID_ARGUMENT;
+    const auto& e = edges[index];
+    outInfo.fromNodeId = e.fromNode + 1u;
+    outInfo.toNodeId   = e.toNode + 1u;
+    outInfo.exitKind   = e.exitKind;
+    outInfo.weight     = e.weight;
+    outInfo.bandwidth  = e.bandwidth;
+    return OGMR_STATUS_OK;
+}
+
+OgmrStatus OgmrGraphImpl::getEntryAt(uint32_t index, OgmrGraphEntryInfo& outInfo) const noexcept {
+    outInfo = OgmrGraphEntryInfo{};
+    if (index >= inEntries.size()) return OGMR_STATUS_INVALID_ARGUMENT;
+    const auto& e = inEntries[index];
+    outInfo.measureId         = e.measureId;
+    outInfo.topologyBandwidth = e.topoB;
+    return OGMR_STATUS_OK;
+}
+
+/* ========================================================================= */
 /* OgmrPatternBuilderImpl                                                    */
 /* ========================================================================= */
 
 OgmrStatus OgmrPatternBuilderImpl::addNode(const OgmrNodeDesc& desc, OgmrNodeId& outNodeId) {
     if (!isValidNodeBasic(desc.threshold, desc.leak)) return OGMR_STATUS_INVALID_ARGUMENT;
-    if (desc.paramCount > 0 && desc.params == nullptr) return OGMR_STATUS_INVALID_ARGUMENT;
-    for (uint32_t i = 0; i < desc.paramCount; ++i) {
+    if (desc.paramCount > 0u && desc.params == nullptr) return OGMR_STATUS_INVALID_ARGUMENT;
+    for (uint32_t i = 0u; i < desc.paramCount; ++i) {
         if (!std::isfinite(desc.params[i])) return OGMR_STATUS_INVALID_ARGUMENT;
     }
 
     OgmrMeasureId resolvedMeasure = OGMR_MEASURE_ID_NONE;
     if (desc.conceptId == OGMR_CONCEPT_ID_NONE) {
-        if (desc.paramCount != 0 || desc.measureId == OGMR_MEASURE_ID_NONE) {
+        if (desc.paramCount != 0u || desc.measureId == OGMR_MEASURE_ID_NONE) {
             return OGMR_STATUS_INVALID_ARGUMENT;
         }
         if (!lexicon->findMeasureIdx(desc.measureId)) return OGMR_STATUS_NOT_FOUND;
@@ -907,18 +1003,19 @@ OgmrStatus OgmrPatternBuilderImpl::addNode(const OgmrNodeDesc& desc, OgmrNodeId&
         auto cIdx = lexicon->findConceptIdx(desc.conceptId);
         if (!cIdx) return OGMR_STATUS_NOT_FOUND;
         const auto& cdef = lexicon->concepts[*cIdx];
-        if (desc.paramCount != static_cast<uint32_t>(cdef.paramRanges.size())) {
+        if (desc.paramCount != static_cast<uint32_t>(cdef.params.size())) {
             return OGMR_STATUS_INVALID_ARGUMENT;
         }
-        if (desc.measureId != OGMR_MEASURE_ID_NONE) {
-            if (cdef.boundMeasure != OGMR_MEASURE_ID_NONE && desc.measureId != cdef.boundMeasure) {
+        if (desc.measureId == OGMR_MEASURE_ID_NONE) {
+            const OgmrMeasureId uniq = cdef.uniqueMeasure();
+            if (uniq == OGMR_MEASURE_ID_NONE) return OGMR_STATUS_INVALID_ARGUMENT;
+            resolvedMeasure = uniq;
+        } else {
+            if (!cdef.acceptsMeasure(desc.measureId)) {
                 return OGMR_STATUS_INVALID_ARGUMENT;
             }
             if (!lexicon->findMeasureIdx(desc.measureId)) return OGMR_STATUS_NOT_FOUND;
             resolvedMeasure = desc.measureId;
-        } else {
-            if (cdef.boundMeasure == OGMR_MEASURE_ID_NONE) return OGMR_STATUS_INVALID_ARGUMENT;
-            resolvedMeasure = cdef.boundMeasure;
         }
     }
     if (nodes.size() >= UINT32_MAX) return OGMR_STATUS_OUT_OF_MEMORY;
@@ -929,8 +1026,11 @@ OgmrStatus OgmrPatternBuilderImpl::addNode(const OgmrNodeDesc& desc, OgmrNodeId&
     nd.threshold = desc.threshold;
     nd.leak      = desc.leak;
     nd.params.reserve(desc.paramCount);
-    for (uint32_t i = 0; i < desc.paramCount; ++i) nd.params.push_back(desc.params[i]);
+    for (uint32_t i = 0u; i < desc.paramCount; ++i) nd.params.push_back(desc.params[i]);
+    growReserve(nodes, nodes.size() + 1u);
+    growReserve(localNodeNames, localNodeNames.size() + 1u);
     nodes.push_back(std::move(nd));
+    localNodeNames.emplace_back(alloc);
     outNodeId = static_cast<OgmrNodeId>(nodes.size());
     return OGMR_STATUS_OK;
 }
@@ -941,7 +1041,7 @@ OgmrStatus OgmrPatternBuilderImpl::addChannel(const OgmrChannelDesc& desc) {
         desc.toNodeId == OGMR_NODE_ID_NONE ||
         rawExit > static_cast<uint32_t>(OGMR_EXIT_KIND_REST) ||
         !isValidChannelWeight(desc.weight) ||
-        !isValidInternalBandwidth(desc.bandwidth)) {
+        !isValidAuthoringBandwidth(desc.bandwidth)) {
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
     if (desc.fromNodeId > nodes.size() || desc.toNodeId > nodes.size()) {
@@ -950,9 +1050,10 @@ OgmrStatus OgmrPatternBuilderImpl::addChannel(const OgmrChannelDesc& desc) {
     const auto& srcNd = nodes[desc.fromNodeId - 1u];
     if (!isValidChannelExitRaw(srcNd.conceptId, rawExit)) return OGMR_STATUS_INVALID_ARGUMENT;
     if (!canAppendEdge(edges.size(), edgeLimit)) return OGMR_STATUS_OUT_OF_MEMORY;
+    const double normBandwidth = normalizeAuthoringBandwidth(desc.bandwidth);
     edges.push_back(SurfaceEdge{
         desc.fromNodeId - 1u, desc.toNodeId - 1u,
-        static_cast<OgmrExitKind>(rawExit), desc.weight, desc.bandwidth
+        static_cast<OgmrExitKind>(rawExit), desc.weight, normBandwidth
     });
     return OGMR_STATUS_OK;
 }
@@ -969,6 +1070,7 @@ OgmrStatus OgmrPatternBuilderImpl::buildPattern(IntrusivePtr<OgmrPatternImpl>& o
     IntrusivePtr<OgmrPatternImpl> pat(patternAlloc.create<OgmrPatternImpl>(patternAlloc, lexHold));
     pat->nodes = nodes;
     pat->edges = edges;
+    pat->localNodeNames = localNodeNames;
     outPattern = std::move(pat);
     return OGMR_STATUS_OK;
 }
@@ -978,11 +1080,11 @@ OgmrStatus OgmrPatternBuilderImpl::buildGraph(IntrusivePtr<OgmrGraphImpl>& outGr
 }
 
 /* ========================================================================= */
-/* OgmrCompositionBuilderImpl                                                */
+/* OgmrGraphBuilderImpl                                                      */
 /* ========================================================================= */
 
-OgmrStatus OgmrCompositionBuilderImpl::addInstance(const IntrusivePtr<OgmrPatternImpl>& pattern,
-                                                   OgmrInstanceId& outInstanceId) {
+OgmrStatus OgmrGraphBuilderImpl::addInstance(const IntrusivePtr<OgmrPatternImpl>& pattern,
+                                             OgmrInstanceId& outInstanceId) {
     if (pattern->lexicon->context.get() != lexicon->context.get()) {
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
@@ -998,7 +1100,7 @@ OgmrStatus OgmrCompositionBuilderImpl::addInstance(const IntrusivePtr<OgmrPatter
     return OGMR_STATUS_OK;
 }
 
-OgmrStatus OgmrCompositionBuilderImpl::addWire(const OgmrWireDesc& desc) {
+OgmrStatus OgmrGraphBuilderImpl::addChannel(const OgmrGraphChannelDesc& desc) {
     const uint32_t rawExit = loadRawEnumU32(&desc.exitKind);
     if (desc.fromInstanceId == OGMR_INSTANCE_ID_NONE ||
         desc.fromNodeId == OGMR_NODE_ID_NONE ||
@@ -1006,7 +1108,7 @@ OgmrStatus OgmrCompositionBuilderImpl::addWire(const OgmrWireDesc& desc) {
         desc.toNodeId == OGMR_NODE_ID_NONE ||
         rawExit > static_cast<uint32_t>(OGMR_EXIT_KIND_REST) ||
         !isValidChannelWeight(desc.weight) ||
-        !isValidInternalBandwidth(desc.bandwidth)) {
+        !isValidAuthoringBandwidth(desc.bandwidth)) {
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
     if (desc.fromInstanceId > instances.size() || desc.toInstanceId > instances.size()) {
@@ -1019,18 +1121,19 @@ OgmrStatus OgmrCompositionBuilderImpl::addWire(const OgmrWireDesc& desc) {
     }
     const auto& srcNd = fromPat.nodes[desc.fromNodeId - 1u];
     if (!isValidChannelExitRaw(srcNd.conceptId, rawExit)) return OGMR_STATUS_INVALID_ARGUMENT;
-    OgmrWireDesc sanitized = desc;
+    OgmrGraphChannelDesc sanitized = desc;
     sanitized.exitKind = static_cast<OgmrExitKind>(rawExit);
-    if (!canAppendEdge(wires.size(), edgeLimit)) return OGMR_STATUS_OUT_OF_MEMORY;
-    wires.push_back(sanitized);
+    sanitized.bandwidth = normalizeAuthoringBandwidth(desc.bandwidth);
+    if (!canAppendEdge(channels.size(), edgeLimit)) return OGMR_STATUS_OUT_OF_MEMORY;
+    channels.push_back(sanitized);
     return OGMR_STATUS_OK;
 }
 
-OgmrStatus OgmrCompositionBuilderImpl::buildGraph(IntrusivePtr<OgmrGraphImpl>& outGraph) const {
+OgmrStatus OgmrGraphBuilderImpl::buildGraph(IntrusivePtr<OgmrGraphImpl>& outGraph) const {
     CoreVec<uint32_t> offsets(alloc);
     offsets.reserve(instances.size());
     size_t totalNodes = 0;
-    size_t totalEdges = wires.size();
+    size_t totalEdges = channels.size();
     for (const auto& inst : instances) {
         offsets.push_back(static_cast<uint32_t>(totalNodes));
         totalNodes = checkedAddSize(totalNodes, inst->nodes.size());
@@ -1055,10 +1158,10 @@ OgmrStatus OgmrCompositionBuilderImpl::buildGraph(IntrusivePtr<OgmrGraphImpl>& o
             });
         }
     }
-    for (const auto& w : wires) {
-        const uint32_t u = offsets[w.fromInstanceId - 1u] + (w.fromNodeId - 1u);
-        const uint32_t v = offsets[w.toInstanceId - 1u] + (w.toNodeId - 1u);
-        flatEdges.push_back(SurfaceEdge{u, v, w.exitKind, w.weight, w.bandwidth});
+    for (const auto& ch : channels) {
+        const uint32_t u = offsets[ch.fromInstanceId - 1u] + (ch.fromNodeId - 1u);
+        const uint32_t v = offsets[ch.toInstanceId - 1u] + (ch.toNodeId - 1u);
+        flatEdges.push_back(SurfaceEdge{u, v, ch.exitKind, ch.weight, ch.bandwidth});
     }
 
     return validateAndLowerFlowGraph(lexicon, flatNodes, flatEdges, alloc, outGraph);

@@ -2,13 +2,13 @@ import OGMR.Runtime.Engine.Step
 import OGMR.Spec.Attr
 
 /-!
-  # OGMR.Engine.Theorems — Universal Safety, Conservation & Lifecycle Theorems
+  # OGMR.Engine.Theorems — Universal Safety, Conservation & Lifecycle Theorems (v1.0.0)
 
-  Machine-checked universal theorems over the Pure-Callback Core runtime engine:
+  Machine-checked universal theorems over the Pure-Callback Control-Volume Core runtime engine:
   invariant preservation, Padé `[0/3]` monotonicity and positive-real damping, `normalizeMatches`
-  exactness, exact zero-held conservation upon normal termination, terminal-state
-  status rejection, zero-callback creation, unrefusable `OUT(NONE)` firewall,
-  immediate close on open, and immediate closure of zero-bandwidth `IN` channels.
+  exactness, exact zero-held conservation upon normal termination, terminal-state status
+  rejection, zero-callback creation, unrefusable `OUT(NONE)` firewall, and Locus fiber
+  isolation (`x_in ⊥ x_out`).
 -/
 
 namespace OGMR
@@ -21,29 +21,24 @@ theorem engine_createRun_inv {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     RunInv (lowerGraph clex g) (createRun clex g w0 initLocus sourceTag runId).run :=
   (createRun clex g w0 initLocus sourceTag runId).inv
 
-theorem engine_wakeChannel_inv {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
-    (g : FlowGraph nM nC nV) {W Locus : Type}
-    (vr : VerifiedRun (lowerGraph clex g) W Locus) (ch : ChannelHandle) :
-    RunInv (lowerGraph clex g) (wakeChannel clex g vr ch).run :=
-  (wakeChannel clex g vr ch).inv
-
-/-- Every `stepRun` tick inductively preserves the unified runtime invariant `RunInv`:
-exact per-measure open-system conservation against derived physical `held`, universal non-negativity
-(including `UnhandledNonneg`), `ClosedOutZeroQ`, and 1-based collision-free `ChannelIdInv`. -/
-@[ogmr_prop lifecycle_ledger 10 "Inductive RunInv Preservation Across Steps"]
+/-- Every Execution tick preserves the Execution invariant: exact per-measure open-system
+conservation against derived physical `held`, non-negativity across all accumulators, buffers,
+and pending dissipation channels, empty buffers on closed output channels, and strictly positive
+collision-free `ChannelId` allocation. -/
+@[ogmr_prop lifecycle_ledger 10 "Single-Step Execution Invariant Preservation"]
 theorem engine_stepRun_preserves_inv {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g : FlowGraph nM nC nV) {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus)
     (cfg : RunConfig) (vr : VerifiedRun (lowerGraph clex g) W Locus) (dTau : Rat) :
     RunInv (lowerGraph clex g) (stepRun clex g adp cfg vr dTau).run :=
   (stepRun clex g adp cfg vr dTau).inv
 
-/-- Executing any finite multi-step schedule via `runSteps` inductively preserves `RunInv` across
-all ticks, external world mutations, and interleaved channel wakeups. -/
-@[ogmr_prop lifecycle_tick 10 "Multi-Step RunInv Preservation Across Arbitrary Schedules"]
+/-- Executing any finite multi-step schedule preserves the Execution invariant across all ticks
+and intervening Target World state updates. -/
+@[ogmr_prop lifecycle_tick 10 "Multi-Step Execution Invariant Preservation"]
 theorem engine_runSteps_preserves_inv {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g : FlowGraph nM nC nV) {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus)
     (cfg : RunConfig) (vr : VerifiedRun (lowerGraph clex g) W Locus)
-    (schedule : List ((W → W) × List ChannelHandle × Rat)) :
+    (schedule : List ((W → W) × Rat)) :
     RunInv (lowerGraph clex g) (runSteps clex g adp cfg vr schedule).run :=
   (runSteps clex g adp cfg vr schedule).inv
 
@@ -58,19 +53,17 @@ theorem engine_createRunCore_channelIdInv {nM nC nCV : Nat} (cg : CoreGraph nM n
     ChannelIdInv (createRunCore cg w0 initLocus tag runId).run :=
   (createRunCore cg w0 initLocus tag runId).inv.2.2.2
 
-/-- All three core runtime lifecycle transitions (`wakeChannelCore`, `stepRunCore`, and
-`cancelRunCore`) unconditionally preserve the 1-based bounded collision-free channel identifier
-invariant `ChannelIdInv` (all allocated channel IDs lie in `1 ≤ id < nextChannelId` and are pairwise distinct). -/
-@[ogmr_prop lifecycle_tick 20 "ChannelIdInv Preservation Across Wake, Step, and Cancel"]
+/-- Both stepping and cancelling an Execution preserve the `ChannelId` invariant: all allocated
+channel identifiers remain strictly positive, strictly below the next counter, and pairwise
+distinct. -/
+@[ogmr_prop lifecycle_tick 20 "ChannelId Invariant Across Step and Cancel"]
 theorem engine_lifecycle_preserves_channelIdInv {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
-    (vr : VerifiedRun cg W Locus) (dTau : Rat) (ch : ChannelHandle) :
-    ChannelIdInv (wakeChannelCore vr ch).run ∧
+    (vr : VerifiedRun cg W Locus) (dTau : Rat) :
     ChannelIdInv (stepRunCore clex cg adp cfg vr dTau).run ∧
     ChannelIdInv (cancelRunCore cg adp vr).run :=
-  ⟨(wakeChannelCore vr ch).inv.2.2.2,
-   (stepRunCore clex cg adp cfg vr dTau).inv.2.2.2,
+  ⟨(stepRunCore clex cg adp cfg vr dTau).inv.2.2.2,
    (cancelRunCore cg adp vr).inv.2.2.2⟩
 
 /-! ## Cancellation & Termination Boundary Closure -/
@@ -87,21 +80,21 @@ theorem engine_cancelRun_all_closed {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
   simp only [hne, ↓reduceIte]
   refine ⟨trivial, ?_, ?_, ?_⟩
   · exact foldl_snoc_forall (fun _ => True) (fun (c : InChState nM nCV Locus) => c.closed = true)
-      (cancelInStep adp vr.run.contextId vr.run.runId vr.run.sourceTag)
+      (cancelInStep adp vr.run.sourceTag)
       (fun acc c _ => by
         dsimp only [cancelInStep]; cases hc : c.closed
         · simp only [Bool.not_false, ↓reduceIte]; exact ⟨_, _, rfl, rfl⟩
         · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl, hc⟩)
       vr.run.inChannels vr.world [] (fun _ h => by cases h) (fun _ _ => trivial)
   · exact foldl_snoc_forall (fun _ => True) (fun (c : OutChState nM nC nCV Locus) => c.closed = true)
-      (cancelOutStep adp vr.run.contextId vr.run.runId vr.run.sourceTag)
+      (cancelOutStep adp vr.run.sourceTag)
       (fun acc c _ => by
         dsimp only [cancelOutStep]; cases hc : c.closed
         · simp only [Bool.not_false, ↓reduceIte]; exact ⟨_, _, rfl, rfl⟩
         · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl, hc⟩)
       vr.run.outChannels _ [] (fun _ h => by cases h) (fun _ _ => trivial)
   · exact foldl_snoc_forall (fun _ => True) (fun (u : UnhandledChState nM Locus) => u.closed = true)
-      (cancelUnhandledStep adp vr.run.contextId vr.run.runId vr.run.sourceTag)
+      (cancelUnhandledStep (nM := nM) (W := W) (Locus := Locus))
       (fun acc u _ => by
         dsimp only [cancelUnhandledStep]; cases hu : u.closed
         · simp only [Bool.not_false, ↓reduceIte]; exact ⟨_, _, rfl, rfl⟩
@@ -594,8 +587,8 @@ private theorem ledgerWorldSettle_conv_eq {nM : Nat} (L : Fin nM → MeasureLedg
   intro m; unfold ledgerWorldSettle; split <;> exact ⟨rfl, rfl⟩
 
 private theorem vrSettleOutChAt_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (cid : Nat) (dt0 : Rat) (fc wz : Bool) (crd : Rat) :
-    SameStatusConv cur.run (vrSettleOutChAt adp cur cid dt0 fc wz crd).run := by
+    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (cid : ChannelId) (dt0 : Rat) :
+    SameStatusConv cur.run (vrSettleOutChAt adp cur cid dt0).run := by
   unfold vrSettleOutChAt; split
   · exact SameStatusConv.refl _
   · exact ⟨rfl, ledgerWorldSettle_conv_eq _ _ _ _⟩
@@ -643,13 +636,23 @@ private theorem vrFeedHeadToOutCh_same {nM nC nCV : Nat} {cg : CoreGraph nM nC n
     SameStatusConv cur.run (vrFeedHeadToOutCh adp cur ht cid0 ps tb tdt).run := by
   unfold vrFeedHeadToOutCh; split
   · rename_i hnil; rcases ht with ⟨_, _, heq⟩; rw [hnil] at heq; cases heq
-  · split
+  · rename_i t ts _
+    split
     · exact ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩
-    unfold vrFeedHeadToOutChWorldRun; dsimp only; split
-    · exact SameStatusConv.refl _
-    · split
-      · exact ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩
-      · exact SameStatusConv.refl _
+    unfold vrFeedHeadToOutChWorldRun; dsimp only
+    cases refillOutCh adp cur.world t tdt cur.run.outChannels with
+    | some _ => exact SameStatusConv.refl _
+    | none =>
+      dsimp only
+      let pLoc := resolvePoolLocus adp cur.world t.locus none (tokenWeightedLoci t 1)
+      let oi : OutChannelOpenInfo nM nC Locus :=
+        { channelId := cur.run.nextChannelId
+        , flowKind := if t.isContinuous then .continuous else .pulse
+        , measureId := t.measureId, conceptId := cid0, params := ps
+        , topologyBandwidth := tb, inLocus := pLoc.2, sourceTag := cur.run.sourceTag }
+      cases (adp.outChannelOpen pLoc.1 oi).2.shouldClose with
+      | true => exact ⟨rfl, ledgerUnhandled_conv_eq _ _ _⟩
+      | false => exact SameStatusConv.refl _
 
 private theorem vrSplitHeadToken_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (cur : VerifiedRun cg W Locus) (a1 t0 r2 : Rat) (ht) :
@@ -732,7 +735,7 @@ private theorem vrPromoteCascadeReady_same {nM nC nCV : Nat} (cg : CoreGraph nM 
             · exact vrPromoteByPred_same cg _ vr1
         · exact SameStatusConv.refl _
     · exact SameStatusConv.refl _
-  have h2 : ∀ vr1 : VerifiedRun cg W Locus, SameStatusConv vr1.run (vrPromoteEarliestLifWindow cg cfg defOpt vr1).run := by
+  have h2 : ∀ vr1 : VerifiedRun cg W Locus, SameStatusConv vr1.run (vrPromoteEarliestLifWindow cg cfg defOpt tdt vr1).run := by
     intro vr1; unfold vrPromoteEarliestLifWindow
     split
     · split
@@ -748,7 +751,7 @@ private theorem vrPromoteCascadeReady_same {nM nC nCV : Nat} (cg : CoreGraph nM 
         (match cfg.stepMode with
          | .exactSubstep =>
            vrPromoteByPred cg (fun tok =>
-             !isCascadeTokenDeferred cg cfg defOpt vr1.run tok &&
+             !isCascadeTokenDeferred cg cfg defOpt tdt vr1.run tok &&
              !hasStrictUpstreamPendingTok cg vr1.run tok) vr1
          | .fixed => vr1).run := by
     intro vr1; cases cfg.stepMode with
@@ -760,16 +763,6 @@ private theorem vrPromoteCascadeReady_same {nM nC nCV : Nat} (cg : CoreGraph nM 
   · exact (vrPromoteByPred_same cg (isPassThroughToken cg) cur).trans (vrPromoteByPred_same cg _ _)
   · exact vrPromoteByPred_same cg (isPassThroughToken cg) cur
 
-private theorem vrWakeInChannels_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) :
-    SameStatusConv cur.run (vrWakeInChannels adp cur).run := by
-  unfold vrWakeInChannels; dsimp only
-  exact foldl_preserves (fun c => SameStatusConv cur.run c.run) (wakeInChOne adp)
-    (fun c cid hc => by
-      unfold wakeInChOne; cases c.run.inChannels.find? _ with
-      | none => exact hc
-      | some _ => exact hc) _ cur (SameStatusConv.refl _)
-
 private theorem vrStepInChannels_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (dt0 : Rat) :
     SameStatusConv cur.run (vrStepInChannels adp cur dt0).run := by
@@ -780,13 +773,13 @@ private theorem vrStepInChannels_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nC
       | none => exact hc
       | some ch =>
         have hdite : ∀ (p : Prop) [Decidable p] (c2 : VerifiedRun cg W Locus)
-            (sup : Rat) (loc : Locus) (ic : Bool) (hfn : p → (0 : Rat) ≤ sup),
+            (sup : Rat) (loc : Locus) (ic : Bool) (rdt : Rat) (hfn : p → (0 : Rat) ≤ sup),
             SameStatusConv cur.run c2.run →
-            SameStatusConv cur.run (if h : p then vrInflow c2 ch.targetNode ch.measureId sup loc ic (.inCh ch.channelId) (clampNonneg dt0) (hfn h) else c2).run := by
-          intro p _ c2 sup loc ic hfn hc2; split
+            SameStatusConv cur.run (if h : p then vrInflow c2 ch.targetNode ch.measureId sup loc ic (.inCh ch.channelId) rdt (hfn h) else c2).run := by
+          intro p _ c2 sup loc ic rdt hfn hc2; split
           · exact hc2.trans ⟨rfl, ledgerInflow_conv_eq c2.run.ledger ch.measureId sup⟩
           · exact hc2
-        dsimp only; exact hdite _ _ _ _ _ _ hc) _ cur (SameStatusConv.refl _)
+        dsimp only; exact hdite _ _ _ _ _ _ _ hc) _ cur (SameStatusConv.refl _)
 
 private theorem vrDecayAllNodes_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (cfg : RunConfig) (cur : VerifiedRun cg W Locus) (dt0 : Rat) (ou : Bool) :
@@ -805,18 +798,10 @@ private theorem vrDecayAllNodes_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV
           | lif _ _ _ => dsimp only; split; exact hc.trans (vrLeakNode_same adp c v _ _ true); exact hc
           | _ => exact hc) _ cur (SameStatusConv.refl _)
 
-private theorem foldSettleOutCh_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (adp : Adapter nM nC W Locus) (ids : List Nat) (cur : VerifiedRun cg W Locus)
-    (dt0 : Rat) (fc wz : Bool) (crd : Rat) :
-    SameStatusConv cur.run (ids.foldl (fun c1 cid => vrSettleOutChAt adp c1 cid dt0 fc wz crd) cur).run :=
-  foldl_preserves (fun c => SameStatusConv cur.run c.run) _
-    (fun c cid hc => hc.trans (vrSettleOutChAt_same adp c cid dt0 fc wz crd)) ids cur (SameStatusConv.refl _)
-
-private theorem vrCloseDrainedChannels_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
+private theorem vrCloseDrainedChannels_same {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (cur : VerifiedRun cg W Locus) (dt0 : Rat) (hl : Bool) :
-    SameStatusConv cur.run (vrCloseDrainedChannels adp cur dt0 hl).run := by
-  unfold vrCloseDrainedChannels; dsimp only
-  exact foldSettleOutCh_same adp _ cur 0 true false 0
+    SameStatusConv cur.run (vrCloseDrainedChannels adp cur dt0 hl).run :=
+  SameStatusConv.of_eq rfl rfl
 
 theorem vrCheckTerminationAndFlush_sameConv {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) :
@@ -933,7 +918,7 @@ theorem EngineStageInv.preserves_runStage2Wave {nM nC nCV : Nat} {clex : Compile
   | succ wf ih =>
     unfold vrRunStage2Wave; split
     · exact hP
-    · cases pickNextStage2Item cg cur.run se with
+    · cases pickNextStage2Item cg cur.run se tdt with
       | none => exact hP
       | some choice =>
         cases choice with
@@ -944,7 +929,7 @@ theorem EngineStageInv.preserves_runStage2Wave {nM nC nCV : Nat} {clex : Compile
               (hinv.sameStatusConv cur.run (vrStepOneIntBuf adp cur eid).run (SameStatusConv.of_eq rfl rfl) hP))
         | outCh cid =>
           exact ih _ _ _ (hinv.preserves_resolveCascade adp cfg (fl - 1) _ tdt (some se)
-            (hinv.sameStatusConv _ _ (vrSettleOutChAt_same adp cur cid _ false false _) hP))
+            (hinv.sameStatusConv _ _ (vrSettleOutChAt_same adp cur cid _) hP))
 
 theorem EngineStageInv.preserves_stepRunBeforeTerm {nM nC nCV : Nat} {clex : CompiledLexicon nM nC}
     {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
@@ -956,8 +941,6 @@ theorem EngineStageInv.preserves_stepRunBeforeTerm {nM nC nCV : Nat} {clex : Com
   have h0 : P (stepRunStage0 clex adp cfg vr dt).1.run := by
     unfold stepRunStage0
     apply hinv.preserves_resolveCascade
-    refine hinv.sameStatusConv _ _ (foldSettleOutCh_same adp _ _ 0 false true dt) ?_
-    refine hinv.sameStatusConv _ _ (vrWakeInChannels_same adp _) ?_
     refine hinv.sameStatusConv (vrEnsureInEntriesOpened adp vr).run _ (SameStatusConv.of_eq rfl rfl) ?_
     exact hinv.sameStatusConv vr.run (vrEnsureInEntriesOpened adp vr).run
       (by unfold vrEnsureInEntriesOpened; split <;> exact SameStatusConv.of_eq rfl rfl) hP
@@ -981,7 +964,7 @@ theorem EngineStageInv.preserves_stepRunBeforeTerm {nM nC nCV : Nat} {clex : Com
     generalize hC : vrResolveCascade clex adp cfg vr5 dt fuel3 = cRes at hCas ⊢
     rcases cRes with ⟨vr6a, fuelFinal⟩; dsimp only at hCas ⊢
     have hEmit : ∀ (vraw : VerifiedRun cg W Locus), P vraw.run →
-        P (vrEmitMaxActDiag adp cfg se fuelFinal (vrFlushPersistentUnhandled adp vraw)).1.run := by
+        P (vrEmitMaxActDiag adp cfg se dt fuelFinal (vrFlushPersistentUnhandled adp vraw)).1.run := by
       intro vraw hv
       have hf : P (vrFlushPersistentUnhandled adp vraw).run :=
         hinv.sameStatusConv vraw.run (vrFlushPersistentUnhandled adp vraw).run (SameStatusConv.of_eq rfl rfl) hv
@@ -1003,14 +986,18 @@ private theorem statusStageInv {nM nC nCV : Nat} (clex : CompiledLexicon nM nC)
         · rfl
       exact this.trans hs }
 
-/-- Whenever an active Run finishes naturally (`status = .finished`), **every** boundary channel
-(`IN`, `OUT(concept)`, and `OUT(NONE)`) is closed, all physical buffers and accumulators are
-strictly empty (`held = 0`), and the open-system ledger closes with zero residual:
+/-- Whenever an active Execution finishes naturally (`FINISHED`), every boundary channel (`IN`,
+`OUT(concept)`, and `OUT(NONE)`) is closed, all physical buffers and accumulators are empty
+(`held = 0`), and the open-system ledger closes with zero residual for every measure $m$ in the
+Lexicon:
 
 $$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{unhandled}(m) + \text{convOut}(m)$$
 
-for every measure $m$ in the Lexicon. -/
-@[ogmr_unit runtimeLifecycle 30 lifecycle_termination "Normal Termination, Keep-Alive, Trickle Protection, and Cycle Cutoff"]
+To terminate on graphs with zero-time loops without losing threshold crossings, OGMR separates
+fresh (clean) charge from measure already rejected during a zero-time settlement. Routers and LIF
+accumulators track each node's clean balance alongside its zero-time rejection history, so
+rejected measure cannot spin indefinitely while new inflow still triggers normal firing. -/
+@[ogmr_unit runtimeLifecycle 30 lifecycle_termination "Termination, Keep-Alive, Sub-Epsilon Protection, and Cycle Cutoff"]
 theorem engine_stepRunCore_finished_exact_conservation
     {nM nC nCV : Nat} (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -1038,26 +1025,22 @@ theorem engine_terminal_state_rejects_invalid_state {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
     (vr : VerifiedRun cg W Locus) (hterm : vr.run.status ≠ .active)
-    (dTau : Rat) (hd : 0 ≤ dTau) (ch : ChannelHandle)
-    (hslot : ch.slotId ≠ 0) (hrun : ch.runId = vr.run.runId) :
+    (dTau : Rat) (hd : 0 ≤ dTau) :
     stepRunChecked clex cg adp cfg vr dTau = .error .invalidState ∧
     cancelRunChecked cg adp vr = .error .invalidState ∧
-    wakeChannelChecked vr (some ch) = .error .invalidState ∧
     stepRunCore clex cg adp cfg vr dTau = vr ∧
-    wakeChannelCore vr ch = vr ∧
     cancelRunCore cg adp vr = vr := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · unfold stepRunChecked; simp [Rat.not_lt.mpr hd, hterm]
   · unfold cancelRunChecked; simp [hterm]
-  · unfold wakeChannelChecked; simp [hslot, hrun, hterm]
   · unfold stepRunCore; simp [hterm]
-  · unfold wakeChannelCore; simp [hterm]
   · unfold cancelRunCore; simp [hterm]
 
-/-- Creating a fresh Run via `createRunCore` invokes zero Adapter callbacks (`world = w0`),
-initializes `status = .active`, `inEntriesOpened = false`, `nextChannelId = 1`, records `runId`
-and `sourceTag`, and sets every measure's ledger to `zeroLedger`. -/
-@[ogmr_prop lifecycle_ledger 40 "Zero-Callback Run Creation and Initial State"]
+/-- Creating a fresh Execution invokes zero Adapter callbacks and leaves the Target World state
+untouched. The new Execution starts in the `ACTIVE` state with automatic `IN` entries not yet
+opened, `nextChannelId = 1`, its recorded `runId` and `sourceTag`, and all measure ledger columns
+initialized to zero. -/
+@[ogmr_prop lifecycle_ledger 40 "Zero-Callback Creation and Initial State"]
 theorem engine_createRunCore_zero_callbacks {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (w0 : W) (initLocus : Locus) (tag : Nat := 0) (runId : Nat := 1) :
     let vr0 := createRunCore cg w0 initLocus tag runId
@@ -1070,19 +1053,32 @@ theorem engine_createRunCore_zero_callbacks {nM nC nCV : Nat} (cg : CoreGraph nM
     (∀ m : Fin nM, vr0.run.ledger m = zeroLedger) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
 
-/-- Terminal `OUT(NONE)` channels (`conceptId = none`) form an unrefusable dissipation firewall:
-regardless of what raw bandwidth, amount, locus update, match reports, or close requests any two
-Adapters return during `emitUnhandled`, the Core's channel slot counter and `unhandledChs` state
-(IDs, keys, measures, closed flags, and pending amounts) are identically invariant. -/
-@[ogmr_prop lifecycle_firewall 10 "Unrefusable emitUnhandled Reply Independence"]
+theorem engine_createRun_zero_callbacks {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
+    (g : FlowGraph nM nC nV) {W Locus : Type} (w0 : W) (initLocus : Locus)
+    (tag : Nat := 0) (runId : Nat := 1) :
+    let vr0 := createRun clex g w0 initLocus tag runId
+    vr0.world = w0 ∧
+    vr0.run.runId = runId ∧
+    vr0.run.status = .active ∧
+    vr0.run.inEntriesOpened = false ∧
+    vr0.run.nextChannelId = 1 ∧
+    vr0.run.sourceTag = tag ∧
+    (∀ m : Fin nM, vr0.run.ledger m = zeroLedger) :=
+  engine_createRunCore_zero_callbacks (lowerGraph clex g) w0 initLocus tag runId
+
+/-- Terminal `OUT(NONE)` deliveries form an unrefusable dissipation sink. Regardless of what reply
+values (`consumed`, `newOutLocus`, `matchList`, or `shouldClose`) an Adapter returns during
+terminal `outChannelPulse` or `outChannelStream` dissipation, the Core's channel ID counter and persistent
+`OUT(NONE)` stream states remain invariant. -/
+@[ogmr_prop lifecycle_firewall 10 "OUT(NONE) Reply Independence"]
 theorem engine_unhandled_unrefusable_firewall {nM nC : Nat} {W1 W2 Locus : Type}
     (adp1 : Adapter nM nC W1 Locus) (w1 : W1)
     (adp2 : Adapter nM nC W2 Locus) (w2 : W2)
-    (nextId : Nat) (chs : List (UnhandledChState nM Locus))
+    (nextId : ChannelId) (chs : List (UnhandledChState nM Locus))
     (m : Fin nM) (dTau amt : Rat) (locus : Locus)
-    (persistKey : Option UnhandledKey) (srcTag : Nat := 0) (ctxId : Nat := 0) (runId : Nat := 1) :
-    let r1 := emitUnhandled adp1 w1 nextId chs m dTau amt locus persistKey srcTag ctxId runId
-    let r2 := emitUnhandled adp2 w2 nextId chs m dTau amt locus persistKey srcTag ctxId runId
+    (persistKey : Option UnhandledKey) (srcTag : Nat := 0) :
+    let r1 := emitUnhandled adp1 w1 nextId chs m dTau amt locus persistKey srcTag
+    let r2 := emitUnhandled adp2 w2 nextId chs m dTau amt locus persistKey srcTag
     r1.2.1 = r2.2.1 ∧
     r1.2.2.map (fun u => (u.channelId, u.key, u.measureId, u.fedThisTick, u.closed, u.pendingAmt, u.pendingDt)) =
     r2.2.2.map (fun u => (u.channelId, u.key, u.measureId, u.fedThisTick, u.closed, u.pendingAmt, u.pendingDt)) := by
@@ -1118,79 +1114,68 @@ theorem mem_map_nodup_unique {α β : Type} (f : α → β) {xs : List α} (hnd 
       | head => exact False.elim (hnot ⟨a, ham, heq⟩)
       | tail _ hbm => exact ih htail ham hbm
 
-/-- Under `ChannelIdInv`, any closed `IN` channel, any closed `OUT(concept)` channel, and **any**
-terminal `OUT(NONE)` channel (whether open or closed) satisfies `isOpenWakeTarget r cid = false`,
-guaranteeing strict rejection by `Channel.Wake`. -/
-@[ogmr_prop lifecycle_firewall 60 "Closed and Terminal-Sink Channel Wake Exclusion"]
-theorem isOpenWakeTarget_false_of_closed_or_unhandled {nM nC nCV : Nat} {Locus : Type}
-    (r : RunState nM nC nCV Locus) (hcid : ChannelIdInv r) :
-    (∀ c ∈ r.inChannels, c.closed = true → isOpenWakeTarget r c.channelId = false) ∧
-    (∀ c ∈ r.outChannels, c.closed = true → isOpenWakeTarget r c.channelId = false) ∧
-    (∀ u ∈ r.unhandledChs, isOpenWakeTarget r u.channelId = false) := by
-  have hnd := hcid.2.2
-  unfold allRunChannelIds at hnd
-  rw [List.nodup_append] at hnd
-  rcases hnd with ⟨hInOut, _, hDisjUnh⟩
-  rw [List.nodup_append] at hInOut
-  rcases hInOut with ⟨hInNd, hOutNd, hDisjInOut⟩
-  refine ⟨?_, ?_, ?_⟩
-  · intro c hc hcl
-    unfold isOpenWakeTarget
-    simp only [Bool.or_eq_false_iff, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
-               Bool.not_eq_true', not_and]
-    refine ⟨?_, ?_⟩
-    · intro x hx heq
-      have hxc : x = c := mem_map_nodup_unique InChState.channelId hInNd hx hc heq
-      subst hxc; simp [hcl]
-    · intro x hx heq
-      have h1 : x.channelId ∈ r.inChannels.map InChState.channelId :=
-        List.mem_map.mpr ⟨c, hc, heq.symm⟩
-      have h2 : x.channelId ∈ r.outChannels.map OutChState.channelId :=
-        List.mem_map.mpr ⟨x, hx, rfl⟩
-      exact False.elim (hDisjInOut x.channelId h1 x.channelId h2 rfl)
-  · intro c hc hcl
-    unfold isOpenWakeTarget
-    simp only [Bool.or_eq_false_iff, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
-               Bool.not_eq_true', not_and]
-    refine ⟨?_, ?_⟩
-    · intro x hx heq
-      have h1 : x.channelId ∈ r.inChannels.map InChState.channelId :=
-        List.mem_map.mpr ⟨x, hx, rfl⟩
-      have h2 : x.channelId ∈ r.outChannels.map OutChState.channelId :=
-        List.mem_map.mpr ⟨c, hc, heq.symm⟩
-      exact False.elim (hDisjInOut x.channelId h1 x.channelId h2 rfl)
-    · intro x hx heq
-      have hxc : x = c := mem_map_nodup_unique OutChState.channelId hOutNd hx hc heq
-      subst hxc; simp [hcl]
-  · intro u hu
-    unfold isOpenWakeTarget
-    simp only [Bool.or_eq_false_iff, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
-               Bool.not_eq_true', not_and]
-    have huMem : u.channelId ∈ r.unhandledChs.map UnhandledChState.channelId :=
-      List.mem_map.mpr ⟨u, hu, rfl⟩
-    refine ⟨?_, ?_⟩
-    · intro x hx heq
-      have hxMem : x.channelId ∈ r.inChannels.map InChState.channelId ++ r.outChannels.map OutChState.channelId :=
-        List.mem_append_left _ (List.mem_map.mpr ⟨x, hx, rfl⟩)
-      exact False.elim (hDisjUnh x.channelId hxMem u.channelId huMem heq)
-    · intro x hx heq
-      have hxMem : x.channelId ∈ r.inChannels.map InChState.channelId ++ r.outChannels.map OutChState.channelId :=
-        List.mem_append_right _ (List.mem_map.mpr ⟨x, hx, rfl⟩)
-      exact False.elim (hDisjUnh x.channelId hxMem u.channelId huMem heq)
+/-- Opening or stepping an `IN` channel and settling an `OUT(concept)` channel leave every
+channel's upstream arrival fiber (`inLocus`) unchanged, regardless of any `newOutLocus` returned
+by the Adapter. Conversely, refilling a continuous `OUT(concept)` channel updates only `inLocus`
+and preserves the channel's world-owned output fiber (`outLocus`). -/
+@[ogmr_prop lifecycle_firewall 60 "Locus Fiber Separation (inLocus vs outLocus)"]
+theorem engine_out_locus_fiber_isolation {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
+    {W Locus : Type} [DecidableEq Locus]
+    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (dt : Rat) (cid : ChannelId) :
+    (∀ (srcTag : Nat) (initLoc : Locus)
+       (acc : W × List (InChState nM nCV Locus) × ChannelId) (p : InEntryDef nM nCV),
+      ((openAutoInStep adp srcTag initLoc acc p).2.1).map InChState.inLocus =
+        acc.2.1.map InChState.inLocus ++ [initLoc]) ∧
+    (stepInChOne adp dt vr cid).run.inChannels.map InChState.inLocus =
+      vr.run.inChannels.map InChState.inLocus ∧
+    (vrSettleOutChAt adp vr cid dt).run.outChannels.map OutChState.inLocus =
+      vr.run.outChannels.map OutChState.inLocus ∧
+    (∀ (w w' : W) (t : Token nM nCV Locus) (tickDt : Rat)
+       (cs cs' : List (OutChState nM nC nCV Locus)) (hitId : ChannelId),
+      refillOutCh adp w t tickDt cs = some (w', cs', hitId) →
+      cs'.map OutChState.outLocus = cs.map OutChState.outLocus ∧
+      cs'.map OutChState.hasCustomOutLocus = cs.map OutChState.hasCustomOutLocus ∧
+      cs'.map (fun c => if c.hasCustomOutLocus then some c.effOutLocus else none) =
+        cs.map (fun c => if c.hasCustomOutLocus then some c.effOutLocus else none)) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro srcTag initLoc acc p
+    unfold openAutoInStep
+    simp [List.map_append]
+  · unfold stepInChOne
+    cases vr.run.inChannels.find? (fun c => c.channelId = cid ∧ !c.closed) with
+    | none => rfl
+    | some ch =>
+      have hmap : ∀ (ol : Locus) (hc cl : Bool),
+          (vr.run.inChannels.map (fun c =>
+            if c.channelId = cid then
+              { c with outLocus := ol, hasCustomOutLocus := hc, closed := cl }
+            else c)).map InChState.inLocus = vr.run.inChannels.map InChState.inLocus := by
+        intro ol hc cl
+        rw [List.map_map]; apply List.map_congr_left
+        intro c _; dsimp only [Function.comp]; split <;> rfl
+      have hite : ∀ (p : Prop) [Decidable p] (c2 : VerifiedRun cg W Locus)
+          (sup : Rat) (loc : Locus) (ic : Bool) (rdt : Rat) (hfn : p → (0 : Rat) ≤ sup),
+          (if h : p then vrInflow c2 ch.targetNode ch.measureId sup loc ic (.inCh ch.channelId) rdt (hfn h) else c2).run.inChannels =
+            c2.run.inChannels := fun _ _ _ _ _ _ _ _ => by split <;> rfl
+      dsimp only
+      rw [hite]
+      exact hmap _ _ _
+  · unfold vrSettleOutChAt
+    split
+    · rfl
+    · rename_i pre ch suf hsp
+      have hcs_eq := splitActiveOutCh_eq cid vr.run.outChannels pre suf ch hsp
+      dsimp only [vrSettleOutChWorldRun, letIn, mkSettleOutPost]
+      rw [hcs_eq, List.map_append, List.map_append]
+      rfl
+  · intro w w' t tickDt cs cs' hitId href
+    exact refillOutCh_preserves_outLocus adp w w' t tickDt cs cs' hitId href
 
-/-- Runtime entry points enforce strict status discrimination before mutating any state or invoking
-any Adapter callback:
-
-- Passing a negative time increment ($\Delta\tau < 0$) to `stepRunChecked`, or passing `none`, a
-  sentinel-zero `slotId = 0`, or a different Run's handle in the same context to `wakeChannelChecked`,
-  returns `INVALID_ARGUMENT`.
-- A nonzero slot from another context returns `INVALID_STATE`, even if the Run and slot numbers coincide.
-- The applicable `REENTRANT_CALL` and `INVALID_ARGUMENT` checks take precedence. With valid
-  arguments and no reentrancy, `stepRunChecked`, `cancelRunChecked`, and `wakeChannelChecked`
-  return `INVALID_STATE` without side effects on a `FINISHED` or `CANCELLED` Run.
-- For a matching context, Run and nonzero slot, `wakeChannelChecked` on an `ACTIVE` Run
-  succeeds exactly when `isOpenWakeTarget` holds. Otherwise it returns `INVALID_STATE`. -/
-@[ogmr_prop lifecycle_firewall 50 "Runtime Status Validation and Terminal-Run Rejection"]
+/-- Runtime entry points validate inputs and Execution status before mutating state or invoking
+any Adapter callback. Passing a negative time increment ($\Delta\tau < 0$) to step returns
+`INVALID_ARGUMENT`, while stepping or cancelling a `FINISHED` or `CANCELLED` Execution returns
+`INVALID_STATE` with no side effects. -/
+@[ogmr_prop lifecycle_firewall 50 "Status Validation and Terminal Rejection"]
 theorem engine_status_checks_exact {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
     {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
@@ -1201,31 +1186,15 @@ theorem engine_status_checks_exact {nM nC nCV : Nat}
     (vr.run.status = .active → cancelRunChecked cg adp vr = .ok (cancelRunCore cg adp vr)) ∧
     (vr.run.status ≠ .active →
       (∀ dTau : Rat, 0 ≤ dTau → stepRunChecked clex cg adp cfg vr dTau = .error .invalidState) ∧
-      cancelRunChecked cg adp vr = .error .invalidState ∧
-      (∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.runId = vr.run.runId →
-        wakeChannelChecked vr (some ch) = .error .invalidState)) ∧
-    (wakeChannelChecked vr none = .error .invalidArgument) ∧
-    (∀ ch : ChannelHandle, (ch.slotId = 0 ∨ (ch.contextId = vr.run.contextId ∧ ch.runId ≠ vr.run.runId)) →
-      wakeChannelChecked vr (some ch) = .error .invalidArgument) ∧
-    (vr.run.status = .active → ∀ ch : ChannelHandle, ch.slotId ≠ 0 → ch.contextId = vr.run.contextId → ch.runId = vr.run.runId →
-      wakeChannelChecked vr (some ch) =
-        if isOpenWakeTarget vr.run ch.slotId then .ok (wakeChannelCore vr ch) else .error .invalidState) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      cancelRunChecked cg adp vr = .error .invalidState) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro dTau hneg; unfold stepRunChecked; simp [hneg]
   · intro hact dTau hnn; unfold stepRunChecked; simp [Rat.not_lt.mpr hnn, hact]
   · intro hact; unfold cancelRunChecked; simp [hact]
   · intro hterm
-    refine ⟨?_, ?_, ?_⟩
+    refine ⟨?_, ?_⟩
     · intro dTau hnn; unfold stepRunChecked; simp [Rat.not_lt.mpr hnn, hterm]
     · unfold cancelRunChecked; simp [hterm]
-    · intro ch hslot hrun; unfold wakeChannelChecked; simp [hslot, hrun, hterm]
-  · rfl
-  · intro ch hbad; unfold wakeChannelChecked
-    cases hbad with
-    | inl hz => simp [hz]
-    | inr hne => simp [hne.1, hne.2]
-  · intro hact ch hslot hctx hrun; unfold wakeChannelChecked; simp [hslot, hctx, hrun, hact]
-    cases isOpenWakeTarget vr.run ch.slotId <;> rfl
 
 theorem engine_dt_zero_no_decay_or_finite_drain {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
@@ -1251,17 +1220,17 @@ theorem vrRunStage2Wave_zero_edges {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     unfold vrRunStage2Wave
     split
     · rfl
-    · cases pickNextStage2Item cg vr.run se with
+    · cases pickNextStage2Item cg vr.run se 0 with
       | none => rfl
       | some choice =>
         cases choice with
         | intBuf eid => dsimp only; rw [ite_eq_left (Rat.le_refl (a := 0))]
         | outCh cid => exact ih _ _
 
-/-- A zero-duration step from any active Run, including one suspended at its
-    activation limit, executes no internal pipe transfer. The complete Stage 2
-    wave records no stepped edges and each finite pipe has zero slice capacity.
-    Instantaneous routing may still enqueue measure during the step. -/
+/-- A zero-duration step ($\Delta\tau = 0$) from any active Execution (including one suspended at
+its activation limit) executes no internal finite-bandwidth pipe transfers, since every finite
+pipe has zero slice capacity at $\Delta\tau = 0$. Instantaneous zero-latency routing may still
+enqueue and process measure during the step. -/
 @[ogmr_prop lifecycle_pipeline 75 "Zero-Time Resumption After Activation Truncation"]
 theorem engine_zero_step_no_internal_transfer {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W Locus : Type} [DecidableEq Locus] (clex : CompiledLexicon nM nC) (adp : Adapter nM nC W Locus)
@@ -1273,7 +1242,7 @@ theorem engine_zero_step_no_internal_transfer {nM nC nCV : Nat} {cg : CoreGraph 
     let flushed := vrFlushPersistentUnhandled adp (match cfg.stepMode with
       | .fixed => after.1
       | .exactSubstep => vrDecayAllNodes adp cfg after.1 0 true)
-    let st := vrEmitMaxActDiag adp cfg [] after.2 flushed
+    let st := vrEmitMaxActDiag adp cfg [] 0 after.2 flushed
     wave.2.2 = [] ∧
     (∀ ib ∈ p.1.run.intBufs, ∀ b, ib.bandwidth = .finite b →
       sliceQty ib.q 0 (clampBandwidth ib.bandwidth) = 0) ∧
@@ -1291,141 +1260,29 @@ theorem engine_zero_step_no_internal_transfer {nM nC nCV : Nat} {cg : CoreGraph 
     rw [vrRunStage2Wave_zero_edges]
     cases cfg.stepMode <;> rfl
 
-/-- Replace `adp.stepChannel` on all concept channels (`conceptId = some c`) with a pure no-op. -/
-def adapterNoConceptStep {nM nC : Nat} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) : Adapter nM nC W Locus :=
-  { adp with stepChannel := fun w info => if info.conceptId.isSome then (w, {}) else adp.stepChannel w info }
-
-/-- Helper lemma: `vrFeedHeadToOutCh` never invokes concept `stepChannel` during the immediate
-    open phase and leaves `(ledger m).absorbed` unchanged. (The full non-vacuous Stage-2 skip and
-    zero-bandwidth `IN` termination theorem lives in `OGMR.Runtime.Engine.GlobalTheorems`.) -/
-theorem engine_openClose_skips_concept_step {nM nC nCV : Nat}
-    {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
-    (adp : Adapter nM nC W Locus)
-    (vr : VerifiedRun cg W Locus)
-    (htok : ∃ t ts, vr.run.pendingTokens = t :: ts)
-    (conceptId : Fin nC) (params : List Rat) (topoB : Bandwidth Rat) (tickDt : Rat) :
-    let res := vrFeedHeadToOutCh adp vr htok conceptId params topoB tickDt
-    let resNoStep := vrFeedHeadToOutCh (adapterNoConceptStep adp) vr htok conceptId params topoB tickDt
-    res.world = resNoStep.world ∧
-    res.run = resNoStep.run ∧
-    ∀ m : Fin nM, (res.run.ledger m).absorbed = (vr.run.ledger m).absorbed := by
-  have hEmitEq : ∀ (w : W) (nid : Nat) (chs : List (UnhandledChState nM Locus))
-      (m0 : Fin nM) (dt amt : Rat) (loc : Locus) (pk : Option UnhandledKey) (st ctxId rid : Nat),
-      emitUnhandled adp w nid chs m0 dt amt loc pk st ctxId rid =
-      emitUnhandled (adapterNoConceptStep adp) w nid chs m0 dt amt loc pk st ctxId rid := by
-    intro w nid chs m0 dt amt loc pk st ctxId rid
-    unfold emitUnhandled adapterNoConceptStep
-    split
-    · rfl
-    · cases pk with
-      | none => rfl
-      | some key => rfl
-  have hAddBufEq : ∀ (w : W) (eid : Nat) (m0 : Fin nM) (sh : Rat) (loc : Locus) (rdt span : Rat) (bs : List (IntBuf nM nCV Locus)),
-      addToIntBuf adp w eid m0 sh loc rdt span bs = addToIntBuf (adapterNoConceptStep adp) w eid m0 sh loc rdt span bs := by
-    intro w eid m0 sh loc rdt span bs
-    induction bs generalizing w with
-    | nil => rfl
-    | cons ib ibs ih =>
-      unfold addToIntBuf; split
-      · rfl
-      · rw [ih]
-  have hRouteEq : ∀ (w : W) (m0 : Fin nM) (loc : Locus) (ic : Bool) (sk : StreamKey) (rdt : Rat)
-      (al : List (CoreEdge nCV × Rat)) (bs : List (IntBuf nM nCV Locus)) (ts : List (Token nM nCV Locus))
-      (zh : Nat) (rs : Rat) (zr : List (ZeroVisit nCV Locus)) (span : Option Rat) (credit : Bool),
-      routeAllocated adp w m0 loc ic sk rdt al bs ts zh rs zr span credit =
-      routeAllocated (adapterNoConceptStep adp) w m0 loc ic sk rdt al bs ts zh rs zr span credit := by
-    intro w m0 loc ic sk rdt al
-    induction al generalizing w with
-    | nil => intros; rfl
-    | cons p rest ih =>
-      intro bs ts zh rs zr span credit; rcases p with ⟨e, sh⟩
-      simp only [routeAllocated]; split
-      · exact ih w bs ts zh rs zr span credit
-      · cases e.bandwidth with
-        | infinite => exact ih w bs _ zh rs zr span credit
-        | finite _ =>
-          rw [hAddBufEq]
-          cases addToIntBuf (adapterNoConceptStep adp) w e.edgeId m0 sh loc rdt (arrivalSpan ic rdt span) bs <;> exact ih _ _ _ zh rs zr span credit
-  have hPoolEq : ∀ (w : W) (fb : Locus) (ex : Option (Locus × Rat)) (inc : List (Locus × Rat)),
-      resolvePoolLocus adp w fb ex inc = resolvePoolLocus (adapterNoConceptStep adp) w fb ex inc := by
-    intro w fb ex inc; unfold resolvePoolLocus; rfl
-  have hRefillEq : ∀ (w : W) (t : Token nM nCV Locus) (td : Rat) (cs : List (OutChState nM nC nCV Locus)),
-      refillOutCh adp w t td cs = refillOutCh (adapterNoConceptStep adp) w t td cs := by
-    intro w t td cs; induction cs with
-    | nil => rfl
-    | cons c cs ih =>
-      unfold refillOutCh; split
-      · rw [hPoolEq]
-      · rw [ih]
-  dsimp only
-  unfold vrFeedHeadToOutCh
-  split
-  · rename_i hnil; rcases htok with ⟨_, _, heq⟩; rw [hnil] at heq; cases heq
-  · rename_i t ts h
-    split
-    · simp only [vrDropBlockedOutHead, vrDropHeadUnhandled, hEmitEq, true_and]
-      intro m; unfold ledgerUnhandled; split <;> rfl
-    have hWR :
-        vrFeedHeadToOutChWorldRun adp vr t ts conceptId params topoB tickDt =
-        vrFeedHeadToOutChWorldRun (adapterNoConceptStep adp) vr t ts conceptId params topoB tickDt := by
-      unfold vrFeedHeadToOutChWorldRun
-      have hRef : refillOutCh (adapterNoConceptStep adp) vr.world t tickDt vr.run.outChannels =
-                  refillOutCh adp vr.world t tickDt vr.run.outChannels := (hRefillEq _ _ _ _).symm
-      rw [hRef]
-      cases refillOutCh adp vr.world t tickDt vr.run.outChannels with
-      | some _ => rfl
-      | none =>
-        have hOpenEq : (adapterNoConceptStep adp).openChannel = adp.openChannel := rfl
-        have hDiagEq : (adapterNoConceptStep adp).onDiagnostic = adp.onDiagnostic := rfl
-        have hCloseEq : (adapterNoConceptStep adp).closeChannel = adp.closeChannel := rfl
-        have hPool : resolvePoolLocus (adapterNoConceptStep adp) vr.world t.locus none (tokenWeightedLoci t 1) =
-                     resolvePoolLocus adp vr.world t.locus none (tokenWeightedLoci t 1) := (hPoolEq _ _ _ _).symm
-        dsimp only
-        simp only [hPool, hOpenEq, hDiagEq, hCloseEq]
-        split
-        · simp only [hRouteEq, hEmitEq]
-        · rfl
-    refine ⟨congrArg Prod.fst hWR, congrArg Prod.snd hWR, ?_⟩
-    · intro m
-      unfold vrFeedHeadToOutChWorldRun
-      dsimp only
-      cases refillOutCh adp vr.world t tickDt vr.run.outChannels with
-      | some _ => rfl
-      | none =>
-        dsimp only
-        cases (adp.openChannel (resolvePoolLocus adp vr.world t.locus none (tokenWeightedLoci t 1)).1
-          { channel := mkCh vr.run.contextId vr.run.runId vr.run.nextChannelId, direction := .out
-          , measureId := t.measureId, conceptId := some conceptId
-          , params := params, topologyBandwidth := topoB
-          , locus := (resolvePoolLocus adp vr.world t.locus none (tokenWeightedLoci t 1)).2
-          , sourceTag := vr.run.sourceTag }).2.shouldClose with
-        | false => rfl
-        | true =>
-          simp only [↓reduceIte, ledgerUnhandled]
-          by_cases hm : m = t.measureId <;> simp [hm]
-
 theorem vrEnsureInEntriesOpened_inChannels_forall {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
     (hnot : vr.run.inEntriesOpened = false)
     (Q : InChState nM nCV Locus → Prop)
-    (hstep : ∀ (w : W) (cid : Nat) (p : InEntryDef nM nCV),
-      let chHandle := mkCh vr.run.contextId vr.run.runId cid
-      let openInfo : ChannelOpenInfo nM nC Locus :=
-        { channel := chHandle, direction := .inp, measureId := p.measure, conceptId := none
-        , params := [], topologyBandwidth := p.topoB, locus := vr.run.initLocus, sourceTag := vr.run.sourceTag }
-      let rep := (adp.openChannel w openInfo).2
-      let effB := clampBandwidth rep.effectiveB
+    (hstep : ∀ (w : W) (cid : ChannelId) (p : InEntryDef nM nCV),
+      let openInfo : InChannelOpenInfo nM Locus :=
+        { channelId := cid, measureId := p.measure
+        , topologyBandwidth := p.topoB, inLocus := vr.run.initLocus, sourceTag := vr.run.sourceTag }
+      let rep := (adp.inChannelOpen w openInfo).2
+      let (outLoc, hasCustom) := match rep.newOutLocus with
+        | some ol => (ol, true)
+        | none    => (vr.run.initLocus, false)
       Q { channelId := cid, targetNode := p.targetNode, measureId := p.measure
-        , effB := effB, locus := rep.newLocus.getD vr.run.initLocus
-        , closed := rep.shouldClose || decide (effB = .finite 0) }) :
+        , topoB := p.topoB, bandwidth := clampBandwidth rep.bandwidth
+        , inLocus := vr.run.initLocus, outLocus := outLoc
+        , hasCustomOutLocus := hasCustom, closed := rep.shouldClose }) :
     ∀ c ∈ (vrEnsureInEntriesOpened adp vr).run.inChannels, Q c := by
   unfold vrEnsureInEntriesOpened
   simp only [hnot, Bool.false_eq_true, ↓reduceIte]
-  have hfold : ∀ (es : List (InEntryDef nM nCV)) (acc : W × List (InChState nM nCV Locus) × Nat),
+  have hfold : ∀ (es : List (InEntryDef nM nCV)) (acc : W × List (InChState nM nCV Locus) × ChannelId),
       (∀ c ∈ acc.2.1, Q c) →
-      ∀ c ∈ (es.foldl (openAutoInStep adp vr.run.contextId vr.run.runId vr.run.sourceTag vr.run.initLocus) acc).2.1, Q c := by
+      ∀ c ∈ (es.foldl (openAutoInStep adp vr.run.sourceTag vr.run.initLocus) acc).2.1, Q c := by
     intro es; induction es with
     | nil => intro _ hacc; exact hacc
     | cons p ps ih =>
@@ -1437,20 +1294,5 @@ theorem vrEnsureInEntriesOpened_inChannels_forall {nM nC nCV : Nat}
       | inl hm => exact hacc c hm
       | inr heq => rw [heq]; exact hstep acc.1 acc.2.2 p
   exact hfold cg.inEntries (vr.world, [], vr.run.nextChannelId) (fun _ h => by cases h)
-
-theorem engine_inZeroBandwidth_immediate_close {nM nC nCV : Nat}
-    {cg : CoreGraph nM nC nCV} {W Locus : Type}
-    (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
-    (hnot : vr.run.inEntriesOpened = false)
-    (hzero : ∀ (w : W) (info : ChannelOpenInfo nM nC Locus), info.direction = .inp →
-      clampBandwidth (adp.openChannel w info).2.effectiveB = .finite 0) :
-    ∀ c ∈ (vrEnsureInEntriesOpened adp vr).run.inChannels, c.closed = true :=
-  vrEnsureInEntriesOpened_inChannels_forall adp vr hnot (fun c => c.closed = true) fun w cid p => by
-    dsimp only
-    have hz := hzero w
-      { channel := mkCh vr.run.contextId vr.run.runId cid, direction := .inp, measureId := p.measure
-      , conceptId := none, params := [], topologyBandwidth := p.topoB, locus := vr.run.initLocus
-      , sourceTag := vr.run.sourceTag } rfl
-    simp [hz]
 
 end OGMR

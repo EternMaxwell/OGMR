@@ -197,6 +197,102 @@ std::optional<uint32_t> OgmrLexiconImpl::findConceptIdx(OgmrConceptId id) const 
     return std::nullopt;
 }
 
+OgmrStatus OgmrLexiconImpl::findMeasure(std::string_view name, OgmrMeasureId& outId) const noexcept {
+    outId = OGMR_MEASURE_ID_NONE;
+    if (name.empty()) return OGMR_STATUS_INVALID_ARGUMENT;
+    for (const auto& m : measures) {
+        if (std::string_view{m.name} == name) {
+            outId = m.id;
+            return OGMR_STATUS_OK;
+        }
+    }
+    return OGMR_STATUS_NOT_FOUND;
+}
+
+OgmrStatus OgmrLexiconImpl::findConcept(std::string_view name, OgmrConceptId& outId) const noexcept {
+    outId = OGMR_CONCEPT_ID_NONE;
+    if (name.empty()) return OGMR_STATUS_INVALID_ARGUMENT;
+    for (const auto& c : concepts) {
+        if (std::string_view{c.name} == name) {
+            outId = c.id;
+            return OGMR_STATUS_OK;
+        }
+    }
+    return OGMR_STATUS_NOT_FOUND;
+}
+
+OgmrStatus OgmrLexiconImpl::getMeasureAt(uint32_t index, OgmrMeasureInfo& outInfo) const noexcept {
+    outInfo = OgmrMeasureInfo{};
+    if (index >= measures.size()) return OGMR_STATUS_INVALID_ARGUMENT;
+    const auto& m = measures[index];
+    outInfo.id   = m.id;
+    outInfo.name = OgmrStringView{m.name.empty() ? nullptr : m.name.data(), m.name.size()};
+    return OGMR_STATUS_OK;
+}
+
+OgmrStatus OgmrLexiconImpl::getMeasureInfo(OgmrMeasureId id, OgmrMeasureInfo& outInfo) const noexcept {
+    outInfo = OgmrMeasureInfo{};
+    if (id == OGMR_MEASURE_ID_NONE) return OGMR_STATUS_INVALID_ARGUMENT;
+    auto idx = findMeasureIdx(id);
+    if (!idx) return OGMR_STATUS_NOT_FOUND;
+    return getMeasureAt(*idx, outInfo);
+}
+
+OgmrStatus OgmrLexiconImpl::getConceptAt(uint32_t index, OgmrConceptInfo& outInfo) const noexcept {
+    outInfo = OgmrConceptInfo{};
+    if (index >= concepts.size()) return OGMR_STATUS_INVALID_ARGUMENT;
+    const auto& c  = concepts[index];
+    const auto& pv = conceptParamViews[index];
+    outInfo.id                  = c.id;
+    outInfo.allowedMeasureCount = static_cast<uint32_t>(c.allowedMeasures.size());
+    outInfo.name                = OgmrStringView{c.name.empty() ? nullptr : c.name.data(), c.name.size()};
+    outInfo.allowedMeasures     = c.allowedMeasures.empty() ? nullptr : c.allowedMeasures.data();
+    outInfo.paramCount          = static_cast<uint32_t>(c.params.size());
+    outInfo.params              = pv.empty() ? nullptr : pv.data();
+    return OGMR_STATUS_OK;
+}
+
+OgmrStatus OgmrLexiconImpl::getConceptInfo(OgmrConceptId id, OgmrConceptInfo& outInfo) const noexcept {
+    outInfo = OgmrConceptInfo{};
+    if (id == OGMR_CONCEPT_ID_NONE) return OGMR_STATUS_INVALID_ARGUMENT;
+    auto idx = findConceptIdx(id);
+    if (!idx) return OGMR_STATUS_NOT_FOUND;
+    return getConceptAt(*idx, outInfo);
+}
+
+OgmrStatus OgmrLexiconImpl::getConversionAt(uint32_t index, OgmrConversionInfo& outInfo) const noexcept {
+    outInfo = OgmrConversionInfo{};
+    if (index >= rawConversions.size()) return OGMR_STATUS_INVALID_ARGUMENT;
+    const auto& e = rawConversions[index];
+    outInfo.fromMeasureId = e.fromId;
+    outInfo.toMeasureId   = e.toId;
+    outInfo.rate          = e.rate;
+    outInfo.loss          = e.loss;
+    return OGMR_STATUS_OK;
+}
+
+OgmrStatus OgmrLexiconImpl::getConversionRoute(OgmrMeasureId fromId, OgmrMeasureId toId,
+                                               OgmrConversionRoute& outRoute) const noexcept {
+    outRoute = OgmrConversionRoute{};
+    if (fromId == OGMR_MEASURE_ID_NONE || toId == OGMR_MEASURE_ID_NONE) {
+        return OGMR_STATUS_INVALID_ARGUMENT;
+    }
+    auto uOpt = findMeasureIdx(fromId);
+    auto vOpt = findMeasureIdx(toId);
+    if (!uOpt || !vOpt) return OGMR_STATUS_NOT_FOUND;
+    if (*uOpt == *vOpt) {
+        outRoute = OgmrConversionRoute{OGMR_TRUE, 0u, 1.0, 1.0};
+        return OGMR_STATUS_OK;
+    }
+    const auto* r = getRoute(*uOpt, *vOpt);
+    if (!r) {
+        outRoute = OgmrConversionRoute{OGMR_FALSE, 0u, 0.0, 0.0};
+        return OGMR_STATUS_OK;
+    }
+    outRoute = OgmrConversionRoute{OGMR_TRUE, r->hops, r->rateProd, r->retentionProd};
+    return OGMR_STATUS_OK;
+}
+
 /* ========================================================================= */
 /* OgmrLexiconBuilderImpl                                                    */
 /* ========================================================================= */
@@ -278,6 +374,9 @@ OgmrStatus OgmrLexiconBuilderImpl::importFrom(const OgmrLexiconImpl& src) {
 }
 
 OgmrStatus OgmrLexiconBuilderImpl::addMeasure(std::string_view name, OgmrMeasureId& outId) {
+    if (name.empty()) {
+        return OGMR_STATUS_INVALID_ARGUMENT;
+    }
     if (hasMeasureName(name)) {
         return OGMR_STATUS_ALREADY_EXISTS;
     }
@@ -285,7 +384,7 @@ OgmrStatus OgmrLexiconBuilderImpl::addMeasure(std::string_view name, OgmrMeasure
     m.name.assign(name.data(), name.size());
     measures.reserve(measures.size() + 1);
     OgmrMeasureId id = OGMR_MEASURE_ID_NONE;
-    if (!OgmrContextImpl::tryAllocateSymbolId(context->nextMeasureId, id)) {
+    if (!context->tryAllocateMeasureId(id)) {
         return OGMR_STATUS_OUT_OF_MEMORY;
     }
     m.id = id;
@@ -312,16 +411,45 @@ OgmrStatus OgmrLexiconBuilderImpl::addConcept(const OgmrConceptDesc& desc, OgmrC
     if (!resolveNonEmptyStringView(desc.name, name)) {
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
-    if (desc.paramRangeCount > 0 && desc.paramRanges == nullptr) {
+    if ((desc.allowedMeasureCount > 0u && desc.allowedMeasures == nullptr) ||
+        (desc.paramCount > 0u && desc.params == nullptr)) {
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
-    for (uint32_t i = 0; i < desc.paramRangeCount; ++i) {
-        if (!isValidRange(desc.paramRanges[i])) {
+    for (uint32_t i = 0u; i < desc.allowedMeasureCount; ++i) {
+        const OgmrMeasureId mid = desc.allowedMeasures[i];
+        if (mid == OGMR_MEASURE_ID_NONE) {
             return OGMR_STATUS_INVALID_ARGUMENT;
         }
+        for (uint32_t j = 0u; j < i; ++j) {
+            if (desc.allowedMeasures[j] == mid) {
+                return OGMR_STATUS_INVALID_ARGUMENT;
+            }
+        }
     }
-    if (desc.measureId != OGMR_MEASURE_ID_NONE && !hasMeasureId(desc.measureId)) {
-        return OGMR_STATUS_NOT_FOUND;
+    auto viewOfValidated = [](OgmrStringView v) noexcept -> std::string_view {
+        if (v.length == OGMR_STRLEN) return std::string_view{v.data, std::strlen(v.data)};
+        return (v.length == 0u) ? std::string_view{} : std::string_view{v.data, v.length};
+    };
+    for (uint32_t i = 0u; i < desc.paramCount; ++i) {
+        if (!isValidRange(desc.params[i].range)) {
+            return OGMR_STATUS_INVALID_ARGUMENT;
+        }
+        std::string_view pname;
+        if (!resolveOptionalStringView(desc.params[i].name, pname)) {
+            return OGMR_STATUS_INVALID_ARGUMENT;
+        }
+        if (!pname.empty()) {
+            for (uint32_t j = 0u; j < i; ++j) {
+                if (viewOfValidated(desc.params[j].name) == pname) {
+                    return OGMR_STATUS_INVALID_ARGUMENT;
+                }
+            }
+        }
+    }
+    for (uint32_t i = 0u; i < desc.allowedMeasureCount; ++i) {
+        if (!hasMeasureId(desc.allowedMeasures[i])) {
+            return OGMR_STATUS_NOT_FOUND;
+        }
     }
     if (hasConceptName(name)) {
         return OGMR_STATUS_ALREADY_EXISTS;
@@ -329,14 +457,23 @@ OgmrStatus OgmrLexiconBuilderImpl::addConcept(const OgmrConceptDesc& desc, OgmrC
 
     ConceptDef c(alloc);
     c.name.assign(name.data(), name.size());
-    c.boundMeasure = desc.measureId;
-    c.paramRanges.reserve(desc.paramRangeCount);
-    for (uint32_t i = 0; i < desc.paramRangeCount; ++i) {
-        c.paramRanges.push_back(desc.paramRanges[i]);
+    c.allowedMeasures.reserve(desc.allowedMeasureCount);
+    for (uint32_t i = 0u; i < desc.allowedMeasureCount; ++i) {
+        c.allowedMeasures.push_back(desc.allowedMeasures[i]);
     }
-    concepts.reserve(concepts.size() + 1);
+    c.params.reserve(desc.paramCount);
+    for (uint32_t i = 0u; i < desc.paramCount; ++i) {
+        ParamDef pd(alloc);
+        const std::string_view pname = viewOfValidated(desc.params[i].name);
+        if (!pname.empty()) {
+            pd.name.assign(pname.data(), pname.size());
+        }
+        pd.range = desc.params[i].range;
+        c.params.push_back(std::move(pd));
+    }
+    concepts.reserve(concepts.size() + 1u);
     OgmrConceptId id = OGMR_CONCEPT_ID_NONE;
-    if (!OgmrContextImpl::tryAllocateSymbolId(context->nextConceptId, id)) {
+    if (!context->tryAllocateConceptId(id)) {
         return OGMR_STATUS_OUT_OF_MEMORY;
     }
     c.id = id;
@@ -357,6 +494,13 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
     lex->concepts = concepts;
     std::sort(lex->concepts.begin(), lex->concepts.end(),
         [](const ConceptDef& a, const ConceptDef& b) { return a.id < b.id; });
+    for (const auto& c : lex->concepts) {
+        for (OgmrMeasureId mid : c.allowedMeasures) {
+            if (!lex->findMeasureIdx(mid)) {
+                return OGMR_STATUS_VALIDATION_FAILED;
+            }
+        }
+    }
 
     lex->rawConversions = conversions;
     std::sort(lex->rawConversions.begin(), lex->rawConversions.end(),
@@ -471,6 +615,19 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
                 lex->exactData->routeRates[flat] = std::move(cur[t].rateExact);
             }
         }
+    }
+
+    lex->conceptParamViews.reserve(lex->concepts.size());
+    for (const auto& c : lex->concepts) {
+        CoreVec<OgmrParamDesc> pv{lexAlloc};
+        pv.reserve(c.params.size());
+        for (const auto& p : c.params) {
+            pv.push_back(OgmrParamDesc{
+                OgmrStringView{p.name.empty() ? nullptr : p.name.data(), p.name.size()},
+                p.range
+            });
+        }
+        lex->conceptParamViews.push_back(std::move(pv));
     }
 
     outLexicon = std::move(lex);

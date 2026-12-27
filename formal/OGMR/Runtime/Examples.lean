@@ -10,40 +10,34 @@ import OGMR.Runtime.Engine.TraceTheorems
 import OGMR.Spec.Attr
 
 /-!
-  # OGMR.Examples — End-to-End Formal Verification of All 7 Real World Adapters + v0.9.0 Audit Regressions
+  # OGMR.Examples — End-to-End Formal Verification of All 7 World Adapters (v1.0.0)
 
-  Pure `G = (V, E)` graphs with:
-  - Sealed `CompiledLexicon` (`compileLexiconChecked`, N1+2A separate Measure/Concept unique names),
-  - Auto `IN` (`conceptId = none ∧ inDegree = 0`) + Auto `OUT` (`conceptId = some c`) carrying 1-based `nodeId`,
-  - Strict 3A parameter arity (`conceptId = none → params = []`, `some c → params.length = c.params.length`),
-  - B-Pure + unit-consistent T2 `topologyBandwidth`,
-  - Zero-callback `createRun` + payload-free `wakeChannel` + Stage-0 `dTau = 0, budget = 0` pure control callbacks,
-  - Full regression suite for BUG-1..9, strengthened `RunInv` (`RunNonneg + ClosedOutZeroQ`), and contractive cycle dust flush!
+  Pure `G = (V, E)` graphs verified under the OGMR v1.0.0 split bandwidth-sliced runtime:
+  - Sealed `CompiledLexicon` (`compileLexiconChecked`, separate Measure/Concept namespaces,
+    static `allowedMeasures` concept whitelists),
+  - Automatic `IN` (`conceptId = none ∧ inDegree = 0`) and automatic `OUT` (`conceptId = some c`),
+  - Parameter arity validation (`conceptId = none → params = []`, `some c → params.length = c.params.length`),
+  - Split Adapter callbacks (`inChannelOpen`/`inChannelStep`/`inChannelClose`, `outChannelOpen`/`outChannelPulse`/`outChannelStream`/`outChannelClose`,
+    `mergeLoci`) with explicit `FlowKind` (`continuous` vs `pulse`), read-only `topologyBandwidth`
+    hints, Core bandwidth slicing by `B_eff`, and direct `OUT(NONE)` routing without `outChannelOpen`/`outChannelClose`,
+  - Locus fiber separation (`x_in ⊥ x_out`), monotonic value `ChannelId`, zero-callback `createRun`,
+    unified `RunInv` (`RunNonneg + ClosedOutZeroQ + ChannelIdInv`), and contractive cycle dust flush.
 -/
 
 namespace OGMR.Examples
 open OGMR
 
-private def simpleLex1 (cName : String) : Lexicon 1 1 where
-  measureNames := fun _ => "energy"
-  converts := []
-  concepts := fun _ => { name := cName, measure := some 0 }
-
-private def simpleLex2 (c1 c2 : String) : Lexicon 1 2 where
-  measureNames := fun _ => "energy"
-  converts := []
-  concepts := fun i => match i.val with
-    | 0 => { name := c1, measure := some 0 }
-    | _ => { name := c2, measure := some 0 }
-
 private def dedupTags (xs : List (List String × Rat)) : List String :=
   (xs.foldl (fun a (ls, _) => a ++ ls) []).foldl
     (fun acc tag => if acc.contains tag then acc else acc ++ [tag]) []
 
+private def recordChId (xs : List ChannelId) (cid : ChannelId) : List ChannelId :=
+  if xs.contains cid then xs else xs ++ [cid]
+
 private def runTicks {nM nC n : Nat} {W L : Type} [DecidableEq L]
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC n) (adp : Adapter nM nC W L)
     (cfg : RunConfig) (w0 : W) (loc0 : L) (tag : Nat := 0) (dts : List Rat) :=
-  runSteps clex g adp cfg (createRun clex g w0 loc0 tag 1) (dts.map (fun dt => (id, [], dt)))
+  runSteps clex g adp cfg (createRun clex g w0 loc0 tag 1) (dts.map (fun dt => (id, dt)))
 
 /-! ==========================================================================
     EXAMPLE 1: WetSensor + HeatResist + Nova + Multi-Hop APSP (`fire→mana→ice`)
@@ -68,10 +62,10 @@ def lex : Lexicon 3 4 where
     { u := mFire, v := mMana, rate := (1 : Rat) / 2, loss := (3 : Rat) / 10 }
   ]
   concepts := fun i => match i.val with
-    | 0 => { name := "sensor_wet", measure := some mMana }
-    | 1 => { name := "shock",      measure := some mIce }
-    | 2 => { name := "heat",       measure := some mFire }
-    | _ => { name := "nova",       measure := some mIce }
+    | 0 => { name := "sensor_wet", allowedMeasures := [mMana] }
+    | 1 => { name := "shock",      allowedMeasures := [mIce] }
+    | 2 => { name := "heat",       allowedMeasures := [mFire] }
+    | _ => { name := "nova",       allowedMeasures := [mIce] }
 
 def clex : CompiledLexicon 3 4 := compileLexiconChecked lex
 
@@ -87,8 +81,8 @@ def nShock  : Fin 5 := ⟨2, by omega⟩
 def nHeat   : Fin 5 := ⟨3, by omega⟩
 def nNova   : Fin 5 := ⟨4, by omega⟩
 
-/-- ONE single B-Pure graph runs ALL FOUR modes (discrete `∞`, discrete `10^6`, continuous `10/s`,
-    and throttled `B_sensor = 4/s` + `dt = 0`) because Adapter decides `B_eff` at `openChannel`! -/
+/-- One graph runs single-tick, continuous, and throttled bandwidth-sliced modes because the
+    Adapter chooses supply in `inChannelStep` and effective channel bandwidth `B_eff` in `outChannelOpen`. -/
 def graph : FlowGraph 3 4 5 where
   nodes := fun i => match i.val with
     | 0 => { measure := mMana, conceptId := none }            -- Auto IN (mana)
@@ -115,94 +109,102 @@ structure MagicWorld where
   sensorOpens    : Nat := 0
   shockOpens     : Nat := 0
   heatOpens      : Nat := 0
-  unhandledOpens : Nat := 0
+  unhandledChIds : List ChannelId := []
   deriving DecidableEq
 
-/-- Real World Adapter for Example 1 (`wetness = 7/10`, `heatResistCap = 14`, `novaCap = 3`). -/
-def magicAdapter (inB sensorB : Bandwidth Rat) (downB : Bandwidth Rat := sensorB)
+private def settleMagicOut (w : MagicWorld) (cid : ChannelId) (mId : Fin 3)
+    (cOpt : Option (Fin 4)) (budget : Rat) : MagicWorld × OutStepReply String :=
+  match cOpt with
+  | some c =>
+    if c = cSensorWet then
+      (w, { consumed := 0, matchList := [{ hitLocus := "wet_target", gain := (7 : Rat) / 10 }] })
+    else if c = cShock then
+      ({ w with shockDmg := w.shockDmg + budget }, { consumed := budget })
+    else if c = cHeat then
+      let absorbed := fmin budget 14
+      ({ w with heatDmg := w.heatDmg + absorbed }, { consumed := absorbed })
+    else if c = cNova then
+      let absorbed := fmin budget 3
+      ({ w with novaDmg := w.novaDmg + absorbed }, { consumed := absorbed })
+    else (w, {})
+  | none =>
+    let ids := recordChId w.unhandledChIds cid
+    let w' :=
+      if mId = mMana then { w with unhandledMana := w.unhandledMana + budget, unhandledChIds := ids }
+      else if mId = mFire then { w with unhandledFire := w.unhandledFire + budget, unhandledChIds := ids }
+      else { w with unhandledIce := w.unhandledIce + budget, unhandledChIds := ids }
+    (w', {})
+
+/-- Bandwidth-sliced World Adapter for Example 1 (`wetness = 7/10`, `heatResistCap = 14`, `novaCap = 3`).
+    `outChannelOpen` sets `bandwidth := sensorBw` on `cSensorWet`; Core slices by `B_eff` and delivers the
+    post-`FLOW` budget to `outChannelStream` / `outChannelPulse`. -/
+def magicAdapter (inRate : Rat := 10) (sensorBw : Bandwidth Rat := .infinite)
     (discretePulse : Bool := true) : Adapter 3 4 MagicWorld String where
-  openChannel := fun w info =>
-    match info.direction, info.conceptId with
-    | .inp, _ => (w, { effectiveB := inB })
-    | .out, some c =>
-      if c = cSensorWet then ({ w with sensorOpens := w.sensorOpens + 1 }, { effectiveB := sensorB })
-      else if c = cShock then ({ w with shockOpens := w.shockOpens + 1 }, { effectiveB := downB })
-      else if c = cHeat then ({ w with heatOpens := w.heatOpens + 1 }, { effectiveB := downB })
-      else (w, { effectiveB := downB })
-    | .out, none => ({ w with unhandledOpens := w.unhandledOpens + 1 }, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    let bud := info.finiteBudget
-    match info.direction, info.conceptId with
-    | .inp, _ =>
-      if discretePulse then (w, { amount := 100, shouldClose := true })
-      else (w, { amount := bud })
-    | .out, some c =>
-      if c = cSensorWet then
-        (w, { amount := 0, matchList := [{ hitLocus := "wet_target", gain := (7 : Rat) / 10 }] })
-      else if c = cShock then
-        ({ w with shockDmg := w.shockDmg + bud }, { amount := bud })
-      else if c = cHeat then
-        let absorbed := if bud ≤ 14 then bud else 14
-        ({ w with heatDmg := w.heatDmg + absorbed }, { amount := absorbed })
-      else if c = cNova then
-        let absorbed := if bud ≤ 3 then bud else 3
-        ({ w with novaDmg := w.novaDmg + absorbed }, { amount := absorbed })
-      else (w, {})
-    | .out, none =>
-      let w' :=
-        if info.measureId = mMana then { w with unhandledMana := w.unhandledMana + bud }
-        else if info.measureId = mFire then { w with unhandledFire := w.unhandledFire + bud }
-        else { w with unhandledIce := w.unhandledIce + bud }
-      (w', {})
-  closeChannel := fun w _ => w
+  inChannelOpen := fun w _ => (w, {})
+  inChannelStep := fun w info =>
+    if discretePulse then (w, { supply := 100, shouldClose := true })
+    else (w, { supply := inRate * info.dTau })
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w info =>
+    if info.conceptId = cSensorWet then
+      ({ w with sensorOpens := w.sensorOpens + 1 }, { bandwidth := sensorBw })
+    else if info.conceptId = cShock then
+      ({ w with shockOpens := w.shockOpens + 1 }, {})
+    else if info.conceptId = cHeat then
+      ({ w with heatOpens := w.heatOpens + 1 }, {})
+    else (w, {})
+  outChannelPulse := fun w info => settleMagicOut w info.channelId info.measureId info.conceptId info.budget
+  outChannelStream := fun w info => settleMagicOut w info.channelId info.measureId info.conceptId info.budget
+  outChannelClose := fun w _ => w
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => "empty")
 
-def runDiscrete (sensorB : Bandwidth Rat) :=
-  let adp := magicAdapter .infinite sensorB sensorB true
+def runDiscrete (sensorRateCap : Option Rat := none) :=
+  let bw : Bandwidth Rat := match sensorRateCap with | none => .infinite | some r => .finite r
+  let adp := magicAdapter 10 bw true
   let vr0 := createRun clex graph ({} : MagicWorld) "caster" 0 1
   stepRun clex graph adp {} vr0 1
 
-/-- **Topology & Mechanics**: A three-measure magic lexicon (`mana`, `fire`, `ice`) with indirect
-conversion `fire → mana → ice` (via APSP) feeds a `mana` entry into a world sensor node: the
-sensor's `MATCH` exit drives `shock`, the sensor's `REST` exit drives `heat`, and `heat`'s
-downstream `REST` exit drives `nova`.
+/-- A three-measure lexicon (`mana`, `fire`, `ice`) with indirect conversion `fire → mana → ice`
+feeds a `mana` entry into a world sensor node. The sensor sets its effective channel bandwidth
+$B_{\text{eff}}$ in `outChannelOpen` and reports `{ consumed := 0, matchList := [...] }` in `outChannelStream`
+while Core slices by $B_{\text{eff}}$. Its `MATCH` exit drives `shock`, its `REST` exit drives
+`heat`, and `heat`'s downstream `REST` exit drives `nova`.
 
-**Illustrative Outcomes**:
-- Discrete execution at $B = +\infty$ produces **identically equal** world effects (`shock = 56`,
-  `heat = 14`, `nova = 3`, `unhandled = (21/2 mana, 3 fire, 1 ice)`) and `held = 0` as large
-  finite bandwidth $B = 10^6$ (representative theorem below);
-- Companion theorem `Ex1.ex1_continuous_2a1_verified`: continuous execution ($B_{\text{in}} = 10$)
-  maintains single persistent channels across ticks without close/reopen churn;
-- Companion theorems `Ex1.ex1_throttled_sensor_p1_substep_invariant` and
-  `Ex1.ex1_dt_zero_preserves_continuous_channels`: throttled continuous execution
-  ($B_{\text{sensor}} = 4 < I = 10$) yields identical world state and `held = 6` across
-  $1\times 1.0$, $2\times 0.5$, $4\times 0.25$, and interleaved $\Delta\tau = 0$ schedules. -/
-@[ogmr_example runtimeScenarios 10 ex1 "Scenario 1: Multi-Measure Conversion Diamond and Throttled Sensor"]
+Observed outcomes:
+- Unbounded bandwidth ($B_{\text{eff}} = +\infty$) produces the same world effects (`shock = 56`,
+  `heat = 14`, `nova = 3`, `unhandled = (21/2 mana, 3 fire, 1 ice)`, `held = 0`) as a large
+  finite bandwidth ($B_{\text{eff}} = 10^6/\text{s}$).
+- Continuous supply ($10 \cdot \Delta\tau$) keeps persistent channels open across ticks without
+  close-and-reopen churn (`sensorOpens = shockOpens = heatOpens = 1`).
+- Throttled bandwidth ($B_{\text{eff}} = 4/\text{s}$ under $10/\text{s}$ supply) yields the same
+  world state, `held = 6`, and two reused continuous `OUT(NONE)` stream IDs (`unhandledChIds.length = 2`)
+  across $1 \times 1.0$, $2 \times 0.5$, $4 \times 0.25$, and interleaved $\Delta\tau = 0$ schedules. -/
+@[ogmr_example runtimeScenarios 10 ex1 "Scenario 1: Conversion Diamond and Throttled Sensor"]
 theorem ex1_inf_equals_bigB_and_exact :
-    let resInf := runDiscrete .infinite
-    let resBig := runDiscrete (.finite 1000000)
-    resInf.world = resBig.world ∧
-    resInf.run.status = .finished ∧
-    resBig.run.status = .finished ∧
-    resInf.world.shockDmg = 56 ∧
-    resInf.world.heatDmg = 14 ∧
-    resInf.world.novaDmg = 3 ∧
-    resInf.world.unhandledMana = (21 : Rat) / 2 ∧
-    resInf.world.unhandledFire = 3 ∧
-    resInf.world.unhandledIce = 1 ∧
-    (resInf.run.ledger mMana).inflow = 100 ∧
-    (resInf.run.ledger mMana).convIn = 5 ∧
-    (resInf.run.ledger mFire).convIn = 24 ∧
-    (resInf.run.ledger mIce).convIn = 60 ∧
-    resInf.held mMana = 0 ∧
-    resInf.held mFire = 0 ∧
-    resInf.held mIce = 0 := by
+    let resFull := runDiscrete none
+    let resCap  := runDiscrete (some 1000000)
+    resFull.world = resCap.world ∧
+    resFull.run.status = .finished ∧
+    resCap.run.status = .finished ∧
+    resFull.world.shockDmg = 56 ∧
+    resFull.world.heatDmg = 14 ∧
+    resFull.world.novaDmg = 3 ∧
+    resFull.world.unhandledMana = (21 : Rat) / 2 ∧
+    resFull.world.unhandledFire = 3 ∧
+    resFull.world.unhandledIce = 1 ∧
+    (resFull.run.ledger mMana).inflow = 100 ∧
+    (resFull.run.ledger mMana).convIn = 5 ∧
+    (resFull.run.ledger mFire).convIn = 24 ∧
+    (resFull.run.ledger mIce).convIn = 60 ∧
+    resFull.held mMana = 0 ∧
+    resFull.held mFire = 0 ∧
+    resFull.held mIce = 0 := by
   decide +kernel
 
 def runContinuous :=
-  let adp := magicAdapter (.finite 10) .infinite .infinite false
+  let adp := magicAdapter 10 .infinite false
   let vr0 := createRun clex graph ({} : MagicWorld) "caster" 0 1
-  runSteps clex graph adp {} vr0 [(id, [], (1 : Rat) / 2), (id, [], (1 : Rat) / 2)]
+  runSteps clex graph adp {} vr0 [(id, (1 : Rat) / 2), (id, (1 : Rat) / 2)]
 
 theorem ex1_continuous_2a1_verified :
     let res := runContinuous
@@ -215,14 +217,14 @@ theorem ex1_continuous_2a1_verified :
     res.world.unhandledMana = 1 := by
   decide +kernel
 
-def runThrottled (sched : List ((MagicWorld → MagicWorld) × List ChannelHandle × Rat)) :=
-  let adp := magicAdapter (.finite 10) (.finite 4) .infinite false
+def runThrottled (sched : List ((MagicWorld → MagicWorld) × Rat)) :=
+  let adp := magicAdapter 10 (.finite 4) false
   let vr0 := createRun clex graph ({} : MagicWorld) "caster" 0 1
   runSteps clex graph adp {} vr0 sched
 
-def runThrottled_1x1   := runThrottled [(id, [], 1)]
-def runThrottled_2x05  := runThrottled (List.replicate 2 (id, [], (1:Rat)/2))
-def runThrottled_4x025 := runThrottled (List.replicate 4 (id, [], (1:Rat)/4))
+def runThrottled_1x1   := runThrottled [(id, 1)]
+def runThrottled_2x05  := runThrottled (List.replicate 2 (id, (1:Rat)/2))
+def runThrottled_4x025 := runThrottled (List.replicate 4 (id, (1:Rat)/4))
 
 theorem ex1_throttled_sensor_p1_substep_invariant :
     runThrottled_1x1.world = runThrottled_2x05.world ∧
@@ -230,7 +232,7 @@ theorem ex1_throttled_sensor_p1_substep_invariant :
     runThrottled_1x1.world.sensorOpens = 1 ∧
     runThrottled_1x1.world.shockOpens = 1 ∧
     runThrottled_1x1.world.heatOpens = 1 ∧
-    runThrottled_4x025.world.unhandledOpens = 2 ∧
+    runThrottled_4x025.world.unhandledChIds.length = 2 ∧
     runThrottled_1x1.world.shockDmg = (56 : Rat) / 25 ∧
     runThrottled_1x1.world.heatDmg = (24 : Rat) / 25 ∧
     runThrottled_1x1.world.unhandledMana = (2 : Rat) / 5 ∧
@@ -240,21 +242,21 @@ theorem ex1_throttled_sensor_p1_substep_invariant :
   decide +kernel
 
 def runThrottled_withZeroTick :=
-  runThrottled [(id, [], (1:Rat)/2), (id, [], 0), (id, [], (1:Rat)/2)]
+  runThrottled [(id, (1:Rat)/2), (id, 0), (id, (1:Rat)/2)]
 
 theorem ex1_dt_zero_preserves_continuous_channels :
     runThrottled_withZeroTick.world = runThrottled_1x1.world ∧
     runThrottled_withZeroTick.world.sensorOpens = 1 ∧
     runThrottled_withZeroTick.world.shockOpens = 1 ∧
     runThrottled_withZeroTick.world.heatOpens = 1 ∧
-    runThrottled_withZeroTick.world.unhandledOpens = 2 ∧
+    runThrottled_withZeroTick.world.unhandledChIds.length = 2 ∧
     runThrottled_withZeroTick.held mMana = 6 := by
   decide +kernel
 
 end Ex1
 
 /-! ==========================================================================
-    EXAMPLE 2: Ballistic Fireball Carrier (2A Bare / 2B Pierce / 2C Self-Loop / 2B MaxRange / Partial)
+    EXAMPLE 2: Ballistic Fireball Carrier (2A Bare / 2B Pierce / 2C Self-Loop / 2B MaxRange / Partial / FlowKind)
     ========================================================================== -/
 
 namespace Ex2
@@ -269,9 +271,9 @@ def lex : Lexicon 1 3 where
   measureNames := fun _ => "fire"
   converts := []
   concepts := fun i => match i.val with
-    | 0 => { name := "ballistic", measure := some mFire, params := [{ lo := some 1, hi := some 100 }, { lo := some 1, hi := some 1000 }] }
-    | 1 => { name := "heal_aura", measure := some mFire }
-    | _ => { name := "boom",      measure := some mFire }
+    | 0 => { name := "ballistic", allowedMeasures := [mFire], params := [{ lo := some 1, hi := some 100 }, { lo := some 1, hi := some 1000 }] }
+    | 1 => { name := "heal_aura", allowedMeasures := [mFire] }
+    | _ => { name := "boom",      allowedMeasures := [mFire] }
 
 def clex : CompiledLexicon 1 3 := compileLexiconChecked lex
 
@@ -286,22 +288,37 @@ structure BallLocus where
 inductive Scenario2 where | bare2A | pierce2B | maxRange2B | partialThresh2B deriving DecidableEq
 
 structure PhysicsWorld where
-  propConsumed  : Rat := 0
-  healTotal     : Rat := 0
-  enemy1Dmg     : Rat := 0
-  enemy2Dmg     : Rat := 0
-  selfDetDmg    : Rat := 0
-  sparksTrail   : Rat := 0
-  wallExplosion : Rat := 0
-  boomCount     : Nat := 0
-  ballClosed    : Nat := 0
-  sparksOpens   : Nat := 0
-  healAuraOpens : Nat := 0
+  propConsumed   : Rat := 0
+  healTotal      : Rat := 0
+  enemy1Dmg      : Rat := 0
+  enemy2Dmg      : Rat := 0
+  selfDetDmg     : Rat := 0
+  sparksTrail    : Rat := 0
+  wallExplosion  : Rat := 0
+  flameJetDmg    : Rat := 0
+  boomCount      : Nat := 0
+  ballClosed     : Nat := 0
+  sparksChIds    : List ChannelId := []
+  healAuraOpens  : Nat := 0
+  ballisticKinds : List FlowKind := []
+  flameJetChIds  : List ChannelId := []
+  lastCloseDist  : Rat := 0
   deriving DecidableEq
 
 def graph2A : FlowGraph 1 3 2 where
   nodes := fun i => match i.val with
-    | 0 => { measure := mFire, conceptId := none } -- Auto IN
+    | 0 => { measure := mFire, threshold := 100, leak := 0, conceptId := none } -- Auto IN (.lif → PULSE(100))
+    | _ => { measure := mFire, conceptId := some cBallistic, params := [20, 60] } -- Auto OUT
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite }
+  ]
+
+/-- Direct-fed variant of `graph2A` without a `.lif` threshold on Node 0: delivers
+    `FlowKind.continuous` to the same `cBallistic` concept (opening a continuous flame jet
+    instead of a discrete fireball carrier). -/
+def graph2A_direct : FlowGraph 1 3 2 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := mFire, conceptId := none } -- Auto IN (router → CONTINUOUS)
     | _ => { measure := mFire, conceptId := some cBallistic, params := [20, 60] } -- Auto OUT
   edges := [
     { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := .infinite }
@@ -309,7 +326,7 @@ def graph2A : FlowGraph 1 3 2 where
 
 def graph2B (boomTheta boomLeak : Rat) : FlowGraph 1 3 4 where
   nodes := fun i => match i.val with
-    | 0 => { measure := mFire, conceptId := none }
+    | 0 => { measure := mFire, threshold := 100, leak := 0, conceptId := none }
     | 1 => { measure := mFire, conceptId := some cBallistic, params := [20, 60] }
     | 2 => { measure := mFire, conceptId := some cHealAura }
     | _ => { measure := mFire, threshold := boomTheta, leak := boomLeak, conceptId := some cBoom }
@@ -322,7 +339,7 @@ def graph2B (boomTheta boomLeak : Rat) : FlowGraph 1 3 4 where
 
 def graph2B_pierce : FlowGraph 1 3 5 where
   nodes := fun i => match i.val with
-    | 0 => { measure := mFire, conceptId := none }
+    | 0 => { measure := mFire, threshold := 100, leak := 0, conceptId := none }
     | 1 => { measure := mFire, conceptId := some cBallistic, params := [20, 60] }
     | 2 => { measure := mFire, conceptId := some cHealAura }
     | 3 => { measure := mFire, conceptId := some cBoom }
@@ -339,7 +356,7 @@ def graph2B_pierce : FlowGraph 1 3 5 where
 
 def graph2C_selfLoopPierce : FlowGraph 1 3 4 where
   nodes := fun i => match i.val with
-    | 0 => { measure := mFire, conceptId := none }
+    | 0 => { measure := mFire, threshold := 100, leak := 0, conceptId := none }
     | 1 => { measure := mFire, conceptId := some cBallistic, params := [20, 60] }
     | 2 => { measure := mFire, conceptId := some cHealAura }
     | _ => { measure := mFire, conceptId := some cBoom }
@@ -352,69 +369,93 @@ def graph2C_selfLoopPierce : FlowGraph 1 3 4 where
 
 theorem graphs2_valid :
     validateGraph clex graph2A = true ∧
+    validateGraph clex graph2A_direct = true ∧
     validateGraph clex graph2B_pierce = true ∧
     validateGraph clex graph2C_selfLoopPierce = true ∧
     validateGraph clex (graph2B 0 0) = true ∧
     validateGraph clex (graph2B 50 ((1 : Rat) / 2)) = true := by decide +kernel
 
 def physicsAdapter (sc : Scenario2) : Adapter 1 3 PhysicsWorld BallLocus where
-  openChannel := fun w info =>
-    match info.direction, info.conceptId with
-    | .inp, _ => (w, { effectiveB := .infinite })
-    | .out, some c =>
-      if c = cBallistic then (w, { effectiveB := .finite 10 })
-      else if c = cHealAura then ({ w with healAuraOpens := w.healAuraOpens + 1 }, { effectiveB := .infinite })
-      else (w, { effectiveB := .infinite })
-    | .out, none =>
-      if info.locus.tag != .wall then ({ w with sparksOpens := w.sparksOpens + 1 }, { effectiveB := .infinite })
-      else (w, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    let bud := info.finiteBudget
-    match info.direction, info.conceptId with
-    | .inp, _ => (w, { amount := 100, shouldClose := true })
-    | .out, some c =>
-      if c = cBallistic then
-        let newPos := info.locus.pos + 20 * info.dTau
-        let newDist := info.locus.dist + 20 * info.dTau
-        let propRate : Rat := match sc with | .partialThresh2B => 2 | _ => 6
-        let cons := propRate * info.dTau
-        let w1 := { w with propConsumed := w.propConsumed + cons }
-        let locNew : BallLocus := { pos := newPos, dist := newDist, tag := .flight }
-        match sc with
-        | .bare2A =>
-          if newDist ≥ 30 then
-            let hitLoc : BallLocus := { pos := 30, dist := 30, tag := .wall }
-            (w1, { amount := cons, newLocus := some hitLoc, matchList := [{ hitLocus := hitLoc, gain := 1 }], shouldClose := true })
-          else (w1, { amount := cons, newLocus := some locNew })
-        | .pierce2B =>
-          if newDist = 20 then
-            let h1 : BallLocus := { pos := 20, dist := 20, tag := .enemy1 }
-            (w1, { amount := cons, newLocus := some locNew, matchList := [{ hitLocus := h1, gain := (2 : Rat) / 5 }], shouldClose := true })
-          else if newDist = 40 then
-            let h2 : BallLocus := { pos := 40, dist := 40, tag := .enemy2 }
-            (w1, { amount := cons, newLocus := some h2, matchList := [{ hitLocus := h2, gain := 1 }], shouldClose := true })
-          else (w1, { amount := cons, newLocus := some locNew })
-        | .maxRange2B | .partialThresh2B =>
-          if newDist ≥ 60 then
-            let endLoc : BallLocus := { pos := 60, dist := 60, tag := .maxRange }
-            (w1, { amount := cons, newLocus := some endLoc, shouldClose := true })
-          else (w1, { amount := cons, newLocus := some locNew })
-      else if c = cHealAura then
-        ({ w with healTotal := w.healTotal + bud }, { amount := bud })
-      else if c = cBoom then
-        let w1 := match info.locus.tag with
-          | .enemy1 => { w with enemy1Dmg := w.enemy1Dmg + bud, boomCount := w.boomCount + 1 }
-          | .enemy2 => { w with enemy2Dmg := w.enemy2Dmg + bud, boomCount := w.boomCount + 1 }
-          | _       => { w with selfDetDmg := w.selfDetDmg + bud, boomCount := w.boomCount + 1 }
-        (w1, { amount := bud })
+  inChannelOpen := fun w _ => (w, {})
+  inChannelStep := fun w _ => (w, { supply := 100, shouldClose := true })
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w info =>
+    if info.conceptId = cBallistic then
+      match info.flowKind with
+      | .pulse =>
+        ({ w with ballisticKinds := w.ballisticKinds ++ [.pulse] }, { bandwidth := .finite 10 })
+      | .continuous =>
+        ({ w with ballisticKinds := w.ballisticKinds ++ [.continuous],
+                  flameJetChIds := recordChId w.flameJetChIds info.channelId }, { bandwidth := .infinite })
+    else if info.conceptId = cHealAura then
+      ({ w with healAuraOpens := w.healAuraOpens + 1 }, {})
+    else (w, {})
+  outChannelPulse := fun w info =>
+    match info.conceptId with
+    | some c =>
+      if c = cBoom then
+        let w1 := match info.inLocus.tag with
+          | .enemy1 => { w with enemy1Dmg := w.enemy1Dmg + info.budget, boomCount := w.boomCount + 1 }
+          | .enemy2 => { w with enemy2Dmg := w.enemy2Dmg + info.budget, boomCount := w.boomCount + 1 }
+          | _       => { w with selfDetDmg := w.selfDetDmg + info.budget, boomCount := w.boomCount + 1 }
+        (w1, { consumed := info.budget })
       else (w, {})
-    | .out, none =>
-      let w' := match info.locus.tag with
-        | .wall => { w with wallExplosion := w.wallExplosion + bud }
-        | _     => { w with sparksTrail := w.sparksTrail + bud }
+    | none =>
+      let w' := match info.inLocus.tag with
+        | .wall => { w with wallExplosion := w.wallExplosion + info.budget }
+        | _     => { w with sparksTrail := w.sparksTrail + info.budget,
+                            sparksChIds := recordChId w.sparksChIds info.channelId }
       (w', {})
-  closeChannel := fun w info =>
-    if info.conceptId = some cBallistic then { w with ballClosed := w.ballClosed + 1 } else w
+  outChannelStream := fun w info =>
+    match info.conceptId with
+    | some c =>
+      if c = cBallistic then
+        if w.flameJetChIds.contains info.channelId then
+          ({ w with flameJetDmg := w.flameJetDmg + info.budget }, { consumed := info.budget })
+        else if info.dTau ≤ 0 then
+          (w, { consumed := 0 })
+        else
+          let newPos := info.outLocus.pos + 20 * info.dTau
+          let newDist := info.outLocus.dist + 20 * info.dTau
+          let propRate : Rat := match sc with | .partialThresh2B => 2 | _ => 6
+          let cons := fmin info.budget (propRate * info.dTau)
+          let w1 := { w with propConsumed := w.propConsumed + cons }
+          let locNew : BallLocus := { pos := newPos, dist := newDist, tag := .flight }
+          match sc with
+          | .bare2A =>
+            if newDist ≥ 30 then
+              let hitLoc : BallLocus := { pos := 30, dist := 30, tag := .wall }
+              (w1, { consumed := cons, newOutLocus := some hitLoc,
+                     matchList := [{ hitLocus := hitLoc, gain := 1 }], shouldClose := true })
+            else (w1, { consumed := cons, newOutLocus := some locNew })
+          | .pierce2B =>
+            if newDist = 20 then
+              let h1 : BallLocus := { pos := 20, dist := 20, tag := .enemy1 }
+              (w1, { consumed := cons, newOutLocus := some locNew,
+                     matchList := [{ hitLocus := h1, gain := (2 : Rat) / 5 }], shouldClose := true })
+            else if newDist = 40 then
+              let h2 : BallLocus := { pos := 40, dist := 40, tag := .enemy2 }
+              (w1, { consumed := cons, newOutLocus := some h2,
+                     matchList := [{ hitLocus := h2, gain := 1 }], shouldClose := true })
+            else (w1, { consumed := cons, newOutLocus := some locNew })
+          | .maxRange2B | .partialThresh2B =>
+            if newDist ≥ 60 then
+              let endLoc : BallLocus := { pos := 60, dist := 60, tag := .maxRange }
+              (w1, { consumed := cons, newOutLocus := some endLoc, shouldClose := true })
+            else (w1, { consumed := cons, newOutLocus := some locNew })
+      else if c = cHealAura then
+        ({ w with healTotal := w.healTotal + info.budget }, { consumed := info.budget })
+      else (w, {})
+    | none =>
+      let w' := match info.inLocus.tag with
+        | .wall => { w with wallExplosion := w.wallExplosion + info.budget }
+        | _     => { w with sparksTrail := w.sparksTrail + info.budget,
+                            sparksChIds := recordChId w.sparksChIds info.channelId }
+      (w', {})
+  outChannelClose := fun w info =>
+    if info.conceptId = cBallistic then
+      { w with ballClosed := w.ballClosed + 1, lastCloseDist := info.outLocus.dist }
+    else w
   mergeLoci := fun w xs =>
     match xs.find? (fun p => p.1.tag = .maxRange) with
     | some p => (w, p.1)
@@ -423,40 +464,63 @@ def physicsAdapter (sc : Scenario2) : Adapter 1 3 PhysicsWorld BallLocus where
 def initLoc : BallLocus := { pos := 0, dist := 0, tag := .flight }
 
 def run2A :=
-  runTicks clex graph2A (physicsAdapter .bare2A) {} ({} : PhysicsWorld) initLoc 0 (0 :: List.replicate 3 ((1:Rat)/2))
+  runTicks clex graph2A (physicsAdapter .bare2A) {} ({} : PhysicsWorld) initLoc 0 (List.replicate 3 ((1:Rat)/2))
+
+def run2A_direct :=
+  runTicks clex graph2A_direct (physicsAdapter .bare2A) {} ({} : PhysicsWorld) initLoc 0 [(1:Rat)/2]
 
 theorem ex2a_bare_fireball_verified :
     let res := run2A
     res.run.status = .finished ∧
     res.world.ballClosed = 1 ∧
-    res.world.sparksOpens = 1 ∧
+    res.world.lastCloseDist = 30 ∧
+    res.world.sparksChIds.length = 1 ∧
     res.world.propConsumed = 9 ∧
     res.world.sparksTrail = 4 ∧
     res.world.wallExplosion = 87 ∧
     res.world.propConsumed + res.world.sparksTrail + res.world.wallExplosion = 100 := by
   decide +kernel
 
+theorem ex2_same_concept_pulse_vs_continuous_verified :
+    run2A.world.ballisticKinds = [.pulse] ∧
+    run2A.world.wallExplosion = 87 ∧
+    run2A.world.flameJetDmg = 0 ∧
+    run2A_direct.run.status = .finished ∧
+    run2A_direct.world.ballisticKinds = [.continuous] ∧
+    run2A_direct.world.flameJetDmg = 100 ∧
+    run2A_direct.world.propConsumed = 0 ∧
+    run2A_direct.world.wallExplosion = 0 := by
+  decide +kernel
+
 def run2B_pierce :=
-  runTicks clex graph2B_pierce (physicsAdapter .pierce2B) {} ({} : PhysicsWorld) initLoc 0 (0 :: List.replicate 4 ((1:Rat)/2))
+  runTicks clex graph2B_pierce (physicsAdapter .pierce2B) {} ({} : PhysicsWorld) initLoc 0 (List.replicate 4 ((1:Rat)/2))
 
-/-- **Topology & Mechanics**: A ballistic fireball projectile is modeled by a finite-bandwidth
-flight channel (`propel`) whose `FLOW` exit powers a continuous healing aura, `MATCH` exit routes
-impact energy to pierced enemies, and `REST` exit triggers residual detonation or self-loop continuation.
+/-- A ballistic fireball projectile receives a `PULSE(100)` quantum from its thresholded entry
+node (`outChannelOpen` observes `flowKind = .pulse` and sets `bandwidth := .finite 10`). On each tick,
+Core slices $10 \cdot \Delta\tau$, pre-splits `FLOW` to a continuous healing aura, and passes the
+remaining budget to `outChannelStream` while tracking live position on the persistent `outLocus` fiber
+($x_{\text{in}} \perp x_{\text{out}}$). On wall, enemy, or max-range impact, `shouldClose := true`
+closes the carrier and unseals remaining buffered measure as a `PULSE` into `boom` (`outChannelPulse`),
+`OUT(NONE)` (`outChannelPulse`), or a fresh self-loop `ballistic` channel.
 
-**Illustrative Outcomes**:
-- **Multi-target pierce** (representative theorem below, plus companion `Ex2.ex2c_selfloop_piercing_verified`
-  for the 1-node self-loop): sustains `heal = 8`, `propel = 12`, deals `36` to Enemy 1 and `44` to
-  Enemy 2 (`8 + 12 + 36 + 44 = 100`);
-- **Bare projectile** (companion `Ex2.ex2a_bare_fireball_verified`): consumes `9` for propulsion,
-  emits `4` sparks via persistent `OUT(NONE)`, and releases `87` on wall impact (`9 + 4 + 87 = 100`, `status = FINISHED`);
-- **Max-range & partial threshold detonation** (companions `Ex2.ex2b_maxrange_verified`,
-  `Ex2.ex2b_partial_threshold_verified`): respects the sealed-buffer law while in flight and
-  releases the full unspent pool cleanly upon channel close. -/
-@[ogmr_example runtimeScenarios 20 ex2 "Scenario 2: Ballistic Projectile Carrier, Multi-Target Pierce, and Detonation"]
+Observed outcomes:
+- Both the cascaded and single-node self-loop pierce topologies sustain `heal = 8` and
+  `propel = 12`, deal `36` damage to Enemy 1 and `44` to Enemy 2 via `outChannelPulse`
+  ($8 + 12 + 36 + 44 = 100$), and close at distance `40`.
+- The bare projectile consumes `9` for propulsion, emits `4` sparks across one reused continuous
+  `OUT(NONE)` stream (`sparksChIds.length = 1`), and releases `87` on wall impact via `outChannelPulse`
+  ($9 + 4 + 87 = 100$), then finishes.
+- Max-range and partial-detonation runs keep the flight buffer sealed while airborne and unseal
+  the unspent pool upon channel closure.
+- Feeding `cBallistic` directly without a `.lif` threshold delivers `flowKind = .continuous`
+  (continuous flame jet, `flameJetDmg = 100`), whereas feeding through `.lif` delivers
+  `flowKind = .pulse` (discrete ballistic fireball). -/
+@[ogmr_example runtimeScenarios 20 ex2 "Scenario 2: Ballistic Projectile, Multi-Target Pierce, and Detonation"]
 theorem ex2b_piercing_verified :
     let res := run2B_pierce
     res.run.status = .finished ∧
     res.world.ballClosed = 2 ∧
+    res.world.lastCloseDist = 40 ∧
     res.world.healTotal = 8 ∧
     res.world.propConsumed = 12 ∧
     res.world.enemy1Dmg = 36 ∧
@@ -465,7 +529,7 @@ theorem ex2b_piercing_verified :
   decide +kernel
 
 def run2C_selfLoop :=
-  runTicks clex graph2C_selfLoopPierce (physicsAdapter .pierce2B) {} ({} : PhysicsWorld) initLoc 0 (0 :: List.replicate 4 ((1:Rat)/2))
+  runTicks clex graph2C_selfLoopPierce (physicsAdapter .pierce2B) {} ({} : PhysicsWorld) initLoc 0 (List.replicate 4 ((1:Rat)/2))
 
 theorem ex2c_selfloop_piercing_verified :
     let res := run2C_selfLoop
@@ -479,7 +543,7 @@ theorem ex2c_selfloop_piercing_verified :
   decide +kernel
 
 def run2B_maxRange :=
-  runTicks clex (graph2B 0 0) (physicsAdapter .maxRange2B) {} ({} : PhysicsWorld) initLoc 0 (0 :: List.replicate 6 ((1:Rat)/2))
+  runTicks clex (graph2B 0 0) (physicsAdapter .maxRange2B) {} ({} : PhysicsWorld) initLoc 0 (List.replicate 6 ((1:Rat)/2))
 
 theorem ex2b_maxrange_verified :
     let res := run2B_maxRange
@@ -492,7 +556,7 @@ theorem ex2b_maxrange_verified :
   decide +kernel
 
 def run2B_partial_mid :=
-  runTicks clex (graph2B 50 ((1 : Rat) / 2)) (physicsAdapter .partialThresh2B) {} ({} : PhysicsWorld) initLoc 0 (0 :: List.replicate 5 ((1:Rat)/2))
+  runTicks clex (graph2B 50 ((1 : Rat) / 2)) (physicsAdapter .partialThresh2B) {} ({} : PhysicsWorld) initLoc 0 (List.replicate 5 ((1:Rat)/2))
 
 def run2B_partial_end :=
   let g := graph2B 50 ((1 : Rat) / 2)
@@ -516,7 +580,7 @@ theorem ex2b_partial_threshold_verified :
 end Ex2
 
 /-! ==========================================================================
-    EXAMPLE 3: Economy Escrow Contract (2 Auto-IN Buyers Disambiguated by `nodeId`!)
+    EXAMPLE 3: Economy Escrow Contract (Held Control Volume & Deferred Settlement)
     ========================================================================== -/
 
 namespace Ex3
@@ -529,8 +593,8 @@ def lex : Lexicon 1 2 where
   measureNames := fun _ => "gold"
   converts := []
   concepts := fun i => match i.val with
-    | 0 => { name := "escrow", measure := some mGold }
-    | _ => { name := "pay",    measure := some mGold }
+    | 0 => { name := "escrow", allowedMeasures := [mGold] }
+    | _ => { name := "pay",    allowedMeasures := [mGold] }
 
 def clex : CompiledLexicon 1 2 := compileLexiconChecked lex
 
@@ -538,7 +602,7 @@ def nBuyerA : Fin 5 := ⟨0, by omega⟩
 def nBuyerB : Fin 5 := ⟨1, by omega⟩
 
 /-- Two pure internal routers (`nBuyerA`, `nBuyerB`, `inDeg = 0`) automatically open 2 independent `gold` `IN` channels,
-    bound graph-agnostically by `EconomyWorld` popping participant deposit seats on `IN(gold)` open! -/
+    bound graph-agnostically by `EconomyWorld` popping participant deposit seats in `inChannelOpen`. -/
 def graph : FlowGraph 1 2 5 where
   nodes := fun i => match i.val with
     | 0 => { measure := mGold, conceptId := none }                            -- nBuyerA (Auto IN #1)
@@ -565,11 +629,11 @@ structure EconomyWorld where
   paidC           : Rat := 0
   refundA         : Rat := 0
   refundB         : Rat := 0
-  escrowCh        : Option ChannelHandle := none
+  escrowCh        : Option ChannelId := none
   escrowStepCalls : Nat := 0
   mergeCalls      : Nat := 0
   pendingSeats    : List (EscrowLocus × Rat × Bool) := []
-  activeDeposits  : List (ChannelHandle × Rat × Bool) := []
+  activeDeposits  : List (ChannelId × Rat × Bool) := []
   escrowAction    : Option EscrowAction := none
   deriving DecidableEq
 
@@ -578,85 +642,93 @@ def locA : EscrowLocus := { shares := [("A", 60)] }
 def locB : EscrowLocus := { shares := [("B", 40)] }
 def locC : EscrowLocus := { shares := [("C", 100)] }
 
+private def refundShares (w : EconomyWorld) (loc : EscrowLocus) (amt : Rat) : EconomyWorld :=
+  let tot : Rat := loc.shares.foldl (fun a p => a + p.2) 0
+  if tot > 0 then
+    loc.shares.foldl (fun acc (who, wt) =>
+      let share := amt * (wt / tot)
+      if who = "A" then { acc with refundA := acc.refundA + share }
+      else if who = "B" then { acc with refundB := acc.refundB + share }
+      else acc) w
+  else w
+
 def economyAdapter : Adapter 1 2 EconomyWorld EscrowLocus where
-  openChannel := fun w info =>
-    match info.direction, info.conceptId with
-    | .inp, _ =>
-      match w.pendingSeats with
-      | (loc, dep, cls) :: rest =>
-        ({ w with pendingSeats := rest, activeDeposits := (info.channel, dep, cls) :: w.activeDeposits },
-         { effectiveB := .infinite, newLocus := some loc })
-      | [] => (w, { effectiveB := .infinite })
-    | .out, some c =>
-      if c = cEscrow then ({ w with escrowCh := some info.channel }, { effectiveB := .finite 0 })
-      else (w, { effectiveB := .infinite })
-    | .out, none => (w, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    let bud := info.finiteBudget
-    match info.direction, info.conceptId with
-    | .inp, _ =>
-      match w.activeDeposits.find? (fun p => p.1 = info.channel) with
-      | some (_, dep, cls) =>
-        let rest := w.activeDeposits.filter (fun p => p.1 ≠ info.channel)
-        ({ w with activeDeposits := rest }, { amount := dep, shouldClose := cls })
-      | none => (w, {})
-    | .out, some c =>
+  inChannelOpen := fun w info =>
+    match w.pendingSeats with
+    | (loc, dep, cls) :: rest =>
+      ({ w with pendingSeats := rest, activeDeposits := (info.channelId, dep, cls) :: w.activeDeposits },
+       { newOutLocus := some loc })
+    | [] => (w, {})
+  inChannelStep := fun w info =>
+    match w.activeDeposits.find? (fun p => p.1 = info.channelId) with
+    | some (_, dep, cls) =>
+      let rest := w.activeDeposits.filter (fun p => p.1 ≠ info.channelId)
+      ({ w with activeDeposits := rest }, { supply := dep, shouldClose := cls })
+    | none => (w, {})
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w info =>
+    if info.conceptId = cEscrow then
+      ({ w with escrowCh := some info.channelId }, { bandwidth := .finite 0 })
+    else (w, {})
+  outChannelPulse := fun w info =>
+    match info.conceptId with
+    | some c =>
+      if c = cPay then ({ w with paidC := w.paidC + info.budget }, { consumed := info.budget })
+      else (w, {})
+    | none => (refundShares w info.inLocus info.budget, {})
+  outChannelStream := fun w info =>
+    match info.conceptId with
+    | some c =>
       if c = cEscrow then
         let w1 := { w with escrowStepCalls := w.escrowStepCalls + 1, escrowAction := none }
         match w.escrowAction with
-        | some .deal   => (w1, { amount := 0, matchList := [{ hitLocus := locC, gain := 1 }], shouldClose := true })
-        | some .cancel => (w1, { amount := 0, shouldClose := true })
-        | none         => (w1, { amount := 0 })
-      else if c = cPay then ({ w with paidC := w.paidC + bud }, { amount := bud })
+        | some .deal   => (w1, { consumed := 0, matchList := [{ hitLocus := locC, gain := 1 }], shouldClose := true })
+        | some .cancel => (w1, { consumed := 0, shouldClose := true })
+        | none         => (w1, { consumed := 0 })
+      else if c = cPay then ({ w with paidC := w.paidC + info.budget }, { consumed := info.budget })
       else (w, {})
-    | .out, none =>
-      let tot : Rat := info.locus.shares.foldl (fun a p => a + p.2) 0
-      let w' :=
-        if tot > 0 then
-          info.locus.shares.foldl (fun acc (who, wt) =>
-            let amt := bud * (wt / tot)
-            if who = "A" then { acc with refundA := acc.refundA + amt }
-            else if who = "B" then { acc with refundB := acc.refundB + amt }
-            else acc) w
-        else w
-      (w', {})
-  closeChannel := fun w _ => w
+    | none => (refundShares w info.inLocus info.budget, {})
+  outChannelClose := fun w _ => w
   mergeLoci := fun w xs =>
     let combined := xs.foldl (fun acc (loc, _) => acc ++ loc.shares) []
     ({ w with mergeCalls := w.mergeCalls + 1 }, { shares := combined })
 
 def runFunded :=
   let vr0 := createRun clex graph ({ pendingSeats := [(locA, 60, true), (locB, 40, true)] } : EconomyWorld) emptyLoc 0 1
-  runSteps clex graph economyAdapter {} vr0 [(id, [], 0), (id, [], 1)]
+  runSteps clex graph economyAdapter {} vr0 [(id, 1)]
 
 def runDeal :=
   let vr1 := runFunded
-  let wakes := match vr1.world.escrowCh with | some ch => [ch] | none => []
-  runSteps clex graph economyAdapter {} vr1 [(fun w => { w with escrowAction := some .deal }, wakes, 0)]
+  runSteps clex graph economyAdapter {} vr1 [(fun w => { w with escrowAction := some .deal }, 0)]
 
 def runCancel :=
   let vr1 := runFunded
-  let wakes := match vr1.world.escrowCh with | some ch => [ch] | none => []
-  runSteps clex graph economyAdapter {} vr1 [(fun w => { w with escrowAction := some .cancel }, wakes, 0)]
+  runSteps clex graph economyAdapter {} vr1 [(fun w => { w with escrowAction := some .cancel }, 0)]
 
 def runCrowdfundFail :=
   let vr0 := createRun clex graph ({ pendingSeats := [(locA, 60, true), (locB, 0, true)] } : EconomyWorld) emptyLoc 0 1
-  runSteps clex graph economyAdapter {} vr0 [(id, [], 0)]
+  runSteps clex graph economyAdapter {} vr0 [(id, 1)]
 
-/-- **Topology & Mechanics**: Two independent depositor `IN` entries merge into a shared thresholded
-escrow pool ($\Theta = 100$) feeding an `escrow` action node with effective bandwidth $B_{\text{eff}} = 0$
-(dormant hold). Because $B_{\text{eff}} = 0$, the channel executes **zero** `stepChannel` ticks while
-waiting and wakes strictly via a payload-free `Wake` signal.
+/-- Two independent depositor `IN` entries merge into a shared thresholded escrow pool
+($\Theta = 100$) that fires `PULSE(100)` into `escrow`. In `outChannelOpen`, `escrow` returns
+`{ bandwidth := .finite 0 }` to hold the `100` balance sealed (so Core slices `budget = 0` on
+every `outChannelStream`). When settled or cancelled on a $\Delta\tau = 0$ tick, `outChannelStream` returns
+`shouldClose := true`, unsealing the full `100` balance atomically as a `PULSE` into `pay`
+(`outChannelPulse`) or `OUT(NONE)` (`outChannelPulse`).
 
-**Illustrative Outcomes**:
-- Merged loci carry both depositors' weights in a single `mergeLoci` call (`mergeCalls = 1`, `escrowStepCalls = 0` while waiting);
-- **Deal settled**: waking and matching transfers all `100` to Recipient C (`status = FINISHED`);
-- **Cancelled deal**: waking and closing returns `(60, 40)` proportionally to Depositors A and B;
-- **Underfunded failure**: closing entries below $\Theta$ flushes the unreachable `60` dead-state balance back to Depositor A. -/
-@[ogmr_example runtimeScenarios 30 ex3 "Scenario 3: Dormant Escrow ($B_{\\text{eff}} = 0$) and Payload-Free Channel Wake"]
+Observed outcomes:
+- Both depositors' weights merge in a single `mergeLoci` call, keeping `held = 100` sealed with
+  no payout while waiting.
+- Closing with a match transfers all `100` to Recipient C via `outChannelPulse` and finishes the Execution.
+- Closing without matches refunds `(60, 40)` proportionally to Depositors A and B via `outChannelPulse`.
+- Closing entries below $\Theta$ flushes the unreachable `60` dead-state balance back to
+  Depositor A via `outChannelPulse(conceptId = none)`. -/
+@[ogmr_example runtimeScenarios 30 ex3 "Scenario 3: Held Escrow and Deferred Settlement"]
 theorem ex3_all_three_scenarios_verified :
     runFunded.world.mergeCalls = 1 ∧
-    runFunded.world.escrowStepCalls = 0 ∧
+    runFunded.run.status = .active ∧
+    runFunded.held mGold = 100 ∧
+    runFunded.world.paidC = 0 ∧ runFunded.world.refundA = 0 ∧ runFunded.world.refundB = 0 ∧
     runDeal.run.status = .finished ∧
     runDeal.world.paidC = 100 ∧ runDeal.world.refundA = 0 ∧ runDeal.world.refundB = 0 ∧
     runCancel.run.status = .finished ∧
@@ -668,7 +740,7 @@ theorem ex3_all_three_scenarios_verified :
 end Ex3
 
 /-! ==========================================================================
-    EXAMPLE 4: Open Continuous Stream (2-Node Graph + T2 `topoB = 10` + B-Pure `15` + S1 Zero-Thrash)
+    EXAMPLE 4: Open Continuous Stream (2-Node Graph, Derived `topoB = 10`, Zero-Thrash)
     ========================================================================== -/
 
 namespace Ex4
@@ -679,12 +751,12 @@ def cLaser : Fin 1 := ⟨0, by omega⟩
 def lex : Lexicon 1 1 where
   measureNames := fun _ => "fire"
   converts := []
-  concepts := fun _ => { name := "fire_laser", measure := some mFire }
+  concepts := fun _ => { name := "fire_laser", allowedMeasures := [mFire] }
 
 def clex : CompiledLexicon 1 1 := compileLexiconChecked lex
 
-/-- ONLY 2 nodes and 1 edge! `N_Charge` (`c = none, inDeg = 0`) is automatically the `IN` entry,
-    and Core automatically computes `topologyBandwidth = 10` for BOTH `IN` and `N_Laser` (T2)! -/
+/-- Only 2 nodes and 1 edge: `N_Charge` (`c = none, inDeg = 0`) is automatically the `IN` entry,
+    and Core automatically derives `topologyBandwidth = 10` for both `IN` and `N_Laser`. -/
 def graph : FlowGraph 1 1 2 where
   nodes := fun i => match i.val with
     | 0 => { measure := mFire, threshold := 30, leak := (1:Rat)/10, conceptId := none } -- N_Charge (Auto IN!)
@@ -704,49 +776,53 @@ structure LaserWorld where
   seenLaserTopoB : Option (Bandwidth Rat) := none
   deriving DecidableEq
 
-/-- B-Pure + T2: receives `topologyBandwidth = 10` from Core, returns caster's real `B_eff`! -/
-def laserAdapter (inB : Bandwidth Rat := .finite 15) : Adapter 1 1 LaserWorld String where
-  openChannel := fun w info =>
-    match info.direction, info.conceptId with
-    | .inp, _ => ({ w with seenInTopoB := some info.topologyBandwidth }, { effectiveB := inB })
-    | .out, some _ => ({ w with laserOpens := w.laserOpens + 1, seenLaserTopoB := some info.topologyBandwidth }, { effectiveB := .infinite })
-    | .out, none => (w, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    let bud := info.finiteBudget
-    match info.direction, info.conceptId with
-    | .inp, _ =>
-      if w.silenced then (w, { amount := 0, newLocus := some "silenced", shouldClose := true })
-      else (w, { amount := bud })
-    | .out, some _ => ({ w with laserEmitted := w.laserEmitted + bud }, { amount := bud })
-    | .out, none => ({ w with leakedTotal := w.leakedTotal + bud }, {})
-  closeChannel := fun w _ => w
+/-- Observes Core-derived `topologyBandwidth = 10` in `inChannelOpen` and `outChannelOpen`, supplies
+    `inRate * info.dTau` in `inChannelStep`, and consumes `info.budget` in `outChannelStream`. -/
+def laserAdapter (inRate : Rat := 15) : Adapter 1 1 LaserWorld String where
+  inChannelOpen := fun w info => ({ w with seenInTopoB := some info.topologyBandwidth }, {})
+  inChannelStep := fun w info =>
+    if w.silenced then (w, { supply := 0, newOutLocus := some "silenced", shouldClose := true })
+    else (w, { supply := inRate * info.dTau })
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w info =>
+    ({ w with laserOpens := w.laserOpens + 1, seenLaserTopoB := some info.topologyBandwidth }, {})
+  outChannelPulse := fun w info =>
+    match info.conceptId with
+    | some _ => ({ w with laserEmitted := w.laserEmitted + info.budget }, { consumed := info.budget })
+    | none   => ({ w with leakedTotal := w.leakedTotal + info.budget }, {})
+  outChannelStream := fun w info =>
+    match info.conceptId with
+    | some _ => ({ w with laserEmitted := w.laserEmitted + info.budget }, { consumed := info.budget })
+    | none   => ({ w with leakedTotal := w.leakedTotal + info.budget }, {})
+  outChannelClose := fun w _ => w
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => "beam")
 
 def runEx4_t4 :=
   let vr0 := createRun clex graph ({} : LaserWorld) "caster" 0 1
-  runSteps clex graph (laserAdapter (.finite 15)) {} vr0
-    [(id, [], 1), (id, [], 1), (id, [], 1), (fun w => { w with silenced := true }, [mkCh 0 1 1], 1)]
+  runSteps clex graph (laserAdapter 15) {} vr0
+    [(id, 1), (id, 1), (id, 1), (fun w => { w with silenced := true }, 1)]
 
 def runEx4_t7 :=
-  runSteps clex graph (laserAdapter (.finite 15)) {} runEx4_t4 [(id, [], 1), (id, [], 1), (id, [], 1)]
+  runSteps clex graph (laserAdapter 15) {} runEx4_t4 [(id, 1), (id, 1), (id, 1)]
 
-/-- **Topology & Mechanics**: A minimal 2-node graph (`N_Charge` with $\Theta = 30, \gamma = 0.1$
-connected via a finite-bandwidth internal pipe $B = 10$ to `N_Laser`) demonstrates automatic
-boundary deduction, transitive `topologyBandwidth`, stream persistence, and intra-step timing.
+/-- A two-node graph (`N_Charge` with $\Theta = 30, \gamma = 0.1$ connected via a
+finite-bandwidth internal pipe $B = 10$ to `N_Laser`) demonstrates automatic boundary derivation,
+transitive topological bandwidth, stream persistence, and intra-step timing.
 
-**Illustrative Outcomes**:
-- Core derives `topologyBandwidth = 10` for both entry `IN` and `N_Laser`, while the Adapter
-  authoritatively sets $B_{\text{in}} = 15$ (representative theorem below);
-- Silencing the caster at Tick 4 closes `IN` while keeping the Run `ACTIVE` until the internal pipe
-  fully drains all `30` units (`laserOpens = 1`, zero channel thrash across empty/refill boundaries);
-- Companion theorem `Ex4.ex4_n2_substep_fires_early_and_conserves`: in `EXACT_SUBSTEP` mode,
-  intra-step threshold crossing at $\tau_0 \in (0, 1)$ propagates exact `remDt = 1 - τ₀` downstream
-  (`0 < emitted < 10`), contrasting with `FIXED` mode (`emitted = 10`), while preserving exact ledger balance. -/
+Observed outcomes:
+- Compilation derives `topologyBandwidth = 10` for both `inChannelOpen` and `outChannelOpen`, while `inChannelStep`
+  supplies `15/s` dynamically and `outChannelStream` consumes `info.budget`.
+- Silencing the caster at Tick 4 closes `IN` while keeping the Execution `ACTIVE` until the
+  internal pipe drains all `30` units through one persistent laser channel (`laserOpens = 1`),
+  preserving stream identity across empty-and-refill boundaries.
+- In `EXACT_SUBSTEP` mode, an intra-step threshold crossing at $\tau_0 \in (0, 1)$ propagates
+  the remaining time $1 - \tau_0$ downstream ($0 < \text{emitted} < 10$), contrasting with
+  `FIXED` mode ($\text{emitted} = 10$) while maintaining ledger balance. -/
 @[ogmr_example runtimeScenarios 40 ex4 "Scenario 4: Charge-and-Beam LIF Laser (FIXED vs EXACT_SUBSTEP)"]
 theorem ex4_charge_laser_keepalive_verified :
     runEx4_t7.world.seenInTopoB = some (.finite 10) ∧
     runEx4_t7.world.seenLaserTopoB = some (.finite 10) ∧
-    runEx4_t4.run.inChannels.head?.map (fun c => (c.effB, c.closed)) = some (.finite 15, true) ∧
+    runEx4_t4.run.inChannels.head?.map (fun c => (c.topoB, c.closed)) = some (.finite 10, true) ∧
     runEx4_t4.run.status = .active ∧
     runEx4_t7.world.laserOpens = 1 ∧
     runEx4_t7.world.laserEmitted = 30 ∧
@@ -754,9 +830,9 @@ theorem ex4_charge_laser_keepalive_verified :
     (runEx4_t7.run.ledger mFire).absorbed = 30 := by
   decide +kernel
 
-/-- BUG-5 Regression: lossless `Θ = 30 → IntBuf(B = 10) → N_Laser` fed at `B_in = 10` across empty/refill boundary!
-    At end of Tick 5, `IntBuf` drains to `q = 0` and is deleted; on Tick 6, `N_Charge` fires `30` again.
-    Typed `StreamKey.intEdge 0` preserves stream identity with ZERO `OutCh` close/reopen thrashing (`laserOpens = 1`)! -/
+/-- Lossless `Θ = 30 → IntBuf(B = 10) → N_Laser` fed at `10/s` across an empty/refill boundary:
+    at the end of Tick 5, `IntBuf` drains to `q = 0`; on Tick 6, `N_Charge` fires `30` again.
+    Typed `StreamKey.intEdge 0` preserves stream identity with zero `OutCh` close/reopen thrashing (`laserOpens = 1`). -/
 def losslessLaserGraph : FlowGraph 1 1 2 where
   nodes := fun i => match i.val with
     | 0 => { measure := mFire, threshold := 30, leak := 0, conceptId := none }
@@ -767,9 +843,9 @@ def losslessLaserGraph : FlowGraph 1 1 2 where
 
 def runEx4_boundaryDrainRefill :=
   let vr0 := createRun clex losslessLaserGraph ({} : LaserWorld) "caster" 0 1
-  runSteps clex losslessLaserGraph (laserAdapter (.finite 10)) {} vr0 (List.replicate 7 (id, [], 1))
+  runSteps clex losslessLaserGraph (laserAdapter 10) {} vr0 (List.replicate 7 (id, 1))
 
-theorem bug5_intbuf_boundary_empty_refill_zero_thrash :
+theorem ex4_intbuf_boundary_empty_refill_zero_thrash :
     validateGraph clex losslessLaserGraph = true ∧
     runEx4_boundaryDrainRefill.world.laserOpens = 1 ∧
     runEx4_boundaryDrainRefill.world.laserEmitted = 50 ∧
@@ -779,13 +855,13 @@ theorem bug5_intbuf_boundary_empty_refill_zero_thrash :
 
 def runEx4_fixed_t3 :=
   let vr0 := createRun clex graph ({} : LaserWorld) "caster" 0 1
-  runSteps clex graph (laserAdapter (.finite 15)) { stepMode := .fixed } vr0
-    [(id, [], 1), (id, [], 1), (id, [], 1)]
+  runSteps clex graph (laserAdapter 15) { stepMode := .fixed } vr0
+    [(id, 1), (id, 1), (id, 1)]
 
 def runEx4_substep_t3 :=
   let vr0 := createRun clex graph ({} : LaserWorld) "caster" 0 1
-  runSteps clex graph (laserAdapter (.finite 15)) { stepMode := .exactSubstep } vr0
-    [(id, [], 1), (id, [], 1), (id, [], 1)]
+  runSteps clex graph (laserAdapter 15) { stepMode := .exactSubstep } vr0
+    [(id, 1), (id, 1), (id, 1)]
 
 /-- `StepMode.exactSubstep` Verification (`ex4_n2_substep_fires_early_and_conserves`):
     During Tick 3 (`[2, 3)s`), `N_Charge` crosses `Θ = 30` intra-step at `τ₀ ∈ (0, 1)`, firing early
@@ -802,7 +878,7 @@ theorem ex4_n2_substep_fires_early_and_conserves :
 end Ex4
 
 /-! ==========================================================================
-    EXAMPLE 5: 2B-1 Strict-Contraction Feedback Loop + Auto-IN Entry Router
+    EXAMPLE 5: Contractive Feedback Loop + Auto-IN Entry Router
     ========================================================================== -/
 
 namespace Ex5
@@ -813,7 +889,7 @@ def cPulse : Fin 1 := ⟨0, by omega⟩
 def lex : Lexicon 1 1 where
   measureNames := fun _ => "mana"
   converts := []
-  concepts := fun _ => { name := "pulse", measure := some mMana }
+  concepts := fun _ => { name := "pulse", allowedMeasures := [mMana] }
 
 def clex : CompiledLexicon 1 1 := compileLexiconChecked lex
 
@@ -838,34 +914,38 @@ structure EchoWorld where
   deriving DecidableEq
 
 def echoAdapter : Adapter 1 1 EchoWorld String where
-  openChannel := fun w _ => (w, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    let bud := info.finiteBudget
-    match info.direction, info.conceptId with
-    | .inp, _ => (w, { amount := 100, shouldClose := true })
-    | .out, some _ => ({ w with pulses := w.pulses ++ [bud] }, { amount := bud })
-    | .out, none => ({ w with flushed := w.flushed + bud }, {})
-  closeChannel := fun w _ => w
+  inChannelOpen := fun w _ => (w, {})
+  inChannelStep := fun w _ => (w, { supply := 100, shouldClose := true })
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w _ => (w, {})
+  outChannelPulse := fun w info =>
+    match info.conceptId with
+    | some _ => ({ w with pulses := w.pulses ++ [info.budget] }, { consumed := info.budget })
+    | none   => ({ w with flushed := w.flushed + info.budget }, {})
+  outChannelStream := fun w info =>
+    match info.conceptId with
+    | some _ => ({ w with pulses := w.pulses ++ [info.budget] }, { consumed := info.budget })
+    | none   => ({ w with flushed := w.flushed + info.budget }, {})
+  outChannelClose := fun w _ => w
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => "echo")
 
 def runEx5 :=
   let vr0 := createRun clex graph ({} : EchoWorld) "echo" 0 1
-  let sched : List ((EchoWorld → EchoWorld) × List ChannelHandle × Rat) :=
-    [(id, [], 0)] ++ List.replicate 10 (id, [], (1:Rat)/2)
-  runSteps clex graph echoAdapter {} vr0 sched
+  runSteps clex graph echoAdapter {} vr0 (List.replicate 10 (id, (1:Rat)/2))
 
-/-- **Topology & Mechanics**: An auto-`IN` router (`N_In`) feeds a contractive feedback splitter
-(`N_A`), which splits half its measure (`w = 1/2, B = +∞`) to a pulse action node (`N_Pulse`,
-`concept = pulse`) and half (`w = 1/2, B = 20`) through a finite-bandwidth pipe into a zero-leak
-LIF accumulator (`N_B`, $\Theta = 10, \gamma = 0$) that feeds back (`w = 1, B = +∞`) to `N_A`,
-producing a decaying train of echoes from an initial `100` mana pulse.
+/-- An automatic `IN` router (`N_In`) feeds a contractive feedback splitter (`N_A`). Half of
+`N_A`'s measure ($w = 1/2, B = +\infty$) routes to a pulse action node (`N_Pulse`), while the
+other half ($w = 1/2, B = 20$) flows through a finite-bandwidth pipe into a zero-leak LIF
+accumulator (`N_B`, $\Theta = 10, \gamma = 0$) that feeds back ($w = 1, B = +\infty$) to `N_A`.
+Supplying `100` on Tick 1 (`dt = 1/2`, closing `BY_WORLD`) produces an initial `50` delivery via
+`outChannelStream` followed by nine `5`-unit echoes from `N_B` via `outChannelPulse`.
 
-**Illustrative Outcomes**:
-- Emits deterministic pulses `[50, 5, 5, 5, 5, 5, 5, 5, 5, 5]` (`absorbed = 95`);
-- Once the remaining sub-threshold energy (`5` units, below $\Theta = 10$ after the final firing)
-  can no longer fire and no upstream source remains live, Stage 3 flushes the dead-state remainder
-  (`unhandled = 5`, `held = 0`) and terminates cleanly (`status = FINISHED`). -/
-@[ogmr_example runtimeScenarios 50 ex5 "Scenario 5: Contractive Feedback Echo Loop and Dead-State Flush"]
+Observed outcomes:
+- The loop emits the sequence `[50, 5, 5, 5, 5, 5, 5, 5, 5, 5]` (`absorbed = 95`).
+- Once the residual `5` units fall below $\Theta = 10$ with no live upstream source remaining,
+  Stage 3 flushes the `5`-unit remainder to `OUT(NONE)` via `outChannelPulse` (`unhandled = 5`,
+  `held = 0`) and finishes the Execution. -/
+@[ogmr_example runtimeScenarios 50 ex5 "Scenario 5: Contractive Echo Loop and Dead-State Flush"]
 theorem ex5_echo_feedback_verified :
     runEx5.run.status = .finished ∧
     runEx5.world.pulses = [50, 5, 5, 5, 5, 5, 5, 5, 5, 5] ∧
@@ -891,8 +971,8 @@ def lex : Lexicon 1 2 where
   measureNames := fun _ => "mana"
   converts := []
   concepts := fun i => match i.val with
-    | 0 => { name := "arcane_shield", measure := some mMana }
-    | _ => { name := "shatter_nova",  measure := some mMana }
+    | 0 => { name := "arcane_shield", allowedMeasures := [mMana] }
+    | _ => { name := "shatter_nova",  allowedMeasures := [mMana] }
 
 def clex : CompiledLexicon 1 2 := compileLexiconChecked lex
 
@@ -910,7 +990,7 @@ theorem graph_valid : validateGraph clex graph = true := by decide +kernel
 
 structure ShieldWorld where
   shieldActive   : Bool := false
-  shieldCh       : Option ChannelHandle := none
+  shieldCh       : Option ChannelId := none
   upkeepPaid     : Rat := 0
   bossRecoilDmg  : Rat := 0
   closeReasons   : List CloseReason := []
@@ -918,64 +998,68 @@ structure ShieldWorld where
   deriving DecidableEq
 
 def shieldAdapter : Adapter 1 2 ShieldWorld String where
-  openChannel := fun w info =>
-    match info.direction, info.conceptId with
-    | .inp, _ => (w, { effectiveB := .infinite })
-    | .out, some c =>
-      if c = cShield then
-        ({ w with shieldActive := true, shieldCh := some info.channel }, { effectiveB := .finite 10 })
-      else (w, { effectiveB := .infinite })
-    | .out, none => (w, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    let bud := info.finiteBudget
-    match info.direction, info.conceptId with
-    | .inp, _ => (w, { amount := 50, shouldClose := true })
-    | .out, some c =>
+  inChannelOpen := fun w _ => (w, {})
+  inChannelStep := fun w _ => (w, { supply := 50, shouldClose := true })
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w info =>
+    if info.conceptId = cShield then
+      ({ w with shieldActive := true, shieldCh := some info.channelId }, { bandwidth := .finite 10 })
+    else (w, {})
+  outChannelPulse := fun w info =>
+    match info.conceptId with
+    | some c =>
+      if c = cRecoil then
+        ({ w with bossRecoilDmg := w.bossRecoilDmg + info.budget }, { consumed := info.budget })
+      else (w, {})
+    | none => (w, {})
+  outChannelStream := fun w info =>
+    match info.conceptId with
+    | some c =>
       if c = cShield then
         if w.shattered then
-          (w, { amount := 0, newLocus := some "Boss_shatter", shouldClose := true })
+          (w, { consumed := 0, newOutLocus := some "Boss_shatter", shouldClose := true })
         else
-          ({ w with upkeepPaid := w.upkeepPaid + bud }, { amount := bud })
+          ({ w with upkeepPaid := w.upkeepPaid + info.budget }, { consumed := info.budget })
       else if c = cRecoil then
-        ({ w with bossRecoilDmg := w.bossRecoilDmg + bud }, { amount := bud })
+        ({ w with bossRecoilDmg := w.bossRecoilDmg + info.budget }, { consumed := info.budget })
       else (w, {})
-    | .out, none => (w, {})
-  closeChannel := fun w info =>
-    if info.conceptId = some cShield then
+    | none => (w, {})
+  outChannelClose := fun w info =>
+    if info.conceptId = cShield then
       { w with shieldActive := false, closeReasons := w.closeReasons ++ [info.reason] }
     else w
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => "P1")
 
 def runEx6_t2 :=
   let vr0 := createRun clex graph ({} : ShieldWorld) "P1" 0 1
-  runSteps clex graph shieldAdapter {} vr0 [(id, [], 0), (id, [], 1), (id, [], 1)]
+  runSteps clex graph shieldAdapter {} vr0 [(id, 1), (id, 1)]
 
 def runEx6_naturalExpiry :=
-  runSteps clex graph shieldAdapter {} runEx6_t2 [(id, [], 1), (id, [], 1), (id, [], 1)]
+  runSteps clex graph shieldAdapter {} runEx6_t2 [(id, 1), (id, 1), (id, 1)]
 
 def runEx6_shattered :=
-  let wakes := match runEx6_t2.world.shieldCh with | some ch => [ch] | none => []
-  runSteps clex graph shieldAdapter {} runEx6_t2 [(fun w => { w with shattered := true }, wakes, 0)]
+  runSteps clex graph shieldAdapter {} runEx6_t2 [(fun w => { w with shattered := true }, 0)]
 
 def runEx6_shattered_dt1 :=
-  let wakes := match runEx6_t2.world.shieldCh with | some ch => [ch] | none => []
-  runSteps clex graph shieldAdapter {} runEx6_t2 [(fun w => { w with shattered := true }, wakes, 1)]
+  runSteps clex graph shieldAdapter {} runEx6_t2 [(fun w => { w with shattered := true }, 1)]
 
 def runEx6_cancelled :=
   cancelRun clex graph shieldAdapter runEx6_t2
 
-/-- **Topology & Mechanics**: A reversible magical barrier (`shield`) consumes continuous upkeep
-(`10/s`) from a `50` mana pool while active, with a `REST` exit connected to a recoil shock node.
+/-- A reversible magical barrier (`arcane_shield`) declares `bandwidth := .finite 10` in `outChannelOpen`
+so Core slices $\min(Q, 10 \cdot \Delta\tau)$ upkeep per tick from a `50` mana pool while active,
+with a `REST` exit connected to a recoil shock node (`shatter_nova`).
 
-**Illustrative Outcomes**:
-- **Natural expiry**: pays `50` total upkeep, closes with `DEPLETED`, reverts `shieldActive = false`,
-  and deals `0` recoil damage;
-- **External shatter via `Wake`**: waking at $t = 2$ (both at $\Delta\tau = 0$ and
-  $\Delta\tau = 1$) pays `20` upkeep, closes with `BY_WORLD`, reverts `shieldActive = false`, and
-  routes the sealed `30` remainder into `bossRecoilDmg = 30`;
-- **Explicit `Cancel`**: immediately closes with `CANCELLED`, reverts `shieldActive = false`,
-  and triggers `0` recoil (zero `stepChannel` calls, zero downstream cascades). -/
-@[ogmr_example runtimeScenarios 60 ex6 "Scenario 6: Reversible Upkeep Shield, Shatter Recoil, and Cancellation Rollback"]
+Observed outcomes:
+- Natural expiry pays `50` total upkeep across `outChannelStream`, closes with `outChannelClose(DEPLETED)`,
+  reverts the shield state to inactive, and deals `0` recoil damage.
+- Shattering at $t = 2$ (under both $\Delta\tau = 0$ and $\Delta\tau = 1$) with `consumed := 0`
+  and `shouldClose := true` pays `20` upkeep, closes with `outChannelClose(BY_WORLD)`, reverts the
+  shield state, and unseals the remaining `30` as a `PULSE` into `shatter_nova` (`outChannelPulse(30)`,
+  `bossRecoilDmg = 30`).
+- Explicit cancellation closes with `outChannelClose(CANCELLED)`, reverts the shield state, and emits
+  `0` recoil with no `outChannelStream`/`outChannelPulse` calls or downstream cascades. -/
+@[ogmr_example runtimeScenarios 60 ex6 "Scenario 6: Reversible Shield, Shatter Recoil, and Cancellation"]
 theorem ex6_reversible_modulation_verified :
     runEx6_t2.world.shieldActive = true ∧
     runEx6_t2.world.upkeepPaid = 20 ∧
@@ -1053,7 +1137,7 @@ def lex : Lexicon 3 1 where
     { u := mSpirit, v := mRitual, rate := 1,  loss := 0 },
     { u := mLife,   v := mRitual, rate := 50, loss := 0 }
   ]
-  concepts := fun _ => { name := "summon", measure := some mRitual }
+  concepts := fun _ => { name := "summon", allowedMeasures := [mRitual] }
 
 def clex : CompiledLexicon 3 1 := compileLexiconChecked lex
 
@@ -1077,36 +1161,33 @@ structure RitualWorld where
   deriving DecidableEq
 
 def ritualAdapter (supplyLife : Bool) : Adapter 3 1 RitualWorld (List String) where
-  openChannel := fun w info =>
-    match info.direction with
-    | .inp =>
-      if info.measureId = mSpirit then (w, { effectiveB := .finite 10 })
-      else (w, { effectiveB := .finite ((1:Rat)/5) })
-    | .out => (w, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    let bud := info.finiteBudget
-    match info.direction, info.conceptId with
-    | .inp, _ =>
-      if info.measureId = mSpirit then (w, { amount := bud, newLocus := some ["spirit"] })
-      else if info.measureId = mLife && supplyLife then (w, { amount := bud, newLocus := some ["lifespan"] })
-      else (w, { amount := 0 })
-    | .out, some _ =>
+  inChannelOpen := fun w _ => (w, {})
+  inChannelStep := fun w info =>
+    if info.measureId = mSpirit then (w, { supply := 10 * info.dTau, newOutLocus := some ["spirit"] })
+    else if info.measureId = mLife && supplyLife then (w, { supply := ((1 : Rat) / 5) * info.dTau, newOutLocus := some ["lifespan"] })
+    else (w, { supply := 0 })
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w _ => (w, {})
+  outChannelPulse := fun w info =>
+    match info.conceptId with
+    | some _ =>
       ({ w with summonCount := w.summonCount + 1
-              , summonEnergy := w.summonEnergy + bud
-              , summonTags := info.locus }, { amount := bud })
-    | .out, none => (w, {})
-  closeChannel := fun w _ => w
+              , summonEnergy := w.summonEnergy + info.budget
+              , summonTags := info.inLocus }, { consumed := info.budget })
+    | none => (w, {})
+  outChannelStream := fun w _ => (w, {})
+  outChannelClose := fun w _ => w
   mergeLoci := fun w xs => (w, dedupTags xs)
 
 def runSingleSourceSpam :=
   let adp := ritualAdapter false
   let vr0 := createRun clex graph ({} : RitualWorld) [] 0 1
-  runSteps clex graph adp {} vr0 (List.replicate 15 (id, [], 1))
+  runSteps clex graph adp {} vr0 (List.replicate 15 (id, 1))
 
 def runDualCoincidence :=
   let adp := ritualAdapter true
   let vr0 := createRun clex graph ({} : RitualWorld) [] 0 1
-  runSteps clex graph adp {} vr0 (List.replicate 5 (id, [], 1))
+  runSteps clex graph adp {} vr0 (List.replicate 5 (id, 1))
 
 theorem ex7_coincidence_join_verified :
     runSingleSourceSpam.world.summonCount = 0 ∧
@@ -1140,45 +1221,48 @@ structure StaggerRitualWorld where
   deriving DecidableEq
 
 def staggerRitualAdapter : Adapter 3 1 StaggerRitualWorld (List String) where
-  openChannel := fun w _ => (w, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    let bud := info.finiteBudget
-    match info.direction, info.conceptId with
-    | .inp, _ =>
-      if info.measureId = mSpirit then
-        (w, { amount := 50, newLocus := some ["spirit"], shouldClose := true })
-      else if info.measureId = mLife && w.fireLife then
-        (w, { amount := 1, newLocus := some ["lifespan"], shouldClose := true })
-      else (w, { amount := 0 })
-    | .out, some _ =>
+  inChannelOpen := fun w _ => (w, {})
+  inChannelStep := fun w info =>
+    if info.measureId = mSpirit then
+      (w, { supply := 50, newOutLocus := some ["spirit"], shouldClose := true })
+    else if info.measureId = mLife && w.fireLife then
+      (w, { supply := 1, newOutLocus := some ["lifespan"], shouldClose := true })
+    else (w, { supply := 0 })
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w _ => (w, {})
+  outChannelPulse := fun w info =>
+    match info.conceptId with
+    | some _ =>
       ({ w with summonCount := w.summonCount + 1
-              , summonEnergy := w.summonEnergy + bud
-              , summonTags := info.locus }, { amount := bud })
-    | .out, none => (w, {})
-  closeChannel := fun w _ => w
+              , summonEnergy := w.summonEnergy + info.budget
+              , summonTags := info.inLocus }, { consumed := info.budget })
+    | none => (w, {})
+  outChannelStream := fun w _ => (w, {})
+  outChannelClose := fun w _ => w
   mergeLoci := fun w xs => (w, dedupTags xs)
 
 def runStaggerWithinWindow :=
   let vr0 := createRun clex graph ({} : StaggerRitualWorld) [] 0 1
   runSteps clex graph staggerRitualAdapter {} vr0
-    [(id, [], (1 : Rat) / 2), (fun w => { w with fireLife := true }, [], (1 : Rat) / 5)]
+    [(id, (1 : Rat) / 2), (fun w => { w with fireLife := true }, (1 : Rat) / 5)]
 
 def runStaggerOutsideWindow :=
   let vr0 := createRun clex graph ({} : StaggerRitualWorld) [] 0 1
   runSteps clex graph staggerRitualAdapter {} vr0
-    [(id, [], 5), (fun w => { w with fireLife := true }, [], 1)]
+    [(id, 5), (fun w => { w with fireLife := true }, 1)]
 
-/-- **Topology & Mechanics**: Two distinct measure sources (`spirit` and `lifespan`) convert into a
-shared leaky coincidence gate ($\Theta = 90, \gamma = 0.5$) feeding a `summon` action node.
+/-- Two distinct measure sources (`spirit` and `lifespan`) convert into a shared leaky
+coincidence gate ($\Theta = 90, \gamma = 0.5$) feeding a `summon` action node. When the gate
+crosses $\Theta$, it fires `PULSE(90)` into `summon`, which settles atomically via `outChannelPulse`.
 
-**Illustrative Outcomes**:
-- **Dual-stream coincidence window** (representative theorem below): staggered arrival within the temporal window ($\Delta t = 0.5\text{ s}$)
-  crosses $\Theta$ and fires `summon` (`energy = 90`, merged provenance `["spirit", "lifespan"]`),
-  whereas arrival outside the window ($\Delta t = 5\text{ s}$) leaks below threshold (`summonCount = 0`);
-- **Anti-spam resistance** (companions `Ex7.ex7_coincidence_join_verified`, `Ex7.ex7_single_source_cheat_impossible`):
-  the executable discrete recurrence bound (`pulseIterate ≤ 59 < 90` for all `k : Nat`, matching the continuous
-  steady-state intuition $I / \gamma < \Theta$) prevents single-source `spirit` pulses from ever reaching $\Theta$ (`summonCount = 0`). -/
-@[ogmr_example runtimeScenarios 70 ex7 "Scenario 7: Coincidence Gate, Anti-Spam Leak, and Dual-Stream Activation"]
+Observed outcomes:
+- Staggered arrival within the temporal window ($\Delta t = 0.5\text{ s}$) crosses $\Theta$ and
+  fires `summon` via `outChannelPulse` (`energy = 90`, merged provenance `["spirit", "lifespan"]`),
+  whereas arrival outside the window ($\Delta t = 5\text{ s}$) decays below threshold and does
+  not fire.
+- Repeated single-source `spirit` bursts remain below threshold (matching the continuous
+  steady-state limit $I / \gamma < \Theta$), preventing a single source from activating `summon`. -/
+@[ogmr_example runtimeScenarios 70 ex7 "Scenario 7: Coincidence Gate and Single-Source Rate Limiting"]
 theorem ex7_coincidence_summon_verified :
     runStaggerWithinWindow.world.summonCount = 1 ∧
     runStaggerWithinWindow.world.summonEnergy = 90 ∧
@@ -1187,5 +1271,123 @@ theorem ex7_coincidence_summon_verified :
   decide +kernel
 
 end Ex7
+
+/-! ==========================================================================
+    CONTRACTIVE CYCLE WITH FINITE OUT BANDWIDTH (Aggregate Per-Tick Compliance)
+    ========================================================================== -/
+
+namespace ExBwCycle
+
+def mMana : Fin 1 := ⟨0, by omega⟩
+def cA    : Fin 2 := ⟨0, by omega⟩
+def cB    : Fin 2 := ⟨1, by omega⟩
+
+def lex : Lexicon 1 2 where
+  measureNames := fun _ => "mana"
+  converts := []
+  concepts := fun i => match i.val with
+    | 0 => { name := "node_a", allowedMeasures := [mMana] }
+    | _ => { name := "node_b", allowedMeasures := [mMana] }
+
+def clex : CompiledLexicon 1 2 := compileLexiconChecked lex
+
+/-- `IN -> 0.5 A, 0.5 B`, `A <-> B` via `0.5 REST`, all internal edges `B = +∞`.
+    Listing `(0 -> 2)` before `(0 -> 1)` places the `N_A` token at the head of `pendingTokens`,
+    opening Channel A first (`channelId = 2`) and Channel B second (`channelId = 3`) so Stage 2
+    drains Channel A (`1.0`) before Channel B refills Channel A (`0.5`) within the same tick. -/
+def graph : FlowGraph 1 2 3 where
+  nodes := fun i => match i.val with
+    | 0 => { measure := mMana, conceptId := none }     -- N_In (Auto IN)
+    | 1 => { measure := mMana, conceptId := some cA }  -- N_A (Auto OUT)
+    | _ => { measure := mMana, conceptId := some cB }  -- N_B (Auto OUT)
+  edges := [
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨2, by omega⟩, weight := (1:Rat)/2, bandwidth := .infinite },
+    { fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := (1:Rat)/2, bandwidth := .infinite },
+    { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, exit := some .rest, weight := (1:Rat)/2, bandwidth := .infinite },
+    { fromNode := ⟨2, by omega⟩, toNode := ⟨1, by omega⟩, exit := some .rest, weight := (1:Rat)/2, bandwidth := .infinite }
+  ]
+
+theorem graph_valid : validateGraph clex graph = true := by decide +kernel
+
+structure CycleWorld where
+  aConsumed      : Rat := 0
+  bConsumed      : Rat := 0
+  unhandledTotal : Rat := 0
+  aSteps         : Nat := 0
+  bSteps         : Nat := 0
+  aCloseReasons  : List CloseReason := []
+  bCloseReasons  : List CloseReason := []
+  deriving DecidableEq
+
+def cycleAdapter : Adapter 1 2 CycleWorld String where
+  inChannelOpen := fun w _ => (w, {})
+  inChannelStep := fun w _ => (w, { supply := 2, shouldClose := true })
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w _ => (w, { bandwidth := .finite 1 })
+  outChannelPulse := fun w info =>
+    match info.conceptId with
+    | some c =>
+      if c = cA then
+        ({ w with aConsumed := w.aConsumed + info.budget, aSteps := w.aSteps + 1 }, { consumed := info.budget })
+      else
+        ({ w with bSteps := w.bSteps + 1 }, { consumed := 0 })
+    | none =>
+      ({ w with unhandledTotal := w.unhandledTotal + info.budget }, {})
+  outChannelStream := fun w info =>
+    match info.conceptId with
+    | some c =>
+      if c = cA then
+        ({ w with aConsumed := w.aConsumed + info.budget, aSteps := w.aSteps + 1 }, { consumed := info.budget })
+      else
+        ({ w with bSteps := w.bSteps + 1 }, { consumed := 0 })
+    | none =>
+      ({ w with unhandledTotal := w.unhandledTotal + info.budget }, {})
+  outChannelClose := fun w info =>
+    if info.conceptId = cA then { w with aCloseReasons := w.aCloseReasons ++ [info.reason] }
+    else { w with bCloseReasons := w.bCloseReasons ++ [info.reason] }
+  mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => "cycle")
+
+def runTick1 :=
+  let vr0 := createRun clex graph ({} : CycleWorld) "cycle" 0 1
+  stepRun clex graph cycleAdapter {} vr0 1
+
+def runTick2 :=
+  stepRun clex graph cycleAdapter {} runTick1 1
+
+/-- Reproduces the 2-node contractive finite-bandwidth cycle:
+    - Tick 1 (`step(1)`): Channel A (`channelId = 2`) drains `1.0` on visit 1 (`aSteps = 1`),
+      Channel B (`channelId = 3`) consumes `0` and sends `0.5` back to Channel A plus `0.5` to
+      `OUT(NONE)`. Because Channel A already discharged `1.0 = B_eff * dTau`, Stage 2 does not
+      revisit it in Tick 1: Channel A retains `q = 0.5` buffered (`status = .active`,
+      `dischargedThisTick = 1 <= 1`, `aConsumed = 1`, NOT `1.5`).
+    - Tick 2 (`step(1)`): Channel A consumes the buffered `0.5`, both channels close `DEPLETED`,
+      Execution finishes with ledger `2 = 1.5 + 0.5`. -/
+theorem ex_contractive_finite_bw_cycle_verified :
+    runTick1.run.status = .active ∧
+    runTick1.world.aConsumed = 1 ∧
+    runTick1.world.bConsumed = 0 ∧
+    runTick1.world.aSteps = 1 ∧
+    runTick1.world.bSteps = 1 ∧
+    runTick1.world.unhandledTotal = (1 : Rat) / 2 ∧
+    runTick1.held mMana = (1 : Rat) / 2 ∧
+    (runTick1.run.outChannels.find? (fun c => c.conceptId = cA)).map (fun c => (c.channelId, c.q, c.dischargedThisTick, c.closed)) =
+      some (2, (1 : Rat) / 2, 1, false) ∧
+    (runTick1.run.outChannels.find? (fun c => c.conceptId = cB)).map (fun c => (c.channelId, c.q, c.dischargedThisTick, c.closed)) =
+      some (3, 0, 1, false) ∧
+    runTick2.run.status = .finished ∧
+    runTick2.world.aConsumed = (3 : Rat) / 2 ∧
+    runTick2.world.bConsumed = 0 ∧
+    runTick2.world.aSteps = 2 ∧
+    runTick2.world.unhandledTotal = (1 : Rat) / 2 ∧
+    runTick2.world.aCloseReasons = [.depleted] ∧
+    runTick2.world.bCloseReasons = [.depleted] ∧
+    (runTick2.run.ledger mMana).inflow = 2 ∧
+    (runTick2.run.ledger mMana).absorbed = (3 : Rat) / 2 ∧
+    (runTick2.run.ledger mMana).unhandled = (1 : Rat) / 2 ∧
+    runTick2.held mMana = 0 ∧
+    (runTick2.run.ledger mMana).absorbed + (runTick2.run.ledger mMana).unhandled = (runTick2.run.ledger mMana).inflow := by
+  decide +kernel
+
+end ExBwCycle
 
 end OGMR.Examples
