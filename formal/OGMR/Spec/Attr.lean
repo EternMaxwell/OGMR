@@ -323,8 +323,8 @@ theorem TcbGate.all_complete : ∀ g : TcbGate, g ∈ TcbGate.all := by
   intro g; cases g <;> decide
 
 def TcbGate.labelEn : TcbGate → String
-  | .gate3aC11Abi     => "Gate 3A (C11 ABI checks)"
-  | .gate4Conformance => "Gate 4 (Host Conformance Suite)"
+  | .gate3aC11Abi     => "C11 ABI Static Checks"
+  | .gate4Conformance => "Host Conformance Suite"
 
 /-- Typed formal backing reference for any structured spec row or C11 ABI contract. -/
 inductive BackingRef where

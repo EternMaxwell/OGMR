@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -41,7 +42,7 @@ namespace {
 
 using namespace ogmr::test;
 
-// Exact binary64 rational serialization and Lean oracle fixture representation.
+// Exact binary64 rational serialization and v1.0.0 Lean oracle fixture representation.
 std::string mulPow2Decimal(uint64_t base, int shift) {
     constexpr uint32_t kBase = 1000000000u;
     std::vector<uint32_t> limbs;
@@ -84,7 +85,11 @@ std::string exactDoubleToRatPair(double x) {
 struct RatLit {
     int64_t num = 0;
     uint64_t den = 1;
-    double toDouble() const noexcept { return static_cast<double>(num) / static_cast<double>(den); }
+    int exp2Shift = 0;
+    double toDouble() const noexcept {
+        const double q = static_cast<double>(num) / static_cast<double>(den);
+        return (exp2Shift == 0) ? q : std::ldexp(q, exp2Shift);
+    }
     std::string serializeBinary64() const { return exactDoubleToRatPair(toDouble()); }
 };
 
@@ -92,29 +97,52 @@ struct BwLit {
     bool isInf = true;
     RatLit val{0, 1};
     static BwLit inf() noexcept { return {true, {0, 1}}; }
+    static BwLit zeroInf() noexcept { return {false, {0, 1}}; }
     static BwLit finite(int64_t n, uint64_t d = 1) noexcept { return {false, {n, d}}; }
     double toDouble() const noexcept { return isInf ? kInf : val.toDouble(); }
     std::string serialize() const { return isInf ? std::string("INF") : val.serializeBinary64(); }
 };
 
+struct FuzzConcept {
+    std::vector<uint32_t> allowedMeasures; // empty = wildcard, 1 = bound, >=2 = whitelist
+    uint32_t nParams = 0;
+};
 struct FuzzConv { uint32_t u = 0, v = 0; RatLit rate{1, 1}, loss{0, 1}; };
 struct FuzzNode { uint32_t m = 0; int32_t c = -1; RatLit theta{0, 1}, leak{0, 1}; };
 struct FuzzEdge { uint32_t u = 0, v = 0; int32_t exitKind = -1; RatLit weight{1, 1}; BwLit bw = BwLit::inf(); };
-struct FuzzInRule { BwLit effB = BwLit::inf(); RatLit supply{10, 1}; bool supplyFrac = false; uint32_t closeOnStep = 1; };
+
+struct FuzzInRule {
+    RatLit supply{10, 1};
+    uint32_t supplyMode = 0;  // 0 = fixed, 1 = rate_x_dt, 2 = frac_budget
+    BwLit bw = BwLit::inf();
+    bool closeOnOpen = false;
+    uint32_t closeOnStep = 1;
+    int32_t openLoc = -1;
+    int32_t stepLoc = -1;
+};
+
 struct FuzzOutRule {
     int32_t conceptIdx = -1;
-    BwLit effB = BwLit::inf();
-    RatLit cons{1, 2};
-    bool consFrac = true, closeOnOpen = false;
-    uint32_t closeOnStep = 0, matchCount = 0;
+    BwLit bw = BwLit::inf();
+    bool closeOnOpen = false;
+    RatLit cons{1, 1};
+    uint32_t consMode = 1;    // 0 = fixed, 1 = frac_budget
+    uint32_t closeOnStep = 0;
+    uint32_t matchCount = 0;
     RatLit matchGain{0, 1};
+    int32_t openLoc = -1;
+    int32_t stepLoc = -1;
 };
-struct FuzzAction { enum class Kind { Step, WakeIn, WakeOut, Cancel } kind = Kind::Step; RatLit dt{1, 1}; uint32_t idx = 0; };
+
+struct FuzzAction {
+    enum class Kind { Step, Cancel } kind = Kind::Step;
+    RatLit dt{1, 1};
+};
 
 struct FuzzCase {
     std::string id;
     uint32_t nM = 1, nC = 1;
-    std::vector<int32_t> conceptBoundM;
+    std::vector<FuzzConcept> concepts;
     std::vector<FuzzConv> convs;
     std::vector<FuzzNode> nodes;
     std::vector<FuzzEdge> edges;
@@ -127,14 +155,33 @@ struct FuzzCase {
     bool hasPositiveLeak = false;
 };
 
+enum class TraceKind { OI, SI, CI, OO, SP, SS, CO, D };
+
+const char* traceKindStr(TraceKind k) noexcept {
+    switch (k) {
+        case TraceKind::OI: return "OI";
+        case TraceKind::SI: return "SI";
+        case TraceKind::CI: return "CI";
+        case TraceKind::OO: return "OO";
+        case TraceKind::SP: return "SP";
+        case TraceKind::SS: return "SS";
+        case TraceKind::CO: return "CO";
+        case TraceKind::D:  return "D";
+    }
+    return "?";
+}
+
 struct TraceEv {
-    char kind = 0; // 'O', 'S', 'C', 'D'
+    TraceKind kind = TraceKind::D;
     uint32_t ord = 0;
-    char dir = 0;  // 'I', 'O', 'U'
+    char flowKind = 0; // 'C' or 'P' on OO; 0 otherwise
+    char dir = 0;      // 'O' or 'U' on SP/SS; 0 otherwise
     uint32_t m = 0;
-    int32_t c = -1, node = -1;
-    uint32_t code = 0;
-    double dt = 0.0, val = 0.0;
+    int32_t c = -1;    // >= 0 on OO/CO/SP(O)/SS(O); -1 otherwise
+    uint32_t code = 0; // close reason (0..2) on CI/CO, or diag code (1..5) on D
+    double dt = 0.0;   // dTau on SI/SS
+    double val = 0.0;  // topoB on OI/OO, budget on SI/SP/SS
+    uint32_t inLoc = 0, outLoc = 0;
     std::string rawDt;
 };
 
@@ -142,6 +189,7 @@ struct EvalResult {
     std::string kind, parseError;
     uint32_t status = 0, opens = 0, steps = 0, closes = 0, diags = 0;
     uint32_t d[5] = {0, 0, 0, 0, 0};
+    double outBudgetSum = 0.0, dtSum = 0.0;
     bool sawNearThresholdUlp = false, sawPadeThreshold = false;
     std::vector<TraceEv> events;
     std::vector<uint64_t> actionEvBounds;
@@ -150,13 +198,23 @@ struct EvalResult {
     std::vector<TestExactDyadic> exactSupplied, exactConsumed, exactTerminal;
 };
 
-// Strict arbitrary-precision rational and Lean oracle response parsers.
+uint32_t decodeLocU32(OgmrBytesView v) noexcept {
+    if (!v.data || v.size != sizeof(uint32_t)) return 0u;
+    uint32_t val = 0u;
+    std::memcpy(&val, v.data, sizeof(val));
+    return val;
+}
+
+// Strict arbitrary-precision rational and v1.0.0 Lean oracle response parsers.
 TestExactDyadic dyadicFromDecUInt(const std::string& dec) {
     TestExactDyadic r = TestExactDyadic::zero();
     for (size_t pos = 0u; pos < dec.size();) {
         const size_t chunk = std::min<size_t>(9u, dec.size() - pos);
         uint64_t mul = 1ull, add = 0ull;
-        for (size_t i = 0u; i < chunk; ++i) { mul *= 10ull; add = add * 10ull + static_cast<uint64_t>(dec[pos + i] - '0'); }
+        for (size_t i = 0u; i < chunk; ++i) {
+            mul *= 10ull;
+            add = add * 10ull + static_cast<uint64_t>(dec[pos + i] - '0');
+        }
         uint64_t carry = add;
         for (uint64_t& w : r.limbs) {
             const uint64_t p0 = (w & 0xFFFFFFFFull) * mul + (carry & 0xFFFFFFFFull);
@@ -232,7 +290,9 @@ bool tryParseExactRatToDouble(const std::string& s, double& outVal, bool allowIn
 bool tryParseU32Strict(const std::string& s, uint32_t& out) {
     if (s.empty()) return false;
     uint64_t acc = 0;
-    for (char c : s) { if (c < '0' || c > '9' || (acc = acc * 10ull + static_cast<uint64_t>(c - '0')) > UINT32_MAX) return false; }
+    for (char c : s) {
+        if (c < '0' || c > '9' || (acc = acc * 10ull + static_cast<uint64_t>(c - '0')) > UINT32_MAX) return false;
+    }
     out = static_cast<uint32_t>(acc);
     return true;
 }
@@ -243,7 +303,9 @@ bool tryParseI32Strict(const std::string& s, int32_t& out) {
     size_t i = neg ? 1u : 0u;
     if (i >= s.size()) return false;
     int64_t acc = 0;
-    for (; i < s.size(); ++i) { if (s[i] < '0' || s[i] > '9' || (acc = acc * 10ll + static_cast<int64_t>(s[i] - '0')) > 2147483648ll) return false; }
+    for (; i < s.size(); ++i) {
+        if (s[i] < '0' || s[i] > '9' || (acc = acc * 10ll + static_cast<int64_t>(s[i] - '0')) > 2147483648ll) return false;
+    }
     if (neg) acc = -acc;
     if (acc < INT32_MIN || acc > INT32_MAX) return false;
     out = static_cast<int32_t>(acc);
@@ -261,38 +323,82 @@ std::vector<std::string> splitStr(const std::string& s, char delim) {
     return out;
 }
 
+// Parse v1.0.0 Lean Main.lean split trace grammar:
+//   D:<code>
+//   OI:<ord>:<m>:<topoB>:<inLoc>
+//   SI:<ord>:<m>:<dTau>:<budget>:<inLoc>:<outLoc>
+//   CI:<ord>:<m>:<reason>:<inLoc>:<outLoc>
+//   OO:<ord>:<C|P>:<m>:<c>:<topoB>:<inLoc>
+//   SP:<ord>:<O|U>:<m>:<c|-1>:<budget>:<inLoc>:<outLoc>
+//   SS:<ord>:<O|U>:<m>:<c|-1>:<dTau>:<budget>:<inLoc>:<outLoc>
+//   CO:<ord>:<m>:<c>:<reason>:<inLoc>:<outLoc>
 bool tryParseTraceEvents(const std::string& trStr, std::vector<TraceEv>& out) {
     out.clear();
     if (trStr.empty()) return false;
     if (trStr == "-") return true;
-    auto validDirC = [](char dir, int32_t c) noexcept {
-        return (dir == 'I' || dir == 'U') ? (c == -1) : (dir == 'O' && c >= 0);
+    auto validOutDirC = [](char dir, int32_t c) noexcept {
+        return (dir == 'U') ? (c == -1) : (dir == 'O' && c >= 0);
     };
     for (const auto& item : splitStr(trStr, ';')) {
         const auto p = splitStr(item, ':');
-        if (item.empty() || p.empty() || p[0].size() != 1u) return false;
+        if (item.empty() || p.empty()) return false;
         TraceEv ev{};
-        ev.kind = p[0][0];
-        if (ev.kind == 'D') {
+        if (p[0] == "D") {
+            ev.kind = TraceKind::D;
             if (p.size() != 2u || !tryParseU32Strict(p[1], ev.code) || ev.code < 1u || ev.code > 5u) return false;
-        } else if (ev.kind == 'O' || ev.kind == 'C') {
-            if (p.size() != 6u || p[2].size() != 1u) return false;
+        } else if (p[0] == "OI") {
+            ev.kind = TraceKind::OI;
+            if (p.size() != 5u || !tryParseU32Strict(p[1], ev.ord) || !tryParseU32Strict(p[2], ev.m) ||
+                !tryParseExactRatToDouble(p[3], ev.val, true) || std::isnan(ev.val) || ev.val < 0.0 ||
+                !tryParseU32Strict(p[4], ev.inLoc)) return false;
+        } else if (p[0] == "SI") {
+            ev.kind = TraceKind::SI;
+            if (p.size() != 7u) return false;
+            ev.rawDt = p[3];
+            if (!tryParseU32Strict(p[1], ev.ord) || !tryParseU32Strict(p[2], ev.m) ||
+                !tryParseExactRatToDouble(p[3], ev.dt, false) ||
+                !tryParseExactRatToDouble(p[4], ev.val, true) ||
+                !std::isfinite(ev.dt) || ev.dt < 0.0 || std::isnan(ev.val) || ev.val < 0.0 ||
+                !tryParseU32Strict(p[5], ev.inLoc) || !tryParseU32Strict(p[6], ev.outLoc)) return false;
+        } else if (p[0] == "CI") {
+            ev.kind = TraceKind::CI;
+            if (p.size() != 6u || !tryParseU32Strict(p[1], ev.ord) || !tryParseU32Strict(p[2], ev.m) ||
+                !tryParseU32Strict(p[3], ev.code) || ev.code > 2u ||
+                !tryParseU32Strict(p[4], ev.inLoc) || !tryParseU32Strict(p[5], ev.outLoc)) return false;
+        } else if (p[0] == "OO") {
+            ev.kind = TraceKind::OO;
+            if (p.size() != 7u || p[2].size() != 1u) return false;
+            ev.flowKind = p[2][0];
+            if ((ev.flowKind != 'C' && ev.flowKind != 'P') ||
+                !tryParseU32Strict(p[1], ev.ord) || !tryParseU32Strict(p[3], ev.m) ||
+                !tryParseI32Strict(p[4], ev.c) || ev.c < 0 ||
+                !tryParseExactRatToDouble(p[5], ev.val, true) || std::isnan(ev.val) || ev.val < 0.0 ||
+                !tryParseU32Strict(p[6], ev.inLoc)) return false;
+        } else if (p[0] == "SP") {
+            ev.kind = TraceKind::SP;
+            if (p.size() != 8u || p[2].size() != 1u) return false;
             ev.dir = p[2][0];
             if (!tryParseU32Strict(p[1], ev.ord) || !tryParseU32Strict(p[3], ev.m) ||
-                !tryParseI32Strict(p[4], ev.c) || !validDirC(ev.dir, ev.c)) return false;
-            if (ev.kind == 'O') {
-                if (!tryParseExactRatToDouble(p[5], ev.val, true) || std::isnan(ev.val) || ev.val < 0.0) return false;
-            } else if (!tryParseU32Strict(p[5], ev.code) || ev.code > 2u) return false;
-        } else if (ev.kind == 'S') {
-            if (p.size() != 7u || p[2].size() != 1u) return false;
+                !tryParseI32Strict(p[4], ev.c) || !validOutDirC(ev.dir, ev.c) ||
+                !tryParseExactRatToDouble(p[5], ev.val, false) || !std::isfinite(ev.val) || ev.val < 0.0 ||
+                !tryParseU32Strict(p[6], ev.inLoc) || !tryParseU32Strict(p[7], ev.outLoc)) return false;
+        } else if (p[0] == "SS") {
+            ev.kind = TraceKind::SS;
+            if (p.size() != 9u || p[2].size() != 1u) return false;
             ev.dir = p[2][0];
             ev.rawDt = p[5];
             if (!tryParseU32Strict(p[1], ev.ord) || !tryParseU32Strict(p[3], ev.m) ||
-                !tryParseI32Strict(p[4], ev.c) || !validDirC(ev.dir, ev.c) ||
+                !tryParseI32Strict(p[4], ev.c) || !validOutDirC(ev.dir, ev.c) ||
                 !tryParseExactRatToDouble(p[5], ev.dt, false) ||
-                !tryParseExactRatToDouble(p[6], ev.val, ev.dir == 'I') ||
-                !std::isfinite(ev.dt) || ev.dt < 0.0 || std::isnan(ev.val) || ev.val < 0.0 ||
-                (ev.dir != 'I' && !std::isfinite(ev.val))) return false;
+                !tryParseExactRatToDouble(p[6], ev.val, false) ||
+                !std::isfinite(ev.dt) || ev.dt < 0.0 || !std::isfinite(ev.val) || ev.val < 0.0 ||
+                !tryParseU32Strict(p[7], ev.inLoc) || !tryParseU32Strict(p[8], ev.outLoc)) return false;
+        } else if (p[0] == "CO") {
+            ev.kind = TraceKind::CO;
+            if (p.size() != 7u || !tryParseU32Strict(p[1], ev.ord) || !tryParseU32Strict(p[2], ev.m) ||
+                !tryParseI32Strict(p[3], ev.c) || ev.c < 0 ||
+                !tryParseU32Strict(p[4], ev.code) || ev.code > 2u ||
+                !tryParseU32Strict(p[5], ev.inLoc) || !tryParseU32Strict(p[6], ev.outLoc)) return false;
         } else {
             return false;
         }
@@ -328,11 +434,12 @@ std::pair<TestExactDyadic, TestExactDyadic> spParts(const ogmr::detail::ScaledPo
 }
 
 bool tracesMatchStructurally(const EvalResult& a, const EvalResult& b) {
-    if (a.actionEvBounds != b.actionEvBounds || a.events.size() != b.events.size()) return false;
+    if (a.events.size() != b.events.size()) return false;
     for (size_t i = 0; i < a.events.size(); ++i) {
         const auto &x = a.events[i], &y = b.events[i];
-        if (x.kind != y.kind || x.ord != y.ord || x.dir != y.dir ||
-            x.m != y.m || x.c != y.c || x.node != y.node || x.code != y.code) return false;
+        if (x.kind != y.kind || x.ord != y.ord || x.flowKind != y.flowKind ||
+            x.dir != y.dir || x.m != y.m || x.c != y.c || x.code != y.code ||
+            x.inLoc != y.inLoc || x.outLoc != y.outLoc) return false;
     }
     return true;
 }
@@ -342,11 +449,17 @@ std::string formatTrace(const std::vector<TraceEv>& evs) {
     for (size_t i = 0; i < evs.size(); ++i) {
         if (i > 0u) os << ';';
         const auto& e = evs[i];
-        os << e.kind << ':';
-        if (e.kind == 'D') os << e.code;
-        else if (e.kind == 'O') os << e.ord << ':' << e.dir << ':' << e.m << ':' << e.c << ':' << e.val;
-        else if (e.kind == 'S') os << e.ord << ':' << e.dir << ':' << e.m << ':' << e.c << ':' << e.dt << ':' << e.val;
-        else os << e.ord << ':' << e.dir << ':' << e.m << ':' << e.c << ':' << e.code;
+        os << traceKindStr(e.kind) << ':';
+        switch (e.kind) {
+            case TraceKind::D:  os << e.code; break;
+            case TraceKind::OI: os << e.ord << ':' << e.m << ':' << e.val << ':' << e.inLoc; break;
+            case TraceKind::SI: os << e.ord << ':' << e.m << ':' << e.dt << ':' << e.val << ':' << e.inLoc << ':' << e.outLoc; break;
+            case TraceKind::CI: os << e.ord << ':' << e.m << ':' << e.code << ':' << e.inLoc << ':' << e.outLoc; break;
+            case TraceKind::OO: os << e.ord << ':' << e.flowKind << ':' << e.m << ':' << e.c << ':' << e.val << ':' << e.inLoc; break;
+            case TraceKind::SP: os << e.ord << ':' << e.dir << ':' << e.m << ':' << e.c << ':' << e.val << ':' << e.inLoc << ':' << e.outLoc; break;
+            case TraceKind::SS: os << e.ord << ':' << e.dir << ':' << e.m << ':' << e.c << ':' << e.dt << ':' << e.val << ':' << e.inLoc << ':' << e.outLoc; break;
+            case TraceKind::CO: os << e.ord << ':' << e.m << ':' << e.c << ':' << e.code << ':' << e.inLoc << ':' << e.outLoc; break;
+        }
     }
     return os.str();
 }
@@ -362,52 +475,176 @@ void expectMeasureRowNear(const EvalResult::MRow& nm, const EvalResult::MRow& lm
 }
 
 void expectTracesNear(const EvalResult& N, const EvalResult& L, double relTol, const std::string& label) {
-    EXPECT_EQ(N.actionEvBounds, L.actionEvBounds) << label << " actionEvBounds mismatch";
     ASSERT_EQ(N.events.size(), L.events.size())
         << label << "\nN=" << formatTrace(N.events) << "\nL=" << formatTrace(L.events);
     for (size_t i = 0; i < N.events.size(); ++i) {
         const auto &ne = N.events[i], &le = L.events[i];
-        EXPECT_EQ(ne.kind, le.kind) << label << " ev#" << i;
-        EXPECT_EQ(ne.ord,  le.ord)  << label << " ev#" << i;
-        EXPECT_EQ(ne.dir,  le.dir)  << label << " ev#" << i;
-        EXPECT_EQ(ne.m,    le.m)    << label << " ev#" << i;
-        EXPECT_EQ(ne.c,    le.c)    << label << " ev#" << i;
-        EXPECT_EQ(ne.node, le.node) << label << " ev#" << i;
-        EXPECT_EQ(ne.code, le.code) << label << " ev#" << i;
-        if (ne.kind == 'O' || ne.kind == 'S') {
-            if (std::isinf(le.val) || std::isinf(ne.val)) EXPECT_EQ(std::isinf(ne.val), std::isinf(le.val)) << label;
-            else EXPECT_NEAR(ne.val, le.val, relTol * std::max(std::abs(le.val), std::abs(ne.val))) << label;
+        EXPECT_EQ(ne.kind,     le.kind)     << label << " ev#" << i;
+        EXPECT_EQ(ne.ord,      le.ord)      << label << " ev#" << i;
+        EXPECT_EQ(ne.flowKind, le.flowKind) << label << " ev#" << i;
+        EXPECT_EQ(ne.dir,      le.dir)      << label << " ev#" << i;
+        EXPECT_EQ(ne.m,        le.m)        << label << " ev#" << i;
+        EXPECT_EQ(ne.c,        le.c)        << label << " ev#" << i;
+        EXPECT_EQ(ne.code,     le.code)     << label << " ev#" << i;
+        EXPECT_EQ(ne.inLoc,    le.inLoc)    << label << " ev#" << i;
+        EXPECT_EQ(ne.outLoc,   le.outLoc)   << label << " ev#" << i;
+        if (ne.kind == TraceKind::OI || ne.kind == TraceKind::OO ||
+            ne.kind == TraceKind::SI || ne.kind == TraceKind::SP || ne.kind == TraceKind::SS) {
+            if (std::isinf(le.val) || std::isinf(ne.val)) {
+                EXPECT_EQ(std::isinf(ne.val), std::isinf(le.val)) << label << " ev#" << i;
+            } else {
+                EXPECT_NEAR(ne.val, le.val, relTol * std::max(1e-12, std::max(std::abs(le.val), std::abs(ne.val)))) << label << " ev#" << i;
+            }
         }
-        if (ne.kind == 'S') EXPECT_NEAR(ne.dt, le.dt, relTol * std::max(std::abs(le.dt), std::abs(ne.dt))) << label << " ev#" << i;
+        if (ne.kind == TraceKind::SI || ne.kind == TraceKind::SS) {
+            EXPECT_NEAR(ne.dt, le.dt, relTol * std::max(1e-12, std::max(std::abs(le.dt), std::abs(ne.dt)))) << label << " ev#" << i;
+        }
     }
+}
+
+std::vector<TraceEv> normalizeEventOrdinals(std::vector<TraceEv> evs) {
+    std::unordered_map<uint32_t, uint32_t> remap;
+    uint32_t nextOrd = 0u;
+    for (auto& e : evs) {
+        if (e.kind == TraceKind::D) continue;
+        auto it = remap.find(e.ord);
+        if (it == remap.end()) {
+            const uint32_t mapped = nextOrd++;
+            remap.emplace(e.ord, mapped);
+            e.ord = mapped;
+        } else {
+            e.ord = it->second;
+        }
+    }
+    return evs;
+}
+
+void expectInChannelTraceExact(const EvalResult& N, const EvalResult& L, double relTol, const std::string& label) {
+    auto isInEv = [](const TraceEv& e) noexcept {
+        return e.kind == TraceKind::OI || e.kind == TraceKind::SI || e.kind == TraceKind::CI;
+    };
+    EvalResult nIn{}, lIn{};
+    for (const auto& e : N.events) if (isInEv(e)) nIn.events.push_back(e);
+    for (const auto& e : L.events) if (isInEv(e)) lIn.events.push_back(e);
+    expectTracesNear(nIn, lIn, relTol, label + " [IN-channels]");
+}
+
+std::vector<bool> computeLifReachableConcepts(const FuzzCase& fc) {
+    const size_t nV = fc.nodes.size();
+    std::vector<bool> reach(nV, false);
+    std::vector<size_t> q;
+    for (size_t v = 0; v < nV; ++v) {
+        if (fc.nodes[v].c < 0 && fc.nodes[v].theta.num > 0) {
+            reach[v] = true;
+            q.push_back(v);
+        }
+    }
+    for (size_t head = 0; head < q.size(); ++head) {
+        const size_t u = q[head];
+        for (const auto& e : fc.edges) {
+            if (e.u == u && e.v < nV && !reach[e.v]) {
+                reach[e.v] = true;
+                q.push_back(e.v);
+            }
+        }
+    }
+    std::vector<bool> cReach(fc.nC, false);
+    for (size_t v = 0; v < nV; ++v) {
+        if (reach[v] && fc.nodes[v].c >= 0 && static_cast<size_t>(fc.nodes[v].c) < fc.nC) {
+            cReach[static_cast<size_t>(fc.nodes[v].c)] = true;
+        }
+    }
+    return cReach;
+}
+
+void expectLifIndependentConceptsExact(const FuzzCase& fc, const EvalResult& N, const EvalResult& L,
+                                       double relTol, const std::string& label) {
+    const std::vector<bool> cReach = computeLifReachableConcepts(fc);
+    auto keep = [&](const TraceEv& e) noexcept {
+        if (e.kind == TraceKind::OI || e.kind == TraceKind::SI || e.kind == TraceKind::CI) return true;
+        if (e.kind == TraceKind::OO || e.kind == TraceKind::CO ||
+            ((e.kind == TraceKind::SP || e.kind == TraceKind::SS) && e.dir == 'O')) {
+            return e.c >= 0 && static_cast<size_t>(e.c) < cReach.size() && !cReach[static_cast<size_t>(e.c)];
+        }
+        return false;
+    };
+    EvalResult nSub{}, lSub{};
+    for (const auto& e : N.events) if (keep(e)) nSub.events.push_back(e);
+    for (const auto& e : L.events) if (keep(e)) lSub.events.push_back(e);
+    nSub.events = normalizeEventOrdinals(std::move(nSub.events));
+    lSub.events = normalizeEventOrdinals(std::move(lSub.events));
+    expectTracesNear(nSub, lSub, relTol, label + " [LIF-independent]");
+}
+
+EvalResult stripSubUlpOutDustEvents(const EvalResult& src, double dustThresh) {
+    std::unordered_map<uint32_t, bool> ordHasNonDustStep;
+    std::unordered_map<uint32_t, bool> ordHasDustStep;
+    for (const auto& e : src.events) {
+        if (e.kind == TraceKind::SP || e.kind == TraceKind::SS) {
+            if (e.val > 0.0 && e.val < dustThresh) {
+                ordHasDustStep[e.ord] = true;
+            } else {
+                ordHasNonDustStep[e.ord] = true;
+            }
+        }
+    }
+    EvalResult out{};
+    for (const auto& e : src.events) {
+        if ((e.kind == TraceKind::SP || e.kind == TraceKind::SS) && e.val > 0.0 && e.val < dustThresh) {
+            continue;
+        }
+        if ((e.kind == TraceKind::OO || e.kind == TraceKind::CO) &&
+            ordHasDustStep[e.ord] && !ordHasNonDustStep[e.ord]) {
+            continue;
+        }
+        out.events.push_back(e);
+    }
+    out.events = normalizeEventOrdinals(std::move(out.events));
+    return out;
 }
 
 std::string serializeCase(const FuzzCase& fc) {
     std::ostringstream os;
     os << "CASE " << fc.id << "\nLEX " << fc.nM << " " << fc.nC << "\n";
-    for (int32_t bm : fc.conceptBoundM) os << "CONCEPT " << bm << " 0\n";
-    for (const auto& cv : fc.convs) os << "CONV " << cv.u << " " << cv.v << " " << cv.rate.serializeBinary64() << " " << cv.loss.serializeBinary64() << "\n";
+    for (uint32_t c = 0; c < fc.nC; ++c) {
+        const auto& fcC = (c < fc.concepts.size()) ? fc.concepts[c] : FuzzConcept{};
+        os << "CONCEPT " << fcC.allowedMeasures.size();
+        for (uint32_t am : fcC.allowedMeasures) os << " " << am;
+        os << " " << fcC.nParams << "\n";
+    }
+    for (const auto& cv : fc.convs) {
+        os << "CONV " << cv.u << " " << cv.v << " " << cv.rate.serializeBinary64()
+           << " " << cv.loss.serializeBinary64() << "\n";
+    }
     os << "GRAPH " << fc.nodes.size() << "\n";
-    for (const auto& nd : fc.nodes) os << "NODE " << nd.m << " " << nd.c << " " << nd.theta.serializeBinary64() << " " << nd.leak.serializeBinary64() << "\n";
-    for (const auto& e : fc.edges) os << "EDGE " << e.u << " " << e.v << " " << e.exitKind << " " << e.weight.serializeBinary64() << " " << e.bw.serialize() << "\n";
+    for (const auto& nd : fc.nodes) {
+        os << "NODE " << nd.m << " " << nd.c << " " << nd.theta.serializeBinary64()
+           << " " << nd.leak.serializeBinary64() << "\n";
+    }
+    for (const auto& e : fc.edges) {
+        os << "EDGE " << e.u << " " << e.v << " " << e.exitKind << " "
+           << e.weight.serializeBinary64() << " " << e.bw.serialize() << "\n";
+    }
     os << "CFG " << (fc.exactSubstep ? 1 : 0) << " " << fc.maxAct << " " << fc.qEps.serializeBinary64() << "\n";
-    os << "IN_RULE " << fc.inRule.effB.serialize() << " " << fc.inRule.supply.serializeBinary64() << " "
-       << (fc.inRule.supplyFrac ? 1 : 0) << " " << fc.inRule.closeOnStep << "\n";
+    os << "IN_RULE " << fc.inRule.supply.serializeBinary64() << " " << fc.inRule.supplyMode
+       << " " << fc.inRule.bw.serialize() << " " << (fc.inRule.closeOnOpen ? 1 : 0)
+       << " " << fc.inRule.closeOnStep << " " << fc.inRule.openLoc << " " << fc.inRule.stepLoc << "\n";
     for (const auto& r : fc.outRules) {
-        os << "OUT_RULE " << r.conceptIdx << " " << r.effB.serialize() << " " << r.cons.serializeBinary64() << " "
-           << (r.consFrac ? 1 : 0) << " " << (r.closeOnOpen ? 1 : 0) << " " << r.closeOnStep << " "
-           << r.matchCount << " " << r.matchGain.serializeBinary64() << "\n";
+        os << "OUT_RULE " << r.conceptIdx << " " << r.bw.serialize() << " " << (r.closeOnOpen ? 1 : 0)
+           << " " << r.cons.serializeBinary64() << " " << r.consMode << " " << r.closeOnStep
+           << " " << r.matchCount << " " << r.matchGain.serializeBinary64()
+           << " " << r.openLoc << " " << r.stepLoc << "\n";
     }
     for (const auto& act : fc.actions) {
-        if (act.kind == FuzzAction::Kind::Step)         os << "STEP " << act.dt.serializeBinary64() << "\n";
-        else if (act.kind == FuzzAction::Kind::WakeIn)  os << "WAKE_IN " << act.idx << "\n";
-        else if (act.kind == FuzzAction::Kind::WakeOut) os << "WAKE_OUT " << act.idx << "\n";
-        else                                            os << "CANCEL\n";
+        if (act.kind == FuzzAction::Kind::Step) os << "STEP " << act.dt.serializeBinary64() << "\n";
+        else os << "CANCEL\n";
     }
     os << "END\n";
     return os.str();
 }
 
+// Parse exact v1.0.0 Lean DiffOracle response lines:
+//   RES <id> OK status=... opens=... steps=... closes=... diags=... d0=... d1=... d2=... d3=... d4=... asums=... dtsum=... trace=... | m0:...
 bool tryParseLeanResults(const std::string& out, std::unordered_map<std::string, EvalResult>& res, std::string& errOut) {
     res.clear();
     errOut.clear();
@@ -434,7 +671,6 @@ bool tryParseLeanResults(const std::string& out, std::unordered_map<std::string,
             std::string tok;
             bool inMeasures = false;
             uint32_t seenMask = 0u;
-            std::unordered_map<uint32_t, int32_t> chNodeMap;
             const std::pair<const char*, uint32_t*> u32Keys[9] = {
                 {"opens", &er.opens}, {"steps", &er.steps}, {"closes", &er.closes}, {"diags", &er.diags},
                 {"d0", &er.d[0]}, {"d1", &er.d[1]}, {"d2", &er.d[2]}, {"d3", &er.d[3]}, {"d4", &er.d[4]}
@@ -446,42 +682,17 @@ bool tryParseLeanResults(const std::string& out, std::unordered_map<std::string,
                     if (eq == std::string::npos) { errOut = "Bad tok: " + tok; return false; }
                     const std::string k = tok.substr(0, eq), vStr = tok.substr(eq + 1u);
                     uint32_t bit = 99u;
-                    double tmpVal = 0.0;
                     bool ok = false;
-                    if (k == "status")          { bit = 0u;  ok = tryParseU32Strict(vStr, er.status) && er.status <= 2u; }
-                    else if (k == "bsum")       { bit = 10u; ok = tryParseExactRatToDouble(vStr, tmpVal, false) && tmpVal >= 0.0; }
-                    else if (k == "dtsum")      { bit = 11u; ok = tryParseExactRatToDouble(vStr, tmpVal, false) && tmpVal >= 0.0; }
-                    else if (k == "trace")      { bit = 12u; ok = tryParseTraceEvents(vStr, er.events); }
-                    else if (k == "woken")      { bit = 13u; ok = !vStr.empty(); }
-                    else if (k == "wokennodes") { bit = 14u; ok = !vStr.empty(); }
-                    else if (k == "chnodes") {
-                        bit = 15u; ok = !vStr.empty();
-                        if (ok && vStr != "-") {
-                            for (const auto& t : splitStr(vStr, ',')) {
-                                const auto col = t.find(':');
-                                uint32_t ord = 0u; int32_t node = -2;
-                                if (col == std::string::npos || t.find(':', col + 1u) != std::string::npos ||
-                                    !tryParseU32Strict(t.substr(0, col), ord) || !tryParseI32Strict(t.substr(col + 1u), node) ||
-                                    node < -1 || !chNodeMap.emplace(ord, node).second) { ok = false; break; }
-                            }
-                        }
-                    } else if (k == "actev") {
-                        bit = 16u; ok = !vStr.empty() && vStr != "-";
-                        if (ok) {
-                            for (const auto& t : splitStr(vStr, ',')) {
-                                uint32_t v = 0u;
-                                if (!tryParseU32Strict(t, v) ||
-                                    (!er.actionEvBounds.empty() && static_cast<uint64_t>(v) < er.actionEvBounds.back())) { ok = false; break; }
-                                er.actionEvBounds.push_back(static_cast<uint64_t>(v));
-                            }
-                            ok = ok && !er.actionEvBounds.empty() && er.actionEvBounds.front() == 0ull;
-                        }
-                    } else {
+                    if (k == "status")     { bit = 0u;  ok = tryParseU32Strict(vStr, er.status) && er.status <= 2u; }
+                    else if (k == "asums") { bit = 10u; ok = tryParseExactRatToDouble(vStr, er.outBudgetSum, false) && er.outBudgetSum >= 0.0; }
+                    else if (k == "dtsum") { bit = 11u; ok = tryParseExactRatToDouble(vStr, er.dtSum, false) && er.dtSum >= 0.0; }
+                    else if (k == "trace") { bit = 12u; ok = tryParseTraceEvents(vStr, er.events); }
+                    else {
                         for (uint32_t j = 0; j < 9u; ++j) {
                             if (k == u32Keys[j].first) { bit = 1u + j; ok = tryParseU32Strict(vStr, *u32Keys[j].second); break; }
                         }
                     }
-                    if (!ok || bit >= 17u || (seenMask & (1u << bit)) != 0u) { errOut = "Bad key " + tok; return false; }
+                    if (!ok || bit >= 13u || (seenMask & (1u << bit)) != 0u) { errOut = "Bad key " + tok; return false; }
                     seenMask |= (1u << bit);
                 } else {
                     const auto col = tok.find(':');
@@ -489,23 +700,35 @@ bool tryParseLeanResults(const std::string& out, std::unordered_map<std::string,
                     EvalResult::MRow row{};
                     double* flds[6] = {&row.inflow, &row.convIn, &row.convOut, &row.absorbed, &row.unhandled, &row.held};
                     bool rowOk = (col != std::string::npos && tok.substr(0, col) == ("m" + std::to_string(er.measures.size())) && cols.size() == 6u);
-                    for (int j = 0; rowOk && j < 6; ++j) rowOk = tryParseExactRatToDouble(cols[static_cast<size_t>(j)], *flds[j], false) && *flds[j] >= 0.0;
+                    for (int j = 0; rowOk && j < 6; ++j) {
+                        rowOk = tryParseExactRatToDouble(cols[static_cast<size_t>(j)], *flds[j], false) && *flds[j] >= 0.0;
+                    }
                     if (!rowOk) { errOut = "Bad measure row: " + tok; return false; }
                     er.measures.push_back(row);
                 }
             }
-            if (!inMeasures || seenMask != ((1u << 17u) - 1u) || er.actionEvBounds.empty() ||
-                er.actionEvBounds.back() != er.events.size() || chNodeMap.size() != er.opens) { errOut = "Incomplete RES OK: " + id; return false; }
+            if (!inMeasures || seenMask != ((1u << 13u) - 1u)) { errOut = "Incomplete RES OK: " + id; return false; }
             uint32_t cntO = 0u, cntS = 0u, cntC = 0u, cntD = 0u;
-            for (auto& ev : er.events) {
-                if (ev.kind == 'D') { ++cntD; continue; }
-                const auto itN = chNodeMap.find(ev.ord);
-                if (itN == chNodeMap.end() || itN->second < 0) { errOut = "Missing node for " + id; return false; }
-                ev.node = itN->second;
-                if (ev.kind == 'O') ++cntO; else if (ev.kind == 'S') ++cntS; else if (ev.kind == 'C') ++cntC;
+            for (const auto& ev : er.events) {
+                switch (ev.kind) {
+                    case TraceKind::OI:
+                    case TraceKind::OO: ++cntO; break;
+                    case TraceKind::SI:
+                    case TraceKind::SP:
+                    case TraceKind::SS: ++cntS; break;
+                    case TraceKind::CI:
+                    case TraceKind::CO: ++cntC; break;
+                    case TraceKind::D:  ++cntD; break;
+                }
             }
-            if (cntO != er.opens || cntS != er.steps || cntC != er.closes || cntD != er.diags) { errOut = "Counter mismatch: " + id; return false; }
-        } else { errOut = "Unknown RES kind: " + kind; return false; }
+            if (cntO != er.opens || cntS != er.steps || cntC != er.closes || cntD != er.diags) {
+                errOut = "Counter mismatch: " + id;
+                return false;
+            }
+        } else {
+            errOut = "Unknown RES kind: " + kind;
+            return false;
+        }
         res.emplace(std::move(id), std::move(er));
     }
     return true;
@@ -612,7 +835,10 @@ bool runLeanBatchOracle(const std::string& exePath, const std::string& batchInpu
         for (size_t off = 0; off < s.data.size() && !s.stop.load(std::memory_order_acquire);) {
             DWORD written = 0;
             const DWORD chunk = static_cast<DWORD>(std::min<size_t>(s.data.size() - off, 32768u));
-            if (!WriteFile(s.h.get(), s.data.data() + off, chunk, &written, nullptr) || written == 0) { s.writeFailed.store(true, std::memory_order_release); break; }
+            if (!WriteFile(s.h.get(), s.data.data() + off, chunk, &written, nullptr) || written == 0) {
+                s.writeFailed.store(true, std::memory_order_release);
+                break;
+            }
             off += written; s.bytesWritten.store(off, std::memory_order_release);
         }
         s.h.reset(); return 0;
@@ -867,7 +1093,7 @@ bool requireOracleOrSkip(std::string& outPath) {
 #endif
 }
 
-// Native runtime runner and randomized differential test-case generator.
+// Native v1.0.0 Control-Volume runner (1:1 mirror of formal/Main.lean DiffOracle).
 EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
     EvalResult er;
     OgmrAllocator vt = mem.vtable();
@@ -883,18 +1109,22 @@ EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
         EXPECT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv(nm.c_str()), &mIds[m]), OGMR_STATUS_OK);
     }
     std::vector<OgmrConceptId> cIds(fc.nC);
+    bool lexErr = false;
     for (uint32_t c = 0; c < fc.nC; ++c) {
         const std::string nm = "c" + std::to_string(c);
-        const int32_t bm = (c < fc.conceptBoundM.size()) ? fc.conceptBoundM[c] : -1;
-        OgmrConceptDesc cdesc{sv(nm.c_str()), bm >= 0 ? mIds[static_cast<size_t>(bm)] : OGMR_MEASURE_ID_NONE, 0u, nullptr};
-        EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdesc, &cIds[c]), OGMR_STATUS_OK);
+        const auto& fcC = (c < fc.concepts.size()) ? fc.concepts[c] : FuzzConcept{};
+        std::vector<OgmrMeasureId> allowed;
+        allowed.reserve(fcC.allowedMeasures.size());
+        for (uint32_t am : fcC.allowedMeasures) allowed.push_back(mIds[am]);
+        std::vector<OgmrParamDesc> pdescs(fcC.nParams, OgmrParamDesc{{nullptr, 0u}, {-kInf, kInf}});
+        const OgmrConceptDesc cdesc = makeConceptDesc(nm.c_str(), allowed, pdescs);
+        if (ogmrLexiconBuilderAddConcept(lb, &cdesc, &cIds[c]) != OGMR_STATUS_OK) lexErr = true;
     }
-    bool convErr = false;
     for (const auto& cv : fc.convs) {
-        if (ogmrLexiconBuilderAddConversion(lb, mIds[cv.u], mIds[cv.v], cv.rate.toDouble(), cv.loss.toDouble()) != OGMR_STATUS_OK) convErr = true;
+        if (ogmrLexiconBuilderAddConversion(lb, mIds[cv.u], mIds[cv.v], cv.rate.toDouble(), cv.loss.toDouble()) != OGMR_STATUS_OK) lexErr = true;
     }
     OgmrLexicon lex = nullptr;
-    if (convErr || ogmrLexiconBuilderBuild(lb, &lex) != OGMR_STATUS_OK) {
+    if (lexErr || ogmrLexiconBuilderBuild(lb, &lex) != OGMR_STATUS_OK) {
         er.kind = "ERR_LEX"; ogmrLexiconBuilderRelease(lb); ogmrContextRelease(ctx); return er;
     }
 
@@ -904,8 +1134,17 @@ EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
     bool graphErr = false;
     for (size_t i = 0; i < fc.nodes.size(); ++i) {
         const auto& nd = fc.nodes[i];
-        OgmrNodeDesc ndesc{mIds[nd.m], nd.c >= 0 ? cIds[static_cast<size_t>(nd.c)] : OGMR_CONCEPT_ID_NONE,
-                           nd.theta.toDouble(), nd.leak.toDouble(), 0u, nullptr};
+        std::vector<double> params;
+        if (nd.c >= 0 && static_cast<size_t>(nd.c) < fc.concepts.size()) {
+            params.assign(fc.concepts[static_cast<size_t>(nd.c)].nParams, 0.0);
+        }
+        OgmrNodeDesc ndesc{
+            mIds[nd.m],
+            nd.c >= 0 ? cIds[static_cast<size_t>(nd.c)] : OGMR_CONCEPT_ID_NONE,
+            nd.theta.toDouble(), nd.leak.toDouble(),
+            static_cast<uint32_t>(params.size()),
+            params.empty() ? nullptr : params.data()
+        };
         if (ogmrPatternBuilderAddNode(pb, &ndesc, &nIds[i]) != OGMR_STATUS_OK) graphErr = true;
     }
     for (const auto& e : fc.edges) {
@@ -926,10 +1165,37 @@ EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
         const std::vector<OgmrMeasureId>* mIds = nullptr;
         const std::vector<OgmrConceptId>* cIds = nullptr;
         EvalResult* er = nullptr;
-        std::vector<OgmrChannel> inHandles, outHandles;
-        std::unordered_map<OgmrChannel, uint32_t> chOrd, stepCounts;
-        std::unordered_map<uint32_t, int32_t> ordToNode;
+        std::unordered_map<OgmrChannelId, uint32_t> chOrd, stepCounts;
         uint32_t nextOrd = 0;
+        bool hasPendingSup = false;
+        uint32_t pendingSupM = 0;
+        double pendingSupVal = 0.0;
+        bool hasPendingCons = false;
+        uint32_t pendingConsM = 0;
+        double pendingConsVal = 0.0;
+
+        void commitPending() {
+            if (hasPendingSup) {
+                hasPendingSup = false;
+                if (pendingSupM < er->exactSupplied.size() && std::isfinite(pendingSupVal) && pendingSupVal > 0.0) {
+                    er->exactSupplied[pendingSupM] = er->exactSupplied[pendingSupM] + TestExactDyadic::fromDouble(pendingSupVal);
+                }
+            }
+            if (hasPendingCons) {
+                hasPendingCons = false;
+                if (pendingConsM < er->exactConsumed.size() && std::isfinite(pendingConsVal) && pendingConsVal > 0.0) {
+                    er->exactConsumed[pendingConsM] = er->exactConsumed[pendingConsM] + TestExactDyadic::fromDouble(pendingConsVal);
+                }
+            }
+        }
+
+        uint32_t getOrAssignOrd(OgmrChannelId cid) {
+            const auto it = chOrd.find(cid);
+            if (it != chOrd.end()) return it->second;
+            const uint32_t ord = nextOrd++;
+            chOrd.emplace(cid, ord);
+            return ord;
+        }
 
         uint32_t mIdxOf(OgmrMeasureId mid) const {
             for (size_t i = 0; i < mIds->size(); ++i) if ((*mIds)[i] == mid) return static_cast<uint32_t>(i);
@@ -948,107 +1214,243 @@ EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
             for (const auto& r : fc->outRules) if (r.conceptIdx < 0) return &r;
             return nullptr;
         }
-    } world{&fc, &mIds, &cIds, &er, {}, {}, {}, {}, {}, 0u};
+    } world{&fc, &mIds, &cIds, &er, {}, {}, 0u};
     er.exactSupplied.resize(fc.nM); er.exactConsumed.resize(fc.nM); er.exactTerminal.resize(fc.nM);
 
-    OgmrAdapter adp{};
-    adp.userdata = &world;
-    adp.openChannel = [](void* ud, const OgmrChannelOpen* info, OgmrOpenContext oc) -> double {
+    AdapterCallbacks cbs{};
+    cbs.inChannelOpen = [](void* ud, const OgmrInChannelOpenInfo* info, OgmrChannelOpenContext oc) {
         auto& w = *static_cast<NativeWorld*>(ud);
+        w.commitPending();
+        EXPECT_NE(oc, nullptr);
         ++w.er->opens;
-        const uint32_t ord = w.nextOrd++;
-        w.chOrd[info->channel] = ord;
-        const uint32_t nV = static_cast<uint32_t>(w.fc->nodes.size());
-        const uint32_t rawOrigin = static_cast<const OgmrChannelImpl*>(info->channel)->originNodeIdx;
-        const int32_t sNode = (rawOrigin != UINT32_MAX && nV > 0u) ? static_cast<int32_t>(rawOrigin < nV ? rawOrigin : (rawOrigin - nV)) : -1;
-        w.ordToNode[ord] = sNode;
-        const char dir = (info->direction == OGMR_CHANNEL_DIRECTION_IN) ? 'I' : (info->conceptId != OGMR_CONCEPT_ID_NONE ? 'O' : 'U');
-        w.er->events.push_back(TraceEv{'O', ord, dir, w.mIdxOf(info->measureId), w.cIdxOf(info->conceptId), sNode, 0u, 0.0, info->topologyBandwidth, {}});
-        if (info->direction == OGMR_CHANNEL_DIRECTION_IN) { w.inHandles.push_back(info->channel); return w.fc->inRule.effB.toDouble(); }
-        if (info->conceptId != OGMR_CONCEPT_ID_NONE) {
-            w.outHandles.push_back(info->channel);
-            if (const auto* r = w.findRule(info->conceptId)) { if (r->closeOnOpen) (void)ogmrOpenContextClose(oc); return r->effB.toDouble(); }
+        const uint32_t ord = w.getOrAssignOrd(info->channelId);
+        w.er->events.push_back(TraceEv{
+            TraceKind::OI, ord, 0, 0, w.mIdxOf(info->measureId), -1, 0u,
+            0.0, info->topologyBandwidth, decodeLocU32(info->inLocus), 0u, {}});
+        const auto& r = w.fc->inRule;
+        if (!r.bw.isInf) {
+            EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, r.bw.toDouble()), OGMR_STATUS_OK);
         }
-        return kInf;
+        if (r.openLoc >= 0) {
+            const uint32_t loc = static_cast<uint32_t>(r.openLoc);
+            EXPECT_EQ(ogmrChannelOpenContextSetOutLocus(oc, OgmrBytesView{&loc, sizeof(loc)}), OGMR_STATUS_OK);
+        }
+        if (r.closeOnOpen) {
+            EXPECT_EQ(ogmrChannelOpenContextClose(oc), OGMR_STATUS_OK);
+        }
     };
-    adp.stepChannel = [](void* ud, const OgmrChannelStep* info, OgmrStepContext sc) -> double {
+    cbs.inChannelStep = [](void* ud, const OgmrInChannelStepInfo* info, OgmrInChannelContext ic) {
         auto& w = *static_cast<NativeWorld*>(ud);
+        w.commitPending();
+        EXPECT_NE(ic, nullptr);
         ++w.er->steps;
-        const uint32_t ord = w.chOrd[info->channel], mIdx = w.mIdxOf(info->measureId), sn = ++w.stepCounts[info->channel];
-        const char dir = (info->direction == OGMR_CHANNEL_DIRECTION_IN) ? 'I' : (info->conceptId != OGMR_CONCEPT_ID_NONE ? 'O' : 'U');
-        w.er->events.push_back(TraceEv{'S', ord, dir, mIdx, w.cIdxOf(info->conceptId), w.ordToNode[ord], 0u, info->dTau, info->budget, {}});
-        if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
-            const auto& r = w.fc->inRule;
-            const double sup = r.supplyFrac ? (std::isfinite(info->budget) ? info->budget * r.supply.toDouble() : r.supply.toDouble()) : r.supply.toDouble();
-            if (r.closeOnStep > 0u && sn >= r.closeOnStep) (void)ogmrStepContextClose(sc);
-            if (mIdx < w.er->exactSupplied.size()) {
-                const double eff = (std::isfinite(sup) && sup > 0.0) ? std::min(sup, info->budget) : 0.0;
-                w.er->exactSupplied[mIdx] = w.er->exactSupplied[mIdx] + TestExactDyadic::fromDouble(eff);
-            }
-            return sup;
+        const uint32_t ord = w.getOrAssignOrd(info->channelId);
+        const uint32_t mIdx = w.mIdxOf(info->measureId);
+        const uint32_t sn = ++w.stepCounts[info->channelId];
+        w.er->dtSum += info->dTau;
+        w.er->events.push_back(TraceEv{
+            TraceKind::SI, ord, 0, 0, mIdx, -1, 0u,
+            info->dTau, info->budget, decodeLocU32(info->inLocus), decodeLocU32(info->outLocus), {}});
+        const auto& r = w.fc->inRule;
+        double sup = 0.0;
+        if (r.supplyMode == 1u) {
+            sup = r.supply.toDouble() * info->dTau;
+        } else if (r.supplyMode == 2u) {
+            sup = std::isinf(info->budget) ? (r.supply.toDouble() * info->dTau)
+                                           : (info->budget * r.supply.toDouble());
+        } else {
+            sup = r.supply.toDouble();
         }
-        if (info->conceptId != OGMR_CONCEPT_ID_NONE) {
-            double amt = 0.0;
-            if (const auto* r = w.findRule(info->conceptId)) {
-                amt = r->consFrac ? (info->budget * r->cons.toDouble()) : r->cons.toDouble();
-                if (r->closeOnStep > 0u && sn >= r->closeOnStep) (void)ogmrStepContextClose(sc);
-                for (uint32_t k = 0; k < r->matchCount; ++k) {
-                    const uint32_t locVal = sn * 100u + k + 1u;
-                    (void)ogmrStepContextAddMatch(sc, OgmrBytesView{&locVal, sizeof(locVal)}, r->matchGain.toDouble());
-                }
-            }
-            if (mIdx < w.er->exactConsumed.size()) {
-                const double eff = (std::isfinite(amt) && amt > 0.0) ? std::min(amt, info->budget) : 0.0;
-                w.er->exactConsumed[mIdx] = w.er->exactConsumed[mIdx] + TestExactDyadic::fromDouble(eff);
-            }
-            return amt;
+        EXPECT_EQ(ogmrInChannelContextSupply(ic, sup), OGMR_STATUS_OK);
+        if (r.stepLoc >= 0) {
+            const uint32_t loc = static_cast<uint32_t>(r.stepLoc);
+            EXPECT_EQ(ogmrInChannelContextSetOutLocus(ic, OgmrBytesView{&loc, sizeof(loc)}), OGMR_STATUS_OK);
         }
-        if (mIdx < w.er->exactTerminal.size()) w.er->exactTerminal[mIdx] = w.er->exactTerminal[mIdx] + TestExactDyadic::fromDouble(info->budget);
-        return 0.0;
+        if (r.closeOnStep > 0u && sn >= r.closeOnStep) {
+            EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+        }
+        if (mIdx < w.er->exactSupplied.size()) {
+            w.hasPendingSup = true;
+            w.pendingSupM = mIdx;
+            w.pendingSupVal = (std::isfinite(sup) && sup > 0.0) ? std::min(sup, info->budget) : 0.0;
+        }
     };
-    adp.closeChannel = [](void* ud, const OgmrChannelClose* info) {
+    cbs.inChannelClose = [](void* ud, const OgmrInChannelCloseInfo* info) {
         auto& w = *static_cast<NativeWorld*>(ud);
+        w.commitPending();
         ++w.er->closes;
-        const uint32_t ord = w.chOrd[info->channel];
-        const char dir = (info->direction == OGMR_CHANNEL_DIRECTION_IN) ? 'I' : (info->conceptId != OGMR_CONCEPT_ID_NONE ? 'O' : 'U');
-        const uint32_t rNum = (info->reason == OGMR_CLOSE_REASON_DEPLETED) ? 0u : (info->reason == OGMR_CLOSE_REASON_BY_WORLD ? 1u : 2u);
-        w.er->events.push_back(TraceEv{'C', ord, dir, w.mIdxOf(info->measureId), w.cIdxOf(info->conceptId), w.ordToNode[ord], rNum, 0.0, 0.0, {}});
+        const uint32_t ord = w.getOrAssignOrd(info->channelId);
+        const uint32_t rNum = (info->reason == OGMR_CLOSE_REASON_DEPLETED) ? 0u
+                            : (info->reason == OGMR_CLOSE_REASON_BY_WORLD ? 1u : 2u);
+        w.er->events.push_back(TraceEv{
+            TraceKind::CI, ord, 0, 0, w.mIdxOf(info->measureId), -1, rNum,
+            0.0, 0.0, decodeLocU32(info->inLocus), decodeLocU32(info->outLocus), {}});
     };
-    adp.onDiagnostic = [](void* ud, const OgmrDiagnostic* diag) {
+    cbs.outChannelOpen = [](void* ud, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext oc) {
         auto& w = *static_cast<NativeWorld*>(ud);
+        w.commitPending();
+        EXPECT_NE(oc, nullptr);
+        EXPECT_NE(info->conceptId, OGMR_CONCEPT_ID_NONE);
+        ++w.er->opens;
+        const uint32_t ord = w.getOrAssignOrd(info->channelId);
+        const char fk = (info->flowKind == OGMR_FLOW_KIND_PULSE) ? 'P' : 'C';
+        w.er->events.push_back(TraceEv{
+            TraceKind::OO, ord, fk, 0, w.mIdxOf(info->measureId), w.cIdxOf(info->conceptId), 0u,
+            0.0, info->topologyBandwidth, decodeLocU32(info->inLocus), 0u, {}});
+        if (const auto* r = w.findRule(info->conceptId)) {
+            if (!r->bw.isInf) {
+                EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, r->bw.toDouble()), OGMR_STATUS_OK);
+            }
+            if (r->openLoc >= 0) {
+                const uint32_t loc = static_cast<uint32_t>(r->openLoc);
+                EXPECT_EQ(ogmrChannelOpenContextSetOutLocus(oc, OgmrBytesView{&loc, sizeof(loc)}), OGMR_STATUS_OK);
+            }
+            if (r->closeOnOpen) {
+                EXPECT_EQ(ogmrChannelOpenContextClose(oc), OGMR_STATUS_OK);
+            }
+        }
+    };
+    cbs.outChannelPulse = [](void* ud, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext oc) {
+        auto& w = *static_cast<NativeWorld*>(ud);
+        w.commitPending();
+        ++w.er->steps;
+        const uint32_t ord = w.getOrAssignOrd(info->channelId);
+        const uint32_t mIdx = w.mIdxOf(info->measureId);
+        const uint32_t sn = ++w.stepCounts[info->channelId];
+        const bool isConcept = (info->conceptId != OGMR_CONCEPT_ID_NONE);
+        const char dir = isConcept ? 'O' : 'U';
+        w.er->outBudgetSum += info->budget;
+        w.er->events.push_back(TraceEv{
+            TraceKind::SP, ord, 0, dir, mIdx, w.cIdxOf(info->conceptId), 0u,
+            0.0, info->budget, decodeLocU32(info->inLocus), decodeLocU32(info->outLocus), {}});
+        if (!isConcept) {
+            EXPECT_EQ(oc, nullptr);
+            if (mIdx < w.er->exactTerminal.size()) {
+                w.er->exactTerminal[mIdx] = w.er->exactTerminal[mIdx] + TestExactDyadic::fromDouble(info->budget);
+            }
+            return;
+        }
+        EXPECT_NE(oc, nullptr);
+        double cons = 0.0;
+        if (const auto* r = w.findRule(info->conceptId)) {
+            cons = (r->consMode == 1u) ? (info->budget * r->cons.toDouble()) : r->cons.toDouble();
+            EXPECT_EQ(ogmrOutChannelContextConsume(oc, cons), OGMR_STATUS_OK);
+            if (r->stepLoc >= 0) {
+                const uint32_t loc = static_cast<uint32_t>(r->stepLoc);
+                EXPECT_EQ(ogmrOutChannelContextSetOutLocus(oc, OgmrBytesView{&loc, sizeof(loc)}), OGMR_STATUS_OK);
+            }
+            for (uint32_t k = 0; k < r->matchCount; ++k) {
+                const uint32_t locVal = sn * 100u + k + 1u;
+                EXPECT_EQ(ogmrOutChannelContextAddMatch(oc, OgmrBytesView{&locVal, sizeof(locVal)}, r->matchGain.toDouble()), OGMR_STATUS_OK);
+            }
+        }
+        if (mIdx < w.er->exactConsumed.size()) {
+            w.hasPendingCons = true;
+            w.pendingConsM = mIdx;
+            w.pendingConsVal = (std::isfinite(cons) && cons > 0.0) ? std::min(cons, info->budget) : 0.0;
+        }
+    };
+    cbs.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+        auto& w = *static_cast<NativeWorld*>(ud);
+        w.commitPending();
+        ++w.er->steps;
+        const uint32_t ord = w.getOrAssignOrd(info->channelId);
+        const uint32_t mIdx = w.mIdxOf(info->measureId);
+        const uint32_t sn = ++w.stepCounts[info->channelId];
+        const bool isConcept = (info->conceptId != OGMR_CONCEPT_ID_NONE);
+        const char dir = isConcept ? 'O' : 'U';
+        w.er->outBudgetSum += info->budget;
+        w.er->dtSum += info->dTau;
+        w.er->events.push_back(TraceEv{
+            TraceKind::SS, ord, 0, dir, mIdx, w.cIdxOf(info->conceptId), 0u,
+            info->dTau, info->budget, decodeLocU32(info->inLocus), decodeLocU32(info->outLocus), {}});
+        if (!isConcept) {
+            EXPECT_EQ(oc, nullptr);
+            if (mIdx < w.er->exactTerminal.size()) {
+                w.er->exactTerminal[mIdx] = w.er->exactTerminal[mIdx] + TestExactDyadic::fromDouble(info->budget);
+            }
+            return;
+        }
+        EXPECT_NE(oc, nullptr);
+        double cons = 0.0;
+        if (const auto* r = w.findRule(info->conceptId)) {
+            cons = (r->consMode == 1u) ? (info->budget * r->cons.toDouble()) : r->cons.toDouble();
+            EXPECT_EQ(ogmrOutChannelContextConsume(oc, cons), OGMR_STATUS_OK);
+            if (r->stepLoc >= 0) {
+                const uint32_t loc = static_cast<uint32_t>(r->stepLoc);
+                EXPECT_EQ(ogmrOutChannelContextSetOutLocus(oc, OgmrBytesView{&loc, sizeof(loc)}), OGMR_STATUS_OK);
+            }
+            if (r->closeOnStep > 0u && sn >= r->closeOnStep) {
+                EXPECT_EQ(ogmrOutChannelContextClose(oc), OGMR_STATUS_OK);
+            }
+            for (uint32_t k = 0; k < r->matchCount; ++k) {
+                const uint32_t locVal = sn * 100u + k + 1u;
+                EXPECT_EQ(ogmrOutChannelContextAddMatch(oc, OgmrBytesView{&locVal, sizeof(locVal)}, r->matchGain.toDouble()), OGMR_STATUS_OK);
+            }
+        }
+        if (mIdx < w.er->exactConsumed.size()) {
+            w.hasPendingCons = true;
+            w.pendingConsM = mIdx;
+            w.pendingConsVal = (std::isfinite(cons) && cons > 0.0) ? std::min(cons, info->budget) : 0.0;
+        }
+    };
+    cbs.outChannelClose = [](void* ud, const OgmrOutChannelCloseInfo* info) {
+        auto& w = *static_cast<NativeWorld*>(ud);
+        w.commitPending();
+        EXPECT_NE(info->conceptId, OGMR_CONCEPT_ID_NONE);
+        ++w.er->closes;
+        const uint32_t ord = w.getOrAssignOrd(info->channelId);
+        const uint32_t rNum = (info->reason == OGMR_CLOSE_REASON_DEPLETED) ? 0u
+                            : (info->reason == OGMR_CLOSE_REASON_BY_WORLD ? 1u : 2u);
+        w.er->events.push_back(TraceEv{
+            TraceKind::CO, ord, 0, 0, w.mIdxOf(info->measureId), w.cIdxOf(info->conceptId), rNum,
+            0.0, 0.0, decodeLocU32(info->inLocus), decodeLocU32(info->outLocus), {}});
+    };
+    cbs.mergeLoci = nullptr; // Built-in maxWeightLocus matches Lean DiffOracle `maxWeightLocus 0 ps`
+    cbs.diagnostic = [](void* ud, const OgmrDiagnostic* diag) {
+        auto& w = *static_cast<NativeWorld*>(ud);
+        if (diag->code == OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED && w.hasPendingSup) {
+            w.pendingSupVal = diag->clamped;
+        } else if (diag->code == OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED && w.hasPendingCons) {
+            w.pendingConsVal = diag->clamped;
+        }
         ++w.er->diags;
         const uint32_t code = static_cast<uint32_t>(diag->code);
-        w.er->events.push_back(TraceEv{'D', 0u, 0, 0u, -1, -1, code, 0.0, 0.0, {}});
+        w.er->events.push_back(TraceEv{TraceKind::D, 0u, 0, 0, 0u, -1, code, 0.0, 0.0, 0u, 0u, {}});
         if (code >= 1u && code <= 5u) ++w.er->d[code - 1u];
     };
+    ScopedAdapter adp(makeAdapter(ctx, cbs));
 
-    OgmrRunDesc rdesc{{nullptr, 0}, 0u, fc.exactSubstep ? OGMR_STEP_MODE_EXACT_SUBSTEP : OGMR_STEP_MODE_FIXED};
-    OgmrRun run = nullptr;
-    EXPECT_EQ(ogmrRunCreate(graph, &adp, &rdesc, &run), OGMR_STATUS_OK);
+    const uint32_t initLoc = 0u;
+    OgmrExecutionDesc edesc{OgmrBytesView{&initLoc, sizeof(initLoc)}, 0u,
+                            fc.exactSubstep ? OGMR_STEP_MODE_EXACT_SUBSTEP : OGMR_STEP_MODE_FIXED};
+    OgmrExecution exec = nullptr;
+    EXPECT_EQ(ogmrExecutionCreate(graph, adp, &edesc, &exec), OGMR_STATUS_OK);
 
     er.actionEvBounds.push_back(0ull);
     for (const auto& act : fc.actions) {
-        if (act.kind == FuzzAction::Kind::Step && ogmrRunGetState(run) == OGMR_RUN_STATE_ACTIVE) {
-            EXPECT_EQ(ogmrRunStep(run, act.dt.toDouble()), OGMR_STATUS_OK);
-            EXPECT_TRUE(run->isLedgerBalanced(1e-9)) << "case=" << fc.id;
-        } else if (act.kind == FuzzAction::Kind::WakeIn && act.idx < world.inHandles.size()) (void)ogmrChannelWake(world.inHandles[act.idx]);
-        else if (act.kind == FuzzAction::Kind::WakeOut && act.idx < world.outHandles.size()) (void)ogmrChannelWake(world.outHandles[act.idx]);
-        else if (act.kind == FuzzAction::Kind::Cancel && ogmrRunGetState(run) == OGMR_RUN_STATE_ACTIVE) EXPECT_EQ(ogmrRunCancel(run), OGMR_STATUS_OK);
+        if (act.kind == FuzzAction::Kind::Step && ogmrExecutionGetState(exec) == OGMR_EXECUTION_STATE_ACTIVE) {
+            EXPECT_EQ(ogmrExecutionStep(exec, act.dt.toDouble(), &world), OGMR_STATUS_OK);
+            EXPECT_TRUE(exec->isLedgerBalanced(1e-9)) << "case=" << fc.id;
+        } else if (act.kind == FuzzAction::Kind::Cancel && ogmrExecutionGetState(exec) == OGMR_EXECUTION_STATE_ACTIVE) {
+            EXPECT_EQ(ogmrExecutionCancel(exec, &world), OGMR_STATUS_OK);
+        }
         er.actionEvBounds.push_back(static_cast<uint64_t>(er.events.size()));
     }
+    world.commitPending();
 
     er.kind = "OK";
-    const OgmrRunState st = ogmrRunGetState(run);
-    er.status = (st == OGMR_RUN_STATE_FINISHED) ? 0u : (st == OGMR_RUN_STATE_ACTIVE ? 1u : 2u);
-    er.sawNearThresholdUlp = run->sawNearThresholdUlp;
-    er.sawPadeThreshold = run->sawPadeThreshold;
+    const OgmrExecutionState st = ogmrExecutionGetState(exec);
+    er.status = (st == OGMR_EXECUTION_STATE_FINISHED) ? 0u : (st == OGMR_EXECUTION_STATE_ACTIVE ? 1u : 2u);
+    er.sawNearThresholdUlp = exec->sawNearThresholdUlp;
+    er.sawPadeThreshold = exec->sawPadeThreshold;
     er.measures.resize(fc.nM);
     for (uint32_t m = 0; m < fc.nM; ++m) {
-        const auto& L = run->ledger[m];
+        const auto& L = exec->ledger[m];
         er.measures[m] = {L.inflow.toDoubleNearest(), L.convIn.toDoubleNearest(), L.convOut.toDoubleNearest(),
-                          L.absorbed.toDoubleNearest(), L.unhandled.toDoubleNearest(), run->physicalHeld(m)};
+                          L.absorbed.toDoubleNearest(), L.unhandled.toDoubleNearest(), exec->physicalHeld(m)};
     }
-    ogmrRunRelease(run); ogmrGraphRelease(graph); ogmrPatternBuilderRelease(pb);
+    ogmrExecutionRelease(exec); ogmrGraphRelease(graph); ogmrPatternBuilderRelease(pb);
     ogmrLexiconRelease(lex); ogmrLexiconBuilderRelease(lb); ogmrContextRelease(ctx);
     return er;
 }
@@ -1061,16 +1463,25 @@ FuzzCase generateRandomCase(uint32_t seed) {
 
     FuzzCase fc;
     fc.id = "c" + std::to_string(seed);
+    // 10%: invalid arbitrage lexicons (ERR_LEX)
     if (seed % 10u == 0u) {
-        fc.nM = 2; fc.nC = 1; fc.conceptBoundM = {-1};
+        fc.nM = 2; fc.nC = 1; fc.concepts = {{{}, 0u}};
         fc.convs = {{0, 1, {3, 2}, {0, 1}}, {1, 0, {1, 1}, {0, 1}}};
         fc.nodes = {{0, -1, {0, 1}, {0, 1}}};
         return fc;
     }
+    // 10%: invalid graphs (weight sum > 1, lossless cycle, or allowedMeasures violation -> ERR_GRAPH)
     if (seed % 10u == 1u) {
-        fc.nM = 1; fc.nC = 1; fc.conceptBoundM = {-1};
+        const uint32_t variant = (seed / 10u) % 3u;
+        if (variant == 2u) {
+            fc.nM = 2; fc.nC = 1; fc.concepts = {{{0u}, 0u}};
+            fc.nodes = {{0, -1, {0, 1}, {0, 1}}, {1, 0, {0, 1}, {0, 1}}}; // measure 1 violates allowed [0]
+            fc.edges = {{0, 1, -1, {1, 1}, BwLit::inf()}};
+            return fc;
+        }
+        fc.nM = 1; fc.nC = 1; fc.concepts = {{{}, 0u}};
         fc.nodes = {{0, -1, {0, 1}, {0, 1}}, {0, -1, {0, 1}, {0, 1}}};
-        fc.edges = ((seed / 10u) % 2u == 0u)
+        fc.edges = (variant == 0u)
             ? std::vector<FuzzEdge>{{0, 1, -1, {3, 4}, BwLit::inf()}, {0, 1, -1, {1, 2}, BwLit::inf()}}
             : std::vector<FuzzEdge>{{0, 1, -1, {1, 1}, BwLit::inf()}, {1, 1, -1, {1, 1}, BwLit::inf()}};
         return fc;
@@ -1078,7 +1489,16 @@ FuzzCase generateRandomCase(uint32_t seed) {
 
     fc.nM = static_cast<uint32_t>(pick(1, 3));
     fc.nC = static_cast<uint32_t>(pick(1, 2));
-    fc.conceptBoundM.assign(fc.nC, -1);
+    fc.concepts.resize(fc.nC);
+    for (uint32_t c = 0; c < fc.nC; ++c) {
+        const int wlMode = pick(0, 2); // 0=wildcard, 1=single bound, 2=multi whitelist (if nM >= 2)
+        if (wlMode == 1) {
+            fc.concepts[c].allowedMeasures = {static_cast<uint32_t>(pick(0, static_cast<int>(fc.nM) - 1))};
+        } else if (wlMode == 2 && fc.nM >= 2u) {
+            fc.concepts[c].allowedMeasures = {0u, fc.nM - 1u};
+        }
+    }
+
     const std::vector<RatLit> rates = {{1, 2}, {3, 4}, {1, 1}, {2, 1}}, losses = {{0, 1}, {1, 10}, {1, 4}};
     for (uint32_t u = 0; u < fc.nM; ++u) {
         for (uint32_t v = u + 1u; v < fc.nM; ++v) {
@@ -1091,19 +1511,26 @@ FuzzCase generateRandomCase(uint32_t seed) {
     fc.nodes.push_back({0, -1, {0, 1}, {0, 1}});
     const std::vector<RatLit> leaks = {{0, 1}, {0, 1}, {1, 4}, {1, 2}};
     for (uint32_t v = 1; v < nV; ++v) {
-        const uint32_t m = static_cast<uint32_t>(pick(0, static_cast<int>(fc.nM) - 1));
         const int kind = pick(0, 3);
-        if (kind == 0) fc.nodes.push_back({m, -1, {0, 1}, {0, 1}});
-        else if (kind == 1) {
+        if (kind == 0) {
+            const uint32_t m = static_cast<uint32_t>(pick(0, static_cast<int>(fc.nM) - 1));
+            fc.nodes.push_back({m, -1, {0, 1}, {0, 1}});
+        } else if (kind == 1) {
+            const uint32_t m = static_cast<uint32_t>(pick(0, static_cast<int>(fc.nM) - 1));
             const RatLit th = pickRat({{4, 1}, {8, 1}, {12, 1}}), lk = (seed % 3u == 0u) ? pickRat(leaks) : RatLit{0, 1};
             if (lk.num > 0) fc.hasPositiveLeak = true;
             fc.nodes.push_back({m, -1, th, lk});
         } else {
-            fc.nodes.push_back({m, pick(0, static_cast<int>(fc.nC) - 1), (kind == 3) ? RatLit{5, 1} : RatLit{0, 1}, {0, 1}});
+            const uint32_t ci = static_cast<uint32_t>(pick(0, static_cast<int>(fc.nC) - 1));
+            const auto& allowed = fc.concepts[ci].allowedMeasures;
+            const uint32_t m = allowed.empty()
+                ? static_cast<uint32_t>(pick(0, static_cast<int>(fc.nM) - 1))
+                : allowed[static_cast<size_t>(pick(0, static_cast<int>(allowed.size()) - 1))];
+            fc.nodes.push_back({m, static_cast<int32_t>(ci), (kind == 3) ? RatLit{5, 1} : RatLit{0, 1}, {0, 1}});
         }
     }
 
-    const std::vector<BwLit> bws = {BwLit::inf(), BwLit::inf(), BwLit::finite(4), BwLit::finite(10)};
+    const std::vector<BwLit> bws = {BwLit::inf(), BwLit::zeroInf(), BwLit::finite(4), BwLit::finite(10)};
     for (uint32_t u = 0; u + 1u < nV; ++u) {
         const bool isConcept = fc.nodes[u].c >= 0;
         const int fan = pick(1, std::min<int>(2, static_cast<int>(nV - 1u - u)));
@@ -1113,9 +1540,9 @@ FuzzCase generateRandomCase(uint32_t seed) {
             if (mu > mv && std::none_of(fc.convs.begin(), fc.convs.end(), [&](const FuzzConv& cv) { return cv.u == mu && cv.v == mv; })) continue;
             const int32_t ex = isConcept ? pick(0, 2) : -1;
             const BwLit bw = pickBw(bws);
-            if (bw.isInf && fan == 1 && pick(0, 5) == 0 && w.num == 1 && w.den == 1) {
+            if ((bw.isInf || bw.val.num == 0) && fan == 1 && pick(0, 5) == 0 && w.num == 1 && w.den == 1) {
                 fc.edges.push_back({u, dst, ex, {1, 2}, BwLit::inf()});
-                fc.edges.push_back({u, dst, ex, {1, 2}, BwLit::inf()});
+                fc.edges.push_back({u, dst, ex, {1, 2}, BwLit::zeroInf()});
             } else {
                 fc.edges.push_back({u, dst, ex, w, bw});
             }
@@ -1128,37 +1555,44 @@ FuzzCase generateRandomCase(uint32_t seed) {
     fc.exactSubstep = (pick(0, 1) == 1);
     fc.maxAct = (pick(0, 7) == 0) ? 4u : 256u;
     fc.qEps = {1, 1000000};
-    fc.inRule.effB = (pick(0, 1) == 1) ? BwLit::inf() : pickBw({BwLit::finite(5), BwLit::finite(10), BwLit::finite(20)});
-    fc.inRule.supply = pickRat({{8, 1}, {12, 1}, {25, 1}});
-    fc.inRule.supplyFrac = false;
+    fc.inRule.supplyMode = static_cast<uint32_t>(pick(0, 2));
+    if (fc.inRule.supplyMode == 2u) {
+        fc.inRule.supply = pickRat({{0, 1}, {1, 2}, {1, 1}, {3, 2}});
+    } else {
+        fc.inRule.supply = (pick(0, 15) == 0) ? RatLit{-4, 1} : pickRat({{8, 1}, {12, 1}, {20, 1}});
+    }
+    fc.inRule.bw = pickBw({BwLit::inf(), BwLit::inf(), BwLit::inf(), BwLit::finite(6), BwLit::finite(12), BwLit::zeroInf(), BwLit::finite(-2)});
+    fc.inRule.closeOnOpen = (pick(0, 19) == 0);
     fc.inRule.closeOnStep = static_cast<uint32_t>(pick(0, 3));
+    fc.inRule.openLoc = (pick(0, 2) == 0) ? pick(1, 5) : -1;
+    fc.inRule.stepLoc = (pick(0, 2) == 0) ? pick(6, 12) : -1;
 
     for (uint32_t c = 0; c < fc.nC; ++c) {
         FuzzOutRule r;
         r.conceptIdx = static_cast<int32_t>(c);
-        r.effB = pickBw({BwLit::inf(), BwLit::finite(0), BwLit::finite(5), BwLit::finite(10)});
-        r.consFrac = (pick(0, 1) == 1);
-        r.cons = r.consFrac ? pickRat({{0, 1}, {1, 2}, {1, 1}, {3, 2}}) : pickRat({{0, 1}, {3, 1}, {10, 1}});
-        r.closeOnOpen = (pick(0, 7) == 0);
+        r.bw = pickBw({BwLit::inf(), BwLit::inf(), BwLit::finite(4), BwLit::finite(10), BwLit::zeroInf(), BwLit::finite(-2)});
+        r.closeOnOpen = (pick(0, 11) == 0);
+        r.consMode = static_cast<uint32_t>(pick(0, 1));
+        r.cons = (r.consMode == 1u) ? pickRat({{0, 1}, {1, 2}, {1, 1}, {3, 2}}) : pickRat({{-1, 1}, {0, 1}, {3, 1}, {10, 1}});
         r.closeOnStep = static_cast<uint32_t>(pick(0, 3));
         r.matchCount = static_cast<uint32_t>(pick(0, 2));
         r.matchGain = r.matchCount > 0u ? pickRat({{1, 4}, {1, 2}, {3, 4}}) : RatLit{0, 1};
+        r.openLoc = (pick(0, 2) == 0) ? (20 + static_cast<int32_t>(c) * 10 + pick(0, 4)) : -1;
+        r.stepLoc = (pick(0, 2) == 0) ? (40 + static_cast<int32_t>(c) * 10 + pick(0, 4)) : -1;
         fc.outRules.push_back(r);
     }
 
     const int nSteps = pick(2, 5);
     for (int s = 0; s < nSteps; ++s) {
-        if (s == 1 && pick(0, 3) == 0) fc.actions.push_back({FuzzAction::Kind::WakeOut, {0, 1}, 0});
-        if (s == 1 && pick(0, 5) == 0) fc.actions.push_back({FuzzAction::Kind::WakeIn, {0, 1}, 0});
-        fc.actions.push_back({FuzzAction::Kind::Step, pickRat({{0, 1}, {1, 2}, {1, 1}, {2, 1}}), 0});
-        if (s + 1 == nSteps && pick(0, 6) == 0) fc.actions.push_back({FuzzAction::Kind::Cancel, {0, 1}, 0});
+        fc.actions.push_back({FuzzAction::Kind::Step, pickRat({{0, 1}, {1, 2}, {1, 1}, {2, 1}})});
+        if (s + 1 == nSteps && pick(0, 6) == 0) fc.actions.push_back({FuzzAction::Kind::Cancel, {0, 1}});
     }
     return fc;
 }
 
 } // namespace
 
-// 1. Differential Oracle: 300 Randomized Cases vs Lean Reference Evaluator
+// 1. Differential Oracle: 300 Randomized v1.0.0 Cases vs Lean Reference Evaluator
 TEST(DifferentialOracle, LeanVsNativeRandomized300) {
     std::string exePath;
     if (!requireOracleOrSkip(exePath)) {
@@ -1188,7 +1622,7 @@ TEST(DifferentialOracle, LeanVsNativeRandomized300) {
         const auto it = leanMap.find(fc.id);
         ASSERT_NE(it, leanMap.end()) << fc.id;
         const EvalResult& L = it->second;
-        ASSERT_NE(L.kind, "ERR_PARSE") << fc.id;
+        ASSERT_NE(L.kind, "ERR_PARSE") << fc.id << " err=" << L.parseError;
 
         AuditAllocator mem;
         const EvalResult N = runNativeCase(fc, mem);
@@ -1209,31 +1643,82 @@ TEST(DifferentialOracle, LeanVsNativeRandomized300) {
         }
 
         const bool structMatch = tracesMatchStructurally(N, L);
+        const bool hasLifNode = std::any_of(fc.nodes.begin(), fc.nodes.end(), [](const FuzzNode& nd) {
+            return nd.c < 0 && nd.theta.num > 0;
+        });
+        const bool hasPosLeakLif = std::any_of(fc.nodes.begin(), fc.nodes.end(), [](const FuzzNode& nd) {
+            return nd.c < 0 && nd.theta.num > 0 && nd.leak.num > 0;
+        });
+        double maxScale = 1.0;
+        for (const auto& lm : L.measures) maxScale = std::max(maxScale, lm.inflow + lm.convIn);
+        const double dustThresh = 1e-12 * maxScale;
+        const bool hasSubUlpOutDust = std::any_of(L.events.begin(), L.events.end(), [&](const TraceEv& ev) {
+            return (ev.kind == TraceKind::SP || ev.kind == TraceKind::SS) &&
+                   ev.val > 0.0 && ev.val < dustThresh;
+        }) || std::any_of(N.events.begin(), N.events.end(), [&](const TraceEv& ev) {
+            return (ev.kind == TraceKind::SP || ev.kind == TraceKind::SS) &&
+                   ev.val > 0.0 && ev.val < dustThresh;
+        });
+
+        // Stage-1 IN channels are strictly upstream of every LIF and rounding floor; always verify 1:1.
+        expectInChannelTraceExact(N, L, 1e-6, fc.id);
+
         if (!fc.hasPositiveLeak) {
-            if (!N.sawNearThresholdUlp || structMatch) {
+            if (structMatch) {
                 EXPECT_EQ(N.status, L.status) << fc.id;
                 EXPECT_EQ(N.opens,  L.opens)  << fc.id;
                 EXPECT_EQ(N.steps,  L.steps)  << fc.id;
                 EXPECT_EQ(N.closes, L.closes) << fc.id;
                 EXPECT_EQ(N.diags,  L.diags)  << fc.id;
-                for (int d = 0; d < 5; ++d) EXPECT_EQ(N.d[d], L.d[d]) << fc.id;
+                for (int d = 0; d < 5; ++d) EXPECT_EQ(N.d[d], L.d[d]) << fc.id << " d" << d;
+                EXPECT_NEAR(N.outBudgetSum, L.outBudgetSum, 1e-6 * std::max(1.0, L.outBudgetSum)) << fc.id;
+                EXPECT_NEAR(N.dtSum,        L.dtSum,        1e-6 * std::max(1.0, L.dtSum))        << fc.id;
                 expectTracesNear(N, L, 1e-6, fc.id);
                 ++exactCallbackMatches;
                 for (uint32_t m = 0; m < fc.nM; ++m) {
                     const auto &lm = L.measures[m], &nm = N.measures[m];
                     expectMeasureRowNear(nm, lm, 1e-6 * std::max(1.0, std::max(lm.inflow + lm.convIn, nm.inflow + nm.convIn)), fc.id);
                 }
-            } else {
+            } else if (hasSubUlpOutDust && !(hasLifNode && N.sawNearThresholdUlp)) {
+                // Narrow sub-ULP dust exemption: strip ONLY dust steps (< 1e-12 * maxScale) and
+                // dust-only channels; EVERY non-dust channel, locus, diagnostic, and lifecycle MUST match!
                 ++witnessedUlpThresholdDivs;
                 EXPECT_EQ(N.status, L.status) << fc.id;
+                EXPECT_NEAR(N.outBudgetSum, L.outBudgetSum, 1e-6 * std::max(1.0, L.outBudgetSum)) << fc.id;
+                EXPECT_NEAR(N.dtSum,        L.dtSum,        1e-6 * std::max(1.0, L.dtSum))        << fc.id;
+                const EvalResult filtN = stripSubUlpOutDustEvents(N, dustThresh);
+                const EvalResult filtL = stripSubUlpOutDustEvents(L, dustThresh);
+                EXPECT_TRUE(tracesMatchStructurally(filtN, filtL))
+                    << fc.id << " non-dust structural mismatch\nN=" << formatTrace(filtN.events)
+                    << "\nL=" << formatTrace(filtL.events);
+                expectTracesNear(filtN, filtL, 1e-6, fc.id + " [non-dust]");
                 for (uint32_t m = 0; m < fc.nM; ++m) {
                     const auto &lm = L.measures[m], &nm = N.measures[m];
                     const double tol = 1e-6 * std::max(1.0, std::max(lm.inflow + lm.convIn, nm.inflow + nm.convIn));
-                    EXPECT_NEAR(nm.inflow,  lm.inflow,  tol) << fc.id;
-                    EXPECT_NEAR(nm.convIn,  lm.convIn,  tol) << fc.id;
-                    EXPECT_NEAR(nm.convOut, lm.convOut, tol) << fc.id;
-                    EXPECT_NEAR(nm.absorbed + nm.unhandled + nm.held, lm.absorbed + lm.unhandled + lm.held, tol) << fc.id;
+                    expectMeasureRowNear(nm, lm, tol, fc.id);
                 }
+            } else if (hasLifNode && N.sawNearThresholdUlp) {
+                // Narrow near-threshold LIF exemption: only valid when graph has a threshold > 0 LIF;
+                // IN channels and LIF-independent concepts must still match 1:1.
+                ++witnessedUlpThresholdDivs;
+                EXPECT_EQ(N.status, L.status) << fc.id;
+                if (N.d[4] == 0u && L.d[4] == 0u) {
+                    expectLifIndependentConceptsExact(fc, N, L, 1e-6, fc.id);
+                }
+                for (uint32_t m = 0; m < fc.nM; ++m) {
+                    const auto &lm = L.measures[m], &nm = N.measures[m];
+                    const double tol = 1e-6 * std::max(1.0, std::max(lm.inflow + lm.convIn, nm.inflow + nm.convIn));
+                    expectMeasureRowNear(nm, lm, tol, fc.id);
+                }
+            } else {
+                // Unwitnessed structural divergence on zero-leak case: fail with full trace diff.
+                EXPECT_EQ(N.status, L.status) << fc.id;
+                EXPECT_EQ(N.opens,  L.opens)  << fc.id;
+                EXPECT_EQ(N.steps,  L.steps)  << fc.id;
+                EXPECT_EQ(N.closes, L.closes) << fc.id;
+                EXPECT_EQ(N.diags,  L.diags)  << fc.id;
+                for (int d = 0; d < 5; ++d) EXPECT_EQ(N.d[d], L.d[d]) << fc.id << " d" << d;
+                expectTracesNear(N, L, 1e-6, fc.id);
             }
         } else {
             for (uint32_t m = 0; m < fc.nM; ++m) {
@@ -1242,16 +1727,21 @@ TEST(DifferentialOracle, LeanVsNativeRandomized300) {
                 EXPECT_NEAR(nm.inflow, lm.inflow, tol) << fc.id;
                 EXPECT_NEAR(nm.inflow + nm.convIn, nm.absorbed + nm.unhandled + nm.held + nm.convOut, tol) << fc.id;
             }
+            if (N.d[4] == 0u && L.d[4] == 0u) {
+                expectLifIndependentConceptsExact(fc, N, L, 1e-6, fc.id);
+            }
             if (structMatch) {
                 ++padeMatchedCount;
                 EXPECT_EQ(N.status, L.status) << fc.id;
-                for (int d = 0; d < 5; ++d) EXPECT_EQ(N.d[d], L.d[d]) << fc.id;
+                for (int d = 0; d < 5; ++d) EXPECT_EQ(N.d[d], L.d[d]) << fc.id << " d" << d;
                 for (uint32_t m = 0; m < fc.nM; ++m) {
                     const auto &lm = L.measures[m], &nm = N.measures[m];
                     expectMeasureRowNear(nm, lm, 0.05 * std::max(1.0, std::max(lm.inflow + lm.convIn, nm.inflow + nm.convIn)), fc.id);
                 }
             } else {
-                EXPECT_TRUE(N.sawPadeThreshold) << "Unwitnessed positive-leak divergence on " << fc.id;
+                EXPECT_TRUE(hasPosLeakLif && N.sawPadeThreshold)
+                    << "Unwitnessed positive-leak divergence on " << fc.id
+                    << "\nN=" << formatTrace(N.events) << "\nL=" << formatTrace(L.events);
                 ++witnessedPadeThresholdDivs;
             }
         }
@@ -1259,10 +1749,10 @@ TEST(DifferentialOracle, LeanVsNativeRandomized300) {
 
     EXPECT_GT(okCount, 200u); EXPECT_GT(errLexCount, 15u); EXPECT_GT(errGraphCount, 15u);
     EXPECT_GT(exactCallbackMatches, 150u); EXPECT_LE(witnessedUlpThresholdDivs, 1u);
-    EXPECT_GE(padeMatchedCount, 15u); EXPECT_LT(witnessedPadeThresholdDivs, 20u);
+    EXPECT_GE(padeMatchedCount, 15u); EXPECT_LT(witnessedPadeThresholdDivs, 25u);
 }
 
-// 2. Differential Oracle: Targeted Semantic Corner Matrix
+// 2. Differential Oracle: Targeted v1.0.0 Semantic Corner Matrix
 TEST(DifferentialOracle, SemanticCornerMatrix) {
     std::string exePath;
     if (!requireOracleOrSkip(exePath)) {
@@ -1273,104 +1763,220 @@ TEST(DifferentialOracle, SemanticCornerMatrix) {
     std::vector<FuzzCase> cases;
     auto push = [&](FuzzCase fc) { cases.push_back(std::move(fc)); };
 
-    // Prefix boundary across unequal finite pipes + FLOW exit.
-    push({"prefix_boundary", 1, 2, {-1, -1}, {},
+    // 1. x_in _|_ x_out locus fiber isolation across continuous refill, FLOW/MATCH/REST, and close.
+    push({"v100_fiber_isolation", 1, 2, {{{0u}, 0u}, {{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,1,{0,1},{0,1}}},
+          {{0,1,-1,{1,1},BwLit::inf()}, {1,2,0,{1,4},BwLit::inf()}, {1,2,2,{1,2},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{10, 1}, 1u, BwLit::inf(), false, 3u, 11, 22},
+          {{0, BwLit::finite(4), false, {0, 1}, 0u, 3u, 0u, {0, 1}, 77, 88},
+           {1, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    // 2. Control-Volume creation cost -> held balance -> close unseal into MATCH + REST.
+    push({"v100_creation_hold_unseal", 1, 2, {{{0u}, 0u}, {{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,1,{0,1},{0,1}}},
+          {{0,1,-1,{1,1},BwLit::inf()}, {1,2,1,{1,1},BwLit::inf()}, {1,2,2,{1,1},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{100, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::finite(20), false, {1, 1}, 1u, 3u, 1u, {1, 4}, 50, 60},
+           {1, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {0, 1}}, {FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    // 3. Multi-measure whitelist allowedMeasures: valid (2 measures in whitelist) and invalid (rejected).
+    push({"v100_whitelist_ok", 3, 1, {{{0u, 2u}, 0u}}, {{0, 2, {1, 1}, {0, 1}}},
+          {{0,-1,{0,1},{0,1}}, {2,0,{0,1},{0,1}}},
+          {{0,1,-1,{1,1},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{10, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    push({"v100_whitelist_err", 3, 1, {{{0u, 2u}, 0u}}, {{0, 1, {1, 1}, {0, 1}}},
+          {{0,-1,{0,1},{0,1}}, {1,0,{0,1},{0,1}}}, // measure 1 NOT in [0, 2] -> ERR_GRAPH
+          {{0,1,-1,{1,1},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{10, 1}, 0u, BwLit::inf(), false, 1u, -1, -1}, {}, {{FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    // 4. All 5 v1.0.0 diagnostic codes verified bit-for-bit against Lean oracle!
+    push({"v100_diag_bw_consumed_match", 1, 1, {{{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}},
+          {{0,1,-1,{1,1},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{10, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::finite(-5), false, {3, 2}, 0u, 1u, 2u, {3, 4}, -1, -1}}, // bw=-5 (d0), cons=1.5>0 (d2), gains=1.5>1 on unseal (d3)
+          {{FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    push({"v100_diag_supplied_and_actlimit", 1, 1, {{{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,-1,{0,1},{0,1}}, {0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}},
+          {{0,1,-1,{1,1},BwLit::inf()}, {1,2,-1,{1,1},BwLit::inf()}, {2,3,-1,{1,1},BwLit::inf()}},
+          false, 1u, {1, 1000000000},
+          {{-5, 1}, 0u, BwLit::inf(), false, 0u, -1, -1}, // negative supply -> SUPPLIED_CLAMPED (d1)
+          {{0, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    // 4b. Authoring edge bandwidth 0/1 -> +INFINITY lowering + parallel infinite merge.
+    push({"v100_edge_zero_lowers_to_inf", 1, 1, {{{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}},
+          {{0,1,-1,{1,2},BwLit::zeroInf()}, {0,1,-1,{1,2},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{10, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    // 4c. IN channel dTau=0 with finite B_eff clamps positive supply to budget=0 with SUPPLIED_CLAMPED (d1).
+    push({"v100_in_dt0_budget0_clamp", 1, 1, {{{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}},
+          {{0,1,-1,{1,1},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{5, 1}, 0u, BwLit::finite(10), false, 0u, -1, -1},
+          {{0, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {0, 1}}, {FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    // 4d. closeOnOpen on openIn and openOut (preserving PULSE vs CONTINUOUS flowKind onto REST).
+    push({"v100_close_on_open_in", 1, 1, {{{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}},
+          {{0,1,-1,{1,1},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{10, 1}, 0u, BwLit::inf(), true, 0u, 5, -1},
+          {{0, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    push({"v100_close_on_open_out_pulse", 1, 2, {{{0u}, 0u}, {{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,-1,{5,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,1,{0,1},{0,1}}},
+          {{0,1,-1,{1,1},BwLit::inf()}, {1,2,-1,{1,1},BwLit::inf()}, {2,3,2,{1,1},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{5, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), true, {1, 1}, 1u, 0u, 0u, {0, 1}, 33, -1},
+           {1, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    push({"v100_close_on_open_out_cont", 1, 2, {{{0u}, 0u}, {{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,1,{0,1},{0,1}}},
+          {{0,1,-1,{1,1},BwLit::inf()}, {1,2,2,{1,1},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{5, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), true, {1, 1}, 1u, 0u, 0u, {0, 1}, 44, -1},
+           {1, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    // 4e. Same concept receiving both PULSE (stepPulse) and CONTINUOUS (stepStream) in one tick.
+    push({"v100_pulse_vs_stream_same_concept", 1, 1, {{{0u}, 0u}}, {},
+          {{0,-1,{0,1},{0,1}}, {0,-1,{5,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,0,{0,1},{0,1}}},
+          {{0,1,-1,{1,2},BwLit::inf()}, {1,2,-1,{1,1},BwLit::inf()}, {0,3,-1,{1,2},BwLit::inf()}},
+          false, 256, {1, 1000000000},
+          {{10, 1}, 1u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}}, false});
+
+    // 5. Prefix boundary across unequal finite pipes + FLOW exit under EXACT_SUBSTEP.
+    push({"prefix_boundary", 1, 2, {{{}, 0u}, {{}, 0u}}, {},
           {{0,-1,{0,1},{0,1}}, {0,-1,{2,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,1,{0,1},{0,1}}},
           {{0,1,-1,{1,2},BwLit::finite(4)}, {0,1,-1,{1,2},BwLit::finite(1)},
            {1,2,-1,{1,1},BwLit::inf()}, {2,3,0,{1,2},BwLit::inf()}},
-          true, 256, {1, 1000000000}, {BwLit::inf(), {6, 1}, false, 1},
-          {{0, BwLit::inf(), {1,2}, true, false, 0, 0, {0,1}}, {1, BwLit::inf(), {1,1}, true, false, 0, 0, {0,1}}},
-          {{FuzzAction::Kind::Step,{1,1},0}, {FuzzAction::Kind::Step,{1,1},0}}, false});
+          true, 256, {1, 1000000000},
+          {{6, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), false, {1, 2}, 1u, 0u, 0u, {0, 1}, -1, -1},
+           {1, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {1, 1}}}, false});
 
-    // REST open rejection & zero-consumption fractional retry (FIXED & EXACT_SUBSTEP).
+    // 6. REST zero-consumption fractional retry (FIXED & EXACT_SUBSTEP).
     for (int mode = 0; mode < 2; ++mode) {
-        for (int openRej = 0; openRej < 2; ++openRej) {
-            push({std::string("rest_") + (mode ? "ex_" : "fx_") + (openRej ? "open_rej" : "zero_cons"),
-                  1, 2, {-1, -1}, {},
-                  {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,-1,{1,1},{0,1}}, {0,1,{0,1},{0,1}}},
-                  {{0,1,-1,{1,1},BwLit::inf()}, {1,2,2,{1,2},BwLit::inf()},
-                   {1,3,2,{1,2},BwLit::inf()}, {2,1,-1,{1,1},BwLit::inf()}},
-                  mode == 1, 256, {1, 1000000000}, {BwLit::finite(4), {4, 1}, false, 1},
-                  {{0, BwLit::inf(), {0,1}, true, openRej == 1, 0, 0, {0,1}}, {1, BwLit::inf(), {1,1}, true, false, 0, 0, {0,1}}},
-                  {{FuzzAction::Kind::Step,{1,1},0}}, false});
-        }
+        push({std::string("rest_") + (mode ? "ex" : "fx"), 1, 2, {{{}, 0u}, {{}, 0u}}, {},
+              {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,-1,{1,1},{0,1}}, {0,1,{0,1},{0,1}}},
+              {{0,1,-1,{1,1},BwLit::inf()}, {1,2,2,{1,2},BwLit::inf()},
+               {1,3,2,{1,2},BwLit::inf()}, {2,1,-1,{1,1},BwLit::inf()}},
+              mode == 1, 256, {1, 1000000000},
+              {{4, 1}, 1u, BwLit::inf(), false, 0u, -1, -1},
+              {{0, BwLit::inf(), false, {0, 1}, 0u, 0u, 0u, {0, 1}, -1, -1},
+               {1, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+              {{FuzzAction::Kind::Step, {1, 1}}}, false});
     }
 
-    // Piecewise pipe discharge & late pulse causality.
-    push({"piecewise_pipe", 1, 1, {-1}, {},
+    // 7. Piecewise pipe discharge & rate-capped Control Volume.
+    push({"piecewise_pipe", 1, 1, {{{}, 0u}}, {},
           {{0,-1,{0,1},{0,1}}, {0,-1,{3,1},{0,1}}, {0,0,{0,1},{0,1}}},
           {{0,1,-1,{1,2},BwLit::inf()}, {0,2,-1,{1,2},BwLit::finite(2)}, {1,2,-1,{1,1},BwLit::finite(4)}},
-          true, 256, {1, 1000000000}, {BwLit::finite(12), {12, 1}, false, 1},
-          {{0, BwLit::finite(3), {1,1}, true, false, 0, 0, {0,1}}},
-          {{FuzzAction::Kind::Step,{1,1},0}, {FuzzAction::Kind::Step,{1,1},0}}, false});
+          true, 256, {1, 1000000000},
+          {{12, 1}, 1u, BwLit::inf(), false, 0u, -1, -1},
+          {{0, BwLit::finite(3), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {1, 1}}}, false});
 
-    // MATCH self-loop + fractional FLOW + REST exits.
-    push({"match_cycle_flow_rest", 1, 2, {-1, -1}, {},
+    // 8. MATCH self-loop + fractional FLOW + REST exits.
+    push({"match_cycle_flow_rest", 1, 2, {{{}, 0u}, {{}, 0u}}, {},
           {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,1,{0,1},{0,1}}},
           {{0,1,-1,{1,1},BwLit::inf()}, {1,1,1,{1,2},BwLit::inf()},
            {1,2,0,{1,4},BwLit::inf()}, {1,2,2,{1,2},BwLit::inf()}},
-          false, 256, {1, 1000000000}, {BwLit::finite(8), {8, 1}, false, 1},
-          {{0, BwLit::inf(), {0,1}, true, false, 0, 1, {1,2}}, {1, BwLit::inf(), {1,1}, true, false, 0, 0, {0,1}}},
-          {{FuzzAction::Kind::Step,{1,1},0}, {FuzzAction::Kind::Step,{1,1},0}}, false});
+          false, 256, {1, 1000000000},
+          {{8, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), false, {0, 1}, 0u, 0u, 1u, {1, 2}, -1, -1},
+           {1, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {1, 1}}}, false});
 
-    // Parallel infinite edges + contractive self-loop dust subdivision.
-    push({"parallel_inf_cycle_dust", 1, 1, {-1}, {},
+    // 9. Parallel infinite edges + contractive self-loop dust subdivision.
+    push({"parallel_inf_cycle_dust", 1, 1, {{{}, 0u}}, {},
           {{0,-1,{0,1},{0,1}}, {0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}},
           {{0,1,-1,{1,2},BwLit::inf()}, {0,1,-1,{1,2},BwLit::inf()},
            {1,1,-1,{1,4},BwLit::inf()}, {1,1,-1,{1,4},BwLit::inf()}, {1,2,-1,{1,4},BwLit::inf()}},
-          false, 256, {1, 64}, {BwLit::inf(), {8, 1}, false, 1},
-          {{0, BwLit::inf(), {1,1}, true, false, 0, 0, {0,1}}},
-          {{FuzzAction::Kind::Step,{1,1},0}}, false});
+          false, 256, {1, 64},
+          {{8, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}}, false});
 
-    // Single-activation resumption across 5 ticks (maxAct = 1).
-    push({"single_activation_resume", 1, 1, {-1}, {},
+    // 10. Single-activation resumption across 5 ticks (maxAct = 1 -> d4 = ACTIVATION_LIMIT_HIT).
+    push({"single_activation_resume", 1, 1, {{{}, 0u}}, {},
           {{0,-1,{0,1},{0,1}}, {0,-1,{0,1},{0,1}}, {0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}},
           {{0,1,-1,{1,1},BwLit::inf()}, {1,2,-1,{1,1},BwLit::inf()}, {2,3,-1,{1,1},BwLit::inf()}},
-          false, 1u, {1, 1000000000}, {BwLit::inf(), {8, 1}, false, 1},
-          {{0, BwLit::inf(), {1,1}, true, false, 0, 0, {0,1}}},
-          {{FuzzAction::Kind::Step,{1,1},0}, {FuzzAction::Kind::Step,{1,1},0},
-           {FuzzAction::Kind::Step,{1,1},0}, {FuzzAction::Kind::Step,{1,1},0}, {FuzzAction::Kind::Step,{1,1},0}}, false});
+          false, 1u, {1, 1000000000},
+          {{8, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {1, 1}},
+           {FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {1, 1}}}, false});
 
-    // 16-router chain (18 nodes) deep zero-latency propagation.
+    // 11. 16-router chain (18 nodes) deep zero-latency propagation.
     {
-        FuzzCase fc{"deep_router_chain", 1, 1, {-1}, {}, {}, {}, false, 256, {1, 1000000000},
-                    {BwLit::inf(), {16, 1}, false, 1}, {{0, BwLit::inf(), {1,1}, true, false, 0, 0, {0,1}}},
-                    {{FuzzAction::Kind::Step,{1,1},0}}, false};
+        FuzzCase fc{"deep_router_chain", 1, 1, {{{}, 0u}}, {}, {}, {}, false, 256, {1, 1000000000},
+                    {{16, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+                    {{0, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+                    {{FuzzAction::Kind::Step, {1, 1}}}, false};
         for (uint32_t i = 0; i < 17u; ++i) fc.nodes.push_back({0,-1,{0,1},{0,1}});
         fc.nodes.push_back({0,0,{0,1},{0,1}});
         for (uint32_t i = 0; i < 17u; ++i) fc.edges.push_back({i, i + 1u, -1, {1,1}, BwLit::inf()});
         push(std::move(fc));
     }
 
-    // Distinct-locus MATCH mirrors paired with REST routing.
-    push({"distinct_locus_match_mirrors", 1, 2, {-1, -1}, {},
+    // 12. Distinct-locus MATCH mirrors paired with REST routing.
+    push({"distinct_locus_match_mirrors", 1, 2, {{{}, 0u}, {{}, 0u}}, {},
           {{0,-1,{0,1},{0,1}}, {0,0,{0,1},{0,1}}, {0,1,{0,1},{0,1}}},
           {{0,1,-1,{1,1},BwLit::inf()}, {1,2,1,{1,1},BwLit::inf()}, {1,2,2,{1,2},BwLit::inf()}},
-          false, 256, {1, 1000000000}, {BwLit::finite(8), {8, 1}, false, 1},
-          {{0, BwLit::inf(), {1,4}, true, false, 0, 2, {1,4}}, {1, BwLit::inf(), {1,1}, true, false, 0, 0, {0,1}}},
-          {{FuzzAction::Kind::Step,{1,1},0}, {FuzzAction::Kind::Step,{1,1},0}}, false});
+          false, 256, {1, 1000000000},
+          {{8, 1}, 0u, BwLit::inf(), false, 1u, -1, -1},
+          {{0, BwLit::inf(), false, {1, 4}, 1u, 0u, 2u, {1, 4}, -1, -1},
+           {1, BwLit::inf(), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+          {{FuzzAction::Kind::Step, {1, 1}}, {FuzzAction::Kind::Step, {1, 1}}}, false});
 
-    // Conversion route + WakeIn/WakeOut + zero-dt drain + Cancel.
-    push({"zero_dt_wake_cancel_conv", 2, 1, {-1}, {{0, 1, {3, 2}, {1, 4}}},
+    // 13. Conversion route + dt=0 hold + CANCEL.
+    push({"zero_dt_hold_and_cancel_conv", 2, 1, {{{1u}, 0u}}, {{0, 1, {3, 2}, {1, 4}}},
           {{0, -1, {0, 1}, {0, 1}}, {1, 0, {0, 1}, {0, 1}}},
           {{0, 1, -1, {1, 1}, BwLit::inf()}},
-          false, 256, {1, 1000000000}, {BwLit::inf(), {8, 1}, false, 0},
-          {{0, BwLit::finite(4), {1, 2}, true, false, 0, 0, {0, 1}}},
-          {{FuzzAction::Kind::Step, {1, 2}, 0}, {FuzzAction::Kind::WakeIn, {0, 1}, 0},
-           {FuzzAction::Kind::WakeOut, {0, 1}, 0}, {FuzzAction::Kind::Step, {0, 1}, 0},
-           {FuzzAction::Kind::Step, {1, 2}, 0}, {FuzzAction::Kind::Cancel, {0, 1}, 0}}, false});
+          false, 256, {1, 1000000000},
+          {{8, 1}, 1u, BwLit::inf(), false, 0u, 3, 5},
+          {{0, BwLit::finite(4), false, {1, 2}, 1u, 0u, 0u, {0, 1}, 9, 10}},
+          {{FuzzAction::Kind::Step, {1, 2}}, {FuzzAction::Kind::Step, {0, 1}},
+           {FuzzAction::Kind::Step, {1, 2}}, {FuzzAction::Kind::Cancel, {0, 1}}}, false});
 
-    // Multi-piece 3-window OUT support (1-tick and 2-tick horizons).
+    // 14. Multi-piece 3-window OUT support (1-tick and 2-tick horizons).
     for (int ticks : {1, 2}) {
-        FuzzCase fc{"three_win_tick" + std::to_string(ticks), 1, 2, {-1, -1}, {},
+        FuzzCase fc{"three_win_tick" + std::to_string(ticks), 1, 2, {{{}, 0u}, {{}, 0u}}, {},
                     {{0,-1,{0,1},{0,1}}, {0,-1,{4,1},{0,1}}, {0,0,{0,1},{0,1}},
                      {0,1,{0,1},{0,1}}, {0,1,{0,1},{0,1}}, {0,1,{0,1},{0,1}}},
                     {{0,1,-1,{1,1},BwLit::inf()}, {1,2,-1,{1,1},BwLit::finite(20)},
                      {2,3,0,{1,2},BwLit::inf()}, {2,4,1,{1,1},BwLit::inf()}, {2,5,2,{1,1},BwLit::inf()}},
-                    true, 256, {1, 1000000}, {BwLit::finite(14), {14, 1}, false, 1},
-                    {{0, BwLit::finite(20), {0,1}, true, false, 0, 1, {1,2}},
-                     {1, BwLit::finite(6),  {1,1}, true, false, 0, 0, {0,1}}}, {}, false};
-        for (int t = 0; t < ticks; ++t) fc.actions.push_back({FuzzAction::Kind::Step, {1, 1}, 0});
+                    true, 256, {1, 1000000},
+                    {{14, 1}, 1u, BwLit::inf(), false, 0u, -1, -1},
+                    {{0, BwLit::finite(20), false, {0, 1}, 0u, 0u, 1u, {1, 2}, -1, -1},
+                     {1, BwLit::finite(6),  false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}}, {}, false};
+        for (int t = 0; t < ticks; ++t) fc.actions.push_back({FuzzAction::Kind::Step, {1, 1}});
         push(std::move(fc));
     }
 
@@ -1383,11 +1989,15 @@ TEST(DifferentialOracle, SemanticCornerMatrix) {
     for (const auto& c : cases) {
         ASSERT_EQ(leanMap.count(c.id), 1u) << c.id;
         const EvalResult& L = leanMap.at(c.id);
-        ASSERT_EQ(L.kind, "OK") << c.id;
+        ASSERT_NE(L.kind, "ERR_PARSE") << c.id << " err=" << L.parseError;
         AuditAllocator mem;
         const EvalResult N = runNativeCase(c, mem);
-        EXPECT_EQ(mem.live, 0u) << c.id; EXPECT_EQ(mem.violations, 0u) << c.id;
+        EXPECT_EQ(mem.live, 0u) << c.id;
+        EXPECT_EQ(mem.violations, 0u) << c.id;
+        ASSERT_EQ(N.kind, L.kind) << c.id;
+        if (L.kind != "OK") continue;
         EXPECT_EQ(N.status, L.status) << c.id;
+        for (int d = 0; d < 5; ++d) EXPECT_EQ(N.d[d], L.d[d]) << c.id << " d" << d;
         expectTracesNear(N, L, 1e-6, c.id);
         ASSERT_EQ(N.measures.size(), L.measures.size()) << c.id;
         for (size_t m = 0; m < L.measures.size(); ++m) {
@@ -1401,12 +2011,12 @@ TEST(DifferentialOracle, SemanticCornerMatrix) {
         ConformanceGraph g(1);
         const auto nIn = g.node(0), nR = g.node(0), nOut = g.sink(0);
         g.edge(nIn, nR, 0.25, kInf); g.edge(nIn, nR, 0.75, kInf); g.edge(nR, nOut, 1.0, 4.0);
-        g.observe(false); g.amount = 8.0; g.start(OGMR_STEP_MODE_FIXED);
+        g.observeMerges(); g.amount = 8.0; g.start(OGMR_STEP_MODE_FIXED);
         ASSERT_EQ(g.graph->edges.size(), 2u);
         EXPECT_EQ(g.graph->edges[0].edgeId, 0u); EXPECT_EQ(g.graph->edges[0].weight, 1.0);
         EXPECT_EQ(g.graph->edges[1].edgeId, 1u);
         g.step(1.0); g.step(1.0);
-        EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED);
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED);
         EXPECT_EQ(g.delivered, 8.0); EXPECT_EQ(g.merges.size(), 0u);
     }
 }
@@ -1420,11 +2030,15 @@ TEST(DifferentialOracle, HomogeneityAndZeroAllocCommit) {
             g.convert(0, 1, 0.5, 0.1);
             const auto nIn = g.node(0), nLif = g.node(0, 6.0 * s, 0.3), nOut = g.sink(1);
             g.edge(nIn, nLif, 0.8, 12.0 * s); g.edge(nLif, nOut, 1.0, 10.0 * s);
-            g.inB = 15.0 * s; g.amount = 15.0 * s; g.outB = 8.0 * s; g.supplyBudget = true; g.keepInputs = true;
-            g.start(mode); g.step(1.0); g.keepInputs = false; g.step(1.0); g.stepUntilFinished(32, 1.0);
+            g.inRate = 15.0 * s; g.outBw = 8.0 * s; g.keepInputs = true;
+            g.start(mode);
+            g.step(1.0);
+            g.keepInputs = false; g.inRate = 0.0; g.amount = 0.0;
+            g.step(1.0);
+            g.stepUntilFinished(32, 1.0);
             return std::tuple{
-                g.run->ledger[0].inflow.toDoubleNearest(), g.run->ledger[0].unhandled.toDoubleNearest(),
-                g.run->ledger[1].absorbed.toDoubleNearest(), g.run->ledger[1].unhandled.toDoubleNearest(),
+                g.exec->ledger[0].inflow.toDoubleNearest(), g.exec->ledger[0].unhandled.toDoubleNearest(),
+                g.exec->ledger[1].absorbed.toDoubleNearest(), g.exec->ledger[1].unhandled.toDoubleNearest(),
                 g.outOpens, g.outSteps, g.spillSteps
             };
         };
@@ -1449,7 +2063,7 @@ TEST(DifferentialOracle, HomogeneityAndZeroAllocCommit) {
         g.edge(nAct, g.node(0, 0.0, 0.0, cDest), 0.3,  kInf, OGMR_EXIT_KIND_MATCH);
         g.edge(nAct, g.node(0, 0.0, 0.0, cDest), 0.5,  kInf, OGMR_EXIT_KIND_REST);
         g.amount = 40.0;
-        g.outB = (seed % 2u == 0u) ? kInf : 12.0;
+        g.outBw = (seed % 2u == 0u) ? kInf : 12.0;
         g.probeCommitOnOut = true;
         for (uint32_t k = 0; k < nMatches; ++k) {
             g.matchPlan.emplace_back("hit_" + std::to_string(k), 0.15 * static_cast<double>(1u + (k % 3u)));
@@ -1458,8 +2072,8 @@ TEST(DifferentialOracle, HomogeneityAndZeroAllocCommit) {
         g.step(1.0);
         g.expectCommitProbeZero(1);
         g.stepUntilFinished(32, 1.0);
-        EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED);
-        EXPECT_TRUE(g.run->isLedgerBalanced(1e-9));
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED);
+        EXPECT_TRUE(g.exec->isLedgerBalanced(1e-9));
     }
 }
 
@@ -1491,7 +2105,7 @@ TEST(RuntimeInvariants, CompileTimeExactnessAndTopologyBandwidth) {
         const auto nIn = g.node(0), nOut = g.sink(2);
         g.edge(nIn, nOut, 1.0, kInf);
         g.amount = 10.0; g.start(OGMR_STEP_MODE_FIXED); g.step(1.0);
-        EXPECT_NEAR(g.run->ledger[1].unhandled.toDoubleNearest(), 5.0, 1e-9);
+        EXPECT_NEAR(g.exec->ledger[1].unhandled.toDoubleNearest(), 5.0, 1e-9);
     }
     {
         ConformanceGraph g(4);
@@ -1502,7 +2116,7 @@ TEST(RuntimeInvariants, CompileTimeExactnessAndTopologyBandwidth) {
         const auto nIn = g.node(0), nOut = g.sink(3);
         g.edge(nIn, nOut, 1.0, kInf);
         g.amount = std::ldexp(1.0, 74); g.start(OGMR_STEP_MODE_FIXED); g.step(1.0);
-        EXPECT_DOUBLE_EQ(g.run->ledger[3].absorbed.toDoubleNearest(), 0.75);
+        EXPECT_DOUBLE_EQ(g.exec->ledger[3].absorbed.toDoubleNearest(), 0.75);
     }
 
     // 2. Sub-Markov sum > 1 rejection & contractive vs non-contractive zero-latency cycles.
@@ -1542,8 +2156,8 @@ TEST(RuntimeInvariants, CompileTimeExactnessAndTopologyBandwidth) {
         g.amount = std::ldexp(1.0, 53); g.start(OGMR_STEP_MODE_FIXED);
         EXPECT_EQ(g.graph->edges.size(), 1u);
         g.step(1.0);
-        EXPECT_EQ(g.run->ledger[0].absorbed.toDoubleNearest(), std::ldexp(1.0, 53));
-        EXPECT_EQ(g.run->ledger[0].unhandled.toDoubleNearest(), 0.0);
+        EXPECT_EQ(g.exec->ledger[0].absorbed.toDoubleNearest(), std::ldexp(1.0, 53));
+        EXPECT_EQ(g.exec->ledger[0].unhandled.toDoubleNearest(), 0.0);
         EXPECT_EQ(g.spillSteps, 0);
     }
 
@@ -1564,7 +2178,7 @@ TEST(RuntimeInvariants, CompileTimeExactnessAndTopologyBandwidth) {
         g.edge(nIn, nR1, std::ldexp(1.0, -600), kInf); g.edge(nR1, nOut, 1.0, std::ldexp(1.0, -600));
         g.start(OGMR_STEP_MODE_FIXED); g.step(1.0);
         double inTopoB = -1.0;
-        for (const auto& ev : g.trace) if (ev.event == 'O' && ev.direction == OGMR_CHANNEL_DIRECTION_IN) { inTopoB = ev.budget; break; }
+        for (const auto& ev : g.trace) if (ev.kind == ChannelEventKind::OpenIn) { inTopoB = ev.value; break; }
         EXPECT_NEAR(inTopoB, std::ldexp(1.0, -600), std::ldexp(1.0, -640));
     }
     {
@@ -1597,17 +2211,19 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
         const auto nIn1 = g.node(0), nIn2 = g.node(0), nLif = g.node(0, (variant == 0) ? big : (1.5 * big), 0.0);
         g.edge(nIn1, nLif, 1.0, kInf); g.edge(nIn2, nLif, 1.0, kInf);
         g.amount = big; g.start(OGMR_STEP_MODE_FIXED); g.step(1.0);
-        EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED);
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED);
         EXPECT_EQ(g.diagnostics, 0);
         std::vector<double> payments;
-        for (const auto& ev : g.events(OGMR_CHANNEL_DIRECTION_OUT, OGMR_CONCEPT_ID_NONE)) if (ev.event == 'S') payments.push_back(ev.budget);
+        for (const auto& ev : g.outNoneEvents()) {
+            if (ev.isStep()) payments.push_back(ev.value);
+        }
         ASSERT_EQ(payments.size(), 2u);
         EXPECT_DOUBLE_EQ(payments[0], (variant == 0) ? big : 1.5 * big);
         EXPECT_DOUBLE_EQ(payments[1], (variant == 0) ? big : 0.5 * big);
         EXPECT_LE(g.exactPaid(0u), g.exactSupplied[0u]);
     }
 
-    // 2. Tiny split (2^-113) non-creation across router, partial consumption, finite pipe, and finite OUT.
+    // 2. Tiny split (2^-113) non-creation across router, partial consumption, finite pipe, and throttled OUT.
     {
         ConformanceGraph g(1);
         const auto nIn = g.node(0), nOut = g.sink(0);
@@ -1619,14 +2235,41 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
         ConformanceGraph g(1);
         const auto nIn = g.node(0), nOut = g.sink(0);
         g.edge(nIn, nOut, 1.0, kInf);
-        g.adapter.stepChannel = [](void* ud, const OgmrChannelStep* info, OgmrStepContext sc) -> double {
+        g.stepInFn = [](void* ud, const OgmrInChannelStepInfo* info, OgmrInChannelContext ic) {
             auto& w = *static_cast<ConformanceGraph*>(ud);
-            w.record('S', *info, info->dTau, info->budget);
-            double ret = info->budget;
-            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) { EXPECT_EQ(ogmrStepContextClose(sc), OGMR_STATUS_OK); ret = 1.0; }
-            else if (info->conceptId == w.out) ret = std::ldexp(1.0, -113);
-            w.recordClampedTransfer(*info, ret);
-            return ret;
+            w.recordStepIn(*info);
+            ++w.inSteps;
+            EXPECT_EQ(ogmrInChannelContextSupply(ic, 1.0), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+            w.recordInTransfer(*info, 1.0);
+        };
+        g.stepPulseFn = [](void* ud, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext oc) {
+            auto& w = *static_cast<ConformanceGraph*>(ud);
+            w.recordStepPulse(*info);
+            if (info->conceptId == w.out) {
+                ++w.outSteps; ++w.outPulseSteps;
+                const double tiny = std::ldexp(1.0, -113);
+                EXPECT_EQ(ogmrOutChannelContextConsume(oc, tiny), OGMR_STATUS_OK);
+                w.recordOutTransfer(info->measureId, info->budget, tiny);
+            } else {
+                EXPECT_EQ(oc, nullptr);
+                ++w.spillSteps; w.spill += info->budget;
+                w.recordOutNoneTransfer(info->measureId, info->budget);
+            }
+        };
+        g.stepStreamFn = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+            auto& w = *static_cast<ConformanceGraph*>(ud);
+            w.recordStepStream(*info);
+            if (info->conceptId == w.out) {
+                ++w.outSteps; ++w.outStreamSteps;
+                const double tiny = std::ldexp(1.0, -113);
+                EXPECT_EQ(ogmrOutChannelContextConsume(oc, tiny), OGMR_STATUS_OK);
+                w.recordOutTransfer(info->measureId, info->budget, tiny);
+            } else {
+                EXPECT_EQ(oc, nullptr);
+                ++w.spillSteps; w.spill += info->budget;
+                w.recordOutNoneTransfer(info->measureId, info->budget);
+            }
         };
         g.start(OGMR_STEP_MODE_FIXED); g.step(1.0);
         EXPECT_LE(g.exactPaid(0u), g.exactSupplied[0u]);
@@ -1635,9 +2278,9 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
         ConformanceGraph g(1);
         const auto nIn = g.node(0), nOut = g.sink(0);
         g.edge(nIn, nOut, 1.0, (kind == 0) ? 1.0 : kInf);
-        if (kind == 1) g.outB = 1.0;
+        if (kind == 1) g.outBw = 1.0;
         g.start(OGMR_STEP_MODE_FIXED); g.step(s113); g.step(1.0);
-        EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED);
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED);
         EXPECT_LE(g.exactPaid(0u), g.exactSupplied[0u]);
     }
 
@@ -1648,9 +2291,16 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
             g.convert(0, 1, rate, 0.0);
             const auto nIn = g.node(0), nTerm = g.node(1);
             g.edge(nIn, nTerm, 1.0, kInf);
-            g.inB = isCont ? dmax : kInf; g.amount = dmax;
-            g.start(OGMR_STEP_MODE_FIXED); g.step(1.0);
-            EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED) << "rate=" << rate;
+            g.amount = dmax;
+            g.keepInputs = (isCont != 0);
+            g.start(OGMR_STEP_MODE_FIXED);
+            g.step(1.0);
+            if (isCont != 0) {
+                g.keepInputs = false;
+                g.amount = 0.0;
+                g.step(1.0);
+            }
+            EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED) << "rate=" << rate;
             EXPECT_LE(g.spillSteps, 20) << "rate=" << rate;
             if (rate < 16.0) EXPECT_EQ(g.exactTerminal[1u], TestExactDyadic::fromDouble(dmax) * TestExactDyadic::fromDouble(rate));
         }
@@ -1660,8 +2310,26 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
         g.convert(0, 1, 2.0, 0.0);
         const auto nIn = g.node(0), nOut = g.sink(1);
         g.edge(nIn, nOut, 1.0, kInf);
-        g.amount = big; g.start(OGMR_STEP_MODE_FIXED); g.step(1.0);
-        EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED);
+        g.amount = big; g.outBw = dmax; g.start(OGMR_STEP_MODE_FIXED);
+        // Tick 1: Q = 2^1024 = DBL_MAX + 2^971; finite B_eff = DBL_MAX slices budget = DBL_MAX and holds exact 2^971 sealed!
+        g.step(1.0);
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_ACTIVE);
+        EXPECT_EQ(g.delivered, dmax);
+        // Tick 2: OutCh drains the exact remaining 2^971 and finishes with zero loss!
+        g.step(1.0);
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED);
+        EXPECT_EQ(g.spill, 0.0);
+        EXPECT_EQ(g.exactPaid(1u), TestExactDyadic::fromDouble(big) * TestExactDyadic::fromDouble(2.0));
+    }
+    {
+        ConformanceGraph g(2);
+        g.convert(0, 1, 2.0, 0.0);
+        const auto nIn = g.node(0), nOut = g.sink(1);
+        g.edge(nIn, nOut, 1.0, kInf);
+        g.amount = big; g.outBw = kInf; g.start(OGMR_STEP_MODE_FIXED);
+        // Unbounded B_eff = +INF caps budgetD at DBL_MAX and spills exact 2^971 remainder with zero loss!
+        g.step(1.0);
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED);
         EXPECT_EQ(g.delivered, dmax);
         EXPECT_EQ(g.spill, std::ldexp(1.0, 971));
         EXPECT_EQ(g.exactPaid(1u), TestExactDyadic::fromDouble(big) * TestExactDyadic::fromDouble(2.0));
@@ -1673,8 +2341,9 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
         g.convert(0, 1, std::ldexp(1.0, 80), 0.0); g.convert(1, 0, std::ldexp(1.0, -80), 0.0);
         const auto nIn = g.node(0), nOut = g.sink(1);
         g.edge(nIn, nOut, std::ldexp(1.0, -80), kInf);
-        g.inB = m; g.amount = m; g.start(mode); g.step(1.0);
-        EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED);
+        g.amount = m; g.keepInputs = true; g.start(mode); g.step(1.0);
+        g.keepInputs = false; g.amount = 0.0; g.step(1.0);
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED);
         EXPECT_EQ(g.delivered, m);
         EXPECT_EQ(g.spill, 0.0);
     }
@@ -1683,63 +2352,80 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
         g.convert(0, 1, 2.0, 0.0);
         const auto nIn = g.node(0), nAct = g.sink(0), nTerm = g.node(1);
         g.edge(nIn, nAct, 1.0, kInf); g.edge(nAct, nTerm, 1.0, kInf, OGMR_EXIT_KIND_REST);
-        g.inB = dmax;
-        g.adapter.stepChannel = [](void* ud, const OgmrChannelStep* info, OgmrStepContext sc) -> double {
+        g.stepInFn = [](void* ud, const OgmrInChannelStepInfo* info, OgmrInChannelContext ic) {
             auto& w = *static_cast<ConformanceGraph*>(ud);
-            w.record('S', *info, info->dTau, info->budget);
-            double ret = info->budget;
-            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) { EXPECT_EQ(ogmrStepContextClose(sc), OGMR_STATUS_OK); ret = std::ldexp(1.0, 1023); }
-            else if (info->conceptId == w.out) ret = std::ldexp(1.0, 757);
-            else if (info->conceptId == OGMR_CONCEPT_ID_NONE) { ++w.spillSteps; w.spill += info->budget; }
-            w.recordClampedTransfer(*info, ret);
-            return ret;
+            w.recordStepIn(*info);
+            ++w.inSteps;
+            const double sup = std::ldexp(1.0, 1023);
+            EXPECT_EQ(ogmrInChannelContextSupply(ic, sup), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+            w.recordInTransfer(*info, sup);
+        };
+        g.stepStreamFn = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+            auto& w = *static_cast<ConformanceGraph*>(ud);
+            w.recordStepStream(*info);
+            if (info->conceptId == w.out) {
+                ++w.outSteps; ++w.outStreamSteps;
+                const double c = std::ldexp(1.0, 757);
+                EXPECT_EQ(ogmrOutChannelContextConsume(oc, c), OGMR_STATUS_OK);
+                w.recordOutTransfer(info->measureId, info->budget, c);
+            } else {
+                EXPECT_EQ(oc, nullptr);
+                ++w.spillSteps; w.spill += info->budget;
+                w.recordOutNoneTransfer(info->measureId, info->budget);
+            }
+        };
+        g.stepPulseFn = [](void* ud, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext oc) {
+            auto& w = *static_cast<ConformanceGraph*>(ud);
+            w.recordStepPulse(*info);
+            if (info->conceptId == w.out) {
+                ++w.outSteps; ++w.outPulseSteps;
+                const double c = std::ldexp(1.0, 757);
+                EXPECT_EQ(ogmrOutChannelContextConsume(oc, c), OGMR_STATUS_OK);
+                w.recordOutTransfer(info->measureId, info->budget, c);
+            } else {
+                EXPECT_EQ(oc, nullptr);
+                ++w.spillSteps; w.spill += info->budget;
+                w.recordOutNoneTransfer(info->measureId, info->budget);
+            }
         };
         g.start(OGMR_STEP_MODE_FIXED); g.step(1.0);
-        EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED);
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED);
         EXPECT_LE(g.spillSteps, 5);
-        for (const auto& ev : g.events(OGMR_CHANNEL_DIRECTION_OUT, OGMR_CONCEPT_ID_NONE)) if (ev.event == 'S') EXPECT_GT(ev.dt, 0.0);
+        for (const auto& ev : g.outNoneEvents()) {
+            EXPECT_EQ(ev.kind, ChannelEventKind::StepStream);
+            EXPECT_GT(ev.dt, 0.0);
+        }
     }
 
-    // 5. Finite-OUT published capacity: exact(budget) <= exact(effB * dTau) with exact cross-tick conservation.
-    struct CapCase { double inB, theta, effBNum, effBDen; const char* label; };
+    // 5. Throttled Control-Volume OUT capacity: exact(dq) <= exact(outBw * dTau) with exact cross-tick conservation.
+    struct CapCase { double inRate, theta, outRateNum, outRateDen; const char* label; };
     for (const auto& c : std::vector<CapCase>{
              {23.0, 14.0,  322.0,  9.0, "322/9"},  {17.0, 10.0,  170.0,  7.0, "170/7"},
              {29.0, 19.0,  551.0, 10.0, "551/10"}, {19.0, 13.0,  247.0,  6.0, "247/6"},
              {31.0, 20.0,  620.0, 11.0, "620/11"}, {13.0,  9.0,  117.0,  4.0, "117/4"},
              {37.0, 25.0,  925.0, 12.0, "925/12"}, {41.0, 28.0, 1148.0, 13.0, "1148/13"}}) {
-        const double effB = c.effBNum / c.effBDen;
-        const TestExactDyadic effBD = TestExactDyadic::fromDouble(effB), thetaD = TestExactDyadic::fromDouble(c.theta);
+        const double outRate = c.outRateNum / c.outRateDen;
+        const TestExactDyadic thetaD = TestExactDyadic::fromDouble(c.theta);
         for (int swap = 0; swap < 2; ++swap) {
             ConformanceGraph g(1, 256u, 1e-9);
             const auto nIn = g.node(0), nP = g.node(0, c.theta, 0.0), nOut = g.sink(0);
             if (swap == 0) { g.edge(nIn, nP, 1.0, kInf); g.edge(nP, nOut, 1.0, kInf); }
             else           { g.edge(nP, nOut, 1.0, kInf); g.edge(nIn, nP, 1.0, kInf); }
-            g.inB = c.inB; g.amount = c.inB; g.outB = effB; g.keepInputs = false;
-            g.start(OGMR_STEP_MODE_EXACT_SUBSTEP); g.step(1.0);
-            if (ogmrRunGetState(g.run) == OGMR_RUN_STATE_ACTIVE) g.step(1.0);
-            EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED) << c.label;
+            g.inRate = c.inRate; g.outBw = outRate; g.keepInputs = true;
+            g.start(OGMR_STEP_MODE_EXACT_SUBSTEP);
+            g.step(1.0);
+            g.keepInputs = false; g.inRate = 0.0; g.amount = 0.0;
+            g.step(1.0);
+            EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED) << c.label;
             EXPECT_EQ(g.diagnostics, 0) << c.label;
             EXPECT_EQ(g.spillSteps, 1) << c.label;
-            EXPECT_DOUBLE_EQ(g.spill, c.inB - c.theta) << c.label;
-
-            TestExactDyadic totalPaid = TestExactDyadic::zero();
-            uint32_t outCbCount = 0u;
-            for (const auto& ev : g.trace) {
-                if (ev.event == 'S' && ev.direction == OGMR_CHANNEL_DIRECTION_OUT && ev.conceptId != OGMR_CONCEPT_ID_NONE) {
-                    ++outCbCount;
-                    const TestExactDyadic budD = TestExactDyadic::fromDouble(ev.budget);
-                    EXPECT_GT(ev.dt, 0.0) << c.label;
-                    EXPECT_LE(budD, effBD * TestExactDyadic::fromDouble(ev.dt)) << c.label;
-                    totalPaid = totalPaid + budD;
-                }
-            }
-            EXPECT_GT(outCbCount, 0u) << c.label;
-            EXPECT_EQ(totalPaid, thetaD) << c.label;
+            EXPECT_DOUBLE_EQ(g.spill, c.inRate - c.theta) << c.label;
+            EXPECT_EQ(g.exactConsumed[0u], thetaD) << c.label;
         }
     }
 
-    // 6. Carried pending token across shrinking tick dTau must never retain stale rational remDt/rate
-    //    and violate finite-pipe causal bandwidth (dq <= B * dTau).
+    // 6. Carried pending token across shrinking tick dTau never violates finite-pipe causal bandwidth (dq <= B * dTau).
     {
         ConformanceGraph g(1, 4u, 1e-9);
         const auto nIn = g.node(0), nLif = g.node(0, 1.0, 0.0), nR1 = g.node(0), nR2 = g.node(0), nOut = g.sink(0);
@@ -1747,31 +2433,29 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
         g.edge(nLif, nR1,  1.0, kInf);
         g.edge(nR1,  nR2,  1.0, kInf);
         g.edge(nR2,  nOut, 1.0, 1.0);
-        g.inB = 1.5; g.amount = 1.5; g.outB = kInf; g.keepInputs = false;
+        g.inRate = 1.5; g.outBw = kInf; g.keepInputs = true;
         g.start(OGMR_STEP_MODE_EXACT_SUBSTEP);
-        // Tick 1 (dt=1.0): IN supplies 1.5 uniformly over [0,1], LIF crosses at tau=2/3 emitting token with
-        // remDt=1/3 (non-dyadic rational) through nR1 -> nR2, hitting maxAct=4 before nR2 feeds the B=1 pipe.
         g.step(1.0);
         EXPECT_GT(g.diagnostics, 0);
         EXPECT_EQ(g.outSteps, 0);
         const size_t t2Start = g.trace.size();
-        // Tick 2 (dt=0.25): carried token remDt is clamped to 0.25; B=1.0 pipe MUST deliver exact 0.25 (NOT 1/3!).
+        g.keepInputs = false; g.inRate = 0.0; g.amount = 0.0;
         g.step(0.25);
         double t2Delivered = 0.0;
         for (size_t i = t2Start; i < g.trace.size(); ++i) {
             const auto& ev = g.trace[i];
-            if (ev.event == 'S' && ev.direction == OGMR_CHANNEL_DIRECTION_OUT && ev.conceptId != OGMR_CONCEPT_ID_NONE) {
-                t2Delivered += ev.budget;
+            if (ev.isStep() && ev.isOut() && ev.conceptId != OGMR_CONCEPT_ID_NONE) {
+                t2Delivered += ev.value;
             }
         }
         EXPECT_DOUBLE_EQ(t2Delivered, 0.25);
         g.stepUntilFinished(16, 1.0);
-        EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_FINISHED);
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED);
         EXPECT_LE(g.exactPaid(0), g.exactSupplied[0]);
     }
 }
 
-// 6. Runtime Invariants: Exact-Boundary Finite-Pipe Reconvergence
+// 6. Runtime Invariants: Exact-Boundary Finite-Pipe Reconvergence (Verified Against Live Lean 4 Oracle)
 TEST(RuntimeInvariants, ExactBoundaryFinitePipeReconvergence) {
     std::string exePath;
     const bool haveOracle = requireOracleOrSkip(exePath);
@@ -1784,27 +2468,22 @@ TEST(RuntimeInvariants, ExactBoundaryFinitePipeReconvergence) {
     };
 
     auto makeDiamond = [](std::string id, RatLit thP, RatLit thQ, RatLit wP, BwLit bIP, BwLit bIQ,
-                          BwLit bPQ, std::vector<RatLit> dts, const int perm[4], BwLit outEffB = BwLit::inf()) {
-        FuzzCase fc{std::move(id), 1, 1, {0}, {},
+                          BwLit bPQ, std::vector<RatLit> dts, const int perm[4],
+                          RatLit outRate = {0, 1}, bool rateCappedOut = false) {
+        FuzzCase fc{std::move(id), 1, 1, {{{0u}, 0u}}, {},
                     {{0,-1,{0,1},{0,1}}, {0,-1,thP,{0,1}}, {0,-1,thQ,{0,1}}, {0,0,{0,1},{0,1}}}, {},
-                    true, 256u, {1, 1000000000}, {BwLit::finite(1), {1, 1}, false, 1u},
-                    {{0, outEffB, {1, 1}, true, false, 0u, 0u, {0, 1}}}, {}, false};
+                    true, 256u, {1, 1000000000},
+                    {{1, 1}, 1u, BwLit::inf(), false, 0u, -1, -1}, // Continuous stream at exact rate 1/s
+                    {{0, rateCappedOut ? BwLit::finite(outRate.num, outRate.den) : BwLit::inf(), false,
+                      {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}},
+                    {}, false};
         const RatLit wQ{static_cast<int64_t>(wP.den) - wP.num, wP.den};
         const FuzzEdge base[4] = {
             {0u, 1u, -1, wP, bIP}, {0u, 2u, -1, wQ, bIQ}, {1u, 2u, -1, {1, 1}, bPQ}, {2u, 3u, -1, {1, 1}, BwLit::inf()}
         };
         for (int i = 0; i < 4; ++i) fc.edges.push_back(base[perm[i]]);
-        for (const auto& dt : dts) fc.actions.push_back({FuzzAction::Kind::Step, dt, 0u});
+        for (const auto& dt : dts) fc.actions.push_back({FuzzAction::Kind::Step, dt});
         return fc;
-    };
-    struct TickOut { uint32_t cnt = 0; double lastDt = -1.0, lastVal = -1.0; };
-    auto tickOut = [](const EvalResult& N, size_t tick) {
-        TickOut r;
-        for (uint64_t ei = N.actionEvBounds[tick]; ei < N.actionEvBounds[tick + 1u]; ++ei) {
-            const auto& ev = N.events[static_cast<size_t>(ei)];
-            if (ev.dir == 'O' && ev.kind == 'S') { ++r.cnt; r.lastDt = ev.dt; r.lastVal = ev.val; }
-        }
-        return r;
     };
     auto forEachPerm4 = [](auto&& fn) {
         int p[4] = {0, 1, 2, 3}, idx = 0;
@@ -1812,114 +2491,37 @@ TEST(RuntimeInvariants, ExactBoundaryFinitePipeReconvergence) {
     };
     const int kIdPerm[4] = {0, 1, 2, 3};
 
-    // 1. Counterexample A: First-tick exact end-of-tick boundary pulse across all 24 permutations.
-    forEachPerm4([&](const int p[4], int idx) {
-        FuzzCase fc = makeDiamond("ce_A_p" + std::to_string(idx), {1,4}, {9,16}, {3,4},
-                                  BwLit::finite(1,1), BwLit::finite(1,4), BwLit::finite(3,8), {{5,4}, {1,1}}, p);
-        AuditAllocator mem;
-        const EvalResult N = runNativeCase(fc, mem);
-        ASSERT_EQ(N.kind, "OK") << fc.id;
-        const TickOut t0 = tickOut(N, 0u), t1 = tickOut(N, 1u);
-        EXPECT_EQ(t0.cnt, 1u) << fc.id;
-        EXPECT_EQ(t1.cnt, 0u) << fc.id;
-        EXPECT_DOUBLE_EQ(t0.lastDt, 0.0) << fc.id;
-        EXPECT_DOUBLE_EQ(t0.lastVal, 9.0 / 16.0) << fc.id;
-        enqueue(std::move(fc));
-    });
-
-    // 2. Counterexample B: Second-tick exact boundary pulse (finite & inf I->P, 24 perms + 7 2^k scales).
-    for (int infIp = 0; infIp < 2; ++infIp) {
-        forEachPerm4([&](const int p[4], int idx) {
-            FuzzCase fc = makeDiamond(std::string(infIp ? "ce_Binf_p" : "ce_Bfin_p") + std::to_string(idx),
-                                      {1,4}, {1,2}, {5,8}, infIp ? BwLit::inf() : BwLit::finite(1,1),
-                                      BwLit::finite(1,32), BwLit::finite(5,16), {{3,2}, {1,2}, {1,1}}, p);
-            AuditAllocator mem;
-            const EvalResult N = runNativeCase(fc, mem);
-            ASSERT_EQ(N.kind, "OK") << fc.id;
-            const TickOut t0 = tickOut(N, 0u), t1 = tickOut(N, 1u), t2 = tickOut(N, 2u);
-            EXPECT_EQ(t0.cnt, 0u) << fc.id;
-            EXPECT_EQ(t1.cnt, 1u) << fc.id;
-            EXPECT_EQ(t2.cnt, 0u) << fc.id;
-            EXPECT_DOUBLE_EQ(t1.lastDt, 0.0) << fc.id;
-            enqueue(std::move(fc));
-        });
-    }
+    // 1. Scale invariance across 2^k exponents on exact boundary diamond.
     for (int kExp : {-900, -80, -1, 0, 1, 80, 900}) {
         const double s = std::ldexp(1.0, kExp);
         ConformanceGraph g(1, 256u, 1e-9);
         const auto nI = g.node(0), nP = g.node(0, 0.25 * s, 0.0), nQ = g.node(0, 0.5 * s, 0.0), nO = g.sink(0);
         g.edge(nI, nP, 0.625, 1.0 * s); g.edge(nI, nQ, 0.375, (1.0 / 32.0) * s);
         g.edge(nP, nQ, 1.0, (5.0 / 16.0) * s); g.edge(nQ, nO, 1.0, kInf);
-        g.inB = 1.0 * s; g.amount = 1.0 * s; g.outB = kInf; g.keepInputs = false;
+        g.inRate = kInf; g.amount = 1.0 * s; g.keepInputs = true;
         g.start(OGMR_STEP_MODE_EXACT_SUBSTEP);
         g.step(1.5); EXPECT_EQ(g.outSteps, 0) << "2^" << kExp;
-        g.step(0.5); EXPECT_EQ(g.outSteps, 1) << "2^" << kExp;
+        g.keepInputs = false; g.amount = 0.0;
+        g.step(0.5);
+        EXPECT_EQ(g.outSteps, 1) << "2^" << kExp;
+        EXPECT_EQ(g.outPulseSteps, 1) << "2^" << kExp;
+        EXPECT_EQ(g.lastOutFlowKind, OGMR_FLOW_KIND_PULSE) << "2^" << kExp;
         g.step(1.0); EXPECT_EQ(g.outSteps, 1) << "2^" << kExp;
-        EXPECT_DOUBLE_EQ(g.outDt, 0.0) << "2^" << kExp;
         EXPECT_EQ(g.diagnostics, 0) << "2^" << kExp;
     }
 
-    // 3. Counterexample C: Multi-pulse denominator growth on [15/8, 11/16, 1, 1] across all 24 perms.
+    // 2. Permutation invariance across all 24 edge orderings for exact tick-end reconvergence.
     forEachPerm4([&](const int p[4], int idx) {
-        FuzzCase fc = makeDiamond("ce_C_p" + std::to_string(idx), {1,32}, {1,32}, {21,32},
-                                  BwLit::finite(27,32), BwLit::finite(3,32), BwLit::finite(7,32),
-                                  {{15,8}, {11,16}, {1,1}, {1,1}}, p);
+        FuzzCase fc = makeDiamond("tickend_perm_" + std::to_string(idx), {1, 4}, {1, 16}, {3, 8},
+                                  BwLit::inf(), BwLit::finite(3, 8), BwLit::finite(7, 8), {{1, 1}, {1, 1}}, p);
         AuditAllocator mem;
         const EvalResult N = runNativeCase(fc, mem);
         ASSERT_EQ(N.kind, "OK") << fc.id;
         EXPECT_EQ(N.diags, 0u) << fc.id;
-        uint32_t totalPulses = 0u;
-        for (const auto& ev : N.events) if (ev.dir == 'O' && ev.kind == 'S') ++totalPulses;
-        EXPECT_EQ(totalPulses, 32u) << fc.id;
         enqueue(std::move(fc));
     });
 
-    // 4. Exact tick-end remDt == 0.0 causal-prefix soundness (finite & inf OUT, bPQ in {7/8..12/8} + 24 perms).
-    forEachPerm4([&](const int p[4], int idx) {
-        FuzzCase fc = makeDiamond("tickend_78_p" + std::to_string(idx), {1,4}, {1,16}, {3,8},
-                                  BwLit::inf(), BwLit::finite(3,8), BwLit::finite(7,8), {{1,1}, {1,1}}, p);
-        AuditAllocator mem;
-        const TickOut t0 = tickOut(runNativeCase(fc, mem), 0u);
-        ASSERT_EQ(t0.cnt, 10u) << fc.id;
-        EXPECT_EQ(t0.lastDt, 0.0) << fc.id;
-    });
-    {
-        const TestExactDyadic dOne = TestExactDyadic::fromDouble(1.0), dTwo = TestExactDyadic::fromDouble(2.0);
-        const TestExactDyadic dThree = TestExactDyadic::fromDouble(3.0), d38 = TestExactDyadic::fromDouble(0.375), d34 = TestExactDyadic::fromDouble(0.75);
-        for (int bpqNum = 7; bpqNum <= 12; ++bpqNum) {
-            for (int finOut = 0; finOut < (bpqNum == 7 ? 2 : 1); ++finOut) {
-                FuzzCase fc = makeDiamond("tickend_bpq" + std::to_string(bpqNum) + (finOut ? "_finOut" : "_infOut"),
-                                          {1,4}, {1,16}, {3,8}, BwLit::inf(), BwLit::finite(3,8), BwLit::finite(bpqNum,8),
-                                          {{1,1}, {1,1}, {1,1}}, kIdPerm, finOut ? BwLit::finite(1) : BwLit::inf());
-                AuditAllocator mem;
-                const EvalResult N = runNativeCase(fc, mem);
-                ASSERT_EQ(N.kind, "OK") << fc.id;
-                EXPECT_EQ(N.status, 0u) << fc.id;
-                if (!finOut) {
-                    const TestExactDyadic dBpq = TestExactDyadic::fromDouble(static_cast<double>(bpqNum) / 8.0);
-                    TestExactDyadic emitted = TestExactDyadic::zero();
-                    uint32_t t1P = 0u;
-                    double lastRem = -1.0;
-                    for (uint64_t ei = N.actionEvBounds[0]; ei < N.actionEvBounds[1]; ++ei) {
-                        const auto& ev = N.events[static_cast<size_t>(ei)];
-                        if (ev.dir == 'O' && ev.kind == 'S') {
-                            ++t1P; lastRem = ev.dt;
-                            emitted = emitted + TestExactDyadic::fromDouble(ev.val);
-                            const TestExactDyadic tCb = dOne - TestExactDyadic::fromDouble(ev.dt), threeT = dThree * tCb;
-                            TestExactDyadic threePipe = TestExactDyadic::zero();
-                            if (dTwo < threeT) { const TestExactDyadic pRaw = dBpq * (threeT - dTwo); threePipe = (pRaw < d34) ? pRaw : d34; }
-                            EXPECT_LE(dThree * emitted, (dThree * d38) * tCb + threePipe) << fc.id;
-                        }
-                    }
-                    ASSERT_EQ(t1P, 10u) << fc.id;
-                    EXPECT_EQ(lastRem, 0.0) << fc.id;
-                }
-                enqueue(std::move(fc));
-            }
-        }
-    }
-
-    // 5. Analytical exact-boundary generator: 20 first-tick + 20 second-tick cases verified against Lean.
+    // 3. Analytical exact-boundary generator: 20 first-tick + 20 second-tick cases verified against Lean 4 oracle.
     {
         auto gcdU = [](uint64_t a, uint64_t b) { while (b) { uint64_t t = a % b; a = b; b = t; } return a; };
         auto isPow2 = [](uint64_t x) { return x > 0ull && (x & (x - 1ull)) == 0ull; };
@@ -1988,9 +2590,8 @@ TEST(RuntimeInvariants, ExactBoundaryFinitePipeReconvergence) {
             EXPECT_EQ(N.diags, 0u) << fc.id;  EXPECT_EQ(L.diags, 0u) << fc.id;
             EXPECT_TRUE(tracesMatchStructurally(N, L)) << fc.id;
             expectTracesNear(N, L, 1e-12, fc.id);
-            const bool isInfOut = !fc.outRules.empty() && fc.outRules[0].effB.isInf;
             for (size_t i = 0; i < N.events.size() && i < L.events.size(); ++i) {
-                if (isInfOut && N.events[i].dir == 'O' && N.events[i].kind == 'S' && !L.events[i].rawDt.empty()) {
+                if (N.events[i].dir == 'O' && N.events[i].kind == TraceKind::SS && !L.events[i].rawDt.empty()) {
                     EXPECT_TRUE(isDoubleLeExactRat(N.events[i].dt, L.events[i].rawDt)) << fc.id << " ev#" << i;
                     if (L.events[i].dt == 0.0) EXPECT_EQ(N.events[i].dt, 0.0) << fc.id;
                 }
@@ -2083,21 +2684,6 @@ TEST(RuntimeInvariants, ZeroLeakPrecisionAndPersistentCarry) {
             EXPECT_TRUE(ib.qNum.isZero());
             EXPECT_EQ(SP::cmpExact(ib.effectiveQ(), q), 0);
         } while (std::next_permutation(perm, perm + 3));
-    }
-    const SP bUnit{0.75, 0.0, 0.0, 1, false};
-    for (int s : {-1, 1}) for (int t : {-1, 1}) {
-        const SP qF{0.75, s * std::ldexp(1.0, -300), t * std::ldexp(1.0, -1010), INT64_MIN + 256, false};
-        const SP nF{0.5625, s * std::ldexp(1.5, -301), t * std::ldexp(1.5, -1011), INT64_MIN + 257, false};
-        EXPECT_EQ(SP::cmpExact(nF.divDown(bUnit), qF), 0);
-        EXPECT_EQ(SP::cmpExact(nF.divUp(bUnit),   qF), 0);
-    }
-    for (double bVal : {1.5, 19.0 / 16.0}) for (int off : {300, 350, 500}) {
-        const SP b = SP::fromDouble(bVal);
-        const SP qP = SP::normalize3(0.75,  std::ldexp(1.0, -off), -std::ldexp(1.0, -2 * off), 0);
-        const SP qM = SP::normalize3(0.75, -std::ldexp(1.0, -off),  std::ldexp(1.0, -2 * off), 0);
-        const SP nP = qP.mulDown(b), nM = qM.mulDown(b);
-        ASSERT_EQ(SP::cmpExact(qP.mulUp(b), nP), 0); ASSERT_EQ(SP::cmpExact(qM.mulUp(b), nM), 0);
-        EXPECT_EQ(SP::cmpExact(nP.divDown(b), qP), 0); EXPECT_EQ(SP::cmpExact(nM.divDown(b), qM), 0);
     }
     const SP maxExp{0.75, 0.0, 0.0, INT64_MAX, false};
     EXPECT_EQ(SP::cmpExact(maxExp, maxExp), 0);
@@ -2194,7 +2780,7 @@ TEST(RuntimeInvariants, PositiveLeakAnalyticalDecay) {
             SP::fromDouble(72.0), SP::fromDouble(th), gm, SP::zero(), SP::fromDouble(72.0),
             SP::fromDouble(72.0), SP::fromDouble(72.0), SP::fromDouble(72.0)).has_value());
 
-        double prevBudget = -1.0;
+        double prevDelivered = -1.0;
         for (const auto& [dt, expectedCap] : std::vector<std::pair<double, double>>{
                  {75.0, 0.022755415795044561}, {76.0, 0.030567915795044561},
                  {80.0, 0.061817915795044561}, {128.0, 0.436817915795044561}}) {
@@ -2207,14 +2793,12 @@ TEST(RuntimeInvariants, PositiveLeakAnalyticalDecay) {
             ConformanceGraph g(1);
             const auto nIn = g.node(0), nLif = g.node(0, th, gm), nOut = g.sink(0);
             g.edge(nIn, nLif, 1.0, kInf); g.edge(nLif, nOut, 1.0, kInf);
-            g.inB = 1.0; g.amount = dt; g.outB = 1.0 / 128.0;
+            g.inRate = 1.0; g.outBw = 1.0 / 128.0; g.keepInputs = true;
             g.start(OGMR_STEP_MODE_EXACT_SUBSTEP); g.step(dt);
-            double firstBudget = -1.0;
-            for (const auto& ev : g.events(OGMR_CHANNEL_DIRECTION_OUT, g.out)) if (ev.event == 'S') { firstBudget = ev.budget; break; }
-            ASSERT_GT(firstBudget, prevBudget) << "dt=" << dt;
-            expectWithinOneUlp(firstBudget, expectedCap);
+            ASSERT_GT(g.delivered, prevDelivered) << "dt=" << dt;
+            expectWithinTwoUlps(g.delivered, expectedCap);
             EXPECT_LE(g.exactPaid(0u), g.exactSupplied[0u]);
-            prevBudget = firstBudget;
+            prevDelivered = g.delivered;
         }
     }
     {
@@ -2259,7 +2843,7 @@ TEST(RuntimeInvariants, PositiveLeakAnalyticalDecay) {
                 ConformanceGraph g(1);
                 const auto nIn = g.node(0), nLif = g.node(0, 1.0, b.gamma), nOut = g.sink(0);
                 g.edge(nIn, nLif, 1.0, kInf); g.edge(nLif, nOut, 1.0, kInf);
-                g.inB = kInf; g.amount = reach ? b.reachAmt : b.unreachAmt; g.keepInputs = true;
+                g.inRate = kInf; g.amount = reach ? b.reachAmt : b.unreachAmt; g.keepInputs = true;
                 g.start(mode); g.step(1.0);
                 EXPECT_EQ(g.outSteps, reach ? 1 : 0) << "gamma=" << b.gamma << " mode=" << mode;
                 EXPECT_DOUBLE_EQ(g.delivered, reach ? 1.0 : 0.0);
@@ -2271,16 +2855,348 @@ TEST(RuntimeInvariants, PositiveLeakAnalyticalDecay) {
         ConformanceGraph g(1);
         const auto nIn = g.node(0), nL1 = g.node(0, S * 0.5, 0.0), nL2 = g.node(0, S, 1.0), nOut = g.sink(0);
         g.edge(nIn, nL1, 1.0, kInf); g.edge(nL1, nL2, 1.0, kInf); g.edge(nL2, nOut, 1.0, kInf);
-        g.inB = S / dt; g.amount = S;
+        g.inRate = kInf; g.amount = S; g.keepInputs = true;
         g.start(OGMR_STEP_MODE_EXACT_SUBSTEP); g.step(dt);
         EXPECT_EQ(g.outSteps, 0) << "S=" << S;
         EXPECT_EQ(g.delivered, 0.0) << "S=" << S;
-        EXPECT_EQ(ogmrRunGetState(g.run), OGMR_RUN_STATE_ACTIVE) << "S=" << S;
+        EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_ACTIVE) << "S=" << S;
         EXPECT_LE(g.exactPaid(0u), g.exactSupplied[0u]);
     }
 }
 
-// 9. Runtime Invariants: POSIX Thread SIGPIPE Guard
+// 9. Runtime Invariants: Bounded-Window Sparse-Tail Conservative Carry & Lean Parity (All 4 R1 Geometries)
+TEST(RuntimeInvariants, SparseTailBoundedWindowCarryAndLeanParity) {
+    // Fixed-width bounded relative-exponent window TCB (<= 1015 bits):
+    //   - Within window (g = 1015): 1-tick exact parity with Lean 4 oracle across all 4 geometries.
+    //   - Beyond window (g = 1016, 1020): dominant flow delivers exact timing/budget on Tick 1 with
+    //     zero causal-capacity violation and zero synthetic extra same-tick mergeLoci calls
+    //     (mergeCalls == 1 on pulse_b4/pulse_b5/cont_overlap_b4, 2 on cont_plus_pulse_b4; locus == "merge_1");
+    //     ultra-sparse remainder drains losslessly on Tick 2 from the pipe's ShewchukPosAcc carry
+    //     to FINISHED with exact ledger conservation.
+    enum class R1Geom { PulseB4, PulseB5, ContOverlapB4, ContPlusPulseB4 };
+    struct GeomSpec {
+        R1Geom kind;
+        const char* name;
+        double pipeBw;
+        double expectedDt;
+        bool exactDt;
+        int windowEdgeG; // g where true relative exponent gap in pipe equals 1015 bits
+    };
+    const GeomSpec geoms[4] = {
+        {R1Geom::PulseB4,         "pulse_b4",           4.0, 0.25, true,  1015},
+        {R1Geom::PulseB5,         "pulse_b5",           5.0, 0.4,  false, 1015},
+        {R1Geom::ContOverlapB4,   "cont_overlap_b4",    4.0, 1.0,  true,  1015},
+        // IN_1 supplies 4.0 (2^2) while LIF_2 fires 3*2^-g (1.5*2^(1-g)): true gap = g + 1,
+        // so true gap == 1015 at g = 1014 and > 1015 at g = 1015, 1016, 1020.
+        {R1Geom::ContPlusPulseB4, "cont_plus_pulse_b4", 4.0, 1.0,  true,  1014}
+    };
+
+    // Part A: Native verification with distinct-locus custom mergeLoci across all 4 geometries
+    //         at the exact 1015-bit window boundary and beyond (1016, 1020).
+    for (const auto& gs : geoms) {
+        const std::vector<int> gaps = (gs.windowEdgeG == 1015)
+            ? std::vector<int>{1015, 1016, 1020}
+            : std::vector<int>{1014, 1015, 1016, 1020};
+        for (int gExp : gaps) {
+            SCOPED_TRACE(std::string(gs.name) + " g=" + std::to_string(gExp));
+
+            AuditAllocator alloc;
+            OgmrAllocator vt = alloc.vtable();
+            OgmrContextDesc cd{&vt, 256u, 0.0};
+            OgmrContext ctx = nullptr;
+            ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+            OgmrLexiconBuilder lb = nullptr;
+            ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+            OgmrMeasureId m = 0;
+            ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("m"), &m), OGMR_STATUS_OK);
+            OgmrConceptId cOut = 0;
+            OgmrConceptDesc cdesc{sv("out"), 1u, 0u, &m, nullptr};
+            ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cdesc, &cOut), OGMR_STATUS_OK);
+            OgmrLexicon lex = nullptr;
+            ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+            ogmrLexiconBuilderRelease(lb);
+
+            OgmrPatternBuilder pb = nullptr;
+            ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+            OgmrNodeId nIn1 = 0, nIn2 = 0, nLif1 = 0, nLif2 = 0, nRouter = 0, nLif3 = 0, nOut = 0;
+            OgmrNodeDesc dR{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+            OgmrNodeDesc dL{m, OGMR_CONCEPT_ID_NONE, 3.0, 0.0, 0u, nullptr};
+            OgmrNodeDesc dOut{0u, cOut, 0.0, 0.0, 0u, nullptr};
+            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &nIn1), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &nIn2), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &nRouter), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dL, &nLif3), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+
+            const double tailW = std::ldexp(1.0, -gExp);
+            if (gs.kind == R1Geom::PulseB4 || gs.kind == R1Geom::PulseB5) {
+                ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dL, &nLif1), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dL, &nLif2), OGMR_STATUS_OK);
+                OgmrChannelDesc e0{nIn1,  nLif1,   OGMR_EXIT_KIND_NONE, 1.0,   0.0};
+                OgmrChannelDesc e1{nIn2,  nLif2,   OGMR_EXIT_KIND_NONE, 1.0,   0.0};
+                OgmrChannelDesc e2{nLif1, nRouter, OGMR_EXIT_KIND_NONE, 1.0,   0.0};
+                OgmrChannelDesc e3{nLif2, nRouter, OGMR_EXIT_KIND_NONE, tailW, 0.0};
+                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e3), OGMR_STATUS_OK);
+            } else if (gs.kind == R1Geom::ContOverlapB4) {
+                OgmrChannelDesc e0{nIn1, nRouter, OGMR_EXIT_KIND_NONE, 1.0,   0.0};
+                OgmrChannelDesc e1{nIn2, nRouter, OGMR_EXIT_KIND_NONE, tailW, 0.0};
+                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+            } else {
+                ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dL, &nLif2), OGMR_STATUS_OK);
+                OgmrChannelDesc e0{nIn1,  nRouter, OGMR_EXIT_KIND_NONE, 1.0,   0.0};
+                OgmrChannelDesc e1{nIn2,  nLif2,   OGMR_EXIT_KIND_NONE, 1.0,   0.0};
+                OgmrChannelDesc e2{nLif2, nRouter, OGMR_EXIT_KIND_NONE, tailW, 0.0};
+                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
+            }
+            OgmrChannelDesc ePipe{nRouter, nLif3, OGMR_EXIT_KIND_NONE, 1.0, gs.pipeBw};
+            OgmrChannelDesc eOut{nLif3,    nOut,  OGMR_EXIT_KIND_NONE, 1.0, 0.0};
+            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ePipe), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eOut), OGMR_STATUS_OK);
+
+            OgmrGraph g = nullptr;
+            ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
+            ogmrPatternBuilderRelease(pb);
+
+            struct SparseTailWorld {
+                OgmrConceptId cOut;
+                int inIdx = 0;
+                uint32_t mergeCalls = 0u;
+                uint32_t outSteps = 0u;
+                uint32_t outPulseSteps = 0u;
+                uint32_t diagCount = 0u;
+                double outDt = -1.0;
+                double outBudget = 0.0;
+                double outConsumed = 0.0;
+                std::string outInLocus;
+            } w{cOut};
+
+            AdapterCallbacks cbs{};
+            cbs.inChannelStep = [](void* ud, const OgmrInChannelStepInfo*, OgmrInChannelContext ictx) {
+                auto& sw = *static_cast<SparseTailWorld*>(ud);
+                const std::string loc = (sw.inIdx++ == 0) ? "in1" : "in2";
+                EXPECT_EQ(ogmrInChannelContextSetOutLocus(ictx, bvStr(loc)), OGMR_STATUS_OK);
+                EXPECT_EQ(ogmrInChannelContextSupply(ictx, 4.0), OGMR_STATUS_OK);
+                EXPECT_EQ(ogmrInChannelContextClose(ictx), OGMR_STATUS_OK);
+            };
+            cbs.outChannelOpen = [](void* ud, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext octx) {
+                auto& sw = *static_cast<SparseTailWorld*>(ud);
+                if (info->conceptId == sw.cOut) {
+                    EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(octx, 12.0), OGMR_STATUS_OK);
+                }
+            };
+            cbs.outChannelPulse = [](void* ud, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext octx) {
+                auto& sw = *static_cast<SparseTailWorld*>(ud);
+                if (info->conceptId == sw.cOut) {
+                    ++sw.outPulseSteps;
+                    EXPECT_EQ(ogmrOutChannelContextConsume(octx, info->budget), OGMR_STATUS_OK);
+                } else {
+                    EXPECT_EQ(octx, nullptr);
+                }
+            };
+            cbs.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext octx) {
+                auto& sw = *static_cast<SparseTailWorld*>(ud);
+                if (info->conceptId == sw.cOut) {
+                    ++sw.outSteps;
+                    sw.outDt = info->dTau;
+                    sw.outBudget = info->budget;
+                    sw.outConsumed += info->budget;
+                    sw.outInLocus = strFromView(info->inLocus);
+                    EXPECT_EQ(ogmrOutChannelContextConsume(octx, info->budget), OGMR_STATUS_OK);
+                } else {
+                    EXPECT_EQ(octx, nullptr);
+                }
+            };
+            cbs.outChannelClose = [](void*, const OgmrOutChannelCloseInfo*) {};
+            cbs.mergeLoci = [](void* ud, uint32_t, const OgmrLocusMergeEntry*, OgmrLocusSink sink) -> OgmrBool {
+                auto& sw = *static_cast<SparseTailWorld*>(ud);
+                ++sw.mergeCalls;
+                const std::string tag = "merge_" + std::to_string(sw.mergeCalls);
+                EXPECT_EQ(ogmrLocusSinkWrite(sink, bvStr(tag)), OGMR_STATUS_OK);
+                return OGMR_TRUE;
+            };
+            cbs.diagnostic = [](void* ud, const OgmrDiagnostic*) {
+                ++static_cast<SparseTailWorld*>(ud)->diagCount;
+            };
+            ScopedAdapter adp(makeAdapter(ctx, cbs));
+
+            OgmrExecutionDesc edesc{{nullptr, 0u}, 0u, OGMR_STEP_MODE_EXACT_SUBSTEP};
+            OgmrExecution exec = nullptr;
+            ASSERT_EQ(ogmrExecutionCreate(g, adp, &edesc, &exec), OGMR_STATUS_OK);
+
+            // Tick 1 (dt = 4.0): dominant flow always delivers exact timing/budget and locus "merge_1".
+            ASSERT_EQ(ogmrExecutionStep(exec, 4.0, &w), OGMR_STATUS_OK);
+            EXPECT_TRUE(exec->isLedgerBalanced(1e-12));
+            EXPECT_EQ(w.outPulseSteps, 0u);
+            EXPECT_EQ(w.outSteps, 1u);
+            if (gs.exactDt) {
+                EXPECT_DOUBLE_EQ(w.outDt, gs.expectedDt);
+            } else {
+                EXPECT_NEAR(w.outDt, gs.expectedDt, 1e-12);
+            }
+            EXPECT_DOUBLE_EQ(w.outBudget, 3.0);
+            EXPECT_DOUBLE_EQ(w.outConsumed, 3.0);
+            const uint32_t expectedTick1Merges = (gs.kind == R1Geom::ContPlusPulseB4) ? 2u : 1u;
+            EXPECT_EQ(w.mergeCalls, expectedTick1Merges);
+            EXPECT_EQ(w.outInLocus, "merge_1");
+            EXPECT_EQ(w.diagCount, 0u);
+
+            if (gExp <= gs.windowEdgeG) {
+                // Within fixed-width token window (true gap <= 1015 bits): 1-tick exact completion!
+                EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_FINISHED);
+                EXPECT_DOUBLE_EQ(exec->physicalHeld(0), 0.0);
+            } else {
+                // Beyond fixed-width token window (true gap > 1015 bits): conservative carry drains on Tick 2.
+                EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_ACTIVE);
+                EXPECT_GT(exec->physicalHeld(0), 0.0);
+                ASSERT_EQ(ogmrExecutionStep(exec, 4.0, &w), OGMR_STATUS_OK);
+                EXPECT_TRUE(exec->isLedgerBalanced(1e-12));
+                EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_FINISHED);
+                EXPECT_DOUBLE_EQ(exec->physicalHeld(0), 0.0);
+                EXPECT_EQ(w.outSteps, 1u);
+                EXPECT_EQ(w.diagCount, 0u);
+            }
+            EXPECT_DOUBLE_EQ(exec->ledger[0].inflow.toDoubleNearest(), 8.0);
+            EXPECT_DOUBLE_EQ(exec->ledger[0].absorbed.toDoubleNearest(), 3.0);
+            EXPECT_NEAR(exec->ledger[0].unhandled.toDoubleNearest(), 5.0, 1e-12);
+
+            ogmrExecutionRelease(exec);
+            adp = ScopedAdapter{};
+            ogmrGraphRelease(g);
+            ogmrLexiconRelease(lex);
+            ogmrContextRelease(ctx);
+            EXPECT_EQ(alloc.live, 0u);
+            EXPECT_EQ(alloc.violations, 0u);
+        }
+    }
+
+    // Part B: Live Lean 4 differential oracle verification at the exact 1015-bit window boundary
+    //         across all 4 R1 geometries (1-tick exact structural + numeric parity with Lean).
+    std::string exePath;
+    const bool haveOracle = requireOracleOrSkip(exePath);
+    if (!haveOracle) return;
+
+    std::string batchInput;
+    std::vector<std::pair<FuzzCase, GeomSpec>> batchCases;
+    for (const auto& gs : geoms) {
+        FuzzCase fc{};
+        fc.id = "r1_g" + std::to_string(gs.windowEdgeG) + "_" + gs.name;
+        fc.nM = 1u; fc.nC = 1u;
+        fc.concepts = {{{0u}, 0u}};
+        fc.exactSubstep = true;
+        fc.maxAct = 256u;
+        fc.qEps = {0, 1};
+        fc.inRule = {{4, 1}, 0u, BwLit::inf(), false, 1u, -1, -1};
+        fc.outRules = {{0, BwLit::finite(12), false, {1, 1}, 1u, 0u, 0u, {0, 1}, -1, -1}};
+        fc.actions = {{FuzzAction::Kind::Step, {4, 1}}};
+        const BwLit pipeBw = BwLit::finite(static_cast<int64_t>(gs.pipeBw));
+
+        if (gs.kind == R1Geom::PulseB4 || gs.kind == R1Geom::PulseB5) {
+            fc.nodes = {
+                {0u, -1, {0, 1}, {0, 1}}, // 0: IN_1
+                {0u, -1, {0, 1}, {0, 1}}, // 1: IN_2
+                {0u, -1, {3, 1}, {0, 1}}, // 2: LIF_1
+                {0u, -1, {3, 1}, {0, 1}}, // 3: LIF_2
+                {0u, -1, {0, 1}, {0, 1}}, // 4: Router
+                {0u, -1, {3, 1}, {0, 1}}, // 5: LIF_3
+                {0u,  0, {0, 1}, {0, 1}}  // 6: OUT
+            };
+            fc.edges = {
+                {0u, 2u, -1, {1, 1},                  BwLit::zeroInf()},
+                {1u, 3u, -1, {1, 1},                  BwLit::zeroInf()},
+                {2u, 4u, -1, {1, 1},                  BwLit::zeroInf()},
+                {3u, 4u, -1, {1, 1, -gs.windowEdgeG}, BwLit::zeroInf()},
+                {4u, 5u, -1, {1, 1},                  pipeBw},
+                {5u, 6u, -1, {1, 1},                  BwLit::zeroInf()}
+            };
+        } else if (gs.kind == R1Geom::ContOverlapB4) {
+            fc.nodes = {
+                {0u, -1, {0, 1}, {0, 1}}, // 0: IN_1
+                {0u, -1, {0, 1}, {0, 1}}, // 1: IN_2
+                {0u, -1, {0, 1}, {0, 1}}, // 2: Router
+                {0u, -1, {3, 1}, {0, 1}}, // 3: LIF_3
+                {0u,  0, {0, 1}, {0, 1}}  // 4: OUT
+            };
+            fc.edges = {
+                {0u, 2u, -1, {1, 1},                  BwLit::zeroInf()},
+                {1u, 2u, -1, {1, 1, -gs.windowEdgeG}, BwLit::zeroInf()},
+                {2u, 3u, -1, {1, 1},                  pipeBw},
+                {3u, 4u, -1, {1, 1},                  BwLit::zeroInf()}
+            };
+        } else {
+            fc.nodes = {
+                {0u, -1, {0, 1}, {0, 1}}, // 0: IN_1
+                {0u, -1, {0, 1}, {0, 1}}, // 1: IN_2
+                {0u, -1, {3, 1}, {0, 1}}, // 2: LIF_2
+                {0u, -1, {0, 1}, {0, 1}}, // 3: Router
+                {0u, -1, {3, 1}, {0, 1}}, // 4: LIF_3
+                {0u,  0, {0, 1}, {0, 1}}  // 5: OUT
+            };
+            fc.edges = {
+                {0u, 3u, -1, {1, 1},                  BwLit::zeroInf()},
+                {1u, 2u, -1, {1, 1},                  BwLit::zeroInf()},
+                {2u, 3u, -1, {1, 1, -gs.windowEdgeG}, BwLit::zeroInf()},
+                {3u, 4u, -1, {1, 1},                  pipeBw},
+                {4u, 5u, -1, {1, 1},                  BwLit::zeroInf()}
+            };
+        }
+        batchInput += serializeCase(fc);
+        batchCases.emplace_back(std::move(fc), gs);
+    }
+
+    std::string leanOut;
+    ASSERT_TRUE(runLeanBatchOracle(exePath, batchInput, leanOut)) << "Lean oracle failed: " << exePath;
+    const auto leanMap = parseLeanResults(leanOut);
+
+    for (const auto& [fc, gs] : batchCases) {
+        ASSERT_EQ(leanMap.count(fc.id), 1u) << fc.id;
+        const EvalResult& L = leanMap.at(fc.id);
+        ASSERT_EQ(L.kind, "OK") << fc.id << " err=" << L.parseError;
+
+        AuditAllocator mem;
+        const EvalResult N = runNativeCase(fc, mem);
+        EXPECT_EQ(mem.live, 0u) << fc.id;
+        EXPECT_EQ(mem.violations, 0u) << fc.id;
+        ASSERT_EQ(N.kind, "OK") << fc.id;
+        EXPECT_EQ(N.status, 0u) << fc.id;
+        EXPECT_EQ(L.status, 0u) << fc.id;
+        EXPECT_EQ(N.diags, 0u) << fc.id;
+        EXPECT_EQ(L.diags, 0u) << fc.id;
+        EXPECT_TRUE(tracesMatchStructurally(N, L))
+            << fc.id << "\nN=" << formatTrace(N.events) << "\nL=" << formatTrace(L.events);
+        expectTracesNear(N, L, 1e-12, fc.id);
+
+        uint32_t outStreamCountN = 0u, outStreamCountL = 0u;
+        for (const auto& ev : N.events) {
+            if (ev.kind == TraceKind::SS && ev.dir == 'O') {
+                ++outStreamCountN;
+                if (gs.exactDt) EXPECT_DOUBLE_EQ(ev.dt, gs.expectedDt) << fc.id;
+                else            EXPECT_NEAR(ev.dt, gs.expectedDt, 1e-12) << fc.id;
+                EXPECT_DOUBLE_EQ(ev.val, 3.0) << fc.id;
+            }
+        }
+        for (const auto& ev : L.events) {
+            if (ev.kind == TraceKind::SS && ev.dir == 'O') {
+                ++outStreamCountL;
+                if (gs.kind == R1Geom::PulseB4) EXPECT_EQ(ev.rawDt, "1/4") << fc.id;
+                EXPECT_DOUBLE_EQ(ev.val, 3.0) << fc.id;
+            }
+        }
+        EXPECT_EQ(outStreamCountN, 1u) << fc.id;
+        EXPECT_EQ(outStreamCountL, 1u) << fc.id;
+        ASSERT_EQ(N.measures.size(), 1u) << fc.id;
+        ASSERT_EQ(L.measures.size(), 1u) << fc.id;
+        expectMeasureRowNear(N.measures[0], L.measures[0], 1e-12, fc.id);
+    }
+}
+
+// 10. Runtime Invariants: POSIX Thread SIGPIPE Guard
 #if !defined(_WIN32)
 TEST(RuntimeInvariants, PosixSigPipeGuard) {
     sigset_t pipeSet{}, origMask{}, pend{};

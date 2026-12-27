@@ -1,9 +1,9 @@
-# OGMR Fail-Closed Release Verification Gates
-# Gates: 1) Lean 4 suite, 2) CMake workflows, 3) C11/C++23 header matrix, 4) DLL export parity, 5) Hygiene.
+# OGMR Fail-Closed Release Verification Gates (v1.0.0)
+# Gates: 1) Lean 4 suite, 2) CMake workflows, 3) C11/C++23 header matrix, 4) DLL export parity (84), 5) Node-API TS binding & v1 examples, 6) JSON schemas & hygiene.
 [CmdletBinding()]
 param(
     [string]$VsInstallPath = "D:\Program Files\Microsoft Visual Studio\18\Community",
-    [string]$LeanBinPath   = "$HOME\.elan\toolchains\leanprover--lean4---v4.36.0\bin",
+    [string]$LeanBinPath   = "$HOME\.elan\bin",
     [switch]$Full
 )
 
@@ -22,7 +22,7 @@ if ((Test-Path -LiteralPath $LeanBinPath) -and ($env:PATH -notlike "*$LeanBinPat
     $env:PATH = "$env:PATH;$LeanBinPath"
 }
 
-Write-Host "=== [Gate 1/5] Lean 4 Formal Suite ==="
+Write-Host "=== [Gate 1/6] Lean 4 Formal Suite ==="
 Push-Location (Join-Path $RepoRoot "formal")
 try {
     Invoke-Checked "lake build"            { & lake build }
@@ -33,7 +33,7 @@ try {
     }
 } finally { Pop-Location }
 
-Write-Host "`n=== [Gate 2/5] Native CMake Release Workflows ==="
+Write-Host "`n=== [Gate 2/6] Native CMake Release Workflows ==="
 if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
     $launchVs = Join-Path $VsInstallPath "Common7\Tools\Launch-VsDevShell.ps1"
     if (-not (Test-Path -LiteralPath $launchVs)) {
@@ -55,7 +55,7 @@ try {
     }
 } finally { Pop-Location }
 
-Write-Host "`n=== [Gate 3/5] C11 / C++23 Header Matrix ==="
+Write-Host "`n=== [Gate 3/6] C11 / C++23 Header Matrix ==="
 $includeDir = Join-Path $RepoRoot "native\include"
 $tmpHdr = Join-Path ([System.IO.Path]::GetTempPath()) ("ogmr_hdr_" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $tmpHdr | Out-Null
@@ -82,7 +82,7 @@ try {
     Write-Host "HEADER_MATRIX_PASS=6/6"
 } finally { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpHdr }
 
-Write-Host "`n=== [Gate 4/5] DLL Export Parity ==="
+Write-Host "`n=== [Gate 4/6] DLL Export Parity ==="
 $dllPath    = Join-Path $RepoRoot "native\build\shared\ogmr.dll"
 $headerPath = Join-Path $RepoRoot "native\include\ogmr\ogmr.h"
 if (-not (Test-Path -LiteralPath $dllPath)) { throw "Missing shared library: $dllPath" }
@@ -112,18 +112,32 @@ $hdrSet = [System.Collections.Generic.HashSet[string]]::new([System.StringCompar
 foreach ($m in [regex]::Matches([System.IO.File]::ReadAllText($headerPath), 'OGMR_API\s+[^\r\n;]*?\bOGMR_CALL\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(')) {
     if (-not $hdrSet.Add($m.Groups[1].Value)) { throw "Duplicate OGMR_API declaration: $($m.Groups[1].Value)" }
 }
-if ($hdrSet.Count -ne 36) { throw "Expected 36 OGMR_API declarations in ogmr.h, found $($hdrSet.Count)" }
+if ($hdrSet.Count -ne 84) { throw "Expected 84 OGMR_API declarations in ogmr.h, found $($hdrSet.Count)" }
 $missing    = @($hdrSet | Where-Object { -not $dllSet.Contains($_) })
 $unexpected = @($dllSet | Where-Object { -not $hdrSet.Contains($_) })
 if ($missing.Count -gt 0 -or $unexpected.Count -gt 0) { throw "DLL export mismatch: missing=[$($missing -join ', ')] unexpected=[$($unexpected -join ', ')]" }
-Write-Host "DLL_EXPORTS_EXACT_MATCH=$($dllSet.Count)/36"
+Write-Host "DLL_EXPORTS_EXACT_MATCH=$($dllSet.Count)/84"
 
-Write-Host "`n=== [Gate 5/5] Repository Hygiene ==="
+Write-Host "`n=== [Gate 5/6] Node-API TypeScript Binding & v1.0 Examples ==="
+$nodeBindingDir = Join-Path $RepoRoot "bindings\node"
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    throw "Gate 5 FAILED (fail-closed): 'node' not found in PATH"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $nodeBindingDir "CMakeLists.txt"))) {
+    throw "Gate 5 FAILED (fail-closed): missing $nodeBindingDir\CMakeLists.txt"
+}
+Invoke-Checked "Configure bindings/node" { & cmake -S $nodeBindingDir -B (Join-Path $nodeBindingDir "build") -G Ninja -DCMAKE_BUILD_TYPE=Release }
+Invoke-Checked "Build bindings/node"     { & cmake --build (Join-Path $nodeBindingDir "build") --clean-first }
+Invoke-Checked "Node-API binding tests"  { & node --expose-gc --test (Join-Path $nodeBindingDir "test\binding.test.ts") }
+Invoke-Checked "v1.0 TS examples"        { & node (Join-Path $RepoRoot "examples\v1\run_all.ts") }
+Write-Host "NODE_BINDING_AND_EXAMPLES_PASS=OK"
+
+Write-Host "`n=== [Gate 6/6] JSON Schemas & Repository Hygiene ==="
 $nonAscii = @([System.IO.File]::ReadAllBytes($headerPath) | Where-Object { $_ -gt 0x7F }).Count
 if ($nonAscii -ne 0) { throw "ogmr.h contains $nonAscii non-ASCII bytes" }
 
 $incDirs    = @((Join-Path $RepoRoot "native\src"), (Join-Path $RepoRoot "native\include"))
-$hotEntries = @("api.cpp", "runtime.cpp", "runtime.hpp", "core_types.hpp", "graph.hpp", "lexicon.hpp", "alloc.hpp")
+$hotEntries = @("api.cpp", "runtime.cpp", "runtime.hpp", "core_types.hpp", "graph.hpp", "lexicon.hpp", "json.hpp", "alloc.hpp")
 $visited    = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $queue      = [System.Collections.Generic.Queue[string]]::new()
 foreach ($entry in $hotEntries) {
@@ -144,21 +158,50 @@ while ($queue.Count -gt 0) {
     }
 }
 if (@($visited | Where-Object { $_ -match '(?i)(^|[\\/])compile_exact\.hpp$' }).Count -ne 0) { throw "Hot-path transitively includes compile_exact.hpp" }
+if (@($visited | Where-Object { $_ -match '(?i)(^|[\\/])yyjson\.h$' }).Count -ne 0) { throw "Hot-path transitively includes yyjson.h" }
+
+$ajvPkg = Join-Path $RepoRoot "node_modules\ajv"
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    throw "Gate 6 FAILED (fail-closed): 'node' not found in PATH for Ajv2020 schema validation"
+}
+if (-not (Test-Path -LiteralPath $ajvPkg)) {
+    throw "Gate 6 FAILED (fail-closed): missing local Ajv package at $ajvPkg (run npm ci/install)"
+}
+$ajvScript = @'
+import fs from 'node:fs';
+import Ajv2020 from 'ajv/dist/2020.js';
+const ajv = new Ajv2020({ strict: true, allErrors: true });
+for (const s of ['lexicon', 'pattern', 'graph', 'vectors']) {
+  ajv.addSchema(JSON.parse(fs.readFileSync(`spec/schemas/${s}.schema.json`, 'utf8')));
+}
+const validate = ajv.getSchema('urn:ogmr:schema:vectors:1.0.0');
+if (!validate) throw new Error('missing vectors schema');
+let count = 0;
+for (const f of ['lexicon', 'graph', 'runtime']) {
+  const data = JSON.parse(fs.readFileSync(`spec/vectors/${f}.json`, 'utf8'));
+  if (!validate(data)) throw new Error(`${f}.json failed Ajv2020: ${JSON.stringify(validate.errors)}`);
+  count += (data.valid?.length ?? 0) + (data.invalid?.length ?? 0) + (data.cases?.length ?? 0);
+}
+if (count !== 69) throw new Error(`Expected 69 conformance vectors, found ${count}`);
+console.log(`AJV2020_STRICT_PASS=4_schemas_${count}_vectors`);
+'@
+Invoke-Checked "Ajv2020 strict schema & vector check" { & node --input-type=module -e $ajvScript }
 
 $allowedZh = (Resolve-Path (Join-Path $RepoRoot "formal\OGMR\Spec\I18nZh.lean")).Path
 $specDir   = (Resolve-Path (Join-Path $RepoRoot "spec")).Path
-$cjkExts   = @(".lean", ".c", ".cpp", ".h", ".hpp", ".md", ".py", ".ps1", ".txt", ".json", ".toml")
-$cjkRoots  = @("formal\OGMR", "formal\OGMR.lean", "formal\SpecGen.lean", "formal\Main.lean", "formal\lakefile.toml", "native\CMakeLists.txt", "native\CMakePresets.json", "native\src", "native\include", "native\tests", "spec", "scripts") |
+$cjkExts   = @(".lean", ".c", ".cpp", ".h", ".hpp", ".md", ".py", ".ps1", ".txt", ".json", ".toml", ".ts")
+$cjkRoots  = @("formal\OGMR", "formal\OGMR.lean", "formal\SpecGen.lean", "formal\Main.lean", "formal\lakefile.toml", "native\CMakeLists.txt", "native\CMakePresets.json", "native\src", "native\include", "native\tests", "spec", "scripts", "bindings\node", "examples\v1") |
     ForEach-Object { Join-Path $RepoRoot $_ } | Where-Object { Test-Path $_ }
 $cjkHits = @(Get-ChildItem -Recurse -File -Path $cjkRoots | Where-Object {
     $cjkExts -contains $_.Extension.ToLowerInvariant() -and $_.FullName -ne $allowedZh -and
     -not ($_.DirectoryName -eq $specDir -and $_.Name -like "*.zh-CN.md") -and
+    -not ($_.FullName -match '[\\/]build[\\/]') -and
     ([System.IO.File]::ReadAllText($_.FullName) -match '[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]')
 })
 if ($cjkHits.Count -ne 0) { throw "Unexpected CJK in: $(($cjkHits | ForEach-Object { $_.FullName }) -join ', ')" }
 
 Invoke-Checked "git diff --check"          { & git diff --check }
 Invoke-Checked "git diff --cached --check" { & git diff --cached --check }
-Write-Host "HYGIENE_PASS=ogmr.h(7-bit ASCII), hot-path($($visited.Count) files, 0 compile_exact.hpp), CJK(0), git-diff(clean)"
+Write-Host "HYGIENE_PASS=ogmr.h(7-bit ASCII), hot-path($($visited.Count) files, 0 compile_exact.hpp, 0 yyjson.h), CJK(0), git-diff(clean)"
 
 Write-Host "`nALL OGMR VERIFICATION GATES PASSED"

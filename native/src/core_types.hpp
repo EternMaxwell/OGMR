@@ -3,6 +3,7 @@
 #include "alloc.hpp"
 #include "ogmr/ogmr.h"
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -116,6 +118,30 @@ inline bool resolveNonEmptyStringView(OgmrStringView v, std::string_view& out) n
     return true;
 }
 
+inline bool resolveOptionalStringView(OgmrStringView v, std::string_view& out) noexcept {
+    if (v.length == OGMR_STRLEN) {
+        if (!v.data) return false;
+        const size_t n = std::strlen(v.data);
+        if (n == 0u) {
+            out = {};
+            return true;
+        }
+        const std::string_view sv{v.data, n};
+        if (!isValidUtf8(sv)) return false;
+        out = sv;
+        return true;
+    }
+    if (v.length == 0u) {
+        out = {};
+        return true;
+    }
+    if (!v.data) return false;
+    const std::string_view sv{v.data, v.length};
+    if (!isValidUtf8(sv)) return false;
+    out = sv;
+    return true;
+}
+
 inline bool isValidRange(OgmrRange r) noexcept {
     if (std::isnan(r.min) || std::isnan(r.max)) return false;
     if (std::isinf(r.min) && r.min > 0.0) return false; // min == +inf
@@ -147,6 +173,16 @@ inline bool isValidInternalBandwidth(double b) noexcept {
     if (std::isnan(b)) return false;
     if (std::isinf(b)) return b > 0.0; // +INFINITY only
     return b > 0.0;
+}
+
+inline bool isValidAuthoringBandwidth(double b) noexcept {
+    if (std::isnan(b)) return false;
+    if (std::isinf(b)) return b > 0.0; // +INFINITY only
+    return b >= 0.0;                   // 0.0 lowers to +INFINITY
+}
+
+inline double normalizeAuthoringBandwidth(double b) noexcept {
+    return (b == 0.0) ? std::numeric_limits<double>::infinity() : b;
 }
 
 // UB-free raw 32-bit load for C ABI enums (avoids C++ -fsanitize=enum on out-of-range C values).
@@ -192,7 +228,7 @@ inline double clampFinite(double x, double lo, double hi) noexcept {
 
 // Normalized 159-bit (triple-double) significand + int64_t exponent for overflow-/underflow-free
 // conversion arbitrage checks, canonical APSP comparison, topological bandwidth solving, and
-// exact multi-hop reconvergent hot-path allocation (V36-R1 + V36-R2).
+// exact multi-hop reconvergent hot-path allocation.
 // Invariant for finite positive values: hi in [0.5, 1.0), value == (hi + lo + lo2) * 2^exp2.
 struct ScaledPos {
     double hi = 0.0;
@@ -208,7 +244,7 @@ struct ScaledPos {
     bool isZero() const noexcept { return !isInf && !(hi > 0.0); }
     bool isFinitePos() const noexcept { return !isInf && (hi > 0.0); }
 
-    // 128-bit two's-complement exact exponent helper (C6): eliminates ALL signed int64_t
+    // 128-bit two's-complement exact exponent helper: eliminates signed int64_t
     // exponent overflow/underflow UB across [INT64_MIN, INT64_MAX] in every arithmetic primitive.
     struct WideExp {
         int64_t hi = 0;
@@ -347,7 +383,7 @@ struct ScaledPos {
     // Materialize a compressed Shewchuk expansion into a strictly directed 159-bit (3-limb) ScaledPos:
     // roundUp == false -> guaranteed <= exact sum; roundUp == true -> guaranteed >= exact sum;
     // bit-exact whenever the exact sum fits in <= 3 non-overlapping doubles with zero extra tail
-    // (including sparse two-limb values down to -1015 bits relative to hi, V36-R2).
+    // (including sparse two-limb values down to -1015 bits relative to hi).
     static ScaledPos fromCompressedExpWide(const double* e, size_t len, WideExp baseExp,
                                            int extraTailSign, bool roundUp) noexcept {
         if (len == 0u) {
@@ -400,7 +436,7 @@ struct ScaledPos {
 
     struct ScaledTD;
 
-    // V31-R1 + V35-R1 + V36-R1: Zero-heap 48-limb exact Shewchuk non-overlapping accumulator (1,400-bit active window)
+    // Zero-heap 48-limb exact Shewchuk non-overlapping accumulator (1,400-bit active window)
     // with explicit scale-aware conservative upper bounds (`droppedPosUp`, `droppedNegUp`) for every discarded
     // signed term in the absolute exponent frame. For any nonnegative target V = W + E_+ - E_-:
     //   max(0, down(W) - droppedNegUp) <= V <= up(max(W, 0)) + droppedPosUp
@@ -550,7 +586,7 @@ struct ScaledPos {
             if (v.lo2 != 0.0) pushRaw(v.lo2, v.exp2);
         }
 
-        // Exact signed subtraction (V33-R3 + V35-R1): subtracts v bit-for-bit within the active 1,400-bit window
+        // Exact signed subtraction: subtracts v bit-for-bit within the active 1,400-bit window
         // and accumulates an absolute-frame conservative upper bound in `droppedNegUp` for any out-of-window term.
         void sub(const ScaledPos& v) noexcept {
             if (v.isInf) { clear(); return; }
@@ -566,7 +602,7 @@ struct ScaledPos {
             if (len == 0u && droppedPosUp.isZero() && droppedNegUp.isZero()) initialized = false;
         }
 
-        // Exact 48-limb accumulator subtraction (V42-B1): subtracts `o` bit-for-bit within the
+        // Exact 48-limb accumulator subtraction: subtracts `o` bit-for-bit within the
         // 1,400-bit active window while conservatively inverting `o`'s dropped-term bounds.
         void subAcc(const ShewchukPosAcc& o) noexcept {
             if (o.isInf) { clear(); return; }
@@ -644,7 +680,7 @@ struct ScaledPos {
             size_t nLen = 0u;
             int windowTailSign = 0;
             // Retain up to 4 non-overlapping limbs down to -1015 bits relative to top (normal IEEE-754 doubles),
-            // preserving sparse two-/three-limb representations (V36-R1 + V36-R2).
+            // preserving sparse two-/three-limb representations.
             if (len >= 4u) {
                 const double t4 = buf[len - 4u];
                 int s4 = 0;
@@ -709,7 +745,7 @@ struct ScaledPos {
             return cmpExact(wDown, toSP(droppedNegUp)) >= 0;
         }
 
-        // V39-R3: Extract 159-bit ScaledTD magnitude of the active window directly in 128-bit WideExp
+        // Extract 159-bit ScaledTD magnitude of the active window directly in 128-bit WideExp
         // WITHOUT narrowing to int64_t ScaledPos, so scale-cancelling residual divisions stay exact even
         // when intermediate residuals fall below INT64_MIN (e.g. common exponent E = INT64_MIN + 256).
         ScaledTD finishWindowTD(bool negate) const noexcept {
@@ -765,7 +801,7 @@ struct ScaledPos {
         ScaledPos finishDown() noexcept { return finishDirected(false); }
         ScaledPos finishUp() noexcept { return finishDirected(true); }
 
-        // V35-R3 + V37-R2 + V38-R3 + V39-R3: Unified certified directed division of an unrounded multi-limb
+        // Unified certified directed division of an unrounded multi-limb
         // Shewchuk accumulator by `den` (shared by both `ScaledPos::divDirected` and `ShewchukPosAcc::finishDivDown`).
         // Keeps all intermediate residuals and quotient corrections in 128-bit `WideExp` (`ScaledTD`) until
         // after scale-cancelling division by `den`, recovering exact representable 159-bit (3-limb) quotients
@@ -1031,7 +1067,7 @@ struct ScaledPos {
         }
     };
 
-    // V35-R4: Exact sign of (a1 * b1 - a2 * b2) in {-1, 0, +1} via zero-heap Shewchuk expansion.
+    // Exact sign of (a1 * b1 - a2 * b2) in {-1, 0, +1} via zero-heap Shewchuk expansion.
     static int exactProdDiffSign(const ScaledPos& a1, const ScaledPos& b1,
                                  const ScaledPos& a2, const ScaledPos& b2) noexcept {
         const bool z1 = a1.isZero() || b1.isZero();
@@ -1060,10 +1096,42 @@ struct ScaledPos {
         return 0;
     }
 
-    // V31-R1 + V32-R1 + V35-R1: Zero-heap, strictly permutation-invariant exact ordered summation into ShewchukPosAcc.
+    // Zero-heap, strictly permutation-invariant exact ordered summation into ShewchukPosAcc.
+    // Uses a 64-element stack buffer fast path; for count > 64 uses caller-provided pre-reserved
+    // scratch (`scratchCap >= count`) for guaranteed O(n log n) ascending sort with zero heap allocations.
     template <typename GetVal>
-    static ShewchukPosAcc sumExactOrderedAcc(size_t count, GetVal&& getVal) noexcept {
+    static ShewchukPosAcc sumExactOrderedAcc(size_t count, GetVal&& getVal,
+                                             ScaledPos* scratch = nullptr,
+                                             size_t scratchCap = 0u) noexcept {
         ShewchukPosAcc acc{};
+        if (count == 0u) return acc;
+        constexpr size_t kStackCap = 64u;
+        ScaledPos stackBuf[kStackCap];
+        ScaledPos* buf = (count <= kStackCap) ? stackBuf
+                       : ((scratch != nullptr && scratchCap >= count) ? scratch : nullptr);
+
+        if (buf != nullptr) {
+            size_t nPos = 0u;
+            int64_t maxExp = INT64_MIN;
+            for (size_t i = 0u; i < count; ++i) {
+                const ScaledPos v = getVal(i);
+                if (v.isInf) { acc.isInf = true; return acc; }
+                if (v.isZero()) continue;
+                if (nPos == 0u || v.exp2 > maxExp) maxExp = v.exp2;
+                buf[nPos++] = v;
+            }
+            if (nPos == 0u) return acc;
+            std::sort(buf, buf + nPos, [](const ScaledPos& a, const ScaledPos& b) noexcept {
+                return cmpExact(a, b) < 0;
+            });
+            acc.initAtMaxExp(maxExp);
+            for (size_t i = 0u; i < nPos; ++i) {
+                acc.add(buf[i]);
+            }
+            return acc;
+        }
+
+        // Batched ascending fallback (only if an internal caller exceeds kStackCap without scratch).
         bool anyPos = false;
         int64_t maxExp = INT64_MIN;
         for (size_t i = 0u; i < count; ++i) {
@@ -1076,60 +1144,107 @@ struct ScaledPos {
         if (!anyPos) return acc;
 
         acc.initAtMaxExp(maxExp);
-
-        bool hasCur = false;
-        ScaledPos curMin = zero();
-        for (size_t i = 0u; i < count; ++i) {
-            const ScaledPos v = getVal(i);
-            if (v.isZero()) continue;
-            if (!hasCur || cmpExact(v, curMin) < 0) {
-                curMin = v;
-                hasCur = true;
-            }
-        }
-        while (hasCur) {
-            bool hasNext = false;
-            ScaledPos nextMin = zero();
+        bool hasFloor = false;
+        ScaledPos floorVal = zero();
+        for (;;) {
+            size_t batchLen = 0u;
             for (size_t i = 0u; i < count; ++i) {
                 const ScaledPos v = getVal(i);
                 if (v.isZero()) continue;
-                const int c = cmpExact(v, curMin);
-                if (c == 0) {
-                    acc.add(v);
-                } else if (c > 0 && (!hasNext || cmpExact(v, nextMin) < 0)) {
-                    nextMin = v;
-                    hasNext = true;
+                if (hasFloor && cmpExact(v, floorVal) <= 0) continue;
+                if (batchLen == kStackCap && cmpExact(v, stackBuf[kStackCap - 1u]) >= 0) continue;
+                size_t pos = batchLen;
+                while (pos > 0u && cmpExact(v, stackBuf[pos - 1u]) < 0) --pos;
+                if (pos < batchLen && cmpExact(v, stackBuf[pos]) == 0) continue;
+                const size_t shiftEnd = (batchLen < kStackCap) ? batchLen : (kStackCap - 1u);
+                for (size_t k = shiftEnd; k > pos; --k) stackBuf[k] = stackBuf[k - 1u];
+                stackBuf[pos] = v;
+                if (batchLen < kStackCap) ++batchLen;
+            }
+            if (batchLen == 0u) break;
+            size_t counts[kStackCap]{};
+            for (size_t i = 0u; i < count; ++i) {
+                const ScaledPos v = getVal(i);
+                if (v.isZero()) continue;
+                if (hasFloor && cmpExact(v, floorVal) <= 0) continue;
+                if (cmpExact(v, stackBuf[batchLen - 1u]) > 0) continue;
+                auto* it = std::lower_bound(stackBuf, stackBuf + batchLen, v,
+                    [](const ScaledPos& a, const ScaledPos& b) noexcept { return cmpExact(a, b) < 0; });
+                if (it != stackBuf + batchLen && cmpExact(*it, v) == 0) {
+                    ++counts[static_cast<size_t>(it - stackBuf)];
                 }
             }
-            curMin = nextMin;
-            hasCur = hasNext;
+            for (size_t b = 0u; b < batchLen; ++b) {
+                for (size_t r = 0u; r < counts[b]; ++r) acc.add(stackBuf[b]);
+            }
+            floorVal = stackBuf[batchLen - 1u];
+            hasFloor = true;
         }
         return acc;
     }
 
     template <typename GetVal>
-    static ScaledPos sumExactOrderedDirected(size_t count, GetVal&& getVal, bool roundUp) noexcept {
-        return sumExactOrderedAcc(count, getVal).finishDirected(roundUp);
+    static ScaledPos sumExactOrderedDirected(size_t count, GetVal&& getVal, bool roundUp,
+                                             ScaledPos* scratch = nullptr,
+                                             size_t scratchCap = 0u) noexcept {
+        return sumExactOrderedAcc(count, getVal, scratch, scratchCap).finishDirected(roundUp);
     }
 
     template <typename GetVal>
-    static ScaledPos sumExactOrdered(size_t count, GetVal&& getVal) noexcept {
-        return sumExactOrderedDirected(count, getVal, false);
+    static ScaledPos sumExactOrdered(size_t count, GetVal&& getVal,
+                                     ScaledPos* scratch = nullptr,
+                                     size_t scratchCap = 0u) noexcept {
+        return sumExactOrderedDirected(count, getVal, false, scratch, scratchCap);
     }
 
     template <typename GetVal>
-    static ScaledPos sumExactOrderedUp(size_t count, GetVal&& getVal) noexcept {
-        return sumExactOrderedDirected(count, getVal, true);
+    static ScaledPos sumExactOrderedUp(size_t count, GetVal&& getVal,
+                                       ScaledPos* scratch = nullptr,
+                                       size_t scratchCap = 0u) noexcept {
+        return sumExactOrderedDirected(count, getVal, true, scratch, scratchCap);
     }
 
-    // V34-R1 + V35-R1: Zero-heap, strictly permutation-invariant unrounded complement `pool - sum_i val_i`
+    // Zero-heap, strictly permutation-invariant unrounded complement `pool - sum_i val_i`
     // in a 48-limb ShewchukPosAcc with scale-aware conservative dropped bounds (`droppedNegUp`), followed by
     // ONE single final downward materialization to 159-bit 3-limb ScaledPos.
     // Guarantees unconditionally across arbitrary cancellation depths: result <= pool - sum_i val_i.
+    // Uses a 64-element stack buffer fast path; for count > 64 uses caller-provided scratch for O(n log n).
     template <typename GetVal>
-    static ScaledPos subSumExactOrderedDown(const ScaledPos& pool, size_t count, GetVal&& getVal) noexcept {
+    static ScaledPos subSumExactOrderedDown(const ScaledPos& pool, size_t count, GetVal&& getVal,
+                                            ScaledPos* scratch = nullptr,
+                                            size_t scratchCap = 0u) noexcept {
         if (pool.isZero()) return zero();
         if (pool.isInf) return inf();
+        if (count == 0u) return pool;
+        constexpr size_t kStackCap = 64u;
+        ScaledPos stackBuf[kStackCap];
+        ScaledPos* buf = (count <= kStackCap) ? stackBuf
+                       : ((scratch != nullptr && scratchCap >= count) ? scratch : nullptr);
+
+        if (buf != nullptr) {
+            size_t nPos = 0u;
+            int64_t maxExp = pool.exp2;
+            for (size_t i = 0u; i < count; ++i) {
+                const ScaledPos v = getVal(i);
+                if (v.isInf) return zero();
+                if (v.isZero()) continue;
+                if (v.exp2 > maxExp) maxExp = v.exp2;
+                buf[nPos++] = v;
+            }
+            if (nPos == 0u) return pool;
+            std::sort(buf, buf + nPos, [](const ScaledPos& a, const ScaledPos& b) noexcept {
+                return cmpExact(a, b) < 0;
+            });
+            ShewchukPosAcc acc{};
+            acc.initAtMaxExp(maxExp);
+            acc.add(pool);
+            for (size_t i = 0u; i < nPos; ++i) {
+                acc.sub(buf[i]);
+            }
+            return acc.finishDown();
+        }
+
+        // Batched ascending fallback (only if an internal caller exceeds kStackCap without scratch).
         int64_t maxExp = pool.exp2;
         for (size_t i = 0u; i < count; ++i) {
             const ScaledPos v = getVal(i);
@@ -1139,33 +1254,41 @@ struct ScaledPos {
         ShewchukPosAcc acc{};
         acc.initAtMaxExp(maxExp);
         acc.add(pool);
-
-        bool hasCur = false;
-        ScaledPos curMin = zero();
-        for (size_t i = 0u; i < count; ++i) {
-            const ScaledPos v = getVal(i);
-            if (v.isZero()) continue;
-            if (!hasCur || cmpExact(v, curMin) < 0) {
-                curMin = v;
-                hasCur = true;
-            }
-        }
-        while (hasCur) {
-            bool hasNext = false;
-            ScaledPos nextMin = zero();
+        bool hasFloor = false;
+        ScaledPos floorVal = zero();
+        for (;;) {
+            size_t batchLen = 0u;
             for (size_t i = 0u; i < count; ++i) {
                 const ScaledPos v = getVal(i);
                 if (v.isZero()) continue;
-                const int c = cmpExact(v, curMin);
-                if (c == 0) {
-                    acc.sub(v);
-                } else if (c > 0 && (!hasNext || cmpExact(v, nextMin) < 0)) {
-                    nextMin = v;
-                    hasNext = true;
+                if (hasFloor && cmpExact(v, floorVal) <= 0) continue;
+                if (batchLen == kStackCap && cmpExact(v, stackBuf[kStackCap - 1u]) >= 0) continue;
+                size_t pos = batchLen;
+                while (pos > 0u && cmpExact(v, stackBuf[pos - 1u]) < 0) --pos;
+                if (pos < batchLen && cmpExact(v, stackBuf[pos]) == 0) continue;
+                const size_t shiftEnd = (batchLen < kStackCap) ? batchLen : (kStackCap - 1u);
+                for (size_t k = shiftEnd; k > pos; --k) stackBuf[k] = stackBuf[k - 1u];
+                stackBuf[pos] = v;
+                if (batchLen < kStackCap) ++batchLen;
+            }
+            if (batchLen == 0u) break;
+            size_t counts[kStackCap]{};
+            for (size_t i = 0u; i < count; ++i) {
+                const ScaledPos v = getVal(i);
+                if (v.isZero()) continue;
+                if (hasFloor && cmpExact(v, floorVal) <= 0) continue;
+                if (cmpExact(v, stackBuf[batchLen - 1u]) > 0) continue;
+                auto* it = std::lower_bound(stackBuf, stackBuf + batchLen, v,
+                    [](const ScaledPos& a, const ScaledPos& b) noexcept { return cmpExact(a, b) < 0; });
+                if (it != stackBuf + batchLen && cmpExact(*it, v) == 0) {
+                    ++counts[static_cast<size_t>(it - stackBuf)];
                 }
             }
-            curMin = nextMin;
-            hasCur = hasNext;
+            for (size_t b = 0u; b < batchLen; ++b) {
+                for (size_t r = 0u; r < counts[b]; ++r) acc.sub(stackBuf[b]);
+            }
+            floorVal = stackBuf[batchLen - 1u];
+            hasFloor = true;
         }
         return acc.finishDown();
     }
@@ -1177,7 +1300,7 @@ struct ScaledPos {
     ScaledPos mulDirected(const ScaledPos& b, bool roundUp) const noexcept {
         if (isZero() || b.isZero()) return zero();
         if (isInf || b.isInf) return inf();
-        // A11: Exact multiplicative identity across arbitrary sparse multi-limb inputs.
+        // Exact multiplicative identity across arbitrary sparse multi-limb inputs.
         if (isOneExact()) return b;
         if (b.isOneExact()) return *this;
         ShewchukPosAcc acc{};
@@ -1205,15 +1328,15 @@ struct ScaledPos {
         return mulDirected(b, false);
     }
 
-    // Strictly downward 159-bit product (N1a/A11/V36-R1): NEVER exceeds exact (*this * b); exact for identity (* 1)
+    // Strictly downward 159-bit product: NEVER exceeds exact (*this * b); exact for identity (* 1)
     // and for <= 3-double products within the 1,400-bit active Shewchuk window (sparse gaps down to -1015).
     ScaledPos mulDown(const ScaledPos& b) const noexcept { return mulDirected(b, false); }
 
-    // Strictly upward 159-bit product (N1/N2/A11/V36-R1): NEVER less than exact (*this * b); exact for identity (* 1)
+    // Strictly upward 159-bit product: NEVER less than exact (*this * b); exact for identity (* 1)
     // and for <= 3-double products within the 1,400-bit active Shewchuk window (sparse gaps down to -1015).
     ScaledPos mulUp(const ScaledPos& b) const noexcept { return mulDirected(b, true); }
 
-    // Exact multi-cluster dyadic sign & reduction engine (B5 + B6 + C6 + V36-R1):
+    // Exact multi-cluster dyadic sign & reduction engine:
     // Represents any sum of <= 12 exact binary64 terms m_i * 2^{e_i} (|m_i| in [0.5, 1.0)) across
     // the FULL [INT64_MIN, INT64_MAX] exponent domain with ZERO signed overflow, ZERO discarded magnitude,
     // and ZERO subnormal underflow.
@@ -1332,7 +1455,7 @@ struct ScaledPos {
         return zero();
     }
 
-    // Exact 3-operand comparison: sign of exact(a - (r + b)) in {-1, 0, +1} across ALL exponent gaps (A1 + B6).
+    // Exact 3-operand comparison: sign of exact(a - (r + b)) in {-1, 0, +1} across ALL exponent gaps.
     // Returns +1 iff r + b < a, 0 iff r + b == a, -1 iff r + b > a. Zero heap, zero rounding slack.
     static int cmpExactSumVs(const ScaledPos& r, const ScaledPos& b, const ScaledPos& a) noexcept {
         if (a.isInf) return (r.isInf || b.isInf) ? 0 : 1;
@@ -1413,10 +1536,10 @@ struct ScaledPos {
     // Strictly downward 159-bit addition: NEVER exceeds exact (*this + b).
     ScaledPos operator+(const ScaledPos& b) const noexcept { return addDirected(b, false); }
 
-    // Strictly upward 159-bit addition (N5): NEVER less than exact (*this + b).
+    // Strictly upward 159-bit addition: NEVER less than exact (*this + b).
     ScaledPos addUp(const ScaledPos& b) const noexcept { return addDirected(b, true); }
 
-    // Strictly downward subtraction (A1 + B5 + B6 + N1b + C1): for ALL *this > b across ALL exponent gaps,
+    // Strictly downward subtraction: for ALL *this > b across ALL exponent gaps,
     // ALWAYS returns a strictly positive r > 0 with CERTIFIED exactSumLe(r, b, *this); std::nullopt iff *this <= b.
     std::optional<ScaledPos> sub(const ScaledPos& b) const noexcept {
         if (isInf) return b.isInf ? std::nullopt : std::optional<ScaledPos>(inf());
@@ -1454,7 +1577,7 @@ struct ScaledPos {
         return std::nullopt;
     }
 
-    // Strictly upward subtraction (A8 + B5 + B6): for ALL *this > b across ALL exponent gaps,
+    // Strictly upward subtraction: for ALL *this > b across ALL exponent gaps,
     // ALWAYS returns a strictly positive r > 0 with CERTIFIED exactSumGe(r, b, *this); std::nullopt iff *this <= b.
     std::optional<ScaledPos> subUp(const ScaledPos& b) const noexcept {
         if (isInf) return b.isInf ? std::nullopt : std::optional<ScaledPos>(inf());
@@ -1531,7 +1654,7 @@ struct ScaledPos {
         return cmpExact(a, b) >= 0 ? a : b;
     }
 
-    // Internal 106-bit stack-only double-double helpers (A2 + A3: zero heap, < 2^-100 accuracy).
+    // Internal 106-bit stack-only double-double helpers (zero heap, < 2^-100 accuracy).
     struct DD {
         double h = 0.0;
         double l = 0.0;
@@ -1626,7 +1749,7 @@ struct ScaledPos {
         return f;
     }
 
-    // Overflow-/underflow-free 106-bit exp(-xS) for ALL ScaledPos xS >= 0 (A2 + A3 + B7, < 2^-100 error for x <= 2^36).
+    // Overflow-/underflow-free 106-bit exp(-xS) for ALL ScaledPos xS >= 0 (< 2^-100 error for x <= 2^36).
     // Strictly positive for ALL finite xS >= 0 (never rounds to 0 on large finite x).
     static ScaledPos expNegScaled(const ScaledPos& xS) noexcept {
         if (xS.isZero()) return one();
@@ -1662,7 +1785,7 @@ struct ScaledPos {
         return fromDouble(std::ldexp(1.0, (xS.exp2 <= 20) ? -92 : -84));
     }
 
-    // Certified downward/upward bounds on exp(-xS) (B7): expNegDown(x) <= exp(-x) <= expNegUp(x) <= 1.
+    // Certified downward/upward bounds on exp(-xS): expNegDown(x) <= exp(-x) <= expNegUp(x) <= 1.
     static ScaledPos expNegDown(const ScaledPos& xS) noexcept {
         if (xS.isZero()) return one();
         if (xS.isInf || xS.exp2 > 36) return zero();
@@ -1680,7 +1803,7 @@ struct ScaledPos {
         return minVal(e.addUp(margin), one());
     }
 
-    // 106-bit 1 - exp(-xS) for ALL ScaledPos xS > 0 (A2 + A3 + B7, < 2^-100 relative error, strictly < 1).
+    // 106-bit 1 - exp(-xS) for ALL ScaledPos xS > 0 (< 2^-100 relative error, strictly < 1).
     static ScaledPos expm1NegScaled(const ScaledPos& xS) noexcept {
         if (xS.isZero()) return zero();
         if (xS.isInf) return one();
@@ -1700,7 +1823,7 @@ struct ScaledPos {
         return one().sub(expNegScaled(xS)).value_or(zero());
     }
 
-    // Certified downward/upward bounds on 1 - exp(-xS) (A2 + B7 coupled asymptote-preserving enclosure):
+    // Certified downward/upward bounds on 1 - exp(-xS) (coupled asymptote-preserving enclosure):
     // expm1NegDown(x) <= 1 - exp(-x) < 1 and expm1NegUp(x) >= 1 - exp(-x) (clamped <= 1).
     static ScaledPos expm1NegDown(const ScaledPos& xS) noexcept {
         if (xS.isZero()) return zero();
@@ -1728,7 +1851,7 @@ struct ScaledPos {
         return minVal(m.addUp(margin), one());
     }
 
-    // Exact 106-bit -ln(v) for v in (0, 1) via 1-step Newton refinement against 106-bit ddExpSmall (A3).
+    // Exact 106-bit -ln(v) for v in (0, 1) via 1-step Newton refinement against 106-bit ddExpSmall.
     static ScaledPos negLn(const ScaledPos& v) noexcept {
         if (v.isZero() || v.isInf || cmpExact(v, one()) >= 0) return zero();
         const ScaledPos ln2S = normalize(kLn2Hi, kLn2Mid, 0);
@@ -1756,7 +1879,7 @@ struct ScaledPos {
         return normalize(tot.h, tot.l, 0);
     }
 
-    // Stack-only 159-bit signed triple-double with 128-bit WideExp (C4: zero heap, < 2^-154 accuracy).
+    // Stack-only 159-bit signed triple-double with 128-bit WideExp (zero heap, < 2^-154 accuracy).
     // Preserves > 50 exact significant bits even across 104-bit single-piece (theta=1-2^-52, gamma=1+2^-52)
     // and 66-bit two-piece (i=475) near-asymptote cancellations.
     struct ScaledTD {
@@ -1977,7 +2100,7 @@ struct ScaledPos {
         return ScaledTD::div(ScaledTD::fromScaledPos(*this), ScaledTD::fromScaledPos(b)).toScaledPos();
     }
 
-    // Shared symmetric certified directed 159-bit quotient (N2/N5/A11/V35-R3/V36-R2/V37-R2/V38-R3):
+    // Shared symmetric certified directed 159-bit quotient:
     // Delegates directly to `ShewchukPosAcc::finishDivDirected` so direct division and unrounded
     // multi-arrival accumulator folds share one identical refinement and certification engine.
     ScaledPos divDirected(const ScaledPos& b, bool roundUp) const noexcept {
@@ -1993,7 +2116,7 @@ struct ScaledPos {
     ScaledPos divDown(const ScaledPos& b) const noexcept { return divDirected(b, false); }
     ScaledPos divUp(const ScaledPos& b) const noexcept { return divDirected(b, true); }
 
-    // Exact 106-bit -ln(1 - u) for u in (0, 0.5] via 1-step Newton refinement against 106-bit expm1NegScaled (A3).
+    // Exact 106-bit -ln(1 - u) for u in (0, 0.5] via 1-step Newton refinement against 106-bit expm1NegScaled.
     static ScaledPos negLn1m(const ScaledPos& u) noexcept {
         if (u.isZero() || u.isInf) return zero();
         if (u.exp2 < -35) {
@@ -2089,7 +2212,7 @@ struct ScaledPos {
 };
 
 // Overflow-free, strictly conservative non-negative balance backed by 48-limb zero-heap
-// `ShewchukPosAcc` (1,400-bit active window, V41-R3) with cached downward-safe 159-bit `pos`.
+// `ShewchukPosAcc` (1,400-bit active window) with cached downward-safe 159-bit `pos`.
 // Every add/sub accumulates losslessly inside the 48-limb expansion before projecting `pos = acc.finishDown()`,
 // guaranteeing permutation-invariant multi-arrival carries and exact per-token debits without 3-limb drift.
 struct ScaledBal {
@@ -2100,6 +2223,19 @@ struct ScaledBal {
     bool isPos() const noexcept { return !pos.isZero(); }
 
     ScaledPos value() const noexcept { return pos; }
+
+    ScaledPos subPreviewDown(const ScaledPos& x) const noexcept {
+        if (x.isZero()) return pos;
+        ScaledPos::ShewchukPosAcc tmp = acc;
+        tmp.sub(x);
+        return tmp.finishDown();
+    }
+
+    bool exceedsValue(const ScaledPos& x) const noexcept {
+        if (x.isInf) return false;
+        if (x.isZero()) return !pos.isZero();
+        return !subPreviewDown(x).isZero();
+    }
 
     void clear() noexcept {
         acc.clear();
@@ -2115,6 +2251,17 @@ struct ScaledBal {
     void add(const ScaledPos& x) noexcept {
         if (x.isZero()) return;
         acc.add(x);
+        pos = acc.finishDown();
+    }
+
+    void addAcc(const ScaledPos::ShewchukPosAcc& o) noexcept {
+        if (o.isInf) { acc.isInf = true; pos = ScaledPos::inf(); return; }
+        if (acc.isInf) return;
+        for (size_t i = 0u; i < o.len; ++i) {
+            if (o.buf[i] != 0.0) acc.pushRawWide(o.buf[i], o.baseE);
+        }
+        if (!o.droppedPosUp.isZero()) acc.recordDroppedScaledPos(ScaledPos::ShewchukPosAcc::toSP(o.droppedPosUp), false);
+        if (!o.droppedNegUp.isZero()) acc.recordDroppedScaledPos(ScaledPos::ShewchukPosAcc::toSP(o.droppedNegUp), true);
         pos = acc.finishDown();
     }
 
@@ -2179,7 +2326,7 @@ enum class StreamKeyKind : uint8_t {
 
 struct StreamKey {
     StreamKeyKind kind = StreamKeyKind::InCh;
-    uint32_t id = 0;       // channelId / edgeId / nodeIdx / originChId
+    uint64_t id = 0;       // channelId / edgeId / nodeIdx / originChId
     uint32_t slotIdx = 0;  // matchSlot index
     uint32_t parentIdx = 0; // interned parent index in Run's streamKeyTable (0 = none)
 
@@ -2219,13 +2366,32 @@ struct MeasureDef {
     explicit MeasureDef(AllocState a) : name(a) {}
 };
 
+struct ParamDef {
+    CoreString name;
+    OgmrRange range{};
+
+    explicit ParamDef(AllocState a) : name(a) {}
+};
+
 struct ConceptDef {
     OgmrConceptId id = 0;
     CoreString name;
-    OgmrMeasureId boundMeasure = OGMR_MEASURE_ID_NONE;
-    CoreVec<OgmrRange> paramRanges;
+    CoreVec<OgmrMeasureId> allowedMeasures; // 0 = any, 1 = unique bound, >= 2 = whitelist
+    CoreVec<ParamDef> params;
 
-    explicit ConceptDef(AllocState a) : name(a), paramRanges(a) {}
+    explicit ConceptDef(AllocState a) : name(a), allowedMeasures(a), params(a) {}
+
+    bool acceptsMeasure(OgmrMeasureId m) const noexcept {
+        if (allowedMeasures.empty()) return true;
+        for (OgmrMeasureId a : allowedMeasures) {
+            if (a == m) return true;
+        }
+        return false;
+    }
+
+    OgmrMeasureId uniqueMeasure() const noexcept {
+        return (allowedMeasures.size() == 1u) ? allowedMeasures[0] : OGMR_MEASURE_ID_NONE;
+    }
 };
 
 struct RawConvEdge {
@@ -2312,16 +2478,6 @@ struct InEntryDef {
     double topoB = std::numeric_limits<double>::infinity();
 };
 
-/* ========================================================================= */
-/* Opaque Handle Role Kinds for Scoped Callbacks & Channel Arena             */
-/* ========================================================================= */
-
-enum class ChannelRole : uint8_t {
-    In         = 0,
-    OutConcept = 1,
-    OutNone    = 2
-};
-
 } // namespace ogmr::detail
 
 /* ========================================================================= */
@@ -2331,20 +2487,55 @@ enum class ChannelRole : uint8_t {
 struct OgmrContextImpl : public ogmr::detail::RefCounted<OgmrContextImpl> {
     uint32_t maxActivationsPerStep = ogmr::detail::kDefaultMaxActivationsPerStep;
     double quantumEpsilon = ogmr::detail::kDefaultQuantumEpsilon;
+    std::mutex idAllocMutex;
     std::atomic<uint64_t> nextMeasureId{1ull};
     std::atomic<uint64_t> nextConceptId{1ull};
 
     OgmrContextImpl(ogmr::detail::AllocState a, uint32_t maxAct, double qEps) noexcept
         : RefCounted(a), maxActivationsPerStep(maxAct), quantumEpsilon(qEps) {}
 
-    static bool tryAllocateSymbolId(std::atomic<uint64_t>& counter, uint32_t& outId) noexcept {
-        uint64_t cur = counter.load(std::memory_order_relaxed);
-        while (cur <= static_cast<uint64_t>(UINT32_MAX)) {
-            if (counter.compare_exchange_weak(cur, cur + 1ull, std::memory_order_relaxed)) {
-                outId = static_cast<uint32_t>(cur);
-                return true;
-            }
+    bool tryAllocateSymbolIdRange(uint64_t measureCount, uint64_t conceptCount,
+                                  uint32_t& outMeasureStart, uint32_t& outConceptStart) noexcept {
+        constexpr uint64_t kMaxSymbolId = static_cast<uint64_t>(UINT32_MAX);
+        std::lock_guard<std::mutex> lock(idAllocMutex);
+        const uint64_t curM = nextMeasureId.load(std::memory_order_relaxed);
+        const uint64_t curC = nextConceptId.load(std::memory_order_relaxed);
+        const uint64_t availM = (curM <= kMaxSymbolId) ? (kMaxSymbolId - curM + 1ull) : 0ull;
+        const uint64_t availC = (curC <= kMaxSymbolId) ? (kMaxSymbolId - curC + 1ull) : 0ull;
+        if (measureCount > availM || conceptCount > availC) {
+            return false;
         }
-        return false;
+        outMeasureStart = (measureCount > 0ull) ? static_cast<uint32_t>(curM) : OGMR_MEASURE_ID_NONE;
+        outConceptStart = (conceptCount > 0ull) ? static_cast<uint32_t>(curC) : OGMR_CONCEPT_ID_NONE;
+        nextMeasureId.store(curM + measureCount, std::memory_order_relaxed);
+        nextConceptId.store(curC + conceptCount, std::memory_order_relaxed);
+        return true;
+    }
+
+    bool tryAllocateMeasureId(uint32_t& outId) noexcept {
+        uint32_t unusedConcept = OGMR_CONCEPT_ID_NONE;
+        return tryAllocateSymbolIdRange(1ull, 0ull, outId, unusedConcept);
+    }
+
+    bool tryAllocateConceptId(uint32_t& outId) noexcept {
+        uint32_t unusedMeasure = OGMR_MEASURE_ID_NONE;
+        return tryAllocateSymbolIdRange(0ull, 1ull, unusedMeasure, outId);
     }
 };
+
+namespace ogmr::detail {
+
+const OgmrContextImpl* swapActiveCallbackContext(const OgmrContextImpl* next) noexcept;
+
+struct ActiveCallbackContextGuard {
+    const OgmrContextImpl* prevCtx;
+    explicit ActiveCallbackContextGuard(const OgmrContextImpl* ctx) noexcept
+        : prevCtx(swapActiveCallbackContext(ctx)) {}
+    ~ActiveCallbackContextGuard() noexcept {
+        (void)swapActiveCallbackContext(prevCtx);
+    }
+    ActiveCallbackContextGuard(const ActiveCallbackContextGuard&) = delete;
+    ActiveCallbackContextGuard& operator=(const ActiveCallbackContextGuard&) = delete;
+};
+
+} // namespace ogmr::detail

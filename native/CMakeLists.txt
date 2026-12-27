@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ogmr_native VERSION 0.9.0 LANGUAGES C CXX)
+project(ogmr_native VERSION 1.0.0 LANGUAGES C CXX)
 
 option(OGMR_BUILD_SHARED "Build ogmr as a shared library (DLL/so/dylib)" OFF)
 option(OGMR_BUILD_TESTS  "Build ogmr native GTest conformance suites (C11 ABI, Gate 4 TCB, Runtime)" ON)
@@ -19,6 +19,8 @@ set(OGMR_CORE_SOURCES
     src/lexicon.cpp
     src/graph.cpp
     src/runtime.cpp
+    src/json.cpp
+    third_party/yyjson/yyjson.c
 )
 
 # Internal core static library (never exported publicly; linked into ogmr)
@@ -28,8 +30,11 @@ target_include_directories(ogmr_core
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
-target_compile_definitions(ogmr_core PRIVATE OGMR_STATIC)
+target_compile_definitions(ogmr_core PRIVATE OGMR_STATIC "yyjson_api=")
 set_target_properties(ogmr_core PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
     CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
@@ -39,7 +44,7 @@ set_target_properties(ogmr_core PROPERTIES
     VISIBILITY_INLINES_HIDDEN ON
 )
 
-# Public library target: exports ONLY the 36 extern "C" symbols declared in include/ogmr/ogmr.h
+# Public library target: exports ONLY the 75 extern "C" symbols declared in include/ogmr/ogmr.h
 if(OGMR_BUILD_SHARED)
     add_library(ogmr SHARED src/api.cpp)
     target_compile_definitions(ogmr PRIVATE OGMR_EXPORTS)
@@ -71,7 +76,10 @@ if(MSVC)
         list(APPEND OGMR_CXX_WARN_FLAGS /WX)
         list(APPEND OGMR_C_WARN_FLAGS   /WX)
     endif()
-    target_compile_options(ogmr_core PRIVATE ${OGMR_CXX_WARN_FLAGS})
+    target_compile_options(ogmr_core PRIVATE
+        $<$<COMPILE_LANGUAGE:C>:${OGMR_C_WARN_FLAGS}>
+        $<$<COMPILE_LANGUAGE:CXX>:${OGMR_CXX_WARN_FLAGS}>
+    )
     target_compile_options(ogmr      PRIVATE ${OGMR_CXX_WARN_FLAGS})
 else()
     set(OGMR_CXX_WARN_FLAGS -Wall -Wextra -Wpedantic)
@@ -80,7 +88,10 @@ else()
         list(APPEND OGMR_CXX_WARN_FLAGS -Werror)
         list(APPEND OGMR_C_WARN_FLAGS   -Werror)
     endif()
-    target_compile_options(ogmr_core PRIVATE ${OGMR_CXX_WARN_FLAGS})
+    target_compile_options(ogmr_core PRIVATE
+        $<$<COMPILE_LANGUAGE:C>:${OGMR_C_WARN_FLAGS}>
+        $<$<COMPILE_LANGUAGE:CXX>:${OGMR_CXX_WARN_FLAGS}>
+    )
     target_compile_options(ogmr      PRIVATE ${OGMR_CXX_WARN_FLAGS})
 endif()
 

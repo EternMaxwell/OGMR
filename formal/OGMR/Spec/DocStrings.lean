@@ -6,8 +6,8 @@ import OGMR.Interface.InterfaceSpec
 
   Isolated leaf module (never imported by Tiers 0–3 or umbrella `OGMR`; imported only by
   `OGMR.Spec.I18nZh` and `SpecGen.lean`). Defines `SpecDocStrings`, total `SpecZone` section
-  chrome mapping, and the English (`enStrings`) layout strings — keeping `SpecGen.lean` free
-  of hardcoded English prose, diagrams, milestones, and policy paragraphs.
+  chrome mapping, and the English (`enStrings`) layout strings for all six bilingual documents
+  (`README`, `theory`, `runtime`, `interface`, `c-api`, and `verification`).
 -/
 
 namespace OGMR.Spec.DocStrings
@@ -16,203 +16,239 @@ open OGMR.Spec.Attr
 open OGMR.Interface.Spec
 
 structure SpecDocStrings where
-  -- Shared
-  tocHeading            : String
-  fmtDetailsExample     : String → String → String
-  fmtDetailsDef         : String → String → Nat → String
-  fmtDetailsUnit        : String → Nat → String
-  lblVerifiedProps      : String
-  lblMainTheorem        : String
-  lblFormalBacking      : String
-  lblProvenBy           : String
-  lblAuditedTcb         : String
-  colFormalBacking      : String
-  kindStructure         : String
-  kindInductive         : String
-  kindTheorem           : String
-  kindDef               : String
-  kindClass             : String
-  verifHeading          : String
-  verifColMetric        : String
-  verifColValue         : String
-  verifSpecUnits        : String
-  verifTierBreakdown    : String
-  verifTcbBreakdown     : String
-  verifUserThms         : String
-  verifAxioms           : String
-  verifAxiomsNone       : String
-  verifAbiCheck         : String
-  fmtVerifAbiCheckVal   : Nat → Nat → Nat → Nat → String
-  autoGenFooter         : String
-  fmtFooterWithAxioms   : String → String
-  colonSep              : String
-  fmtSpecUnitsSummary   : Nat → Nat → Nat → Nat → String
-  fmtTierBreakdown      : Nat → Nat → Nat → Nat → String
-  fmtTcbBreakdown       : Nat → Nat → String
-  fmtStructSubtitle     : String → Nat → Nat → Nat → String
-  -- CompCert-style TCB inventory chrome
-  tcbHeading            : String
-  tcbZeroTier01Note     : String
-  tcbColScope           : String
-  tcbColObligation      : String
-  tcbColGate            : String
-  fmtTcbGateTag         : String → String
-  fmtScopeOverflow      : String → Nat → String
-  -- 1. spec/README.md
-  readmeTitle           : String
-  readmeSubtitle        : String
-  readmeIntro           : String
-  readmeMapHeading      : String
-  readmeDiagram         : String
-  readmeTiersHeading    : String
-  colTier               : String
-  colDocument           : String
-  colAudience           : String
-  colFreezePolicy       : String
-  readmeVerHeading      : String
-  readmeVerIntro        : String
-  colVerTrack           : String
-  colVerFormat          : String
-  colVerRule            : String
-  colVerCoupling        : String
-  readmeVerMilestone    : String
-  readmeNonCoreHeading  : String
-  readmeNonCoreBody     : String
+  -- Shared navigation & labels
+  tocHeading              : String
+  verifDocFile            : String
+  fmtProofPointerDef      : String → Nat → String → String
+  fmtProofPointerUnit     : String → Nat → String → String
+  fmtProofPointerExample  : String → String → String
+  fmtTableBackingPointer  : String → String → String
+  fmtDetailsExample       : String → String → String
+  fmtDetailsDef           : String → String → Nat → String
+  fmtDetailsUnit          : String → Nat → String
+  lblKeyProperties        : String
+  lblFormalBacking        : String
+  lblProvenBy             : String
+  lblAuditedTcb           : String
+  colFormalBacking        : String
+  colProvenTheorems       : String
+  colAuditedGates         : String
+  colSpecItem             : String
+  colProperty             : String
+  colLeanTheorem          : String
+  kindStructure           : String
+  kindInductive           : String
+  kindTheorem             : String
+  kindDef                 : String
+  kindClass               : String
+  autoGenFooter           : String
+  fmtFooterWithAxioms     : String → String
+  colonSep                : String
+  fmtStructSubtitle       : String → Nat → Nat → Nat → String
+  -- 1. spec/README.md (1-page navigation portal)
+  readmeTitle             : String
+  readmeSubtitle          : String
+  readmeIntro             : String
+  readmeMapHeading        : String
+  readmeDiagram           : String
+  readmeTiersHeading      : String
+  colTier                 : String
+  colDocument             : String
+  colScope                : String
+  colStability            : String
+  readmeVerifRowTier      : String
+  readmeVerifRowScope     : String
+  readmeVerifRowStability : String
+  readmeVerHeading        : String
+  readmeVerIntro          : String
+  colVerTrack             : String
+  colVerFormat            : String
+  colVerRule              : String
+  colVerCoupling          : String
+  readmeVerMilestone      : String
+  readmeNonCoreHeading    : String
+  readmeNonCoreBody       : String
+  readmeVerifCalloutHead  : String
+  fmtReadmeVerifSummary   : Nat → Nat → Nat → Nat → Nat → Nat → String → String
   -- 2. spec/theory.md (Tier 0)
-  theoryTitle           : String
-  theorySubtitle        : String
-  theoryIntro           : String
-  theoryScopeNote       : String
-  theorySec1Heading     : String
-  theorySec1Intro       : String
-  theorySec2Heading     : String
-  theorySec2Intro       : String
-  theorySec3Heading     : String
-  theorySec3Intro       : String
-  theorySec4Heading     : String
-  theorySec4Intro       : String
-  theorySec5Heading     : String
-  theorySec5Intro       : String
+  theoryTitle             : String
+  theorySubtitle          : String
+  theoryIntro             : String
+  theoryScopeNote         : String
+  theorySec1Heading       : String
+  theorySec1Intro         : String
+  theorySec2Heading       : String
+  theorySec2Intro         : String
+  theorySec3Heading       : String
+  theorySec3Intro         : String
+  theorySec4Heading       : String
+  theorySec4Intro         : String
+  theorySec5Heading       : String
+  theorySec5Intro         : String
   -- 3. spec/runtime.md (Tier 1)
-  runtimeTitle          : String
-  runtimeSubtitle       : String
-  runtimeIntro          : String
-  runtimeSec1Heading    : String
-  runtimeSec1Intro      : String
-  runtimeDiagram        : String
-  runtimeCorrHeading    : String
-  colContPrim           : String
-  colRuntimeReal        : String
-  colExactDev           : String
-  runtimeSec2Heading    : String
-  runtimeSec2Intro      : String
-  runtimeSec3Heading    : String
-  runtimeSec3Intro      : String
-  runtimeRolesHeading   : String
-  colChannelRole        : String
-  colLifecycleSem       : String
-  colAdapterAuth        : String
-  runtimeSec4Heading    : String
-  runtimeSec4Intro      : String
-  runtimeSec5Heading    : String
-  runtimeSec5Intro      : String
-  runtimeScenariosNote  : String
-  runtimePatternsHead   : String
-  colPatternName        : String
-  colCoreMech           : String
-  colVerifiedOut        : String
-  colIllustratesThms    : String
+  runtimeTitle            : String
+  runtimeSubtitle         : String
+  runtimeIntro            : String
+  runtimeSec1Heading      : String
+  runtimeSec1Intro        : String
+  runtimeGlossary         : String
+  runtimeDiagram          : String
+  runtimeRolesHeading     : String
+  runtimeSupplyDischargeNote : String
+  colChannelRole          : String
+  colLifecycleSem         : String
+  colAdapterAuth          : String
+  runtimeCorrHeading      : String
+  colContPrim             : String
+  colRuntimeReal          : String
+  colExactDev             : String
+  runtimeSec2Heading      : String
+  runtimeSec2Intro        : String
+  runtimeSec3Heading      : String
+  runtimeSec3Intro        : String
+  runtimeSec4Heading      : String
+  runtimeSec4Intro        : String
+  runtimeSec5Heading      : String
+  runtimeSec5Intro        : String
+  runtimeScenariosNote    : String
+  runtimePatternsHead     : String
+  colPatternName          : String
+  colCoreMech             : String
+  colVerifiedOut          : String
+  runtimeExamplesPtrLabel : String
   -- 4. spec/interface.md (Tier 2)
-  ifaceTitle            : String
-  ifaceSubtitle         : String
-  ifaceIntro            : String
-  ifaceSec1Heading      : String
-  ifaceSec1Intro        : String
-  colProfileClass       : String
-  colProfileScope       : String
-  colProfileStatus      : String
-  ifaceSec2Heading      : String
-  ifaceSec2ObjectsHead  : String
-  colObjName            : String
-  colObjTier            : String
-  colObjOwner           : String
-  ifaceSec2FormalHead   : String
-  ifaceSec3Heading      : String
-  ifaceSec3Intro        : String
-  ifaceSec4Heading      : String
-  ifaceSec4Intro        : String
-  ifaceSec4StatusHead   : String
-  ifaceSec4MatrixHead   : String
-  ifaceSec4FirewallHead : String
-  ifaceSec4FormalHead   : String
-  ifaceSec5Heading      : String
-  ifaceSec5Intro        : String
-  ifaceSec5Outro        : String
-  ifaceSec6TcbHeading   : String
+  ifaceTitle              : String
+  ifaceSubtitle           : String
+  ifaceIntro              : String
+  ifaceSec1Heading        : String
+  ifaceSec1Intro          : String
+  colProfileClass         : String
+  colProfileScope         : String
+  colProfileStatus        : String
+  ifaceSec2Heading        : String
+  ifaceSec2ObjectsHead    : String
+  colObjName              : String
+  colObjTier              : String
+  colObjOwner             : String
+  ifaceSec2FormalHead     : String
+  ifaceSec3Heading        : String
+  ifaceSec3Intro          : String
+  ifaceSec4Heading        : String
+  ifaceSec4Intro          : String
+  ifaceSec4StatusHead     : String
+  ifaceSec4MatrixHead     : String
+  ifaceSec4FirewallHead   : String
+  ifaceSec4FormalHead     : String
+  ifaceSec5Heading        : String
+  ifaceSec5Intro          : String
+  ifaceSec5Outro          : String
+  ifaceSec6VerifHeading   : String
+  fmtIfaceSec6VerifBody   : Nat → String
   -- 5. spec/c-api.md (Tier 3)
-  capiTitle             : String
-  capiSubtitle          : String
-  fmtCapiIntro          : Nat → Nat → Nat → Nat → Nat → String
-  capiVerifFunctions    : String
-  capiVerifHandles      : String
-  capiVerifEnums        : String
-  capiVerifStructs      : String
-  capiSec1Heading       : String
-  capiSec1GeneralHead   : String
-  capiSec1AllocHead     : String
-  capiSec2Heading       : String
+  capiTitle               : String
+  capiSubtitle            : String
+  fmtCapiIntro            : Nat → Nat → Nat → Nat → Nat → String
+  capiSec1Heading         : String
+  capiSec1GeneralHead     : String
+  capiSec1StatusHead      : String
+  capiSec1StatusBody      : String
+  capiSec1AllocHead       : String
+  capiSec2Heading         : String
   fmtCapiSec2HandlesHead  : Nat → String
   fmtCapiSec2ValueIdsHead : Nat → String
-  capiSec3Heading       : String
-  capiSec3Intro         : String
-  capiSec3MatrixHead    : String
-  capiSec3FirewallHead  : String
-  fmtCapiSec4Heading    : Nat → String
-  capiSec4Intro         : String
-  fmtCapiSec5Heading    : Nat → String
-  fmtCapiSec5Intro      : Nat → String
-  capiSec5SummaryHead   : String
-  capiSec5DetailHead    : String
-  fmtCapiSec6Heading    : Nat → String
-  fmtCapiSec6Intro      : Nat → String
-  capiSec7Heading       : String
-  capiSec7Intro         : String
-  capiSec8TcbHeading    : String
+  capiSec3Heading         : String
+  capiSec3Intro           : String
+  capiSec3MatrixHead      : String
+  capiSec3FirewallHead    : String
+  fmtCapiSec4Heading      : Nat → String
+  capiSec4Intro           : String
+  fmtCapiSec5Heading      : Nat → String
+  fmtCapiSec5Intro        : Nat → String
+  capiSec5SummaryHead     : String
+  capiSec5DetailHead      : String
+  fmtCapiSec6Heading      : Nat → String
+  fmtCapiSec6Intro        : Nat → String
+  capiSec6JumpLabel       : String
+  capiSec7Heading         : String
+  capiSec7Intro           : String
+  capiSec8VerifHeading    : String
+  fmtCapiSec8VerifBody    : Nat → Nat → Nat → Nat → Nat → String
+  -- 6. spec/verification.md (Dedicated Formal Proof Ledger & CompCert TCB Inventory)
+  verifDocTitle           : String
+  verifDocSubtitle        : String
+  verifDocIntro           : String
+  verifHeading            : String
+  verifColMetric          : String
+  verifColValue           : String
+  verifSpecUnits          : String
+  verifTierBreakdown      : String
+  verifTcbBreakdown       : String
+  verifUserThms           : String
+  verifAxioms             : String
+  verifAxiomsNone         : String
+  verifAbiCheck           : String
+  fmtVerifAbiCheckVal     : Nat → Nat → Nat → Nat → String
+  fmtSpecUnitsSummary     : Nat → Nat → Nat → Nat → String
+  fmtTierBreakdown        : Nat → Nat → Nat → Nat → String
+  fmtTcbBreakdown         : Nat → Nat → String
+  tcbHeading              : String
+  tcbZeroTier01Note       : String
+  tcbTier2SubHeading      : String
+  tcbTier3SubHeading      : String
+  tcbColScope             : String
+  tcbColObligation        : String
+  tcbColGate              : String
+  fmtTcbGateTag           : String → String
+  fmtScopeOverflow        : String → Nat → String
+  verifProofsHeading      : String
+  verifProofsIntro        : String
+  verifTier0Head          : String
+  verifTier1Head          : String
+  verifTier2Head          : String
+  verifExamplesHead       : String
+  verifPrimaryDecl        : String
+  verifBackingHeading     : String
+  fmtVerifBackingIntro    : Nat → String
+  verifBackingT1Head      : String
+  verifBackingExHead      : String
+  verifBackingT2Head      : String
+  verifBackingT3Head      : String
+  verifBackingT3FuncsHead : String
   -- Table column headers & labels
-  colHandle             : String
-  colCategory           : String
-  colRole               : String
-  colType               : String
-  colUnderlying         : String
-  colAction             : String
-  colFunction           : String
-  colInCh               : String
-  colOutConcept         : String
-  colOutNone            : String
-  colOutOfScope         : String
-  colSource             : String
-  colInvalidInput       : String
-  colCoreAction         : String
-  colDiagEvent          : String
-  colDiagCode           : String
-  colEnumerator         : String
-  colValue              : String
-  colSemantics          : String
-  colStruct             : String
-  colSize64             : String
-  colAlign64            : String
-  colPadding            : String
-  colPurpose            : String
-  colOffset             : String
-  colField              : String
-  colCType              : String
-  colBytes              : String
-  colDescription        : String
-  lblPreconditions      : String
-  lblStatusMatrix       : String
-  colStatus             : String
-  colCondition          : String
-  lblNoStatusReturn     : String
+  colHandle               : String
+  colCategory             : String
+  colRole                 : String
+  colType                 : String
+  colUnderlying           : String
+  colAction               : String
+  colFunction             : String
+  colInCh                 : String
+  colOutConcept           : String
+  colOutNone              : String
+  colOutOfScope           : String
+  colSource               : String
+  colInvalidInput         : String
+  colCoreAction           : String
+  colDiagEvent            : String
+  colDiagCode             : String
+  colEnumerator           : String
+  colValue                : String
+  colSemantics            : String
+  colStruct               : String
+  colSize64               : String
+  colAlign64              : String
+  colPadding              : String
+  colPurpose              : String
+  colOffset               : String
+  colField                : String
+  colCType                : String
+  colBytes                : String
+  colDescription          : String
+  lblPreconditions        : String
+  lblStatusMatrix         : String
+  colStatus               : String
+  colCondition            : String
+  lblNoStatusReturn       : String
 
 /-- Total mapping from every `SpecZone` constructor to its localized section heading and lead-in. -/
 def SpecDocStrings.zoneChrome (ui : SpecDocStrings) : SpecZone → String × String
@@ -231,209 +267,258 @@ def SpecDocStrings.zoneChrome (ui : SpecDocStrings) : SpecZone → String × Str
 
 /-- English document chrome, section headings, table headers, and rendering templates. -/
 def enStrings : SpecDocStrings :=
-  { tocHeading           := "Table of Contents"
-  , fmtDetailsExample    := fun kLbl nm => s!"Illustrative Lean 4 Proof ({kLbl} <code>{nm}</code>)"
-  , fmtDetailsDef        := fun kLbl nm nProps =>
+  { tocHeading              := "Table of Contents"
+  , verifDocFile            := "verification.md"
+  , fmtProofPointerDef      := fun declNm nProps anchor =>
+      let noun := if nProps == 1 then "property" else "properties"
+      s!"> **Formal Proof**: [`{declNm}` + {nProps} {noun} → verification.md#{anchor}](verification.md#{anchor})"
+  , fmtProofPointerUnit     := fun declNm nProps anchor =>
+      if nProps == 0 then
+        s!"> **Formal Proof**: [`{declNm}` → verification.md#{anchor}](verification.md#{anchor})"
+      else
+        let noun := if nProps == 1 then "property" else "properties"
+        s!"> **Formal Proof**: [`{declNm}` + {nProps} {noun} → verification.md#{anchor}](verification.md#{anchor})"
+  , fmtProofPointerExample  := fun declNm anchor =>
+      s!"> **Verified Example Proof**: [`{declNm}` → verification.md#{anchor}](verification.md#{anchor})"
+  , fmtTableBackingPointer  := fun label anchor =>
+      s!"> **{label}**: [verification.md#{anchor}](verification.md#{anchor})"
+  , fmtDetailsExample       := fun kLbl nm => s!"Lean 4 Signature ({kLbl} <code>{nm}</code>)"
+  , fmtDetailsDef           := fun kLbl nm nProps =>
       let noun := if nProps == 1 then "theorem" else "theorems"
-      s!"Formal Lean 4 Specification ({kLbl} <code>{nm}</code> + {nProps} proved property {noun})"
-  , fmtDetailsUnit       := fun nm nExtra =>
-      if nExtra == 0 then s!"Formal Lean 4 Proof (theorem <code>{nm}</code>)"
+      s!"Lean 4 Signatures ({kLbl} <code>{nm}</code> + {nProps} property {noun})"
+  , fmtDetailsUnit          := fun nm nExtra =>
+      if nExtra == 0 then s!"Lean 4 Signature (theorem <code>{nm}</code>)"
       else
         let noun := if nExtra == 1 then "theorem" else "theorems"
-        s!"Formal Lean 4 Proof (main theorem <code>{nm}</code> + {nExtra} attached property {noun})"
-  , lblVerifiedProps     := "**Verified Properties (Lean 4 Theorems)**"
-  , lblMainTheorem       := "Primary Theorem"
-  , lblFormalBacking     := "**Formal Backing / TCB**"
-  , lblProvenBy          := "Proven"
-  , lblAuditedTcb        := "Audited TCB"
-  , colFormalBacking     := "Formal Theorem / Gate Backing"
-  , kindStructure        := "structure"
-  , kindInductive        := "inductive"
-  , kindTheorem          := "theorem"
-  , kindDef              := "def"
-  , kindClass            := "class"
-  , verifHeading         := "Formal Verification Summary"
-  , verifColMetric       := "Verification Dimension"
-  , verifColValue        := "Kernel-Reflected Result"
-  , verifSpecUnits       := "Normative Units & Proofs (`Def` / `Unit` / `Prop` / `Example`)"
-  , verifTierBreakdown   := "Tier Breakdown (Theory / Runtime / Interface / Examples)"
-  , verifTcbBreakdown    := "CompCert-Style Audited TCB Boundary (Tier 0-1 / Tier 2 / Tier 3)"
-  , verifUserThms        := "Source-Ranged Theorems, Excluding Projections and Generated Names (Public / Total)"
-  , verifAxioms          := "Foundational Axioms Used"
-  , verifAxiomsNone      := "Pure logical kernel (no extra axioms)"
-  , verifAbiCheck        := "C11 Binary ABI Conformance"
-  , fmtVerifAbiCheckVal  := fun nEnums nStructs nFns nCbs =>
-      s!"`_Static_assert` checks macro values, the values and widths of {nEnums} enum types, and {nStructs} struct layouts on 64-bit targets. Under strict compiler diagnostics, typed function-pointer checks verify {nFns} exported signatures (`CheckFn_`) and {nCbs} callback signatures (`CheckCb_`)."
-  , autoGenFooter        := s!"Generated directly from the compiled 4-tier Lean 4 kernel environment by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v{formalVersionString}`)."
-  , fmtFooterWithAxioms  := fun ax => s!"Generated directly from the compiled 4-tier Lean 4 kernel environment by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v{formalVersionString}`). (Foundational Axioms Used: {ax}.)"
-  , colonSep             := ": "
-  , fmtSpecUnitsSummary  := fun nDef nUnit nProp nEx => s!"`{nDef}` defs + `{nUnit}` theorem units + `{nProp}` property theorems (+ `{nEx}` non-normative examples)"
-  , fmtTierBreakdown     := fun t r i ex => s!"`{t}` / `{r}` / `{i}` / `{ex}`"
-  , fmtTcbBreakdown      := fun t2 t3 => s!"Tier 0-1: `0` (strictly zero TCB) / Tier 2: `{t2}` host boundary obligations / Tier 3: `{t3}` ABI & host boundary obligations"
-  , fmtStructSubtitle    := fun doc sz al pad => s!"{doc} (64-bit binary layout: `sizeof = {sz}`, `alignof = {al}`, Padding = `{pad}`.)"
-  , tcbHeading           := "Audited Trusted Computing Base (CompCert-Style TCB Inventory)"
-  , tcbZeroTier01Note    := "> **Strict Zero-TCB Invariant in Tiers 0 & 1**: Tiers 0 and 1 contain zero explicit TCB obligations. The kernel checks the formal propositions of `@[ogmr_prop]` theorems under their stated hypotheses. The audit verifies references, tier provenance and axiom dependencies. It does not prove that every sentence or table covers all runtime behavior. Only the language-agnostic host interface (Tier 2) and concrete binding ABI (Tier 3) introduce the explicitly audited host/ABI obligations listed below."
-  , tcbColScope          := "Affected Object / API"
-  , tcbColObligation     := "Host / ABI Boundary Obligation"
-  , tcbColGate           := "Verification Gate"
-  , fmtTcbGateTag        := fun g => s!"TCB ({g})"
-  , fmtScopeOverflow     := fun head3 total => s!"{head3}, ... ({total} total)"
+        s!"Lean 4 Signatures (theorem <code>{nm}</code> + {nExtra} property {noun})"
+  , lblKeyProperties        := "**Key Properties**"
+  , lblFormalBacking        := "Formal Proof Index"
+  , lblProvenBy             := "Proven"
+  , lblAuditedTcb           := "Audited TCB"
+  , colFormalBacking        := "Formal Backing"
+  , colProvenTheorems       := "Lean 4 Theorems"
+  , colAuditedGates         := "Audited Verification"
+  , colSpecItem             := "Specification Item"
+  , colProperty             := "Property"
+  , colLeanTheorem          := "Lean 4 Theorem"
+  , kindStructure           := "structure"
+  , kindInductive           := "inductive"
+  , kindTheorem             := "theorem"
+  , kindDef                 := "def"
+  , kindClass               := "class"
+  , autoGenFooter           := s!"Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v{formalVersionString}`)."
+  , fmtFooterWithAxioms     := fun ax => s!"Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v{formalVersionString}`; axioms: {ax})."
+  , colonSep                := ": "
+  , fmtStructSubtitle       := fun doc sz al pad => s!"{doc}\n\n*64-bit ABI layout*: `sizeof = {sz}`, `alignof = {al}`, padding = `{pad}` bytes."
   -- 1. spec/README.md
-  , readmeTitle          := s!"OGMR Specification Suite Overview (v{specVersionString})"
-  , readmeSubtitle       := "> Open Graph Measure Runtime — 4-Tier Continuous-First Theory, Operational Runtime, Abstract Interface, and C11 ABI"
-  , readmeIntro          := "OGMR separates its **pure continuous mathematical core**, **user-facing discrete operational runtime & world-adapter guide**, **language-agnostic abstract interface & extension rules**, and **concrete C11 binary ABI** into four strictly acyclic tiers (`Theory -> Runtime -> Interface -> Bindings`). Every document is generated directly from the compiled Lean 4 `Definition + Properties` formalization by `ogmr_spec_gen`."
-  , readmeMapHeading     := "Four-Tier Architecture and Stability Boundaries"
-  , readmeDiagram        := "```text\n┌── Tier 0: theory.md ────────────────────────────────── [Frozen at 1.0 · 0 TCB]\n│   Pure Continuous Core Theory & Discretization Bridge\n└─────────────────────────┬─────────────────────────────────────────────────────\n                          │  continuous -> discrete bridge\n                          ▼\n┌── Tier 1: runtime.md ───────────────────────────────── [Highly Stable · 0 TCB]\n│   Operational Runtime, Channel Roles & World-Adapter Guide\n└─────────────────────────┬─────────────────────────────────────────────────────\n                          │  language-agnostic interface contract\n                          ▼\n┌── Tier 2: interface.md ─────────────────────────────── [Core + Ext. · Audited TCB]\n│   Abstract Interface, Pattern/Composition & Extension Soundness\n└─────────────────────────┬─────────────────────────────────────────────────────\n                          │  mechanical C11 ABI projection\n                          ▼\n┌── Tier 3: c-api.md ─────────────────────────────────── [Binding ABI · Audited TCB]\n│   C11 Surface API (ogmr.h) & Verified 64-Bit Binary ABI\n└───────────────────────────────────────────────────────────────────────────────\n```"
-  , readmeTiersHeading   := "Reading Guide by Role"
-  , colTier              := "Stability Tier"
-  , colDocument          := "Document"
-  , colAudience          := "Target Audience"
-  , colFreezePolicy      := "Scope & Evolution Policy"
-  , readmeVerHeading     := "Versioning and Evolution Policy"
-  , readmeVerIntro       := "OGMR anchors all four specification tiers to a single shared compatibility version (`MAJOR.MINOR`) while decoupling independent patch tracks for formal verification (`F`) and native implementation (`P`):"
-  , colVerTrack          := "Release Track"
-  , colVerFormat         := "Version Format"
-  , colVerRule           := "Increment Rules"
-  , colVerCoupling       := "Cross-Layer Coupling"
-  , readmeVerMilestone   := s!"> **1.0 Promotion Milestone**: `{specVersionString}` is the pre-1.0 formal specification and C11 ABI baseline (the native C++23 runtime and Gate 4 host conformance suite are implemented). Promotion to `1.0` (`Spec 1.0`, `formal 1.0.0`, `native 1.0.0`) occurs once real-world executable examples and final release freeze are complete, at which point Tier 0 (`theory.md`) freezes."
-  , readmeNonCoreHeading := "Deferred Non-Core Extensions"
-  , readmeNonCoreBody    := "- **JSON Data Interchange (Schemas / Vectors / `ogmr_json.h`)** and **Read-Only Lexicon/Graph Inspection Queries** are explicitly outside the formal Core. Both are deferred until the Core stabilizes and will then be formalized and generated through Lean with equal rigor.\n- Existing Draft 2020-12 JSON schemas (`spec/schemas/`) and 63 conformance vectors (`spec/vectors/`) remain structurally schema-validated (legacy TypeScript vector runners remain deferred until the JSON phase)."
+  , readmeTitle             := s!"OGMR Specification (v{specVersionString})"
+  , readmeSubtitle          := "> Open Graph Measure Runtime — Continuous Theory, Runtime Semantics, Abstract Interface, and C11 ABI"
+  , readmeIntro             := "OGMR is a domain-agnostic kernel for conserved scalar measures flowing across directed graphs into an external host world. The specification is organized into four acyclic tiers (`Theory → Runtime → Interface → C11 ABI`), plus a formal verification appendix."
+  , readmeMapHeading        := "Architecture"
+  , readmeDiagram           := "```text\n┌── Tier 0: theory.md ────────────────────────────────── [Continuous Theory · Frozen at 1.0]\n│   Measure Algebra, Skorokhod Reflection, Continuous LIF & Discretization Bounds\n└─────────────────────────┬─────────────────────────────────────────────────────────────────\n                          │  continuous → discrete bridge\n                          ▼\n┌── Tier 1: runtime.md ───────────────────────────────── [Runtime Semantics · Stable in 1.x]\n│   Flow Graphs, Core IR, Boundary Channels & Four-Stage Stepping\n└─────────────────────────┬─────────────────────────────────────────────────────────────────\n                          │  language-agnostic interface\n                          ▼\n┌── Tier 2: interface.md ─────────────────────────────── [Abstract Interface · Stable in 1.x]\n│   Object Model, Modular Authoring, JSON Interchange & Callback Permissions\n└─────────────────────────┬─────────────────────────────────────────────────────────────────\n                          │  C11 ABI projection\n                          ▼\n┌── Tier 3: c-api.md ─────────────────────────────────── [C11 ABI · ABI-Stable in 1.x]\n│   Public Header (ogmr.h) & 64-Bit Standard-Layout ABI\n└───────────────────────────────────────────────────────────────────────────────────────────\n\nAppendix: verification.md — Lean 4 Proof Index, Verification Summary & TCB Inventory\n```"
+  , readmeTiersHeading      := "Documents"
+  , colTier                 := "Layer"
+  , colDocument             := "Document"
+  , colScope                := "Scope"
+  , colStability            := "Stability"
+  , readmeVerifRowTier      := "Appendix"
+  , readmeVerifRowScope     := "Lean 4 proof index, verification summary, and TCB inventory."
+  , readmeVerifRowStability := "Synced with formal suite"
+  , readmeVerHeading        := "Versioning"
+  , readmeVerIntro          := "All four tiers share one compatibility baseline (`MAJOR.MINOR`). Formal verification (`F`) and native implementation (`P`) advance on independent patch tracks:"
+  , colVerTrack             := "Track"
+  , colVerFormat            := "Format"
+  , colVerRule              := "Increment Rules"
+  , colVerCoupling          := "Cross-Layer Coupling"
+  , readmeVerMilestone      := s!"> **v1.0.0 Baseline**: `Spec {specVersionString}` (`formal {formalVersionString}`, `native 1.0.0`) freezes Tier 0 ([theory.md](theory.md)) and includes read-only inspection queries, `LoadJson`/`DumpJson` interchange, Draft 2020-12 schemas, and 69 conformance vectors."
+  , readmeNonCoreHeading    := "Core Scope and Extensions"
+  , readmeNonCoreBody       := "- **v1.0.0 Core**: continuous theory, discrete runtime, abstract interface, C11 ABI (`ogmr.h`), read-only queries, and JSON interchange (`LoadJson` / `DumpJson`, with `spec/schemas/` and `spec/vectors/`).\n- **Outside Core**: engine plugins, language bindings, visualizers, and authoring tools. Any new graph-lowering convenience added to Core must first prove `extension_lowering_soundness`."
+  , readmeVerifCalloutHead  := "Formal Verification"
+  , fmtReadmeVerifSummary   := fun nDef nUnit nProp totalThms t2 t3 ax =>
+      s!"All normative documents and `native/include/ogmr/ogmr.h` are generated from the Lean 4 formalization (`{nDef}` definitions, `{nUnit}` theorem units, `{nProp}` property theorems; `{totalThms}` verified user theorems; axioms: {ax}). Tiers 0–1 have zero explicit TCB obligations; Tiers 2–3 record `{t2}` host-interface and `{t3}` C11 ABI boundary obligations.\n\nSee [verification.md](verification.md) for the proof index, theorem signatures, and TCB inventory."
   -- 2. spec/theory.md
-  , theoryTitle          := s!"OGMR Pure Continuous Core Theory (v{specVersionString})"
-  , theorySubtitle       := "> Tier 0 (Frozen at 1.0 · Pure Kernel-Proved) — Continuous Measure-Flow Algebra, Skorokhod Reflection, Continuous LIF, and Discretization Bridge"
-  , theoryIntro          := "This Tier 0 document collects the formal continuous-time definitions and `@[ogmr_prop]` theorems below (Sections 1–4) together with the continuous-to-discrete bridge theorems in Section 5.\n\nFor surface graph validation, Core IR lowering, operational channel roles (`IN` / `OUT(concept)` / `OUT(NONE)`), and world-adapter design patterns, see [runtime.md](runtime.md)."
-  , theoryScopeNote      := "> **Document Scope**: This Tier 0 document organizes the formal continuous lexicon, transport-conduit, continuous LIF, 3-exit boundary, and discretization-bridge items listed below. Surface flow graphs, operational channel taxonomy (`IN`, `OUT(concept)`, `OUT(NONE)`, `StreamKey`, `Stage 0..3`), and authoring conveniences (`Pattern`, `Composition`, `Import`) are specified in downstream tiers."
-  , theorySec1Heading    := "1. Closed Measure Lexicon and Lyapunov Valuation Theory"
-  , theorySec1Intro      := "This section presents the formal closed Lexicon definitions, no-arbitrage Lyapunov valuation theorems, and canonical all-pairs routing properties below."
-  , theorySec2Heading    := "2. Continuous Conservative Transport Conduit (Skorokhod Reflection)"
-  , theorySec2Intro      := "This section presents the formal Skorokhod reflection definitions, uniqueness, monotonicity, and closed-form transport conduit theorems below."
-  , theorySec3Heading    := "3. Continuous Leaky Integrate-and-Fire (LIF) Dynamics"
-  , theorySec3Intro      := "This section presents the axiomatized continuous exponential semigroup `ExpSemigroup` together with the formal continuous LIF conservation, semigroup, steady-state ceiling, and threshold-splitting theorems below."
-  , theorySec4Heading    := "4. Open-System 3-Exit Boundary Operator and Global Thermodynamic Law"
-  , theorySec4Intro      := "This section presents the formal 3-exit boundary partition, sealed-buffer continuity law, and global open-system thermodynamic theorems below."
-  , theorySec5Heading    := "5. Continuous-to-Discrete Exactness and Convergence Bridge"
-  , theorySec5Intro      := "This section presents the formal continuous-to-discrete bridge theorems below, relating discrete tick simulation ($\\Delta\\tau \\ge 0$) to the continuous core."
+  , theoryTitle             := s!"OGMR Continuous Core Theory (v{specVersionString})"
+  , theorySubtitle          := "> Tier 0 — Continuous Measure-Flow Algebra, Skorokhod Reflection, Continuous LIF, and Discretization Bounds"
+  , theoryIntro             := "This document defines the continuous-time mathematical model of OGMR: closed measure lexicons with global no-arbitrage, conservative Skorokhod transport conduits, continuous leaky integrate-and-fire (LIF) accumulators, the open-system control-volume boundary operator, and discretization error bounds.\n\nSee [runtime.md](runtime.md) for flow graphs, discrete stepping, and channel semantics, and [verification.md](verification.md) for Lean 4 theorem signatures."
+  , theoryScopeNote         := "> **Scope**: Tier 0 covers continuous laws and discretization bridges only. Flow graphs, boundary channel roles (`IN` / `OUT(concept)` / `OUT(NONE)`), and authoring abstractions (`Pattern`, `GraphBuilder`, JSON) are specified in Tiers 1–2."
+  , theorySec1Heading       := "1. Closed Measure Lexicon and Lyapunov Valuation"
+  , theorySec1Intro         := ""
+  , theorySec2Heading       := "2. Continuous Conservative Transport Conduit"
+  , theorySec2Intro         := ""
+  , theorySec3Heading       := "3. Continuous Leaky Integrate-and-Fire (LIF) Dynamics"
+  , theorySec3Intro         := ""
+  , theorySec4Heading       := "4. Control-Volume 3-Exit Boundary Operator and Global Conservation"
+  , theorySec4Intro         := ""
+  , theorySec5Heading       := "5. Continuous-to-Discrete Exactness and Convergence Bounds"
+  , theorySec5Intro         := ""
   -- 3. spec/runtime.md
-  , runtimeTitle         := s!"OGMR Operational Runtime and World-Adapter Guide (v{specVersionString})"
-  , runtimeSubtitle      := "> Tier 1 (Highly Stable · Pure Kernel-Proved) — Discrete Execution Model, Channel Roles, Universal Runtime Proofs, and Illustrative Scenarios"
-  , runtimeIntro         := "This guide is written for **world designers, adapter authors, and runtime users**. It explains how the continuous core of [theory.md](theory.md) operates on finite discrete ticks $\\Delta\\tau$, and describes operational conventions. Kernel-checked `@[ogmr_prop]` theorems establish the displayed propositions under their hypotheses. The prose explains the specification and the audit checks theorem references and dependencies. Runtime coverage is limited to the formal statements. Section 5 provides seven non-normative illustrative walkthroughs.\n\nFor the language-agnostic abstract interface and extension rules, see [interface.md](interface.md); for the concrete native binary ABI binding, see [c-api.md](c-api.md)."
-  , runtimeSec1Heading   := "1. Operational Mental Model and Theory-to-Runtime Correspondence"
-  , runtimeSec1Intro     := "This section summarizes how the continuous primitives of Tier 0 map onto discrete tick execution, channel roles, and the four-stage pipeline specified below."
-  , runtimeDiagram       := "```text\n        ┌── Host World W\n        │\n        │  Stage 1: IN Supply (0 <= amt <= B_eff * dTau)\n        ▼\n  ┌ ··▶ ├── Core IR (.router / .lif / .worldOut)\n  ·     │\n  ·     ├── End of Stage 2 (coalesced per tick in Core) · OUT(NONE)\n  ·     │     └──▶ Unrefusable Dissipation Sink (heat, sparks, overflow, refund)\n  ·     │\n  ·     └── Stage 2: Causal Wave · OUT(concept)\n  ·           └──▶ World Actions / Reversible Modulations (open / step / match / close)\n  ·                 │\n  └·················┘  1-bit Wake (settled in Stage 0 of next tick, dTau = 0)\n```"
-  , runtimeCorrHeading   := "1.1 Continuous Theory to Discrete Runtime Correspondence"
-  , colContPrim          := "Tier 0 Continuous Primitive"
-  , colRuntimeReal       := "Tier 1 Operational Realization"
-  , colExactDev          := "Exactness vs Discretization Behavior"
-  , runtimeSec2Heading   := "2. Surface Flow Graph Validation, Core IR Lowering, and Topological Bandwidth"
-  , runtimeSec2Intro     := "This section presents the formal surface flow-graph definitions, validation predicates, 3-variant Core IR lowering, canonical entry ordering, and transitive topological bandwidth theorems below."
-  , runtimeSec3Heading   := "3. Operational Channel Roles and World-Adapter Collaboration"
-  , runtimeSec3Intro     := "This section summarizes the three operational boundary channel roles (`IN`, `OUT(concept)`, and terminal `OUT(NONE)`) and the formal world-adapter theorems below."
-  , runtimeRolesHeading  := "3.1 Three Operational Boundary Channel Roles"
-  , colChannelRole       := "Channel Role"
-  , colLifecycleSem      := "Lifecycle & Responsibility"
-  , colAdapterAuth       := "Adapter Authority"
-  , runtimeSec4Heading   := "4. Deterministic Four-Stage Tick Pipeline and Ledger Lifecycle"
-  , runtimeSec4Intro     := "This section specifies the open-system conservation ledger, the deterministic four-stage tick pipeline (`stepRunCore`), and kernel-proved lifecycle, causal-wave, termination, cancellation, and firewall theorems."
-  , runtimeSec5Heading   := "5. Non-Normative Illustrative World-Modeling Walkthroughs"
-  , runtimeSec5Intro     := "Seven machine-checked end-to-end walkthroughs illustrate idiomatic world modeling in OGMR — from multi-measure conversion and ballistic carriers to dormant escrow, reversible shields, and coincidence gates."
-  , runtimeScenariosNote := "> **Non-Normative Illustrative Examples**: The seven scenarios in this section are strictly pedagogical walkthroughs and NEVER serve as sole backing for any normative requirement. Each concrete scenario outcome in Section 5.1 is proved directly by the corresponding `Examples.lean` theorems below, while the rightmost column cross-references related universal Tier 0–1 theorems from Sections 1–4 (audited by `SpecGen` for module provenance, tier cap, and axiom purity)."
-  , runtimePatternsHead  := "5.1 Illustrative Walkthroughs and Related Universal Theorems"
-  , colPatternName       := "Walkthrough"
-  , colCoreMech          := "Graph & Channel Mechanism"
-  , colVerifiedOut       := "Scenario Outcome (Proved in `Examples.lean`)"
-  , colIllustratesThms   := "Related Universal Theorems Illustrated"
+  , runtimeTitle            := s!"OGMR Runtime Semantics (v{specVersionString})"
+  , runtimeSubtitle         := "> Tier 1 — Flow Graphs, Boundary Channels, Four-Stage Stepping, and Walkthroughs"
+  , runtimeIntro            := "This document specifies how OGMR compiles directed flow graphs, advances execution on discrete steps $\\Delta\\tau \\ge 0$, and exchanges conserved measures with an external host world through boundary channels.\n\nSee [theory.md](theory.md) for continuous mathematics, [interface.md](interface.md) for the abstract API contract, [c-api.md](c-api.md) for the native binary ABI, and [verification.md](verification.md) for Lean 4 proofs."
+  , runtimeSec1Heading      := "1. Core Concepts"
+  , runtimeSec1Intro        := "An OGMR execution couples a compiled directed flow graph to a host world through four primitives:"
+  , runtimeGlossary         := "- **Flow Graph**: A directed multigraph of typed nodes (stateless routers, thresholded LIF accumulators, and world-action nodes) joined by weighted, capacity-bounded internal edges.\n- **Boundary Channels (`IN`, `OUT(concept)`, `OUT(NONE)`)**: The interface between the runtime and the host world: external supply inputs (`IN`), control-volume action channels (`OUT(concept)`), and unrefusable dissipation sinks (`OUT(NONE)`).\n- **Locus Isolation (`inLocus ⊥ outLocus`)**: Every boundary channel separates read-only upstream arrival context (`inLocus`) from persistent world-owned context (`outLocus`).\n- **Four-Stage Step (`Δτ ≥ 0`, Stages 0–3)**: **Stage 0** opens automatic `IN` channels on the first step; **Stage 1** collects `IN` supplies and propagates zero-latency cascades; **Stage 2** advances finite-bandwidth pipes and `OUT(concept)` control volumes in causal wave order, then flushes coalesced `OUT(NONE)` sinks; **Stage 3** checks keep-alive conditions and flushes unreachable dead state."
+  , runtimeDiagram          := "```text\n                 ┌───────────────────────────── Host World W (x_in ⊥ x_out) ──────────────────────────────┐\n                 │                                                                                        │\n  Stage 1: IN    │ inChannelOpen (opt, B_eff) -> inChannelStep (supply in [0, budget]) -> inChannelClose  │\n                 ▼                                                                                        │\n       ┌─── Core IR Graph (.router / .lif / .worldOut; FlowKind: CONTINUOUS | PULSE)                      │\n       │         │                                                                                        │\n       │         ├── Stage 2: OUT(concept) Control Volume                                                 │\n       │         │     outChannelOpen(flowKind) -> outChannelPulse (PULSE, B_eff=+∞, no dTau)             │\n       │         │                              or outChannelStream (CONTINUOUS or finite B_eff)          │\n       │         │     -> outChannelClose (1:1 on drain/cancel; close unseals to MATCH/REST)              │\n       │         │                                                                                        │\n       │         └── End of Stage 2: OUT(NONE) Dissipation Sink (no outChannelOpen/outChannelClose)       │\n       │               read-only outChannelPulse (discrete) / outChannelStream (coalesced cont.)          │\n       │                                                                                                  │\n       └───────────────────────── FLOW / MATCH / REST feedback & outLocus propagation ────────────────────┘\n```"
+  , runtimeRolesHeading     := "1.1 Boundary Channel Roles"
+  , runtimeSupplyDischargeNote := "> **`supply`, `B_eff`, and `consumed`**: Every `IN` entry is a `CONTINUOUS` source; optional `inChannelOpen` sets its effective bandwidth $B_{\\text{eff}} \\in [0, +\\infty]$ (default $+\\infty$), and `inChannelStep` accepts `supply` clamped to `[0, budget]` (`0` at $\\Delta\\tau = 0$, else $B_{\\text{eff}}\\Delta\\tau$). On `OUT(concept)`, `outChannelOpen` receives graph-derived `FlowKind` (`CONTINUOUS` or `PULSE`) and sets $B_{\\text{eff}}$ (default $+\\infty$; explicit $0$ holds buffer $Q$ sealed). Core slices $\\Delta q = \\min(Q, \\max(0, B_{\\text{eff}}\\Delta\\tau - \\text{dischargedThisTick}))$ (or $Q$ for $B_{\\text{eff}} = +\\infty$), pre-splits `FLOW`, passes `budget = (1 - W_flow) * dq` to `outChannelPulse` (instantaneous `PULSE` with $B_{\\text{eff}} = +\\infty$, no $\\Delta\\tau$) or `outChannelStream`, and distributes `budget - consumed` (plus unsealed $q_{\\text{after}}$ on close) across `MATCH` and `REST`."
+  , colChannelRole          := "Channel Role"
+  , colLifecycleSem         := "Lifecycle & Behavior"
+  , colAdapterAuth          := "Adapter Authority"
+  , runtimeCorrHeading      := "1.2 Continuous-to-Discrete Mapping"
+  , colContPrim             := "Tier 0 Continuous Primitive"
+  , colRuntimeReal          := "Tier 1 Discrete Realization"
+  , colExactDev             := "Exactness & Error Bounds"
+  , runtimeSec2Heading      := "2. Flow Graphs, Core IR Lowering, and Topological Bandwidth"
+  , runtimeSec2Intro        := ""
+  , runtimeSec3Heading      := "3. Channel Identity, World-Adapter Boundary, and Locus Geometry"
+  , runtimeSec3Intro        := ""
+  , runtimeSec4Heading      := "4. Four-Stage Step Pipeline and Conservation Lifecycle"
+  , runtimeSec4Intro        := ""
+  , runtimeSec5Heading      := "5. World-Modeling Walkthroughs (Non-Normative)"
+  , runtimeSec5Intro        := ""
+  , runtimeScenariosNote    := "> **Non-Normative Examples**: The seven scenarios below illustrate modeling patterns built on Sections 1–4 and are not normative requirements."
+  , runtimePatternsHead     := "5.1 Scenario Summary"
+  , colPatternName          := "Scenario"
+  , colCoreMech             := "Graph & Channel Mechanism"
+  , colVerifiedOut          := "Verified Outcome"
+  , runtimeExamplesPtrLabel := "Related Universal Theorems & Example Proofs"
   -- 4. spec/interface.md
-  , ifaceTitle           := s!"OGMR Abstract Interface and Extension Specification (v{specVersionString})"
-  , ifaceSubtitle        := "> Tier 2 (Language-Agnostic Interface · Audited Host TCB) — Object Model, Authoring Abstractions, Callback Firewall, and Extension Rules"
-  , ifaceIntro           := "This document specifies the **language-agnostic** OGMR interface contract guiding concrete host-language bindings and future convenience/extension APIs, paired with an explicit CompCert-style inventory of all host-boundary TCB obligations.\n\nFor the authoritative reference native binary ABI projection, see [c-api.md](c-api.md)."
-  , ifaceSec1Heading     := "1. Core Minimal Interface, Authoring Extensions, and Non-Core Profiles"
-  , ifaceSec1Intro       := "Authoring conveniences such as `Pattern`, `Composition`, `LexiconImport`, and future ergonomic helpers do not exist in pure continuous flow theory. This section separates the minimal Core Interface from verified authoring extensions, admission rules for future sugar, and deferred non-core profiles (JSON interchange and read-only inspection queries)."
-  , colProfileClass      := "Interface Profile"
-  , colProfileScope      := "Capabilities"
-  , colProfileStatus     := "Stability & Lean Verification Requirement"
-  , ifaceSec2Heading     := "2. Abstract Object Model, Ownership, and Multi-Run Isolation"
-  , ifaceSec2ObjectsHead := "2.1 Abstract Object Taxonomy and Concurrency"
-  , colObjName           := "Abstract Object"
-  , colObjTier           := "Profile"
-  , colObjOwner          := "Lifetime & Concurrency Semantics"
-  , ifaceSec2FormalHead  := "2.2 Formal Object Model and Multi-Run Isolation Contracts"
-  , ifaceSec3Heading     := "3. Authoring Abstractions and Extension Lowering Soundness"
-  , ifaceSec3Intro       := "This section specifies kernel-verified lossless lowering contracts for multi-source lexicon authoring, modular pattern composition, and future convenience extensions."
-  , ifaceSec4Heading     := "4. Abstract Statuses, Callback Firewall, and Numeric Sanitization"
-  , ifaceSec4Intro       := "This section presents the abstract status outcomes, per-Run non-reentrancy guards, scoped callback permissions, unrefusable `OUT(NONE)` firewall, and numeric sanitization rules specified by the audited tables and formal theorems below."
-  , ifaceSec4StatusHead  := "4.1 Language-Agnostic Status Outcomes"
-  , ifaceSec4MatrixHead  := "4.2 Scoped Callback Action Permission Matrix"
-  , ifaceSec4FirewallHead := "4.3 Numeric Sanitization and Diagnostic Event Firewall"
-  , ifaceSec4FormalHead  := "4.4 Formal Non-Reentrancy and Firewall Theorems"
-  , ifaceSec5Heading     := "5. Language Binding Projection Rules"
-  , ifaceSec5Intro       := "The Lean-declared, theorem-backed projection rules for concrete host-language bindings are listed below:"
-  , ifaceSec5Outro       := "> **Reference Binding & Deferred Non-Core Profiles**: See [c-api.md](c-api.md) for the authoritative reference native binary ABI projection. JSON interchange helpers and read-only Lexicon/Graph inspection queries remain deferred non-core profiles to be formalized in Lean once the Core stabilizes."
-  , ifaceSec6TcbHeading  := "6. Audited Host-Interface TCB Boundary Inventory"
+  , ifaceTitle              := s!"OGMR Abstract Interface Specification (v{specVersionString})"
+  , ifaceSubtitle           := "> Tier 2 — Object Model, Modular Authoring, JSON Interchange, and Callback Permissions"
+  , ifaceIntro              := "This document defines the language-agnostic OGMR interface contract used by host-language bindings and authoring extensions.\n\nSee [runtime.md](runtime.md) for runtime semantics, [c-api.md](c-api.md) for the native binary ABI projection, and [verification.md](verification.md) for Lean 4 proofs and host TCB obligations."
+  , ifaceSec1Heading        := "1. Interface Profiles"
+  , ifaceSec1Intro          := ""
+  , colProfileClass         := "Profile"
+  , colProfileScope         := "Capabilities"
+  , colProfileStatus        := "Stability & Verification"
+  , ifaceSec2Heading        := "2. Object Model and Multi-Execution Isolation"
+  , ifaceSec2ObjectsHead    := "2.1 Object Taxonomy"
+  , colObjName              := "Object"
+  , colObjTier              := "Profile"
+  , colObjOwner             := "Role, Ownership & Concurrency"
+  , ifaceSec2FormalHead     := "2.2 Multi-Execution Context and Isolation"
+  , ifaceSec3Heading        := "3. Modular Authoring, JSON Interchange, and Extensions"
+  , ifaceSec3Intro          := ""
+  , ifaceSec4Heading        := "4. Status Codes, Callback Permissions, and Input Clamping"
+  , ifaceSec4Intro          := ""
+  , ifaceSec4StatusHead     := "4.1 Status Codes"
+  , ifaceSec4MatrixHead     := "4.2 Scoped Callback Permissions"
+  , ifaceSec4FirewallHead   := "4.3 Input Clamping and Diagnostics"
+  , ifaceSec4FormalHead     := "4.4 Non-Reentrancy and Token Isolation"
+  , ifaceSec5Heading        := "5. Language Binding Projection Rules"
+  , ifaceSec5Intro          := "Host-language bindings projecting Tier 2 must satisfy four structural rules:"
+  , ifaceSec5Outro          := "> **Native Binding**: See [c-api.md](c-api.md) for the native binary ABI projection covering v1.0.0 Core."
+  , ifaceSec6VerifHeading   := "6. Formal Verification and Host TCB"
+  , fmtIfaceSec6VerifBody   := fun t2 =>
+      s!"Tier 2 interface invariants are proved in Lean 4; `{t2}` host-runtime boundary obligations (allocator failure, thread safety, callback stack frames, and JSON lexical/schema checks) are tracked as audited TCB.\n\n- [Tier 2 Host-Interface TCB Inventory → verification.md#tcb-tier2](verification.md#tcb-tier2)\n- [Tier 2 Table Backing → verification.md#backing-interface](verification.md#backing-interface)"
   -- 5. spec/c-api.md
-  , capiTitle            := s!"OGMR C11 Surface API & Binary ABI Specification (v{specVersionString})"
-  , capiSubtitle         := "> Tier 3 (C11 Binding Projection · Audited ABI/Host TCB) — Authoritative `native/include/ogmr/ogmr.h` Contract and Verified 64-Bit ABI"
-  , fmtCapiIntro         := fun nHandles nVIds nEnums nStructs nFns =>
-      s!"This document is the authoritative mechanical projection of [interface.md](interface.md) onto the C11 header [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (spec baseline `v{specVersionString}`), specifying all {nHandles} opaque handles, {nVIds} value IDs, C11 firewall mappings, {nEnums} fixed-width 4-byte enumerations, {nStructs} verified 64-bit standard-layout structs, and all {nFns} core exported functions.\n\nSee [theory.md](theory.md) for continuous mathematics, [runtime.md](runtime.md) for world-adapter semantics, and [interface.md](interface.md) for language-agnostic interface and isolation proofs."
-  , capiVerifFunctions   := "Exported C11 Functions"
-  , capiVerifHandles     := "Opaque Handles / Value IDs"
-  , capiVerifEnums       := "Fixed-Width 4-Byte Enums (`*_FORCE32`)"
-  , capiVerifStructs     := "Standard-Layout Structs (64-Bit Model Size/Align/Padding Proved; Field Offsets Checked via C11 _Static_assert)"
-  , capiSec1Heading      := "1. Header Conventions, General ABI Contracts, and Custom Allocator"
-  , capiSec1GeneralHead  := "1.1 General ABI Contracts"
-  , capiSec1AllocHead    := "1.2 Custom Memory Allocator Contract (`OgmrAllocator`)"
-  , capiSec2Heading      := "2. Opaque Handle and Value Identifier Mapping"
+  , capiTitle               := s!"OGMR C11 API and Binary ABI Reference (v{specVersionString})"
+  , capiSubtitle            := "> Tier 3 — `native/include/ogmr/ogmr.h` Reference and 64-Bit Standard-Layout ABI"
+  , fmtCapiIntro            := fun nHandles nVIds nEnums nStructs nFns =>
+      s!"This document specifies [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (spec baseline `v{specVersionString}`): {nHandles} opaque handles, {nVIds} value IDs, {nEnums} 4-byte enums, {nStructs} 64-bit standard-layout structs, and {nFns} exported functions.\n\nSee [theory.md](theory.md) for continuous theory, [runtime.md](runtime.md) for runtime semantics, [interface.md](interface.md) for the abstract interface, and [verification.md](verification.md) for ABI proofs and TCB obligations."
+  , capiSec1Heading         := "1. Header Conventions, General Contracts, and Custom Allocator"
+  , capiSec1GeneralHead     := "1.1 General ABI Contracts"
+  , capiSec1StatusHead      := "1.2 Common Status Code Conventions"
+  , capiSec1StatusBody      := "Unless noted otherwise in Section 6, `OgmrStatus`-returning functions share four common outcomes:\n\n- **`OGMR_STATUS_OK`**: operation succeeded and output pointers were populated.\n- **`OGMR_STATUS_INVALID_ARGUMENT`**: a required pointer is `NULL`, a span violates `count == 0 || ptr != NULL`, a scalar is `NaN` or out of range, an ID is sentinel `0`, or an asset belongs to another `OgmrContext`.\n- **`OGMR_STATUS_REENTRANT_CALL`**: re-entering a mutable builder from its own allocator callback, or calling `Step`/`Cancel` on an `OgmrExecution` currently inside an Adapter callback.\n- **`OGMR_STATUS_OUT_OF_MEMORY`**: the active `OgmrAllocator` returned `NULL`."
+  , capiSec1AllocHead       := "1.3 Custom Memory Allocator (`OgmrAllocator`)"
+  , capiSec2Heading         := "2. Opaque Handles and Value Identifiers"
   , fmtCapiSec2HandlesHead  := fun n => s!"2.1 Opaque Pointer Handles ({n})"
   , fmtCapiSec2ValueIdsHead := fun n => s!"2.2 Value Identifier Types ({n})"
-  , capiSec3Heading      := "3. C11 Scoped Callback Matrix and IEEE-754 Firewall Mapping"
-  , capiSec3Intro        := "The tables below are mechanically projected from [interface.md](interface.md) §4 onto exact C11 function names and `OgmrDiagnosticCode` enumerators (see [interface.md](interface.md) §4.4 for the formal non-reentrancy and sink firewall theorems)."
-  , capiSec3MatrixHead   := "3.1 C11 Scoped Callback Context Validity Matrix"
-  , capiSec3FirewallHead := "3.2 C11 IEEE-754 Sanitization and Diagnostic Firewall"
-  , fmtCapiSec4Heading   := fun n => s!"4. Authoritative Enumerations ({n} `*_FORCE32` 4-Byte Enums)"
-  , capiSec4Intro        := "Every enumeration includes a `0x7FFFFFFF` sentinel enumerator forcing a fixed 4-byte (`sizeof == 4`) representation on standard 64-bit LP64/LLP64 C11/C++ targets (statically verified via `_Static_assert(sizeof(...) == 4)`)."
-  , fmtCapiSec5Heading   := fun n => s!"5. Standard-Layout Structures and Verified 64-Bit Binary ABI ({n} Structs)"
-  , fmtCapiSec5Intro     := fun n => s!"All {n} public structs use C11 standard layout with zero hidden dependencies (natural platform packing required). Every `sizeof`, `alignof`, and padding count is proved in the `OGMR.AbiSpec` 64-bit layout model, and `sizeof`, `alignof`, and per-field `offsetof` are cross-checked against `ogmr.h` via C11 `_Static_assert` on 64-bit LP64/LLP64 targets."
-  , capiSec5SummaryHead  := "5.1 64-Bit Layout Summary"
-  , capiSec5DetailHead   := "5.2 Per-Structure Field & Offset Reference"
-  , fmtCapiSec6Heading   := fun n => s!"6. Complete Core Exported Function Reference ({n} Functions)"
-  , fmtCapiSec6Intro     := fun n => s!"Exact C11 prototypes, parameter preconditions, behavioral contracts, `OgmrStatus` matrices, and formal/TCB backing for all {n} core exported functions in `ogmr.h` (read-only reflection/symbol queries and JSON helpers remain deferred non-core profiles)."
-  , capiSec7Heading      := "7. Minimal Complete C11 Usage Sketch"
-  , capiSec7Intro        := "A minimal self-contained C11 example demonstrating context creation, lexicon registration, two-node graph compilation, a single-pulse step loop, and ordered resource cleanup."
-  , capiSec8TcbHeading   := "8. Audited C11 Binding TCB Boundary Inventory"
+  , capiSec3Heading         := "3. C11 Callback Permissions and Input Clamping"
+  , capiSec3Intro           := "Projections of [interface.md](interface.md) §4 onto C11 functions and `OgmrDiagnosticCode` enumerators."
+  , capiSec3MatrixHead      := "3.1 Scoped Callback Permissions"
+  , capiSec3FirewallHead    := "3.2 IEEE-754 Input Clamping and Diagnostics"
+  , fmtCapiSec4Heading      := fun n => s!"4. Enumerations ({n} `*_FORCE32` 4-Byte Enums)"
+  , capiSec4Intro           := "Each enum includes a `0x7FFFFFFF` sentinel forcing a 4-byte (`sizeof == 4`) representation on 64-bit LP64/LLP64 C11/C++ targets."
+  , fmtCapiSec5Heading      := fun n => s!"5. Standard-Layout Structs and 64-Bit ABI ({n} Structs)"
+  , fmtCapiSec5Intro        := fun n => s!"All {n} public structs are C11 standard-layout types using natural platform alignment (do not include `ogmr.h` under `#pragma pack(1)`). Every 64-bit `sizeof`, `alignof`, padding count, and field `offsetof` is checked by Lean 4 and C11 `_Static_assert`."
+  , capiSec5SummaryHead     := "5.1 64-Bit Layout Summary"
+  , capiSec5DetailHead      := "5.2 Field Layouts"
+  , fmtCapiSec6Heading      := fun n => s!"6. Exported C11 Functions ({n} Functions)"
+  , fmtCapiSec6Intro        := fun n => s!"Prototypes, preconditions, behavior, and `OgmrStatus` outcomes for all {n} exported functions in `ogmr.h`, grouped by subsystem. Per-function Lean 4 theorem and TCB traceability is listed in [verification.md#backing-capi](verification.md#backing-capi)."
+  , capiSec6JumpLabel       := "**Subsystems**"
+  , capiSec7Heading         := "7. Minimal C11 Usage Example"
+  , capiSec7Intro           := "Self-contained C11 example covering context creation, lexicon registration, two-node graph compilation, stateless adapter setup, a single-step execution loop, and cleanup."
+  , capiSec8VerifHeading    := "8. Formal Verification and ABI TCB"
+  , fmtCapiSec8VerifBody    := fun nFns nCbs nEnums nStructs t3 =>
+      s!"All `{nFns}` exported C11 functions, {nCbs} callback signatures, {nEnums} enum widths, and {nStructs} struct layouts are checked by Lean 4 and C11 `_Static_assert`, with `{t3}` audited ABI and host boundary obligations.\n\n- [Tier 3 C11 ABI TCB Inventory → verification.md#tcb-tier3](verification.md#tcb-tier3)\n- [Per-Function Proof & TCB Matrix → verification.md#backing-capi](verification.md#backing-capi)"
+  -- 6. spec/verification.md
+  , verifDocTitle           := s!"OGMR Formal Verification Appendix (v{specVersionString})"
+  , verifDocSubtitle        := "> Verification Appendix — Lean 4 Proof Index, Metrics, Theorem Signatures, and TCB Inventory"
+  , verifDocIntro           := "This appendix collects the machine-checked verification artifacts behind [theory.md](theory.md), [runtime.md](runtime.md), [interface.md](interface.md), and [c-api.md](c-api.md)."
+  , verifHeading            := "1. Verification Summary"
+  , verifColMetric          := "Metric"
+  , verifColValue           := "Kernel-Reflected Value"
+  , verifSpecUnits          := "Spec Units & Proofs (`Def` / `Unit` / `Prop` / `Example`)"
+  , verifTierBreakdown      := "Entries by Tier (Theory / Runtime / Interface / Examples)"
+  , verifTcbBreakdown       := "Audited TCB Obligations (Tier 0–1 / Tier 2 / Tier 3)"
+  , verifUserThms           := "Verified User Theorems (Public / Total)"
+  , verifAxioms             := "Axioms Used"
+  , verifAxiomsNone         := "Pure logical kernel (no extra axioms)"
+  , verifAbiCheck           := "C11 Binary ABI Checks"
+  , fmtVerifAbiCheckVal     := fun nEnums nStructs nFns nCbs =>
+      s!"C11 `_Static_assert` checks version macros, {nEnums} enum widths/values, and {nStructs} struct 64-bit layouts (`sizeof`, `alignof`, field `offsetof`); typed function-pointer checks verify all {nFns} exports and {nCbs} callback signatures."
+  , fmtSpecUnitsSummary     := fun nDef nUnit nProp nEx => s!"`{nDef}` defs + `{nUnit}` theorem units + `{nProp}` property theorems (+ `{nEx}` non-normative examples)"
+  , fmtTierBreakdown        := fun t r i ex => s!"`{t}` / `{r}` / `{i}` / `{ex}`"
+  , fmtTcbBreakdown         := fun t2 t3 => s!"Tier 0–1: `0` / Tier 2: `{t2}` host obligations / Tier 3: `{t3}` ABI & host obligations"
+  , tcbHeading              := "2. Audited Trusted Computing Base (TCB)"
+  , tcbZeroTier01Note       := "> **Scope & Zero-TCB Tiers**: Tiers 0 and 1 carry zero explicit TCB obligations. The Lean 4 kernel checks each formal theorem under its stated hypotheses, and `ogmr_spec_gen` verifies acyclic tier provenance, axiom purity, and generated-file sync. Only the abstract host interface (Tier 2) and concrete C11 ABI (Tier 3) introduce the audited boundary obligations below."
+  , tcbTier2SubHeading      := "2.1 Tier 2 — Abstract Host Interface Obligations"
+  , tcbTier3SubHeading      := "2.2 Tier 3 — C11 Binary ABI & Runtime Obligations"
+  , tcbColScope             := "Object / API"
+  , tcbColObligation        := "Host / ABI Boundary Obligation"
+  , tcbColGate              := "Verification Method"
+  , fmtTcbGateTag           := fun g => s!"TCB ({g})"
+  , fmtScopeOverflow        := fun head3 total => s!"{head3}, ... ({total} total)"
+  , verifProofsHeading      := "3. Proof Index (Lean 4 Declarations & Theorems)"
+  , verifProofsIntro        := "Each `#proof-<unitKey>` anchor below corresponds to the proof links in [theory.md](theory.md), [runtime.md](runtime.md), and [interface.md](interface.md)."
+  , verifTier0Head          := "3.1 Tier 0 — Continuous Core Theory (`theory.md`)"
+  , verifTier1Head          := "3.2 Tier 1 — Runtime Semantics (`runtime.md`)"
+  , verifTier2Head          := "3.3 Tier 2 — Abstract Interface (`interface.md`)"
+  , verifExamplesHead       := "3.4 Tier 1 Walkthrough Proofs (`runtime.md` §5)"
+  , verifPrimaryDecl        := "**Primary Lean 4 Declaration**"
+  , verifBackingHeading     := "4. Table & C11 API Backing Matrix"
+  , fmtVerifBackingIntro    := fun nFns => s!"Theorem and TCB traceability for every structured table and all {nFns} exported C11 functions."
+  , verifBackingT1Head      := "4.1 Tier 1 Runtime Tables (Zero TCB)"
+  , verifBackingExHead      := "4.2 Walkthrough Cross-References"
+  , verifBackingT2Head      := "4.3 Tier 2 Interface Tables & Projection Rules"
+  , verifBackingT3Head      := "4.4 Tier 3 C11 Clamping Table & Exported Functions"
+  , verifBackingT3FuncsHead := "Exported C11 Functions"
   -- Table column headers & labels
-  , colHandle            := "Handle Type"
-  , colCategory          := "Category"
-  , colRole              := "Role & Lifetime"
-  , colType              := "Type"
-  , colUnderlying        := "Underlying C Type"
-  , colAction            := "Abstract Action"
-  , colFunction          := "Function"
-  , colInCh              := "`IN` Channel"
-  , colOutConcept        := "`OUT(concept)` Channel"
-  , colOutNone           := "Terminal `OUT(NONE)`"
-  , colOutOfScope        := "Out of Scope"
-  , colSource            := "External Input Source"
-  , colInvalidInput      := "Out-of-Range / Invalid Input"
-  , colCoreAction        := "Mandatory Core Action"
-  , colDiagEvent         := "Diagnostic Event"
-  , colDiagCode          := "C11 Diagnostic Code"
-  , colEnumerator        := "Enumerator"
-  , colValue             := "Integer Value"
-  , colSemantics         := "Normative Semantics"
-  , colStruct            := "Structure"
-  , colSize64            := "`sizeof` (64-bit)"
-  , colAlign64           := "`alignof`"
-  , colPadding           := "Padding"
-  , colPurpose           := "Purpose"
-  , colOffset            := "`offsetof`"
-  , colField             := "Field"
-  , colCType             := "C11 Type"
-  , colBytes             := "Bytes"
-  , colDescription       := "Description"
-  , lblPreconditions     := "**Preconditions**"
-  , lblStatusMatrix      := "**Status Matrix**"
-  , colStatus            := "Status"
-  , colCondition         := "Condition"
-  , lblNoStatusReturn    := "**Return**: Non-`OgmrStatus` function (see prototype and description above)."
+  , colHandle               := "Handle Type"
+  , colCategory             := "Category"
+  , colRole                 := "Role"
+  , colType                 := "Type"
+  , colUnderlying           := "Underlying C Type"
+  , colAction               := "Action"
+  , colFunction             := "Function"
+  , colInCh                 := "`IN`"
+  , colOutConcept           := "`OUT(concept)`"
+  , colOutNone              := "`OUT(NONE)`"
+  , colOutOfScope           := "Out of Scope"
+  , colSource               := "Input Source"
+  , colInvalidInput         := "Out-of-Range / Invalid Input"
+  , colCoreAction           := "Mandatory Core Action"
+  , colDiagEvent            := "Diagnostic Event"
+  , colDiagCode             := "C11 Diagnostic Code"
+  , colEnumerator           := "Enumerator"
+  , colValue                := "Value"
+  , colSemantics            := "Semantics"
+  , colStruct               := "Structure"
+  , colSize64               := "`sizeof`"
+  , colAlign64              := "`alignof`"
+  , colPadding              := "Padding"
+  , colPurpose              := "Purpose"
+  , colOffset               := "`offsetof`"
+  , colField                := "Field"
+  , colCType                := "C11 Type"
+  , colBytes                := "Bytes"
+  , colDescription          := "Description"
+  , lblPreconditions        := "**Preconditions**"
+  , lblStatusMatrix         := "**Status Codes**"
+  , colStatus               := "Status"
+  , colCondition            := "Condition"
+  , lblNoStatusReturn       := "**Return**: Non-`OgmrStatus` function (see prototype and description above)."
   }
 
 end OGMR.Spec.DocStrings

@@ -1,10 +1,10 @@
 {
-  "format": "ogmr-vectors-graph/0.9.0",
-  "version": "0.9.0",
-  "description": "Cross-language conformance vectors for OGMR 0.9.0 pure G=(V,E) Pattern & Composition validation, automatic IN/OUT inference, flattening transparency, unit-consistent T2 topologyBandwidth, and Perron-Frobenius zero-latency contractive cycle checks.",
+  "format": "ogmr-vectors-graph/1.0.0",
+  "version": "1.0.0",
+  "description": "Cross-language conformance vectors for OGMR 1.0.0 pure G=(V,E) Pattern & modular Graph validation, automatic IN/OUT inference, flattening transparency, unit-consistent T2 topologyBandwidth, named params & local name refs, allowedMeasures whitelists, and Perron-Frobenius zero-latency contractive cycle checks.",
   "lexicons": [
     {
-      "format": "ogmr-lexicon/0.9.0",
+      "format": "ogmr-lexicon/1.0.0",
       "id": "demo.frostfire",
       "doc": "Scenario 1 amphibious frostfire lexicon with multi-hop fire->mana->ice conversion.",
       "measures": [
@@ -41,24 +41,32 @@
       "concepts": [
         {
           "name": "wet_sensor",
-          "measure": "mana"
+          "allowedMeasures": [
+            "mana"
+          ]
         },
         {
           "name": "chill_shock",
-          "measure": "ice"
+          "allowedMeasures": [
+            "ice"
+          ]
         },
         {
           "name": "heat_wave",
-          "measure": "fire"
+          "allowedMeasures": [
+            "fire"
+          ]
         },
         {
           "name": "frost_nova",
-          "measure": "ice"
+          "allowedMeasures": [
+            "ice"
+          ]
         }
       ]
     },
     {
-      "format": "ogmr-lexicon/0.9.0",
+      "format": "ogmr-lexicon/1.0.0",
       "id": "demo.ballistic",
       "doc": "Scenario 2 ballistic fireball, healing aura, and detonation concepts.",
       "measures": [
@@ -69,7 +77,9 @@
       "concepts": [
         {
           "name": "ballistic",
-          "measure": "fire",
+          "allowedMeasures": [
+            "fire"
+          ],
           "params": [
             {
               "name": "speed",
@@ -85,16 +95,20 @@
         },
         {
           "name": "heal_aura",
-          "measure": "fire"
+          "allowedMeasures": [
+            "fire"
+          ]
         },
         {
           "name": "boom",
-          "measure": "fire"
+          "allowedMeasures": [
+            "fire"
+          ]
         }
       ]
     },
     {
-      "format": "ogmr-lexicon/0.9.0",
+      "format": "ogmr-lexicon/1.0.0",
       "id": "demo.laser",
       "measures": [
         {
@@ -115,7 +129,9 @@
       "concepts": [
         {
           "name": "fire_beam",
-          "measure": "fire",
+          "allowedMeasures": [
+            "fire"
+          ],
           "params": [
             {
               "name": "intensity",
@@ -127,7 +143,7 @@
       ]
     },
     {
-      "format": "ogmr-lexicon/0.9.0",
+      "format": "ogmr-lexicon/1.0.0",
       "id": "demo.ritual",
       "measures": [
         {
@@ -157,7 +173,49 @@
       "concepts": [
         {
           "name": "summon",
-          "measure": "ritual"
+          "allowedMeasures": [
+            "ritual"
+          ]
+        }
+      ]
+    },
+    {
+      "format": "ogmr-lexicon/1.0.0",
+      "id": "demo.whitelist",
+      "doc": "v1.0.0 multi-measure whitelist and named parameter range lexicon.",
+      "measures": [
+        {
+          "name": "fire"
+        },
+        {
+          "name": "frost"
+        },
+        {
+          "name": "earth"
+        }
+      ],
+      "conversions": [
+        {
+          "from": "fire",
+          "to": "frost",
+          "rate": 0.8,
+          "loss": 0.1
+        }
+      ],
+      "concepts": [
+        {
+          "name": "elemental_burst",
+          "allowedMeasures": [
+            "fire",
+            "frost"
+          ],
+          "params": [
+            {
+              "name": "radius",
+              "min": 0,
+              "max": 10
+            }
+          ]
         }
       ]
     }
@@ -179,12 +237,12 @@
         }
       ],
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "id": "pat.laser_sink",
         "lexicon": "demo.laser",
         "nodes": [
           {
-            "label": "beam_out",
+            "name": "beam_out",
             "concept": "fire_beam",
             "params": [
               99
@@ -218,20 +276,20 @@
         }
       ],
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "id": "pat.unit_topob",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
-            "label": "in_mana",
+            "name": "in_mana",
             "measure": "mana"
           },
           {
-            "label": "shock_act",
+            "name": "shock_act",
             "concept": "chill_shock"
           },
           {
-            "label": "nova_sink",
+            "name": "nova_sink",
             "concept": "frost_nova"
           }
         ],
@@ -273,18 +331,18 @@
         }
       ],
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "id": "pat.theta0_leak_allowed",
         "lexicon": "demo.laser",
         "nodes": [
           {
-            "label": "in_mana",
+            "name": "in_mana",
             "measure": "mana",
             "threshold": 0,
             "leak": 2.5
           },
           {
-            "label": "beam",
+            "name": "beam",
             "concept": "fire_beam",
             "threshold": 0,
             "leak": 1.2,
@@ -305,7 +363,7 @@
     },
     {
       "name": "contractive_zero_latency_router_lif_loop",
-      "doc": "Zero-latency B=+INFINITY router <-> lif cycle with effective loop gain 0.5 < 1 passes Rule 3.",
+      "doc": "Zero-latency B=+INFINITY router <-> lif cycle (including bandwidth: 0 lowering to +INFINITY) with effective loop gain 0.5 < 1 passes Rule 3.",
       "target": "DIRECT_GRAPH",
       "expectedInEntries": [
         {
@@ -324,25 +382,25 @@
         }
       ],
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "id": "pat.contractive_zero_loop",
         "lexicon": "demo.laser",
         "nodes": [
           {
-            "label": "in_mana",
+            "name": "in_mana",
             "measure": "mana"
           },
           {
-            "label": "router_hub",
+            "name": "router_hub",
             "measure": "fire"
           },
           {
-            "label": "lif_gate",
+            "name": "lif_gate",
             "measure": "fire",
             "threshold": 10
           },
           {
-            "label": "beam_out",
+            "name": "beam_out",
             "concept": "fire_beam",
             "params": [
               20
@@ -353,7 +411,8 @@
           {
             "from": 1,
             "to": 2,
-            "weight": 1
+            "weight": 1,
+            "bandwidth": 0
           },
           {
             "from": 2,
@@ -376,7 +435,7 @@
     {
       "name": "two_instance_modular_composition_flattening",
       "doc": "Flattens two Pattern instances connected by B=10 wire with zero authoring origin leakage.",
-      "target": "COMPOSITION_GRAPH",
+      "target": "GRAPH",
       "expectedInEntries": [
         {
           "measure": "mana",
@@ -393,28 +452,28 @@
           "topologyBandwidth": 10
         }
       ],
-      "composition": {
-        "format": "ogmr-composition/0.9.0",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "id": "comp.source_to_sink",
         "lexicon": "demo.laser",
         "patterns": {
           "pat.mana_src": {
-            "format": "ogmr-pattern/0.9.0",
+            "format": "ogmr-pattern/1.0.0",
             "lexicon": "demo.laser",
             "nodes": [
               {
-                "label": "in_mana",
+                "name": "in_mana",
                 "measure": "mana"
               }
             ]
           },
           "pat.laser_sink": {
-            "format": "ogmr-pattern/0.9.0",
+            "format": "ogmr-pattern/1.0.0",
             "id": "pat.laser_sink",
             "lexicon": "demo.laser",
             "nodes": [
               {
-                "label": "beam_out",
+                "name": "beam_out",
                 "concept": "fire_beam",
                 "params": [
                   99
@@ -426,14 +485,14 @@
         "instances": [
           {
             "pattern": "pat.mana_src",
-            "label": "src"
+            "name": "src"
           },
           {
             "pattern": "pat.laser_sink",
-            "label": "act"
+            "name": "act"
           }
         ],
-        "wires": [
+        "channels": [
           {
             "fromInstance": 1,
             "fromNode": 1,
@@ -466,20 +525,20 @@
         }
       ],
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "id": "pat.m1c_router_splice",
         "lexicon": "demo.laser",
         "nodes": [
           {
-            "label": "in_mana",
+            "name": "in_mana",
             "measure": "mana"
           },
           {
-            "label": "mid_router",
+            "name": "mid_router",
             "measure": "mana"
           },
           {
-            "label": "beam_out",
+            "name": "beam_out",
             "concept": "fire_beam",
             "params": [
               15
@@ -523,16 +582,16 @@
         }
       ],
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "id": "pat.m1e_lif_sugar",
         "lexicon": "demo.laser",
         "nodes": [
           {
-            "label": "in_mana",
+            "name": "in_mana",
             "measure": "mana"
           },
           {
-            "label": "lif_beam",
+            "name": "lif_beam",
             "concept": "fire_beam",
             "threshold": 5,
             "params": [
@@ -549,6 +608,90 @@
           }
         ]
       }
+    },
+    {
+      "name": "named_refs_and_params_whitelist_graph",
+      "doc": "v1.0.0: Uses local string node/instance name references, named params { radius: 3.0 }, and multi-measure whitelist elemental_burst on frost.",
+      "target": "GRAPH",
+      "expectedInEntries": [
+        {
+          "measure": "fire",
+          "topologyBandwidth": 12
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "measure": "frost",
+          "concept": "elemental_burst",
+          "clampedParams": [
+            3
+          ],
+          "topologyBandwidth": 9.6
+        }
+      ],
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.named_refs_burst",
+        "lexicon": "demo.whitelist",
+        "patterns": {
+          "pat.source": {
+            "format": "ogmr-pattern/1.0.0",
+            "lexicon": "demo.whitelist",
+            "nodes": [
+              {
+                "name": "emitter",
+                "measure": "fire"
+              }
+            ]
+          },
+          "pat.burst": {
+            "format": "ogmr-pattern/1.0.0",
+            "lexicon": "demo.whitelist",
+            "nodes": [
+              {
+                "name": "relay",
+                "measure": "fire"
+              },
+              {
+                "name": "burst",
+                "measure": "frost",
+                "concept": "elemental_burst",
+                "params": {
+                  "radius": 3
+                }
+              }
+            ],
+            "channels": [
+              {
+                "from": "relay",
+                "to": "burst",
+                "weight": 1,
+                "bandwidth": 12
+              }
+            ]
+          }
+        },
+        "instances": [
+          {
+            "pattern": "pat.source",
+            "name": "src"
+          },
+          {
+            "pattern": "pat.burst",
+            "name": "sink"
+          }
+        ],
+        "channels": [
+          {
+            "fromInstance": "src",
+            "fromNode": "emitter",
+            "toInstance": "sink",
+            "toNode": "relay",
+            "weight": 1,
+            "bandwidth": 15
+          }
+        ]
+      }
     }
   ],
   "invalid": [
@@ -558,12 +701,12 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "id": "pat.laser_sink",
         "lexicon": "demo.laser",
         "nodes": [
           {
-            "label": "beam_out",
+            "name": "beam_out",
             "concept": "fire_beam",
             "params": [
               99
@@ -578,7 +721,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "INVALID_ARGUMENT",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -596,7 +739,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "INVALID_ARGUMENT",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.ballistic",
         "nodes": [
           {
@@ -623,7 +766,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "INVALID_ARGUMENT",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -648,7 +791,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -673,7 +816,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -705,7 +848,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -747,7 +890,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.ritual",
         "nodes": [
           {
@@ -771,7 +914,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -808,7 +951,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -838,7 +981,7 @@
       "target": "DIRECT_GRAPH",
       "expectedStatus": "VALIDATION_FAILED",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -864,11 +1007,11 @@
     },
     {
       "name": "non_positive_internal_bandwidth",
-      "rule": "Internal channel bandwidth must be strictly > 0",
+      "rule": "Internal channel bandwidth must be >= 0 (0, null, and omitted lower to +INFINITY; negative bandwidth is rejected as VALUE_OUT_OF_RANGE)",
       "target": "DIRECT_GRAPH",
       "expectedStatus": "INVALID_ARGUMENT",
       "pattern": {
-        "format": "ogmr-pattern/0.9.0",
+        "format": "ogmr-pattern/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -882,7 +1025,37 @@
           {
             "from": 1,
             "to": 2,
-            "bandwidth": 0
+            "bandwidth": -1
+          }
+        ]
+      }
+    },
+    {
+      "name": "measure_not_in_concept_allowed_measures_whitelist",
+      "rule": "v1.0.0: Explicit node measure must belong to concept allowedMeasures whitelist",
+      "target": "DIRECT_GRAPH",
+      "expectedStatus": "INVALID_ARGUMENT",
+      "pattern": {
+        "format": "ogmr-pattern/1.0.0",
+        "lexicon": "demo.whitelist",
+        "nodes": [
+          {
+            "name": "in_earth",
+            "measure": "earth"
+          },
+          {
+            "name": "bad_burst",
+            "measure": "earth",
+            "concept": "elemental_burst",
+            "params": {
+              "radius": 3
+            }
+          }
+        ],
+        "channels": [
+          {
+            "from": "in_earth",
+            "to": "bad_burst"
           }
         ]
       }

@@ -10,6 +10,7 @@ import OGMR.Runtime.Adapter
 import OGMR.Runtime.Engine
 import OGMR.Runtime.MetaTheorems
 import OGMR.Interface.Authoring
+import OGMR.Interface.JsonCodec
 import OGMR.Interface.ApiContract
 import OGMR.Interface.InterfaceSpec
 import OGMR.Bindings.AbiSpec

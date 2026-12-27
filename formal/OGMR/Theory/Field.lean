@@ -521,15 +521,14 @@ theorem sumList_nonneg (xs : List α) (h : ∀ x ∈ xs, 𝟘 ≼ x) : 𝟘 ≼ 
 def expTaylor3 (x : α) : α :=
   𝟙 ⊞ x ⊞ ((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6)
 
-/-- Continuous exponential decay semigroup `decay(x) = e^{-x}` over any linearly ordered field
-`α` for $x \ge 0$, capturing the exact analytical properties of exponential decay without requiring
-external real-analysis dependencies:
+/-- Axiomatizes a continuous exponential decay semigroup $\text{decay}(x) = e^{-x}$ for $x \ge 0$
+over any linearly ordered field $\alpha$:
 
-- Multiplicative semigroup law: $\text{decay}(0) = 1$ and $\text{decay}(x + y) = \text{decay}(x)\,\text{decay}(y)$;
-- Positivity and contraction: $0 < \text{decay}(x) \le 1$;
-- Exact third-order Taylor envelope: $0 \le 1 - \text{decay}(x)\,P_3(x) \le \frac{x^4}{24}$ for all $x \ge 0$,
+- $\text{decay}(0) = 1$ and $\text{decay}(x + y) = \text{decay}(x)\,\text{decay}(y)$ for all $x, y \ge 0$;
+- $0 < \text{decay}(x) \le 1$ for all $x \ge 0$;
+- $0 \le 1 - \text{decay}(x)\,P_3(x) \le \frac{x^4}{24}$ for all $x \ge 0$,
   where $P_3(x) = 1 + x + \frac{x^2}{2} + \frac{x^3}{6}$. -/
-@[ogmr_def theoryLif 10 lif_semigroup "Continuous Exponential Decay Semigroup and LIF Dynamics"]
+@[ogmr_def theoryLif 10 lif_semigroup "Exponential Decay Semigroup and LIF Dynamics"]
 class ExpSemigroup (α : Type) [F : LinearOrderedField α] where
   decay                      : α → α
   decay_zero                 : decay 𝟘 = 𝟙

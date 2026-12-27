@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
-    "target": "es2023",
-    "lib": ["es2023"],
+    "target": "es2024",
+    "lib": ["es2024", "esnext.disposable"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "types": ["node"],
@@ -15,5 +15,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["src", "lexicons", "kits", "harness", "fixtures", "worlds", "test", "bench", "scripts", "studies", "examples", "viz"]
+  "include": ["bindings/node/src", "bindings/node/test", "examples/v1"]
 }

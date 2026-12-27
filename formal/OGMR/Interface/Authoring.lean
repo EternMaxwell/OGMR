@@ -7,27 +7,31 @@ import OGMR.Runtime.Engine.GlobalTheorems
 import OGMR.Spec.Attr
 
 /-!
-  # OGMR.Interface.Authoring — End-to-End Builders, Unified Topology & Extension Soundness
+  # OGMR.Interface.Authoring — End-to-End Builders, Unified Topology & Extension Soundness (v1.0.0)
 
   Machine-checked verification of OGMR's complete authoring-to-Core compilation pipeline:
   1. `LexiconBuilder` → `CompiledLexicon`:
      - Context-global monotonic 1-based ID allocation;
-     - Atomic `addMeasure`, `addConcept`, `addConversion`, and multi-source `import`
-       (cross-Context isolation, atomic namespace collision rejection, diamond idempotency);
-     - `lexiconBuilderBuild` sorting sparse Context `OgmrMeasureId`s strictly ascending into
-       dense `Fin nM`, guaranteeing C11 4th-key `OgmrMeasureId` canonicality = Core `Fin nM`
-       order, Theorem 2 validity, and import-order-independent APSP routing;
+     - Atomic `addMeasure`, `addConcept` (static `allowedMeasures` whitelist + named `ParamRange`
+       validation), `addConversion`, `clear` (preserving monotonic Context IDs), and multi-source
+       `import` (cross-Context isolation, atomic namespace collision rejection, diamond idempotency);
+     - `lexiconBuilderBuild` sorting sparse Context measure IDs strictly ascending into dense
+       `Fin nM`, guaranteeing 4th-key measure-ID canonicality = Core `Fin nM` order, Theorem 2
+       validity, concept `allowedMeasures` faithfulness, and import-order-independent APSP routing;
   2. `PatternBuilder` → `Pattern` / `CoreGraph`:
-     - Node validation (bound-concept measure inheritance on `measureId = none`, parameter arity,
-       LIF threshold/leak validation), channel validation (`exitKind`, `weight ∈ [0,1]`, `B > 0`),
-       non-empty Pattern build (0 auto-`IN` allowed), Graph build (`≥ 1` auto-`IN`), builder intact;
-  3. Cross-Lexicon `CompositionBuilder` → Unified Topology (`flattenComposition` / `compileComposition`):
+     - Node validation (`ConceptDef.allowedMeasures` enforcement: `[]` requires explicit measure,
+       `[m]` allows `none` auto-inherit or `some m`, `≥ 2` requires explicit `some m ∈ allowedMeasures`;
+       parameter arity; LIF threshold/leak validation), channel validation (`exitKind`,
+       `weight ∈ [0, 1]`, `B ≥ 0` with `0` normalized to `+∞`), `clear` (restarting local 1-based node IDs from `1`), non-empty
+       Pattern build (0 auto-`IN` allowed), Graph build (`≥ 1` auto-`IN`), builder intact;
+  3. Cross-Lexicon `GraphBuilder` (`CompositionBuilder`) → Unified Topology (`flattenComposition` / `compileComposition`):
      - Cross-Lexicon symbol remapping (`remapPattern`) preserving auto-`IN` identically;
-     - Complete structural faithfulness of `flattenComposition` for arbitrary multi-instance wired
-       compositions (injective vertex union, exact node preservation, exact bidirectional IFF
-       characterization of auto-`IN` deduction);
-     - General multi-instance wired runtime trajectory equivalence;
-     - Instance-order swap isomorphism (`FlowGraphIso`) instantiating `canonicalAutoInNodes_iso_equivariant`;
+     - Complete structural faithfulness of `flattenComposition` for arbitrary multi-instance
+       `GraphChannel`-wired compositions (injective vertex union, exact node preservation, exact
+       bidirectional IFF characterization of auto-`IN` deduction);
+     - `clear` (restarting local 1-based instance IDs from `1`), general multi-instance wired
+       runtime trajectory equivalence, and instance-order swap isomorphism (`FlowGraphIso`)
+       instantiating `canonicalAutoInNodes_iso_equivariant`;
   4. Non-vacuous `compileExtension` & `extension_lowering_soundness` (observational equivalence +
      inherited `CoreGraphValid`, `CoreGraphWellTyped`, `RunInv`, `ChannelIdInv`, and `LedgerLyapunov`).
 -/
@@ -43,10 +47,10 @@ structure RawMeasureDef where
   deriving DecidableEq, Repr
 
 structure RawConceptDef where
-  id      : Nat
-  name    : String
-  measure : Option Nat := none
-  params  : List ParamRange := []
+  id              : Nat
+  name            : String
+  allowedMeasures : List Nat := []
+  params          : List ParamRange := []
   deriving DecidableEq, Repr
 
 structure RawConvDef where
@@ -73,6 +77,12 @@ structure LexiconBuilderState where
 def lexiconBuilderCreate (ctxId : Nat) : LexiconBuilderState :=
   { contextId := ctxId }
 
+/-- Models `LexiconBuilder.Clear`: empties staged measures, concepts, and conversions while
+    preserving `contextId`; Context-global monotonic ID counters in `ContextIdAlloc` are untouched
+    and never recycled. -/
+def lexiconBuilderClear (b : LexiconBuilderState) : LexiconBuilderState :=
+  { contextId := b.contextId, measures := [], concepts := [], converts := [] }
+
 def hasMeasureNameCollision (dst src : List RawMeasureDef) : Bool :=
   src.any (fun sm => dst.any (fun dm => decide (dm.name = sm.name ∧ dm.id ≠ sm.id)))
 
@@ -91,21 +101,29 @@ def lexiconBuilderAddMeasure (alloc : ContextIdAlloc) (b : LexiconBuilderState) 
     let b' := { b with measures := b.measures ++ [{ id := mid, name := name }] }
     .ok (alloc', b', mid)
 
+/-- Models `LexiconBuilder.AddConcept`:
+    - Accepts `allowedMeasureIds : List Nat` (`[]` = polymorphic/any measure, `[m]` = unique bound
+      measure enabling auto-inheritance, `≥ 2` = explicit measure whitelist), rejecting sentinel `0`
+      and duplicate measure IDs with `.invalidArgument` and unregistered non-zero IDs with `.notFound`;
+    - Validates all `ParamRange` bounds (`lo ≤ hi`) and collision-free non-empty parameter names
+      (`uniqueNonEmptyParamNames`);
+    - Rejects duplicate concept names within the builder with `.alreadyExists`. -/
 def lexiconBuilderAddConcept (alloc : ContextIdAlloc) (b : LexiconBuilderState)
-    (name : String) (measure : Option Nat) (params : List ParamRange) :
+    (name : String) (allowedMeasureIds : List Nat) (params : List ParamRange) :
     Except ApiStatus (ContextIdAlloc × LexiconBuilderState × Nat) :=
-  if alloc.contextId ≠ b.contextId || name.isEmpty || !(params.all ParamRange.valid) then
+  if alloc.contextId ≠ b.contextId || name.isEmpty ||
+     allowedMeasureIds.any (fun mid => decide (mid = 0)) ||
+     allowedMeasureIds.eraseDups.length != allowedMeasureIds.length ||
+     !(params.all ParamRange.valid) || !uniqueNonEmptyParamNames params then
     .error .invalidArgument
-  else if match measure with
-    | none => false
-    | some mid => !(b.measures.any (fun m => decide (m.id = mid))) then
+  else if !(allowedMeasureIds.all (fun mid => b.measures.any (fun m => decide (m.id = mid)))) then
     .error .notFound
   else if b.concepts.any (fun c => decide (c.name = name)) then
     .error .alreadyExists
   else
     let cid := alloc.nextConceptId
     let alloc' := { alloc with nextConceptId := cid + 1 }
-    let b' := { b with concepts := b.concepts ++ [{ id := cid, name := name, measure := measure, params := params }] }
+    let b' := { b with concepts := b.concepts ++ [{ id := cid, name := name, allowedMeasures := allowedMeasureIds, params := params }] }
     .ok (alloc', b', cid)
 
 def lexiconBuilderAddConversion (b : LexiconBuilderState) (fromId toId : Nat) (rate loss : Rat) :
@@ -117,11 +135,11 @@ def lexiconBuilderAddConversion (b : LexiconBuilderState) (fromId toId : Nat) (r
   else
     .ok { b with converts := b.converts ++ [{ fromId := fromId, toId := toId, rate := rate, loss := loss }] }
 
-/-- Models `ogmrLexiconBuilderImport(builder, sourceLexicon)`:
+/-- Models `LexiconBuilder.Import(sourceLexicon)`:
     - Rejects cross-Context imports with `.invalidArgument`.
     - Enforces separate Measure and Concept per-Lexicon namespaces:
       different IDs with the same name in the same namespace fail atomically with `.alreadyExists`.
-    - Deduplicates diamond imports of the same `MeasureId`, `ConceptId`, or `RawConvDef` idempotently. -/
+    - Deduplicates diamond imports of the same measure ID, concept ID, or `RawConvDef` idempotently. -/
 def lexiconBuilderImport (dst src : LexiconBuilderState) : Except ApiStatus LexiconBuilderState :=
   if dst.contextId ≠ src.contextId then
     .error .invalidArgument
@@ -431,17 +449,21 @@ def resolveRawConvs {nM : Nat} (lookupM : Nat → Option (Fin nM)) :
     | some u, some v, some tail => some ({ u := u, v := v, rate := e.rate, loss := e.loss } :: tail)
     | _, _, _ => none
 
+def resolveRawMeasureIds {nM : Nat} (lookupM : Nat → Option (Fin nM)) :
+    List Nat → Option (List (Fin nM))
+  | [] => some []
+  | mid :: mids =>
+    match lookupM mid, resolveRawMeasureIds lookupM mids with
+    | some m, some tail => some (m :: tail)
+    | _, _ => none
+
 def resolveRawConcepts {nM : Nat} (lookupM : Nat → Option (Fin nM)) :
     List RawConceptDef → Option (List (ConceptDef nM))
   | [] => some []
   | c :: cs =>
-    match c.measure, resolveRawConcepts lookupM cs with
-    | none, some tail => some ({ name := c.name, measure := none, params := c.params } :: tail)
-    | some mid, some tail =>
-      match lookupM mid with
-      | some m => some ({ name := c.name, measure := some m, params := c.params } :: tail)
-      | none => none
-    | _, none => none
+    match resolveRawMeasureIds lookupM c.allowedMeasures, resolveRawConcepts lookupM cs with
+    | some ms, some tail => some ({ name := c.name, allowedMeasures := ms, params := c.params } :: tail)
+    | _, _ => none
 
 theorem resolveRawConcepts_length {nM : Nat} (lookupM : Nat → Option (Fin nM))
     (cs : List RawConceptDef) (out : List (ConceptDef nM))
@@ -450,19 +472,72 @@ theorem resolveRawConcepts_length {nM : Nat} (lookupM : Nat → Option (Fin nM))
   | nil => cases h; rfl
   | cons c cs ih =>
     unfold resolveRawConcepts at h
-    cases hc : c.measure with
-    | none =>
+    cases hm : resolveRawMeasureIds lookupM c.allowedMeasures with
+    | none => simp [hm] at h
+    | some ms =>
       cases ht : resolveRawConcepts lookupM cs with
-      | none => simp [hc, ht] at h
-      | some tail => simp only [hc, ht, Option.some.injEq] at h; subst h; simp [ih tail ht]
-    | some mid =>
-      cases ht : resolveRawConcepts lookupM cs with
-      | none => simp [hc, ht] at h
+      | none => simp [hm, ht] at h
+      | some tail => simp only [hm, ht, Option.some.injEq] at h; subst h; simp [ih tail ht]
+
+private theorem findFinIdx_spec {α : Type} (p : α → Bool) :
+    ∀ (xs : List α) (i : Fin xs.length),
+      findFinIdx p xs = some i → p xs[i.val] = true
+  | [], i, _ => False.elim (Nat.not_lt_zero _ i.isLt)
+  | x :: xs, i, h => by
+    unfold findFinIdx at h
+    cases hp : p x with
+    | true =>
+      simp only [hp, ↓reduceIte, Option.some.injEq] at h
+      subst h; exact hp
+    | false =>
+      simp only [hp, Bool.false_eq_true, ↓reduceIte] at h
+      cases hf : findFinIdx p xs with
+      | none => rw [hf] at h; cases h
+      | some j =>
+        rw [hf] at h
+        simp only [Option.map_some, Option.some.injEq] at h
+        subst h
+        exact findFinIdx_spec p xs j hf
+
+private theorem resolveRawMeasureIds_map_ids (sM : List RawMeasureDef) :
+    ∀ (mids : List Nat) (ms : List (Fin sM.length)),
+      resolveRawMeasureIds (fun mid => findFinIdx (fun m => decide (m.id = mid)) sM) mids = some ms →
+      ms.map (fun i => sM[i.val].id) = mids
+  | [], ms, h => by cases h; rfl
+  | mid :: mids, ms, h => by
+    unfold resolveRawMeasureIds at h
+    cases hf : findFinIdx (fun m => decide (m.id = mid)) sM with
+    | none => simp [hf] at h
+    | some i =>
+      cases ht : resolveRawMeasureIds (fun mid => findFinIdx (fun m => decide (m.id = mid)) sM) mids with
+      | none => simp [hf, ht] at h
       | some tail =>
-        simp only [hc, ht] at h
-        cases hm : lookupM mid with
-        | none => simp [hm] at h
-        | some m => simp only [hm, Option.some.injEq] at h; subst h; simp [ih tail ht]
+        simp only [hf, ht, Option.some.injEq] at h
+        subst h
+        have hi : sM[i.val].id = mid := of_decide_eq_true (findFinIdx_spec (fun m => decide (m.id = mid)) sM i hf)
+        simp only [List.map_cons, hi, resolveRawMeasureIds_map_ids sM mids tail ht]
+
+private theorem resolveRawConcepts_getElem (sM : List RawMeasureDef) :
+    ∀ (cs : List RawConceptDef) (out : List (ConceptDef sM.length)),
+      resolveRawConcepts (fun mid => findFinIdx (fun m => decide (m.id = mid)) sM) cs = some out →
+      ∀ (k : Nat) (hk : k < cs.length) (ho : k < out.length),
+        out[k].name = cs[k].name ∧
+        out[k].allowedMeasures.map (fun i => sM[i.val].id) = cs[k].allowedMeasures ∧
+        out[k].params = cs[k].params
+  | [], _, _, _, hk, _ => False.elim (Nat.not_lt_zero _ hk)
+  | c :: cs, out, h, k, hk, ho => by
+    unfold resolveRawConcepts at h
+    cases hm : resolveRawMeasureIds (fun mid => findFinIdx (fun m => decide (m.id = mid)) sM) c.allowedMeasures with
+    | none => simp [hm] at h
+    | some ms =>
+      cases ht : resolveRawConcepts (fun mid => findFinIdx (fun m => decide (m.id = mid)) sM) cs with
+      | none => simp [hm, ht] at h
+      | some tail =>
+        simp only [hm, ht, Option.some.injEq] at h
+        subst h
+        cases k with
+        | zero => exact ⟨rfl, resolveRawMeasureIds_map_ids sM c.allowedMeasures ms hm, rfl⟩
+        | succ k' => exact resolveRawConcepts_getElem sM cs tail ht k' (Nat.lt_of_succ_lt_succ hk) (Nat.lt_of_succ_lt_succ ho)
 
 private theorem resolveRawConvs_perm {nM : Nat} (lookupM : Nat → Option (Fin nM))
     {es1 es2 : List RawConvDef} (hp : List.Perm es1 es2) :
@@ -550,26 +625,36 @@ private def lexiconBuilderBuildSorted (sMeasures : List RawMeasureDef)
       | none => .error .validationFailed
     | _, _ => .error .notFound
 
-/-- Full `ogmrLexiconBuilderBuild` compiler:
+/-- Full `LexiconBuilder.Build` compiler:
     1. Rejects duplicate Context IDs (`.invalidArgument`);
-    2. Sorts `measures` strictly ascending by Context `OgmrMeasureId` (guaranteeing C11 4th-key
-       `OgmrMeasureId` vertex-sequence canonicality matches dense `Fin nM` numeric order!);
-    3. Remaps all bound concepts & conversions into dense `Fin nM` (`.notFound` on dangling IDs);
-    4. Runs full `compileLexicon` (N1+2A namespaces, `ParamRange` validity, Theorem 2 Bellman-Ford
+    2. Sorts `measures` strictly ascending by Context measure ID (guaranteeing 4th-key measure-ID
+       vertex-sequence canonicality matches dense `Fin nM` numeric order);
+    3. Remaps all concept `allowedMeasures` whitelists and conversions into dense `Fin nM`
+       (`.notFound` on dangling IDs);
+    4. Runs full `compileLexicon` (separate non-empty namespaces, duplicate-free `allowedMeasures`,
+       valid `ParamRange`s and unique non-empty parameter names, Theorem 2 Bellman-Ford
        no-arbitrage, and canonical APSP compilation). -/
 def lexiconBuilderBuild (b : LexiconBuilderState) : Except ApiStatus BuiltLexicon :=
   lexiconBuilderBuildSorted (sortById (·.id) b.measures) (sortById (·.id) b.concepts) b.converts
 
 /-- Soundness of `lexiconBuilderBuild`: every successfully built Lexicon has:
-    1. Strictly ascending sparse-to-dense `MeasureId` mapping (`i < j → mIds i < mIds j`), proving
-       the C11 4th-key `OgmrMeasureId` tie-breaker agrees 1:1 with Core `Fin nM` order;
-    2. Exact `validateLexicon = true` (non-empty injective namespaces, valid `ParamRange`s, valid
-       conversion edges, and Theorem 2 global no-arbitrage Lyapunov valuation);
-    3. Every raw measure in `b.measures` represented at a unique dense `Fin nM`. -/
+    1. Strictly ascending sparse-to-dense measure-ID mapping (`i < j → mIds i < mIds j`), proving
+       the 4th-key measure-ID tie-breaker agrees 1:1 with Core `Fin nM` order;
+    2. Every raw measure in `b.measures` represented at a unique dense `Fin nM`;
+    3. Every raw concept in `b.concepts` represented at a unique dense `Fin nC`, faithfully mapping
+       `allowedMeasures` into `Fin nM` (`allowedMeasures.map mIds = c.allowedMeasures`), preserving
+       named `ParamRange`s, and satisfying `ConceptDef.valid = true`;
+    4. Exact `ValidEdge` on every conversion and Theorem 2 global no-arbitrage Lyapunov valuation. -/
 theorem lexiconBuilderBuild_sound (b : LexiconBuilderState) (res : BuiltLexicon)
     (hbuild : lexiconBuilderBuild b = .ok res) :
     (∀ i j : Fin res.nM, i.val < j.val → res.mIds i < res.mIds j) ∧
     (∀ m ∈ b.measures, ∃ i : Fin res.nM, res.mIds i = m.id ∧ res.clex.lexicon.measureNames i = m.name) ∧
+    (∀ c ∈ b.concepts, ∃ j : Fin res.nC,
+      res.cIds j = c.id ∧
+      (res.clex.lexicon.concepts j).name = c.name ∧
+      (res.clex.lexicon.concepts j).allowedMeasures.map res.mIds = c.allowedMeasures ∧
+      (res.clex.lexicon.concepts j).params = c.params ∧
+      (res.clex.lexicon.concepts j).valid = true) ∧
     (∀ e ∈ res.clex.lexicon.converts, ValidEdge e) ∧
     IsValidValuation res.clex.lexicon.converts (bf res.clex.lexicon.converts res.nM) := by
   unfold lexiconBuilderBuild lexiconBuilderBuildSorted at hbuild
@@ -591,16 +676,18 @@ theorem lexiconBuilderBuild_sound (b : LexiconBuilderState) (res : BuiltLexicon)
         rw [hcomp] at hbuild
         injection hbuild with hres
         subst hres
-        have hvl := validateLexicon_sound clex.lexicon clex.valid
+        rcases validateLexicon_sound clex.lexicon clex.valid with
+          ⟨_, _, _, _, hConceptValid, _, _, _, hValidEdges, hVal⟩
+        have hlenC : cList.length = sC.length := resolveRawConcepts_length _ sC cList hrc
         have hlex_eq : clex.lexicon =
             { measureNames := fun i => sM[i.val].name
             , converts := eList
-            , concepts := fun j => cList[j.val]'(by rw [resolveRawConcepts_length _ sC cList hrc]; exact j.isLt) } := by
+            , concepts := fun j => cList[j.val]'(by rw [hlenC]; exact j.isLt) } := by
           unfold compileLexicon at hcomp
           split at hcomp
           · injection hcomp with hc; subst hc; rfl
           · cases hcomp
-        refine ⟨?_, ?_, hvl.2.2.2.2.2.1, hvl.2.2.2.2.2.2⟩
+        refine ⟨?_, ?_, ?_, hValidEdges, hVal⟩
         · exact sorted_distinct_strict_lt (·.id) sM (sortById_sorted (·.id) b.measures) hndM
         · intro m hm
           have hmem_sM : m ∈ sM := (sortById_perm (·.id) b.measures).mem_iff.mpr hm
@@ -608,6 +695,16 @@ theorem lexiconBuilderBuild_sound (b : LexiconBuilderState) (res : BuiltLexicon)
           refine ⟨⟨k, hk⟩, ?_, ?_⟩
           · dsimp only; rw [hget]
           · rw [hlex_eq]; dsimp only; rw [hget]
+        · intro c hc
+          have hmem_sC : c ∈ sC := (sortById_perm (·.id) b.concepts).mem_iff.mpr hc
+          rcases List.getElem_of_mem hmem_sC with ⟨k, hk, hget⟩
+          have hko : k < cList.length := by rw [hlenC]; exact hk
+          have hge := resolveRawConcepts_getElem sM sC cList hrc k hk hko
+          refine ⟨⟨k, hk⟩, ?_, ?_, ?_, ?_, hConceptValid ⟨k, hk⟩⟩
+          · dsimp only; rw [hget]
+          · rw [hlex_eq]; dsimp only; rw [hge.1, hget]
+          · rw [hlex_eq]; dsimp only; rw [← hget]; exact hge.2.1
+          · rw [hlex_eq]; dsimp only; rw [hge.2.2, hget]
     · cases hbuild
 
 /-- Import-order / declaration-order invariance of `lexiconBuilderBuild`:
@@ -720,21 +817,21 @@ theorem lexiconBuilderBuild_perm_invariant (b1 b2 : LexiconBuilderState) (res1 :
           rw [hapsp_eq]
     · cases hbuild1
 
-/-- Cross-domain Lexicon authoring composes independent Lexicons from the same Context via
-`lexiconBuilderImport` and compiles them via `lexiconBuilderBuild`:
+/-- `LexiconBuilder` composes independent Lexicons from the same `Context` via `Import` and
+compiles them into immutable Lexicons via `Build`:
 
-1. **Cross-Context Isolation**: importing a Lexicon from a different Context fails cleanly with
-   `INVALID_ARGUMENT`;
-2. **Atomic Namespace Conflict Rejection**: distinct Context IDs colliding on the same UTF-8 name
-   within the Measure or Concept namespace fail atomically (`ALREADY_EXISTS`);
-3. **Diamond Idempotency**: re-importing the same source Lexicon is an exact identity;
-4. **Canonical Build Soundness**: `lexiconBuilderBuild` maps sparse Context measure IDs
-   strictly ascending into dense `Fin nM` (preserving 4th-key canonicality) and guarantees
-   `ValidEdge` + Theorem 2 global no-arbitrage valuation `IsValidValuation`;
-5. **Import/Declaration-Order Invariance**: permuting measure, concept, or conversion declaration
-   order yields identical compiled symbol indices and identically equal canonical `ConvRoute`
-   conversion routing tables (rates, retentions, hop counts, and exact directed edge sequences). -/
-@[ogmr_unit interfaceAuthoring 10 iface_lexicon_builder "Multi-Source Lexicon Authoring, Diamond Import, and Build Soundness"]
+1. Importing a Lexicon from another `Context` returns `INVALID_ARGUMENT`.
+2. If distinct Context IDs share a UTF-8 name in the Measure or Concept namespace, `Import` fails
+   atomically with `ALREADY_EXISTS` and leaves the builder unchanged.
+3. Re-importing the same source Lexicon (including across diamond dependencies) is idempotent.
+4. `Build` sorts sparse Context measure IDs in ascending order into dense indices so lexicographic
+   tie-breaking matches original Context measure ID order. It preserves each concept's
+   `allowedMeasures` whitelist and named `ParamRange` bounds, checks every conversion edge domain,
+   and establishes a global no-arbitrage valuation (Tier 0 §1).
+5. Permuting measure, concept, or conversion declaration order produces the same compiled symbol
+   indices and canonical conversion routing table (rates, retentions, hop counts, and edge
+   sequences). -/
+@[ogmr_unit interfaceAuthoring 10 iface_lexicon_builder "Lexicon Import and Build Soundness"]
 theorem lexiconBuilder_import_and_build_sound :
     (∀ dst src : LexiconBuilderState, dst.contextId ≠ src.contextId →
       lexiconBuilderImport dst src = .error .invalidArgument) ∧
@@ -751,6 +848,12 @@ theorem lexiconBuilder_import_and_build_sound :
       lexiconBuilderBuild b = .ok res →
       (∀ i j : Fin res.nM, i.val < j.val → res.mIds i < res.mIds j) ∧
       (∀ m ∈ b.measures, ∃ i : Fin res.nM, res.mIds i = m.id ∧ res.clex.lexicon.measureNames i = m.name) ∧
+      (∀ c ∈ b.concepts, ∃ j : Fin res.nC,
+        res.cIds j = c.id ∧
+        (res.clex.lexicon.concepts j).name = c.name ∧
+        (res.clex.lexicon.concepts j).allowedMeasures.map res.mIds = c.allowedMeasures ∧
+        (res.clex.lexicon.concepts j).params = c.params ∧
+        (res.clex.lexicon.concepts j).valid = true) ∧
       (∀ e ∈ res.clex.lexicon.converts, ValidEdge e) ∧
       IsValidValuation res.clex.lexicon.converts (bf res.clex.lexicon.converts res.nM)) ∧
     (∀ (b1 b2 : LexiconBuilderState) (res1 : BuiltLexicon),
@@ -784,7 +887,7 @@ def Pattern.toFlowGraph {nM nC nV : Nat} (p : Pattern nM nC nV) : FlowGraph nM n
 def validateModularPattern {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (p : Pattern nM nC nV) : Bool :=
   validatePattern clex p.toFlowGraph
 
-/-- Authoring-layer node descriptor (`measureId = none` inherits bound concept's measure). -/
+/-- Authoring-layer node descriptor (`measureId = none` auto-inherits when `concept.allowedMeasures = [m]`). -/
 structure RawNodeDesc (nM nC : Nat) where
   measureId : Option (Fin nM) := none
   conceptId : Option (Fin nC) := none
@@ -810,13 +913,20 @@ structure PatternBuilderState (nM nC : Nat) where
 def patternBuilderCreate {nM nC : Nat} (clex : CompiledLexicon nM nC) : PatternBuilderState nM nC :=
   { clex := clex }
 
-/-- Models `ogmrPatternBuilderAddNode`:
+/-- Models `PatternBuilder.Clear`: empties staged nodes and channels while preserving `clex`;
+    local 1-based node IDs restart from `1` on subsequent `AddNode` calls. -/
+def patternBuilderClear {nM nC : Nat} (pb : PatternBuilderState nM nC) : PatternBuilderState nM nC :=
+  { clex := pb.clex, nodes := [], edges := [] }
+
+/-- Models `PatternBuilder.AddNode`:
     - Delegates basic `threshold ≥ 0 ∧ leak ≥ 0` checks to shared Tier 1 `validNodeBasic`
       (explicitly permitting `threshold = 0` with `leak > 0`, which lowers to `.router m`);
-    - Resolves `measureId = none` from a bound concept (`concept.measure = some m`), rejecting
-      `measureId = none` on unbound concepts or router/LIF nodes with `.invalidArgument`;
-    - Rejects mismatched explicit `measureId` vs bound concept's measure and wrong parameter arity;
-    - Appends the validated `NodeDef` and returns its 1-based `nodeId`. -/
+    - Enforces `ConceptDef.allowedMeasures`:
+      - `allowedMeasures = []` requires explicit registered `measureId = some m`;
+      - `allowedMeasures = [m]` permits `measureId = none` (auto-inheriting `m`) or `some m`;
+      - `allowedMeasures.length ≥ 2` requires explicit `some m` with `m ∈ allowedMeasures`;
+    - Rejects wrong parameter arity and missing/disallowed measures with `.invalidArgument`;
+    - Appends the validated `NodeDef` and returns its 1-based local node ID. -/
 def patternBuilderAddNode {nM nC : Nat} (pb : PatternBuilderState nM nC) (desc : RawNodeDesc nM nC) :
     Except ApiStatus (PatternBuilderState nM nC × Nat) :=
   if !validNodeBasic desc.threshold desc.leak then
@@ -836,11 +946,9 @@ def patternBuilderAddNode {nM nC : Nat} (pb : PatternBuilderState nM nC) (desc :
       if desc.params.length ≠ cdef.params.length then .error .invalidArgument
       else
         let resolvedM : Option (Fin nM) :=
-          match desc.measureId, cdef.measure with
-          | none, some cm => some cm
-          | none, none => none
-          | some m, some cm => if m = cm then some m else none
-          | some m, none => some m
+          match desc.measureId with
+          | none => cdef.uniqueMeasure
+          | some m => if cdef.acceptsMeasure m then some m else none
         match resolvedM with
         | none => .error .invalidArgument
         | some m =>
@@ -848,21 +956,24 @@ def patternBuilderAddNode {nM nC : Nat} (pb : PatternBuilderState nM nC) (desc :
             { measure := m, conceptId := some c, params := desc.params, threshold := desc.threshold, leak := desc.leak }
           .ok ({ pb with nodes := pb.nodes ++ [nd] }, pb.nodes.length + 1)
 
-/-- Models `ogmrPatternBuilderAddChannel`:
-    - Rejects sentinel `0` node IDs, invalid `weight ∉ [0, 1]`, or `bandwidth ≤ 0` with `.invalidArgument`;
+/-- Models `PatternBuilder.AddChannel`:
+    - Rejects sentinel `0` node IDs, invalid `weight ∉ [0, 1]`, or negative `bandwidth < 0`
+      (`!validAuthoringBandwidth`) with `.invalidArgument`;
     - Rejects out-of-bounds 1-based `fromNodeId` / `toNodeId` with `.notFound`;
-    - Delegates `exitKind` compatibility to shared Tier 1 `validChannelExit` (`.invalidArgument`). -/
+    - Delegates `exitKind` compatibility to shared Tier 1 `validChannelExit` (`.invalidArgument`);
+    - Normalizes `bandwidth = 0` to `.infinite` via `normalizeAuthoringBandwidth` so staged edges
+      satisfy Core IR `validInternalBandwidth`. -/
 def patternBuilderAddChannel {nM nC : Nat} (pb : PatternBuilderState nM nC) (ch : RawChannelDesc) :
     Except ApiStatus (PatternBuilderState nM nC) :=
   if hsent : ch.fromNodeId = 0 ∨ ch.toNodeId = 0 ∨
-             !validChannelWeight ch.weight ∨ !validInternalBandwidth ch.bandwidth then
+             !validChannelWeight ch.weight ∨ !validAuthoringBandwidth ch.bandwidth then
     .error .invalidArgument
   else if hoob : ch.fromNodeId > pb.nodes.length ∨ ch.toNodeId > pb.nodes.length then
     .error .notFound
   else
     let srcNd := pb.nodes[ch.fromNodeId - 1]'(by omega)
     if !validChannelExit srcNd.conceptId.isSome ch.exitKind then .error .invalidArgument
-    else .ok { pb with edges := pb.edges ++ [ch] }
+    else .ok { pb with edges := pb.edges ++ [{ ch with bandwidth := normalizeAuthoringBandwidth ch.bandwidth }] }
 
 private def resolveBuilderEdges (nV : Nat) : List RawChannelDesc → Option (List (EdgeDef nV))
   | [] => some []
@@ -878,7 +989,7 @@ private def resolveBuilderEdges (nV : Nat) : List RawChannelDesc → Option (Lis
       | none => none
     else none
 
-/-- Models `ogmrPatternBuilderBuildPattern`: non-empty pattern (`nV > 0`), 0 auto-`IN` permitted,
+/-- Models `PatternBuilder.Build`: non-empty pattern (`nV > 0`), 0 auto-`IN` permitted,
     validates via `validatePattern`, builder state remains intact for repeated builds. -/
 def patternBuilderBuildPattern {nM nC : Nat} (pb : PatternBuilderState nM nC) :
     Except ApiStatus (Pattern nM nC pb.nodes.length) :=
@@ -890,7 +1001,7 @@ def patternBuilderBuildPattern {nM nC : Nat} (pb : PatternBuilderState nM nC) :
     if validateModularPattern pb.clex p then .ok p
     else .error .validationFailed
 
-/-- Models `ogmrPatternBuilderBuildGraph`: builds standalone executable `CoreGraph` requiring
+/-- Models `PatternBuilder.BuildGraph`: builds standalone executable `CoreGraph` requiring
     `nV > 0` and `≥ 1` automatic `IN` entry, validating all static rules and lowering to `CoreGraph`. -/
 def patternBuilderBuildGraph {nM nC : Nat} (pb : PatternBuilderState nM nC) :
     Except ApiStatus (CoreGraph nM nC (2 * pb.nodes.length)) :=
@@ -902,9 +1013,9 @@ def patternBuilderBuildGraph {nM nC : Nat} (pb : PatternBuilderState nM nC) :
     if validateGraph pb.clex fg then .ok (lowerGraph pb.clex fg)
     else .error .validationFailed
 
-/-- `patternBuilderBuildPattern` guarantees a non-empty modular `Pattern` satisfying
-`validateModularPattern` (0 auto-`IN` permitted), and `patternBuilderBuildGraph` guarantees a
-non-empty standalone `CoreGraph` satisfying `CoreGraphValid` and `CoreGraphWellTyped`. -/
+/-- `PatternBuilder.Build` validates and compiles a non-empty reusable `Pattern` fragment.
+Standalone `PatternBuilder.BuildGraph` compilation requires at least one automatic `IN` entry and
+produces a valid, well-typed `CoreGraph` (`CoreGraphValid` and `CoreGraphWellTyped`). -/
 @[ogmr_prop iface_composition 10 "Pattern and Standalone Graph Builder Soundness"]
 theorem patternBuilderBuild_sound {nM nC : Nat} (pb : PatternBuilderState nM nC) :
     (∀ p, patternBuilderBuildPattern pb = .ok p →
@@ -975,7 +1086,7 @@ structure PatternInstance (nM nC : Nat) where
   nV      : Nat
   pattern : Pattern nM nC nV
 
-/-- Inter-instance wire (1-based `(instanceId, nodeId)` endpoints). -/
+/-- Inter-instance `GraphChannel` descriptor (1-based `(instanceId, nodeId)` endpoints). -/
 structure WireDesc where
   fromInstanceId : Nat
   fromNodeId     : Nat
@@ -985,6 +1096,8 @@ structure WireDesc where
   weight         : Rat := 1
   bandwidth      : Bandwidth Rat := .infinite
   deriving DecidableEq, Repr
+
+abbrev GraphChannelDesc := WireDesc
 
 structure Composition (nM nC : Nat) where
   instances : List (PatternInstance nM nC)
@@ -1055,8 +1168,9 @@ def flattenComposition {nM nC : Nat} (comp : Composition nM nC) :
          , edges := compLiftInternalEdges comp.instances ++ wireEdges }
   | none => none
 
-/-- Full `ogmrCompositionBuilderBuildGraph` compiler: flattens, deduces auto-`IN`/`OUT` boundaries,
-    validates all static rules (including cross-pattern Rule 4), and lowers to `CoreGraph`. -/
+/-- Full `GraphBuilder.Build` (`compileComposition`) compiler: flattens, deduces auto-`IN`/`OUT`
+    boundaries, validates all static rules (including the cross-pattern contractive zero-latency
+    cycle rule), and lowers to `CoreGraph`. -/
 def compileComposition {nM nC : Nat} (clex : CompiledLexicon nM nC) (comp : Composition nM nC) :
     Option (CoreGraph nM nC (2 * compTotalNodes comp.instances)) :=
   match flattenComposition comp with
@@ -1350,7 +1464,7 @@ theorem composition_multi_instance_runtime_equiv {nM nC : Nat}
     (hv : validateGraph clex manualFg = true)
     {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
     (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
-    (schedule : List ((W → W) × List ChannelHandle × Rat)) :
+    (schedule : List ((W → W) × Rat)) :
     compileComposition clex comp = some (lowerGraph clex manualFg) ∧
     ∀ cg, compileComposition clex comp = some cg →
       let rComp := runStepsCore clex cg adp cfg (createRunCore cg w0 initLocus sourceTag runId) schedule
@@ -1492,10 +1606,10 @@ theorem compTotalNodes_swap {nM nC : Nat}
     compTotalNodes (i2 :: i1 :: rest) = compTotalNodes (i1 :: i2 :: rest) := by
   simp only [compTotalNodes]; omega
 
-/-- Swapping any two adjacent instances in a `Composition` (while updating wire instance indices)
-    induces a genuine `FlowGraphIso` with explicit block-swap bijection `π = swapFirstTwoBlock`,
-    and therefore by `canonicalAutoInNodes_iso_equivariant` preserves Order-B automatic `IN` open
-    order identically! -/
+/-- Swapping any two adjacent instances in a `GraphBuilder` composition (while updating
+    `GraphChannel` instance indices) induces a genuine `FlowGraphIso` with explicit block-swap
+    bijection `π = swapFirstTwoBlock`, and therefore by `canonicalAutoInNodes_iso_equivariant`
+    preserves canonical topological entry order for automatic `IN` openings identically. -/
 theorem composition_swap_instances_iso {nM nC : Nat}
     (i1 i2 : PatternInstance nM nC) (rest : List (PatternInstance nM nC))
     (wires : List WireDesc)
@@ -1637,25 +1751,22 @@ theorem composition_swap_instances_iso {nM nC : Nat}
         simp only [Function.comp, π, swapFirstTwoBlock, hnf1, hnf2, hnt1, hnt2, ↓reduceDIte]
         congr 1 <;> (apply Fin.ext; dsimp only; omega)
 
-/-- Reusable modular subgraphs (`Pattern`, permitting zero automatic `IN` entries), `PatternBuilder`,
-and multi-instance wired `Composition`s lower cleanly into OGMR's unified Core IR with zero origin-ID
-leakage:
+/-- `PatternBuilder` and multi-instance `GraphBuilder` compositions lower to unified Core IR while
+preserving graph semantics and Adapter graph orthogonality:
 
-1. **Builder-to-Core Soundness**: `patternBuilderBuildPattern` produces a validated non-empty `Pattern`
-   (0 auto-`IN` permitted), and `patternBuilderBuildGraph` produces a valid, well-typed `CoreGraph`;
-2. **Exact Auto-`IN` Boundary Deduction**: for ANY multi-instance wired `Composition`, a resolved
-   node `(instId, nodeId) ↦ v` becomes an automatic `IN` entry **if and only if** it is an auto-`IN`
-   node of its source Pattern AND receives zero inter-instance wires;
-3. **General Multi-Instance Wired Runtime Equivalence**: whenever a multi-instance wired
-   `Composition` flattens to `manualFg` (`flattenComposition comp = some manualFg`) **and** passes
-   static validation (`validateGraph clex manualFg = true`), it compiles to the identically equal
-   `CoreGraph` and produces identically equal final `(world, run)` states across every World,
-   Adapter, configuration, and finite schedule (and hence every schedule prefix by reapplication);
-4. **First-Two-Instance Swap Graph Isomorphism**: swapping the first two instances in a
-   `Composition` while remapping inter-instance wires via `swapFirstTwoWires` induces a
-   `FlowGraphIso` (which combines with `autoIn_canonical_order_iso_equivariant` under distinct
-   automatic-`IN` topological signatures to preserve Order-B canonical opening order). -/
-@[ogmr_unit interfaceAuthoring 20 iface_composition "Builder-to-Topology Faithfulness, Modular Composition, and Permutation Invariance"]
+1. `PatternBuilder.Build` produces a validated non-empty reusable `Pattern`.
+   `PatternBuilder.BuildGraph` compiles a standalone executable `Graph`, requiring at least one
+   automatic `IN` entry and producing a valid, well-typed `CoreGraph`.
+2. In a multi-instance `GraphBuilder` composition, a flattened node becomes an automatic `IN`
+   entry if and only if it is a zero-in-degree conceptless node in its source `Pattern` and
+   receives no incoming inter-instance `GraphChannel`.
+3. When a composed `GraphBuilder` topology flattens to a validated `FlowGraph`, it compiles to the
+   same `CoreGraph` and produces identical `(world, run)` trajectories across all Worlds, Adapters,
+   configurations, and step schedules.
+4. Swapping the first two instances and remapping their `GraphChannel` endpoints yields an
+   isomorphic `FlowGraph` (`FlowGraphIso`), preserving canonical automatic `IN` opening order when
+   entry signatures are distinct. -/
+@[ogmr_unit interfaceAuthoring 20 iface_composition "Modular Pattern Composition and Permutation Invariance"]
 theorem authoring_builder_and_composition_sound {nM nC : Nat} (clex : CompiledLexicon nM nC) :
     (∀ (pb : PatternBuilderState nM nC),
       (∀ p, patternBuilderBuildPattern pb = .ok p → 0 < pb.nodes.length ∧ validateModularPattern pb.clex p = true) ∧
@@ -1673,7 +1784,7 @@ theorem authoring_builder_and_composition_sound {nM nC : Nat} (clex : CompiledLe
       flattenComposition comp = some manualFg → validateGraph clex manualFg = true →
       ∀ {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
         (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
-        (schedule : List ((W → W) × List ChannelHandle × Rat)),
+        (schedule : List ((W → W) × Rat)),
         compileComposition clex comp = some (lowerGraph clex manualFg) ∧
         ∀ cg, compileComposition clex comp = some cg →
           let rComp := runStepsCore clex cg adp cfg (createRunCore cg w0 initLocus sourceTag runId) schedule
@@ -1705,23 +1816,21 @@ def compileExtension {nM nC nV : Nat} {Ext : Type}
   | some g => if validateGraph clex g then some (lowerGraph clex g) else none
   | none => none
 
-/-- The **Extension Lowering Soundness Contract** applies to any authoring abstraction,
-domain sugar, or interchange loader that uses `compileExtension clex lowerExt`.
+/-- Any higher-level authoring abstraction, domain sugar, or data loader built on
+`compileExtension` satisfies three soundness properties:
 
-1. **Validated lowering in both directions**. Compilation returns `some cg` if and only if
-   `lowerExt ext` returns `some g`, `validateGraph clex g = true`, and `cg = lowerGraph clex g`.
-2. **Inherited invariants**. Every successful compilation yields `CoreGraphValid` and
-   `CoreGraphWellTyped`. Every execution schedule preserves `RunInv`, `ChannelIdInv`, and
-   the global thermodynamic `LedgerLyapunov` bound.
-3. **Observational Equivalence**. Any two extensions `ext₁, ext₂` lowering to the same `FlowGraph`
-   (`lowerExt ext₁ = lowerExt ext₂`) compile to identically equal `CoreGraph`s and produce
-   identically equal `(world, run)` trajectories. -/
-@[ogmr_unit interfaceAuthoring 30 iface_extension "Extension and Sugar Lowering Soundness Contract"]
+1. Compilation succeeds if and only if the extension lowers to a `FlowGraph` that passes static
+   graph validation, yielding its lowered `CoreGraph`.
+2. Every compiled `CoreGraph` satisfies `CoreGraphValid` and `CoreGraphWellTyped`, and every
+   execution schedule preserves `RunInv`, `ChannelIdInv`, and the global `LedgerLyapunov` bound.
+3. Any two extensions that lower to the same `FlowGraph` compile to the same `CoreGraph` and
+   produce identical `(world, run)` trajectories under every execution schedule. -/
+@[ogmr_unit interfaceAuthoring 30 iface_extension "Extension Lowering Soundness"]
 theorem extension_lowering_soundness {nM nC nV : Nat} {Ext : Type}
     (clex : CompiledLexicon nM nC) (lowerExt : Ext → Option (FlowGraph nM nC nV))
     {W Locus : Type} [DecidableEq Locus] (adp : Adapter nM nC W Locus) (cfg : RunConfig)
     (w0 : W) (initLocus : Locus) (sourceTag runId : Nat)
-    (schedule : List ((W → W) × List ChannelHandle × Rat)) :
+    (schedule : List ((W → W) × Rat)) :
     (∀ (ext : Ext) (cg : CoreGraph nM nC (2 * nV)),
       (compileExtension clex lowerExt ext = some cg ↔
         ∃ g, lowerExt ext = some g ∧ validateGraph clex g = true ∧ cg = lowerGraph clex g) ∧
@@ -1773,23 +1882,32 @@ theorem extension_lowering_soundness {nM nC nV : Nat} {Ext : Type}
     rw [hce, h2] at h1; injection h1 with heq; subst heq
     exact ⟨rfl, rfl⟩
 
-/-! ## 3B. Stateful `CompositionBuilder` & Complete Builder Status-Matrix Theorems -/
+/-! ## 3B. Stateful `GraphBuilder` (`CompositionBuilder`), Builder `Clear`, & Complete Status-Matrix Theorems -/
 
-/-- Stateful mirror of `OgmrCompositionBuilder` bound to a target `CompiledLexicon` inside `contextId`. -/
+/-- Stateful mirror of `GraphBuilder` bound to a target `CompiledLexicon` inside `contextId`. -/
 structure CompositionBuilderState (nM nC : Nat) where
   contextId : Nat
   clex      : CompiledLexicon nM nC
   instances : List (PatternInstance nM nC) := []
   wires     : List WireDesc := []
 
+abbrev GraphBuilderState (nM nC : Nat) := CompositionBuilderState nM nC
+
 def compositionBuilderCreate {nM nC : Nat} (contextId : Nat) (clex : CompiledLexicon nM nC) :
     CompositionBuilderState nM nC :=
   { contextId := contextId, clex := clex }
 
-/-- Models `ogmrCompositionBuilderAddInstance`:
+/-- Models `GraphBuilder.Clear`: empties staged pattern instances and inter-instance
+    `GraphChannel`s while preserving `contextId` and `clex`; local 1-based instance IDs restart
+    from `1` on subsequent `AddInstance` calls. -/
+def compositionBuilderClear {nM nC : Nat} (cb : CompositionBuilderState nM nC) :
+    CompositionBuilderState nM nC :=
+  { contextId := cb.contextId, clex := cb.clex, instances := [], wires := [] }
+
+/-- Models `GraphBuilder.AddInstance`:
     - Rejects cross-Context patterns with `.invalidArgument`;
     - Rejects patterns referencing any Measure/Concept absent from the target Lexicon with `.notFound`;
-    - Appends the remapped `PatternInstance` and returns its 1-based monotonic `instanceId`. -/
+    - Appends the remapped `PatternInstance` and returns its 1-based local instance ID. -/
 def compositionBuilderAddInstance {nM1 nC1 nM2 nC2 nV : Nat}
     (cb : CompositionBuilderState nM2 nC2)
     (srcContextId : Nat) (pat : Pattern nM1 nC1 nV)
@@ -1818,14 +1936,17 @@ def compositionBuilderAddInstance {nM1 nC1 nM2 nC2 nV : Nat}
       .ok ({ cb with instances := cb.instances ++ [inst] }, cb.instances.length + 1)
     else .error .notFound
 
-/-- Models `ogmrCompositionBuilderAddWire`:
-    - Rejects sentinel `0` instance/node IDs, invalid `weight ∉ [0, 1]`, or `bandwidth ≤ 0` with `.invalidArgument`;
+/-- Models `GraphBuilder.AddChannel` (`GraphChannel` inter-instance connection):
+    - Rejects sentinel `0` instance/node IDs, invalid `weight ∉ [0, 1]`, or negative `bandwidth < 0`
+      (`!validAuthoringBandwidth`) with `.invalidArgument`;
     - Rejects unknown `(fromInstanceId, fromNodeId)` or `(toInstanceId, toNodeId)` with `.notFound`;
-    - Delegates `exitKind` compatibility to shared Tier 1 `validChannelExit` (`.invalidArgument`). -/
+    - Delegates `exitKind` compatibility to shared Tier 1 `validChannelExit` (`.invalidArgument`);
+    - Normalizes `bandwidth = 0` to `.infinite` via `normalizeAuthoringBandwidth` so staged wires
+      satisfy Core IR `validInternalBandwidth`. -/
 def compositionBuilderAddWire {nM nC : Nat} (cb : CompositionBuilderState nM nC) (w : WireDesc) :
     Except ApiStatus (CompositionBuilderState nM nC) :=
   if w.fromInstanceId = 0 || w.fromNodeId = 0 || w.toInstanceId = 0 || w.toNodeId = 0 ||
-     !validChannelWeight w.weight || !validInternalBandwidth w.bandwidth then
+     !validChannelWeight w.weight || !validAuthoringBandwidth w.bandwidth then
     .error .invalidArgument
   else
     match compResolveEndpoint cb.instances w.fromInstanceId w.fromNodeId,
@@ -1833,10 +1954,10 @@ def compositionBuilderAddWire {nM nC : Nat} (cb : CompositionBuilderState nM nC)
     | some srcIdx, some _ =>
       let srcNd := compLookupNode cb.instances srcIdx
       if !validChannelExit srcNd.conceptId.isSome w.exitKind then .error .invalidArgument
-      else .ok { cb with wires := cb.wires ++ [w] }
+      else .ok { cb with wires := cb.wires ++ [{ w with bandwidth := normalizeAuthoringBandwidth w.bandwidth }] }
     | _, _ => .error .notFound
 
-/-- Models `ogmrCompositionBuilderBuildGraph`: flattens all instances and wires via `compileComposition`,
+/-- Models `GraphBuilder.Build`: flattens all instances and `GraphChannel`s via `compileComposition`,
     returning `.ok cg` (with `CoreGraphValid` and `CoreGraphWellTyped`) or `.error .validationFailed`. -/
 def compositionBuilderBuildGraph {nM nC : Nat} (cb : CompositionBuilderState nM nC) :
     Except ApiStatus (CoreGraph nM nC (2 * compTotalNodes cb.instances)) :=
@@ -1844,14 +1965,29 @@ def compositionBuilderBuildGraph {nM nC : Nat} (cb : CompositionBuilderState nM 
   | some cg => .ok cg
   | none => .error .validationFailed
 
-/-- Complete status-matrix and Tier 0/1 validator-delegation soundness across `LexiconBuilder`,
-`PatternBuilder`, and `CompositionBuilder`: validates sentinel `0` IDs and scalar domains
-(`INVALID_ARGUMENT`) strictly before existence/bounds lookups (`NOT_FOUND`), delegates node
-threshold/leak validation to Tier 1 `validNodeBasic` (accepting $\Theta = 0$ with any $\gamma \ge 0$),
-delegates channel exit compatibility to `validChannelExit`, enforces cross-Context isolation on
-`CompositionBuilder.AddInstance`, and guarantees `CoreGraphValid` and `CoreGraphWellTyped` on
-`CompositionBuilder.BuildGraph`. -/
-@[ogmr_prop iface_lexicon_builder 10 "Complete Builder Status Matrix and Tier 0/1 Validator Delegation"]
+abbrev graphBuilderCreate {nM nC : Nat} := @compositionBuilderCreate nM nC
+abbrev graphBuilderClear {nM nC : Nat} := @compositionBuilderClear nM nC
+abbrev graphBuilderAddInstance {nM1 nC1 nM2 nC2 nV : Nat} := @compositionBuilderAddInstance nM1 nC1 nM2 nC2 nV
+abbrev graphBuilderAddChannel {nM nC : Nat} := @compositionBuilderAddWire nM nC
+abbrev graphBuilderBuild {nM nC : Nat} := @compositionBuilderBuildGraph nM nC
+
+/-- `LexiconBuilder`, `PatternBuilder`, and `GraphBuilder` enforce uniform error precedence and
+delegate static checks to Tier 0–1 validators:
+
+1. Sentinel `0` IDs, duplicate measure whitelists, invalid `ParamRange` bounds, duplicate or empty
+   parameter names, and out-of-domain scalars return `INVALID_ARGUMENT` before existence or bounds
+   lookups return `NOT_FOUND`.
+2. Concept measure resolution follows `allowedMeasures`: an empty whitelist requires an explicit
+   measure, a single-element whitelist `[m]` allows omitting the measure (auto-inheriting `m`) or
+   passing `m`, and whitelists of size $\ge 2$ require an explicit listed member.
+3. Node threshold and leak checks delegate to Tier 1 node validation (accepting $\Theta = 0$ with
+   any $\gamma \ge 0$), channel exit checks delegate to Tier 1 exit-kind validation, and surface
+   internal-channel bandwidth rejects negative values while lowering `0` to $+\infty$ so staged
+   edges and wires satisfy Core IR `validInternalBandwidth`.
+4. `GraphBuilder.AddInstance` rejects patterns from other Contexts with `INVALID_ARGUMENT`, and
+   `GraphBuilder.Build` produces a `CoreGraph` satisfying `CoreGraphValid` and
+   `CoreGraphWellTyped`. -/
+@[ogmr_prop iface_lexicon_builder 10 "Builder Status Precedence and Validation"]
 theorem builders_status_matrix_sound :
     -- (1) `lexiconBuilderAddConversion` error precedence (sentinel `0` / domain → `.invalidArgument` before `.notFound`)
     (∀ (b : LexiconBuilderState) (fromId toId : Nat) (rate loss : Rat),
@@ -1862,7 +1998,23 @@ theorem builders_status_matrix_sound :
       (b.measures.any (fun m => decide (m.id = fromId)) = false ∨
        b.measures.any (fun m => decide (m.id = toId)) = false) →
       lexiconBuilderAddConversion b fromId toId rate loss = .error .notFound) ∧
-    -- (2) `patternBuilderAddNode` accepts `threshold = 0 ∧ leak ≥ 0` (including `leak > 0`) and rejects invalid basic domain
+    -- (2) `lexiconBuilderAddConcept` whitelist & named `ParamRange` error precedence
+    (∀ (alloc : ContextIdAlloc) (b : LexiconBuilderState) (name : String)
+       (allowedMeasureIds : List Nat) (params : List ParamRange),
+      (alloc.contextId ≠ b.contextId ∨ name.isEmpty = true ∨
+       allowedMeasureIds.any (fun mid => decide (mid = 0)) = true ∨
+       allowedMeasureIds.eraseDups.length ≠ allowedMeasureIds.length ∨
+       params.all ParamRange.valid = false ∨ uniqueNonEmptyParamNames params = false) →
+      lexiconBuilderAddConcept alloc b name allowedMeasureIds params = .error .invalidArgument) ∧
+    (∀ (alloc : ContextIdAlloc) (b : LexiconBuilderState) (name : String)
+       (allowedMeasureIds : List Nat) (params : List ParamRange),
+      alloc.contextId = b.contextId → name.isEmpty = false →
+      allowedMeasureIds.any (fun mid => decide (mid = 0)) = false →
+      allowedMeasureIds.eraseDups.length = allowedMeasureIds.length →
+      params.all ParamRange.valid = true → uniqueNonEmptyParamNames params = true →
+      allowedMeasureIds.all (fun mid => b.measures.any (fun m => decide (m.id = mid))) = false →
+      lexiconBuilderAddConcept alloc b name allowedMeasureIds params = .error .notFound) ∧
+    -- (3) `patternBuilderAddNode` basic domain and `ConceptDef.allowedMeasures` enforcement
     (∀ {nM nC : Nat} (pb : PatternBuilderState nM nC) (desc : RawNodeDesc nM nC),
       validNodeBasic desc.threshold desc.leak = false →
       patternBuilderAddNode pb desc = .error .invalidArgument) ∧
@@ -1871,52 +2023,155 @@ theorem builders_status_matrix_sound :
       patternBuilderAddNode pb { measureId := some m, conceptId := none, params := [], threshold := 0, leak := leak } =
         .ok ({ pb with nodes := pb.nodes ++ [{ measure := m, conceptId := none, params := [], threshold := 0, leak := leak }] },
              pb.nodes.length + 1)) ∧
-    -- (3) `patternBuilderAddChannel` error precedence (sentinel `0` / weight / bandwidth → `.invalidArgument` before `.notFound`)
+    (∀ {nM nC : Nat} (pb : PatternBuilderState nM nC) (c : Fin nC) (cm : Fin nM)
+       (ps : List Rat) (th lk : Rat),
+      validNodeBasic th lk = true →
+      ps.length = (pb.clex.lexicon.concepts c).params.length →
+      (pb.clex.lexicon.concepts c).allowedMeasures = [cm] →
+      patternBuilderAddNode pb { measureId := none, conceptId := some c, params := ps, threshold := th, leak := lk } =
+        .ok ({ pb with nodes := pb.nodes ++ [{ measure := cm, conceptId := some c, params := ps, threshold := th, leak := lk }] },
+             pb.nodes.length + 1)) ∧
+    (∀ {nM nC : Nat} (pb : PatternBuilderState nM nC) (c : Fin nC) (ps : List Rat) (th lk : Rat),
+      (pb.clex.lexicon.concepts c).uniqueMeasure = none →
+      patternBuilderAddNode pb { measureId := none, conceptId := some c, params := ps, threshold := th, leak := lk } =
+        .error .invalidArgument) ∧
+    (∀ {nM nC : Nat} (pb : PatternBuilderState nM nC) (c : Fin nC) (m : Fin nM) (ps : List Rat) (th lk : Rat),
+      (pb.clex.lexicon.concepts c).acceptsMeasure m = false →
+      patternBuilderAddNode pb { measureId := some m, conceptId := some c, params := ps, threshold := th, leak := lk } =
+        .error .invalidArgument) ∧
+    (∀ {nM nC : Nat} (pb : PatternBuilderState nM nC) (c : Fin nC) (m : Fin nM) (ps : List Rat) (th lk : Rat),
+      validNodeBasic th lk = true →
+      ps.length = (pb.clex.lexicon.concepts c).params.length →
+      (pb.clex.lexicon.concepts c).acceptsMeasure m = true →
+      patternBuilderAddNode pb { measureId := some m, conceptId := some c, params := ps, threshold := th, leak := lk } =
+        .ok ({ pb with nodes := pb.nodes ++ [{ measure := m, conceptId := some c, params := ps, threshold := th, leak := lk }] },
+             pb.nodes.length + 1)) ∧
+    -- (4) `patternBuilderAddChannel` error precedence (sentinel `0` / weight / negative bandwidth → `.invalidArgument` before `.notFound`, `0` → `.infinite`)
     (∀ {nM nC : Nat} (pb : PatternBuilderState nM nC) (ch : RawChannelDesc),
-      (ch.fromNodeId = 0 ∨ ch.toNodeId = 0 ∨ validChannelWeight ch.weight = false ∨ validInternalBandwidth ch.bandwidth = false) →
+      (ch.fromNodeId = 0 ∨ ch.toNodeId = 0 ∨ validChannelWeight ch.weight = false ∨ validAuthoringBandwidth ch.bandwidth = false) →
       patternBuilderAddChannel pb ch = .error .invalidArgument) ∧
     (∀ {nM nC : Nat} (pb : PatternBuilderState nM nC) (ch : RawChannelDesc),
       ch.fromNodeId ≠ 0 → ch.toNodeId ≠ 0 →
-      validChannelWeight ch.weight = true → validInternalBandwidth ch.bandwidth = true →
+      validChannelWeight ch.weight = true → validAuthoringBandwidth ch.bandwidth = true →
       (ch.fromNodeId > pb.nodes.length ∨ ch.toNodeId > pb.nodes.length) →
       patternBuilderAddChannel pb ch = .error .notFound) ∧
-    -- (4) `compositionBuilderAddInstance`, `compositionBuilderAddWire`, and `compositionBuilderBuildGraph`
-    (∀ {nM1 nC1 nM2 nC2 nV : Nat} (cb : CompositionBuilderState nM2 nC2) (srcCtx : Nat)
+    (∀ {nM nC : Nat} (pb pb' : PatternBuilderState nM nC) (ch : RawChannelDesc),
+      patternBuilderAddChannel pb ch = .ok pb' →
+      pb'.edges = pb.edges ++ [{ ch with bandwidth := normalizeAuthoringBandwidth ch.bandwidth }] ∧
+      validInternalBandwidth (normalizeAuthoringBandwidth ch.bandwidth) = true ∧
+      (ch.bandwidth = .finite 0 → normalizeAuthoringBandwidth ch.bandwidth = .infinite)) ∧
+    -- (5) `GraphBuilder` (`AddInstance`, `AddChannel`, `Build`)
+    (∀ {nM1 nC1 nM2 nC2 nV : Nat} (cb : GraphBuilderState nM2 nC2) (srcCtx : Nat)
        (pat : Pattern nM1 nC1 nV) (eM : Fin nM1 → Option (Fin nM2)) (eC : Fin nC1 → Option (Fin nC2)),
       cb.contextId ≠ srcCtx →
-      compositionBuilderAddInstance cb srcCtx pat eM eC = .error .invalidArgument) ∧
-    (∀ {nM nC : Nat} (cb : CompositionBuilderState nM nC) (w : WireDesc),
+      graphBuilderAddInstance cb srcCtx pat eM eC = .error .invalidArgument) ∧
+    (∀ {nM nC : Nat} (cb : GraphBuilderState nM nC) (w : GraphChannelDesc),
       (w.fromInstanceId = 0 ∨ w.fromNodeId = 0 ∨ w.toInstanceId = 0 ∨ w.toNodeId = 0 ∨
-       validChannelWeight w.weight = false ∨ validInternalBandwidth w.bandwidth = false) →
-      compositionBuilderAddWire cb w = .error .invalidArgument) ∧
-    (∀ {nM nC : Nat} (cb : CompositionBuilderState nM nC) (cg : CoreGraph nM nC (2 * compTotalNodes cb.instances)),
-      compositionBuilderBuildGraph cb = .ok cg →
+       validChannelWeight w.weight = false ∨ validAuthoringBandwidth w.bandwidth = false) →
+      graphBuilderAddChannel cb w = .error .invalidArgument) ∧
+    (∀ {nM nC : Nat} (cb cb' : GraphBuilderState nM nC) (w : GraphChannelDesc),
+      graphBuilderAddChannel cb w = .ok cb' →
+      cb'.wires = cb.wires ++ [{ w with bandwidth := normalizeAuthoringBandwidth w.bandwidth }] ∧
+      validInternalBandwidth (normalizeAuthoringBandwidth w.bandwidth) = true ∧
+      (w.bandwidth = .finite 0 → normalizeAuthoringBandwidth w.bandwidth = .infinite)) ∧
+    (∀ {nM nC : Nat} (cb : GraphBuilderState nM nC) (cg : CoreGraph nM nC (2 * compTotalNodes cb.instances)),
+      graphBuilderBuild cb = .ok cg →
       CoreGraphValid cg ∧ CoreGraphWellTyped cb.clex cg) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro b fromId toId rate loss hbad
     unfold lexiconBuilderAddConversion
     rcases hbad with h | h | h <;> simp [h]
   · intro b fromId toId rate loss hf ht hv hnf
     unfold lexiconBuilderAddConversion
     rcases hnf with h | h <;> simp [hf, ht, hv, h]
+  · intro alloc b name allowedMeasureIds params hbad
+    unfold lexiconBuilderAddConcept
+    rcases hbad with h | h | h | h | h | h <;> simp [h]
+  · intro alloc b name allowedMeasureIds params hctx hne hno0 hnodup hpv hpn hnf
+    unfold lexiconBuilderAddConcept
+    simp [hctx, hne, hno0, hnodup, hpv, hpn, hnf]
   · intro _ _ pb desc hbad
     unfold patternBuilderAddNode; simp [hbad]
   · intro _ _ pb m leak hleak
     unfold patternBuilderAddNode validNodeBasic
     simp [hleak]
+  · intro _ _ pb c cm ps th lk hbasic hplen hallow
+    unfold patternBuilderAddNode
+    have huniq : (pb.clex.lexicon.concepts c).uniqueMeasure = some cm := by
+      cases hc : pb.clex.lexicon.concepts c
+      rw [hc] at hallow; dsimp only at hallow; subst hallow; rfl
+    simp [hbasic, hplen, huniq]
+  · intro _ _ pb c ps th lk huniq
+    unfold patternBuilderAddNode
+    by_cases hbasic : validNodeBasic th lk = true
+    · by_cases hplen : ps.length = (pb.clex.lexicon.concepts c).params.length
+      · simp [hbasic, hplen, huniq]
+      · simp [hbasic, hplen]
+    · simp [hbasic]
+  · intro _ _ pb c m ps th lk hrej
+    unfold patternBuilderAddNode
+    by_cases hbasic : validNodeBasic th lk = true
+    · by_cases hplen : ps.length = (pb.clex.lexicon.concepts c).params.length
+      · simp [hbasic, hplen, hrej]
+      · simp [hbasic, hplen]
+    · simp [hbasic]
+  · intro _ _ pb c m ps th lk hbasic hplen hacc
+    unfold patternBuilderAddNode
+    simp [hbasic, hplen, hacc]
   · intro _ _ pb ch hbad
     unfold patternBuilderAddChannel
     rcases hbad with h | h | h | h <;> simp [h]
   · intro _ _ pb ch hf ht hw hb hoob
     unfold patternBuilderAddChannel
     simp [hf, ht, hw, hb, hoob]
+  · intro _ _ pb pb' ch hok
+    unfold patternBuilderAddChannel at hok
+    split at hok
+    · cases hok
+    · split at hok
+      · cases hok
+      · dsimp only at hok
+        split at hok
+        · cases hok
+        · rename_i hnotSent _ _
+          injection hok with hpb
+          subst hpb
+          have hbw : validAuthoringBandwidth ch.bandwidth = true := by
+            cases hb : validAuthoringBandwidth ch.bandwidth with
+            | true => rfl
+            | false => exact False.elim (hnotSent (Or.inr (Or.inr (Or.inr (by simp [hb])))))
+          exact ⟨rfl, normalizeAuthoringBandwidth_valid ch.bandwidth hbw, fun h0 => by rw [h0]; rfl⟩
   · intro _ _ _ _ _ cb srcCtx pat eM eC hne
-    unfold compositionBuilderAddInstance; simp [hne]
+    unfold graphBuilderAddInstance compositionBuilderAddInstance; simp [hne]
   · intro _ _ cb w hbad
-    unfold compositionBuilderAddWire
+    unfold graphBuilderAddChannel compositionBuilderAddWire
     rcases hbad with h | h | h | h | h | h <;> simp [h]
+  · intro _ _ cb cb' w hok
+    unfold graphBuilderAddChannel compositionBuilderAddWire at hok
+    split at hok
+    · cases hok
+    · rename_i hnotBad
+      have hbw : validAuthoringBandwidth w.bandwidth = true := by
+        cases hb : validAuthoringBandwidth w.bandwidth with
+        | true => rfl
+        | false =>
+          exfalso
+          apply hnotBad
+          simp [hb]
+      cases h1 : compResolveEndpoint cb.instances w.fromInstanceId w.fromNodeId with
+      | none => simp [h1] at hok
+      | some srcIdx =>
+        cases h2 : compResolveEndpoint cb.instances w.toInstanceId w.toNodeId with
+        | none => simp [h1, h2] at hok
+        | some dstIdx =>
+          simp only [h1, h2] at hok
+          split at hok
+          · cases hok
+          · injection hok with hcb
+            subst hcb
+            exact ⟨rfl, normalizeAuthoringBandwidth_valid w.bandwidth hbw, fun h0 => by rw [h0]; rfl⟩
   · intro _ _ cb cg hok
-    unfold compositionBuilderBuildGraph at hok
+    unfold graphBuilderBuild compositionBuilderBuildGraph at hok
     cases hc : compileComposition cb.clex { instances := cb.instances, wires := cb.wires } with
     | none => rw [hc] at hok; cases hok
     | some cg0 =>
@@ -1924,7 +2179,73 @@ theorem builders_status_matrix_sound :
       exact ⟨(compileComposition_sound cb.clex _ cg0 hc).1,
              (compileComposition_sound cb.clex _ cg0 hc).2⟩
 
-/-! ## 4. Concrete Diamond `LexiconBuilder` Import & Multi-Pattern `Composition` Verification -/
+/-- Calling `Clear` on an authoring builder idempotently removes its staged elements while keeping
+its owning `Context` or target `Lexicon` binding:
+
+1. `LexiconBuilder.Clear` empties staged measures, concepts, and conversions while preserving the
+   owning `Context` and builder well-formedness. Context-global measure and concept ID counters do
+   not reset and never recycle IDs.
+2. `PatternBuilder.Clear` empties staged nodes and channels while keeping the bound `Lexicon`,
+   restarting local 1-based node IDs from `1`.
+3. `GraphBuilder.Clear` empties staged instances and inter-instance channels while keeping the
+   owning `Context` and target `Lexicon`, restarting local 1-based instance IDs from `1`. -/
+@[ogmr_prop iface_lexicon_builder 20 "Builder Clear Semantics"]
+theorem builders_clear_preserves_inv :
+    (∀ (alloc : ContextIdAlloc) (b : LexiconBuilderState),
+      let b' := lexiconBuilderClear b
+      b'.contextId = b.contextId ∧
+      b'.measures = [] ∧ b'.concepts = [] ∧ b'.converts = [] ∧
+      WellFormedBuilder b' ∧
+      lexiconBuilderClear b' = b' ∧
+      (alloc.contextId = b.contextId → ∀ name : String, name.isEmpty = false →
+        lexiconBuilderAddMeasure alloc b' name =
+          .ok ({ alloc with nextMeasureId := alloc.nextMeasureId + 1 },
+               { contextId := b.contextId, measures := [{ id := alloc.nextMeasureId, name := name }] },
+               alloc.nextMeasureId) ∧
+        lexiconBuilderAddConcept alloc b' name [] [] =
+          .ok ({ alloc with nextConceptId := alloc.nextConceptId + 1 },
+               { contextId := b.contextId, concepts := [{ id := alloc.nextConceptId, name := name, allowedMeasures := [], params := [] }] },
+               alloc.nextConceptId))) ∧
+    (∀ {nM nC : Nat} (pb : PatternBuilderState nM nC),
+      let pb' := patternBuilderClear pb
+      pb'.clex = pb.clex ∧ pb'.nodes = [] ∧ pb'.edges = [] ∧
+      patternBuilderClear pb' = pb' ∧
+      ∀ (m : Fin nM) (th lk : Rat), (0 : Rat) ≤ th → (0 : Rat) ≤ lk →
+        patternBuilderAddNode pb'
+          { measureId := some m, conceptId := none, params := [], threshold := th, leak := lk } =
+          .ok ({ clex := pb.clex, nodes := [{ measure := m, conceptId := none, params := [], threshold := th, leak := lk }], edges := [] }, 1)) ∧
+    (∀ {nM nC : Nat} (cb : GraphBuilderState nM nC),
+      let cb' := graphBuilderClear cb
+      cb'.contextId = cb.contextId ∧ cb'.clex = cb.clex ∧
+      cb'.instances = [] ∧ cb'.wires = [] ∧
+      graphBuilderClear cb' = cb' ∧
+      ∀ {nV : Nat} (pat : Pattern nM nC nV),
+        ∃ cb1, graphBuilderAddInstance cb' cb.contextId pat some some = .ok (cb1, 1) ∧
+          cb1.instances.length = 1) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro alloc b
+    refine ⟨rfl, rfl, rfl, rfl, ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩, rfl, ?_⟩
+    intro hctx name hne
+    refine ⟨?_, ?_⟩
+    · unfold lexiconBuilderAddMeasure lexiconBuilderClear
+      simp [hctx, hne]
+    · unfold lexiconBuilderAddConcept lexiconBuilderClear uniqueNonEmptyParamNames allNonEmptyDistinct
+      simp [hctx, hne]
+  · intro _ _ pb
+    refine ⟨rfl, rfl, rfl, rfl, ?_⟩
+    intro m th lk hth hlk
+    unfold patternBuilderAddNode patternBuilderClear validNodeBasic
+    simp [hth, hlk]
+  · intro _ _ cb
+    refine ⟨rfl, rfl, rfl, rfl, rfl, ?_⟩
+    intro nV pat
+    unfold graphBuilderAddInstance graphBuilderClear compositionBuilderAddInstance compositionBuilderClear
+    have hall : ∀ x : Fin nV,
+        (match (pat.nodes x).conceptId with | none => true | some _ => true) = true := fun x => by
+      cases (pat.nodes x).conceptId <;> rfl
+    simp [hall]
+
+/-! ## 4. Concrete Diamond `LexiconBuilder` Import, `allowedMeasures`, `Clear` & Multi-Pattern `GraphBuilder` Verification -/
 
 namespace AuthoringOracle
 
@@ -1934,25 +2255,27 @@ private def c0 : Fin 1 := ⟨0, by omega⟩
 private def lex1 : Lexicon 1 1 where
   measureNames := fun _ => "energy"
   converts := []
-  concepts := fun _ => { name := "act", measure := some m0 }
+  concepts := fun _ => { name := "act", allowedMeasures := [m0] }
 
 private def clex1 : CompiledLexicon 1 1 := compileLexiconChecked lex1
 
 private def baseLexB : LexiconBuilderState :=
   { contextId := 1
   , measures := [{ id := 1, name := "mana" }]
-  , concepts := [{ id := 1, name := "spark", measure := some 1 }] }
+  , concepts := [{ id := 1, name := "spark", allowedMeasures := [1] }] }
 
 private def branchALexB : LexiconBuilderState :=
   { contextId := 1
   , measures := [{ id := 1, name := "mana" }, { id := 2, name := "fire" }]
-  , concepts := [{ id := 1, name := "spark", measure := some 1 }]
+  , concepts := [{ id := 1, name := "spark", allowedMeasures := [1] }]
   , converts := [{ fromId := 1, toId := 2, rate := 1, loss := 0 }] }
 
 private def branchBLexB : LexiconBuilderState :=
   { contextId := 1
   , measures := [{ id := 1, name := "mana" }]
-  , concepts := [{ id := 1, name := "spark", measure := some 1 }, { id := 2, name := "beam", measure := some 2 }] }
+  , concepts := [{ id := 1, name := "spark", allowedMeasures := [1] },
+                 { id := 2, name := "beam", allowedMeasures := [1, 2],
+                   params := [{ name := "focus", lo := some 0, hi := some 1 }] }] }
 
 private def patUpstream : Pattern 1 1 2 where
   nodes := fun i => match i.val with
@@ -1977,17 +2300,19 @@ private structure CompWorld where
   deriving DecidableEq, Repr
 
 private def compAdapter : Adapter 1 1 CompWorld String where
-  openChannel := fun w info =>
-    match info.direction, info.conceptId with
-    | .inp, _ => ({ w with seenInTag := info.sourceTag }, { effectiveB := .infinite })
-    | .out, some _ => ({ w with seenOutTag := info.sourceTag }, { effectiveB := .infinite })
-    | .out, none => (w, { effectiveB := .infinite })
-  stepChannel := fun w info =>
-    match info.direction, info.conceptId with
-    | .inp, _ => (w, { amount := 80, shouldClose := true })
-    | .out, some _ => ({ w with delivered := w.delivered + info.finiteBudget }, { amount := info.finiteBudget })
-    | .out, none => (w, {})
-  closeChannel := fun w _ => w
+  inChannelOpen := fun w info => ({ w with seenInTag := info.sourceTag }, {})
+  inChannelStep := fun w _ => (w, { supply := 80, shouldClose := true })
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w info => ({ w with seenOutTag := info.sourceTag }, {})
+  outChannelPulse := fun w info =>
+    match info.conceptId with
+    | some _ => ({ w with delivered := w.delivered + info.budget }, { consumed := info.budget })
+    | none => (w, {})
+  outChannelStream := fun w info =>
+    match info.conceptId with
+    | some _ => ({ w with delivered := w.delivered + info.budget }, { consumed := info.budget })
+    | none => (w, {})
+  outChannelClose := fun w _ => w
   mergeLoci := fun w _ => (w, "comp")
 
 private def runCompResult : Option (CompWorld × RunStatus) :=

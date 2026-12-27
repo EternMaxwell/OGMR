@@ -9,7 +9,7 @@ import OGMR.Runtime.Engine
 import OGMR.Spec.Attr
 
 /-!
-  # OGMR.MetaTheorems — Universal Layer-1 & Layer-2 Architectural Meta-Theorems (v0.9.0)
+  # OGMR.MetaTheorems — Universal Layer-1 & Layer-2 Architectural Meta-Theorems (v1.0.0)
 
   Machine-checked universal (`∀`) meta-theorems actively enforcing OGMR's architectural laws
   at Lean 4 compile time with ZERO `sorry` and ZERO custom axioms:
@@ -32,7 +32,7 @@ import OGMR.Spec.Attr
 
   - **Full-Engine Unit-Rescaling Homogeneity (`m ↦ λ · m`, `λ > 0`)**:
     - `relative_quantumEpsilon_scale_invariant`: Bundles scale-invariant relative dust thresholds,
-      1-homogeneity of `allocateEdges` / `allocateFlow` / `channelStep`, the universal
+      1-homogeneity of `allocateEdges` / `allocateFlow` / `controlVolumeStep`, the universal
       `scaleAdapter` bridge (`AdapterScalePair`), and full-engine single-tick & multi-tick
       homogeneity (`engine_stepRunCore_scale_homogeneous` & `engine_runStepsCore_scale_homogeneous`).
     - `dimensionlessUnboundAdapter` & `maxWeightLocus_and_unbound_scale_invariant`: Constructive
@@ -75,22 +75,15 @@ theorem bwScalePos_one (x : Bandwidth Rat) : bwScalePos 1 x = x := bwScalePos_on
 theorem bwAdd_zero_left (x : Bandwidth Rat) : bwAdd (.finite 0) x = x := bwAdd_zero_left_rat x
 
 /-! ==========================================================================
-    M1. GRAPH-ADAPTER ORTHOGONALITY, ORDER-B EQUIVARIANCE & IR EQUIVALENCES
+    M1. GRAPH-ADAPTER ORTHOGONALITY, CANONICAL ENTRY EQUIVARIANCE & IR EQUIVALENCES
     ========================================================================== -/
 
-/-- Every concept-less node with total internal in-degree $0$ automatically becomes an entry `IN`
-channel when compiling a runnable graph. Core sorts all automatic `IN` entries by a canonical
-topological signature derived strictly from graph structure, measures, concepts, weights, and
-bandwidths (entries with identical signatures retain stable insertion order). Under any graph
-isomorphism $\pi : G_1 \cong G_2$ whose automatic `IN` entries have **distinct** topological
-signatures (`((autoInNodes g1).map (topoSig clex g1 nV)).Nodup`):
-
-1. `canonicalAutoInNodes` is strictly $\pi$-equivariant (`canonicalAutoInNodes clex g2 = (canonicalAutoInNodes clex g1).map π`);
-2. The lowered `(lowerGraph clex g).inEntries` lists carry the **identically equal** sequence of
-   entry measures;
-3. On any fresh active Run created via `createRunCore` (`inEntriesOpened = false`), Stage 0
-   (`vrEnsureInEntriesOpened`) opens `inChannels` in exact `inEntries` order, producing the
-   identically equal opened measure sequence for `g1` and `g2`. -/
+/-- Every internal node without a concept and with zero internal in-degree becomes an automatic
+`IN` entry in a runnable graph. Compilation orders these entries by a canonical topological
+signature derived from graph structure, measures, concepts, weights, and bandwidths, preserving
+insertion order on ties. Under any graph isomorphism whose automatic `IN` entries have distinct
+signatures, the canonical entry list maps equivariantly. Lowered entry measure sequences match,
+and Stage 0 opens `IN` channels in the same measure order for both graphs. -/
 @[ogmr_prop core_ir_lowering 30 "Isomorphism-Equivariant Automatic IN Entry Order"]
 theorem autoIn_canonical_order_iso_equivariant {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g1 g2 : FlowGraph nM nC nV) (π : Fin nV → Fin nV)
@@ -155,8 +148,8 @@ def routerSplicedGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) (
     { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := b2 }
   ]
 
-/-- Parameterized 1-node surface sugar `IN --(bIn)--> Node(Θ > 0, γ, concept c)`. -/
-def m1eSugarGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
+/-- Parameterized 1-node combined surface node `IN --(bIn)--> Node(Θ > 0, γ, concept c)`. -/
+def combinedLifWorldOutGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
     (theta gamma : Rat) (bIn : Bandwidth Rat) : FlowGraph nM nC 2 where
   nodes := fun i => match i.val with
     | 0 => { measure := m, conceptId := none }
@@ -164,7 +157,7 @@ def m1eSugarGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
   edges := [{ fromNode := ⟨0, by omega⟩, toNode := ⟨1, by omega⟩, weight := 1, bandwidth := bIn }]
 
 /-- Parameterized 2-node explicit split `IN --(bIn)--> Lif(Θ > 0, γ) --(∞)--> WorldOut(c)`. -/
-def m1eExplicitGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
+def explicitLifWorldOutGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
     (theta gamma : Rat) (bIn : Bandwidth Rat) : FlowGraph nM nC 3 where
   nodes := fun i => match i.val with
     | 0 => { measure := m, conceptId := none }
@@ -175,7 +168,7 @@ def m1eExplicitGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat)
     { fromNode := ⟨1, by omega⟩, toNode := ⟨2, by omega⟩, weight := 1, bandwidth := .infinite }
   ]
 
-/-- Codex Track 1 #4 cyclic self-loop router graph:
+/-- Contractive cyclic self-loop router graph:
     `Entry(0) --(w=1, B=1)--> Router(1) --(w=1/2, B=100)--> Router(1)` and
     `Router(1) --(w=1/2, B=∞)--> WorldOut(2)`. Exact steady-state fixed point: `S(1) = 2`, `topoOut(2) = 1`. -/
 def cyclicSelfLoopGraph {nM nC : Nat} (m : Fin nM) (c : Fin nC) (ps : List Rat) :
@@ -273,46 +266,46 @@ set_option maxHeartbeats 1200000 in
 private theorem lif_worldOut_sugar_end_to_end {nM nC : Nat}
     (clex : CompiledLexicon nM nC) (m : Fin nM) (c : Fin nC) (ps : List Rat)
     (theta gamma : Rat) (hth : (0 : Rat) < theta) (bIn : Bandwidth Rat) :
-    topoInBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨0, by omega⟩ =
-      topoInBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨0, by omega⟩ ∧
-    topoOutBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨1, by omega⟩ =
-      topoOutBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨2, by omega⟩ := by
+    topoInBandwidth clex (combinedLifWorldOutGraph m c ps theta gamma bIn) ⟨0, by omega⟩ =
+      topoInBandwidth clex (explicitLifWorldOutGraph m c ps theta gamma bIn) ⟨0, by omega⟩ ∧
+    topoOutBandwidth clex (combinedLifWorldOutGraph m c ps theta gamma bIn) ⟨1, by omega⟩ =
+      topoOutBandwidth clex (explicitLifWorldOutGraph m c ps theta gamma bIn) ⟨2, by omega⟩ := by
   have hself := compiledLexicon_self_route clex m
   have hlt1 : (0 : Rat) < 1 := by decide +kernel
   have hnot0 : ¬ ((0 : Rat) > 0) := by decide +kernel
   have hth_gt : theta > 0 := hth
-  have hsugar : lowerIntEdges (m1eSugarGraph m c ps theta gamma bIn) =
+  have hsugar : lowerIntEdges (combinedLifWorldOutGraph m c ps theta gamma bIn) =
       ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := bIn }], 1) := by
     cases bIn <;> rfl
-  have hexplicit : lowerIntEdges (m1eExplicitGraph m c ps theta gamma bIn) =
+  have hexplicit : lowerIntEdges (explicitLifWorldOutGraph m c ps theta gamma bIn) =
       ([{ edgeId := 0, fromNode := 0, toNode := 1, bandwidth := bIn },
         { edgeId := 1, fromNode := 1, toNode := 2 }], 2) := by
     cases bIn <;> rfl
-  have hcanonSug : canonicalAutoInNodes clex (m1eSugarGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
-    simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eSugarGraph, finRange_2, sortBySig, insertBySig]
-  have hcanonExp : canonicalAutoInNodes clex (m1eExplicitGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
-    simp [canonicalAutoInNodes, autoInNodes, inEdges, m1eExplicitGraph, finRange_3, sortBySig, insertBySig]
-  have h1In : topoInBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨0, by omega⟩ = bIn := by
+  have hcanonSug : canonicalAutoInNodes clex (combinedLifWorldOutGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
+    simp [canonicalAutoInNodes, autoInNodes, inEdges, combinedLifWorldOutGraph, finRange_2, sortBySig, insertBySig]
+  have hcanonExp : canonicalAutoInNodes clex (explicitLifWorldOutGraph m c ps theta gamma bIn) = [⟨0, by omega⟩] := by
+    simp [canonicalAutoInNodes, autoInNodes, inEdges, explicitLifWorldOutGraph, finRange_3, sortBySig, insertBySig]
+  have h1In : topoInBandwidth clex (combinedLifWorldOutGraph m c ps theta gamma bIn) ⟨0, by omega⟩ = bIn := by
     unfold topoInBandwidth lowerGraph
     rw [hsugar, hcanonSug]
-    simp [m1eSugarGraph, isWorldActionNode, lowerOutSlot, finRange_2, finRange_4, coreDrainCapExact, coreDrainCap_zero,
+    simp [combinedLifWorldOutGraph, isWorldActionNode, lowerOutSlot, finRange_2, finRange_4, coreDrainCapExact, coreDrainCap_zero,
           coreDrainCap_succ_eq, coreDrainCapStep, hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one, fin4_val3]
-  have h2In : topoInBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨0, by omega⟩ = bIn := by
+  have h2In : topoInBandwidth clex (explicitLifWorldOutGraph m c ps theta gamma bIn) ⟨0, by omega⟩ = bIn := by
     unfold topoInBandwidth lowerGraph
     rw [hexplicit, hcanonExp]
-    simp [m1eExplicitGraph, isWorldActionNode, finRange_3, finRange_6, coreDrainCapExact, coreDrainCap_zero,
+    simp [explicitLifWorldOutGraph, isWorldActionNode, finRange_3, finRange_6, coreDrainCapExact, coreDrainCap_zero,
           coreDrainCap_succ_eq, coreDrainCapStep, hnot0, hth_gt, hlt1, bwMin_inf_left, bwMin_inf_right, bwDivPos_one,
           fin6_val3, fin6_val4, fin6_val5]
-  have h1Out : topoOutBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨1, by omega⟩ = .infinite := by
+  have h1Out : topoOutBandwidth clex (combinedLifWorldOutGraph m c ps theta gamma bIn) ⟨1, by omega⟩ = .infinite := by
     unfold topoOutBandwidth lowerGraph
     rw [hsugar, hcanonSug]
-    simp [m1eSugarGraph, isWorldActionNode, lowerOutSlot, finRange_2, finRange_4, coreWorldOutTopoB, coreSupplyCapExact,
+    simp [combinedLifWorldOutGraph, isWorldActionNode, lowerOutSlot, finRange_2, finRange_4, coreWorldOutTopoB, coreSupplyCapExact,
           coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hnot0, hth_gt, hlt1,
           bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, fin4_val3, hself]
-  have h2Out : topoOutBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨2, by omega⟩ = .infinite := by
+  have h2Out : topoOutBandwidth clex (explicitLifWorldOutGraph m c ps theta gamma bIn) ⟨2, by omega⟩ = .infinite := by
     unfold topoOutBandwidth lowerGraph
     rw [hexplicit, hcanonExp]
-    simp [m1eExplicitGraph, isWorldActionNode, finRange_3, finRange_6, coreWorldOutTopoB, coreSupplyCapExact,
+    simp [explicitLifWorldOutGraph, isWorldActionNode, finRange_3, finRange_6, coreWorldOutTopoB, coreSupplyCapExact,
           coreDrainCapExact, coreDrainCap_zero, coreDrainCap_succ_eq, coreDrainCapStep, hself, hnot0, hth_gt, hlt1,
           bwMin_inf_right, bwScalePos_one, bwAdd_zero_left, fin6_val3, fin6_val4, fin6_val5]
   exact ⟨h1In.trans h2In.symm, h1Out.trans h2Out.symm⟩
@@ -320,7 +313,7 @@ private theorem lif_worldOut_sugar_end_to_end {nM nC : Nat}
 def cyclicSpliceLex : Lexicon 1 1 where
   measureNames := fun _ => "m"
   converts := []
-  concepts := fun _ => { name := "c", measure := some ⟨0, by omega⟩, params := [] }
+  concepts := fun _ => { name := "c", allowedMeasures := [⟨0, by omega⟩], params := [] }
 
 def cyclicSpliceClex : CompiledLexicon 1 1 := compileLexiconChecked cyclicSpliceLex
 
@@ -374,36 +367,16 @@ private theorem cyclic_router_splice_end_to_end :
     topoOutBandwidth cyclicSpliceClex (infLoopFedGraph m c []) ⟨2, by omega⟩ = .finite 1 := by
   decide +kernel
 
-/-- Exact fixed-point topological bandwidth soundness and invariance under stateless router splicing
-and combined-node lowering:
-
-1. **General executable solver soundness**:
-   - On **every** graph with edge weights $\le 1$ and positive internal bandwidths (in particular every
-     validated `FlowGraph`), `coreDrainCapExact` unconditionally attains the **exact greatest fixed
-     point** of `coreDrainCapStep` and is strictly positive (`> 0` or `+∞`) at every slot;
-   - Whenever `coreSupplyCapExact` satisfies `coreSupplyCapStep S u = S u` on `activeRouters`, it
-     satisfies the exact `coreSupplyCapStep` fixed-point equation at **all** `nCV` slots; and
-     whenever `activeRoutersAcyclic` holds and the `activeRouters.length`-step fast path converges
-     (`coreSupplyCapStep sN = sN` on `activeRouters`), `coreSupplyCapExact` attains the **exact
-     greatest fixed point** of `coreSupplyCapStep`;
-2. **Arbitrary-graph exact fixed-point router splice identities** (covering both acyclic and cyclic
-   graphs with zero fuel shift): for any fixed points $D$ of `coreDrainCapStep` and $S$ of
-   `coreSupplyCapStep` on any `CoreGraph` edge list, splicing a non-entry stateless `.router` $r$
-   with singleton unit-weight incoming `[e1]` ($u \to r$) and outgoing `[e2]` ($r \to v$) of equal
-   measure satisfies `bwMin e1.bandwidth (D r) = bwMin (bwMin e1.bandwidth e2.bandwidth) downV` and
-   `bwMin e2.bandwidth (S r) = bwMin (bwMin e1.bandwidth e2.bandwidth) (S u)`;
-3. **Arbitrary-graph threshold-and-concept lowering**: in any `FlowGraph` of any size, lowering a
-   combined surface node `Node(Θ > 0, γ, concept c)` splits it into `.lif` at `vLif` and
-   `.worldOut` at `vOut`, whose filtered incoming edge list in `cg.edges` is the **exact singleton**
-   `[{ edgeId := eid, fromNode := vLif, toNode := vOut, exit := none, weight := 1, bandwidth := .infinite }]`;
-4. **End-to-end acyclic, cyclic, and unfed-SCC verification**: the acyclic 3-node router-spliced
-   conduit (`routerSplicedGraph` vs `directBridgeGraph` with `min(b₁, b₂)`), the combined
-   `Node(Θ > 0, γ, c)` sugar (`m1eSugarGraph` vs `m1eExplicitGraph`), the finite-B and infinite-B
-   fed contractive self-loop routers (`cyclicSelfLoopGraph`, `cyclicSelfLoopSplicedGraph`,
-   `infLoopFedGraph` -> exact steady-state limit `1`), and the finite-B and infinite-B dead unfed
-   contractive router SCCs (`unfedCyclicRouterGraph`, `infLoopUnfedGraph` -> exact steady-state
-   supply `0`) all yield exact fixed-point `topoInBandwidth` and `topoOutBandwidth`. -/
-@[ogmr_prop core_topo_bw 20 "Exact Fixed-Point Soundness and Stateless Router Splice Invariance"]
+/-- Topological bandwidth compilation satisfies fixed-point soundness and structural invariance
+across arbitrary graphs. On any validated graph, the drain-capacity solver reaches the greatest
+fixed point and stays strictly positive at every slot. The supply-capacity solver extends any
+active-router fixed point to all slots and reaches the greatest fixed point on acyclic router
+subgraphs. Splicing a stateless router with unit-weight, equal-measure edges preserves both drain
+and supply bottleneck capacities. Lowering a combined threshold-and-concept node inserts a single
+unit-weight, infinite-bandwidth bridge from its LIF accumulator to its world-action node.
+End-to-end fixed-point bandwidths are also verified on acyclic conduits, combined
+threshold-and-concept nodes, fed contractive cycles, and unfed dead cycles (zero supply). -/
+@[ogmr_prop core_topo_bw 20 "Fixed-Point Soundness and Router Splice Invariance"]
 theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
     (clex : CompiledLexicon nM nC) :
     (∀ {nCV : Nat} (slotMeasure : Fin nCV → Fin nM)
@@ -468,10 +441,10 @@ theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
         topoInBandwidth clex (routerSplicedGraph m c ps b1 b2) ⟨0, by omega⟩ = bwMin b1 b2) ∧
     (∀ (m : Fin nM) (c : Fin nC) (ps : List Rat) (theta gamma : Rat),
         (0 : Rat) < theta → ∀ (bIn : Bandwidth Rat),
-        topoInBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨0, by omega⟩ =
-          topoInBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨0, by omega⟩ ∧
-        topoOutBandwidth clex (m1eSugarGraph m c ps theta gamma bIn) ⟨1, by omega⟩ =
-          topoOutBandwidth clex (m1eExplicitGraph m c ps theta gamma bIn) ⟨2, by omega⟩) ∧
+        topoInBandwidth clex (combinedLifWorldOutGraph m c ps theta gamma bIn) ⟨0, by omega⟩ =
+          topoInBandwidth clex (explicitLifWorldOutGraph m c ps theta gamma bIn) ⟨0, by omega⟩ ∧
+        topoOutBandwidth clex (combinedLifWorldOutGraph m c ps theta gamma bIn) ⟨1, by omega⟩ =
+          topoOutBandwidth clex (explicitLifWorldOutGraph m c ps theta gamma bIn) ⟨2, by omega⟩) ∧
     (validateGraph cyclicSpliceClex (cyclicSelfLoopGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) = true ∧
      validateGraph cyclicSpliceClex (cyclicSelfLoopSplicedGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) = true ∧
      topoOutBandwidth cyclicSpliceClex (cyclicSelfLoopGraph ⟨0, by omega⟩ ⟨0, by omega⟩ []) ⟨2, by omega⟩ = .finite 1 ∧
@@ -502,11 +475,11 @@ theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
     exact lif_worldOut_sugar_end_to_end clex m c ps theta gamma hth bIn
   · exact cyclic_router_splice_end_to_end
 
-/-- Inside **any** outgoing edge list `pre ++ [e1, e2] ++ suf`, replacing two parallel non-negative
-edges `e1, e2` of weights $w_1, w_2 \ge 0$ by a single merged edge `eMerged` of weight $w_1 + w_2$
-preserves the total allocated measure, the exact remainder, the `FLOW` allocation sum, every
-sibling edge's allocated share in `pre` and `suf`, and satisfies exact linear superposition
-(`d1 + d2`) across both sub-Markovian ($\sum w \le 1$) and normalized ($\sum w > 1$) regimes. -/
+/-- Replacing two adjacent parallel outgoing edges of weights $w_1, w_2 \ge 0$ with a single
+merged edge of weight $w_1 + w_2$ preserves total allocated measure, the unallocated remainder,
+the `FLOW` allocation sum, and every sibling edge's share. The merged edge receives the sum of
+the two individual shares in both sub-Markovian ($\sum w \le 1$) and normalized ($\sum w > 1$)
+regimes. -/
 @[ogmr_prop core_topo_bw 30 "Parallel-Edge Linear Superposition"]
 theorem parallel_edge_superposition_equiv {nCV : Nat}
     (pre suf : List (CoreEdge nCV)) (e1 e2 eMerged : CoreEdge nCV) (w1 w2 dq : Rat)
@@ -594,11 +567,11 @@ def twoStageSkorokhodStep {α : Type} [LinearOrderedField α]
   let q2' := Q2in ⊟ dq2
   (q1', q2', dq2)
 
-/-- Cascading two finite-bandwidth Skorokhod pipes $Q_1(b_1) \to Q_2(b_2)$ under constant inflow $I$
-obeys exact two-stage semigroup invariance across any time subdivision $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$:
-the cumulative downstream output and both final buffer states after $(\Delta\tau_1, \Delta\tau_2)$
-equal identically those of a single step of duration $\Delta\tau_1 + \Delta\tau_2$. -/
-@[ogmr_prop lifecycle_pipeline 10 "Cascaded Multi-Stage Pipe Semigroup Invariance"]
+/-- Cascading two finite-bandwidth pipes $Q_1(b_1) \to Q_2(b_2)$ under constant inflow $I$ obeys
+two-stage semigroup invariance across any time split $\Delta\tau = \Delta\tau_1 + \Delta\tau_2$.
+Running the two substeps in sequence produces the same cumulative downstream output and final
+buffer levels as a single step of duration $\Delta\tau_1 + \Delta\tau_2$. -/
+@[ogmr_prop lifecycle_pipeline 10 "Cascaded Pipe Semigroup Invariance"]
 theorem two_stage_skorokhod_semigroup {α : Type} [F : LinearOrderedField α]
     (Q1 Q2 I b1 b2 dt1 dt2 : α)
     (hQ1 : 𝟘 ≼ Q1) (hQ2 : 𝟘 ≼ Q2) (hI : 𝟘 ≼ I) (hb1 : 𝟘 ≼ b1) (_hb2 : 𝟘 ≼ b2)
@@ -745,18 +718,16 @@ private theorem foldl_stage2_min (xs : List ((Nat × Nat) × Stage2Choice))
         | inl hs => exact hmin p hs
         | inr hc => rw [hc]; exact hlt
 
-/-- During Stage 2, ready internal buffers (`IntBuf`) and open output channels (`OutCh`) advance in
-strict **condensation-DAG causal rank order**:
+/-- During Stage 2, ready internal finite-bandwidth pipes and open output channels advance in
+causal rank order over the graph's condensed strongly connected components (SCCs):
 
-1. **Strict inter-SCC rank increase**: across every positive-weight inter-SCC edge $(u \to v)$
-   of any `CoreGraph` (`coreReach cg v u = false`), `coreTopoRank` strictly increases ($r(u) < r(v)$),
-   so
-   $$\text{rank}(\text{OutCh}(u)) = 2\,r(u) \;<\; \text{rank}(\text{IntBuf}(u \to v)) = 2\,r(u) + 1 \;<\; \text{rank}(\text{OutCh}(v)) = 2\,r(v)$$
-   and every downstream edge from $v$ strictly follows $\text{IntBuf}(u \to v)$;
-2. **Global minimum-key executable selection**: whenever `pickNextStage2Item` returns `some chosen`,
-   `chosen` belongs to `stage2Candidates` and no other ready candidate has a strictly smaller
-   `(rank, priority)` key, so ready upstream items strictly precede ready downstream items. -/
-@[ogmr_unit runtimeLifecycle 20 lifecycle_pipeline "Causal Wave Ordering, Internal Queues, and Substep Precision"]
+1. Across every positive-weight edge $(u \to v)$ linking two distinct SCCs, topological rank
+   strictly increases ($r(u) < r(v)$). An output channel at $u$ (rank $2r(u)$) therefore precedes
+   the outgoing pipe $u \to v$ (rank $2r(u) + 1$), which in turn precedes any output channel or
+   outgoing pipe at $v$ (rank $\ge 2r(v)$).
+2. Each Stage 2 dispatch chooses the ready candidate with the smallest `(rank, priority)` key,
+   so ready upstream work runs before ready downstream work. -/
+@[ogmr_unit runtimeLifecycle 20 lifecycle_pipeline "Causal Wave Ordering, Queues, and Substep Precision"]
 theorem stage2_causal_rank_strict_order {nM nC nCV : Nat}
     (cg : CoreGraph nM nC nCV) :
     (∀ (ce1 ce2 : CoreEdge nCV),
@@ -767,10 +738,10 @@ theorem stage2_causal_rank_strict_order {nM nC nCV : Nat}
       coreNodeStage2Rank cg ce1.fromNode < coreEdgeStage2Rank cg ce1 ∧
       coreEdgeStage2Rank cg ce1 < coreNodeStage2Rank cg ce1.toNode ∧
       coreEdgeStage2Rank cg ce1 < coreEdgeStage2Rank cg ce2) ∧
-    (∀ {Locus : Type} (r : RunState nM nC nCV Locus) (steppedEdges : List Nat) (chosen : Stage2Choice),
-      pickNextStage2Item cg r steppedEdges = some chosen →
-      ∃ kChosen, (kChosen, chosen) ∈ stage2Candidates cg r steppedEdges ∧
-        ∀ kOther other, (kOther, other) ∈ stage2Candidates cg r steppedEdges →
+    (∀ {Locus : Type} (r : RunState nM nC nCV Locus) (steppedEdges : List Nat) (dt : Rat) (chosen : Stage2Choice),
+      pickNextStage2Item cg r steppedEdges dt = some chosen →
+      ∃ kChosen, (kChosen, chosen) ∈ stage2Candidates cg r steppedEdges dt ∧
+        ∀ kOther other, (kOther, other) ∈ stage2Candidates cg r steppedEdges dt →
           stage2KeyLt kOther kChosen = false) := by
   refine ⟨?_, ?_⟩
   · intro ce1 ce2 hmem hw hinter hchain
@@ -778,9 +749,9 @@ theorem stage2_causal_rank_strict_order {nM nC nCV : Nat}
     unfold coreNodeStage2Rank coreEdgeStage2Rank
     rw [hchain]
     omega
-  · intro Locus r steppedEdges chosen hpick
+  · intro Locus r steppedEdges dt chosen hpick
     unfold pickNextStage2Item at hpick
-    cases hcs : stage2Candidates cg r steppedEdges with
+    cases hcs : stage2Candidates cg r steppedEdges dt with
     | nil => rw [hcs] at hpick; cases hpick
     | cons first rest =>
       rw [hcs] at hpick
@@ -828,37 +799,22 @@ theorem allocate_homogeneous {nCV : Nat} (es : List (CoreEdge nCV)) (lam amt : R
     · exact hscale _ id
     · exact hscale _ (fun w => w / _)
 
-/-- Under any uniform positive rational unit-rescaling factor $\lambda > 0$ ($m \mapsto \lambda m$),
-Core's relative dust threshold, allocation/boundary operators (`allocateEdges`, `allocateFlow`,
-`channelStep`), canonical rescaled adapter bridge (`scaleAdapter_pair`), and executable runtime
-operations (`cancelRunCore`, `stepRunCore`, and multi-tick `runStepsCore`) are positively
-1-homogeneous:
-
-1. **Scale-invariant relative dust termination**: dimensionless `quantumEpsilon` thresholds
-   ($\text{amount} < \varepsilon \cdot \text{refScale}$ for zero-latency cycles and
-   $\text{rem} < \varepsilon \cdot \Theta_v$ for sub-threshold LIF decay tails) are strictly
-   invariant under multiplying both sides by $\lambda > 0$;
-2. **Core allocation and boundary operator 1-homogeneity**: `allocateEdges`, `allocateFlow`, and
-   `channelStep` scale linearly by $\lambda$;
-3. **Universal unit-rescaled adapter bridge**: any `ScaleInvariantMergeLoci` adapter forms a
-   valid `AdapterScalePair` with its canonical rescaled counterpart `scaleAdapter λ adp`;
-4. **Full-engine commutation (`cancelRunCore`, `stepRunCore`, `runStepsCore`)**: for any compiled
-   lexicon, `CoreGraph`, `RunConfig` (both `FIXED` and `EXACT_SUBSTEP`), `AdapterScalePair adp1 adp2 λ`,
-   equal initial worlds (`vr2.world = vr1.world`), $\lambda$-scaled initial run state
-   (`vr2.run = scaleRunState λ vr1.run`), and any common duration $\Delta\tau$ or multi-tick
-   schedule of `(worldUpdate, wakeList, dTau)`, executing `cancelRunCore`, `stepRunCore`, and
-   `runStepsCore` on `scaleCoreGraph λ cg` yields the **identically equal** final `World` and
-   **identically equal** $\lambda$-rescaled `RunState`. -/
-@[ogmr_prop adapter_dimensional 20 "Whole-Engine Positive 1-Homogeneity and Scale-Invariant Dust Termination"]
+/-- Rescaling all measures uniformly by any $\lambda > 0$ ($m \mapsto \lambda m$) commutes with
+the entire runtime engine under both `FIXED` and `EXACT_SUBSTEP` modes. Relative dust thresholds
+(using dimensionless `quantumEpsilon`), edge allocation, and control-volume splits all scale
+linearly by $\lambda$. Any scale-invariant Adapter pairs canonically with its $\lambda$-rescaled
+counterpart so that stepping, multi-tick schedules, and cancellation produce the same Target
+World state and the $\lambda$-rescaled Execution state. -/
+@[ogmr_prop adapter_dimensional 20 "Whole-Engine Unit-Rescaling Homogeneity"]
 theorem relative_quantumEpsilon_scale_invariant (lam : Rat) (hlam : (0 : Rat) < lam) :
     (∀ (a refScale qEps : Rat), (lam * a < qEps * (lam * refScale)) ↔ (a < qEps * refScale)) ∧
     (∀ {nCV : Nat} (es : List (CoreEdge nCV)) (amt : Rat),
       (allocateEdges es (lam * amt)).1 = (allocateEdges es amt).1.map (fun p => (p.1, lam * p.2)) ∧
       (allocateEdges es (lam * amt)).2 = lam * (allocateEdges es amt).2 ∧
       allocateFlow es (lam * amt) = (allocateFlow es amt).map (fun p => (p.1, lam * p.2))) ∧
-    (∀ (Q dt w_flow consumed : Rat) (gains : List Rat) (B : Bandwidth Rat) (closing : Bool),
-      let out := channelStep Q dt w_flow consumed gains B closing
-      let outS := channelStep (lam * Q) dt w_flow (lam * consumed) gains (B.scale lam) closing
+    (∀ (Q w_flow dq consumed : Rat) (gains : List Rat) (closing : Bool),
+      let out := controlVolumeStep Q w_flow dq consumed gains closing
+      let outS := controlVolumeStep (lam * Q) w_flow (lam * dq) (lam * consumed) gains closing
       outS.dq = lam * out.dq ∧ outS.q_after = lam * out.q_after ∧
       outS.mu_flow = lam * out.mu_flow ∧ outS.budget = lam * out.budget ∧
       outS.r_slice = lam * out.r_slice ∧
@@ -880,7 +836,7 @@ theorem relative_quantumEpsilon_scale_invariant (lam : Rat) (hlam : (0 : Rat) < 
             (stepRunCore clex cg adp1 cfg vr1 dTau).world ∧
           (stepRunCore clex (scaleCoreGraph lam cg) adp2 cfg vr2 dTau).run =
             scaleRunState lam (stepRunCore clex cg adp1 cfg vr1 dTau).run) ∧
-        (∀ schedule : List ((W → W) × List ChannelHandle × Rat),
+        (∀ schedule : List ((W → W) × Rat),
           (runStepsCore clex (scaleCoreGraph lam cg) adp2 cfg vr2 schedule).world =
             (runStepsCore clex cg adp1 cfg vr1 schedule).world ∧
           (runStepsCore clex (scaleCoreGraph lam cg) adp2 cfg vr2 schedule).run =
@@ -893,8 +849,8 @@ theorem relative_quantumEpsilon_scale_invariant (lam : Rat) (hlam : (0 : Rat) < 
     exact rat_mul_lt_mul_iff_left hlam
   · intro _ es amt
     exact allocate_homogeneous es lam amt
-  · intro Q dt w_flow consumed gains B closing
-    exact channelStep_scale gains B closing hlam
+  · intro Q w_flow dq consumed gains closing
+    exact controlVolume_scale_homogeneous (α := Rat) lam Q w_flow dq consumed gains closing
   · intro _ _ _ _ adp hmerge
     exact scaleAdapter_pair adp lam hlam hmerge
   · intro _ _ _ clex cg _ _ _ adp1 adp2 cfg hdim vr1 vr2 hw hr
@@ -902,61 +858,60 @@ theorem relative_quantumEpsilon_scale_invariant (lam : Rat) (hlam : (0 : Rat) < 
            fun dTau => engine_stepRunCore_scale_homogeneous clex cg adp1 adp2 cfg lam hlam hdim vr1 vr2 hw hr dTau,
            fun schedule => engine_runStepsCore_scale_homogeneous clex cg adp1 adp2 cfg lam hlam hdim schedule vr1 vr2 hw hr⟩
 
-/-- Constructive dimensionless unbound-concept Adapter witness (passes through fraction `k` of `budget`). -/
+/-- Constructive dimensionless unbound-concept Adapter witness (keeps default `B_eff = +∞` and consumes fraction `k` of `budget`). -/
 def dimensionlessUnboundAdapter {nM nC : Nat} {Locus : Type} (fallback : Locus) (k : Rat) :
     Adapter nM nC Unit Locus where
-  openChannel := fun w info => (w, { effectiveB := info.topologyBandwidth })
-  stepChannel := fun w info =>
-    match info.budget with
-    | .infinite => (w, { amount := 0 })
-    | .finite b => (w, { amount := k * b })
-  closeChannel := fun w _ => w
+  inChannelOpen := fun w _ => (w, {})
+  inChannelStep := fun w _ => (w, {})
+  inChannelClose := fun w _ => w
+  outChannelOpen := fun w _ => (w, {})
+  outChannelPulse := fun w info => (w, { consumed := k * info.budget })
+  outChannelStream := fun w info => (w, { consumed := k * info.budget })
+  outChannelClose := fun w _ => w
   mergeLoci := fun w xs => (w, maxWeightLocus fallback xs)
 
-/-- Constructive witness showing that `dimensionlessUnboundAdapter` (using default `maxWeightLocus`)
-simultaneously satisfies both `ScaleInvariantMergeLoci` and `DimensionallySoundUnbound` for arbitrary
-measure-unbound concept signatures and rational passthrough fractions $k$. -/
-@[ogmr_prop adapter_dimensional 10 "Constructive Witness for Scale-Invariant Merge and Unbound Concepts"]
+/-- A linear passthrough Adapter using the default `maxWeightLocus` fallback simultaneously
+satisfies both scale-invariant locus merging and positive 1-homogeneity for arbitrary unbound
+concepts and rational consumption fractions $k$. -/
+@[ogmr_prop adapter_dimensional 10 "Satisfiability of Scale-Invariant Adapter Laws"]
 theorem maxWeightLocus_and_unbound_scale_invariant {nM nC : Nat} {Locus : Type}
-    (concepts : Fin nC → Option (Fin nM)) (fallback : Locus) (k : Rat) :
+    (concepts : Fin nC → ConceptDef nM) (fallback : Locus) (k : Rat) :
     ScaleInvariantMergeLoci (dimensionlessUnboundAdapter (nM := nM) (nC := nC) fallback k) ∧
     DimensionallySoundUnbound concepts (dimensionlessUnboundAdapter (nM := nM) (nC := nC) fallback k) := by
   refine ⟨?_, ?_⟩
   · intro w lam hlam xs
     simp only [dimensionlessUnboundAdapter, maxWeightLocus_scale_invariant fallback lam hlam xs]
   · intro c _ lam _
-    refine ⟨?_, ?_⟩
+    refine ⟨?_, ?_, ?_⟩
     · intro w info _
       dsimp only [dimensionlessUnboundAdapter]
       exact ⟨rfl, rfl, rfl, rfl⟩
     · intro w info _
       dsimp only [dimensionlessUnboundAdapter]
-      cases info.budget with
-      | infinite =>
-        dsimp only
-        rw [Rat.mul_zero]
-        exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-      | finite b =>
-        dsimp only
-        have hmul : k * (lam * b) = lam * (k * b) := by
-          rw [← Rat.mul_assoc, Rat.mul_comm k lam, Rat.mul_assoc]
-        exact ⟨rfl, hmul, rfl, rfl, rfl⟩
+      have hmul : k * (lam * info.budget) = lam * (k * info.budget) := by
+        rw [← Rat.mul_assoc, Rat.mul_comm k lam, Rat.mul_assoc]
+      exact ⟨rfl, hmul, rfl, rfl⟩
+    · intro w info _
+      dsimp only [dimensionlessUnboundAdapter]
+      have hmul : k * (lam * info.budget) = lam * (k * info.budget) := by
+        rw [← Rat.mul_assoc, Rat.mul_comm k lam, Rat.mul_assoc]
+      exact ⟨rfl, hmul, rfl, rfl, rfl⟩
 
 /-! ==========================================================================
     M4. SINGLE-STEP PERSISTENT `OUT(NONE)` & JOINT CONTRACT SATISFIABILITY
     ========================================================================== -/
 
-/-- Pure list of `ChannelHandle`s stepped by `vrFlushPersistentUnhandled`. -/
+/-- Pure list of `ChannelId`s stepped by `vrFlushPersistentUnhandled`. -/
 def flushedUnhandledChannels {nM nC nCV : Nat} {Locus : Type}
-    (r : RunState nM nC nCV Locus) : List ChannelHandle :=
+    (r : RunState nM nC nCV Locus) : List ChannelId :=
   r.unhandledChs.filterMap (fun u =>
-    if !u.closed && decide (u.pendingAmt > (0 : Rat)) then some (mkCh r.contextId r.runId u.channelId) else none)
+    if !u.closed && decide (u.pendingAmt > (0 : Rat)) then some u.channelId else none)
 
-private theorem nodup_filterMap_mkCh {nM : Nat} {Locus : Type} (ctxId runId : Nat)
+private theorem nodup_filterMap_channelId {nM : Nat} {Locus : Type}
     (us : List (UnhandledChState nM Locus))
     (hnd : (us.map UnhandledChState.channelId).Nodup) :
     (us.filterMap (fun u =>
-      if !u.closed && decide (u.pendingAmt > (0 : Rat)) then some (mkCh ctxId runId u.channelId) else none)).Nodup := by
+      if !u.closed && decide (u.pendingAmt > (0 : Rat)) then some u.channelId else none)).Nodup := by
   induction us with
   | nil => exact List.Pairwise.nil
   | cons u rest ih =>
@@ -973,22 +928,25 @@ private theorem nodup_filterMap_mkCh {nM : Nat} {Locus : Type} (ctxId runId : Na
       rw [List.mem_filterMap] at hmem
       rcases hmem with ⟨u', hu', heq⟩
       split at heq
-      · injection heq with hmk
-        have hcid : u'.channelId = u.channelId := congrArg ChannelHandle.slotId hmk
+      · injection heq with hcid
         exact hnd.1 (List.mem_map.mpr ⟨u', hu', hcid⟩)
       · cases heq
 
-/-- Continuous unhandled dissipation (such as LIF decay leakage, continuous conversion loss, or
-unconnected continuous `MATCH`/`REST` spill) shares a persistent terminal `OUT(NONE)` channel keyed
-by stream origin. This includes the unallocated REST of an immediately rejected continuous OUT.
-A feed reuses its live channel ID and contributes the incoming active span clipped to the
-available window. For an immediately rejected impulse, a positive REST spill instead emits
-`openCh`, `stepCh` with the available window, and `closeCh(.depleted)` immediately.
-At the end of Stage 2, `vrFlushPersistentUnhandled` steps each distinct open
-positive-pending persistent channel **at most once per tick**
-(`(flushedUnhandledChannels vr.run).Nodup`), preserves non-negativity across ticks, and drains every
-open persistent channel to **exact zero** (`u.pendingAmt = 0`), regardless of the Adapter's `stepChannel` reply. -/
-@[ogmr_unit runtimeLifecycle 50 lifecycle_firewall "Unrefusable Terminal Dissipation Sink, Status Guards, and Adversarial Clamping"]
+/-- Continuous unhandled dissipation (LIF decay leakage, continuous conversion loss, or
+unconnected continuous `MATCH` and `REST` spills) shares a persistent terminal `OUT(NONE)`
+stream keyed by stream origin without calling `outChannelOpen` or `outChannelClose`. This includes unallocated
+`REST` spills from an immediately rejected continuous `OUT` delivery. Each feed reuses the live
+`OUT(NONE)` stream ID and contributes its incoming active duration clipped to the remaining tick
+window.
+
+For an immediately rejected discrete pulse, a positive `REST` spill instead emits a single
+`outChannelPulse` callback (`conceptId = none`) directly without calling `outChannelOpen` or `outChannelClose`.
+
+At the end of Stage 2, the runtime flushes every open persistent `OUT(NONE)` stream with positive
+pending measure at most once per tick via `outChannelStream` (`conceptId = none`), keeps all pending
+balances non-negative across ticks, and drains each flushed stream to zero regardless of the
+Adapter's reply. -/
+@[ogmr_unit runtimeLifecycle 50 lifecycle_firewall "Terminal Dissipation Sink, Status Guards, and Clamping"]
 theorem persistent_unhandled_at_most_one_step_per_tick {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) :
@@ -1005,18 +963,17 @@ theorem persistent_unhandled_at_most_one_step_per_tick {nM nC nCV : Nat}
     have hndAll := vr.inv.2.2.2.2.2
     unfold allRunChannelIds at hndAll
     rw [List.nodup_append] at hndAll
-    exact nodup_filterMap_mkCh vr.run.contextId vr.run.runId vr.run.unhandledChs hndAll.2.1
+    exact nodup_filterMap_channelId vr.run.unhandledChs hndAll.2.1
   · intro w0 initLocus tag runId u hu; cases hu
   · exact vrFlushPersistentUnhandled_exact_zero adp vr
   · intro clex cfg dTau
     exact engine_stepRunCore_preserves_unhandledNonneg clex cg adp cfg vr dTau
 
-/-- A constructive satisfiability witness demonstrates that all static Lexicon and Graph rules
-(`validateLexicon`, `validateGraph`, `CoreGraphValid`, `CoreGraphWellTyped`), dynamic runtime
-invariants (`RunInv`, `ChannelIdInv`), and conceptual World-Adapter laws (`SymmetricMergeLoci`,
-`ScaleInvariantMergeLoci`, `DimensionallySoundUnbound`) are simultaneously satisfiable, ruling out
-vacuous or mutually contradictory requirements. -/
-@[ogmr_prop adapter_boundary 20 "Joint Constructive Consistency of Core and World Contracts"]
+/-- A concrete Lexicon, graph, and Adapter jointly satisfy all static validation rules, lowered
+Core IR invariants, dynamic Execution and `ChannelId` invariants, and World-Adapter laws
+(permutation-symmetric and scale-invariant locus merging, plus dimensional soundness for unbound
+concepts). The specification therefore contains no contradictory requirements. -/
+@[ogmr_prop adapter_boundary 20 "Consistency of Core and World Contracts"]
 theorem contract_joint_satisfiability_witnesses :
     ∃ (clex : CompiledLexicon 1 1) (g : FlowGraph 1 1 2) (adp : Adapter 1 1 Unit Unit),
       validateGraph clex g = true ∧
@@ -1026,18 +983,18 @@ theorem contract_joint_satisfiability_witnesses :
       ChannelIdInv (createRun clex g () () 0 1).run ∧
       SymmetricMergeLoci adp ∧
       ScaleInvariantMergeLoci adp ∧
-      DimensionallySoundUnbound (fun c => (clex.lexicon.concepts c).measure) adp := by
+      DimensionallySoundUnbound clex.lexicon.concepts adp := by
   let lex : Lexicon 1 1 :=
     { measureNames := fun _ => "mana"
     , converts := []
-    , concepts := fun _ => { name := "gate", measure := none, params := [] } }
+    , concepts := fun _ => { name := "gate", allowedMeasures := [], params := [] } }
   let clex : CompiledLexicon 1 1 := compileLexiconChecked lex (by decide +kernel)
   let g : FlowGraph 1 1 2 := directBridgeGraph ⟨0, by omega⟩ ⟨0, by omega⟩ [] .infinite
   let adp : Adapter 1 1 Unit Unit := dimensionlessUnboundAdapter () 1
   have hv : validateGraph clex g = true := by decide +kernel
   have hsym : SymmetricMergeLoci adp := by
     intro w xs ys _; rfl
-  have hsc := maxWeightLocus_and_unbound_scale_invariant (fun c => (clex.lexicon.concepts c).measure) () 1
+  have hsc := maxWeightLocus_and_unbound_scale_invariant clex.lexicon.concepts () 1
   exact ⟨clex, g, adp, hv, lowerGraph_preserves_valid clex g hv, lowerGraph_wellTyped clex g hv,
          (createRun clex g () () 0 1).inv, engine_createRunCore_channelIdInv _ _ _ _ _, hsym, hsc.1, hsc.2⟩
 

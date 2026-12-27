@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ogmr:schema:pattern:0.9.0",
-  "title": "OGMR Pattern / Direct Graph (ogmr-pattern/0.9.0)",
-  "description": "JSON interchange format for an OGMR 0.9.0 pure G=(V,E) Pattern (or direct runnable Graph when at least one concept-less node has total internal in-degree 0). Nodes are indexed 1..N (matching 1-based OgmrNodeId in ogmr.h). Zero ports, zero WORLD edges, zero boundary bandwidths: infinite internal bandwidth (+INFINITY) is encoded by omitting bandwidth or passing null.",
+  "$id": "urn:ogmr:schema:pattern:1.0.0",
+  "title": "OGMR Pattern (ogmr-pattern/1.0.0)",
+  "description": "JSON interchange format for an OGMR 1.0.0 reusable Pattern of nodes and directed internal channels. Nodes are indexed 1..N in array order and may carry an optional unique local name for channel endpoints. Concept node parameters may be supplied as a positional array of finite numbers or as a named-parameter object. Omitting channel bandwidth, passing null, or passing 0 all lower to unbounded infinite capacity (+INFINITY); negative numbers are invalid.",
   "type": "object",
   "required": ["format", "lexicon", "nodes"],
   "additionalProperties": false,
   "properties": {
-    "format": { "const": "ogmr-pattern/0.9.0" },
+    "format": { "const": "ogmr-pattern/1.0.0" },
     "id": { "$ref": "#/$defs/lexId" },
     "doc": { "type": "string" },
     "lexicon": { "$ref": "#/$defs/lexId" },
@@ -24,12 +24,11 @@
   "$defs": {
     "lexId": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9_.-]*$"
+      "minLength": 1
     },
     "identifier": {
       "type": "string",
-      "minLength": 1,
-      "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]*$"
+      "minLength": 1
     },
     "nullableIdentifier": {
       "oneOf": [
@@ -37,13 +36,20 @@
         { "type": "null" }
       ]
     },
+    "nodeRef": {
+      "description": "1-based local node index (>= 1) or local node name identifier.",
+      "oneOf": [
+        { "type": "integer", "minimum": 1 },
+        { "$ref": "#/$defs/identifier" }
+      ]
+    },
     "exitKind": {
       "enum": ["none", "flow", "match", "rest"]
     },
     "bandwidth": {
-      "description": "Strictly positive finite bandwidth (> 0), or null / omitted for +INFINITY.",
+      "description": "Non-negative finite bandwidth (>= 0), where 0, null, or omitted all lower to unbounded infinite capacity (+INFINITY). Negative numbers are invalid.",
       "oneOf": [
-        { "type": "number", "exclusiveMinimum": 0 },
+        { "type": "number", "minimum": 0 },
         { "type": "null" }
       ]
     },
@@ -51,14 +57,23 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "label": { "type": "string", "minLength": 1 },
+        "name": { "$ref": "#/$defs/identifier" },
         "measure": { "$ref": "#/$defs/nullableIdentifier" },
         "concept": { "$ref": "#/$defs/nullableIdentifier" },
         "threshold": { "type": "number", "minimum": 0 },
         "leak": { "type": "number", "minimum": 0 },
         "params": {
-          "type": "array",
-          "items": { "type": "number" }
+          "oneOf": [
+            {
+              "type": "array",
+              "items": { "type": "number" }
+            },
+            {
+              "type": "object",
+              "propertyNames": { "type": "string", "minLength": 1 },
+              "additionalProperties": { "type": "number" }
+            }
+          ]
         }
       },
       "if": {
@@ -71,7 +86,12 @@
       "else": {
         "type": "object",
         "properties": {
-          "params": { "type": "array", "maxItems": 0 }
+          "params": {
+            "oneOf": [
+              { "type": "array", "maxItems": 0 },
+              { "type": "object", "maxProperties": 0 }
+            ]
+          }
         }
       }
     },
@@ -80,8 +100,8 @@
       "required": ["from", "to"],
       "additionalProperties": false,
       "properties": {
-        "from": { "type": "integer", "minimum": 1 },
-        "to": { "type": "integer", "minimum": 1 },
+        "from": { "$ref": "#/$defs/nodeRef" },
+        "to": { "$ref": "#/$defs/nodeRef" },
         "exit": { "$ref": "#/$defs/exitKind" },
         "weight": { "type": "number", "minimum": 0, "maximum": 1 },
         "bandwidth": { "$ref": "#/$defs/bandwidth" }

@@ -287,14 +287,14 @@ def hopFinalMu {n : Nat} {edges : List (ConvEdge n α)} {s t : Fin n} :
   | .nil _, mu => mu
   | .cons e _ _ _ rest, mu => hopFinalMu rest (e.rate ⊠ mu)
 
-/-- Along any valid multi-hop measure conversion path $p : s \leadsto t$, the sum of the
-valued cumulative conversion waste across intermediate hops plus the valued output quantity at $t$
-never exceeds the initial valued input at $s$:
+/-- For any valid multi-hop conversion path $p : s \leadsto t$, valid valuation $V$, and input
+$\mu \ge 0$, cumulative valued waste plus the valued output at $t$ never exceeds the initial
+valued input at $s$:
 
 $$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
 
-The total Lyapunov value is non-increasing along every valid conversion path. Equality is allowed. -/
-@[ogmr_prop lexicon_no_arb 20 "Multi-Hop Conversion Lyapunov Monotonicity"]
+Total Lyapunov value is non-increasing along every valid path, with equality permitted. -/
+@[ogmr_prop lexicon_no_arb 20 "Multi-Hop Lyapunov Monotonicity"]
 theorem theorem2_multihop_lyapunov_monotone {n : Nat} {edges : List (ConvEdge n α)}
     {val : Fin n → α} (hval : IsValidValuation edges val)
     {s t : Fin n} (p : Walk edges s t) (mu : α) (hmu : 𝟘 ≼ mu)
@@ -641,18 +641,18 @@ theorem theorem2_sufficiency {n : Nat} (edges : List (ConvEdge n α))
   rw [← bf_stabilizes edges hE hnoarb e.v]
   exact bf_le_edge edges n e he
 
-/-- **Global No-Arbitrage Equivalence**: A Lexicon's conversion graph admits a strictly positive
-unit-consistent measure valuation $V : M \to \mathbb{R}_{>0}$ satisfying
-$V(v) \cdot \text{rate}(e) \le (1 - \text{loss}(e)) \cdot V(u)$ on every directed conversion edge
-$e = (u \to v)$ (with $\text{rate}(e) > 0$ and $0 \le \text{loss}(e) < 1$) **if and only if**
-every directed cycle $c$ satisfies:
+/-- Let every directed conversion edge $e = (u \to v)$ satisfy $\text{rate}(e) > 0$ and
+$0 \le \text{loss}(e) < 1$. The conversion graph admits a strictly positive valuation
+$V : M \to \alpha_{>0}$ satisfying $V(v) \cdot \text{rate}(e) \le (1 - \text{loss}(e)) \cdot V(u)$
+on every edge if and only if every directed cycle $c$ obeys:
 
 $$\prod_{e \in c} \frac{\text{rate}(e)}{1 - \text{loss}(e)} \le 1$$
 
-Because every factor $1 - \text{loss}(e) \in (0, 1]$, this implies $\prod_{e \in c} \text{rate}(e) \le \prod_{e \in c} (1 - \text{loss}(e)) \le 1$,
-so no cyclic sequence of conversions can create measure out of nothing. Core decides this condition
-globally at Lexicon build time via Bellman-Ford relaxation. -/
-@[ogmr_unit theoryLexicon 20 lexicon_no_arb "Global No-Arbitrage and Lyapunov Conversion Laws"]
+Since $1 - \text{loss}(e) \in (0, 1]$ on every edge, this condition implies
+$\prod_{e \in c} \text{rate}(e) \le \prod_{e \in c} (1 - \text{loss}(e)) \le 1$. Thus no cyclic
+sequence of conversions can create net measure. Bellman-Ford relaxation decides this cycle
+condition in finite time. -/
+@[ogmr_unit theoryLexicon 20 lexicon_no_arb "No-Arbitrage and Lyapunov Conversion Laws"]
 theorem theorem2_no_arbitrage_iff {n : Nat} (edges : List (ConvEdge n α))
     (hE : ∀ e ∈ edges, ValidEdge e) :
     (∃ val : Fin n → α, IsValidValuation edges val) ↔
@@ -664,12 +664,14 @@ end LexiconTheorems
 /-! ## Executable Exact-Rational Lexicon & Lexicographic APSP Compiler -/
 
 /-- Concept parameter domains are closed, non-empty intervals $[\text{lo}, \text{hi}] \subseteq [-\infty, +\infty]$
+with an optional descriptive name (`name = ""` denotes an unnamed positional parameter),
 allowing single-sided or double-sided unbounded endpoints (`none` denotes $-\infty$ on `lo` and $+\infty$
 on `hi`). Whenever a graph node supplies finite parameter values, Core clamps each parameter into its
 concept's validated `ParamRange` during graph compilation. -/
 structure ParamRange where
-  lo : Option Rat := none
-  hi : Option Rat := none
+  name : String := ""
+  lo   : Option Rat := none
+  hi   : Option Rat := none
   deriving DecidableEq, Repr
 
 def ParamRange.valid (r : ParamRange) : Bool :=
@@ -685,8 +687,8 @@ def ParamRange.clamp (r : ParamRange) (v : Rat) : Rat :=
   let v1 := match r.lo with | some a => if v < a then a else v | none => v
   match r.hi with | some b => if v1 > b then b else v1 | none => v1
 
-/-- Clamping any rational value $v$ into a validated closed interval $r = [\text{lo}, \text{hi}]$
-(`r.valid = true`) always lands inside $r$ (`r.contains (r.clamp v)`). -/
+/-- Clamping any rational value $v$ into a valid closed interval $r = [\text{lo}, \text{hi}]$
+(`r.valid = true`) yields a value inside $r$ (`r.contains (r.clamp v)`). -/
 @[ogmr_prop lexicon_vocab 20 "Parameter Clamping Range Inclusion"]
 theorem ParamRange.clamp_contains (r : ParamRange) (v : Rat) (hv : r.valid = true) :
     r.contains (r.clamp v) := by
@@ -726,7 +728,7 @@ theorem ParamRange.clamp_contains (r : ParamRange) (v : Rat) (hv : r.valid = tru
         · simp only [h2, ↓reduceIte]
           exact ⟨hav, Rat.not_lt.mp h2⟩
 
-/-- Any parameter value $v$ already inside a `ParamRange` $r$ is preserved identically by clamping (`r.clamp v = v`). -/
+/-- Any rational value $v$ already inside a `ParamRange` $r$ is unchanged by clamping (`r.clamp v = v`). -/
 @[ogmr_prop lexicon_vocab 30 "In-Range Parameter Identity"]
 theorem ParamRange.clamp_eq_of_contains (r : ParamRange) (v : Rat) (hc : r.contains v) :
     r.clamp v = v := by
@@ -752,26 +754,164 @@ theorem ParamRange.clamp_eq_of_contains (r : ParamRange) (v : Rat) (hc : r.conta
       have hnot2 : ¬ (v > b) := Rat.not_lt.mpr hc.2
       simp [hnot1, hnot2]
 
-/-- Parameter clamping into any validated `ParamRange` is strictly idempotent (`r.clamp (r.clamp v) = r.clamp v`). -/
+/-- Clamping into any valid `ParamRange` $r$ (`r.valid = true`) is idempotent: `r.clamp (r.clamp v) = r.clamp v`. -/
 @[ogmr_prop lexicon_vocab 40 "Parameter Clamping Idempotence"]
 theorem ParamRange.clamp_idempotent (r : ParamRange) (v : Rat) (hv : r.valid = true) :
     r.clamp (r.clamp v) = r.clamp v :=
   ParamRange.clamp_eq_of_contains r (r.clamp v) (ParamRange.clamp_contains r v hv)
 
+/-- Non-empty pairwise-distinct names within a namespace. -/
+def allNonEmptyDistinct : List String → Bool
+  | [] => true
+  | s :: ss => !s.isEmpty && !(ss.contains s) && allNonEmptyDistinct ss
+
+theorem allNonEmptyDistinct_sound (xs : List String) (h : allNonEmptyDistinct xs = true) :
+    (∀ s ∈ xs, s ≠ "") ∧ xs.Nodup := by
+  induction xs with
+  | nil => exact ⟨fun _ hm => (by cases hm), List.Pairwise.nil⟩
+  | cons s ss ih =>
+    simp only [allNonEmptyDistinct, Bool.and_eq_true, Bool.not_eq_true'] at h
+    rcases h with ⟨⟨hne, hnotmem⟩, hrest⟩
+    have hih := ih hrest
+    refine ⟨?_, List.nodup_cons.mpr ⟨?_, hih.2⟩⟩
+    · intro x hx
+      cases hx with
+      | head =>
+        intro heq; subst heq
+        simp [String.isEmpty] at hne
+      | tail _ hm => exact hih.1 x hm
+    · intro hm
+      have hc : ss.contains s = true := List.contains_iff_mem.mpr hm
+      rw [hc] at hnotmem
+      cases hnotmem
+
+/-- Checks that no two non-empty parameter names collide within a concept's parameter list
+    (empty names `""` denote unnamed positional parameters and may repeat freely). -/
+def uniqueNonEmptyParamNames (ps : List ParamRange) : Bool :=
+  allNonEmptyDistinct (ps.filterMap (fun p => if p.name.isEmpty then none else some p.name))
+
+theorem uniqueNonEmptyParamNames_sound (ps : List ParamRange)
+    (h : uniqueNonEmptyParamNames ps = true) :
+    (ps.filterMap (fun p => if p.name.isEmpty then none else some p.name)).Nodup :=
+  (allNonEmptyDistinct_sound _ h).2
+
 structure ConceptDef (nM : Nat) where
-  name    : String
-  measure : Option (Fin nM) := none
-  params  : List ParamRange := []
+  name            : String
+  allowedMeasures : List (Fin nM) := []
+  params          : List ParamRange := []
   deriving DecidableEq, Repr
 
-/-- A Lexicon defines the closed vocabulary of scalar **Measures** (each named within the Measure
-namespace), **Concepts** (each named within the separate Concept namespace, with an optional bound
-Measure and an ordered list of closed parameter intervals `ParamRange`), and directed **Conversions**
-`(u → v, rate, loss)`.
+/-- Returns `true` iff measure `m` is permitted by concept `c`:
+    empty `allowedMeasures` accepts any measure; non-empty restricts to the static whitelist. -/
+def ConceptDef.acceptsMeasure {nM : Nat} (c : ConceptDef nM) (m : Fin nM) : Bool :=
+  c.allowedMeasures.isEmpty || c.allowedMeasures.contains m
 
-When a conversion hop transfers $\mu$ units of $u$ to $v$:
+/-- Returns `some m` iff concept `c` binds a unique measure (`allowedMeasures = [m]`),
+    enabling automatic measure inheritance on graph nodes; `none` for polymorphic (`[]`)
+    or multi-measure whitelist (`≥ 2`) concepts. -/
+def ConceptDef.uniqueMeasure {nM : Nat} (c : ConceptDef nM) : Option (Fin nM) :=
+  match c with
+  | { allowedMeasures := [m], .. } => some m
+  | _ => none
+
+/-- Concept structural validity: non-empty name, duplicate-free `allowedMeasures` whitelist,
+    valid closed `ParamRange` intervals, and collision-free non-empty parameter names. -/
+def ConceptDef.valid {nM : Nat} (c : ConceptDef nM) : Bool :=
+  c.name != "" &&
+  c.allowedMeasures.eraseDups.length == c.allowedMeasures.length &&
+  c.params.all ParamRange.valid &&
+  uniqueNonEmptyParamNames c.params
+
+theorem ConceptDef.acceptsMeasure_iff {nM : Nat} (c : ConceptDef nM) (m : Fin nM) :
+    c.acceptsMeasure m = true ↔ c.allowedMeasures = [] ∨ m ∈ c.allowedMeasures := by
+  unfold ConceptDef.acceptsMeasure
+  rw [Bool.or_eq_true, List.isEmpty_iff, List.contains_iff_mem]
+
+theorem ConceptDef.acceptsMeasure_of_uniqueMeasure {nM : Nat} (c : ConceptDef nM) (m cm : Fin nM)
+    (hu : c.uniqueMeasure = some cm) :
+    c.acceptsMeasure m = true ↔ m = cm := by
+  rcases c with ⟨name, ms, ps⟩
+  cases ms with
+  | nil => cases hu
+  | cons a rest =>
+    cases rest with
+    | nil =>
+      simp only [ConceptDef.uniqueMeasure, Option.some.injEq] at hu
+      subst hu
+      simp [ConceptDef.acceptsMeasure]
+    | cons _ _ => cases hu
+
+private theorem eraseDupsBy_loop_length_le {β : Type} (r : β → β → Bool) :
+    ∀ (as bs : List β), (List.eraseDupsBy.loop r as bs).length ≤ as.length + bs.length
+  | [], bs => by simp [List.eraseDupsBy.loop]
+  | a :: as, bs => by
+    unfold List.eraseDupsBy.loop
+    cases bs.any (r a) with
+    | true =>
+      have h := eraseDupsBy_loop_length_le r as bs
+      simp only [List.length_cons]; omega
+    | false =>
+      have h := eraseDupsBy_loop_length_le r as (a :: bs)
+      simp only [List.length_cons] at h ⊢; omega
+
+private theorem eraseDupsBy_loop_nodup_of_len {β : Type} [DecidableEq β] :
+    ∀ (as bs : List β),
+      (List.eraseDupsBy.loop (fun x y : β => x == y) as bs).length = as.length + bs.length →
+      as.Nodup ∧ ∀ a ∈ as, a ∉ bs
+  | [], _, _ => ⟨List.Pairwise.nil, fun _ h => by cases h⟩
+  | a :: as, bs, hlen => by
+    unfold List.eraseDupsBy.loop at hlen
+    cases hany : bs.any (fun b => a == b) with
+    | true =>
+      rw [hany] at hlen
+      have hle := eraseDupsBy_loop_length_le (fun x y : β => x == y) as bs
+      simp only [List.length_cons] at hlen
+      omega
+    | false =>
+      rw [hany] at hlen
+      have hnotb : a ∉ bs := by
+        intro hmem
+        have ht : bs.any (fun b => a == b) = true :=
+          List.any_eq_true.mpr ⟨a, hmem, beq_self_eq_true a⟩
+        rw [ht] at hany; cases hany
+      have hlen' : (List.eraseDupsBy.loop (fun x y : β => x == y) as (a :: bs)).length =
+          as.length + (a :: bs).length := by
+        simp only [List.length_cons] at hlen ⊢; omega
+      rcases eraseDupsBy_loop_nodup_of_len as (a :: bs) hlen' with ⟨hnd, hdisj⟩
+      refine ⟨List.nodup_cons.mpr ⟨fun ham => hdisj a ham (List.Mem.head _), hnd⟩, ?_⟩
+      intro x hx
+      cases hx with
+      | head => exact hnotb
+      | tail _ hxm => exact fun hxb => hdisj x hxm (List.Mem.tail _ hxb)
+
+private theorem nodup_of_eraseDups_length_eq {β : Type} [DecidableEq β] (l : List β)
+    (hlen : l.eraseDups.length = l.length) : l.Nodup :=
+  (eraseDupsBy_loop_nodup_of_len l [] (by simpa [List.eraseDups, List.eraseDupsBy] using hlen)).1
+
+theorem ConceptDef.valid_sound {nM : Nat} (c : ConceptDef nM) (hv : c.valid = true) :
+    c.name ≠ "" ∧
+    c.allowedMeasures.Nodup ∧
+    (∀ r ∈ c.params, r.valid = true) ∧
+    (c.params.filterMap (fun p => if p.name.isEmpty then none else some p.name)).Nodup := by
+  unfold ConceptDef.valid at hv
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at hv
+  rcases hv with ⟨⟨⟨hne, hlen⟩, hparams⟩, hnames⟩
+  exact ⟨hne, nodup_of_eraseDups_length_eq c.allowedMeasures hlen,
+         fun r hr => List.all_eq_true.mp hparams r hr,
+         uniqueNonEmptyParamNames_sound c.params hnames⟩
+
+/-- A `Lexicon` defines a closed vocabulary of three components:
+
+- Measures: named scalar quantities in the Measure namespace.
+- Concepts: named interaction types in the separate Concept namespace. Each concept carries an
+  ordered list of optionally named closed parameter intervals (`ParamRange`) and a duplicate-free
+  measure whitelist (`allowedMeasures`). An empty whitelist accepts any measure, a singleton binds
+  one measure, and two or more entries form an explicit whitelist.
+- Conversions: directed conversion edges `(u → v, rate, loss)` between measures.
+
+When a single conversion hop transfers $\mu$ units of $u$ to $v$:
 - $(1 - \text{loss}) \cdot \mu$ leaves $u$ via `convOut(u)`;
-- $\text{loss} \cdot \mu$ dissipates directly as open-system slack/dissipation of $u$ (`diss(u)`);
+- $\text{loss} \cdot \mu$ dissipates directly as open-system dissipation of $u$ (`diss(u)`);
 - $\text{rate} \cdot \mu$ enters $v$ via `convIn(v)`. -/
 @[ogmr_def theoryLexicon 10 lexicon_vocab "Measures, Concepts, Parameter Ranges, and Conversion Edges"]
 structure Lexicon (nM nC : Nat) where
@@ -861,9 +1001,8 @@ theorem bfFast_eq_bf {n : Nat} (edges : List (ConvEdge n Rat)) :
 def validConvEdgeParams (rate loss : Rat) : Bool :=
   decide (0 < rate) && decide (0 ≤ loss) && decide (loss < 1)
 
-/-- The decidable scalar domain predicate `validConvEdgeParams` (shared identically by Tier 0
-validation and Tier 2 authoring builders) holds iff the edge satisfies the algebraic `ValidEdge`
-domain ($\text{rate} > 0 \land 0 \le \text{loss} < 1$). -/
+/-- The decidable scalar predicate `validConvEdgeParams` holds if and only if the conversion edge
+satisfies `ValidEdge` ($\text{rate} > 0 \land 0 \le \text{loss} < 1$). -/
 @[ogmr_prop lexicon_vocab 50 "Conversion Edge Domain Equivalence"]
 theorem validConvEdgeParams_iff {nM : Nat} (e : ConvEdge nM Rat) :
     validConvEdgeParams e.rate e.loss = true ↔ ValidEdge e := by
@@ -946,9 +1085,9 @@ theorem validateConversions_complete {nM : Nat} (edges : List (ConvEdge nM Rat))
   rw [eq0, eq1]
   exact (bf_stabilizes edges hE hnoarb m).symm
 
-/-- Executable Bellman-Ford validation `validateConversions edges = true` is both sound and complete:
-it holds if and only if every edge satisfies `ValidEdge` and there exists a strictly positive
-unit-consistent Lyapunov valuation `IsValidValuation`. -/
+/-- Bellman-Ford validation (`validateConversions edges = true`) is sound and complete. It holds
+if and only if every edge satisfies `ValidEdge` and there exists a strictly positive Lyapunov
+valuation (`IsValidValuation`). -/
 @[ogmr_prop lexicon_no_arb 10 "Bellman-Ford Decidability Equivalence"]
 theorem validateConversions_iff {nM : Nat} (edges : List (ConvEdge nM Rat)) :
     validateConversions edges = true ↔
@@ -989,20 +1128,16 @@ def compileApsp {nM : Nat} (edges : List (ConvEdge nM Rat)) : Fin nM → Fin nM 
   let finalArr := compileApspArr edges
   fun i j => finalArr[i.val * nM + j.val]?.join
 
-/-- N1 + 2A: non-empty pairwise-distinct names within a namespace. -/
-def allNonEmptyDistinct : List String → Bool
-  | [] => true
-  | s :: ss => !s.isEmpty && !(ss.contains s) && allNonEmptyDistinct ss
-
-/-- Validates Theorem 2 conversions, concept `ParamRange` bounds (`[lo, hi] ∩ ℝ ≠ ∅`),
-    and N1+2A separate non-empty unique namespaces for Measures and Concepts. -/
+/-- Validates Theorem 2 conversions, Concept definitions (duplicate-free `allowedMeasures`,
+    valid `ParamRange` bounds `[lo, hi] ∩ ℝ ≠ ∅`, collision-free non-empty parameter names),
+    and separate non-empty unique namespaces for Measures and Concepts. -/
 def validateLexicon {nM nC : Nat} (lex : Lexicon nM nC) : Bool :=
   let mNames := (List.finRange nM).map lex.measureNames
   let cNames := (List.finRange nC).map (fun c => (lex.concepts c).name)
   allNonEmptyDistinct mNames &&
   allNonEmptyDistinct cNames &&
   validateConversions lex.converts &&
-  (List.finRange nC).all (fun c => (lex.concepts c).params.all ParamRange.valid)
+  (List.finRange nC).all (fun c => (lex.concepts c).valid)
 
 /-- Sealed `CompiledLexicon`: private constructor guarantees EVERY instance carries a machine-checked
     proof `valid : validateLexicon lexicon = true` and materialized `O(1)` APSP routing table! -/
@@ -1032,27 +1167,7 @@ def compileLexiconChecked {nM nC : Nat} (lex : Lexicon nM nC)
     (h : validateLexicon lex = true := by decide +kernel) : CompiledLexicon nM nC :=
   ⟨lex, compileApspArr lex.converts, h, rfl⟩
 
-/-! ## Formal Soundness of `validateLexicon` (N1 + 2A Dual Namespaces + Param Bounds + Theorem 2) -/
-
-theorem allNonEmptyDistinct_sound (xs : List String) (h : allNonEmptyDistinct xs = true) :
-    (∀ s ∈ xs, s ≠ "") ∧ xs.Nodup := by
-  induction xs with
-  | nil => exact ⟨fun _ hm => (by cases hm), List.Pairwise.nil⟩
-  | cons s ss ih =>
-    simp only [allNonEmptyDistinct, Bool.and_eq_true, Bool.not_eq_true'] at h
-    rcases h with ⟨⟨hne, hnotmem⟩, hrest⟩
-    have hih := ih hrest
-    refine ⟨?_, List.nodup_cons.mpr ⟨?_, hih.2⟩⟩
-    · intro x hx
-      cases hx with
-      | head =>
-        intro heq; subst heq
-        simp [String.isEmpty] at hne
-      | tail _ hm => exact hih.1 x hm
-    · intro hm
-      have hc : ss.contains s = true := List.contains_iff_mem.mpr hm
-      rw [hc] at hnotmem
-      cases hnotmem
+/-! ## Formal Soundness of `validateLexicon` (Dual Namespaces + Concept Validity + Theorem 2) -/
 
 private theorem nodup_map_finRange_injective {n : Nat} {β : Type} (f : Fin n → β)
     (hnd : ((List.finRange n).map f).Nodup) : Function.Injective f := by
@@ -1077,33 +1192,44 @@ private theorem nodup_map_finRange_injective {n : Nat} {β : Type} (f : Fin n �
   intro x y hxy
   exact hgen (List.finRange n) hnd x (List.mem_finRange x) y (List.mem_finRange y) hxy
 
-/-- Every Lexicon accepted by `validateLexicon` has non-empty injective Measure names, non-empty
-injective Concept names, validated `ParamRange` bounds (`lo ≤ hi`) on every Concept parameter,
-valid conversion edges, and a strictly positive Bellman-Ford Lyapunov valuation. -/
-@[ogmr_prop lexicon_vocab 10 "Dual-Namespace Uniqueness, Parameter Validity, and Valuation Soundness"]
+/-- Every Lexicon accepted by `validateLexicon` has non-empty, pairwise-distinct Measure names
+and non-empty, pairwise-distinct Concept names. Every Concept has a duplicate-free
+`allowedMeasures` whitelist, valid `ParamRange` bounds (`lo ≤ hi`), and distinct non-empty
+parameter names. All conversion edges satisfy `ValidEdge`, and Bellman-Ford relaxation yields a
+strictly positive Lyapunov valuation. -/
+@[ogmr_prop lexicon_vocab 10 "Lexicon Validation Soundness"]
 theorem validateLexicon_sound {nM nC : Nat} (lex : Lexicon nM nC)
     (hv : validateLexicon lex = true) :
     (∀ m : Fin nM, lex.measureNames m ≠ "") ∧
     Function.Injective lex.measureNames ∧
     (∀ c : Fin nC, (lex.concepts c).name ≠ "") ∧
     Function.Injective (fun c : Fin nC => (lex.concepts c).name) ∧
+    (∀ c : Fin nC, (lex.concepts c).valid = true) ∧
+    (∀ c : Fin nC, (lex.concepts c).allowedMeasures.Nodup) ∧
     (∀ c : Fin nC, ∀ r ∈ (lex.concepts c).params, r.valid = true) ∧
+    (∀ c : Fin nC, ((lex.concepts c).params.filterMap (fun p => if p.name.isEmpty then none else some p.name)).Nodup) ∧
     (∀ e ∈ lex.converts, ValidEdge e) ∧
     IsValidValuation lex.converts (bf lex.converts nM) := by
   unfold validateLexicon at hv
   simp only [Bool.and_eq_true] at hv
-  rcases hv with ⟨⟨⟨hmN, hcN⟩, hconv⟩, hparams⟩
+  rcases hv with ⟨⟨⟨hmN, hcN⟩, hconv⟩, hconcepts⟩
   have hmS := allNonEmptyDistinct_sound _ hmN
   have hcS := allNonEmptyDistinct_sound _ hcN
   have hcs := validateConversions_sound lex.converts hconv
-  refine ⟨?_, nodup_map_finRange_injective _ hmS.2, ?_, nodup_map_finRange_injective _ hcS.2, ?_, hcs.1, ⟨hcs.2.1, hcs.2.2⟩⟩
+  have hcv : ∀ c : Fin nC, (lex.concepts c).valid = true := fun c =>
+    List.all_eq_true.mp hconcepts c (List.mem_finRange c)
+  refine ⟨?_, nodup_map_finRange_injective _ hmS.2, ?_, nodup_map_finRange_injective _ hcS.2,
+          hcv, ?_, ?_, ?_, hcs.1, ⟨hcs.2.1, hcs.2.2⟩⟩
   · intro m
     exact hmS.1 (lex.measureNames m) (List.mem_map.mpr ⟨m, List.mem_finRange m, rfl⟩)
   · intro c
     exact hcS.1 (lex.concepts c).name (List.mem_map.mpr ⟨c, List.mem_finRange c, rfl⟩)
+  · intro c
+    exact (ConceptDef.valid_sound (lex.concepts c) (hcv c)).2.1
   · intro c r hr
-    have hc_ok := List.all_eq_true.mp hparams c (List.mem_finRange c)
-    exact List.all_eq_true.mp hc_ok r hr
+    exact (ConceptDef.valid_sound (lex.concepts c) (hcv c)).2.2.1 r hr
+  · intro c
+    exact (ConceptDef.valid_sound (lex.concepts c) (hcv c)).2.2.2
 
 /-! ## Complete Formal Verification of `compileApsp`: Walk Soundness, Completeness & Global Lexicographic Optimality -/
 
@@ -2013,7 +2139,7 @@ theorem compileApsp_complete_and_optimal {nM : Nat} (edges : List (ConvEdge nM R
     rcases hopt w with ⟨rt, hrt, _⟩
     rw [hrt]; rfl
 
-/-- Under `validateConversions edges = true`, every self-route $(u, u)$ compiles identically to the
+/-- Whenever `validateConversions edges = true`, every self-route $(u, u)$ compiles to the
 zero-hop identity (`rateProd = 1`, `retentionProd = 1`, `hops = 0`, `edges = []`). -/
 @[ogmr_prop lexicon_apsp 10 "Zero-Hop Self-Conversion Identity"]
 theorem compileApsp_self_identity {nM : Nat} (edges : List (ConvEdge nM Rat))
@@ -2057,9 +2183,9 @@ theorem compileApsp_rateProd_pos {nM : Nat} (edges : List (ConvEdge nM Rat))
     | cons e he _ _ rest ih => exact rat_mul_pos (hdom e he) ih
   exact hwp w
 
-/-- Every compiled APSP conversion route in a `CompiledLexicon` carries a strictly positive
-cumulative conversion rate (`0 < rt.rateProd`). -/
-@[ogmr_prop lexicon_apsp 20 "Strict Positivity of Compiled Route Rates"]
+/-- Every compiled conversion route in a `CompiledLexicon` has a strictly positive cumulative
+conversion rate (`0 < rt.rateProd`). -/
+@[ogmr_prop lexicon_apsp 20 "Strict Positivity of Route Rates"]
 theorem CompiledLexicon.route_rateProd_pos {nM nC : Nat} (clex : CompiledLexicon nM nC)
     (u v : Fin nM) (rt : ConvRoute nM) (hrt : clex.routes u v = some rt) :
     (0 : Rat) < rt.rateProd := by
@@ -2342,19 +2468,24 @@ theorem compileApsp_perm_invariant {nM : Nat} {edges1 edges2 : List (ConvEdge nM
     rw [h2, ← hr1, ← hr2, heq_r]
 
 /-- For every valid conversion graph (`validateConversions edges = true`), the exact-rational
-All-Pairs Shortest-Path compiler `compileApsp` guarantees:
+all-pairs route compiler `compileApsp` ranks candidate walks lexicographically by four criteria
+in priority order:
 
-1. **Completeness & Global 4-Tuple Optimality**: a route exists from $u$ to $v$ iff a directed walk
-   exists, and the selected route is globally optimal under the 4-tuple lexicographic objective:
-   (1) max $\prod \text{rate}$, (2) max $\prod (1 - \text{loss})$, (3) min hops, (4) lexicographically
-   smallest measure-ID vertex sequence;
-2. **Full Canonical Uniqueness**: any two globally optimal walks between $(u, v)$ produce the
-   **identically equal** `ConvRoute` (including exact edge list, even under parallel edges);
-3. **Exact Self-Identity**: every self-route $(u, u)$ is the zero-hop identity (`rateProd = 1`,
-   `retentionProd = 1`, `hops = 0`, `edges = []`);
-4. **Edge-Order Permutation Invariance**: any permutation of `edges` passes validation identically
-   and compiles to the **identically equal** routing table. -/
-@[ogmr_unit theoryLexicon 30 lexicon_apsp "Canonical 4-Tuple All-Pairs Conversion Routing"]
+- maximum cumulative conversion rate $\prod \text{rate}$;
+- maximum cumulative retention $\prod (1 - \text{loss})$;
+- minimum hop count;
+- lexicographically smallest sequence of measure-ID vertices.
+
+Under this ranking, `compileApsp` satisfies four properties:
+
+1. A route from $u$ to $v$ exists if and only if a directed walk from $u$ to $v$ exists, and the
+   selected route is globally optimal across all walks from $u$ to $v$.
+2. Any two globally optimal walks between $u$ and $v$ produce the same `ConvRoute`, including its
+   edge list, even with parallel edges.
+3. Every self-route $(u, u)$ compiles to the zero-hop identity (`rateProd = 1`,
+   `retentionProd = 1`, `hops = 0`, `edges = []`).
+4. Permuting `edges` preserves validation and yields the same routing table. -/
+@[ogmr_unit theoryLexicon 30 lexicon_apsp "Canonical All-Pairs Conversion Routing"]
 theorem compileApsp_canonical_optimal_and_invariant {nM : Nat} (edges : List (ConvEdge nM Rat))
     (hv : validateConversions edges = true) :
     (∀ u v : Fin nM,

@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -25,22 +24,22 @@ namespace ogmr::test {
 inline constexpr double kInf = std::numeric_limits<double>::infinity();
 inline constexpr double kTol = 1e-10;
 
-inline OgmrStringView sv(const char* s) {
+inline OgmrStringView sv(const char* s) noexcept {
     return OgmrStringView{s, OGMR_STRLEN};
 }
 
-inline OgmrBytesView bvStr(const std::string& s) {
+inline OgmrBytesView bvStr(const std::string& s) noexcept {
     return OgmrBytesView{s.empty() ? nullptr : static_cast<const void*>(s.data()), s.size()};
 }
 
 inline std::string strFromView(OgmrBytesView v) {
-    if (!v.data || v.size == 0) return {};
+    if (!v.data || v.size == 0u) return {};
     return std::string(static_cast<const char*>(v.data), v.size);
 }
 
-inline void assertLedgerBalanced(OgmrRun run) {
-    ASSERT_NE(run, nullptr);
-    EXPECT_TRUE(run->isLedgerBalanced(1e-9));
+inline void assertLedgerBalanced(OgmrExecution exec) {
+    ASSERT_NE(exec, nullptr);
+    EXPECT_TRUE(exec->isLedgerBalanced(1e-9));
 }
 
 inline void expectWithinOneUlp(double actual, double expected) {
@@ -61,11 +60,92 @@ inline void expectWithinTwoUlps(double actual, double expected) {
     }
 }
 
-// Rule D1-Expanded (H4): Independent arbitrary-precision exact dyadic rational (M * 2^exp2)
-// implemented strictly in test code with ZERO dependency on production ScaledPos or CompileRat.
-// Resolves arbitrary binary64 exponent gaps (including 1 + 2^-113 and DBL_MAX + DBL_TRUE_MIN) exactly.
+inline OgmrParamDesc makeParamDesc(const char* name, double lo, double hi) noexcept {
+    return OgmrParamDesc{name ? sv(name) : OgmrStringView{nullptr, 0u}, OgmrRange{lo, hi}};
+}
+
+inline OgmrConceptDesc makeConceptDesc(const char* name,
+                                       const std::vector<OgmrMeasureId>& allowedMeasures,
+                                       const std::vector<OgmrParamDesc>& params = {}) noexcept {
+    return OgmrConceptDesc{
+        sv(name),
+        static_cast<uint32_t>(allowedMeasures.size()),
+        static_cast<uint32_t>(params.size()),
+        allowedMeasures.empty() ? nullptr : allowedMeasures.data(),
+        params.empty() ? nullptr : params.data()
+    };
+}
+
+inline OgmrConceptId addConceptDesc(OgmrLexiconBuilder lb,
+                                    const char* name,
+                                    std::initializer_list<OgmrMeasureId> allowedMeasures = {},
+                                    std::initializer_list<OgmrParamDesc> params = {}) {
+    OgmrConceptDesc desc{
+        sv(name),
+        static_cast<uint32_t>(allowedMeasures.size()),
+        static_cast<uint32_t>(params.size()),
+        allowedMeasures.size() == 0u ? nullptr : allowedMeasures.begin(),
+        params.size() == 0u ? nullptr : params.begin()
+    };
+    OgmrConceptId id = OGMR_CONCEPT_ID_NONE;
+    EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &desc, &id), OGMR_STATUS_OK);
+    return id;
+}
+
+struct AdapterCallbacks {
+    OgmrInChannelOpenFn     inChannelOpen     = nullptr;
+    OgmrInChannelStepFn     inChannelStep     = nullptr;
+    OgmrInChannelCloseFn    inChannelClose    = nullptr;
+    OgmrOutChannelOpenFn    outChannelOpen    = nullptr;
+    OgmrOutChannelPulseFn  outChannelPulse  = nullptr;
+    OgmrOutChannelStreamFn outChannelStream = nullptr;
+    OgmrOutChannelCloseFn   outChannelClose   = nullptr;
+    OgmrMergeLociFn  mergeLoci  = nullptr;
+    OgmrDiagnosticFn diagnostic = nullptr;
+};
+
+inline OgmrAdapter makeAdapter(OgmrContext ctx, const AdapterCallbacks& cbs) {
+    struct BuilderGuard {
+        OgmrAdapterBuilder b = nullptr;
+        ~BuilderGuard() { ogmrAdapterBuilderRelease(b); }
+    } bg;
+    EXPECT_EQ(ogmrAdapterBuilderCreate(ctx, &bg.b), OGMR_STATUS_OK);
+    if (!bg.b) return nullptr;
+    if (cbs.inChannelOpen) EXPECT_EQ(ogmrAdapterBuilderSetInChannelOpen(bg.b, cbs.inChannelOpen), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrAdapterBuilderSetInChannelStep(bg.b, cbs.inChannelStep), OGMR_STATUS_OK);
+    if (cbs.inChannelClose) EXPECT_EQ(ogmrAdapterBuilderSetInChannelClose(bg.b, cbs.inChannelClose), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrAdapterBuilderSetOutChannelOpen(bg.b, cbs.outChannelOpen), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrAdapterBuilderSetOutChannelPulse(bg.b, cbs.outChannelPulse), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrAdapterBuilderSetOutChannelStream(bg.b, cbs.outChannelStream), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrAdapterBuilderSetOutChannelClose(bg.b, cbs.outChannelClose), OGMR_STATUS_OK);
+    if (cbs.mergeLoci) EXPECT_EQ(ogmrAdapterBuilderSetMergeLoci(bg.b, cbs.mergeLoci), OGMR_STATUS_OK);
+    if (cbs.diagnostic) EXPECT_EQ(ogmrAdapterBuilderSetDiagnostic(bg.b, cbs.diagnostic), OGMR_STATUS_OK);
+    OgmrAdapter adapter = nullptr;
+    EXPECT_EQ(ogmrAdapterBuilderBuild(bg.b, &adapter), OGMR_STATUS_OK);
+    return adapter;
+}
+
+struct ScopedAdapter {
+    OgmrAdapter handle = nullptr;
+    ScopedAdapter() = default;
+    explicit ScopedAdapter(OgmrAdapter a) noexcept : handle(a) {}
+    ~ScopedAdapter() { ogmrAdapterRelease(handle); }
+    ScopedAdapter(const ScopedAdapter&) = delete;
+    ScopedAdapter& operator=(const ScopedAdapter&) = delete;
+    ScopedAdapter(ScopedAdapter&& o) noexcept : handle(std::exchange(o.handle, nullptr)) {}
+    ScopedAdapter& operator=(ScopedAdapter&& o) noexcept {
+        if (this != &o) {
+            ogmrAdapterRelease(handle);
+            handle = std::exchange(o.handle, nullptr);
+        }
+        return *this;
+    }
+    operator OgmrAdapter() const noexcept { return handle; }
+};
+
+// Independent arbitrary-precision exact dyadic rational (M * 2^exp2) with ZERO dependency on production ScaledPos.
 struct TestExactDyadic {
-    std::vector<uint64_t> limbs; // little-endian base 2^64; normalized so empty == 0, else (limbs[0] & 1) == 1 && limbs.back() != 0
+    std::vector<uint64_t> limbs;
     int64_t exp2 = 0;
 
     bool isZero() const noexcept { return limbs.empty(); }
@@ -244,29 +324,6 @@ struct TestExactDyadic {
         return res;
     }
 
-    static TestExactDyadic fromSignedLimb(double x, int64_t e, bool& outNeg) {
-        outNeg = (x < 0.0);
-        const double ax = outNeg ? -x : x;
-        if (!(ax > 0.0)) { outNeg = false; return zero(); }
-        TestExactDyadic d = fromDouble(ax);
-        d.exp2 += e;
-        return d;
-    }
-
-    static TestExactDyadic fromScaledPos(const ogmr::detail::ScaledPos& s) {
-        EXPECT_FALSE(s.isInf);
-        if (s.isZero()) return zero();
-        TestExactDyadic pos = zero();
-        TestExactDyadic neg = zero();
-        for (double limb : {s.hi, s.lo, s.lo2}) {
-            bool isNeg = false;
-            const TestExactDyadic mag = fromSignedLimb(limb, s.exp2, isNeg);
-            if (isNeg) neg = add(neg, mag);
-            else       pos = add(pos, mag);
-        }
-        return sub(pos, neg);
-    }
-
     TestExactDyadic operator+(const TestExactDyadic& o) const { return add(*this, o); }
     TestExactDyadic operator-(const TestExactDyadic& o) const { return sub(*this, o); }
     TestExactDyadic operator*(const TestExactDyadic& o) const { return mul(*this, o); }
@@ -278,7 +335,7 @@ struct TestExactDyadic {
     bool operator>=(const TestExactDyadic& o) const { return cmp(*this, o) >= 0; }
 };
 
-// Track all live bytes, including transient overlap during a successful reallocation.
+// Tracks all live allocations, alignment compliance, and zero-alloc commit probes.
 struct AuditAllocator {
     size_t ops = 0;
     const uint32_t* watchFuel = nullptr;
@@ -339,69 +396,128 @@ struct AuditAllocator {
         return next;
     }
 
-    OgmrAllocator vtable() { return {this, allocFn, reallocFn, freeFn}; }
+    OgmrAllocator vtable() noexcept { return {this, allocFn, reallocFn, freeFn}; }
 };
 
-// Compare channels by opening order since separate runs use different handles.
+enum class ChannelEventKind {
+    OpenIn,
+    StepIn,
+    CloseIn,
+    OpenOut,
+    StepPulse,
+    StepStream,
+    CloseOut
+};
+
+inline const char* eventKindTag(ChannelEventKind k) noexcept {
+    switch (k) {
+        case ChannelEventKind::OpenIn:     return "OI";
+        case ChannelEventKind::StepIn:     return "SI";
+        case ChannelEventKind::CloseIn:    return "CI";
+        case ChannelEventKind::OpenOut:    return "OO";
+        case ChannelEventKind::StepPulse:  return "SP";
+        case ChannelEventKind::StepStream: return "SS";
+        case ChannelEventKind::CloseOut:   return "CO";
+    }
+    return "?";
+}
+
 struct ChannelEvent {
-    char event;
-    size_t ordinal;
-    OgmrChannelDirection direction;
-    OgmrMeasureId measure;
-    OgmrConceptId conceptId;
-    double dt, budget;
-    int reason;
-    std::string locus;
+    ChannelEventKind kind = ChannelEventKind::OpenIn;
+    size_t ordinal = 0;
+    OgmrMeasureId measure = OGMR_MEASURE_ID_NONE;
+    OgmrConceptId conceptId = OGMR_CONCEPT_ID_NONE;
+    OgmrFlowKind flowKind = OGMR_FLOW_KIND_CONTINUOUS;
+    double dt = 0.0;
+    double value = 0.0;       // topologyBandwidth on Open*, budget on Step*, 0.0 on Close*
+    double flowWeight = 0.0;  // on StepPulse / StepStream
+    int reason = 0;           // OgmrCloseReason on CloseIn / CloseOut
+    std::string inLocus;
+    std::string outLocus;
+
+    bool isIn() const noexcept {
+        return kind == ChannelEventKind::OpenIn ||
+               kind == ChannelEventKind::StepIn ||
+               kind == ChannelEventKind::CloseIn;
+    }
+    bool isOut() const noexcept { return !isIn(); }
+    bool isOpen() const noexcept {
+        return kind == ChannelEventKind::OpenIn || kind == ChannelEventKind::OpenOut;
+    }
+    bool isStep() const noexcept {
+        return kind == ChannelEventKind::StepIn ||
+               kind == ChannelEventKind::StepPulse ||
+               kind == ChannelEventKind::StepStream;
+    }
+    bool isClose() const noexcept {
+        return kind == ChannelEventKind::CloseIn || kind == ChannelEventKind::CloseOut;
+    }
+
     bool operator==(const ChannelEvent&) const = default;
 };
 
 inline void PrintTo(const ChannelEvent& e, std::ostream* os) {
-    *os << e.event << e.ordinal << " measure=" << e.measure << " concept=" << e.conceptId
-        << " dt=" << std::hexfloat << e.dt << " budget=" << e.budget << std::defaultfloat
-        << " reason=" << e.reason << " locus=" << ::testing::PrintToString(e.locus);
+    *os << eventKindTag(e.kind) << e.ordinal << " m=" << e.measure << " c=" << e.conceptId
+        << " fk=" << static_cast<int>(e.flowKind)
+        << " dt=" << std::hexfloat << e.dt << " val=" << e.value << std::defaultfloat
+        << " fw=" << e.flowWeight << " reason=" << e.reason
+        << " in=" << ::testing::PrintToString(e.inLocus)
+        << " out=" << ::testing::PrintToString(e.outLocus);
 }
 
-// Unified flat conformance test harness (owning context/lexicon/graph/run + AuditAllocator).
+// Clean v1.0.0 split bandwidth-sliced conformance test rig owning Context/Lexicon/Graph/Adapter/Execution + AuditAllocator.
 struct ConformanceGraph {
-    using Kind = ogmr::detail::UnhandledKeyKind;
-    using Steps = std::initializer_list<std::pair<double, double>>;
-
     AuditAllocator memory;
     OgmrContext ctx = nullptr;
     OgmrLexiconBuilder lb = nullptr;
     OgmrLexicon lex = nullptr;
     OgmrPatternBuilder pb = nullptr;
     OgmrGraph graph = nullptr;
-    OgmrRun run = nullptr;
+    OgmrAdapter adapter = nullptr;
+    OgmrExecution exec = nullptr;
+
     std::vector<OgmrMeasureId> m;
-    OgmrConceptId out = 0, delay = 0, relay = 0;
-    double relayB = kInf;
-    OgmrAdapter adapter{};
-    double inB = kInf, amount = 1.0, outB = kInf, delayB = kInf, otherConceptB = kInf;
-    double otherInB = kInf, otherAmount = 1.0;
-    double inBudget = -1.0, delayDt = -1.0, delayBudget = -1.0;
-    double topoB = -1.0, outDt = -1.0, delivered = 0.0, spill = 0.0;
-    int inSteps = 0, outSteps = 0, spillSteps = 0, diagnostics = 0;
-    int outOpens = 0, delayOpens = 0, delaySteps = 0;
-    int commitProbes = 0;
-    bool supplyBudget = false, keepInputs = false;
-    bool sawGridUnit = false;
-    size_t contacts = 0;
-    size_t accepted = 0;
-    bool rejectOut = false, consumeZero = false;
+    OgmrConceptId out = OGMR_CONCEPT_ID_NONE;
+
+    OgmrInChannelOpenFn     openInFn     = &ConformanceGraph::defaultOpenIn;
+    OgmrInChannelStepFn     stepInFn     = &ConformanceGraph::defaultStepIn;
+    OgmrInChannelCloseFn    closeInFn    = &ConformanceGraph::defaultCloseIn;
+    OgmrOutChannelOpenFn    openOutFn    = &ConformanceGraph::defaultOpenOut;
+    OgmrOutChannelPulseFn  stepPulseFn  = &ConformanceGraph::defaultStepPulse;
+    OgmrOutChannelStreamFn stepStreamFn = &ConformanceGraph::defaultStepStream;
+    OgmrOutChannelCloseFn   closeOutFn   = &ConformanceGraph::defaultCloseOut;
+    OgmrMergeLociFn  mergeFn      = nullptr;
+    OgmrDiagnosticFn diagFn       = &ConformanceGraph::defaultDiag;
+
+    // Split bandwidth-sliced knobs:
+    // - IN: openIn sets B_eff = inBw (when not +INF). stepIn supplies `inRate * dTau` if inRate is finite,
+    //       otherwise fixed `amount`. If !keepInputs, calls ogmrInChannelContextClose(ic).
+    // - OUT(out): openOut sets B_eff = outBw (when not +INF). stepPulse/stepStream consumes 0 when
+    //             consumeZero or !matchPlan.empty(), else `info->budget`.
+    double inBw = kInf;
+    double inRate = kInf;
+    double amount = 1.0;
+    double outBw = kInf;
+    bool keepInputs = false;
+    bool closeOutOnStep = false;
+    bool consumeZero = false;
     bool probeCommitOnOut = false;
+
+    double topoB = -1.0;
+    double outDt = -1.0;
+    double delivered = 0.0;
+    double spill = 0.0;
+    int inOpens = 0, inSteps = 0, inCloses = 0;
+    int outOpens = 0, outSteps = 0, outPulseSteps = 0, outStreamSteps = 0, outCloses = 0;
+    int spillSteps = 0, diagnostics = 0, commitProbes = 0;
+    OgmrFlowKind lastOutFlowKind = OGMR_FLOW_KIND_CONTINUOUS;
+
     std::vector<std::pair<std::string, double>> matchPlan;
     std::vector<OgmrDiagnostic> diags;
-    std::vector<std::pair<std::string, double>> merged;
-    double matchSeconds = 0.0;
-    std::vector<OgmrChannel> handles;
+    std::vector<OgmrChannelId> channelIds;
     std::vector<ChannelEvent> trace;
     std::vector<std::pair<size_t, uint32_t>> merges;
-    bool rejectLargeMerge = false;
-    std::vector<double> debits;
-    decltype(adapter.stepChannel) originalStep = nullptr;
-    // Rule D1-Expanded (H4): Independent per-measure exact dyadic accounting of actual clamped
-    // IN supply, actual clamped OUT(concept) consumption, and OUT(NONE) terminal payments.
+    std::vector<std::pair<std::string, double>> merged;
     std::vector<TestExactDyadic> exactSupplied;
     std::vector<TestExactDyadic> exactConsumed;
     std::vector<TestExactDyadic> exactTerminal;
@@ -414,114 +530,238 @@ struct ConformanceGraph {
         return m.size();
     }
 
-    void recordClampedTransfer(const OgmrChannelStep& info, double rawReturn) {
+    void recordInTransfer(const OgmrInChannelStepInfo& info, double supply) {
         const size_t mi = measureIndexOf(info.measureId);
         if (mi >= exactSupplied.size()) return;
-        if (info.direction == OGMR_CHANNEL_DIRECTION_IN) {
-            const double eff = (std::isfinite(rawReturn) && rawReturn > 0.0)
-                ? std::min(rawReturn, info.budget) : 0.0;
-            exactSupplied[mi] = exactSupplied[mi] + TestExactDyadic::fromDouble(eff);
-        } else if (info.conceptId != OGMR_CONCEPT_ID_NONE) {
-            const double eff = (std::isfinite(rawReturn) && rawReturn > 0.0)
-                ? std::min(rawReturn, info.budget) : 0.0;
-            exactConsumed[mi] = exactConsumed[mi] + TestExactDyadic::fromDouble(eff);
-        } else {
-            exactTerminal[mi] = exactTerminal[mi] + TestExactDyadic::fromDouble(info.budget);
-        }
+        const double eff = (std::isfinite(supply) && supply > 0.0)
+            ? std::min(supply, info.budget) : 0.0;
+        exactSupplied[mi] = exactSupplied[mi] + TestExactDyadic::fromDouble(eff);
+    }
+
+    void recordOutTransfer(OgmrMeasureId measureId, double budget, double consumed) {
+        const size_t mi = measureIndexOf(measureId);
+        if (mi >= exactConsumed.size()) return;
+        const double effCons = (std::isfinite(consumed) && consumed > 0.0)
+            ? std::min(consumed, budget) : 0.0;
+        exactConsumed[mi] = exactConsumed[mi] + TestExactDyadic::fromDouble(effCons);
+    }
+
+    void recordOutNoneTransfer(OgmrMeasureId measureId, double budget) {
+        const size_t mi = measureIndexOf(measureId);
+        if (mi >= exactTerminal.size()) return;
+        exactTerminal[mi] = exactTerminal[mi] + TestExactDyadic::fromDouble(budget);
     }
 
     TestExactDyadic exactPaid(size_t measureIdx = 0u) const {
         return exactConsumed.at(measureIdx) + exactTerminal.at(measureIdx);
     }
 
-    void armCommitProbe() {
+    void armCommitProbe() noexcept {
         ++commitProbes;
-        memory.watchFuel = &run->activeTickFuel;
-        memory.dispatchFuel = run->activeTickFuel;
+        memory.watchFuel = &exec->activeTickFuel;
+        memory.dispatchFuel = exec->activeTickFuel;
     }
 
-    template <class Info>
-    void record(char event, const Info& info, double dt, double budget, int reason = 0) {
-        const auto v = info.locus;
-        if (v.size == 0u) {
-            EXPECT_EQ(v.data, nullptr);
-        } else {
-            EXPECT_NE(v.data, nullptr);
+    static void checkLocusView(OgmrBytesView v) {
+        if (v.size == 0u) EXPECT_EQ(v.data, nullptr);
+        else EXPECT_NE(v.data, nullptr);
+    }
+
+    size_t registerOpenOrdinal(OgmrChannelId cid) {
+        EXPECT_EQ(std::find(channelIds.begin(), channelIds.end(), cid), channelIds.end());
+        channelIds.push_back(cid);
+        return channelIds.size() - 1u;
+    }
+
+    size_t lookupExistingOrdinal(OgmrChannelId cid) {
+        const auto it = std::find(channelIds.begin(), channelIds.end(), cid);
+        EXPECT_NE(it, channelIds.end());
+        if (it == channelIds.end()) {
+            channelIds.push_back(cid);
+            return channelIds.size() - 1u;
         }
-        if (event == 'O') handles.push_back(info.channel);
-        const auto it = std::find(handles.begin(), handles.end(), info.channel);
-        EXPECT_NE(it, handles.end());
-        trace.push_back({event, static_cast<size_t>(it - handles.begin()), info.direction,
-                         info.measureId, info.conceptId, dt, budget, reason, strFromView(v)});
+        return static_cast<size_t>(it - channelIds.begin());
     }
 
-    static double OGMR_CALL defaultOpen(void* ud, const OgmrChannelOpen* info, OgmrOpenContext oc) {
+    size_t lookupOrAssignOrdinal(OgmrChannelId cid) {
+        const auto it = std::find(channelIds.begin(), channelIds.end(), cid);
+        if (it != channelIds.end()) return static_cast<size_t>(it - channelIds.begin());
+        channelIds.push_back(cid);
+        return channelIds.size() - 1u;
+    }
+
+    void recordOpenIn(const OgmrInChannelOpenInfo& info) {
+        checkLocusView(info.inLocus);
+        const size_t ord = registerOpenOrdinal(info.channelId);
+        trace.push_back({ChannelEventKind::OpenIn, ord, info.measureId, OGMR_CONCEPT_ID_NONE,
+                         OGMR_FLOW_KIND_CONTINUOUS, 0.0, info.topologyBandwidth, 0.0, 0,
+                         strFromView(info.inLocus), {}});
+    }
+
+    void recordStepIn(const OgmrInChannelStepInfo& info) {
+        checkLocusView(info.inLocus);
+        checkLocusView(info.outLocus);
+        const size_t ord = openInFn ? lookupExistingOrdinal(info.channelId)
+                                    : lookupOrAssignOrdinal(info.channelId);
+        trace.push_back({ChannelEventKind::StepIn, ord, info.measureId, OGMR_CONCEPT_ID_NONE,
+                         OGMR_FLOW_KIND_CONTINUOUS, info.dTau, info.budget, 0.0, 0,
+                         strFromView(info.inLocus), strFromView(info.outLocus)});
+    }
+
+    void recordCloseIn(const OgmrInChannelCloseInfo& info) {
+        checkLocusView(info.inLocus);
+        checkLocusView(info.outLocus);
+        const size_t ord = openInFn ? lookupExistingOrdinal(info.channelId)
+                                    : lookupOrAssignOrdinal(info.channelId);
+        trace.push_back({ChannelEventKind::CloseIn, ord, info.measureId, OGMR_CONCEPT_ID_NONE,
+                         OGMR_FLOW_KIND_CONTINUOUS, 0.0, 0.0, 0.0, static_cast<int>(info.reason),
+                         strFromView(info.inLocus), strFromView(info.outLocus)});
+    }
+
+    void recordOpenOut(const OgmrOutChannelOpenInfo& info) {
+        EXPECT_NE(info.conceptId, OGMR_CONCEPT_ID_NONE);
+        checkLocusView(info.inLocus);
+        const size_t ord = registerOpenOrdinal(info.channelId);
+        trace.push_back({ChannelEventKind::OpenOut, ord, info.measureId, info.conceptId,
+                         info.flowKind, 0.0, info.topologyBandwidth, 0.0, 0,
+                         strFromView(info.inLocus), {}});
+    }
+
+    void recordStepPulse(const OgmrOutChannelPulseInfo& info) {
+        checkLocusView(info.inLocus);
+        checkLocusView(info.outLocus);
+        const size_t ord = (info.conceptId == OGMR_CONCEPT_ID_NONE)
+            ? lookupOrAssignOrdinal(info.channelId)
+            : lookupExistingOrdinal(info.channelId);
+        trace.push_back({ChannelEventKind::StepPulse, ord, info.measureId, info.conceptId,
+                         OGMR_FLOW_KIND_PULSE, 0.0, info.budget, info.flowWeight, 0,
+                         strFromView(info.inLocus), strFromView(info.outLocus)});
+    }
+
+    void recordStepStream(const OgmrOutChannelStreamInfo& info) {
+        checkLocusView(info.inLocus);
+        checkLocusView(info.outLocus);
+        const size_t ord = (info.conceptId == OGMR_CONCEPT_ID_NONE)
+            ? lookupOrAssignOrdinal(info.channelId)
+            : lookupExistingOrdinal(info.channelId);
+        trace.push_back({ChannelEventKind::StepStream, ord, info.measureId, info.conceptId,
+                         OGMR_FLOW_KIND_CONTINUOUS, info.dTau, info.budget, info.flowWeight, 0,
+                         strFromView(info.inLocus), strFromView(info.outLocus)});
+    }
+
+    void recordCloseOut(const OgmrOutChannelCloseInfo& info) {
+        EXPECT_NE(info.conceptId, OGMR_CONCEPT_ID_NONE);
+        checkLocusView(info.inLocus);
+        checkLocusView(info.outLocus);
+        const size_t ord = lookupExistingOrdinal(info.channelId);
+        trace.push_back({ChannelEventKind::CloseOut, ord, info.measureId, info.conceptId,
+                         OGMR_FLOW_KIND_CONTINUOUS, 0.0, 0.0, 0.0, static_cast<int>(info.reason),
+                         strFromView(info.inLocus), strFromView(info.outLocus)});
+    }
+
+    static void OGMR_CALL defaultOpenIn(void* ud, const OgmrInChannelOpenInfo* info, OgmrChannelOpenContext oc) {
         auto& w = *static_cast<ConformanceGraph*>(ud);
-        w.record('O', *info, 0.0, info->topologyBandwidth);
-        if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
-            return info->measureId == w.m[0] ? w.inB : w.otherInB;
+        w.recordOpenIn(*info);
+        EXPECT_NE(oc, nullptr);
+        ++w.inOpens;
+        if (std::isnan(w.inBw) || w.inBw != kInf) {
+            EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, w.inBw), OGMR_STATUS_OK);
         }
+    }
+
+    static void OGMR_CALL defaultStepIn(void* ud, const OgmrInChannelStepInfo* info, OgmrInChannelContext ic) {
+        auto& w = *static_cast<ConformanceGraph*>(ud);
+        w.recordStepIn(*info);
+        EXPECT_NE(ic, nullptr);
+        ++w.inSteps;
+        const double sup = std::isfinite(w.inRate) ? (w.inRate * info->dTau) : w.amount;
+        EXPECT_EQ(ogmrInChannelContextSupply(ic, sup), OGMR_STATUS_OK);
+        if (!w.keepInputs) EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+        w.recordInTransfer(*info, sup);
+    }
+
+    static void OGMR_CALL defaultCloseIn(void* ud, const OgmrInChannelCloseInfo* info) {
+        auto& w = *static_cast<ConformanceGraph*>(ud);
+        w.recordCloseIn(*info);
+        ++w.inCloses;
+    }
+
+    static void OGMR_CALL defaultOpenOut(void* ud, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext oc) {
+        auto& w = *static_cast<ConformanceGraph*>(ud);
+        w.recordOpenOut(*info);
+        EXPECT_NE(oc, nullptr);
         if (info->conceptId == w.out) {
             ++w.outOpens;
-            if (w.rejectOut) {
-                EXPECT_EQ(ogmrOpenContextClose(oc), OGMR_STATUS_OK);
-            }
             w.topoB = info->topologyBandwidth;
-            return w.outB;
+            w.lastOutFlowKind = info->flowKind;
+            if (std::isnan(w.outBw) || w.outBw != kInf) {
+                EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, w.outBw), OGMR_STATUS_OK);
+            }
         }
-        if (w.relay && info->conceptId == w.relay) return w.relayB;
-        if (w.delay && info->conceptId == w.delay) {
-            ++w.delayOpens;
-            return w.delayB;
-        }
-        if (info->conceptId != OGMR_CONCEPT_ID_NONE) return w.otherConceptB;
-        return kInf;
     }
 
-    static double OGMR_CALL defaultStep(void* ud, const OgmrChannelStep* info, OgmrStepContext sc) {
-        auto& w = *static_cast<ConformanceGraph*>(ud);
-        w.record('S', *info, info->dTau, info->budget);
-        double ret = info->budget;
-        if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
-            ++w.inSteps;
-            w.inBudget = info->budget;
-            if (!w.keepInputs) {
-                EXPECT_EQ(ogmrStepContextClose(sc), OGMR_STATUS_OK);
-            }
-            ret = w.supplyBudget ? info->budget
-                                 : (info->measureId == w.m[0] ? w.amount : w.otherAmount);
-        } else if (w.delay && info->conceptId == w.delay) {
-            ++w.delaySteps;
-            w.delayDt = info->dTau;
-            w.delayBudget = info->budget;
-            ret = 0.0;
-        } else if (w.relay && info->conceptId == w.relay) {
-            ret = info->budget;
-        } else if (info->conceptId == w.out) {
-            ++w.outSteps;
-            w.outDt = info->dTau;
-            if (!w.matchPlan.empty()) {
-                for (const auto& [loc, gain] : w.matchPlan) {
-                    EXPECT_EQ(ogmrStepContextAddMatch(sc, bvStr(loc), gain), OGMR_STATUS_OK);
-                }
-                if (w.probeCommitOnOut) w.armCommitProbe();
-                ret = 0.0;
-            } else {
-                if (w.probeCommitOnOut) w.armCommitProbe();
-                if (w.consumeZero) {
-                    ret = 0.0;
-                } else {
-                    w.delivered += info->budget;
-                    ret = info->budget;
-                }
-            }
-        } else if (info->conceptId == OGMR_CONCEPT_ID_NONE) {
-            ++w.spillSteps;
-            w.spill += info->budget;
-            ret = info->budget;
+    void handleOutAction(OgmrMeasureId measureId, OgmrConceptId conceptId, double budget,
+                         bool isStream, OgmrOutChannelContext oc) {
+        if (conceptId == OGMR_CONCEPT_ID_NONE) {
+            EXPECT_EQ(oc, nullptr);
+            ++spillSteps;
+            spill += budget;
+            recordOutNoneTransfer(measureId, budget);
+            return;
         }
-        w.recordClampedTransfer(*info, ret);
-        return ret;
+        EXPECT_NE(oc, nullptr);
+        if (conceptId == out) {
+            ++outSteps;
+            if (isStream) ++outStreamSteps;
+            else ++outPulseSteps;
+            double cons = 0.0;
+            if (!matchPlan.empty()) {
+                for (const auto& [loc, gain] : matchPlan) {
+                    EXPECT_EQ(ogmrOutChannelContextAddMatch(oc, bvStr(loc), gain), OGMR_STATUS_OK);
+                }
+                if (probeCommitOnOut) armCommitProbe();
+            } else {
+                if (probeCommitOnOut) armCommitProbe();
+                if (!consumeZero) {
+                    cons = budget;
+                    EXPECT_EQ(ogmrOutChannelContextConsume(oc, cons), OGMR_STATUS_OK);
+                    delivered += cons;
+                }
+            }
+            if (isStream && closeOutOnStep) {
+                EXPECT_EQ(ogmrOutChannelContextClose(oc), OGMR_STATUS_OK);
+            }
+            recordOutTransfer(measureId, budget, cons);
+            return;
+        }
+        const double cons = budget;
+        EXPECT_EQ(ogmrOutChannelContextConsume(oc, cons), OGMR_STATUS_OK);
+        recordOutTransfer(measureId, budget, cons);
+    }
+
+    static void OGMR_CALL defaultStepPulse(void* ud, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext oc) {
+        auto& w = *static_cast<ConformanceGraph*>(ud);
+        w.recordStepPulse(*info);
+        w.handleOutAction(info->measureId, info->conceptId, info->budget, false, oc);
+    }
+
+    static void OGMR_CALL defaultStepStream(void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+        auto& w = *static_cast<ConformanceGraph*>(ud);
+        w.recordStepStream(*info);
+        if (info->conceptId == w.out) w.outDt = info->dTau;
+        w.handleOutAction(info->measureId, info->conceptId, info->budget, true, oc);
+    }
+
+    static void OGMR_CALL defaultCloseOut(void* ud, const OgmrOutChannelCloseInfo* info) {
+        auto& w = *static_cast<ConformanceGraph*>(ud);
+        w.recordCloseOut(*info);
+        ++w.outCloses;
+    }
+
+    static void OGMR_CALL defaultDiag(void* ud, const OgmrDiagnostic* diag) {
+        auto& w = *static_cast<ConformanceGraph*>(ud);
+        w.diags.push_back(*diag);
+        ++w.diagnostics;
     }
 
     explicit ConformanceGraph(size_t measureCount = 1, uint32_t fuel = 128u, double epsilon = 0.0)
@@ -535,22 +775,11 @@ struct ConformanceGraph {
             EXPECT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv(name.c_str()), &m[i]), OGMR_STATUS_OK);
         }
         out = addConcept("out");
-        adapter.userdata = this;
-        adapter.openChannel = &ConformanceGraph::defaultOpen;
-        adapter.stepChannel = &ConformanceGraph::defaultStep;
-        originalStep = adapter.stepChannel;
-        adapter.closeChannel = [](void* ud, const OgmrChannelClose* info) {
-            static_cast<ConformanceGraph*>(ud)->record('C', *info, 0.0, 0.0, info->reason);
-        };
-        adapter.onDiagnostic = [](void* ud, const OgmrDiagnostic* diag) {
-            auto& w = *static_cast<ConformanceGraph*>(ud);
-            w.diags.push_back(*diag);
-            ++w.diagnostics;
-        };
     }
 
     ~ConformanceGraph() {
-        ogmrRunRelease(run);
+        ogmrExecutionRelease(exec);
+        ogmrAdapterRelease(adapter);
         ogmrGraphRelease(graph);
         ogmrPatternBuilderRelease(pb);
         ogmrLexiconRelease(lex);
@@ -565,11 +794,8 @@ struct ConformanceGraph {
     ConformanceGraph(const ConformanceGraph&) = delete;
     ConformanceGraph& operator=(const ConformanceGraph&) = delete;
 
-    OgmrConceptId addConcept(const char* name) {
-        OgmrConceptId id = 0;
-        OgmrConceptDesc desc{sv(name), OGMR_MEASURE_ID_NONE, 0u, nullptr};
-        EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &desc, &id), OGMR_STATUS_OK);
-        return id;
+    OgmrConceptId addConcept(const char* name, std::initializer_list<OgmrMeasureId> allowed = {}) {
+        return addConceptDesc(lb, name, allowed);
     }
 
     void convert(size_t from, size_t to, double rate, double loss = 0.0) {
@@ -582,7 +808,7 @@ struct ConformanceGraph {
             EXPECT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
         }
         OgmrNodeDesc nd{m[measure], cid, theta, gamma, 0u, nullptr};
-        OgmrNodeId id = 0;
+        OgmrNodeId id = OGMR_NODE_ID_NONE;
         EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &id), OGMR_STATUS_OK);
         return id;
     }
@@ -595,266 +821,70 @@ struct ConformanceGraph {
         ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &channel), OGMR_STATUS_OK);
     }
 
+    void observeMerges() {
+        mergeFn = [](void* ud, uint32_t count, const OgmrLocusMergeEntry* entries,
+                     OgmrLocusSink sink) -> OgmrBool {
+            auto& w = *static_cast<ConformanceGraph*>(ud);
+            w.merges.emplace_back(w.trace.size(), count);
+            for (uint32_t i = 0; i < count; ++i) {
+                w.merged.emplace_back(strFromView(entries[i].locus), entries[i].weight);
+            }
+            EXPECT_EQ(ogmrLocusSinkWrite(sink, bvStr("p")), OGMR_STATUS_OK);
+            return OGMR_TRUE;
+        };
+    }
+
     void start(OgmrStepMode mode = OGMR_STEP_MODE_FIXED, OgmrBytesView initialLocus = {}) {
         ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
-        OgmrRunDesc desc{initialLocus, 0u, mode};
-        ASSERT_EQ(ogmrRunCreate(graph, &adapter, &desc, &run), OGMR_STATUS_OK);
+        AdapterCallbacks cbs{
+            openInFn, stepInFn, closeInFn,
+            openOutFn, stepPulseFn, stepStreamFn, closeOutFn,
+            mergeFn, diagFn
+        };
+        adapter = makeAdapter(ctx, cbs);
+        ASSERT_NE(adapter, nullptr);
+        OgmrExecutionDesc desc{initialLocus, 0u, mode};
+        ASSERT_EQ(ogmrExecutionCreate(graph, adapter, &desc, &exec), OGMR_STATUS_OK);
     }
 
     void step(double dt = 1.0) {
-        ASSERT_EQ(ogmrRunStep(run, dt), OGMR_STATUS_OK);
-        EXPECT_TRUE(run->isLedgerBalanced(1e-9));
+        ASSERT_EQ(ogmrExecutionStep(exec, dt, this), OGMR_STATUS_OK);
+        EXPECT_TRUE(exec->isLedgerBalanced(1e-9));
     }
 
     int stepUntilFinished(int maxTicks = 64, double dt = 1.0) {
         int ticks = 0;
-        while (ogmrRunGetState(run) == OGMR_RUN_STATE_ACTIVE && ticks < maxTicks) {
+        while (ogmrExecutionGetState(exec) == OGMR_EXECUTION_STATE_ACTIVE && ticks < maxTicks) {
             step(dt);
             ++ticks;
         }
         return ticks;
     }
 
-    std::vector<ChannelEvent> events(OgmrChannelDirection direction, OgmrConceptId cid) const {
+    std::vector<ChannelEvent> inEvents() const {
         std::vector<ChannelEvent> result;
         for (const auto& e : trace) {
-            if (e.direction == direction && e.conceptId == cid) result.push_back(e);
+            if (e.isIn()) result.push_back(e);
         }
         return result;
     }
 
-    void collectConceptEvents(OgmrConceptId cid,
-                              std::vector<std::pair<std::string, double>>& stepByLocus,
-                              std::vector<std::string>& closeLoci,
-                              int expectedCloseReason = OGMR_CLOSE_REASON_DEPLETED) const {
-        for (const auto& ev : events(OGMR_CHANNEL_DIRECTION_OUT, cid)) {
-            if (ev.event == 'S') stepByLocus.emplace_back(ev.locus, ev.budget);
-            if (ev.event == 'C') {
-                EXPECT_EQ(ev.reason, expectedCloseReason);
-                closeLoci.push_back(ev.locus);
-            }
-        }
-    }
-
-    // Compare the complete lifetime, including the ordinal on every callback.
-    void expectChannel(OgmrChannelDirection dir, OgmrMeasureId measure, OgmrConceptId cid,
-                       size_t ordinal, Steps steps,
-                       int closeReason, double openTopoB, std::string openLocus = {},
-                       std::string stepLocus = {}, std::string closeLocus = {}) const {
-        std::vector<ChannelEvent> actual;
+    std::vector<ChannelEvent> outEvents(OgmrConceptId cid) const {
+        std::vector<ChannelEvent> result;
         for (const auto& e : trace) {
-            if (e.ordinal == ordinal) actual.push_back(e);
+            if (e.isOut() && e.conceptId == cid) result.push_back(e);
         }
-        ASSERT_FALSE(actual.empty());
-        std::vector<ChannelEvent> expected{{'O', ordinal, dir, measure, cid, 0.0, openTopoB, 0, openLocus}};
-        for (auto [dt, budget] : steps)
-            expected.push_back({'S', ordinal, dir, measure, cid, dt, budget, 0, stepLocus});
-        if (closeReason >= 0)
-            expected.push_back({'C', ordinal, dir, measure, cid, 0.0, 0.0, closeReason, closeLocus});
-        EXPECT_EQ(actual, expected);
+        return result;
     }
 
-    // Pin interleaving as well as the per-channel payloads, including nested spills.
-    void expectOrder(const char* order) const {
-        std::string actual;
-        for (const auto& e : trace) {
-            if (!actual.empty()) actual += ' ';
-            actual += e.event;
-            actual += std::to_string(e.ordinal);
-        }
-        EXPECT_EQ(actual, order) << ::testing::PrintToString(trace);
-    }
-
-    void expectSpill(OgmrMeasureId measure, double dt, double budget, bool closed = true) const {
-        const auto spills = events(OGMR_CHANNEL_DIRECTION_OUT, OGMR_CONCEPT_ID_NONE);
-        ASSERT_EQ(spills.size(), closed ? 3u : 2u);
-        EXPECT_EQ(spillSteps, 1);
-        expectChannel(OGMR_CHANNEL_DIRECTION_OUT, measure, OGMR_CONCEPT_ID_NONE, spills.front().ordinal,
-                      {{dt, budget}}, closed ? OGMR_CLOSE_REASON_DEPLETED : -1, kInf);
-    }
-
-    void expectToken(size_t index, OgmrNodeId target, double amountExpected,
-                     double rem, double span, bool continuous) const {
-        ASSERT_LT(index, run->pendingTokens.size());
-        const auto& tok = run->pendingTokens[index];
-        EXPECT_EQ(tok.targetNode, target - 1);
-        EXPECT_NEAR(tok.amount.toDoubleNearest(), amountExpected, kTol);
-        EXPECT_EQ(tok.remDt.toDoubleNearest(), rem);
-        EXPECT_EQ(tok.spanDt.toDoubleNearest(), span);
-        EXPECT_EQ(tok.isContinuous, continuous);
-    }
-
-    void expectLimit(size_t count) const {
-        ASSERT_EQ(diags.size(), count);
-        for (const auto& diag : diags) EXPECT_EQ(diag.code, OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT);
+    std::vector<ChannelEvent> outNoneEvents() const {
+        return outEvents(OGMR_CONCEPT_ID_NONE);
     }
 
     void expectCommitProbeZero(int expectedProbes = 1) {
         memory.watchFuel = nullptr;
         EXPECT_EQ(commitProbes, expectedProbes);
         EXPECT_EQ(memory.commitAllocations, 0u);
-    }
-
-    void expectFinishedDrained() const {
-        EXPECT_EQ(ogmrRunGetState(run), OGMR_RUN_STATE_FINISHED);
-        for (const auto& b : run->intBufs) EXPECT_TRUE(b.isZero());
-        EXPECT_TRUE(run->pendingTokens.empty());
-        for (const auto& c : run->outChannels) EXPECT_TRUE(c.closed);
-        EXPECT_EQ(run->physicalHeld(0), 0.0);
-        EXPECT_TRUE(run->isLedgerBalanced(1e-9));
-    }
-
-    // Finish the idle decay and check the same persistent leak channel closes.
-    void drainLeak(double dt, double budget, double tailBudget) {
-        expectSpill(m[0], dt, budget, false);
-        keepInputs = false;
-        amount = 0.0;
-        ASSERT_NO_FATAL_FAILURE(step(2048.0));
-        const auto leaks = events(OGMR_CHANNEL_DIRECTION_OUT, OGMR_CONCEPT_ID_NONE);
-        ASSERT_EQ(leaks.size(), 4u);
-        expectChannel(OGMR_CHANNEL_DIRECTION_OUT, m[0], 0, leaks.front().ordinal,
-                      {{dt, budget}, {2048.0, tailBudget}}, OGMR_CLOSE_REASON_DEPLETED, kInf);
-        EXPECT_EQ(ogmrRunGetState(run), OGMR_RUN_STATE_FINISHED);
-    }
-
-    // Round 14+ ledger & terminal channel assertions.
-    void balance(uint32_t i, double input, double absorbed, double lost,
-                 double held, double convertedIn, double convertedOut) const {
-        SCOPED_TRACE(i);
-        ASSERT_LT(i, run->ledger.size());
-        const auto& l = run->ledger[i];
-        EXPECT_NEAR(l.inflow.toDoubleNearest(), input, kTol * std::max(1.0, std::abs(input)));
-        EXPECT_NEAR(l.absorbed.toDoubleNearest(), absorbed, kTol * std::max(1.0, std::abs(absorbed)));
-        EXPECT_NEAR(l.unhandled.toDoubleNearest(), lost, kTol * std::max(1.0, std::abs(lost)));
-        EXPECT_NEAR(run->physicalHeld(i), held, kTol * std::max(1.0, std::abs(held)));
-        EXPECT_NEAR(l.convIn.toDoubleNearest(), convertedIn, kTol * std::max(1.0, std::abs(convertedIn)));
-        EXPECT_NEAR(l.convOut.toDoubleNearest(), convertedOut, kTol * std::max(1.0, std::abs(convertedOut)));
-        EXPECT_TRUE(run->isLedgerBalanced(1e-9));
-    }
-
-    void single(double input, double absorbed, double lost, double held) const {
-        ASSERT_EQ(run->ledger.size(), 1u);
-        balance(0, input, absorbed, lost, held, 0.0, 0.0);
-    }
-
-    void checkState(OgmrRunState state, size_t limits = 0) const {
-        EXPECT_EQ(ogmrRunGetState(run), state);
-        EXPECT_TRUE(run->pendingTokens.empty());
-        expectLimit(limits);
-    }
-
-    void channel(size_t ordinal, OgmrConceptId id, Steps steps, int reason,
-                 double topo = kInf, const char* locus = "L", size_t measure = 0) const {
-        expectChannel(ordinal ? OGMR_CHANNEL_DIRECTION_OUT : OGMR_CHANNEL_DIRECTION_IN,
-                      m.at(measure), id, ordinal, steps, reason, topo, locus, locus, locus);
-    }
-
-    void terminal(size_t index, size_t ordinal, Kind kind, OgmrNodeId nodeId, bool closed) const {
-        ASSERT_LT(index, run->unhandledChs.size());
-        const auto& u = run->unhandledChs[index];
-        ASSERT_LT(ordinal, handles.size());
-        ASSERT_NE(u.handle, nullptr);
-        EXPECT_EQ(u.handle, handles[ordinal]);
-        EXPECT_EQ(u.channelId, u.handle->channelId);
-        EXPECT_EQ(u.closed, closed);
-        EXPECT_TRUE(u.pendingAmt.isZero());
-        ASSERT_LT(u.keyIdx, run->unhandledKeys.size());
-        const auto& key = run->unhandledKeys[u.keyIdx];
-        EXPECT_EQ(key.kind, kind);
-        EXPECT_EQ(key.a, nodeId - 1);
-    }
-
-    void returnAll(bool match) {
-        consumeZero = true;
-        if (!match) return;
-        adapter.stepChannel = [](void* ud, const OgmrChannelStep* info, OgmrStepContext sc) {
-            auto& w = *static_cast<ConformanceGraph*>(ud);
-            w.record('S', *info, info->dTau, info->budget);
-            if (info->direction == OGMR_CHANNEL_DIRECTION_IN) {
-                if (!w.keepInputs) EXPECT_EQ(ogmrStepContextClose(sc), OGMR_STATUS_OK);
-                w.recordClampedTransfer(*info, w.amount);
-                return w.amount;
-            }
-            if (info->conceptId == w.out) {
-                ++w.outSteps;
-                EXPECT_EQ(ogmrStepContextAddMatch(sc, info->locus, 1.0), OGMR_STATUS_OK);
-                w.recordClampedTransfer(*info, 0.0);
-                return 0.0;
-            }
-            w.recordClampedTransfer(*info, info->budget);
-            return info->budget;
-        };
-    }
-
-    // Round 16+ helpers.
-    bool fired(OgmrNodeId nodeId) const {
-        return std::any_of(run->streamKeys.begin(), run->streamKeys.end(), [&](const auto& key) {
-            return key.kind == ogmr::detail::StreamKeyKind::LifPulse && key.id == nodeId - 1;
-        });
-    }
-
-    void splitWeight(OgmrNodeId in, OgmrNodeId target) {
-        edge(in, target, 0.5 - 0x1p-34);
-        edge(in, target, 0x1p-34 - 0x1p-67);
-    }
-
-    void observe(bool rejectLarge) {
-        rejectLargeMerge = rejectLarge;
-        adapter.mergeLoci = [](void* ud, uint32_t count, const OgmrLocusMergeEntry* entries,
-                               OgmrLocusSink sink) -> OgmrBool {
-            auto& w = *static_cast<ConformanceGraph*>(ud);
-            w.merges.emplace_back(w.trace.size(), count);
-            for (uint32_t i = 0; i < count; ++i)
-                w.merged.emplace_back(strFromView(entries[i].locus), entries[i].weight);
-            w.consumeZero = w.rejectLargeMerge && count > 5;
-            EXPECT_EQ(ogmrLocusSinkWrite(sink, bvStr("p")), OGMR_STATUS_OK);
-            return OGMR_TRUE;
-        };
-    }
-
-    void traceDebits() {
-        adapter.stepChannel = [](void* ud, const OgmrChannelStep* info, OgmrStepContext sc) {
-            auto& w = *static_cast<ConformanceGraph*>(ud);
-            if (info->direction == OGMR_CHANNEL_DIRECTION_OUT && !info->conceptId)
-                w.debits.push_back(w.run->ledger[0].unhandled.toDoubleNearest());
-            return w.originalStep(ud, info, sc);
-        };
-    }
-
-    // Round 17+ helpers.
-    void inject(OgmrNodeId lif, double rem, double span, double quantity, bool clean = true) {
-        auto& token = run->pendingTokens.emplace_back(run->alloc);
-        token.targetNode = lif - 1;
-        token.remDt = ogmr::detail::ScaledPos::fromDouble(rem);
-        token.spanDt = ogmr::detail::ScaledPos::fromDouble(span);
-        token.isContinuous = span > 0.0;
-        token.cleanCredit = clean;
-        token.amount = ogmr::detail::ScaledPos::fromDouble(quantity);
-        token.refScale = ogmr::detail::ScaledPos::fromDouble(quantity);
-        token.locus.assign(bvStr("L"));
-        run->ledger[0].inflow = run->ledger[0].inflow + ogmr::detail::ScaledPos::fromDouble(quantity);
-    }
-
-    void noOutput() const {
-        EXPECT_EQ(outOpens, 0);
-        EXPECT_EQ(outSteps, 0);
-        EXPECT_TRUE(events(OGMR_CHANNEL_DIRECTION_OUT, out).empty());
-        EXPECT_TRUE(run->ledger[0].absorbed.isZero());
-    }
-
-    void emptyLoop(OgmrNodeId router, double bandwidth) const {
-        const auto& edges = graph->outEdgeIndices[router - 1];
-        const auto loop = std::find_if(edges.begin(), edges.end(), [&](auto id) {
-            return graph->edges[id].toNode == router - 1;
-        });
-        ASSERT_NE(loop, edges.end());
-        EXPECT_EQ(graph->edges[*loop].bandwidth, bandwidth);
-        EXPECT_NEAR(graph->edges[*loop].weight, 0.5, kTol);
-        EXPECT_TRUE(run->tickSteppedEdges.empty());
-        for (const auto& b : run->intBufs) {
-            EXPECT_EQ(b.edgeId, *loop);
-            EXPECT_TRUE(b.q.isZero());
-        }
     }
 };
 

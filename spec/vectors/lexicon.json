@@ -1,13 +1,13 @@
 {
-  "format": "ogmr-vectors-lexicon/0.9.0",
-  "version": "0.9.0",
-  "description": "Cross-language conformance vectors for OGMR 0.9.0 Lexicon validation, diamond Import, Theorem 2 Bellman-Ford no-arbitrage, and canonical 4-tuple APSP routing.",
+  "format": "ogmr-vectors-lexicon/1.0.0",
+  "version": "1.0.0",
+  "description": "Cross-language conformance vectors for OGMR 1.0.0 Lexicon validation, diamond Import, multi-measure allowedMeasures whitelists, named parameter ranges, Theorem 2 Bellman-Ford no-arbitrage, and canonical 4-tuple APSP routing.",
   "valid": [
     {
       "name": "amphibious_frostfire_apsp",
       "doc": "Contractive cycle (4 / 6.3 <= 1) and indirect 2-hop fire->mana->ice route.",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "demo.frostfire",
         "doc": "Scenario 1 amphibious frostfire lexicon with multi-hop fire->mana->ice conversion.",
         "measures": [
@@ -44,19 +44,27 @@
         "concepts": [
           {
             "name": "wet_sensor",
-            "measure": "mana"
+            "allowedMeasures": [
+              "mana"
+            ]
           },
           {
             "name": "chill_shock",
-            "measure": "ice"
+            "allowedMeasures": [
+              "ice"
+            ]
           },
           {
             "name": "heat_wave",
-            "measure": "fire"
+            "allowedMeasures": [
+              "fire"
+            ]
           },
           {
             "name": "frost_nova",
-            "measure": "ice"
+            "allowedMeasures": [
+              "ice"
+            ]
           }
         ]
       },
@@ -143,7 +151,7 @@
       "name": "separate_namespaces_and_unbounded_ranges",
       "doc": "Rule 2A allows Measure \"fire\" and Concept \"fire\" to coexist; null min/max encode -INFINITY / +INFINITY.",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "test.separate_2a",
         "doc": "Measure and Concept sharing identical identifier \"fire\" + unbounded null param ranges.",
         "measures": [
@@ -154,7 +162,9 @@
         "concepts": [
           {
             "name": "fire",
-            "measure": "fire",
+            "allowedMeasures": [
+              "fire"
+            ],
             "params": [
               {
                 "name": "unboundedBoth",
@@ -200,7 +210,7 @@
       "doc": "Diamond re-import of diamond.root via branch_a and branch_b deduplicates idempotently and enables flame->aether->frost bridging.",
       "prereqLexicons": [
         {
-          "format": "ogmr-lexicon/0.9.0",
+          "format": "ogmr-lexicon/1.0.0",
           "id": "diamond.root",
           "measures": [
             {
@@ -210,12 +220,14 @@
           "concepts": [
             {
               "name": "focus",
-              "measure": "aether"
+              "allowedMeasures": [
+                "aether"
+              ]
             }
           ]
         },
         {
-          "format": "ogmr-lexicon/0.9.0",
+          "format": "ogmr-lexicon/1.0.0",
           "id": "diamond.branch_a",
           "imports": [
             "diamond.root"
@@ -236,12 +248,14 @@
           "concepts": [
             {
               "name": "ignite",
-              "measure": "flame"
+              "allowedMeasures": [
+                "flame"
+              ]
             }
           ]
         },
         {
-          "format": "ogmr-lexicon/0.9.0",
+          "format": "ogmr-lexicon/1.0.0",
           "id": "diamond.branch_b",
           "imports": [
             "diamond.root"
@@ -262,13 +276,15 @@
           "concepts": [
             {
               "name": "freeze",
-              "measure": "frost"
+              "allowedMeasures": [
+                "frost"
+              ]
             }
           ]
         }
       ],
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "diamond.merged",
         "imports": [
           "diamond.branch_a",
@@ -330,7 +346,7 @@
       "name": "apsp_4tuple_tiebreakers_and_parallel_edges",
       "doc": "Verifies parallel conversion edges, lower-loss tie-break, hop-count tie-break, and 4th MeasureId[] vertex tie-break ([m0,m1,m3] over [m0,m2,m3]).",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "test.apsp_tiebreak",
         "doc": "Tests parallel edges, hop-count tie-break, and canonical 4th MeasureId[] vertex tie-break.",
         "measures": [
@@ -439,7 +455,7 @@
       "name": "one_way_heterogeneous_ritual",
       "doc": "One-way conversions into ritual leave spirit <-> lifespan mutually unreachable.",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "demo.ritual",
         "measures": [
           {
@@ -469,7 +485,9 @@
         "concepts": [
           {
             "name": "summon",
-            "measure": "ritual"
+            "allowedMeasures": [
+              "ritual"
+            ]
           }
         ]
       },
@@ -512,9 +530,9 @@
     },
     {
       "name": "unbounded_param_ranges_and_unbound_concept",
-      "doc": "v0.9.0 A4 & unbounded OgmrRange: unbound dimensionless concept (measure: null) with double-unbounded [-inf,+inf] and single-unbounded [0,+inf], [-inf,10] ranges.",
+      "doc": "Unbound dimensionless concept (allowedMeasures: []) with double-unbounded [-inf,+inf] and single-unbounded [0,+inf], [-inf,10] ranges.",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "demo.unbounded",
         "measures": [
           {
@@ -524,7 +542,7 @@
         "concepts": [
           {
             "name": "open_gate",
-            "measure": null,
+            "allowedMeasures": [],
             "params": [
               {
                 "name": "free",
@@ -564,6 +582,67 @@
           ]
         }
       ]
+    },
+    {
+      "name": "multi_measure_whitelist_and_named_params",
+      "doc": "v1.0.0: Concept allowedMeasures whitelist [\"fire\", \"frost\"] with named parameter range radius in [0, 10].",
+      "lexicon": {
+        "format": "ogmr-lexicon/1.0.0",
+        "id": "test.whitelist_params",
+        "measures": [
+          {
+            "name": "fire"
+          },
+          {
+            "name": "frost"
+          },
+          {
+            "name": "earth"
+          }
+        ],
+        "concepts": [
+          {
+            "name": "elemental_burst",
+            "allowedMeasures": [
+              "fire",
+              "frost"
+            ],
+            "params": [
+              {
+                "name": "radius",
+                "min": 0,
+                "max": 10
+              }
+            ]
+          }
+        ]
+      },
+      "expectedMeasures": [
+        "fire",
+        "frost",
+        "earth"
+      ],
+      "expectedConcepts": [
+        "elemental_burst"
+      ],
+      "expectedRoutes": [
+        {
+          "from": "fire",
+          "to": "fire",
+          "reachable": true,
+          "rate": 1,
+          "totalLoss": 0,
+          "hops": 0,
+          "path": [
+            "fire"
+          ]
+        },
+        {
+          "from": "fire",
+          "to": "frost",
+          "reachable": false
+        }
+      ]
     }
   ],
   "invalid": [
@@ -572,7 +651,7 @@
       "rule": "Theorem 2: prod(rate / (1 - loss)) > 1",
       "expectedStatus": "VALIDATION_FAILED",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "bad.arbitrage_direct",
         "measures": [
           {
@@ -603,7 +682,7 @@
       "rule": "Theorem 2: prod(rate)=0.54 < 1 naively, but prod(rate/(1-loss)) = (0.6/0.5)*(0.9/1.0) = 1.08 > 1",
       "expectedStatus": "VALIDATION_FAILED",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "bad.arbitrage_loss",
         "measures": [
           {
@@ -634,7 +713,7 @@
       "rule": "Rule 2A: unique measure names per lexicon",
       "expectedStatus": "ALREADY_EXISTS",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "bad.dup_measure",
         "measures": [
           {
@@ -651,7 +730,7 @@
       "rule": "Rule 2A: unique concept names per lexicon",
       "expectedStatus": "ALREADY_EXISTS",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "bad.dup_concept",
         "measures": [
           {
@@ -661,11 +740,15 @@
         "concepts": [
           {
             "name": "spark",
-            "measure": "mana"
+            "allowedMeasures": [
+              "mana"
+            ]
           },
           {
             "name": "spark",
-            "measure": "mana"
+            "allowedMeasures": [
+              "mana"
+            ]
           }
         ]
       }
@@ -676,7 +759,7 @@
       "expectedStatus": "ALREADY_EXISTS",
       "prereqLexicons": [
         {
-          "format": "ogmr-lexicon/0.9.0",
+          "format": "ogmr-lexicon/1.0.0",
           "id": "imp.left",
           "measures": [
             {
@@ -685,7 +768,7 @@
           ]
         },
         {
-          "format": "ogmr-lexicon/0.9.0",
+          "format": "ogmr-lexicon/1.0.0",
           "id": "imp.right",
           "measures": [
             {
@@ -695,7 +778,7 @@
         }
       ],
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "bad.imp_clash",
         "imports": [
           "imp.left",
@@ -708,7 +791,7 @@
       "rule": "Conversion rate must be strictly > 0",
       "expectedStatus": "INVALID_ARGUMENT",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "bad.zero_rate",
         "measures": [
           {
@@ -733,7 +816,7 @@
       "rule": "Conversion loss must satisfy 0 <= loss < 1",
       "expectedStatus": "INVALID_ARGUMENT",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "bad.loss_one",
         "measures": [
           {
@@ -758,7 +841,7 @@
       "rule": "Parameter range must satisfy min <= max",
       "expectedStatus": "INVALID_ARGUMENT",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "bad.inv_range",
         "measures": [
           {
@@ -768,7 +851,9 @@
         "concepts": [
           {
             "name": "beam",
-            "measure": "a",
+            "allowedMeasures": [
+              "a"
+            ],
             "params": [
               {
                 "name": "p",
@@ -785,7 +870,7 @@
       "rule": "Concept bound measure must exist in lexicon",
       "expectedStatus": "NOT_FOUND",
       "lexicon": {
-        "format": "ogmr-lexicon/0.9.0",
+        "format": "ogmr-lexicon/1.0.0",
         "id": "bad.unknown_m",
         "measures": [
           {
@@ -795,7 +880,47 @@
         "concepts": [
           {
             "name": "beam",
-            "measure": "missing_measure"
+            "allowedMeasures": [
+              "missing_measure"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "duplicate_concept_param_name",
+      "rule": "v1.0.0: Non-empty parameter names must be unique within a concept",
+      "expectedStatus": "INVALID_ARGUMENT",
+      "lexicon": {
+        "format": "ogmr-lexicon/1.0.0",
+        "id": "bad.dup_param_name",
+        "measures": [
+          {
+            "name": "fire"
+          },
+          {
+            "name": "frost"
+          }
+        ],
+        "concepts": [
+          {
+            "name": "elemental_burst",
+            "allowedMeasures": [
+              "fire",
+              "frost"
+            ],
+            "params": [
+              {
+                "name": "radius",
+                "min": 0,
+                "max": 10
+              },
+              {
+                "name": "radius",
+                "min": 1,
+                "max": 5
+              }
+            ]
           }
         ]
       }

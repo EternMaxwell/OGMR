@@ -42,9 +42,6 @@ inductive StreamKey where
   | matchSlot (originChId : Nat) (base : StreamKey) (slotIdx : Nat)
   deriving DecidableEq, Repr
 
-@[inline] def mkCh (contextId runId slotId : Nat) : ChannelHandle :=
-  { contextId, runId, slotId }
-
 /-- Exact LIF decay parameters `(α, β) ∈ [0, 1]²` for step `dTau`. -/
 structure DecayModel where
   eval : Rat → Rat → Rat × Rat
@@ -136,39 +133,48 @@ structure IntBuf (nM nCV : Nat) (Locus : Type) where
   deriving Repr
 
 structure InChState (nM nCV : Nat) (Locus : Type) where
-  channelId  : Nat
-  targetNode : Fin nCV
-  measureId  : Fin nM
-  effB       : Bandwidth Rat
-  locus      : Locus
-  closed     : Bool
-  woken      : Bool := false
+  channelId         : ChannelId
+  targetNode        : Fin nCV
+  measureId         : Fin nM
+  topoB             : Bandwidth Rat := .infinite
+  bandwidth         : Bandwidth Rat := .infinite
+  inLocus           : Locus
+  outLocus          : Locus
+  hasCustomOutLocus : Bool := false
+  closed            : Bool
   deriving Repr
 
+def InChState.effOutLocus {nM nCV : Nat} {Locus : Type} (c : InChState nM nCV Locus) : Locus :=
+  if c.hasCustomOutLocus then c.outLocus else c.inLocus
+
 structure OutChState (nM nC nCV : Nat) (Locus : Type) where
-  channelId       : Nat
-  nodeId          : Fin nCV
-  measureId       : Fin nM
-  conceptId       : Fin nC
-  params          : List Rat := []
-  effB            : Bandwidth Rat
-  q               : Rat
-  refScale        : Rat := 0
-  /-- Resolved incoming locus before the world can replace it, refreshed on an empty refill. -/
-  openLocus       : Locus
-  locus           : Locus
-  streamKey       : Option StreamKey
-  flowStreamKey   : StreamKey
-  fedThisTick     : Bool
-  steppedThisTick : Bool := false
-  closed          : Bool
-  woken           : Bool := false
-  availDt         : Rat := 0
-  activeSpan      : Rat := 0
-  arrivals        : List (IntArrival Locus) := []
-  zeroHops        : Nat := 0
-  zeroRejected    : List (ZeroVisit nCV Locus) := []
+  channelId         : ChannelId
+  nodeId            : Fin nCV
+  measureId         : Fin nM
+  conceptId         : Fin nC
+  params            : List Rat := []
+  flowKind          : FlowKind := .continuous
+  bandwidth         : Bandwidth Rat := .infinite
+  q                 : Rat
+  refScale          : Rat := 0
+  inLocus           : Locus
+  outLocus          : Locus
+  hasCustomOutLocus : Bool := false
+  streamKey         : Option StreamKey
+  flowStreamKey     : StreamKey
+  fedThisTick        : Bool
+  steppedThisTick    : Bool := false
+  dischargedThisTick : Rat := 0
+  closed             : Bool
+  availDt           : Rat := 0
+  activeSpan        : Rat := 0
+  arrivals          : List (IntArrival Locus) := []
+  zeroHops          : Nat := 0
+  zeroRejected      : List (ZeroVisit nCV Locus) := []
   deriving Repr
+
+def OutChState.effOutLocus {nM nC nCV : Nat} {Locus : Type} (c : OutChState nM nC nCV Locus) : Locus :=
+  if c.hasCustomOutLocus then c.outLocus else c.inLocus
 
 inductive UnhandledKey where
   | nodeLeak    (nodeIdx : Nat)
@@ -178,13 +184,14 @@ inductive UnhandledKey where
   | routerSpill (nodeIdx : Nat) (streamKey : StreamKey)
   deriving DecidableEq, Repr
 
-/-- Persistent terminal `OUT(NONE)` channel state (zero buffered measure in Core;
-    per-tick unhandled chunks coalesce in `pendingAmt` and flush in at most one `stepChannel` per tick). -/
+/-- Persistent terminal `OUT(NONE)` stream state (zero buffered measure in Core;
+    per-tick unhandled chunks coalesce in `pendingAmt` and flush in at most one `outChannelStream` per tick,
+    without calling `outChannelOpen` or `outChannelClose`). -/
 structure UnhandledChState (nM : Nat) (Locus : Type) where
-  channelId   : Nat
+  channelId   : ChannelId
   key         : UnhandledKey
   measureId   : Fin nM
-  locus       : Locus
+  inLocus     : Locus
   fedThisTick : Bool
   closed      : Bool
   pendingAmt  : Rat := 0
@@ -201,13 +208,12 @@ def recordTransientRange (prev : List (Nat × Nat)) (startId endId originNode : 
   prev ++ (List.range (endId - startId)).map (fun k => (startId + k, originNode))
 
 structure RunState (nM nC nCV : Nat) (Locus : Type) where
-  contextId           : Nat := 0
   runId               : Nat := 1
   status              : RunStatus
   inEntriesOpened     : Bool := false
   initLocus           : Locus
   sourceTag           : Nat := 0
-  nextChannelId       : Nat
+  nextChannelId       : ChannelId
   nodeAcc             : Fin nCV → Rat
   nodeLocus           : Fin nCV → Option Locus
   nodeDecayedDt       : Fin nCV → Rat := fun _ => 0
@@ -283,24 +289,30 @@ def ClosedOutZeroQ {nM nC nCV : Nat} {Locus : Type}
 
 /-- Every runtime step advances an active Run deterministically through a 4-stage pipeline:
 
-- **Stage 0 (Open, Reset & Wake)**: On the first step, opens all automatic `IN` channels in
-  canonical order. Resets per-tick flags, settles any woken `IN`/`OUT` channels at
-  $\Delta\tau = 0, \text{budget} = 0$, and resolves any immediate cascades.
-- **Stage 1 (Inflow & Synchronous Cascade)**: Steps open `IN` channels enforcing
-  $0 \le \text{supplied} \le B_{\text{eff}} \cdot \Delta\tau$, decays sub-threshold LIF nodes
-  (in `FIXED` mode), and resolves zero-latency conversions, routers, and threshold fires.
-  - **Stage 2 (Condensation-DAG Causal Wave & Terminal Flush)**: Advances ready internal buffers and
-  open finite-bandwidth `OUT` channels in condensation-DAG causal rank order (at most once per item
-  per tick, while infinite-bandwidth `OUT` channels settle immediately at priority `0`), applies
-  remaining sub-interval decay (in `EXACT_SUBSTEP` mode), and flushes coalesced persistent
-  `OUT(NONE)` sinks.
-- **Stage 3 (Drain Close & Termination)**: Closes genuinely depleted boundary channels; if no open
+- **Stage 0 (Open & Reset)**: On the first step, opens all automatic `IN` channels in canonical
+  order via `inChannelOpen` (with read-only `topologyBandwidth`, optional effective bandwidth $B_{\text{eff}}$,
+  isolated `inLocus` / `outLocus` fibers, and optional immediate close). Resets per-tick flags and
+  resolves any carried cascades.
+- **Stage 1 (Inflow & Synchronous Cascade)**: Steps every open `IN` channel via `inChannelStep` regardless
+  of $\Delta\tau$ (with `budget = 0` at $\Delta\tau = 0$, clamping `supply` to $[0, \text{budget}]$,
+  always emitting `CONTINUOUS` inflow), decays sub-threshold LIF nodes (in `FIXED` mode), and
+  resolves zero-latency conversions, routers, and threshold fires.
+- **Stage 2 (Condensation-DAG Causal Wave & Terminal Flush)**: Advances ready internal buffers
+  ($\Delta\tau > 0$) and open `OUT(concept)` channels (`!closed`, `!steppedThisTick`, `q > 0`,
+  with remaining per-tick finite bandwidth on revisits) in
+  condensation-DAG causal rank order via bandwidth-sliced `outChannelPulse` (instantaneous `PULSE` with
+  $B_{\text{eff}} = +\infty$, always closing `DEPLETED`) or `outChannelStream` (continuous streams and
+  finite-bandwidth carriers), applies remaining sub-interval decay (in `EXACT_SUBSTEP` mode), and
+  flushes coalesced continuous `OUT(NONE)` sinks via `outChannelStream` (`conceptId = none`).
+- **Stage 3 (Drain Close & Termination)**: Closes genuinely depleted boundary channels (`outChannelClose`
+  only for `OUT(concept)`, preserving continuous channels across $\Delta\tau = 0$); if no open
   channels, buffered measure, ready LIF nodes, or active decaying accumulators remain, flushes any
-  unreachable non-leaking dead-state accumulators to `OUT(NONE)` and transitions to `FINISHED`.
+  unreachable non-leaking dead-state
+  accumulators to `OUT(NONE)` and transitions to `FINISHED`.
 
 Every primitive and stage inductively preserves the complete unified `RunInv`: exact open-system
 ledger conservation against derived physical `held`, universal non-negativity (including
-`UnhandledNonneg`), `ClosedOutZeroQ`, and 1-based monotonic collision-free channel slot allocation
+`UnhandledNonneg`), `ClosedOutZeroQ`, and 1-based monotonic collision-free channel ID allocation
 (`ChannelIdInv`). -/
 def RunInv {nM nC nCV : Nat} {Locus : Type} (cg : CoreGraph nM nC nCV)
     (r : RunState nM nC nCV Locus) : Prop :=
