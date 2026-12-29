@@ -47,8 +47,12 @@ bool isBetterCandidate(const ApspCandidate& a, const ApspCandidate& b) {
 // Theorem 2 global no-arbitrage check via per-SCC exact CompileRat Bellman-Ford (zero tolerance):
 // Every directed cycle satisfies prod(rate / (1 - loss)) <= 1 iff there exist exact positive potentials
 // invVal(m) such that invVal(u) * (rate / (1 - loss)) <= invVal(v) for every directed edge (u -> v).
-bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
-                         AllocState a, CoreVec<CompileRat>& invVal) {
+bool validateNoArbitrage(uint32_t nM,
+                         const CoreVec<MeasureDef>& measures,
+                         const CoreVec<CompiledConvEdge>& edges,
+                         AllocState a,
+                         CoreVec<CompileRat>& invVal,
+                         OgmrValidationError* outErr) {
     invVal.clear();
     invVal.reserve(nM);
     for (uint32_t i = 0; i < nM; ++i) invVal.push_back(CompileRat::one(a));
@@ -68,6 +72,14 @@ bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
         CompileRat g = CompileRat::fromDouble(e.rate, a) / ret;
         if (!g.isFinitePos()) return false;
         if (e.u == e.v && CompileRat::cmpExact(g, kOne) > 0) {
+            if (outErr) {
+                OgmrValidationError err{};
+                err.code = OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE;
+                err.measureId = measures[e.u].id;
+                err.toMeasureId = measures[e.v].id;
+                err.value = g.toDoubleSaturated();
+                *outErr = err;
+            }
             return false;
         }
         gains.push_back(EdgeGain{e.u, e.v, std::move(g)});
@@ -125,13 +137,18 @@ bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
         CoreVec<CompileRat> pot{a};
         pot.reserve(k);
         for (uint32_t i = 0; i < k; ++i) pot.push_back(CompileRat::one(a));
+        CoreVec<int32_t> predNode(k, -1, a);
+        CoreVec<int32_t> predEdge(k, -1, a);
 
         for (uint32_t iter = 0; iter + 1u < k; ++iter) {
             bool updated = false;
-            for (const auto& eg : sccEdges) {
+            for (uint32_t ei = 0; ei < static_cast<uint32_t>(sccEdges.size()); ++ei) {
+                const auto& eg = sccEdges[ei];
                 CompileRat cand = pot[eg.u] * eg.gain;
                 if (CompileRat::cmpExact(cand, pot[eg.v]) > 0) {
                     pot[eg.v] = std::move(cand);
+                    predNode[eg.v] = static_cast<int32_t>(eg.u);
+                    predEdge[eg.v] = static_cast<int32_t>(ei);
                     updated = true;
                 }
             }
@@ -139,9 +156,45 @@ bool validateNoArbitrage(uint32_t nM, const CoreVec<CompiledConvEdge>& edges,
         }
 
         // Exact Bellman-Ford theorem: pass k strictly improves iff a directed cycle has product > 1.
-        for (const auto& eg : sccEdges) {
+        for (uint32_t ei = 0; ei < static_cast<uint32_t>(sccEdges.size()); ++ei) {
+            const auto& eg = sccEdges[ei];
             const CompileRat cand = pot[eg.u] * eg.gain;
             if (CompileRat::cmpExact(cand, pot[eg.v]) > 0) {
+                if (outErr) {
+                    predNode[eg.v] = static_cast<int32_t>(eg.u);
+                    predEdge[eg.v] = static_cast<int32_t>(ei);
+                    uint32_t cur = eg.v;
+                    bool walked = true;
+                    for (uint32_t step = 0; step < k; ++step) {
+                        if (predNode[cur] < 0) { walked = false; break; }
+                        cur = static_cast<uint32_t>(predNode[cur]);
+                    }
+                    CompileRat cycleGain = CompileRat::one(a);
+                    OgmrMeasureId mFrom = measures[sccVerts[eg.u]].id;
+                    OgmrMeasureId mTo   = measures[sccVerts[eg.v]].id;
+                    if (walked && predNode[cur] >= 0) {
+                        const uint32_t start = cur;
+                        mFrom = measures[sccVerts[static_cast<uint32_t>(predNode[start])]].id;
+                        mTo   = measures[sccVerts[start]].id;
+                        uint32_t v = start;
+                        for (uint32_t step = 0; step <= k; ++step) {
+                            const int32_t pe = predEdge[v];
+                            const int32_t pn = predNode[v];
+                            if (pe < 0 || pn < 0) break;
+                            cycleGain = cycleGain * sccEdges[static_cast<uint32_t>(pe)].gain;
+                            v = static_cast<uint32_t>(pn);
+                            if (v == start) break;
+                        }
+                    } else {
+                        cycleGain = cand / pot[eg.v];
+                    }
+                    OgmrValidationError err{};
+                    err.code = OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE;
+                    err.measureId = mFrom;
+                    err.toMeasureId = mTo;
+                    err.value = cycleGain.toDoubleSaturated();
+                    *outErr = err;
+                }
                 return false;
             }
         }
@@ -319,6 +372,7 @@ bool OgmrLexiconBuilderImpl::hasConceptName(std::string_view name) const noexcep
 }
 
 OgmrStatus OgmrLexiconBuilderImpl::importFrom(const OgmrLexiconImpl& src) {
+    lastError = OgmrValidationError{};
     if (src.context.get() != context.get()) {
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
@@ -374,6 +428,7 @@ OgmrStatus OgmrLexiconBuilderImpl::importFrom(const OgmrLexiconImpl& src) {
 }
 
 OgmrStatus OgmrLexiconBuilderImpl::addMeasure(std::string_view name, OgmrMeasureId& outId) {
+    lastError = OgmrValidationError{};
     if (name.empty()) {
         return OGMR_STATUS_INVALID_ARGUMENT;
     }
@@ -395,6 +450,7 @@ OgmrStatus OgmrLexiconBuilderImpl::addMeasure(std::string_view name, OgmrMeasure
 
 OgmrStatus OgmrLexiconBuilderImpl::addConversion(OgmrMeasureId fromId, OgmrMeasureId toId,
                                                  double rate, double loss) {
+    lastError = OgmrValidationError{};
     if (fromId == OGMR_MEASURE_ID_NONE || toId == OGMR_MEASURE_ID_NONE ||
         !isValidConvEdgeParams(rate, loss)) {
         return OGMR_STATUS_INVALID_ARGUMENT;
@@ -407,6 +463,7 @@ OgmrStatus OgmrLexiconBuilderImpl::addConversion(OgmrMeasureId fromId, OgmrMeasu
 }
 
 OgmrStatus OgmrLexiconBuilderImpl::addConcept(const OgmrConceptDesc& desc, OgmrConceptId& outId) {
+    lastError = OgmrValidationError{};
     std::string_view name;
     if (!resolveNonEmptyStringView(desc.name, name)) {
         return OGMR_STATUS_INVALID_ARGUMENT;
@@ -483,6 +540,7 @@ OgmrStatus OgmrLexiconBuilderImpl::addConcept(const OgmrConceptDesc& desc, OgmrC
 }
 
 OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexicon) const {
+    lastError = OgmrValidationError{};
     const auto ctxHold = context;
     const AllocState lexAlloc = alloc;
     IntrusivePtr<OgmrLexiconImpl> lex(lexAlloc.create<OgmrLexiconImpl>(lexAlloc, ctxHold));
@@ -497,6 +555,11 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
     for (const auto& c : lex->concepts) {
         for (OgmrMeasureId mid : c.allowedMeasures) {
             if (!lex->findMeasureIdx(mid)) {
+                OgmrValidationError err{};
+                err.code = OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE;
+                err.measureId = mid;
+                err.conceptId = c.id;
+                lastError = err;
                 return OGMR_STATUS_VALIDATION_FAILED;
             }
         }
@@ -518,14 +581,24 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
     for (const auto& re : lex->rawConversions) {
         auto uOpt = lex->findMeasureIdx(re.fromId);
         auto vOpt = lex->findMeasureIdx(re.toId);
-        if (!uOpt || !vOpt || !isValidConvEdgeParams(re.rate, re.loss)) {
+        if (!uOpt || !vOpt) {
+            OgmrValidationError err{};
+            err.code = OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE;
+            err.measureId = !uOpt ? re.fromId : re.toId;
+            err.toMeasureId = re.toId;
+            lastError = err;
+            return OGMR_STATUS_VALIDATION_FAILED;
+        }
+        if (!isValidConvEdgeParams(re.rate, re.loss)) {
             return OGMR_STATUS_VALIDATION_FAILED;
         }
         denseEdges.push_back(CompiledConvEdge{*uOpt, *vOpt, re.rate, re.loss});
     }
 
     lex->exactData = lexAlloc.create<LexiconExactData>(lexAlloc);
-    if (!validateNoArbitrage(nM, denseEdges, lexAlloc, lex->exactData->invVal)) {
+    OgmrValidationError arbErr{};
+    if (!validateNoArbitrage(nM, lex->measures, denseEdges, lexAlloc, lex->exactData->invVal, &arbErr)) {
+        lastError = arbErr;
         return OGMR_STATUS_VALIDATION_FAILED;
     }
 
@@ -630,6 +703,7 @@ OgmrStatus OgmrLexiconBuilderImpl::build(IntrusivePtr<OgmrLexiconImpl>& outLexic
         lex->conceptParamViews.push_back(std::move(pv));
     }
 
+    lastError = OgmrValidationError{};
     outLexicon = std::move(lex);
     return OGMR_STATUS_OK;
 }

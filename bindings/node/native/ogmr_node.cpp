@@ -66,6 +66,23 @@ const char* statusName(OgmrStatus st) noexcept {
     }
 }
 
+const char* validationErrorName(uint32_t code) noexcept {
+    switch (code) {
+        case 0u: return "NONE";
+        case 1u: return "ARBITRAGE_CYCLE";
+        case 2u: return "EMPTY_GRAPH";
+        case 3u: return "EXIT_WEIGHT_OVERFLOW";
+        case 4u: return "ZERO_LATENCY_CYCLE";
+        case 5u: return "UNREACHABLE_CONVERSION";
+        case 6u: return "UNALLOWED_MEASURE";
+        case 7u: return "UNRESOLVED_MEASURE";
+        case 8u: return "INVALID_PARAM_COUNT";
+        case 9u: return "INVALID_EXIT_KIND";
+        case OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT: return "UNRESOLVED_CONCEPT";
+        default: return "UNKNOWN";
+    }
+}
+
 napi_value makeUndefined(napi_env env) {
     napi_value v = nullptr;
     napi_get_undefined(env, &v);
@@ -79,7 +96,10 @@ napi_value makeNull(napi_env env) {
 }
 
 bool setProp(napi_env env, napi_value obj, const char* name, napi_value val) {
-    return val != nullptr && napi_set_named_property(env, obj, name, val) == napi_ok;
+    if (val == nullptr) return false;
+    napi_property_descriptor desc{
+        name, nullptr, nullptr, nullptr, nullptr, val, napi_default_jsproperty, nullptr};
+    return napi_define_properties(env, obj, 1u, &desc) == napi_ok;
 }
 
 napi_value createJsonErrorObject(napi_env env, const OgmrJsonError& err) {
@@ -102,9 +122,45 @@ napi_value createJsonErrorObject(napi_env env, const OgmrJsonError& err) {
     return obj;
 }
 
+napi_value createValidationErrorObject(napi_env env, const OgmrValidationError& err) {
+    napi_value obj = nullptr;
+    if (napi_create_object(env, &obj) != napi_ok) return nullptr;
+
+    napi_value vCode = nullptr, vInst = nullptr, vNode = nullptr, vExit = nullptr;
+    napi_value vMeasure = nullptr, vToMeasure = nullptr, vConcept = nullptr, vVal = nullptr;
+    if (napi_create_uint32(env, static_cast<uint32_t>(err.code), &vCode) != napi_ok ||
+        napi_create_uint32(env, err.instanceId, &vInst) != napi_ok ||
+        napi_create_uint32(env, err.nodeId, &vNode) != napi_ok ||
+        napi_create_uint32(env, static_cast<uint32_t>(err.exitKind), &vExit) != napi_ok ||
+        napi_create_uint32(env, err.measureId, &vMeasure) != napi_ok ||
+        napi_create_uint32(env, err.toMeasureId, &vToMeasure) != napi_ok ||
+        napi_create_uint32(env, err.conceptId, &vConcept) != napi_ok ||
+        napi_create_double(env, err.value, &vVal) != napi_ok) {
+        return nullptr;
+    }
+    if (!setProp(env, obj, "code", vCode) ||
+        !setProp(env, obj, "instanceId", vInst) ||
+        !setProp(env, obj, "nodeId", vNode) ||
+        !setProp(env, obj, "exitKind", vExit) ||
+        !setProp(env, obj, "measureId", vMeasure) ||
+        !setProp(env, obj, "toMeasureId", vToMeasure) ||
+        !setProp(env, obj, "conceptId", vConcept) ||
+        !setProp(env, obj, "value", vVal)) {
+        return nullptr;
+    }
+    return obj;
+}
+
 napi_value throwOgmrError(napi_env env, OgmrStatus status, const char* op,
-                          const OgmrJsonError* jsonErr = nullptr) {
+                          const OgmrJsonError* jsonErr = nullptr,
+                          const OgmrValidationError* valErr = nullptr) {
     std::string msg = std::string(op) + " failed (" + statusName(status) + ")";
+    const uint32_t valCode = valErr ? static_cast<uint32_t>(valErr->code) : 0u;
+    const bool hasValErr = valCode != 0u;
+    if (hasValErr) {
+        msg += ": ";
+        msg += validationErrorName(valCode);
+    }
 
     void* rawInst = nullptr;
     if (napi_get_instance_data(env, &rawInst) == napi_ok && rawInst != nullptr) {
@@ -113,7 +169,7 @@ napi_value throwOgmrError(napi_env env, OgmrStatus status, const char* op,
             napi_value factoryFn = nullptr;
             if (napi_get_reference_value(env, inst->errorFactory, &factoryFn) == napi_ok &&
                 factoryFn != nullptr) {
-                napi_value argv[3]{};
+                napi_value argv[4]{};
                 napi_value undef = makeUndefined(env);
                 if (napi_create_uint32(env, static_cast<uint32_t>(status), &argv[0]) == napi_ok &&
                     napi_create_string_utf8(env, msg.data(), msg.size(), &argv[1]) == napi_ok) {
@@ -122,9 +178,14 @@ napi_value throwOgmrError(napi_env env, OgmrStatus status, const char* op,
                     } else {
                         argv[2] = undef;
                     }
-                    if (argv[2] != nullptr) {
+                    if (hasValErr) {
+                        argv[3] = createValidationErrorObject(env, *valErr);
+                    } else {
+                        argv[3] = undef;
+                    }
+                    if (argv[2] != nullptr && argv[3] != nullptr) {
                         napi_value errObj = nullptr;
-                        if (napi_call_function(env, undef, factoryFn, 3, argv, &errObj) == napi_ok &&
+                        if (napi_call_function(env, undef, factoryFn, 4, argv, &errObj) == napi_ok &&
                             errObj != nullptr) {
                             napi_throw(env, errObj);
                             return nullptr;
@@ -149,12 +210,44 @@ napi_value throwOgmrError(napi_env env, OgmrStatus status, const char* op,
                 setProp(env, errObj, "jsonError", je);
             }
         }
+        if (hasValErr) {
+            if (napi_value ve = createValidationErrorObject(env, *valErr)) {
+                setProp(env, errObj, "validationError", ve);
+            }
+        }
         napi_throw(env, errObj);
         return nullptr;
     }
 
     napi_throw_error(env, statusName(status), msg.c_str());
     return nullptr;
+}
+
+template <typename Handle, OgmrStatus (OGMR_CALL* GetLastErrFn)(Handle, OgmrValidationError*)>
+napi_value throwBuilderError(napi_env env, Handle builder, OgmrStatus status, const char* op,
+                             const OgmrJsonError* jsonErr = nullptr,
+                             bool queryOnInvalidArg = false) {
+    bool shouldQueryValidationError = false;
+    if (jsonErr != nullptr) {
+        shouldQueryValidationError =
+            status == OGMR_STATUS_NOT_FOUND ||
+            jsonErr->code == OGMR_JSON_ERROR_VALIDATION_FAILED ||
+            jsonErr->code == OGMR_JSON_ERROR_MISSING_FIELD ||
+            jsonErr->code == OGMR_JSON_ERROR_UNRESOLVED_REF;
+    } else {
+        shouldQueryValidationError =
+            status == OGMR_STATUS_VALIDATION_FAILED ||
+            status == OGMR_STATUS_NOT_FOUND ||
+            (queryOnInvalidArg && status == OGMR_STATUS_INVALID_ARGUMENT);
+    }
+    if (shouldQueryValidationError && builder != nullptr) {
+        OgmrValidationError valErr{};
+        if (GetLastErrFn(builder, &valErr) == OGMR_STATUS_OK &&
+            valErr.code != OGMR_VALIDATION_ERROR_NONE) {
+            return throwOgmrError(env, status, op, jsonErr, &valErr);
+        }
+    }
+    return throwOgmrError(env, status, op, jsonErr, nullptr);
 }
 
 template <typename Fn>
@@ -181,8 +274,6 @@ enum class BoxKind : uint32_t {
     Context = 1,
     LexiconBuilder,
     Lexicon,
-    PatternBuilder,
-    Pattern,
     GraphBuilder,
     Graph,
     AdapterBuilder,
@@ -251,10 +342,8 @@ struct OwnedHandleBox {
 
 using ContextBox        = SharedHandleBox<BoxKind::Context, OgmrContext, ogmrContextAddRef, ogmrContextRelease>;
 using LexiconBox        = SharedHandleBox<BoxKind::Lexicon, OgmrLexicon, ogmrLexiconAddRef, ogmrLexiconRelease>;
-using PatternBox        = SharedHandleBox<BoxKind::Pattern, OgmrPattern, ogmrPatternAddRef, ogmrPatternRelease>;
 using GraphBox          = SharedHandleBox<BoxKind::Graph, OgmrGraph, ogmrGraphAddRef, ogmrGraphRelease>;
 using LexiconBuilderBox = OwnedHandleBox<BoxKind::LexiconBuilder, OgmrLexiconBuilder, ogmrLexiconBuilderRelease>;
-using PatternBuilderBox = OwnedHandleBox<BoxKind::PatternBuilder, OgmrPatternBuilder, ogmrPatternBuilderRelease>;
 using GraphBuilderBox   = OwnedHandleBox<BoxKind::GraphBuilder, OgmrGraphBuilder, ogmrGraphBuilderRelease>;
 
 template <typename Handle, void (OGMR_CALL* ReleaseFn)(Handle)>
@@ -337,6 +426,7 @@ struct JsAdapterCallbacks {
     napi_ref outChannelCloseRef = nullptr;
     napi_ref mergeRef = nullptr;
     napi_ref diagRef = nullptr;
+    napi_ref cancelResidualRef = nullptr;
 
     void addRef() noexcept { ++refCount; }
 
@@ -359,6 +449,7 @@ struct JsAdapterCallbacks {
             delRef(outChannelCloseRef);
             delRef(mergeRef);
             delRef(diagRef);
+            delRef(cancelResidualRef);
             delete this;
         }
     }
@@ -403,6 +494,7 @@ struct AdapterBuilderBox {
     napi_ref outChannelCloseRef = nullptr;
     napi_ref mergeRef = nullptr;
     napi_ref diagRef = nullptr;
+    napi_ref cancelResidualRef = nullptr;
 
     explicit AdapterBuilderBox(OgmrAdapterBuilder h) noexcept : ptr(h) {}
 
@@ -422,6 +514,7 @@ struct AdapterBuilderBox {
         delRef(outChannelCloseRef);
         delRef(mergeRef);
         delRef(diagRef);
+        delRef(cancelResidualRef);
     }
 
     void release(napi_env env) noexcept {
@@ -928,39 +1021,86 @@ napi_value createConversionRouteObject(napi_env env, const OgmrConversionRoute& 
 }
 
 napi_value createNodeInfoObject(napi_env env, const OgmrNodeInfo& info) {
-    napi_value obj = nullptr, vId = nullptr, vM = nullptr, vC = nullptr;
-    napi_value vTh = nullptr, vLeak = nullptr, vParams = nullptr;
+    napi_value obj = nullptr, vId = nullptr, vInst = nullptr, vSrcNode = nullptr;
+    napi_value vM = nullptr, vC = nullptr, vTh = nullptr, vLeak = nullptr, vParams = nullptr;
     if (napi_create_object(env, &obj) != napi_ok ||
         napi_create_uint32(env, info.id, &vId) != napi_ok ||
+        napi_create_uint32(env, info.instanceId, &vInst) != napi_ok ||
+        napi_create_uint32(env, info.sourceNodeId, &vSrcNode) != napi_ok ||
         napi_create_uint32(env, info.measureId, &vM) != napi_ok ||
         napi_create_uint32(env, info.conceptId, &vC) != napi_ok ||
         napi_create_double(env, info.threshold, &vTh) != napi_ok ||
         napi_create_double(env, info.leak, &vLeak) != napi_ok ||
-        (vParams = createDoubleArray(env, info.paramCount, info.params)) == nullptr ||
-        !setProp(env, obj, "id", vId) ||
-        !setProp(env, obj, "measureId", vM) ||
-        !setProp(env, obj, "conceptId", vC) ||
-        !setProp(env, obj, "threshold", vTh) ||
-        !setProp(env, obj, "leak", vLeak) ||
-        !setProp(env, obj, "params", vParams)) {
+        (vParams = createDoubleArray(env, info.paramCount, info.params)) == nullptr) {
+        return nullptr;
+    }
+    const napi_property_descriptor props[8]{
+        {"id", nullptr, nullptr, nullptr, nullptr, vId, napi_default_jsproperty, nullptr},
+        {"instanceId", nullptr, nullptr, nullptr, nullptr, vInst, napi_default_jsproperty, nullptr},
+        {"sourceNodeId", nullptr, nullptr, nullptr, nullptr, vSrcNode, napi_default_jsproperty, nullptr},
+        {"measureId", nullptr, nullptr, nullptr, nullptr, vM, napi_default_jsproperty, nullptr},
+        {"conceptId", nullptr, nullptr, nullptr, nullptr, vC, napi_default_jsproperty, nullptr},
+        {"threshold", nullptr, nullptr, nullptr, nullptr, vTh, napi_default_jsproperty, nullptr},
+        {"leak", nullptr, nullptr, nullptr, nullptr, vLeak, napi_default_jsproperty, nullptr},
+        {"params", nullptr, nullptr, nullptr, nullptr, vParams, napi_default_jsproperty, nullptr},
+    };
+    if (napi_define_properties(env, obj, 8u, props) != napi_ok) {
         return nullptr;
     }
     return obj;
 }
 
 napi_value createChannelInfoObject(napi_env env, const OgmrChannelInfo& info) {
-    napi_value obj = nullptr, vFrom = nullptr, vTo = nullptr, vExit = nullptr, vW = nullptr, vB = nullptr;
+    napi_value obj = nullptr, vFrom = nullptr, vTo = nullptr, vExit = nullptr;
+    napi_value vInst = nullptr, vW = nullptr, vB = nullptr;
     if (napi_create_object(env, &obj) != napi_ok ||
         napi_create_uint32(env, info.fromNodeId, &vFrom) != napi_ok ||
         napi_create_uint32(env, info.toNodeId, &vTo) != napi_ok ||
         napi_create_uint32(env, static_cast<uint32_t>(info.exitKind), &vExit) != napi_ok ||
+        napi_create_uint32(env, info.instanceId, &vInst) != napi_ok ||
         napi_create_double(env, info.weight, &vW) != napi_ok ||
-        napi_create_double(env, info.bandwidth, &vB) != napi_ok ||
-        !setProp(env, obj, "fromNodeId", vFrom) ||
-        !setProp(env, obj, "toNodeId", vTo) ||
-        !setProp(env, obj, "exitKind", vExit) ||
-        !setProp(env, obj, "weight", vW) ||
-        !setProp(env, obj, "bandwidth", vB)) {
+        napi_create_double(env, info.bandwidth, &vB) != napi_ok) {
+        return nullptr;
+    }
+    const napi_property_descriptor props[6]{
+        {"fromNodeId", nullptr, nullptr, nullptr, nullptr, vFrom, napi_default_jsproperty, nullptr},
+        {"toNodeId", nullptr, nullptr, nullptr, nullptr, vTo, napi_default_jsproperty, nullptr},
+        {"exitKind", nullptr, nullptr, nullptr, nullptr, vExit, napi_default_jsproperty, nullptr},
+        {"instanceId", nullptr, nullptr, nullptr, nullptr, vInst, napi_default_jsproperty, nullptr},
+        {"weight", nullptr, nullptr, nullptr, nullptr, vW, napi_default_jsproperty, nullptr},
+        {"bandwidth", nullptr, nullptr, nullptr, nullptr, vB, napi_default_jsproperty, nullptr},
+    };
+    if (napi_define_properties(env, obj, 6u, props) != napi_ok) {
+        return nullptr;
+    }
+    return obj;
+}
+
+napi_value createInstanceInfoObject(napi_env env, const OgmrInstanceInfo& info) {
+    if (!info.graph) {
+        return throwOgmrError(env, OGMR_STATUS_INVALID_STATE, "OgmrInstanceInfo.graph is NULL");
+    }
+    ogmrGraphAddRef(info.graph);
+    ScopedOgmrHandle<OgmrGraph, ogmrGraphRelease> childGraph(info.graph);
+
+    napi_value obj = nullptr, vId = nullptr, vFirst = nullptr, vCount = nullptr;
+    if (napi_create_object(env, &obj) != napi_ok ||
+        napi_create_uint32(env, info.id, &vId) != napi_ok ||
+        napi_create_uint32(env, info.firstNodeId, &vFirst) != napi_ok ||
+        napi_create_uint32(env, info.nodeCount, &vCount) != napi_ok) {
+        return nullptr;
+    }
+    napi_value vGraph = wrapSharedBox<GraphBox>(env, childGraph);
+    if (!vGraph) {
+        return nullptr;
+    }
+    const napi_property_descriptor props[4]{
+        {"id", nullptr, nullptr, nullptr, nullptr, vId, napi_default_jsproperty, nullptr},
+        {"firstNodeId", nullptr, nullptr, nullptr, nullptr, vFirst, napi_default_jsproperty, nullptr},
+        {"nodeCount", nullptr, nullptr, nullptr, nullptr, vCount, napi_default_jsproperty, nullptr},
+        {"graph", nullptr, nullptr, nullptr, nullptr, vGraph, napi_default_jsproperty, nullptr},
+    };
+    if (napi_define_properties(env, obj, 4u, props) != napi_ok) {
         return nullptr;
     }
     return obj;
@@ -1451,14 +1591,19 @@ void OGMR_CALL trampolineInChannelOpen(void* userdata, const OgmrInChannelOpenIn
             return;
         }
 
-        napi_value infoObj = nullptr, vId = nullptr, vM = nullptr, vBw = nullptr, vIn = nullptr, vTag = nullptr;
+        napi_value infoObj = nullptr, vId = nullptr, vEntryIdx = nullptr, vEntryCnt = nullptr;
+        napi_value vM = nullptr, vBw = nullptr, vIn = nullptr, vTag = nullptr;
         if (napi_create_object(env, &infoObj) != napi_ok ||
             napi_create_bigint_uint64(env, info->channelId, &vId) != napi_ok ||
+            napi_create_uint32(env, info->entryIndex, &vEntryIdx) != napi_ok ||
+            napi_create_uint32(env, info->entryCount, &vEntryCnt) != napi_ok ||
             napi_create_uint32(env, info->measureId, &vM) != napi_ok ||
             napi_create_double(env, info->topologyBandwidth, &vBw) != napi_ok ||
             (vIn = createUint8ArrayCopy(env, info->inLocus)) == nullptr ||
             napi_create_bigint_uint64(env, info->sourceTag, &vTag) != napi_ok ||
             !setProp(env, infoObj, "channelId", vId) ||
+            !setProp(env, infoObj, "entryIndex", vEntryIdx) ||
+            !setProp(env, infoObj, "entryCount", vEntryCnt) ||
             !setProp(env, infoObj, "measureId", vM) ||
             !setProp(env, infoObj, "topologyBandwidth", vBw) ||
             !setProp(env, infoObj, "inLocus", vIn) ||
@@ -1713,7 +1858,7 @@ void OGMR_CALL trampolineOutChannelPulse(void* userdata, const OgmrOutChannelPul
         }
 
         napi_value infoObj = nullptr, vId = nullptr, vM = nullptr, vC = nullptr;
-        napi_value vParams = nullptr, vBudget = nullptr, vFlowW = nullptr;
+        napi_value vParams = nullptr, vBudget = nullptr;
         napi_value vIn = nullptr, vOut = nullptr, vTag = nullptr;
         if (napi_create_object(env, &infoObj) != napi_ok ||
             napi_create_bigint_uint64(env, info->channelId, &vId) != napi_ok ||
@@ -1721,7 +1866,6 @@ void OGMR_CALL trampolineOutChannelPulse(void* userdata, const OgmrOutChannelPul
             napi_create_uint32(env, info->conceptId, &vC) != napi_ok ||
             (vParams = createDoubleArray(env, info->paramCount, info->params)) == nullptr ||
             napi_create_double(env, info->budget, &vBudget) != napi_ok ||
-            napi_create_double(env, info->flowWeight, &vFlowW) != napi_ok ||
             (vIn = createUint8ArrayCopy(env, info->inLocus)) == nullptr ||
             (vOut = createUint8ArrayCopy(env, info->outLocus)) == nullptr ||
             napi_create_bigint_uint64(env, info->sourceTag, &vTag) != napi_ok ||
@@ -1730,7 +1874,6 @@ void OGMR_CALL trampolineOutChannelPulse(void* userdata, const OgmrOutChannelPul
             !setProp(env, infoObj, "conceptId", vC) ||
             !setProp(env, infoObj, "params", vParams) ||
             !setProp(env, infoObj, "budget", vBudget) ||
-            !setProp(env, infoObj, "flowWeight", vFlowW) ||
             !setProp(env, infoObj, "inLocus", vIn) ||
             !setProp(env, infoObj, "outLocus", vOut) ||
             !setProp(env, infoObj, "sourceTag", vTag)) {
@@ -1781,7 +1924,7 @@ void OGMR_CALL trampolineOutChannelStream(void* userdata, const OgmrOutChannelSt
         }
 
         napi_value infoObj = nullptr, vId = nullptr, vM = nullptr, vC = nullptr;
-        napi_value vParams = nullptr, vDt = nullptr, vBudget = nullptr, vFlowW = nullptr;
+        napi_value vParams = nullptr, vDt = nullptr, vBudget = nullptr;
         napi_value vIn = nullptr, vOut = nullptr, vTag = nullptr;
         if (napi_create_object(env, &infoObj) != napi_ok ||
             napi_create_bigint_uint64(env, info->channelId, &vId) != napi_ok ||
@@ -1790,7 +1933,6 @@ void OGMR_CALL trampolineOutChannelStream(void* userdata, const OgmrOutChannelSt
             (vParams = createDoubleArray(env, info->paramCount, info->params)) == nullptr ||
             napi_create_double(env, info->dTau, &vDt) != napi_ok ||
             napi_create_double(env, info->budget, &vBudget) != napi_ok ||
-            napi_create_double(env, info->flowWeight, &vFlowW) != napi_ok ||
             (vIn = createUint8ArrayCopy(env, info->inLocus)) == nullptr ||
             (vOut = createUint8ArrayCopy(env, info->outLocus)) == nullptr ||
             napi_create_bigint_uint64(env, info->sourceTag, &vTag) != napi_ok ||
@@ -1800,7 +1942,6 @@ void OGMR_CALL trampolineOutChannelStream(void* userdata, const OgmrOutChannelSt
             !setProp(env, infoObj, "params", vParams) ||
             !setProp(env, infoObj, "dTau", vDt) ||
             !setProp(env, infoObj, "budget", vBudget) ||
-            !setProp(env, infoObj, "flowWeight", vFlowW) ||
             !setProp(env, infoObj, "inLocus", vIn) ||
             !setProp(env, infoObj, "outLocus", vOut) ||
             !setProp(env, infoObj, "sourceTag", vTag)) {
@@ -1968,21 +2109,69 @@ void OGMR_CALL trampolineDiagnostic(void* userdata, const OgmrDiagnostic* diagno
             return;
         }
 
-        napi_value diagObj = nullptr, vCode = nullptr, vCh = nullptr, vRep = nullptr, vClamp = nullptr;
+        napi_value diagObj = nullptr, vCode = nullptr, vCh = nullptr, vRep = nullptr, vClamp = nullptr, vTag = nullptr;
         if (napi_create_object(env, &diagObj) != napi_ok ||
             napi_create_uint32(env, static_cast<uint32_t>(diagnostic->code), &vCode) != napi_ok ||
             napi_create_bigint_uint64(env, diagnostic->channelId, &vCh) != napi_ok ||
             napi_create_double(env, diagnostic->reported, &vRep) != napi_ok ||
             napi_create_double(env, diagnostic->clamped, &vClamp) != napi_ok ||
+            napi_create_bigint_uint64(env, diagnostic->sourceTag, &vTag) != napi_ok ||
             !setProp(env, diagObj, "code", vCode) ||
             !setProp(env, diagObj, "channelId", vCh) ||
             !setProp(env, diagObj, "reported", vRep) ||
-            !setProp(env, diagObj, "clamped", vClamp)) {
+            !setProp(env, diagObj, "clamped", vClamp) ||
+            !setProp(env, diagObj, "sourceTag", vTag)) {
             ctx->captureException();
             return;
         }
 
         napi_value argv[2]{ctx->world, diagObj};
+        napi_value result = nullptr;
+        if (napi_call_function(env, makeUndefined(env), fn, 2u, argv, &result) != napi_ok) {
+            ctx->captureException();
+        }
+    } catch (const std::bad_alloc&) {
+        ctx->recordOom();
+    } catch (...) {
+        ctx->captureException();
+    }
+}
+
+void OGMR_CALL trampolineCancelResidual(void* userdata, const OgmrCancelResidualInfo* info) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || ctx->hasException || !ctx->cbs || !ctx->cbs->cancelResidualRef || !info) return;
+
+    try {
+        HandleScopeGuard scope(ctx->env);
+        napi_env env = ctx->env;
+
+        napi_value fn = nullptr;
+        if (napi_get_reference_value(env, ctx->cbs->cancelResidualRef, &fn) != napi_ok || !fn) {
+            ctx->captureException();
+            return;
+        }
+
+        napi_value infoObj = nullptr, vM = nullptr, vAmt = nullptr, vLocus = nullptr, vTag = nullptr;
+        if (napi_create_object(env, &infoObj) != napi_ok ||
+            napi_create_uint32(env, info->measureId, &vM) != napi_ok ||
+            napi_create_double(env, info->amount, &vAmt) != napi_ok ||
+            (vLocus = createUint8ArrayCopy(env, info->locus)) == nullptr ||
+            napi_create_bigint_uint64(env, info->sourceTag, &vTag) != napi_ok) {
+            ctx->captureException();
+            return;
+        }
+        const napi_property_descriptor props[4]{
+            {"measureId", nullptr, nullptr, nullptr, nullptr, vM, napi_default_jsproperty, nullptr},
+            {"amount", nullptr, nullptr, nullptr, nullptr, vAmt, napi_default_jsproperty, nullptr},
+            {"locus", nullptr, nullptr, nullptr, nullptr, vLocus, napi_default_jsproperty, nullptr},
+            {"sourceTag", nullptr, nullptr, nullptr, nullptr, vTag, napi_default_jsproperty, nullptr},
+        };
+        if (napi_define_properties(env, infoObj, 4u, props) != napi_ok) {
+            ctx->captureException();
+            return;
+        }
+
+        napi_value argv[2]{ctx->world, infoObj};
         napi_value result = nullptr;
         if (napi_call_function(env, makeUndefined(env), fn, 2u, argv, &result) != napi_ok) {
             ctx->captureException();
@@ -2012,7 +2201,7 @@ void OGMR_CALL dumpJsonSink(void* userdata, OgmrStringView text) {
 }
 
 /* ========================================================================= */
-/* 5. N-API Entrypoints Covering All 84 C11 Exports                          */
+/* 5. N-API Entrypoints Covering All 82 C11 Exports                          */
 /* ========================================================================= */
 
 napi_value jsSetErrorFactory(napi_env env, napi_callback_info info) {
@@ -2101,7 +2290,7 @@ napi_value jsContextRelease(napi_env env, napi_callback_info info) {
     });
 }
 
-/* --- LexiconBuilder (9) --- */
+/* --- LexiconBuilder (10) --- */
 
 napi_value jsLexiconBuilderCreate(napi_env env, napi_callback_info info) {
     return runNapi(env, [&]() -> napi_value {
@@ -2130,7 +2319,10 @@ napi_value jsLexiconBuilderImport(napi_env env, napi_callback_info info) {
             return nullptr;
         }
         const OgmrStatus st = ogmrLexiconBuilderImport(b->ptr, src->ptr);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrLexiconBuilderImport");
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrLexiconBuilder, ogmrLexiconBuilderGetLastError>(
+                env, b->ptr, st, "ogmrLexiconBuilderImport");
+        }
         return makeUndefined(env);
     });
 }
@@ -2149,7 +2341,10 @@ napi_value jsLexiconBuilderAddMeasure(napi_env env, napi_callback_info info) {
         }
         OgmrMeasureId id = OGMR_MEASURE_ID_NONE;
         const OgmrStatus st = ogmrLexiconBuilderAddMeasure(b->ptr, toStringView(name), &id);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrLexiconBuilderAddMeasure");
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrLexiconBuilder, ogmrLexiconBuilderGetLastError>(
+                env, b->ptr, st, "ogmrLexiconBuilderAddMeasure");
+        }
         napi_value res = nullptr;
         napi_create_uint32(env, id, &res);
         return res;
@@ -2175,7 +2370,10 @@ napi_value jsLexiconBuilderAddConversion(napi_env env, napi_callback_info info) 
             if (!getDouble(env, argv[4], loss, "loss")) return nullptr;
         }
         const OgmrStatus st = ogmrLexiconBuilderAddConversion(b->ptr, fromId, toId, rate, loss);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrLexiconBuilderAddConversion");
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrLexiconBuilder, ogmrLexiconBuilderGetLastError>(
+                env, b->ptr, st, "ogmrLexiconBuilderAddConversion");
+        }
         return makeUndefined(env);
     });
 }
@@ -2281,7 +2479,10 @@ napi_value jsLexiconBuilderAddConcept(napi_env env, napi_callback_info info) {
 
         OgmrConceptId id = OGMR_CONCEPT_ID_NONE;
         const OgmrStatus st = ogmrLexiconBuilderAddConcept(b->ptr, &desc, &id);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrLexiconBuilderAddConcept");
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrLexiconBuilder, ogmrLexiconBuilderGetLastError>(
+                env, b->ptr, st, "ogmrLexiconBuilderAddConcept");
+        }
         napi_value res = nullptr;
         napi_create_uint32(env, id, &res);
         return res;
@@ -2330,7 +2531,10 @@ napi_value jsLexiconBuilderLoadJson(napi_env env, napi_callback_info info) {
             b->ptr, static_cast<uint32_t>(retainedImports.handles.size()),
             retainedImports.handles.empty() ? nullptr : retainedImports.handles.data(),
             toStringView(json), &err);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrLexiconBuilderLoadJson", &err);
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrLexiconBuilder, ogmrLexiconBuilderGetLastError>(
+                env, b->ptr, st, "ogmrLexiconBuilderLoadJson", &err);
+        }
         return makeUndefined(env);
     });
 }
@@ -2363,8 +2567,28 @@ napi_value jsLexiconBuilderBuild(napi_env env, napi_callback_info info) {
         }
         ScopedOgmrHandle<OgmrLexicon, ogmrLexiconRelease> lex;
         const OgmrStatus st = ogmrLexiconBuilderBuild(b->ptr, lex.put());
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrLexiconBuilderBuild");
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrLexiconBuilder, ogmrLexiconBuilderGetLastError>(
+                env, b->ptr, st, "ogmrLexiconBuilderBuild");
+        }
         return wrapSharedBox<LexiconBox>(env, lex);
+    });
+}
+
+napi_value jsLexiconBuilderGetLastError(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 1u;
+        napi_value argv[1]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        LexiconBuilderBox* b = nullptr;
+        if (argc < 1u ||
+            !unwrapBox<LexiconBuilderBox, BoxKind::LexiconBuilder>(env, argv[0], b, "LexiconBuilder")) {
+            return nullptr;
+        }
+        OgmrValidationError err{};
+        const OgmrStatus st = ogmrLexiconBuilderGetLastError(b->ptr, &err);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrLexiconBuilderGetLastError");
+        return createValidationErrorObject(env, err);
     });
 }
 
@@ -2626,30 +2850,30 @@ napi_value jsLexiconDumpJson(napi_env env, napi_callback_info info) {
     });
 }
 
-/* --- PatternBuilder (8) --- */
+/* --- GraphBuilder (10) --- */
 
-napi_value jsPatternBuilderCreate(napi_env env, napi_callback_info info) {
+napi_value jsGraphBuilderCreate(napi_env env, napi_callback_info info) {
     return runNapi(env, [&]() -> napi_value {
         size_t argc = 1u;
         napi_value argv[1]{};
         if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
         LexiconBox* lb = nullptr;
         if (argc < 1u || !unwrapBox<LexiconBox, BoxKind::Lexicon>(env, argv[0], lb, "Lexicon")) return nullptr;
-        ScopedOgmrHandle<OgmrPatternBuilder, ogmrPatternBuilderRelease> pb;
-        const OgmrStatus st = ogmrPatternBuilderCreate(lb->ptr, pb.put());
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternBuilderCreate");
-        return wrapOwnedBox<PatternBuilderBox>(env, pb);
+        ScopedOgmrHandle<OgmrGraphBuilder, ogmrGraphBuilderRelease> gb;
+        const OgmrStatus st = ogmrGraphBuilderCreate(lb->ptr, gb.put());
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphBuilderCreate");
+        return wrapOwnedBox<GraphBuilderBox>(env, gb);
     });
 }
 
-napi_value jsPatternBuilderAddNode(napi_env env, napi_callback_info info) {
+napi_value jsGraphBuilderAddNode(napi_env env, napi_callback_info info) {
     return runNapi(env, [&]() -> napi_value {
         size_t argc = 2u;
         napi_value argv[2]{};
         if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBuilderBox* pb = nullptr;
+        GraphBuilderBox* gb = nullptr;
         if (argc < 2u ||
-            !unwrapBox<PatternBuilderBox, BoxKind::PatternBuilder>(env, argv[0], pb, "PatternBuilder")) {
+            !unwrapBox<GraphBuilderBox, BoxKind::GraphBuilder>(env, argv[0], gb, "GraphBuilder")) {
             return nullptr;
         }
         napi_valuetype vt = napi_undefined;
@@ -2687,22 +2911,71 @@ napi_value jsPatternBuilderAddNode(napi_env env, napi_callback_info info) {
         desc.params = params.empty() ? nullptr : params.data();
 
         OgmrNodeId nodeId = OGMR_NODE_ID_NONE;
-        const OgmrStatus st = ogmrPatternBuilderAddNode(pb->ptr, &desc, &nodeId);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternBuilderAddNode");
+        const OgmrStatus st = ogmrGraphBuilderAddNode(gb->ptr, &desc, &nodeId);
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrGraphBuilder, ogmrGraphBuilderGetLastError>(
+                env, gb->ptr, st, "ogmrGraphBuilderAddNode", nullptr, true);
+        }
         napi_value res = nullptr;
         napi_create_uint32(env, nodeId, &res);
         return res;
     });
 }
 
-napi_value jsPatternBuilderAddChannel(napi_env env, napi_callback_info info) {
+napi_value jsGraphBuilderAddInstance(napi_env env, napi_callback_info info) {
     return runNapi(env, [&]() -> napi_value {
         size_t argc = 2u;
         napi_value argv[2]{};
         if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBuilderBox* pb = nullptr;
+        GraphBuilderBox* gb = nullptr;
+        GraphBox* child = nullptr;
         if (argc < 2u ||
-            !unwrapBox<PatternBuilderBox, BoxKind::PatternBuilder>(env, argv[0], pb, "PatternBuilder")) {
+            !unwrapBox<GraphBuilderBox, BoxKind::GraphBuilder>(env, argv[0], gb, "GraphBuilder") ||
+            !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[1], child, "Graph")) {
+            return nullptr;
+        }
+        OgmrInstanceId instId = OGMR_INSTANCE_ID_NONE;
+        const OgmrStatus st = ogmrGraphBuilderAddInstance(gb->ptr, child->ptr, &instId);
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrGraphBuilder, ogmrGraphBuilderGetLastError>(
+                env, gb->ptr, st, "ogmrGraphBuilderAddInstance", nullptr, true);
+        }
+        napi_value res = nullptr;
+        napi_create_uint32(env, instId, &res);
+        return res;
+    });
+}
+
+napi_value jsGraphBuilderGetInstanceNode(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 3u;
+        napi_value argv[3]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBuilderBox* gb = nullptr;
+        uint32_t instanceId = 0u, graphNodeId = 0u;
+        if (argc < 3u ||
+            !unwrapBox<GraphBuilderBox, BoxKind::GraphBuilder>(env, argv[0], gb, "GraphBuilder") ||
+            !getU32(env, argv[1], instanceId, "instanceId") ||
+            !getU32(env, argv[2], graphNodeId, "graphNodeId")) {
+            return nullptr;
+        }
+        OgmrNodeId nodeId = OGMR_NODE_ID_NONE;
+        const OgmrStatus st = ogmrGraphBuilderGetInstanceNode(gb->ptr, instanceId, graphNodeId, &nodeId);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphBuilderGetInstanceNode");
+        napi_value res = nullptr;
+        napi_create_uint32(env, nodeId, &res);
+        return res;
+    });
+}
+
+napi_value jsGraphBuilderAddChannel(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBuilderBox* gb = nullptr;
+        if (argc < 2u ||
+            !unwrapBox<GraphBuilderBox, BoxKind::GraphBuilder>(env, argv[0], gb, "GraphBuilder")) {
             return nullptr;
         }
         napi_valuetype vt = napi_undefined;
@@ -2748,329 +3021,11 @@ napi_value jsPatternBuilderAddChannel(napi_env env, napi_callback_info info) {
             if (!getDouble(env, v, desc.bandwidth, "bandwidth")) return nullptr;
         }
 
-        const OgmrStatus st = ogmrPatternBuilderAddChannel(pb->ptr, &desc);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternBuilderAddChannel");
-        return makeUndefined(env);
-    });
-}
-
-napi_value jsPatternBuilderLoadJson(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 2u;
-        napi_value argv[2]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBuilderBox* pb = nullptr;
-        std::string json;
-        if (argc < 2u ||
-            !unwrapBox<PatternBuilderBox, BoxKind::PatternBuilder>(env, argv[0], pb, "PatternBuilder") ||
-            !getUtf8(env, argv[1], json, "json")) {
-            return nullptr;
-        }
-        OgmrJsonError err{};
-        const OgmrStatus st = ogmrPatternBuilderLoadJson(pb->ptr, toStringView(json), &err);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternBuilderLoadJson", &err);
-        return makeUndefined(env);
-    });
-}
-
-napi_value jsPatternBuilderClear(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBuilderBox* pb = nullptr;
-        if (argc < 1u ||
-            !unwrapBox<PatternBuilderBox, BoxKind::PatternBuilder>(env, argv[0], pb, "PatternBuilder")) {
-            return nullptr;
-        }
-        const OgmrStatus st = ogmrPatternBuilderClear(pb->ptr);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternBuilderClear");
-        return makeUndefined(env);
-    });
-}
-
-napi_value jsPatternBuilderBuild(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBuilderBox* pb = nullptr;
-        if (argc < 1u ||
-            !unwrapBox<PatternBuilderBox, BoxKind::PatternBuilder>(env, argv[0], pb, "PatternBuilder")) {
-            return nullptr;
-        }
-        ScopedOgmrHandle<OgmrPattern, ogmrPatternRelease> pat;
-        const OgmrStatus st = ogmrPatternBuilderBuild(pb->ptr, pat.put());
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternBuilderBuild");
-        return wrapSharedBox<PatternBox>(env, pat);
-    });
-}
-
-napi_value jsPatternBuilderBuildGraph(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBuilderBox* pb = nullptr;
-        if (argc < 1u ||
-            !unwrapBox<PatternBuilderBox, BoxKind::PatternBuilder>(env, argv[0], pb, "PatternBuilder")) {
-            return nullptr;
-        }
-        ScopedOgmrHandle<OgmrGraph, ogmrGraphRelease> graph;
-        const OgmrStatus st = ogmrPatternBuilderBuildGraph(pb->ptr, graph.put());
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternBuilderBuildGraph");
-        return wrapSharedBox<GraphBox>(env, graph);
-    });
-}
-
-napi_value jsPatternBuilderRelease(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBuilderBox* pb = nullptr;
-        if (argc < 1u ||
-            !unwrapBox<PatternBuilderBox, BoxKind::PatternBuilder>(env, argv[0], pb, "PatternBuilder")) {
-            return nullptr;
-        }
-        pb->release();
-        return makeUndefined(env);
-    });
-}
-
-/* --- Pattern (8) --- */
-
-napi_value jsPatternAddRef(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBox* p = nullptr;
-        if (argc < 1u || !unwrapBox<PatternBox, BoxKind::Pattern>(env, argv[0], p, "Pattern")) return nullptr;
-        p->addRef();
-        return makeUndefined(env);
-    });
-}
-
-napi_value jsPatternRelease(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBox* p = nullptr;
-        if (argc < 1u || !unwrapBox<PatternBox, BoxKind::Pattern>(env, argv[0], p, "Pattern")) return nullptr;
-        p->releaseOne();
-        return makeUndefined(env);
-    });
-}
-
-napi_value jsPatternGetNodeCount(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBox* p = nullptr;
-        if (argc < 1u || !unwrapBox<PatternBox, BoxKind::Pattern>(env, argv[0], p, "Pattern")) return nullptr;
-        napi_value res = nullptr;
-        napi_create_uint32(env, ogmrPatternGetNodeCount(p->ptr), &res);
-        return res;
-    });
-}
-
-napi_value jsPatternGetNodeAt(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 2u;
-        napi_value argv[2]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBox* p = nullptr;
-        uint32_t index = 0u;
-        if (argc < 2u ||
-            !unwrapBox<PatternBox, BoxKind::Pattern>(env, argv[0], p, "Pattern") ||
-            !getU32(env, argv[1], index, "index")) {
-            return nullptr;
-        }
-        ScopedHandleRetain<OgmrPattern, ogmrPatternAddRef, ogmrPatternRelease> retain(p->ptr);
-        OgmrNodeInfo nInfo{};
-        const OgmrStatus st = ogmrPatternGetNodeAt(retain.get(), index, &nInfo);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternGetNodeAt");
-        return createNodeInfoObject(env, nInfo);
-    });
-}
-
-napi_value jsPatternGetNodeInfo(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 2u;
-        napi_value argv[2]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBox* p = nullptr;
-        uint32_t nodeId = 0u;
-        if (argc < 2u ||
-            !unwrapBox<PatternBox, BoxKind::Pattern>(env, argv[0], p, "Pattern") ||
-            !getU32(env, argv[1], nodeId, "nodeId")) {
-            return nullptr;
-        }
-        ScopedHandleRetain<OgmrPattern, ogmrPatternAddRef, ogmrPatternRelease> retain(p->ptr);
-        OgmrNodeInfo nInfo{};
-        const OgmrStatus st = ogmrPatternGetNodeInfo(retain.get(), nodeId, &nInfo);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternGetNodeInfo");
-        return createNodeInfoObject(env, nInfo);
-    });
-}
-
-napi_value jsPatternGetChannelCount(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBox* p = nullptr;
-        if (argc < 1u || !unwrapBox<PatternBox, BoxKind::Pattern>(env, argv[0], p, "Pattern")) return nullptr;
-        napi_value res = nullptr;
-        napi_create_uint32(env, ogmrPatternGetChannelCount(p->ptr), &res);
-        return res;
-    });
-}
-
-napi_value jsPatternGetChannelAt(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 2u;
-        napi_value argv[2]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBox* p = nullptr;
-        uint32_t index = 0u;
-        if (argc < 2u ||
-            !unwrapBox<PatternBox, BoxKind::Pattern>(env, argv[0], p, "Pattern") ||
-            !getU32(env, argv[1], index, "index")) {
-            return nullptr;
-        }
-        OgmrChannelInfo chInfo{};
-        const OgmrStatus st = ogmrPatternGetChannelAt(p->ptr, index, &chInfo);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternGetChannelAt");
-        return createChannelInfoObject(env, chInfo);
-    });
-}
-
-napi_value jsPatternDumpJson(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        PatternBox* p = nullptr;
-        if (argc < 1u || !unwrapBox<PatternBox, BoxKind::Pattern>(env, argv[0], p, "Pattern")) return nullptr;
-        DumpJsonSinkBuffer buf{};
-        const OgmrStatus st = ogmrPatternDumpJson(p->ptr, &dumpJsonSink, &buf);
-        if (buf.oom) return throwOgmrError(env, OGMR_STATUS_OUT_OF_MEMORY, "ogmrPatternDumpJson");
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrPatternDumpJson");
-        napi_value res = nullptr;
-        napi_create_string_utf8(env, buf.out.data(), buf.out.size(), &res);
-        return res;
-    });
-}
-
-/* --- GraphBuilder (7) --- */
-
-napi_value jsGraphBuilderCreate(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 1u;
-        napi_value argv[1]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        LexiconBox* lb = nullptr;
-        if (argc < 1u || !unwrapBox<LexiconBox, BoxKind::Lexicon>(env, argv[0], lb, "Lexicon")) return nullptr;
-        ScopedOgmrHandle<OgmrGraphBuilder, ogmrGraphBuilderRelease> gb;
-        const OgmrStatus st = ogmrGraphBuilderCreate(lb->ptr, gb.put());
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphBuilderCreate");
-        return wrapOwnedBox<GraphBuilderBox>(env, gb);
-    });
-}
-
-napi_value jsGraphBuilderAddInstance(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 2u;
-        napi_value argv[2]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        GraphBuilderBox* gb = nullptr;
-        PatternBox* pat = nullptr;
-        if (argc < 2u ||
-            !unwrapBox<GraphBuilderBox, BoxKind::GraphBuilder>(env, argv[0], gb, "GraphBuilder") ||
-            !unwrapBox<PatternBox, BoxKind::Pattern>(env, argv[1], pat, "Pattern")) {
-            return nullptr;
-        }
-        OgmrInstanceId instId = OGMR_INSTANCE_ID_NONE;
-        const OgmrStatus st = ogmrGraphBuilderAddInstance(gb->ptr, pat->ptr, &instId);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphBuilderAddInstance");
-        napi_value res = nullptr;
-        napi_create_uint32(env, instId, &res);
-        return res;
-    });
-}
-
-napi_value jsGraphBuilderAddChannel(napi_env env, napi_callback_info info) {
-    return runNapi(env, [&]() -> napi_value {
-        size_t argc = 2u;
-        napi_value argv[2]{};
-        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
-        GraphBuilderBox* gb = nullptr;
-        if (argc < 2u ||
-            !unwrapBox<GraphBuilderBox, BoxKind::GraphBuilder>(env, argv[0], gb, "GraphBuilder")) {
-            return nullptr;
-        }
-        napi_valuetype vt = napi_undefined;
-        if (napi_typeof(env, argv[1], &vt) != napi_ok || vt != napi_object) {
-            napi_throw_type_error(env, nullptr, "GraphChannelDesc must be an object");
-            return nullptr;
-        }
-
-        OgmrGraphChannelDesc desc{};
-        desc.exitKind = OGMR_EXIT_KIND_NONE;
-        desc.weight = 1.0;
-        desc.bandwidth = kInf;
-
-        napi_value v = nullptr;
-        bool present = false;
-        if (!getNamedPropOpt(env, argv[1], "fromInstanceId", v, present)) return nullptr;
-        if (!present) {
-            napi_throw_type_error(env, nullptr, "GraphChannelDesc.fromInstanceId is required");
-            return nullptr;
-        }
-        if (!getU32(env, v, desc.fromInstanceId, "fromInstanceId")) return nullptr;
-
-        if (!getNamedPropOpt(env, argv[1], "fromNodeId", v, present)) return nullptr;
-        if (!present) {
-            napi_throw_type_error(env, nullptr, "GraphChannelDesc.fromNodeId is required");
-            return nullptr;
-        }
-        if (!getU32(env, v, desc.fromNodeId, "fromNodeId")) return nullptr;
-
-        if (!getNamedPropOpt(env, argv[1], "toInstanceId", v, present)) return nullptr;
-        if (!present) {
-            napi_throw_type_error(env, nullptr, "GraphChannelDesc.toInstanceId is required");
-            return nullptr;
-        }
-        if (!getU32(env, v, desc.toInstanceId, "toInstanceId")) return nullptr;
-
-        if (!getNamedPropOpt(env, argv[1], "toNodeId", v, present)) return nullptr;
-        if (!present) {
-            napi_throw_type_error(env, nullptr, "GraphChannelDesc.toNodeId is required");
-            return nullptr;
-        }
-        if (!getU32(env, v, desc.toNodeId, "toNodeId")) return nullptr;
-        if (!getNamedPropOpt(env, argv[1], "exitKind", v, present)) return nullptr;
-        if (present && !isNullOrUndefined(env, v)) {
-            uint32_t rawExit = 0u;
-            if (!getU32(env, v, rawExit, "exitKind")) return nullptr;
-            static_assert(sizeof(desc.exitKind) == sizeof(uint32_t), "OgmrExitKind must be 32-bit");
-            std::memcpy(&desc.exitKind, &rawExit, sizeof(uint32_t));
-        }
-        if (!getNamedPropOpt(env, argv[1], "weight", v, present)) return nullptr;
-        if (present && !isNullOrUndefined(env, v)) {
-            if (!getDouble(env, v, desc.weight, "weight")) return nullptr;
-        }
-        if (!getNamedPropOpt(env, argv[1], "bandwidth", v, present)) return nullptr;
-        if (present && !isNullOrUndefined(env, v)) {
-            if (!getDouble(env, v, desc.bandwidth, "bandwidth")) return nullptr;
-        }
-
         const OgmrStatus st = ogmrGraphBuilderAddChannel(gb->ptr, &desc);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphBuilderAddChannel");
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrGraphBuilder, ogmrGraphBuilderGetLastError>(
+                env, gb->ptr, st, "ogmrGraphBuilderAddChannel", nullptr, true);
+        }
         return makeUndefined(env);
     });
 }
@@ -3088,12 +3043,12 @@ napi_value jsGraphBuilderLoadJson(napi_env env, napi_callback_info info) {
             return nullptr;
         }
 
-        std::vector<std::string> patNames;
-        ScopedHandleVector<OgmrPattern, ogmrPatternRelease> retainedPats;
+        std::vector<std::string> graphNames;
+        ScopedHandleVector<OgmrGraph, ogmrGraphRelease> retainedGraphs;
         if (argc >= 3u && !isNullOrUndefined(env, argv[2])) {
             bool isArr = false;
             if (napi_is_array(env, argv[2], &isArr) != napi_ok || !isArr) {
-                napi_throw_type_error(env, nullptr, "patterns must be an array of { name, pattern }");
+                napi_throw_type_error(env, nullptr, "graphs must be an array of { name, graph }");
                 return nullptr;
             }
             uint32_t len = 0u;
@@ -3103,49 +3058,52 @@ napi_value jsGraphBuilderLoadJson(napi_env env, napi_callback_info info) {
                 if (napi_get_element(env, argv[2], i, &elem) != napi_ok) return nullptr;
                 napi_valuetype evt = napi_undefined;
                 if (napi_typeof(env, elem, &evt) != napi_ok || evt != napi_object) {
-                    napi_throw_type_error(env, nullptr, "patterns[i] must be an object { name, pattern }");
+                    napi_throw_type_error(env, nullptr, "graphs[i] must be an object { name, graph }");
                     return nullptr;
                 }
-                napi_value vName = nullptr, vPat = nullptr;
-                bool hasName = false, hasPat = false;
+                napi_value vName = nullptr, vGraph = nullptr;
+                bool hasName = false, hasGraph = false;
                 if (!getNamedPropOpt(env, elem, "name", vName, hasName)) return nullptr;
                 if (!hasName) {
-                    napi_throw_type_error(env, nullptr, "patterns[i].name is required");
+                    napi_throw_type_error(env, nullptr, "graphs[i].name is required");
                     return nullptr;
                 }
-                std::string patName;
-                if (!getUtf8(env, vName, patName, "patterns[i].name")) return nullptr;
+                std::string graphName;
+                if (!getUtf8(env, vName, graphName, "graphs[i].name")) return nullptr;
 
-                PatternBox* patBox = nullptr;
-                if (!getNamedPropOpt(env, elem, "pattern", vPat, hasPat)) return nullptr;
-                if (!hasPat) {
-                    napi_throw_type_error(env, nullptr, "patterns[i].pattern is required");
+                GraphBox* graphBox = nullptr;
+                if (!getNamedPropOpt(env, elem, "graph", vGraph, hasGraph)) return nullptr;
+                if (!hasGraph) {
+                    napi_throw_type_error(env, nullptr, "graphs[i].graph is required");
                     return nullptr;
                 }
-                if (!unwrapBox<PatternBox, BoxKind::Pattern>(env, vPat, patBox, "Pattern")) return nullptr;
+                if (!unwrapBox<GraphBox, BoxKind::Graph>(env, vGraph, graphBox, "Graph")) return nullptr;
 
-                ScopedOgmrHandle<OgmrPattern, ogmrPatternRelease> patGuard;
-                if (patBox->ptr) {
-                    ogmrPatternAddRef(patBox->ptr);
-                    patGuard.reset(patBox->ptr);
+                ScopedOgmrHandle<OgmrGraph, ogmrGraphRelease> graphGuard;
+                if (graphBox->ptr) {
+                    ogmrGraphAddRef(graphBox->ptr);
+                    graphGuard.reset(graphBox->ptr);
                 }
-                patNames.push_back(std::move(patName));
-                retainedPats.handles.push_back(patGuard.get());
-                patGuard.release();
+                graphNames.push_back(std::move(graphName));
+                retainedGraphs.handles.push_back(graphGuard.get());
+                graphGuard.release();
             }
         }
 
-        std::vector<OgmrNamedPattern> named(patNames.size());
-        for (size_t i = 0u; i < patNames.size(); ++i) {
-            named[i].name = toStringView(patNames[i]);
-            named[i].pattern = retainedPats.handles[i];
+        std::vector<OgmrNamedGraph> named(graphNames.size());
+        for (size_t i = 0u; i < graphNames.size(); ++i) {
+            named[i].name = toStringView(graphNames[i]);
+            named[i].graph = retainedGraphs.handles[i];
         }
 
         OgmrJsonError err{};
         const OgmrStatus st = ogmrGraphBuilderLoadJson(
             gb->ptr, static_cast<uint32_t>(named.size()),
             named.empty() ? nullptr : named.data(), toStringView(json), &err);
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphBuilderLoadJson", &err);
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrGraphBuilder, ogmrGraphBuilderGetLastError>(
+                env, gb->ptr, st, "ogmrGraphBuilderLoadJson", &err);
+        }
         return makeUndefined(env);
     });
 }
@@ -3178,8 +3136,28 @@ napi_value jsGraphBuilderBuild(napi_env env, napi_callback_info info) {
         }
         ScopedOgmrHandle<OgmrGraph, ogmrGraphRelease> graph;
         const OgmrStatus st = ogmrGraphBuilderBuild(gb->ptr, graph.put());
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphBuilderBuild");
+        if (st != OGMR_STATUS_OK) {
+            return throwBuilderError<OgmrGraphBuilder, ogmrGraphBuilderGetLastError>(
+                env, gb->ptr, st, "ogmrGraphBuilderBuild");
+        }
         return wrapSharedBox<GraphBox>(env, graph);
+    });
+}
+
+napi_value jsGraphBuilderGetLastError(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 1u;
+        napi_value argv[1]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBuilderBox* gb = nullptr;
+        if (argc < 1u ||
+            !unwrapBox<GraphBuilderBox, BoxKind::GraphBuilder>(env, argv[0], gb, "GraphBuilder")) {
+            return nullptr;
+        }
+        OgmrValidationError err{};
+        const OgmrStatus st = ogmrGraphBuilderGetLastError(gb->ptr, &err);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphBuilderGetLastError");
+        return createValidationErrorObject(env, err);
     });
 }
 
@@ -3198,7 +3176,7 @@ napi_value jsGraphBuilderRelease(napi_env env, napi_callback_info info) {
     });
 }
 
-/* --- Graph (4) --- */
+/* --- Graph (13) --- */
 
 napi_value jsGraphAddRef(napi_env env, napi_callback_info info) {
     return runNapi(env, [&]() -> napi_value {
@@ -3221,6 +3199,144 @@ napi_value jsGraphRelease(napi_env env, napi_callback_info info) {
         if (argc < 1u || !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph")) return nullptr;
         g->releaseOne();
         return makeUndefined(env);
+    });
+}
+
+napi_value jsGraphGetNodeCount(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 1u;
+        napi_value argv[1]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBox* g = nullptr;
+        if (argc < 1u || !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph")) return nullptr;
+        napi_value res = nullptr;
+        napi_create_uint32(env, ogmrGraphGetNodeCount(g->ptr), &res);
+        return res;
+    });
+}
+
+napi_value jsGraphGetNodeAt(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBox* g = nullptr;
+        uint32_t index = 0u;
+        if (argc < 2u ||
+            !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph") ||
+            !getU32(env, argv[1], index, "index")) {
+            return nullptr;
+        }
+        ScopedHandleRetain<OgmrGraph, ogmrGraphAddRef, ogmrGraphRelease> retain(g->ptr);
+        OgmrNodeInfo nInfo{};
+        const OgmrStatus st = ogmrGraphGetNodeAt(retain.get(), index, &nInfo);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphGetNodeAt");
+        return createNodeInfoObject(env, nInfo);
+    });
+}
+
+napi_value jsGraphGetNodeInfo(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBox* g = nullptr;
+        uint32_t nodeId = 0u;
+        if (argc < 2u ||
+            !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph") ||
+            !getU32(env, argv[1], nodeId, "nodeId")) {
+            return nullptr;
+        }
+        ScopedHandleRetain<OgmrGraph, ogmrGraphAddRef, ogmrGraphRelease> retain(g->ptr);
+        OgmrNodeInfo nInfo{};
+        const OgmrStatus st = ogmrGraphGetNodeInfo(retain.get(), nodeId, &nInfo);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphGetNodeInfo");
+        return createNodeInfoObject(env, nInfo);
+    });
+}
+
+napi_value jsGraphGetChannelCount(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 1u;
+        napi_value argv[1]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBox* g = nullptr;
+        if (argc < 1u || !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph")) return nullptr;
+        napi_value res = nullptr;
+        napi_create_uint32(env, ogmrGraphGetChannelCount(g->ptr), &res);
+        return res;
+    });
+}
+
+napi_value jsGraphGetChannelAt(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBox* g = nullptr;
+        uint32_t index = 0u;
+        if (argc < 2u ||
+            !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph") ||
+            !getU32(env, argv[1], index, "index")) {
+            return nullptr;
+        }
+        OgmrChannelInfo chInfo{};
+        const OgmrStatus st = ogmrGraphGetChannelAt(g->ptr, index, &chInfo);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphGetChannelAt");
+        return createChannelInfoObject(env, chInfo);
+    });
+}
+
+napi_value jsGraphGetInstanceCount(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 1u;
+        napi_value argv[1]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBox* g = nullptr;
+        if (argc < 1u || !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph")) return nullptr;
+        napi_value res = nullptr;
+        napi_create_uint32(env, ogmrGraphGetInstanceCount(g->ptr), &res);
+        return res;
+    });
+}
+
+napi_value jsGraphGetInstanceAt(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBox* g = nullptr;
+        uint32_t index = 0u;
+        if (argc < 2u ||
+            !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph") ||
+            !getU32(env, argv[1], index, "index")) {
+            return nullptr;
+        }
+        ScopedHandleRetain<OgmrGraph, ogmrGraphAddRef, ogmrGraphRelease> retain(g->ptr);
+        OgmrInstanceInfo instInfo{};
+        const OgmrStatus st = ogmrGraphGetInstanceAt(retain.get(), index, &instInfo);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphGetInstanceAt");
+        return createInstanceInfoObject(env, instInfo);
+    });
+}
+
+napi_value jsGraphGetInstanceInfo(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBox* g = nullptr;
+        uint32_t instanceId = 0u;
+        if (argc < 2u ||
+            !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph") ||
+            !getU32(env, argv[1], instanceId, "instanceId")) {
+            return nullptr;
+        }
+        ScopedHandleRetain<OgmrGraph, ogmrGraphAddRef, ogmrGraphRelease> retain(g->ptr);
+        OgmrInstanceInfo instInfo{};
+        const OgmrStatus st = ogmrGraphGetInstanceInfo(retain.get(), instanceId, &instInfo);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphGetInstanceInfo");
+        return createInstanceInfoObject(env, instInfo);
     });
 }
 
@@ -3256,7 +3372,24 @@ napi_value jsGraphGetEntryAt(napi_env env, napi_callback_info info) {
     });
 }
 
-/* --- AdapterBuilder (13) & Adapter (2) --- */
+napi_value jsGraphDumpJson(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 1u;
+        napi_value argv[1]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        GraphBox* g = nullptr;
+        if (argc < 1u || !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[0], g, "Graph")) return nullptr;
+        DumpJsonSinkBuffer buf{};
+        const OgmrStatus st = ogmrGraphDumpJson(g->ptr, &dumpJsonSink, &buf);
+        if (buf.oom) return throwOgmrError(env, OGMR_STATUS_OUT_OF_MEMORY, "ogmrGraphDumpJson");
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrGraphDumpJson");
+        napi_value res = nullptr;
+        napi_create_string_utf8(env, buf.out.data(), buf.out.size(), &res);
+        return res;
+    });
+}
+
+/* --- AdapterBuilder (14) & Adapter (2) --- */
 
 napi_value jsAdapterBuilderCreate(napi_env env, napi_callback_info info) {
     return runNapi(env, [&]() -> napi_value {
@@ -3375,6 +3508,12 @@ napi_value jsAdapterBuilderSetDiagnostic(napi_env env, napi_callback_info info) 
         env, info, &AdapterBuilderBox::diagRef, &trampolineDiagnostic, "ogmrAdapterBuilderSetDiagnostic");
 }
 
+napi_value jsAdapterBuilderSetCancelResidual(napi_env env, napi_callback_info info) {
+    return setAdapterCallbackHelper<OgmrCancelResidualFn, ogmrAdapterBuilderSetCancelResidual>(
+        env, info, &AdapterBuilderBox::cancelResidualRef, &trampolineCancelResidual,
+        "ogmrAdapterBuilderSetCancelResidual");
+}
+
 napi_value jsAdapterBuilderClear(napi_env env, napi_callback_info info) {
     return runNapi(env, [&]() -> napi_value {
         size_t argc = 1u;
@@ -3427,7 +3566,8 @@ napi_value jsAdapterBuilderBuild(napi_env env, napi_callback_info info) {
             !cloneWeakRef(env, ab->outChannelStreamRef, cbs->outChannelStreamRef) ||
             !cloneWeakRef(env, ab->outChannelCloseRef, cbs->outChannelCloseRef) ||
             !cloneWeakRef(env, ab->mergeRef, cbs->mergeRef) ||
-            !cloneWeakRef(env, ab->diagRef, cbs->diagRef)) {
+            !cloneWeakRef(env, ab->diagRef, cbs->diagRef) ||
+            !cloneWeakRef(env, ab->cancelResidualRef, cbs->cancelResidualRef)) {
             return throwOgmrError(env, OGMR_STATUS_OUT_OF_MEMORY, "ogmrAdapterBuilderBuild");
         }
 
@@ -3717,7 +3857,7 @@ extern "C" OGMR_NODE_EXPORT napi_value napi_register_module_v1(napi_env env, nap
             makeMethod("contextCreate", &jsContextCreate),
             makeMethod("contextAddRef", &jsContextAddRef),
             makeMethod("contextRelease", &jsContextRelease),
-            // LexiconBuilder (9)
+            // LexiconBuilder (10)
             makeMethod("lexiconBuilderCreate", &jsLexiconBuilderCreate),
             makeMethod("lexiconBuilderImport", &jsLexiconBuilderImport),
             makeMethod("lexiconBuilderAddMeasure", &jsLexiconBuilderAddMeasure),
@@ -3726,6 +3866,7 @@ extern "C" OGMR_NODE_EXPORT napi_value napi_register_module_v1(napi_env env, nap
             makeMethod("lexiconBuilderLoadJson", &jsLexiconBuilderLoadJson),
             makeMethod("lexiconBuilderClear", &jsLexiconBuilderClear),
             makeMethod("lexiconBuilderBuild", &jsLexiconBuilderBuild),
+            makeMethod("lexiconBuilderGetLastError", &jsLexiconBuilderGetLastError),
             makeMethod("lexiconBuilderRelease", &jsLexiconBuilderRelease),
             // Lexicon (14)
             makeMethod("lexiconAddRef", &jsLexiconAddRef),
@@ -3742,38 +3883,32 @@ extern "C" OGMR_NODE_EXPORT napi_value napi_register_module_v1(napi_env env, nap
             makeMethod("lexiconGetConversionAt", &jsLexiconGetConversionAt),
             makeMethod("lexiconGetConversionRoute", &jsLexiconGetConversionRoute),
             makeMethod("lexiconDumpJson", &jsLexiconDumpJson),
-            // PatternBuilder (8)
-            makeMethod("patternBuilderCreate", &jsPatternBuilderCreate),
-            makeMethod("patternBuilderAddNode", &jsPatternBuilderAddNode),
-            makeMethod("patternBuilderAddChannel", &jsPatternBuilderAddChannel),
-            makeMethod("patternBuilderLoadJson", &jsPatternBuilderLoadJson),
-            makeMethod("patternBuilderClear", &jsPatternBuilderClear),
-            makeMethod("patternBuilderBuild", &jsPatternBuilderBuild),
-            makeMethod("patternBuilderBuildGraph", &jsPatternBuilderBuildGraph),
-            makeMethod("patternBuilderRelease", &jsPatternBuilderRelease),
-            // Pattern (8)
-            makeMethod("patternAddRef", &jsPatternAddRef),
-            makeMethod("patternRelease", &jsPatternRelease),
-            makeMethod("patternGetNodeCount", &jsPatternGetNodeCount),
-            makeMethod("patternGetNodeAt", &jsPatternGetNodeAt),
-            makeMethod("patternGetNodeInfo", &jsPatternGetNodeInfo),
-            makeMethod("patternGetChannelCount", &jsPatternGetChannelCount),
-            makeMethod("patternGetChannelAt", &jsPatternGetChannelAt),
-            makeMethod("patternDumpJson", &jsPatternDumpJson),
-            // GraphBuilder (7)
+            // GraphBuilder (10)
             makeMethod("graphBuilderCreate", &jsGraphBuilderCreate),
+            makeMethod("graphBuilderAddNode", &jsGraphBuilderAddNode),
             makeMethod("graphBuilderAddInstance", &jsGraphBuilderAddInstance),
+            makeMethod("graphBuilderGetInstanceNode", &jsGraphBuilderGetInstanceNode),
             makeMethod("graphBuilderAddChannel", &jsGraphBuilderAddChannel),
             makeMethod("graphBuilderLoadJson", &jsGraphBuilderLoadJson),
             makeMethod("graphBuilderClear", &jsGraphBuilderClear),
             makeMethod("graphBuilderBuild", &jsGraphBuilderBuild),
+            makeMethod("graphBuilderGetLastError", &jsGraphBuilderGetLastError),
             makeMethod("graphBuilderRelease", &jsGraphBuilderRelease),
-            // Graph (4)
+            // Graph (13)
             makeMethod("graphAddRef", &jsGraphAddRef),
             makeMethod("graphRelease", &jsGraphRelease),
+            makeMethod("graphGetNodeCount", &jsGraphGetNodeCount),
+            makeMethod("graphGetNodeAt", &jsGraphGetNodeAt),
+            makeMethod("graphGetNodeInfo", &jsGraphGetNodeInfo),
+            makeMethod("graphGetChannelCount", &jsGraphGetChannelCount),
+            makeMethod("graphGetChannelAt", &jsGraphGetChannelAt),
+            makeMethod("graphGetInstanceCount", &jsGraphGetInstanceCount),
+            makeMethod("graphGetInstanceAt", &jsGraphGetInstanceAt),
+            makeMethod("graphGetInstanceInfo", &jsGraphGetInstanceInfo),
             makeMethod("graphGetEntryCount", &jsGraphGetEntryCount),
             makeMethod("graphGetEntryAt", &jsGraphGetEntryAt),
-            // AdapterBuilder (13)
+            makeMethod("graphDumpJson", &jsGraphDumpJson),
+            // AdapterBuilder (14)
             makeMethod("adapterBuilderCreate", &jsAdapterBuilderCreate),
             makeMethod("adapterBuilderSetInChannelOpen", &jsAdapterBuilderSetInChannelOpen),
             makeMethod("adapterBuilderSetInChannelStep", &jsAdapterBuilderSetInChannelStep),
@@ -3784,6 +3919,7 @@ extern "C" OGMR_NODE_EXPORT napi_value napi_register_module_v1(napi_env env, nap
             makeMethod("adapterBuilderSetOutChannelClose", &jsAdapterBuilderSetOutChannelClose),
             makeMethod("adapterBuilderSetMergeLoci", &jsAdapterBuilderSetMergeLoci),
             makeMethod("adapterBuilderSetDiagnostic", &jsAdapterBuilderSetDiagnostic),
+            makeMethod("adapterBuilderSetCancelResidual", &jsAdapterBuilderSetCancelResidual),
             makeMethod("adapterBuilderClear", &jsAdapterBuilderClear),
             makeMethod("adapterBuilderBuild", &jsAdapterBuilderBuild),
             makeMethod("adapterBuilderRelease", &jsAdapterBuilderRelease),

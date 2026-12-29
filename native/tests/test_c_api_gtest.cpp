@@ -253,8 +253,9 @@ struct AdapterHooks {
     OgmrOutChannelPulseFn  outChannelPulse  = nullptr;
     OgmrOutChannelStreamFn outChannelStream = nullptr;
     OgmrOutChannelCloseFn   outChannelClose   = nullptr;
-    OgmrMergeLociFn  mergeLoci  = nullptr;
-    OgmrDiagnosticFn diagnostic = nullptr;
+    OgmrMergeLociFn      mergeLoci      = nullptr;
+    OgmrDiagnosticFn     diagnostic     = nullptr;
+    OgmrCancelResidualFn cancelResidual = nullptr;
 };
 
 static void OGMR_CALL noopOpenIn(void*, const OgmrInChannelOpenInfo*, OgmrChannelOpenContext) {}
@@ -278,9 +279,10 @@ static OgmrStatus buildAdapter(OgmrContext ctx,
     if (st == OGMR_STATUS_OK)                 st = ogmrAdapterBuilderSetOutChannelPulse(ab, h.outChannelPulse ? h.outChannelPulse : noopStepPulse);
     if (st == OGMR_STATUS_OK)                 st = ogmrAdapterBuilderSetOutChannelStream(ab, h.outChannelStream ? h.outChannelStream : noopStepStream);
     if (st == OGMR_STATUS_OK)                 st = ogmrAdapterBuilderSetOutChannelClose(ab, h.outChannelClose ? h.outChannelClose : noopCloseOut);
-    if (st == OGMR_STATUS_OK && h.mergeLoci)  st = ogmrAdapterBuilderSetMergeLoci(ab, h.mergeLoci);
-    if (st == OGMR_STATUS_OK && h.diagnostic) st = ogmrAdapterBuilderSetDiagnostic(ab, h.diagnostic);
-    if (st == OGMR_STATUS_OK)                 st = ogmrAdapterBuilderBuild(ab, outAdapter);
+    if (st == OGMR_STATUS_OK && h.mergeLoci)      st = ogmrAdapterBuilderSetMergeLoci(ab, h.mergeLoci);
+    if (st == OGMR_STATUS_OK && h.diagnostic)     st = ogmrAdapterBuilderSetDiagnostic(ab, h.diagnostic);
+    if (st == OGMR_STATUS_OK && h.cancelResidual) st = ogmrAdapterBuilderSetCancelResidual(ab, h.cancelResidual);
+    if (st == OGMR_STATUS_OK)                     st = ogmrAdapterBuilderBuild(ab, outAdapter);
     ogmrAdapterBuilderRelease(ab);
     return st;
 }
@@ -513,11 +515,11 @@ static bool loadFileText(const std::filesystem::path& p, std::string& out) {
 } // namespace
 
 /* ========================================================================= */
-/* 1. Pure C11 Fixture Smoke Test (84 Exports + Full v1.0 C11 Pipeline)      */
+/* 1. Pure C11 Fixture Smoke Test (82 Exports + Full v1.0 C11 Pipeline)      */
 /* ========================================================================= */
 
 TEST(CApiAbi, PureC11FixtureSmoke) {
-    EXPECT_EQ(ogmr_abi_verify_signatures_and_link(), 84u);
+    EXPECT_EQ(ogmr_abi_verify_signatures_and_link(), 82u);
     EXPECT_EQ(ogmr_c11_smoke_test(), 0);
 }
 
@@ -542,18 +544,18 @@ TEST(CApiTcb, CustomAllocatorContractAndReallocate) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeDesc n0{m, 0, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc n1{0, c, 0.0, 0.0, 0u, nullptr};
     OgmrNodeId id0 = 0, id1 = 0;
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &n0, &id0), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &n1, &id1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &n0, &id0), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &n1, &id1), OGMR_STATUS_OK);
     OgmrChannelDesc chd{id0, id1, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &chd), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &chd), OGMR_STATUS_OK);
     OgmrGraph g = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
     // Exercise large heap locus (48 -> 128 bytes) to trigger OgmrAllocator::reallocate!
     struct LocusGrowWorld {
@@ -701,10 +703,10 @@ TEST(CApiTcb, OomFaultInjectionZeroLeaksAndAtomicRollback) {
         OgmrLexicon lex1 = nullptr;
         OgmrLexiconBuilder lb2 = nullptr;
         OgmrLexicon lex2 = nullptr;
-        OgmrPatternBuilder pbSrc = nullptr;
-        OgmrPattern patSrc = nullptr;
-        OgmrPatternBuilder pbDst = nullptr;
-        OgmrPattern patDst = nullptr;
+        OgmrGraphBuilder gbSrc = nullptr;
+        OgmrGraph gSrc = nullptr;
+        OgmrGraphBuilder gbDst = nullptr;
+        OgmrGraph gDst = nullptr;
         OgmrGraphBuilder gb = nullptr;
         OgmrGraph graph = nullptr;
         OgmrAdapter adp = nullptr;
@@ -723,43 +725,47 @@ TEST(CApiTcb, OomFaultInjectionZeroLeaksAndAtomicRollback) {
         if (st == OGMR_STATUS_OK) st = ogmrLexiconBuilderBuild(lb2, &lex2);
 
         OgmrNodeId s0 = 0, s1 = 0, dLif = 0, dOut = 0;
-        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderCreate(lex2, &pbSrc);
+        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderCreate(lex2, &gbSrc);
         if (st == OGMR_STATUS_OK) {
             OgmrNodeDesc nd0{mA, 0, 0.0, 0.0, 0u, nullptr};
-            st = ogmrPatternBuilderAddNode(pbSrc, &nd0, &s0);
+            st = ogmrGraphBuilderAddNode(gbSrc, &nd0, &s0);
         }
         if (st == OGMR_STATUS_OK) {
             OgmrNodeDesc nd1{mA, 0, 0.0, 0.0, 0u, nullptr};
-            st = ogmrPatternBuilderAddNode(pbSrc, &nd1, &s1);
+            st = ogmrGraphBuilderAddNode(gbSrc, &nd1, &s1);
         }
-        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderBuild(pbSrc, &patSrc);
+        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderBuild(gbSrc, &gSrc);
 
-        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderCreate(lex2, &pbDst);
+        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderCreate(lex2, &gbDst);
         if (st == OGMR_STATUS_OK) {
             OgmrNodeDesc ndLif{mB, 0, 10.0, 0.0, 0u, nullptr};
-            st = ogmrPatternBuilderAddNode(pbDst, &ndLif, &dLif);
+            st = ogmrGraphBuilderAddNode(gbDst, &ndLif, &dLif);
         }
         if (st == OGMR_STATUS_OK) {
             double p = 5.0;
             OgmrNodeDesc ndOut{0, cAct, 0.0, 0.0, 1u, &p};
-            st = ogmrPatternBuilderAddNode(pbDst, &ndOut, &dOut);
+            st = ogmrGraphBuilderAddNode(gbDst, &ndOut, &dOut);
         }
         if (st == OGMR_STATUS_OK) {
             OgmrChannelDesc ch{dLif, dOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-            st = ogmrPatternBuilderAddChannel(pbDst, &ch);
+            st = ogmrGraphBuilderAddChannel(gbDst, &ch);
         }
-        if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderBuild(pbDst, &patDst);
+        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderBuild(gbDst, &gDst);
 
         if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderCreate(lex2, &gb);
         OgmrInstanceId instSrc = 0, instDst = 0;
-        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderAddInstance(gb, patSrc, &instSrc);
-        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderAddInstance(gb, patDst, &instDst);
+        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderAddInstance(gb, gSrc, &instSrc);
+        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderAddInstance(gb, gDst, &instDst);
+        OgmrNodeId uS0 = 0, uS1 = 0, uDLif = 0;
+        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderGetInstanceNode(gb, instSrc, s0, &uS0);
+        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderGetInstanceNode(gb, instSrc, s1, &uS1);
+        if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderGetInstanceNode(gb, instDst, dLif, &uDLif);
         if (st == OGMR_STATUS_OK) {
-            OgmrGraphChannelDesc w0{instSrc, s0, OGMR_EXIT_KIND_NONE, instDst, dLif, 1.0, kInf};
+            OgmrChannelDesc w0{uS0, uDLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
             st = ogmrGraphBuilderAddChannel(gb, &w0);
         }
         if (st == OGMR_STATUS_OK) {
-            OgmrGraphChannelDesc w1{instSrc, s1, OGMR_EXIT_KIND_NONE, instDst, dLif, 1.0, kInf};
+            OgmrChannelDesc w1{uS1, uDLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
             st = ogmrGraphBuilderAddChannel(gb, &w1);
         }
         if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderBuild(gb, &graph);
@@ -826,10 +832,10 @@ TEST(CApiTcb, OomFaultInjectionZeroLeaksAndAtomicRollback) {
         ogmrAdapterRelease(adp);
         ogmrGraphRelease(graph);
         ogmrGraphBuilderRelease(gb);
-        ogmrPatternRelease(patDst);
-        ogmrPatternBuilderRelease(pbDst);
-        ogmrPatternRelease(patSrc);
-        ogmrPatternBuilderRelease(pbSrc);
+        ogmrGraphRelease(gDst);
+        ogmrGraphBuilderRelease(gbDst);
+        ogmrGraphRelease(gSrc);
+        ogmrGraphBuilderRelease(gbSrc);
         ogmrLexiconRelease(lex2);
         ogmrLexiconBuilderRelease(lb2);
         ogmrLexiconRelease(lex1);
@@ -873,17 +879,14 @@ TEST(CApiTcb, OomFaultInjectionZeroLeaksAndAtomicRollback) {
 /* ========================================================================= */
 
 TEST(CApiTcb, OutputClearingNullSafeReleaseAndSpans) {
-    // All 5 AddRef(NULL), all 10 Release(NULL), Execution NULL guards
+    // All 4 AddRef(NULL), all 8 Release(NULL), Execution NULL guards
     ogmrContextAddRef(nullptr);
     ogmrLexiconAddRef(nullptr);
-    ogmrPatternAddRef(nullptr);
     ogmrGraphAddRef(nullptr);
     ogmrAdapterAddRef(nullptr);
     ogmrContextRelease(nullptr);
     ogmrLexiconBuilderRelease(nullptr);
     ogmrLexiconRelease(nullptr);
-    ogmrPatternBuilderRelease(nullptr);
-    ogmrPatternRelease(nullptr);
     ogmrGraphBuilderRelease(nullptr);
     ogmrGraphRelease(nullptr);
     ogmrAdapterBuilderRelease(nullptr);
@@ -1071,30 +1074,30 @@ TEST(CApiTcb, OutputClearingNullSafeReleaseAndSpans) {
     // Node parameter span, negative finite params, and non-finite rejection
     OgmrLexicon lexTmp = nullptr;
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lexTmp), OGMR_STATUS_OK);
-    OgmrPatternBuilder pbTmp = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lexTmp, &pbTmp), OGMR_STATUS_OK);
+    OgmrGraphBuilder gbTmp = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lexTmp, &gbTmp), OGMR_STATUS_OK);
     OgmrNodeId tmpNode = 999u;
     OgmrNodeDesc nullParamsDesc{mid, cid, 0.0, 0.0, 3u, nullptr};
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pbTmp, &nullParamsDesc, &tmpNode), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gbTmp, &nullParamsDesc, &tmpNode), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(tmpNode, OGMR_NODE_ID_NONE);
 
     double negFinParams[3] = {-100.0, -50.0, -25.0};
     OgmrNodeDesc negParamsDesc{0u, cid, 0.0, 0.0, 3u, negFinParams};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pbTmp, &negParamsDesc, &tmpNode), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gbTmp, &negParamsDesc, &tmpNode), OGMR_STATUS_OK);
     EXPECT_NE(tmpNode, OGMR_NODE_ID_NONE);
 
     double badNonFinParams[3] = {0.0, std::numeric_limits<double>::quiet_NaN(), 1.0};
     OgmrNodeDesc nanParamsDesc{0u, cid, 0.0, 0.0, 3u, badNonFinParams};
     tmpNode = 999u;
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pbTmp, &nanParamsDesc, &tmpNode), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gbTmp, &nanParamsDesc, &tmpNode), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(tmpNode, OGMR_NODE_ID_NONE);
 
     badNonFinParams[1] = -kInf;
     tmpNode = 999u;
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pbTmp, &nanParamsDesc, &tmpNode), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gbTmp, &nanParamsDesc, &tmpNode), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(tmpNode, OGMR_NODE_ID_NONE);
 
-    ogmrPatternBuilderRelease(pbTmp);
+    ogmrGraphBuilderRelease(gbTmp);
     ogmrLexiconRelease(lexTmp);
     ogmrLexiconBuilderRelease(lb);
     ogmrContextRelease(ctx);
@@ -1153,54 +1156,52 @@ TEST(CApiTcb, ImportIsolationAndCompositionErrorMatrix) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lbM, &lexM), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lbM);
 
-    // Pattern in lexA (0 auto-IN OK for Pattern, fails for Direct Graph)
-    OgmrPatternBuilder pbA = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lexA, &pbA), OGMR_STATUS_OK);
+    // 0-entry reusable OgmrGraph in lexA compiles cleanly, rejected only at Execution creation
+    OgmrGraphBuilder gbA = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lexA, &gbA), OGMR_STATUS_OK);
     OgmrNodeDesc badMismatch{mManaA, cBurn, 0.0, 0.0, 0u, nullptr};
     OgmrNodeId nid = 99u;
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pbA, &badMismatch, &nid), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gbA, &badMismatch, &nid), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(nid, OGMR_NODE_ID_NONE);
     OgmrNodeDesc okBurn{0u, cBurn, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pbA, &okBurn, &nid), OGMR_STATUS_OK);
-    OgmrPattern patBurn = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pbA, &patBurn), OGMR_STATUS_OK);
-    OgmrGraph badGraph = reinterpret_cast<OgmrGraph>(0x1);
-    EXPECT_EQ(ogmrPatternBuilderBuildGraph(pbA, &badGraph), OGMR_STATUS_VALIDATION_FAILED);
-    EXPECT_EQ(badGraph, nullptr);
-    ogmrPatternBuilderRelease(pbA);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gbA, &okBurn, &nid), OGMR_STATUS_OK);
+    OgmrGraph gBurn = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gbA, &gBurn), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrGraphGetEntryCount(gBurn), 0u);
+    ogmrGraphBuilderRelease(gbA);
 
-    OgmrPatternBuilder pbO = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lexOther, &pbO), OGMR_STATUS_OK);
+    OgmrGraphBuilder gbO = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lexOther, &gbO), OGMR_STATUS_OK);
     OgmrNodeDesc nOther{mOther, 0u, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pbO, &nOther, &nid), OGMR_STATUS_OK);
-    OgmrPattern patOther = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pbO, &patOther), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gbO, &nOther, &nid), OGMR_STATUS_OK);
     OgmrGraph gOther = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pbO, &gOther), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pbO);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gbO, &gOther), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gbO);
 
     // GraphBuilder under lexB: cross-Context -> INVALID_ARGUMENT; missing symbols -> NOT_FOUND
     OgmrGraphBuilder gbB = nullptr;
     ASSERT_EQ(ogmrGraphBuilderCreate(lexB, &gbB), OGMR_STATUS_OK);
     OgmrInstanceId iid = 77u;
-    EXPECT_EQ(ogmrGraphBuilderAddInstance(gbB, patOther, &iid), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddInstance(gbB, gOther, &iid), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(iid, OGMR_INSTANCE_ID_NONE);
     iid = 77u;
-    EXPECT_EQ(ogmrGraphBuilderAddInstance(gbB, patBurn, &iid), OGMR_STATUS_NOT_FOUND);
+    EXPECT_EQ(ogmrGraphBuilderAddInstance(gbB, gBurn, &iid), OGMR_STATUS_NOT_FOUND);
     EXPECT_EQ(iid, OGMR_INSTANCE_ID_NONE);
 
-    // Cross-Context rejection in ogmrExecutionCreate (graph from ctx2, adapter from ctx1)
+    // Execution creation: 0-entry reusable graph -> VALIDATION_FAILED; cross-Context -> INVALID_ARGUMENT
     OgmrAdapter adp1 = nullptr;
     ASSERT_EQ(buildAdapter(ctx1, AdapterHooks{}, &adp1), OGMR_STATUS_OK);
     OgmrExecution poisonExec = reinterpret_cast<OgmrExecution>(0x1);
+    EXPECT_EQ(ogmrExecutionCreate(gBurn, adp1, nullptr, &poisonExec), OGMR_STATUS_VALIDATION_FAILED);
+    EXPECT_EQ(poisonExec, nullptr);
+    poisonExec = reinterpret_cast<OgmrExecution>(0x1);
     EXPECT_EQ(ogmrExecutionCreate(gOther, adp1, nullptr, &poisonExec), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(poisonExec, nullptr);
 
     ogmrAdapterRelease(adp1);
     ogmrGraphRelease(gOther);
     ogmrGraphBuilderRelease(gbB);
-    ogmrPatternRelease(patOther);
-    ogmrPatternRelease(patBurn);
+    ogmrGraphRelease(gBurn);
     ogmrLexiconRelease(lexM);
     ogmrLexiconRelease(lexOther);
     ogmrLexiconRelease(lexB);
@@ -1227,25 +1228,25 @@ TEST(CApiTcb, ScopedTokenFirewallMatrixAndExpiration) {
     ogmrLexiconBuilderRelease(lb);
 
     // 2 auto-IN -> LIF(theta=10) -> OUT(act) (triggers IN, OUT(concept), OUT(NONE), and mergeLoci!)
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeId nIn1 = 0, nIn2 = 0, nLif = 0, nOut = 0;
     OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc dLif{m, 0u, 10.0, 0.0, 0u, nullptr};
     OgmrNodeDesc dOut{0u, c, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn1), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn2), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dLif, &nLif), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
     OgmrChannelDesc e1{nIn1, nLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
     OgmrChannelDesc e2{nIn2, nLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
     OgmrChannelDesc e3{nLif, nOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e3), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e3), OGMR_STATUS_OK);
     OgmrGraph g = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
     struct FirewallWorld {
         OgmrChannelOpenContext savedOpen = nullptr;
@@ -1453,18 +1454,18 @@ TEST(CApiTcb, ZeroCallbackCreateReleaseAndNestedReentrancyABA) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeId n0 = 0, n1 = 0;
     OgmrNodeDesc d0{m, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc d1{0u, c, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d0, &n0), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d1, &n1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d0, &n0), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d1, &n1), OGMR_STATUS_OK);
     OgmrChannelDesc ch{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
     OgmrGraph g = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
     // 7a. Zero-callback Create / Release
     int cbCount = 0;
@@ -1657,7 +1658,7 @@ TEST(CApiTcb, ZeroCallbackCreateReleaseAndNestedReentrancyABA) {
 }
 
 /* ========================================================================= */
-/* 8. Multithreaded Lock-Free Concurrent Sharing (All 5 Immutable Handles)   */
+/* 8. Multithreaded Lock-Free Concurrent Sharing (All 4 Immutable Handles)   */
 /* ========================================================================= */
 
 TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
@@ -1675,20 +1676,18 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gbBase = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbBase), OGMR_STATUS_OK);
     OgmrNodeId n0 = 0, n1 = 0;
     OgmrNodeDesc d0{m1, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc d1{0u, c, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d0, &n0), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d1, &n1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gbBase, &d0, &n0), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gbBase, &d1, &n1), OGMR_STATUS_OK);
     OgmrChannelDesc ch{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch), OGMR_STATUS_OK);
-    OgmrPattern pat = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gbBase, &ch), OGMR_STATUS_OK);
     OgmrGraph graph = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gbBase, &graph), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gbBase);
 
     // ONE stateless OgmrAdapter shared lock-free across all 8 threads & 512 Executions!
     OgmrAdapter sharedAdp = nullptr;
@@ -1724,10 +1723,9 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
         workers.emplace_back([&, t]() {
             startBarrier.arrive_and_wait();
             for (int r = 0; r < kRunsPerThread; ++r) {
-                // Exercise concurrent AddRef / Release on all 5 shared handles
+                // Exercise concurrent AddRef / Release on all 4 shared immutable handles
                 ogmrContextAddRef(ctx);
                 ogmrLexiconAddRef(lex);
-                ogmrPatternAddRef(pat);
                 ogmrGraphAddRef(graph);
                 ogmrAdapterAddRef(sharedAdp);
 
@@ -1739,12 +1737,15 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
                 bool queryOk = (ogmrLexiconFindMeasure(lex, sv("m2"), &qm) == OGMR_STATUS_OK && qm == m2 &&
                                 ogmrLexiconGetConversionRoute(lex, m1, m2, &qroute) == OGMR_STATUS_OK &&
                                 qroute.reachable == OGMR_TRUE && std::fabs(qroute.rate - 0.8) < 1e-12 &&
-                                ogmrPatternGetNodeInfo(pat, 2u, &qni) == OGMR_STATUS_OK && qni.conceptId == c &&
+                                ogmrGraphGetNodeInfo(graph, 2u, &qni) == OGMR_STATUS_OK && qni.conceptId == c &&
                                 ogmrGraphGetEntryAt(graph, 0u, &qei) == OGMR_STATUS_OK && qei.measureId == m1);
                 if ((r % 16) == 0) {
                     std::string dumped;
                     queryOk = queryOk && (ogmrLexiconDumpJson(lex, collectStringSink, &dumped) == OGMR_STATUS_OK) &&
                               !dumped.empty();
+                    std::string dumpedG;
+                    queryOk = queryOk && (ogmrGraphDumpJson(graph, collectStringSink, &dumpedG) == OGMR_STATUS_OK) &&
+                              !dumpedG.empty();
                 }
 
                 OgmrGraph localGraph = nullptr;
@@ -1753,7 +1754,7 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
                     OgmrGraphBuilder gb = nullptr;
                     OgmrInstanceId iid = 0;
                     if (ogmrGraphBuilderCreate(lex, &gb) == OGMR_STATUS_OK &&
-                        ogmrGraphBuilderAddInstance(gb, pat, &iid) == OGMR_STATUS_OK &&
+                        ogmrGraphBuilderAddInstance(gb, graph, &iid) == OGMR_STATUS_OK &&
                         ogmrGraphBuilderBuild(gb, &localGraph) == OGMR_STATUS_OK) {
                         useGraph = localGraph;
                     } else {
@@ -1777,7 +1778,6 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
 
                 ogmrAdapterRelease(sharedAdp);
                 ogmrGraphRelease(graph);
-                ogmrPatternRelease(pat);
                 ogmrLexiconRelease(lex);
                 ogmrContextRelease(ctx);
             }
@@ -1788,7 +1788,6 @@ TEST(CApiTcb, MultithreadedImmutableAssetSharing) {
 
     ogmrAdapterRelease(sharedAdp);
     ogmrGraphRelease(graph);
-    ogmrPatternRelease(pat);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
 }
@@ -1811,27 +1810,27 @@ TEST(CApiTcb, ScopedTokensNeverAliasAcrossConsecutiveCallbacksOrAfterRelease) {
     ogmrLexiconBuilderRelease(lb);
 
     // 2 auto-IN -> shared LIF (triggers 2 openIn, 2 stepIn, 2 mergeLoci) + finite pipe -> OUT(act) (2 stepStream)!
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeId nIn1 = 0, nIn2 = 0, nLif = 0, nOut = 0;
     OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc dLif{m, 0u, 100.0, 0.0, 0u, nullptr};
     OgmrNodeDesc dOut{0u, cAct, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn1), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn2), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dLif, &nLif), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
     OgmrChannelDesc e1{nIn1, nLif, OGMR_EXIT_KIND_NONE, 0.5, kInf};
     OgmrChannelDesc e1Out{nIn1, nOut, OGMR_EXIT_KIND_NONE, 0.5, 5.0};
     OgmrChannelDesc e2{nIn2, nLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
     OgmrChannelDesc e3{nLif, nOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1Out), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e3), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1Out), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e3), OGMR_STATUS_OK);
     OgmrGraph g = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
     struct AliasState {
         OgmrChannelOpenContext savedOpen1 = nullptr;
@@ -1998,18 +1997,18 @@ TEST(CApiTcb, CustomAllocatorReentrancyAndOutOfRangeEnumsAndOomChannelPublicatio
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeId n0 = 0, n1 = 0;
         OgmrNodeDesc d0{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc d1{0u, c, 0.0, 0.0, 0u, nullptr};
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d0, &n0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d1, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d0, &n0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d1, &n1), OGMR_STATUS_OK);
         OgmrChannelDesc e{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e), OGMR_STATUS_OK);
         OgmrGraph g = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
 
         OgmrAdapter adp = nullptr;
         {
@@ -2067,18 +2066,18 @@ TEST(CApiTcb, CustomAllocatorReentrancyAndOutOfRangeEnumsAndOomChannelPublicatio
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeId n0 = 0, n1 = 0;
         OgmrNodeDesc d0{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc d1{0u, c, 0.0, 0.0, 0u, nullptr};
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d0, &n0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d1, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d0, &n0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d1, &n1), OGMR_STATUS_OK);
         OgmrChannelDesc e{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, 5.0};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e), OGMR_STATUS_OK);
         OgmrGraph g = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
 
         struct OomSt {
             std::vector<OgmrChannelId> opened;
@@ -2157,40 +2156,40 @@ TEST(CApiTcb, CustomAllocatorReentrancyAndOutOfRangeEnumsAndOomChannelPublicatio
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gbSub = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbSub), OGMR_STATUS_OK);
         OgmrNodeId n0 = 0, n1 = 0;
         OgmrNodeDesc d0{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc d1{0u, c, 0.0, 0.0, 0u, nullptr};
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d0, &n0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d1, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbSub, &d0, &n0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbSub, &d1, &n1), OGMR_STATUS_OK);
 
         const uint32_t badVal1 = 0xFFFFFFFFu;
         const uint32_t badVal2 = 0x80000000u;
         OgmrChannelDesc badCh{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, 1.0};
         std::memcpy(&badCh.exitKind, &badVal1, sizeof(uint32_t));
-        EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &badCh), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(ogmrGraphBuilderAddChannel(gbSub, &badCh), OGMR_STATUS_INVALID_ARGUMENT);
         std::memcpy(&badCh.exitKind, &badVal2, sizeof(uint32_t));
-        EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &badCh), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(ogmrGraphBuilderAddChannel(gbSub, &badCh), OGMR_STATUS_INVALID_ARGUMENT);
 
         OgmrChannelDesc goodCh{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, 1.0};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &goodCh), OGMR_STATUS_OK);
-        OgmrPattern pat = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gbSub, &goodCh), OGMR_STATUS_OK);
         OgmrGraph g = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbSub, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gbSub);
 
         OgmrGraphBuilder gb = nullptr;
         ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrInstanceId i1 = 0, i2 = 0;
-        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, pat, &i1), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, pat, &i2), OGMR_STATUS_OK);
-        OgmrGraphChannelDesc badGch{i1, n0, OGMR_EXIT_KIND_NONE, i2, n1, 1.0, 1.0};
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, g, &i1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, g, &i2), OGMR_STATUS_OK);
+        OgmrNodeId uFrom = 0, uTo = 0;
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i1, n0, &uFrom), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i2, n1, &uTo), OGMR_STATUS_OK);
+        OgmrChannelDesc badGch{uFrom, uTo, OGMR_EXIT_KIND_NONE, 1.0, 1.0};
         std::memcpy(&badGch.exitKind, &badVal1, sizeof(uint32_t));
         EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &badGch), OGMR_STATUS_INVALID_ARGUMENT);
         ogmrGraphBuilderRelease(gb);
-        ogmrPatternRelease(pat);
 
         OgmrAdapter adp = nullptr;
         ASSERT_EQ(buildAdapter(ctx, AdapterHooks{}, &adp), OGMR_STATUS_OK);
@@ -2233,22 +2232,22 @@ TEST(CApiTcb, OrderBZeroGlobalAllocAndAllocatorReentryOnReleaseAndScopedMutators
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeDesc nd{m, 0u, 0.0, 0.0, 0u, nullptr};
         for (int i = 0; i < 2049; ++i) {
             OgmrNodeId nid = 0;
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &nid), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &nd, &nid), OGMR_STATUS_OK);
         }
         OgmrGraph g = nullptr;
         OgmrStatus buildSt = OGMR_STATUS_INVALID_STATE;
         {
             ForbidGlobalNewGuard noGlobalNew;
-            buildSt = ogmrPatternBuilderBuildGraph(pb, &g);
+            buildSt = ogmrGraphBuilderBuild(gb, &g);
             EXPECT_EQ(noGlobalNew.violations(), 0u);
         }
         ASSERT_EQ(buildSt, OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ogmrGraphBuilderRelease(gb);
         ogmrGraphRelease(g);
         ogmrLexiconRelease(lex);
         ogmrContextRelease(ctx);
@@ -2332,18 +2331,18 @@ TEST(CApiTcb, OrderBZeroGlobalAllocAndAllocatorReentryOnReleaseAndScopedMutators
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeId n0 = 0, n1 = 0;
         OgmrNodeDesc d0{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc d1{0u, c, 0.0, 0.0, 0u, nullptr};
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d0, &n0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d1, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d0, &n0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d1, &n1), OGMR_STATUS_OK);
         OgmrChannelDesc ch0{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, 10.0};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch0), OGMR_STATUS_OK);
         OgmrGraph g = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
 
         OgmrAdapter adp = nullptr;
         AdapterHooks hooks{};
@@ -2431,30 +2430,30 @@ TEST(CApiTcb, OomCallbackCommitBoundariesAndPersistentNotifications) {
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeDesc dIn{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0, nullptr};
         OgmrNodeDesc dAct{m, cAct, 0.0, 0.0, 0, nullptr};
         OgmrNodeDesc dFlow{m, cFlow, 0.0, 0.0, 0, nullptr};
         OgmrNodeDesc dMatch{m, cMatch, 0.0, 0.0, 0, nullptr};
         OgmrNodeDesc dRest{m, cRest, 0.0, 0.0, 0, nullptr};
         OgmrNodeId nIn = 0, nAct = 0, nFlow = 0, nMatch = 0, nRest = 0;
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dAct, &nAct), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dFlow, &nFlow), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dMatch, &nMatch), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dRest, &nRest), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dAct, &nAct), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dFlow, &nFlow), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dMatch, &nMatch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dRest, &nRest), OGMR_STATUS_OK);
         OgmrChannelDesc e0{nIn, nAct, OGMR_EXIT_KIND_NONE, 1.0, kInf};
         OgmrChannelDesc eF{nAct, nFlow, OGMR_EXIT_KIND_FLOW, 0.2, kInf};
         OgmrChannelDesc eM{nAct, nMatch, OGMR_EXIT_KIND_MATCH, 0.5, kInf};
         OgmrChannelDesc eR{nAct, nRest, OGMR_EXIT_KIND_REST, 0.5, kInf};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eF), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eM), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eR), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eF), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eM), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eR), OGMR_STATUS_OK);
         OgmrGraph g = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
 
         struct SettleSt {
             OgmrConceptId cAct = 0, cFlow = 0, cMatch = 0, cRest = 0;
@@ -2572,22 +2571,22 @@ TEST(CApiTcb, OomCallbackCommitBoundariesAndPersistentNotifications) {
             ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
             ogmrLexiconBuilderRelease(lb);
 
-            OgmrPatternBuilder pb = nullptr;
-            ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+            OgmrGraphBuilder gb = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
             OgmrNodeDesc dIn{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0, nullptr};
             OgmrNodeDesc dLif{m, OGMR_CONCEPT_ID_NONE, 100.0, 1.0, 0, nullptr};
             OgmrNodeDesc dOut{m, cSink, 0.0, 0.0, 0, nullptr};
             OgmrNodeId nIn = 0, nLif = 0, nOut = 0;
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dLif, &nLif), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
             OgmrChannelDesc e0{nIn, nLif, OGMR_EXIT_KIND_NONE, 0.4, kInf};
             OgmrChannelDesc e1{nIn, nOut, OGMR_EXIT_KIND_NONE, 0.5, kInf};
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e0), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
             OgmrGraph g = nullptr;
-            ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-            ogmrPatternBuilderRelease(pb);
+            ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+            ogmrGraphBuilderRelease(gb);
 
             struct PersistSt {
                 int inSteps = 0;
@@ -2689,21 +2688,21 @@ TEST(CApiTcb, OomCallbackCommitBoundariesAndPersistentNotifications) {
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeDesc dIn{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0, nullptr};
         OgmrNodeDesc dOut{m, cSink, 0.0, 0.0, 0, nullptr};
         OgmrNodeId nIn1 = 0, nIn2 = 0, nOut = 0;
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn1), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn2), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
         OgmrChannelDesc e0{nIn1, nOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
         OgmrChannelDesc e1{nIn2, nOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
         OgmrGraph g = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
 
         struct TwoInSt {
             int inOpens = 0;
@@ -2790,43 +2789,43 @@ TEST(CApiTcb, Cyclic256SccZeroGlobalNewAndEmptyMergeLocusAlignment) {
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
 
         OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dR{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dOut{m, c, 0.0, 0.0, 0u, nullptr};
         OgmrNodeId in0 = 0, r0 = 0, w0 = 0;
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &in0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &r0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &w0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &in0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dR, &r0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &w0), OGMR_STATUS_OK);
         OgmrChannelDesc eInR0{in0, r0, OGMR_EXIT_KIND_NONE, 1.0, 1.0};
         OgmrChannelDesc eLoop{r0, r0, OGMR_EXIT_KIND_NONE, 0.5, 100.0};
         OgmrChannelDesc eR0W0{r0, w0, OGMR_EXIT_KIND_NONE, 0.5, kInf};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eInR0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eLoop), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eR0W0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eInR0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eLoop), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eR0W0), OGMR_STATUS_OK);
 
         for (int i = 0; i < 260; ++i) {
             OgmrNodeId ri = 0, wi = 0, ini = 0;
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &ri), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &wi), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &ini), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dR, &ri), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &wi), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &ini), OGMR_STATUS_OK);
             OgmrChannelDesc e1{ini, ri, OGMR_EXIT_KIND_NONE, 1.0, 2.0};
             OgmrChannelDesc e2{ri, wi, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
         }
 
         OgmrGraph g = nullptr;
         OgmrStatus buildSt = OGMR_STATUS_INVALID_STATE;
         {
             ForbidGlobalNewGuard noGlobalNew;
-            buildSt = ogmrPatternBuilderBuildGraph(pb, &g);
+            buildSt = ogmrGraphBuilderBuild(gb, &g);
             EXPECT_EQ(noGlobalNew.violations(), 0u);
         }
         ASSERT_EQ(buildSt, OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ogmrGraphBuilderRelease(gb);
 
         bool sawCyclicTopoB1 = false;
         OgmrAdapter adp = nullptr;
@@ -2878,25 +2877,25 @@ TEST(CApiTcb, Cyclic256SccZeroGlobalNewAndEmptyMergeLocusAlignment) {
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dLif{m, 0u, 5.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dOut{m, c, 0.0, 0.0, 0u, nullptr};
         OgmrNodeId in0 = 0, in1 = 0, lif = 0, out = 0;
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &in0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &in1), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dLif, &lif), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &out), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &in0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &in1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &lif), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &out), OGMR_STATUS_OK);
         OgmrChannelDesc e0{in0, lif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
         OgmrChannelDesc e1{in1, lif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
         OgmrChannelDesc e2{lif, out, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
         OgmrGraph g = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
 
         struct AlignSt {
             int openIdx = 0;
@@ -3018,22 +3017,22 @@ static void runConversionAllocationCase(bool direct, bool extended, size_t failS
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeId prev = 0;
     for (size_t i = 0; i < 7; i += direct ? 6 : 1) {
         OgmrNodeId id = 0;
         OgmrNodeDesc nd{measures[i], i == 6 ? sink : 0u, 0.0, 0.0, 0u, nullptr};
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &id), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &nd, &id), OGMR_STATUS_OK);
         if (i > 0) {
             OgmrChannelDesc edge{prev, id, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &edge), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &edge), OGMR_STATUS_OK);
         }
         prev = id;
     }
     OgmrGraph graph = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &graph), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
     struct Delivery { double amount = 0.0; int inputs = 0, outputs = 0; } received;
     OgmrAdapter adp = nullptr;
@@ -3121,9 +3120,10 @@ TEST(CApiTcb, BoundMeasurePrecedence) {
     ASSERT_EQ(ogmrContextCreate(nullptr, &ctx), OGMR_STATUS_OK);
     OgmrLexiconBuilder lb = nullptr;
     ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
-    OgmrMeasureId m1 = 0, m2 = 0;
+    OgmrMeasureId m1 = 0, m2 = 0, m3 = 0;
     ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("m1"), &m1), OGMR_STATUS_OK);
     ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("m2"), &m2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("m3"), &m3), OGMR_STATUS_OK);
     OgmrConceptId b = 0, u = 0, wl = 0;
     ASSERT_EQ(addSimpleConcept(lb, "bound", m1, &b), OGMR_STATUS_OK);
     ASSERT_EQ(addSimpleConcept(lb, "unbound", OGMR_MEASURE_ID_NONE, &u), OGMR_STATUS_OK);
@@ -3134,26 +3134,59 @@ TEST(CApiTcb, BoundMeasurePrecedence) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
-    // Bound / whitelist concepts reject disallowed measure IDs with INVALID_ARGUMENT before lookup
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+    OgmrValidationError verr{};
+
+    // Unknown measureId checks lexicon existence first -> NOT_FOUND / UNRESOLVED_MEASURE
+    // consistently across bound, whitelist, and unbound concepts.
     OgmrNodeDesc nd{99999u, b, 0.0, 0.0, 0u, nullptr};
     OgmrNodeId id = 42;
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &id), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nd, &id), OGMR_STATUS_NOT_FOUND);
     EXPECT_EQ(id, OGMR_NODE_ID_NONE);
+    ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &verr), OGMR_STATUS_OK);
+    EXPECT_EQ(verr.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+    EXPECT_EQ(verr.measureId, 99999u);
+    EXPECT_EQ(verr.conceptId, b);
 
     nd.conceptId = wl;
     id = 42;
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &id), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nd, &id), OGMR_STATUS_NOT_FOUND);
     EXPECT_EQ(id, OGMR_NODE_ID_NONE);
+    ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &verr), OGMR_STATUS_OK);
+    EXPECT_EQ(verr.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+    EXPECT_EQ(verr.measureId, 99999u);
+    EXPECT_EQ(verr.conceptId, wl);
 
-    // Unbound concept falls through to lexicon lookup -> NOT_FOUND
     nd.conceptId = u;
     id = 42;
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &id), OGMR_STATUS_NOT_FOUND);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nd, &id), OGMR_STATUS_NOT_FOUND);
     EXPECT_EQ(id, OGMR_NODE_ID_NONE);
+    ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &verr), OGMR_STATUS_OK);
+    EXPECT_EQ(verr.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+    EXPECT_EQ(verr.measureId, 99999u);
+    EXPECT_EQ(verr.conceptId, u);
 
-    ogmrPatternBuilderRelease(pb);
+    // Valid-but-disallowed lexicon measure IDs still reject with INVALID_ARGUMENT / UNALLOWED_MEASURE.
+    nd = OgmrNodeDesc{m2, b, 0.0, 0.0, 0u, nullptr};
+    id = 42;
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nd, &id), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(id, OGMR_NODE_ID_NONE);
+    ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &verr), OGMR_STATUS_OK);
+    EXPECT_EQ(verr.code, OGMR_VALIDATION_ERROR_UNALLOWED_MEASURE);
+    EXPECT_EQ(verr.measureId, m2);
+    EXPECT_EQ(verr.conceptId, b);
+
+    nd = OgmrNodeDesc{m3, wl, 0.0, 0.0, 0u, nullptr};
+    id = 42;
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nd, &id), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(id, OGMR_NODE_ID_NONE);
+    ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &verr), OGMR_STATUS_OK);
+    EXPECT_EQ(verr.code, OGMR_VALIDATION_ERROR_UNALLOWED_MEASURE);
+    EXPECT_EQ(verr.measureId, m3);
+    EXPECT_EQ(verr.conceptId, wl);
+
+    ogmrGraphBuilderRelease(gb);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
 }
@@ -3164,18 +3197,16 @@ struct BuilderHooks {
     TrackingAllocator ta;
     OgmrContext ctx = nullptr;
     OgmrLexiconBuilder lb = nullptr;
-    OgmrPatternBuilder pb = nullptr;
     OgmrGraphBuilder gb = nullptr;
     OgmrAdapterBuilder ab = nullptr;
     OgmrLexicon lex = nullptr;
-    OgmrPattern pattern = nullptr;
+    OgmrGraph subGraph = nullptr;
     OgmrNodeDesc node{1, 0, 0.0, 0.0, 0, nullptr};
     OgmrChannelDesc edge{1, 2, OGMR_EXIT_KIND_NONE, 0.5, 1.0};
-    OgmrGraphChannelDesc wire{1, 1, OGMR_EXIT_KIND_NONE, 2, 2, 0.5, 1.0};
-    enum Kind { Lex = 0, Pattern = 1, Graph = 2, Adapter = 3, Idle = 4 } active = Idle;
+    enum Kind { Lex = 0, Graph = 1, Adapter = 2, Idle = 3 } active = Idle;
     bool inside = false, releasing = false;
-    size_t probes[4][3]{};
-    size_t finalProbes[4]{};
+    size_t probes[3][3]{};
+    size_t finalProbes[3]{};
 
     void probe(size_t hook, const void* freed = nullptr) {
         if (active == Idle || inside) return;
@@ -3202,27 +3233,18 @@ struct BuilderHooks {
             EXPECT_EQ(ogmrLexiconBuilderBuild(lb, &result), busy);
             EXPECT_EQ(result, nullptr);
             ogmrLexiconBuilderRelease(lb);
-        } else if (active == Pattern) {
-            if (releasing && freed == pb) ++finalProbes[Pattern];
-            OgmrPattern result = reinterpret_cast<OgmrPattern>(this);
-            OgmrNodeId id = 42;
-            EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &node, &id), busy);
-            EXPECT_EQ(id, OGMR_NODE_ID_NONE);
-            EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &edge), busy);
-            EXPECT_EQ(ogmrPatternBuilderLoadJson(pb, sv("{}"), &jerr), busy);
-            EXPECT_EQ(ogmrPatternBuilderClear(pb), busy);
-            EXPECT_EQ(ogmrPatternBuilderBuild(pb, &result), busy);
-            EXPECT_EQ(result, nullptr);
-            graph = reinterpret_cast<OgmrGraph>(this);
-            EXPECT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), busy);
-            EXPECT_EQ(graph, nullptr);
-            ogmrPatternBuilderRelease(pb);
         } else if (active == Graph) {
             if (releasing && freed == gb) ++finalProbes[Graph];
-            OgmrInstanceId id = 42;
-            EXPECT_EQ(ogmrGraphBuilderAddInstance(gb, pattern, &id), busy);
-            EXPECT_EQ(id, OGMR_INSTANCE_ID_NONE);
-            EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &wire), busy);
+            OgmrNodeId nid = 42;
+            EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &node, &nid), busy);
+            EXPECT_EQ(nid, OGMR_NODE_ID_NONE);
+            OgmrInstanceId iid = 42;
+            EXPECT_EQ(ogmrGraphBuilderAddInstance(gb, subGraph, &iid), busy);
+            EXPECT_EQ(iid, OGMR_INSTANCE_ID_NONE);
+            nid = 42;
+            EXPECT_EQ(ogmrGraphBuilderGetInstanceNode(gb, 1u, 1u, &nid), busy);
+            EXPECT_EQ(nid, OGMR_NODE_ID_NONE);
+            EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &edge), busy);
             EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv("{}"), &jerr), busy);
             EXPECT_EQ(ogmrGraphBuilderClear(gb), busy);
             graph = reinterpret_cast<OgmrGraph>(this);
@@ -3255,13 +3277,13 @@ struct BuilderHooks {
         EXPECT_EQ(ogmrLexiconBuilderAddMeasure(independent, sv("own"), &id), OGMR_STATUS_OK);
         EXPECT_NE(id, OGMR_MEASURE_ID_NONE);
         EXPECT_EQ(ogmrLexiconBuilderBuild(independent, &own), OGMR_STATUS_OK);
-        OgmrPatternBuilder otherPattern = nullptr;
-        OgmrPattern built = nullptr;
+        OgmrGraphBuilder otherSub = nullptr;
+        OgmrGraph built = nullptr;
         OgmrNodeDesc nd{id, 0, 0.0, 0.0, 0, nullptr};
         OgmrNodeId nodeId = 0;
-        EXPECT_EQ(ogmrPatternBuilderCreate(own, &otherPattern), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrPatternBuilderAddNode(otherPattern, &nd, &nodeId), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrPatternBuilderBuild(otherPattern, &built), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderCreate(own, &otherSub), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderAddNode(otherSub, &nd, &nodeId), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderBuild(otherSub, &built), OGMR_STATUS_OK);
         OgmrGraphBuilder otherGraph = nullptr;
         OgmrInstanceId instance = 0;
         EXPECT_EQ(ogmrGraphBuilderCreate(own, &otherGraph), OGMR_STATUS_OK);
@@ -3274,8 +3296,8 @@ struct BuilderHooks {
         ogmrAdapterRelease(otherAdp);
         ogmrGraphRelease(graph);
         ogmrGraphBuilderRelease(otherGraph);
-        ogmrPatternRelease(built);
-        ogmrPatternBuilderRelease(otherPattern);
+        ogmrGraphRelease(built);
+        ogmrGraphBuilderRelease(otherSub);
         ogmrLexiconRelease(own);
         ogmrLexiconBuilderRelease(independent);
         inside = false;
@@ -3330,28 +3352,33 @@ TEST(CApiTcb, BuilderAllocatorReentrancy) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(h.lb, &lex), OGMR_STATUS_OK);
     h.active = BuilderHooks::Idle;
 
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &h.pb), OGMR_STATUS_OK);
-    h.active = BuilderHooks::Pattern;
-    for (uint32_t i = 1; i <= 2; ++i) {
-        OgmrNodeId id = 0;
-        ASSERT_EQ(ogmrPatternBuilderAddNode(h.pb, &h.node, &id), OGMR_STATUS_OK);
-        EXPECT_EQ(id, i);
+    // Build reusable child graph while Idle so h.subGraph is ready for Graph reentrancy probes
+    {
+        OgmrGraphBuilder gbSub = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbSub), OGMR_STATUS_OK);
+        OgmrNodeId s1 = 0, s2 = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbSub, &h.node, &s1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbSub, &h.node, &s2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gbSub, &h.edge), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbSub, &h.subGraph), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gbSub);
     }
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(h.pb, &h.edge), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderBuild(h.pb, &h.pattern), OGMR_STATUS_OK);
-    OgmrGraph g = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(h.pb, &g), OGMR_STATUS_OK);
-    h.active = BuilderHooks::Idle;
-    ogmrGraphRelease(g);
 
     ASSERT_EQ(ogmrGraphBuilderCreate(lex, &h.gb), OGMR_STATUS_OK);
     h.active = BuilderHooks::Graph;
-    for (uint32_t i = 1; i <= 2; ++i) {
-        OgmrInstanceId id = 0;
-        ASSERT_EQ(ogmrGraphBuilderAddInstance(h.gb, h.pattern, &id), OGMR_STATUS_OK);
-        EXPECT_EQ(id, i);
-    }
-    ASSERT_EQ(ogmrGraphBuilderAddChannel(h.gb, &h.wire), OGMR_STATUS_OK);
+    OgmrNodeId n1 = 0, n2 = 0;
+    ASSERT_EQ(ogmrGraphBuilderAddNode(h.gb, &h.node, &n1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(h.gb, &h.node, &n2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(h.gb, &h.edge), OGMR_STATUS_OK);
+    OgmrInstanceId i1 = 0, i2 = 0;
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(h.gb, h.subGraph, &i1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(h.gb, h.subGraph, &i2), OGMR_STATUS_OK);
+    OgmrNodeId uFrom = 0, uTo = 0;
+    ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(h.gb, i1, 1u, &uFrom), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(h.gb, i2, 2u, &uTo), OGMR_STATUS_OK);
+    OgmrChannelDesc wire{uFrom, uTo, OGMR_EXIT_KIND_NONE, 0.5, 1.0};
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(h.gb, &wire), OGMR_STATUS_OK);
+    OgmrGraph g = nullptr;
     ASSERT_EQ(ogmrGraphBuilderBuild(h.gb, &g), OGMR_STATUS_OK);
     h.active = BuilderHooks::Idle;
     ogmrGraphRelease(g);
@@ -3373,18 +3400,16 @@ TEST(CApiTcb, BuilderAllocatorReentrancy) {
     ogmrAdapterBuilderRelease(h.ab);
     h.active = BuilderHooks::Graph;
     ogmrGraphBuilderRelease(h.gb);
-    h.active = BuilderHooks::Pattern;
-    ogmrPatternBuilderRelease(h.pb);
     h.active = BuilderHooks::Lex;
     ogmrLexiconBuilderRelease(h.lb);
     h.active = BuilderHooks::Idle;
 
-    for (size_t b = 0; b < 4; ++b) {
+    for (size_t b = 0; b < 3; ++b) {
         for (size_t hook = 0; hook < 3; ++hook) EXPECT_GT(h.probes[b][hook], 0u) << "b=" << b << " hook=" << hook;
         EXPECT_EQ(h.finalProbes[b], 1u) << "b=" << b;
     }
 
-    ogmrPatternRelease(h.pattern);
+    ogmrGraphRelease(h.subGraph);
     ogmrLexiconRelease(lex);
     ogmrLexiconRelease(h.lex);
     ogmrContextRelease(h.ctx);
@@ -3572,31 +3597,26 @@ TEST(CApiTcb, RecyclingAllocatorBuilderAndExecutionReuse) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
+    OgmrGraphBuilder gb = nullptr;
     OgmrNodeDesc node{m, 0, 1.0, 0.0, 0, nullptr};
     OgmrNodeId id = 0;
-    OgmrPattern pattern = nullptr;
     OgmrGraph graph = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &node, &id), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pattern), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &node, &id), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &graph), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
     pool.recycle([&](OgmrLexiconBuilder* b) { return ogmrLexiconBuilderCreate(ctx, b); },
                  [](OgmrLexiconBuilder b) {
                      OgmrMeasureId measure = 0;
                      EXPECT_EQ(ogmrLexiconBuilderAddMeasure(b, sv("fresh"), &measure), OGMR_STATUS_OK);
                  }, ogmrLexiconBuilderRelease);
-    pool.recycle([&](OgmrPatternBuilder* b) { return ogmrPatternBuilderCreate(lex, b); },
-                 [&](OgmrPatternBuilder b) {
-                     OgmrNodeId added = 0;
-                     EXPECT_EQ(ogmrPatternBuilderAddNode(b, &node, &added), OGMR_STATUS_OK);
-                 }, ogmrPatternBuilderRelease);
     pool.recycle([&](OgmrGraphBuilder* b) { return ogmrGraphBuilderCreate(lex, b); },
                  [&](OgmrGraphBuilder b) {
+                     OgmrNodeId added = 0;
                      OgmrInstanceId instance = 0;
-                     EXPECT_EQ(ogmrGraphBuilderAddInstance(b, pattern, &instance), OGMR_STATUS_OK);
+                     EXPECT_EQ(ogmrGraphBuilderAddNode(b, &node, &added), OGMR_STATUS_OK);
+                     EXPECT_EQ(ogmrGraphBuilderAddInstance(b, graph, &instance), OGMR_STATUS_OK);
                  }, ogmrGraphBuilderRelease);
     pool.recycle([&](OgmrAdapterBuilder* b) { return ogmrAdapterBuilderCreate(ctx, b); },
                  [](OgmrAdapterBuilder b) {
@@ -3614,7 +3634,6 @@ TEST(CApiTcb, RecyclingAllocatorBuilderAndExecutionReuse) {
 
     ogmrAdapterRelease(adapter);
     ogmrGraphRelease(graph);
-    ogmrPatternRelease(pattern);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
     EXPECT_TRUE(pool.live.empty());
@@ -3696,20 +3715,20 @@ static void checkLastOwnerOrder(bool recycle) {
         OgmrLexiconBuilder lb = nullptr;
         OgmrMeasureId m = 0;
         OgmrLexicon lex = nullptr;
-        OgmrPatternBuilder pb = nullptr;
+        OgmrGraphBuilder gb = nullptr;
         OgmrGraph graph = nullptr;
         OgmrAdapter adapter = nullptr;
         ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
         ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
         ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("base"), &m), OGMR_STATUS_OK);
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeDesc lif{m, 0, 1.0, 0.0, 0, nullptr};
         OgmrNodeId id = 0;
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &lif, &id), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &lif, &id), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &graph), OGMR_STATUS_OK);
         ASSERT_EQ(buildAdapter(ctx, AdapterHooks{}, &adapter), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ogmrGraphBuilderRelease(gb);
         ogmrLexiconRelease(lex);
         ogmrLexiconBuilderRelease(lb);
         ogmrContextRelease(ctx);
@@ -3767,20 +3786,18 @@ TEST(CApiV1, AddRefReleaseLifecycleAndOrderIndependentTeardown) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeId n0 = 0, n1 = 0;
     OgmrNodeDesc d0{m, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc d1{0u, c, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d0, &n0), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d1, &n1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d0, &n0), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d1, &n1), OGMR_STATUS_OK);
     OgmrChannelDesc ch{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch), OGMR_STATUS_OK);
-    OgmrPattern pat = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
     OgmrGraph graph = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &graph), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
     OgmrAdapter adp = nullptr;
     {
@@ -3804,10 +3821,9 @@ TEST(CApiV1, AddRefReleaseLifecycleAndOrderIndependentTeardown) {
         ASSERT_EQ(buildAdapter(ctx, h, &adp), OGMR_STATUS_OK);
     }
 
-    // Acquire secondary references on all 5 shared handles
+    // Acquire secondary references on all 4 shared handles
     ogmrContextAddRef(ctx);
     ogmrLexiconAddRef(lex);
-    ogmrPatternAddRef(pat);
     ogmrGraphAddRef(graph);
     ogmrAdapterAddRef(adp);
 
@@ -3817,13 +3833,12 @@ TEST(CApiV1, AddRefReleaseLifecycleAndOrderIndependentTeardown) {
     // Release all primary handles in forward order (upstream before downstream)
     ogmrContextRelease(ctx);
     ogmrLexiconRelease(lex);
-    ogmrPatternRelease(pat);
     ogmrGraphRelease(graph);
     ogmrAdapterRelease(adp);
 
     // Secondary refs and Execution remain completely valid!
     EXPECT_EQ(ogmrLexiconGetMeasureCount(lex), 1u);
-    EXPECT_EQ(ogmrPatternGetNodeCount(pat), 2u);
+    EXPECT_EQ(ogmrGraphGetNodeCount(graph), 2u);
     EXPECT_EQ(ogmrGraphGetEntryCount(graph), 1u);
     double absorbed = 0.0;
     ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &absorbed), OGMR_STATUS_OK);
@@ -3832,7 +3847,6 @@ TEST(CApiV1, AddRefReleaseLifecycleAndOrderIndependentTeardown) {
     ogmrExecutionRelease(exec);
 
     // Release secondary handles in scrambled order
-    ogmrPatternRelease(pat);
     ogmrContextRelease(ctx);
     ogmrGraphRelease(graph);
     ogmrAdapterRelease(adp);
@@ -3841,7 +3855,7 @@ TEST(CApiV1, AddRefReleaseLifecycleAndOrderIndependentTeardown) {
     EXPECT_TRUE(ta.clean()) << "live=" << ta.live.size() << " violations=" << ta.contractViolations;
 }
 
-TEST(CApiV1, BuilderClearReuseAllFourBuilders) {
+TEST(CApiV1, BuilderClearReuseAllThreeBuilders) {
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(nullptr, &ctx), OGMR_STATUS_OK);
 
@@ -3877,59 +3891,57 @@ TEST(CApiV1, BuilderClearReuseAllFourBuilders) {
     EXPECT_EQ(qc1, c1);
     EXPECT_EQ(qc2, c2);
 
-    // 2. PatternBuilder Clear: 1-based OgmrNodeId restarts at 1, pat1 untouched
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex1, &pb), OGMR_STATUS_OK);
+    // 2. Unified GraphBuilder Clear: both 1-based OgmrNodeId and OgmrInstanceId restart at 1, built graphs untouched
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex1, &gb), OGMR_STATUS_OK);
     OgmrNodeDesc dIn{m1, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc dOut{0u, c1, 0.0, 0.0, 0u, nullptr};
     OgmrNodeId id1 = 0, id2 = 0;
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &id1), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &id2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &id1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &id2), OGMR_STATUS_OK);
     EXPECT_EQ(id1, 1u);
     EXPECT_EQ(id2, 2u);
     OgmrChannelDesc ch{id1, id2, OGMR_EXIT_KIND_NONE, 1.0, 10.0};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch), OGMR_STATUS_OK);
-    OgmrPattern pat1 = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+    OgmrGraph sub1 = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &sub1), OGMR_STATUS_OK);
 
-    ASSERT_EQ(ogmrPatternBuilderClear(pb), OGMR_STATUS_OK);
-    EXPECT_EQ(ogmrPatternBuilderClear(nullptr), OGMR_STATUS_INVALID_ARGUMENT);
+    ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrGraphBuilderClear(nullptr), OGMR_STATUS_INVALID_ARGUMENT);
     OgmrNodeId idRestart = 0;
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &idRestart), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &idRestart), OGMR_STATUS_OK);
     EXPECT_EQ(idRestart, 1u);
-    OgmrPattern pat2 = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat2), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    OgmrGraph sub2 = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &sub2), OGMR_STATUS_OK);
 
-    EXPECT_EQ(ogmrPatternGetNodeCount(pat1), 2u);
-    EXPECT_EQ(ogmrPatternGetChannelCount(pat1), 1u);
-    EXPECT_EQ(ogmrPatternGetNodeCount(pat2), 1u);
-    EXPECT_EQ(ogmrPatternGetChannelCount(pat2), 0u);
+    EXPECT_EQ(ogmrGraphGetNodeCount(sub1), 2u);
+    EXPECT_EQ(ogmrGraphGetChannelCount(sub1), 1u);
+    EXPECT_EQ(ogmrGraphGetNodeCount(sub2), 1u);
+    EXPECT_EQ(ogmrGraphGetChannelCount(sub2), 0u);
 
-    // 3. GraphBuilder Clear: 1-based OgmrInstanceId restarts at 1, g1 untouched
-    OgmrGraphBuilder gb = nullptr;
-    ASSERT_EQ(ogmrGraphBuilderCreate(lex1, &gb), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
     OgmrInstanceId inst1 = 0, inst2 = 0;
-    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, pat1, &inst1), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, pat1, &inst2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, sub1, &inst1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, sub1, &inst2), OGMR_STATUS_OK);
     EXPECT_EQ(inst1, 1u);
     EXPECT_EQ(inst2, 2u);
     OgmrGraph g1 = nullptr;
     ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g1), OGMR_STATUS_OK);
 
     ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
-    EXPECT_EQ(ogmrGraphBuilderClear(nullptr), OGMR_STATUS_INVALID_ARGUMENT);
     OgmrInstanceId instRestart = 0;
-    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, pat2, &instRestart), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, sub2, &instRestart), OGMR_STATUS_OK);
     EXPECT_EQ(instRestart, 1u);
     OgmrGraph g2 = nullptr;
     ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g2), OGMR_STATUS_OK);
     ogmrGraphBuilderRelease(gb);
 
     EXPECT_EQ(ogmrGraphGetEntryCount(g1), 2u);
+    EXPECT_EQ(ogmrGraphGetInstanceCount(g1), 2u);
     EXPECT_EQ(ogmrGraphGetEntryCount(g2), 1u);
+    EXPECT_EQ(ogmrGraphGetInstanceCount(g2), 1u);
 
-    // 4. AdapterBuilder Clear: resets callbacks to NULL, adp1 still works
+    // 3. AdapterBuilder Clear: resets callbacks to NULL, adp1 still works
     OgmrAdapterBuilder ab = nullptr;
     ASSERT_EQ(ogmrAdapterBuilderCreate(ctx, &ab), OGMR_STATUS_OK);
     ASSERT_EQ(ogmrAdapterBuilderSetInChannelStep(ab, [](void* ud, const OgmrInChannelStepInfo*, OgmrInChannelContext ictx) {
@@ -3969,8 +3981,8 @@ TEST(CApiV1, BuilderClearReuseAllFourBuilders) {
     ogmrAdapterRelease(adp1);
     ogmrGraphRelease(g2);
     ogmrGraphRelease(g1);
-    ogmrPatternRelease(pat2);
-    ogmrPatternRelease(pat1);
+    ogmrGraphRelease(sub2);
+    ogmrGraphRelease(sub1);
     ogmrLexiconRelease(lex2);
     ogmrLexiconRelease(lex1);
     ogmrContextRelease(ctx);
@@ -4037,53 +4049,56 @@ TEST(CApiV1, AllowedMeasuresModesAndNamedParamDesc) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
 
     // Verify Mode 0 (cAny): rejects 0, accepts any registered measure, rejects unknown
     const double p3[3] = {0.5, 0.0, 1.0};
     OgmrNodeId nid = 99u;
     OgmrNodeDesc nAnyZero{OGMR_MEASURE_ID_NONE, cAny, 0.0, 0.0, 3u, p3};
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nAnyZero, &nid), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nAnyZero, &nid), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(nid, OGMR_NODE_ID_NONE);
     OgmrNodeDesc nAnyEarth{mEarth, cAny, 0.0, 0.0, 3u, p3};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nAnyEarth, &nid), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &nAnyEarth, &nid), OGMR_STATUS_OK);
 
     // Verify Mode 1 (cOne): auto-inherits on 0, accepts mFire, rejects mIce
     OgmrNodeDesc nOneAuto{OGMR_MEASURE_ID_NONE, cOne, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nOneAuto, &nid), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &nOneAuto, &nid), OGMR_STATUS_OK);
     OgmrNodeDesc nOneFire{mFire, cOne, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nOneFire, &nid), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &nOneFire, &nid), OGMR_STATUS_OK);
     OgmrNodeDesc nOneIce{mIce, cOne, 0.0, 0.0, 0u, nullptr};
     nid = 99u;
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nOneIce, &nid), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nOneIce, &nid), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(nid, OGMR_NODE_ID_NONE);
 
     // Verify Mode >= 2 (cWl): rejects 0 (ambiguous!), accepts mFire and mIce, rejects mEarth
     const double p1 = 4.0;
     OgmrNodeDesc nWlZero{OGMR_MEASURE_ID_NONE, cWl, 0.0, 0.0, 1u, &p1};
     nid = 99u;
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nWlZero, &nid), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nWlZero, &nid), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(nid, OGMR_NODE_ID_NONE);
     OgmrNodeDesc nWlEarth{mEarth, cWl, 0.0, 0.0, 1u, &p1};
     nid = 99u;
-    EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nWlEarth, &nid), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nWlEarth, &nid), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(nid, OGMR_NODE_ID_NONE);
     OgmrNodeDesc nWlFire{mFire, cWl, 0.0, 0.0, 1u, &p1};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nWlFire, &nid), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &nWlFire, &nid), OGMR_STATUS_OK);
     OgmrNodeDesc nWlIce{mIce, cWl, 0.0, 0.0, 1u, &p1};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &nWlIce, &nid), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &nWlIce, &nid), OGMR_STATUS_OK);
 
-    // Verify auto-inherited measure materialized to mFire in Pattern queries
-    OgmrPattern pat = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat), OGMR_STATUS_OK);
+    // Verify auto-inherited measure materialized to mFire in reusable 0-entry Graph queries
+    OgmrGraph g = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrGraphGetEntryCount(g), 0u);
     OgmrNodeInfo ni{};
-    ASSERT_EQ(ogmrPatternGetNodeInfo(pat, 2u, &ni), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphGetNodeInfo(g, 2u, &ni), OGMR_STATUS_OK);
     EXPECT_EQ(ni.measureId, mFire);
     EXPECT_EQ(ni.conceptId, cOne);
+    EXPECT_EQ(ni.instanceId, OGMR_INSTANCE_ID_NONE);
+    EXPECT_EQ(ni.sourceNodeId, OGMR_NODE_ID_NONE);
 
-    ogmrPatternRelease(pat);
-    ogmrPatternBuilderRelease(pb);
+    ogmrGraphRelease(g);
+    ogmrGraphBuilderRelease(gb);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
 }
@@ -4101,18 +4116,18 @@ TEST(CApiV1, StatelessAdapterAndMovingUserdata) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeId n0 = 0, n1 = 0;
     OgmrNodeDesc d0{m, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc d1{0u, c, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d0, &n0), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &d1, &n1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d0, &n0), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d1, &n1), OGMR_STATUS_OK);
     OgmrChannelDesc ch{n0, n1, OGMR_EXIT_KIND_NONE, 1.0, 5.0};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
     OgmrGraph graph = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &graph), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
     struct MovingWorld {
         uint64_t magic = 0x51A7E1E550000001ull;
@@ -4235,8 +4250,9 @@ TEST(CApiV1, CompleteReadOnlyQueriesAndErrorMatrix) {
     EXPECT_EQ(ogmrLexiconGetMeasureCount(nullptr), 0u);
     EXPECT_EQ(ogmrLexiconGetConceptCount(nullptr), 0u);
     EXPECT_EQ(ogmrLexiconGetConversionCount(nullptr), 0u);
-    EXPECT_EQ(ogmrPatternGetNodeCount(nullptr), 0u);
-    EXPECT_EQ(ogmrPatternGetChannelCount(nullptr), 0u);
+    EXPECT_EQ(ogmrGraphGetNodeCount(nullptr), 0u);
+    EXPECT_EQ(ogmrGraphGetChannelCount(nullptr), 0u);
+    EXPECT_EQ(ogmrGraphGetInstanceCount(nullptr), 0u);
     EXPECT_EQ(ogmrGraphGetEntryCount(nullptr), 0u);
 
     OgmrMeasureId outM = 99u;
@@ -4258,12 +4274,23 @@ TEST(CApiV1, CompleteReadOnlyQueriesAndErrorMatrix) {
     OgmrConversionRoute cr{OGMR_TRUE, 9u, 2.0, 0.5};
     EXPECT_EQ(ogmrLexiconGetConversionRoute(nullptr, 1u, 2u, &cr), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(cr.reachable, OGMR_FALSE);
-    OgmrNodeInfo ni{1u, 2u, 3u, 4u, 5.0, 6.0, nullptr};
-    EXPECT_EQ(ogmrPatternGetNodeAt(nullptr, 0u, &ni), OGMR_STATUS_INVALID_ARGUMENT);
+    OgmrNodeInfo ni{1u, 1u, 1u, 2u, 3u, 4u, 5.0, 6.0, nullptr};
+    EXPECT_EQ(ogmrGraphGetNodeAt(nullptr, 0u, &ni), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(ni.id, 0u);
-    OgmrChannelInfo chi{1u, 2u, OGMR_EXIT_KIND_FLOW, 0.5, 1.0};
-    EXPECT_EQ(ogmrPatternGetChannelAt(nullptr, 0u, &chi), OGMR_STATUS_INVALID_ARGUMENT);
+    ni = OgmrNodeInfo{1u, 1u, 1u, 2u, 3u, 4u, 5.0, 6.0, nullptr};
+    EXPECT_EQ(ogmrGraphGetNodeInfo(nullptr, 1u, &ni), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ni.id, 0u);
+    OgmrChannelInfo chi{1u, 2u, OGMR_EXIT_KIND_FLOW, 1u, 0.5, 1.0};
+    EXPECT_EQ(ogmrGraphGetChannelAt(nullptr, 0u, &chi), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(chi.fromNodeId, 0u);
+    OgmrInstanceInfo ii{1u, 1u, 1u, reinterpret_cast<OgmrGraph>(0x1)};
+    EXPECT_EQ(ogmrGraphGetInstanceAt(nullptr, 0u, &ii), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ii.id, 0u);
+    EXPECT_EQ(ii.graph, nullptr);
+    ii = OgmrInstanceInfo{1u, 1u, 1u, reinterpret_cast<OgmrGraph>(0x1)};
+    EXPECT_EQ(ogmrGraphGetInstanceInfo(nullptr, 1u, &ii), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ii.id, 0u);
+    EXPECT_EQ(ii.graph, nullptr);
     OgmrGraphEntryInfo gei{5u, 10.0};
     EXPECT_EQ(ogmrGraphGetEntryAt(nullptr, 0u, &gei), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(gei.measureId, 0u);
@@ -4368,32 +4395,33 @@ TEST(CApiV1, CompleteReadOnlyQueriesAndErrorMatrix) {
     EXPECT_EQ(ogmrLexiconGetConversionRoute(lex, OGMR_MEASURE_ID_NONE, mFire, &cr), OGMR_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(ogmrLexiconGetConversionRoute(lex, mMana, 9999u, &cr), OGMR_STATUS_NOT_FOUND);
 
-    // Pattern & Graph queries (2 auto-IN entries with finite and +INFINITY bandwidth)
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    // Unified Graph queries (2 auto-IN entries with finite and +INFINITY bandwidth + 0 instances)
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeId nInFin = 0, nInInf = 0, nOut = 0;
     const double pVals[2] = {4.5, -2.0};
     OgmrNodeDesc dInM{mMana, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc dInF{mFire, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc dOut{mIce, cBurst, 1.5, 0.25, 2u, pVals};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dInM, &nInFin), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dInF, &nInInf), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInM, &nInFin), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInF, &nInInf), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
     OgmrChannelDesc ch1{nInFin, nOut, OGMR_EXIT_KIND_NONE, 1.0, 12.5};
     OgmrChannelDesc ch2{nInInf, nOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch1), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch2), OGMR_STATUS_OK);
 
-    OgmrPattern pat = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat), OGMR_STATUS_OK);
     OgmrGraph graph = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &graph), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
-    EXPECT_EQ(ogmrPatternGetNodeCount(pat), 3u);
-    EXPECT_EQ(ogmrPatternGetChannelCount(pat), 2u);
-    ASSERT_EQ(ogmrPatternGetNodeInfo(pat, nOut, &ni), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrGraphGetNodeCount(graph), 3u);
+    EXPECT_EQ(ogmrGraphGetChannelCount(graph), 2u);
+    EXPECT_EQ(ogmrGraphGetInstanceCount(graph), 0u);
+    ASSERT_EQ(ogmrGraphGetNodeInfo(graph, nOut, &ni), OGMR_STATUS_OK);
     EXPECT_EQ(ni.id, nOut);
+    EXPECT_EQ(ni.instanceId, OGMR_INSTANCE_ID_NONE);
+    EXPECT_EQ(ni.sourceNodeId, OGMR_NODE_ID_NONE);
     EXPECT_EQ(ni.measureId, mIce);
     EXPECT_EQ(ni.conceptId, cBurst);
     EXPECT_DOUBLE_EQ(ni.threshold, 1.5);
@@ -4401,17 +4429,22 @@ TEST(CApiV1, CompleteReadOnlyQueriesAndErrorMatrix) {
     ASSERT_EQ(ni.paramCount, 2u);
     EXPECT_DOUBLE_EQ(ni.params[0], 4.5);
     EXPECT_DOUBLE_EQ(ni.params[1], -2.0);
-    EXPECT_EQ(ogmrPatternGetNodeAt(pat, 3u, &ni), OGMR_STATUS_INVALID_ARGUMENT);
-    EXPECT_EQ(ogmrPatternGetNodeInfo(pat, OGMR_NODE_ID_NONE, &ni), OGMR_STATUS_INVALID_ARGUMENT);
-    EXPECT_EQ(ogmrPatternGetNodeInfo(pat, 4u, &ni), OGMR_STATUS_NOT_FOUND);
+    EXPECT_EQ(ogmrGraphGetNodeAt(graph, 3u, &ni), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphGetNodeInfo(graph, OGMR_NODE_ID_NONE, &ni), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphGetNodeInfo(graph, 4u, &ni), OGMR_STATUS_NOT_FOUND);
 
-    ASSERT_EQ(ogmrPatternGetChannelAt(pat, 0u, &chi), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphGetChannelAt(graph, 0u, &chi), OGMR_STATUS_OK);
     EXPECT_EQ(chi.fromNodeId, nInFin);
     EXPECT_EQ(chi.toNodeId, nOut);
     EXPECT_EQ(chi.exitKind, OGMR_EXIT_KIND_NONE);
+    EXPECT_EQ(chi.instanceId, OGMR_INSTANCE_ID_NONE);
     EXPECT_DOUBLE_EQ(chi.weight, 1.0);
     EXPECT_DOUBLE_EQ(chi.bandwidth, 12.5);
-    EXPECT_EQ(ogmrPatternGetChannelAt(pat, 2u, &chi), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphGetChannelAt(graph, 2u, &chi), OGMR_STATUS_INVALID_ARGUMENT);
+
+    EXPECT_EQ(ogmrGraphGetInstanceAt(graph, 0u, &ii), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphGetInstanceInfo(graph, OGMR_INSTANCE_ID_NONE, &ii), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphGetInstanceInfo(graph, 1u, &ii), OGMR_STATUS_NOT_FOUND);
 
     // Graph entry queries (canonical order: mMana before mFire)
     EXPECT_EQ(ogmrGraphGetEntryCount(graph), 2u);
@@ -4425,13 +4458,12 @@ TEST(CApiV1, CompleteReadOnlyQueriesAndErrorMatrix) {
     EXPECT_EQ(ogmrGraphGetEntryAt(graph, 2u, &gei), OGMR_STATUS_INVALID_ARGUMENT);
 
     ogmrGraphRelease(graph);
-    ogmrPatternRelease(pat);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
 }
 
 TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
-    // 1. Lossless DumpJson -> LoadJson -> Build round-trip for Lexicon & Pattern + External NamedPattern Graph LoadJson
+    // 1. Lossless DumpJson -> LoadJson -> Build round-trip for Lexicon & Graph + External NamedGraph Graph LoadJson
     {
         TrackingAllocator ta;
         OgmrAllocator vt = ta.vtable();
@@ -4465,7 +4497,7 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
         OgmrLexicon lex1 = nullptr;
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex1), OGMR_STATUS_OK);
 
-        // Lexicon DumpJson -> LoadJson under ForbidGlobalNewGuard
+        // Lexicon DumpJson -> LoadJson under ForbidGlobalNewGuard (Choice 2A omits "id")
         std::string dumpedLex;
         dumpedLex.reserve(4096);
         {
@@ -4473,6 +4505,8 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
             ASSERT_EQ(ogmrLexiconDumpJson(lex1, collectStringSink, &dumpedLex), OGMR_STATUS_OK);
             EXPECT_EQ(noGlobalNew.violations(), 0u);
         }
+        EXPECT_EQ(dumpedLex.find("\"id\""), std::string::npos);
+        EXPECT_EQ(dumpedLex.find("ogmr.lexicon"), std::string::npos);
         OgmrJsonError jErr{99u, 99u, 99u, OGMR_JSON_ERROR_SYNTAX};
         {
             ForbidGlobalNewGuard noGlobalNew;
@@ -4515,60 +4549,61 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
         EXPECT_TRUE(std::isinf(ci2.params[2].range.min) && ci2.params[2].range.min < 0.0);
         EXPECT_TRUE(std::isinf(ci2.params[2].range.max) && ci2.params[2].range.max > 0.0);
 
-        // Pattern DumpJson -> LoadJson lossless round-trip (all exit kinds, finite & +inf bandwidth)
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex1, &pb), OGMR_STATUS_OK);
+        // Graph DumpJson -> LoadJson lossless round-trip (all exit kinds, finite & +inf bandwidth, Choice 2A omits "lexicon")
+        OgmrGraphBuilder gbFlat = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex1, &gbFlat), OGMR_STATUS_OK);
         OgmrNodeId nIn = 0, nAct = 0, nFlow = 0, nMatch = 0, nRest = 0;
         const double pVals[3] = {3.0, 2.0, -4.0};
         OgmrNodeDesc dnIn{mA, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dnAct{mB, cid2, 2.0, 0.5, 3u, pVals};
         OgmrNodeDesc dnEnd{mC, cid0, 0.0, 0.0, 0u, nullptr};
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dnIn, &nIn), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dnAct, &nAct), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dnEnd, &nFlow), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dnEnd, &nMatch), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dnEnd, &nRest), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbFlat, &dnIn, &nIn), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbFlat, &dnAct, &nAct), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbFlat, &dnEnd, &nFlow), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbFlat, &dnEnd, &nMatch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbFlat, &dnEnd, &nRest), OGMR_STATUS_OK);
         OgmrChannelDesc cNone{nIn, nAct, OGMR_EXIT_KIND_NONE, 1.0, 15.0};
         OgmrChannelDesc cFlow{nAct, nFlow, OGMR_EXIT_KIND_FLOW, 0.3, kInf};
         OgmrChannelDesc cMatch{nAct, nMatch, OGMR_EXIT_KIND_MATCH, 0.6, 8.0};
         OgmrChannelDesc cRest{nAct, nRest, OGMR_EXIT_KIND_REST, 0.4, kInf};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &cNone), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &cFlow), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &cMatch), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &cRest), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gbFlat, &cNone), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gbFlat, &cFlow), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gbFlat, &cMatch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gbFlat, &cRest), OGMR_STATUS_OK);
 
-        OgmrPattern pat1 = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat1), OGMR_STATUS_OK);
+        OgmrGraph gFlat1 = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbFlat, &gFlat1), OGMR_STATUS_OK);
 
-        std::string dumpedPat;
-        dumpedPat.reserve(4096);
+        std::string dumpedGraph;
+        dumpedGraph.reserve(4096);
         {
             ForbidGlobalNewGuard noGlobalNew;
-            ASSERT_EQ(ogmrPatternDumpJson(pat1, collectStringSink, &dumpedPat), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphDumpJson(gFlat1, collectStringSink, &dumpedGraph), OGMR_STATUS_OK);
             EXPECT_EQ(noGlobalNew.violations(), 0u);
         }
+        EXPECT_EQ(dumpedGraph.find("\"lexicon\""), std::string::npos);
+        EXPECT_EQ(dumpedGraph.find("ogmr.lexicon"), std::string::npos);
         {
             ForbidGlobalNewGuard noGlobalNew;
-            ASSERT_EQ(ogmrPatternBuilderLoadJson(pb, sv(dumpedPat), &jErr), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderLoadJson(gbFlat, 0u, nullptr, sv(dumpedGraph), &jErr), OGMR_STATUS_OK);
             EXPECT_EQ(noGlobalNew.violations(), 0u);
         }
-        OgmrPattern pat2 = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat2), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrPatternGetNodeCount(pat2), 5u);
-        EXPECT_EQ(ogmrPatternGetChannelCount(pat2), 4u);
+        OgmrGraph gFlat2 = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbFlat, &gFlat2), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetNodeCount(gFlat2), 5u);
+        EXPECT_EQ(ogmrGraphGetChannelCount(gFlat2), 4u);
         OgmrChannelInfo ch0{}, ch1{};
-        ASSERT_EQ(ogmrPatternGetChannelAt(pat2, 0u, &ch0), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternGetChannelAt(pat2, 1u, &ch1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphGetChannelAt(gFlat2, 0u, &ch0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphGetChannelAt(gFlat2, 1u, &ch1), OGMR_STATUS_OK);
         EXPECT_DOUBLE_EQ(ch0.bandwidth, 15.0);
         EXPECT_EQ(ch1.exitKind, OGMR_EXIT_KIND_FLOW);
         EXPECT_TRUE(std::isinf(ch1.bandwidth) && ch1.bandwidth > 0.0);
 
-        // External OgmrNamedPattern + named instance refs in GraphBuilderLoadJson
-        OgmrPatternBuilder pbExt = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex1, &pbExt), OGMR_STATUS_OK);
-        const char* patNamedJson = R"({
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "test.lex",
+        // External OgmrNamedGraph + inline subgraphs + symmetric endpoints in GraphBuilderLoadJson
+        OgmrGraphBuilder gbExt = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex1, &gbExt), OGMR_STATUS_OK);
+        const char* extSubJson = R"({
+            "format": "ogmr-graph/1.0.0",
             "nodes": [
                 { "name": "in_a", "measure": "alpha" },
                 { "name": "act_b", "concept": "one_c" }
@@ -4577,33 +4612,30 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
                 { "from": "in_a", "to": "act_b", "weight": 1.0, "bandwidth": 20.0 }
             ]
         })";
-        ASSERT_EQ(ogmrPatternBuilderLoadJson(pbExt, sv(patNamedJson), &jErr), OGMR_STATUS_OK);
-        OgmrPattern patExt = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuild(pbExt, &patExt), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pbExt);
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gbExt, 0u, nullptr, sv(extSubJson), &jErr), OGMR_STATUS_OK);
+        OgmrGraph gExt = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbExt, &gExt), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gbExt);
 
         OgmrGraphBuilder gb = nullptr;
         ASSERT_EQ(ogmrGraphBuilderCreate(lex1, &gb), OGMR_STATUS_OK);
-        OgmrNamedPattern extTable[1] = { { sv("ext.src"), patExt } };
+        OgmrNamedGraph extTable[1] = { { sv("ext.src"), gExt } };
         const char* graphNamedJson = R"({
             "format": "ogmr-graph/1.0.0",
-            "lexicon": "test.lex",
-            "patterns": {
+            "subgraphs": {
                 "inline.sink": {
-                    "format": "ogmr-pattern/1.0.0",
-                    "lexicon": "test.lex",
                     "nodes": [
                         { "name": "leaf", "measure": "gamma", "concept": "any_c" }
                     ]
                 }
             },
             "instances": [
-                { "pattern": "ext.src", "name": "head" },
-                { "pattern": "inline.sink", "name": "tail" }
+                { "graph": "ext.src", "name": "head" },
+                { "graph": "inline.sink", "name": "tail" }
             ],
             "channels": [
-                { "fromInstance": "head", "fromNode": 2, "exit": "flow",
-                  "toInstance": "tail", "toNode": "leaf", "weight": 0.5, "bandwidth": 5.0 }
+                { "from": { "instance": "head", "node": 2 }, "exit": "flow",
+                  "to": { "instance": "tail", "node": "leaf" }, "weight": 0.5, "bandwidth": 5.0 }
             ]
         })";
         {
@@ -4614,6 +4646,7 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
         OgmrGraph composed = nullptr;
         ASSERT_EQ(ogmrGraphBuilderBuild(gb, &composed), OGMR_STATUS_OK);
         EXPECT_EQ(ogmrGraphGetEntryCount(composed), 1u);
+        EXPECT_EQ(ogmrGraphGetInstanceCount(composed), 2u);
         OgmrGraphEntryInfo ge{};
         ASSERT_EQ(ogmrGraphGetEntryAt(composed, 0u, &ge), OGMR_STATUS_OK);
         EXPECT_EQ(ge.measureId, mA);
@@ -4621,10 +4654,10 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
 
         ogmrGraphRelease(composed);
         ogmrGraphBuilderRelease(gb);
-        ogmrPatternRelease(patExt);
-        ogmrPatternRelease(pat2);
-        ogmrPatternRelease(pat1);
-        ogmrPatternBuilderRelease(pb);
+        ogmrGraphRelease(gExt);
+        ogmrGraphRelease(gFlat2);
+        ogmrGraphRelease(gFlat1);
+        ogmrGraphBuilderRelease(gbFlat);
         ogmrLexiconRelease(lex2);
         ogmrLexiconRelease(lex1);
         ogmrLexiconBuilderRelease(lb);
@@ -4641,7 +4674,7 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
         OgmrMeasureId mKeep = 0;
         ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("keep_me"), &mKeep), OGMR_STATUS_OK);
 
-        // Multi-line syntax error: verify byteOffset, line == 2, column == 10, code == SYNTAX
+        // Multi-line syntax error: verify byteOffset, line == 2, column == 9, code == SYNTAX
         const char* badSyntax = "{\n  \"id\": @\n}";
         OgmrJsonError err{};
         EXPECT_EQ(ogmrLexiconBuilderLoadJson(lb, 0u, nullptr, sv(badSyntax), &err), OGMR_STATUS_VALIDATION_FAILED);
@@ -4656,12 +4689,12 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
         };
         const BadLexCase badLexCases[] = {
             {"[]", OGMR_JSON_ERROR_SCHEMA_TYPE},
-            {R"({"format":"ogmr-lexicon/1.0.0"})", OGMR_JSON_ERROR_MISSING_FIELD},
-            {R"({"format":"ogmr-lexicon/1.0.0","id":"x","bogus":1})", OGMR_JSON_ERROR_UNKNOWN_FIELD},
-            {R"({"format":"ogmr-lexicon/1.0.0","id":"x","concepts":[{"name":"c","allowedMeasures":["nope"]}]})", OGMR_JSON_ERROR_UNRESOLVED_REF},
-            {R"({"format":"ogmr-lexicon/1.0.0","id":"x","measures":[{"name":"a"},{"name":"a"}]})", OGMR_JSON_ERROR_DUPLICATE_NAME},
-            {R"({"format":"ogmr-lexicon/1.0.0","id":"x","measures":[{"name":""}]})", OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE},
-            {R"({"format":"ogmr-lexicon/9.9.9","id":"x"})", OGMR_JSON_ERROR_VALIDATION_FAILED},
+            {R"({"id":"x"})", OGMR_JSON_ERROR_MISSING_FIELD},
+            {R"({"format":"ogmr-lexicon/1.0.0","bogus":1})", OGMR_JSON_ERROR_UNKNOWN_FIELD},
+            {R"({"format":"ogmr-lexicon/1.0.0","concepts":[{"name":"c","allowedMeasures":["nope"]}]})", OGMR_JSON_ERROR_UNRESOLVED_REF},
+            {R"({"format":"ogmr-lexicon/1.0.0","measures":[{"name":"a"},{"name":"a"}]})", OGMR_JSON_ERROR_DUPLICATE_NAME},
+            {R"({"format":"ogmr-lexicon/1.0.0","measures":[{"name":""}]})", OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE},
+            {R"({"format":"ogmr-lexicon/9.9.9"})", OGMR_JSON_ERROR_VALIDATION_FAILED},
         };
         for (size_t i = 0; i < std::size(badLexCases); ++i) {
             err = OgmrJsonError{};
@@ -4678,35 +4711,31 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
         ASSERT_EQ(ogmrLexiconFindMeasure(lexKept, sv("keep_me"), &foundKeep), OGMR_STATUS_OK);
         EXPECT_EQ(foundKeep, mKeep);
 
-        // Pre-populated PatternBuilder & GraphBuilder rollback checks
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lexKept, &pb), OGMR_STATUS_OK);
-        OgmrNodeDesc dKeep{mKeep, 0u, 0.0, 0.0, 0u, nullptr};
-        OgmrNodeId nidKeep = 0;
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dKeep, &nidKeep), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrPatternBuilderLoadJson(pb, sv(R"({"format":"ogmr-pattern/1.0.0","lexicon":"x","nodes":[]})"), &err),
-                  OGMR_STATUS_VALIDATION_FAILED);
-        EXPECT_EQ(err.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
-        OgmrPattern patKept = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuild(pb, &patKept), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrPatternGetNodeCount(patKept), 1u);
-
+        // Pre-populated unified GraphBuilder rollback checks (empty nodes + unresolved instance ref)
         OgmrGraphBuilder gb = nullptr;
         ASSERT_EQ(ogmrGraphBuilderCreate(lexKept, &gb), OGMR_STATUS_OK);
-        OgmrInstanceId iidKeep = 0;
-        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, patKept, &iidKeep), OGMR_STATUS_OK);
+        OgmrNodeDesc dKeep{mKeep, 0u, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nidKeep = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dKeep, &nidKeep), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(R"({"format":"ogmr-graph/1.0.0","nodes":[]})"), &err),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(err.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        OgmrValidationError verr{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &verr), OGMR_STATUS_OK);
+        EXPECT_EQ(verr.code, OGMR_VALIDATION_ERROR_EMPTY_GRAPH);
+
         EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr,
-                  sv(R"({"format":"ogmr-graph/1.0.0","lexicon":"x","instances":[{"pattern":"missing"}]})"), &err),
+                  sv(R"({"format":"ogmr-graph/1.0.0","instances":[{"graph":"missing"}]})"), &err),
                   OGMR_STATUS_VALIDATION_FAILED);
         EXPECT_EQ(err.code, OGMR_JSON_ERROR_UNRESOLVED_REF);
+
         OgmrGraph graphKept = nullptr;
         ASSERT_EQ(ogmrGraphBuilderBuild(gb, &graphKept), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetNodeCount(graphKept), 1u);
         EXPECT_EQ(ogmrGraphGetEntryCount(graphKept), 1u);
 
         ogmrGraphRelease(graphKept);
         ogmrGraphBuilderRelease(gb);
-        ogmrPatternRelease(patKept);
-        ogmrPatternBuilderRelease(pb);
         ogmrLexiconRelease(lexKept);
         ogmrLexiconBuilderRelease(lb);
         ogmrContextRelease(ctx);
@@ -4716,37 +4745,30 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
     {
         const char* lexDoc = R"({
             "format": "ogmr-lexicon/1.0.0",
-            "id": "oom.lex",
             "measures": [{"name":"fire"},{"name":"frost"}],
             "conversions": [{"from":"fire","to":"frost","rate":0.8,"loss":0.1}],
             "concepts": [{"name":"burst","allowedMeasures":["fire","frost"],"params":[{"name":"radius","min":0,"max":10}]}]
         })";
-        const char* patDoc = R"({
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "oom.lex",
+        const char* flatGraphDoc = R"({
+            "format": "ogmr-graph/1.0.0",
             "nodes": [
                 {"name":"src","measure":"fire"},
                 {"name":"dst","measure":"frost","concept":"burst","params":{"radius":4}}
             ],
             "channels": [{"from":"src","to":"dst","weight":1.0,"bandwidth":10.0}]
         })";
-        const char* graphDoc = R"({
+        const char* nestedGraphDoc = R"({
             "format": "ogmr-graph/1.0.0",
-            "lexicon": "oom.lex",
-            "patterns": {
-                "p1": {
-                    "format": "ogmr-pattern/1.0.0",
-                    "lexicon": "oom.lex",
+            "subgraphs": {
+                "sub_src": {
                     "nodes": [{"name":"in_f","measure":"fire"}]
                 },
-                "p2": {
-                    "format": "ogmr-pattern/1.0.0",
-                    "lexicon": "oom.lex",
+                "sub_dst": {
                     "nodes": [{"name":"out_b","measure":"frost","concept":"burst","params":{"radius":5}}]
                 }
             },
-            "instances": [{"pattern":"p1","name":"a"},{"pattern":"p2","name":"b"}],
-            "channels": [{"fromInstance":"a","fromNode":"in_f","toInstance":"b","toNode":"out_b","weight":1.0,"bandwidth":8.0}]
+            "instances": [{"graph":"sub_src","name":"a"},{"graph":"sub_dst","name":"b"}],
+            "channels": [{"from":{"instance":"a","node":"in_f"},"to":{"instance":"b","node":"out_b"},"weight":1.0,"bandwidth":8.0}]
         })";
 
         auto runJsonOomPass = [&](size_t failAt, size_t& outOps) -> OgmrStatus {
@@ -4758,8 +4780,8 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
             OgmrStatus st = ogmrContextCreate(&cd, &ctx);
             OgmrLexiconBuilder lb = nullptr;
             OgmrLexicon lex = nullptr;
-            OgmrPatternBuilder pb = nullptr;
-            OgmrPattern pat = nullptr;
+            OgmrGraphBuilder gbFlat = nullptr;
+            OgmrGraph gFlat = nullptr;
             OgmrGraphBuilder gb = nullptr;
             OgmrGraph g = nullptr;
             std::string sinkBuf;
@@ -4771,20 +4793,20 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
                 if (st == OGMR_STATUS_OK) st = ogmrLexiconBuilderLoadJson(lb, 0u, nullptr, sv(lexDoc), nullptr);
                 if (st == OGMR_STATUS_OK) st = ogmrLexiconBuilderBuild(lb, &lex);
                 if (st == OGMR_STATUS_OK) st = ogmrLexiconDumpJson(lex, collectStringSink, &sinkBuf);
-                if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderCreate(lex, &pb);
-                if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderLoadJson(pb, sv(patDoc), nullptr);
-                if (st == OGMR_STATUS_OK) st = ogmrPatternBuilderBuild(pb, &pat);
-                if (st == OGMR_STATUS_OK) st = ogmrPatternDumpJson(pat, collectStringSink, &sinkBuf);
+                if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderCreate(lex, &gbFlat);
+                if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderLoadJson(gbFlat, 0u, nullptr, sv(flatGraphDoc), nullptr);
+                if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderBuild(gbFlat, &gFlat);
+                if (st == OGMR_STATUS_OK) st = ogmrGraphDumpJson(gFlat, collectStringSink, &sinkBuf);
                 if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderCreate(lex, &gb);
-                if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(graphDoc), nullptr);
+                if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(nestedGraphDoc), nullptr);
                 if (st == OGMR_STATUS_OK) st = ogmrGraphBuilderBuild(gb, &g);
                 EXPECT_EQ(noGlobalNew.violations(), 0u);
             }
 
             ogmrGraphRelease(g);
             ogmrGraphBuilderRelease(gb);
-            ogmrPatternRelease(pat);
-            ogmrPatternBuilderRelease(pb);
+            ogmrGraphRelease(gFlat);
+            ogmrGraphBuilderRelease(gbFlat);
             ogmrLexiconRelease(lex);
             ogmrLexiconBuilderRelease(lb);
             ogmrContextRelease(ctx);
@@ -4811,7 +4833,7 @@ TEST(CApiV1, ConformanceVectorsLexiconAndGraph) {
         std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "spec" / "vectors";
 
     // =====================================================================
-    // Part A: All 17 Lexicon Conformance Vectors (spec/vectors/lexicon.json)
+    // Part A: All 18 Lexicon Conformance Vectors (spec/vectors/lexicon.json)
     // =====================================================================
     {
         std::string text;
@@ -4824,7 +4846,7 @@ TEST(CApiV1, ConformanceVectorsLexiconAndGraph) {
         const JsonVal* invalidArr = root.field("invalid");
         ASSERT_NE(validArr, nullptr);
         ASSERT_NE(invalidArr, nullptr);
-        EXPECT_EQ(validArr->arr.size(), 7u);
+        EXPECT_EQ(validArr->arr.size(), 8u);
         EXPECT_EQ(invalidArr->arr.size(), 10u);
 
         auto loadLexiconFromNode = [&](OgmrContext ctx,
@@ -4857,7 +4879,7 @@ TEST(CApiV1, ConformanceVectorsLexiconAndGraph) {
             ogmrLexiconBuilderRelease(lb);
         };
 
-        // 7 Valid Lexicon Vectors
+        // 8 Valid Lexicon Vectors
         for (const auto& vec : validArr->arr) {
             const std::string& vName = vec.field("name")->sVal;
             SCOPED_TRACE("LexiconValid:" + vName);
@@ -4970,7 +4992,7 @@ TEST(CApiV1, ConformanceVectorsLexiconAndGraph) {
     }
 
     // =====================================================================
-    // Part B: All 21 Graph Conformance Vectors (spec/vectors/graph.json)
+    // Part B: All 27 Unified Graph Conformance Vectors (spec/vectors/graph.json)
     // =====================================================================
     {
         std::string text;
@@ -4985,11 +5007,14 @@ TEST(CApiV1, ConformanceVectorsLexiconAndGraph) {
         ASSERT_NE(lexArr, nullptr);
         ASSERT_NE(validArr, nullptr);
         ASSERT_NE(invalidArr, nullptr);
-        EXPECT_EQ(validArr->arr.size(), 8u);
-        EXPECT_EQ(invalidArr->arr.size(), 13u);
+        EXPECT_EQ(validArr->arr.size(), 12u);
+        EXPECT_EQ(invalidArr->arr.size(), 15u);
 
         OgmrContext ctx = nullptr;
         ASSERT_EQ(ogmrContextCreate(nullptr, &ctx), OGMR_STATUS_OK);
+        OgmrAdapter noopAdp = nullptr;
+        ASSERT_EQ(buildAdapter(ctx, AdapterHooks{}, &noopAdp), OGMR_STATUS_OK);
+
         std::unordered_map<std::string, OgmrLexicon> lexMap;
         for (const auto& lNode : lexArr->arr) {
             OgmrLexiconBuilder lb = nullptr;
@@ -5010,130 +5035,199 @@ TEST(CApiV1, ConformanceVectorsLexiconAndGraph) {
             }
         };
 
-        auto checkGraphExpectations = [&](OgmrLexicon lex, OgmrGraph g, const JsonVal& vec) {
-            const JsonVal* expIn = vec.field("expectedInEntries");
-            ASSERT_NE(expIn, nullptr);
-            ASSERT_EQ(ogmrGraphGetEntryCount(g), static_cast<uint32_t>(expIn->arr.size()));
-            for (uint32_t i = 0u; i < expIn->arr.size(); ++i) {
-                OgmrGraphEntryInfo ei{};
-                ASSERT_EQ(ogmrGraphGetEntryAt(g, i, &ei), OGMR_STATUS_OK);
-                OgmrMeasureId wantM = 0;
-                ASSERT_EQ(ogmrLexiconFindMeasure(lex, sv(expIn->arr[i].field("measure")->sVal), &wantM), OGMR_STATUS_OK);
-                EXPECT_EQ(ei.measureId, wantM);
-                checkTopoBw(ei.topologyBandwidth, *expIn->arr[i].field("topologyBandwidth"));
-            }
-
-            const JsonVal* expOut = vec.field("expectedOutNodes");
-            ASSERT_NE(expOut, nullptr);
-            std::vector<const ogmr::detail::CoreNode*> outs;
-            for (const auto& cn : g->nodes) {
-                if (cn.kind == ogmr::detail::CoreNodeKind::WorldOut) outs.push_back(&cn);
-            }
-            ASSERT_EQ(outs.size(), expOut->arr.size());
-            for (size_t i = 0u; i < expOut->arr.size(); ++i) {
-                const auto& want = expOut->arr[i];
-                OgmrMeasureId wantM = 0;
-                OgmrConceptId wantC = 0;
-                ASSERT_EQ(ogmrLexiconFindMeasure(lex, sv(want.field("measure")->sVal), &wantM), OGMR_STATUS_OK);
-                ASSERT_EQ(ogmrLexiconFindConcept(lex, sv(want.field("concept")->sVal), &wantC), OGMR_STATUS_OK);
-                EXPECT_EQ(outs[i]->measureId, wantM);
-                EXPECT_EQ(outs[i]->conceptId, wantC);
-                checkTopoBw(outs[i]->topoB, *want.field("topologyBandwidth"));
-                const auto& wantParams = want.field("clampedParams")->arr;
-                ASSERT_EQ(outs[i]->clampedParams.size(), wantParams.size());
-                for (size_t pi = 0u; pi < wantParams.size(); ++pi) {
-                    EXPECT_NEAR(outs[i]->clampedParams[pi], wantParams[pi].nVal, 1e-12);
-                }
-            }
+        auto parseStatusName = [](std::string_view s) -> OgmrStatus {
+            if (s == "OK") return OGMR_STATUS_OK;
+            if (s == "INVALID_ARGUMENT") return OGMR_STATUS_INVALID_ARGUMENT;
+            if (s == "INVALID_STATE") return OGMR_STATUS_INVALID_STATE;
+            if (s == "VALIDATION_FAILED") return OGMR_STATUS_VALIDATION_FAILED;
+            if (s == "ALREADY_EXISTS") return OGMR_STATUS_ALREADY_EXISTS;
+            if (s == "REENTRANT_CALL") return OGMR_STATUS_REENTRANT_CALL;
+            if (s == "NOT_FOUND") return OGMR_STATUS_NOT_FOUND;
+            if (s == "OUT_OF_MEMORY") return OGMR_STATUS_OUT_OF_MEMORY;
+            ADD_FAILURE() << "Unknown OgmrStatus name: " << s;
+            return OGMR_STATUS_FORCE32;
         };
 
-        // 8 Valid Graph Vectors
+        auto parseJsonErrorName = [](std::string_view s) -> OgmrJsonErrorCode {
+            if (s == "NONE") return OGMR_JSON_ERROR_NONE;
+            if (s == "SYNTAX") return OGMR_JSON_ERROR_SYNTAX;
+            if (s == "SCHEMA_TYPE") return OGMR_JSON_ERROR_SCHEMA_TYPE;
+            if (s == "MISSING_FIELD") return OGMR_JSON_ERROR_MISSING_FIELD;
+            if (s == "UNKNOWN_FIELD") return OGMR_JSON_ERROR_UNKNOWN_FIELD;
+            if (s == "UNRESOLVED_REF") return OGMR_JSON_ERROR_UNRESOLVED_REF;
+            if (s == "DUPLICATE_NAME") return OGMR_JSON_ERROR_DUPLICATE_NAME;
+            if (s == "VALUE_OUT_OF_RANGE") return OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE;
+            if (s == "VALIDATION_FAILED") return OGMR_JSON_ERROR_VALIDATION_FAILED;
+            ADD_FAILURE() << "Unknown OgmrJsonErrorCode name: " << s;
+            return OGMR_JSON_ERROR_FORCE32;
+        };
+
+        auto parseValidationErrorName = [](std::string_view s) -> OgmrValidationErrorCode {
+            if (s == "NONE") return OGMR_VALIDATION_ERROR_NONE;
+            if (s == "ARBITRAGE_CYCLE") return OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE;
+            if (s == "EMPTY_GRAPH") return OGMR_VALIDATION_ERROR_EMPTY_GRAPH;
+            if (s == "EXIT_WEIGHT_OVERFLOW") return OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW;
+            if (s == "ZERO_LATENCY_CYCLE") return OGMR_VALIDATION_ERROR_ZERO_LATENCY_CYCLE;
+            if (s == "UNREACHABLE_CONVERSION") return OGMR_VALIDATION_ERROR_UNREACHABLE_CONVERSION;
+            if (s == "UNALLOWED_MEASURE") return OGMR_VALIDATION_ERROR_UNALLOWED_MEASURE;
+            if (s == "UNRESOLVED_MEASURE") return OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE;
+            if (s == "INVALID_PARAM_COUNT") return OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT;
+            if (s == "INVALID_EXIT_KIND") return OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND;
+            if (s == "UNRESOLVED_CONCEPT") return OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT;
+            ADD_FAILURE() << "Unknown OgmrValidationErrorCode name: " << s;
+            return OGMR_VALIDATION_ERROR_FORCE32;
+        };
+
+        // 12 Valid Unified Graph Vectors
         for (const auto& vec : validArr->arr) {
             const std::string& vName = vec.field("name")->sVal;
-            const std::string& target = vec.field("target")->sVal;
             SCOPED_TRACE("GraphValid:" + vName);
 
-            if (target == "PATTERN_ONLY") {
-                const JsonVal& patNode = *vec.field("pattern");
-                OgmrLexicon lex = lexMap.at(patNode.field("lexicon")->sVal);
-                OgmrPatternBuilder pb = nullptr;
-                ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
-                OgmrJsonError err{};
-                ASSERT_EQ(ogmrPatternBuilderLoadJson(pb, sv(patNode.rawSlice(text)), &err), OGMR_STATUS_OK);
-                OgmrPattern pat = nullptr;
-                ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat), OGMR_STATUS_OK);
-                EXPECT_EQ(ogmrPatternGetNodeCount(pat), 1u);
-                OgmrNodeInfo ni{};
-                ASSERT_EQ(ogmrPatternGetNodeAt(pat, 0u, &ni), OGMR_STATUS_OK);
-                OgmrConceptInfo ci{};
-                ASSERT_EQ(ogmrLexiconGetConceptInfo(lex, ni.conceptId, &ci), OGMR_STATUS_OK);
-                ASSERT_EQ(ni.paramCount, 1u);
-                const double clamped = std::clamp(ni.params[0], ci.params[0].range.min, ci.params[0].range.max);
-                EXPECT_NEAR(clamped, 25.0, 1e-12);
-                // Direct build must reject 0 auto-IN
-                OgmrGraph noGraph = nullptr;
-                EXPECT_EQ(ogmrPatternBuilderBuildGraph(pb, &noGraph), OGMR_STATUS_VALIDATION_FAILED);
-                ogmrPatternRelease(pat);
-                ogmrPatternBuilderRelease(pb);
-            } else if (target == "DIRECT_GRAPH") {
-                const JsonVal& patNode = *vec.field("pattern");
-                OgmrLexicon lex = lexMap.at(patNode.field("lexicon")->sVal);
-                OgmrPatternBuilder pb = nullptr;
-                ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
-                OgmrJsonError err{};
-                ASSERT_EQ(ogmrPatternBuilderLoadJson(pb, sv(patNode.rawSlice(text)), &err), OGMR_STATUS_OK);
-                OgmrGraph g = nullptr;
-                ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-                checkGraphExpectations(lex, g, vec);
-                ogmrGraphRelease(g);
-                ogmrPatternBuilderRelease(pb);
-            } else {
-                ASSERT_EQ(target, "GRAPH");
-                const JsonVal& gNode = *vec.field("graph");
-                OgmrLexicon lex = lexMap.at(gNode.field("lexicon")->sVal);
-                OgmrGraphBuilder gb = nullptr;
-                ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
-                OgmrJsonError err{};
-                ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(gNode.rawSlice(text)), &err), OGMR_STATUS_OK);
-                OgmrGraph g = nullptr;
-                ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
-                checkGraphExpectations(lex, g, vec);
-                ogmrGraphRelease(g);
-                ogmrGraphBuilderRelease(gb);
+            const std::string& lexId = vec.field("lexiconId")->sVal;
+            ASSERT_NE(lexMap.find(lexId), lexMap.end()) << "Unknown lexiconId: " << lexId;
+            OgmrLexicon lex = lexMap.at(lexId);
+            const JsonVal& gNode = *vec.field("graph");
+            const JsonVal& exp = *vec.field("expected");
+
+            OgmrGraphBuilder gb = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+            OgmrJsonError err{};
+            ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(gNode.rawSlice(text)), &err), OGMR_STATUS_OK)
+                << "json err=" << err.code;
+            OgmrGraph g = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+            ogmrGraphBuilderRelease(gb);
+
+            const bool wantExec = exp.field("executable")->bVal;
+            EXPECT_EQ(ogmrGraphGetNodeCount(g), static_cast<uint32_t>(exp.field("nodeCount")->nVal));
+            EXPECT_EQ(ogmrGraphGetChannelCount(g), static_cast<uint32_t>(exp.field("channelCount")->nVal));
+            EXPECT_EQ(ogmrGraphGetEntryCount(g), static_cast<uint32_t>(exp.field("entryCount")->nVal));
+            EXPECT_EQ(ogmrGraphGetInstanceCount(g), static_cast<uint32_t>(exp.field("instanceCount")->nVal));
+
+            if (const JsonVal* expIn = vec.field("expectedInEntries")) {
+                ASSERT_EQ(ogmrGraphGetEntryCount(g), static_cast<uint32_t>(expIn->arr.size()));
+                for (uint32_t i = 0u; i < expIn->arr.size(); ++i) {
+                    OgmrGraphEntryInfo ei{};
+                    ASSERT_EQ(ogmrGraphGetEntryAt(g, i, &ei), OGMR_STATUS_OK);
+                    OgmrMeasureId wantM = 0;
+                    ASSERT_EQ(ogmrLexiconFindMeasure(lex, sv(expIn->arr[i].field("measure")->sVal), &wantM),
+                              OGMR_STATUS_OK);
+                    EXPECT_EQ(ei.measureId, wantM);
+                    checkTopoBw(ei.topologyBandwidth, *expIn->arr[i].field("topologyBandwidth"));
+                }
             }
+
+            if (const JsonVal* expOut = vec.field("expectedOutNodes")) {
+                if (wantExec) {
+                    std::vector<const ogmr::detail::CoreNode*> outs;
+                    for (const auto& cn : g->nodes) {
+                        if (cn.kind == ogmr::detail::CoreNodeKind::WorldOut) outs.push_back(&cn);
+                    }
+                    ASSERT_EQ(outs.size(), expOut->arr.size());
+                    for (size_t i = 0u; i < expOut->arr.size(); ++i) {
+                        const auto& want = expOut->arr[i];
+                        OgmrMeasureId wantM = 0;
+                        OgmrConceptId wantC = 0;
+                        ASSERT_EQ(ogmrLexiconFindMeasure(lex, sv(want.field("measure")->sVal), &wantM), OGMR_STATUS_OK);
+                        ASSERT_EQ(ogmrLexiconFindConcept(lex, sv(want.field("concept")->sVal), &wantC), OGMR_STATUS_OK);
+                        EXPECT_EQ(outs[i]->measureId, wantM);
+                        EXPECT_EQ(outs[i]->conceptId, wantC);
+                        checkTopoBw(outs[i]->topoB, *want.field("topologyBandwidth"));
+                        const auto& wantParams = want.field("clampedParams")->arr;
+                        ASSERT_EQ(outs[i]->clampedParams.size(), wantParams.size());
+                        for (size_t pi = 0u; pi < wantParams.size(); ++pi) {
+                            EXPECT_NEAR(outs[i]->clampedParams[pi], wantParams[pi].nVal, 1e-12);
+                        }
+                    }
+                } else {
+                    // 0-entry reusable subgraph: Core IR is omitted; verify authored concept nodes & clamped params
+                    std::vector<OgmrNodeInfo> outs;
+                    const uint32_t nCnt = ogmrGraphGetNodeCount(g);
+                    for (uint32_t i = 0u; i < nCnt; ++i) {
+                        OgmrNodeInfo ni{};
+                        ASSERT_EQ(ogmrGraphGetNodeAt(g, i, &ni), OGMR_STATUS_OK);
+                        if (ni.conceptId != OGMR_CONCEPT_ID_NONE) outs.push_back(ni);
+                    }
+                    ASSERT_EQ(outs.size(), expOut->arr.size());
+                    for (size_t i = 0u; i < expOut->arr.size(); ++i) {
+                        const auto& want = expOut->arr[i];
+                        OgmrMeasureId wantM = 0;
+                        OgmrConceptId wantC = 0;
+                        ASSERT_EQ(ogmrLexiconFindMeasure(lex, sv(want.field("measure")->sVal), &wantM), OGMR_STATUS_OK);
+                        ASSERT_EQ(ogmrLexiconFindConcept(lex, sv(want.field("concept")->sVal), &wantC), OGMR_STATUS_OK);
+                        EXPECT_EQ(outs[i].measureId, wantM);
+                        EXPECT_EQ(outs[i].conceptId, wantC);
+                        OgmrConceptInfo ci{};
+                        ASSERT_EQ(ogmrLexiconGetConceptInfo(lex, wantC, &ci), OGMR_STATUS_OK);
+                        const auto& wantParams = want.field("clampedParams")->arr;
+                        ASSERT_EQ(outs[i].paramCount, static_cast<uint32_t>(wantParams.size()));
+                        for (size_t pi = 0u; pi < wantParams.size(); ++pi) {
+                            const double clamped = std::clamp(
+                                outs[i].params[pi], ci.params[pi].range.min, ci.params[pi].range.max);
+                            EXPECT_NEAR(clamped, wantParams[pi].nVal, 1e-12);
+                        }
+                    }
+                }
+            }
+
+            // Verify ogmrExecutionCreate matches executable flag
+            OgmrExecution exec = reinterpret_cast<OgmrExecution>(0x1);
+            const OgmrStatus execSt = ogmrExecutionCreate(g, noopAdp, nullptr, &exec);
+            if (wantExec) {
+                EXPECT_EQ(execSt, OGMR_STATUS_OK);
+                EXPECT_NE(exec, nullptr);
+                ogmrExecutionRelease(exec);
+            } else {
+                EXPECT_EQ(execSt, OGMR_STATUS_VALIDATION_FAILED);
+                EXPECT_EQ(exec, nullptr);
+            }
+
+            ogmrGraphRelease(g);
         }
 
-        // 13 Invalid Graph Vectors
+        // 15 Invalid Unified Graph Vectors
         for (const auto& vec : invalidArr->arr) {
             const std::string& vName = vec.field("name")->sVal;
             SCOPED_TRACE("GraphInvalid:" + vName);
-            const JsonVal& patNode = *vec.field("pattern");
-            OgmrLexicon lex = lexMap.at(patNode.field("lexicon")->sVal);
 
-            OgmrPatternBuilder pb = nullptr;
-            ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+            const std::string& lexId = vec.field("lexiconId")->sVal;
+            ASSERT_NE(lexMap.find(lexId), lexMap.end()) << "Unknown lexiconId: " << lexId;
+            OgmrLexicon lex = lexMap.at(lexId);
+            const JsonVal& gNode = *vec.field("graph");
+            const std::string& expectStage = vec.field("expectStage")->sVal;
+            const OgmrStatus expectStatus = parseStatusName(vec.field("expectStatus")->sVal);
+
+            OgmrGraphBuilder gb = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
             OgmrJsonError err{};
-            const OgmrStatus loadSt = ogmrPatternBuilderLoadJson(pb, sv(patNode.rawSlice(text)), &err);
-            OgmrGraph g = nullptr;
-            OgmrStatus buildSt = OGMR_STATUS_OK;
-            if (loadSt == OGMR_STATUS_OK) {
-                buildSt = ogmrPatternBuilderBuildGraph(pb, &g);
-            }
-            EXPECT_EQ(g, nullptr);
+            const OgmrStatus loadSt = ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(gNode.rawSlice(text)), &err);
 
-            if (vName == "direct_graph_zero_auto_in_rejected") {
-                EXPECT_EQ(loadSt, OGMR_STATUS_OK);
-                EXPECT_EQ(buildSt, OGMR_STATUS_VALIDATION_FAILED);
-            } else if (vName == "non_positive_internal_bandwidth") {
-                EXPECT_EQ(loadSt, OGMR_STATUS_VALIDATION_FAILED);
-                EXPECT_EQ(err.code, OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE);
+            if (expectStage == "LOAD") {
+                EXPECT_EQ(loadSt, expectStatus);
+                if (const JsonVal* jCodeVal = vec.field("expectJsonError")) {
+                    EXPECT_EQ(err.code, parseJsonErrorName(jCodeVal->sVal));
+                }
+                if (const JsonVal* vCodeVal = vec.field("expectValidationError")) {
+                    OgmrValidationError verr{};
+                    ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &verr), OGMR_STATUS_OK);
+                    EXPECT_EQ(verr.code, parseValidationErrorName(vCodeVal->sVal));
+                }
             } else {
-                EXPECT_EQ(loadSt, OGMR_STATUS_VALIDATION_FAILED);
-                EXPECT_EQ(err.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+                ASSERT_EQ(expectStage, "EXECUTION_CREATE");
+                ASSERT_EQ(loadSt, OGMR_STATUS_OK) << "json err=" << err.code;
+                OgmrGraph g = nullptr;
+                ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+                EXPECT_EQ(ogmrGraphGetEntryCount(g), 0u);
+                OgmrExecution exec = reinterpret_cast<OgmrExecution>(0x1);
+                EXPECT_EQ(ogmrExecutionCreate(g, noopAdp, nullptr, &exec), expectStatus);
+                EXPECT_EQ(exec, nullptr);
+                ogmrGraphRelease(g);
             }
-            ogmrPatternBuilderRelease(pb);
+
+            ogmrGraphBuilderRelease(gb);
         }
 
+        ogmrAdapterRelease(noopAdp);
         for (auto& [_, handle] : lexMap) ogmrLexiconRelease(handle);
         ogmrContextRelease(ctx);
     }
@@ -5233,48 +5327,46 @@ TEST(CApiV1, LoadJsonLastOwnerDropAllocatorSafety) {
         EXPECT_NEAR(rt.retention, 0.9, 1e-12);
     }
 
-    // 2. ogmrGraphBuilderLoadJson: hostile allocator drops caller's last ref to patterns[0].pattern on first alloc.
-    OgmrPattern extPat = nullptr;
+    // 2. ogmrGraphBuilderLoadJson: hostile allocator drops caller's last ref to graphs[0].graph on first alloc.
+    OgmrGraph extGraph = nullptr;
     {
-        const char* patJson = R"({
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "hostile.child",
+        const char* subJson = R"({
+            "format": "ogmr-graph/1.0.0",
             "nodes": [
                 {"name": "entry", "measure": "mana"},
                 {"name": "act", "measure": "fire", "concept": "flare"}
             ],
             "channels": [{"from": "entry", "to": "act", "weight": 1.0, "bandwidth": 12.0}]
         })";
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(childLex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gbSub = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(childLex, &gbSub), OGMR_STATUS_OK);
         OgmrJsonError err{};
-        ASSERT_EQ(ogmrPatternBuilderLoadJson(pb, sv(patJson), &err), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderBuild(pb, &extPat), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gbSub, 0u, nullptr, sv(subJson), &err), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbSub, &extGraph), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gbSub);
     }
 
     {
         const char* graphJson = R"({
             "format": "ogmr-graph/1.0.0",
-            "lexicon": "hostile.child",
-            "instances": [{"pattern": "ext", "name": "inst0"}]
+            "instances": [{"graph": "ext", "name": "inst0"}]
         })";
         OgmrGraphBuilder gb = nullptr;
         ASSERT_EQ(ogmrGraphBuilderCreate(childLex, &gb), OGMR_STATUS_OK);
 
-        const OgmrNamedPattern patSpan[1] = {{sv("ext"), extPat}};
+        const OgmrNamedGraph graphSpan[1] = {{sv("ext"), extGraph}};
         hostile.fired = false;
         hostile.onFirstAlloc = [&]() {
-            OgmrPattern dropMe = extPat;
-            extPat = nullptr;
-            ogmrPatternRelease(dropMe);
+            OgmrGraph dropMe = extGraph;
+            extGraph = nullptr;
+            ogmrGraphRelease(dropMe);
         };
         hostile.armed = true;
 
         OgmrJsonError err{};
-        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 1u, patSpan, sv(graphJson), &err), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 1u, graphSpan, sv(graphJson), &err), OGMR_STATUS_OK);
         EXPECT_TRUE(hostile.fired);
-        EXPECT_EQ(extPat, nullptr);
+        EXPECT_EQ(extGraph, nullptr);
 
         OgmrGraph g = nullptr;
         ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
@@ -5344,11 +5436,10 @@ TEST(CApiV1, LoadJsonSemanticValidationAtomicRollback) {
         EXPECT_NEAR(rt.retention, 0.9, 1e-12);
     }
 
-    // 2. PatternBuilder: pre-populate valid pattern, reject semantic-invalid JSONs atomically, rebuild original intact.
+    // 2. Unified GraphBuilder (flat): pre-populate valid graph, reject semantic-invalid JSONs atomically, rebuild original intact.
     {
-        const char* goodPatJson = R"({
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "atomic.good",
+        const char* goodFlatJson = R"({
+            "format": "ogmr-graph/1.0.0",
             "nodes": [
                 {"name": "src", "measure": "mana"},
                 {"name": "dst", "measure": "fire", "concept": "bolt"}
@@ -5356,8 +5447,7 @@ TEST(CApiV1, LoadJsonSemanticValidationAtomicRollback) {
             "channels": [{"from": "src", "to": "dst", "weight": 1.0, "bandwidth": 7.0}]
         })";
         const char* badWeightSumJson = R"({
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "atomic.good",
+            "format": "ogmr-graph/1.0.0",
             "nodes": [
                 {"measure": "mana"},
                 {"measure": "fire", "concept": "bolt"},
@@ -5369,74 +5459,71 @@ TEST(CApiV1, LoadJsonSemanticValidationAtomicRollback) {
             ]
         })";
         const char* badUnreachableJson = R"({
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "atomic.good",
+            "format": "ogmr-graph/1.0.0",
             "nodes": [{"measure": "mana"}, {"measure": "ice"}],
             "channels": [{"from": 1, "to": 2, "weight": 1.0}]
         })";
+        const char* badEmptyJson = R"({
+            "format": "ogmr-graph/1.0.0",
+            "nodes": []
+        })";
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(validLex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(validLex, &gb), OGMR_STATUS_OK);
         OgmrJsonError err{};
-        ASSERT_EQ(ogmrPatternBuilderLoadJson(pb, sv(goodPatJson), &err), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(goodFlatJson), &err), OGMR_STATUS_OK);
 
-        for (const char* badDoc : {badWeightSumJson, badUnreachableJson}) {
+        for (const char* badDoc : {badWeightSumJson, badUnreachableJson, badEmptyJson}) {
             err = OgmrJsonError{};
-            EXPECT_EQ(ogmrPatternBuilderLoadJson(pb, sv(badDoc), &err), OGMR_STATUS_VALIDATION_FAILED);
+            EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(badDoc), &err), OGMR_STATUS_VALIDATION_FAILED);
             EXPECT_EQ(err.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
         }
 
-        OgmrPattern pat = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrPatternGetNodeCount(pat), 2u);
-        EXPECT_EQ(ogmrPatternGetChannelCount(pat), 1u);
-        ogmrPatternRelease(pat);
-
         OgmrGraph g = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetNodeCount(g), 2u);
+        EXPECT_EQ(ogmrGraphGetChannelCount(g), 1u);
         ASSERT_EQ(ogmrGraphGetEntryCount(g), 1u);
         OgmrGraphEntryInfo ei{};
         ASSERT_EQ(ogmrGraphGetEntryAt(g, 0u, &ei), OGMR_STATUS_OK);
         EXPECT_NEAR(ei.topologyBandwidth, 7.0, 1e-12);
         ogmrGraphRelease(g);
-        ogmrPatternBuilderRelease(pb);
+        ogmrGraphBuilderRelease(gb);
     }
 
-    // 3. GraphBuilder: pre-populate valid graph, reject 0-auto-IN and weight-sum>1 graphs atomically, rebuild original intact.
+    // 3. Unified GraphBuilder (composed): pre-populate valid graph, reject empty/cyclic/weight-sum>1 graphs atomically, rebuild original intact.
     {
         const char* goodGraphJson = R"({
             "format": "ogmr-graph/1.0.0",
-            "lexicon": "atomic.good",
-            "patterns": {
-                "p_in": {"format": "ogmr-pattern/1.0.0", "lexicon": "atomic.good", "nodes": [{"name": "i", "measure": "mana"}]},
-                "p_out": {"format": "ogmr-pattern/1.0.0", "lexicon": "atomic.good", "nodes": [{"name": "o", "measure": "fire", "concept": "bolt"}]}
+            "subgraphs": {
+                "s_in": {"nodes": [{"name": "i", "measure": "mana"}]},
+                "s_out": {"nodes": [{"name": "o", "measure": "fire", "concept": "bolt"}]}
             },
-            "instances": [{"pattern": "p_in", "name": "a"}, {"pattern": "p_out", "name": "b"}],
-            "channels": [{"fromInstance": "a", "fromNode": "i", "toInstance": "b", "toNode": "o", "weight": 1.0, "bandwidth": 9.0}]
+            "instances": [{"graph": "s_in", "name": "a"}, {"graph": "s_out", "name": "b"}],
+            "channels": [{"from": {"instance": "a", "node": "i"}, "to": {"instance": "b", "node": "o"}, "weight": 1.0, "bandwidth": 9.0}]
         })";
-        const char* badZeroAutoInGraphJson = R"({
+        const char* badCyclicSubgraphJson = R"({
             "format": "ogmr-graph/1.0.0",
-            "lexicon": "atomic.good",
-            "patterns": {
-                "p_only_out": {"format": "ogmr-pattern/1.0.0", "lexicon": "atomic.good", "nodes": [{"name": "o", "measure": "fire", "concept": "bolt"}]}
+            "subgraphs": {
+                "a": {"nodes": [{"measure": "mana"}], "instances": [{"graph": "b"}]},
+                "b": {"nodes": [{"measure": "mana"}], "instances": [{"graph": "a"}]}
             },
-            "instances": [{"pattern": "p_only_out", "name": "only"}]
+            "instances": [{"graph": "a"}]
         })";
         const char* badWeightGraphJson = R"({
             "format": "ogmr-graph/1.0.0",
-            "lexicon": "atomic.good",
-            "patterns": {
-                "p_in": {"format": "ogmr-pattern/1.0.0", "lexicon": "atomic.good", "nodes": [{"name": "i", "measure": "mana"}]},
-                "p_out": {"format": "ogmr-pattern/1.0.0", "lexicon": "atomic.good", "nodes": [{"name": "o", "measure": "fire", "concept": "bolt"}]}
+            "subgraphs": {
+                "s_in": {"nodes": [{"name": "i", "measure": "mana"}]},
+                "s_out": {"nodes": [{"name": "o", "measure": "fire", "concept": "bolt"}]}
             },
             "instances": [
-                {"pattern": "p_in", "name": "a"},
-                {"pattern": "p_out", "name": "b"},
-                {"pattern": "p_out", "name": "c"}
+                {"graph": "s_in", "name": "a"},
+                {"graph": "s_out", "name": "b"},
+                {"graph": "s_out", "name": "c"}
             ],
             "channels": [
-                {"fromInstance": "a", "fromNode": "i", "toInstance": "b", "toNode": "o", "weight": 0.7},
-                {"fromInstance": "a", "fromNode": "i", "toInstance": "c", "toNode": "o", "weight": 0.7}
+                {"from": {"instance": "a", "node": "i"}, "to": {"instance": "b", "node": "o"}, "weight": 0.7},
+                {"from": {"instance": "a", "node": "i"}, "to": {"instance": "c", "node": "o"}, "weight": 0.7}
             ]
         })";
 
@@ -5445,7 +5532,7 @@ TEST(CApiV1, LoadJsonSemanticValidationAtomicRollback) {
         OgmrJsonError err{};
         ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(goodGraphJson), &err), OGMR_STATUS_OK);
 
-        for (const char* badDoc : {badZeroAutoInGraphJson, badWeightGraphJson}) {
+        for (const char* badDoc : {badCyclicSubgraphJson, badWeightGraphJson}) {
             err = OgmrJsonError{};
             EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(badDoc), &err), OGMR_STATUS_VALIDATION_FAILED);
             EXPECT_EQ(err.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
@@ -5669,13 +5756,12 @@ TEST(CApiV1, LoadJsonRejectedLexiconPreservesContextSymbolIds) {
     }
 }
 
-TEST(CApiV1, GraphLoadJsonExternalNamedPatternLocalNodeNamesAndIntegralRefs) {
+TEST(CApiV1, GraphLoadJsonExternalNamedGraphLocalNodeNamesAndIntegralRefs) {
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(nullptr, &ctx), OGMR_STATUS_OK);
 
     const char* lexJson = R"({
         "format": "ogmr-lexicon/1.0.0",
-        "id": "p1.refs",
         "measures": [{"name": "mana"}, {"name": "fire"}],
         "conversions": [{"from": "mana", "to": "fire", "rate": 1.0, "loss": 0.0}],
         "concepts": [{"name": "beam", "allowedMeasures": ["fire"]}]
@@ -5689,45 +5775,45 @@ TEST(CApiV1, GraphLoadJsonExternalNamedPatternLocalNodeNamesAndIntegralRefs) {
     ogmrLexiconBuilderRelease(lb);
 
     // Non-ASCII UTF-8 node names (Greek alpha \xCE\xB1 and Latin e-acute \xC3\xA9; zero CJK).
-    const std::string srcPatJson =
-        "{\"format\":\"ogmr-pattern/1.0.0\",\"lexicon\":\"p1.refs\","
+    const std::string srcSubJson =
+        "{\"format\":\"ogmr-graph/1.0.0\","
         "\"nodes\":[{\"name\":\"src_\xCE\xB1\",\"measure\":\"mana\"}]}";
-    const std::string dstPatJson =
-        "{\"format\":\"ogmr-pattern/1.0.0\",\"lexicon\":\"p1.refs\","
+    const std::string dstSubJson =
+        "{\"format\":\"ogmr-graph/1.0.0\","
         "\"nodes\":[{\"name\":\"dst_\xC3\xA9\",\"measure\":\"fire\",\"concept\":\"beam\"}]}";
 
-    OgmrPattern extSrc = nullptr, extDst = nullptr;
+    OgmrGraph extSrc = nullptr, extDst = nullptr;
     {
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderLoadJson(pb, sv(srcPatJson), &err), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderBuild(pb, &extSrc), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderLoadJson(pb, sv(dstPatJson), &err), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderBuild(pb, &extDst), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        OgmrGraphBuilder gbSub = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbSub), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gbSub, 0u, nullptr, sv(srcSubJson), &err), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbSub, &extSrc), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gbSub, 0u, nullptr, sv(dstSubJson), &err), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbSub, &extDst), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gbSub);
     }
 
-    // 1. External OgmrNamedPattern[] resolves symbolic UTF-8 fromNode/toNode identically to inline patterns.
+    // 1. External OgmrNamedGraph[] resolves symbolic UTF-8 node names identically to inline subgraphs.
     const std::string extGraphJson =
-        "{\"format\":\"ogmr-graph/1.0.0\",\"lexicon\":\"p1.refs\","
-        "\"instances\":[{\"pattern\":\"ext_src\",\"name\":\"i_src\"},"
-        "{\"pattern\":\"ext_dst\",\"name\":\"i_dst\"}],"
-        "\"channels\":[{\"fromInstance\":\"i_src\",\"fromNode\":\"src_\xCE\xB1\","
-        "\"toInstance\":\"i_dst\",\"toNode\":\"dst_\xC3\xA9\",\"weight\":1.0,\"bandwidth\":12.0}]}";
+        "{\"format\":\"ogmr-graph/1.0.0\","
+        "\"instances\":[{\"graph\":\"ext_src\",\"name\":\"i_src\"},"
+        "{\"graph\":\"ext_dst\",\"name\":\"i_dst\"}],"
+        "\"channels\":[{\"from\":{\"instance\":\"i_src\",\"node\":\"src_\xCE\xB1\"},"
+        "\"to\":{\"instance\":\"i_dst\",\"node\":\"dst_\xC3\xA9\"},\"weight\":1.0,\"bandwidth\":12.0}]}";
     const std::string inlineGraphJson =
-        "{\"format\":\"ogmr-graph/1.0.0\",\"lexicon\":\"p1.refs\","
-        "\"patterns\":{\"ext_src\":" + srcPatJson + ",\"ext_dst\":" + dstPatJson + "},"
-        "\"instances\":[{\"pattern\":\"ext_src\",\"name\":\"i_src\"},"
-        "{\"pattern\":\"ext_dst\",\"name\":\"i_dst\"}],"
-        "\"channels\":[{\"fromInstance\":\"i_src\",\"fromNode\":\"src_\xCE\xB1\","
-        "\"toInstance\":\"i_dst\",\"toNode\":\"dst_\xC3\xA9\",\"weight\":1.0,\"bandwidth\":12.0}]}";
+        "{\"format\":\"ogmr-graph/1.0.0\","
+        "\"subgraphs\":{\"ext_src\":" + srcSubJson + ",\"ext_dst\":" + dstSubJson + "},"
+        "\"instances\":[{\"graph\":\"ext_src\",\"name\":\"i_src\"},"
+        "{\"graph\":\"ext_dst\",\"name\":\"i_dst\"}],"
+        "\"channels\":[{\"from\":{\"instance\":\"i_src\",\"node\":\"src_\xCE\xB1\"},"
+        "\"to\":{\"instance\":\"i_dst\",\"node\":\"dst_\xC3\xA9\"},\"weight\":1.0,\"bandwidth\":12.0}]}";
 
-    const OgmrNamedPattern namedPats[2] = {{sv("ext_src"), extSrc}, {sv("ext_dst"), extDst}};
+    const OgmrNamedGraph namedGraphs[2] = {{sv("ext_src"), extSrc}, {sv("ext_dst"), extDst}};
     OgmrGraph gExt = nullptr, gInline = nullptr;
     {
         OgmrGraphBuilder gb = nullptr;
         ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 2u, namedPats, sv(extGraphJson), &err), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 2u, namedGraphs, sv(extGraphJson), &err), OGMR_STATUS_OK);
         ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gExt), OGMR_STATUS_OK);
         ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(inlineGraphJson), &err), OGMR_STATUS_OK);
         ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gInline), OGMR_STATUS_OK);
@@ -5745,48 +5831,43 @@ TEST(CApiV1, GraphLoadJsonExternalNamedPatternLocalNodeNamesAndIntegralRefs) {
 
     // 2. Integral float refs (1.0 / 2.0) load cleanly; fractional float refs (1.5) fail with SCHEMA_TYPE.
     {
-        const char* patIntegralFloat = R"({
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "p1.refs",
+        const char* flatIntegralFloat = R"({
+            "format": "ogmr-graph/1.0.0",
             "nodes": [{"measure": "mana"}, {"measure": "fire", "concept": "beam"}],
             "channels": [{"from": 1.0, "to": 2.0, "weight": 1.0}]
         })";
-        const char* patFracFloat = R"({
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "p1.refs",
+        const char* flatFracFloat = R"({
+            "format": "ogmr-graph/1.0.0",
             "nodes": [{"measure": "mana"}, {"measure": "fire", "concept": "beam"}],
             "channels": [{"from": 1.5, "to": 2.0, "weight": 1.0}]
         })";
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrPatternBuilderLoadJson(pb, sv(patIntegralFloat), &err), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(flatIntegralFloat), &err), OGMR_STATUS_OK);
         err = OgmrJsonError{};
-        EXPECT_EQ(ogmrPatternBuilderLoadJson(pb, sv(patFracFloat), &err), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(flatFracFloat), &err), OGMR_STATUS_VALIDATION_FAILED);
         EXPECT_EQ(err.code, OGMR_JSON_ERROR_SCHEMA_TYPE);
-        ogmrPatternBuilderRelease(pb);
+        ogmrGraphBuilderRelease(gb);
     }
     {
         const char* graphIntegralFloat = R"({
             "format": "ogmr-graph/1.0.0",
-            "lexicon": "p1.refs",
-            "instances": [{"pattern": "ext_src"}, {"pattern": "ext_dst"}],
-            "channels": [{"fromInstance": 1.0, "fromNode": 1.0, "toInstance": 2.0, "toNode": 1.0, "weight": 1.0}]
+            "instances": [{"graph": "ext_src"}, {"graph": "ext_dst"}],
+            "channels": [{"from": {"instance": 1.0, "node": 1.0}, "to": {"instance": 2.0, "node": 1.0}, "weight": 1.0}]
         })";
         const char* graphFracInst = R"({
             "format": "ogmr-graph/1.0.0",
-            "lexicon": "p1.refs",
-            "instances": [{"pattern": "ext_src"}, {"pattern": "ext_dst"}],
-            "channels": [{"fromInstance": 1.5, "fromNode": 1.0, "toInstance": 2.0, "toNode": 1.0, "weight": 1.0}]
+            "instances": [{"graph": "ext_src"}, {"graph": "ext_dst"}],
+            "channels": [{"from": {"instance": 1.5, "node": 1.0}, "to": {"instance": 2.0, "node": 1.0}, "weight": 1.0}]
         })";
         const char* graphFracNode = R"({
             "format": "ogmr-graph/1.0.0",
-            "lexicon": "p1.refs",
-            "instances": [{"pattern": "ext_src"}, {"pattern": "ext_dst"}],
-            "channels": [{"fromInstance": 1.0, "fromNode": 1.0, "toInstance": 2.0, "toNode": 1.5, "weight": 1.0}]
+            "instances": [{"graph": "ext_src"}, {"graph": "ext_dst"}],
+            "channels": [{"from": {"instance": 1.0, "node": 1.0}, "to": {"instance": 2.0, "node": 1.5}, "weight": 1.0}]
         })";
         OgmrGraphBuilder gb = nullptr;
         ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 2u, namedPats, sv(graphIntegralFloat), &err), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 2u, namedGraphs, sv(graphIntegralFloat), &err), OGMR_STATUS_OK);
         OgmrGraph gFloat = nullptr;
         ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gFloat), OGMR_STATUS_OK);
         EXPECT_EQ(ogmrGraphGetEntryCount(gFloat), 1u);
@@ -5794,7 +5875,7 @@ TEST(CApiV1, GraphLoadJsonExternalNamedPatternLocalNodeNamesAndIntegralRefs) {
 
         for (const char* badDoc : {graphFracInst, graphFracNode}) {
             err = OgmrJsonError{};
-            EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 2u, namedPats, sv(badDoc), &err),
+            EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 2u, namedGraphs, sv(badDoc), &err),
                       OGMR_STATUS_VALIDATION_FAILED);
             EXPECT_EQ(err.code, OGMR_JSON_ERROR_SCHEMA_TYPE);
         }
@@ -5803,8 +5884,8 @@ TEST(CApiV1, GraphLoadJsonExternalNamedPatternLocalNodeNamesAndIntegralRefs) {
 
     ogmrGraphRelease(gInline);
     ogmrGraphRelease(gExt);
-    ogmrPatternRelease(extDst);
-    ogmrPatternRelease(extSrc);
+    ogmrGraphRelease(extDst);
+    ogmrGraphRelease(extSrc);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
 }
@@ -5826,64 +5907,64 @@ TEST(CApiV1, InternalBandwidthZeroLowersToInfinityAcrossBuildersAndJson) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    // 1. PatternBuilder: bandwidth == 0.0 -> +INFINITY; < 0.0, -Inf, NaN -> INVALID_ARGUMENT
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    // 1. Direct GraphBuilder: bandwidth == 0.0 -> +INFINITY; < 0.0, -Inf, NaN -> INVALID_ARGUMENT
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeId nIn = 0, nOut = 0;
     OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc dOut{0u, c, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
 
     for (double badBw : {-0.001, -1.0, -kInf, std::numeric_limits<double>::quiet_NaN()}) {
         OgmrChannelDesc badCh{nIn, nOut, OGMR_EXIT_KIND_NONE, 1.0, badBw};
-        EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &badCh), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &badCh), OGMR_STATUS_INVALID_ARGUMENT);
     }
     OgmrChannelDesc zeroCh{nIn, nOut, OGMR_EXIT_KIND_NONE, 1.0, 0.0};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &zeroCh), OGMR_STATUS_OK);
-
-    OgmrPattern pat = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &pat), OGMR_STATUS_OK);
-    OgmrChannelInfo ci{};
-    ASSERT_EQ(ogmrPatternGetChannelAt(pat, 0u, &ci), OGMR_STATUS_OK);
-    EXPECT_TRUE(std::isinf(ci.bandwidth) && ci.bandwidth > 0.0);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &zeroCh), OGMR_STATUS_OK);
 
     OgmrGraph directG = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &directG), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &directG), OGMR_STATUS_OK);
+    OgmrChannelInfo ci{};
+    ASSERT_EQ(ogmrGraphGetChannelAt(directG, 0u, &ci), OGMR_STATUS_OK);
+    EXPECT_TRUE(std::isinf(ci.bandwidth) && ci.bandwidth > 0.0);
+
     OgmrGraphEntryInfo ge{};
     ASSERT_EQ(ogmrGraphGetEntryAt(directG, 0u, &ge), OGMR_STATUS_OK);
     EXPECT_TRUE(std::isinf(ge.topologyBandwidth) && ge.topologyBandwidth > 0.0);
 
     // DumpJson -> LoadJson round-trip preserves +INFINITY lowering
-    std::string dumpedPat;
-    ASSERT_EQ(ogmrPatternDumpJson(pat, collectStringSink, &dumpedPat), OGMR_STATUS_OK);
+    std::string dumpedGraph;
+    ASSERT_EQ(ogmrGraphDumpJson(directG, collectStringSink, &dumpedGraph), OGMR_STATUS_OK);
     OgmrJsonError jErr{};
-    ASSERT_EQ(ogmrPatternBuilderLoadJson(pb, sv(dumpedPat), &jErr), OGMR_STATUS_OK);
-    OgmrPattern patRt = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &patRt), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternGetChannelAt(patRt, 0u, &ci), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(dumpedGraph), &jErr), OGMR_STATUS_OK);
+    OgmrGraph graphRt = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &graphRt), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphGetChannelAt(graphRt, 0u, &ci), OGMR_STATUS_OK);
     EXPECT_TRUE(std::isinf(ci.bandwidth) && ci.bandwidth > 0.0);
-    ogmrPatternRelease(patRt);
+    ogmrGraphRelease(graphRt);
 
-    // 2. GraphBuilder: inter-instance bandwidth == 0.0 -> +INFINITY; < 0.0, -Inf, NaN -> INVALID_ARGUMENT
-    OgmrPattern patSrc = nullptr, patDst = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderClear(pb), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &patSrc), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderClear(pb), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &patDst), OGMR_STATUS_OK);
+    // 2. Composed GraphBuilder: inter-instance bandwidth == 0.0 -> +INFINITY; < 0.0, -Inf, NaN -> INVALID_ARGUMENT
+    OgmrGraph subSrc = nullptr, subDst = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &subSrc), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &subDst), OGMR_STATUS_OK);
 
-    OgmrGraphBuilder gb = nullptr;
-    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
     OgmrInstanceId iSrc = 0, iDst = 0;
-    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, patSrc, &iSrc), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, patDst, &iDst), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subSrc, &iSrc), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subDst, &iDst), OGMR_STATUS_OK);
+    OgmrNodeId uSrc = 0, uDst = 0;
+    ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, iSrc, 1u, &uSrc), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, iDst, 1u, &uDst), OGMR_STATUS_OK);
     for (double badBw : {-0.001, -5.0, -kInf, std::numeric_limits<double>::quiet_NaN()}) {
-        OgmrGraphChannelDesc badGch{iSrc, 1u, OGMR_EXIT_KIND_NONE, iDst, 1u, 1.0, badBw};
+        OgmrChannelDesc badGch{uSrc, uDst, OGMR_EXIT_KIND_NONE, 1.0, badBw};
         EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &badGch), OGMR_STATUS_INVALID_ARGUMENT);
     }
-    OgmrGraphChannelDesc zeroGch{iSrc, 1u, OGMR_EXIT_KIND_NONE, iDst, 1u, 1.0, 0.0};
+    OgmrChannelDesc zeroGch{uSrc, uDst, OGMR_EXIT_KIND_NONE, 1.0, 0.0};
     ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &zeroGch), OGMR_STATUS_OK);
     OgmrGraph compG = nullptr;
     ASSERT_EQ(ogmrGraphBuilderBuild(gb, &compG), OGMR_STATUS_OK);
@@ -5891,48 +5972,44 @@ TEST(CApiV1, InternalBandwidthZeroLowersToInfinityAcrossBuildersAndJson) {
     EXPECT_TRUE(std::isinf(ge.topologyBandwidth) && ge.topologyBandwidth > 0.0);
 
     // 3. JSON LoadJson: bandwidth == 0 -> +INFINITY; bandwidth < 0 -> VALUE_OUT_OF_RANGE
-    const char* patZeroJson = R"({
-        "format": "ogmr-pattern/1.0.0",
-        "lexicon": "bw.test",
+    const char* flatZeroJson = R"({
+        "format": "ogmr-graph/1.0.0",
         "nodes": [{"measure": "mana"}, {"concept": "cast"}],
         "channels": [{"from": 1, "to": 2, "weight": 1.0, "bandwidth": 0}]
     })";
-    const char* patNegJson = R"({
-        "format": "ogmr-pattern/1.0.0",
-        "lexicon": "bw.test",
+    const char* flatNegJson = R"({
+        "format": "ogmr-graph/1.0.0",
         "nodes": [{"measure": "mana"}, {"concept": "cast"}],
         "channels": [{"from": 1, "to": 2, "weight": 1.0, "bandwidth": -0.5}]
     })";
-    ASSERT_EQ(ogmrPatternBuilderLoadJson(pb, sv(patZeroJson), &jErr), OGMR_STATUS_OK);
-    OgmrPattern patJsonZero = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuild(pb, &patJsonZero), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternGetChannelAt(patJsonZero, 0u, &ci), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(flatZeroJson), &jErr), OGMR_STATUS_OK);
+    OgmrGraph gFlatJsonZero = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gFlatJsonZero), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphGetChannelAt(gFlatJsonZero, 0u, &ci), OGMR_STATUS_OK);
     EXPECT_TRUE(std::isinf(ci.bandwidth) && ci.bandwidth > 0.0);
-    ogmrPatternRelease(patJsonZero);
+    ogmrGraphRelease(gFlatJsonZero);
 
     jErr = OgmrJsonError{};
-    EXPECT_EQ(ogmrPatternBuilderLoadJson(pb, sv(patNegJson), &jErr), OGMR_STATUS_VALIDATION_FAILED);
+    EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(flatNegJson), &jErr), OGMR_STATUS_VALIDATION_FAILED);
     EXPECT_EQ(jErr.code, OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE);
 
     const char* graphZeroJson = R"({
         "format": "ogmr-graph/1.0.0",
-        "lexicon": "bw.test",
-        "patterns": {
-            "s": {"format": "ogmr-pattern/1.0.0", "lexicon": "bw.test", "nodes": [{"measure": "mana"}]},
-            "d": {"format": "ogmr-pattern/1.0.0", "lexicon": "bw.test", "nodes": [{"concept": "cast"}]}
+        "subgraphs": {
+            "s": {"nodes": [{"measure": "mana"}]},
+            "d": {"nodes": [{"concept": "cast"}]}
         },
-        "instances": [{"pattern": "s"}, {"pattern": "d"}],
-        "channels": [{"fromInstance": 1, "fromNode": 1, "toInstance": 2, "toNode": 1, "weight": 1.0, "bandwidth": 0}]
+        "instances": [{"graph": "s"}, {"graph": "d"}],
+        "channels": [{"from": {"instance": 1, "node": 1}, "to": {"instance": 2, "node": 1}, "weight": 1.0, "bandwidth": 0}]
     })";
     const char* graphNegJson = R"({
         "format": "ogmr-graph/1.0.0",
-        "lexicon": "bw.test",
-        "patterns": {
-            "s": {"format": "ogmr-pattern/1.0.0", "lexicon": "bw.test", "nodes": [{"measure": "mana"}]},
-            "d": {"format": "ogmr-pattern/1.0.0", "lexicon": "bw.test", "nodes": [{"concept": "cast"}]}
+        "subgraphs": {
+            "s": {"nodes": [{"measure": "mana"}]},
+            "d": {"nodes": [{"concept": "cast"}]}
         },
-        "instances": [{"pattern": "s"}, {"pattern": "d"}],
-        "channels": [{"fromInstance": 1, "fromNode": 1, "toInstance": 2, "toNode": 1, "weight": 1.0, "bandwidth": -2}]
+        "instances": [{"graph": "s"}, {"graph": "d"}],
+        "channels": [{"from": {"instance": 1, "node": 1}, "to": {"instance": 2, "node": 1}, "weight": 1.0, "bandwidth": -2}]
     })";
     ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(graphZeroJson), &jErr), OGMR_STATUS_OK);
     OgmrGraph gJsonZero = nullptr;
@@ -5946,12 +6023,10 @@ TEST(CApiV1, InternalBandwidthZeroLowersToInfinityAcrossBuildersAndJson) {
     EXPECT_EQ(jErr.code, OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE);
 
     ogmrGraphRelease(compG);
-    ogmrGraphBuilderRelease(gb);
-    ogmrPatternRelease(patDst);
-    ogmrPatternRelease(patSrc);
+    ogmrGraphRelease(subDst);
+    ogmrGraphRelease(subSrc);
     ogmrGraphRelease(directG);
-    ogmrPatternRelease(pat);
-    ogmrPatternBuilderRelease(pb);
+    ogmrGraphBuilderRelease(gb);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
 }
@@ -5986,18 +6061,18 @@ TEST(CApiV1, AdapterBuilderRequiredVsOptionalCallbacksAndClearReuse) {
     ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
     ogmrLexiconBuilderRelease(lb);
 
-    OgmrPatternBuilder pb = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     OgmrNodeId nIn = 0, nOut = 0;
     OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
     OgmrNodeDesc dOut{0u, c, 0.0, 0.0, 0u, nullptr};
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
-    ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
     OgmrChannelDesc ch{nIn, nOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-    ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
     OgmrGraph g = nullptr;
-    ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-    ogmrPatternBuilderRelease(pb);
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
 
     struct MinimalWorld {
         bool sawInfBudget = false;
@@ -6087,31 +6162,31 @@ TEST(CApiV1, OpenContextBandwidthSealedHoldClampingAndCloseOnOpen) {
     // G_cont: IN -> A ->(REST) B
     // G_pulse: IN -> LIF(10) -> A ->(REST) B
     auto buildGraph = [&](bool withLif) -> OgmrGraph {
-        OgmrPatternBuilder pb = nullptr;
-        EXPECT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        EXPECT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeId nIn = 0, nLif = 0, nA = 0, nB = 0;
         OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dLif{m, 0u, 10.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dA{0u, cA, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dB{0u, cB, 0.0, 0.0, 0u, nullptr};
-        EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
-        if (withLif) EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &dLif, &nLif), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &dA, &nA), OGMR_STATUS_OK);
-        EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &dB, &nB), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+        if (withLif) EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &nA), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dB, &nB), OGMR_STATUS_OK);
         if (withLif) {
             OgmrChannelDesc e1{nIn, nLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
             OgmrChannelDesc e2{nLif, nA, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-            EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-            EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
         } else {
             OgmrChannelDesc e1{nIn, nA, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-            EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
         }
         OgmrChannelDesc eRest{nA, nB, OGMR_EXIT_KIND_REST, 1.0, kInf};
-        EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &eRest), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &eRest), OGMR_STATUS_OK);
         OgmrGraph g = nullptr;
-        EXPECT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        EXPECT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
         return g;
     };
 
@@ -6416,25 +6491,25 @@ TEST(CApiV1, OutContextPulseCloseNoOpVsStreamCloseUnsealAndOutNoneCancel) {
     // 1. IN -> LIF(10) -> A ->(REST) B
     OgmrGraph gPulse = nullptr;
     {
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeId nIn = 0, nLif = 0, nA = 0, nB = 0;
         OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dLif{m, 0u, 10.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dA{0u, cA, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dB{0u, cB, 0.0, 0.0, 0u, nullptr};
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dLif, &nLif), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dA, &nA), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dB, &nB), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &nA), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dB, &nB), OGMR_STATUS_OK);
         OgmrChannelDesc e1{nIn, nLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
         OgmrChannelDesc e2{nLif, nA, OGMR_EXIT_KIND_NONE, 1.0, kInf};
         OgmrChannelDesc e3{nA, nB, OGMR_EXIT_KIND_REST, 1.0, kInf};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e3), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &gPulse), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e3), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gPulse), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
     }
 
     // 1a. Pulse with B_eff = +INF: ogmrOutChannelContextClose in stepPulse is a pure no-op returning OK; closeOut is DEPLETED!
@@ -6541,19 +6616,19 @@ TEST(CApiV1, OutContextPulseCloseNoOpVsStreamCloseUnsealAndOutNoneCancel) {
 
     // 2. Cancel delivers closeIn/closeOut(CANCELLED) ONLY for open IN and OUT(concept), NEVER for OUT(NONE)!
     {
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         OgmrNodeId nIn = 0, nA = 0;
         OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dA{0u, cA, 0.0, 0.0, 0u, nullptr};
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dA, &nA), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &nA), OGMR_STATUS_OK);
         // Weight 0.5 routes 50% to A and 50% to continuous OUT(NONE)
         OgmrChannelDesc e1{nIn, nA, OGMR_EXIT_KIND_NONE, 0.5, kInf};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
         OgmrGraph gCancel = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &gCancel), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gCancel), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
 
         struct CancelSt {
             int outNoneOpens = 0;
@@ -6640,24 +6715,24 @@ TEST(CApiTcb, CrossContextScopedTokenIsolation) {
         ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &outLex), OGMR_STATUS_OK);
         ogmrLexiconBuilderRelease(lb);
 
-        OgmrPatternBuilder pb = nullptr;
-        ASSERT_EQ(ogmrPatternBuilderCreate(outLex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(outLex, &gb), OGMR_STATUS_OK);
         OgmrNodeId nIn1 = 0, nIn2 = 0, nLif = 0, nOut = 0;
         OgmrNodeDesc dIn{m, 0u, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dLif{m, 0u, 10.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dOut{0u, cid, 0.0, 0.0, 0u, nullptr};
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn1), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn2), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dLif, &nLif), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
         OgmrChannelDesc e1{nIn1, nLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
         OgmrChannelDesc e2{nIn2, nLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
         OgmrChannelDesc e3{nLif, nOut, OGMR_EXIT_KIND_NONE, 1.0, kInf};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e3), OGMR_STATUS_OK);
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &outGraph), OGMR_STATUS_OK);
-        ogmrPatternBuilderRelease(pb);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e3), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &outGraph), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
     };
 
     OgmrLexicon lex1 = nullptr, lex2 = nullptr;
@@ -6806,7 +6881,7 @@ TEST(CApiTcb, CrossContextScopedTokenIsolation) {
 }
 
 TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
-    // Part A: Cross-Context JSON string-sink isolation (LexiconDumpJson & PatternDumpJson)
+    // Part A: Cross-Context JSON string-sink isolation (LexiconDumpJson & GraphDumpJson)
     {
         TrackingAllocator taA, taB;
         OgmrAllocator vtA = taA.vtable(), vtB = taB.vtable();
@@ -6815,7 +6890,7 @@ TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
         ASSERT_EQ(ogmrContextCreate(&cdA, &ctxA), OGMR_STATUS_OK);
         ASSERT_EQ(ogmrContextCreate(&cdB, &ctxB), OGMR_STATUS_OK);
 
-        auto buildSimple = [](OgmrContext ctx, OgmrLexicon* outLex, OgmrPattern* outPat, OgmrGraph* outGraph) {
+        auto buildSimple = [](OgmrContext ctx, OgmrLexicon* outLex, OgmrGraph* outGraph) {
             OgmrLexiconBuilder lb = nullptr;
             ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
             OgmrMeasureId m = 0;
@@ -6826,36 +6901,34 @@ TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
             ASSERT_EQ(ogmrLexiconBuilderBuild(lb, outLex), OGMR_STATUS_OK);
             ogmrLexiconBuilderRelease(lb);
 
-            OgmrPatternBuilder pb = nullptr;
-            ASSERT_EQ(ogmrPatternBuilderCreate(*outLex, &pb), OGMR_STATUS_OK);
+            OgmrGraphBuilder gb = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(*outLex, &gb), OGMR_STATUS_OK);
             OgmrNodeId nIn = 0, nOut = 0;
             OgmrNodeDesc dIn{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
             OgmrNodeDesc dOut{0u, c, 0.0, 0.0, 0u, nullptr};
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
             OgmrChannelDesc ch{nIn, nOut, OGMR_EXIT_KIND_NONE, 1.0, 0.0};
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ch), OGMR_STATUS_OK);
-            if (outPat)  ASSERT_EQ(ogmrPatternBuilderBuild(pb, outPat), OGMR_STATUS_OK);
-            if (outGraph) ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, outGraph), OGMR_STATUS_OK);
-            ogmrPatternBuilderRelease(pb);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+            if (outGraph) ASSERT_EQ(ogmrGraphBuilderBuild(gb, outGraph), OGMR_STATUS_OK);
+            ogmrGraphBuilderRelease(gb);
         };
 
         OgmrLexicon lexA = nullptr, lexB = nullptr;
-        OgmrPattern patB = nullptr;
-        OgmrGraph gA = nullptr;
-        buildSimple(ctxA, &lexA, nullptr, &gA);
-        buildSimple(ctxB, &lexB, &patB, nullptr);
+        OgmrGraph gA = nullptr, gB = nullptr;
+        buildSimple(ctxA, &lexA, &gA);
+        buildSimple(ctxB, &lexB, &gB);
 
         struct SinkProbe {
             OgmrLexicon lexB = nullptr;
-            OgmrPattern patB = nullptr;
+            OgmrGraph gB = nullptr;
             OgmrInChannelContext liveTokenA = nullptr;
             uint32_t lexSinkCalls = 0u;
-            uint32_t patSinkCalls = 0u;
+            uint32_t graphSinkCalls = 0u;
             double outBudget = 0.0;
             std::string outSeenInLocus;
             uint32_t diagCount = 0u;
-        } probe{lexB, patB};
+        } probe{lexB, gB};
 
         AdapterHooks hA{};
         hA.inChannelStep = [](void* ud, const OgmrInChannelStepInfo*, OgmrInChannelContext ictx) {
@@ -6870,9 +6943,9 @@ TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
                           OGMR_STATUS_INVALID_ARGUMENT);
                 EXPECT_EQ(ogmrInChannelContextClose(sp->liveTokenA), OGMR_STATUS_INVALID_ARGUMENT);
             };
-            auto patSink = [](void* sud, OgmrStringView) {
+            auto graphSink = [](void* sud, OgmrStringView) {
                 auto* sp = static_cast<SinkProbe*>(sud);
-                ++sp->patSinkCalls;
+                ++sp->graphSinkCalls;
                 const char bad[] = "tampered2";
                 EXPECT_EQ(ogmrInChannelContextSupply(sp->liveTokenA, 3.0), OGMR_STATUS_INVALID_ARGUMENT);
                 EXPECT_EQ(ogmrInChannelContextSetOutLocus(sp->liveTokenA, OgmrBytesView{bad, sizeof(bad) - 1u}),
@@ -6880,7 +6953,7 @@ TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
                 EXPECT_EQ(ogmrInChannelContextClose(sp->liveTokenA), OGMR_STATUS_INVALID_ARGUMENT);
             };
             EXPECT_EQ(ogmrLexiconDumpJson(p->lexB, lexSink, p), OGMR_STATUS_OK);
-            EXPECT_EQ(ogmrPatternDumpJson(p->patB, patSink, p), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrGraphDumpJson(p->gB, graphSink, p), OGMR_STATUS_OK);
             p->liveTokenA = nullptr;
 
             // Outer tokenA must remain completely valid and unmutated.
@@ -6909,7 +6982,7 @@ TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
         ASSERT_EQ(ogmrExecutionStep(execA, 1.0, &probe), OGMR_STATUS_OK);
         EXPECT_EQ(ogmrExecutionGetState(execA), OGMR_EXECUTION_STATE_FINISHED);
         EXPECT_GT(probe.lexSinkCalls, 0u);
-        EXPECT_GT(probe.patSinkCalls, 0u);
+        EXPECT_GT(probe.graphSinkCalls, 0u);
         EXPECT_DOUBLE_EQ(probe.outBudget, 10.0);
         EXPECT_EQ(probe.outSeenInLocus, "goodA");
         EXPECT_EQ(probe.diagCount, 0u);
@@ -6917,7 +6990,7 @@ TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
         ogmrExecutionRelease(execA);
         ogmrAdapterRelease(adpA);
         ogmrGraphRelease(gA);
-        ogmrPatternRelease(patB);
+        ogmrGraphRelease(gB);
         ogmrLexiconRelease(lexB);
         ogmrLexiconRelease(lexA);
         ogmrContextRelease(ctxB);
@@ -6946,24 +7019,24 @@ TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
             ASSERT_EQ(ogmrLexiconBuilderBuild(lb, outLex), OGMR_STATUS_OK);
             ogmrLexiconBuilderRelease(lb);
 
-            OgmrPatternBuilder pb = nullptr;
-            ASSERT_EQ(ogmrPatternBuilderCreate(*outLex, &pb), OGMR_STATUS_OK);
+            OgmrGraphBuilder gb = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(*outLex, &gb), OGMR_STATUS_OK);
             OgmrNodeId nIn1 = 0, nIn2 = 0, nLif = 0, nOut = 0;
             OgmrNodeDesc dIn{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
             OgmrNodeDesc dLif{m, OGMR_CONCEPT_ID_NONE, 10.0, 0.0, 0u, nullptr};
             OgmrNodeDesc dOut{0u, c, 0.0, 0.0, 0u, nullptr};
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn1), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dIn, &nIn2), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dLif, &nLif), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn1), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn2), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
             OgmrChannelDesc e1{nIn1, nLif, OGMR_EXIT_KIND_NONE, 1.0, 0.0};
             OgmrChannelDesc e2{nIn2, nLif, OGMR_EXIT_KIND_NONE, 1.0, 0.0};
             OgmrChannelDesc e3{nLif, nOut, OGMR_EXIT_KIND_NONE, 1.0, 0.0};
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e3), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, outGraph), OGMR_STATUS_OK);
-            ogmrPatternBuilderRelease(pb);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e3), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderBuild(gb, outGraph), OGMR_STATUS_OK);
+            ogmrGraphBuilderRelease(gb);
         };
 
         OgmrLexicon lexA = nullptr, lexB = nullptr;
@@ -7305,4 +7378,3487 @@ TEST(CApiTcb, AtomicLexiconJsonIdRollbackAndConcurrentBuilders) {
         EXPECT_EQ(tsa.live, 0u);
         EXPECT_EQ(tsa.violations, 0u);
     }
+}
+
+/* ========================================================================= */
+/* OgmrDiagnostic.sourceTag & OgmrInChannelOpenInfo.{entryIndex,entryCount}  */
+/* ========================================================================= */
+
+TEST(CApiV1, DiagnosticSourceTagAndInChannelEntryIndices) {
+    constexpr uint64_t kNonZeroTag = 0xCAFEBABE12345678ull;
+
+    // Part A: 3-entry multi-entry graph verifying canonical entryIndex/entryCount
+    // and sourceTag propagation across IN open + 4 channel-scoped diagnostics
+    // (BANDWIDTH_CLAMPED, SUPPLIED_CLAMPED, CONSUMED_CLAMPED, MATCH_GAIN_CLAMPED),
+    // plus zero sourceTag propagation.
+    {
+        TrackingAllocator ta;
+        OgmrAllocator vt = ta.vtable();
+        OgmrContextDesc cd{&vt, 0u, 0.0};
+        OgmrContext ctx = nullptr;
+        ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        OgmrMeasureId mA = 0, mB = 0, mC = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mA"), &mA), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mB"), &mB), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mC"), &mC), OGMR_STATUS_OK);
+
+        const OgmrMeasureId allMeasures[3] = {mA, mB, mC};
+        OgmrConceptDesc cEmitDesc{sv("emit"), 3u, 0u, allMeasures, nullptr};
+        OgmrConceptId cEmit = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &cEmitDesc, &cEmit), OGMR_STATUS_OK);
+
+        OgmrConceptId cMatchSink = 0;
+        ASSERT_EQ(addSimpleConcept(lb, "match_sink", mA, &cMatchSink), OGMR_STATUS_OK);
+
+        OgmrLexicon lex = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrNodeDesc dInA{mA, 0, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dOutA{mA, cEmit, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dSinkA{mA, cMatchSink, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dInB{mB, 0, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dOutB{mB, cEmit, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dInC{mC, 0, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dOutC{mC, cEmit, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nInA = 0, nOutA = 0, nSinkA = 0, nInB = 0, nOutB = 0, nInC = 0, nOutC = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInA, &nInA), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOutA, &nOutA), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dSinkA, &nSinkA), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInB, &nInB), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOutB, &nOutB), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInC, &nInC), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOutC, &nOutC), OGMR_STATUS_OK);
+
+        OgmrChannelDesc chA{nInA, nOutA, OGMR_EXIT_KIND_NONE, 1.0, 10.0};
+        OgmrChannelDesc chMatch{nOutA, nSinkA, OGMR_EXIT_KIND_MATCH, 1.0, kInf};
+        OgmrChannelDesc chB{nInB, nOutB, OGMR_EXIT_KIND_NONE, 1.0, 20.0};
+        OgmrChannelDesc chC{nInC, nOutC, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &chA), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &chMatch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &chB), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &chC), OGMR_STATUS_OK);
+
+        OgmrGraph g = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+
+        ASSERT_EQ(ogmrGraphGetEntryCount(g), 3u);
+        std::vector<OgmrGraphEntryInfo> expectedEntries(3u);
+        for (uint32_t i = 0u; i < 3u; ++i) {
+            ASSERT_EQ(ogmrGraphGetEntryAt(g, i, &expectedEntries[i]), OGMR_STATUS_OK);
+        }
+
+        struct OpenRec {
+            uint32_t entryIndex = 0u;
+            uint32_t entryCount = 0u;
+            OgmrMeasureId measureId = 0u;
+            double topologyBandwidth = 0.0;
+            uint64_t sourceTag = 0u;
+        };
+        struct World {
+            OgmrMeasureId mA = 0u;
+            OgmrMeasureId mB = 0u;
+            OgmrMeasureId mC = 0u;
+            OgmrConceptId cEmit = 0u;
+            OgmrConceptId cMatchSink = 0u;
+            std::vector<OpenRec> inOpens;
+            std::vector<OgmrDiagnostic> diags;
+        };
+
+        AdapterHooks hooks{};
+        hooks.inChannelOpen = [](void* ud, const OgmrInChannelOpenInfo* info, OgmrChannelOpenContext oc) {
+            auto* w = static_cast<World*>(ud);
+            w->inOpens.push_back(OpenRec{
+                info->entryIndex, info->entryCount, info->measureId,
+                info->topologyBandwidth, info->sourceTag
+            });
+            if (info->measureId == w->mB) {
+                // Trigger BANDWIDTH_CLAMPED (-3.0 -> 0.0), making budget 0.0 on step.
+                EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, -3.0), OGMR_STATUS_OK);
+            }
+        };
+        hooks.inChannelStep = [](void* ud, const OgmrInChannelStepInfo* info, OgmrInChannelContext ic) {
+            auto* w = static_cast<World*>(ud);
+            if (info->measureId == w->mA) {
+                EXPECT_EQ(ogmrInChannelContextSupply(ic, 5.0), OGMR_STATUS_OK);
+            } else if (info->measureId == w->mB) {
+                // Budget is 0.0 -> triggers SUPPLIED_CLAMPED (4.0 -> 0.0).
+                EXPECT_EQ(ogmrInChannelContextSupply(ic, 4.0), OGMR_STATUS_OK);
+            } else if (info->measureId == w->mC) {
+                EXPECT_EQ(ogmrInChannelContextSupply(ic, 1.0), OGMR_STATUS_OK);
+            }
+            EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+        };
+        hooks.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+            auto* w = static_cast<World*>(ud);
+            if (info->conceptId == w->cEmit && info->measureId == w->mA && oc) {
+                // Triggers CONSUMED_CLAMPED and MATCH_GAIN_CLAMPED.
+                EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget + 10.0), OGMR_STATUS_OK);
+                EXPECT_EQ(ogmrOutChannelContextAddMatch(oc, OgmrBytesView{nullptr, 0u}, 1.5), OGMR_STATUS_OK);
+            } else if (oc) {
+                EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+            }
+        };
+        hooks.diagnostic = [](void* ud, const OgmrDiagnostic* diag) {
+            auto* w = static_cast<World*>(ud);
+            w->diags.push_back(*diag);
+        };
+
+        OgmrAdapter adapter = nullptr;
+        ASSERT_EQ(buildAdapter(ctx, hooks, &adapter), OGMR_STATUS_OK);
+
+        // Run with non-zero 64-bit sourceTag.
+        {
+            World w{mA, mB, mC, cEmit, cMatchSink, {}, {}};
+            OgmrExecutionDesc ed{
+                OgmrBytesView{nullptr, 0u},
+                kNonZeroTag,
+                OGMR_STEP_MODE_EXACT_SUBSTEP
+            };
+            OgmrExecution exec = nullptr;
+            ASSERT_EQ(ogmrExecutionCreate(g, adapter, &ed, &exec), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &w), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_FINISHED);
+
+            ASSERT_EQ(w.inOpens.size(), 3u);
+            for (uint32_t i = 0u; i < 3u; ++i) {
+                EXPECT_EQ(w.inOpens[i].entryIndex, i);
+                EXPECT_EQ(w.inOpens[i].entryCount, 3u);
+                EXPECT_EQ(w.inOpens[i].measureId, expectedEntries[i].measureId);
+                EXPECT_EQ(w.inOpens[i].topologyBandwidth, expectedEntries[i].topologyBandwidth);
+                EXPECT_EQ(w.inOpens[i].sourceTag, kNonZeroTag);
+            }
+
+            bool sawBw = false, sawSup = false, sawCons = false, sawMatch = false;
+            for (const auto& d : w.diags) {
+                EXPECT_EQ(d.sourceTag, kNonZeroTag);
+                EXPECT_NE(d.channelId, OGMR_CHANNEL_ID_NONE);
+                if (d.code == OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED) sawBw = true;
+                if (d.code == OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED) sawSup = true;
+                if (d.code == OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED) sawCons = true;
+                if (d.code == OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED) sawMatch = true;
+            }
+            EXPECT_TRUE(sawBw);
+            EXPECT_TRUE(sawSup);
+            EXPECT_TRUE(sawCons);
+            EXPECT_TRUE(sawMatch);
+
+            ogmrExecutionRelease(exec);
+        }
+
+        // Run with sourceTag == 0 and verify 0 propagates cleanly.
+        {
+            World w{mA, mB, mC, cEmit, cMatchSink, {}, {}};
+            OgmrExecutionDesc ed{
+                OgmrBytesView{nullptr, 0u},
+                0ull,
+                OGMR_STEP_MODE_EXACT_SUBSTEP
+            };
+            OgmrExecution exec = nullptr;
+            ASSERT_EQ(ogmrExecutionCreate(g, adapter, &ed, &exec), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &w), OGMR_STATUS_OK);
+            ASSERT_EQ(w.inOpens.size(), 3u);
+            for (uint32_t i = 0u; i < 3u; ++i) {
+                EXPECT_EQ(w.inOpens[i].entryIndex, i);
+                EXPECT_EQ(w.inOpens[i].entryCount, 3u);
+                EXPECT_EQ(w.inOpens[i].sourceTag, 0ull);
+            }
+            ASSERT_FALSE(w.diags.empty());
+            for (const auto& d : w.diags) {
+                EXPECT_EQ(d.sourceTag, 0ull);
+            }
+            ogmrExecutionRelease(exec);
+        }
+
+        ogmrAdapterRelease(adapter);
+        ogmrGraphRelease(g);
+        ogmrLexiconRelease(lex);
+        ogmrContextRelease(ctx);
+        EXPECT_TRUE(ta.clean());
+    }
+
+    // Part B: Verify OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT carries execution sourceTag
+    // and channelId == OGMR_CHANNEL_ID_NONE.
+    {
+        TrackingAllocator ta;
+        OgmrAllocator vt = ta.vtable();
+        OgmrContextDesc cd{&vt, 2u, 0.0};
+        OgmrContext ctx = nullptr;
+        ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        OgmrMeasureId m = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("e"), &m), OGMR_STATUS_OK);
+        OgmrLexicon lex = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrNodeDesc dInt{m, 0, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nIn = 0, nA = 0, nB = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInt, &nIn), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInt, &nA), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInt, &nB), OGMR_STATUS_OK);
+        OgmrChannelDesc e0{nIn, nA, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        OgmrChannelDesc e1{nA, nB, OGMR_EXIT_KIND_NONE, 0.5, kInf};
+        OgmrChannelDesc e2{nB, nA, OGMR_EXIT_KIND_NONE, 0.5, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
+
+        OgmrGraph g = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+
+        struct ActWorld {
+            std::vector<OgmrDiagnostic> diags;
+        } aw;
+
+        AdapterHooks hooks{};
+        hooks.inChannelStep = [](void*, const OgmrInChannelStepInfo*, OgmrInChannelContext ic) {
+            EXPECT_EQ(ogmrInChannelContextSupply(ic, 1.0), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+        };
+        hooks.diagnostic = [](void* ud, const OgmrDiagnostic* diag) {
+            static_cast<ActWorld*>(ud)->diags.push_back(*diag);
+        };
+
+        OgmrAdapter adapter = nullptr;
+        ASSERT_EQ(buildAdapter(ctx, hooks, &adapter), OGMR_STATUS_OK);
+
+        OgmrExecutionDesc ed{
+            OgmrBytesView{nullptr, 0u},
+            kNonZeroTag,
+            OGMR_STEP_MODE_EXACT_SUBSTEP
+        };
+        OgmrExecution exec = nullptr;
+        ASSERT_EQ(ogmrExecutionCreate(g, adapter, &ed, &exec), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &aw), OGMR_STATUS_OK);
+
+        bool sawActLimit = false;
+        for (const auto& d : aw.diags) {
+            EXPECT_EQ(d.sourceTag, kNonZeroTag);
+            if (d.code == OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT) {
+                sawActLimit = true;
+                EXPECT_EQ(d.channelId, OGMR_CHANNEL_ID_NONE);
+            }
+        }
+        EXPECT_TRUE(sawActLimit);
+
+        ogmrExecutionRelease(exec);
+        ogmrAdapterRelease(adapter);
+        ogmrGraphRelease(g);
+        ogmrLexiconRelease(lex);
+        ogmrContextRelease(ctx);
+        EXPECT_TRUE(ta.clean());
+    }
+}
+
+/* ========================================================================= */
+/* Tier-2 1-ULP Downward Weight Projection & Genuine Overflow Rejection      */
+/* ========================================================================= */
+
+TEST(CApiV1, ExitWeightOneUlpDownwardProjectionAndOverflow) {
+    TrackingAllocator ta;
+    OgmrAllocator vt = ta.vtable();
+    OgmrContextDesc cd{&vt, 0u, 0.0};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    OgmrMeasureId m = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("flux"), &m), OGMR_STATUS_OK);
+    OgmrConceptId cSink = 0;
+    ASSERT_EQ(addSimpleConcept(lb, "sink", m, &cSink), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+
+    struct ExecWorld {
+        double supply = 1.0;
+        double consumed = 0.0;
+        double unhandled = 0.0;
+        size_t diagCount = 0u;
+    };
+    AdapterHooks hooks{};
+    hooks.inChannelStep = [](void* ud, const OgmrInChannelStepInfo*, OgmrInChannelContext ic) {
+        auto* w = static_cast<ExecWorld*>(ud);
+        EXPECT_EQ(ogmrInChannelContextSupply(ic, w->supply), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+    };
+    hooks.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+        auto* w = static_cast<ExecWorld*>(ud);
+        if (info->conceptId == OGMR_CONCEPT_ID_NONE) {
+            w->unhandled += info->budget;
+        } else if (oc) {
+            EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+            w->consumed += info->budget;
+        }
+    };
+    hooks.diagnostic = [](void* ud, const OgmrDiagnostic*) {
+        ++static_cast<ExecWorld*>(ud)->diagCount;
+    };
+    OgmrAdapter adapter = nullptr;
+    ASSERT_EQ(buildAdapter(ctx, hooks, &adapter), OGMR_STATUS_OK);
+
+    auto runAndVerifyNonCreation = [&](OgmrGraph g, double supplyVal) {
+        ExecWorld w{supplyVal, 0.0, 0.0, 0u};
+        OgmrExecutionDesc ed{OgmrBytesView{nullptr, 0u}, 0ull, OGMR_STEP_MODE_EXACT_SUBSTEP};
+        OgmrExecution exec = nullptr;
+        ASSERT_EQ(ogmrExecutionCreate(g, adapter, &ed, &exec), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &w), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_FINISHED);
+        EXPECT_EQ(w.diagCount, 0u);
+        EXPECT_LE(w.consumed, supplyVal);
+        EXPECT_GT(w.consumed, supplyVal * (1.0 - 1e-12));
+        EXPECT_GE(w.unhandled, 0.0);
+        EXPECT_LE(w.consumed + w.unhandled, supplyVal * (1.0 + 4e-15));
+        EXPECT_NEAR(w.consumed + w.unhandled, supplyVal, 4e-15 * supplyVal);
+        ogmrExecutionRelease(exec);
+    };
+
+    // Part A: 0.1 + 0.1 + 0.8 and 10 * 0.1 compile cleanly via unified GraphBuilder (direct, composed, LoadJson),
+    // Graph.dumpJson preserves exact authored 0.1 losslessly, and execution strictly obeys non-creation.
+    const std::vector<std::vector<double>> decimalCases = {
+        {0.1, 0.1, 0.8},
+        {0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1}
+    };
+
+    for (const auto& weights : decimalCases) {
+        // 1) Direct GraphBuilder::Build + lossless Graph.dumpJson round-trip + execution
+        OgmrGraphBuilder gbDirect = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbDirect), OGMR_STATUS_OK);
+        OgmrNodeDesc dIn{m, 0, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc dSink{m, cSink, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nIn = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbDirect, &dIn, &nIn), OGMR_STATUS_OK);
+        for (double w : weights) {
+            OgmrNodeId nOut = 0;
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gbDirect, &dSink, &nOut), OGMR_STATUS_OK);
+            OgmrChannelDesc ch{nIn, nOut, OGMR_EXIT_KIND_NONE, w, kInf};
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gbDirect, &ch), OGMR_STATUS_OK);
+        }
+
+        OgmrGraph gDirect = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbDirect, &gDirect), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphGetChannelCount(gDirect), static_cast<uint32_t>(weights.size()));
+        for (uint32_t i = 0u; i < static_cast<uint32_t>(weights.size()); ++i) {
+            OgmrChannelInfo ci{};
+            ASSERT_EQ(ogmrGraphGetChannelAt(gDirect, i, &ci), OGMR_STATUS_OK);
+            EXPECT_EQ(std::bit_cast<uint64_t>(ci.weight), std::bit_cast<uint64_t>(weights[i]));
+        }
+
+        // Dump JSON and verify exact authored "0.1" survives round-trip bit-for-bit.
+        std::string dumpedJson;
+        ASSERT_EQ(ogmrGraphDumpJson(gDirect, collectStringSink, &dumpedJson), OGMR_STATUS_OK);
+        EXPECT_NE(dumpedJson.find("0.1"), std::string::npos);
+
+        OgmrGraphBuilder gbRt = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbRt), OGMR_STATUS_OK);
+        OgmrJsonError jErr{};
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gbRt, 0u, nullptr, sv(dumpedJson), &jErr), OGMR_STATUS_OK);
+        OgmrGraph gRt = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbRt, &gRt), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphGetChannelCount(gRt), static_cast<uint32_t>(weights.size()));
+        for (uint32_t i = 0u; i < static_cast<uint32_t>(weights.size()); ++i) {
+            OgmrChannelInfo ci{};
+            ASSERT_EQ(ogmrGraphGetChannelAt(gRt, i, &ci), OGMR_STATUS_OK);
+            EXPECT_EQ(std::bit_cast<uint64_t>(ci.weight), std::bit_cast<uint64_t>(weights[i]));
+        }
+        ogmrGraphRelease(gRt);
+        ogmrGraphBuilderRelease(gbRt);
+
+        runAndVerifyNonCreation(gDirect, 1.0);
+        runAndVerifyNonCreation(gDirect, std::ldexp(1.0, 53));
+        ogmrGraphRelease(gDirect);
+        ogmrGraphBuilderRelease(gbDirect);
+
+        // 2) Composed GraphBuilder::Build via instances + GetInstanceNode + AddChannel
+        OgmrGraphBuilder gbSub = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbSub), OGMR_STATUS_OK);
+        OgmrNodeId tmp = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbSub, &dIn, &tmp), OGMR_STATUS_OK);
+        OgmrGraph subSrc = nullptr, subDst = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbSub, &subSrc), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderClear(gbSub), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbSub, &dSink, &tmp), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbSub, &subDst), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gbSub);
+
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrInstanceId srcInst = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subSrc, &srcInst), OGMR_STATUS_OK);
+        OgmrNodeId srcNode = 0;
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, srcInst, 1u, &srcNode), OGMR_STATUS_OK);
+        for (double w : weights) {
+            OgmrInstanceId dstInst = 0;
+            OgmrNodeId dstNode = 0;
+            ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subDst, &dstInst), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, dstInst, 1u, &dstNode), OGMR_STATUS_OK);
+            OgmrChannelDesc gch{srcNode, dstNode, OGMR_EXIT_KIND_NONE, w, kInf};
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &gch), OGMR_STATUS_OK);
+        }
+        OgmrGraph gComp = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gComp), OGMR_STATUS_OK);
+        runAndVerifyNonCreation(gComp, 1.0);
+        runAndVerifyNonCreation(gComp, std::ldexp(1.0, 53));
+        ogmrGraphRelease(gComp);
+
+        // 3) GraphBuilder::LoadJson with the exact same decimal weights
+        std::ostringstream oss;
+        oss << R"({"format":"ogmr-graph/1.0.0","subgraphs":{)"
+            << R"("s":{"nodes":[{"measure":"flux"}]},)"
+            << R"("d":{"nodes":[{"concept":"sink"}]})"
+            << R"(},"instances":[{"graph":"s"})";
+        for (size_t i = 0u; i < weights.size(); ++i) oss << R"(,{"graph":"d"})";
+        oss << R"(],"channels":[)";
+        for (size_t i = 0u; i < weights.size(); ++i) {
+            if (i > 0u) oss << ",";
+            oss << R"({"from":{"instance":1,"node":1},"to":{"instance":)" << (i + 2u)
+                << R"(,"node":1},"weight":)" << (weights[i] == 0.8 ? "0.8" : "0.1") << "}";
+        }
+        oss << "]}";
+        const std::string gJson = oss.str();
+
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        jErr = OgmrJsonError{};
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(gJson), &jErr), OGMR_STATUS_OK);
+        OgmrGraph gJsonCompiled = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gJsonCompiled), OGMR_STATUS_OK);
+        runAndVerifyNonCreation(gJsonCompiled, 1.0);
+        ogmrGraphRelease(gJsonCompiled);
+
+        ogmrGraphBuilderRelease(gb);
+        ogmrGraphRelease(subDst);
+        ogmrGraphRelease(subSrc);
+    }
+
+    // Part B: Genuine overflows (1.0 + 1e-12 and 0.6 + 0.5) MUST be rejected with
+    // OGMR_STATUS_VALIDATION_FAILED and OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW.
+    struct OverflowPair {
+        double w1;
+        double w2;
+        const char* w1Str;
+        const char* w2Str;
+    };
+    const OverflowPair overflowCases[] = {
+        {0.5, 0.5 + 1e-12, "0.5", "0.500000000001"},
+        {0.6, 0.5,         "0.6", "0.5"}
+    };
+
+    OgmrNodeDesc dIn{m, 0, 0.0, 0.0, 0u, nullptr};
+    OgmrNodeDesc dSink{m, cSink, 0.0, 0.0, 0u, nullptr};
+
+    OgmrGraph subSrc = nullptr, subDst = nullptr;
+    {
+        OgmrGraphBuilder gbSub = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbSub), OGMR_STATUS_OK);
+        OgmrNodeId tmp = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbSub, &dIn, &tmp), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbSub, &subSrc), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderClear(gbSub), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbSub, &dSink, &tmp), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbSub, &subDst), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gbSub);
+    }
+
+    for (const auto& ov : overflowCases) {
+        // Direct GraphBuilder Build
+        OgmrGraphBuilder gbDirect = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbDirect), OGMR_STATUS_OK);
+        OgmrNodeId n0 = 0, n1 = 0, n2 = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbDirect, &dIn, &n0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbDirect, &dSink, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbDirect, &dSink, &n2), OGMR_STATUS_OK);
+        OgmrChannelDesc ch1{n0, n1, OGMR_EXIT_KIND_NONE, ov.w1, kInf};
+        OgmrChannelDesc ch2{n0, n2, OGMR_EXIT_KIND_NONE, ov.w2, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gbDirect, &ch1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gbDirect, &ch2), OGMR_STATUS_OK);
+
+        OgmrGraph badGraph = nullptr;
+        EXPECT_EQ(ogmrGraphBuilderBuild(gbDirect, &badGraph), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(badGraph, nullptr);
+        OgmrValidationError verr{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gbDirect, &verr), OGMR_STATUS_OK);
+        EXPECT_EQ(verr.code, OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW);
+        EXPECT_EQ(verr.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(verr.nodeId, n0);
+        EXPECT_EQ(verr.exitKind, OGMR_EXIT_KIND_NONE);
+        EXPECT_GT(verr.value, 1.0);
+        ogmrGraphBuilderRelease(gbDirect);
+
+        // Composed GraphBuilder Build + LoadJson
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrInstanceId i0 = 0, i1 = 0, i2 = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subSrc, &i0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subDst, &i1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subDst, &i2), OGMR_STATUS_OK);
+        OgmrNodeId u0 = 0, u1 = 0, u2 = 0;
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i0, 1u, &u0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i1, 1u, &u1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i2, 1u, &u2), OGMR_STATUS_OK);
+        OgmrChannelDesc gch1{u0, u1, OGMR_EXIT_KIND_NONE, ov.w1, kInf};
+        OgmrChannelDesc gch2{u0, u2, OGMR_EXIT_KIND_NONE, ov.w2, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &gch1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &gch2), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderBuild(gb, &badGraph), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(badGraph, nullptr);
+        verr = {};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &verr), OGMR_STATUS_OK);
+        EXPECT_EQ(verr.code, OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW);
+        EXPECT_EQ(verr.instanceId, i0);
+        EXPECT_EQ(verr.nodeId, u0);
+        EXPECT_GT(verr.value, 1.0);
+
+        const std::string badGraphJson =
+            std::string(R"({"format":"ogmr-graph/1.0.0","subgraphs":{)") +
+            R"("s":{"nodes":[{"measure":"flux"}]},)" +
+            R"("d":{"nodes":[{"concept":"sink"}]})" +
+            R"(},"instances":[{"graph":"s"},{"graph":"d"},{"graph":"d"}],"channels":[)" +
+            R"({"from":{"instance":1,"node":1},"to":{"instance":2,"node":1},"weight":)" + ov.w1Str + "}," +
+            R"({"from":{"instance":1,"node":1},"to":{"instance":3,"node":1},"weight":)" + ov.w2Str + "}]}";
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrJsonError jErr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(badGraphJson), &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jErr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        verr = {};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &verr), OGMR_STATUS_OK);
+        EXPECT_EQ(verr.code, OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW);
+        EXPECT_EQ(verr.instanceId, 1u);
+        EXPECT_EQ(verr.nodeId, 1u);
+        EXPECT_GT(verr.value, 1.0);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    ogmrGraphRelease(subDst);
+    ogmrGraphRelease(subSrc);
+    ogmrAdapterRelease(adapter);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+/* ========================================================================= */
+/* Structured Builder GetLastError Diagnostics Across All 9 Error Codes      */
+/* ========================================================================= */
+
+TEST(CApiV1, BuilderGetLastErrorStructuredDiagnostics) {
+    TrackingAllocator ta;
+    OgmrAllocator vt = ta.vtable();
+    OgmrContextDesc cd{&vt, 0u, 0.0};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    auto expectErrorClear = [](const OgmrValidationError& e) {
+        EXPECT_EQ(e.code, OGMR_VALIDATION_ERROR_NONE);
+        EXPECT_EQ(e.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(e.nodeId, OGMR_NODE_ID_NONE);
+        EXPECT_EQ(e.exitKind, OGMR_EXIT_KIND_NONE);
+        EXPECT_EQ(e.measureId, OGMR_MEASURE_ID_NONE);
+        EXPECT_EQ(e.toMeasureId, OGMR_MEASURE_ID_NONE);
+        EXPECT_EQ(e.conceptId, OGMR_CONCEPT_ID_NONE);
+        EXPECT_DOUBLE_EQ(e.value, 0.0);
+    };
+
+    auto makeSentinelError = []() -> OgmrValidationError {
+        return OgmrValidationError{
+            OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND,
+            7u, 8u, OGMR_EXIT_KIND_REST, 9u, 10u, 11u, 42.0
+        };
+    };
+
+    // ---------------------------------------------------------------------
+    // 1. LexiconBuilder: NULL handling, ARBITRAGE_CYCLE (C + LoadJson),
+    //    UNRESOLVED_MEASURE, Clear reset, and successful Build reset.
+    // ---------------------------------------------------------------------
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    {
+        OgmrValidationError err = makeSentinelError();
+        EXPECT_EQ(ogmrLexiconBuilderGetLastError(nullptr, &err), OGMR_STATUS_INVALID_ARGUMENT);
+        expectErrorClear(err);
+        EXPECT_EQ(ogmrLexiconBuilderGetLastError(lb, nullptr), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(ogmrLexiconBuilderGetLastError(nullptr, nullptr), OGMR_STATUS_INVALID_ARGUMENT);
+
+        err = makeSentinelError();
+        ASSERT_EQ(ogmrLexiconBuilderGetLastError(lb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+
+        // Code 1: ARBITRAGE_CYCLE via C API
+        OgmrMeasureId m1 = 0, m2 = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("arbA"), &m1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("arbB"), &m2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddConversion(lb, m1, m2, 2.0, 0.0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddConversion(lb, m2, m1, 1.0, 0.0), OGMR_STATUS_OK);
+        OgmrLexicon badLex = nullptr;
+        EXPECT_EQ(ogmrLexiconBuilderBuild(lb, &badLex), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(badLex, nullptr);
+        ASSERT_EQ(ogmrLexiconBuilderGetLastError(lb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE);
+        EXPECT_GT(err.value, 1.0);
+
+        // Clear resets lastError to NONE.
+        ASSERT_EQ(ogmrLexiconBuilderClear(lb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderGetLastError(lb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+
+        // Code 1: ARBITRAGE_CYCLE via LexiconBuilderLoadJson
+        const char* arbJson = R"({
+            "format": "ogmr-lexicon/1.0.0",
+            "id": "arb",
+            "measures": [{"name":"ja"}, {"name":"jb"}],
+            "conversions": [
+                {"from":"ja", "to":"jb", "rate":2.0, "loss":0.0},
+                {"from":"jb", "to":"ja", "rate":1.0, "loss":0.0}
+            ]
+        })";
+        OgmrJsonError jErr{};
+        EXPECT_EQ(ogmrLexiconBuilderLoadJson(lb, 0u, nullptr, sv(arbJson), &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jErr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrLexiconBuilderGetLastError(lb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE);
+        EXPECT_GT(err.value, 1.0);
+
+        // Successful Build resets lastError to NONE.
+        OgmrMeasureId mOk = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("okM"), &mOk), OGMR_STATUS_OK);
+        OgmrLexicon okLex = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &okLex), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderGetLastError(lb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+        ogmrLexiconRelease(okLex);
+
+        // NOT_FOUND on LexiconBuilder AddConversion / AddConcept leaves lastError untouched (NONE).
+        EXPECT_EQ(ogmrLexiconBuilderAddConversion(lb, 9999u, mOk, 1.0, 0.0), OGMR_STATUS_NOT_FOUND);
+        ASSERT_EQ(ogmrLexiconBuilderGetLastError(lb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+
+        const OgmrMeasureId badAm[1] = {8888u};
+        OgmrConceptDesc badCd{sv("badC"), 1u, 0u, badAm, nullptr};
+        OgmrConceptId badCid = 0;
+        EXPECT_EQ(ogmrLexiconBuilderAddConcept(lb, &badCd, &badCid), OGMR_STATUS_NOT_FOUND);
+        ASSERT_EQ(ogmrLexiconBuilderGetLastError(lb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+    }
+
+    // Build a shared valid lexicon for PatternBuilder & GraphBuilder error tests.
+    ASSERT_EQ(ogmrLexiconBuilderClear(lb), OGMR_STATUS_OK);
+    OgmrMeasureId mA = 0, mB = 0, mUnreach = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mA"), &mA), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mB"), &mB), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mUnreach"), &mUnreach), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddConversion(lb, mA, mB, 1.0, 0.0), OGMR_STATUS_OK);
+
+    OgmrConceptId cOnlyA = 0, cMulti = 0, cParam1 = 0;
+    ASSERT_EQ(addSimpleConcept(lb, "cOnlyA", mA, &cOnlyA), OGMR_STATUS_OK);
+    const OgmrMeasureId multiMeasures[2] = {mA, mB};
+    OgmrConceptDesc multiCd{sv("cMulti"), 2u, 0u, multiMeasures, nullptr};
+    ASSERT_EQ(ogmrLexiconBuilderAddConcept(lb, &multiCd, &cMulti), OGMR_STATUS_OK);
+    const OgmrParamDesc pDesc[1] = {{sv("p0"), OgmrRange{0.0, 10.0}}};
+    ASSERT_EQ(addSimpleConcept(lb, "cParam1", mA, &cParam1, 1u, pDesc), OGMR_STATUS_OK);
+
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+
+    // Sibling lexicon on the same Context with a foreign measure (for GraphBuilder UNRESOLVED_MEASURE).
+    ASSERT_EQ(ogmrLexiconBuilderClear(lb), OGMR_STATUS_OK);
+    OgmrMeasureId mForeign = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mForeign"), &mForeign), OGMR_STATUS_OK);
+    OgmrLexicon foreignLex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &foreignLex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+
+    // ---------------------------------------------------------------------
+    // 2. Unified GraphBuilder (direct nodes): NULL handling + codes 2..9 + LoadJson + Clear/Build reset
+    // ---------------------------------------------------------------------
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+    {
+        OgmrValidationError err = makeSentinelError();
+        EXPECT_EQ(ogmrGraphBuilderGetLastError(nullptr, &err), OGMR_STATUS_INVALID_ARGUMENT);
+        expectErrorClear(err);
+        EXPECT_EQ(ogmrGraphBuilderGetLastError(gb, nullptr), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(ogmrGraphBuilderGetLastError(nullptr, nullptr), OGMR_STATUS_INVALID_ARGUMENT);
+
+        // Code 2: EMPTY_GRAPH (empty Build, LoadJson nodes:[], LoadJson instances:[])
+        OgmrGraph g = nullptr;
+        EXPECT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_EMPTY_GRAPH);
+
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+
+        // Non-empty 0-entry pure contractive cycle compiles as reusable subgraph (entryCount == 0),
+        // rejected only at ogmrExecutionCreate.
+        OgmrNodeDesc dA{mA, 0, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId n1 = 0, n2 = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &n2), OGMR_STATUS_OK);
+        OgmrChannelDesc cyc1{n1, n2, OGMR_EXIT_KIND_NONE, 0.5, kInf};
+        OgmrChannelDesc cyc2{n2, n1, OGMR_EXIT_KIND_NONE, 0.5, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &cyc1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &cyc2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetEntryCount(g), 0u);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+        ogmrGraphRelease(g);
+
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrJsonError jErr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(
+                      gb, 0u, nullptr, sv(R"({"format":"ogmr-graph/1.0.0","nodes":[]})"), &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_EMPTY_GRAPH);
+
+        jErr = OgmrJsonError{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(
+                      gb, 0u, nullptr, sv(R"({"format":"ogmr-graph/1.0.0","instances":[]})"), &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_EMPTY_GRAPH);
+
+        // Code 3: EXIT_WEIGHT_OVERFLOW (C API + LoadJson)
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrNodeId n3 = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &n2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &n3), OGMR_STATUS_OK);
+        OgmrChannelDesc ov1{n1, n2, OGMR_EXIT_KIND_NONE, 0.6, kInf};
+        OgmrChannelDesc ov2{n1, n3, OGMR_EXIT_KIND_NONE, 0.6, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ov1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ov2), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW);
+        EXPECT_EQ(err.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(err.nodeId, n1);
+        EXPECT_EQ(err.exitKind, OGMR_EXIT_KIND_NONE);
+        EXPECT_GT(err.value, 1.0);
+
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        jErr = OgmrJsonError{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(
+                      gb, 0u, nullptr,
+                      sv(R"({"format":"ogmr-graph/1.0.0","nodes":[{"measure":"mA"},{"measure":"mA"},{"measure":"mA"}],"channels":[{"from":1,"to":2,"weight":0.7},{"from":1,"to":3,"weight":0.7}]})"),
+                      &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW);
+        EXPECT_GT(err.value, 1.0);
+
+        // Code 4: ZERO_LATENCY_CYCLE
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &n2), OGMR_STATUS_OK);
+        OgmrChannelDesc z1{n1, n2, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        OgmrChannelDesc z2{n2, n2, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &z1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &z2), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_ZERO_LATENCY_CYCLE);
+        EXPECT_EQ(err.nodeId, n2);
+        EXPECT_GE(err.value, 1.0);
+
+        // Code 5: UNREACHABLE_CONVERSION
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrNodeDesc dUnreach{mUnreach, 0, 0.0, 0.0, 0u, nullptr};
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dUnreach, &n2), OGMR_STATUS_OK);
+        OgmrChannelDesc ur{n1, n2, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ur), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_UNREACHABLE_CONVERSION);
+        EXPECT_EQ(err.nodeId, n1);
+        EXPECT_EQ(err.measureId, mA);
+        EXPECT_EQ(err.toMeasureId, mUnreach);
+
+        // Code 6: UNALLOWED_MEASURE (C API + LoadJson)
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrNodeDesc dUnallowed{mB, cOnlyA, 0.0, 0.0, 0u, nullptr};
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dUnallowed, &n1), OGMR_STATUS_INVALID_ARGUMENT);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_UNALLOWED_MEASURE);
+        EXPECT_EQ(err.measureId, mB);
+        EXPECT_EQ(err.conceptId, cOnlyA);
+
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        jErr = OgmrJsonError{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(
+                      gb, 0u, nullptr,
+                      sv(R"({"format":"ogmr-graph/1.0.0","nodes":[{"concept":"cOnlyA","measure":"mB"}]})"),
+                      &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_UNALLOWED_MEASURE);
+        EXPECT_EQ(err.measureId, mB);
+        EXPECT_EQ(err.conceptId, cOnlyA);
+
+        // Code 7: UNRESOLVED_MEASURE (C API + LoadJson)
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrNodeDesc dUnres{OGMR_MEASURE_ID_NONE, cMulti, 0.0, 0.0, 0u, nullptr};
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dUnres, &n1), OGMR_STATUS_INVALID_ARGUMENT);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+        EXPECT_EQ(err.conceptId, cMulti);
+
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        jErr = OgmrJsonError{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(
+                      gb, 0u, nullptr,
+                      sv(R"({"format":"ogmr-graph/1.0.0","nodes":[{"concept":"cMulti"}]})"),
+                      &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+        EXPECT_EQ(err.conceptId, cMulti);
+
+        // Code 8: INVALID_PARAM_COUNT (concept missing param, internal extra param, LoadJson)
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrNodeDesc dMissingParam{mA, cParam1, 0.0, 0.0, 0u, nullptr};
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dMissingParam, &n1), OGMR_STATUS_INVALID_ARGUMENT);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT);
+        EXPECT_EQ(err.conceptId, cParam1);
+        EXPECT_DOUBLE_EQ(err.value, 0.0);
+
+        const double extraParam[1] = {1.0};
+        OgmrNodeDesc dExtraParam{mA, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 1u, extraParam};
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dExtraParam, &n1), OGMR_STATUS_INVALID_ARGUMENT);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT);
+        EXPECT_EQ(err.conceptId, OGMR_CONCEPT_ID_NONE);
+        EXPECT_DOUBLE_EQ(err.value, 1.0);
+
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        jErr = OgmrJsonError{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(
+                      gb, 0u, nullptr,
+                      sv(R"({"format":"ogmr-graph/1.0.0","nodes":[{"concept":"cParam1"}]})"),
+                      &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT);
+        EXPECT_EQ(err.conceptId, cParam1);
+
+        // Code 9: INVALID_EXIT_KIND (C API internal+FLOW, concept+NONE, and LoadJson)
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrNodeDesc dConceptA{mA, cOnlyA, 0.0, 0.0, 0u, nullptr};
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dConceptA, &n2), OGMR_STATUS_OK);
+        OgmrChannelDesc badExit1{n1, n2, OGMR_EXIT_KIND_FLOW, 1.0, kInf};
+        EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &badExit1), OGMR_STATUS_INVALID_ARGUMENT);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND);
+        EXPECT_EQ(err.nodeId, n1);
+        EXPECT_EQ(err.exitKind, OGMR_EXIT_KIND_FLOW);
+
+        OgmrChannelDesc badExit2{n2, n1, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &badExit2), OGMR_STATUS_INVALID_ARGUMENT);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND);
+        EXPECT_EQ(err.nodeId, n2);
+        EXPECT_EQ(err.exitKind, OGMR_EXIT_KIND_NONE);
+
+        // Successful Build resets lastError to NONE!
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+        ogmrGraphRelease(g);
+
+        jErr = OgmrJsonError{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(
+                      gb, 0u, nullptr,
+                      sv(R"({"format":"ogmr-graph/1.0.0","nodes":[{"measure":"mA"},{"concept":"cOnlyA"}],"channels":[{"from":1,"to":2,"exit":"flow","weight":1.0}]})"),
+                      &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND);
+        EXPECT_EQ(err.nodeId, 1u);
+        EXPECT_EQ(err.exitKind, OGMR_EXIT_KIND_FLOW);
+    }
+
+    // Build reusable single-node subgraphs for instance-composition error diagnostics.
+    auto makeSingleNodeGraph = [&](OgmrLexicon l, OgmrMeasureId mid, OgmrConceptId cid) -> OgmrGraph {
+        OgmrGraphBuilder tmpGb = nullptr;
+        EXPECT_EQ(ogmrGraphBuilderCreate(l, &tmpGb), OGMR_STATUS_OK);
+        OgmrNodeDesc nd{mid, cid, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nid = 0;
+        EXPECT_EQ(ogmrGraphBuilderAddNode(tmpGb, &nd, &nid), OGMR_STATUS_OK);
+        OgmrGraph sub = nullptr;
+        EXPECT_EQ(ogmrGraphBuilderBuild(tmpGb, &sub), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(tmpGb);
+        return sub;
+    };
+    OgmrGraph subA = makeSingleNodeGraph(lex, mA, OGMR_CONCEPT_ID_NONE);
+    OgmrGraph subUnreach = makeSingleNodeGraph(lex, mUnreach, OGMR_CONCEPT_ID_NONE);
+    OgmrGraph subForeign = makeSingleNodeGraph(foreignLex, mForeign, OGMR_CONCEPT_ID_NONE);
+
+    // ---------------------------------------------------------------------
+    // 3. Unified GraphBuilder (composed instances): ZERO_LATENCY_CYCLE,
+    //    UNREACHABLE_CONVERSION, UNRESOLVED_MEASURE, INVALID_EXIT_KIND,
+    //    unified nodeId + owning instanceId provenance, and Build reset.
+    // ---------------------------------------------------------------------
+    {
+        OgmrValidationError err{};
+        OgmrGraph g = nullptr;
+
+        // ZERO_LATENCY_CYCLE across instances (i2 owns unified nodeId 2)
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrInstanceId i1 = 0, i2 = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subA, &i1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subA, &i2), OGMR_STATUS_OK);
+        OgmrNodeId u1 = 0, u2 = 0;
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i1, 1u, &u1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i2, 1u, &u2), OGMR_STATUS_OK);
+        OgmrChannelDesc gz1{u1, u2, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        OgmrChannelDesc gz2{u2, u2, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &gz1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &gz2), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_ZERO_LATENCY_CYCLE);
+        EXPECT_EQ(err.instanceId, i2);
+        EXPECT_EQ(err.nodeId, u2);
+        EXPECT_GE(err.value, 1.0);
+
+        // UNREACHABLE_CONVERSION across instances
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subA, &i1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subUnreach, &i2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i1, 1u, &u1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i2, 1u, &u2), OGMR_STATUS_OK);
+        OgmrChannelDesc gur{u1, u2, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &gur), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_UNREACHABLE_CONVERSION);
+        EXPECT_EQ(err.instanceId, i1);
+        EXPECT_EQ(err.nodeId, u1);
+        EXPECT_EQ(err.measureId, mA);
+        EXPECT_EQ(err.toMeasureId, mUnreach);
+
+        // UNRESOLVED_MEASURE via AddInstance with foreign-lexicon graph
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrInstanceId badInst = 0;
+        EXPECT_EQ(ogmrGraphBuilderAddInstance(gb, subForeign, &badInst), OGMR_STATUS_NOT_FOUND);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+        EXPECT_EQ(err.measureId, mForeign);
+
+        // INVALID_EXIT_KIND + reset on subsequent successful Build
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subA, &i1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, subA, &i2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i1, 1u, &u1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, i2, 1u, &u2), OGMR_STATUS_OK);
+        OgmrChannelDesc gBadExit{u1, u2, OGMR_EXIT_KIND_REST, 1.0, kInf};
+        EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &gBadExit), OGMR_STATUS_INVALID_ARGUMENT);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND);
+        EXPECT_EQ(err.instanceId, i1);
+        EXPECT_EQ(err.nodeId, u1);
+        EXPECT_EQ(err.exitKind, OGMR_EXIT_KIND_REST);
+
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+        ogmrGraphRelease(g);
+    }
+
+    ogmrGraphBuilderRelease(gb);
+    ogmrGraphRelease(subForeign);
+    ogmrGraphRelease(subUnreach);
+    ogmrGraphRelease(subA);
+    ogmrLexiconRelease(foreignLex);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+/* ========================================================================= */
+/* MAJOR-01 & MAJOR-02: Builder Last-Error Clearing & Named-Param Validation */
+/* ========================================================================= */
+
+TEST(CApiV1, BuilderLastErrorResetAndNamedParamValidationRegressions) {
+    TrackingAllocator ta;
+    OgmrAllocator vt = ta.vtable();
+    OgmrContextDesc cd{&vt, 0u, 0.0};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    auto expectErrorClear = [](const OgmrValidationError& e) {
+        EXPECT_EQ(e.code, OGMR_VALIDATION_ERROR_NONE);
+        EXPECT_EQ(e.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(e.nodeId, OGMR_NODE_ID_NONE);
+        EXPECT_EQ(e.exitKind, OGMR_EXIT_KIND_NONE);
+        EXPECT_EQ(e.measureId, OGMR_MEASURE_ID_NONE);
+        EXPECT_EQ(e.toMeasureId, OGMR_MEASURE_ID_NONE);
+        EXPECT_EQ(e.conceptId, OGMR_CONCEPT_ID_NONE);
+        EXPECT_DOUBLE_EQ(e.value, 0.0);
+    };
+
+    // Base lexicon with mA, wildcard concept (0 allowedMeasures), and 2-param named concept.
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    OgmrMeasureId mA = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mA"), &mA), OGMR_STATUS_OK);
+    OgmrConceptId cWild = 0;
+    ASSERT_EQ(addSimpleConcept(lb, "wild", OGMR_MEASURE_ID_NONE, &cWild), OGMR_STATUS_OK);
+    const OgmrParamDesc twoParams[2] = {
+        {sv("mode"),  OgmrRange{0.0, 10.0}},
+        {sv("scale"), OgmrRange{0.0, 10.0}}
+    };
+    OgmrConceptId cTwoParam = 0;
+    ASSERT_EQ(addSimpleConcept(lb, "two_param", mA, &cTwoParam, 2u, twoParams), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+
+    // ---------------------------------------------------------------------
+    // MAJOR-01 Sequence 1:
+    // Invalid exitKind -> INVALID_EXIT_KIND, followed by AddChannel(weight=2.0)
+    // -> INVALID_ARGUMENT and GetLastError() cleared to NONE (no stale error).
+    // ---------------------------------------------------------------------
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+    {
+        OgmrNodeDesc dInt{mA, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId n1 = 0, n2 = 0;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInt, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInt, &n2), OGMR_STATUS_OK);
+
+        OgmrChannelDesc badExit{n1, n2, OGMR_EXIT_KIND_FLOW, 1.0, kInf};
+        EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &badExit), OGMR_STATUS_INVALID_ARGUMENT);
+        OgmrValidationError err{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND);
+
+        OgmrChannelDesc badWeight{n1, n2, OGMR_EXIT_KIND_NONE, 2.0, kInf};
+        EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &badWeight), OGMR_STATUS_INVALID_ARGUMENT);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+    }
+
+    // ---------------------------------------------------------------------
+    // MAJOR-01 Sequence 2:
+    // Empty GraphBuilder::Build -> EMPTY_GRAPH, followed by LoadJson("{")
+    // -> OGMR_JSON_ERROR_SYNTAX and GetLastError() cleared to NONE.
+    // ---------------------------------------------------------------------
+    {
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrGraph g = nullptr;
+        EXPECT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_VALIDATION_FAILED);
+        OgmrValidationError err{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_EMPTY_GRAPH);
+
+        OgmrJsonError jErr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv("{"), &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jErr.code, OGMR_JSON_ERROR_SYNTAX);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+    }
+
+    // ---------------------------------------------------------------------
+    // MAJOR-01 Sequence 3:
+    // Arbitrage LexiconBuilder::Build -> ARBITRAGE_CYCLE, followed by
+    // LoadJson("{") -> OGMR_JSON_ERROR_SYNTAX and GetLastError() cleared to NONE.
+    // ---------------------------------------------------------------------
+    {
+        ASSERT_EQ(ogmrLexiconBuilderClear(lb), OGMR_STATUS_OK);
+        OgmrMeasureId m1 = 0, m2 = 0;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("x1"), &m1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("x2"), &m2), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddConversion(lb, m1, m2, 2.0, 0.0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddConversion(lb, m2, m1, 1.0, 0.0), OGMR_STATUS_OK);
+
+        OgmrLexicon badLex = nullptr;
+        EXPECT_EQ(ogmrLexiconBuilderBuild(lb, &badLex), OGMR_STATUS_VALIDATION_FAILED);
+        OgmrValidationError err{};
+        ASSERT_EQ(ogmrLexiconBuilderGetLastError(lb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE);
+
+        OgmrJsonError jErr{};
+        EXPECT_EQ(ogmrLexiconBuilderLoadJson(lb, 0u, nullptr, sv("{"), &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jErr.code, OGMR_JSON_ERROR_SYNTAX);
+        ASSERT_EQ(ogmrLexiconBuilderGetLastError(lb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+    }
+
+    // ---------------------------------------------------------------------
+    // MAJOR-01 Sequence 4:
+    // Unknown measureId in ogmrGraphBuilderAddNode -> NOT_FOUND and
+    // GetLastError().code == UNRESOLVED_MEASURE (both internal & concept nodes).
+    // ---------------------------------------------------------------------
+    {
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+        OgmrNodeDesc badInternal{9999u, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nid = 0;
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &badInternal, &nid), OGMR_STATUS_NOT_FOUND);
+        OgmrValidationError err{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+        EXPECT_EQ(err.measureId, 9999u);
+
+        OgmrNodeDesc badConcept{9998u, cWild, 0.0, 0.0, 0u, nullptr};
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &badConcept, &nid), OGMR_STATUS_NOT_FOUND);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+        EXPECT_EQ(err.measureId, 9998u);
+        EXPECT_EQ(err.conceptId, cWild);
+    }
+
+    // ---------------------------------------------------------------------
+    // MAJOR-02:
+    // 2-parameter concept loaded via JSON with named-parameter object:
+    //   - {"mode": 1} (1 of 2 params) -> OGMR_JSON_ERROR_MISSING_FIELD +
+    //     INVALID_PARAM_COUNT (nodeId=1, conceptId=cTwoParam, value=1.0)
+    //   - {} (0 of 2 params) -> OGMR_JSON_ERROR_MISSING_FIELD +
+    //     INVALID_PARAM_COUNT (nodeId=1, conceptId=cTwoParam, value=0.0)
+    // ---------------------------------------------------------------------
+    {
+        ASSERT_EQ(ogmrGraphBuilderClear(gb), OGMR_STATUS_OK);
+
+        const char* oneOfTwoJson = R"({
+            "format": "ogmr-graph/1.0.0",
+            "nodes": [{"concept": "two_param", "params": {"mode": 1}}]
+        })";
+        OgmrJsonError jErr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(oneOfTwoJson), &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jErr.code, OGMR_JSON_ERROR_MISSING_FIELD);
+        OgmrValidationError err{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT);
+        EXPECT_EQ(err.nodeId, 1u);
+        EXPECT_EQ(err.conceptId, cTwoParam);
+        EXPECT_DOUBLE_EQ(err.value, 1.0);
+
+        const char* zeroOfTwoJson = R"({
+            "format": "ogmr-graph/1.0.0",
+            "nodes": [{"concept": "two_param", "params": {}}]
+        })";
+        jErr = OgmrJsonError{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(zeroOfTwoJson), &jErr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jErr.code, OGMR_JSON_ERROR_MISSING_FIELD);
+        err = OgmrValidationError{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        EXPECT_EQ(err.code, OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT);
+        EXPECT_EQ(err.nodeId, 1u);
+        EXPECT_EQ(err.conceptId, cTwoParam);
+        EXPECT_DOUBLE_EQ(err.value, 0.0);
+
+        // Providing both named params succeeds and clears lastError to NONE.
+        const char* bothParamsJson = R"({
+            "format": "ogmr-graph/1.0.0",
+            "nodes": [{"concept": "two_param", "params": {"mode": 1, "scale": 2}}]
+        })";
+        jErr = OgmrJsonError{};
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(bothParamsJson), &jErr), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &err), OGMR_STATUS_OK);
+        expectErrorClear(err);
+    }
+
+    ogmrGraphBuilderRelease(gb);
+    ogmrLexiconRelease(lex);
+    ogmrLexiconBuilderRelease(lb);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+/* ========================================================================= */
+/* Optional cancelResidual Callback, Firewalls, Alignment & Silent Cancel    */
+/* ========================================================================= */
+
+TEST(CApiV1, CancelResidualCallbackFirewallsAlignmentAndSilentCancel) {
+    TrackingAllocator ta;
+    OgmrAllocator vt = ta.vtable();
+    OgmrContextDesc cd{&vt, 0u, 0.0};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    OgmrMeasureId m = 0;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mana"), &m), OGMR_STATUS_OK);
+    OgmrConceptId cHold = 0;
+    ASSERT_EQ(addSimpleConcept(lb, "hold", m, &cHold), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+
+    // Graph with 3 parallel held buckets when cancelled after 1 tick of supply=40.0:
+    //  - OUT(cHold) (w=0.5 -> 20.0; B_eff=5.0 -> consumes 5.0, holds 15.0 in Pass A)
+    //  - LIF(theta=20, leak=0) (w=0.25 -> holds 10.0 in Pass B)
+    //  - Pipe(B=2.0) -> OUT(cHold) (w=0.25 -> 10.0; delivers 2.0, holds 8.0 in Pass C)
+    // Plus 2-branch merge into OUT(cHold) when needed, or direct single-entry graph:
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+    OgmrNodeDesc dInt{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+    OgmrNodeDesc dLif{m, OGMR_CONCEPT_ID_NONE, 20.0, 0.0, 0u, nullptr};
+    OgmrNodeDesc dOut{m, cHold, 0.0, 0.0, 0u, nullptr};
+    OgmrNodeId nIn = 0, nOutA = 0, nLif = 0, nOutLif = 0, nPipeSrc = 0, nOutPipe = 0;
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInt, &nIn), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOutA), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOutLif), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dInt, &nPipeSrc), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOutPipe), OGMR_STATUS_OK);
+
+    OgmrChannelDesc eA{nIn, nOutA, OGMR_EXIT_KIND_NONE, 0.5, kInf};
+    OgmrChannelDesc eB{nIn, nLif, OGMR_EXIT_KIND_NONE, 0.25, kInf};
+    OgmrChannelDesc eBOut{nLif, nOutLif, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+    OgmrChannelDesc eC{nIn, nPipeSrc, OGMR_EXIT_KIND_NONE, 0.25, kInf};
+    OgmrChannelDesc eCPipe{nPipeSrc, nOutPipe, OGMR_EXIT_KIND_NONE, 1.0, 2.0};
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eA), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eB), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eBOut), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eC), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eCPipe), OGMR_STATUS_OK);
+    OgmrGraph g = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
+
+    // 1) AdapterBuilder SetCancelResidual NULL-builder, set/clear(NULL), and Clear() reset.
+    {
+        auto dummyCr = [](void* ud, const OgmrCancelResidualInfo*) {
+            if (ud) ++(*static_cast<uint32_t*>(ud));
+        };
+        EXPECT_EQ(ogmrAdapterBuilderSetCancelResidual(nullptr, dummyCr), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(ogmrAdapterBuilderSetCancelResidual(nullptr, nullptr), OGMR_STATUS_INVALID_ARGUMENT);
+
+        OgmrAdapterBuilder ab = nullptr;
+        ASSERT_EQ(ogmrAdapterBuilderCreate(ctx, &ab), OGMR_STATUS_OK);
+        auto setRequired = [&]() {
+            ASSERT_EQ(ogmrAdapterBuilderSetInChannelStep(ab, [](void*, const OgmrInChannelStepInfo*, OgmrInChannelContext ic) {
+                EXPECT_EQ(ogmrInChannelContextSupply(ic, 40.0), OGMR_STATUS_OK);
+                EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+            }), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrAdapterBuilderSetOutChannelOpen(ab, [](void*, const OgmrOutChannelOpenInfo*, OgmrChannelOpenContext oc) {
+                EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, 5.0), OGMR_STATUS_OK);
+            }), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrAdapterBuilderSetOutChannelPulse(ab, noopStepPulse), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrAdapterBuilderSetOutChannelStream(ab, [](void*, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+                if (oc) EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+            }), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrAdapterBuilderSetOutChannelClose(ab, noopCloseOut), OGMR_STATUS_OK);
+        };
+
+        // Set then explicitly clear with NULL -> 0 cancelResidual calls, held==0, balanced ledger.
+        setRequired();
+        ASSERT_EQ(ogmrAdapterBuilderSetCancelResidual(ab, dummyCr), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrAdapterBuilderSetCancelResidual(ab, nullptr), OGMR_STATUS_OK);
+        OgmrAdapter adpNullCr = nullptr;
+        ASSERT_EQ(ogmrAdapterBuilderBuild(ab, &adpNullCr), OGMR_STATUS_OK);
+        {
+            uint32_t crCalls = 0u;
+            OgmrExecution exec = nullptr;
+            ASSERT_EQ(ogmrExecutionCreate(g, adpNullCr, nullptr, &exec), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &crCalls), OGMR_STATUS_OK);
+            EXPECT_GT(exec->physicalHeld(0u), 0.0);
+            ASSERT_EQ(ogmrExecutionCancel(exec, &crCalls), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_CANCELLED);
+            EXPECT_EQ(crCalls, 0u);
+            EXPECT_DOUBLE_EQ(exec->physicalHeld(0u), 0.0);
+            EXPECT_DOUBLE_EQ(exec->ledger[0].cancelled.toDoubleNearest(), 33.0);
+            EXPECT_TRUE(exec->isLedgerBalanced(1e-9));
+            ogmrExecutionRelease(exec);
+        }
+        ogmrAdapterRelease(adpNullCr);
+
+        // Set cancelResidual, then call Clear(), re-set only 5 required -> Clear reset cancelResidual to NULL!
+        ASSERT_EQ(ogmrAdapterBuilderSetCancelResidual(ab, dummyCr), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrAdapterBuilderClear(ab), OGMR_STATUS_OK);
+        setRequired();
+        OgmrAdapter adpAfterClear = nullptr;
+        ASSERT_EQ(ogmrAdapterBuilderBuild(ab, &adpAfterClear), OGMR_STATUS_OK);
+        {
+            uint32_t crCalls = 0u;
+            OgmrExecution exec = nullptr;
+            ASSERT_EQ(ogmrExecutionCreate(g, adpAfterClear, nullptr, &exec), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &crCalls), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionCancel(exec, &crCalls), OGMR_STATUS_OK);
+            EXPECT_EQ(crCalls, 0u);
+            EXPECT_DOUBLE_EQ(exec->physicalHeld(0u), 0.0);
+            EXPECT_TRUE(exec->isLedgerBalanced(1e-9));
+            ogmrExecutionRelease(exec);
+        }
+        ogmrAdapterRelease(adpAfterClear);
+        ogmrAdapterBuilderRelease(ab);
+    }
+
+    // 2) Reentrancy firewall, expired + foreign scoped token firewall, 16-byte locus alignment,
+    //    sourceTag propagation (non-zero & zero), and Release 0-callback guarantee.
+    {
+        constexpr uint64_t kTag = 0xDEADBEEFCAFE1234ull;
+        struct CrRec {
+            OgmrMeasureId measureId = 0u;
+            double amount = 0.0;
+            std::string locus;
+            bool aligned16 = false;
+            uint64_t sourceTag = 0ull;
+        };
+        struct FirewallWorld {
+            OgmrExecution exec = nullptr;
+            OgmrChannelOpenContext expiredOpen = nullptr;
+            OgmrInChannelContext expiredIn = nullptr;
+            OgmrOutChannelContext expiredOut = nullptr;
+            OgmrInChannelContext foreignLiveIn = nullptr;
+            std::string customOutLocus;
+            uint32_t inCloses = 0u;
+            uint32_t outCloses = 0u;
+            uint32_t reentrantChecks = 0u;
+            uint32_t tokenChecks = 0u;
+            std::vector<CrRec> residuals;
+        };
+
+        AdapterHooks hooks{};
+        hooks.inChannelOpen = [](void* ud, const OgmrInChannelOpenInfo*, OgmrChannelOpenContext oc) {
+            static_cast<FirewallWorld*>(ud)->expiredOpen = oc;
+        };
+        hooks.inChannelStep = [](void* ud, const OgmrInChannelStepInfo*, OgmrInChannelContext ic) {
+            auto* w = static_cast<FirewallWorld*>(ud);
+            w->expiredIn = ic;
+            EXPECT_EQ(ogmrInChannelContextSupply(ic, 40.0), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+        };
+        hooks.inChannelClose = [](void* ud, const OgmrInChannelCloseInfo*) {
+            ++static_cast<FirewallWorld*>(ud)->inCloses;
+        };
+        hooks.outChannelOpen = [](void*, const OgmrOutChannelOpenInfo*, OgmrChannelOpenContext oc) {
+            EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, 5.0), OGMR_STATUS_OK);
+        };
+        hooks.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+            auto* w = static_cast<FirewallWorld*>(ud);
+            if (!oc) return;
+            w->expiredOut = oc;
+            if (!w->customOutLocus.empty()) {
+                OgmrBytesView bv{w->customOutLocus.data(), w->customOutLocus.size()};
+                EXPECT_EQ(ogmrOutChannelContextSetOutLocus(oc, bv), OGMR_STATUS_OK);
+            }
+            EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+        };
+        hooks.outChannelClose = [](void* ud, const OgmrOutChannelCloseInfo*) {
+            ++static_cast<FirewallWorld*>(ud)->outCloses;
+        };
+        hooks.cancelResidual = [](void* ud, const OgmrCancelResidualInfo* info) {
+            auto* w = static_cast<FirewallWorld*>(ud);
+            const bool aligned = (info->locus.size == 0u)
+                ? (info->locus.data == nullptr)
+                : (info->locus.data != nullptr && (reinterpret_cast<uintptr_t>(info->locus.data) % 16u) == 0u);
+            std::string locStr;
+            if (info->locus.data && info->locus.size > 0u) {
+                locStr.assign(static_cast<const char*>(info->locus.data), info->locus.size);
+            }
+            w->residuals.push_back(CrRec{info->measureId, info->amount, std::move(locStr), aligned, info->sourceTag});
+
+            // Reentrancy firewall: Step and Cancel on the same Execution must return REENTRANT_CALL.
+            if (w->exec) {
+                EXPECT_EQ(ogmrExecutionStep(w->exec, 1.0, ud), OGMR_STATUS_REENTRANT_CALL);
+                EXPECT_EQ(ogmrExecutionCancel(w->exec, ud), OGMR_STATUS_REENTRANT_CALL);
+                ++w->reentrantChecks;
+            }
+            // Scoped token firewall: expired same-Context tokens -> INVALID_STATE; NULL -> INVALID_ARGUMENT.
+            if (w->expiredOpen) {
+                EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(w->expiredOpen, 1.0), OGMR_STATUS_INVALID_STATE);
+                EXPECT_EQ(ogmrChannelOpenContextClose(w->expiredOpen), OGMR_STATUS_INVALID_STATE);
+            }
+            if (w->expiredIn) {
+                EXPECT_EQ(ogmrInChannelContextSupply(w->expiredIn, 1.0), OGMR_STATUS_INVALID_STATE);
+                EXPECT_EQ(ogmrInChannelContextClose(w->expiredIn), OGMR_STATUS_INVALID_STATE);
+            }
+            if (w->expiredOut) {
+                EXPECT_EQ(ogmrOutChannelContextConsume(w->expiredOut, 1.0), OGMR_STATUS_INVALID_STATE);
+                EXPECT_EQ(ogmrOutChannelContextClose(w->expiredOut), OGMR_STATUS_INVALID_STATE);
+            }
+            EXPECT_EQ(ogmrLocusSinkWrite(nullptr, OgmrBytesView{nullptr, 0u}), OGMR_STATUS_INVALID_ARGUMENT);
+            // Cross-Context live foreign token -> INVALID_ARGUMENT.
+            if (w->foreignLiveIn) {
+                EXPECT_EQ(ogmrInChannelContextSupply(w->foreignLiveIn, 1.0), OGMR_STATUS_INVALID_ARGUMENT);
+                ++w->tokenChecks;
+            }
+        };
+
+        OgmrAdapter adp = nullptr;
+        ASSERT_EQ(buildAdapter(ctx, hooks, &adp), OGMR_STATUS_OK);
+
+        // Test 1-byte, 7-byte, and 64-byte heap loci + non-zero 64-bit sourceTag + foreign-live-token check.
+        const std::vector<std::pair<std::string, std::string>> locusCases = {
+            {"a", "x"},
+            {"init_07", "custom7"},
+            {std::string(64u, 'I'), std::string(64u, 'O')}
+        };
+        for (const auto& [initLoc, customOut] : locusCases) {
+            FirewallWorld w{};
+            w.customOutLocus = customOut;
+            OgmrExecutionDesc ed{OgmrBytesView{initLoc.data(), initLoc.size()}, kTag, OGMR_STEP_MODE_EXACT_SUBSTEP};
+            ASSERT_EQ(ogmrExecutionCreate(g, adp, &ed, &w.exec), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionStep(w.exec, 1.0, &w), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionGetState(w.exec), OGMR_EXECUTION_STATE_ACTIVE);
+
+            // Invoke cancel from inside a foreign Context's live inChannelStep to test live cross-Context token firewall!
+            OgmrContext ctxB = nullptr;
+            ASSERT_EQ(ogmrContextCreate(&cd, &ctxB), OGMR_STATUS_OK);
+            OgmrLexiconBuilder lbB = nullptr;
+            ASSERT_EQ(ogmrLexiconBuilderCreate(ctxB, &lbB), OGMR_STATUS_OK);
+            OgmrMeasureId mB = 0;
+            ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lbB, sv("mB"), &mB), OGMR_STATUS_OK);
+            OgmrLexicon lexB = nullptr;
+            ASSERT_EQ(ogmrLexiconBuilderBuild(lbB, &lexB), OGMR_STATUS_OK);
+            ogmrLexiconBuilderRelease(lbB);
+            OgmrGraphBuilder gbB = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(lexB, &gbB), OGMR_STATUS_OK);
+            OgmrNodeDesc ndB{mB, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+            OgmrNodeId nB = 0;
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gbB, &ndB, &nB), OGMR_STATUS_OK);
+            OgmrGraph gB = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderBuild(gbB, &gB), OGMR_STATUS_OK);
+            ogmrGraphBuilderRelease(gbB);
+
+            AdapterHooks hooksB{};
+            hooksB.inChannelStep = [](void* ud, const OgmrInChannelStepInfo*, OgmrInChannelContext liveForeign) {
+                auto* targetW = static_cast<FirewallWorld*>(ud);
+                targetW->foreignLiveIn = liveForeign;
+                EXPECT_EQ(ogmrExecutionCancel(targetW->exec, targetW), OGMR_STATUS_OK);
+                targetW->foreignLiveIn = nullptr;
+                EXPECT_EQ(ogmrInChannelContextClose(liveForeign), OGMR_STATUS_OK);
+            };
+            OgmrAdapter adpB = nullptr;
+            ASSERT_EQ(buildAdapter(ctxB, hooksB, &adpB), OGMR_STATUS_OK);
+            OgmrExecution execB = nullptr;
+            ASSERT_EQ(ogmrExecutionCreate(gB, adpB, nullptr, &execB), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionStep(execB, 1.0, &w), OGMR_STATUS_OK);
+            ogmrExecutionRelease(execB);
+            ogmrAdapterRelease(adpB);
+            ogmrGraphRelease(gB);
+            ogmrLexiconRelease(lexB);
+            ogmrContextRelease(ctxB);
+
+            EXPECT_EQ(ogmrExecutionGetState(w.exec), OGMR_EXECUTION_STATE_CANCELLED);
+            EXPECT_DOUBLE_EQ(w.exec->physicalHeld(0u), 0.0);
+            EXPECT_DOUBLE_EQ(w.exec->ledger[0].cancelled.toDoubleNearest(), 33.0);
+            EXPECT_TRUE(w.exec->isLedgerBalanced(1e-9));
+
+            // Expect Pass A (15.0, customOut), Pass B (10.0, initLoc), Pass C (8.0, initLoc).
+            ASSERT_EQ(w.residuals.size(), 3u);
+            EXPECT_EQ(w.reentrantChecks, 3u);
+            EXPECT_EQ(w.tokenChecks, 3u);
+            for (const auto& r : w.residuals) {
+                EXPECT_EQ(r.measureId, m);
+                EXPECT_TRUE(r.aligned16);
+                EXPECT_EQ(r.sourceTag, kTag);
+            }
+            EXPECT_DOUBLE_EQ(w.residuals[0].amount, 15.0);
+            EXPECT_EQ(w.residuals[0].locus, customOut);
+            EXPECT_DOUBLE_EQ(w.residuals[1].amount, 10.0);
+            EXPECT_EQ(w.residuals[1].locus, initLoc);
+            EXPECT_DOUBLE_EQ(w.residuals[2].amount, 8.0);
+            EXPECT_EQ(w.residuals[2].locus, initLoc);
+
+            ogmrExecutionRelease(w.exec);
+        }
+
+        // Empty locus + sourceTag == 0 check.
+        {
+            FirewallWorld w{};
+            OgmrExecutionDesc ed{OgmrBytesView{nullptr, 0u}, 0ull, OGMR_STEP_MODE_EXACT_SUBSTEP};
+            ASSERT_EQ(ogmrExecutionCreate(g, adp, &ed, &w.exec), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionStep(w.exec, 1.0, &w), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionCancel(w.exec, &w), OGMR_STATUS_OK);
+            ASSERT_EQ(w.residuals.size(), 3u);
+            for (const auto& r : w.residuals) {
+                EXPECT_TRUE(r.aligned16);
+                EXPECT_TRUE(r.locus.empty());
+                EXPECT_EQ(r.sourceTag, 0ull);
+            }
+            ogmrExecutionRelease(w.exec);
+        }
+
+        // Release on ACTIVE execution with held mass and registered cancelResidual fires ZERO callbacks!
+        {
+            FirewallWorld w{};
+            OgmrExecutionDesc ed{OgmrBytesView{"rel", 3u}, kTag, OGMR_STEP_MODE_EXACT_SUBSTEP};
+            ASSERT_EQ(ogmrExecutionCreate(g, adp, &ed, &w.exec), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionStep(w.exec, 1.0, &w), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrExecutionGetState(w.exec), OGMR_EXECUTION_STATE_ACTIVE);
+            const uint32_t inClosesBefore = w.inCloses;
+            const uint32_t outClosesBefore = w.outCloses;
+            ogmrExecutionRelease(w.exec);
+            EXPECT_EQ(w.inCloses, inClosesBefore);
+            EXPECT_EQ(w.outCloses, outClosesBefore);
+            EXPECT_TRUE(w.residuals.empty());
+        }
+
+        ogmrAdapterRelease(adp);
+    }
+
+    ogmrGraphRelease(g);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+/* ========================================================================= */
+/* Unified OgmrGraph / OgmrGraphBuilder Dedicated Unit Tests                 */
+/* ========================================================================= */
+
+TEST(CApiV1, UnifiedGraphDirectAddNodeAddChannelAndExecute) {
+    TrackingAllocator ta;
+    OgmrAllocator alloc = ta.vtable();
+    OgmrContextDesc cd{&alloc};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    OgmrMeasureId mMana = 0u, mFire = 0u;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mana"), &mMana), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("fire"), &mFire), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddConversion(lb, mMana, mFire, 0.5, 0.0), OGMR_STATUS_OK);
+    OgmrParamDesc beamParam{sv("range"), OgmrRange{1.0, 20.0}};
+    OgmrConceptId cBeam = 0u;
+    ASSERT_EQ(addSimpleConcept(lb, "beam", mFire, &cBeam, 1u, &beamParam), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+
+    // Build directly with AddNode + AddChannel and ZERO instances.
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+    OgmrNodeId nIn = 0u, nOut = 0u;
+    OgmrNodeDesc dIn{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+    ASSERT_EQ(nIn, 1u);
+    const double pVal = 15.0;
+    // Omit measureId (0) to exercise unique allowedMeasure inference directly on OgmrGraphBuilder.
+    OgmrNodeDesc dOut{OGMR_MEASURE_ID_NONE, cBeam, 0.0, 0.0, 1u, &pVal};
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
+    ASSERT_EQ(nOut, 2u);
+    OgmrChannelDesc ch{nIn, nOut, OGMR_EXIT_KIND_NONE, 1.0, 10.0};
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+
+    OgmrGraph g = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
+
+    // Introspect unified read-only surface: 2 direct nodes, 1 direct channel, 0 instances, 1 entry.
+    EXPECT_EQ(ogmrGraphGetNodeCount(g), 2u);
+    EXPECT_EQ(ogmrGraphGetChannelCount(g), 1u);
+    EXPECT_EQ(ogmrGraphGetInstanceCount(g), 0u);
+    EXPECT_EQ(ogmrGraphGetEntryCount(g), 1u);
+
+    OgmrNodeInfo ni{};
+    ASSERT_EQ(ogmrGraphGetNodeAt(g, 0u, &ni), OGMR_STATUS_OK);
+    EXPECT_EQ(ni.id, 1u);
+    EXPECT_EQ(ni.instanceId, OGMR_INSTANCE_ID_NONE);
+    EXPECT_EQ(ni.sourceNodeId, OGMR_NODE_ID_NONE);
+    EXPECT_EQ(ni.measureId, mMana);
+    EXPECT_EQ(ni.conceptId, OGMR_CONCEPT_ID_NONE);
+
+    ASSERT_EQ(ogmrGraphGetNodeInfo(g, 2u, &ni), OGMR_STATUS_OK);
+    EXPECT_EQ(ni.id, 2u);
+    EXPECT_EQ(ni.instanceId, OGMR_INSTANCE_ID_NONE);
+    EXPECT_EQ(ni.sourceNodeId, OGMR_NODE_ID_NONE);
+    EXPECT_EQ(ni.measureId, mFire);
+    EXPECT_EQ(ni.conceptId, cBeam);
+    ASSERT_EQ(ni.paramCount, 1u);
+    ASSERT_NE(ni.params, nullptr);
+    EXPECT_DOUBLE_EQ(ni.params[0], 15.0);
+
+    OgmrChannelInfo ci{};
+    ASSERT_EQ(ogmrGraphGetChannelAt(g, 0u, &ci), OGMR_STATUS_OK);
+    EXPECT_EQ(ci.fromNodeId, 1u);
+    EXPECT_EQ(ci.toNodeId, 2u);
+    EXPECT_EQ(ci.exitKind, OGMR_EXIT_KIND_NONE);
+    EXPECT_EQ(ci.instanceId, OGMR_INSTANCE_ID_NONE);
+    EXPECT_DOUBLE_EQ(ci.weight, 1.0);
+    EXPECT_DOUBLE_EQ(ci.bandwidth, 10.0);
+
+    OgmrInstanceInfo ii{};
+    EXPECT_EQ(ogmrGraphGetInstanceAt(g, 0u, &ii), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphGetInstanceInfo(g, OGMR_INSTANCE_ID_NONE, &ii), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(ogmrGraphGetInstanceInfo(g, 1u, &ii), OGMR_STATUS_NOT_FOUND);
+
+    OgmrGraphEntryInfo ei{};
+    ASSERT_EQ(ogmrGraphGetEntryAt(g, 0u, &ei), OGMR_STATUS_OK);
+    EXPECT_EQ(ei.measureId, mMana);
+    EXPECT_DOUBLE_EQ(ei.topologyBandwidth, 10.0);
+
+    // Execute directly built graph.
+    struct World {
+        double absorbed = 0.0;
+        double seenParam = 0.0;
+        uint32_t streamCalls = 0u;
+    } world{};
+
+    AdapterHooks hooks{};
+    hooks.inChannelOpen = [](void*, const OgmrInChannelOpenInfo* info, OgmrChannelOpenContext oc) {
+        EXPECT_EQ(info->entryIndex, 0u);
+        EXPECT_EQ(info->entryCount, 1u);
+        EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, info->topologyBandwidth), OGMR_STATUS_OK);
+    };
+    hooks.inChannelStep = [](void*, const OgmrInChannelStepInfo* info, OgmrInChannelContext ic) {
+        EXPECT_EQ(ogmrInChannelContextSupply(ic, info->budget), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+    };
+    hooks.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+        auto* w = static_cast<World*>(ud);
+        if (oc) {
+            ++w->streamCalls;
+            if (info->paramCount == 1u && info->params) w->seenParam = info->params[0];
+            w->absorbed += info->budget;
+            EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrOutChannelContextClose(oc), OGMR_STATUS_OK);
+        }
+    };
+    OgmrAdapter adp = nullptr;
+    ASSERT_EQ(buildAdapter(ctx, hooks, &adp), OGMR_STATUS_OK);
+
+    OgmrExecution exec = nullptr;
+    ASSERT_EQ(ogmrExecutionCreate(g, adp, nullptr, &exec), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &world), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_FINISHED);
+    EXPECT_EQ(world.streamCalls, 1u);
+    EXPECT_DOUBLE_EQ(world.seenParam, 15.0);
+    EXPECT_DOUBLE_EQ(world.absorbed, 5.0); // 10 mana * 0.5 conversion rate = 5 fire
+    EXPECT_TRUE(exec->isLedgerBalanced(1e-9));
+
+    ogmrExecutionRelease(exec);
+    ogmrAdapterRelease(adp);
+    ogmrGraphRelease(g);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+TEST(CApiV1, UnifiedGraphMixedGlueNodesInstancesGetInstanceNodeAndOomRollback) {
+    TrackingAllocator ta;
+    OgmrAllocator alloc = ta.vtable();
+    OgmrContextDesc cd{&alloc};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    // Base lexicon with mana, fire, conversion, and 2-param concept "beam".
+    OgmrLexiconBuilder lbBase = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lbBase), OGMR_STATUS_OK);
+    OgmrMeasureId mMana = 0u, mFire = 0u;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lbBase, sv("mana"), &mMana), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lbBase, sv("fire"), &mFire), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddConversion(lbBase, mMana, mFire, 0.5, 0.0), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddConversion(lbBase, mFire, mMana, 1.0, 0.0), OGMR_STATUS_OK);
+    OgmrParamDesc beamParams[2] = {
+        {sv("range"), OgmrRange{1.0, 20.0}},
+        {sv("width"), OgmrRange{0.5, 5.0}}
+    };
+    OgmrConceptId cBeam = 0u;
+    ASSERT_EQ(addSimpleConcept(lbBase, "beam", mFire, &cBeam, 2u, beamParams), OGMR_STATUS_OK);
+    OgmrLexicon lexBase = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lbBase, &lexBase), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lbBase);
+
+    // Build reusable 2-node child graph: node 1 = mana relay, node 2 = beam(params=[10, 2]).
+    OgmrGraph child = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lexBase, &gb), OGMR_STATUS_OK);
+        OgmrNodeId c1 = 0u, c2 = 0u;
+        OgmrNodeDesc d1{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        const double pVals[2] = {10.0, 2.0};
+        OgmrNodeDesc d2{mFire, cBeam, 0.0, 0.0, 2u, pVals};
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d1, &c1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d2, &c2), OGMR_STATUS_OK);
+        OgmrChannelDesc ch{c1, c2, OGMR_EXIT_KIND_NONE, 1.0, 10.0};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &child), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    // 1) Mixed direct glue node + two instances + GetInstanceNode + error matrix.
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lexBase, &gb), OGMR_STATUS_OK);
+    OgmrNodeId nGlue = 0u;
+    OgmrNodeDesc dGlue{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dGlue, &nGlue), OGMR_STATUS_OK);
+    ASSERT_EQ(nGlue, 1u);
+
+    OgmrInstanceId inst1 = 0u, inst2 = 0u;
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, child, &inst1), OGMR_STATUS_OK);
+    ASSERT_EQ(inst1, 1u);
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, child, &inst2), OGMR_STATUS_OK);
+    ASSERT_EQ(inst2, 2u);
+
+    OgmrNodeId i1n1 = 0u, i1n2 = 0u, i2n1 = 0u, i2n2 = 0u;
+    ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, inst1, 1u, &i1n1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, inst1, 2u, &i1n2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, inst2, 1u, &i2n1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, inst2, 2u, &i2n2), OGMR_STATUS_OK);
+    EXPECT_EQ(i1n1, 2u);
+    EXPECT_EQ(i1n2, 3u);
+    EXPECT_EQ(i2n1, 4u);
+    EXPECT_EQ(i2n2, 5u);
+
+    // GetInstanceNode error matrix (verify output zeroing on every error).
+    OgmrNodeId probeNode = 999u;
+    EXPECT_EQ(ogmrGraphBuilderGetInstanceNode(nullptr, inst1, 1u, &probeNode), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(probeNode, OGMR_NODE_ID_NONE);
+    EXPECT_EQ(ogmrGraphBuilderGetInstanceNode(gb, inst1, 1u, nullptr), OGMR_STATUS_INVALID_ARGUMENT);
+    probeNode = 999u;
+    EXPECT_EQ(ogmrGraphBuilderGetInstanceNode(gb, OGMR_INSTANCE_ID_NONE, 1u, &probeNode), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(probeNode, OGMR_NODE_ID_NONE);
+    probeNode = 999u;
+    EXPECT_EQ(ogmrGraphBuilderGetInstanceNode(gb, inst1, OGMR_NODE_ID_NONE, &probeNode), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(probeNode, OGMR_NODE_ID_NONE);
+    probeNode = 999u;
+    EXPECT_EQ(ogmrGraphBuilderGetInstanceNode(gb, inst2 + 1u, 1u, &probeNode), OGMR_STATUS_NOT_FOUND);
+    EXPECT_EQ(probeNode, OGMR_NODE_ID_NONE);
+    probeNode = 999u;
+    EXPECT_EQ(ogmrGraphBuilderGetInstanceNode(gb, inst1, 3u, &probeNode), OGMR_STATUS_NOT_FOUND);
+    EXPECT_EQ(probeNode, OGMR_NODE_ID_NONE);
+
+    // AddInstance NULL & cross-Context errors.
+    OgmrInstanceId badInst = 777u;
+    EXPECT_EQ(ogmrGraphBuilderAddInstance(nullptr, child, &badInst), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(badInst, OGMR_INSTANCE_ID_NONE);
+    badInst = 777u;
+    EXPECT_EQ(ogmrGraphBuilderAddInstance(gb, nullptr, &badInst), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(badInst, OGMR_INSTANCE_ID_NONE);
+    EXPECT_EQ(ogmrGraphBuilderAddInstance(gb, child, nullptr), OGMR_STATUS_INVALID_ARGUMENT);
+
+    {
+        OgmrContext ctxOther = nullptr;
+        ASSERT_EQ(ogmrContextCreate(&cd, &ctxOther), OGMR_STATUS_OK);
+        OgmrLexiconBuilder lbO = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctxOther, &lbO), OGMR_STATUS_OK);
+        OgmrMeasureId mO = 0u;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lbO, sv("mana"), &mO), OGMR_STATUS_OK);
+        OgmrLexicon lexO = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lbO, &lexO), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lbO);
+        OgmrGraphBuilder gbO = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lexO, &gbO), OGMR_STATUS_OK);
+        OgmrNodeDesc dO{mO, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nO = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbO, &dO, &nO), OGMR_STATUS_OK);
+        OgmrGraph gO = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbO, &gO), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gbO);
+
+        badInst = 777u;
+        EXPECT_EQ(ogmrGraphBuilderAddInstance(gb, gO, &badInst), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(badInst, OGMR_INSTANCE_ID_NONE);
+
+        ogmrGraphRelease(gO);
+        ogmrLexiconRelease(lexO);
+        ogmrContextRelease(ctxOther);
+    }
+
+    // AddInstance missing measure / missing concept in target lexicon (same Context!).
+    {
+        OgmrLexiconBuilder lbExt = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lbExt), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderImport(lbExt, lexBase), OGMR_STATUS_OK);
+        OgmrMeasureId mVoid = 0u;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lbExt, sv("void"), &mVoid), OGMR_STATUS_OK);
+        OgmrConceptId cExtraConcept = 0u;
+        ASSERT_EQ(addSimpleConcept(lbExt, "extra_beam", mFire, &cExtraConcept), OGMR_STATUS_OK);
+        OgmrLexicon lexExt = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lbExt, &lexExt), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lbExt);
+
+        // Child graph using mVoid (missing in lexBase).
+        OgmrGraph gMissingMeasure = nullptr;
+        {
+            OgmrGraphBuilder gbM = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(lexExt, &gbM), OGMR_STATUS_OK);
+            OgmrNodeDesc dM{mVoid, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+            OgmrNodeId nM = 0u;
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gbM, &dM, &nM), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderBuild(gbM, &gMissingMeasure), OGMR_STATUS_OK);
+            ogmrGraphBuilderRelease(gbM);
+        }
+        // Child graph using mFire (present in lexBase) + cExtraConcept (missing in lexBase).
+        OgmrGraph gMissingConcept = nullptr;
+        {
+            OgmrGraphBuilder gbC = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(lexExt, &gbC), OGMR_STATUS_OK);
+            OgmrNodeDesc dC{mFire, cExtraConcept, 0.0, 0.0, 0u, nullptr};
+            OgmrNodeId nC = 0u;
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gbC, &dC, &nC), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderBuild(gbC, &gMissingConcept), OGMR_STATUS_OK);
+            ogmrGraphBuilderRelease(gbC);
+        }
+
+        badInst = 777u;
+        EXPECT_EQ(ogmrGraphBuilderAddInstance(gb, gMissingMeasure, &badInst), OGMR_STATUS_NOT_FOUND);
+        EXPECT_EQ(badInst, OGMR_INSTANCE_ID_NONE);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+        EXPECT_EQ(ve.instanceId, 3u);
+        EXPECT_EQ(ve.nodeId, 6u);
+        EXPECT_EQ(ve.measureId, mVoid);
+
+        badInst = 777u;
+        EXPECT_EQ(ogmrGraphBuilderAddInstance(gb, gMissingConcept, &badInst), OGMR_STATUS_NOT_FOUND);
+        EXPECT_EQ(badInst, OGMR_INSTANCE_ID_NONE);
+
+        ogmrGraphRelease(gMissingConcept);
+        ogmrGraphRelease(gMissingMeasure);
+        ogmrLexiconRelease(lexExt);
+    }
+
+    // Wire glue -> inst1, glue -> inst2, and inst1.beam[FLOW] -> inst2.relay; build and execute.
+    OgmrChannelDesc ch1{nGlue, i1n1, OGMR_EXIT_KIND_NONE, 0.5, 20.0};
+    OgmrChannelDesc ch2{nGlue, i2n1, OGMR_EXIT_KIND_NONE, 0.5, 20.0};
+    OgmrChannelDesc ch3{i1n2, i2n1, OGMR_EXIT_KIND_FLOW, 0.25, 10.0};
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch1), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch2), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch3), OGMR_STATUS_OK);
+
+    OgmrGraph gMixed = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gMixed), OGMR_STATUS_OK);
+    ogmrGraphBuilderRelease(gb);
+
+    EXPECT_EQ(ogmrGraphGetNodeCount(gMixed), 5u);
+    EXPECT_EQ(ogmrGraphGetChannelCount(gMixed), 5u); // 2 expanded + 3 direct
+    EXPECT_EQ(ogmrGraphGetInstanceCount(gMixed), 2u);
+    EXPECT_EQ(ogmrGraphGetEntryCount(gMixed), 1u);
+
+    double totalAbsorbed = 0.0;
+    AdapterHooks hooks{};
+    hooks.inChannelStep = [](void*, const OgmrInChannelStepInfo*, OgmrInChannelContext ic) {
+        EXPECT_EQ(ogmrInChannelContextSupply(ic, 16.0), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+    };
+    hooks.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+        if (!oc) return;
+        *static_cast<double*>(ud) += info->budget;
+        EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrOutChannelContextClose(oc), OGMR_STATUS_OK);
+    };
+    OgmrAdapter adp = nullptr;
+    ASSERT_EQ(buildAdapter(ctx, hooks, &adp), OGMR_STATUS_OK);
+    OgmrExecution exec = nullptr;
+    ASSERT_EQ(ogmrExecutionCreate(gMixed, adp, nullptr, &exec), OGMR_STATUS_OK);
+    for (int step = 0; step < 4 && ogmrExecutionGetState(exec) == OGMR_EXECUTION_STATE_ACTIVE; ++step) {
+        ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &totalAbsorbed), OGMR_STATUS_OK);
+    }
+    EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_FINISHED);
+    // 16 mana splits 8 -> inst1, 8 -> inst2.
+    // inst1 converts 8 mana -> 4 fire: 0.75 (3.0 fire) absorbed, 0.25 FLOW (1.0 fire -> 1.0 mana) -> inst2.
+    // inst2 receives 8 + 1 = 9 mana (<= B=10) -> 4.5 fire absorbed. Total absorbed = 7.5 fire.
+    EXPECT_NEAR(totalAbsorbed, 7.5, 1e-9);
+    EXPECT_TRUE(exec->isLedgerBalanced(1e-9));
+    ogmrExecutionRelease(exec);
+    ogmrGraphRelease(gMixed);
+
+    // 2) OOM atomic rollback sweep on ogmrGraphBuilderAddInstance.
+    {
+        OgmrGraphBuilder gbOom = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lexBase, &gbOom), OGMR_STATUS_OK);
+        OgmrNodeId baseIn = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbOom, &dGlue, &baseIn), OGMR_STATUS_OK);
+        OgmrInstanceId baseInst = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gbOom, child, &baseInst), OGMR_STATUS_OK);
+        OgmrNodeId baseInstN1 = 0u;
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gbOom, baseInst, 1u, &baseInstN1), OGMR_STATUS_OK);
+        OgmrChannelDesc baseCh{baseIn, baseInstN1, OGMR_EXIT_KIND_NONE, 1.0, 10.0};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gbOom, &baseCh), OGMR_STATUS_OK);
+
+        uint32_t oomHits = 0u;
+        bool succeeded = false;
+        for (size_t offset = 0u; offset < 128u; ++offset) {
+            size_t startOps = 0u;
+            {
+                std::lock_guard<std::mutex> lk(ta.mu);
+                startOps = ta.totalAllocOps;
+                ta.failAtCall = startOps + offset;
+            }
+            OgmrInstanceId oomInst = 999u;
+            const OgmrStatus st = ogmrGraphBuilderAddInstance(gbOom, child, &oomInst);
+            {
+                std::lock_guard<std::mutex> lk(ta.mu);
+                ta.failAtCall = std::numeric_limits<size_t>::max();
+            }
+            if (st == OGMR_STATUS_OUT_OF_MEMORY) {
+                ++oomHits;
+                EXPECT_EQ(oomInst, OGMR_INSTANCE_ID_NONE);
+                // Existing staged state must remain 100% intact and buildable.
+                OgmrNodeId checkN1 = 0u;
+                EXPECT_EQ(ogmrGraphBuilderGetInstanceNode(gbOom, baseInst, 1u, &checkN1), OGMR_STATUS_OK);
+                EXPECT_EQ(checkN1, 2u);
+                OgmrNodeId checkMissing = 999u;
+                EXPECT_EQ(ogmrGraphBuilderGetInstanceNode(gbOom, baseInst + 1u, 1u, &checkMissing), OGMR_STATUS_NOT_FOUND);
+                EXPECT_EQ(checkMissing, OGMR_NODE_ID_NONE);
+
+                OgmrGraph probeG = nullptr;
+                ASSERT_EQ(ogmrGraphBuilderBuild(gbOom, &probeG), OGMR_STATUS_OK);
+                EXPECT_EQ(ogmrGraphGetNodeCount(probeG), 3u);
+                EXPECT_EQ(ogmrGraphGetChannelCount(probeG), 2u);
+                EXPECT_EQ(ogmrGraphGetInstanceCount(probeG), 1u);
+                ogmrGraphRelease(probeG);
+            } else {
+                ASSERT_EQ(st, OGMR_STATUS_OK);
+                EXPECT_EQ(oomInst, 2u);
+                succeeded = true;
+                break;
+            }
+        }
+        EXPECT_GE(oomHits, 1u);
+        EXPECT_TRUE(succeeded);
+
+        OgmrGraph finalG = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbOom, &finalG), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetNodeCount(finalG), 5u);
+        EXPECT_EQ(ogmrGraphGetChannelCount(finalG), 3u);
+        EXPECT_EQ(ogmrGraphGetInstanceCount(finalG), 2u);
+        ogmrGraphRelease(finalG);
+        ogmrGraphBuilderRelease(gbOom);
+    }
+
+    ogmrAdapterRelease(adp);
+    ogmrGraphRelease(child);
+    ogmrLexiconRelease(lexBase);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+TEST(CApiV1, UnifiedGraphThreeLevelNestedCompositionAndBidirectionalProvenance) {
+    TrackingAllocator ta;
+    OgmrAllocator alloc = ta.vtable();
+    OgmrContextDesc cd{&alloc};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    OgmrMeasureId mMana = 0u, mFire = 0u;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mana"), &mMana), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("fire"), &mFire), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddConversion(lb, mMana, mFire, 0.5, 0.0), OGMR_STATUS_OK);
+    OgmrParamDesc beamParam{sv("range"), OgmrRange{1.0, 30.0}};
+    OgmrConceptId cBeam = 0u;
+    ASSERT_EQ(addSimpleConcept(lb, "fire_beam", mFire, &cBeam, 1u, &beamParam), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+
+    // Build 3-level nested composition via C API: rootC -> midC -> leafC.
+    OgmrGraph leafC = nullptr, midC = nullptr, rootC = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrNodeId n1 = 0u, n2 = 0u;
+        OgmrNodeDesc dIn{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        const double p = 15.0;
+        OgmrNodeDesc dBeam{mFire, cBeam, 0.0, 0.0, 1u, &p};
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dBeam, &n2), OGMR_STATUS_OK);
+        OgmrChannelDesc ch{n1, n2, OGMR_EXIT_KIND_NONE, 1.0, 10.0};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &leafC), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrNodeId nMid = 0u;
+        OgmrNodeDesc dMid{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dMid, &nMid), OGMR_STATUS_OK);
+        OgmrInstanceId instLeaf = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, leafC, &instLeaf), OGMR_STATUS_OK);
+        OgmrNodeId leafEntry = 0u;
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, instLeaf, 1u, &leafEntry), OGMR_STATUS_OK);
+        OgmrChannelDesc ch{nMid, leafEntry, OGMR_EXIT_KIND_NONE, 1.0, 12.0};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &midC), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrNodeId nRoot = 0u;
+        OgmrNodeDesc dRoot{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dRoot, &nRoot), OGMR_STATUS_OK);
+        OgmrInstanceId instMid = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, midC, &instMid), OGMR_STATUS_OK);
+        OgmrNodeId midEntry = 0u;
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, instMid, 1u, &midEntry), OGMR_STATUS_OK);
+        OgmrChannelDesc ch{nRoot, midEntry, OGMR_EXIT_KIND_NONE, 1.0, 18.0};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &rootC), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    // Build identical 3-level nested composition via JSON nested subgraphs (omitting inner format/lexicon AND root lexicon).
+    const char* nestedJson = R"JSON({
+        "format": "ogmr-graph/1.0.0",
+        "subgraphs": {
+            "sub.mid": {
+                "subgraphs": {
+                    "sub.leaf": {
+                        "nodes": [
+                            { "name": "leaf_in", "measure": "mana" },
+                            { "name": "beam", "concept": "fire_beam", "params": [15.0] }
+                        ],
+                        "channels": [
+                            { "from": "leaf_in", "to": "beam", "weight": 1.0, "bandwidth": 10.0 }
+                        ]
+                    }
+                },
+                "nodes": [
+                    { "name": "mid_in", "measure": "mana" }
+                ],
+                "instances": [
+                    { "graph": "sub.leaf", "name": "leaf_inst" }
+                ],
+                "channels": [
+                    { "from": "mid_in", "to": { "instance": "leaf_inst", "node": "leaf_in" }, "weight": 1.0, "bandwidth": 12.0 }
+                ]
+            }
+        },
+        "nodes": [
+            { "name": "root_in", "measure": "mana" }
+        ],
+        "instances": [
+            { "graph": "sub.mid", "name": "mid_inst" }
+        ],
+        "channels": [
+            { "from": "root_in", "to": { "instance": "mid_inst", "node": "mid_in" }, "weight": 1.0, "bandwidth": 18.0 }
+        ]
+    })JSON";
+    OgmrGraph rootJson = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrJsonError jerr{};
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(nestedJson), &jerr), OGMR_STATUS_OK);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &rootJson), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    auto verifyBidirectionalProvenance = [&](OgmrGraph root, OgmrGraph expectedMid, OgmrGraph expectedLeaf) {
+        EXPECT_EQ(ogmrGraphGetNodeCount(root), 4u);
+        EXPECT_EQ(ogmrGraphGetChannelCount(root), 3u);
+        EXPECT_EQ(ogmrGraphGetInstanceCount(root), 1u);
+        EXPECT_EQ(ogmrGraphGetEntryCount(root), 1u);
+
+        OgmrGraphEntryInfo ei{};
+        ASSERT_EQ(ogmrGraphGetEntryAt(root, 0u, &ei), OGMR_STATUS_OK);
+        EXPECT_EQ(ei.measureId, mMana);
+        EXPECT_DOUBLE_EQ(ei.topologyBandwidth, 10.0);
+
+        // Top-down traversal: root -> mid -> leaf.
+        OgmrInstanceInfo rootInstAt{}, rootInstInfo{};
+        ASSERT_EQ(ogmrGraphGetInstanceAt(root, 0u, &rootInstAt), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphGetInstanceInfo(root, 1u, &rootInstInfo), OGMR_STATUS_OK);
+        EXPECT_EQ(rootInstAt.id, 1u);
+        EXPECT_EQ(rootInstAt.firstNodeId, 2u);
+        EXPECT_EQ(rootInstAt.nodeCount, 3u);
+        EXPECT_EQ(rootInstAt.graph, rootInstInfo.graph);
+        ASSERT_NE(rootInstInfo.graph, nullptr);
+        if (expectedMid) EXPECT_EQ(rootInstInfo.graph, expectedMid);
+
+        OgmrGraph mid = rootInstInfo.graph;
+        EXPECT_EQ(ogmrGraphGetNodeCount(mid), 3u);
+        EXPECT_EQ(ogmrGraphGetChannelCount(mid), 2u);
+        EXPECT_EQ(ogmrGraphGetInstanceCount(mid), 1u);
+        EXPECT_EQ(ogmrGraphGetEntryCount(mid), 1u);
+
+        OgmrInstanceInfo midInstInfo{};
+        ASSERT_EQ(ogmrGraphGetInstanceInfo(mid, 1u, &midInstInfo), OGMR_STATUS_OK);
+        EXPECT_EQ(midInstInfo.id, 1u);
+        EXPECT_EQ(midInstInfo.firstNodeId, 2u);
+        EXPECT_EQ(midInstInfo.nodeCount, 2u);
+        ASSERT_NE(midInstInfo.graph, nullptr);
+        if (expectedLeaf) EXPECT_EQ(midInstInfo.graph, expectedLeaf);
+
+        OgmrGraph leaf = midInstInfo.graph;
+        EXPECT_EQ(ogmrGraphGetNodeCount(leaf), 2u);
+        EXPECT_EQ(ogmrGraphGetChannelCount(leaf), 1u);
+        EXPECT_EQ(ogmrGraphGetInstanceCount(leaf), 0u);
+        EXPECT_EQ(ogmrGraphGetEntryCount(leaf), 1u);
+
+        // Bottom-up node provenance: walk unified node 4 (root) -> node 3 (mid) -> node 2 (leaf, instanceId == 0).
+        OgmrNodeInfo n1{}, n2{}, n3{}, n4{};
+        ASSERT_EQ(ogmrGraphGetNodeInfo(root, 1u, &n1), OGMR_STATUS_OK);
+        EXPECT_EQ(n1.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(n1.sourceNodeId, OGMR_NODE_ID_NONE);
+
+        ASSERT_EQ(ogmrGraphGetNodeInfo(root, 2u, &n2), OGMR_STATUS_OK);
+        EXPECT_EQ(n2.instanceId, 1u);
+        EXPECT_EQ(n2.sourceNodeId, 1u);
+        OgmrNodeInfo midN1{};
+        ASSERT_EQ(ogmrGraphGetNodeInfo(mid, n2.sourceNodeId, &midN1), OGMR_STATUS_OK);
+        EXPECT_EQ(midN1.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(midN1.sourceNodeId, OGMR_NODE_ID_NONE);
+
+        ASSERT_EQ(ogmrGraphGetNodeInfo(root, 3u, &n3), OGMR_STATUS_OK);
+        EXPECT_EQ(n3.instanceId, 1u);
+        EXPECT_EQ(n3.sourceNodeId, 2u);
+        OgmrNodeInfo midN2{};
+        ASSERT_EQ(ogmrGraphGetNodeInfo(mid, n3.sourceNodeId, &midN2), OGMR_STATUS_OK);
+        EXPECT_EQ(midN2.instanceId, 1u);
+        EXPECT_EQ(midN2.sourceNodeId, 1u);
+        OgmrNodeInfo leafN1{};
+        ASSERT_EQ(ogmrGraphGetNodeInfo(leaf, midN2.sourceNodeId, &leafN1), OGMR_STATUS_OK);
+        EXPECT_EQ(leafN1.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(leafN1.sourceNodeId, OGMR_NODE_ID_NONE);
+
+        ASSERT_EQ(ogmrGraphGetNodeInfo(root, 4u, &n4), OGMR_STATUS_OK);
+        EXPECT_EQ(n4.instanceId, 1u);
+        EXPECT_EQ(n4.sourceNodeId, 3u);
+        EXPECT_EQ(n4.conceptId, cBeam);
+        ASSERT_EQ(n4.paramCount, 1u);
+        EXPECT_DOUBLE_EQ(n4.params[0], 15.0);
+        OgmrNodeInfo midN3{};
+        ASSERT_EQ(ogmrGraphGetNodeInfo(mid, n4.sourceNodeId, &midN3), OGMR_STATUS_OK);
+        EXPECT_EQ(midN3.instanceId, 1u);
+        EXPECT_EQ(midN3.sourceNodeId, 2u);
+        OgmrNodeInfo leafN2{};
+        ASSERT_EQ(ogmrGraphGetNodeInfo(leaf, midN3.sourceNodeId, &leafN2), OGMR_STATUS_OK);
+        EXPECT_EQ(leafN2.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(leafN2.sourceNodeId, OGMR_NODE_ID_NONE);
+        EXPECT_EQ(leafN2.conceptId, cBeam);
+        ASSERT_EQ(leafN2.paramCount, 1u);
+        EXPECT_DOUBLE_EQ(leafN2.params[0], 15.0);
+
+        // Channel provenance across all 3 levels: expanded channels carry instanceId == 1, direct channels carry 0.
+        uint32_t rootDirectCh = 0u, rootExpandedCh = 0u;
+        for (uint32_t i = 0u; i < ogmrGraphGetChannelCount(root); ++i) {
+            OgmrChannelInfo ci{};
+            ASSERT_EQ(ogmrGraphGetChannelAt(root, i, &ci), OGMR_STATUS_OK);
+            if (ci.fromNodeId == 1u && ci.toNodeId == 2u) {
+                EXPECT_EQ(ci.instanceId, OGMR_INSTANCE_ID_NONE);
+                EXPECT_DOUBLE_EQ(ci.bandwidth, 18.0);
+                ++rootDirectCh;
+            } else {
+                EXPECT_EQ(ci.instanceId, 1u);
+                ++rootExpandedCh;
+            }
+        }
+        EXPECT_EQ(rootDirectCh, 1u);
+        EXPECT_EQ(rootExpandedCh, 2u);
+
+        uint32_t midDirectCh = 0u, midExpandedCh = 0u;
+        for (uint32_t i = 0u; i < ogmrGraphGetChannelCount(mid); ++i) {
+            OgmrChannelInfo ci{};
+            ASSERT_EQ(ogmrGraphGetChannelAt(mid, i, &ci), OGMR_STATUS_OK);
+            if (ci.fromNodeId == 1u && ci.toNodeId == 2u) {
+                EXPECT_EQ(ci.instanceId, OGMR_INSTANCE_ID_NONE);
+                EXPECT_DOUBLE_EQ(ci.bandwidth, 12.0);
+                ++midDirectCh;
+            } else {
+                EXPECT_EQ(ci.instanceId, 1u);
+                EXPECT_DOUBLE_EQ(ci.bandwidth, 10.0);
+                ++midExpandedCh;
+            }
+        }
+        EXPECT_EQ(midDirectCh, 1u);
+        EXPECT_EQ(midExpandedCh, 1u);
+
+        OgmrChannelInfo leafCh{};
+        ASSERT_EQ(ogmrGraphGetChannelAt(leaf, 0u, &leafCh), OGMR_STATUS_OK);
+        EXPECT_EQ(leafCh.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_DOUBLE_EQ(leafCh.bandwidth, 10.0);
+    };
+
+    verifyBidirectionalProvenance(rootC, midC, leafC);
+    verifyBidirectionalProvenance(rootJson, nullptr, nullptr);
+
+    // Execute both rootC and rootJson and confirm identical runtime results.
+    AdapterHooks hooks{};
+    hooks.inChannelOpen = [](void*, const OgmrInChannelOpenInfo* info, OgmrChannelOpenContext oc) {
+        EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, info->topologyBandwidth), OGMR_STATUS_OK);
+    };
+    hooks.inChannelStep = [](void*, const OgmrInChannelStepInfo* info, OgmrInChannelContext ic) {
+        EXPECT_EQ(ogmrInChannelContextSupply(ic, info->budget), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+    };
+    hooks.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+        if (!oc) return;
+        *static_cast<double*>(ud) += info->budget;
+        EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrOutChannelContextClose(oc), OGMR_STATUS_OK);
+    };
+    OgmrAdapter adp = nullptr;
+    ASSERT_EQ(buildAdapter(ctx, hooks, &adp), OGMR_STATUS_OK);
+
+    auto runGraph = [&](OgmrGraph g) -> double {
+        double absorbed = 0.0;
+        OgmrExecution exec = nullptr;
+        EXPECT_EQ(ogmrExecutionCreate(g, adp, nullptr, &exec), OGMR_STATUS_OK);
+        if (!exec) return -1.0;
+        for (int step = 0; step < 4 && ogmrExecutionGetState(exec) == OGMR_EXECUTION_STATE_ACTIVE; ++step) {
+            EXPECT_EQ(ogmrExecutionStep(exec, 1.0, &absorbed), OGMR_STATUS_OK);
+        }
+        EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_FINISHED);
+        EXPECT_TRUE(exec->isLedgerBalanced(1e-9));
+        ogmrExecutionRelease(exec);
+        return absorbed;
+    };
+    EXPECT_DOUBLE_EQ(runGraph(rootC), 5.0);
+    EXPECT_DOUBLE_EQ(runGraph(rootJson), 5.0);
+
+    // Borrowed child graph AddRef lifetime survival after releasing root parent (rootJson is sole owner!).
+    OgmrInstanceInfo jMidInfo{}, jLeafInfo{};
+    ASSERT_EQ(ogmrGraphGetInstanceInfo(rootJson, 1u, &jMidInfo), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrGraphGetInstanceInfo(jMidInfo.graph, 1u, &jLeafInfo), OGMR_STATUS_OK);
+    OgmrGraph retainedMid = jMidInfo.graph;
+    OgmrGraph retainedLeaf = jLeafInfo.graph;
+    ogmrGraphAddRef(retainedMid);
+    ogmrGraphAddRef(retainedLeaf);
+
+    // Release rootJson; retainedMid and retainedLeaf MUST stay alive, queryable, and executable.
+    ogmrGraphRelease(rootJson);
+    EXPECT_EQ(ogmrGraphGetNodeCount(retainedMid), 3u);
+    EXPECT_EQ(ogmrGraphGetInstanceCount(retainedMid), 1u);
+    EXPECT_DOUBLE_EQ(runGraph(retainedMid), 5.0);
+
+    // Release retainedMid; retainedLeaf MUST STILL stay alive, queryable, and executable.
+    ogmrGraphRelease(retainedMid);
+    EXPECT_EQ(ogmrGraphGetNodeCount(retainedLeaf), 2u);
+    EXPECT_EQ(ogmrGraphGetInstanceCount(retainedLeaf), 0u);
+    OgmrNodeInfo survivingLeafBeam{};
+    ASSERT_EQ(ogmrGraphGetNodeInfo(retainedLeaf, 2u, &survivingLeafBeam), OGMR_STATUS_OK);
+    EXPECT_EQ(survivingLeafBeam.conceptId, cBeam);
+    ASSERT_EQ(survivingLeafBeam.paramCount, 1u);
+    EXPECT_DOUBLE_EQ(survivingLeafBeam.params[0], 15.0);
+    EXPECT_DOUBLE_EQ(runGraph(retainedLeaf), 5.0);
+    ogmrGraphRelease(retainedLeaf);
+
+    ogmrAdapterRelease(adp);
+    ogmrGraphRelease(rootC);
+    ogmrGraphRelease(midC);
+    ogmrGraphRelease(leafC);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+namespace {
+std::atomic<uint32_t> gZeroEntryCallbackHits{0u};
+} // namespace
+
+TEST(CApiV1, UnifiedGraphZeroEntryReusableRoundTripAndExecutionRejection) {
+    TrackingAllocator ta;
+    OgmrAllocator alloc = ta.vtable();
+    OgmrContextDesc cd{&alloc};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    OgmrMeasureId mMana = 0u, mFire = 0u;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mana"), &mMana), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("fire"), &mFire), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrLexiconBuilderAddConversion(lb, mMana, mFire, 0.5, 0.0), OGMR_STATUS_OK);
+    OgmrParamDesc beamParam{sv("range"), OgmrRange{1.0, 25.0}};
+    OgmrConceptId cSensor = 0u, cBeam = 0u;
+    ASSERT_EQ(addSimpleConcept(lb, "sensor", mMana, &cSensor), OGMR_STATUS_OK);
+    ASSERT_EQ(addSimpleConcept(lb, "beam", mFire, &cBeam, 1u, &beamParam), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+
+    // Build a 2-node 0-entry reusable actuator chain: sensor ->[MATCH, w=0.75, B=6.0] beam(param=12.5, threshold=1.5, leak=0.5).
+    OgmrGraph reusable = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrNodeId nSensor = 0u, nBeam = 0u;
+        OgmrNodeDesc dSensor{mMana, cSensor, 0.0, 0.0, 0u, nullptr};
+        const double pVal = 12.5;
+        OgmrNodeDesc dBeam{mFire, cBeam, 1.5, 0.5, 1u, &pVal};
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dSensor, &nSensor), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dBeam, &nBeam), OGMR_STATUS_OK);
+        OgmrChannelDesc ch{nSensor, nBeam, OGMR_EXIT_KIND_MATCH, 0.75, 6.0};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &reusable), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    EXPECT_EQ(ogmrGraphGetNodeCount(reusable), 2u);
+    EXPECT_EQ(ogmrGraphGetChannelCount(reusable), 1u);
+    EXPECT_EQ(ogmrGraphGetInstanceCount(reusable), 0u);
+    EXPECT_EQ(ogmrGraphGetEntryCount(reusable), 0u);
+    OgmrGraphEntryInfo ei{};
+    EXPECT_EQ(ogmrGraphGetEntryAt(reusable, 0u, &ei), OGMR_STATUS_INVALID_ARGUMENT);
+
+    // ogmrExecutionCreate MUST check parameter validation precedence before 0-entry rejection,
+    // zero outExecution on every failure, and fire ZERO callbacks across all 10 adapter hooks.
+    AdapterHooks countingHooks{};
+    countingHooks.inChannelOpen = [](void*, const OgmrInChannelOpenInfo*, OgmrChannelOpenContext) {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+    };
+    countingHooks.inChannelStep = [](void*, const OgmrInChannelStepInfo*, OgmrInChannelContext) {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+    };
+    countingHooks.inChannelClose = [](void*, const OgmrInChannelCloseInfo*) {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+    };
+    countingHooks.outChannelOpen = [](void*, const OgmrOutChannelOpenInfo*, OgmrChannelOpenContext) {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+    };
+    countingHooks.outChannelPulse = [](void*, const OgmrOutChannelPulseInfo*, OgmrOutChannelContext) {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+    };
+    countingHooks.outChannelStream = [](void*, const OgmrOutChannelStreamInfo*, OgmrOutChannelContext) {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+    };
+    countingHooks.outChannelClose = [](void*, const OgmrOutChannelCloseInfo*) {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+    };
+    countingHooks.mergeLoci = [](void*, uint32_t, const OgmrLocusMergeEntry*, OgmrLocusSink) -> OgmrBool {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+        return OGMR_FALSE;
+    };
+    countingHooks.diagnostic = [](void*, const OgmrDiagnostic*) {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+    };
+    countingHooks.cancelResidual = [](void*, const OgmrCancelResidualInfo*) {
+        gZeroEntryCallbackHits.fetch_add(1u, std::memory_order_relaxed);
+    };
+    OgmrAdapter countingAdp = nullptr;
+    ASSERT_EQ(buildAdapter(ctx, countingHooks, &countingAdp), OGMR_STATUS_OK);
+
+    OgmrContext foreignCtx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &foreignCtx), OGMR_STATUS_OK);
+    OgmrAdapter foreignAdp = nullptr;
+    ASSERT_EQ(buildAdapter(foreignCtx, countingHooks, &foreignAdp), OGMR_STATUS_OK);
+
+    // (a) Invalid stepMode takes precedence over 0-entry rejection -> INVALID_ARGUMENT, 0 callbacks.
+    OgmrExecutionDesc badStepModeDesc{};
+    badStepModeDesc.stepMode = static_cast<OgmrStepMode>(0xFFFFFFFFu);
+    gZeroEntryCallbackHits.store(0u, std::memory_order_relaxed);
+    OgmrExecution rejectedExec = reinterpret_cast<OgmrExecution>(static_cast<uintptr_t>(0x1234u));
+    EXPECT_EQ(ogmrExecutionCreate(reusable, countingAdp, &badStepModeDesc, &rejectedExec), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(rejectedExec, nullptr);
+    EXPECT_EQ(gZeroEntryCallbackHits.load(std::memory_order_relaxed), 0u);
+
+    // (b) Foreign-Context Adapter takes precedence over 0-entry rejection -> INVALID_ARGUMENT, 0 callbacks.
+    gZeroEntryCallbackHits.store(0u, std::memory_order_relaxed);
+    rejectedExec = reinterpret_cast<OgmrExecution>(static_cast<uintptr_t>(0x2345u));
+    EXPECT_EQ(ogmrExecutionCreate(reusable, foreignAdp, nullptr, &rejectedExec), OGMR_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(rejectedExec, nullptr);
+    EXPECT_EQ(gZeroEntryCallbackHits.load(std::memory_order_relaxed), 0u);
+
+    // (c) Valid args on 0-entry graph -> VALIDATION_FAILED, 0 callbacks.
+    gZeroEntryCallbackHits.store(0u, std::memory_order_relaxed);
+    rejectedExec = reinterpret_cast<OgmrExecution>(static_cast<uintptr_t>(0x3456u));
+    EXPECT_EQ(ogmrExecutionCreate(reusable, countingAdp, nullptr, &rejectedExec), OGMR_STATUS_VALIDATION_FAILED);
+    EXPECT_EQ(rejectedExec, nullptr);
+    EXPECT_EQ(gZeroEntryCallbackHits.load(std::memory_order_relaxed), 0u);
+
+    // Lossless DumpJson -> LoadJson -> Build round-trip on 0-entry graph.
+    std::string dumped;
+    ASSERT_EQ(ogmrGraphDumpJson(reusable, collectStringSink, &dumped), OGMR_STATUS_OK);
+    ASSERT_FALSE(dumped.empty());
+
+    OgmrGraph roundTripped = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrJsonError jerr{};
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(dumped), &jerr), OGMR_STATUS_OK);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &roundTripped), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+    EXPECT_EQ(ogmrGraphGetNodeCount(roundTripped), 2u);
+    EXPECT_EQ(ogmrGraphGetChannelCount(roundTripped), 1u);
+    EXPECT_EQ(ogmrGraphGetEntryCount(roundTripped), 0u);
+
+    OgmrNodeInfo rtBeam{};
+    ASSERT_EQ(ogmrGraphGetNodeInfo(roundTripped, 2u, &rtBeam), OGMR_STATUS_OK);
+    EXPECT_EQ(rtBeam.measureId, mFire);
+    EXPECT_EQ(rtBeam.conceptId, cBeam);
+    EXPECT_DOUBLE_EQ(rtBeam.threshold, 1.5);
+    EXPECT_DOUBLE_EQ(rtBeam.leak, 0.5);
+    ASSERT_EQ(rtBeam.paramCount, 1u);
+    EXPECT_DOUBLE_EQ(rtBeam.params[0], 12.5);
+
+    OgmrChannelInfo rtCh{};
+    ASSERT_EQ(ogmrGraphGetChannelAt(roundTripped, 0u, &rtCh), OGMR_STATUS_OK);
+    EXPECT_EQ(rtCh.fromNodeId, 1u);
+    EXPECT_EQ(rtCh.toNodeId, 2u);
+    EXPECT_EQ(rtCh.exitKind, OGMR_EXIT_KIND_MATCH);
+    EXPECT_DOUBLE_EQ(rtCh.weight, 0.75);
+    EXPECT_DOUBLE_EQ(rtCh.bandwidth, 6.0);
+
+    gZeroEntryCallbackHits.store(0u, std::memory_order_relaxed);
+    rejectedExec = reinterpret_cast<OgmrExecution>(static_cast<uintptr_t>(0x5678u));
+    EXPECT_EQ(ogmrExecutionCreate(roundTripped, countingAdp, nullptr, &rejectedExec), OGMR_STATUS_VALIDATION_FAILED);
+    EXPECT_EQ(rejectedExec, nullptr);
+    EXPECT_EQ(gZeroEntryCallbackHits.load(std::memory_order_relaxed), 0u);
+    ogmrAdapterRelease(foreignAdp);
+    ogmrContextRelease(foreignCtx);
+    ogmrAdapterRelease(countingAdp);
+
+    // Compose the round-tripped 0-entry reusable graph via AddInstance under an executable parent and execute!
+    OgmrGraph parent = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrNodeId nIn = 0u;
+        OgmrNodeDesc dIn{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
+        OgmrInstanceId inst = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, roundTripped, &inst), OGMR_STATUS_OK);
+        OgmrNodeId sensorNode = 0u;
+        ASSERT_EQ(ogmrGraphBuilderGetInstanceNode(gb, inst, 1u, &sensorNode), OGMR_STATUS_OK);
+        OgmrChannelDesc ch{nIn, sensorNode, OGMR_EXIT_KIND_NONE, 1.0, 10.0};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &parent), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+    EXPECT_EQ(ogmrGraphGetEntryCount(parent), 1u);
+
+    struct ExecOut {
+        uint32_t sensorCalls = 0u;
+        uint32_t beamPulses = 0u;
+        double beamDelivered = 0.0;
+    } out{};
+
+    AdapterHooks runHooks{};
+    runHooks.inChannelStep = [](void*, const OgmrInChannelStepInfo*, OgmrInChannelContext ic) {
+        EXPECT_EQ(ogmrInChannelContextSupply(ic, 6.0), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+    };
+    runHooks.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
+        if (!oc) return;
+        EXPECT_NE(info->conceptId, OGMR_CONCEPT_ID_NONE);
+        auto* o = static_cast<ExecOut*>(ud);
+        ++o->sensorCalls;
+        const char hit[] = "hit";
+        EXPECT_EQ(ogmrOutChannelContextAddMatch(oc, OgmrBytesView{hit, 3u}, 1.0), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrOutChannelContextClose(oc), OGMR_STATUS_OK);
+    };
+    runHooks.outChannelPulse = [](void* ud, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext oc) {
+        if (!oc) return;
+        EXPECT_NE(info->conceptId, OGMR_CONCEPT_ID_NONE);
+        auto* o = static_cast<ExecOut*>(ud);
+        ++o->beamPulses;
+        o->beamDelivered += info->budget;
+        EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+    };
+    OgmrAdapter runAdp = nullptr;
+    ASSERT_EQ(buildAdapter(ctx, runHooks, &runAdp), OGMR_STATUS_OK);
+
+    OgmrExecutionDesc ed{OgmrBytesView{nullptr, 0u}, 0ull, OGMR_STEP_MODE_FIXED};
+    OgmrExecution exec = nullptr;
+    ASSERT_EQ(ogmrExecutionCreate(parent, runAdp, &ed, &exec), OGMR_STATUS_OK);
+    for (int step = 0; step < 128 && ogmrExecutionGetState(exec) == OGMR_EXECUTION_STATE_ACTIVE; ++step) {
+        ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &out), OGMR_STATUS_OK);
+    }
+    EXPECT_EQ(ogmrExecutionGetState(exec), OGMR_EXECUTION_STATE_FINISHED);
+    EXPECT_EQ(out.sensorCalls, 1u);
+    EXPECT_EQ(out.beamPulses, 1u);
+    // 6 mana -> sensor MATCH(1.0) -> weight 0.75 (4.5 mana <= B=6) -> *0.5 rate = 2.25 fire;
+    // continuous LIF kept gain 2.25 * (1 - exp(-0.5)) / 0.5 ~= 1.77 >= threshold 1.5 -> 1 pulse of 1.5 fire, remainder leaks out cleanly.
+    EXPECT_NEAR(out.beamDelivered, 1.5, 1e-9);
+    EXPECT_TRUE(exec->isLedgerBalanced(1e-9));
+
+    ogmrExecutionRelease(exec);
+    ogmrAdapterRelease(runAdp);
+    ogmrGraphRelease(parent);
+    ogmrGraphRelease(roundTripped);
+    ogmrGraphRelease(reusable);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+TEST(CApiV1, UnifiedChoice2AJsonOmitsLexiconMetadataAndRoundTrips) {
+    TrackingAllocator ta;
+    OgmrAllocator alloc = ta.vtable();
+    OgmrContextDesc cd{&alloc};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    // 1) Load anonymous lexicon JSON (no "id" field) and verify DumpJson omits "id" and "ogmr.lexicon".
+    const char* anonLexJson = R"JSON({
+        "format": "ogmr-lexicon/1.0.0",
+        "measures": [
+            { "name": "mana" },
+            { "name": "fire" }
+        ],
+        "conversions": [
+            { "from": "mana", "to": "fire", "rate": 0.5, "loss": 0.0 }
+        ],
+        "concepts": [
+            {
+                "name": "beam",
+                "allowedMeasures": ["fire"],
+                "params": [
+                    { "name": "range", "min": 1.0, "max": 20.0 }
+                ]
+            }
+        ]
+    })JSON";
+    OgmrLexicon lex1 = nullptr;
+    {
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        OgmrJsonError jerr{};
+        ASSERT_EQ(ogmrLexiconBuilderLoadJson(lb, 0u, nullptr, sv(anonLexJson), &jerr), OGMR_STATUS_OK);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex1), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+    }
+
+    std::string dumpedLex;
+    ASSERT_EQ(ogmrLexiconDumpJson(lex1, collectStringSink, &dumpedLex), OGMR_STATUS_OK);
+    EXPECT_NE(dumpedLex.find("\"ogmr-lexicon/1.0.0\""), std::string::npos);
+    EXPECT_EQ(dumpedLex.find("\"id\""), std::string::npos);
+    EXPECT_EQ(dumpedLex.find("ogmr.lexicon"), std::string::npos);
+
+    // Round-trip dumped lexicon JSON cleanly.
+    OgmrLexicon lex2 = nullptr;
+    {
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        OgmrJsonError jerr{};
+        ASSERT_EQ(ogmrLexiconBuilderLoadJson(lb, 0u, nullptr, sv(dumpedLex), &jerr), OGMR_STATUS_OK);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex2), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+    }
+    EXPECT_EQ(ogmrLexiconGetMeasureCount(lex2), 2u);
+    EXPECT_EQ(ogmrLexiconGetConversionCount(lex2), 1u);
+    EXPECT_EQ(ogmrLexiconGetConceptCount(lex2), 1u);
+
+    // 2) Load root graph JSON omitting both "lexicon" and "id" (Choice 2A), verify DumpJson omits them too.
+    const char* anonGraphJson = R"JSON({
+        "format": "ogmr-graph/1.0.0",
+        "nodes": [
+            { "name": "in_mana", "measure": "mana" },
+            { "name": "out_beam", "concept": "beam", "params": { "range": 12.0 } }
+        ],
+        "channels": [
+            { "from": "in_mana", "to": "out_beam", "weight": 1.0, "bandwidth": 8.0 }
+        ]
+    })JSON";
+    OgmrGraph g1 = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex1, &gb), OGMR_STATUS_OK);
+        OgmrJsonError jerr{};
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(anonGraphJson), &jerr), OGMR_STATUS_OK);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g1), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    std::string dumpedGraph;
+    ASSERT_EQ(ogmrGraphDumpJson(g1, collectStringSink, &dumpedGraph), OGMR_STATUS_OK);
+    EXPECT_NE(dumpedGraph.find("\"ogmr-graph/1.0.0\""), std::string::npos);
+    EXPECT_EQ(dumpedGraph.find("\"lexicon\""), std::string::npos);
+    EXPECT_EQ(dumpedGraph.find("\"id\""), std::string::npos);
+    EXPECT_EQ(dumpedGraph.find("ogmr.lexicon"), std::string::npos);
+
+    // Round-trip dumped graph JSON against lex2 cleanly.
+    OgmrGraph g2 = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex2, &gb), OGMR_STATUS_OK);
+        OgmrJsonError jerr{};
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(dumpedGraph), &jerr), OGMR_STATUS_OK);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g2), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+    EXPECT_EQ(ogmrGraphGetNodeCount(g2), 2u);
+    EXPECT_EQ(ogmrGraphGetChannelCount(g2), 1u);
+    EXPECT_EQ(ogmrGraphGetEntryCount(g2), 1u);
+    OgmrGraphEntryInfo ei{};
+    ASSERT_EQ(ogmrGraphGetEntryAt(g2, 0u, &ei), OGMR_STATUS_OK);
+    EXPECT_DOUBLE_EQ(ei.topologyBandwidth, 8.0);
+
+    ogmrGraphRelease(g2);
+    ogmrGraphRelease(g1);
+    ogmrLexiconRelease(lex2);
+    ogmrLexiconRelease(lex1);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+TEST(CApiV1, UnifiedGraphJsonNestedSubgraphsErrorMatrix) {
+    TrackingAllocator ta;
+    OgmrAllocator alloc = ta.vtable();
+    OgmrContextDesc cd{&alloc};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    OgmrLexiconBuilder lb = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+    OgmrMeasureId mMana = 0u;
+    ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mana"), &mMana), OGMR_STATUS_OK);
+    OgmrLexicon lex = nullptr;
+    ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+    ogmrLexiconBuilderRelease(lb);
+
+    // External reusable graph for duplicate-key collision testing.
+    OgmrGraph extLeaf = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+        OgmrNodeDesc d{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nid = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d, &nid), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &extLeaf), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    // Pre-populate a builder with a valid node so EVERY failing LoadJson also verifies atomic rollback.
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+    OgmrNodeDesc dSentinel{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+    OgmrNodeId sentinelId = 0u;
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dSentinel, &sentinelId), OGMR_STATUS_OK);
+    ASSERT_EQ(sentinelId, 1u);
+
+    auto assertRollbackIntact = [&]() {
+        OgmrGraph probe = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &probe), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetNodeCount(probe), 1u);
+        EXPECT_EQ(ogmrGraphGetChannelCount(probe), 0u);
+        ogmrGraphRelease(probe);
+    };
+
+    // 1) Self-cycle: sub.self -> sub.self.
+    {
+        const char* js = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "sub.self": {
+                    "nodes": [{ "measure": "mana" }],
+                    "instances": [{ "graph": "sub.self" }]
+                }
+            },
+            "instances": [{ "graph": "sub.self" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(js), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        assertRollbackIntact();
+    }
+
+    // 2) Mutual cycle: sub.a -> sub.b -> sub.a.
+    {
+        const char* js = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "sub.a": {
+                    "nodes": [{ "measure": "mana" }],
+                    "instances": [{ "graph": "sub.b" }]
+                },
+                "sub.b": {
+                    "nodes": [{ "measure": "mana" }],
+                    "instances": [{ "graph": "sub.a" }]
+                }
+            },
+            "instances": [{ "graph": "sub.a" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(js), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        assertRollbackIntact();
+    }
+
+    // 3) Nesting depth cap = 64 (valid at depth 64, rejected at depth 65 — both nested and sibling DAG!).
+    {
+        auto buildNestedDepthJson = [](uint32_t depth) -> std::string {
+            std::string s = R"({"format":"ogmr-graph/1.0.0",)";
+            for (uint32_t d = 1u; d <= depth; ++d) {
+                s += R"("subgraphs":{"s)" + std::to_string(d) + R"(":{)";
+            }
+            s += R"("nodes":[{"measure":"mana"}])";
+            for (uint32_t d = depth; d >= 1u; --d) {
+                s += R"(}},"instances":[{"graph":"s)" + std::to_string(d) + R"("}])";
+            }
+            s += "}";
+            return s;
+        };
+
+        // Depth 64 must SUCCEED on a fresh builder (and exercise iterative deep DAG teardown).
+        {
+            const std::string ok64 = buildNestedDepthJson(64u);
+            OgmrGraphBuilder gb64 = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb64), OGMR_STATUS_OK);
+            OgmrJsonError jerr{};
+            ASSERT_EQ(ogmrGraphBuilderLoadJson(gb64, 0u, nullptr, sv(ok64), &jerr), OGMR_STATUS_OK);
+            EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+            OgmrGraph g64 = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderBuild(gb64, &g64), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrGraphGetNodeCount(g64), 1u);
+            EXPECT_EQ(ogmrGraphGetInstanceCount(g64), 1u);
+            ogmrGraphRelease(g64);
+            ogmrGraphBuilderRelease(gb64);
+        }
+        // Depth 65 must FAIL with VALIDATION_FAILED.
+        {
+            const std::string bad65 = buildNestedDepthJson(65u);
+            OgmrJsonError jerr{};
+            EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(bad65), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+            EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+            assertRollbackIntact();
+        }
+
+        // Sibling DAG chain: s0..s63 (max depth 64) succeeds; s0..s64 (depth 65) fails.
+        auto buildSiblingDagJson = [](uint32_t maxIdx) -> std::string {
+            std::string s = R"({"format":"ogmr-graph/1.0.0","subgraphs":{"s0":{"nodes":[{"measure":"mana"}]})";
+            for (uint32_t i = 1u; i <= maxIdx; ++i) {
+                s += R"(,"s)" + std::to_string(i) + R"(":{"instances":[{"graph":"s)" + std::to_string(i - 1u) + R"("}]})";
+            }
+            s += R"(},"instances":[{"graph":"s)" + std::to_string(maxIdx) + R"("}]})";
+            return s;
+        };
+        {
+            const std::string okDag = buildSiblingDagJson(63u);
+            OgmrGraphBuilder gbDag = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbDag), OGMR_STATUS_OK);
+            OgmrJsonError jerr{};
+            ASSERT_EQ(ogmrGraphBuilderLoadJson(gbDag, 0u, nullptr, sv(okDag), &jerr), OGMR_STATUS_OK);
+            OgmrGraph gDag = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderBuild(gbDag, &gDag), OGMR_STATUS_OK);
+            ogmrGraphRelease(gDag);
+            ogmrGraphBuilderRelease(gbDag);
+        }
+        {
+            const std::string badDag = buildSiblingDagJson(64u);
+            OgmrJsonError jerr{};
+            EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(badDag), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+            EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+            assertRollbackIntact();
+        }
+    }
+
+    // 4) Duplicate inline subgraph key colliding with external OgmrNamedGraph.
+    {
+        const OgmrNamedGraph ext{sv("shared.key"), extLeaf};
+        const char* js = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "shared.key": {
+                    "nodes": [{ "measure": "mana" }]
+                }
+            },
+            "instances": [{ "graph": "shared.key" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 1u, &ext, sv(js), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_DUPLICATE_NAME);
+        assertRollbackIntact();
+    }
+
+    // 5) Unused invalid inline subgraph MUST still be rejected (both empty subgraph and weight overflow).
+    {
+        const char* jsUnusedEmpty = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "unused.empty": {
+                    "nodes": []
+                }
+            },
+            "nodes": [{ "measure": "mana" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsUnusedEmpty), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_EMPTY_GRAPH);
+        assertRollbackIntact();
+    }
+    {
+        const char* jsUnusedOverflow = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "unused.bad_weights": {
+                    "nodes": [{ "measure": "mana" }, { "measure": "mana" }, { "measure": "mana" }],
+                    "channels": [
+                        { "from": 1, "to": 2, "weight": 0.7 },
+                        { "from": 1, "to": 3, "weight": 0.5 }
+                    ]
+                }
+            },
+            "nodes": [{ "measure": "mana" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsUnusedOverflow), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, OGMR_NODE_ID_NONE);
+        assertRollbackIntact();
+    }
+
+    // 6) Invalid inner "format" rejected (both unsupported format string and unknown version).
+    {
+        const char* jsBadInnerFmt1 = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "sub.legacy": {
+                    "format": "ogmr-legacy-bad/1.0.0",
+                    "nodes": [{ "measure": "mana" }]
+                }
+            },
+            "instances": [{ "graph": "sub.legacy" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsBadInnerFmt1), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        assertRollbackIntact();
+
+        const char* jsBadInnerFmt2 = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "sub.wrongver": {
+                    "format": "ogmr-graph/2.0.0",
+                    "nodes": [{ "measure": "mana" }]
+                }
+            },
+            "instances": [{ "graph": "sub.wrongver" }]
+        })JSON";
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsBadInnerFmt2), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        assertRollbackIntact();
+    }
+
+    // 7) Empty graph rejected with OGMR_VALIDATION_ERROR_EMPTY_GRAPH (JSON explicit [], JSON omitted, AND C API).
+    {
+        const char* jsEmptyArr = R"JSON({"format":"ogmr-graph/1.0.0","nodes":[]})JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsEmptyArr), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_EMPTY_GRAPH);
+        assertRollbackIntact();
+
+        const char* jsEmptyOmitted = R"JSON({"format":"ogmr-graph/1.0.0"})JSON";
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsEmptyOmitted), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_EMPTY_GRAPH);
+        assertRollbackIntact();
+
+        OgmrGraphBuilder gbEmpty = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gbEmpty), OGMR_STATUS_OK);
+        OgmrGraph gEmpty = reinterpret_cast<OgmrGraph>(static_cast<uintptr_t>(0x1u));
+        EXPECT_EQ(ogmrGraphBuilderBuild(gbEmpty, &gEmpty), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(gEmpty, nullptr);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gbEmpty, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_EMPTY_GRAPH);
+        ogmrGraphBuilderRelease(gbEmpty);
+    }
+
+    ogmrGraphBuilderRelease(gb);
+    ogmrGraphRelease(extLeaf);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+TEST(CApiV1, UnresolvedConceptDiagnosticsN03) {
+    TrackingAllocator ta;
+    OgmrAllocator alloc = ta.vtable();
+    OgmrContextDesc cd{&alloc};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    // Parent lexicon has measure "mana" and concept "base_act".
+    OgmrLexicon lexParent = nullptr;
+    OgmrMeasureId mMana = 0u;
+    OgmrConceptId cBase = 0u;
+    {
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mana"), &mMana), OGMR_STATUS_OK);
+        ASSERT_EQ(addSimpleConcept(lb, "base_act", mMana, &cBase), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lexParent), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+    }
+
+    // Sibling lexicon imports lexParent (sharing exact mMana) and adds concept "child_only_act".
+    OgmrLexicon lexChild = nullptr;
+    OgmrConceptId cChildOnly = 0u;
+    {
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderImport(lb, lexParent), OGMR_STATUS_OK);
+        ASSERT_EQ(addSimpleConcept(lb, "child_only_act", mMana, &cChildOnly), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lexChild), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+    }
+
+    // Valid 1-node parent-compatible leaf graph for non-trivial base offset.
+    OgmrGraph gOkLeaf = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lexParent, &gb), OGMR_STATUS_OK);
+        OgmrNodeDesc d{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nid = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d, &nid), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gOkLeaf), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    // 2-node child graph: node 1 = valid shared mMana internal node, node 2 = mMana + cChildOnly.
+    OgmrGraph gChildUnknownConcept = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lexChild, &gb), OGMR_STATUS_OK);
+        OgmrNodeDesc d1{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeDesc d2{mMana, cChildOnly, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId n1 = 0u, n2 = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d1, &n1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d2, &n2), OGMR_STATUS_OK);
+        OgmrChannelDesc ch{n1, n2, OGMR_EXIT_KIND_NONE, 1.0, kInf};
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gChildUnknownConcept), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lexParent, &gb), OGMR_STATUS_OK);
+
+    // Seed node #1 so candidate nodeId for AddNode is 2 (non-trivial).
+    OgmrNodeDesc dValid{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+    OgmrNodeId nSeed = 0u;
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dValid, &nSeed), OGMR_STATUS_OK);
+    ASSERT_EQ(nSeed, 1u);
+
+    // 1) ogmrGraphBuilderAddNode with synthetic unknown conceptId -> NOT_FOUND + UNRESOLVED_CONCEPT.
+    {
+        OgmrNodeDesc dBad{mMana, 99999u, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId outId = 77u;
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dBad, &outId), OGMR_STATUS_NOT_FOUND);
+        EXPECT_EQ(outId, OGMR_NODE_ID_NONE);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, 2u);
+        EXPECT_EQ(ve.conceptId, 99999u);
+    }
+
+    // 2) ogmrGraphBuilderAddNode with sibling-lexicon conceptId -> NOT_FOUND + UNRESOLVED_CONCEPT.
+    {
+        OgmrNodeDesc dBad{mMana, cChildOnly, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId outId = 77u;
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dBad, &outId), OGMR_STATUS_NOT_FOUND);
+        EXPECT_EQ(outId, OGMR_NODE_ID_NONE);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, 2u);
+        EXPECT_EQ(ve.conceptId, cChildOnly);
+    }
+
+    // Seed instance #1 (node #2) so candidate instanceId is 2 and offending unified nodeId is 4 (base 2 + idx 1 + 1).
+    OgmrInstanceId okInst = 0u;
+    ASSERT_EQ(ogmrGraphBuilderAddInstance(gb, gOkLeaf, &okInst), OGMR_STATUS_OK);
+    ASSERT_EQ(okInst, 1u);
+
+    // 3) ogmrGraphBuilderAddInstance with child graph using unregistered conceptId -> NOT_FOUND + UNRESOLVED_CONCEPT.
+    {
+        OgmrInstanceId badInst = 99u;
+        EXPECT_EQ(ogmrGraphBuilderAddInstance(gb, gChildUnknownConcept, &badInst), OGMR_STATUS_NOT_FOUND);
+        EXPECT_EQ(badInst, OGMR_INSTANCE_ID_NONE);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT);
+        EXPECT_EQ(ve.instanceId, 2u);
+        EXPECT_EQ(ve.nodeId, 4u);
+        EXPECT_EQ(ve.measureId, mMana);
+        EXPECT_EQ(ve.conceptId, cChildOnly);
+    }
+
+    // 4) JSON node with unknown "concept" name at root level -> UNRESOLVED_REF + UNRESOLVED_CONCEPT with exact nodeId.
+    {
+        const char* jsRootBadConcept = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "nodes": [
+                { "name": "ok_in", "measure": "mana" },
+                { "name": "bad_out", "measure": "mana", "concept": "nonexistent_concept" }
+            ]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsRootBadConcept), &jerr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_UNRESOLVED_REF);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, 2u);
+        EXPECT_EQ(ve.conceptId, OGMR_CONCEPT_ID_NONE);
+    }
+
+    // 5) JSON node with unknown "concept" name inside inline nested subgraph -> UNRESOLVED_CONCEPT with zeroed IDs.
+    {
+        const char* jsSubBadConcept = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "nested": {
+                    "nodes": [{ "measure": "mana", "concept": "nonexistent_concept" }]
+                }
+            },
+            "nodes": [{ "measure": "mana" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsSubBadConcept), &jerr),
+                  OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_UNRESOLVED_REF);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, OGMR_NODE_ID_NONE);
+        EXPECT_EQ(ve.conceptId, OGMR_CONCEPT_ID_NONE);
+    }
+
+    // 6) External OgmrNamedGraph with unregistered conceptId at root vs inside inline subgraph.
+    {
+        const OgmrNamedGraph ext{sv("ext.child"), gChildUnknownConcept};
+        const char* jsRootExt = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "nodes": [{ "measure": "mana" }],
+            "instances": [{ "graph": "ext.child" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 1u, &ext, sv(jsRootExt), &jerr), OGMR_STATUS_NOT_FOUND);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_UNRESOLVED_REF);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT);
+        EXPECT_EQ(ve.instanceId, 1u);
+        EXPECT_EQ(ve.nodeId, 3u);
+        EXPECT_EQ(ve.conceptId, cChildOnly);
+
+        const char* jsSubExt = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "wrap": {
+                    "instances": [{ "graph": "ext.child" }]
+                }
+            },
+            "nodes": [{ "measure": "mana" }]
+        })JSON";
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 1u, &ext, sv(jsSubExt), &jerr), OGMR_STATUS_NOT_FOUND);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_UNRESOLVED_REF);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, OGMR_NODE_ID_NONE);
+        EXPECT_EQ(ve.conceptId, cChildOnly);
+    }
+
+    // Builder remains intact with original 2 staged nodes (1 local + 1 valid instance).
+    OgmrGraph intact = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderBuild(gb, &intact), OGMR_STATUS_OK);
+    EXPECT_EQ(ogmrGraphGetNodeCount(intact), 2u);
+    EXPECT_EQ(ogmrGraphGetInstanceCount(intact), 1u);
+    ogmrGraphRelease(intact);
+
+    ogmrGraphBuilderRelease(gb);
+    ogmrGraphRelease(gChildUnknownConcept);
+    ogmrGraphRelease(gOkLeaf);
+    ogmrLexiconRelease(lexChild);
+    ogmrLexiconRelease(lexParent);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+TEST(CApiV1, InlineSubgraphErrorZeroesRootCoordinatesM02) {
+    TrackingAllocator ta;
+    OgmrAllocator alloc = ta.vtable();
+    OgmrContextDesc cd{&alloc};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    OgmrLexicon lex = nullptr;
+    OgmrMeasureId mMana = 0u;
+    OgmrConceptId cAct = 0u;
+    {
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mana"), &mMana), OGMR_STATUS_OK);
+        ASSERT_EQ(addSimpleConcept(lb, "act", mMana, &cAct), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+    }
+
+    OgmrGraphBuilder gb = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
+    OgmrNodeDesc dSeed{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+    OgmrNodeId seedId = 0u;
+    ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dSeed, &seedId), OGMR_STATUS_OK);
+
+    // 1) Exact Codex repro: valid-root + unused inline subgraph "unused" containing { "name": "bad-child" }.
+    {
+        const char* jsRepro = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "unused": {
+                    "nodes": [{ "name": "bad-child" }]
+                }
+            },
+            "nodes": [{ "name": "valid-root", "measure": "mana" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsRepro), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_MISSING_FIELD);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, OGMR_NODE_ID_NONE);
+    }
+
+    // 2) Unused inline subgraph with EXIT_WEIGHT_OVERFLOW -> preserves code & value, zeroes instanceId & nodeId.
+    {
+        const char* jsOverflow = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "unused_overflow": {
+                    "nodes": [{ "measure": "mana" }, { "measure": "mana" }, { "measure": "mana" }],
+                    "channels": [
+                        { "from": 1, "to": 2, "weight": 0.8 },
+                        { "from": 1, "to": 3, "weight": 0.6 }
+                    ]
+                }
+            },
+            "nodes": [{ "name": "valid-root", "measure": "mana" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsOverflow), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, OGMR_NODE_ID_NONE);
+        EXPECT_GT(ve.value, 1.0);
+    }
+
+    // 3) Lazily-compiled sibling inline subgraph error (sub_a -> sub_b with invalid exitKind) -> zeroes IDs.
+    {
+        const char* jsLazySibling = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "sub_a": {
+                    "instances": [{ "graph": "sub_b" }]
+                },
+                "sub_b": {
+                    "nodes": [{ "measure": "mana", "concept": "act" }, { "measure": "mana" }],
+                    "channels": [{ "from": 1, "to": 2, "exit": "none", "weight": 1.0 }]
+                }
+            },
+            "nodes": [{ "name": "valid-root", "measure": "mana" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsLazySibling), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, OGMR_NODE_ID_NONE);
+        EXPECT_EQ(ve.exitKind, OGMR_EXIT_KIND_NONE);
+    }
+
+    // 4) Root-level errors (depth == 0) MUST still report exact root instanceId and unified 1-based nodeId.
+    {
+        const char* jsRootMissing = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "nodes": [
+                { "name": "ok-root", "measure": "mana" },
+                { "name": "bad-root" }
+            ]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsRootMissing), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_MISSING_FIELD);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+        EXPECT_EQ(ve.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ve.nodeId, 2u);
+
+        const char* jsRootInstExit = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "subgraphs": {
+                "ok_act": {
+                    "nodes": [{ "name": "a", "measure": "mana", "concept": "act" }]
+                }
+            },
+            "nodes": [{ "name": "root_dst", "measure": "mana" }],
+            "instances": [{ "name": "inst1", "graph": "ok_act" }],
+            "channels": [{ "from": { "instance": "inst1", "node": "a" }, "to": "root_dst", "exit": "none", "weight": 1.0 }]
+        })JSON";
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gb, 0u, nullptr, sv(jsRootInstExit), &jerr), OGMR_STATUS_VALIDATION_FAILED);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_VALIDATION_FAILED);
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gb, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND);
+        EXPECT_EQ(ve.instanceId, 1u);
+        EXPECT_EQ(ve.nodeId, 2u);
+    }
+
+    ogmrGraphBuilderRelease(gb);
+    ogmrLexiconRelease(lex);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
+}
+
+TEST(CApiV1, ExternalNamedGraphMatrixM01) {
+    TrackingAllocator ta;
+    OgmrAllocator alloc = ta.vtable();
+    OgmrContextDesc cd{&alloc};
+    OgmrContext ctx = nullptr;
+    ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
+
+    // Lexicon with dense index 0 = "heat" (mHeat, lower Context ID).
+    OgmrLexicon lexHeat = nullptr;
+    OgmrMeasureId mHeat = 0u;
+    {
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("heat"), &mHeat), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lexHeat), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+    }
+
+    // Separate same-Context lexicon with dense index 0 = "mana" (mMana > mHeat).
+    OgmrLexicon lexMana = nullptr;
+    OgmrMeasureId mMana = 0u;
+    {
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("mana"), &mMana), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lexMana), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+    }
+    ASSERT_LT(mHeat, mMana);
+
+    // Merged parent lexicon importing [lexHeat, lexMana] -> dense index 0 = heat, dense index 1 = mana.
+    OgmrLexicon lexMerged = nullptr;
+    {
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderImport(lb, lexHeat), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderImport(lb, lexMana), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lexMerged), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+    }
+    {
+        OgmrMeasureInfo mi0{}, mi1{};
+        ASSERT_EQ(ogmrLexiconGetMeasureAt(lexHeat, 0u, &mi0), OGMR_STATUS_OK);
+        EXPECT_EQ(mi0.id, mHeat);
+        ASSERT_EQ(ogmrLexiconGetMeasureAt(lexMana, 0u, &mi0), OGMR_STATUS_OK);
+        EXPECT_EQ(mi0.id, mMana);
+        ASSERT_EQ(ogmrLexiconGetMeasureAt(lexMerged, 0u, &mi0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconGetMeasureAt(lexMerged, 1u, &mi1), OGMR_STATUS_OK);
+        EXPECT_EQ(mi0.id, mHeat);
+        EXPECT_EQ(mi1.id, mMana);
+    }
+
+    // Child graph under lexMana (dense index 0 = mana).
+    OgmrGraph gChildMana = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lexMana, &gb), OGMR_STATUS_OK);
+        OgmrNodeDesc d{mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nid = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d, &nid), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gChildMana), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    // Valid same-Context heat leaf graph for unused-external test.
+    OgmrGraph gValidHeat = nullptr;
+    {
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lexHeat, &gb), OGMR_STATUS_OK);
+        OgmrNodeDesc d{mHeat, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nid = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d, &nid), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gValidHeat), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    // Foreign-Context graph.
+    OgmrContext foreignCtx = nullptr;
+    OgmrLexicon foreignLex = nullptr;
+    OgmrGraph gForeign = nullptr;
+    {
+        ASSERT_EQ(ogmrContextCreate(&cd, &foreignCtx), OGMR_STATUS_OK);
+        OgmrLexiconBuilder lb = nullptr;
+        ASSERT_EQ(ogmrLexiconBuilderCreate(foreignCtx, &lb), OGMR_STATUS_OK);
+        OgmrMeasureId mForeignHeat = 0u;
+        ASSERT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("heat"), &mForeignHeat), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &foreignLex), OGMR_STATUS_OK);
+        ogmrLexiconBuilderRelease(lb);
+
+        OgmrGraphBuilder gb = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(foreignLex, &gb), OGMR_STATUS_OK);
+        OgmrNodeDesc d{mForeignHeat, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nid = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &d, &nid), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &gForeign), OGMR_STATUS_OK);
+        ogmrGraphBuilderRelease(gb);
+    }
+
+    // Pre-populated parent builder bound to lexHeat (dense index 0 = heat, mana absent).
+    OgmrGraphBuilder gbHeat = nullptr;
+    ASSERT_EQ(ogmrGraphBuilderCreate(lexHeat, &gbHeat), OGMR_STATUS_OK);
+    {
+        OgmrNodeDesc d{mHeat, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
+        OgmrNodeId nid = 0u;
+        ASSERT_EQ(ogmrGraphBuilderAddNode(gbHeat, &d, &nid), OGMR_STATUS_OK);
+    }
+
+    // (1) Foreign-Context OgmrNamedGraph -> INVALID_ARGUMENT and builder untouched.
+    {
+        const OgmrNamedGraph ext{sv("ext.foreign"), gForeign};
+        const char* js = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "instances": [{ "graph": "ext.foreign" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gbHeat, 1u, &ext, sv(js), &jerr), OGMR_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+
+        OgmrGraph probe = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbHeat, &probe), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetNodeCount(probe), 1u);
+        OgmrNodeInfo ni{};
+        ASSERT_EQ(ogmrGraphGetNodeInfo(probe, 1u, &ni), OGMR_STATUS_OK);
+        EXPECT_EQ(ni.measureId, mHeat);
+        ogmrGraphRelease(probe);
+    }
+
+    // (2) Same-Context different-Lexicon OgmrNamedGraph (child idx 0 = mana vs parent idx 0 = heat,
+    //     mana absent in parent) -> NOT_FOUND, UNRESOLVED_REF, UNRESOLVED_MEASURE, builder untouched.
+    {
+        const OgmrNamedGraph ext{sv("ext.mana"), gChildMana};
+        const char* js = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "instances": [{ "graph": "ext.mana" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        EXPECT_EQ(ogmrGraphBuilderLoadJson(gbHeat, 1u, &ext, sv(js), &jerr), OGMR_STATUS_NOT_FOUND);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_UNRESOLVED_REF);
+        OgmrValidationError ve{};
+        ASSERT_EQ(ogmrGraphBuilderGetLastError(gbHeat, &ve), OGMR_STATUS_OK);
+        EXPECT_EQ(ve.code, OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE);
+        EXPECT_EQ(ve.instanceId, 1u);
+        EXPECT_EQ(ve.nodeId, 1u);
+        EXPECT_EQ(ve.measureId, mMana);
+
+        OgmrGraph probe = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbHeat, &probe), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetNodeCount(probe), 1u);
+        OgmrNodeInfo ni{};
+        ASSERT_EQ(ogmrGraphGetNodeInfo(probe, 1u, &ni), OGMR_STATUS_OK);
+        EXPECT_EQ(ni.measureId, mHeat);
+        ogmrGraphRelease(probe);
+    }
+
+    // (3) Same-Context imported-subset Lexicon OgmrNamedGraph (child mana at dense idx 0 remapped
+    //     into parent [heat, mana] at dense idx 1) -> succeeds and preserves exact measure ID mMana.
+    {
+        OgmrGraphBuilder gbMerged = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderCreate(lexMerged, &gbMerged), OGMR_STATUS_OK);
+        const OgmrNamedGraph ext{sv("ext.mana"), gChildMana};
+        const char* js = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "nodes": [{ "name": "local_heat", "measure": "heat" }],
+            "instances": [{ "name": "inst_mana", "graph": "ext.mana" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gbMerged, 1u, &ext, sv(js), &jerr), OGMR_STATUS_OK);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+
+        OgmrGraph gMerged = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbMerged, &gMerged), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetNodeCount(gMerged), 2u);
+        EXPECT_EQ(ogmrGraphGetInstanceCount(gMerged), 1u);
+        EXPECT_EQ(ogmrGraphGetEntryCount(gMerged), 2u);
+
+        OgmrNodeInfo ni1{}, ni2{};
+        ASSERT_EQ(ogmrGraphGetNodeInfo(gMerged, 1u, &ni1), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphGetNodeInfo(gMerged, 2u, &ni2), OGMR_STATUS_OK);
+        EXPECT_EQ(ni1.measureId, mHeat);
+        EXPECT_EQ(ni1.instanceId, OGMR_INSTANCE_ID_NONE);
+        EXPECT_EQ(ni2.measureId, mMana);
+        EXPECT_EQ(ni2.instanceId, 1u);
+        EXPECT_EQ(ni2.sourceNodeId, 1u);
+
+        OgmrGraphEntryInfo ei0{}, ei1{};
+        ASSERT_EQ(ogmrGraphGetEntryAt(gMerged, 0u, &ei0), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphGetEntryAt(gMerged, 1u, &ei1), OGMR_STATUS_OK);
+        EXPECT_EQ(ei0.measureId, mHeat);
+        EXPECT_EQ(ei1.measureId, mMana);
+
+        ogmrGraphRelease(gMerged);
+        ogmrGraphBuilderRelease(gbMerged);
+    }
+
+    // (4) Unused valid external OgmrNamedGraph -> succeeds cleanly.
+    {
+        const OgmrNamedGraph ext{sv("ext.unused_heat"), gValidHeat};
+        const char* js = R"JSON({
+            "format": "ogmr-graph/1.0.0",
+            "nodes": [{ "name": "only_local", "measure": "heat" }]
+        })JSON";
+        OgmrJsonError jerr{};
+        ASSERT_EQ(ogmrGraphBuilderLoadJson(gbHeat, 1u, &ext, sv(js), &jerr), OGMR_STATUS_OK);
+        EXPECT_EQ(jerr.code, OGMR_JSON_ERROR_NONE);
+
+        OgmrGraph gUnusedOk = nullptr;
+        ASSERT_EQ(ogmrGraphBuilderBuild(gbHeat, &gUnusedOk), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphGetNodeCount(gUnusedOk), 1u);
+        EXPECT_EQ(ogmrGraphGetInstanceCount(gUnusedOk), 0u);
+        ogmrGraphRelease(gUnusedOk);
+    }
+
+    ogmrGraphBuilderRelease(gbHeat);
+    ogmrGraphRelease(gForeign);
+    ogmrLexiconRelease(foreignLex);
+    ogmrContextRelease(foreignCtx);
+    ogmrGraphRelease(gValidHeat);
+    ogmrGraphRelease(gChildMana);
+    ogmrLexiconRelease(lexMerged);
+    ogmrLexiconRelease(lexMana);
+    ogmrLexiconRelease(lexHeat);
+    ogmrContextRelease(ctx);
+    EXPECT_TRUE(ta.clean());
 }

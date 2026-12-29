@@ -643,6 +643,81 @@
           "reachable": false
         }
       ]
+    },
+    {
+      "name": "anonymous_lexicon_omits_id_choice_2a",
+      "doc": "Choice 2A: Lexicon omits optional id metadata while compiling measures, conversions, concepts, and APSP routes cleanly.",
+      "lexicon": {
+        "format": "ogmr-lexicon/1.0.0",
+        "measures": [
+          {
+            "name": "mana"
+          },
+          {
+            "name": "spark"
+          }
+        ],
+        "conversions": [
+          {
+            "from": "mana",
+            "to": "spark",
+            "rate": 0.75,
+            "loss": 0.1
+          }
+        ],
+        "concepts": [
+          {
+            "name": "arc_bolt",
+            "allowedMeasures": [
+              "spark"
+            ],
+            "params": [
+              {
+                "name": "reach",
+                "min": 1,
+                "max": 20
+              }
+            ]
+          }
+        ]
+      },
+      "expectedMeasures": [
+        "mana",
+        "spark"
+      ],
+      "expectedConcepts": [
+        "arc_bolt"
+      ],
+      "expectedRoutes": [
+        {
+          "from": "mana",
+          "to": "mana",
+          "reachable": true,
+          "rate": 1,
+          "totalLoss": 0,
+          "hops": 0,
+          "path": [
+            "mana"
+          ]
+        },
+        {
+          "from": "mana",
+          "to": "spark",
+          "reachable": true,
+          "rate": 0.75,
+          "totalLoss": 0.1,
+          "hops": 1,
+          "path": [
+            "mana",
+            "spark"
+          ]
+        },
+        {
+          "from": "spark",
+          "to": "mana",
+          "reachable": false
+        }
+      ]
     }
   ],
   "invalid": [

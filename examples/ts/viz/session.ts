@@ -1,0 +1,1404 @@
+/**
+ * Stateful 30 Hz Live Interactive Sandbox Session (`viz/session.ts`).
+ *
+ * Powers the live playable 8-world sandbox & SSE telemetry stream over `worlds/scenes.ts`
+ * and native `ogmr.dll`:
+ * - Supports multiple overlapping concurrent `Execution` runs on the active world.
+ * - Handles WASD movement, mouse aim, click-to-cast, Shift+Click spawn, 0D actor
+ *   selection, world actions, pause/step/speed/reset/switch-world, and cancel-all.
+ * - Maps live native `ChannelPulse` events onto Blueprint node pulses and wire pulses
+ *   across direct root graphs, mixed glue+instance graphs, and nested subgraphs.
+ * - Cleanly disposes all native and Rapier3D WASM resources on session removal or GC.
+ */
+import { randomBytes } from 'node:crypto';
+import {
+  Adapter,
+  Context,
+  GraphBuilder,
+  OgmrError,
+  ValidationErrorCode,
+} from '../../../bindings/node/src/index.ts';
+import type { SandboxLexicon } from '../presets/lexicon.ts';
+import type { V1GraphDoc } from '../presets/types.ts';
+import { isSpatialLocus, type SandboxLocus } from '../kits/locus.ts';
+import { clamp } from '../kits/util.ts';
+import { norm, type Vec3 } from '../kits/vec.ts';
+import type { OccultSession } from '../worlds/occult/adapter.ts';
+import type { OccultWorld } from '../worlds/occult/world.ts';
+import { TILE, type RpgWorld } from '../worlds/rpg/world.ts';
+import {
+  createScene,
+  WORLD_META,
+  type ChannelPulse,
+  type DomainKind,
+  type InteractiveActionSpec,
+  type LiveWorldView,
+  type Scene,
+  type WorldEvent,
+  type WorldName,
+} from '../worlds/scenes.ts';
+import type { SocialSession } from '../worlds/social/adapter.ts';
+import type { SocialWorld } from '../worlds/social/world.ts';
+import type { SpatialWorldSession } from '../worlds/spatial-adapter.ts';
+import { isValidWorldName } from './catalogue.ts';
+import { lookOf, type Drawable, type Panel, type WorldLook } from './draw.ts';
+import {
+  flattenGraphDoc,
+  formatJsonError,
+  formatValidationError,
+  isAutoInNode,
+  type FormattedJsonError,
+  type FormattedValidationError,
+} from './lexicons-api.ts';
+import { extractMeasureSigns, hasContinuousJet } from './trace.ts';
+
+/* ========================================================================= */
+/* 1. Public Session & SSE Frame Contracts                                   */
+/* ========================================================================= */
+
+export interface SharedSceneAdapters {
+  readonly spatialAdapter?: Adapter<SpatialWorldSession>;
+  readonly socialAdapter?: Adapter<SocialSession>;
+  readonly occultAdapter?: Adapter<OccultSession>;
+}
+
+export interface SessionCastOptions {
+  budget?: number;
+  aimPos?: [number, number];
+  panelIdx?: number;
+  actorId?: string;
+}
+
+export interface CastResult {
+  ok: boolean;
+  runId?: number;
+  error?: string;
+  jsonError?: FormattedJsonError | null;
+  validationError?: FormattedValidationError | null;
+}
+
+export interface ControlResult {
+  ok: boolean;
+}
+
+export interface LiveRipplePacket {
+  age: number;
+  ttl: number;
+  pos: Vec3;
+  radius: number;
+  kind: string;
+  concept?: string;
+  sign?: number;
+  label?: string;
+}
+
+export interface LiveNodePulse {
+  key: string;
+  defKey: string;
+  ancestors?: string[];
+  kind: string;
+  intensity: number;
+}
+
+export interface LiveWirePulse {
+  key: string;
+  exit?: string;
+  kind: string;
+  intensity: number;
+}
+
+export interface SseSubscriberLike {
+  readonly writableEnded?: boolean;
+  readonly destroyed?: boolean;
+  write(chunk: string): boolean;
+  once(event: 'drain', listener: () => void): unknown;
+  off?(event: 'drain', listener: () => void): unknown;
+  removeListener?(event: 'drain', listener: () => void): unknown;
+  end(): unknown;
+  destroy?(error?: Error): unknown;
+}
+
+export interface LiveFrameLedger {
+  inflow: Record<string, number>;
+  absorbed: Record<string, number>;
+  unhandled: Record<string, number>;
+  held: number;
+  cancelled: number;
+  cancelledByMeasure: Record<string, number>;
+  diagnostics: number;
+}
+
+export interface LiveFrameStats {
+  activeRuns: number;
+  totalCasts: number;
+  inflow: Record<string, number>;
+  absorbed: Record<string, number>;
+  unhandled: Record<string, number>;
+  held: number;
+  cancelled: number;
+  cancelledByMeasure: Record<string, number>;
+  diagnostics: number;
+  maxImbalance: number;
+  delivered: Record<string, number>;
+  net: Record<string, number>;
+  dissipated: Record<string, number>;
+}
+
+export interface LiveFramePacket {
+  sessionId: string;
+  world: string;
+  domain: DomainKind;
+  t: number;
+  paused: boolean;
+  timeScale: number;
+  panels: Panel[];
+  key: Array<[string, string]>;
+  actions: InteractiveActionSpec[];
+  caster: {
+    pos?: Vec3;
+    forward?: Vec3;
+    actorId?: string;
+  };
+  draw: Drawable[];
+  view: LiveWorldView;
+  ripples: LiveRipplePacket[];
+  pulses: LiveNodePulse[];
+  wirePulses: LiveWirePulse[];
+  metrics: Record<string, number>;
+  baselineMetrics: Record<string, number>;
+  ledger: LiveFrameLedger;
+  stats: LiveFrameStats;
+  events: WorldEvent[];
+}
+
+/* ========================================================================= */
+/* 2. Blueprint Pulse Topology Extraction                                    */
+/* ========================================================================= */
+
+interface NodePulseTarget {
+  readonly flatIdx: number;
+  readonly flatId: number;
+  readonly defKey: string;
+  readonly ancestors: readonly string[];
+  readonly measure: string | null;
+  readonly concept: string | null;
+}
+
+interface WirePulseTarget {
+  readonly key: string;
+  readonly exit: string;
+}
+
+interface RunGraphMeta {
+  readonly autoInNodes: NodePulseTarget[];
+  readonly nodesByConcept: Map<string, NodePulseTarget[]>;
+  readonly outWiresByFlatIdx: Map<number, WirePulseTarget[]>;
+  readonly inWiresByFlatIdx: Map<number, WirePulseTarget[]>;
+}
+
+interface ExtraRipple {
+  t: number;
+  ttl: number;
+  pos: Vec3;
+  radius: number;
+  kind: string;
+  concept?: string;
+  sign?: number;
+  label?: string;
+}
+
+export function buildRunGraphMeta(doc: V1GraphDoc, bundle?: SandboxLexicon): RunGraphMeta {
+  const flat = flattenGraphDoc(doc, bundle);
+  const inDegree = new Array<number>(flat.nodes.length).fill(0);
+  const outWiresByFlatIdx = new Map<number, WirePulseTarget[]>();
+  const inWiresByFlatIdx = new Map<number, WirePulseTarget[]>();
+
+  const pushWire = (
+    map: Map<number, WirePulseTarget[]>,
+    flatIdx: number,
+    wire: WirePulseTarget,
+  ): void => {
+    let arr = map.get(flatIdx);
+    if (!arr) {
+      arr = [];
+      map.set(flatIdx, arr);
+    }
+    arr.push(wire);
+  };
+
+  for (const edge of flat.edges) {
+    inDegree[edge.toFlatIdx] = (inDegree[edge.toFlatIdx] ?? 0) + 1;
+    const wire: WirePulseTarget = { key: edge.wireKey, exit: edge.exit };
+    pushWire(outWiresByFlatIdx, edge.fromFlatIdx, wire);
+    pushWire(inWiresByFlatIdx, edge.toFlatIdx, wire);
+  }
+
+  const autoInNodes: NodePulseTarget[] = [];
+  const nodesByConcept = new Map<string, NodePulseTarget[]>();
+
+  for (let i = 0; i < flat.nodes.length; i++) {
+    const fn = flat.nodes[i]!;
+    const concept = typeof fn.node.concept === 'string' && fn.node.concept ? fn.node.concept : null;
+    const measure =
+      flat.inferredMeasures[i] ??
+      (typeof fn.node.measure === 'string' && fn.node.measure ? fn.node.measure : null);
+    const target: NodePulseTarget = {
+      flatIdx: fn.flatIdx,
+      flatId: fn.flatId,
+      defKey: fn.defKey,
+      ancestors: fn.ancestorInstKeys,
+      measure,
+      concept,
+    };
+    if (isAutoInNode(fn.node, inDegree[i] ?? 0)) {
+      autoInNodes.push(target);
+    }
+    if (concept) {
+      let list = nodesByConcept.get(concept);
+      if (!list) {
+        list = [];
+        nodesByConcept.set(concept, list);
+      }
+      list.push(target);
+    }
+  }
+
+  return {
+    autoInNodes,
+    nodesByConcept,
+    outWiresByFlatIdx,
+    inWiresByFlatIdx,
+  };
+}
+
+function sumValues(rec: Readonly<Record<string, number>>): number {
+  let s = 0;
+  for (const v of Object.values(rec)) {
+    if (Number.isFinite(v)) s += v;
+  }
+  return s;
+}
+
+function ledgerScalar(value: unknown): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+  if (value && typeof value === 'object') {
+    return sumValues(value as Readonly<Record<string, number>>);
+  }
+  return 0;
+}
+
+function copyCancelledByMeasure(ledger: unknown): Record<string, number> {
+  const raw = (ledger as { cancelledByMeasure?: Record<string, number> } | null | undefined)
+    ?.cancelledByMeasure;
+  return raw && typeof raw === 'object' ? { ...raw } : {};
+}
+
+function resolveCoord(
+  pos: readonly [number, number, number] | undefined,
+  actorId: string | undefined,
+  coords: Record<string, [number, number, number]> | undefined,
+): Vec3 | undefined {
+  if (pos && pos.length === 3) {
+    return [pos[0], pos[1], pos[2]];
+  }
+  if (actorId && coords?.[actorId]) {
+    const c = coords[actorId]!;
+    return [c[0], c[1], c[2]];
+  }
+  return undefined;
+}
+
+/* ========================================================================= */
+/* 3. Stateful 30 Hz `LiveSession`                                           */
+/* ========================================================================= */
+
+const PULSE_TTL = 0.65;
+const MAX_SSE_STALL_MS = 5_000;
+
+interface SubscriberState {
+  readonly res: SseSubscriberLike;
+  draining: boolean;
+  pending: string | null;
+  stalledSince: number | null;
+  drainListener: (() => void) | null;
+}
+
+export class LiveSession {
+  readonly id: string;
+  private readonly ctx: Context;
+  private readonly bundle: SandboxLexicon;
+  private readonly sharedAdapters: SharedSceneAdapters;
+  private readonly onFatalDispose: (() => void) | undefined;
+
+  worldId: WorldName;
+  scene: Scene | null = null;
+  look!: WorldLook;
+
+  paused = false;
+  timeScale = 1;
+  t = 0;
+  totalCasts = 0;
+  lastTouched = Date.now();
+
+  casterPos: Vec3 = [3.9, 9, 0];
+  casterForward: Vec3 = [1, 0, 0];
+  casterNormal: Vec3 = [0, 0, 1];
+  casterDims: 2 | 3 = 2;
+  casterActorId = 'tavern';
+
+  private baselineMetrics: Record<string, number> = {};
+  private maxImbalance = 0;
+  private frameRevision = 1;
+  private lastBroadcastRevision = 0;
+  private readonly measureSigns = new Map<string, number>();
+  private readonly runDocs = new Map<number, RunGraphMeta>();
+  private readonly nodePulses = new Map<
+    string,
+    { defKey: string; ancestors: readonly string[]; kind: string; at: number }
+  >();
+  private readonly wirePulses = new Map<string, { exit?: string; kind: string; at: number }>();
+  private readonly extraRipples: ExtraRipple[] = [];
+  private readonly subscribers = new Map<SseSubscriberLike, SubscriberState>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private transitioning = false;
+  private disposed = false;
+
+  get subscriberCount(): number {
+    return this.subscribers.size;
+  }
+
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  constructor(
+    id: string,
+    ctx: Context,
+    bundle: SandboxLexicon,
+    worldId = 'rpg',
+    sharedAdapters: SharedSceneAdapters = {},
+    onFatalDispose?: () => void,
+  ) {
+    this.id = id;
+    this.ctx = ctx;
+    this.bundle = bundle;
+    this.sharedAdapters = sharedAdapters;
+    this.onFatalDispose = onFatalDispose;
+    this.worldId = isValidWorldName(worldId) ? worldId : 'rpg';
+    this.initWorld(this.worldId);
+  }
+
+  private initWorld(requestedWorld: string): void {
+    if (this.disposed) {
+      throw new Error('Cannot transition a disposed session');
+    }
+    if (this.transitioning) {
+      throw new Error('Reentrant session transition is not allowed');
+    }
+
+    this.transitioning = true;
+    try {
+      const oldScene = this.scene;
+      this.scene = null;
+
+      let hasDisposeErr = false;
+      let disposeErr: unknown = undefined;
+      if (oldScene) {
+        try {
+          oldScene.dispose();
+        } catch (err) {
+          hasDisposeErr = true;
+          disposeErr = err;
+        }
+      }
+
+      // Clear per-scene caches/state before deciding whether to install a replacement scene.
+      this.t = 0;
+      this.totalCasts = 0;
+      this.maxImbalance = 0;
+      this.measureSigns.clear();
+      this.runDocs.clear();
+      this.nodePulses.clear();
+      this.wirePulses.clear();
+      this.extraRipples.length = 0;
+
+      // Never install a replacement scene if a teardown callback disposed/removed this session.
+      if (this.disposed) {
+        if (hasDisposeErr) throw disposeErr;
+        return;
+      }
+
+      const targetWorld: WorldName = isValidWorldName(requestedWorld) ? requestedWorld : 'rpg';
+      let sc: Scene;
+      try {
+        sc = createScene(targetWorld, this.ctx, this.bundle, {
+          stage: true,
+          ...this.sharedAdapters,
+        });
+      } catch (createErr) {
+        try {
+          this.dispose();
+        } catch {
+          // Preserve the primary failure below.
+        }
+        this.onFatalDispose?.();
+        if (hasDisposeErr) throw disposeErr;
+        throw createErr;
+      }
+
+      if (this.disposed) {
+        try {
+          sc.dispose();
+        } catch {
+          // Preserve primary error below.
+        }
+        if (hasDisposeErr) throw disposeErr;
+        return;
+      }
+
+      this.worldId = sc.name;
+      this.scene = sc;
+      this.look = lookOf(sc);
+      this.frameRevision++;
+      this.baselineMetrics = sc.metrics();
+
+      const defLocus = sc.defaultLocus();
+      if (isSpatialLocus(defLocus)) {
+        this.casterPos = [defLocus.pos[0], defLocus.pos[1], defLocus.pos[2]];
+        this.casterForward = norm(defLocus.forward, [1, 0, 0]);
+        this.casterNormal = norm(defLocus.normal, [0, 0, 1]);
+        this.casterDims = sc.domain === 'spatial-3d' ? 3 : 2;
+        this.casterActorId = '';
+      } else if (defLocus.kind === 'social') {
+        this.casterActorId = defLocus.actorId;
+      } else if (defLocus.kind === 'occult') {
+        this.casterActorId = defLocus.entityId;
+      }
+
+      if (hasDisposeErr) {
+        this.broadcast();
+        throw disposeErr;
+      }
+    } finally {
+      this.transitioning = false;
+    }
+  }
+
+  private ensureLoop(): void {
+    if (this.timer || this.disposed) return;
+    this.timer = setInterval(() => {
+      if (this.subscribers.size === 0 || this.disposed) {
+        this.stopLoop();
+        return;
+      }
+      const now = Date.now();
+      for (const sub of [...this.subscribers.values()]) {
+        if (
+          sub.draining &&
+          sub.stalledSince !== null &&
+          now - sub.stalledSince > MAX_SSE_STALL_MS
+        ) {
+          this.detachSubscriber(sub, true);
+        }
+      }
+      if (this.subscribers.size === 0 || this.transitioning || !this.scene) return;
+
+      if (!this.paused) {
+        this.stepInternal((1 / 30) * this.timeScale);
+      }
+      if (this.paused && this.frameRevision === this.lastBroadcastRevision) {
+        return;
+      }
+      this.broadcast();
+    }, 33);
+    this.timer.unref?.();
+  }
+
+  private stopLoop(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  private clearDrainListener(sub: SubscriberState): void {
+    if (!sub.drainListener) return;
+    const listener = sub.drainListener;
+    sub.drainListener = null;
+    if (typeof sub.res.off === 'function') {
+      sub.res.off('drain', listener);
+    } else if (typeof sub.res.removeListener === 'function') {
+      sub.res.removeListener('drain', listener);
+    }
+  }
+
+  private detachSubscriber(sub: SubscriberState, terminate = false): void {
+    this.subscribers.delete(sub.res);
+    sub.pending = null;
+    sub.draining = false;
+    sub.stalledSince = null;
+    try {
+      this.clearDrainListener(sub);
+    } catch {
+      // ignore listener removal failures on torn-down streams
+    }
+    if (terminate) {
+      try {
+        if (!sub.res.writableEnded) sub.res.end();
+      } catch {
+        // ignore write-end failures
+      }
+      try {
+        sub.res.destroy?.();
+      } catch {
+        // ignore destroy failures
+      }
+    }
+    if (this.subscribers.size === 0) {
+      this.stopLoop();
+    }
+  }
+
+  addSubscriber(res: SseSubscriberLike): void {
+    if (this.disposed) return;
+    this.lastTouched = Date.now();
+    let sub = this.subscribers.get(res);
+    if (!sub) {
+      sub = {
+        res,
+        draining: false,
+        pending: null,
+        stalledSince: null,
+        drainListener: null,
+      };
+      this.subscribers.set(res, sub);
+    }
+    const payload = `data: ${JSON.stringify(this.buildFrame())}\n\n`;
+    this.lastBroadcastRevision = this.frameRevision;
+    this.writeToSubscriber(sub, payload);
+    this.ensureLoop();
+  }
+
+  removeSubscriber(res: SseSubscriberLike): void {
+    const sub = this.subscribers.get(res);
+    if (!sub) return;
+    this.detachSubscriber(sub, false);
+  }
+
+  private writeToSubscriber(sub: SubscriberState, payload: string, now = Date.now()): void {
+    if (sub.res.writableEnded || sub.res.destroyed) {
+      this.detachSubscriber(sub, false);
+      return;
+    }
+    if (sub.draining) {
+      if (sub.stalledSince !== null && now - sub.stalledSince > MAX_SSE_STALL_MS) {
+        this.detachSubscriber(sub, true);
+        return;
+      }
+      // Coalesce pending frames so memory stays strictly O(1) per subscriber.
+      sub.pending = payload;
+      return;
+    }
+
+    let ok: boolean;
+    try {
+      ok = sub.res.write(payload);
+    } catch {
+      this.detachSubscriber(sub, true);
+      return;
+    }
+
+    if (!ok) {
+      sub.draining = true;
+      sub.stalledSince = now;
+      if (sub.drainListener === null) {
+        const onDrain = (): void => {
+          sub.drainListener = null;
+          sub.draining = false;
+          sub.stalledSince = null;
+          if (!this.subscribers.has(sub.res) || this.disposed) {
+            sub.pending = null;
+            return;
+          }
+          const next = sub.pending;
+          sub.pending = null;
+          if (next !== null) {
+            this.writeToSubscriber(sub, next);
+          }
+        };
+        sub.drainListener = onDrain;
+        sub.res.once('drain', onDrain);
+      }
+    }
+  }
+
+  broadcast(): void {
+    if (this.subscribers.size === 0 || this.disposed || !this.scene) return;
+    const frame = this.buildFrame();
+    const payload = `data: ${JSON.stringify(frame)}\n\n`;
+    this.lastBroadcastRevision = this.frameRevision;
+    const now = Date.now();
+    for (const sub of [...this.subscribers.values()]) {
+      this.writeToSubscriber(sub, payload, now);
+    }
+  }
+
+  private recordPulseForNode(target: NodePulseTarget, kind: string): void {
+    this.nodePulses.set(`flat:${target.flatId}`, {
+      defKey: target.defKey,
+      ancestors: target.ancestors,
+      kind,
+      at: this.t,
+    });
+  }
+
+  private recordWirePulses(wires: readonly WirePulseTarget[] | undefined, kind: string, filterExit?: string): void {
+    if (!wires) return;
+    for (const w of wires) {
+      if (filterExit && w.exit !== filterExit) continue;
+      this.wirePulses.set(`${w.key}|${w.exit}`, {
+        exit: w.exit,
+        kind,
+        at: this.t,
+      });
+    }
+  }
+
+  private ingestChannelPulses(pulses: readonly ChannelPulse[]): void {
+    for (const cp of pulses) {
+      const meta = this.runDocs.get(cp.runId);
+      if (!meta) continue;
+
+      if (cp.kind === 'in') {
+        const matched = meta.autoInNodes.filter((n) => !n.measure || n.measure === cp.measure);
+        const targets = matched.length > 0 ? matched : meta.autoInNodes;
+        for (const t of targets) {
+          this.recordPulseForNode(t, 'in');
+          this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), 'in');
+        }
+        continue;
+      }
+
+      if (cp.concept) {
+        const byConcept = meta.nodesByConcept.get(cp.concept);
+        if (!byConcept || byConcept.length === 0) continue;
+        const matched = byConcept.filter((n) => !n.measure || n.measure === cp.measure);
+        const targets = matched.length > 0 ? matched : byConcept;
+        for (const t of targets) {
+          this.recordPulseForNode(t, cp.kind);
+          if (cp.kind === 'out-open') {
+            this.recordWirePulses(meta.inWiresByFlatIdx.get(t.flatIdx), cp.kind);
+          } else if (cp.kind === 'stream') {
+            this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), cp.kind, 'flow');
+          } else if (cp.kind === 'close') {
+            this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), cp.kind, 'rest');
+          } else if (cp.kind === 'pulse') {
+            this.recordWirePulses(meta.inWiresByFlatIdx.get(t.flatIdx), cp.kind);
+            this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), cp.kind, 'match');
+            this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), cp.kind, 'rest');
+          }
+        }
+      }
+    }
+  }
+
+  private stepInternal(dt: number): void {
+    if (!(dt > 0) || this.disposed || this.transitioning || !this.scene) return;
+    const sc = this.scene;
+    const subSteps = dt > 1 / 25 ? 2 : 1;
+    const h = dt / subSteps;
+    for (let s = 0; s < subSteps; s++) {
+      try {
+        sc.step(h);
+        this.t += h;
+        this.ingestChannelPulses(sc.getPulses());
+      } catch {
+        // Keep the live simulation loop resilient across arbitrary custom graphs.
+      }
+    }
+
+    // Sync RPG caster entity position if pushed by an impulse
+    if (this.worldId === 'rpg') {
+      const w = sc.world as RpgWorld;
+      const caster = w.entities.find((e) => e.name === 'caster');
+      if (caster && caster.hp > 0) {
+        this.casterPos = [caster.x * TILE, caster.y * TILE, 0];
+      }
+    }
+
+    // Update signed measure hints from observed ripples
+    for (const r of sc.getRipples()) {
+      if (r.concept && r.sign !== undefined) {
+        this.measureSigns.set(r.concept, r.sign < 0 ? -1 : 1);
+      }
+    }
+
+    // Update conservation ledger stats
+    const ledger = sc.getLedger();
+    const totalIn = sumValues(ledger.inflow);
+    const totalAbs = sumValues(ledger.absorbed);
+    const totalUnh = sumValues(ledger.unhandled);
+    const totalCan = ledgerScalar((ledger as { cancelled?: unknown }).cancelled);
+    const sceneMaxImb =
+      typeof (ledger as { maxImbalance?: unknown }).maxImbalance === 'number'
+        ? (ledger as { maxImbalance: number }).maxImbalance
+        : 0;
+    const rawImb = Math.max(0, totalAbs + totalUnh + totalCan - totalIn, sceneMaxImb);
+    if (rawImb > 1e-9 && rawImb > this.maxImbalance) {
+      this.maxImbalance = rawImb;
+    }
+    if (sc.activeRunCount() === 0 && this.runDocs.size > 24) {
+      this.runDocs.clear();
+    }
+    this.frameRevision++;
+
+    // Expire local pulses and spawn ripples
+    for (const [k, p] of [...this.nodePulses.entries()]) {
+      if (this.t - p.at > PULSE_TTL) this.nodePulses.delete(k);
+    }
+    for (const [k, wp] of [...this.wirePulses.entries()]) {
+      if (this.t - wp.at > PULSE_TTL) this.wirePulses.delete(k);
+    }
+    for (let i = this.extraRipples.length - 1; i >= 0; i--) {
+      const r = this.extraRipples[i]!;
+      if (this.t - r.t >= r.ttl) this.extraRipples.splice(i, 1);
+    }
+  }
+
+  cast(rawGraph: unknown, opts: SessionCastOptions = {}): CastResult {
+    if (this.disposed) return { ok: false, error: 'session disposed' };
+    if (this.transitioning || !this.scene) {
+      return { ok: false, error: 'Reentrant session transition is not allowed' };
+    }
+    const sc = this.scene;
+    this.lastTouched = Date.now();
+
+    if (rawGraph === null || rawGraph === undefined) {
+      return { ok: false, error: 'missing graph document' };
+    }
+
+    let jsonText: string;
+    let parsedDoc: V1GraphDoc | null = null;
+    if (typeof rawGraph === 'string') {
+      jsonText = rawGraph;
+      try {
+        const parsed: unknown = JSON.parse(rawGraph);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          parsedDoc = parsed as V1GraphDoc;
+        }
+      } catch {
+        // Let ogmr.dll produce structured JsonError below
+      }
+    } else {
+      jsonText = JSON.stringify(rawGraph);
+      if (typeof rawGraph === 'object' && !Array.isArray(rawGraph)) {
+        parsedDoc = rawGraph as V1GraphDoc;
+      }
+    }
+
+    const gb = new GraphBuilder(this.bundle.lexicon);
+    try {
+      gb.loadJson(jsonText);
+      const graph = gb.build();
+      try {
+        const budget = clamp(Number(opts.budget ?? 300), 10, 5000);
+        let locus: SandboxLocus;
+
+        if (sc.domain === 'graph-0d') {
+          const targetId =
+            opts.actorId ||
+            this.casterActorId ||
+            (this.worldId === 'social' ? 'tavern' : 'chalice');
+          this.casterActorId = targetId;
+          locus =
+            this.worldId === 'social'
+              ? { kind: 'social', actorId: targetId, topic: 'live-cast' }
+              : { kind: 'occult', entityId: targetId, rite: 'live-rite' };
+        } else {
+          if (opts.aimPos && Array.isArray(opts.aimPos) && opts.aimPos.length === 2) {
+            this.aimAtPanel(opts.aimPos[0], opts.aimPos[1], opts.panelIdx ?? 0);
+          }
+          let sourceId: string | undefined;
+          if (this.worldId === 'rpg') {
+            const caster = (sc.world as RpgWorld).entities.find((e) => e.name === 'caster');
+            if (caster) sourceId = String(caster.id);
+          }
+          locus = {
+            kind: 'spatial',
+            pos: [this.casterPos[0], this.casterPos[1], this.casterPos[2]],
+            forward: [this.casterForward[0], this.casterForward[1], this.casterForward[2]],
+            normal: [this.casterNormal[0], this.casterNormal[1], this.casterNormal[2]],
+            ...(sourceId !== undefined ? { sourceId } : {}),
+          };
+        }
+
+        const streamTicks = parsedDoc && hasContinuousJet(parsedDoc) ? 24 : 1;
+        const { runId } = sc.cast(graph, budget, { locus, streamTicks });
+        this.totalCasts++;
+
+        if (parsedDoc) {
+          for (const [m, s] of extractMeasureSigns(parsedDoc, this.bundle)) {
+            this.measureSigns.set(m, s);
+          }
+          const meta = buildRunGraphMeta(parsedDoc, this.bundle);
+          this.runDocs.set(runId, meta);
+          if (this.runDocs.size > 64) {
+            const oldestKey = this.runDocs.keys().next().value;
+            if (oldestKey !== undefined) this.runDocs.delete(oldestKey);
+          }
+          for (const entryNode of meta.autoInNodes) {
+            this.recordPulseForNode(entryNode, 'in');
+            this.recordWirePulses(
+              meta.outWiresByFlatIdx.get(entryNode.flatIdx),
+              'in',
+            );
+          }
+        }
+
+        this.frameRevision++;
+        this.broadcast();
+        return { ok: true, runId };
+      } finally {
+        graph.release();
+      }
+    } catch (err) {
+      if (err instanceof OgmrError) {
+        const jsonError = formatJsonError(err.jsonError);
+        let lastErr = undefined;
+        try {
+          lastErr = gb.getLastError();
+        } catch {
+          // ignore
+        }
+        const rawVal =
+          err.validationError && err.validationError.code !== ValidationErrorCode.NONE
+            ? err.validationError
+            : lastErr && lastErr.code !== ValidationErrorCode.NONE
+              ? lastErr
+              : undefined;
+        const validationError = formatValidationError(
+          this.bundle,
+          rawVal,
+          parsedDoc,
+          jsonText,
+          err.jsonError,
+        );
+        return {
+          ok: false,
+          error: err.message,
+          jsonError,
+          validationError,
+        };
+      }
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      gb.release();
+    }
+  }
+
+  aimAtPanel(u: number, v: number, panelIdx = 0): void {
+    if (this.disposed || !this.scene) return;
+    const panel = this.look.panels[panelIdx] ?? this.look.panels[0];
+    if (!panel || panel.isGraph) return;
+    const target: [number, number, number] = [
+      this.casterPos[0],
+      this.casterPos[1],
+      this.casterPos[2],
+    ];
+    target[panel.u] = u;
+    target[panel.v] = v;
+    const diff: Vec3 = [
+      target[0] - this.casterPos[0],
+      target[1] - this.casterPos[1],
+      target[2] - this.casterPos[2],
+    ];
+    if (Math.hypot(diff[0], diff[1], diff[2]) > 1e-4) {
+      this.casterForward = norm(diff, this.casterForward);
+    }
+  }
+
+  moveCaster(du: number, dv: number, panelIdx = 0): void {
+    if (this.disposed || !this.scene) return;
+    this.lastTouched = Date.now();
+    const panel = this.look.panels[panelIdx] ?? this.look.panels[0];
+    if (!panel || panel.isGraph) return;
+    const [u0, u1, v0, v1] = panel.bounds;
+    const next: [number, number, number] = [
+      this.casterPos[0],
+      this.casterPos[1],
+      this.casterPos[2],
+    ];
+    next[panel.u] = clamp(next[panel.u] + du, u0 + 0.5, u1 - 0.5);
+    next[panel.v] = clamp(next[panel.v] + dv, v0 + 0.5, v1 - 0.5);
+    this.casterPos = next;
+
+    if (this.worldId === 'rpg') {
+      const w = this.scene.world as RpgWorld;
+      const caster = w.entities.find((e) => e.name === 'caster');
+      if (caster && caster.hp > 0) {
+        const tx = clamp(next[0] / TILE, 0.8, w.w - 0.8);
+        const ty = clamp(next[1] / TILE, 0.8, w.h - 0.8);
+        if (!w.walls.has(`${Math.floor(tx)},${Math.floor(ty)}`)) {
+          caster.x = tx;
+          caster.y = ty;
+        }
+        this.casterPos = [caster.x * TILE, caster.y * TILE, 0];
+      }
+    }
+    this.frameRevision++;
+    this.broadcast();
+  }
+
+  spawnAt(u: number, v: number, panelIdx = 0): void {
+    if (this.disposed || !this.scene) return;
+    this.lastTouched = Date.now();
+    const panel = this.look.panels[panelIdx] ?? this.look.panels[0];
+    if (!panel) return;
+
+    if (this.scene.domain === 'graph-0d') {
+      this.scene.spawnAt([0, 0, 0]);
+      if (this.worldId === 'social') {
+        const actors = (this.scene.world as SocialWorld).actorList();
+        const newest = actors[actors.length - 1];
+        if (newest) {
+          this.extraRipples.push({
+            t: this.t,
+            ttl: 0.55,
+            pos: [newest.hint[0], 1 - newest.hint[1], 0],
+            radius: 0.08,
+            kind: 'spawn',
+            label: `+${newest.name}`,
+          });
+        }
+      } else if (this.worldId === 'occult') {
+        const entities = (this.scene.world as OccultWorld).entityList();
+        const newest = entities[entities.length - 1];
+        if (newest) {
+          this.extraRipples.push({
+            t: this.t,
+            ttl: 0.55,
+            pos: [newest.hint[0], 1 - newest.hint[1], 0],
+            radius: 0.08,
+            kind: 'spawn',
+            label: `+${newest.name}`,
+          });
+        }
+      }
+      this.frameRevision++;
+      this.broadcast();
+      return;
+    }
+
+    const pos: [number, number, number] =
+      this.worldId === 'voxel3d'
+        ? [8, 6, 4.5]
+        : this.scene.domain === 'spatial-3d'
+          ? [10, 0, 1.5]
+          : [u, v, 0];
+    pos[panel.u] = u;
+    pos[panel.v] = v;
+
+    this.scene.spawnAt(pos);
+    const labelMap: Record<string, string> = {
+      rpg: '+Goblin',
+      rigid2d: '+Crate',
+      sand: '+Sand',
+      kinematic3d: '+Mass',
+      rapier3d: '+Crate',
+      voxel3d: '+Mob',
+    };
+    this.extraRipples.push({
+      t: this.t,
+      ttl: 0.45,
+      pos: [pos[0], pos[1], pos[2]],
+      radius: 0.9,
+      kind: 'spawn',
+      label: labelMap[this.worldId] ?? '+Spawn',
+    });
+    this.frameRevision++;
+    this.broadcast();
+  }
+
+  control(cmd: Record<string, unknown>): ControlResult {
+    if (this.disposed) return { ok: false };
+    if (this.transitioning) {
+      throw new Error('Reentrant session transition is not allowed');
+    }
+    if (!this.scene) return { ok: false };
+    this.lastTouched = Date.now();
+    const action = String(cmd.action ?? '');
+
+    if (action === 'pause') {
+      this.paused = Boolean(cmd.value);
+    } else if (action === 'step') {
+      this.paused = true;
+      this.stepInternal((1 / 30) * this.timeScale);
+    } else if (action === 'speed') {
+      const next = Number(cmd.value ?? 1);
+      if (Number.isFinite(next)) this.timeScale = clamp(next, 0.1, 3);
+    } else if (action === 'reset') {
+      this.initWorld(this.worldId);
+      if (this.disposed || !this.scene) return { ok: false };
+    } else if (action === 'switch-world' && typeof cmd.world === 'string') {
+      this.initWorld(cmd.world);
+      if (this.disposed || !this.scene) return { ok: false };
+    } else if (action === 'world-action' && typeof cmd.id === 'string') {
+      this.scene.act(cmd.id, cmd);
+    } else if (action === 'move') {
+      this.moveCaster(Number(cmd.du ?? 0), Number(cmd.dv ?? 0), Number(cmd.panel ?? 0));
+      return { ok: true };
+    } else if (action === 'aim') {
+      this.aimAtPanel(Number(cmd.u ?? 0), Number(cmd.v ?? 0), Number(cmd.panel ?? 0));
+    } else if (action === 'select-actor' && typeof cmd.actorId === 'string') {
+      this.casterActorId = cmd.actorId;
+    } else if (action === 'spawn') {
+      this.spawnAt(Number(cmd.u ?? 0), Number(cmd.v ?? 0), Number(cmd.panel ?? 0));
+      return { ok: true };
+    } else if (action === 'cancel-all') {
+      this.scene.cancelAll();
+    }
+
+    this.frameRevision++;
+    this.broadcast();
+    return { ok: true };
+  }
+
+  buildFrame(): LiveFramePacket {
+    if (this.disposed || !this.scene) {
+      throw new Error('LiveSession has been disposed');
+    }
+    const sc = this.scene;
+    const coords = this.look.nodeCoords?.();
+    const rawView = sc.getView();
+
+    // Enrich 0D world view items with normalized `[x, y, 0]` coordinates for canvas overlays
+    const view: LiveWorldView = {
+      carriers: rawView.carriers.map((c) => {
+        const pt = resolveCoord(c.pos, c.actorId, coords);
+        return pt ? { ...c, pos: pt } : { ...c };
+      }),
+      emitters: rawView.emitters.map((em) => {
+        const pt = resolveCoord(em.pos, em.actorId, coords);
+        return pt ? { ...em, pos: pt } : { ...em };
+      }),
+      modifiers: rawView.modifiers.map((m) => {
+        const pt = resolveCoord(m.pos, m.actorId, coords);
+        return pt ? { ...m, pos: pt } : { ...m };
+      }),
+      gates: rawView.gates.map((g) => {
+        const pt = resolveCoord(g.pos, g.actorId, coords);
+        return pt ? { ...g, pos: pt } : { ...g };
+      }),
+      joins: (rawView.joins ?? []).map((j) => {
+        const pt = resolveCoord(j.pos, j.actorId, coords);
+        return pt ? { ...j, pos: pt } : { ...j };
+      }),
+    };
+
+    const ripples: LiveRipplePacket[] = [];
+    for (const r of sc.getRipples()) {
+      const pt = resolveCoord(r.pos, r.actorId, coords);
+      if (!pt) continue;
+      const age = Math.max(0, this.t - r.t);
+      if (age > r.ttl) continue;
+      ripples.push({
+        age,
+        ttl: r.ttl,
+        pos: pt,
+        radius: r.radius,
+        kind: r.kind,
+        ...(r.concept !== undefined ? { concept: r.concept } : {}),
+        ...(r.sign !== undefined ? { sign: r.sign } : {}),
+        ...(r.label !== undefined ? { label: r.label } : {}),
+      });
+    }
+    for (const r of this.extraRipples) {
+      const age = Math.max(0, this.t - r.t);
+      if (age > r.ttl) continue;
+      ripples.push({
+        age,
+        ttl: r.ttl,
+        pos: r.pos,
+        radius: r.radius,
+        kind: r.kind,
+        ...(r.concept !== undefined ? { concept: r.concept } : {}),
+        ...(r.sign !== undefined ? { sign: r.sign } : {}),
+        ...(r.label !== undefined ? { label: r.label } : {}),
+      });
+    }
+
+    const pulses: LiveNodePulse[] = [];
+    for (const [key, p] of this.nodePulses.entries()) {
+      const intensity = clamp(1 - (this.t - p.at) / PULSE_TTL, 0, 1);
+      if (intensity > 0.02) {
+        pulses.push({
+          key,
+          defKey: p.defKey,
+          ...(p.ancestors.length > 0 ? { ancestors: [...p.ancestors] } : {}),
+          kind: p.kind,
+          intensity,
+        });
+      }
+    }
+
+    const wirePulses: LiveWirePulse[] = [];
+    for (const [fullKey, wp] of this.wirePulses.entries()) {
+      const intensity = clamp(1 - (this.t - wp.at) / PULSE_TTL, 0, 1);
+      if (intensity > 0.02) {
+        const pipeIdx = fullKey.lastIndexOf('|');
+        const key = pipeIdx >= 0 ? fullKey.slice(0, pipeIdx) : fullKey;
+        wirePulses.push({
+          key,
+          ...(wp.exit ? { exit: wp.exit } : {}),
+          kind: wp.kind,
+          intensity,
+        });
+      }
+    }
+
+    const ledger = sc.getLedger();
+    const activeRuns = sc.activeRunCount();
+    const totalIn = sumValues(ledger.inflow);
+    const totalAbs = sumValues(ledger.absorbed);
+    const totalUnh = sumValues(ledger.unhandled);
+    const cancelled = ledgerScalar((ledger as { cancelled?: unknown }).cancelled);
+    const cancelledByMeasure = copyCancelledByMeasure(ledger);
+    const rawHeld = (ledger as { held?: unknown }).held;
+    const held =
+      rawHeld !== undefined
+        ? ledgerScalar(rawHeld)
+        : activeRuns > 0
+          ? Math.max(0, totalIn - totalAbs - totalUnh - cancelled)
+          : 0;
+    const loss = Math.max(0, totalIn - totalAbs - totalUnh - held - cancelled);
+    const dissipated: Record<string, number> = loss > 0.05 ? { conversion: loss } : {};
+
+    const sceneMaxImb =
+      typeof (ledger as { maxImbalance?: unknown }).maxImbalance === 'number'
+        ? (ledger as { maxImbalance: number }).maxImbalance
+        : 0;
+    const maxImbalance = Math.max(this.maxImbalance, sceneMaxImb > 1e-9 ? sceneMaxImb : 0);
+
+    const delivered = { ...ledger.absorbed };
+    const net: Record<string, number> = {};
+    for (const [m, v] of Object.entries(delivered)) {
+      net[m] = v * (this.measureSigns.get(m) ?? 1);
+    }
+
+    const frameLedger: LiveFrameLedger = {
+      inflow: { ...ledger.inflow },
+      absorbed: { ...ledger.absorbed },
+      unhandled: { ...ledger.unhandled },
+      held,
+      cancelled,
+      cancelledByMeasure,
+      diagnostics: ledger.diagnostics,
+    };
+
+    const meta = WORLD_META.find((w) => w.id === this.worldId);
+    return {
+      sessionId: this.id,
+      world: this.worldId,
+      domain: sc.domain,
+      t: this.t,
+      paused: this.paused,
+      timeScale: this.timeScale,
+      panels: this.look.panels,
+      key: this.look.key,
+      actions: [...(meta?.actions ?? [])],
+      caster:
+        sc.domain === 'graph-0d'
+          ? { actorId: this.casterActorId }
+          : { pos: this.casterPos, forward: this.casterForward },
+      draw: this.look.draw(),
+      view,
+      ripples,
+      pulses,
+      wirePulses,
+      metrics: sc.metrics(),
+      baselineMetrics: this.baselineMetrics,
+      ledger: frameLedger,
+      stats: {
+        activeRuns,
+        totalCasts: this.totalCasts,
+        inflow: { ...ledger.inflow },
+        absorbed: { ...ledger.absorbed },
+        unhandled: { ...ledger.unhandled },
+        held,
+        cancelled,
+        cancelledByMeasure: { ...cancelledByMeasure },
+        diagnostics: ledger.diagnostics,
+        maxImbalance,
+        delivered,
+        net,
+        dissipated,
+      },
+      events: sc.getEvents().slice(-32),
+    };
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    const sc = this.scene;
+    this.scene = null;
+
+    let hasErr = false;
+    let firstErr: unknown = undefined;
+    const capture = (fn: () => void): void => {
+      try {
+        fn();
+      } catch (err) {
+        if (!hasErr) {
+          hasErr = true;
+          firstErr = err;
+        }
+      }
+    };
+
+    capture(() => this.stopLoop());
+
+    const subs = [...this.subscribers.values()];
+    this.subscribers.clear();
+    for (const sub of subs) {
+      capture(() => {
+        sub.pending = null;
+        sub.draining = false;
+        sub.stalledSince = null;
+        this.clearDrainListener(sub);
+        if (!sub.res.writableEnded) sub.res.end();
+      });
+    }
+
+    capture(() => {
+      this.runDocs.clear();
+      this.nodePulses.clear();
+      this.wirePulses.clear();
+      this.extraRipples.length = 0;
+    });
+
+    if (sc) {
+      capture(() => sc.dispose());
+    }
+
+    if (hasErr) {
+      throw firstErr;
+    }
+  }
+}
+
+/* ========================================================================= */
+/* 4. Session Lifecycle Manager (`SessionManager`)                           */
+/* ========================================================================= */
+
+export class SessionManager {
+  private readonly ctx: Context;
+  private readonly bundle: SandboxLexicon;
+  private readonly sharedAdapters: SharedSceneAdapters;
+  private readonly sessions = new Map<string, LiveSession>();
+  private readonly gcTimer: ReturnType<typeof setInterval>;
+  private readonly maxSessions = 32;
+
+  constructor(
+    ctx: Context,
+    bundle: SandboxLexicon,
+    sharedAdapters: SharedSceneAdapters = {},
+  ) {
+    this.ctx = ctx;
+    this.bundle = bundle;
+    this.sharedAdapters = sharedAdapters;
+    this.gcTimer = setInterval(() => {
+      const now = Date.now();
+      for (const [id, s] of [...this.sessions.entries()]) {
+        if (s.subscriberCount > 0) continue;
+        if (now - s.lastTouched > 90_000) {
+          this.sessions.delete(id);
+          try {
+            s.dispose();
+          } catch {
+            // Never crash background idle-session GC on teardown callback errors.
+          }
+        }
+      }
+    }, 30_000);
+    this.gcTimer.unref?.();
+  }
+
+  create(worldId = 'rpg'): LiveSession {
+    if (this.sessions.size >= this.maxSessions) {
+      let oldest: [string, LiveSession] | null = null;
+      for (const entry of this.sessions.entries()) {
+        if (
+          entry[1].subscriberCount === 0 &&
+          (!oldest || entry[1].lastTouched < oldest[1].lastTouched)
+        ) {
+          oldest = entry;
+        }
+      }
+      const victim = oldest ?? this.sessions.entries().next().value;
+      if (victim) {
+        this.sessions.delete(victim[0]);
+        try {
+          victim[1].dispose();
+        } catch {
+          // Evicted session is already removed; proceed with creating the new session.
+        }
+      }
+    }
+    const id = randomBytes(6).toString('hex');
+    const session = new LiveSession(
+      id,
+      this.ctx,
+      this.bundle,
+      worldId,
+      this.sharedAdapters,
+      () => {
+        this.sessions.delete(id);
+      },
+    );
+    this.sessions.set(id, session);
+    return session;
+  }
+
+  get(id: string): LiveSession | undefined {
+    return this.sessions.get(id);
+  }
+
+  remove(id: string): boolean {
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    this.sessions.delete(id);
+    s.dispose();
+    return true;
+  }
+
+  get size(): number {
+    return this.sessions.size;
+  }
+
+  disposeAll(): void {
+    clearInterval(this.gcTimer);
+    const all = [...this.sessions.values()];
+    this.sessions.clear();
+    let hasErr = false;
+    let firstErr: unknown = undefined;
+    for (const s of all) {
+      try {
+        s.dispose();
+      } catch (err) {
+        if (!hasErr) {
+          hasErr = true;
+          firstErr = err;
+        }
+      }
+    }
+    if (hasErr) {
+      throw firstErr;
+    }
+  }
+}

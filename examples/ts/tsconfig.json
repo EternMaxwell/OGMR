@@ -15,5 +15,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["bindings/node/src", "bindings/node/test", "examples/v1"]
+  "include": ["../../bindings/node/src", "../../bindings/node/test", "kits", "worlds", "presets", "viz"]
 }

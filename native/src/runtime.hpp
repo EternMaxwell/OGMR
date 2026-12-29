@@ -22,6 +22,7 @@ struct OgmrAdapterImpl : public ogmr::detail::RefCounted<OgmrAdapterImpl> {
     OgmrOutChannelCloseFn  outChannelClose  = nullptr;
     OgmrMergeLociFn        mergeLoci        = nullptr;
     OgmrDiagnosticFn       onDiagnostic     = nullptr;
+    OgmrCancelResidualFn   cancelResidual   = nullptr;
 
     OgmrAdapterImpl(ogmr::detail::AllocState a,
                     ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx,
@@ -33,7 +34,8 @@ struct OgmrAdapterImpl : public ogmr::detail::RefCounted<OgmrAdapterImpl> {
                     OgmrOutChannelStreamFn outChannelStreamFn,
                     OgmrOutChannelCloseFn outChannelCloseFn,
                     OgmrMergeLociFn mergeFn,
-                    OgmrDiagnosticFn diagFn) noexcept
+                    OgmrDiagnosticFn diagFn,
+                    OgmrCancelResidualFn cancelResidualFn) noexcept
         : RefCounted(a),
           context(std::move(ctx)),
           inChannelOpen(inChannelOpenFn),
@@ -44,7 +46,8 @@ struct OgmrAdapterImpl : public ogmr::detail::RefCounted<OgmrAdapterImpl> {
           outChannelStream(outChannelStreamFn),
           outChannelClose(outChannelCloseFn),
           mergeLoci(mergeFn),
-          onDiagnostic(diagFn) {}
+          onDiagnostic(diagFn),
+          cancelResidual(cancelResidualFn) {}
 };
 
 struct OgmrAdapterBuilderImpl : public ogmr::detail::RefCounted<OgmrAdapterBuilderImpl> {
@@ -59,6 +62,7 @@ struct OgmrAdapterBuilderImpl : public ogmr::detail::RefCounted<OgmrAdapterBuild
     OgmrOutChannelCloseFn  outChannelClose  = nullptr;
     OgmrMergeLociFn        mergeLoci        = nullptr;
     OgmrDiagnosticFn       onDiagnostic     = nullptr;
+    OgmrCancelResidualFn   cancelResidual   = nullptr;
 
     OgmrAdapterBuilderImpl(ogmr::detail::AllocState a,
                            ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx) noexcept
@@ -74,6 +78,7 @@ struct OgmrAdapterBuilderImpl : public ogmr::detail::RefCounted<OgmrAdapterBuild
         outChannelClose  = nullptr;
         mergeLoci        = nullptr;
         onDiagnostic     = nullptr;
+        cancelResidual   = nullptr;
     }
 
     OgmrStatus build(ogmr::detail::IntrusivePtr<OgmrAdapterImpl>& outAdapter) const;
@@ -155,6 +160,9 @@ struct MeasureLedger {
     ScaledPos convOut   = ScaledPos::zero();
     ScaledPos absorbed  = ScaledPos::zero();
     ScaledPos unhandled = ScaledPos::zero();
+    ScaledPos cancelled = ScaledPos::zero();
+    ScaledPos::ShewchukPosAcc inflowExact{};
+    ScaledPos::ShewchukPosAcc cancelledExact{};
 };
 
 struct DecaySplit {
@@ -1120,6 +1128,30 @@ struct IntBufState {
         }, pairScratch, pairScratchCap);
     }
 
+    // Order-independent exact accumulation of `effectiveQ` directly into a 48-limb `ShewchukPosAcc`
+    // without intermediate 159-bit truncation when all pending parts have unit denominator.
+    void addEffectiveQToAcc(ScaledPos::ShewchukPosAcc& dst,
+                            std::pair<ScaledPos, ScaledPos>* pairScratch = nullptr,
+                            size_t pairScratchCap = 0u) const noexcept {
+        bool allUnit = qNum.isZero();
+        if (allUnit) {
+            for (const auto& ar : arrivals) {
+                if (!ar.amount.isZero() && !ar.amountDenom.isOneExact()) {
+                    allUnit = false;
+                    break;
+                }
+            }
+        }
+        if (allUnit) {
+            dst.addAcc(q.acc);
+            for (const auto& ar : arrivals) {
+                if (!ar.amount.isZero()) dst.add(ar.amount);
+            }
+            return;
+        }
+        dst.add(effectiveQ(pairScratch, pairScratchCap));
+    }
+
     // Returns unrounded numerator accumulator `outAcc` + common non-1 denominator `outDenom` iff all
     // non-zero deferred parts share ONE common non-1 denominator `d` (V31-R1 + V35-R3).
     bool extractSingleDeferredAcc(ScaledPos::ShewchukPosAcc& outAcc, ScaledPos& outDenom,
@@ -1458,6 +1490,7 @@ struct OgmrExecutionImpl {
     ogmr::detail::CoreVec<ogmr::detail::UnhandledChState> unhandledChs;
     ogmr::detail::CoreVec<ogmr::detail::RuntimeToken> pendingTokens;
     ogmr::detail::CoreVec<ogmr::detail::MeasureLedger> ledger;
+    ogmr::detail::CoreVec<ogmr::detail::ScaledPos::ShewchukPosAcc> cancelDrainScratch;
     ogmr::detail::CoreVec<uint32_t> tickSteppedEdges;
     // Pre-sized O(n log n) ordered-summation scratch buffers (zero heap allocation during commit).
     mutable ogmr::detail::CoreVec<ogmr::detail::ScaledPos> scratchScaledPos;
@@ -1485,24 +1518,44 @@ struct OgmrExecutionImpl {
 
     struct StepMatchPrealloc;
 
-    // Internal ledger verification helpers (overflow-/underflow-free ScaledPos conservation check)
-    ogmr::detail::ScaledPos physicalHeldScaled(uint32_t m) const noexcept {
-        ogmr::detail::ScaledPos total = ogmr::detail::ScaledPos::zero();
+    // Internal ledger verification helpers (order-independent 1,400-bit ShewchukPosAcc conservation check)
+    const ogmr::detail::ScaledPos::ShewchukPosAcc& cancelledLedgerExact(uint32_t m) const noexcept {
+        return ledger[m].cancelledExact;
+    }
+
+    ogmr::detail::ScaledPos::ShewchukPosAcc physicalHeldExact(uint32_t m) const noexcept {
+        ogmr::detail::ScaledPos::ShewchukPosAcc acc{};
         for (uint32_t v = 0; v < graph->nCV; ++v) {
             if (graph->nodes[v].measureIdx == m) {
-                total = total + nodeAcc[v];
+                if (!(graph->nodes[v].leak > 0.0) && nodeAccExact[v].hasAnyState()) {
+                    acc.addAcc(nodeAccExact[v]);
+                } else if (!nodeAcc[v].isZero()) {
+                    acc.add(nodeAcc[v]);
+                }
             }
         }
         for (const auto& b : intBufs) {
-            if (b.measureIdx == m) total = total + b.effectiveQ(scratchPairs.data(), scratchPairs.size());
+            if (b.measureIdx == m && b.isPos()) {
+                b.addEffectiveQToAcc(acc, scratchPairs.data(), scratchPairs.size());
+            }
         }
         for (const auto& c : outChannels) {
-            if (c.measureIdx == m) total = total + c.q.value();
+            if (c.measureIdx == m && c.q.isPos()) {
+                acc.addAcc(c.q.acc);
+            }
         }
         for (const auto& t : pendingTokens) {
-            if (t.measureIdx == m) total = total + t.effectiveAmount();
+            if (t.measureIdx == m) {
+                const auto amt = t.effectiveAmount();
+                if (!amt.isZero()) acc.add(amt);
+            }
         }
-        return total;
+        return acc;
+    }
+
+    ogmr::detail::ScaledPos physicalHeldScaled(uint32_t m) const noexcept {
+        auto acc = physicalHeldExact(m);
+        return acc.finishDown();
     }
 
     double physicalHeld(uint32_t m) const noexcept {
@@ -1514,15 +1567,36 @@ struct OgmrExecutionImpl {
         const uint32_t nM = static_cast<uint32_t>(ledger.size());
         for (uint32_t m = 0; m < nM; ++m) {
             const auto& L = ledger[m];
-            const auto held = physicalHeldScaled(m);
-            if (L.inflow.isInf || L.convIn.isInf || L.convOut.isInf ||
-                L.absorbed.isInf || L.unhandled.isInf || held.isInf) {
+            auto heldAcc = physicalHeldExact(m);
+            if (L.inflow.isInf || L.inflowExact.isInf || L.convIn.isInf || L.convOut.isInf ||
+                L.absorbed.isInf || L.unhandled.isInf || L.cancelled.isInf ||
+                L.cancelledExact.isInf || heldAcc.isInf) {
                 return false;
             }
-            const auto lhs = L.inflow + L.convIn;
-            const auto rhs = L.convOut + L.absorbed + L.unhandled + held;
+            ogmr::detail::ScaledPos::ShewchukPosAcc lhsAcc{};
+            if (L.inflowExact.hasAnyState()) lhsAcc.addAcc(L.inflowExact);
+            else if (!L.inflow.isZero()) lhsAcc.add(L.inflow);
+            if (!L.convIn.isZero()) lhsAcc.add(L.convIn);
+
+            ogmr::detail::ScaledPos::ShewchukPosAcc rhsAcc{};
+            if (!L.convOut.isZero()) rhsAcc.add(L.convOut);
+            if (!L.absorbed.isZero()) rhsAcc.add(L.absorbed);
+            if (!L.unhandled.isZero()) rhsAcc.add(L.unhandled);
+            if (L.cancelledExact.hasAnyState()) rhsAcc.addAcc(L.cancelledExact);
+            else if (!L.cancelled.isZero()) rhsAcc.add(L.cancelled);
+            if (heldAcc.hasAnyState()) rhsAcc.addAcc(heldAcc);
+
+            if (lhsAcc.isInf || rhsAcc.isInf) return false;
+            if (lhsAcc.isExactZero() && rhsAcc.isExactZero()) continue;
+
+            ogmr::detail::ScaledPos::ShewchukPosAcc diffLR = lhsAcc;
+            diffLR.subAcc(rhsAcc);
+            if (diffLR.isExactZero()) continue;
+            if (relTol == 0.0) return false;
+
+            const auto lhs = lhsAcc.finishDown();
+            const auto rhs = rhsAcc.finishDown();
             if (lhs.isInf || rhs.isInf) return false;
-            if (lhs.isZero() && rhs.isZero()) continue;
             if (ogmr::detail::ScaledPos::cmpRel(lhs, rhs, relTol) != 0) return false;
         }
         return true;
@@ -1582,7 +1656,8 @@ private:
 
     // Guarded callback dispatchers
     void emitDiagnostic(OgmrDiagnosticCode code, OgmrChannelId channelId, double reported, double clamped);
-    OpenReplyLocal dispatchOpenIn(OgmrChannelId channelId, uint32_t measureIdx, double topoB,
+    OpenReplyLocal dispatchOpenIn(OgmrChannelId channelId, uint32_t entryIndex, uint32_t entryCount,
+                                  uint32_t measureIdx, double topoB,
                                   const ogmr::detail::AlignedLocusBuf& inLocus,
                                   uint32_t originNodeIdx = UINT32_MAX);
     InStepReplyLocal dispatchStepIn(OgmrChannelId channelId, uint32_t measureIdx,
@@ -1600,14 +1675,14 @@ private:
     OutStepReplyLocal dispatchStepPulse(OgmrChannelId channelId, uint32_t measureIdx,
                                         OgmrConceptId conceptId,
                                         const ogmr::detail::CoreVec<double>* params,
-                                        double budget, double flowWeight,
+                                        double budget,
                                         const ogmr::detail::AlignedLocusBuf& inLocus,
                                         const ogmr::detail::AlignedLocusBuf& outLocus,
                                         StepMatchPrealloc* matchPre = nullptr);
     OutStepReplyLocal dispatchStepStream(OgmrChannelId channelId, uint32_t measureIdx,
                                          OgmrConceptId conceptId,
                                          const ogmr::detail::CoreVec<double>* params,
-                                         double dTau, double budget, double flowWeight,
+                                         double dTau, double budget,
                                          const ogmr::detail::AlignedLocusBuf& inLocus,
                                          const ogmr::detail::AlignedLocusBuf& outLocus,
                                          StepMatchPrealloc* matchPre = nullptr);
@@ -1623,6 +1698,11 @@ private:
                           const ogmr::detail::CoreVec<double>* params,
                           const ogmr::detail::AlignedLocusBuf& inLocus,
                           const ogmr::detail::AlignedLocusBuf& outLocus);
+    void dispatchCancelResidual(uint32_t measureIdx, double amount,
+                                const ogmr::detail::AlignedLocusBuf& locus);
+    void dispatchCancelResidualChunks(uint32_t measureIdx,
+                                      ogmr::detail::ScaledPos::ShewchukPosAcc workAcc,
+                                      const ogmr::detail::AlignedLocusBuf& locus);
     ogmr::detail::AlignedLocusBuf resolvePoolLocus(
         const ogmr::detail::AlignedLocusBuf& fallback,
         const ogmr::detail::AlignedLocusBuf* existingLocus,

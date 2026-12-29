@@ -249,9 +249,9 @@
       "doc": "Scenario 1 single-tick 100 mana flow with B_eff = +INFINITY and 2-hop fire->mana->ice conversion (OUT(NONE) skips outChannelOpen/outChannelClose).",
       "equivalenceGroup": "ex1_discrete",
       "lexiconId": "demo.frostfire",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex1_amphibious",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex1_amphibious",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -437,9 +437,9 @@
       "doc": "Theorem 1C: large finite openBandwidth = 10^6 produces bit-identical ledger and absorption to B_eff = +INFINITY.",
       "equivalenceGroup": "ex1_discrete",
       "lexiconId": "demo.frostfire",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex1_amphibious",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex1_amphibious",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -629,9 +629,9 @@
       "doc": "Scenario 1 throttled sensor (inflow 10/s > B_eff 4/s) stepped as 1 x 1.0s.",
       "equivalenceGroup": "ex1_throttled_p1",
       "lexiconId": "demo.frostfire",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex1_amphibious",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex1_amphibious",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -804,9 +804,9 @@
       "doc": "Scenario 1 throttled sensor stepped as 2 x 0.5s (exact Option P1 substep invariance).",
       "equivalenceGroup": "ex1_throttled_p1",
       "lexiconId": "demo.frostfire",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex1_amphibious",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex1_amphibious",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -983,9 +983,9 @@
       "doc": "Scenario 1 throttled sensor stepped as 4 x 0.25s (reuses 2 branch-isolated persistent OUT(NONE) channels).",
       "equivalenceGroup": "ex1_throttled_p1",
       "lexiconId": "demo.frostfire",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex1_amphibious",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex1_amphibious",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -1170,9 +1170,9 @@
       "doc": "Inserting a dTau = 0.0 event tick mid-stream preserves all open continuous channels and exact outputs.",
       "equivalenceGroup": "ex1_throttled_p1",
       "lexiconId": "demo.frostfire",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex1_amphibious",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex1_amphibious",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -1352,9 +1352,9 @@
       "name": "ex2a_bare_fireball_spark_trail_and_impact",
       "doc": "Scenario 2A bare fireball (PULSE from LIF threshold=100, openBandwidth=10 -> outChannelStream): 2 flight steps emit persistent REST spark trail (4), 3rd step wall impact closes and unseals 87 via unwired MATCH outChannelPulse(OUT(NONE)).",
       "lexiconId": "demo.ballistic",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex2a_bare_fireball",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex2a_bare_fireball",
         "lexicon": "demo.ballistic",
         "nodes": [
           {
@@ -1476,9 +1476,9 @@
       "doc": "Scenario 2B two-stage pierce fireball (PULSE, openBandwidth=10): FLOW=0.4 feeds continuous heal_aura (8), graze Enemy 1 at 1s unseals PULSE boom (36), hit Enemy 2 at 2s unseals PULSE boom (44).",
       "equivalenceGroup": "ex2_pierce",
       "lexiconId": "demo.ballistic",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex2b_pierce_dag",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex2b_pierce_dag",
         "lexicon": "demo.ballistic",
         "nodes": [
           {
@@ -1683,9 +1683,9 @@
       "doc": "Scenario 2C 1-node REST->self pierce fireball (PULSE, openBandwidth=10) uses the exact same graph-agnostic Adapter as 2-stage DAG and produces identical ledger and absorption.",
       "equivalenceGroup": "ex2_pierce",
       "lexiconId": "demo.ballistic",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex2c_self_loop_pierce",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex2c_self_loop_pierce",
         "lexicon": "demo.ballistic",
         "nodes": [
           {
@@ -1869,9 +1869,9 @@
       "name": "ex2b_partial_propulsion_lif_detonation_threshold",
       "doc": "Scenario 2B partial propulsion (PULSE, openBandwidth=10, consumeRate=2/s) trickles 4/s into LIF boom (Theta=50, gamma=0.5) without false detonation until max-range Close unseals 74 as a PULSE at t=3s; verifies exact quantumEpsilon termination tick followed by INVALID_STATE.",
       "lexiconId": "demo.ballistic",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex2b_partial_lif",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex2b_partial_lif",
         "lexicon": "demo.ballistic",
         "nodes": [
           {
@@ -2214,9 +2214,9 @@
       "name": "ex3_escrow_dormant_wake_fulfillment",
       "doc": "Scenario 3 two-buyer escrow bound on opened IN(gold) channelIds (1->60, 2->40), sealed via openBandwidth: 0 in outChannelOpen across idle ticks (outChannelStream with budget=0), then settled via close: true + match unsealing a PULSE to pay (outChannelPulse).",
       "lexiconId": "demo.escrow",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex3_escrow",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex3_escrow",
         "lexicon": "demo.escrow",
         "nodes": [
           {
@@ -2383,9 +2383,9 @@
       "name": "ex3_escrow_underfunded_quiescent_flush",
       "doc": "Scenario 3 underfunded crowdfund (Buyer A deposits 60, Buyer B deposits 0 and closes) flushes 60 via quiescent outChannelPulse(OUT(NONE)) (no outChannelOpen/outChannelClose) and finishes.",
       "lexiconId": "demo.escrow",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex3_escrow",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex3_escrow",
         "lexicon": "demo.escrow",
         "nodes": [
           {
@@ -2504,9 +2504,9 @@
       "name": "ex4_open_laser_fixed_t3",
       "doc": "Scenario 4 continuous stream (15/s into LIF Theta=30, gamma=0.1 -> IntBuf B=10 -> laser) at t=3s under FIXED stepMode.",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex4_laser",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex4_laser",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -2623,9 +2623,9 @@
       "name": "ex4_open_laser_exact_substep_t3",
       "doc": "Scenario 4 at t=3s under EXACT_SUBSTEP: crosses Theta=30 at tau0 = -10*ln(1 - 30/150) = 2.231435513142097s and emits 7.68564486857903 in remaining 0.768564486857903s.",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex4_laser",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex4_laser",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -2743,8 +2743,8 @@
       "doc": "Direct IN(B=15) -> LIF(Theta=20, gamma=0.5) -> fire_beam[25] under EXACT_SUBSTEP.",
       "equivalenceGroup": "stage2_substep_lif",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -2854,8 +2854,8 @@
       "doc": "IN(B=+INFINITY, 45) -> IntBuf(B=15) -> LIF(Theta=20, gamma=0.5) -> fire_beam[25] matches direct IN(B=15) identically via nodeDecayedDt.",
       "equivalenceGroup": "stage2_substep_lif",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -2974,9 +2974,9 @@
       "name": "ex5_contractive_echo_loop_and_dead_state_flush",
       "doc": "Scenario 5 resonant echo loop emits initial 50 via outChannelStream (CONTINUOUS) plus 9x5 via outChannelPulse (PULSE) = 95 and flushes sub-threshold 5 mana via quiescent outChannelPulse(OUT(NONE)) on exact completion tick.",
       "lexiconId": "demo.echo",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex5_echo",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex5_echo",
         "lexicon": "demo.echo",
         "nodes": [
           {
@@ -3147,9 +3147,9 @@
       "name": "ex6_arcane_shield_stage0_shatter_and_terminal_rejection",
       "doc": "Scenario 6 shield (openBandwidth: 10) consumes 20 over 2s in outChannelStream, shatters on Tick 3 via consumeMode ZERO + close: true unsealing sealed 30 as a PULSE to shatter_nova (outChannelPulse), then rejects terminal STEP/CANCEL with INVALID_STATE.",
       "lexiconId": "demo.shield",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex6_shield",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex6_shield",
         "lexicon": "demo.shield",
         "nodes": [
           {
@@ -3286,12 +3286,12 @@
       }
     },
     {
-      "name": "ex6_arcane_shield_explicit_cancel_freezes_held",
-      "doc": "Explicit ogmrExecutionCancel closes active boundary channels with CANCELLED, fires zero step callbacks/cascades, freezes 30 held, and rejects further calls.",
+      "name": "ex6_arcane_shield_explicit_cancel_drains_residual",
+      "doc": "Explicit ogmrExecutionCancel closes active boundary channels with CANCELLED, fires zero step callbacks/cascades, drains 30 held residual into cancelled (physicalHeld == 0), and rejects further calls.",
       "lexiconId": "demo.shield",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex6_shield",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex6_shield",
         "lexicon": "demo.shield",
         "nodes": [
           {
@@ -3376,9 +3376,10 @@
             "inflow": 50,
             "convIn": 0,
             "absorbed": 20,
-            "held": 30,
+            "held": 0,
             "unhandled": 0,
-            "convOut": 0
+            "convOut": 0,
+            "cancelled": 30
           }
         },
         "absorbedByConcept": {
@@ -3412,9 +3413,9 @@
       "name": "ex7_single_source_spam_blocked",
       "doc": "Scenario 7 anti-spam guarantee: feeding spirit alone (10/s) for 20s produces 50-ritual pulses every 5s whose LIF peak 54.47 < 90 never triggers summon.",
       "lexiconId": "demo.ritual",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex7_ritual",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex7_ritual",
         "lexicon": "demo.ritual",
         "nodes": [
           {
@@ -3623,9 +3624,9 @@
       "name": "ex7_dual_coincidence_ritual_summon",
       "doc": "Scenario 7 dual heterogeneous inputs (dyadic-exact 4x12.5=50 spirit + 4x0.25=1 lifespan -> 100 ritual) cross LIF Theta=90, gamma=0.5 coincidence gate at t=4s and drain residual heat to FINISHED.",
       "lexiconId": "demo.ritual",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.ex7_ritual",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.ex7_ritual",
         "lexicon": "demo.ritual",
         "nodes": [
           {
@@ -3984,10 +3985,8 @@
         "format": "ogmr-graph/1.0.0",
         "id": "comp.source_to_sink",
         "lexicon": "demo.laser",
-        "patterns": {
-          "pat.mana_src": {
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "demo.laser",
+        "subgraphs": {
+          "sub.mana_src": {
             "nodes": [
               {
                 "name": "in_mana",
@@ -3995,10 +3994,8 @@
               }
             ]
           },
-          "pat.laser_sink": {
-            "format": "ogmr-pattern/1.0.0",
-            "id": "pat.laser_sink",
-            "lexicon": "demo.laser",
+          "sub.laser_sink": {
+            "id": "sub.laser_sink",
             "nodes": [
               {
                 "name": "beam_out",
@@ -4012,20 +4009,24 @@
         },
         "instances": [
           {
-            "pattern": "pat.mana_src",
+            "graph": "sub.mana_src",
             "name": "src"
           },
           {
-            "pattern": "pat.laser_sink",
+            "graph": "sub.laser_sink",
             "name": "act"
           }
         ],
         "channels": [
           {
-            "fromInstance": 1,
-            "fromNode": 1,
-            "toInstance": 2,
-            "toNode": 1,
+            "from": {
+              "instance": 1,
+              "node": 1
+            },
+            "to": {
+              "instance": 2,
+              "node": 1
+            },
             "weight": 1,
             "bandwidth": 10
           }
@@ -4121,9 +4122,9 @@
       "doc": "2-stage internal Skorokhod pipeline IntBuf(B=8) -> IntBuf(B=4) -> OutCh stepped as 1 x 1.0s delivers 4 immediately with zero pipeline lag.",
       "equivalenceGroup": "two_stage_intbuf_wave",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.two_stage_intbuf",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.two_stage_intbuf",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -4232,9 +4233,9 @@
       "doc": "2-stage internal Skorokhod pipeline stepped as 4 x 0.25s matches 1 x 1.0s identically.",
       "equivalenceGroup": "two_stage_intbuf_wave",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.two_stage_intbuf",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.two_stage_intbuf",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -4354,8 +4355,8 @@
       "name": "all_five_diagnostic_codes_firewall",
       "doc": "Exercises all 5 v1.0.0 diagnostic firewall codes: SUPPLIED_CLAMPED (negative supplyFixed=-5 in inChannelStep on Tick 1), ACTIVATION_LIMIT_HIT (maxActivationsPerStep=5 on Tick 2), BANDWIDTH_CLAMPED (openBandwidth=-5 in outChannelOpen on node 3), CONSUMED_CLAMPED (999 > budget in outChannelPulse on node 4), and MATCH_GAIN_CLAMPED (0.8+0.8 > 1.0).",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -4522,8 +4523,8 @@
       "name": "multi_match_unwired_three_distinct_unhandled_channels",
       "doc": "Two simultaneous unwired AddMatch hits (enemyA, enemyB) plus unwired REST spill coalesce into 3 distinct persistent OUT(NONE) streams flushed via outChannelStream in one tick (no outChannelOpen/outChannelClose).",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -4630,8 +4631,8 @@
       "name": "v090_b6_in_zero_bandwidth_immediate_close",
       "doc": "Auto-IN setting openBandwidth: 0 and closeOnOpen: true in inChannelOpen skips inChannelStep, closes immediately with BY_WORLD, and transitions Execution to FINISHED on Tick 1 (zero zombie ACTIVE).",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -4714,8 +4715,8 @@
       "name": "v090_b5_open_close_skips_concept_step",
       "doc": "OUT(concept) setting closeOnOpen: true in outChannelOpen skips outChannelStream, routes arriving Q=10 via REST to OUT(NONE) (flushed via outChannelStream with no outChannelOpen/outChannelClose), and closes with BY_WORLD.",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -4805,8 +4806,8 @@
       "name": "v090_b1_multi_tick_2stage_intbuf_substep_invariant",
       "doc": "v0.9.0 B1 / M2: Multi-tick 2-stage IntBuf(6)->IntBuf(4) across 4 x 0.5s ticks equals exact single 2s tick (absorbed = 8, held = 2).",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -4919,9 +4920,9 @@
       "name": "v100_fiber_isolation_continuous_refill_preserves_out_locus",
       "doc": "v1.0.0 Bandwidth-Sliced Channel: Continuous IN stream refills single persistent OUT(fire_beam, openBandwidth=4) across Ticks 1..3 with evolving x_in loci without corrupting x_out (x_in _|_ x_out fiber isolation), absorbs 4/tick = 12, closes on Tick 3 unsealing remaining 18 via discrete outChannelPulse(OUT(NONE)), and closes IN cleanly on Tick 4.",
       "lexiconId": "demo.laser",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.v100_fiber_isolation",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.v100_fiber_isolation",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -5094,9 +5095,9 @@
       "name": "v100_creation_cost_hold_and_full_unseal",
       "doc": "v1.0.0 Bandwidth-Sliced Channel: Tick 1 (dTau=1) slices and consumes 25 on openBandwidth=25 (holding 75), Tick 2 (dTau=0) holds full 75 sealed with budget=0, Tick 3 (dTau=1) consumes 0 and closes to unseal full 75 as a PULSE via REST to shatter_nova (outChannelPulse).",
       "lexiconId": "demo.shield",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.v100_creation_hold_unseal",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.v100_creation_hold_unseal",
         "lexicon": "demo.shield",
         "nodes": [
           {

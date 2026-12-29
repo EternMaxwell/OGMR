@@ -58,21 +58,23 @@ def sliceQty (Q dt : α) : Bandwidth α → α
   | .finite b => fmin Q (b ⊠ dt)
   | .infinite => Q
 
-/-- An open-system control-volume boundary interaction takes six inputs:
+/-- Over a linearly ordered field $\alpha$, the open-system control-volume 3-exit boundary
+operator maps six arguments — buffer $Q$, pre-split fraction $W_{\text{flow}}$, discharge
+$\Delta q$, consumption $c$, finite tuple of allocation weights $(g_k)$, and binary phase
+(open or closing) — to a partition of $Q$:
 
-- buffered measure $Q \ge 0$ and static pre-split fraction $W_{\text{flow}} \in [0, 1]$;
-- chosen discharge $\Delta q \in [0, Q]$ and external consumption $c \in [0, (1 - W_{\text{flow}})\Delta q]$;
-- normalized contact shares $g_k \ge 0$ with $\sum_k g_k \le 1$, and a closure flag $\text{closing} \in \{\text{false}, \text{true}\}$.
+$$q_{\text{after}} = Q - \Delta q, \qquad \mu_{\text{flow}} = W_{\text{flow}}\,\Delta q, \qquad \text{budget} = (1 - W_{\text{flow}})\,\Delta q, \qquad r_{\text{slice}} = \text{budget} - c$$
+$$P = \begin{cases} r_{\text{slice}} & \text{in open phase } (q_{\text{after}} \text{ sealed}) \\ r_{\text{slice}} + q_{\text{after}} & \text{in closing phase } (q_{\text{next}} = 0) \end{cases}$$
+$$\mu_{\text{match}, k} = g_k\,P, \qquad \mu_{\text{rest}} = \left(1 - \sum_k g_k\right) P, \qquad q_{\text{next}} = \begin{cases} q_{\text{after}} & \text{in open phase} \\ 0 & \text{in closing phase} \end{cases}$$
 
-From these inputs, `controlVolumeStep` computes the 3-exit boundary partition:
+On the feasible domain $Q \ge 0$, $W_{\text{flow}} \in [0, 1]$, $\Delta q \in [0, Q]$,
+$c \in [0, (1 - W_{\text{flow}})\Delta q]$, and $g_k \ge 0$ with $\sum_k g_k \le 1$, every
+output component is non-negative.
 
-$$q_{\text{after}} = Q - \Delta q, \qquad \mu_{\text{flow}} = W_{\text{flow}} \cdot \Delta q, \qquad \text{budget} = (1 - W_{\text{flow}}) \cdot \Delta q, \qquad r_{\text{slice}} = \text{budget} - c$$
-$$P = \begin{cases} r_{\text{slice}} & \text{if } \neg\text{closing}\; (q_{\text{after}} \text{ sealed}) \\ r_{\text{slice}} + q_{\text{after}} & \text{if } \text{closing}\; (q_{\text{next}} = 0) \end{cases}$$
-$$\mu_{\text{match}, k} = g_k \cdot P, \qquad \mu_{\text{rest}} = \left(1 - \sum_k g_k\right) \cdot P, \qquad q_{\text{next}} = \begin{cases} q_{\text{after}} & \text{if } \neg\text{closing} \\ 0 & \text{if } \text{closing} \end{cases}$$
+The constant-rate capacity-bounded specialization sets the discharge over duration $\Delta\tau$
+and capacity $B \in [0, +\infty]$ to:
 
-Constant-rate capacity-bounded transport (`channelStep`) is the special case where
-$\Delta q = \text{sliceQty}(Q, \Delta\tau, B)$, equal to $\min(Q, b \cdot \Delta\tau)$ for finite
-capacity $B = b$ and $Q$ for $B = +\infty$. -/
+$$\Delta q(Q, \Delta\tau, B) = \begin{cases} \min(Q,\, b\,\Delta\tau) & \text{if } B = b < +\infty \\ Q & \text{if } B = +\infty. \end{cases}$$ -/
 @[ogmr_def theoryBoundary 10 boundary_op "Control-Volume 3-Exit Boundary Operator"]
 def controlVolumeStep (Q w_flow dq consumed : α) (gains : List α) (closing : Bool) :
     ChannelStepOut α :=
@@ -98,13 +100,14 @@ private theorem pool_partition_identity (pool : α) (gains : List α) :
     sumList (gains.map (fun g => g ⊠ pool)) ⊞ ((𝟙 ⊟ sumList gains) ⊠ pool) = pool := by
   rw [sumList_map_mul, ← add_mul, F.add_comm (sumList gains), sub_add_cancel, F.one_mul]
 
-/-- In both open and terminal closure phases, for any discharge $\Delta q$ and consumption $c$,
-the boundary operator conserves measure exactly:
+/-- Over any linearly ordered field $\alpha$, in both open and closing phases and for arbitrary
+scalars $Q, W_{\text{flow}}, \Delta q, c \in \alpha$ and weights $(g_k)$, the boundary operator
+satisfies the exact algebraic conservation identity:
 
-$$\mu_{\text{flow}} + c + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$$
+$$\mu_{\text{flow}} + c + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q.$$
 
-Any unallocated downstream share $1 - \sum_k g_k$ routes directly to the dissipation complement
-$\mu_{\text{rest}}$, so total measure is neither created nor double-counted. -/
+Any unallocated share $1 - \sum_k g_k$ routes directly into the dissipation complement
+$\mu_{\text{rest}}$, so total measure is preserved without creation or double counting. -/
 @[ogmr_prop boundary_op 10 "Control-Volume Conservation Identity"]
 theorem controlVolume_conservation (Q w_flow dq consumed : α) (gains : List α) (closing : Bool) :
     let out := controlVolumeStep Q w_flow dq consumed gains closing
@@ -205,8 +208,8 @@ theorem theorem1_nonneg (Q dt w_flow consumed : α) (gains : List α)
   exact controlVolume_nonneg Q w_flow (sliceQty Q dt B) consumed gains closing
     hdq0 hdqQ hw0 hw1 hc0 hcb hg0 hG1
 
-/-- When an open control volume holds with zero discharge ($\Delta q = 0$, $c = 0$,
-`closing = false`), every emitted flux vanishes:
+/-- In the open phase with zero discharge and zero consumption ($\Delta q = 0$, $c = 0$), every
+emitted flux vanishes for arbitrary $Q, W_{\text{flow}} \in \alpha$ and weights $(g_k)$:
 $\mu_{\text{flow}} = \text{budget} = r_{\text{slice}} = \sum_k \mu_{\text{match}, k} = \mu_{\text{rest}} = 0$.
 The entire buffer remains sealed, with $q_{\text{next}} = q_{\text{after}} = Q$. -/
 @[ogmr_prop boundary_op 20 "Zero-Discharge Hold Sealing"]
@@ -219,9 +222,10 @@ theorem controlVolume_hold_sealing (Q w_flow : α) (gains : List α) :
   rw [sumList_map_mul]
   simp only [Bool.false_eq_true, ↓reduceIte, sub_zero, mul_zero, sub_self, and_self]
 
-/-- When a control volume closes with zero discharge ($\Delta q = 0$, $c = 0$, `closing = true`),
-the slice fluxes vanish ($\mu_{\text{flow}} = \text{budget} = r_{\text{slice}} = 0$). The entire
-sealed buffer unseals directly into $\sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} = Q$,
+/-- In the closing phase with zero discharge and zero consumption ($\Delta q = 0$, $c = 0$), the
+slice fluxes vanish for arbitrary $Q, W_{\text{flow}} \in \alpha$ and weights $(g_k)$
+($\mu_{\text{flow}} = \text{budget} = r_{\text{slice}} = 0$), while the sealed buffer
+$q_{\text{after}} = Q$ unseals directly into $\sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} = Q$,
 leaving $q_{\text{next}} = 0$. -/
 @[ogmr_prop boundary_op 30 "Zero-Discharge Closure Unsealing"]
 theorem controlVolume_close_unsealing (Q w_flow : α) (gains : List α) :
@@ -276,14 +280,14 @@ theorem theorem1_lipschitz_in_B (Q dt b₁ b₂ : α) (hdt : 𝟘 ≼ dt) (hb : 
     have hsub := sub_le_sub_right (b₁ ⊠ dt) hle
     rwa [← sub_mul] at hsub
 
-/-- Finite and infinite capacities in the constant-rate specialization `channelStep` form a single
-continuous family:
-
-1. Whenever $b \cdot \Delta\tau \ge Q$, finite capacity $b$ produces the same boundary partition
-   as $B = +\infty$.
-2. For all finite capacities $b_1 \le b_2$ and $\Delta\tau \ge 0$, the discharge $\Delta q(b)$ is
-   non-decreasing and satisfies
-   $0 \le \Delta q(b_2) - \Delta q(b_1) \le (b_2 - b_1) \cdot \Delta\tau$. -/
+/-- In the constant-rate specialization of the boundary operator, for positive duration
+($\Delta\tau > 0$), finite capacity $B = b$ reaches the infinite-capacity ($B = +\infty$)
+boundary partition once $b\,\Delta\tau \ge Q$; in general, whenever $b\,\Delta\tau \ge Q$,
+both capacities yield the same boundary partition. For non-negative duration ($\Delta\tau \ge 0$),
+finite-capacity discharge $\Delta q(Q, \Delta\tau, b) = \min(Q, b\,\Delta\tau)$ is
+non-decreasing and Lipschitz in $b$:
+$0 \le \Delta q(Q, \Delta\tau, b_2) - \Delta q(Q, \Delta\tau, b_1) \le (b_2 - b_1)\,\Delta\tau$
+for all finite capacities $b_1 \le b_2$. -/
 @[ogmr_prop boundary_op 60 "Capacity Continuity and Lipschitz Stability"]
 theorem theorem1_capacity_continuity_and_lipschitz (Q dt w_flow consumed : α) (gains : List α)
     (b b₁ b₂ : α) (closing : Bool) :
@@ -414,12 +418,20 @@ def sanitizedControlVolumeStep (Q rawWFlow rawDq rawConsumed : α) (rawGains : L
   let gs' := normalizeGains rawGains
   (controlVolumeStep Q w' dq' c' gs' closing, dq', c')
 
-/-- For any $Q \ge 0$ and arbitrary untrusted inputs, `sanitizedControlVolumeStep` clamps
-$W_{\text{flow}}' \in [0, 1]$, $\Delta q' \in [0, Q]$, and $c' \in [0, (1 - W_{\text{flow}}')\Delta q']$,
-and normalizes gains whenever $\sum_k \max(0, g_k) > 1$. Every output is non-negative and obeys
-exact conservation; open steps seal $q_{\text{next}} = q_{\text{after}}$ while releasing
-$\Delta q' \le Q$, and closing steps flush $q_{\text{next}} = 0$. -/
-@[ogmr_prop boundary_op 40 "Control-Volume Input Clamping Safety"]
+/-- Define the domain-projected boundary operator on any $Q \ge 0$ and arbitrary ordered-field
+arguments $(W_{\text{flow}}, \Delta q, c, (g_k))$ by projecting onto the feasible domain:
+$W_{\text{flow}}' = \operatorname{proj}_{[0,1]}(W_{\text{flow}})$,
+$\Delta q' = \operatorname{proj}_{[0,Q]}(\Delta q)$,
+$c' = \operatorname{proj}_{[0,(1 - W_{\text{flow}}')\Delta q']}(c)$, and
+$g_k' = \max(0, g_k)$ when $S = \sum_j \max(0, g_j) \le 1$ or $g_k' = \max(0, g_k) / S$ when
+$S > 1$, before applying the boundary operator. Every output component is non-negative
+($0 \le \Delta q' \le Q$, $0 \le c' \le \text{budget}$, $\mu_{\text{flow}} \ge 0$,
+$\mu_{\text{match}, k} \ge 0$, $\mu_{\text{rest}} \ge 0$, $q_{\text{next}} \ge 0$) and satisfies
+exact conservation
+$\mu_{\text{flow}} + c' + \sum_k \mu_{\text{match}, k} + \mu_{\text{rest}} + q_{\text{next}} = Q$.
+In the open phase, $q_{\text{next}} = q_{\text{after}}$ and total emitted measure equals
+$\Delta q' \le Q$; in the closing phase, $q_{\text{next}} = 0$. -/
+@[ogmr_prop boundary_op 40 "Feasible-Domain Projection of the Boundary Operator"]
 theorem controlVolume_adversarial_safety (Q rawWFlow rawDq rawConsumed : α)
     (rawGains : List α) (closing : Bool) (hQ : 𝟘 ≼ Q) :
     let res := sanitizedControlVolumeStep Q rawWFlow rawDq rawConsumed rawGains closing
@@ -530,11 +542,12 @@ theorem theorem1_adversarial_open_safety (Q dt rawWFlow rawConsumed b : α)
   have ho := h.2.2.2.2.2.2.1 rfl
   exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, ho.2, h.2.2.2.2.2.1, ho.1⟩
 
-/-- Scaling $(Q, \Delta q, c)$ by any scalar $\lambda \in \alpha$ (in particular any positive unit
-rescale $\lambda > 0$) scales every output component of `controlVolumeStep` linearly by $\lambda$.
-Specifically, $\Delta q$, $q_{\text{after}}$, $\mu_{\text{flow}}$, $\text{budget}$, $r_{\text{slice}}$,
-each $\mu_{\text{match}, k}$, $\mu_{\text{rest}}$, and $q_{\text{next}}$ all multiply by $\lambda$. -/
-@[ogmr_prop boundary_op 50 "Positive 1-Homogeneity Under Unit Rescaling"]
+/-- Scaling $(Q, \Delta q, c)$ by any scalar $\lambda \in \alpha$ (in particular, any positive
+unit rescale $\lambda > 0$) while holding $W_{\text{flow}}$, $(g_k)$, and the phase fixed
+scales every output component of the boundary operator linearly by $\lambda$: $\Delta q$,
+$q_{\text{after}}$, $\mu_{\text{flow}}$, $\text{budget}$, $r_{\text{slice}}$, each
+$\mu_{\text{match}, k}$, $\mu_{\text{rest}}$, and $q_{\text{next}}$ all multiply by $\lambda$. -/
+@[ogmr_prop boundary_op 50 "1-Homogeneity Under Scalar Rescaling"]
 theorem controlVolume_scale_homogeneous (lam Q w_flow dq consumed : α) (gains : List α)
     (closing : Bool) :
     let out  := controlVolumeStep Q w_flow dq consumed gains closing

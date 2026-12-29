@@ -24,6 +24,7 @@ namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr size_t kYyjsonAlign = 16u;
+constexpr uint32_t kMaxJsonGraphDepth = 64u;
 
 struct YyjsonBlockHeader {
     size_t totalSize;
@@ -134,21 +135,21 @@ struct LexiconSpanRefGuard {
     }
 };
 
-struct NamedPatternSpanRefGuard {
-    const OgmrNamedPattern* items = nullptr;
+struct NamedGraphSpanRefGuard {
+    const OgmrNamedGraph* items = nullptr;
     uint32_t count = 0u;
 
-    NamedPatternSpanRefGuard(const OgmrNamedPattern* ptr, uint32_t n) noexcept
+    NamedGraphSpanRefGuard(const OgmrNamedGraph* ptr, uint32_t n) noexcept
         : items(ptr), count(n) {
         for (uint32_t i = 0u; i < count; ++i) {
-            items[i].pattern->addRef();
+            items[i].graph->addRef();
         }
     }
-    NamedPatternSpanRefGuard(const NamedPatternSpanRefGuard&) = delete;
-    NamedPatternSpanRefGuard& operator=(const NamedPatternSpanRefGuard&) = delete;
-    ~NamedPatternSpanRefGuard() noexcept {
+    NamedGraphSpanRefGuard(const NamedGraphSpanRefGuard&) = delete;
+    NamedGraphSpanRefGuard& operator=(const NamedGraphSpanRefGuard&) = delete;
+    ~NamedGraphSpanRefGuard() noexcept {
         for (uint32_t i = count; i-- > 0u;) {
-            items[i].pattern->release();
+            items[i].graph->release();
         }
     }
 };
@@ -306,10 +307,13 @@ OgmrStatus parseChannelProps(yyjson_val* vExit,
                              yyjson_val* vWeight,
                              yyjson_val* vBandwidth,
                              OgmrConceptId fromConceptId,
+                             OgmrInstanceId fromInstanceId,
+                             OgmrNodeId fromNodeId,
                              OgmrExitKind& outExit,
                              double& outWeight,
                              double& outBandwidth,
-                             OgmrJsonError* outError) noexcept {
+                             OgmrJsonError* outError,
+                             OgmrValidationError* outValErr) noexcept {
     outExit = OGMR_EXIT_KIND_NONE;
     if (vExit) {
         if (!yyjson_is_str(vExit)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
@@ -342,6 +346,14 @@ OgmrStatus parseChannelProps(yyjson_val* vExit,
     outBandwidth = normalizeAuthoringBandwidth(outBandwidth);
 
     if (!isValidChannelExit(fromConceptId, outExit)) {
+        if (outValErr) {
+            OgmrValidationError err{};
+            err.code = OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND;
+            err.instanceId = fromInstanceId;
+            err.nodeId = fromNodeId;
+            err.exitKind = outExit;
+            *outValErr = err;
+        }
         return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
     }
     return OGMR_STATUS_OK;
@@ -408,194 +420,545 @@ OgmrStatus resolveLocalRef(yyjson_val* refVal,
 }
 
 /* ========================================================================= */
-/* Shared Pattern Object Parser (PatternBuilderLoadJson + Inline Patterns)   */
+/* Unified Recursive Graph Object Parser & Compiler (ogmr-graph/1.0.0)       */
 /* ========================================================================= */
 
-OgmrStatus parsePatternObject(yyjson_val* root,
-                              const OgmrLexiconImpl& lexicon,
+struct ExtGraphEntry {
+    CoreString name;
+    IntrusivePtr<OgmrGraphImpl> graph;
+
+    explicit ExtGraphEntry(AllocState a) noexcept : name(a) {}
+};
+
+enum class SubgraphVisitState : uint8_t {
+    Unvisited = 0,
+    Visiting  = 1,
+    Compiled  = 2
+};
+
+struct SubgraphEntry {
+    std::string_view name;
+    yyjson_val* jsonVal = nullptr;
+    SubgraphVisitState state = SubgraphVisitState::Unvisited;
+    IntrusivePtr<OgmrGraphImpl> compiled;
+    uint32_t dagHeight = 0u;
+};
+
+struct ScopeFrame {
+    ScopeFrame* parent = nullptr;
+    CoreVec<SubgraphEntry> entries;
+
+    ScopeFrame(AllocState a, ScopeFrame* p) noexcept : parent(p), entries(a) {}
+};
+
+OgmrStatus resolveEndpoint(yyjson_val* epVal,
+                           size_t localNodeCount,
+                           const CoreVec<std::string_view>& localDirectNodeNames,
+                           const OgmrGraphBuilderImpl& staging,
+                           const CoreVec<std::string_view>& instanceNames,
+                           OgmrNodeId& outNodeId,
+                           OgmrJsonError* outError) noexcept {
+    outNodeId = OGMR_NODE_ID_NONE;
+    if (yyjson_is_obj(epVal)) {
+        yyjson_val *fInst = nullptr, *fNode = nullptr;
+        if (OgmrStatus st = extractObjectFields(epVal, {
+                {"instance", &fInst}, {"node", &fNode}
+            }, outError); st != OGMR_STATUS_OK) {
+            return st;
+        }
+        if (!fInst || !fNode) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
+
+        uint32_t instIdx = 0u;
+        if (OgmrStatus st = resolveLocalRef(fInst, staging.instances.size(),
+                                            instanceNames, instIdx, outError);
+            st != OGMR_STATUS_OK) {
+            return st;
+        }
+        const auto& childGraph = *staging.instances[instIdx].graph;
+        uint32_t childNodeIdx = 0u;
+        if (OgmrStatus st = resolveLocalRef(fNode, childGraph.authoredNodes.size(),
+                                            childGraph.localNodeNames, childNodeIdx, outError);
+            st != OGMR_STATUS_OK) {
+            return st;
+        }
+        const OgmrStatus mapSt = staging.getInstanceNode(
+            static_cast<OgmrInstanceId>(instIdx + 1u),
+            static_cast<OgmrNodeId>(childNodeIdx + 1u),
+            outNodeId);
+        if (mapSt != OGMR_STATUS_OK) {
+            return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF);
+        }
+        return OGMR_STATUS_OK;
+    }
+
+    uint32_t localIdx = 0u;
+    if (OgmrStatus st = resolveLocalRef(epVal, localNodeCount, localDirectNodeNames, localIdx, outError);
+        st != OGMR_STATUS_OK) {
+        return st;
+    }
+    outNodeId = static_cast<OgmrNodeId>(localIdx + 1u);
+    return OGMR_STATUS_OK;
+}
+
+OgmrStatus compileGraphObject(yyjson_val* obj,
+                              bool isRoot,
+                              uint32_t depth,
+                              ScopeFrame* parentScope,
+                              const CoreVec<ExtGraphEntry>& extGraphs,
+                              const IntrusivePtr<OgmrLexiconImpl>& lexiconPtr,
+                              size_t rootEdgeLimit,
                               AllocState alloc,
-                              size_t edgeLimit,
-                              CoreVec<SurfaceNode>& outNodes,
-                              CoreVec<SurfaceEdge>& outEdges,
-                              CoreVec<CoreString>* outLocalNodeNames,
-                              OgmrJsonError* outError) {
-    yyjson_val *vFormat = nullptr, *vId = nullptr, *vDoc = nullptr;
-    yyjson_val *vLexicon = nullptr, *vNodes = nullptr, *vChannels = nullptr;
-    if (OgmrStatus st = extractObjectFields(root, {
-            {"format", &vFormat}, {"id", &vId}, {"doc", &vDoc},
-            {"lexicon", &vLexicon}, {"nodes", &vNodes}, {"channels", &vChannels}
+                              OgmrGraphBuilderImpl& outStaging,
+                              IntrusivePtr<OgmrGraphImpl>& outCompiled,
+                              uint32_t& outDagHeight,
+                              OgmrJsonError* outError,
+                              OgmrValidationError* outValErr);
+
+OgmrStatus compileGraphObjectImpl(yyjson_val* obj,
+                                  bool isRoot,
+                                  uint32_t depth,
+                                  ScopeFrame* parentScope,
+                                  const CoreVec<ExtGraphEntry>& extGraphs,
+                                  const IntrusivePtr<OgmrLexiconImpl>& lexiconPtr,
+                                  size_t rootEdgeLimit,
+                                  AllocState alloc,
+                                  OgmrGraphBuilderImpl& outStaging,
+                                  IntrusivePtr<OgmrGraphImpl>& outCompiled,
+                                  uint32_t& outDagHeight,
+                                  OgmrJsonError* outError,
+                                  OgmrValidationError* outValErr) {
+    if (outValErr) *outValErr = OgmrValidationError{};
+    outDagHeight = 0u;
+    if (depth > kMaxJsonGraphDepth) {
+        return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+    }
+
+    yyjson_val *vFormat = nullptr, *vId = nullptr, *vDoc = nullptr, *vLexicon = nullptr;
+    yyjson_val *vSubgraphs = nullptr, *vNodes = nullptr, *vInstances = nullptr, *vChannels = nullptr;
+    if (OgmrStatus st = extractObjectFields(obj, {
+            {"format", &vFormat}, {"id", &vId}, {"doc", &vDoc}, {"lexicon", &vLexicon},
+            {"subgraphs", &vSubgraphs}, {"nodes", &vNodes},
+            {"instances", &vInstances}, {"channels", &vChannels}
         }, outError); st != OGMR_STATUS_OK) {
         return st;
     }
 
-    if (!vFormat || !vLexicon || !vNodes) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
-    std::string_view fmtStr, idStr, lexStr;
-    if (OgmrStatus st = parseNonEmptyString(vFormat, fmtStr, outError); st != OGMR_STATUS_OK) return st;
-    if (fmtStr != "ogmr-pattern/1.0.0") return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+    if (isRoot && !vFormat) {
+        return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
+    }
+    if (vFormat) {
+        std::string_view fmtStr;
+        if (OgmrStatus st = parseNonEmptyString(vFormat, fmtStr, outError); st != OGMR_STATUS_OK) return st;
+        if (fmtStr != "ogmr-graph/1.0.0") return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+    }
+    std::string_view idStr, lexStr;
     if (OgmrStatus st = parseOptionalNonEmptyString(vId, idStr, outError); st != OGMR_STATUS_OK) return st;
     if (OgmrStatus st = parseOptionalString(vDoc, outError); st != OGMR_STATUS_OK) return st;
-    if (OgmrStatus st = parseNonEmptyString(vLexicon, lexStr, outError); st != OGMR_STATUS_OK) return st;
+    if (OgmrStatus st = parseOptionalNonEmptyString(vLexicon, lexStr, outError); st != OGMR_STATUS_OK) return st;
 
-    if (!yyjson_is_arr(vNodes)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
-    const size_t nodeCount = yyjson_arr_size(vNodes);
-    if (nodeCount == 0u) return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
-    if (nodeCount > UINT32_MAX) return OGMR_STATUS_OUT_OF_MEMORY;
+    if (vSubgraphs && !yyjson_is_obj(vSubgraphs)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
+    if (vNodes && !yyjson_is_arr(vNodes)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
+    if (vInstances && !yyjson_is_arr(vInstances)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
+    if (vChannels && !yyjson_is_arr(vChannels)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
 
-    if (vChannels) {
-        if (!yyjson_is_arr(vChannels)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
-        if (yyjson_arr_size(vChannels) > edgeLimit) return OGMR_STATUS_OUT_OF_MEMORY;
-    }
-
-    outNodes.clear();
-    outEdges.clear();
-    outNodes.reserve(nodeCount);
-    CoreVec<std::string_view> nodeNames(alloc);
-    nodeNames.reserve(nodeCount);
-    if (outLocalNodeNames) {
-        outLocalNodeNames->clear();
-        outLocalNodeNames->reserve(nodeCount);
-    }
-
+    ScopeFrame myScope(alloc, parentScope);
     size_t idx = 0u, max = 0u;
-    yyjson_val* nv = nullptr;
-    yyjson_arr_foreach(vNodes, idx, max, nv) {
-        yyjson_val *fName = nullptr, *fMeasure = nullptr, *fConcept = nullptr;
-        yyjson_val *fThreshold = nullptr, *fLeak = nullptr, *fParams = nullptr;
-        if (OgmrStatus st = extractObjectFields(nv, {
-                {"name", &fName}, {"measure", &fMeasure}, {"concept", &fConcept},
-                {"threshold", &fThreshold}, {"leak", &fLeak}, {"params", &fParams}
-            }, outError); st != OGMR_STATUS_OK) {
-            return st;
-        }
-
-        std::string_view localName;
-        if (OgmrStatus st = parseOptionalNonEmptyString(fName, localName, outError); st != OGMR_STATUS_OK) {
-            return st;
-        }
-        if (!localName.empty()) {
-            for (const std::string_view existing : nodeNames) {
-                if (!existing.empty() && existing == localName) {
+    if (vSubgraphs) {
+        myScope.entries.reserve(yyjson_obj_size(vSubgraphs));
+        yyjson_val* key = nullptr;
+        yyjson_val* val = nullptr;
+        yyjson_obj_foreach(vSubgraphs, idx, max, key, val) {
+            const std::string_view subName = getStrView(key);
+            if (subName.empty()) return setJsonError(outError, OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE);
+            if (isRoot) {
+                for (const auto& ext : extGraphs) {
+                    if (std::string_view{ext.name} == subName) {
+                        return setJsonError(outError, OGMR_JSON_ERROR_DUPLICATE_NAME);
+                    }
+                }
+            }
+            for (const auto& existing : myScope.entries) {
+                if (existing.name == subName) {
                     return setJsonError(outError, OGMR_JSON_ERROR_DUPLICATE_NAME);
                 }
             }
-        }
-
-        double threshold = 0.0;
-        double leak = 0.0;
-        if (fThreshold) {
-            if (OgmrStatus st = readFiniteDouble(fThreshold, threshold, outError); st != OGMR_STATUS_OK) return st;
-        }
-        if (fLeak) {
-            if (OgmrStatus st = readFiniteDouble(fLeak, leak, outError); st != OGMR_STATUS_OK) return st;
-        }
-        if (!isValidNodeBasic(threshold, leak)) {
-            return setJsonError(outError, OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE);
-        }
-
-        OgmrConceptId conceptId = OGMR_CONCEPT_ID_NONE;
-        const ConceptDef* conceptDef = nullptr;
-        if (fConcept && !yyjson_is_null(fConcept)) {
-            std::string_view cName;
-            if (OgmrStatus st = parseNonEmptyString(fConcept, cName, outError); st != OGMR_STATUS_OK) return st;
-            if (lexicon.findConcept(cName, conceptId) != OGMR_STATUS_OK) {
-                return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF);
-            }
-            const auto cIdx = lexicon.findConceptIdx(conceptId);
-            if (!cIdx) return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF);
-            conceptDef = &lexicon.concepts[*cIdx];
-        }
-
-        OgmrMeasureId measureId = OGMR_MEASURE_ID_NONE;
-        if (fMeasure && !yyjson_is_null(fMeasure)) {
-            std::string_view mName;
-            if (OgmrStatus st = parseNonEmptyString(fMeasure, mName, outError); st != OGMR_STATUS_OK) return st;
-            if (lexicon.findMeasure(mName, measureId) != OGMR_STATUS_OK) {
-                return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF);
-            }
-            if (conceptDef && !conceptDef->acceptsMeasure(measureId)) {
-                return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
-            }
-        } else {
-            measureId = conceptDef ? conceptDef->uniqueMeasure() : OGMR_MEASURE_ID_NONE;
-            if (measureId == OGMR_MEASURE_ID_NONE) {
-                return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
-            }
-        }
-
-        SurfaceNode nd(alloc);
-        nd.measureId = measureId;
-        nd.conceptId = conceptId;
-        nd.threshold = threshold;
-        nd.leak = leak;
-
-        const size_t expectedParams = conceptDef ? conceptDef->params.size() : 0u;
-        if (!fParams) {
-            if (expectedParams != 0u) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
-        } else if (yyjson_is_arr(fParams)) {
-            nd.params.reserve(yyjson_arr_size(fParams));
-            size_t pIdx = 0u, pMax = 0u;
-            yyjson_val* pv = nullptr;
-            yyjson_arr_foreach(fParams, pIdx, pMax, pv) {
-                double vNum = 0.0;
-                if (OgmrStatus st = readFiniteDouble(pv, vNum, outError); st != OGMR_STATUS_OK) return st;
-                nd.params.push_back(vNum);
-            }
-            if (nd.params.size() != expectedParams) {
-                return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
-            }
-        } else if (yyjson_is_obj(fParams)) {
-            if (!conceptDef) {
-                size_t pIdx = 0u, pMax = 0u;
-                yyjson_val* pk = nullptr;
-                yyjson_val* pv = nullptr;
-                yyjson_obj_foreach(fParams, pIdx, pMax, pk, pv) {
-                    return setJsonError(outError, getStrView(pk).empty()
-                                                      ? OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE
-                                                      : OGMR_JSON_ERROR_UNKNOWN_FIELD);
-                }
-            } else {
-                CoreVec<uint8_t> seen(expectedParams, 0u, alloc);
-                nd.params.assign(expectedParams, 0.0);
-                size_t pIdx = 0u, pMax = 0u;
-                yyjson_val* pk = nullptr;
-                yyjson_val* pv = nullptr;
-                yyjson_obj_foreach(fParams, pIdx, pMax, pk, pv) {
-                    const std::string_view pKey = getStrView(pk);
-                    if (pKey.empty()) return setJsonError(outError, OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE);
-                    std::optional<size_t> slot;
-                    for (size_t pi = 0u; pi < expectedParams; ++pi) {
-                        const std::string_view defName = conceptDef->params[pi].name;
-                        if (!defName.empty() && defName == pKey) {
-                            slot = pi;
-                            break;
-                        }
-                    }
-                    if (!slot) return setJsonError(outError, OGMR_JSON_ERROR_UNKNOWN_FIELD);
-                    if (seen[*slot] != 0u) return setJsonError(outError, OGMR_JSON_ERROR_DUPLICATE_NAME);
-                    double vNum = 0.0;
-                    if (OgmrStatus st = readFiniteDouble(pv, vNum, outError); st != OGMR_STATUS_OK) return st;
-                    seen[*slot] = 1u;
-                    nd.params[*slot] = vNum;
-                }
-                for (size_t pi = 0u; pi < expectedParams; ++pi) {
-                    if (seen[pi] == 0u) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
-                }
-            }
-        } else {
-            return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
-        }
-
-        outNodes.push_back(std::move(nd));
-        nodeNames.push_back(localName);
-        if (outLocalNodeNames) {
-            CoreString copy(alloc);
-            if (!localName.empty()) copy.assign(localName);
-            outLocalNodeNames->push_back(std::move(copy));
+            myScope.entries.push_back(SubgraphEntry{subName, val, SubgraphVisitState::Unvisited, {}, 0u});
         }
     }
 
+    uint32_t myDagHeight = 0u;
+
+    // Validate and compile ALL declared inline subgraphs in this scope (even if unreferenced here).
+    for (size_t si = 0u; si < myScope.entries.size(); ++si) {
+        auto& entry = myScope.entries[si];
+        if (entry.state == SubgraphVisitState::Unvisited) {
+            if (depth >= kMaxJsonGraphDepth) {
+                return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+            }
+            entry.state = SubgraphVisitState::Visiting;
+            OgmrGraphBuilderImpl subStaging(alloc, lexiconPtr);
+            IntrusivePtr<OgmrGraphImpl> compiledSub;
+            uint32_t subHeight = 0u;
+            OgmrStatus st = compileGraphObject(
+                entry.jsonVal, /*isRoot=*/false, depth + 1u, &myScope,
+                extGraphs, lexiconPtr, UINT32_MAX, alloc,
+                subStaging, compiledSub, subHeight, outError, outValErr);
+            if (st != OGMR_STATUS_OK) return st;
+            entry.compiled = std::move(compiledSub);
+            entry.dagHeight = subHeight;
+            entry.state = SubgraphVisitState::Compiled;
+        }
+        if (entry.state == SubgraphVisitState::Compiled) {
+            if (entry.dagHeight >= kMaxJsonGraphDepth ||
+                depth + 1u + entry.dagHeight > kMaxJsonGraphDepth) {
+                return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+            }
+            if (1u + entry.dagHeight > myDagHeight) {
+                myDagHeight = 1u + entry.dagHeight;
+            }
+        }
+    }
+
+    const auto& lexicon = *lexiconPtr;
+    outStaging.clear();
+    outStaging.edgeLimit = isRoot ? rootEdgeLimit : UINT32_MAX;
+
+    // 1. Stage direct local nodes[0..L-1] -> unified IDs 1..L (instanceId == 0).
+    CoreVec<std::string_view> localDirectNodeNames(alloc);
+    if (vNodes) {
+        const size_t nodeCount = yyjson_arr_size(vNodes);
+        if (nodeCount > UINT32_MAX) return OGMR_STATUS_OUT_OF_MEMORY;
+        localDirectNodeNames.reserve(nodeCount);
+        CoreVec<double> paramBuf(alloc);
+
+        yyjson_val* nv = nullptr;
+        yyjson_arr_foreach(vNodes, idx, max, nv) {
+            yyjson_val *fName = nullptr, *fMeasure = nullptr, *fConcept = nullptr;
+            yyjson_val *fThreshold = nullptr, *fLeak = nullptr, *fParams = nullptr;
+            if (OgmrStatus st = extractObjectFields(nv, {
+                    {"name", &fName}, {"measure", &fMeasure}, {"concept", &fConcept},
+                    {"threshold", &fThreshold}, {"leak", &fLeak}, {"params", &fParams}
+                }, outError); st != OGMR_STATUS_OK) {
+                return st;
+            }
+
+            std::string_view localName;
+            if (OgmrStatus st = parseOptionalNonEmptyString(fName, localName, outError); st != OGMR_STATUS_OK) {
+                return st;
+            }
+            if (!localName.empty()) {
+                for (const std::string_view existing : localDirectNodeNames) {
+                    if (!existing.empty() && existing == localName) {
+                        return setJsonError(outError, OGMR_JSON_ERROR_DUPLICATE_NAME);
+                    }
+                }
+            }
+
+            double threshold = 0.0;
+            double leak = 0.0;
+            if (fThreshold) {
+                if (OgmrStatus st = readFiniteDouble(fThreshold, threshold, outError); st != OGMR_STATUS_OK) return st;
+            }
+            if (fLeak) {
+                if (OgmrStatus st = readFiniteDouble(fLeak, leak, outError); st != OGMR_STATUS_OK) return st;
+            }
+            if (!isValidNodeBasic(threshold, leak)) {
+                return setJsonError(outError, OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE);
+            }
+
+            OgmrConceptId conceptId = OGMR_CONCEPT_ID_NONE;
+            const ConceptDef* conceptDef = nullptr;
+            if (fConcept && !yyjson_is_null(fConcept)) {
+                std::string_view cName;
+                if (OgmrStatus st = parseNonEmptyString(fConcept, cName, outError); st != OGMR_STATUS_OK) return st;
+                if (lexicon.findConcept(cName, conceptId) != OGMR_STATUS_OK) {
+                    if (outValErr) {
+                        OgmrValidationError err{};
+                        err.code = OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT;
+                        err.nodeId = static_cast<OgmrNodeId>(idx + 1u);
+                        *outValErr = err;
+                    }
+                    return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF);
+                }
+                const auto cIdx = lexicon.findConceptIdx(conceptId);
+                if (!cIdx) {
+                    if (outValErr) {
+                        OgmrValidationError err{};
+                        err.code = OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT;
+                        err.nodeId = static_cast<OgmrNodeId>(idx + 1u);
+                        err.conceptId = conceptId;
+                        *outValErr = err;
+                    }
+                    return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF);
+                }
+                conceptDef = &lexicon.concepts[*cIdx];
+            }
+
+            OgmrMeasureId measureId = OGMR_MEASURE_ID_NONE;
+            if (fMeasure && !yyjson_is_null(fMeasure)) {
+                std::string_view mName;
+                if (OgmrStatus st = parseNonEmptyString(fMeasure, mName, outError); st != OGMR_STATUS_OK) return st;
+                if (lexicon.findMeasure(mName, measureId) != OGMR_STATUS_OK) {
+                    return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF);
+                }
+                if (conceptDef && !conceptDef->acceptsMeasure(measureId)) {
+                    if (outValErr) {
+                        OgmrValidationError err{};
+                        err.code = OGMR_VALIDATION_ERROR_UNALLOWED_MEASURE;
+                        err.nodeId = static_cast<OgmrNodeId>(idx + 1u);
+                        err.measureId = measureId;
+                        err.conceptId = conceptId;
+                        *outValErr = err;
+                    }
+                    return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+                }
+            } else {
+                measureId = conceptDef ? conceptDef->uniqueMeasure() : OGMR_MEASURE_ID_NONE;
+                if (measureId == OGMR_MEASURE_ID_NONE) {
+                    if (outValErr) {
+                        OgmrValidationError err{};
+                        err.code = OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE;
+                        err.nodeId = static_cast<OgmrNodeId>(idx + 1u);
+                        err.conceptId = conceptId;
+                        *outValErr = err;
+                    }
+                    return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
+                }
+            }
+
+            paramBuf.clear();
+            const size_t expectedParams = conceptDef ? conceptDef->params.size() : 0u;
+            if (!fParams) {
+                if (expectedParams != 0u) {
+                    if (outValErr) {
+                        OgmrValidationError err{};
+                        err.code = OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT;
+                        err.nodeId = static_cast<OgmrNodeId>(idx + 1u);
+                        err.conceptId = conceptId;
+                        err.value = 0.0;
+                        *outValErr = err;
+                    }
+                    return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
+                }
+            } else if (yyjson_is_arr(fParams)) {
+                paramBuf.reserve(yyjson_arr_size(fParams));
+                size_t pIdx = 0u, pMax = 0u;
+                yyjson_val* pv = nullptr;
+                yyjson_arr_foreach(fParams, pIdx, pMax, pv) {
+                    double vNum = 0.0;
+                    if (OgmrStatus st = readFiniteDouble(pv, vNum, outError); st != OGMR_STATUS_OK) return st;
+                    paramBuf.push_back(vNum);
+                }
+                if (paramBuf.size() != expectedParams) {
+                    if (outValErr) {
+                        OgmrValidationError err{};
+                        err.code = OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT;
+                        err.nodeId = static_cast<OgmrNodeId>(idx + 1u);
+                        err.conceptId = conceptId;
+                        err.value = static_cast<double>(paramBuf.size());
+                        *outValErr = err;
+                    }
+                    return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+                }
+            } else if (yyjson_is_obj(fParams)) {
+                if (!conceptDef) {
+                    size_t pIdx = 0u, pMax = 0u;
+                    yyjson_val* pk = nullptr;
+                    yyjson_val* pv = nullptr;
+                    yyjson_obj_foreach(fParams, pIdx, pMax, pk, pv) {
+                        return setJsonError(outError, getStrView(pk).empty()
+                                                          ? OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE
+                                                          : OGMR_JSON_ERROR_UNKNOWN_FIELD);
+                    }
+                } else {
+                    CoreVec<uint8_t> seen(expectedParams, 0u, alloc);
+                    size_t seenCount = 0u;
+                    paramBuf.assign(expectedParams, 0.0);
+                    size_t pIdx = 0u, pMax = 0u;
+                    yyjson_val* pk = nullptr;
+                    yyjson_val* pv = nullptr;
+                    yyjson_obj_foreach(fParams, pIdx, pMax, pk, pv) {
+                        const std::string_view pKey = getStrView(pk);
+                        if (pKey.empty()) return setJsonError(outError, OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE);
+                        std::optional<size_t> slot;
+                        for (size_t pi = 0u; pi < expectedParams; ++pi) {
+                            const std::string_view defName = conceptDef->params[pi].name;
+                            if (!defName.empty() && defName == pKey) {
+                                slot = pi;
+                                break;
+                            }
+                        }
+                        if (!slot) return setJsonError(outError, OGMR_JSON_ERROR_UNKNOWN_FIELD);
+                        if (seen[*slot] != 0u) return setJsonError(outError, OGMR_JSON_ERROR_DUPLICATE_NAME);
+                        double vNum = 0.0;
+                        if (OgmrStatus st = readFiniteDouble(pv, vNum, outError); st != OGMR_STATUS_OK) return st;
+                        seen[*slot] = 1u;
+                        ++seenCount;
+                        paramBuf[*slot] = vNum;
+                    }
+                    for (size_t pi = 0u; pi < expectedParams; ++pi) {
+                        if (seen[pi] == 0u) {
+                            if (outValErr) {
+                                OgmrValidationError err{};
+                                err.code = OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT;
+                                err.nodeId = static_cast<OgmrNodeId>(idx + 1u);
+                                err.conceptId = conceptId;
+                                err.value = static_cast<double>(seenCount);
+                                *outValErr = err;
+                            }
+                            return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
+                        }
+                    }
+                }
+            } else {
+                return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
+            }
+
+            OgmrNodeDesc ndDesc{};
+            ndDesc.measureId  = measureId;
+            ndDesc.conceptId  = conceptId;
+            ndDesc.threshold  = threshold;
+            ndDesc.leak       = leak;
+            ndDesc.paramCount = static_cast<uint32_t>(paramBuf.size());
+            ndDesc.params     = paramBuf.empty() ? nullptr : paramBuf.data();
+            OgmrNodeId addedNodeId = OGMR_NODE_ID_NONE;
+            const OgmrStatus addNodeSt = outStaging.addNode(ndDesc, addedNodeId);
+            if (addNodeSt != OGMR_STATUS_OK) {
+                if (outValErr && outStaging.lastError.code != OGMR_VALIDATION_ERROR_NONE) {
+                    *outValErr = outStaging.lastError;
+                }
+                if (addNodeSt == OGMR_STATUS_OUT_OF_MEMORY) return OGMR_STATUS_OUT_OF_MEMORY;
+                return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+            }
+            if (!localName.empty()) {
+                outStaging.localNodeNames.back().assign(localName);
+            }
+            localDirectNodeNames.push_back(localName);
+        }
+    }
+    const size_t localNodeCount = localDirectNodeNames.size();
+
+    // 2. Stage child graph instances[0..K-1] via lexical-scope + external graph lookup.
+    CoreVec<std::string_view> instanceNames(alloc);
+    if (vInstances) {
+        const size_t instCount = yyjson_arr_size(vInstances);
+        if (instCount > UINT32_MAX) return OGMR_STATUS_OUT_OF_MEMORY;
+        instanceNames.reserve(instCount);
+
+        yyjson_val* iv = nullptr;
+        yyjson_arr_foreach(vInstances, idx, max, iv) {
+            yyjson_val *fGraph = nullptr, *fName = nullptr;
+            if (OgmrStatus st = extractObjectFields(iv, {{"graph", &fGraph}, {"name", &fName}}, outError);
+                st != OGMR_STATUS_OK) {
+                return st;
+            }
+            if (!fGraph) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
+            std::string_view graphRef, instName;
+            if (OgmrStatus st = parseNonEmptyString(fGraph, graphRef, outError); st != OGMR_STATUS_OK) return st;
+            if (OgmrStatus st = parseOptionalNonEmptyString(fName, instName, outError); st != OGMR_STATUS_OK) {
+                return st;
+            }
+            if (!instName.empty()) {
+                for (const std::string_view existing : instanceNames) {
+                    if (!existing.empty() && existing == instName) {
+                        return setJsonError(outError, OGMR_JSON_ERROR_DUPLICATE_NAME);
+                    }
+                }
+            }
+
+            // Search lexical scopes from innermost (&myScope) outward to rootScope, then external graphs.
+            IntrusivePtr<OgmrGraphImpl> childGraph;
+            ScopeFrame* foundScope = nullptr;
+            SubgraphEntry* foundEntry = nullptr;
+            for (ScopeFrame* sc = &myScope; sc != nullptr; sc = sc->parent) {
+                for (auto& e : sc->entries) {
+                    if (e.name == graphRef) {
+                        foundScope = sc;
+                        foundEntry = &e;
+                        break;
+                    }
+                }
+                if (foundEntry) break;
+            }
+
+            if (foundEntry) {
+                if (foundEntry->state == SubgraphVisitState::Visiting) {
+                    return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+                }
+                if (foundScope == &myScope) {
+                    // Own direct subgraph was already compiled at depth + 1 above.
+                    childGraph = foundEntry->compiled;
+                } else {
+                    if (foundEntry->state == SubgraphVisitState::Unvisited) {
+                        if (depth >= kMaxJsonGraphDepth) {
+                            return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+                        }
+                        foundEntry->state = SubgraphVisitState::Visiting;
+                        OgmrGraphBuilderImpl subStaging(alloc, lexiconPtr);
+                        IntrusivePtr<OgmrGraphImpl> compiledSub;
+                        uint32_t subHeight = 0u;
+                        OgmrStatus st = compileGraphObject(
+                            foundEntry->jsonVal, /*isRoot=*/false, depth + 1u, foundScope,
+                            extGraphs, lexiconPtr, UINT32_MAX, alloc,
+                            subStaging, compiledSub, subHeight, outError, outValErr);
+                        if (st != OGMR_STATUS_OK) return st;
+                        foundEntry->compiled = std::move(compiledSub);
+                        foundEntry->dagHeight = subHeight;
+                        foundEntry->state = SubgraphVisitState::Compiled;
+                    }
+                    if (foundEntry->dagHeight >= kMaxJsonGraphDepth ||
+                        depth + 1u + foundEntry->dagHeight > kMaxJsonGraphDepth) {
+                        return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+                    }
+                    if (1u + foundEntry->dagHeight > myDagHeight) {
+                        myDagHeight = 1u + foundEntry->dagHeight;
+                    }
+                    childGraph = foundEntry->compiled;
+                }
+            } else {
+                for (const auto& ext : extGraphs) {
+                    if (std::string_view{ext.name} == graphRef) {
+                        childGraph = ext.graph;
+                        break;
+                    }
+                }
+                if (!childGraph) {
+                    return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF);
+                }
+            }
+
+            OgmrInstanceId outInstId = OGMR_INSTANCE_ID_NONE;
+            const OgmrStatus addSt = outStaging.addInstance(childGraph, outInstId);
+            if (addSt != OGMR_STATUS_OK) {
+                if (outValErr && outStaging.lastError.code != OGMR_VALIDATION_ERROR_NONE) {
+                    *outValErr = outStaging.lastError;
+                }
+                if (addSt == OGMR_STATUS_NOT_FOUND) {
+                    return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF, 0u, 1u, 1u,
+                                        OGMR_STATUS_NOT_FOUND);
+                }
+                return addSt;
+            }
+            instanceNames.push_back(instName);
+        }
+    }
+
+    // 3. Reject empty 0-node graphs.
+    if (outStaging.nodes.empty()) {
+        if (outValErr) {
+            OgmrValidationError err{};
+            err.code = OGMR_VALIDATION_ERROR_EMPTY_GRAPH;
+            *outValErr = err;
+        }
+        return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+    }
+
+    // 4. Parse symmetric channels connecting any local or child-instance endpoints.
     if (vChannels) {
-        outEdges.reserve(yyjson_arr_size(vChannels));
+        const size_t chCount = yyjson_arr_size(vChannels);
+        if (chCount > outStaging.edgeLimit || outStaging.edges.size() > outStaging.edgeLimit - chCount) {
+            return OGMR_STATUS_OUT_OF_MEMORY;
+        }
         yyjson_val* cv = nullptr;
         yyjson_arr_foreach(vChannels, idx, max, cv) {
             yyjson_val *fFrom = nullptr, *fTo = nullptr, *fExit = nullptr;
@@ -608,28 +971,80 @@ OgmrStatus parsePatternObject(yyjson_val* root,
             }
             if (!fFrom || !fTo) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
 
-            uint32_t fromIdx = 0u, toIdx = 0u;
-            if (OgmrStatus st = resolveLocalRef(fFrom, outNodes.size(), nodeNames, fromIdx, outError);
+            OgmrNodeId fromNodeId = OGMR_NODE_ID_NONE;
+            OgmrNodeId toNodeId = OGMR_NODE_ID_NONE;
+            if (OgmrStatus st = resolveEndpoint(fFrom, localNodeCount, localDirectNodeNames,
+                                                outStaging, instanceNames, fromNodeId, outError);
                 st != OGMR_STATUS_OK) {
                 return st;
             }
-            if (OgmrStatus st = resolveLocalRef(fTo, outNodes.size(), nodeNames, toIdx, outError);
+            if (OgmrStatus st = resolveEndpoint(fTo, localNodeCount, localDirectNodeNames,
+                                                outStaging, instanceNames, toNodeId, outError);
                 st != OGMR_STATUS_OK) {
                 return st;
             }
 
             OgmrExitKind exitKind = OGMR_EXIT_KIND_NONE;
             double weight = 1.0, bandwidth = kInf;
-            if (OgmrStatus st = parseChannelProps(fExit, fWeight, fBandwidth, outNodes[fromIdx].conceptId,
-                                                  exitKind, weight, bandwidth, outError);
+            if (OgmrStatus st = parseChannelProps(
+                    fExit, fWeight, fBandwidth,
+                    outStaging.nodes[fromNodeId - 1u].conceptId,
+                    outStaging.nodeOrigins[fromNodeId - 1u].instanceId,
+                    fromNodeId,
+                    exitKind, weight, bandwidth, outError, outValErr);
                 st != OGMR_STATUS_OK) {
                 return st;
             }
-            outEdges.push_back(SurfaceEdge{fromIdx, toIdx, exitKind, weight, bandwidth});
+
+            const OgmrChannelDesc chDesc{fromNodeId, toNodeId, exitKind, weight, bandwidth};
+            const OgmrStatus addChSt = outStaging.addChannel(chDesc);
+            if (addChSt != OGMR_STATUS_OK) {
+                if (outValErr && outStaging.lastError.code != OGMR_VALIDATION_ERROR_NONE) {
+                    *outValErr = outStaging.lastError;
+                }
+                if (addChSt == OGMR_STATUS_OUT_OF_MEMORY) return OGMR_STATUS_OUT_OF_MEMORY;
+                return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+            }
         }
     }
 
+    // 5. Validate and compile graph (succeeds for both entryCount == 0 and entryCount >= 1).
+    const OgmrStatus vst = outStaging.build(outCompiled);
+    if (vst != OGMR_STATUS_OK) {
+        if (vst == OGMR_STATUS_OUT_OF_MEMORY) return OGMR_STATUS_OUT_OF_MEMORY;
+        if (outValErr) *outValErr = outStaging.lastError;
+        return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
+    }
+
+    outDagHeight = myDagHeight;
     return OGMR_STATUS_OK;
+}
+
+OgmrStatus compileGraphObject(yyjson_val* obj,
+                              bool isRoot,
+                              uint32_t depth,
+                              ScopeFrame* parentScope,
+                              const CoreVec<ExtGraphEntry>& extGraphs,
+                              const IntrusivePtr<OgmrLexiconImpl>& lexiconPtr,
+                              size_t rootEdgeLimit,
+                              AllocState alloc,
+                              OgmrGraphBuilderImpl& outStaging,
+                              IntrusivePtr<OgmrGraphImpl>& outCompiled,
+                              uint32_t& outDagHeight,
+                              OgmrJsonError* outError,
+                              OgmrValidationError* outValErr) {
+    const OgmrStatus st = compileGraphObjectImpl(
+        obj, isRoot, depth, parentScope, extGraphs, lexiconPtr, rootEdgeLimit,
+        alloc, outStaging, outCompiled, outDagHeight, outError, outValErr);
+    // Inline nested subgraph errors (depth > 0) must not leak subgraph-local
+    // instanceId/nodeId coordinates into root builder.lastError (which uses
+    // root-graph 1-based numbering).
+    if (st != OGMR_STATUS_OK && depth > 0u && outValErr &&
+        outValErr->code != OGMR_VALIDATION_ERROR_NONE) {
+        outValErr->instanceId = OGMR_INSTANCE_ID_NONE;
+        outValErr->nodeId = OGMR_NODE_ID_NONE;
+    }
+    return st;
 }
 
 } // namespace
@@ -644,6 +1059,7 @@ OgmrStatus lexiconBuilderLoadJson(OgmrLexiconBuilderImpl& builder,
                                   OgmrStringView json,
                                   OgmrJsonError* outError) {
     clearJsonError(outError);
+    builder.lastError = OgmrValidationError{};
     if (importCount > 0u && !imports) return OGMR_STATUS_INVALID_ARGUMENT;
     for (uint32_t i = 0u; i < importCount; ++i) {
         if (!imports[i] || imports[i]->context.get() != builder.context.get()) {
@@ -687,11 +1103,11 @@ OgmrStatus lexiconBuilderLoadJson(OgmrLexiconBuilderImpl& builder,
             return st;
         }
 
-        if (!vFormat || !vId) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
+        if (!vFormat) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
         std::string_view fmtStr, idStr;
         if (OgmrStatus st = parseNonEmptyString(vFormat, fmtStr, outError); st != OGMR_STATUS_OK) return st;
         if (fmtStr != "ogmr-lexicon/1.0.0") return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
-        if (OgmrStatus st = parseNonEmptyString(vId, idStr, outError); st != OGMR_STATUS_OK) return st;
+        if (OgmrStatus st = parseOptionalNonEmptyString(vId, idStr, outError); st != OGMR_STATUS_OK) return st;
         if (OgmrStatus st = parseOptionalString(vDoc, outError); st != OGMR_STATUS_OK) return st;
 
         size_t idx = 0u, max = 0u;
@@ -959,6 +1375,15 @@ OgmrStatus lexiconBuilderLoadJson(OgmrLexiconBuilderImpl& builder,
             const OgmrStatus vst = checkStaging.build(validated);
             if (vst != OGMR_STATUS_OK) {
                 if (vst == OGMR_STATUS_OUT_OF_MEMORY) return OGMR_STATUS_OUT_OF_MEMORY;
+                OgmrValidationError err = checkStaging.lastError;
+                auto realIdOfProvMeasure = [&](OgmrMeasureId provId) noexcept -> OgmrMeasureId {
+                    if (provId == OGMR_MEASURE_ID_NONE) return OGMR_MEASURE_ID_NONE;
+                    const size_t pi = static_cast<size_t>(provId - 1u);
+                    return (pi < importedMeasureCount) ? staging.measures[pi].id : OGMR_MEASURE_ID_NONE;
+                };
+                err.measureId = realIdOfProvMeasure(err.measureId);
+                err.toMeasureId = realIdOfProvMeasure(err.toMeasureId);
+                builder.lastError = err;
                 return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
             }
         }
@@ -1023,6 +1448,7 @@ OgmrStatus lexiconBuilderLoadJson(OgmrLexiconBuilderImpl& builder,
         for (auto& cd : newConcepts) staging.concepts.push_back(std::move(cd));
 
         builder.swapStaging(staging.measures, staging.concepts, staging.conversions);
+        builder.lastError = OgmrValidationError{};
         return OGMR_STATUS_OK;
     } catch (const std::bad_alloc&) {
         return OGMR_STATUS_OUT_OF_MEMORY;
@@ -1045,8 +1471,7 @@ OgmrStatus lexiconDumpJson(const OgmrLexiconImpl& lexicon,
         if (!root) return OGMR_STATUS_OUT_OF_MEMORY;
         yyjson_mut_doc_set_root(doc, root);
 
-        if (!yyjson_mut_obj_add_str(doc, root, "format", "ogmr-lexicon/1.0.0") ||
-            !yyjson_mut_obj_add_str(doc, root, "id", "ogmr.lexicon")) {
+        if (!yyjson_mut_obj_add_str(doc, root, "format", "ogmr-lexicon/1.0.0")) {
             return OGMR_STATUS_OUT_OF_MEMORY;
         }
 
@@ -1132,20 +1557,52 @@ OgmrStatus lexiconDumpJson(const OgmrLexiconImpl& lexicon,
 }
 
 /* ========================================================================= */
-/* 2. Pattern LoadJson & DumpJson                                            */
+/* 2. Unified Graph LoadJson & DumpJson                                      */
 /* ========================================================================= */
 
-OgmrStatus patternBuilderLoadJson(OgmrPatternBuilderImpl& builder,
-                                  OgmrStringView json,
-                                  OgmrJsonError* outError) {
+OgmrStatus graphBuilderLoadJson(OgmrGraphBuilderImpl& builder,
+                                uint32_t graphCount,
+                                const OgmrNamedGraph* graphs,
+                                OgmrStringView json,
+                                OgmrJsonError* outError) {
     clearJsonError(outError);
+    builder.lastError = OgmrValidationError{};
+    if (graphCount > 0u && !graphs) return OGMR_STATUS_INVALID_ARGUMENT;
     const char* jsonData = nullptr;
     size_t jsonLen = 0u;
     if (!resolveJsonView(json, jsonData, jsonLen)) return OGMR_STATUS_INVALID_ARGUMENT;
 
+    auto viewOfValidated = [](OgmrStringView v) noexcept -> std::string_view {
+        return (v.length == OGMR_STRLEN) ? std::string_view{v.data, std::strlen(v.data)}
+                                         : std::string_view{v.data, v.length};
+    };
+
+    for (uint32_t i = 0u; i < graphCount; ++i) {
+        std::string_view gName;
+        if (!resolveNonEmptyStringView(graphs[i].name, gName)) return OGMR_STATUS_INVALID_ARGUMENT;
+        if (!graphs[i].graph ||
+            graphs[i].graph->lexicon->context.get() != builder.lexicon->context.get()) {
+            return OGMR_STATUS_INVALID_ARGUMENT;
+        }
+        for (uint32_t j = 0u; j < i; ++j) {
+            if (viewOfValidated(graphs[j].name) == gName) return OGMR_STATUS_INVALID_ARGUMENT;
+        }
+    }
+
+    NamedGraphSpanRefGuard graphGuard(graphs, graphCount);
+
     try {
         const AllocState alloc = builder.alloc;
         const yyjson_alc alc = makeYyjsonAlc(alloc);
+
+        CoreVec<ExtGraphEntry> extGraphs(alloc);
+        extGraphs.reserve(graphCount);
+        for (uint32_t i = 0u; i < graphCount; ++i) {
+            ExtGraphEntry entry(alloc);
+            entry.name.assign(viewOfValidated(graphs[i].name));
+            entry.graph = IntrusivePtr<OgmrGraphImpl>(graphs[i].graph, /*addRef=*/true);
+            extGraphs.push_back(std::move(entry));
+        }
 
         YyjsonDocGuard docGuard;
         if (OgmrStatus st = parseJsonDocument(jsonData, jsonLen, alc, docGuard, outError);
@@ -1153,43 +1610,38 @@ OgmrStatus patternBuilderLoadJson(OgmrPatternBuilderImpl& builder,
             return st;
         }
 
-        CoreVec<SurfaceNode> stagedNodes(alloc);
-        CoreVec<SurfaceEdge> stagedEdges(alloc);
-        CoreVec<CoreString> stagedLocalNames(alloc);
-        if (OgmrStatus st = parsePatternObject(yyjson_doc_get_root(docGuard.doc), *builder.lexicon,
-                                               alloc, builder.edgeLimit,
-                                               stagedNodes, stagedEdges, &stagedLocalNames, outError);
-            st != OGMR_STATUS_OK) {
+        OgmrGraphBuilderImpl rootStaging(alloc, builder.lexicon);
+        IntrusivePtr<OgmrGraphImpl> validated;
+        uint32_t rootDagHeight = 0u;
+        OgmrValidationError valErr{};
+        const OgmrStatus st = compileGraphObject(
+            yyjson_doc_get_root(docGuard.doc), /*isRoot=*/true, /*depth=*/0u, /*parentScope=*/nullptr,
+            extGraphs, builder.lexicon, builder.edgeLimit, alloc,
+            rootStaging, validated, rootDagHeight, outError, &valErr);
+        if (st != OGMR_STATUS_OK) {
+            if (valErr.code != OGMR_VALIDATION_ERROR_NONE) {
+                builder.lastError = valErr;
+            }
             return st;
         }
 
-        OgmrPatternBuilderImpl staging(alloc, builder.lexicon);
-        staging.edgeLimit = builder.edgeLimit;
-        staging.swapStaging(stagedNodes, stagedEdges, stagedLocalNames);
-
-        IntrusivePtr<OgmrPatternImpl> validated;
-        const OgmrStatus vst = staging.buildPattern(validated);
-        if (vst != OGMR_STATUS_OK) {
-            if (vst == OGMR_STATUS_OUT_OF_MEMORY) return OGMR_STATUS_OUT_OF_MEMORY;
-            return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
-        }
-
-        builder.swapStaging(staging.nodes, staging.edges, staging.localNodeNames);
+        builder.swapStaging(rootStaging);
+        builder.lastError = OgmrValidationError{};
         return OGMR_STATUS_OK;
     } catch (const std::bad_alloc&) {
         return OGMR_STATUS_OUT_OF_MEMORY;
     }
 }
 
-OgmrStatus patternDumpJson(const OgmrPatternImpl& pattern,
-                           OgmrStringSinkFn sink,
-                           void* userdata) {
+OgmrStatus graphDumpJson(const OgmrGraphImpl& graph,
+                         OgmrStringSinkFn sink,
+                         void* userdata) {
     if (!sink) return OGMR_STATUS_INVALID_ARGUMENT;
 
     try {
-        const AllocState alloc = pattern.alloc;
+        const AllocState alloc = graph.alloc;
         const yyjson_alc alc = makeYyjsonAlc(alloc);
-        const auto& lex = *pattern.lexicon;
+        const auto& lex = *graph.lexicon;
 
         YyjsonMutDocGuard docGuard(yyjson_mut_doc_new(&alc));
         if (!docGuard.doc) return OGMR_STATUS_OUT_OF_MEMORY;
@@ -1199,23 +1651,22 @@ OgmrStatus patternDumpJson(const OgmrPatternImpl& pattern,
         if (!root) return OGMR_STATUS_OUT_OF_MEMORY;
         yyjson_mut_doc_set_root(doc, root);
 
-        if (!yyjson_mut_obj_add_str(doc, root, "format", "ogmr-pattern/1.0.0") ||
-            !yyjson_mut_obj_add_str(doc, root, "lexicon", "ogmr.lexicon")) {
+        if (!yyjson_mut_obj_add_str(doc, root, "format", "ogmr-graph/1.0.0")) {
             return OGMR_STATUS_OUT_OF_MEMORY;
         }
 
         yyjson_mut_val* nodesArr = yyjson_mut_obj_add_arr(doc, root, "nodes");
         if (!nodesArr) return OGMR_STATUS_OUT_OF_MEMORY;
-        for (size_t i = 0u; i < pattern.nodes.size(); ++i) {
-            const auto& nd = pattern.nodes[i];
+        for (size_t i = 0u; i < graph.authoredNodes.size(); ++i) {
+            const auto& nd = graph.authoredNodes[i];
             const auto mIdx = lex.findMeasureIdx(nd.measureId);
             if (!mIdx) return OGMR_STATUS_OUT_OF_MEMORY;
             const std::string_view mName = lex.measures[*mIdx].name;
 
             yyjson_mut_val* nObj = yyjson_mut_arr_add_obj(doc, nodesArr);
             if (!nObj) return OGMR_STATUS_OUT_OF_MEMORY;
-            if (i < pattern.localNodeNames.size() && !pattern.localNodeNames[i].empty()) {
-                const std::string_view nName = pattern.localNodeNames[i];
+            if (i < graph.localNodeNames.size() && !graph.localNodeNames[i].empty()) {
+                const std::string_view nName = graph.localNodeNames[i];
                 if (!yyjson_mut_obj_add_strn(doc, nObj, "name", safeData(nName), nName.size())) {
                     return OGMR_STATUS_OUT_OF_MEMORY;
                 }
@@ -1246,7 +1697,7 @@ OgmrStatus patternDumpJson(const OgmrPatternImpl& pattern,
 
         yyjson_mut_val* chsArr = yyjson_mut_obj_add_arr(doc, root, "channels");
         if (!chsArr) return OGMR_STATUS_OUT_OF_MEMORY;
-        for (const auto& e : pattern.edges) {
+        for (const auto& e : graph.authoredEdges) {
             yyjson_mut_val* cObj = yyjson_mut_arr_add_obj(doc, chsArr);
             if (!cObj ||
                 !yyjson_mut_obj_add_uint(doc, cObj, "from", static_cast<uint64_t>(e.fromNode) + 1u) ||
@@ -1267,271 +1718,8 @@ OgmrStatus patternDumpJson(const OgmrPatternImpl& pattern,
         if (!bufGuard.ptr) return OGMR_STATUS_OUT_OF_MEMORY;
         docGuard.reset();
 
-        ActiveCallbackContextGuard ctxGuard(pattern.lexicon->context.get());
+        ActiveCallbackContextGuard ctxGuard(graph.lexicon->context.get());
         sink(userdata, OgmrStringView{bufGuard.ptr, outLen});
-        return OGMR_STATUS_OK;
-    } catch (const std::bad_alloc&) {
-        return OGMR_STATUS_OUT_OF_MEMORY;
-    }
-}
-
-/* ========================================================================= */
-/* 3. Graph LoadJson                                                         */
-/* ========================================================================= */
-
-OgmrStatus graphBuilderLoadJson(OgmrGraphBuilderImpl& builder,
-                                uint32_t patternCount,
-                                const OgmrNamedPattern* patterns,
-                                OgmrStringView json,
-                                OgmrJsonError* outError) {
-    clearJsonError(outError);
-    if (patternCount > 0u && !patterns) return OGMR_STATUS_INVALID_ARGUMENT;
-    const char* jsonData = nullptr;
-    size_t jsonLen = 0u;
-    if (!resolveJsonView(json, jsonData, jsonLen)) return OGMR_STATUS_INVALID_ARGUMENT;
-
-    auto viewOfValidated = [](OgmrStringView v) noexcept -> std::string_view {
-        return (v.length == OGMR_STRLEN) ? std::string_view{v.data, std::strlen(v.data)}
-                                         : std::string_view{v.data, v.length};
-    };
-
-    for (uint32_t i = 0u; i < patternCount; ++i) {
-        std::string_view pName;
-        if (!resolveNonEmptyStringView(patterns[i].name, pName)) return OGMR_STATUS_INVALID_ARGUMENT;
-        if (!patterns[i].pattern ||
-            patterns[i].pattern->lexicon->context.get() != builder.lexicon->context.get()) {
-            return OGMR_STATUS_INVALID_ARGUMENT;
-        }
-        for (uint32_t j = 0u; j < i; ++j) {
-            if (viewOfValidated(patterns[j].name) == pName) return OGMR_STATUS_INVALID_ARGUMENT;
-        }
-    }
-
-    NamedPatternSpanRefGuard patternGuard(patterns, patternCount);
-
-    try {
-        const AllocState alloc = builder.alloc;
-        const yyjson_alc alc = makeYyjsonAlc(alloc);
-
-        struct PatternEntry {
-            CoreString name;
-            IntrusivePtr<OgmrPatternImpl> pattern;
-            CoreVec<CoreString> localNodeNames;
-            explicit PatternEntry(AllocState a) : name(a), localNodeNames(a) {}
-        };
-
-        CoreVec<PatternEntry> registry(alloc);
-        registry.reserve(patternCount);
-        for (uint32_t i = 0u; i < patternCount; ++i) {
-            PatternEntry entry(alloc);
-            entry.name.assign(viewOfValidated(patterns[i].name));
-            entry.pattern = IntrusivePtr<OgmrPatternImpl>(patterns[i].pattern, /*addRef=*/true);
-            const auto& srcNames = patterns[i].pattern->localNodeNames;
-            entry.localNodeNames.reserve(srcNames.size());
-            for (const auto& nm : srcNames) {
-                CoreString copy(alloc);
-                if (!nm.empty()) copy.assign(nm);
-                entry.localNodeNames.push_back(std::move(copy));
-            }
-            registry.push_back(std::move(entry));
-        }
-
-        YyjsonDocGuard docGuard;
-        if (OgmrStatus st = parseJsonDocument(jsonData, jsonLen, alc, docGuard, outError);
-            st != OGMR_STATUS_OK) {
-            return st;
-        }
-
-        yyjson_val *vFormat = nullptr, *vId = nullptr, *vDoc = nullptr, *vLexicon = nullptr;
-        yyjson_val *vPatterns = nullptr, *vInstances = nullptr, *vChannels = nullptr;
-        if (OgmrStatus st = extractObjectFields(yyjson_doc_get_root(docGuard.doc), {
-                {"format", &vFormat}, {"id", &vId}, {"doc", &vDoc}, {"lexicon", &vLexicon},
-                {"patterns", &vPatterns}, {"instances", &vInstances}, {"channels", &vChannels}
-            }, outError); st != OGMR_STATUS_OK) {
-            return st;
-        }
-
-        if (!vFormat || !vLexicon || !vInstances) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
-        std::string_view fmtStr, idStr, lexStr;
-        if (OgmrStatus st = parseNonEmptyString(vFormat, fmtStr, outError); st != OGMR_STATUS_OK) return st;
-        if (fmtStr != "ogmr-graph/1.0.0") return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
-        if (OgmrStatus st = parseOptionalNonEmptyString(vId, idStr, outError); st != OGMR_STATUS_OK) return st;
-        if (OgmrStatus st = parseOptionalString(vDoc, outError); st != OGMR_STATUS_OK) return st;
-        if (OgmrStatus st = parseNonEmptyString(vLexicon, lexStr, outError); st != OGMR_STATUS_OK) return st;
-
-        size_t idx = 0u, max = 0u;
-        if (vPatterns) {
-            if (!yyjson_is_obj(vPatterns)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
-            registry.reserve(checkedAddSize(registry.size(), yyjson_obj_size(vPatterns)));
-            yyjson_val* key = nullptr;
-            yyjson_val* val = nullptr;
-            yyjson_obj_foreach(vPatterns, idx, max, key, val) {
-                const std::string_view pName = getStrView(key);
-                if (pName.empty()) return setJsonError(outError, OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE);
-                for (const auto& existing : registry) {
-                    if (std::string_view{existing.name} == pName) {
-                        return setJsonError(outError, OGMR_JSON_ERROR_DUPLICATE_NAME);
-                    }
-                }
-
-                CoreVec<SurfaceNode> patNodes(alloc);
-                CoreVec<SurfaceEdge> patEdges(alloc);
-                CoreVec<CoreString> localNames(alloc);
-                if (OgmrStatus st = parsePatternObject(val, *builder.lexicon, alloc, UINT32_MAX,
-                                                       patNodes, patEdges, &localNames, outError);
-                    st != OGMR_STATUS_OK) {
-                    return st;
-                }
-
-                OgmrPatternBuilderImpl tmpPb(alloc, builder.lexicon);
-                tmpPb.swapStaging(patNodes, patEdges, localNames);
-                IntrusivePtr<OgmrPatternImpl> compiledPat;
-                const OgmrStatus bst = tmpPb.buildPattern(compiledPat);
-                if (bst != OGMR_STATUS_OK) {
-                    if (bst == OGMR_STATUS_OUT_OF_MEMORY) return OGMR_STATUS_OUT_OF_MEMORY;
-                    return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
-                }
-
-                PatternEntry entry(alloc);
-                entry.name.assign(pName);
-                entry.pattern = std::move(compiledPat);
-                entry.localNodeNames = std::move(tmpPb.localNodeNames);
-                registry.push_back(std::move(entry));
-            }
-        }
-
-        if (!yyjson_is_arr(vInstances)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
-        const size_t instCount = yyjson_arr_size(vInstances);
-        if (instCount == 0u) return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
-        if (instCount > UINT32_MAX) return OGMR_STATUS_OUT_OF_MEMORY;
-
-        OgmrGraphBuilderImpl staging(alloc, builder.lexicon);
-        staging.edgeLimit = builder.edgeLimit;
-        staging.instances.reserve(instCount);
-
-        CoreVec<std::string_view> instanceNames(alloc);
-        instanceNames.reserve(instCount);
-        CoreVec<size_t> instanceRegIdx(alloc);
-        instanceRegIdx.reserve(instCount);
-
-        yyjson_val* iv = nullptr;
-        yyjson_arr_foreach(vInstances, idx, max, iv) {
-            yyjson_val *fPattern = nullptr, *fName = nullptr;
-            if (OgmrStatus st = extractObjectFields(iv, {{"pattern", &fPattern}, {"name", &fName}}, outError);
-                st != OGMR_STATUS_OK) {
-                return st;
-            }
-            if (!fPattern) return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
-            std::string_view patRef, instName;
-            if (OgmrStatus st = parseNonEmptyString(fPattern, patRef, outError); st != OGMR_STATUS_OK) return st;
-            if (OgmrStatus st = parseOptionalNonEmptyString(fName, instName, outError); st != OGMR_STATUS_OK) {
-                return st;
-            }
-            if (!instName.empty()) {
-                for (const std::string_view existing : instanceNames) {
-                    if (!existing.empty() && existing == instName) {
-                        return setJsonError(outError, OGMR_JSON_ERROR_DUPLICATE_NAME);
-                    }
-                }
-            }
-
-            std::optional<size_t> foundReg;
-            for (size_t ri = 0u; ri < registry.size(); ++ri) {
-                if (std::string_view{registry[ri].name} == patRef) {
-                    foundReg = ri;
-                    break;
-                }
-            }
-            if (!foundReg) return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF);
-
-            OgmrInstanceId outInstId = OGMR_INSTANCE_ID_NONE;
-            const OgmrStatus addSt = staging.addInstance(registry[*foundReg].pattern, outInstId);
-            if (addSt != OGMR_STATUS_OK) {
-                if (addSt == OGMR_STATUS_NOT_FOUND) {
-                    return setJsonError(outError, OGMR_JSON_ERROR_UNRESOLVED_REF, 0u, 1u, 1u,
-                                        OGMR_STATUS_NOT_FOUND);
-                }
-                return addSt;
-            }
-            instanceNames.push_back(instName);
-            instanceRegIdx.push_back(*foundReg);
-        }
-
-        if (vChannels) {
-            if (!yyjson_is_arr(vChannels)) return setJsonError(outError, OGMR_JSON_ERROR_SCHEMA_TYPE);
-            const size_t chCount = yyjson_arr_size(vChannels);
-            if (chCount > builder.edgeLimit) return OGMR_STATUS_OUT_OF_MEMORY;
-            staging.channels.reserve(chCount);
-
-            yyjson_val* cv = nullptr;
-            yyjson_arr_foreach(vChannels, idx, max, cv) {
-                yyjson_val *fFromInst = nullptr, *fFromNode = nullptr, *fExit = nullptr;
-                yyjson_val *fToInst = nullptr, *fToNode = nullptr;
-                yyjson_val *fWeight = nullptr, *fBandwidth = nullptr;
-                if (OgmrStatus st = extractObjectFields(cv, {
-                        {"fromInstance", &fFromInst}, {"fromNode", &fFromNode}, {"exit", &fExit},
-                        {"toInstance", &fToInst}, {"toNode", &fToNode},
-                        {"weight", &fWeight}, {"bandwidth", &fBandwidth}
-                    }, outError); st != OGMR_STATUS_OK) {
-                    return st;
-                }
-                if (!fFromInst || !fFromNode || !fToInst || !fToNode) {
-                    return setJsonError(outError, OGMR_JSON_ERROR_MISSING_FIELD);
-                }
-
-                uint32_t fromInstIdx = 0u, toInstIdx = 0u;
-                if (OgmrStatus st = resolveLocalRef(fFromInst, staging.instances.size(),
-                                                    instanceNames, fromInstIdx, outError);
-                    st != OGMR_STATUS_OK) {
-                    return st;
-                }
-                if (OgmrStatus st = resolveLocalRef(fToInst, staging.instances.size(),
-                                                    instanceNames, toInstIdx, outError);
-                    st != OGMR_STATUS_OK) {
-                    return st;
-                }
-
-                const auto& fromReg = registry[instanceRegIdx[fromInstIdx]];
-                const auto& toReg = registry[instanceRegIdx[toInstIdx]];
-
-                uint32_t fromNodeIdx = 0u, toNodeIdx = 0u;
-                if (OgmrStatus st = resolveLocalRef(fFromNode, fromReg.pattern->nodes.size(),
-                                                    fromReg.localNodeNames, fromNodeIdx, outError);
-                    st != OGMR_STATUS_OK) {
-                    return st;
-                }
-                if (OgmrStatus st = resolveLocalRef(fToNode, toReg.pattern->nodes.size(),
-                                                    toReg.localNodeNames, toNodeIdx, outError);
-                    st != OGMR_STATUS_OK) {
-                    return st;
-                }
-
-                OgmrExitKind exitKind = OGMR_EXIT_KIND_NONE;
-                double weight = 1.0, bandwidth = kInf;
-                if (OgmrStatus st = parseChannelProps(
-                        fExit, fWeight, fBandwidth, fromReg.pattern->nodes[fromNodeIdx].conceptId,
-                        exitKind, weight, bandwidth, outError);
-                    st != OGMR_STATUS_OK) {
-                    return st;
-                }
-
-                const OgmrGraphChannelDesc chDesc{
-                    fromInstIdx + 1u, fromNodeIdx + 1u, exitKind,
-                    toInstIdx + 1u, toNodeIdx + 1u, weight, bandwidth
-                };
-                const OgmrStatus addChSt = staging.addChannel(chDesc);
-                if (addChSt != OGMR_STATUS_OK) return addChSt;
-            }
-        }
-
-        IntrusivePtr<OgmrGraphImpl> validated;
-        const OgmrStatus vst = staging.buildGraph(validated);
-        if (vst != OGMR_STATUS_OK) {
-            if (vst == OGMR_STATUS_OUT_OF_MEMORY) return OGMR_STATUS_OUT_OF_MEMORY;
-            return setJsonError(outError, OGMR_JSON_ERROR_VALIDATION_FAILED);
-        }
-
-        builder.swapStaging(staging.instances, staging.channels);
         return OGMR_STATUS_OK;
     } catch (const std::bad_alloc&) {
         return OGMR_STATUS_OUT_OF_MEMORY;

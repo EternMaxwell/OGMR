@@ -252,6 +252,7 @@ inductive ZhRegistryKind where
   | handleCategoryZh
   | handleDocZh
   | valueIdDocZh
+  | callbackDocZh
   | abiHeaderConventionZh
   | generalContractZh
   | allocatorContractZh
@@ -272,7 +273,7 @@ def ZhRegistryKind.all : List ZhRegistryKind :=
   , .interfaceProfileZh, .abstractObjectZh, .abstractStatusZh
   , .abstractScopedZh, .abstractFirewallZh, .bindingProjectionRuleZh
   , .worldPatternCardZh
-  , .handleCategoryZh, .handleDocZh, .valueIdDocZh
+  , .handleCategoryZh, .handleDocZh, .valueIdDocZh, .callbackDocZh
   , .abiHeaderConventionZh, .generalContractZh, .allocatorContractZh
   , .scopedMatrixRowZh, .firewallRowZh
   , .enumDocZh, .enumItemDocZh, .structDocZh, .fieldDocZh, .funcSpecZh
@@ -297,6 +298,7 @@ def ZhRegistryKind.parse? : String → Option ZhRegistryKind
   | "handleCategoryZh"        => some .handleCategoryZh
   | "handleDocZh"             => some .handleDocZh
   | "valueIdDocZh"            => some .valueIdDocZh
+  | "callbackDocZh"           => some .callbackDocZh
   | "abiHeaderConventionZh"   => some .abiHeaderConventionZh
   | "generalContractZh"       => some .generalContractZh
   | "allocatorContractZh"     => some .allocatorContractZh

@@ -155,7 +155,7 @@ struct FuzzCase {
     bool hasPositiveLeak = false;
 };
 
-enum class TraceKind { OI, SI, CI, OO, SP, SS, CO, D };
+enum class TraceKind { OI, SI, CI, OO, SP, SS, CO, D, CR };
 
 const char* traceKindStr(TraceKind k) noexcept {
     switch (k) {
@@ -167,6 +167,7 @@ const char* traceKindStr(TraceKind k) noexcept {
         case TraceKind::SS: return "SS";
         case TraceKind::CO: return "CO";
         case TraceKind::D:  return "D";
+        case TraceKind::CR: return "CR";
     }
     return "?";
 }
@@ -193,7 +194,7 @@ struct EvalResult {
     bool sawNearThresholdUlp = false, sawPadeThreshold = false;
     std::vector<TraceEv> events;
     std::vector<uint64_t> actionEvBounds;
-    struct MRow { double inflow = 0, convIn = 0, convOut = 0, absorbed = 0, unhandled = 0, held = 0; };
+    struct MRow { double inflow = 0, convIn = 0, convOut = 0, absorbed = 0, unhandled = 0, held = 0, cancelled = 0; };
     std::vector<MRow> measures;
     std::vector<TestExactDyadic> exactSupplied, exactConsumed, exactTerminal;
 };
@@ -399,6 +400,10 @@ bool tryParseTraceEvents(const std::string& trStr, std::vector<TraceEv>& out) {
                 !tryParseI32Strict(p[3], ev.c) || ev.c < 0 ||
                 !tryParseU32Strict(p[4], ev.code) || ev.code > 2u ||
                 !tryParseU32Strict(p[5], ev.inLoc) || !tryParseU32Strict(p[6], ev.outLoc)) return false;
+        } else if (p[0] == "CR") {
+            ev.kind = TraceKind::CR;
+            if (p.size() != 3u || !tryParseU32Strict(p[1], ev.m) ||
+                !tryParseExactRatToDouble(p[2], ev.val, false) || !std::isfinite(ev.val) || !(ev.val > 0.0)) return false;
         } else {
             return false;
         }
@@ -459,6 +464,7 @@ std::string formatTrace(const std::vector<TraceEv>& evs) {
             case TraceKind::SP: os << e.ord << ':' << e.dir << ':' << e.m << ':' << e.c << ':' << e.val << ':' << e.inLoc << ':' << e.outLoc; break;
             case TraceKind::SS: os << e.ord << ':' << e.dir << ':' << e.m << ':' << e.c << ':' << e.dt << ':' << e.val << ':' << e.inLoc << ':' << e.outLoc; break;
             case TraceKind::CO: os << e.ord << ':' << e.m << ':' << e.c << ':' << e.code << ':' << e.inLoc << ':' << e.outLoc; break;
+            case TraceKind::CR: os << e.m << ':' << e.val; break;
         }
     }
     return os.str();
@@ -472,6 +478,7 @@ void expectMeasureRowNear(const EvalResult::MRow& nm, const EvalResult::MRow& lm
     EXPECT_NEAR(nm.absorbed,  lm.absorbed,  tol) << tag;
     EXPECT_NEAR(nm.unhandled, lm.unhandled, tol) << tag;
     EXPECT_NEAR(nm.held,      lm.held,      tol) << tag;
+    EXPECT_NEAR(nm.cancelled, lm.cancelled, tol) << tag;
 }
 
 void expectTracesNear(const EvalResult& N, const EvalResult& L, double relTol, const std::string& label) {
@@ -489,7 +496,8 @@ void expectTracesNear(const EvalResult& N, const EvalResult& L, double relTol, c
         EXPECT_EQ(ne.inLoc,    le.inLoc)    << label << " ev#" << i;
         EXPECT_EQ(ne.outLoc,   le.outLoc)   << label << " ev#" << i;
         if (ne.kind == TraceKind::OI || ne.kind == TraceKind::OO ||
-            ne.kind == TraceKind::SI || ne.kind == TraceKind::SP || ne.kind == TraceKind::SS) {
+            ne.kind == TraceKind::SI || ne.kind == TraceKind::SP || ne.kind == TraceKind::SS ||
+            ne.kind == TraceKind::CR) {
             if (std::isinf(le.val) || std::isinf(ne.val)) {
                 EXPECT_EQ(std::isinf(ne.val), std::isinf(le.val)) << label << " ev#" << i;
             } else {
@@ -506,7 +514,7 @@ std::vector<TraceEv> normalizeEventOrdinals(std::vector<TraceEv> evs) {
     std::unordered_map<uint32_t, uint32_t> remap;
     uint32_t nextOrd = 0u;
     for (auto& e : evs) {
-        if (e.kind == TraceKind::D) continue;
+        if (e.kind == TraceKind::D || e.kind == TraceKind::CR) continue;
         auto it = remap.find(e.ord);
         if (it == remap.end()) {
             const uint32_t mapped = nextOrd++;
@@ -698,9 +706,9 @@ bool tryParseLeanResults(const std::string& out, std::unordered_map<std::string,
                     const auto col = tok.find(':');
                     const auto cols = (col == std::string::npos) ? std::vector<std::string>{} : splitStr(tok.substr(col + 1u), ',');
                     EvalResult::MRow row{};
-                    double* flds[6] = {&row.inflow, &row.convIn, &row.convOut, &row.absorbed, &row.unhandled, &row.held};
-                    bool rowOk = (col != std::string::npos && tok.substr(0, col) == ("m" + std::to_string(er.measures.size())) && cols.size() == 6u);
-                    for (int j = 0; rowOk && j < 6; ++j) {
+                    double* flds[7] = {&row.inflow, &row.convIn, &row.convOut, &row.absorbed, &row.unhandled, &row.held, &row.cancelled};
+                    bool rowOk = (col != std::string::npos && tok.substr(0, col) == ("m" + std::to_string(er.measures.size())) && cols.size() == 7u);
+                    for (int j = 0; rowOk && j < 7; ++j) {
                         rowOk = tryParseExactRatToDouble(cols[static_cast<size_t>(j)], *flds[j], false) && *flds[j] >= 0.0;
                     }
                     if (!rowOk) { errOut = "Bad measure row: " + tok; return false; }
@@ -719,6 +727,7 @@ bool tryParseLeanResults(const std::string& out, std::unordered_map<std::string,
                     case TraceKind::CI:
                     case TraceKind::CO: ++cntC; break;
                     case TraceKind::D:  ++cntD; break;
+                    case TraceKind::CR: break;
                 }
             }
             if (cntO != er.opens || cntS != er.steps || cntC != er.closes || cntD != er.diags) {
@@ -1081,6 +1090,7 @@ bool isEnvFlagOne(const char* name) {
 
 bool requireOracleOrSkip(std::string& outPath) {
 #ifndef OGMR_VERIFY_EXE_PATH
+    (void)outPath;
     if (isEnvFlagOne("OGMR_REQUIRE_ORACLE")) ADD_FAILURE() << "OGMR_REQUIRE_ORACLE=1 but OGMR_VERIFY_EXE_PATH is undefined";
     return false;
 #else
@@ -1128,8 +1138,8 @@ EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
         er.kind = "ERR_LEX"; ogmrLexiconBuilderRelease(lb); ogmrContextRelease(ctx); return er;
     }
 
-    OgmrPatternBuilder pb = nullptr;
-    EXPECT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+    OgmrGraphBuilder gb = nullptr;
+    EXPECT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
     std::vector<OgmrNodeId> nIds(fc.nodes.size());
     bool graphErr = false;
     for (size_t i = 0; i < fc.nodes.size(); ++i) {
@@ -1145,18 +1155,20 @@ EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
             static_cast<uint32_t>(params.size()),
             params.empty() ? nullptr : params.data()
         };
-        if (ogmrPatternBuilderAddNode(pb, &ndesc, &nIds[i]) != OGMR_STATUS_OK) graphErr = true;
+        if (ogmrGraphBuilderAddNode(gb, &ndesc, &nIds[i]) != OGMR_STATUS_OK) graphErr = true;
     }
     for (const auto& e : fc.edges) {
         const OgmrExitKind ex = (e.exitKind == 0) ? OGMR_EXIT_KIND_FLOW : (e.exitKind == 1) ? OGMR_EXIT_KIND_MATCH
                               : (e.exitKind == 2) ? OGMR_EXIT_KIND_REST : OGMR_EXIT_KIND_NONE;
         OgmrChannelDesc cdesc{nIds[e.u], nIds[e.v], ex, e.weight.toDouble(), e.bw.toDouble()};
-        if (ogmrPatternBuilderAddChannel(pb, &cdesc) != OGMR_STATUS_OK) graphErr = true;
+        if (ogmrGraphBuilderAddChannel(gb, &cdesc) != OGMR_STATUS_OK) graphErr = true;
     }
     OgmrGraph graph = nullptr;
-    if (graphErr || ogmrPatternBuilderBuildGraph(pb, &graph) != OGMR_STATUS_OK) {
+    if (graphErr || ogmrGraphBuilderBuild(gb, &graph) != OGMR_STATUS_OK ||
+        ogmrGraphGetEntryCount(graph) == 0u) {
         er.kind = "ERR_GRAPH";
-        ogmrPatternBuilderRelease(pb); ogmrLexiconRelease(lex); ogmrLexiconBuilderRelease(lb); ogmrContextRelease(ctx);
+        ogmrGraphRelease(graph);
+        ogmrGraphBuilderRelease(gb); ogmrLexiconRelease(lex); ogmrLexiconBuilderRelease(lb); ogmrContextRelease(ctx);
         return er;
     }
 
@@ -1419,6 +1431,16 @@ EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
         w.er->events.push_back(TraceEv{TraceKind::D, 0u, 0, 0, 0u, -1, code, 0.0, 0.0, 0u, 0u, {}});
         if (code >= 1u && code <= 5u) ++w.er->d[code - 1u];
     };
+    cbs.cancelResidual = [](void* ud, const OgmrCancelResidualInfo* info) {
+        auto& w = *static_cast<NativeWorld*>(ud);
+        w.commitPending();
+        const uint32_t mIdx = w.mIdxOf(info->measureId);
+        EXPECT_GT(info->amount, 0.0);
+        if (info->locus.size > 0u) {
+            EXPECT_EQ(reinterpret_cast<uintptr_t>(info->locus.data) % 16u, 0u);
+        }
+        w.er->events.push_back(TraceEv{TraceKind::CR, 0u, 0, 0, mIdx, -1, 0u, 0.0, info->amount, 0u, 0u, {}});
+    };
     ScopedAdapter adp(makeAdapter(ctx, cbs));
 
     const uint32_t initLoc = 0u;
@@ -1434,6 +1456,10 @@ EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
             EXPECT_TRUE(exec->isLedgerBalanced(1e-9)) << "case=" << fc.id;
         } else if (act.kind == FuzzAction::Kind::Cancel && ogmrExecutionGetState(exec) == OGMR_EXECUTION_STATE_ACTIVE) {
             EXPECT_EQ(ogmrExecutionCancel(exec, &world), OGMR_STATUS_OK);
+            EXPECT_TRUE(exec->isLedgerBalanced(1e-9)) << "case=" << fc.id;
+            for (uint32_t m = 0; m < fc.nM; ++m) {
+                EXPECT_DOUBLE_EQ(exec->physicalHeld(m), 0.0) << "case=" << fc.id << " m=" << m;
+            }
         }
         er.actionEvBounds.push_back(static_cast<uint64_t>(er.events.size()));
     }
@@ -1448,9 +1474,10 @@ EvalResult runNativeCase(const FuzzCase& fc, AuditAllocator& mem) {
     for (uint32_t m = 0; m < fc.nM; ++m) {
         const auto& L = exec->ledger[m];
         er.measures[m] = {L.inflow.toDoubleNearest(), L.convIn.toDoubleNearest(), L.convOut.toDoubleNearest(),
-                          L.absorbed.toDoubleNearest(), L.unhandled.toDoubleNearest(), exec->physicalHeld(m)};
+                          L.absorbed.toDoubleNearest(), L.unhandled.toDoubleNearest(),
+                          exec->physicalHeld(m), L.cancelled.toDoubleNearest()};
     }
-    ogmrExecutionRelease(exec); ogmrGraphRelease(graph); ogmrPatternBuilderRelease(pb);
+    ogmrExecutionRelease(exec); ogmrGraphRelease(graph); ogmrGraphBuilderRelease(gb);
     ogmrLexiconRelease(lex); ogmrLexiconBuilderRelease(lb); ogmrContextRelease(ctx);
     return er;
 }
@@ -1725,7 +1752,9 @@ TEST(DifferentialOracle, LeanVsNativeRandomized300) {
                 const auto &lm = L.measures[m], &nm = N.measures[m];
                 const double tol = 1e-6 * std::max(1.0, std::max(lm.inflow + lm.convIn, nm.inflow + nm.convIn));
                 EXPECT_NEAR(nm.inflow, lm.inflow, tol) << fc.id;
-                EXPECT_NEAR(nm.inflow + nm.convIn, nm.absorbed + nm.unhandled + nm.held + nm.convOut, tol) << fc.id;
+                EXPECT_NEAR(nm.inflow + nm.convIn, nm.absorbed + nm.unhandled + nm.held + nm.cancelled + nm.convOut, tol) << fc.id;
+                if (N.status == 2u) EXPECT_DOUBLE_EQ(nm.held, 0.0) << fc.id;
+                if (L.status == 2u) EXPECT_DOUBLE_EQ(lm.held, 0.0) << fc.id;
             }
             if (N.d[4] == 0u && L.d[4] == 0u) {
                 expectLifIndependentConceptsExact(fc, N, L, 1e-6, fc.id);
@@ -2125,20 +2154,20 @@ TEST(RuntimeInvariants, CompileTimeExactnessAndTopologyBandwidth) {
         OgmrLexiconBuilder lb = nullptr; EXPECT_EQ(ogmrLexiconBuilderCreate(ctx, &lb), OGMR_STATUS_OK);
         OgmrMeasureId m0 = 0; EXPECT_EQ(ogmrLexiconBuilderAddMeasure(lb, sv("m0"), &m0), OGMR_STATUS_OK);
         OgmrLexicon lex = nullptr; EXPECT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
-        OgmrPatternBuilder pb = nullptr; EXPECT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+        OgmrGraphBuilder gb = nullptr; EXPECT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         std::vector<OgmrNodeId> ids(nNodes);
         for (uint32_t i = 0; i < nNodes; ++i) {
             OgmrNodeDesc nd{m0, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0, nullptr};
-            EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &ids[i]), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nd, &ids[i]), OGMR_STATUS_OK);
         }
         for (const auto& [u, v, w] : edges) {
             OgmrChannelDesc cd{ids[u], ids[v], OGMR_EXIT_KIND_NONE, w, kInf};
-            EXPECT_EQ(ogmrPatternBuilderAddChannel(pb, &cd), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrGraphBuilderAddChannel(gb, &cd), OGMR_STATUS_OK);
         }
         OgmrGraph g = nullptr;
-        const OgmrStatus st = ogmrPatternBuilderBuildGraph(pb, &g);
+        const OgmrStatus st = ogmrGraphBuilderBuild(gb, &g);
         if (g) ogmrGraphRelease(g);
-        ogmrPatternBuilderRelease(pb); ogmrLexiconRelease(lex); ogmrLexiconBuilderRelease(lb); ogmrContextRelease(ctx);
+        ogmrGraphBuilderRelease(gb); ogmrLexiconRelease(lex); ogmrLexiconBuilderRelease(lb); ogmrContextRelease(ctx);
         return st;
     };
     EXPECT_EQ(tryBuildGraph({{0, 1, 0.5}, {0, 1, 0.5 + eps41}}, 2), OGMR_STATUS_VALIDATION_FAILED);
@@ -2917,52 +2946,52 @@ TEST(RuntimeInvariants, SparseTailBoundedWindowCarryAndLeanParity) {
             ASSERT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
             ogmrLexiconBuilderRelease(lb);
 
-            OgmrPatternBuilder pb = nullptr;
-            ASSERT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+            OgmrGraphBuilder gb = nullptr;
+            ASSERT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
             OgmrNodeId nIn1 = 0, nIn2 = 0, nLif1 = 0, nLif2 = 0, nRouter = 0, nLif3 = 0, nOut = 0;
             OgmrNodeDesc dR{m, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, nullptr};
             OgmrNodeDesc dL{m, OGMR_CONCEPT_ID_NONE, 3.0, 0.0, 0u, nullptr};
             OgmrNodeDesc dOut{0u, cOut, 0.0, 0.0, 0u, nullptr};
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &nIn1), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &nIn2), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dR, &nRouter), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dL, &nLif3), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dOut, &nOut), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dR, &nIn1), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dR, &nIn2), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dR, &nRouter), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dL, &nLif3), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
 
             const double tailW = std::ldexp(1.0, -gExp);
             if (gs.kind == R1Geom::PulseB4 || gs.kind == R1Geom::PulseB5) {
-                ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dL, &nLif1), OGMR_STATUS_OK);
-                ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dL, &nLif2), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dL, &nLif1), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dL, &nLif2), OGMR_STATUS_OK);
                 OgmrChannelDesc e0{nIn1,  nLif1,   OGMR_EXIT_KIND_NONE, 1.0,   0.0};
                 OgmrChannelDesc e1{nIn2,  nLif2,   OGMR_EXIT_KIND_NONE, 1.0,   0.0};
                 OgmrChannelDesc e2{nLif1, nRouter, OGMR_EXIT_KIND_NONE, 1.0,   0.0};
                 OgmrChannelDesc e3{nLif2, nRouter, OGMR_EXIT_KIND_NONE, tailW, 0.0};
-                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
-                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
-                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e3), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e0), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e3), OGMR_STATUS_OK);
             } else if (gs.kind == R1Geom::ContOverlapB4) {
                 OgmrChannelDesc e0{nIn1, nRouter, OGMR_EXIT_KIND_NONE, 1.0,   0.0};
                 OgmrChannelDesc e1{nIn2, nRouter, OGMR_EXIT_KIND_NONE, tailW, 0.0};
-                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
-                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e0), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
             } else {
-                ASSERT_EQ(ogmrPatternBuilderAddNode(pb, &dL, &nLif2), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dL, &nLif2), OGMR_STATUS_OK);
                 OgmrChannelDesc e0{nIn1,  nRouter, OGMR_EXIT_KIND_NONE, 1.0,   0.0};
                 OgmrChannelDesc e1{nIn2,  nLif2,   OGMR_EXIT_KIND_NONE, 1.0,   0.0};
                 OgmrChannelDesc e2{nLif2, nRouter, OGMR_EXIT_KIND_NONE, tailW, 0.0};
-                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e0), OGMR_STATUS_OK);
-                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e1), OGMR_STATUS_OK);
-                ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &e2), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e0), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e1), OGMR_STATUS_OK);
+                ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &e2), OGMR_STATUS_OK);
             }
             OgmrChannelDesc ePipe{nRouter, nLif3, OGMR_EXIT_KIND_NONE, 1.0, gs.pipeBw};
             OgmrChannelDesc eOut{nLif3,    nOut,  OGMR_EXIT_KIND_NONE, 1.0, 0.0};
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &ePipe), OGMR_STATUS_OK);
-            ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &eOut), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ePipe), OGMR_STATUS_OK);
+            ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &eOut), OGMR_STATUS_OK);
 
             OgmrGraph g = nullptr;
-            ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &g), OGMR_STATUS_OK);
-            ogmrPatternBuilderRelease(pb);
+            ASSERT_EQ(ogmrGraphBuilderBuild(gb, &g), OGMR_STATUS_OK);
+            ogmrGraphBuilderRelease(gb);
 
             struct SparseTailWorld {
                 OgmrConceptId cOut;

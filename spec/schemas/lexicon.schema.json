@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ogmr:schema:lexicon:1.0.0",
   "title": "OGMR Lexicon (ogmr-lexicon/1.0.0)",
-  "description": "JSON interchange format for an OGMR 1.0.0 Lexicon. Measures and concepts occupy separate namespaces of unique non-empty names, and multi-source imports are diamond-idempotent. Directed conversions must satisfy no-arbitrage (the product of rate / (1 - loss) is at most 1 on every cycle) and compile to canonical optimal conversion routes. Concept allowedMeasures is a unique list of measure names: empty or omitted allows any measure, one item binds a single default measure, and two or more items define an explicit whitelist. Parameter names, when present, must be unique within a concept; omitting min or max (or passing null) encodes an unbounded range endpoint.",
+  "description": "JSON interchange format for an OGMR 1.0.0 Lexicon. The optional id field identifies a Lexicon when referenced by imports or external registries and may be omitted for anonymous Lexicons. Measures and concepts occupy separate namespaces of unique non-empty names, and multi-source imports are diamond-idempotent. Directed conversions must satisfy no-arbitrage (the product of rate / (1 - loss) is at most 1 on every cycle) and compile to canonical optimal conversion routes. Concept allowedMeasures is a unique list of measure names: empty or omitted allows any measure, one item binds a single default measure, and two or more items define an explicit whitelist. Parameter names, when present, must be unique within a concept; omitting min or max (or passing null) encodes an unbounded range endpoint.",
   "type": "object",
-  "required": ["format", "id"],
+  "required": ["format"],
   "additionalProperties": false,
   "properties": {
     "format": { "const": "ogmr-lexicon/1.0.0" },

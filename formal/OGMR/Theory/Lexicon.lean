@@ -287,13 +287,18 @@ def hopFinalMu {n : Nat} {edges : List (ConvEdge n α)} {s t : Fin n} :
   | .nil _, mu => mu
   | .cons e _ _ _ rest, mu => hopFinalMu rest (e.rate ⊠ mu)
 
-/-- For any valid multi-hop conversion path $p : s \leadsto t$, valid valuation $V$, and input
-$\mu \ge 0$, cumulative valued waste plus the valued output at $t$ never exceeds the initial
-valued input at $s$:
+/-- Over any linearly ordered field $\alpha$, let $(M, E_{\text{conv}})$ be a conversion
+multigraph with $\text{rate}_e > 0$ and $0 \le \text{loss}_e < 1$ on every edge, and let
+$V : M \to \alpha_{>0}$ be a no-arbitrage valuation satisfying
+$V(v)\,\text{rate}_e \le (1 - \text{loss}_e)\,V(u)$ on every edge $e = (u \to v) \in E_{\text{conv}}$.
+For any directed walk $p = (e_1, \dots, e_k)$ from $s$ to $t$ and any input $\mu \ge 0$, letting
+$\mu_0 = \mu$ and $\mu_j = \text{rate}_{e_j}\,\mu_{j-1}$ so that $\mu_{\text{out}} = \mu_k$ and
+cumulative valued dissipation is
+$\text{waste}_V(p, \mu) = \sum_{j=1}^k \text{loss}_{e_j}\,V(u_j)\,\mu_{j-1}$, we have:
 
-$$\text{waste}_V(p, \mu) + V(t) \cdot \mu_{\text{out}} \le V(s) \cdot \mu$$
+$$\text{waste}_V(p, \mu) + V(t)\,\mu_{\text{out}} \le V(s)\,\mu.$$
 
-Total Lyapunov value is non-increasing along every valid path, with equality permitted. -/
+Total Lyapunov value is non-increasing along every directed walk, with equality permitted. -/
 @[ogmr_prop lexicon_no_arb 20 "Multi-Hop Lyapunov Monotonicity"]
 theorem theorem2_multihop_lyapunov_monotone {n : Nat} {edges : List (ConvEdge n α)}
     {val : Fin n → α} (hval : IsValidValuation edges val)
@@ -641,17 +646,21 @@ theorem theorem2_sufficiency {n : Nat} (edges : List (ConvEdge n α))
   rw [← bf_stabilizes edges hE hnoarb e.v]
   exact bf_le_edge edges n e he
 
-/-- Let every directed conversion edge $e = (u \to v)$ satisfy $\text{rate}(e) > 0$ and
-$0 \le \text{loss}(e) < 1$. The conversion graph admits a strictly positive valuation
-$V : M \to \alpha_{>0}$ satisfying $V(v) \cdot \text{rate}(e) \le (1 - \text{loss}(e)) \cdot V(u)$
-on every edge if and only if every directed cycle $c$ obeys:
+/-- Over any linearly ordered field $\alpha$, let $(M, E_{\text{conv}})$ be a finite directed
+conversion multigraph in which every edge $e = (u \to v) \in E_{\text{conv}}$ satisfies
+$\text{rate}_e > 0$ and $0 \le \text{loss}_e < 1$. Then $(M, E_{\text{conv}})$ admits a positive
+valuation $V : M \to \alpha_{>0}$ satisfying
+$V(v)\,\text{rate}_e \le (1 - \text{loss}_e)\,V(u)$ (equivalently,
+$\text{loss}_e\,V(u) + \text{rate}_e\,V(v) \le V(u)$) on every edge
+$e = (u \to v) \in E_{\text{conv}}$ if and only if every directed closed walk (in particular,
+every directed cycle) $c$ obeys:
 
-$$\prod_{e \in c} \frac{\text{rate}(e)}{1 - \text{loss}(e)} \le 1$$
+$$\prod_{e \in c} \frac{\text{rate}_e}{1 - \text{loss}_e} \le 1.$$
 
-Since $1 - \text{loss}(e) \in (0, 1]$ on every edge, this condition implies
-$\prod_{e \in c} \text{rate}(e) \le \prod_{e \in c} (1 - \text{loss}(e)) \le 1$. Thus no cyclic
-sequence of conversions can create net measure. Bellman-Ford relaxation decides this cycle
-condition in finite time. -/
+Since $1 - \text{loss}_e \in (0, 1]$ on every edge, this condition implies
+$\prod_{e \in c} \text{rate}_e \le \prod_{e \in c} (1 - \text{loss}_e) \le 1$, so no cyclic
+sequence of conversions can create net measure. Finite multiplicative Bellman-Ford relaxation
+constructs a witness valuation in $|M|$ rounds whenever the cycle condition holds. -/
 @[ogmr_unit theoryLexicon 20 lexicon_no_arb "No-Arbitrage and Lyapunov Conversion Laws"]
 theorem theorem2_no_arbitrage_iff {n : Nat} (edges : List (ConvEdge n α))
     (hE : ∀ e ∈ edges, ValidEdge e) :
@@ -687,9 +696,10 @@ def ParamRange.clamp (r : ParamRange) (v : Rat) : Rat :=
   let v1 := match r.lo with | some a => if v < a then a else v | none => v
   match r.hi with | some b => if v1 > b then b else v1 | none => v1
 
-/-- Clamping any rational value $v$ into a valid closed interval $r = [\text{lo}, \text{hi}]$
-(`r.valid = true`) yields a value inside $r$ (`r.contains (r.clamp v)`). -/
-@[ogmr_prop lexicon_vocab 20 "Parameter Clamping Range Inclusion"]
+/-- For any non-empty closed interval $I = [lo, hi] \subseteq [-\infty, +\infty]$ (with
+$lo \le hi$ whenever both endpoints are finite) and any rational scalar $v \in \mathbb{Q}$, the
+interval projection $\operatorname{proj}_I(v)$ lies in $I$. -/
+@[ogmr_prop lexicon_vocab 20 "Closed Interval Projection Inclusion"]
 theorem ParamRange.clamp_contains (r : ParamRange) (v : Rat) (hv : r.valid = true) :
     r.contains (r.clamp v) := by
   unfold ParamRange.valid at hv
@@ -728,8 +738,9 @@ theorem ParamRange.clamp_contains (r : ParamRange) (v : Rat) (hv : r.valid = tru
         · simp only [h2, ↓reduceIte]
           exact ⟨hav, Rat.not_lt.mp h2⟩
 
-/-- Any rational value $v$ already inside a `ParamRange` $r$ is unchanged by clamping (`r.clamp v = v`). -/
-@[ogmr_prop lexicon_vocab 30 "In-Range Parameter Identity"]
+/-- For any closed interval $I = [lo, hi] \subseteq [-\infty, +\infty]$ and any rational scalar
+$v \in I$, the interval projection leaves $v$ unchanged: $\operatorname{proj}_I(v) = v$. -/
+@[ogmr_prop lexicon_vocab 30 "In-Range Projection Identity"]
 theorem ParamRange.clamp_eq_of_contains (r : ParamRange) (v : Rat) (hc : r.contains v) :
     r.clamp v = v := by
   unfold ParamRange.contains at hc
@@ -754,8 +765,11 @@ theorem ParamRange.clamp_eq_of_contains (r : ParamRange) (v : Rat) (hc : r.conta
       have hnot2 : ¬ (v > b) := Rat.not_lt.mpr hc.2
       simp [hnot1, hnot2]
 
-/-- Clamping into any valid `ParamRange` $r$ (`r.valid = true`) is idempotent: `r.clamp (r.clamp v) = r.clamp v`. -/
-@[ogmr_prop lexicon_vocab 40 "Parameter Clamping Idempotence"]
+/-- For any non-empty closed interval $I = [lo, hi] \subseteq [-\infty, +\infty]$ (with
+$lo \le hi$ whenever both endpoints are finite) and any rational scalar $v \in \mathbb{Q}$,
+interval projection is idempotent:
+$\operatorname{proj}_I(\operatorname{proj}_I(v)) = \operatorname{proj}_I(v)$. -/
+@[ogmr_prop lexicon_vocab 40 "Closed Interval Projection Idempotence"]
 theorem ParamRange.clamp_idempotent (r : ParamRange) (v : Rat) (hv : r.valid = true) :
     r.clamp (r.clamp v) = r.clamp v :=
   ParamRange.clamp_eq_of_contains r (r.clamp v) (ParamRange.clamp_contains r v hv)
@@ -900,20 +914,26 @@ theorem ConceptDef.valid_sound {nM : Nat} (c : ConceptDef nM) (hv : c.valid = tr
          fun r hr => List.all_eq_true.mp hparams r hr,
          uniqueNonEmptyParamNames_sound c.params hnames⟩
 
-/-- A `Lexicon` defines a closed vocabulary of three components:
+/-- A closed measure lexicon specifies three mathematical components:
 
-- Measures: named scalar quantities in the Measure namespace.
-- Concepts: named interaction types in the separate Concept namespace. Each concept carries an
-  ordered list of optionally named closed parameter intervals (`ParamRange`) and a duplicate-free
-  measure whitelist (`allowedMeasures`). An empty whitelist accepts any measure, a singleton binds
-  one measure, and two or more entries form an explicit whitelist.
-- Conversions: directed conversion edges `(u → v, rate, loss)` between measures.
+- A finite set of measures $M = \{0, \dots, n_M - 1\}$ with pairwise-distinct non-empty
+  identifiers.
+- A finite directed conversion multigraph $(M, E_{\text{conv}})$, where each directed edge
+  $e = (u \to v, \text{rate}_e, \text{loss}_e) \in E_{\text{conv}}$ carries a conversion rate
+  $\text{rate}_e > 0$ and a fractional dissipation loss $\text{loss}_e \in [0, 1)$.
+- A finite set of interaction concepts $C = \{0, \dots, n_C - 1\}$ with pairwise-distinct
+  non-empty identifiers, where each concept $c \in C$ is associated with a permitted measure
+  subset $M_c \subseteq M$ and an ordered tuple of positional parameters. Each parameter carries
+  an optional identifier and a closed scalar interval $I = [lo, hi] \subseteq [-\infty, +\infty]$
+  (with $lo \le hi$ whenever both endpoints are finite); unnamed positional parameters are
+  permitted, and all non-empty parameter identifiers within a concept are pairwise distinct.
 
-When a single conversion hop transfers $\mu$ units of $u$ to $v$:
-- $(1 - \text{loss}) \cdot \mu$ leaves $u$ via `convOut(u)`;
-- $\text{loss} \cdot \mu$ dissipates directly as open-system dissipation of $u$ (`diss(u)`);
-- $\text{rate} \cdot \mu$ enters $v$ via `convIn(v)`. -/
-@[ogmr_def theoryLexicon 10 lexicon_vocab "Measures, Concepts, Parameter Ranges, and Conversion Edges"]
+When a single conversion edge $e = (u \to v, \text{rate}_e, \text{loss}_e)$ processes a flux
+$\mu \ge 0$ of measure $u$:
+- $(1 - \text{loss}_e)\,\mu$ leaves $u$ as conversion outflow $\Phi_{\text{convOut}, u}$;
+- $\text{loss}_e\,\mu$ leaves $u$ as open-system dissipation $\Phi_{\text{diss}, u}$;
+- $\text{rate}_e\,\mu$ enters $v$ as conversion inflow $\Phi_{\text{convIn}, v}$. -/
+@[ogmr_def theoryLexicon 10 lexicon_vocab "Measure Set, Conversion Multigraph, and Closed Scalar Intervals"]
 structure Lexicon (nM nC : Nat) where
   measureNames : Fin nM → String
   converts     : List (ConvEdge nM Rat)
@@ -1001,9 +1021,10 @@ theorem bfFast_eq_bf {n : Nat} (edges : List (ConvEdge n Rat)) :
 def validConvEdgeParams (rate loss : Rat) : Bool :=
   decide (0 < rate) && decide (0 ≤ loss) && decide (loss < 1)
 
-/-- The decidable scalar predicate `validConvEdgeParams` holds if and only if the conversion edge
-satisfies `ValidEdge` ($\text{rate} > 0 \land 0 \le \text{loss} < 1$). -/
-@[ogmr_prop lexicon_vocab 50 "Conversion Edge Domain Equivalence"]
+/-- For any directed conversion edge $e = (u \to v, \text{rate}_e, \text{loss}_e)$ with
+rational parameters, edge-parameter admissibility is decidably equivalent to
+$\text{rate}_e > 0$ and $0 \le \text{loss}_e < 1$. -/
+@[ogmr_prop lexicon_vocab 50 "Conversion Edge Parameter Domain Decidability"]
 theorem validConvEdgeParams_iff {nM : Nat} (e : ConvEdge nM Rat) :
     validConvEdgeParams e.rate e.loss = true ↔ ValidEdge e := by
   unfold validConvEdgeParams ValidEdge
@@ -1085,10 +1106,14 @@ theorem validateConversions_complete {nM : Nat} (edges : List (ConvEdge nM Rat))
   rw [eq0, eq1]
   exact (bf_stabilizes edges hE hnoarb m).symm
 
-/-- Bellman-Ford validation (`validateConversions edges = true`) is sound and complete. It holds
-if and only if every edge satisfies `ValidEdge` and there exists a strictly positive Lyapunov
-valuation (`IsValidValuation`). -/
-@[ogmr_prop lexicon_no_arb 10 "Bellman-Ford Decidability Equivalence"]
+/-- Over exact rational edge parameters ($\alpha = \mathbb{Q}$), finite multiplicative
+Bellman-Ford relaxation with edge-domain checking is sound and complete: it accepts a finite
+conversion multigraph $(M, E_{\text{conv}})$ if and only if every edge $e \in E_{\text{conv}}$
+satisfies $\text{rate}_e > 0$ and $0 \le \text{loss}_e < 1$ and there exists a positive
+rational valuation $V : M \to \mathbb{Q}_{>0}$ satisfying
+$V(v)\,\text{rate}_e \le (1 - \text{loss}_e)\,V(u)$ on every edge
+$e = (u \to v) \in E_{\text{conv}}$. -/
+@[ogmr_prop lexicon_no_arb 10 "Bellman-Ford No-Arbitrage Decidability"]
 theorem validateConversions_iff {nM : Nat} (edges : List (ConvEdge nM Rat)) :
     validateConversions edges = true ↔
       (∀ e ∈ edges, ValidEdge e) ∧ (∃ val : Fin nM → Rat, IsValidValuation edges val) :=
@@ -1192,12 +1217,17 @@ private theorem nodup_map_finRange_injective {n : Nat} {β : Type} (f : Fin n �
   intro x y hxy
   exact hgen (List.finRange n) hnd x (List.mem_finRange x) y (List.mem_finRange y) hxy
 
-/-- Every Lexicon accepted by `validateLexicon` has non-empty, pairwise-distinct Measure names
-and non-empty, pairwise-distinct Concept names. Every Concept has a duplicate-free
-`allowedMeasures` whitelist, valid `ParamRange` bounds (`lo ≤ hi`), and distinct non-empty
-parameter names. All conversion edges satisfy `ValidEdge`, and Bellman-Ford relaxation yields a
-strictly positive Lyapunov valuation. -/
-@[ogmr_prop lexicon_vocab 10 "Lexicon Validation Soundness"]
+/-- Every admissible measure lexicon satisfies all structural and algebraic well-formedness
+conditions: measure identifiers in $M$ are non-empty and pairwise distinct; concept identifiers
+in $C$ are non-empty and pairwise distinct; each concept carries duplicate-free permitted
+measures and positional parameters with optional identifiers, where every parameter interval is
+a non-empty closed interval ($lo \le hi$ whenever both endpoints are finite) and all non-empty
+parameter identifiers within a concept are pairwise distinct; every conversion edge
+$e \in E_{\text{conv}}$ satisfies $\text{rate}_e > 0$ and $0 \le \text{loss}_e < 1$; and the
+conversion multigraph admits a positive rational valuation $V : M \to \mathbb{Q}_{>0}$
+satisfying $V(v)\,\text{rate}_e \le (1 - \text{loss}_e)\,V(u)$ on every edge
+$e = (u \to v) \in E_{\text{conv}}$. -/
+@[ogmr_prop lexicon_vocab 10 "Lexicon Well-Formedness Soundness"]
 theorem validateLexicon_sound {nM nC : Nat} (lex : Lexicon nM nC)
     (hv : validateLexicon lex = true) :
     (∀ m : Fin nM, lex.measureNames m ≠ "") ∧
@@ -2139,8 +2169,9 @@ theorem compileApsp_complete_and_optimal {nM : Nat} (edges : List (ConvEdge nM R
     rcases hopt w with ⟨rt, hrt, _⟩
     rw [hrt]; rfl
 
-/-- Whenever `validateConversions edges = true`, every self-route $(u, u)$ compiles to the
-zero-hop identity (`rateProd = 1`, `retentionProd = 1`, `hops = 0`, `edges = []`). -/
+/-- In any arbitrage-free conversion multigraph $(M, E_{\text{conv}})$ with rational edge
+parameters, the canonical optimal self-path from any measure $u \in M$ to itself is the empty
+zero-hop walk, with cumulative rate $1$, cumulative retention $1$, and hop count $0$. -/
 @[ogmr_prop lexicon_apsp 10 "Zero-Hop Self-Conversion Identity"]
 theorem compileApsp_self_identity {nM : Nat} (edges : List (ConvEdge nM Rat))
     (hv : validateConversions edges = true) (u : Fin nM) :
@@ -2183,9 +2214,10 @@ theorem compileApsp_rateProd_pos {nM : Nat} (edges : List (ConvEdge nM Rat))
     | cons e he _ _ rest ih => exact rat_mul_pos (hdom e he) ih
   exact hwp w
 
-/-- Every compiled conversion route in a `CompiledLexicon` has a strictly positive cumulative
-conversion rate (`0 < rt.rateProd`). -/
-@[ogmr_prop lexicon_apsp 20 "Strict Positivity of Route Rates"]
+/-- In any admissible measure lexicon, every optimal conversion path $w$ between reachable
+measures $u, v \in M$ has positive cumulative conversion rate
+$\prod_{e \in w} \text{rate}_e > 0$. -/
+@[ogmr_prop lexicon_apsp 20 "Positivity of Optimal Path Rates"]
 theorem CompiledLexicon.route_rateProd_pos {nM nC : Nat} (clex : CompiledLexicon nM nC)
     (u v : Fin nM) (rt : ConvRoute nM) (hrt : clex.routes u v = some rt) :
     (0 : Rat) < rt.rateProd := by
@@ -2467,25 +2499,29 @@ theorem compileApsp_perm_invariant {nM : Nat} {edges1 edges2 : List (ConvEdge nM
     rw [routeOfWalk_mapWalkSubset hsub21 w2] at heq_r
     rw [h2, ← hr1, ← hr2, heq_r]
 
-/-- For every valid conversion graph (`validateConversions edges = true`), the exact-rational
-all-pairs route compiler `compileApsp` ranks candidate walks lexicographically by four criteria
-in priority order:
+/-- Over an arbitrage-free finite conversion multigraph $(M, E_{\text{conv}})$ with rational
+edge parameters ($\text{rate}_e > 0$ and $0 \le \text{loss}_e < 1$ on every edge, and fixed
+vertex indexing $M = \{0, \dots, n_M - 1\}$), candidate directed walks $w = (e_1, \dots, e_k)$
+from $u$ to $v$ are ordered lexicographically by four criteria in priority order:
 
-- maximum cumulative conversion rate $\prod \text{rate}$;
-- maximum cumulative retention $\prod (1 - \text{loss})$;
-- minimum hop count;
-- lexicographically smallest sequence of measure-ID vertices.
+1. maximum cumulative conversion rate $\prod_{e \in w} \text{rate}_e$;
+2. maximum cumulative retention $\prod_{e \in w} (1 - \text{loss}_e)$;
+3. minimum hop count $|w|$;
+4. lexicographically smallest target-vertex index sequence $(v_1, \dots, v_k)$ along $w$.
 
-Under this ranking, `compileApsp` satisfies four properties:
+Under this ranking, all-pairs optimal conversion paths satisfy four laws:
 
-1. A route from $u$ to $v$ exists if and only if a directed walk from $u$ to $v$ exists, and the
-   selected route is globally optimal across all walks from $u$ to $v$.
-2. Any two globally optimal walks between $u$ and $v$ produce the same `ConvRoute`, including its
-   edge list, even with parallel edges.
-3. Every self-route $(u, u)$ compiles to the zero-hop identity (`rateProd = 1`,
-   `retentionProd = 1`, `hops = 0`, `edges = []`).
-4. Permuting `edges` preserves validation and yields the same routing table. -/
-@[ogmr_unit theoryLexicon 30 lexicon_apsp "Canonical All-Pairs Conversion Routing"]
+1. **Existence and global optimality**: an optimal path from $u$ to $v$ exists if and only if
+   a directed walk from $u$ to $v$ exists, and no walk from $u$ to $v$ outranks it.
+2. **Canonical uniqueness**: any two globally optimal walks from $u$ to $v$ yield the same
+   cumulative rate, cumulative retention, hop count, and edge sequence, even in the presence of
+   parallel edges.
+3. **Zero-hop self-identity**: for every measure $u \in M$, the optimal self-path from $u$ to
+   $u$ is the empty zero-hop walk (cumulative rate $1$, cumulative retention $1$, $0$ hops).
+4. **Edge-order permutation invariance**: any permutation of the multiset representation of
+   $E_{\text{conv}}$ preserves no-arbitrage admissibility and induces the same all-pairs
+   optimal path table. -/
+@[ogmr_unit theoryLexicon 30 lexicon_apsp "Canonical Optimal All-Pairs Conversion Paths"]
 theorem compileApsp_canonical_optimal_and_invariant {nM : Nat} (edges : List (ConvEdge nM Rat))
     (hv : validateConversions edges = true) :
     (∀ u v : Fin nM,

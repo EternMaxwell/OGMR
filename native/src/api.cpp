@@ -77,6 +77,9 @@ OgmrStatus runBuilderOp(Builder* builder, Fn&& fn) noexcept {
     if (isBuilderInRelease(builder) || builder->activeOpDepth > 0u) return OGMR_STATUS_REENTRANT_CALL;
     IntrusivePtr<Builder> hold(builder, /*addRef=*/true);
     BuilderOpGuard guard(*hold);
+    if constexpr (requires(Builder& b) { b.lastError = OgmrValidationError{}; }) {
+        hold->lastError = OgmrValidationError{};
+    }
     return runSafe(fn);
 }
 
@@ -106,6 +109,17 @@ OgmrStatus buildFromBuilder(BuilderImpl* builder, ProductImpl** outProduct, Buil
         }
         return st;
     });
+}
+
+template <class BuilderImpl>
+OgmrStatus getBuilderLastError(BuilderImpl* builder, OgmrValidationError* outError) noexcept {
+    if (outError) *outError = OgmrValidationError{};
+    if (!builder || !outError) return OGMR_STATUS_INVALID_ARGUMENT;
+    if (isBuilderInRelease(builder) || builder->activeOpDepth > 0u) {
+        return OGMR_STATUS_REENTRANT_CALL;
+    }
+    *outError = builder->lastError;
+    return OGMR_STATUS_OK;
 }
 
 } // namespace
@@ -166,7 +180,7 @@ OGMR_API void OGMR_CALL ogmrContextRelease(OgmrContext context) {
 }
 
 /* ========================================================================= */
-/* 2. Lexicon Authoring, Inspection & Lifecycle (23)                         */
+/* 2. Lexicon Authoring, Inspection & Lifecycle (24)                         */
 /* ========================================================================= */
 
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderCreate(
@@ -246,6 +260,12 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderBuild(
     OgmrLexicon*       outLexicon) {
     return buildFromBuilder<OgmrLexiconImpl>(
         builder, outLexicon, [](auto& b, auto& out) { return b.build(out); });
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderGetLastError(
+    OgmrLexiconBuilder   builder,
+    OgmrValidationError* outError) {
+    return getBuilderLastError(builder, outError);
 }
 
 OGMR_API void OGMR_CALL ogmrLexiconBuilderRelease(OgmrLexiconBuilder builder) {
@@ -366,17 +386,17 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconDumpJson(
 }
 
 /* ========================================================================= */
-/* 3. Pattern Authoring, Inspection & Lifecycle (16)                         */
+/* 3. Graph Authoring, Composition, Inspection & Lifecycle (23)              */
 /* ========================================================================= */
 
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderCreate(
-    OgmrLexicon         lexicon,
-    OgmrPatternBuilder* outBuilder) {
-    return createBuilder<OgmrPatternBuilderImpl>(lexicon, outBuilder);
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderCreate(
+    OgmrLexicon       lexicon,
+    OgmrGraphBuilder* outBuilder) {
+    return createBuilder<OgmrGraphBuilderImpl>(lexicon, outBuilder);
 }
 
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddNode(
-    OgmrPatternBuilder  builder,
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddNode(
+    OgmrGraphBuilder    builder,
     const OgmrNodeDesc* desc,
     OgmrNodeId*         outNodeId) {
     if (outNodeId) *outNodeId = OGMR_NODE_ID_NONE;
@@ -386,8 +406,33 @@ OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddNode(
     });
 }
 
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddChannel(
-    OgmrPatternBuilder     builder,
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddInstance(
+    OgmrGraphBuilder builder,
+    OgmrGraph        graph,
+    OgmrInstanceId*  outInstanceId) {
+    if (outInstanceId) *outInstanceId = OGMR_INSTANCE_ID_NONE;
+    return runBuilderOp(builder, [&]() -> OgmrStatus {
+        if (!graph || !outInstanceId) return OGMR_STATUS_INVALID_ARGUMENT;
+        IntrusivePtr<OgmrGraphImpl> graphPtr(graph, /*addRef=*/true);
+        return builder->addInstance(graphPtr, *outInstanceId);
+    });
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderGetInstanceNode(
+    OgmrGraphBuilder builder,
+    OgmrInstanceId   instanceId,
+    OgmrNodeId       graphNodeId,
+    OgmrNodeId*      outNodeId) {
+    if (outNodeId) *outNodeId = OGMR_NODE_ID_NONE;
+    if (!builder || !outNodeId) return OGMR_STATUS_INVALID_ARGUMENT;
+    if (isBuilderInRelease(builder) || builder->activeOpDepth > 0u) {
+        return OGMR_STATUS_REENTRANT_CALL;
+    }
+    return builder->getInstanceNode(instanceId, graphNodeId, *outNodeId);
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddChannel(
+    OgmrGraphBuilder       builder,
     const OgmrChannelDesc* desc) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
         if (!desc) return OGMR_STATUS_INVALID_ARGUMENT;
@@ -395,140 +440,15 @@ OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddChannel(
     });
 }
 
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderLoadJson(
-    OgmrPatternBuilder builder,
-    OgmrStringView     json,
-    OgmrJsonError*     outError) {
-    if (outError) *outError = OgmrJsonError{};
-    return runBuilderOp(builder, [&]() -> OgmrStatus {
-        return patternBuilderLoadJson(*builder, json, outError);
-    });
-}
-
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderClear(OgmrPatternBuilder builder) {
-    return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->clear();
-        return OGMR_STATUS_OK;
-    });
-}
-
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderBuild(
-    OgmrPatternBuilder builder,
-    OgmrPattern*       outPattern) {
-    return buildFromBuilder<OgmrPatternImpl>(
-        builder, outPattern, [](auto& b, auto& out) { return b.buildPattern(out); });
-}
-
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderBuildGraph(
-    OgmrPatternBuilder builder,
-    OgmrGraph*         outGraph) {
-    return buildFromBuilder<OgmrGraphImpl>(
-        builder, outGraph, [](auto& b, auto& out) { return b.buildGraph(out); });
-}
-
-OGMR_API void OGMR_CALL ogmrPatternBuilderRelease(OgmrPatternBuilder builder) {
-    releaseBuilderGuarded(builder);
-}
-
-OGMR_API void OGMR_CALL ogmrPatternAddRef(OgmrPattern pattern) {
-    if (pattern) {
-        pattern->addRef();
-    }
-}
-
-OGMR_API void OGMR_CALL ogmrPatternRelease(OgmrPattern pattern) {
-    if (pattern) {
-        pattern->release();
-    }
-}
-
-OGMR_API uint32_t OGMR_CALL ogmrPatternGetNodeCount(OgmrPattern pattern) {
-    return pattern ? pattern->getNodeCount() : 0u;
-}
-
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternGetNodeAt(
-    OgmrPattern   pattern,
-    uint32_t      index,
-    OgmrNodeInfo* outInfo) {
-    if (outInfo) *outInfo = OgmrNodeInfo{};
-    if (!pattern || !outInfo) return OGMR_STATUS_INVALID_ARGUMENT;
-    return pattern->getNodeAt(index, *outInfo);
-}
-
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternGetNodeInfo(
-    OgmrPattern   pattern,
-    OgmrNodeId    nodeId,
-    OgmrNodeInfo* outInfo) {
-    if (outInfo) *outInfo = OgmrNodeInfo{};
-    if (!pattern || !outInfo) return OGMR_STATUS_INVALID_ARGUMENT;
-    return pattern->getNodeInfo(nodeId, *outInfo);
-}
-
-OGMR_API uint32_t OGMR_CALL ogmrPatternGetChannelCount(OgmrPattern pattern) {
-    return pattern ? pattern->getChannelCount() : 0u;
-}
-
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternGetChannelAt(
-    OgmrPattern      pattern,
-    uint32_t         index,
-    OgmrChannelInfo* outInfo) {
-    if (outInfo) *outInfo = OgmrChannelInfo{};
-    if (!pattern || !outInfo) return OGMR_STATUS_INVALID_ARGUMENT;
-    return pattern->getChannelAt(index, *outInfo);
-}
-
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternDumpJson(
-    OgmrPattern      pattern,
-    OgmrStringSinkFn sink,
-    void*            userdata) {
-    if (!pattern || !sink) return OGMR_STATUS_INVALID_ARGUMENT;
-    return runSafe([&]() -> OgmrStatus {
-        IntrusivePtr<OgmrPatternImpl> hold(pattern, /*addRef=*/true);
-        ActiveCallbackContextGuard ctxGuard(hold->lexicon->context.get());
-        return patternDumpJson(*hold, sink, userdata);
-    });
-}
-
-/* ========================================================================= */
-/* 4. Graph Composition, Inspection & Lifecycle (11)                         */
-/* ========================================================================= */
-
-OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderCreate(
-    OgmrLexicon       lexicon,
-    OgmrGraphBuilder* outBuilder) {
-    return createBuilder<OgmrGraphBuilderImpl>(lexicon, outBuilder);
-}
-
-OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddInstance(
-    OgmrGraphBuilder builder,
-    OgmrPattern      pattern,
-    OgmrInstanceId*  outInstanceId) {
-    if (outInstanceId) *outInstanceId = OGMR_INSTANCE_ID_NONE;
-    return runBuilderOp(builder, [&]() -> OgmrStatus {
-        if (!pattern || !outInstanceId) return OGMR_STATUS_INVALID_ARGUMENT;
-        IntrusivePtr<OgmrPatternImpl> patPtr(pattern, /*addRef=*/true);
-        return builder->addInstance(patPtr, *outInstanceId);
-    });
-}
-
-OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddChannel(
-    OgmrGraphBuilder            builder,
-    const OgmrGraphChannelDesc* desc) {
-    return runBuilderOp(builder, [&]() -> OgmrStatus {
-        if (!desc) return OGMR_STATUS_INVALID_ARGUMENT;
-        return builder->addChannel(*desc);
-    });
-}
-
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderLoadJson(
-    OgmrGraphBuilder        builder,
-    uint32_t                patternCount,
-    const OgmrNamedPattern* patterns,
-    OgmrStringView          json,
-    OgmrJsonError*          outError) {
+    OgmrGraphBuilder      builder,
+    uint32_t              graphCount,
+    const OgmrNamedGraph* graphs,
+    OgmrStringView        json,
+    OgmrJsonError*        outError) {
     if (outError) *outError = OgmrJsonError{};
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        return graphBuilderLoadJson(*builder, patternCount, patterns, json, outError);
+        return graphBuilderLoadJson(*builder, graphCount, graphs, json, outError);
     });
 }
 
@@ -543,7 +463,13 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderBuild(
     OgmrGraphBuilder builder,
     OgmrGraph*       outGraph) {
     return buildFromBuilder<OgmrGraphImpl>(
-        builder, outGraph, [](auto& b, auto& out) { return b.buildGraph(out); });
+        builder, outGraph, [](auto& b, auto& out) { return b.build(out); });
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderGetLastError(
+    OgmrGraphBuilder     builder,
+    OgmrValidationError* outError) {
+    return getBuilderLastError(builder, outError);
 }
 
 OGMR_API void OGMR_CALL ogmrGraphBuilderRelease(OgmrGraphBuilder builder) {
@@ -562,6 +488,63 @@ OGMR_API void OGMR_CALL ogmrGraphRelease(OgmrGraph graph) {
     }
 }
 
+OGMR_API uint32_t OGMR_CALL ogmrGraphGetNodeCount(OgmrGraph graph) {
+    return graph ? graph->getNodeCount() : 0u;
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetNodeAt(
+    OgmrGraph     graph,
+    uint32_t      index,
+    OgmrNodeInfo* outInfo) {
+    if (outInfo) *outInfo = OgmrNodeInfo{};
+    if (!graph || !outInfo) return OGMR_STATUS_INVALID_ARGUMENT;
+    return graph->getNodeAt(index, *outInfo);
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetNodeInfo(
+    OgmrGraph     graph,
+    OgmrNodeId    nodeId,
+    OgmrNodeInfo* outInfo) {
+    if (outInfo) *outInfo = OgmrNodeInfo{};
+    if (!graph || !outInfo) return OGMR_STATUS_INVALID_ARGUMENT;
+    return graph->getNodeInfo(nodeId, *outInfo);
+}
+
+OGMR_API uint32_t OGMR_CALL ogmrGraphGetChannelCount(OgmrGraph graph) {
+    return graph ? graph->getChannelCount() : 0u;
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetChannelAt(
+    OgmrGraph        graph,
+    uint32_t         index,
+    OgmrChannelInfo* outInfo) {
+    if (outInfo) *outInfo = OgmrChannelInfo{};
+    if (!graph || !outInfo) return OGMR_STATUS_INVALID_ARGUMENT;
+    return graph->getChannelAt(index, *outInfo);
+}
+
+OGMR_API uint32_t OGMR_CALL ogmrGraphGetInstanceCount(OgmrGraph graph) {
+    return graph ? graph->getInstanceCount() : 0u;
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetInstanceAt(
+    OgmrGraph         graph,
+    uint32_t          index,
+    OgmrInstanceInfo* outInfo) {
+    if (outInfo) *outInfo = OgmrInstanceInfo{};
+    if (!graph || !outInfo) return OGMR_STATUS_INVALID_ARGUMENT;
+    return graph->getInstanceAt(index, *outInfo);
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetInstanceInfo(
+    OgmrGraph         graph,
+    OgmrInstanceId    instanceId,
+    OgmrInstanceInfo* outInfo) {
+    if (outInfo) *outInfo = OgmrInstanceInfo{};
+    if (!graph || !outInfo) return OGMR_STATUS_INVALID_ARGUMENT;
+    return graph->getInstanceInfo(instanceId, *outInfo);
+}
+
 OGMR_API uint32_t OGMR_CALL ogmrGraphGetEntryCount(OgmrGraph graph) {
     return graph ? graph->getEntryCount() : 0u;
 }
@@ -575,8 +558,20 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetEntryAt(
     return graph->getEntryAt(index, *outInfo);
 }
 
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphDumpJson(
+    OgmrGraph        graph,
+    OgmrStringSinkFn sink,
+    void*            userdata) {
+    if (!graph || !sink) return OGMR_STATUS_INVALID_ARGUMENT;
+    return runSafe([&]() -> OgmrStatus {
+        IntrusivePtr<OgmrGraphImpl> hold(graph, /*addRef=*/true);
+        ActiveCallbackContextGuard ctxGuard(hold->lexicon->context.get());
+        return graphDumpJson(*hold, sink, userdata);
+    });
+}
+
 /* ========================================================================= */
-/* 5. Stateless Adapter Building & Lifecycle (15)                            */
+/* 4. Stateless Adapter Building & Lifecycle (16)                            */
 /* ========================================================================= */
 
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderCreate(
@@ -666,6 +661,15 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetDiagnostic(
     });
 }
 
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetCancelResidual(
+    OgmrAdapterBuilder   builder,
+    OgmrCancelResidualFn fn) {
+    return runBuilderOp(builder, [&]() -> OgmrStatus {
+        builder->cancelResidual = fn;
+        return OGMR_STATUS_OK;
+    });
+}
+
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderClear(OgmrAdapterBuilder builder) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
         builder->clear();
@@ -697,7 +701,7 @@ OGMR_API void OGMR_CALL ogmrAdapterRelease(OgmrAdapter adapter) {
 }
 
 /* ========================================================================= */
-/* 6. Scoped Callback Context Actions (11)                                   */
+/* 5. Scoped Callback Context Actions (11)                                   */
 /* ========================================================================= */
 
 OGMR_API OgmrStatus OGMR_CALL ogmrChannelOpenContextSetBandwidth(
@@ -762,7 +766,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLocusSinkWrite(
 }
 
 /* ========================================================================= */
-/* 7. Execution Lifecycle (5)                                                */
+/* 6. Execution Lifecycle (5)                                                */
 /* ========================================================================= */
 
 OGMR_API OgmrStatus OGMR_CALL ogmrExecutionCreate(
@@ -783,6 +787,10 @@ OGMR_API OgmrStatus OGMR_CALL ogmrExecutionCreate(
             return OGMR_STATUS_INVALID_ARGUMENT;
         }
         validatedStepMode = static_cast<OgmrStepMode>(rawMode);
+    }
+
+    if (!graph->isExecutable()) {
+        return OGMR_STATUS_VALIDATION_FAILED;
     }
 
     return runSafe([&]() -> OgmrStatus {

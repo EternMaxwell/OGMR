@@ -16,19 +16,24 @@ import {
   ExecutionState,
   ExitKind,
   FlowKind,
+  Graph,
   GraphBuilder,
+  INSTANCE_ID_NONE,
   JsonErrorCode,
   LexiconBuilder,
   MEASURE_ID_NONE,
+  NODE_ID_NONE,
   OgmrError,
-  PatternBuilder,
   Status,
   StepMode,
+  ValidationErrorCode,
   VERSION,
 } from "../src/index.ts";
 import type {
+  CancelResidualInfo,
   ChannelOpenContext,
   DiagnosticInfo,
+  ExecutionHandle,
   InChannelCloseInfo,
   InChannelContext,
   InChannelOpenInfo,
@@ -201,8 +206,12 @@ describe("OGMR Node-API Binding: Lexicon Authoring & Queries", () => {
     assert.equal(lexMerged.getMeasureCount(), 4);
     assert.equal(lexMerged.findMeasure("mana"), manaId);
 
-    // Lossless dumpJson -> loadJson round-trip
+    // Lossless dumpJson -> loadJson round-trip (Choice 2A: omits optional "id")
     const dumped = lexA.dumpJson();
+    const dumpedObj = JSON.parse(dumped) as Record<string, unknown>;
+    assert.equal(dumpedObj.format, "ogmr-lexicon/1.0.0");
+    assert.equal("id" in dumpedObj, false, "Choice 2A: lexicon.dumpJson() must omit id");
+    assert.equal(dumped.includes("ogmr.lexicon"), false, "Choice 2A: must not fabricate ogmr.lexicon id");
     using lbRoundTrip = new LexiconBuilder(ctx);
     lbRoundTrip.loadJson(dumped);
     using lexRT = lbRoundTrip.build();
@@ -224,11 +233,11 @@ describe("OGMR Node-API Binding: Lexicon Authoring & Queries", () => {
 });
 
 /* ========================================================================= */
-/* 3. PatternBuilder, Pattern, GraphBuilder & Graph Queries                  */
+/* 3. Unified GraphBuilder, Graph Composition, Provenance & Queries          */
 /* ========================================================================= */
 
-describe("OGMR Node-API Binding: Pattern & Graph Authoring", () => {
-  it("supports PatternBuilder/GraphBuilder clear, loadJson, external named patterns, dumpJson, and all queries", () => {
+describe("OGMR Node-API Binding: Unified Graph Authoring, Composition & Provenance", () => {
+  it("supports direct addNode + addChannel without instances, clear, all queries, dumpJson round-trip, and live Execution", () => {
     using ctx = new Context();
     using lb = new LexiconBuilder(ctx);
     const fire = lb.addMeasure("fire");
@@ -241,20 +250,20 @@ describe("OGMR Node-API Binding: Pattern & Graph Authoring", () => {
     });
     using lex = lb.build();
 
-    // PatternBuilder imperative + clear + dumpJson round-trip
-    using pb = new PatternBuilder(lex);
-    pb.addNode({ measureId: fire });
-    pb.clear();
+    // GraphBuilder direct addNode + addChannel + clear
+    using gb = new GraphBuilder(lex);
+    gb.addNode({ measureId: fire });
+    gb.clear();
 
-    const n1 = pb.addNode({ measureId: fire, threshold: 0, leak: 0 });
-    const n2 = pb.addNode({
+    const n1 = gb.addNode({ measureId: fire, threshold: 0, leak: 0 });
+    const n2 = gb.addNode({
       measureId: frost,
       conceptId: burst,
       threshold: 2.5,
       leak: 0.25,
       params: new Float64Array([4.5]),
     });
-    pb.addChannel({
+    gb.addChannel({
       fromNodeId: n1,
       toNodeId: n2,
       exitKind: ExitKind.NONE,
@@ -262,171 +271,687 @@ describe("OGMR Node-API Binding: Pattern & Graph Authoring", () => {
       bandwidth: 20,
     });
 
-    using pat = pb.build();
-    pat.addRef();
-    pat.release();
+    using graph = gb.build();
+    graph.addRef();
+    graph.release();
 
-    assert.equal(pat.getNodeCount(), 2);
-    assert.deepEqual(pat.getNodeAt(0), {
+    assert.equal(graph.getNodeCount(), 2);
+    assert.equal(graph.getInstanceCount(), 0);
+    assert.deepEqual(graph.getNodeAt(0), {
       id: 1,
+      instanceId: INSTANCE_ID_NONE,
+      sourceNodeId: NODE_ID_NONE,
       measureId: fire,
       conceptId: CONCEPT_ID_NONE,
       threshold: 0,
       leak: 0,
       params: [],
     });
-    assert.deepEqual(pat.getNodeInfo(2), {
+    assert.deepEqual(graph.getNodeInfo(2), {
       id: 2,
+      instanceId: INSTANCE_ID_NONE,
+      sourceNodeId: NODE_ID_NONE,
       measureId: frost,
       conceptId: burst,
       threshold: 2.5,
       leak: 0.25,
       params: [4.5],
     });
-    assert.equal(pat.getChannelCount(), 1);
-    assert.deepEqual(pat.getChannelAt(0), {
+    assert.equal(graph.getChannelCount(), 1);
+    assert.deepEqual(graph.getChannelAt(0), {
       fromNodeId: 1,
       toNodeId: 2,
       exitKind: ExitKind.NONE,
+      instanceId: INSTANCE_ID_NONE,
       weight: 1.0,
       bandwidth: 20,
     });
-
-    // Pattern dumpJson -> loadJson round-trip
-    const patJson = pat.dumpJson();
-    using pb2 = new PatternBuilder(lex);
-    pb2.loadJson(patJson);
-    using pat2 = pb2.build();
-    assert.equal(pat2.getNodeCount(), 2);
-    assert.deepEqual(pat2.getNodeInfo(2), pat.getNodeInfo(2));
-    assert.deepEqual(pat2.getChannelAt(0), pat.getChannelAt(0));
-
-    // Direct buildGraph
-    using directGraph = pb.buildGraph();
-    directGraph.addRef();
-    directGraph.release();
-    assert.equal(directGraph.getEntryCount(), 1);
-    assert.deepEqual(directGraph.getEntryAt(0), {
+    assert.equal(graph.getEntryCount(), 1);
+    assert.deepEqual(graph.getEntryAt(0), {
       measureId: fire,
       topologyBandwidth: 20,
     });
 
-    // GraphBuilder imperative + clear + loadJson with external named Pattern
-    using pbSrc = new PatternBuilder(lex);
-    pbSrc.addNode({ measureId: fire });
-    using patSrc = pbSrc.build();
+    // Graph dumpJson -> loadJson lossless round-trip (Choice 2A: omits "lexicon" and "id")
+    const graphJson = graph.dumpJson();
+    const parsedDump = JSON.parse(graphJson) as Record<string, unknown>;
+    assert.equal(parsedDump.format, "ogmr-graph/1.0.0");
+    assert.equal("lexicon" in parsedDump, false);
+    assert.equal("id" in parsedDump, false);
 
-    using pbSink = new PatternBuilder(lex);
-    pbSink.addNode({ measureId: frost, conceptId: burst, params: [3] });
-    using patSink = pbSink.build();
+    using gbRt = new GraphBuilder(lex);
+    gbRt.loadJson(graphJson);
+    using graphRt = gbRt.build();
+    assert.equal(graphRt.getNodeCount(), 2);
+    assert.deepEqual(graphRt.getNodeInfo(2), graph.getNodeInfo(2));
+    assert.deepEqual(graphRt.getChannelAt(0), graph.getChannelAt(0));
+    assert.deepEqual(graphRt.getEntryAt(0), graph.getEntryAt(0));
 
-    using gb = new GraphBuilder(lex);
-    const i1 = gb.addInstance(patSrc);
-    const i2 = gb.addInstance(patSink);
-    gb.addChannel({
-      fromInstanceId: i1,
-      fromNodeId: 1,
-      exitKind: ExitKind.NONE,
-      toInstanceId: i2,
-      toNodeId: 1,
-      weight: 1,
-      bandwidth: 15,
+    // Direct Graph runs cleanly in Execution without any instances
+    // 10 fire (rate 0.8 -> 8 frost/s over dTau=1) into LIF(threshold=2.5, leak=0.25)
+    // integrates to (8 / 0.25) * (1 - exp(-0.25)) = 7.078374941715044 frost:
+    // fires 2 discrete PULSE quanta (5.0 frost) and retains sub-threshold remainder in nodeAcc.
+    let burstConsumed = 0;
+    let burstPulses = 0;
+    let burstFlowKind: FlowKind | null = null;
+    let burstParams: readonly number[] | null = null;
+    let residualFrost = 0;
+    using ab = new AdapterBuilder<undefined>(ctx);
+    ab.setInChannelStep((_w, _info, inCtx) => {
+      inCtx.supply(10);
+      inCtx.close();
+    })
+      .setOutChannelOpen((_w, info) => {
+        if (info.conceptId === burst) {
+          burstFlowKind = info.flowKind;
+          burstParams = info.params;
+        }
+      })
+      .setOutChannelPulse((_w, info, outCtx) => {
+        if (info.conceptId === burst && outCtx) {
+          burstPulses++;
+          burstConsumed += info.budget;
+          outCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelStream((_w, info, outCtx) => {
+        if (info.conceptId === burst && outCtx) {
+          burstConsumed += info.budget;
+          outCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelClose(() => {})
+      .setCancelResidual((_w, info) => {
+        assert.equal(info.measureId, frost);
+        residualFrost += info.amount;
+      });
+    using adapter = ab.build();
+    using exec = new Execution(graph, adapter);
+    exec.step(1.0);
+    assert.equal(exec.getState(), ExecutionState.ACTIVE);
+    assert.equal(burstFlowKind, FlowKind.PULSE);
+    assert.deepEqual(burstParams, [4.5]);
+    assert.equal(burstPulses, 2);
+    approxEqual(burstConsumed, 5.0);
+
+    exec.cancel();
+    assert.equal(exec.getState(), ExecutionState.CANCELLED);
+    approxEqual(burstConsumed + residualFrost, (8.0 / 0.25) * (1 - Math.exp(-0.25)));
+  });
+
+  it("supports mixed direct nodes, addInstance, getInstanceNode, external NamedGraph JSON, and 2-level nested subgraphs omitting inner format/lexicon", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const fire = lb.addMeasure("fire");
+    const frost = lb.addMeasure("frost");
+    lb.addConversion(fire, frost, 0.8, 0.1);
+    const burst = lb.addConcept({
+      name: "burst",
+      allowedMeasures: [fire, frost],
+      params: [{ name: "radius", min: 0, max: 10 }],
     });
-    using gImperative = gb.build();
-    assert.equal(gImperative.getEntryCount(), 1);
-    assert.deepEqual(gImperative.getEntryAt(0), {
+    using lex = lb.build();
+
+    using gbSrc = new GraphBuilder(lex);
+    gbSrc.addNode({ measureId: fire });
+    using gSrc = gbSrc.build();
+
+    using gbSink = new GraphBuilder(lex);
+    gbSink.addNode({ measureId: frost, conceptId: burst, params: [3] });
+    using gSink = gbSink.build();
+
+    // 1. Imperative mixed direct local node + child instances + getInstanceNode
+    using gb = new GraphBuilder(lex);
+    const nRoot = gb.addNode({ measureId: fire });
+    const instSrc = gb.addInstance(gSrc);
+    const instSink = gb.addInstance(gSink);
+
+    const srcNode = gb.getInstanceNode(instSrc, 1);
+    const sinkNode = gb.getInstanceNode(instSink, 1);
+    assert.equal(nRoot, 1);
+    assert.equal(srcNode, 2);
+    assert.equal(sinkNode, 3);
+
+    // Invalid getInstanceNode queries fail cleanly
+    assert.throws(
+      () => gb.getInstanceNode(99, 1),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.NOT_FOUND,
+    );
+    assert.throws(
+      () => gb.getInstanceNode(instSrc, 99),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.NOT_FOUND,
+    );
+    assert.throws(
+      () => gb.getInstanceNode(INSTANCE_ID_NONE, 1),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+    assert.throws(
+      () => gb.getInstanceNode(instSrc, NODE_ID_NONE),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+
+    gb.addChannel({ fromNodeId: nRoot, toNodeId: srcNode, weight: 1, bandwidth: 20 });
+    gb.addChannel({ fromNodeId: srcNode, toNodeId: sinkNode, weight: 1, bandwidth: 15 });
+
+    using gMixed = gb.build();
+    assert.equal(gMixed.getNodeCount(), 3);
+    assert.equal(gMixed.getChannelCount(), 2);
+    assert.equal(gMixed.getInstanceCount(), 2);
+    assert.equal(gMixed.getEntryCount(), 1);
+    assert.deepEqual(gMixed.getEntryAt(0), {
       measureId: fire,
       topologyBandwidth: 15,
     });
 
+    // 2. External NamedGraph loadJson (unified ogmr-graph/1.0.0)
     gb.clear();
-    const graphJson = JSON.stringify({
+    const extJson = JSON.stringify({
       format: "ogmr-graph/1.0.0",
-      lexicon: "test.lex",
       instances: [
-        { pattern: "ext.src", name: "emitter" },
-        { pattern: "ext.sink", name: "actuator" },
+        { graph: "ext.src", name: "emitter" },
+        { graph: "ext.sink", name: "actuator" },
       ],
       channels: [
         {
-          fromInstance: "emitter",
-          fromNode: 1,
-          toInstance: "actuator",
-          toNode: 1,
+          from: { instance: "emitter", node: 1 },
+          to: { instance: "actuator", node: 1 },
           weight: 1,
           bandwidth: 12,
         },
       ],
     });
-    gb.loadJson(graphJson, [
-      { name: "ext.src", pattern: patSrc },
-      { name: "ext.sink", pattern: patSink },
+    gb.loadJson(extJson, [
+      { name: "ext.src", graph: gSrc },
+      { name: "ext.sink", graph: gSink },
     ]);
-    using gJson = gb.build();
-    assert.equal(gJson.getEntryCount(), 1);
-    assert.deepEqual(gJson.getEntryAt(0), {
+    using gExt = gb.build();
+    assert.equal(gExt.getNodeCount(), 2);
+    assert.equal(gExt.getInstanceCount(), 2);
+    assert.equal(gExt.getEntryCount(), 1);
+    assert.deepEqual(gExt.getEntryAt(0), {
       measureId: fire,
       topologyBandwidth: 12,
     });
+
+    // 3. 2-level nested inline subgraphs omitting inner format and lexicon
+    gb.clear();
+    const nestedJson = JSON.stringify({
+      format: "ogmr-graph/1.0.0",
+      subgraphs: {
+        "sub.mid": {
+          subgraphs: {
+            "sub.leaf": {
+              nodes: [
+                {
+                  name: "act",
+                  measure: "frost",
+                  concept: "burst",
+                  params: { radius: 4 },
+                },
+              ],
+            },
+          },
+          nodes: [{ name: "relay", measure: "fire" }],
+          instances: [{ graph: "sub.leaf", name: "leaf" }],
+          channels: [
+            {
+              from: "relay",
+              to: { instance: "leaf", node: "act" },
+              weight: 1,
+              bandwidth: 10,
+            },
+          ],
+        },
+      },
+      nodes: [{ name: "root_in", measure: "fire" }],
+      instances: [{ graph: "sub.mid", name: "stage" }],
+      channels: [
+        {
+          from: "root_in",
+          to: { instance: "stage", node: "relay" },
+          weight: 1,
+          bandwidth: 16,
+        },
+      ],
+    });
+    gb.loadJson(nestedJson);
+    using gNested = gb.build();
+    assert.equal(gNested.getNodeCount(), 3);
+    assert.equal(gNested.getChannelCount(), 2);
+    assert.equal(gNested.getInstanceCount(), 1);
+    assert.equal(gNested.getEntryCount(), 1);
+    assert.deepEqual(gNested.getEntryAt(0), {
+      measureId: fire,
+      topologyBandwidth: 10,
+    });
+
+    // Verify 2-level nested graph executes end-to-end
+    let nestedConsumed = 0;
+    let nestedParams: readonly number[] | null = null;
+    using ab = new AdapterBuilder<undefined>(ctx);
+    ab.setInChannelStep((_w, _info, inCtx) => {
+      inCtx.supply(10);
+      inCtx.close();
+    })
+      .setOutChannelOpen((_w, info) => {
+        if (info.conceptId === burst) nestedParams = info.params;
+      })
+      .setOutChannelPulse(() => {})
+      .setOutChannelStream((_w, info, outCtx) => {
+        if (info.conceptId === burst && outCtx) {
+          nestedConsumed += info.budget;
+          outCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelClose(() => {});
+    using adapter = ab.build();
+    using exec = new Execution(gNested, adapter);
+    exec.step(1.0);
+    assert.equal(exec.getState(), ExecutionState.FINISHED);
+    assert.deepEqual(nestedParams, [4]);
+    approxEqual(nestedConsumed, 8.0);
   });
 
-  it("lowers internal channel bandwidth 0 to +Infinity and rejects negative bandwidth on PatternBuilder and GraphBuilder", () => {
+  it("preserves bidirectional node/channel/instance provenance and GC-safe child Graph lifetime after parent.release()", async () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const fire = lb.addMeasure("fire");
+    const frost = lb.addMeasure("frost");
+    lb.addConversion(fire, frost, 0.8, 0.1);
+    const burst = lb.addConcept({
+      name: "burst",
+      allowedMeasures: [fire, frost],
+      params: [{ name: "radius", min: 0, max: 10 }],
+    });
+    using lex = lb.build();
+
+    // Child graph: 2 nodes (relay -> burst), 1 internal channel
+    using gbChild = new GraphBuilder(lex);
+    const cRelay = gbChild.addNode({ measureId: fire });
+    const cBurst = gbChild.addNode({ measureId: frost, conceptId: burst, params: [6] });
+    gbChild.addChannel({ fromNodeId: cRelay, toNodeId: cBurst, weight: 1, bandwidth: 15 });
+    const childOrig = gbChild.build();
+
+    // Parent graph: 1 direct local node + 1 child instance + 1 direct glue channel
+    using gbParent = new GraphBuilder(lex);
+    const pRoot = gbParent.addNode({ measureId: fire });
+    const inst1 = gbParent.addInstance(childOrig);
+    const instRelay = gbParent.getInstanceNode(inst1, cRelay);
+    gbParent.addChannel({ fromNodeId: pRoot, toNodeId: instRelay, weight: 1, bandwidth: 20 });
+    const parent = gbParent.build();
+
+    try {
+      assert.equal(parent.getNodeCount(), 3);
+      assert.equal(parent.getChannelCount(), 2);
+      assert.equal(parent.getInstanceCount(), 1);
+
+      // Node provenance: direct node vs instantiated nodes
+      const pNode1 = parent.getNodeInfo(1);
+      assert.equal(pNode1.instanceId, INSTANCE_ID_NONE);
+      assert.equal(pNode1.sourceNodeId, NODE_ID_NONE);
+      assert.equal(pNode1.measureId, fire);
+
+      const pNode2 = parent.getNodeInfo(2);
+      assert.equal(pNode2.instanceId, inst1);
+      assert.equal(pNode2.sourceNodeId, 1);
+      assert.equal(pNode2.measureId, fire);
+
+      const pNode3 = parent.getNodeAt(2);
+      assert.equal(pNode3.id, 3);
+      assert.equal(pNode3.instanceId, inst1);
+      assert.equal(pNode3.sourceNodeId, 2);
+      assert.equal(pNode3.conceptId, burst);
+      assert.deepEqual(pNode3.params, [6]);
+
+      // Channel provenance: direct glue channel vs expanded child channel
+      const channels = [parent.getChannelAt(0), parent.getChannelAt(1)];
+      const directCh = channels.find((c) => c.fromNodeId === 1 && c.toNodeId === 2);
+      const childCh = channels.find((c) => c.fromNodeId === 2 && c.toNodeId === 3);
+      assert.ok(directCh);
+      assert.ok(childCh);
+      assert.equal(directCh.instanceId, INSTANCE_ID_NONE);
+      assert.equal(directCh.bandwidth, 20);
+      assert.equal(childCh.instanceId, inst1);
+      assert.equal(childCh.bandwidth, 15);
+
+      // Instance queries (getInstanceAt & getInstanceInfo)
+      const instAt = parent.getInstanceAt(0);
+      assert.equal(instAt.id, 1);
+      assert.equal(instAt.firstNodeId, 2);
+      assert.equal(instAt.nodeCount, 2);
+      assert.ok(instAt.graph instanceof Graph);
+      instAt.graph.release();
+
+      const instInfo = parent.getInstanceInfo(1);
+      assert.equal(instInfo.id, 1);
+      assert.equal(instInfo.firstNodeId, 2);
+      assert.equal(instInfo.nodeCount, 2);
+      assert.ok(instInfo.graph instanceof Graph);
+
+      // Lifetime safety: release BOTH childOrig AND parent, verify child stays 100% usable!
+      const child = instInfo.graph;
+      childOrig.release();
+      parent.release();
+
+      assert.equal(parent.getNodeCount(), 0);
+      assert.throws(
+        () => parent.getInstanceInfo(1),
+        (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+      );
+
+      assert.equal(child.getNodeCount(), 2);
+      assert.equal(child.getNodeInfo(1).measureId, fire);
+      assert.equal(child.getNodeInfo(2).conceptId, burst);
+      assert.deepEqual(child.getNodeInfo(2).params, [6]);
+      assert.equal(child.getChannelCount(), 1);
+      assert.equal(child.getChannelAt(0).bandwidth, 15);
+      const childJson = JSON.parse(child.dumpJson()) as Record<string, unknown>;
+      assert.equal(childJson.format, "ogmr-graph/1.0.0");
+
+      child.addRef();
+      child.release();
+      assert.equal(child.getNodeCount(), 2);
+      child.release();
+      child.release(); // idempotent
+    } finally {
+      childOrig.release();
+      parent.release();
+    }
+
+    // GC safety under --expose-gc: child handles returned by getInstanceInfo() collect with 0 leaks
+    if (typeof globalThis.gc === "function") {
+      using parent2 = gbParent.build();
+      const childRefs: WeakRef<Graph>[] = [];
+      const extractChild = (explicitRelease: boolean): void => {
+        const extracted = parent2.getInstanceInfo(1).graph;
+        assert.equal(extracted.getNodeCount(), 2);
+        childRefs.push(new WeakRef(extracted));
+        if (explicitRelease) {
+          extracted.release();
+        }
+      };
+      for (let i = 0; i < 12; i++) {
+        extractChild(i < 6);
+      }
+      parent2.release();
+
+      for (let round = 0; round < 6; round++) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        globalThis.gc();
+      }
+      const retained = childRefs.filter((r) => r.deref() !== undefined).length;
+      assert.equal(retained, 0, `expected 0/12 child Graph handles retained after GC, got ${retained}/12`);
+    }
+  });
+
+  it("supports 0-entry reusable Graph: build() succeeds, Execution rejects with VALIDATION_FAILED, addInstance() composes cleanly, and dumpJson() omits lexicon and round-trips", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const ice = lb.addMeasure("ice");
+    lb.addConversion(mana, ice, 0.8, 0.1);
+    const sensor = lb.addConcept({ name: "sensor", allowedMeasures: [mana] });
+    const shock = lb.addConcept({ name: "shock", allowedMeasures: [ice] });
+    using lex = lb.build();
+
+    // 2-node 0-entry reusable subgraph (both nodes have concepts -> 0 automatic IN entries)
+    using gbSub = new GraphBuilder(lex);
+    const nSensor = gbSub.addNode({ conceptId: sensor });
+    const nShock = gbSub.addNode({ conceptId: shock });
+    gbSub.addChannel({
+      fromNodeId: nSensor,
+      toNodeId: nShock,
+      exitKind: ExitKind.MATCH,
+      weight: 1,
+      bandwidth: 20,
+    });
+    using reusable = gbSub.build();
+
+    assert.equal(reusable.getNodeCount(), 2);
+    assert.equal(reusable.getChannelCount(), 1);
+    assert.equal(reusable.getEntryCount(), 0);
+    assert.equal(reusable.getInstanceCount(), 0);
+
+    // Direct Execution creation on 0-entry Graph fails with VALIDATION_FAILED
+    let shockConsumed = 0;
+    using ab = new AdapterBuilder<undefined>(ctx);
+    ab.setInChannelStep((_w, _info, inCtx) => {
+      inCtx.supply(10);
+      inCtx.close();
+    })
+      .setOutChannelOpen(() => {})
+      .setOutChannelPulse((_w, info, outCtx) => {
+        if (info.conceptId === shock && outCtx) {
+          shockConsumed += info.budget;
+          outCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelStream((_w, info, outCtx) => {
+        if (info.conceptId === sensor && outCtx) {
+          outCtx.addMatch(encodeJsonLocus({ hit: true }), 1.0);
+        } else if (info.conceptId === shock && outCtx) {
+          shockConsumed += info.budget;
+          outCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelClose(() => {});
+    using adapter = ab.build();
+
+    assert.throws(
+      () => new Execution(reusable, adapter),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.VALIDATION_FAILED,
+    );
+
+    // dumpJson() omits "lexicon" and "id" and round-trips losslessly as a 0-entry reusable Graph
+    const dumped = reusable.dumpJson();
+    const parsed = JSON.parse(dumped) as Record<string, unknown>;
+    assert.equal(parsed.format, "ogmr-graph/1.0.0");
+    assert.equal("lexicon" in parsed, false);
+    assert.equal("id" in parsed, false);
+
+    using gbRt = new GraphBuilder(lex);
+    gbRt.loadJson(dumped);
+    using reusableRt = gbRt.build();
+    assert.equal(reusableRt.getNodeCount(), 2);
+    assert.equal(reusableRt.getChannelCount(), 1);
+    assert.equal(reusableRt.getEntryCount(), 0);
+    assert.deepEqual(reusableRt.getNodeInfo(1), reusable.getNodeInfo(1));
+    assert.deepEqual(reusableRt.getNodeInfo(2), reusable.getNodeInfo(2));
+    assert.deepEqual(reusableRt.getChannelAt(0), reusable.getChannelAt(0));
+
+    // Composing 0-entry reusable Graph via addInstance() produces an executable parent Graph
+    using gbParent = new GraphBuilder(lex);
+    const nIn = gbParent.addNode({ measureId: mana });
+    const inst = gbParent.addInstance(reusable);
+    gbParent.addChannel({
+      fromNodeId: nIn,
+      toNodeId: gbParent.getInstanceNode(inst, nSensor),
+      weight: 1,
+      bandwidth: 20,
+    });
+    using parent = gbParent.build();
+    assert.equal(parent.getEntryCount(), 1);
+    assert.equal(parent.getInstanceCount(), 1);
+
+    using exec = new Execution(parent, adapter);
+    exec.step(1.0);
+    assert.equal(exec.getState(), ExecutionState.FINISHED);
+    approxEqual(shockConsumed, 8.0);
+  });
+
+  it("enforces Choice 2A omitted metadata on dumpJson() and defends InstanceInfo, NodeInfo, and ChannelInfo against hostile Object.prototype getters/setters", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const fire = lb.addMeasure("fire");
+    const burst = lb.addConcept({
+      name: "burst",
+      allowedMeasures: [fire],
+      params: [{ name: "radius", min: 0, max: 10 }],
+    });
+    using lex = lb.build();
+
+    // Choice 2A: lexicon.dumpJson() omits "id" (no fabricated "ogmr.lexicon")
+    const lexDump = lex.dumpJson();
+    const lexParsed = JSON.parse(lexDump) as Record<string, unknown>;
+    assert.equal(lexParsed.format, "ogmr-lexicon/1.0.0");
+    assert.equal("id" in lexParsed, false);
+    assert.equal(lexDump.includes("ogmr.lexicon"), false);
+
+    using gbChild = new GraphBuilder(lex);
+    gbChild.addNode({ measureId: fire, conceptId: burst, params: [5] });
+    using child = gbChild.build();
+
+    using gbParent = new GraphBuilder(lex);
+    const nIn = gbParent.addNode({ measureId: fire });
+    const instId = gbParent.addInstance(child);
+    gbParent.addChannel({
+      fromNodeId: nIn,
+      toNodeId: gbParent.getInstanceNode(instId, 1),
+      weight: 1,
+      bandwidth: 12,
+    });
+    using parent = gbParent.build();
+
+    // Choice 2A: graph.dumpJson() omits "lexicon" and "id"
+    const graphDump = parent.dumpJson();
+    const graphParsed = JSON.parse(graphDump) as Record<string, unknown>;
+    assert.equal(graphParsed.format, "ogmr-graph/1.0.0");
+    assert.equal("lexicon" in graphParsed, false);
+    assert.equal("id" in graphParsed, false);
+
+    // Hostile Object.prototype getters/setters on ALL NodeInfo, ChannelInfo, and InstanceInfo fields
+    const hostileFields = [
+      "id",
+      "instanceId",
+      "sourceNodeId",
+      "firstNodeId",
+      "nodeCount",
+      "graph",
+      "fromNodeId",
+      "toNodeId",
+      "exitKind",
+      "weight",
+      "bandwidth",
+      "measureId",
+      "conceptId",
+      "threshold",
+      "leak",
+      "params",
+    ] as const;
+
+    let protoHits = 0;
+    for (const prop of hostileFields) {
+      Object.defineProperty(Object.prototype, prop, {
+        configurable: true,
+        get() {
+          protoHits++;
+          return "forged";
+        },
+        set() {
+          protoHits++;
+          throw new Error(`hostile Object.prototype.${prop} setter must never fire`);
+        },
+      });
+    }
+
+    const toRelease: Graph[] = [];
+    try {
+      const n0 = parent.getNodeAt(0);
+      const n2 = parent.getNodeInfo(2);
+      const ch0 = parent.getChannelAt(0);
+      const instAt = parent.getInstanceAt(0);
+      toRelease.push(instAt.graph);
+      const instInfo = parent.getInstanceInfo(1);
+      toRelease.push(instInfo.graph);
+
+      assert.equal(protoHits, 0, "Object.prototype accessors must never fire on query objects");
+
+      for (const k of ["id", "instanceId", "sourceNodeId", "measureId", "conceptId", "threshold", "leak", "params"]) {
+        assert.equal(Object.hasOwn(n0, k), true, `NodeInfo missing own property '${k}'`);
+        assert.equal(Object.hasOwn(n2, k), true, `NodeInfo missing own property '${k}'`);
+      }
+      for (const k of ["fromNodeId", "toNodeId", "exitKind", "instanceId", "weight", "bandwidth"]) {
+        assert.equal(Object.hasOwn(ch0, k), true, `ChannelInfo missing own property '${k}'`);
+      }
+      for (const k of ["id", "firstNodeId", "nodeCount", "graph"]) {
+        assert.equal(Object.hasOwn(instAt, k), true, `InstanceInfo missing own property '${k}'`);
+        assert.equal(Object.hasOwn(instInfo, k), true, `InstanceInfo missing own property '${k}'`);
+      }
+
+      assert.equal(n2.id, 2);
+      assert.equal(n2.instanceId, 1);
+      assert.equal(n2.sourceNodeId, 1);
+      assert.deepEqual(n2.params, [5]);
+      assert.equal(ch0.instanceId, INSTANCE_ID_NONE);
+      assert.equal(ch0.bandwidth, 12);
+      assert.equal(instInfo.id, 1);
+      assert.equal(instInfo.firstNodeId, 2);
+      assert.equal(instInfo.nodeCount, 1);
+      assert.ok(instInfo.graph instanceof Graph);
+      assert.equal(instInfo.graph.getNodeCount(), 1);
+      assert.equal(protoHits, 0);
+    } finally {
+      for (const g of toRelease) g.release();
+      for (const prop of hostileFields) {
+        delete (Object.prototype as Record<string, unknown>)[prop];
+      }
+    }
+  });
+
+  it("lowers internal channel bandwidth 0 to +Infinity and rejects negative/NaN bandwidth on direct and cross-instance GraphBuilder channels", () => {
     using ctx = new Context();
     using lb = new LexiconBuilder(ctx);
     const mana = lb.addMeasure("mana");
     const sink = lb.addConcept({ name: "sink", allowedMeasures: [mana] });
     using lex = lb.build();
 
-    // PatternBuilder: bandwidth 0 -> +Infinity; negative / NaN -> INVALID_ARGUMENT
-    using pb = new PatternBuilder(lex);
-    const n1 = pb.addNode({ measureId: mana });
-    const n2 = pb.addNode({ conceptId: sink });
-    pb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: 0 });
-    using pat = pb.build();
-    assert.equal(pat.getChannelAt(0).bandwidth, Infinity);
-
-    using directGraph = pb.buildGraph();
+    // Direct nodes on GraphBuilder: bandwidth 0 -> +Infinity; negative / NaN -> INVALID_ARGUMENT
+    using gbDirect = new GraphBuilder(lex);
+    const n1 = gbDirect.addNode({ measureId: mana });
+    const n2 = gbDirect.addNode({ conceptId: sink });
+    gbDirect.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: 0 });
+    using directGraph = gbDirect.build();
+    assert.equal(directGraph.getChannelAt(0).bandwidth, Infinity);
     assert.equal(directGraph.getEntryAt(0).topologyBandwidth, Infinity);
 
     assert.throws(
-      () => pb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: -1 }),
+      () => gbDirect.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: -1 }),
       (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
     );
     assert.throws(
-      () => pb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: Number.NaN }),
+      () => gbDirect.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: Number.NaN }),
       (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
     );
 
-    // GraphBuilder: bandwidth 0 -> +Infinity; negative -> INVALID_ARGUMENT
-    using pbA = new PatternBuilder(lex);
-    pbA.addNode({ measureId: mana });
-    using patA = pbA.build();
+    // Cross-instance channels on GraphBuilder: bandwidth 0 -> +Infinity; negative -> INVALID_ARGUMENT
+    using gbA = new GraphBuilder(lex);
+    gbA.addNode({ measureId: mana });
+    using gA = gbA.build();
 
-    using pbB = new PatternBuilder(lex);
-    pbB.addNode({ conceptId: sink });
-    using patB = pbB.build();
+    using gbB = new GraphBuilder(lex);
+    gbB.addNode({ conceptId: sink });
+    using gB = gbB.build();
 
-    using gb = new GraphBuilder(lex);
-    const i1 = gb.addInstance(patA);
-    const i2 = gb.addInstance(patB);
-    gb.addChannel({
-      fromInstanceId: i1,
-      fromNodeId: 1,
-      toInstanceId: i2,
-      toNodeId: 1,
+    using gbComposed = new GraphBuilder(lex);
+    const i1 = gbComposed.addInstance(gA);
+    const i2 = gbComposed.addInstance(gB);
+    const fromId = gbComposed.getInstanceNode(i1, 1);
+    const toId = gbComposed.getInstanceNode(i2, 1);
+    gbComposed.addChannel({
+      fromNodeId: fromId,
+      toNodeId: toId,
       weight: 1,
       bandwidth: 0,
     });
-    using composedGraph = gb.build();
+    using composedGraph = gbComposed.build();
+    assert.equal(composedGraph.getChannelAt(0).bandwidth, Infinity);
     assert.equal(composedGraph.getEntryAt(0).topologyBandwidth, Infinity);
 
     assert.throws(
       () =>
-        gb.addChannel({
-          fromInstanceId: i1,
-          fromNodeId: 1,
-          toInstanceId: i2,
-          toNodeId: 1,
+        gbComposed.addChannel({
+          fromNodeId: fromId,
+          toNodeId: toId,
           weight: 1,
           bandwidth: -0.5,
         }),
@@ -484,7 +1009,7 @@ describe("OGMR Node-API Binding: Execution, Adapter, Scoped Contexts & Safety", 
     };
   }
 
-  it("shares one stateless 9-callback Adapter across worlds, supports dynamic world swap, x_in _|_ x_out isolation, step(0), cancel, reentrancy, and exception safety", () => {
+  it("shares one stateless 10-callback Adapter across worlds, supports dynamic world swap, x_in _|_ x_out isolation, step(0), cancel, reentrancy, and exception safety", () => {
     using ctx = new Context();
     using lb = new LexiconBuilder(ctx);
     const mana = lb.addMeasure("mana");
@@ -498,15 +1023,15 @@ describe("OGMR Node-API Binding: Execution, Adapter, Scoped Contexts & Safety", 
     //     n2 --FLOW(w=0.4)--> n3 (OUT flow_fx)
     //     n2 --MATCH(w=1.0)--> n4 (OUT hit_fx)
     //     (remaining unconsumed residual -> continuous OUT(NONE) spill)
-    using pb = new PatternBuilder(lex);
-    const n1 = pb.addNode({ measureId: mana });
-    const n2 = pb.addNode({ conceptId: beam }); // auto-inherits mana
-    const n3 = pb.addNode({ conceptId: flowFx });
-    const n4 = pb.addNode({ conceptId: hitFx });
-    pb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: 10 });
-    pb.addChannel({ fromNodeId: n2, toNodeId: n3, exitKind: ExitKind.FLOW, weight: 0.4, bandwidth: 10 });
-    pb.addChannel({ fromNodeId: n2, toNodeId: n4, exitKind: ExitKind.MATCH, weight: 1.0, bandwidth: Infinity });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const n1 = gb.addNode({ measureId: mana });
+    const n2 = gb.addNode({ conceptId: beam }); // auto-inherits mana
+    const n3 = gb.addNode({ conceptId: flowFx });
+    const n4 = gb.addNode({ conceptId: hitFx });
+    gb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: 10 });
+    gb.addChannel({ fromNodeId: n2, toNodeId: n3, exitKind: ExitKind.FLOW, weight: 0.4, bandwidth: 10 });
+    gb.addChannel({ fromNodeId: n2, toNodeId: n4, exitKind: ExitKind.MATCH, weight: 1.0, bandwidth: Infinity });
+    using graph = gb.build();
 
     // AdapterBuilder: missing required callbacks must fail build() with VALIDATION_FAILED
     using ab = new AdapterBuilder<SimWorld>(ctx);
@@ -734,22 +1259,22 @@ describe("OGMR Node-API Binding: Execution, Adapter, Scoped Contexts & Safety", 
     using lex = lb.build();
 
     // Graph A (PULSE): IN(LIF threshold=100) -> carrier --REST--> burst
-    using pbPulse = new PatternBuilder(lex);
-    const pIn = pbPulse.addNode({ measureId: fire, threshold: 100 });
-    const pCar = pbPulse.addNode({ conceptId: carrier });
-    const pBurst = pbPulse.addNode({ conceptId: burst });
-    pbPulse.addChannel({ fromNodeId: pIn, toNodeId: pCar, weight: 1 });
-    pbPulse.addChannel({ fromNodeId: pCar, toNodeId: pBurst, exitKind: ExitKind.REST, weight: 0.75 });
-    using graphPulse = pbPulse.buildGraph();
+    using gbPulse = new GraphBuilder(lex);
+    const pIn = gbPulse.addNode({ measureId: fire, threshold: 100 });
+    const pCar = gbPulse.addNode({ conceptId: carrier });
+    const pBurst = gbPulse.addNode({ conceptId: burst });
+    gbPulse.addChannel({ fromNodeId: pIn, toNodeId: pCar, weight: 1 });
+    gbPulse.addChannel({ fromNodeId: pCar, toNodeId: pBurst, exitKind: ExitKind.REST, weight: 0.75 });
+    using graphPulse = gbPulse.build();
 
     // Graph B (CONTINUOUS): IN -> carrier (no LIF!) --REST(w=0.75)--> burst
-    using pbCont = new PatternBuilder(lex);
-    const cIn = pbCont.addNode({ measureId: fire });
-    const cCar = pbCont.addNode({ conceptId: carrier });
-    const cBurst = pbCont.addNode({ conceptId: burst });
-    pbCont.addChannel({ fromNodeId: cIn, toNodeId: cCar, weight: 1 });
-    pbCont.addChannel({ fromNodeId: cCar, toNodeId: cBurst, exitKind: ExitKind.REST, weight: 0.75 });
-    using graphCont = pbCont.buildGraph();
+    using gbCont = new GraphBuilder(lex);
+    const cIn = gbCont.addNode({ measureId: fire });
+    const cCar = gbCont.addNode({ conceptId: carrier });
+    const cBurst = gbCont.addNode({ conceptId: burst });
+    gbCont.addChannel({ fromNodeId: cIn, toNodeId: cCar, weight: 1 });
+    gbCont.addChannel({ fromNodeId: cCar, toNodeId: cBurst, exitKind: ExitKind.REST, weight: 0.75 });
+    using graphCont = gbCont.build();
 
     interface FlowWorld {
       mode: "instant-pulse" | "throttled-pulse" | "continuous";
@@ -896,13 +1421,13 @@ describe("OGMR Node-API Binding: Execution, Adapter, Scoped Contexts & Safety", 
     const restSink = lb.addConcept({ name: "rest_sink", allowedMeasures: [mana] });
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    const nIn = pb.addNode({ measureId: mana });
-    const nGate = pb.addNode({ conceptId: gate });
-    const nRest = pb.addNode({ conceptId: restSink });
-    pb.addChannel({ fromNodeId: nIn, toNodeId: nGate, weight: 1 });
-    pb.addChannel({ fromNodeId: nGate, toNodeId: nRest, exitKind: ExitKind.REST, weight: 1 });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nGate = gb.addNode({ conceptId: gate });
+    const nRest = gb.addNode({ conceptId: restSink });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nGate, weight: 1 });
+    gb.addChannel({ fromNodeId: nGate, toNodeId: nRest, exitKind: ExitKind.REST, weight: 1 });
+    using graph = gb.build();
 
     // Part A: Optional inChannelOpen & inChannelClose OMITTED -> builds and runs with default B_eff = +Infinity
     {
@@ -1107,15 +1632,15 @@ describe("OGMR Node-API Binding: Execution, Adapter, Scoped Contexts & Safety", 
     const sinkConcept = lb.addConcept({ name: "sink", allowedMeasures: [fire] });
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    const in1 = pb.addNode({ measureId: mana });
-    const in2 = pb.addNode({ measureId: fire });
-    const lif = pb.addNode({ measureId: fire, threshold: 10 });
-    const out = pb.addNode({ conceptId: sinkConcept });
-    pb.addChannel({ fromNodeId: in1, toNodeId: lif, weight: 1 });
-    pb.addChannel({ fromNodeId: in2, toNodeId: lif, weight: 1 });
-    pb.addChannel({ fromNodeId: lif, toNodeId: out, weight: 1 });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const in1 = gb.addNode({ measureId: mana });
+    const in2 = gb.addNode({ measureId: fire });
+    const lif = gb.addNode({ measureId: fire, threshold: 10 });
+    const out = gb.addNode({ conceptId: sinkConcept });
+    gb.addChannel({ fromNodeId: in1, toNodeId: lif, weight: 1 });
+    gb.addChannel({ fromNodeId: in2, toNodeId: lif, weight: 1 });
+    gb.addChannel({ fromNodeId: lif, toNodeId: out, weight: 1 });
+    using graph = gb.build();
 
     let savedInChannelOpen: ChannelOpenContext | null = null;
     let savedOutChannelOpen: ChannelOpenContext | null = null;
@@ -1203,15 +1728,15 @@ describe("OGMR Node-API Binding: Execution, Adapter, Scoped Contexts & Safety", 
     using lex = lb.build();
 
     // Two auto-IN nodes feeding one LIF threshold node -> triggers mergeLoci!
-    using pb = new PatternBuilder(lex);
-    const in1 = pb.addNode({ measureId: mana });
-    const in2 = pb.addNode({ measureId: fire });
-    const lif = pb.addNode({ measureId: fire, threshold: 10 });
-    const out = pb.addNode({ conceptId: sinkConcept });
-    pb.addChannel({ fromNodeId: in1, toNodeId: lif, weight: 1, bandwidth: Infinity });
-    pb.addChannel({ fromNodeId: in2, toNodeId: lif, weight: 1, bandwidth: Infinity });
-    pb.addChannel({ fromNodeId: lif, toNodeId: out, weight: 1, bandwidth: Infinity });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const in1 = gb.addNode({ measureId: mana });
+    const in2 = gb.addNode({ measureId: fire });
+    const lif = gb.addNode({ measureId: fire, threshold: 10 });
+    const out = gb.addNode({ conceptId: sinkConcept });
+    gb.addChannel({ fromNodeId: in1, toNodeId: lif, weight: 1, bandwidth: Infinity });
+    gb.addChannel({ fromNodeId: in2, toNodeId: lif, weight: 1, bandwidth: Infinity });
+    gb.addChannel({ fromNodeId: lif, toNodeId: out, weight: 1, bandwidth: Infinity });
+    using graph = gb.build();
 
     interface MergeWorld {
       mergeCalls: number;
@@ -1278,17 +1803,17 @@ describe("OGMR Node-API Binding: Execution, Adapter, Scoped Contexts & Safety", 
     const hit = lb.addConcept({ name: "hit", allowedMeasures: [fire] });
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    const in1 = pb.addNode({ measureId: mana });
-    const in2 = pb.addNode({ measureId: fire });
-    const lif = pb.addNode({ measureId: fire, threshold: 10 });
-    const nAct = pb.addNode({ conceptId: act });
-    const nHit = pb.addNode({ conceptId: hit });
-    pb.addChannel({ fromNodeId: in1, toNodeId: lif, weight: 1, bandwidth: Infinity });
-    pb.addChannel({ fromNodeId: in2, toNodeId: lif, weight: 1, bandwidth: Infinity });
-    pb.addChannel({ fromNodeId: lif, toNodeId: nAct, weight: 1, bandwidth: Infinity });
-    pb.addChannel({ fromNodeId: nAct, toNodeId: nHit, exitKind: ExitKind.MATCH, weight: 1, bandwidth: Infinity });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const in1 = gb.addNode({ measureId: mana });
+    const in2 = gb.addNode({ measureId: fire });
+    const lif = gb.addNode({ measureId: fire, threshold: 10 });
+    const nAct = gb.addNode({ conceptId: act });
+    const nHit = gb.addNode({ conceptId: hit });
+    gb.addChannel({ fromNodeId: in1, toNodeId: lif, weight: 1, bandwidth: Infinity });
+    gb.addChannel({ fromNodeId: in2, toNodeId: lif, weight: 1, bandwidth: Infinity });
+    gb.addChannel({ fromNodeId: lif, toNodeId: nAct, weight: 1, bandwidth: Infinity });
+    gb.addChannel({ fromNodeId: nAct, toNodeId: nHit, exitKind: ExitKind.MATCH, weight: 1, bandwidth: Infinity });
+    using graph = gb.build();
 
     interface DiagWorld {
       phase: number;
@@ -1422,9 +1947,21 @@ describe("OGMR Node-API Binding: Execution, Adapter, Scoped Contexts & Safety", 
         err.jsonError.column >= 1,
     );
 
-    // Missing required field
+    // Choice 2A: optional "id" omitted is valid for an anonymous Lexicon
+    lb.loadJson(JSON.stringify({ format: "ogmr-lexicon/1.0.0" }));
+    using emptyLex = lb.build();
+    assert.equal(emptyLex.getMeasureCount(), 0);
+
+    // Missing required field ("format" at root, and "name" on measure item)
     assert.throws(
-      () => lb.loadJson(JSON.stringify({ format: "ogmr-lexicon/1.0.0" })),
+      () => lb.loadJson(JSON.stringify({})),
+      (err: unknown) =>
+        err instanceof OgmrError &&
+        err.jsonError !== undefined &&
+        err.jsonError.code === JsonErrorCode.MISSING_FIELD,
+    );
+    assert.throws(
+      () => lb.loadJson(JSON.stringify({ format: "ogmr-lexicon/1.0.0", measures: [{}] })),
       (err: unknown) =>
         err instanceof OgmrError &&
         err.jsonError !== undefined &&
@@ -1446,11 +1983,11 @@ describe("OGMR Node-API Binding: Execution, Adapter, Scoped Contexts & Safety", 
 });
 
 /* ========================================================================= */
-/* 5. Full Spec Conformance Vectors: 17 Lexicon + 21 Graph                   */
+/* 5. Full Spec Conformance Vectors: 18 Lexicon + 27 Graph                   */
 /* ========================================================================= */
 
 interface LexiconDoc {
-  id: string;
+  id?: string;
   imports?: string[];
   [key: string]: unknown;
 }
@@ -1485,6 +2022,14 @@ interface LexiconVectorsFile {
   invalid: LexiconInvalidVector[];
 }
 
+interface GraphExpectedSummary {
+  nodeCount: number;
+  channelCount: number;
+  entryCount: number;
+  instanceCount: number;
+  executable: boolean;
+}
+
 interface GraphExpectedEntry {
   measure: string;
   topologyBandwidth: number | null;
@@ -1492,18 +2037,20 @@ interface GraphExpectedEntry {
 
 interface GraphValidVector {
   name: string;
-  target: "PATTERN_ONLY" | "DIRECT_GRAPH" | "GRAPH";
-  expectedInEntries: GraphExpectedEntry[];
-  pattern?: { lexicon: string; [key: string]: unknown };
-  graph?: { lexicon: string; [key: string]: unknown };
+  lexiconId: string;
+  expected: GraphExpectedSummary;
+  expectedInEntries?: GraphExpectedEntry[];
+  graph: Record<string, unknown>;
 }
 
 interface GraphInvalidVector {
   name: string;
-  target: "PATTERN_ONLY" | "DIRECT_GRAPH" | "GRAPH";
-  expectedStatus: string;
-  pattern?: { lexicon: string; [key: string]: unknown };
-  graph?: { lexicon: string; [key: string]: unknown };
+  lexiconId: string;
+  expectStage: "LOAD" | "EXECUTION_CREATE";
+  expectStatus: keyof typeof Status;
+  expectJsonError?: keyof typeof JsonErrorCode;
+  expectValidationError?: keyof typeof ValidationErrorCode;
+  graph: Record<string, unknown>;
 }
 
 interface GraphVectorsFile {
@@ -1520,6 +2067,7 @@ function buildPrereqLexicons(
   if (!docs) return map;
   using lb = new LexiconBuilder(ctx);
   for (const doc of docs) {
+    assert.ok(doc.id, "Prerequisite lexicon must define a non-empty id");
     const imports = (doc.imports ?? []).map((id) => {
       const found = map.get(id);
       assert.ok(found, `Missing prerequisite lexicon '${id}'`);
@@ -1540,8 +2088,8 @@ describe("OGMR Node-API Binding: Spec Conformance Vectors", () => {
     fs.readFileSync(path.join(REPO_ROOT, "spec/vectors/graph.json"), "utf8"),
   ) as GraphVectorsFile;
 
-  it("loads and verifies all 17 Lexicon vectors (7 valid + 10 invalid)", () => {
-    assert.equal(lexVectors.valid.length, 7);
+  it("loads and verifies all 18 Lexicon vectors (8 valid + 10 invalid)", () => {
+    assert.equal(lexVectors.valid.length, 8);
     assert.equal(lexVectors.invalid.length, 10);
 
     for (const vec of lexVectors.valid) {
@@ -1585,8 +2133,10 @@ describe("OGMR Node-API Binding: Spec Conformance Vectors", () => {
           }
         }
 
-        // Lossless dumpJson round-trip
+        // Lossless dumpJson round-trip (Choice 2A: omits optional "id")
         const dumped = lex.dumpJson();
+        const parsedDump = JSON.parse(dumped) as Record<string, unknown>;
+        assert.equal("id" in parsedDump, false, `${vec.name}: Choice 2A dumpJson must omit id`);
         using lbRt = new LexiconBuilder(ctx);
         lbRt.loadJson(dumped);
         using lexRt = lbRt.build();
@@ -1622,52 +2172,40 @@ describe("OGMR Node-API Binding: Spec Conformance Vectors", () => {
     }
   });
 
-  it("loads and verifies all 21 Graph vectors (8 valid + 13 invalid)", () => {
-    assert.equal(graphVectors.valid.length, 8);
-    assert.equal(graphVectors.invalid.length, 13);
+  it("loads and verifies all 27 Graph vectors (12 valid + 15 invalid)", () => {
+    assert.equal(graphVectors.valid.length, 12);
+    assert.equal(graphVectors.invalid.length, 15);
 
     using ctx = new Context();
     const lexMap = buildPrereqLexicons(ctx, graphVectors.lexicons);
 
-    try {
-      for (const vec of graphVectors.valid) {
-        const lexId = vec.pattern?.lexicon ?? vec.graph?.lexicon;
-        assert.ok(lexId, `${vec.name}: missing lexicon ref`);
-        const lex = lexMap.get(lexId);
-        assert.ok(lex, `${vec.name}: unknown lexicon '${lexId}'`);
+    using ab = new AdapterBuilder<undefined>(ctx);
+    ab.setInChannelStep(() => {})
+      .setOutChannelOpen(() => {})
+      .setOutChannelPulse(() => {})
+      .setOutChannelStream(() => {})
+      .setOutChannelClose(() => {});
+    using noopAdapter = ab.build();
 
-        if (vec.target === "PATTERN_ONLY") {
-          using pb = new PatternBuilder(lex);
-          pb.loadJson(JSON.stringify(vec.pattern));
-          using pat = pb.build();
-          assert.ok(pat.getNodeCount() >= 1, vec.name);
-          // Verify lossless pattern dumpJson round-trip
-          using pbRt = new PatternBuilder(lex);
-          pbRt.loadJson(pat.dumpJson());
-          using patRt = pbRt.build();
-          assert.equal(patRt.getNodeCount(), pat.getNodeCount(), `${vec.name}: RT nodes`);
-          assert.equal(patRt.getChannelCount(), pat.getChannelCount(), `${vec.name}: RT channels`);
-        } else if (vec.target === "DIRECT_GRAPH") {
-          using pb = new PatternBuilder(lex);
-          pb.loadJson(JSON.stringify(vec.pattern));
-          using graph = pb.buildGraph();
-          assert.equal(graph.getEntryCount(), vec.expectedInEntries.length, vec.name);
-          for (let i = 0; i < vec.expectedInEntries.length; i++) {
-            const exp = vec.expectedInEntries[i];
-            const got = graph.getEntryAt(i);
-            assert.equal(got.measureId, lex.findMeasure(exp.measure), `${vec.name}: entry[${i}] measure`);
-            approxEqual(
-              got.topologyBandwidth,
-              exp.topologyBandwidth === null ? Infinity : exp.topologyBandwidth,
-            );
-          }
-        } else {
-          using gb = new GraphBuilder(lex);
-          gb.loadJson(JSON.stringify(vec.graph));
-          using graph = gb.build();
-          assert.equal(graph.getEntryCount(), vec.expectedInEntries.length, vec.name);
-          for (let i = 0; i < vec.expectedInEntries.length; i++) {
-            const exp = vec.expectedInEntries[i];
+    try {
+      const verifyValidGraphVector = (vec: GraphValidVector): void => {
+        const lex = lexMap.get(vec.lexiconId);
+        assert.ok(lex, `${vec.name}: unknown lexicon '${vec.lexiconId}'`);
+
+        using gb = new GraphBuilder(lex);
+        gb.loadJson(JSON.stringify(vec.graph));
+        using graph = gb.build();
+
+        assert.equal(graph.getNodeCount(), vec.expected.nodeCount, `${vec.name}: nodeCount`);
+        assert.equal(graph.getChannelCount(), vec.expected.channelCount, `${vec.name}: channelCount`);
+        assert.equal(graph.getEntryCount(), vec.expected.entryCount, `${vec.name}: entryCount`);
+        assert.equal(graph.getInstanceCount(), vec.expected.instanceCount, `${vec.name}: instanceCount`);
+
+        const expectedEntries = vec.expectedInEntries;
+        if (expectedEntries !== undefined) {
+          assert.equal(graph.getEntryCount(), expectedEntries.length, `${vec.name}: entries`);
+          for (let i = 0; i < expectedEntries.length; i++) {
+            const exp: GraphExpectedEntry = expectedEntries[i]!;
             const got = graph.getEntryAt(i);
             assert.equal(got.measureId, lex.findMeasure(exp.measure), `${vec.name}: entry[${i}] measure`);
             approxEqual(
@@ -1676,33 +2214,93 @@ describe("OGMR Node-API Binding: Spec Conformance Vectors", () => {
             );
           }
         }
+
+        if (vec.expected.executable) {
+          using exec = new Execution(graph, noopAdapter);
+          assert.equal(exec.getState(), ExecutionState.ACTIVE, `${vec.name}: executable`);
+        } else {
+          assert.throws(
+            () => new Execution(graph, noopAdapter),
+            (err: unknown) => err instanceof OgmrError && err.status === Status.VALIDATION_FAILED,
+            `${vec.name}: expected 0-entry graph to fail Execution creation`,
+          );
+        }
+
+        // Lossless flat dumpJson round-trip (Choice 2A: omits "lexicon" and "id")
+        const dumped = graph.dumpJson();
+        const parsedDump = JSON.parse(dumped) as Record<string, unknown>;
+        assert.equal(parsedDump.format, "ogmr-graph/1.0.0", `${vec.name}: dump format`);
+        assert.equal("lexicon" in parsedDump, false, `${vec.name}: dump must omit lexicon`);
+        assert.equal("id" in parsedDump, false, `${vec.name}: dump must omit id`);
+
+        using gbRt = new GraphBuilder(lex);
+        gbRt.loadJson(dumped);
+        using graphRt = gbRt.build();
+        assert.equal(graphRt.getNodeCount(), graph.getNodeCount(), `${vec.name}: RT nodes`);
+        assert.equal(graphRt.getChannelCount(), graph.getChannelCount(), `${vec.name}: RT channels`);
+        assert.equal(graphRt.getEntryCount(), graph.getEntryCount(), `${vec.name}: RT entries`);
+      };
+
+      for (const vec of graphVectors.valid) {
+        verifyValidGraphVector(vec);
       }
 
-      for (const vec of graphVectors.invalid) {
-        const lexId = vec.pattern?.lexicon ?? vec.graph?.lexicon;
-        assert.ok(lexId, `${vec.name}: missing lexicon ref`);
-        const lex = lexMap.get(lexId);
-        assert.ok(lex, `${vec.name}: unknown lexicon '${lexId}'`);
+      // Regression (N-02): schema-valid non-executable vector omitting optional `expectedInEntries`
+      // must be processed cleanly without throwing TypeError (matching vectors.schema.json & gtest).
+      const nonExecBase = graphVectors.valid.find((v) => !v.expected.executable);
+      assert.ok(nonExecBase, "Expected at least one non-executable valid graph vector");
+      const omittedEntriesVec: GraphValidVector = {
+        name: `${nonExecBase.name}__omitted_expectedInEntries`,
+        lexiconId: nonExecBase.lexiconId,
+        expected: nonExecBase.expected,
+        graph: nonExecBase.graph,
+      };
+      assert.equal(omittedEntriesVec.expectedInEntries, undefined);
+      verifyValidGraphVector(omittedEntriesVec);
 
-        assert.throws(
-          () => {
-            if (vec.target === "GRAPH") {
+      for (const vec of graphVectors.invalid) {
+        const lex = lexMap.get(vec.lexiconId);
+        assert.ok(lex, `${vec.name}: unknown lexicon '${vec.lexiconId}'`);
+
+        if (vec.expectStage === "EXECUTION_CREATE") {
+          using gb = new GraphBuilder(lex);
+          gb.loadJson(JSON.stringify(vec.graph));
+          using graph = gb.build();
+          assert.equal(graph.getEntryCount(), 0, `${vec.name}: expected 0-entry reusable graph`);
+          assert.throws(
+            () => new Execution(graph, noopAdapter),
+            (err: unknown) => err instanceof OgmrError && err.status === Status[vec.expectStatus],
+            `Expected invalid graph vector '${vec.name}' to fail at EXECUTION_CREATE with ${vec.expectStatus}`,
+          );
+        } else {
+          let caught: OgmrError | undefined;
+          assert.throws(
+            () => {
               using gb = new GraphBuilder(lex);
               gb.loadJson(JSON.stringify(vec.graph));
               using _graph = gb.build();
-            } else if (vec.target === "PATTERN_ONLY") {
-              using pb = new PatternBuilder(lex);
-              pb.loadJson(JSON.stringify(vec.pattern));
-              using _pat = pb.build();
-            } else {
-              using pb = new PatternBuilder(lex);
-              pb.loadJson(JSON.stringify(vec.pattern));
-              using _graph = pb.buildGraph();
-            }
-          },
-          (err: unknown) => err instanceof OgmrError && err.status !== Status.OK,
-          `Expected invalid graph vector '${vec.name}' to fail`,
-        );
+            },
+            (err: unknown) => {
+              if (err instanceof OgmrError) caught = err;
+              return err instanceof OgmrError && err.status === Status[vec.expectStatus];
+            },
+            `Expected invalid graph vector '${vec.name}' to fail at LOAD with ${vec.expectStatus}`,
+          );
+          if (vec.expectJsonError) {
+            assert.equal(
+              caught?.jsonError?.code,
+              JsonErrorCode[vec.expectJsonError],
+              `${vec.name}: expected jsonError ${vec.expectJsonError}`,
+            );
+          }
+          if (vec.expectValidationError) {
+            assert.equal(
+              caught?.validationError?.code,
+              ValidationErrorCode[vec.expectValidationError],
+              `${vec.name}: expected validationError ${vec.expectValidationError}`,
+            );
+          }
+        }
       }
     } finally {
       for (const l of lexMap.values()) l.release();
@@ -1727,11 +2325,11 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
     const sink = lb.addConcept({ name: "sink", allowedMeasures: [mana] });
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    const n1 = pb.addNode({ measureId: mana });
-    const n2 = pb.addNode({ conceptId: sink });
-    pb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: Infinity });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const n1 = gb.addNode({ measureId: mana });
+    const n2 = gb.addNode({ conceptId: sink });
+    gb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: Infinity });
+    using graph = gb.build();
 
     const execRefs: WeakRef<Execution<unknown>>[] = [];
     const adapterRefs: WeakRef<object>[] = [];
@@ -1784,6 +2382,9 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
           return false;
         })
         .setDiagnostic(() => {
+          void exec.getState();
+        })
+        .setCancelResidual(() => {
           void exec.getState();
         });
 
@@ -1842,11 +2443,11 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
     const sink = lb.addConcept({ name: "sink", allowedMeasures: [mana] });
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    const n1 = pb.addNode({ measureId: mana });
-    const n2 = pb.addNode({ conceptId: sink });
-    pb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: Infinity });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const n1 = gb.addNode({ measureId: mana });
+    const n2 = gb.addNode({ conceptId: sink });
+    gb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1, bandwidth: Infinity });
+    using graph = gb.build();
 
     interface ThrowWorld {
       hasStepThrow: boolean;
@@ -1934,9 +2535,9 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
     const mana = lb.addMeasure("mana");
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    pb.addNode({ measureId: mana });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    gb.addNode({ measureId: mana });
+    using graph = gb.build();
 
     interface CaptureWorld {
       openedTag: bigint | null;
@@ -2049,55 +2650,59 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
       }
     }
 
-    // 2. Reentrant getter releasing patterns[0].pattern during graphBuilder.loadJson
+    // 2. Reentrant getter releasing graphs[0].graph during graphBuilder.loadJson
     {
       using lb = new LexiconBuilder(ctx);
       const fire = lb.addMeasure("fire");
       using lex = lb.build();
 
-      using pbA = new PatternBuilder(lex);
-      pbA.addNode({ measureId: fire });
-      const patA = pbA.build();
+      using gbA = new GraphBuilder(lex);
+      gbA.addNode({ measureId: fire });
+      const graphA = gbA.build();
 
-      using pbB = new PatternBuilder(lex);
-      pbB.addNode({ measureId: fire });
-      using patB = pbB.build();
+      using gbB = new GraphBuilder(lex);
+      gbB.addNode({ measureId: fire });
+      using graphB = gbB.build();
 
       const graphJson = JSON.stringify({
         format: "ogmr-graph/1.0.0",
-        lexicon: "test.lex",
         instances: [
-          { pattern: "p.a", name: "a" },
-          { pattern: "p.b", name: "b" },
+          { graph: "g.a", name: "a" },
+          { graph: "g.b", name: "b" },
         ],
         channels: [
-          { fromInstance: "a", fromNode: 1, toInstance: "b", toNode: 1, weight: 1 },
+          {
+            from: { instance: "a", node: 1 },
+            to: { instance: "b", node: 1 },
+            weight: 1,
+          },
         ],
       });
 
-      const reentrantPatterns = [
-        { name: "p.a", pattern: patA },
+      const reentrantGraphs = [
+        { name: "g.a", graph: graphA },
         {
           get name(): string {
-            patA.release();
-            return "p.b";
+            graphA.release();
+            return "g.b";
           },
-          pattern: patB,
+          graph: graphB,
         },
       ];
 
       using gb = new GraphBuilder(lex);
       try {
         assert.throws(
-          () => gb.loadJson(graphJson, reentrantPatterns),
+          () => gb.loadJson(graphJson, reentrantGraphs),
           (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
         );
       } finally {
-        patA.release();
+        graphA.release();
       }
     }
 
-    // 3. Reentrant Object.prototype setter calling lex.release() mid-createConceptInfoObject
+    // 3. Hostile Object.prototype.name accessor cannot intercept createConceptInfoObject,
+    //    and reentrant Array.prototype[0] setter calling lex.release() mid-conversion stays UAF-safe
     {
       using lb = new LexiconBuilder(ctx);
       const fire = lb.addMeasure("fire");
@@ -2112,15 +2717,27 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
       });
       const lex = lb.build();
 
-      let armed = true;
+      let objProtoHits = 0;
+      let arrayArmed = true;
       Object.defineProperty(Object.prototype, "name", {
         configurable: true,
+        get() {
+          objProtoHits++;
+          return "forged";
+        },
+        set() {
+          objProtoHits++;
+          throw new Error("Object.prototype.name setter must never fire");
+        },
+      });
+      Object.defineProperty(Array.prototype, "0", {
+        configurable: true,
         set(val: unknown) {
-          if (armed) {
-            armed = false;
+          if (arrayArmed) {
+            arrayArmed = false;
             lex.release();
           }
-          Object.defineProperty(this, "name", {
+          Object.defineProperty(this, "0", {
             value: val,
             writable: true,
             enumerable: true,
@@ -2130,7 +2747,9 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
       });
       try {
         const info = lex.getConceptInfo(cid);
-        assert.equal(armed, false, "setter must have fired mid-conversion");
+        assert.equal(objProtoHits, 0, "Object.prototype.name accessor must not intercept own data property");
+        assert.equal(arrayArmed, false, "Array.prototype[0] setter must have fired mid-conversion");
+        assert.equal(Object.hasOwn(info, "name"), true);
         assert.equal(info.name, "combo");
         assert.deepEqual(info.allowedMeasures, [fire, ice]);
         assert.deepEqual(info.params, [
@@ -2138,12 +2757,13 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
           { name: "second_param", min: -5, max: 5 },
         ]);
       } finally {
+        delete (Array.prototype as unknown as Record<string, unknown>)["0"];
         delete (Object.prototype as Record<string, unknown>).name;
         lex.release();
       }
     }
 
-    // 4. Reentrant Array.prototype[0] setter calling pat.release() mid-createNodeInfoObject
+    // 4. Reentrant Array.prototype[0] setter calling graph.release() mid-createNodeInfoObject
     {
       using lb = new LexiconBuilder(ctx);
       const fire = lb.addMeasure("fire");
@@ -2157,9 +2777,9 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
       });
       using lex = lb.build();
 
-      using pb = new PatternBuilder(lex);
-      pb.addNode({ measureId: fire, conceptId: cid, params: [12.5, 37.5] });
-      const pat = pb.build();
+      using gb = new GraphBuilder(lex);
+      gb.addNode({ measureId: fire, conceptId: cid, params: [12.5, 37.5] });
+      const graph = gb.build();
 
       let armed = true;
       Object.defineProperty(Array.prototype, "0", {
@@ -2167,7 +2787,7 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
         set(val: unknown) {
           if (armed) {
             armed = false;
-            pat.release();
+            graph.release();
           }
           Object.defineProperty(this, "0", {
             value: val,
@@ -2178,13 +2798,13 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
         },
       });
       try {
-        const info = pat.getNodeAt(0);
+        const info = graph.getNodeAt(0);
         assert.equal(armed, false, "setter must have fired mid-conversion");
         assert.equal(info.id, 1);
         assert.deepEqual(info.params, [12.5, 37.5]);
       } finally {
         delete (Array.prototype as unknown as Record<string, unknown>)["0"];
-        pat.release();
+        graph.release();
       }
     }
   });
@@ -2195,13 +2815,13 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
     const mana = lb.addMeasure("mana");
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    const n1 = pb.addNode({ measureId: mana });
-    const n2 = pb.addNode({ measureId: mana });
+    using gbDirect = new GraphBuilder(lex);
+    const n1 = gbDirect.addNode({ measureId: mana });
+    const n2 = gbDirect.addNode({ measureId: mana });
 
     assert.throws(
       () =>
-        pb.addChannel({
+        gbDirect.addChannel({
           fromNodeId: n1,
           toNodeId: n2,
           exitKind: 0xffffffff as ExitKind,
@@ -2210,27 +2830,24 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
       (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
     );
 
-    using pbSingle = new PatternBuilder(lex);
-    pbSingle.addNode({ measureId: mana });
-    using pat = pbSingle.build();
+    using gbSingle = new GraphBuilder(lex);
+    gbSingle.addNode({ measureId: mana });
+    using graph = gbSingle.build();
 
     using gb = new GraphBuilder(lex);
-    const i1 = gb.addInstance(pat);
-    const i2 = gb.addInstance(pat);
+    const i1 = gb.addInstance(graph);
+    const i2 = gb.addInstance(graph);
     assert.throws(
       () =>
         gb.addChannel({
-          fromInstanceId: i1,
-          fromNodeId: 1,
-          toInstanceId: i2,
-          toNodeId: 1,
+          fromNodeId: gb.getInstanceNode(i1, 1),
+          toNodeId: gb.getInstanceNode(i2, 1),
           exitKind: 0xffffffff as ExitKind,
           weight: 1,
         }),
       (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
     );
 
-    using graph = pbSingle.buildGraph();
     using ab = new AdapterBuilder(ctx);
     ab.setInChannelStep(() => {})
       .setOutChannelOpen(() => {})
@@ -2256,15 +2873,15 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
         const cRest = lb.addConcept({ name: "rest", allowedMeasures: [m] });
         using lex = lb.build();
 
-        using pb = new PatternBuilder(lex);
-        const nIn = pb.addNode({ measureId: m });
-        const nHold = pb.addNode({ measureId: m, conceptId: cHold });
-        pb.addChannel({ fromNodeId: nIn, toNodeId: nHold, exitKind: ExitKind.NONE, weight: 1 });
+        using gb = new GraphBuilder(lex);
+        const nIn = gb.addNode({ measureId: m });
+        const nHold = gb.addNode({ measureId: m, conceptId: cHold });
+        gb.addChannel({ fromNodeId: nIn, toNodeId: nHold, exitKind: ExitKind.NONE, weight: 1 });
         if (wiredRest) {
-          const nRest = pb.addNode({ measureId: m, conceptId: cRest });
-          pb.addChannel({ fromNodeId: nHold, toNodeId: nRest, exitKind: ExitKind.REST, weight: 1 });
+          const nRest = gb.addNode({ measureId: m, conceptId: cRest });
+          gb.addChannel({ fromNodeId: nHold, toNodeId: nRest, exitKind: ExitKind.REST, weight: 1 });
         }
-        using graph = pb.buildGraph();
+        using graph = gb.build();
 
         interface SparseWorld {
           tick: number;
@@ -2350,11 +2967,11 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
     const sink = lb.addConcept({ name: "sink", allowedMeasures: [mana] });
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    const nIn = pb.addNode({ measureId: mana });
-    const nSink = pb.addNode({ conceptId: sink });
-    pb.addChannel({ fromNodeId: nIn, toNodeId: nSink, weight: 1 });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nSink = gb.addNode({ conceptId: sink });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nSink, weight: 1 });
+    using graph = gb.build();
 
     const sentinels: unknown[] = [
       new Error("out-channel-stream-boom"),
@@ -2418,13 +3035,13 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
     const holdB = lb.addConcept({ name: "hold_b", allowedMeasures: [mana] });
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    const nIn = pb.addNode({ measureId: mana });
-    const nA = pb.addNode({ conceptId: holdA });
-    const nB = pb.addNode({ conceptId: holdB });
-    pb.addChannel({ fromNodeId: nIn, toNodeId: nA, weight: 0.5 });
-    pb.addChannel({ fromNodeId: nIn, toNodeId: nB, weight: 0.5 });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nA = gb.addNode({ conceptId: holdA });
+    const nB = gb.addNode({ conceptId: holdB });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nA, weight: 0.5 });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nB, weight: 0.5 });
+    using graph = gb.build();
 
     const err1 = new Error("first-out-channel-close-boom");
     const err2 = new Error("second-out-channel-close-boom");
@@ -2486,13 +3103,13 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
     const second = lb.addConcept({ name: "second", allowedMeasures: [mana] });
     using lex = lb.build();
 
-    using pb = new PatternBuilder(lex);
-    const nIn = pb.addNode({ measureId: mana });
-    const nFirst = pb.addNode({ conceptId: first });
-    const nSecond = pb.addNode({ conceptId: second });
-    pb.addChannel({ fromNodeId: nIn, toNodeId: nFirst, weight: 0.5 });
-    pb.addChannel({ fromNodeId: nIn, toNodeId: nSecond, weight: 0.5 });
-    using graph = pb.buildGraph();
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nFirst = gb.addNode({ conceptId: first });
+    const nSecond = gb.addNode({ conceptId: second });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nFirst, weight: 0.5 });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nSecond, weight: 0.5 });
+    using graph = gb.build();
 
     const errOpen = new Error("out-channel-open-failed");
     const openedOut: bigint[] = [];
@@ -2541,5 +3158,1540 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
     exec.cancel();
     assert.equal(exec.getState(), ExecutionState.CANCELLED);
     assert.deepEqual(closedOut, [{ id: openedOut[0]!, reason: CloseReason.CANCELLED }]);
+  });
+
+  it("populates DiagnosticInfo.sourceTag, InChannelOpenInfo.entryIndex/entryCount, canonical OutChannel info keys, and ExecutionHandle polymorphism", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const fire = lb.addMeasure("fire");
+    lb.addConversion(mana, fire, 1, 0);
+    const sink = lb.addConcept({ name: "sink", allowedMeasures: [fire] });
+    using lex = lb.build();
+
+    // Two-entry graph:
+    //   IN(mana) --(w=1, B=20)--> LIF(fire, threshold=5) --> OUT(sink, PULSE)
+    //   IN(fire) --(w=0.5, B=30)--> LIF(fire, threshold=5)
+    //   IN(fire) --(w=0.5, B=30)--> OUT(sink, CONTINUOUS)
+    using gb = new GraphBuilder(lex);
+    const in1 = gb.addNode({ measureId: mana });
+    const in2 = gb.addNode({ measureId: fire });
+    const lif = gb.addNode({ measureId: fire, threshold: 5 });
+    const outPulse = gb.addNode({ conceptId: sink });
+    const outStream = gb.addNode({ conceptId: sink });
+    gb.addChannel({ fromNodeId: in1, toNodeId: lif, weight: 1, bandwidth: 20 });
+    gb.addChannel({ fromNodeId: in2, toNodeId: lif, weight: 0.5, bandwidth: 30 });
+    gb.addChannel({ fromNodeId: in2, toNodeId: outStream, weight: 0.5, bandwidth: 30 });
+    gb.addChannel({ fromNodeId: lif, toNodeId: outPulse, weight: 1 });
+    using graph = gb.build();
+    assert.equal(graph.getEntryCount(), 2);
+
+    interface TagWorldA {
+      readonly kind: "A";
+      opens: Array<{ entryIndex: number; entryCount: number; measureId: number; sourceTag: bigint }>;
+      diags: DiagnosticInfo[];
+      pulseKeys: string[] | null;
+      streamKeys: string[] | null;
+    }
+
+    interface TagWorldB {
+      readonly kind: "B";
+      diags: DiagnosticInfo[];
+    }
+
+    using abA = new AdapterBuilder<TagWorldA>(ctx);
+    abA
+      .setInChannelOpen((w, info, channelOpenCtx) => {
+        w.opens.push({
+          entryIndex: info.entryIndex,
+          entryCount: info.entryCount,
+          measureId: info.measureId,
+          sourceTag: info.sourceTag,
+        });
+        if (info.entryIndex === 0) {
+          channelOpenCtx.setBandwidth(-5); // triggers BANDWIDTH_CLAMPED with execution sourceTag
+        }
+      })
+      .setInChannelStep((_w, info, inChannelCtx) => {
+        if (info.measureId === fire) {
+          inChannelCtx.supply(12);
+        }
+        inChannelCtx.close();
+      })
+      .setOutChannelOpen(() => {})
+      .setOutChannelPulse((w, info, outChannelCtx) => {
+        if (info.conceptId === sink && outChannelCtx) {
+          w.pulseKeys = Object.keys(info).sort();
+          outChannelCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelStream((w, info, outChannelCtx) => {
+        if (info.conceptId === sink && outChannelCtx) {
+          w.streamKeys = Object.keys(info).sort();
+          outChannelCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelClose(() => {})
+      .setDiagnostic((w, diag) => {
+        w.diags.push(diag);
+      });
+    using adpA = abA.build();
+
+    using abB = new AdapterBuilder<TagWorldB>(ctx);
+    abB
+      .setInChannelStep((_w, _info, inChannelCtx) => {
+        inChannelCtx.supply(-2); // triggers SUPPLIED_CLAMPED with default sourceTag 0n
+        inChannelCtx.close();
+      })
+      .setOutChannelOpen(() => {})
+      .setOutChannelPulse(() => {})
+      .setOutChannelStream(() => {})
+      .setOutChannelClose(() => {})
+      .setDiagnostic((w, diag) => {
+        w.diags.push(diag);
+      });
+    using adpB = abB.build();
+
+    const expectedTag = 0x123456789abcdefn;
+    const execA = new Execution(graph, adpA, { sourceTag: expectedTag });
+    const execB = new Execution(graph, adpB);
+
+    // ExecutionHandle allows heterogeneous Execution<WorldA> / Execution<WorldB> storage
+    const handles: ExecutionHandle[] = [execA, execB];
+    assert.deepEqual(
+      handles.map((h) => h.getState()),
+      [ExecutionState.ACTIVE, ExecutionState.ACTIVE],
+    );
+
+    const worldA: TagWorldA = { kind: "A", opens: [], diags: [], pulseKeys: null, streamKeys: null };
+    const worldB: TagWorldB = { kind: "B", diags: [] };
+    try {
+      execA.step(1.0, worldA);
+      execB.step(1.0, worldB);
+
+      assert.equal(execA.getState(), ExecutionState.FINISHED);
+      assert.equal(execB.getState(), ExecutionState.FINISHED);
+
+      // Verify 2-entry canonical entryIndex / entryCount match graph.getEntryAt(i)
+      assert.equal(worldA.opens.length, 2);
+      assert.deepEqual(
+        worldA.opens.map((o) => [o.entryIndex, o.entryCount, o.measureId, o.sourceTag]),
+        [
+          [0, 2, graph.getEntryAt(0).measureId, expectedTag],
+          [1, 2, graph.getEntryAt(1).measureId, expectedTag],
+        ],
+      );
+
+      // Verify DiagnosticInfo.sourceTag matches explicit BigInt tag and default 0n
+      assert.ok(worldA.diags.length >= 1);
+      assert.ok(worldA.diags.some((d) => d.code === DiagnosticCode.BANDWIDTH_CLAMPED));
+      assert.ok(worldA.diags.every((d) => d.sourceTag === expectedTag));
+
+      assert.ok(worldB.diags.length >= 1);
+      assert.ok(worldB.diags.some((d) => d.code === DiagnosticCode.SUPPLIED_CLAMPED));
+      assert.ok(worldB.diags.every((d) => d.sourceTag === 0n));
+
+      // Verify exact canonical OutChannelPulseInfo & OutChannelStreamInfo key sets
+      assert.deepEqual(worldA.pulseKeys, [
+        "budget",
+        "channelId",
+        "conceptId",
+        "inLocus",
+        "measureId",
+        "outLocus",
+        "params",
+        "sourceTag",
+      ]);
+      assert.deepEqual(worldA.streamKeys, [
+        "budget",
+        "channelId",
+        "conceptId",
+        "dTau",
+        "inLocus",
+        "measureId",
+        "outLocus",
+        "params",
+        "sourceTag",
+      ]);
+    } finally {
+      for (const h of handles) h.release();
+    }
+  });
+
+  it("accepts 0.1+0.1+0.8 and 10x0.1 weights via 1-ULP projection and reports structured ValidationError on EXIT_WEIGHT_OVERFLOW", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const sink = lb.addConcept({ name: "sink", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    // 1. 0.1 + 0.1 + 0.8 compiles cleanly via 1-ULP downward projection
+    {
+      using gb = new GraphBuilder(lex);
+      const nIn = gb.addNode({ measureId: mana });
+      for (const w of [0.1, 0.1, 0.8]) {
+        const dst = gb.addNode({ conceptId: sink });
+        gb.addChannel({ fromNodeId: nIn, toNodeId: dst, weight: w });
+      }
+      using g = gb.build();
+      assert.equal(g.getEntryCount(), 1);
+      assert.equal(gb.getLastError().code, ValidationErrorCode.NONE);
+    }
+
+    // 2. 10 x 0.1 compiles cleanly via 1-ULP downward projection
+    {
+      using gb = new GraphBuilder(lex);
+      const nIn = gb.addNode({ measureId: mana });
+      for (let i = 0; i < 10; i++) {
+        const dst = gb.addNode({ conceptId: sink });
+        gb.addChannel({ fromNodeId: nIn, toNodeId: dst, weight: 0.1 });
+      }
+      using g = gb.build();
+      assert.equal(g.getEntryCount(), 1);
+      assert.equal(gb.getLastError().code, ValidationErrorCode.NONE);
+    }
+
+    // 3. 0.6 + 0.5 fails with EXIT_WEIGHT_OVERFLOW + exact nodeId, exitKind, and value > 1.0
+    {
+      using gb = new GraphBuilder(lex);
+      const nIn = gb.addNode({ measureId: mana });
+      const d1 = gb.addNode({ conceptId: sink });
+      const d2 = gb.addNode({ conceptId: sink });
+      gb.addChannel({ fromNodeId: nIn, toNodeId: d1, weight: 0.6 });
+      gb.addChannel({ fromNodeId: nIn, toNodeId: d2, weight: 0.5 });
+
+      let caught: unknown;
+      assert.throws(() => gb.build(), (err: unknown) => {
+        caught = err;
+        return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+      });
+      const err = caught as OgmrError;
+      assert.ok(err.message.includes("EXIT_WEIGHT_OVERFLOW"), `unexpected message: ${err.message}`);
+      assert.ok(err.validationError !== undefined);
+      assert.equal(err.validationError.code, ValidationErrorCode.EXIT_WEIGHT_OVERFLOW);
+      assert.equal(err.validationError.nodeId, nIn);
+      assert.equal(err.validationError.exitKind, ExitKind.NONE);
+      assert.ok(err.validationError.value > 1.0);
+      assert.deepEqual(gb.getLastError(), err.validationError);
+    }
+  });
+
+  it("populates ValidationError and getLastError() accurately for EMPTY_GRAPH, ARBITRAGE_CYCLE, ZERO_LATENCY_CYCLE, and UNREACHABLE_CONVERSION", () => {
+    using ctx = new Context();
+
+    // 1. ARBITRAGE_CYCLE on LexiconBuilder.build() and LexiconBuilder.loadJson()
+    {
+      using lb = new LexiconBuilder(ctx);
+      const a = lb.addMeasure("arb_a");
+      const b = lb.addMeasure("arb_b");
+      lb.addConversion(a, b, 2.0, 0.0);
+      lb.addConversion(b, a, 1.0, 0.0);
+
+      let caught: unknown;
+      assert.throws(() => lb.build(), (err: unknown) => {
+        caught = err;
+        return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+      });
+      const err = caught as OgmrError;
+      assert.ok(err.message.includes("ARBITRAGE_CYCLE"));
+      assert.equal(err.validationError?.code, ValidationErrorCode.ARBITRAGE_CYCLE);
+      assert.deepEqual(lb.getLastError(), err.validationError);
+
+      // Also via loadJson()
+      using lbJson = new LexiconBuilder(ctx);
+      const arbJson = JSON.stringify({
+        format: "ogmr-lexicon/1.0.0",
+        id: "arb.valerr",
+        measures: [{ name: "ja" }, { name: "jb" }],
+        conversions: [
+          { from: "ja", to: "jb", rate: 2 },
+          { from: "jb", to: "ja", rate: 1 },
+        ],
+      });
+      let caughtJson: unknown;
+      assert.throws(() => lbJson.loadJson(arbJson), (err2: unknown) => {
+        caughtJson = err2;
+        return err2 instanceof OgmrError && err2.status === Status.VALIDATION_FAILED;
+      });
+      const errJson = caughtJson as OgmrError;
+      assert.equal(errJson.jsonError?.code, JsonErrorCode.VALIDATION_FAILED);
+      assert.equal(errJson.validationError?.code, ValidationErrorCode.ARBITRAGE_CYCLE);
+      assert.deepEqual(lbJson.getLastError(), errJson.validationError);
+    }
+
+    // Shared clean lexicon with two disconnected measures (mA, mB) for graph validation tests
+    using lbClean = new LexiconBuilder(ctx);
+    const mA = lbClean.addMeasure("m_a");
+    const mB = lbClean.addMeasure("m_b");
+    using lex = lbClean.build();
+    assert.equal(lbClean.getLastError().code, ValidationErrorCode.NONE);
+
+    // 2. EMPTY_GRAPH on empty GraphBuilder.build(), while a non-empty 0-entry graph succeeds at build()
+    //    and fails only at Execution creation
+    {
+      using gbEmpty = new GraphBuilder(lex);
+      let caught: unknown;
+      assert.throws(() => gbEmpty.build(), (err: unknown) => {
+        caught = err;
+        return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+      });
+      const err = caught as OgmrError;
+      assert.ok(err.message.includes("EMPTY_GRAPH"));
+      assert.equal(err.validationError?.code, ValidationErrorCode.EMPTY_GRAPH);
+      assert.deepEqual(gbEmpty.getLastError(), err.validationError);
+
+      // Contractive 2-node cycle: valid non-empty 0-entry reusable Graph, rejected at Execution create
+      using gbCycle = new GraphBuilder(lex);
+      const n1 = gbCycle.addNode({ measureId: mA, threshold: 5 });
+      const n2 = gbCycle.addNode({ measureId: mA, threshold: 5 });
+      gbCycle.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 0.5 });
+      gbCycle.addChannel({ fromNodeId: n2, toNodeId: n1, weight: 0.5 });
+      using gCycle = gbCycle.build();
+      assert.equal(gCycle.getEntryCount(), 0);
+      assert.equal(gbCycle.getLastError().code, ValidationErrorCode.NONE);
+
+      using ab = new AdapterBuilder<undefined>(ctx);
+      ab.setInChannelStep(() => {})
+        .setOutChannelOpen(() => {})
+        .setOutChannelPulse(() => {})
+        .setOutChannelStream(() => {})
+        .setOutChannelClose(() => {});
+      using noopAdapter = ab.build();
+      assert.throws(
+        () => new Execution(gCycle, noopAdapter),
+        (err2: unknown) => err2 instanceof OgmrError && err2.status === Status.VALIDATION_FAILED,
+      );
+    }
+
+    // 3. ZERO_LATENCY_CYCLE on GraphBuilder.build()
+    {
+      using gb = new GraphBuilder(lex);
+      const nIn = gb.addNode({ measureId: mA });
+      const n1 = gb.addNode({ measureId: mA });
+      const n2 = gb.addNode({ measureId: mA });
+      gb.addChannel({ fromNodeId: nIn, toNodeId: n1, weight: 1 });
+      gb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1 });
+      gb.addChannel({ fromNodeId: n2, toNodeId: n1, weight: 1 });
+
+      let caught: unknown;
+      assert.throws(() => gb.build(), (err: unknown) => {
+        caught = err;
+        return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+      });
+      const err = caught as OgmrError;
+      assert.ok(err.message.includes("ZERO_LATENCY_CYCLE"));
+      assert.equal(err.validationError?.code, ValidationErrorCode.ZERO_LATENCY_CYCLE);
+      assert.deepEqual(gb.getLastError(), err.validationError);
+    }
+
+    // 4. UNREACHABLE_CONVERSION on direct and cross-instance GraphBuilder.build()
+    {
+      using gb = new GraphBuilder(lex);
+      const n1 = gb.addNode({ measureId: mA });
+      const n2 = gb.addNode({ measureId: mB });
+      gb.addChannel({ fromNodeId: n1, toNodeId: n2, weight: 1 });
+
+      let caught: unknown;
+      assert.throws(() => gb.build(), (err: unknown) => {
+        caught = err;
+        return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+      });
+      const err = caught as OgmrError;
+      assert.ok(err.message.includes("UNREACHABLE_CONVERSION"));
+      assert.equal(err.validationError?.code, ValidationErrorCode.UNREACHABLE_CONVERSION);
+      assert.equal(err.validationError?.measureId, mA);
+      assert.equal(err.validationError?.toMeasureId, mB);
+      assert.deepEqual(gb.getLastError(), err.validationError);
+
+      // Cross-instance UNREACHABLE_CONVERSION via GraphBuilder.build()
+      using gbSrc = new GraphBuilder(lex);
+      gbSrc.addNode({ measureId: mA });
+      using gSrc = gbSrc.build();
+
+      using gbDst = new GraphBuilder(lex);
+      gbDst.addNode({ measureId: mB });
+      using gDst = gbDst.build();
+
+      using gbComp = new GraphBuilder(lex);
+      const iSrc = gbComp.addInstance(gSrc);
+      const iDst = gbComp.addInstance(gDst);
+      gbComp.addChannel({
+        fromNodeId: gbComp.getInstanceNode(iSrc, 1),
+        toNodeId: gbComp.getInstanceNode(iDst, 1),
+        weight: 1,
+      });
+
+      let caughtGb: unknown;
+      assert.throws(() => gbComp.build(), (err2: unknown) => {
+        caughtGb = err2;
+        return err2 instanceof OgmrError && err2.status === Status.VALIDATION_FAILED;
+      });
+      const errGb = caughtGb as OgmrError;
+      assert.equal(errGb.validationError?.code, ValidationErrorCode.UNREACHABLE_CONVERSION);
+      assert.equal(errGb.validationError?.measureId, mA);
+      assert.equal(errGb.validationError?.toMeasureId, mB);
+      assert.deepEqual(gbComp.getLastError(), errGb.validationError);
+    }
+  });
+
+  it("clears stale builder validationError across mutators/JSON syntax errors, attaches NOT_FOUND validationError, and reports missing named params", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const freeConcept = lb.addConcept({ name: "free_concept" });
+    const contactId = lb.addConcept({
+      name: "contact",
+      allowedMeasures: [mana],
+      params: [
+        { name: "mode", min: 0, max: 10 },
+        { name: "gain", min: 0, max: 10 },
+      ],
+    });
+    using lex = lb.build();
+
+    // 1. Invalid exitKind -> then invalid weight (2.0): second error must have validationError === undefined & getLastError() === NONE
+    {
+      using gb = new GraphBuilder(lex);
+      const n1 = gb.addNode({ measureId: mana });
+      const n2 = gb.addNode({ measureId: mana });
+
+      let firstErr: OgmrError | undefined;
+      assert.throws(
+        () =>
+          gb.addChannel({
+            fromNodeId: n1,
+            toNodeId: n2,
+            exitKind: ExitKind.FLOW,
+            weight: 1.0,
+          }),
+        (err: unknown) => {
+          if (err instanceof OgmrError) firstErr = err;
+          return err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT;
+        },
+      );
+      assert.equal(firstErr?.validationError?.code, ValidationErrorCode.INVALID_EXIT_KIND);
+      assert.equal(gb.getLastError().code, ValidationErrorCode.INVALID_EXIT_KIND);
+
+      let secondErr: OgmrError | undefined;
+      assert.throws(
+        () =>
+          gb.addChannel({
+            fromNodeId: n1,
+            toNodeId: n2,
+            exitKind: ExitKind.NONE,
+            weight: 2.0,
+          }),
+        (err: unknown) => {
+          if (err instanceof OgmrError) secondErr = err;
+          return err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT;
+        },
+      );
+      assert.equal(secondErr?.validationError, undefined);
+      assert.equal(gb.getLastError().code, ValidationErrorCode.NONE);
+    }
+
+    // 2. Empty GraphBuilder.build() (EMPTY_GRAPH) -> then gb.loadJson("{") must clear validationError & lastError
+    {
+      using gb = new GraphBuilder(lex);
+      let buildErr: OgmrError | undefined;
+      assert.throws(
+        () => gb.build(),
+        (err: unknown) => {
+          if (err instanceof OgmrError) buildErr = err;
+          return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+        },
+      );
+      assert.equal(buildErr?.validationError?.code, ValidationErrorCode.EMPTY_GRAPH);
+      assert.equal(gb.getLastError().code, ValidationErrorCode.EMPTY_GRAPH);
+
+      let syntaxErr: OgmrError | undefined;
+      assert.throws(
+        () => gb.loadJson("{"),
+        (err: unknown) => {
+          if (err instanceof OgmrError) syntaxErr = err;
+          return err instanceof OgmrError && err.jsonError?.code === JsonErrorCode.SYNTAX;
+        },
+      );
+      assert.equal(syntaxErr?.validationError, undefined);
+      assert.equal(gb.getLastError().code, ValidationErrorCode.NONE);
+    }
+
+    // 3. Arbitrage LexiconBuilder.build() (ARBITRAGE_CYCLE) -> then lb.loadJson("{") must clear validationError & lastError
+    {
+      using lbArb = new LexiconBuilder(ctx);
+      const a = lbArb.addMeasure("stale_arb_a");
+      const b = lbArb.addMeasure("stale_arb_b");
+      lbArb.addConversion(a, b, 2.0, 0.0);
+      lbArb.addConversion(b, a, 1.0, 0.0);
+
+      let buildErr: OgmrError | undefined;
+      assert.throws(
+        () => lbArb.build(),
+        (err: unknown) => {
+          if (err instanceof OgmrError) buildErr = err;
+          return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+        },
+      );
+      assert.equal(buildErr?.validationError?.code, ValidationErrorCode.ARBITRAGE_CYCLE);
+      assert.equal(lbArb.getLastError().code, ValidationErrorCode.ARBITRAGE_CYCLE);
+
+      let syntaxErr: OgmrError | undefined;
+      assert.throws(
+        () => lbArb.loadJson("{"),
+        (err: unknown) => {
+          if (err instanceof OgmrError) syntaxErr = err;
+          return err instanceof OgmrError && err.jsonError?.code === JsonErrorCode.SYNTAX;
+        },
+      );
+      assert.equal(syntaxErr?.validationError, undefined);
+      assert.equal(lbArb.getLastError().code, ValidationErrorCode.NONE);
+    }
+
+    // 4. Unknown measureId (and unknown conceptId) in GraphBuilder.addNode(), plus unknown measure in GraphBuilder.addInstance()
+    {
+      using gb = new GraphBuilder(lex);
+      const unknownMeasure = 99999;
+
+      // 4a. Unknown measureId on conceptless node -> NOT_FOUND + UNRESOLVED_MEASURE
+      let errNoConcept: OgmrError | undefined;
+      assert.throws(
+        () => gb.addNode({ measureId: unknownMeasure }),
+        (err: unknown) => {
+          if (err instanceof OgmrError) errNoConcept = err;
+          return err instanceof OgmrError && err.status === Status.NOT_FOUND;
+        },
+      );
+      assert.ok(errNoConcept?.message.includes("UNRESOLVED_MEASURE"));
+      assert.equal(errNoConcept?.validationError?.code, ValidationErrorCode.UNRESOLVED_MEASURE);
+      assert.equal(errNoConcept?.validationError?.nodeId, 1);
+      assert.equal(errNoConcept?.validationError?.measureId, unknownMeasure);
+      assert.deepEqual(gb.getLastError(), errNoConcept?.validationError);
+
+      // 4b. Unknown measureId on wildcard concept node -> NOT_FOUND + UNRESOLVED_MEASURE
+      let errWithConcept: OgmrError | undefined;
+      assert.throws(
+        () => gb.addNode({ measureId: unknownMeasure, conceptId: freeConcept }),
+        (err: unknown) => {
+          if (err instanceof OgmrError) errWithConcept = err;
+          return err instanceof OgmrError && err.status === Status.NOT_FOUND;
+        },
+      );
+      assert.equal(errWithConcept?.validationError?.code, ValidationErrorCode.UNRESOLVED_MEASURE);
+      assert.equal(errWithConcept?.validationError?.measureId, unknownMeasure);
+      assert.equal(errWithConcept?.validationError?.conceptId, freeConcept);
+      assert.deepEqual(gb.getLastError(), errWithConcept?.validationError);
+
+      // 4c. Unknown conceptId with valid measureId -> NOT_FOUND + UNRESOLVED_CONCEPT (replacing prior UNRESOLVED_MEASURE)
+      let errUnknownConcept: OgmrError | undefined;
+      assert.throws(
+        () => gb.addNode({ measureId: mana, conceptId: 99999 }),
+        (err: unknown) => {
+          if (err instanceof OgmrError) errUnknownConcept = err;
+          return err instanceof OgmrError && err.status === Status.NOT_FOUND;
+        },
+      );
+      assert.ok(errUnknownConcept?.message.includes("UNRESOLVED_CONCEPT"));
+      assert.equal(errUnknownConcept?.message.includes("UNKNOWN"), false);
+      assert.equal(errUnknownConcept?.validationError?.code, ValidationErrorCode.UNRESOLVED_CONCEPT);
+      assert.equal(errUnknownConcept?.validationError?.instanceId, INSTANCE_ID_NONE);
+      assert.equal(errUnknownConcept?.validationError?.nodeId, 1);
+      assert.equal(errUnknownConcept?.validationError?.conceptId, 99999);
+      assert.deepEqual(gb.getLastError(), errUnknownConcept?.validationError);
+
+      // 4c-clear. Subsequent non-validation invalid argument clears lastError back to NONE
+      let errNegThreshold: OgmrError | undefined;
+      assert.throws(
+        () => gb.addNode({ measureId: mana, threshold: -1 }),
+        (err: unknown) => {
+          if (err instanceof OgmrError) errNegThreshold = err;
+          return err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT;
+        },
+      );
+      assert.equal(errNegThreshold?.validationError, undefined);
+      assert.equal(gb.getLastError().code, ValidationErrorCode.NONE);
+
+      // 4d. GraphBuilder.addInstance with measure absent from target lexicon -> NOT_FOUND + UNRESOLVED_MEASURE
+      using lbExtra = new LexiconBuilder(ctx);
+      lbExtra.import(lex);
+      const foreignMeasure = lbExtra.addMeasure("foreign_measure");
+      using lexExtra = lbExtra.build();
+      using gbExtra = new GraphBuilder(lexExtra);
+      gbExtra.addNode({ measureId: foreignMeasure });
+      using gExtra = gbExtra.build();
+
+      using gbTarget = new GraphBuilder(lex);
+      let errAddInst: OgmrError | undefined;
+      assert.throws(
+        () => gbTarget.addInstance(gExtra),
+        (err: unknown) => {
+          if (err instanceof OgmrError) errAddInst = err;
+          return err instanceof OgmrError && err.status === Status.NOT_FOUND;
+        },
+      );
+      assert.equal(errAddInst?.validationError?.code, ValidationErrorCode.UNRESOLVED_MEASURE);
+      assert.equal(errAddInst?.validationError?.instanceId, 1);
+      assert.equal(errAddInst?.validationError?.nodeId, 1);
+      assert.equal(errAddInst?.validationError?.measureId, foreignMeasure);
+      assert.deepEqual(gbTarget.getLastError(), errAddInst?.validationError);
+    }
+
+    // 5. Named-parameter object missing required param(s) -> INVALID_PARAM_COUNT with exact provided count
+    {
+      using gb = new GraphBuilder(lex);
+      for (const [paramsObj, expectedCount] of [
+        [{ mode: 1 }, 1],
+        [{}, 0],
+      ] as const) {
+        const graphJson = JSON.stringify({
+          format: "ogmr-graph/1.0.0",
+          nodes: [{ measure: "mana", concept: "contact", params: paramsObj }],
+        });
+        let caught: OgmrError | undefined;
+        assert.throws(
+          () => gb.loadJson(graphJson),
+          (err: unknown) => {
+            if (err instanceof OgmrError) caught = err;
+            return err instanceof OgmrError && err.jsonError?.code === JsonErrorCode.MISSING_FIELD;
+          },
+        );
+        assert.ok(caught?.message.includes("INVALID_PARAM_COUNT"));
+        assert.equal(caught?.validationError?.code, ValidationErrorCode.INVALID_PARAM_COUNT);
+        assert.equal(caught?.validationError?.nodeId, 1);
+        assert.equal(caught?.validationError?.conceptId, contactId);
+        assert.equal(caught?.validationError?.value, expectedCount);
+        assert.deepEqual(gb.getLastError(), caught?.validationError);
+      }
+    }
+  });
+
+  it("supports silent default cancelResidual (unset, null-cleared, and Builder.clear()) while still closing open channels", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const hold = lb.addConcept({ name: "hold", allowedMeasures: [mana] });
+    const sink = lb.addConcept({ name: "sink", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nHold = gb.addNode({ conceptId: hold });
+    const nLif = gb.addNode({ measureId: mana, threshold: 100 });
+    const nSink = gb.addNode({ conceptId: sink });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nHold, weight: 0.5 });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nLif, weight: 0.5 });
+    gb.addChannel({ fromNodeId: nLif, toNodeId: nSink, weight: 1 });
+    using graph = gb.build();
+
+    let closeOutReasons: CloseReason[] = [];
+    let residualCalls = 0;
+
+    const wireCore = (ab: AdapterBuilder<undefined>): void => {
+      ab.setInChannelStep((_w, _info, inChannelCtx) => {
+        inChannelCtx.supply(100);
+        inChannelCtx.close();
+      })
+        .setOutChannelOpen((_w, info, channelOpenCtx) => {
+          if (info.conceptId === hold) channelOpenCtx.setBandwidth(0);
+        })
+        .setOutChannelPulse(() => {})
+        .setOutChannelStream(() => {})
+        .setOutChannelClose((_w, info) => {
+          closeOutReasons.push(info.reason);
+        });
+    };
+
+    using ab = new AdapterBuilder<undefined>(ctx);
+
+    // 1. Unset cancelResidual -> silent cancel, closeOut(CANCELLED) still delivered
+    wireCore(ab);
+    {
+      closeOutReasons = [];
+      residualCalls = 0;
+      using adapter = ab.build();
+      using exec = new Execution(graph, adapter);
+      exec.step(1.0);
+      assert.equal(exec.getState(), ExecutionState.ACTIVE);
+      exec.cancel();
+      assert.equal(exec.getState(), ExecutionState.CANCELLED);
+      assert.deepEqual(closeOutReasons, [CloseReason.CANCELLED]);
+      assert.equal(residualCalls, 0);
+    }
+
+    // 2. Registered then cleared with null -> takes zero-callback native fast path
+    ab.setCancelResidual(() => {
+      residualCalls++;
+    });
+    ab.setCancelResidual(null);
+    {
+      closeOutReasons = [];
+      residualCalls = 0;
+      using adapter = ab.build();
+      using exec = new Execution(graph, adapter);
+      exec.step(1.0);
+      assert.equal(exec.getState(), ExecutionState.ACTIVE);
+      exec.cancel();
+      assert.equal(exec.getState(), ExecutionState.CANCELLED);
+      assert.deepEqual(closeOutReasons, [CloseReason.CANCELLED]);
+      assert.equal(residualCalls, 0);
+    }
+
+    // 3. Registered then cleared via ab.clear() -> cancelResidual is reset to null
+    ab.setCancelResidual(() => {
+      residualCalls++;
+    });
+    ab.clear();
+    wireCore(ab);
+    {
+      closeOutReasons = [];
+      residualCalls = 0;
+      using adapter = ab.build();
+      using exec = new Execution(graph, adapter);
+      exec.step(1.0);
+      assert.equal(exec.getState(), ExecutionState.ACTIVE);
+      exec.cancel();
+      assert.equal(exec.getState(), ExecutionState.CANCELLED);
+      assert.deepEqual(closeOutReasons, [CloseReason.CANCELLED]);
+      assert.equal(residualCalls, 0);
+    }
+  });
+
+  it("drains all 3 primary cancelResidual stores (outChannels, LIF nodeAcc, finite-bandwidth intBufs) with exact measureId, amount, locus, and sourceTag", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const hold = lb.addConcept({ name: "hold", allowedMeasures: [mana] });
+    const sink = lb.addConcept({ name: "sink", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    // Graph holding positive measure in all 3 stores after Tick 1 (dTau = 1.0, supply = 100):
+    //   Branch 1 (w=0.25): nIn -> nHold (OUT B_eff=0)         => outChannels holds 25 (outLocus = "out-channel")
+    //   Branch 2 (w=0.35): nIn -> nLif(100) -> nSink          => nodeAcc holds 35 (in-origin locus)
+    //   Branch 3 (w=0.40, B=10): nIn -> nPipe -> nSink        => 10 consumed, intBufs holds 30 (in-origin locus)
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nHold = gb.addNode({ conceptId: hold });
+    const nLif = gb.addNode({ measureId: mana, threshold: 100 });
+    const nPipe = gb.addNode({ measureId: mana });
+    const nSink = gb.addNode({ conceptId: sink });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nHold, weight: 0.25 });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nLif, weight: 0.35 });
+    gb.addChannel({ fromNodeId: nLif, toNodeId: nSink, weight: 1 });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nPipe, weight: 0.40, bandwidth: 10 });
+    gb.addChannel({ fromNodeId: nPipe, toNodeId: nSink, weight: 1 });
+    using graph = gb.build();
+
+    interface ResidualWorld {
+      consumed: number;
+      closeReasons: CloseReason[];
+      residuals: CancelResidualInfo[];
+    }
+
+    const inOriginLocus = encodeJsonLocus({ store: "in-origin" });
+    const outChannelLocus = encodeJsonLocus({ store: "out-channel" });
+    const tag = 0xfeedfacecafebeefn;
+
+    using ab = new AdapterBuilder<ResidualWorld>(ctx);
+    ab.setInChannelOpen((_w, _info, channelOpenCtx) => {
+      channelOpenCtx.setOutLocus(inOriginLocus);
+    })
+      .setInChannelStep((_w, _info, inChannelCtx) => {
+        inChannelCtx.supply(100);
+        inChannelCtx.close();
+      })
+      .setOutChannelOpen((_w, info, channelOpenCtx) => {
+        if (info.conceptId === hold) {
+          channelOpenCtx.setBandwidth(0);
+          channelOpenCtx.setOutLocus(outChannelLocus);
+        }
+      })
+      .setOutChannelPulse((w, info, outChannelCtx) => {
+        if (info.conceptId === sink && outChannelCtx) {
+          w.consumed += info.budget;
+          outChannelCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelStream((w, info, outChannelCtx) => {
+        if (info.conceptId === sink && outChannelCtx) {
+          w.consumed += info.budget;
+          outChannelCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelClose((w, info) => {
+        if (info.conceptId === hold) w.closeReasons.push(info.reason);
+      })
+      .setCancelResidual((w, info) => {
+        w.residuals.push(info);
+      });
+
+    using adapter = ab.build();
+    using exec = new Execution(graph, adapter, {
+      initialLocus: encodeJsonLocus({ store: "init" }),
+      sourceTag: tag,
+    });
+
+    const world: ResidualWorld = { consumed: 0, closeReasons: [], residuals: [] };
+    exec.step(1.0, world);
+    assert.equal(exec.getState(), ExecutionState.ACTIVE);
+    approxEqual(world.consumed, 10);
+    assert.equal(world.residuals.length, 0);
+
+    exec.cancel(world);
+    assert.equal(exec.getState(), ExecutionState.CANCELLED);
+    assert.deepEqual(world.closeReasons, [CloseReason.CANCELLED]);
+
+    // Canonical drain order: outChannels (25) -> nodeAcc (35) -> intBufs (30)
+    assert.equal(world.residuals.length, 3);
+    for (const r of world.residuals) {
+      assert.equal(r.measureId, mana);
+      assert.equal(r.sourceTag, tag);
+      assert.ok(r.locus instanceof Uint8Array);
+      assert.ok(r.amount > 0);
+    }
+    approxEqual(world.residuals[0]!.amount, 25);
+    assert.deepEqual(decodeJsonLocus(world.residuals[0]!.locus), { store: "out-channel" });
+    approxEqual(world.residuals[1]!.amount, 35);
+    assert.deepEqual(decodeJsonLocus(world.residuals[1]!.locus), { store: "in-origin" });
+    approxEqual(world.residuals[2]!.amount, 30);
+    assert.deepEqual(decodeJsonLocus(world.residuals[2]!.locus), { store: "in-origin" });
+
+    const totalCancelled = world.residuals.reduce((acc, r) => acc + r.amount, 0);
+    approxEqual(world.consumed + totalCancelled, 100);
+  });
+
+  it("accounts exact per-measure cancelResidual on overlapping multi-entry graph (mana->heat emit + heat LIF)", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const heat = lb.addMeasure("heat");
+    // 100 mana -> 87.5 heat + 12.5 mana waste (rate / (1 - loss) = 0.875 / 0.875 = 1.0)
+    lb.addConversion(mana, heat, 0.875, 0.125);
+    const emit = lb.addConcept({ name: "emit", allowedMeasures: [heat] });
+    using lex = lb.build();
+
+    // Entry 0: mana IN 100 -> heat emit (87.5 heat absorbed + 12.5 mana OUT(NONE) waste)
+    // Entry 1: heat IN 100 -> heat LIF(200) -> heat emit (100 heat held in LIF)
+    using gb = new GraphBuilder(lex);
+    const manaIn = gb.addNode({ measureId: mana });
+    const emitHeat = gb.addNode({ measureId: heat, conceptId: emit });
+    const heatIn = gb.addNode({ measureId: heat });
+    const heatLif = gb.addNode({ measureId: heat, threshold: 200 });
+    const emitLif = gb.addNode({ measureId: heat, conceptId: emit });
+    gb.addChannel({ fromNodeId: manaIn, toNodeId: emitHeat, weight: 1 });
+    gb.addChannel({ fromNodeId: heatIn, toNodeId: heatLif, weight: 1 });
+    gb.addChannel({ fromNodeId: heatLif, toNodeId: emitLif, weight: 1 });
+    using graph = gb.build();
+    assert.equal(graph.getEntryCount(), 2);
+
+    interface MultiEntryWorld {
+      heatAbsorbed: number;
+      manaWaste: number;
+      residuals: CancelResidualInfo[];
+    }
+
+    using ab = new AdapterBuilder<MultiEntryWorld>(ctx);
+    ab.setInChannelOpen((_w, info, channelOpenCtx) => {
+      channelOpenCtx.setOutLocus(
+        encodeJsonLocus({ entry: info.measureId === mana ? "mana-in" : "heat-in" }),
+      );
+    })
+      .setInChannelStep((_w, info, inChannelCtx) => {
+        inChannelCtx.supply(100);
+        // manaIn finishes its burst; heatIn stays open mid-charge toward LIF(200) until cancelled
+        if (info.measureId === mana) {
+          inChannelCtx.close();
+        }
+      })
+      .setOutChannelOpen(() => {})
+      .setOutChannelPulse(() => {})
+      .setOutChannelStream((w, info, outChannelCtx) => {
+        if (info.conceptId === CONCEPT_ID_NONE) {
+          assert.equal(outChannelCtx, null);
+          if (info.measureId === mana) w.manaWaste += info.budget;
+          return;
+        }
+        if (info.conceptId === emit && outChannelCtx) {
+          w.heatAbsorbed += info.budget;
+          outChannelCtx.consume(info.budget);
+        }
+      })
+      .setOutChannelClose(() => {})
+      .setCancelResidual((w, info) => {
+        w.residuals.push(info);
+      });
+
+    using adapter = ab.build();
+    using exec = new Execution(graph, adapter, { sourceTag: 77n });
+
+    const world: MultiEntryWorld = { heatAbsorbed: 0, manaWaste: 0, residuals: [] };
+    exec.step(1.0, world);
+    assert.equal(exec.getState(), ExecutionState.ACTIVE);
+    approxEqual(world.heatAbsorbed, 87.5);
+    approxEqual(world.manaWaste, 12.5);
+
+    exec.cancel(world);
+    assert.equal(exec.getState(), ExecutionState.CANCELLED);
+
+    // Exact Core-authoritative cancel accounting: 100 heat residual and ZERO mana residual
+    assert.equal(world.residuals.length, 1);
+    assert.equal(world.residuals[0]!.measureId, heat);
+    approxEqual(world.residuals[0]!.amount, 100);
+    assert.equal(world.residuals[0]!.sourceTag, 77n);
+    assert.deepEqual(decodeJsonLocus(world.residuals[0]!.locus), { entry: "heat-in" });
+    assert.equal(world.residuals.filter((r) => r.measureId === mana).length, 0);
+  });
+
+  it("preserves cancelResidual Error and undefined throws, enforces zero-callback release, and guards cancelResidual reentrancy", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const hold = lb.addConcept({ name: "hold", allowedMeasures: [mana] });
+    const sink = lb.addConcept({ name: "sink", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nHold = gb.addNode({ conceptId: hold });
+    const nLif = gb.addNode({ measureId: mana, threshold: 100 });
+    const nSink = gb.addNode({ conceptId: sink });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nHold, weight: 0.4 });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nLif, weight: 0.6 });
+    gb.addChannel({ fromNodeId: nLif, toNodeId: nSink, weight: 1 });
+    using graph = gb.build();
+
+    interface SafetyWorld {
+      closeCount: number;
+      residualCount: number;
+      throwOnClose: boolean;
+      closeThrowVal: unknown;
+      throwOnResidual: boolean;
+      residualThrowVal: unknown;
+      reentrantExec: Execution<SafetyWorld> | null;
+      stepReentrantStatus: Status | null;
+      cancelReentrantStatus: Status | null;
+    }
+
+    const makeWorld = (): SafetyWorld => ({
+      closeCount: 0,
+      residualCount: 0,
+      throwOnClose: false,
+      closeThrowVal: undefined,
+      throwOnResidual: false,
+      residualThrowVal: undefined,
+      reentrantExec: null,
+      stepReentrantStatus: null,
+      cancelReentrantStatus: null,
+    });
+
+    using ab = new AdapterBuilder<SafetyWorld>(ctx);
+    ab.setInChannelStep((_w, _info, inChannelCtx) => {
+      inChannelCtx.supply(100);
+      inChannelCtx.close();
+    })
+      .setOutChannelOpen((_w, info, channelOpenCtx) => {
+        if (info.conceptId === hold) channelOpenCtx.setBandwidth(0);
+      })
+      .setOutChannelPulse(() => {})
+      .setOutChannelStream(() => {})
+      .setOutChannelClose((w) => {
+        w.closeCount++;
+        if (w.throwOnClose) {
+          w.throwOnClose = false;
+          throw w.closeThrowVal;
+        }
+      })
+      .setCancelResidual((w) => {
+        w.residualCount++;
+        if (w.reentrantExec) {
+          const target = w.reentrantExec;
+          w.reentrantExec = null;
+          try {
+            target.step(0.1, w);
+          } catch (e) {
+            if (e instanceof OgmrError) w.stepReentrantStatus = e.status;
+          }
+          try {
+            target.cancel(w);
+          } catch (e) {
+            if (e instanceof OgmrError) w.cancelReentrantStatus = e.status;
+          }
+        }
+        if (w.throwOnResidual) {
+          w.throwOnResidual = false;
+          throw w.residualThrowVal;
+        }
+      });
+    using adapter = ab.build();
+
+    const NOT_THROWN = Symbol("not-thrown");
+
+    // 1. cancelResidual throws Error -> exact Error preserved, 2nd residual suppressed, open channel closed, CANCELLED
+    {
+      const boom = new Error("cancel-residual-boom");
+      const w = makeWorld();
+      w.throwOnResidual = true;
+      w.residualThrowVal = boom;
+      using exec = new Execution(graph, adapter);
+      exec.step(1.0, w);
+      let caught: unknown = NOT_THROWN;
+      try {
+        exec.cancel(w);
+      } catch (e) {
+        caught = e;
+      }
+      assert.equal(Object.is(caught, boom), true);
+      assert.equal(w.closeCount, 1);
+      assert.equal(w.residualCount, 1, "subsequent cancelResidual callbacks must be suppressed after throw");
+      assert.equal(exec.getState(), ExecutionState.CANCELLED);
+    }
+
+    // 2. cancelResidual throws undefined -> exact undefined preserved, 2nd residual suppressed, CANCELLED
+    {
+      const w = makeWorld();
+      w.throwOnResidual = true;
+      w.residualThrowVal = undefined;
+      using exec = new Execution(graph, adapter);
+      exec.step(1.0, w);
+      let caught: unknown = NOT_THROWN;
+      try {
+        exec.cancel(w);
+      } catch (e) {
+        caught = e;
+      }
+      assert.equal(Object.is(caught, undefined), true);
+      assert.equal(w.closeCount, 1);
+      assert.equal(w.residualCount, 1);
+      assert.equal(exec.getState(), ExecutionState.CANCELLED);
+    }
+
+    // 3. Earlier outChannelClose throws -> first exception preserved, cancelResidual suppressed (0 calls), CANCELLED
+    {
+      const closeErr = new Error("close-out-before-residual");
+      const w = makeWorld();
+      w.throwOnClose = true;
+      w.closeThrowVal = closeErr;
+      using exec = new Execution(graph, adapter);
+      exec.step(1.0, w);
+      let caught: unknown = NOT_THROWN;
+      try {
+        exec.cancel(w);
+      } catch (e) {
+        caught = e;
+      }
+      assert.equal(Object.is(caught, closeErr), true);
+      assert.equal(w.closeCount, 1);
+      assert.equal(w.residualCount, 0);
+      assert.equal(exec.getState(), ExecutionState.CANCELLED);
+    }
+
+    // 4. Zero-callback release() -> 0 closeOut and 0 cancelResidual invocations
+    {
+      const w = makeWorld();
+      const exec = new Execution(graph, adapter);
+      exec.step(1.0, w);
+      assert.equal(exec.getState(), ExecutionState.ACTIVE);
+      exec.release();
+      assert.equal(w.closeCount, 0);
+      assert.equal(w.residualCount, 0);
+    }
+
+    // 5. Reentrancy firewall inside cancelResidual: both step() and cancel() throw REENTRANT_CALL
+    {
+      const w = makeWorld();
+      using exec = new Execution(graph, adapter);
+      exec.step(1.0, w);
+      w.reentrantExec = exec;
+      exec.cancel(w);
+      assert.equal(w.stepReentrantStatus, Status.REENTRANT_CALL);
+      assert.equal(w.cancelReentrantStatus, Status.REENTRANT_CALL);
+      assert.equal(w.residualCount, 2);
+      assert.equal(exec.getState(), ExecutionState.CANCELLED);
+    }
+  });
+
+  it("defends cancelResidual and channel callback payloads against hostile Object.prototype getters/setters", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const hold = lb.addConcept({ name: "hold", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nHold = gb.addNode({ conceptId: hold });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nHold, weight: 1 });
+    using graph = gb.build();
+
+    const expectedTag = 12345n;
+    const expectedLocus = encodeJsonLocus({ origin: "sealed-channel" });
+    const observedResiduals: CancelResidualInfo[] = [];
+    let observedOpenSourceTag: bigint | null = null;
+    let protoInterceptCount = 0;
+
+    using ab = new AdapterBuilder<undefined>(ctx);
+    ab.setInChannelStep((_w, _info, inChannelCtx) => {
+      inChannelCtx.supply(100);
+      inChannelCtx.close();
+    })
+      .setOutChannelOpen((_w, info, channelOpenCtx) => {
+        assert.equal(Object.hasOwn(info, "measureId"), true);
+        assert.equal(Object.hasOwn(info, "sourceTag"), true);
+        observedOpenSourceTag = info.sourceTag;
+        channelOpenCtx.setBandwidth(0);
+        channelOpenCtx.setOutLocus(expectedLocus);
+      })
+      .setOutChannelPulse(() => {})
+      .setOutChannelStream(() => {})
+      .setOutChannelClose(() => {})
+      .setCancelResidual((_w, info) => {
+        assert.equal(Object.hasOwn(info, "measureId"), true);
+        assert.equal(Object.hasOwn(info, "amount"), true);
+        assert.equal(Object.hasOwn(info, "locus"), true);
+        assert.equal(Object.hasOwn(info, "sourceTag"), true);
+        observedResiduals.push(info);
+      });
+
+    using adapter = ab.build();
+    using exec = new Execution(graph, adapter, { sourceTag: expectedTag });
+
+    const hostileProps = ["measureId", "amount", "locus", "sourceTag"] as const;
+    Object.defineProperty(Object.prototype, "measureId", {
+      configurable: true,
+      get() {
+        protoInterceptCount++;
+        return 99999;
+      },
+      set() {
+        protoInterceptCount++;
+        throw new Error("hostile measureId setter intercepted");
+      },
+    });
+    Object.defineProperty(Object.prototype, "amount", {
+      configurable: true,
+      get() {
+        protoInterceptCount++;
+        return 777;
+      },
+      set() {
+        protoInterceptCount++;
+        throw new Error("hostile amount setter intercepted");
+      },
+    });
+    Object.defineProperty(Object.prototype, "locus", {
+      configurable: true,
+      get() {
+        protoInterceptCount++;
+        return new Uint8Array([9, 9, 9]);
+      },
+      set() {
+        protoInterceptCount++;
+        throw new Error("hostile locus setter intercepted");
+      },
+    });
+    Object.defineProperty(Object.prototype, "sourceTag", {
+      configurable: true,
+      get() {
+        protoInterceptCount++;
+        return 999n;
+      },
+      set() {
+        protoInterceptCount++;
+        throw new Error("hostile sourceTag setter intercepted");
+      },
+    });
+
+    try {
+      exec.step(1.0);
+      assert.equal(exec.getState(), ExecutionState.ACTIVE);
+      assert.equal(observedOpenSourceTag, expectedTag);
+
+      exec.cancel();
+      assert.equal(exec.getState(), ExecutionState.CANCELLED);
+      assert.equal(observedResiduals.length, 1);
+      assert.equal(observedResiduals[0]!.measureId, mana);
+      approxEqual(observedResiduals[0]!.amount, 100);
+      assert.deepEqual(decodeJsonLocus(observedResiduals[0]!.locus), { origin: "sealed-channel" });
+      assert.equal(observedResiduals[0]!.sourceTag, expectedTag);
+      assert.equal(protoInterceptCount, 0, "hostile Object.prototype accessors must never fire");
+    } finally {
+      for (const prop of hostileProps) {
+        delete (Object.prototype as Record<string, unknown>)[prop];
+      }
+    }
+  });
+
+  it("reports ValidationErrorCode.UNRESOLVED_CONCEPT on GraphBuilder.addNode and GraphBuilder.addInstance with unknown conceptId (N-03)", () => {
+    assert.equal(ValidationErrorCode.UNRESOLVED_CONCEPT, 10);
+
+    using ctx = new Context();
+    using lbBase = new LexiconBuilder(ctx);
+    const mana = lbBase.addMeasure("mana");
+    using lexBase = lbBase.build();
+
+    using lbExt = new LexiconBuilder(ctx);
+    lbExt.import(lexBase);
+    const foreignConcept = lbExt.addConcept({
+      name: "foreign_concept",
+      allowedMeasures: [mana],
+    });
+    using lexExt = lbExt.build();
+
+    // 1. Direct addNode with unknown conceptId after 1 valid root node -> NOT_FOUND + UNRESOLVED_CONCEPT at nodeId 2
+    {
+      using gb = new GraphBuilder(lexBase);
+      const n1 = gb.addNode({ measureId: mana });
+      assert.equal(n1, 1);
+
+      let caught: OgmrError | undefined;
+      assert.throws(
+        () => gb.addNode({ measureId: mana, conceptId: foreignConcept }),
+        (err: unknown) => {
+          if (err instanceof OgmrError) caught = err;
+          return err instanceof OgmrError && err.status === Status.NOT_FOUND;
+        },
+      );
+      assert.ok(caught !== undefined);
+      assert.ok(caught.message.includes("UNRESOLVED_CONCEPT"));
+      assert.equal(caught.message.includes("UNKNOWN"), false);
+      assert.ok(caught.validationError !== undefined);
+      assert.equal(caught.validationError.code, ValidationErrorCode.UNRESOLVED_CONCEPT);
+      assert.equal(caught.validationError.instanceId, INSTANCE_ID_NONE);
+      assert.equal(caught.validationError.nodeId, 2);
+      assert.equal(caught.validationError.conceptId, foreignConcept);
+      assert.deepEqual(gb.getLastError(), caught.validationError);
+    }
+
+    // 2. addInstance with child graph whose concept is absent from target lexicon -> NOT_FOUND + UNRESOLVED_CONCEPT
+    {
+      using gbChildSingle = new GraphBuilder(lexExt);
+      gbChildSingle.addNode({ measureId: mana, conceptId: foreignConcept });
+      using gChildSingle = gbChildSingle.build();
+
+      using gbFresh = new GraphBuilder(lexBase);
+      let caughtSingle: OgmrError | undefined;
+      assert.throws(
+        () => gbFresh.addInstance(gChildSingle),
+        (err: unknown) => {
+          if (err instanceof OgmrError) caughtSingle = err;
+          return err instanceof OgmrError && err.status === Status.NOT_FOUND;
+        },
+      );
+      assert.ok(caughtSingle !== undefined);
+      assert.ok(caughtSingle.message.includes("UNRESOLVED_CONCEPT"));
+      assert.equal(caughtSingle.message.includes("UNKNOWN"), false);
+      assert.ok(caughtSingle.validationError !== undefined);
+      assert.equal(caughtSingle.validationError.code, ValidationErrorCode.UNRESOLVED_CONCEPT);
+      assert.equal(caughtSingle.validationError.instanceId, 1);
+      assert.equal(caughtSingle.validationError.nodeId, 1);
+      assert.equal(caughtSingle.validationError.conceptId, foreignConcept);
+      assert.deepEqual(gbFresh.getLastError(), caughtSingle.validationError);
+
+      // Multi-node child instantiated after 1 direct root node: child node #2 maps to unified nodeId 3
+      using gbChildMulti = new GraphBuilder(lexExt);
+      const c1 = gbChildMulti.addNode({ measureId: mana });
+      const c2 = gbChildMulti.addNode({ measureId: mana, conceptId: foreignConcept });
+      gbChildMulti.addChannel({ fromNodeId: c1, toNodeId: c2, weight: 1.0 });
+      using gChildMulti = gbChildMulti.build();
+
+      using gbWithRoot = new GraphBuilder(lexBase);
+      assert.equal(gbWithRoot.addNode({ measureId: mana }), 1);
+      let caughtMulti: OgmrError | undefined;
+      assert.throws(
+        () => gbWithRoot.addInstance(gChildMulti),
+        (err: unknown) => {
+          if (err instanceof OgmrError) caughtMulti = err;
+          return err instanceof OgmrError && err.status === Status.NOT_FOUND;
+        },
+      );
+      assert.ok(caughtMulti !== undefined);
+      assert.ok(caughtMulti.message.includes("UNRESOLVED_CONCEPT"));
+      assert.equal(caughtMulti.message.includes("UNKNOWN"), false);
+      assert.ok(caughtMulti.validationError !== undefined);
+      assert.equal(caughtMulti.validationError.code, ValidationErrorCode.UNRESOLVED_CONCEPT);
+      assert.equal(caughtMulti.validationError.instanceId, 1);
+      assert.equal(caughtMulti.validationError.nodeId, 3);
+      assert.equal(caughtMulti.validationError.conceptId, foreignConcept);
+      assert.deepEqual(gbWithRoot.getLastError(), caughtMulti.validationError);
+
+      // External NamedGraph via loadJson referencing unknown conceptId also reports UNRESOLVED_CONCEPT
+      using gbJson = new GraphBuilder(lexBase);
+      const extConceptJson = JSON.stringify({
+        format: "ogmr-graph/1.0.0",
+        instances: [{ graph: "ext.concept", name: "sub" }],
+      });
+      let caughtJson: OgmrError | undefined;
+      assert.throws(
+        () => gbJson.loadJson(extConceptJson, [{ name: "ext.concept", graph: gChildSingle }]),
+        (err: unknown) => {
+          if (err instanceof OgmrError) caughtJson = err;
+          return err instanceof OgmrError && err.status === Status.NOT_FOUND;
+        },
+      );
+      assert.ok(caughtJson !== undefined);
+      assert.equal(caughtJson.jsonError?.code, JsonErrorCode.UNRESOLVED_REF);
+      assert.ok(caughtJson.message.includes("UNRESOLVED_CONCEPT"));
+      assert.equal(caughtJson.message.includes("UNKNOWN"), false);
+      assert.ok(caughtJson.validationError !== undefined);
+      assert.equal(caughtJson.validationError.code, ValidationErrorCode.UNRESOLVED_CONCEPT);
+      assert.equal(caughtJson.validationError.instanceId, 1);
+      assert.equal(caughtJson.validationError.nodeId, 1);
+      assert.equal(caughtJson.validationError.conceptId, foreignConcept);
+      assert.deepEqual(gbJson.getLastError(), caughtJson.validationError);
+    }
+  });
+
+  it("zeros instanceId and nodeId for validation errors inside unused inline nested subgraphs in GraphBuilder.loadJson (M-02)", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const burn = lb.addConcept({ name: "burn", allowedMeasures: [mana] });
+    assert.ok(burn > CONCEPT_ID_NONE);
+    using lex = lb.build();
+
+    // 1. Valid root node #1 + unused broken inline subgraph ({ "name": "bad-child" } omitting measure)
+    {
+      using gb = new GraphBuilder(lex);
+      const brokenInlineJson = JSON.stringify({
+        format: "ogmr-graph/1.0.0",
+        subgraphs: {
+          unused_broken: {
+            nodes: [{ name: "bad-child" }],
+          },
+        },
+        nodes: [
+          { name: "root_ok", measure: "mana" },
+          { name: "root_burn", concept: "burn" },
+        ],
+        channels: [{ from: "root_ok", to: "root_burn", weight: 1.0 }],
+      });
+
+      let caught: OgmrError | undefined;
+      assert.throws(
+        () => gb.loadJson(brokenInlineJson),
+        (err: unknown) => {
+          if (err instanceof OgmrError) caught = err;
+          return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+        },
+      );
+      assert.ok(caught !== undefined);
+      assert.equal(caught.jsonError?.code, JsonErrorCode.MISSING_FIELD);
+      assert.ok(caught.message.includes("UNRESOLVED_MEASURE"));
+      assert.ok(caught.validationError !== undefined);
+      assert.equal(caught.validationError.code, ValidationErrorCode.UNRESOLVED_MEASURE);
+      assert.equal(caught.validationError.instanceId, INSTANCE_ID_NONE);
+      assert.equal(caught.validationError.nodeId, NODE_ID_NONE);
+      assert.deepEqual(gb.getLastError(), caught.validationError);
+    }
+
+    // 2. Unused inline subgraph with EXIT_WEIGHT_OVERFLOW also zeros instanceId and nodeId
+    {
+      using gb = new GraphBuilder(lex);
+      const overflowInlineJson = JSON.stringify({
+        format: "ogmr-graph/1.0.0",
+        subgraphs: {
+          unused_overflow: {
+            nodes: [
+              { name: "sub_src", measure: "mana" },
+              { name: "sub_dst", measure: "mana" },
+            ],
+            channels: [
+              { from: "sub_src", to: "sub_dst", weight: 0.7 },
+              { from: "sub_src", to: "sub_dst", weight: 0.7 },
+            ],
+          },
+        },
+        nodes: [{ name: "root_ok", measure: "mana" }],
+      });
+
+      let caught: OgmrError | undefined;
+      assert.throws(
+        () => gb.loadJson(overflowInlineJson),
+        (err: unknown) => {
+          if (err instanceof OgmrError) caught = err;
+          return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+        },
+      );
+      assert.ok(caught !== undefined);
+      assert.equal(caught.jsonError?.code, JsonErrorCode.VALIDATION_FAILED);
+      assert.ok(caught.validationError !== undefined);
+      assert.equal(caught.validationError.code, ValidationErrorCode.EXIT_WEIGHT_OVERFLOW);
+      assert.equal(caught.validationError.instanceId, INSTANCE_ID_NONE);
+      assert.equal(caught.validationError.nodeId, NODE_ID_NONE);
+      assert.deepEqual(gb.getLastError(), caught.validationError);
+    }
+
+    // 3. Contrast: root node #1 itself omitting measure still attributes nodeId === 1
+    {
+      using gb = new GraphBuilder(lex);
+      const brokenRootJson = JSON.stringify({
+        format: "ogmr-graph/1.0.0",
+        nodes: [{ name: "bad-root" }],
+      });
+
+      let caught: OgmrError | undefined;
+      assert.throws(
+        () => gb.loadJson(brokenRootJson),
+        (err: unknown) => {
+          if (err instanceof OgmrError) caught = err;
+          return err instanceof OgmrError && err.status === Status.VALIDATION_FAILED;
+        },
+      );
+      assert.ok(caught !== undefined);
+      assert.equal(caught.jsonError?.code, JsonErrorCode.MISSING_FIELD);
+      assert.equal(caught.validationError?.code, ValidationErrorCode.UNRESOLVED_MEASURE);
+      assert.equal(caught.validationError?.instanceId, INSTANCE_ID_NONE);
+      assert.equal(caught.validationError?.nodeId, 1);
+      assert.deepEqual(gb.getLastError(), caught.validationError);
+    }
+  });
+
+  it("enforces Context and Lexicon measure identity for external NamedGraph in GraphBuilder.loadJson (M-01)", () => {
+    using ctx = new Context();
+
+    // Lexicon 1: dense index 0 = heat (Context ID heatId)
+    using lbHeat = new LexiconBuilder(ctx);
+    const heatId = lbHeat.addMeasure("heat");
+    using lexHeat = lbHeat.build();
+    assert.deepEqual(lexHeat.getMeasureAt(0), { id: heatId, name: "heat" });
+
+    // Lexicon 2 (same Context): dense index 0 = mana (Context ID manaId != heatId)
+    using lbMana = new LexiconBuilder(ctx);
+    const manaId = lbMana.addMeasure("mana");
+    using lexMana = lbMana.build();
+    assert.deepEqual(lexMana.getMeasureAt(0), { id: manaId, name: "mana" });
+    assert.notEqual(manaId, heatId);
+
+    // Child graph compiled against lexMana (node #1 uses manaId at dense index 0 in lexMana)
+    using gbMana = new GraphBuilder(lexMana);
+    gbMana.addNode({ measureId: manaId });
+    using gMana = gbMana.build();
+
+    // Lexicon 3 (same Context): imports both heat and mana -> dense index 0 = heat, dense index 1 = mana
+    using lbCombined = new LexiconBuilder(ctx);
+    lbCombined.import(lexHeat).import(lexMana);
+    lbCombined.addConversion(heatId, manaId, 0.5, 0.0);
+    const emitMana = lbCombined.addConcept({ name: "emit_mana", allowedMeasures: [manaId] });
+    using lexCombined = lbCombined.build();
+    assert.deepEqual(lexCombined.getMeasureAt(0), { id: heatId, name: "heat" });
+    assert.deepEqual(lexCombined.getMeasureAt(1), { id: manaId, name: "mana" });
+
+    // Foreign-Context graph with identical measure name "mana"
+    using ctxForeign = new Context();
+    using lbForeign = new LexiconBuilder(ctxForeign);
+    const foreignManaId = lbForeign.addMeasure("mana");
+    using lexForeign = lbForeign.build();
+    using gbForeign = new GraphBuilder(lexForeign);
+    gbForeign.addNode({ measureId: foreignManaId });
+    using gForeign = gbForeign.build();
+
+    const extRefJson = JSON.stringify({
+      format: "ogmr-graph/1.0.0",
+      instances: [{ graph: "ext.sub", name: "sub" }],
+    });
+
+    // 1. Foreign-Context NamedGraph rejected with INVALID_ARGUMENT
+    {
+      using gbHeat = new GraphBuilder(lexHeat);
+      let caught: OgmrError | undefined;
+      assert.throws(
+        () => gbHeat.loadJson(extRefJson, [{ name: "ext.sub", graph: gForeign }]),
+        (err: unknown) => {
+          if (err instanceof OgmrError) caught = err;
+          return err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT;
+        },
+      );
+      assert.ok(caught !== undefined);
+      assert.equal(caught.jsonError, undefined);
+      assert.equal(caught.validationError, undefined);
+      assert.equal(gbHeat.getLastError().code, ValidationErrorCode.NONE);
+    }
+
+    // 2. Same-Context different-Lexicon NamedGraph (dense index 0 = mana vs heat) rejected with NOT_FOUND + UNRESOLVED_MEASURE
+    {
+      using gbHeat = new GraphBuilder(lexHeat);
+      let caught: OgmrError | undefined;
+      assert.throws(
+        () => gbHeat.loadJson(extRefJson, [{ name: "ext.sub", graph: gMana }]),
+        (err: unknown) => {
+          if (err instanceof OgmrError) caught = err;
+          return err instanceof OgmrError && err.status === Status.NOT_FOUND;
+        },
+      );
+      assert.ok(caught !== undefined);
+      assert.equal(caught.jsonError?.code, JsonErrorCode.UNRESOLVED_REF);
+      assert.ok(caught.message.includes("UNRESOLVED_MEASURE"));
+      assert.ok(caught.validationError !== undefined);
+      assert.equal(caught.validationError.code, ValidationErrorCode.UNRESOLVED_MEASURE);
+      assert.equal(caught.validationError.instanceId, 1);
+      assert.equal(caught.validationError.nodeId, 1);
+      assert.equal(caught.validationError.measureId, manaId);
+      assert.deepEqual(gbHeat.getLastError(), caught.validationError);
+    }
+
+    // 3. Same-Context compatible cross-Lexicon NamedGraph succeeds and preserves exact manaId identity (not heatId)
+    {
+      using gbCombined = new GraphBuilder(lexCombined);
+      gbCombined.loadJson(extRefJson, [{ name: "ext.sub", graph: gMana }]);
+      using gSolo = gbCombined.build();
+      assert.equal(gSolo.getNodeCount(), 1);
+      assert.equal(gSolo.getNodeInfo(1).measureId, manaId);
+      assert.notEqual(gSolo.getNodeInfo(1).measureId, heatId);
+      assert.equal(gSolo.getNodeInfo(1).instanceId, 1);
+      assert.equal(gSolo.getNodeInfo(1).sourceNodeId, 1);
+      assert.equal(gSolo.getEntryCount(), 1);
+      assert.equal(gSolo.getEntryAt(0).measureId, manaId);
+      const soloDump = JSON.parse(gSolo.dumpJson()) as { nodes: Array<{ measure: string }> };
+      assert.equal(soloDump.nodes[0]?.measure, "mana");
+
+      // Also compose gMana into a heat -> ext.sub(mana) -> emit_mana pipeline and execute end-to-end
+      gbCombined.clear();
+      const pipelineJson = JSON.stringify({
+        format: "ogmr-graph/1.0.0",
+        nodes: [
+          { name: "src_heat", measure: "heat" },
+          { name: "sink_mana", concept: "emit_mana" },
+        ],
+        instances: [{ graph: "ext.sub", name: "relay" }],
+        channels: [
+          { from: "src_heat", to: { instance: "relay", node: 1 }, weight: 1.0 },
+          { from: { instance: "relay", node: 1 }, to: "sink_mana", weight: 1.0 },
+        ],
+      });
+      gbCombined.loadJson(pipelineJson, [{ name: "ext.sub", graph: gMana }]);
+      using gPipeline = gbCombined.build();
+      assert.equal(gPipeline.getNodeCount(), 3);
+      assert.equal(gPipeline.getNodeInfo(1).measureId, heatId);
+      assert.equal(gPipeline.getNodeInfo(2).measureId, manaId);
+      assert.equal(gPipeline.getNodeInfo(3).measureId, manaId);
+      assert.equal(gPipeline.getNodeInfo(3).instanceId, 1);
+      assert.equal(gPipeline.getNodeInfo(3).sourceNodeId, 1);
+      assert.equal(gPipeline.getEntryCount(), 1);
+      assert.equal(gPipeline.getEntryAt(0).measureId, heatId);
+
+      let consumedMana = 0;
+      let observedOutMeasure = MEASURE_ID_NONE;
+      using ab = new AdapterBuilder<undefined>(ctx);
+      ab.setInChannelStep((_w, info, inCtx) => {
+        assert.equal(info.measureId, heatId);
+        inCtx.supply(10);
+        inCtx.close();
+      })
+        .setOutChannelOpen((_w, info) => {
+          if (info.conceptId === emitMana) observedOutMeasure = info.measureId;
+        })
+        .setOutChannelPulse(() => {})
+        .setOutChannelStream((_w, info, outCtx) => {
+          if (info.conceptId === emitMana && outCtx) {
+            consumedMana += info.budget;
+            outCtx.consume(info.budget);
+          }
+        })
+        .setOutChannelClose(() => {});
+      using adapter = ab.build();
+      using exec = new Execution(gPipeline, adapter);
+      exec.step(1.0);
+      assert.equal(exec.getState(), ExecutionState.FINISHED);
+      assert.equal(observedOutMeasure, manaId);
+      approxEqual(consumedMana, 5.0);
+    }
   });
 });

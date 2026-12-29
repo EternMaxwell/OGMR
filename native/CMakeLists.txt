@@ -44,7 +44,7 @@ set_target_properties(ogmr_core PROPERTIES
     VISIBILITY_INLINES_HIDDEN ON
 )
 
-# Public library target: exports ONLY the 75 extern "C" symbols declared in include/ogmr/ogmr.h
+# Public library target: exports ONLY the 82 extern "C" symbols declared in include/ogmr/ogmr.h
 if(OGMR_BUILD_SHARED)
     add_library(ogmr SHARED src/api.cpp)
     target_compile_definitions(ogmr PRIVATE OGMR_EXPORTS)

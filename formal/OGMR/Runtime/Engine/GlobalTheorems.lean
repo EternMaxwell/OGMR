@@ -165,11 +165,22 @@ theorem engine_runStepsCore_preserves_lyapunov {nM nC nCV : Nat}
     unfold runStepsCore; dsimp only
     exact ih _ (engine_stepRunCore_preserves_lyapunov clex cg adp cfg _ dt hlyap)
 
+theorem engine_cancelRunCore_preserves_lyapunov {nM nC nCV : Nat}
+    (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
+    {W Locus : Type} (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
+    (hlyap : LedgerLyapunov (bf clex.lexicon.converts nM) vr.run.ledger) :
+    LedgerLyapunov (bf clex.lexicon.converts nM) (cancelRunCore cg adp vr).run.ledger := by
+  by_cases hact : vr.run.status = .active
+  · refine ledgerLyapunov_of_conv_eq (fun m => ?_) hlyap
+    rw [cancelRunCore_ledger_eq cg adp vr hact m]
+    exact ⟨rfl, rfl⟩
+  · unfold cancelRunCore; simp only [hact, ne_eq, not_false_eq_true, ↓reduceIte]; exact hlyap
+
 /-- For every compiled Lexicon, lowered Core IR graph, Target World, arbitrary Adapter,
 configuration, and finite multi-tick schedule, the Lexicon's strictly positive Bellman-Ford
 valuation $V : M \to \mathbb{Q}_{>0}$ enforces the global thermodynamic Lyapunov inequality
 against derived physical `held`:
-$\sum_{m \in M} V(m)\,(\text{absorbed}(m) + \text{held}(m) + \text{unhandled}(m)) \le \sum_{m \in M} V(m)\,\text{inflow}(m)$.
+$\sum_{m \in M} V(m)\,(\text{absorbed}(m) + \text{held}(m) + \text{unhandled}(m) + \text{cancelled}(m)) \le \sum_{m \in M} V(m)\,\text{inflow}(m)$.
 Total valuation-weighted measure inside and exiting the system therefore never exceeds total
 valuation-weighted inflow. -/
 @[ogmr_prop lifecycle_ledger 20 "Global Thermodynamic Lyapunov Bound"]
@@ -181,7 +192,7 @@ theorem engine_runStepsCore_global_lyapunov_bound {nM nC nCV : Nat}
     let V := bf clex.lexicon.converts nM
     let r := (runStepsCore clex cg adp cfg (createRunCore cg w0 initLocus sourceTag runId) sched).run
     (∀ m : Fin nM, (0 : Rat) < V m) ∧
-    OGMR.Theory.sumFin (fun m => V m * (((r.ledger m).absorbed + physicalHeld cg r m) + (r.ledger m).unhandled)) ≤
+    OGMR.Theory.sumFin (fun m => V m * (((r.ledger m).absorbed + physicalHeld cg r m) + ((r.ledger m).unhandled + (r.ledger m).cancelled))) ≤
     OGMR.Theory.sumFin (fun m => V m * (r.ledger m).inflow) := by
   dsimp only
   have hvl := clex.valid
@@ -203,11 +214,19 @@ theorem engine_runStepsCore_global_lyapunov_bound {nM nC nCV : Nat}
       , convOut  := fun m _ => (vrFinal.run.ledger m).convOut
       , absorbed := fun m _ => (vrFinal.run.ledger m).absorbed
       , held     := fun m _ => physicalHeld cg vrFinal.run m
-      , diss     := fun m _ => (vrFinal.run.ledger m).unhandled
+      , diss     := fun m _ => (vrFinal.run.ledger m).unhandled + (vrFinal.run.ledger m).cancelled
       , balanced := fun m _ _ => by
           have hb := vrFinal.inv.1 m
           unfold LedgerBalanced at hb
-          exact hb }
+          change (vrFinal.run.ledger m).inflow + (vrFinal.run.ledger m).convIn =
+                 ((((vrFinal.run.ledger m).absorbed + physicalHeld cg vrFinal.run m) +
+                   (vrFinal.run.ledger m).unhandled) + (vrFinal.run.ledger m).cancelled) +
+                 (vrFinal.run.ledger m).convOut at hb
+          change (vrFinal.run.ledger m).inflow + (vrFinal.run.ledger m).convIn =
+                 (((vrFinal.run.ledger m).absorbed + physicalHeld cg vrFinal.run m) +
+                  ((vrFinal.run.ledger m).unhandled + (vrFinal.run.ledger m).cancelled)) +
+                 (vrFinal.run.ledger m).convOut
+          rw [hb]; congr 1; exact Rat.add_assoc _ _ _ }
     exact OGMR.Theory.continuous_global_lyapunov_bound bal (bf clex.lexicon.converts nM) 0 Rat.le_refl hlyap
 
 /-! ## 2. Control-Volume Hold Sealing & Closure Unsealing -/
@@ -435,13 +454,14 @@ private theorem vrSettleOutChAt_some {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV
     rw [hsp] at hsp'; injection hsp' with hp; injection hp with h1 hp2; injection hp2 with h2 h3
     subst h1 h2 h3; exact ⟨rfl, rfl⟩
 
-/-- Settling a time-stepped (`isInstantPulseCh ch = false`) active `OUT(concept)` channel obeys
-hold sealing and closure unsealing. When the bandwidth-sliced discharge `p.dq = 0` (such as a
-zero-bandwidth hold `B_eff = 0` or zero-duration tick on finite `B_eff`) and `outChannelStream` keeps
-the channel open with positive buffer, the channel remains open with its entire buffer sealed,
-all other Execution buffers and ledgers stay unchanged, and Stage 2 skips that channel for the
-remainder of the tick. When `outChannelStream` requests closure (`shouldClose = true`), the channel
-closes with zero remaining buffer and is skipped thereafter; if `p.dq = 0`, zero measure is
+/-- Settling a time-stepped active `OUT(concept)` channel (a continuous channel or a
+finite-bandwidth pulse carrier) obeys hold sealing and closure unsealing. When its
+bandwidth-sliced discharge is $\Delta q = 0$ (such as a zero-bandwidth hold $B_{\text{eff}} = 0$ or
+a zero available window $t_{\text{avail}} = 0$ under finite $B_{\text{eff}}$) and
+`outChannelStream` keeps the channel open with positive buffer, the channel remains open with its
+entire buffer sealed, all other Execution buffers and ledgers remain unchanged, and Stage 2 skips
+that channel for the remainder of the tick. When `outChannelStream` requests closure, the channel
+closes with zero remaining buffer and is skipped thereafter; if $\Delta q = 0$, zero measure is
 absorbed and the entire sealed buffer unseals directly into `MATCH` and `REST`. -/
 @[ogmr_prop lifecycle_cancel_wake 10 "Control-Volume Hold Sealing and Closure Unsealing"]
 theorem engine_controlVolume_hold_and_close_unseal_exact {nM nC nCV : Nat}
@@ -455,7 +475,7 @@ theorem engine_controlVolume_hold_and_close_unseal_exact {nM nC nCV : Nat}
     let streamInfo : OutChannelStreamInfo nM nC Locus :=
       { channelId := ch.channelId, measureId := ch.measureId
       , conceptId := some ch.conceptId, params := ch.params, dTau := p.dt
-      , budget := p.budget, flowWeight := p.wFlow
+      , budget := p.budget
       , inLocus := ch.inLocus, outLocus := ch.effOutLocus, sourceTag := vr.run.sourceTag }
     let rep := (adp.outChannelStream vr.world streamInfo).2
     let q := mkSettleOutPost ch p rep
@@ -484,12 +504,12 @@ theorem engine_controlVolume_hold_and_close_unseal_exact {nM nC nCV : Nat}
   have hQ0 : (0 : Rat) ≤ ch.q := vr.inv.2.1.2.2.1 ch (by rw [hcs_eq, List.mem_append]; exact Or.inr (List.Mem.head _))
   have hCallRep : ∀ (hp : (mkSettleOutPre cg ch dTau).isPulse = false),
       (vrCallOutStep adp vr.world (mkSettleOutPre cg ch dTau).isPulse ch.channelId ch.measureId ch.conceptId ch.params
-        (mkSettleOutPre cg ch dTau).dt (mkSettleOutPre cg ch dTau).budget (mkSettleOutPre cg ch dTau).wFlow
+        (mkSettleOutPre cg ch dTau).dt (mkSettleOutPre cg ch dTau).budget
         ch.inLocus ch.effOutLocus vr.run.sourceTag).2 =
       (adp.outChannelStream vr.world
         { channelId := ch.channelId, measureId := ch.measureId
         , conceptId := some ch.conceptId, params := ch.params, dTau := (mkSettleOutPre cg ch dTau).dt
-        , budget := (mkSettleOutPre cg ch dTau).budget, flowWeight := (mkSettleOutPre cg ch dTau).wFlow
+        , budget := (mkSettleOutPre cg ch dTau).budget
         , inLocus := ch.inLocus, outLocus := ch.effOutLocus, sourceTag := vr.run.sourceTag }).2 := fun hp => by
     unfold vrCallOutStep
     rw [hp]
@@ -509,7 +529,7 @@ theorem engine_controlVolume_hold_and_close_unseal_exact {nM nC nCV : Nat}
     let streamInfo : OutChannelStreamInfo nM nC Locus :=
       { channelId := ch.channelId, measureId := ch.measureId
       , conceptId := some ch.conceptId, params := ch.params, dTau := p.dt
-      , budget := p.budget, flowWeight := p.wFlow
+      , budget := p.budget
       , inLocus := ch.inLocus, outLocus := ch.effOutLocus, sourceTag := vr.run.sourceTag }
     let rep := (adp.outChannelStream vr.world streamInfo).2
     let q := mkSettleOutPost ch p rep
@@ -560,7 +580,7 @@ theorem engine_controlVolume_hold_and_close_unseal_exact {nM nC nCV : Nat}
       rw [hUnfold]
       unfold vrSettleOutChWorldRun; dsimp only [letIn]
       rw [hCallRep hnotPulse]
-      let wCall := (vrCallOutStep adp vr.world p.isPulse ch.channelId ch.measureId ch.conceptId ch.params p.dt p.budget p.wFlow ch.inLocus ch.effOutLocus vr.run.sourceTag).1
+      let wCall := (vrCallOutStep adp vr.world p.isPulse ch.channelId ch.measureId ch.conceptId ch.params p.dt p.budget ch.inLocus ch.effOutLocus vr.run.sourceTag).1
       have hrt1 : routeAllocated adp wCall ch.measureId q.emitLoc q.flowCont ch.flowStreamKey p.dt
           q.flowAllocs vr.run.intBufs vr.run.pendingTokens q.exitZeroHops q.outRef q.exitZeroRej
           (if q.flowCont then some q.exitSpan else none) q.exitZeroRej.isEmpty =
@@ -619,7 +639,7 @@ theorem engine_controlVolume_hold_and_close_unseal_exact {nM nC nCV : Nat}
     let streamInfo : OutChannelStreamInfo nM nC Locus :=
       { channelId := ch.channelId, measureId := ch.measureId
       , conceptId := some ch.conceptId, params := ch.params, dTau := p.dt
-      , budget := p.budget, flowWeight := p.wFlow
+      , budget := p.budget
       , inLocus := ch.inLocus, outLocus := ch.effOutLocus, sourceTag := vr.run.sourceTag }
     let rep := (adp.outChannelStream vr.world streamInfo).2
     let q := mkSettleOutPost ch p rep
@@ -773,12 +793,15 @@ private theorem bisectLifCrossing_go_bracket (theta : Rat) (evalAt : Rat → Rat
       refine ⟨lo', Rat.le_trans hmid.1 h1, h2, h3, ?_, h5, h6⟩
       rw [h4, hmid.2.2.2, hdiv2]
 
-/-- In `EXACT_SUBSTEP` mode, intra-step LIF threshold crossing computation always returns a
-crossing time $\tau_0 \in [0, \max(0, \Delta\tau)]$. When leak is zero ($\gamma = 0$) and the
-threshold lies within the tick's accumulation range, $\tau_0$ solves the exact linear crossing
-equation $a_0 + \text{amt} \cdot (\tau_0 / \Delta\tau) = \Theta$. When $\gamma > 0$, 32-step
-rational bisection brackets the crossing point of the configured decay evaluator within width
-$\Delta\tau / 2^{32}$. -/
+/-- In `EXACT_SUBSTEP` mode, for any duration $\Delta\tau \ge 0$, intra-step LIF threshold crossing
+computation returns a crossing time $\tau_0 \in [0, \Delta\tau]$. Under $\Delta\tau > 0$ and
+positive incoming continuous amount $A > 0$: when leak is zero ($\gamma = 0$) and
+$a_0 \le \Theta \le a_0 + A$, $\tau_0$ solves the exact linear crossing equation
+$a_0 + A \cdot (\tau_0 / \Delta\tau) = \Theta$ (requiring $\Delta\tau > 0$ for division by
+$\Delta\tau$); when $\gamma > 0$ and the configured decay evaluator brackets the crossing across
+the interval endpoints (strictly below $\Theta$ at $0$ and at least $\Theta$ at $\Delta\tau$),
+32-step rational bisection brackets the crossing point within width $\Delta\tau / 2^{32}$ inside
+$[0, \Delta\tau]$. -/
 @[ogmr_prop lifecycle_pipeline 30 "Intra-Step LIF Crossing and 32-Step Bracketing"]
 theorem bisectLifCrossing_bounds_and_zero_leak_exact
     (decay : DecayModel) (availDecay theta gamma a0 amt dTau : Rat) :
@@ -892,9 +915,9 @@ def diagRecorderAdapter {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Lo
   mergeLoci    := fun p xs => let r := adp.mergeLoci p.1 xs; ((r.1, p.2), r.2)
   onDiagnostic := fun p d => (adp.onDiagnostic p.1 d, p.2 ++ [d])
 
-/-- The `ACTIVATION_LIMIT_HIT` diagnostic fires (reporting the configured activation limit on
-absent channel `0`) if and only if per-tick activation fuel reaches zero while unfinished Stage 2
-work still remains. -/
+/-- `ACTIVATION_LIMIT_HIT` fires via `diagnostic` (reporting the configured activation limit on
+absent channel `0`) if and only if per-tick activation fuel reaches zero while unfinished work
+still remains at the end of Stage 2. -/
 @[ogmr_prop lifecycle_firewall 90 "ACTIVATION_LIMIT_HIT Diagnostic Condition"]
 theorem engine_diag_activationLimitHit_iff {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
@@ -905,7 +928,7 @@ theorem engine_diag_activationLimitHit_iff {nM nC nCV : Nat}
     let hit := ff = 0 ∧ hasUnfinishedWork cg vr.run se dt = true
     (res.2 = true ↔ hit) ∧
     (res.1.world.2 = vr.world.2 ++
-      [{ code := .activationLimitHit, channelId := ChannelId.none, reported := lim, clamped := lim }] ↔ hit) ∧
+      [{ code := .activationLimitHit, channelId := ChannelId.none, reported := lim, clamped := lim, sourceTag := vr.run.sourceTag }] ↔ hit) ∧
     (res.2 = false → res.1.world.2 = vr.world.2) := by
   dsimp only
   unfold vrEmitMaxActDiag
@@ -920,79 +943,83 @@ theorem engine_diag_activationLimitHit_iff {nM nC nCV : Nat}
       simp at this
     simp [h, hlen]
 
-/-- On every `OUT(concept)` channel step (`outChannelPulse` when `isPulse = true`, `outChannelStream` when
-`isPulse = false`), the runtime emits out-of-range clamping diagnostics in order:
-`CONSUMED_CLAMPED` (against the pre-split remaining `budget`), and `MATCH_GAIN_CLAMPED` (when any
-match gain is negative or positive gains sum above $1$). -/
+/-- In the exact-rational runtime model, on every `OUT(concept)` channel settlement
+(`outChannelPulse` or `outChannelStream`), the runtime emits out-of-range clamping notifications
+via `diagnostic` in order: `CONSUMED_CLAMPED` when reported consumption falls outside
+$[0, \text{budget}]$ (against the post-`FLOW` `budget`), and `MATCH_GAIN_CLAMPED` when raw adapter
+replies contain any negative match gain (clamped to `0`) or when positive gains within that single
+output settlement sum to $> 1$ (proportionally normalized to sum to `1` while preserving pairwise
+ratios). Non-finite IEEE-754 values at floating-point boundaries are defined in the clamping table
+below and Tier 3. -/
 @[ogmr_prop lifecycle_firewall 95 "OUT Step Clamping Diagnostics"]
 theorem engine_diag_outStep_consumed_and_matchGain_exact {nM nC : Nat} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (w : W)
     (isPulse : Bool) (cid : ChannelId) (m0 : Fin nM) (cId : Fin nC) (params : List Rat)
-    (dt budget wFlow : Rat) (inLoc outLoc : Locus) (srcTag : Nat) :
+    (dt budget : Rat) (inLoc outLoc : Locus) (srcTag : Nat) :
     let rep : OutStepReply Locus :=
       if isPulse then
         (adp.outChannelPulse w
           { channelId := cid, measureId := m0, conceptId := some cId
-          , params := params, budget := budget, flowWeight := wFlow
+          , params := params, budget := budget
           , inLocus := inLoc, outLocus := outLoc, sourceTag := srcTag }).2
       else
         (adp.outChannelStream w
           { channelId := cid, measureId := m0, conceptId := some cId
-          , params := params, dTau := dt, budget := budget, flowWeight := wFlow
+          , params := params, dTau := dt, budget := budget
           , inLocus := inLoc, outLocus := outLoc, sourceTag := srcTag }).2
     let matchHasNeg := rep.matchList.any (fun r => decide (r.gain < 0))
     let matchPosSum := sumList (rep.matchList.map (fun r => clampNonneg r.gain))
     let dCons : List Diagnostic :=
       if decide (rep.consumed < 0) || decide (rep.consumed > budget) then
         [{ code := .consumedClamped, channelId := cid
-         , reported := rep.consumed, clamped := fclamp rep.consumed 0 budget }]
+         , reported := rep.consumed, clamped := fclamp rep.consumed 0 budget, sourceTag := srcTag }]
       else []
     let dMatch : List Diagnostic :=
       if matchHasNeg || decide (matchPosSum > 1) then
         [{ code := .matchGainClamped, channelId := cid
-         , reported := matchPosSum, clamped := fclamp matchPosSum 0 1 }]
+         , reported := matchPosSum, clamped := fclamp matchPosSum 0 1, sourceTag := srcTag }]
       else []
-    (vrCallOutStep (diagRecorderAdapter adp) (w, []) isPulse cid m0 cId params dt budget wFlow inLoc outLoc srcTag).1.2 =
+    (vrCallOutStep (diagRecorderAdapter adp) (w, []) isPulse cid m0 cId params dt budget inLoc outLoc srcTag).1.2 =
       dCons ++ dMatch := by
   have haux : ∀ (wRaw : W) (rep : OutStepReply Locus),
       let c' := fclamp rep.consumed 0 budget
       let w1b : W × List Diagnostic :=
         if decide (rep.consumed < 0) || decide (rep.consumed > budget) then
-          (adp.onDiagnostic wRaw { code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c' },
-           [] ++ [{ code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c' }])
+          (adp.onDiagnostic wRaw { code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c', sourceTag := srcTag },
+           [] ++ [{ code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c', sourceTag := srcTag }])
         else (wRaw, [])
       let matchHasNeg := rep.matchList.any (fun r => decide (r.gain < 0))
       let matchPosSum := sumList (rep.matchList.map (fun r => clampNonneg r.gain))
       let w1 : W × List Diagnostic :=
         if matchHasNeg || decide (matchPosSum > 1) then
-          (adp.onDiagnostic w1b.1 { code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1 },
-           w1b.2 ++ [{ code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1 }])
+          (adp.onDiagnostic w1b.1 { code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1, sourceTag := srcTag },
+           w1b.2 ++ [{ code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1, sourceTag := srcTag }])
         else w1b
       w1.2 =
         (if decide (rep.consumed < 0) || decide (rep.consumed > budget) then
-          [{ code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c' }] else []) ++
+          [{ code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c', sourceTag := srcTag }] else []) ++
         (if matchHasNeg || decide (matchPosSum > 1) then
-          [{ code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1 }] else []) := by
+          [{ code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1, sourceTag := srcTag }] else []) := by
     intro wRaw rep; dsimp only
     let c' := fclamp rep.consumed 0 budget
     let matchHasNeg := rep.matchList.any (fun r => decide (r.gain < 0))
     let matchPosSum := sumList (rep.matchList.map (fun r => clampNonneg r.gain))
     let dCons : List Diagnostic :=
       if decide (rep.consumed < 0) || decide (rep.consumed > budget) then
-        [{ code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c' }] else []
+        [{ code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c', sourceTag := srcTag }] else []
     let dMatch : List Diagnostic :=
       if matchHasNeg || decide (matchPosSum > 1) then
-        [{ code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1 }] else []
+        [{ code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1, sourceTag := srcTag }] else []
     have h1 :
         (if decide (rep.consumed < 0) || decide (rep.consumed > budget) then
-          (adp.onDiagnostic wRaw { code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c' },
-           [] ++ [{ code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c' }])
+          (adp.onDiagnostic wRaw { code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c', sourceTag := srcTag },
+           [] ++ [{ code := .consumedClamped, channelId := cid, reported := rep.consumed, clamped := c', sourceTag := srcTag }])
         else (wRaw, [])).2 = dCons := by
       by_cases h : (decide (rep.consumed < 0) || decide (rep.consumed > budget)) = true <;> simp [h, dCons]
     have h2 : ∀ (st : W × List Diagnostic),
         (if matchHasNeg || decide (matchPosSum > 1) then
-          (adp.onDiagnostic st.1 { code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1 },
-           st.2 ++ [{ code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1 }])
+          (adp.onDiagnostic st.1 { code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1, sourceTag := srcTag },
+           st.2 ++ [{ code := .matchGainClamped, channelId := cid, reported := matchPosSum, clamped := fclamp matchPosSum 0 1, sourceTag := srcTag }])
         else st).2 = st.2 ++ dMatch := fun st => by
       by_cases h : (matchHasNeg || decide (matchPosSum > 1)) = true <;> simp [h, dMatch]
     rw [h2, h1]
@@ -1089,14 +1116,14 @@ private theorem emitUnhandled_diagRecorder_snd {nM nC : Nat} {W Locus : Type}
         split <;> rfl
       · rfl
 
-private theorem bandwidthClamped_list_mem_iff (cid : ChannelId) (bw : Bandwidth Rat) (d : Diagnostic) :
+private theorem bandwidthClamped_list_mem_iff (cid : ChannelId) (srcTag : Nat) (bw : Bandwidth Rat) (d : Diagnostic) :
     d ∈ (match bw with
       | .infinite => ([] : List Diagnostic)
       | .finite b =>
-        if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }]
+        if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := srcTag }]
         else []) ↔
     ∃ b : Rat, bw = .finite b ∧ b < 0 ∧
-      d = { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 } := by
+      d = { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := srcTag } := by
   cases bw with
   | infinite =>
     constructor
@@ -1112,31 +1139,32 @@ private theorem bandwidthClamped_list_mem_iff (cid : ChannelId) (bw : Bandwidth 
       rintro ⟨b, hfin, hlt', _⟩
       injection hfin with hb; subst hb; exact hlt hlt'
 
-/-- During boundary channel opening, `BANDWIDTH_CLAMPED` fires (reporting `b` and clamping the
-stored channel bandwidth to `0`) if and only if the Adapter returns a negative finite bandwidth
-`rep.bandwidth = .finite b` with `b < 0`:
-1. On `inChannelOpen` (`openAutoInStep`), recording the diagnostic on the allocated `IN` channel and
-   storing `clampBandwidth rep.bandwidth`;
-2. On `outChannelOpen` (`vrFeedHeadToOutChWorldRun` when `refillOutCh = none`), recording the diagnostic
-   on `vr.run.nextChannelId` and storing `clampBandwidth rep.bandwidth`. -/
+/-- In the exact-rational runtime model, during boundary channel opening (`inChannelOpen` for a new
+`IN` channel, or `outChannelOpen` when opening a fresh `OUT(concept)` channel rather than reusing
+an open continuous stream), `BANDWIDTH_CLAMPED` fires via `diagnostic` on the newly allocated
+`ChannelId` if and only if the Adapter returns a negative finite bandwidth $b < 0$, reporting $b$
+and clamping the channel's stored effective bandwidth $B_{\text{eff}}$ to $0$ (IEEE-754 `NaN` and
+$-\infty$ clamping at floating-point boundaries are defined in the clamping table below and
+Tier 3). -/
 @[ogmr_prop lifecycle_firewall 85 "BANDWIDTH_CLAMPED Diagnostic Condition"]
 theorem engine_diag_bandwidthClamped_on_open {nM nC nCV : Nat}
     {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (w : W) :
-    (∀ (srcTag : Nat) (initLoc : Locus) (chs : List (InChState nM nCV Locus))
+    (∀ (srcTag : Nat) (initLoc : Locus) (entryCount : Nat) (chs : List (InChState nM nCV Locus))
        (cid : ChannelId) (entry : InEntryDef nM nCV),
       let openInfo : InChannelOpenInfo nM Locus :=
         { channelId := cid, measureId := entry.measure
+        , entryIndex := chs.length, entryCount := entryCount
         , topologyBandwidth := entry.topoB, inLocus := initLoc, sourceTag := srcTag }
       let rep := (adp.inChannelOpen w openInfo).2
-      let res := openAutoInStep (diagRecorderAdapter adp) srcTag initLoc ((w, []), chs, cid) entry
+      let res := openAutoInStep (diagRecorderAdapter adp) srcTag initLoc entryCount ((w, []), chs, cid) entry
       res.1.2 = (match rep.bandwidth with
         | .infinite => []
         | .finite b =>
-          if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }]
+          if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := srcTag }]
           else []) ∧
       (∀ d : Diagnostic, d ∈ res.1.2 ↔ ∃ b : Rat, rep.bandwidth = .finite b ∧ b < 0 ∧
-        d = { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }) ∧
+        d = { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := srcTag }) ∧
       (∃ ch : InChState nM nCV Locus, res.2.1 = chs ++ [ch] ∧
         ch.bandwidth = clampBandwidth rep.bandwidth ∧
         ∀ b : Rat, rep.bandwidth = .finite b → b < 0 → ch.bandwidth = .finite 0)) ∧
@@ -1158,10 +1186,10 @@ theorem engine_diag_bandwidthClamped_on_open {nM nC nCV : Nat}
       res.1.2 = (match rep.bandwidth with
         | .infinite => []
         | .finite b =>
-          if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }]
+          if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := vr.run.sourceTag }]
           else []) ∧
       (∀ d : Diagnostic, d ∈ res.1.2 ↔ ∃ b : Rat, rep.bandwidth = .finite b ∧ b < 0 ∧
-        d = { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }) ∧
+        d = { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := vr.run.sourceTag }) ∧
       (∃ ch : OutChState nM nC nCV Locus, res.2.outChannels = vr.run.outChannels ++ [ch] ∧
         ch.bandwidth = clampBandwidth rep.bandwidth ∧
         ∀ b : Rat, rep.bandwidth = .finite b → b < 0 → ch.bandwidth = .finite 0)) := by
@@ -1169,18 +1197,19 @@ theorem engine_diag_bandwidthClamped_on_open {nM nC nCV : Nat}
       bw = .finite b → b < 0 → clampBandwidth bw = .finite 0 := fun bw b hbw hlt => by
     rw [hbw]; unfold clampBandwidth; dsimp only; rw [clampNonneg_of_nonpos (Rat.le_of_lt hlt)]
   refine ⟨?_, ?_⟩
-  · intro srcTag initLoc chs cid entry
+  · intro srcTag initLoc entryCount chs cid entry
     dsimp only
     let openInfo : InChannelOpenInfo nM Locus :=
       { channelId := cid, measureId := entry.measure
+      , entryIndex := chs.length, entryCount := entryCount
       , topologyBandwidth := entry.topoB, inLocus := initLoc, sourceTag := srcTag }
     let op := adp.inChannelOpen w openInfo
     let rep := op.2
-    have hdiag : (openAutoInStep (diagRecorderAdapter adp) srcTag initLoc ((w, []), chs, cid) entry).1.2 =
+    have hdiag : (openAutoInStep (diagRecorderAdapter adp) srcTag initLoc entryCount ((w, []), chs, cid) entry).1.2 =
         (match rep.bandwidth with
           | .infinite => []
           | .finite b =>
-            if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }]
+            if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := srcTag }]
             else []) := by
       unfold openAutoInStep
       dsimp only [diagRecorderAdapter]
@@ -1189,8 +1218,8 @@ theorem engine_diag_bandwidthClamped_on_open {nM nC nCV : Nat}
             | .infinite => (w1, [])
             | .finite b =>
               if b < 0 then
-                (adp.onDiagnostic w1 { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 },
-                 [] ++ [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }])
+                (adp.onDiagnostic w1 { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := srcTag },
+                 [] ++ [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := srcTag }])
               else (w1, [])
           let emitLoc :=
             let p := match r.newOutLocus with | some ol => (ol, true) | none => (initLoc, false)
@@ -1203,14 +1232,14 @@ theorem engine_diag_bandwidthClamped_on_open {nM nC nCV : Nat}
           match r.bandwidth with
           | .infinite => []
           | .finite b =>
-            if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }]
+            if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := srcTag }]
             else [] := by
         intro w1 r; dsimp only
         cases r.shouldClose <;> cases r.bandwidth with
         | infinite => rfl
         | finite b => by_cases hlt : b < 0 <;> simp [hlt]
       exact haux op.1 op.2
-    refine ⟨hdiag, fun d => by rw [hdiag]; exact bandwidthClamped_list_mem_iff cid rep.bandwidth d, ?_⟩
+    refine ⟨hdiag, fun d => by rw [hdiag]; exact bandwidthClamped_list_mem_iff cid srcTag rep.bandwidth d, ?_⟩
     unfold openAutoInStep
     dsimp only [diagRecorderAdapter]
     exact ⟨_, rfl, rfl, hClampNeg rep.bandwidth⟩
@@ -1237,12 +1266,12 @@ theorem engine_diag_bandwidthClamped_on_open {nM nC nCV : Nat}
           | .finite b =>
             if b < 0 then
               (diagRecorderAdapter adp).onDiagnostic (op.1, [])
-                { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }
+                { code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := vr.run.sourceTag }
             else (op.1, [])).2 =
         (match rep.bandwidth with
           | .infinite => []
           | .finite b =>
-            if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }]
+            if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := vr.run.sourceTag }]
             else []) := by
       cases rep.bandwidth with
       | infinite => rfl
@@ -1251,7 +1280,7 @@ theorem engine_diag_bandwidthClamped_on_open {nM nC nCV : Nat}
         (match rep.bandwidth with
           | .infinite => []
           | .finite b =>
-            if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0 }]
+            if b < 0 then [{ code := .bandwidthClamped, channelId := cid, reported := b, clamped := 0, sourceTag := vr.run.sourceTag }]
             else []) := by
       have hclose_snd : ∀ (w' : W × List Diagnostic) (info : OutChannelCloseInfo nM nC Locus),
           ((diagRecorderAdapter adp).outChannelClose w' info).2 = w'.2 := fun _ _ => rfl
@@ -1268,7 +1297,7 @@ theorem engine_diag_bandwidthClamped_on_open {nM nC nCV : Nat}
       · rw [hclose_snd, emitUnhandled_diagRecorder_snd, routeAllocated_world]
         exact hw1b
       · exact hw1b
-    refine ⟨hdiag, fun d => by rw [hdiag]; exact bandwidthClamped_list_mem_iff cid rep.bandwidth d, ?_⟩
+    refine ⟨hdiag, fun d => by rw [hdiag]; exact bandwidthClamped_list_mem_iff cid vr.run.sourceTag rep.bandwidth d, ?_⟩
     unfold vrFeedHeadToOutChWorldRun
     rw [href', hwr, hpool']
     dsimp only [diagRecorderAdapter]
@@ -1300,14 +1329,14 @@ private theorem stepInChOne_world {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {
         if stRes.2.supply < 0 then
           adp.onDiagnostic stRes.1
             { code := .suppliedClamped, channelId := ch.channelId
-            , reported := stRes.2.supply, clamped := 0 }
+            , reported := stRes.2.supply, clamped := 0, sourceTag := cur.run.sourceTag }
         else stRes.1
       | .finite cap =>
         let s := fclamp stRes.2.supply 0 cap
         if decide (stRes.2.supply < 0) || decide (stRes.2.supply > cap) then
           adp.onDiagnostic stRes.1
             { code := .suppliedClamped, channelId := ch.channelId
-            , reported := stRes.2.supply, clamped := s }
+            , reported := stRes.2.supply, clamped := s, sourceTag := cur.run.sourceTag }
         else stRes.1
     let emitLoc :=
       let p := match stRes.2.newOutLocus with | some ol => (ol, true) | none => (ch.outLocus, ch.hasCustomOutLocus)
@@ -1334,10 +1363,12 @@ private theorem stepInChOne_world {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {
   · simp only [hdt, ↓reduceIte]
     cases clampBandwidth ch.bandwidth <;> rfl
 
-/-- During Stage 1 stepping of an open `IN` channel at any duration $\Delta\tau \ge 0$ (including
-$\Delta\tau = 0$, where `budget = .finite 0`), `SUPPLIED_CLAMPED` fires if and only if the Adapter
-reports `supply < 0` when `budget = .infinite` (clamping to `0`), or `supply < 0 ∨ supply > cap`
-when `budget = .finite cap` (clamping to `fclamp supply 0 cap`). -/
+/-- In the exact-rational runtime model, during Stage 1 stepping of an open `IN` channel at any
+duration $\Delta\tau \ge 0$ (including $\Delta\tau = 0$, where the finite budget is $0$),
+`SUPPLIED_CLAMPED` fires via `diagnostic` if and only if the Adapter reports a negative `supply`
+under an unbounded budget (clamping to $0$), or a `supply` outside $[0, \text{budget}]$ under a
+finite budget (clamping into $[0, \text{budget}]$); non-finite IEEE-754 supplies at floating-point
+boundaries are defined in the clamping table below and Tier 3. -/
 @[ogmr_prop lifecycle_firewall 87 "SUPPLIED_CLAMPED Diagnostic Condition"]
 theorem engine_diag_suppliedClamped_on_inStep {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
@@ -1360,12 +1391,12 @@ theorem engine_diag_suppliedClamped_on_inStep {nM nC nCV : Nat}
       match budget with
       | .infinite =>
         if rep.supply < 0 then
-          [{ code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := 0 }]
+          [{ code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := 0, sourceTag := vr.run.sourceTag }]
         else []
       | .finite cap =>
         if rep.supply < 0 ∨ rep.supply > cap then
           [{ code := .suppliedClamped, channelId := ch.channelId
-           , reported := rep.supply, clamped := fclamp rep.supply 0 cap }]
+           , reported := rep.supply, clamped := fclamp rep.supply 0 cap, sourceTag := vr.run.sourceTag }]
         else [] := by
   have hfind : vr.run.inChannels.find? (fun c => c.channelId = ch.channelId ∧ !c.closed) = some ch := by
     rw [hchs]; simp [hopen]
@@ -1394,14 +1425,14 @@ theorem engine_diag_suppliedClamped_on_inStep {nM nC nCV : Nat}
       let w1 : W × List Diagnostic := match bud with
         | .infinite =>
           if rep.supply < 0 then
-            (adp.onDiagnostic wRaw { code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := 0 },
-             [] ++ [{ code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := 0 }])
+            (adp.onDiagnostic wRaw { code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := 0, sourceTag := vr.run.sourceTag },
+             [] ++ [{ code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := 0, sourceTag := vr.run.sourceTag }])
           else (wRaw, [])
         | .finite cap =>
           let s := fclamp rep.supply 0 cap
           if decide (rep.supply < 0) || decide (rep.supply > cap) then
-            (adp.onDiagnostic wRaw { code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := s },
-             [] ++ [{ code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := s }])
+            (adp.onDiagnostic wRaw { code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := s, sourceTag := vr.run.sourceTag },
+             [] ++ [{ code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := s, sourceTag := vr.run.sourceTag }])
           else (wRaw, [])
       let emitLoc :=
         let p := match rep.newOutLocus with | some ol => (ol, true) | none => (ch.outLocus, ch.hasCustomOutLocus)
@@ -1417,12 +1448,12 @@ theorem engine_diag_suppliedClamped_on_inStep {nM nC nCV : Nat}
         match bud with
         | .infinite =>
           if rep.supply < 0 then
-            [{ code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := 0 }]
+            [{ code := .suppliedClamped, channelId := ch.channelId, reported := rep.supply, clamped := 0, sourceTag := vr.run.sourceTag }]
           else []
         | .finite cap =>
           if rep.supply < 0 ∨ rep.supply > cap then
             [{ code := .suppliedClamped, channelId := ch.channelId
-             , reported := rep.supply, clamped := fclamp rep.supply 0 cap }]
+             , reported := rep.supply, clamped := fclamp rep.supply 0 cap, sourceTag := vr.run.sourceTag }]
           else [] := by
     intro bud wRaw rep; dsimp only
     cases bud with
@@ -1839,7 +1870,7 @@ private theorem vrSettleOutChAt_selfAvail_preserves_outBwCompliant {nM nC nCV : 
     unfold vrSettleOutChWorldRun; dsimp only [letIn]
     let p := mkSettleOutPre cg ch ch.availDt
     let outCall := vrCallOutStep adp vr.world p.isPulse ch.channelId ch.measureId ch.conceptId
-      ch.params p.dt p.budget p.wFlow ch.inLocus ch.effOutLocus vr.run.sourceTag
+      ch.params p.dt p.budget ch.inLocus ch.effOutLocus vr.run.sourceTag
     let q := mkSettleOutPost ch p outCall.2
     have hp_bounds := sliceQtyRemaining_bounds (q := ch.q) (dTau := clampNonneg ch.availDt)
       (d := ch.dischargedThisTick) (clampBandwidth ch.bandwidth) hQ0
@@ -1989,14 +2020,16 @@ private theorem stepRunStage2_preserves_outBwCompliant {nM nC nCV : Nat}
     intro vr' se ff h; unfold vrEmitMaxActDiag; split <;> exact h
   exact hdiag (vrFlushPersistentUnhandled adp _) _ _ hdec
 
-/-- Across a full `stepRunCore` tick of duration `dTau` on an active Execution (including arbitrary
-Stage 2 contractive revisits and refills), every `OUT(concept)` channel with finite clamped
-bandwidth $B_{\text{eff}} = b$ satisfies
-$0 \le c.\text{dischargedThisTick} \le b \cdot \max(0, c.\text{availDt}) \le b \cdot \max(0, \Delta\tau)$
-and $c.\text{availDt} \le \max(0, \Delta\tau)$. Once a finite-bandwidth channel's per-tick
-discharge reaches its window capacity ($c.\text{dischargedThisTick} \ge b \cdot \max(0, c.\text{availDt})$
-with $c.\text{dischargedThisTick} > 0$), Stage 2 skips it (`outChReadyForStage2 c = false`) and any
-further `sliceQtyRemaining` debit is `0`, leaving excess refills buffered for subsequent ticks. -/
+/-- Across a full tick of duration $\Delta\tau \ge 0$ on an active Execution (including arbitrary
+Stage 2 contractive revisits and refills), every `OUT(concept)` channel with finite effective
+bandwidth $B_{\text{eff}} < +\infty$, available window $t_{\text{avail}} \in [0, \Delta\tau]$, and
+cumulative per-tick discharge $D$ satisfies
+$0 \le D \le B_{\text{eff}} \cdot t_{\text{avail}} \le B_{\text{eff}} \cdot \Delta\tau$. A
+finite-bandwidth channel whose current available-window capacity is exhausted ($D > 0$ and
+$D \ge B_{\text{eff}} \cdot t_{\text{avail}}$) is skipped by Stage 2 with zero additional debit
+while that window remains exhausted (keeping excess buffered), whereas a subsequent arrival with
+larger remaining time can extend $t_{\text{avail}}$ on a drained channel (preserving the separate
+single-step rule for channels held with positive buffer after settlement). -/
 @[ogmr_prop lifecycle_tick 40 "Aggregate Per-Tick Finite-Bandwidth Compliance"]
 theorem engine_stepRunCore_finite_bandwidth_compliance {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)

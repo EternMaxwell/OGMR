@@ -521,13 +521,22 @@ theorem sumList_nonneg (xs : List α) (h : ∀ x ∈ xs, 𝟘 ≼ x) : 𝟘 ≼ 
 def expTaylor3 (x : α) : α :=
   𝟙 ⊞ x ⊞ ((x ⊠ x) ⊘ natCast 2) ⊞ (((x ⊠ x) ⊠ x) ⊘ natCast 6)
 
-/-- Axiomatizes a continuous exponential decay semigroup $\text{decay}(x) = e^{-x}$ for $x \ge 0$
-over any linearly ordered field $\alpha$:
+/-- An exponential decay semigroup over a linearly ordered field $\alpha$ is a map $x \mapsto e^{-x}$
+defined for all $x \ge 0$ (realizing the standard real exponential over $\mathbb{R}$) satisfying:
 
-- $\text{decay}(0) = 1$ and $\text{decay}(x + y) = \text{decay}(x)\,\text{decay}(y)$ for all $x, y \ge 0$;
-- $0 < \text{decay}(x) \le 1$ for all $x \ge 0$;
-- $0 \le 1 - \text{decay}(x)\,P_3(x) \le \frac{x^4}{24}$ for all $x \ge 0$,
-  where $P_3(x) = 1 + x + \frac{x^2}{2} + \frac{x^3}{6}$. -/
+- $e^{-0} = 1$ and $e^{-(x + y)} = e^{-x}\,e^{-y}$ for all $x, y \ge 0$;
+- $0 < e^{-x} \le 1$ for all $x \ge 0$;
+- $0 \le 1 - e^{-x}\,P_3(x) \le \frac{x^4}{24}$ for all $x \ge 0$,
+  where $P_3(x) = 1 + x + \frac{x^2}{2} + \frac{x^3}{6}$.
+
+Given a leak rate $\gamma > 0$, initial charge $A_0 \in \alpha$, and constant inflow rate
+$I \in \alpha$, the continuous leaky integrate-and-fire (LIF) state $A(t)$ and cumulative leakage
+$L(t)$ for $t \ge 0$ are defined by:
+
+$$A(t) = e^{-\gamma t} A_0 + \frac{I}{\gamma}\left(1 - e^{-\gamma t}\right), \qquad L(t) = A_0 + I t - A(t).$$
+
+In the zero-leak limit $\gamma \to 0^+$, these reduce to lossless accumulation $A(t) = A_0 + I t$
+and $L(t) = 0$. -/
 @[ogmr_def theoryLif 10 lif_semigroup "Exponential Decay Semigroup and LIF Dynamics"]
 class ExpSemigroup (α : Type) [F : LinearOrderedField α] where
   decay                      : α → α

@@ -165,20 +165,25 @@ def runDiscrete (sensorRateCap : Option Rat := none) :=
   stepRun clex graph adp {} vr0 1
 
 /-- A three-measure lexicon (`mana`, `fire`, `ice`) with indirect conversion `fire → mana → ice`
-feeds a `mana` entry into a world sensor node. The sensor sets its effective channel bandwidth
-$B_{\text{eff}}$ in `outChannelOpen` and reports `{ consumed := 0, matchList := [...] }` in `outChannelStream`
-while Core slices by $B_{\text{eff}}$. Its `MATCH` exit drives `shock`, its `REST` exit drives
-`heat`, and `heat`'s downstream `REST` exit drives `nova`.
+drives a five-node graph. The graph contains four unbounded internal edges ($B = +\infty$): its
+`mana` entry feeds the world sensor directly, the sensor routes `MATCH` to `shock` and `REST` to
+`heat`, and `heat` routes `REST` to `nova`. Throttling is applied solely via the sensor's effective
+channel bandwidth $B_{\text{eff}}$ chosen in `outChannelOpen`. Because the automatic `IN` stream is
+continuous and no threshold node intervenes, both unbounded and finite-bandwidth runs deliver
+continuously via `outChannelStream`, where the sensor reports zero consumption and a `7/10` match
+gain while the Core slices by $B_{\text{eff}}$.
 
 Observed outcomes:
-- Unbounded bandwidth ($B_{\text{eff}} = +\infty$) produces the same world effects (`shock = 56`,
-  `heat = 14`, `nova = 3`, `unhandled = (21/2 mana, 3 fire, 1 ice)`, `held = 0`) as a large
-  finite bandwidth ($B_{\text{eff}} = 10^6/\text{s}$).
-- Continuous supply ($10 \cdot \Delta\tau$) keeps persistent channels open across ticks without
-  close-and-reopen churn (`sensorOpens = shockOpens = heatOpens = 1`).
-- Throttled bandwidth ($B_{\text{eff}} = 4/\text{s}$ under $10/\text{s}$ supply) yields the same
-  world state, `held = 6`, and two reused continuous `OUT(NONE)` stream IDs (`unhandledChIds.length = 2`)
-  across $1 \times 1.0$, $2 \times 0.5$, $4 \times 0.25$, and interleaved $\Delta\tau = 0$ schedules. -/
+- Under a `100`-unit single-tick supply closing on Tick 1, unbounded bandwidth
+  ($B_{\text{eff}} = +\infty$) and large finite bandwidth ($B_{\text{eff}} = 10^6/\text{s}$) both
+  deliver via `outChannelStream` and produce identical world effects (`shock = 56`, `heat = 14`,
+  `nova = 3`, unhandled losses `21/2 mana`, `3 fire`, `1 ice`, and `held = 0`).
+- Under ongoing continuous supply ($10 \cdot \Delta\tau$), persistent stream keys keep
+  `sensor_wet`, `shock`, and `heat` open across ticks with each channel opening only once.
+- Throttling the sensor to $B_{\text{eff}} = 4/\text{s}$ under a $10/\text{s}$ supply yields
+  identical world state (`shock = 56/25`, `heat = 24/25`, unhandled `2/5 mana`), `held = 6`
+  buffered at the sensor, and two reused persistent `OUT(NONE)` stream IDs across $1 \times 1.0$,
+  $2 \times 0.5$, $4 \times 0.25$, and interleaved $\Delta\tau = 0$ schedules. -/
 @[ogmr_example runtimeScenarios 10 ex1 "Scenario 1: Conversion Diamond and Throttled Sensor"]
 theorem ex1_inf_equals_bigB_and_exact :
     let resFull := runDiscrete none
@@ -496,25 +501,26 @@ def run2B_pierce :=
   runTicks clex graph2B_pierce (physicsAdapter .pierce2B) {} ({} : PhysicsWorld) initLoc 0 (List.replicate 4 ((1:Rat)/2))
 
 /-- A ballistic fireball projectile receives a `PULSE(100)` quantum from its thresholded entry
-node (`outChannelOpen` observes `flowKind = .pulse` and sets `bandwidth := .finite 10`). On each tick,
-Core slices $10 \cdot \Delta\tau$, pre-splits `FLOW` to a continuous healing aura, and passes the
-remaining budget to `outChannelStream` while tracking live position on the persistent `outLocus` fiber
-($x_{\text{in}} \perp x_{\text{out}}$). On wall, enemy, or max-range impact, `shouldClose := true`
-closes the carrier and unseals remaining buffered measure as a `PULSE` into `boom` (`outChannelPulse`),
-`OUT(NONE)` (`outChannelPulse`), or a fresh self-loop `ballistic` channel.
+node: `outChannelOpen` observes the `PULSE` flow kind and sets finite effective bandwidth
+$B_{\text{eff}} = 10/\text{s}$. On each tick, the Core slices up to $10 \cdot \Delta\tau$ from the
+buffer, pre-splits `FLOW` to a continuous healing aura, and passes the remaining budget to
+`outChannelStream` while tracking live position on the persistent `outLocus` fiber
+($x_{\text{in}} \perp x_{\text{out}}$). On wall, enemy, or max-range impact, requesting channel
+closure closes the carrier and unseals remaining buffered measure as a `PULSE` into `boom`
+(`outChannelPulse`), `OUT(NONE)` (`outChannelPulse`), or a fresh self-loop `ballistic` channel.
 
 Observed outcomes:
-- Both the cascaded and single-node self-loop pierce topologies sustain `heal = 8` and
-  `propel = 12`, deal `36` damage to Enemy 1 and `44` to Enemy 2 via `outChannelPulse`
+- Both the cascaded and single-node self-loop pierce topologies sustain `8` healing and `12`
+  propulsion, deal `36` damage to Enemy 1 and `44` to Enemy 2 via `outChannelPulse`
   ($8 + 12 + 36 + 44 = 100$), and close at distance `40`.
-- The bare projectile consumes `9` for propulsion, emits `4` sparks across one reused continuous
-  `OUT(NONE)` stream (`sparksChIds.length = 1`), and releases `87` on wall impact via `outChannelPulse`
-  ($9 + 4 + 87 = 100$), then finishes.
+- The bare projectile consumes `9` for propulsion, emits `4` sparks across one reused persistent
+  `OUT(NONE)` stream, releases `87` on wall impact via `outChannelPulse` ($9 + 4 + 87 = 100$), and
+  finishes.
 - Max-range and partial-detonation runs keep the flight buffer sealed while airborne and unseal
   the unspent pool upon channel closure.
-- Feeding `cBallistic` directly without a `.lif` threshold delivers `flowKind = .continuous`
-  (continuous flame jet, `flameJetDmg = 100`), whereas feeding through `.lif` delivers
-  `flowKind = .pulse` (discrete ballistic fireball). -/
+- Feeding the `ballistic` concept directly without a LIF threshold delivers `CONTINUOUS` flow
+  (a continuous flame jet dealing `100` damage), whereas feeding through a LIF threshold delivers
+  `PULSE` flow (a discrete ballistic fireball). -/
 @[ogmr_example runtimeScenarios 20 ex2 "Scenario 2: Ballistic Projectile, Multi-Target Pierce, and Detonation"]
 theorem ex2b_piercing_verified :
     let res := run2B_pierce
@@ -710,19 +716,25 @@ def runCrowdfundFail :=
   runSteps clex graph economyAdapter {} vr0 [(id, 1)]
 
 /-- Two independent depositor `IN` entries merge into a shared thresholded escrow pool
-($\Theta = 100$) that fires `PULSE(100)` into `escrow`. In `outChannelOpen`, `escrow` returns
-`{ bandwidth := .finite 0 }` to hold the `100` balance sealed (so Core slices `budget = 0` on
-every `outChannelStream`). When settled or cancelled on a $\Delta\tau = 0$ tick, `outChannelStream` returns
-`shouldClose := true`, unsealing the full `100` balance atomically as a `PULSE` into `pay`
-(`outChannelPulse`) or `OUT(NONE)` (`outChannelPulse`).
+($\Theta = 100$) that fires `PULSE(100)` into `escrow`. In `outChannelOpen`, `escrow` sets
+effective bandwidth $B_{\text{eff}} = 0$ to hold the `100` balance sealed (so the Core slices
+`budget = 0` on every `outChannelStream`). When the world later decides either to settle or to
+abort the escrow on a $\Delta\tau = 0$ tick, `outChannelStream` requests host-initiated channel
+closure (`BY_WORLD`), unsealing the full `100` balance atomically as a `PULSE`: with a match it
+routes through `MATCH` into `pay` (`outChannelPulse`), and without a match it routes through the
+unconnected `REST` exit to `OUT(NONE)` (`outChannelPulse`) for proportional refund (without
+invoking Execution cancellation).
 
 Observed outcomes:
 - Both depositors' weights merge in a single `mergeLoci` call, keeping `held = 100` sealed with
   no payout while waiting.
-- Closing with a match transfers all `100` to Recipient C via `outChannelPulse` and finishes the Execution.
-- Closing without matches refunds `(60, 40)` proportionally to Depositors A and B via `outChannelPulse`.
-- Closing entries below $\Theta$ flushes the unreachable `60` dead-state balance back to
-  Depositor A via `outChannelPulse(conceptId = none)`. -/
+- Host-requested closure (`BY_WORLD`) with a match transfers all `100` to Recipient C via
+  `outChannelPulse` and finishes the Execution.
+- Host-requested closure (`BY_WORLD`) without a match routes the unsealed balance through `REST`
+  to `OUT(NONE)` (`outChannelPulse`), refunding `(60, 40)` proportionally to Depositors A and B
+  and finishing the Execution.
+- Closing both entries below $\Theta$ flushes the unreachable `60` dead-state balance back to
+  Depositor A as `OUT(NONE)` via `outChannelPulse`. -/
 @[ogmr_example runtimeScenarios 30 ex3 "Scenario 3: Held Escrow and Deferred Settlement"]
 theorem ex3_all_three_scenarios_verified :
     runFunded.world.mergeCalls = 1 ∧
@@ -810,14 +822,14 @@ finite-bandwidth internal pipe $B = 10$ to `N_Laser`) demonstrates automatic bou
 transitive topological bandwidth, stream persistence, and intra-step timing.
 
 Observed outcomes:
-- Compilation derives `topologyBandwidth = 10` for both `inChannelOpen` and `outChannelOpen`, while `inChannelStep`
-  supplies `15/s` dynamically and `outChannelStream` consumes `info.budget`.
+- Compilation derives `topologyBandwidth = 10` for both `inChannelOpen` and `outChannelOpen`, while
+  `inChannelStep` supplies `15/s` dynamically and `outChannelStream` consumes the full sliced budget.
 - Silencing the caster at Tick 4 closes `IN` while keeping the Execution `ACTIVE` until the
-  internal pipe drains all `30` units through one persistent laser channel (`laserOpens = 1`),
-  preserving stream identity across empty-and-refill boundaries.
+  internal pipe drains all `30` units through one persistent laser channel (opened only once),
+  and lossless drain-and-refill cycles preserve that same stream identity without reopening.
 - In `EXACT_SUBSTEP` mode, an intra-step threshold crossing at $\tau_0 \in (0, 1)$ propagates
-  the remaining time $1 - \tau_0$ downstream ($0 < \text{emitted} < 10$), contrasting with
-  `FIXED` mode ($\text{emitted} = 10$) while maintaining ledger balance. -/
+  the remaining tick duration $1 - \tau_0$ downstream ($0 < \text{emitted} < 10$), contrasting with
+  `FIXED` mode ($\text{emitted} = 10$) while maintaining exact ledger conservation. -/
 @[ogmr_example runtimeScenarios 40 ex4 "Scenario 4: Charge-and-Beam LIF Laser (FIXED vs EXACT_SUBSTEP)"]
 theorem ex4_charge_laser_keepalive_verified :
     runEx4_t7.world.seenInTopoB = some (.finite 10) ∧
@@ -934,11 +946,12 @@ def runEx5 :=
   runSteps clex graph echoAdapter {} vr0 (List.replicate 10 (id, (1:Rat)/2))
 
 /-- An automatic `IN` router (`N_In`) feeds a contractive feedback splitter (`N_A`). Half of
-`N_A`'s measure ($w = 1/2, B = +\infty$) routes to a pulse action node (`N_Pulse`), while the
-other half ($w = 1/2, B = 20$) flows through a finite-bandwidth pipe into a zero-leak LIF
-accumulator (`N_B`, $\Theta = 10, \gamma = 0$) that feeds back ($w = 1, B = +\infty$) to `N_A`.
-Supplying `100` on Tick 1 (`dt = 1/2`, closing `BY_WORLD`) produces an initial `50` delivery via
-`outChannelStream` followed by nine `5`-unit echoes from `N_B` via `outChannelPulse`.
+`N_A`'s measure ($w = 1/2, B = +\infty$) routes to an action node (`N_Pulse`), while the other
+half ($w = 1/2, B = 20$) flows through a finite-bandwidth pipe into a zero-leak LIF accumulator
+(`N_B`, $\Theta = 10, \gamma = 0$) that feeds back ($w = 1, B = +\infty$) to `N_A`. Supplying
+`100` on Tick 1 ($\Delta\tau = 1/2$, closing `BY_WORLD`) and stepping across ten ticks of
+$\Delta\tau = 1/2$ produces an initial `50`-unit continuous delivery via `outChannelStream`
+followed by nine `5`-unit discrete echoes from `N_B` via `outChannelPulse`.
 
 Observed outcomes:
 - The loop emits the sequence `[50, 5, 5, 5, 5, 5, 5, 5, 5, 5]` (`absorbed = 95`).
@@ -989,12 +1002,13 @@ def graph : FlowGraph 1 2 3 where
 theorem graph_valid : validateGraph clex graph = true := by decide +kernel
 
 structure ShieldWorld where
-  shieldActive   : Bool := false
-  shieldCh       : Option ChannelId := none
-  upkeepPaid     : Rat := 0
-  bossRecoilDmg  : Rat := 0
-  closeReasons   : List CloseReason := []
-  shattered      : Bool := false
+  shieldActive    : Bool := false
+  shieldCh        : Option ChannelId := none
+  upkeepPaid      : Rat := 0
+  bossRecoilDmg   : Rat := 0
+  cancelledRefund : Rat := 0
+  closeReasons    : List CloseReason := []
+  shattered       : Bool := false
   deriving DecidableEq
 
 def shieldAdapter : Adapter 1 2 ShieldWorld String where
@@ -1029,6 +1043,8 @@ def shieldAdapter : Adapter 1 2 ShieldWorld String where
       { w with shieldActive := false, closeReasons := w.closeReasons ++ [info.reason] }
     else w
   mergeLoci := fun w xs => (w, match xs with | (l, _) :: _ => l | [] => "P1")
+  cancelResidual := fun w info =>
+    { w with cancelledRefund := w.cancelledRefund + info.amount }
 
 def runEx6_t2 :=
   let vr0 := createRun clex graph ({} : ShieldWorld) "P1" 0 1
@@ -1046,19 +1062,23 @@ def runEx6_shattered_dt1 :=
 def runEx6_cancelled :=
   cancelRun clex graph shieldAdapter runEx6_t2
 
-/-- A reversible magical barrier (`arcane_shield`) declares `bandwidth := .finite 10` in `outChannelOpen`
-so Core slices $\min(Q, 10 \cdot \Delta\tau)$ upkeep per tick from a `50` mana pool while active,
-with a `REST` exit connected to a recoil shock node (`shatter_nova`).
+/-- A reversible magical barrier (`arcane_shield`) chooses finite effective bandwidth
+$B_{\text{eff}} = 10/\text{s}$ in `outChannelOpen`, so with $t_{\text{avail}} = \Delta\tau$ and
+earlier current-tick discharge $D = 0$ on each single-step upkeep tick, the Core slices
+$\min(Q, 10 \cdot \Delta\tau)$ from the `50`-mana pool while active, with a `REST` exit
+connected to a recoil shock node (`shatter_nova`).
 
 Observed outcomes:
-- Natural expiry pays `50` total upkeep across `outChannelStream`, closes with `outChannelClose(DEPLETED)`,
-  reverts the shield state to inactive, and deals `0` recoil damage.
-- Shattering at $t = 2$ (under both $\Delta\tau = 0$ and $\Delta\tau = 1$) with `consumed := 0`
-  and `shouldClose := true` pays `20` upkeep, closes with `outChannelClose(BY_WORLD)`, reverts the
-  shield state, and unseals the remaining `30` as a `PULSE` into `shatter_nova` (`outChannelPulse(30)`,
-  `bossRecoilDmg = 30`).
-- Explicit cancellation closes with `outChannelClose(CANCELLED)`, reverts the shield state, and emits
-  `0` recoil with no `outChannelStream`/`outChannelPulse` calls or downstream cascades. -/
+- Natural expiry pays `50` total upkeep across `outChannelStream`, closes with
+  `outChannelClose(DEPLETED)`, reverts the shield state to inactive, and deals `0` recoil damage.
+- Shattering at $t = 2$ (under both $\Delta\tau = 0$ and $\Delta\tau = 1$) by reporting zero
+  consumption and requesting closure pays `20` upkeep, closes with `outChannelClose(BY_WORLD)`,
+  reverts the shield state, and unseals the remaining `30` as a `PULSE` into `shatter_nova`
+  (`outChannelPulse` delivering `30` recoil damage).
+- Explicit cancellation closes with `outChannelClose(CANCELLED)`, reverts the shield state,
+  delivers the `30` held mana residual through `cancelResidual` (`cancelled = 30` in the ledger,
+  `held = 0`), and deals `0` recoil with no `outChannelStream`/`outChannelPulse` calls or
+  downstream cascades. -/
 @[ogmr_example runtimeScenarios 60 ex6 "Scenario 6: Reversible Shield, Shatter Recoil, and Cancellation"]
 theorem ex6_reversible_modulation_verified :
     runEx6_t2.world.shieldActive = true ∧
@@ -1082,6 +1102,9 @@ theorem ex6_reversible_modulation_verified :
     runEx6_cancelled.world.shieldActive = false ∧
     runEx6_cancelled.world.upkeepPaid = 20 ∧
     runEx6_cancelled.world.bossRecoilDmg = 0 ∧
+    runEx6_cancelled.world.cancelledRefund = 30 ∧
+    (runEx6_cancelled.run.ledger mMana).cancelled = 30 ∧
+    runEx6_cancelled.held mMana = 0 ∧
     runEx6_cancelled.world.closeReasons = [.cancelled] := by
   decide +kernel
 
@@ -1251,17 +1274,18 @@ def runStaggerOutsideWindow :=
   runSteps clex graph staggerRitualAdapter {} vr0
     [(id, 5), (fun w => { w with fireLife := true }, 1)]
 
-/-- Two distinct measure sources (`spirit` and `lifespan`) convert into a shared leaky
-coincidence gate ($\Theta = 90, \gamma = 0.5$) feeding a `summon` action node. When the gate
-crosses $\Theta$, it fires `PULSE(90)` into `summon`, which settles atomically via `outChannelPulse`.
+/-- Two distinct measure sources (`spirit` with $\Theta = 50$ converting at rate $1$, and
+`lifespan` with $\Theta = 1$ converting at rate $50$) feed a shared leaky coincidence gate
+(`ritual`, $\Theta = 90, \gamma = 0.5$) coupled to a `summon` action node. When the gate crosses
+$\Theta$, it fires `PULSE(90)` into `summon`, which settles atomically via `outChannelPulse`.
 
 Observed outcomes:
-- Staggered arrival within the temporal window ($\Delta t = 0.5\text{ s}$) crosses $\Theta$ and
-  fires `summon` via `outChannelPulse` (`energy = 90`, merged provenance `["spirit", "lifespan"]`),
-  whereas arrival outside the window ($\Delta t = 5\text{ s}$) decays below threshold and does
-  not fire.
-- Repeated single-source `spirit` bursts remain below threshold (matching the continuous
-  steady-state limit $I / \gamma < \Theta$), preventing a single source from activating `summon`. -/
+- Under `FIXED` stepping, supplying `spirit` on Tick 1 and `lifespan` on Tick 2 produces one
+  `90`-unit `summon` via `outChannelPulse` (merged provenance `["spirit", "lifespan"]`) for the
+  schedule `[0.5 s, 0.2 s]` and `0` summons for `[5 s, 1 s]`.
+- Repeated single-source `50`-unit `spirit` pulses separated by `5` seconds remain bounded below
+  threshold ($\le 59 < 90$ for arbitrarily many pulses), preventing a single source from
+  activating `summon`. -/
 @[ogmr_example runtimeScenarios 70 ex7 "Scenario 7: Coincidence Gate and Single-Source Rate Limiting"]
 theorem ex7_coincidence_summon_verified :
     runStaggerWithinWindow.world.summonCount = 1 ∧

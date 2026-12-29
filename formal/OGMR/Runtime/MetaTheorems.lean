@@ -80,10 +80,11 @@ theorem bwAdd_zero_left (x : Bandwidth Rat) : bwAdd (.finite 0) x = x := bwAdd_z
 
 /-- Every internal node without a concept and with zero internal in-degree becomes an automatic
 `IN` entry in a runnable graph. Compilation orders these entries by a canonical topological
-signature derived from graph structure, measures, concepts, weights, and bandwidths, preserving
-insertion order on ties. Under any graph isomorphism whose automatic `IN` entries have distinct
-signatures, the canonical entry list maps equivariantly. Lowered entry measure sequences match,
-and Stage 0 opens `IN` channels in the same measure order for both graphs. -/
+signature derived from graph structure, measures, concepts, weights, and bandwidths, breaking
+equal-signature ties deterministically by original node-insertion order. Under any graph
+isomorphism whose automatic `IN` entries have distinct signatures, the canonical entry list maps
+equivariantly, lowered entry measure sequences match, and Stage 0 opens `IN` channels in the same
+measure order for both graphs. -/
 @[ogmr_prop core_ir_lowering 30 "Isomorphism-Equivariant Automatic IN Entry Order"]
 theorem autoIn_canonical_order_iso_equivariant {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g1 g2 : FlowGraph nM nC nV) (π : Fin nV → Fin nV)
@@ -367,15 +368,14 @@ private theorem cyclic_router_splice_end_to_end :
     topoOutBandwidth cyclicSpliceClex (infLoopFedGraph m c []) ⟨2, by omega⟩ = .finite 1 := by
   decide +kernel
 
-/-- Topological bandwidth compilation satisfies fixed-point soundness and structural invariance
-across arbitrary graphs. On any validated graph, the drain-capacity solver reaches the greatest
-fixed point and stays strictly positive at every slot. The supply-capacity solver extends any
-active-router fixed point to all slots and reaches the greatest fixed point on acyclic router
-subgraphs. Splicing a stateless router with unit-weight, equal-measure edges preserves both drain
-and supply bottleneck capacities. Lowering a combined threshold-and-concept node inserts a single
-unit-weight, infinite-bandwidth bridge from its LIF accumulator to its world-action node.
-End-to-end fixed-point bandwidths are also verified on acyclic conduits, combined
-threshold-and-concept nodes, fed contractive cycles, and unfed dead cycles (zero supply). -/
+/-- Topological bandwidth compilation satisfies fixed-point soundness and structural invariance.
+On any validated graph, the drain-capacity solver attains the greatest fixed point with strictly
+positive capacity at every slot, and the supply-capacity solver attains the greatest fixed point
+on acyclic router subgraphs while assigning zero supply to unfed router cycles. Splicing a
+stateless router with unit-weight, equal-measure edges preserves both drain and supply bottleneck
+capacities, and lowering a combined threshold-and-concept node preserves end-to-end topological
+bandwidths via a unit-weight infinite-bandwidth bridge from its LIF accumulator to its world-action
+node. -/
 @[ogmr_prop core_topo_bw 20 "Fixed-Point Soundness and Router Splice Invariance"]
 theorem stateless_router_splice_topoB_invariant {nM nC : Nat}
     (clex : CompiledLexicon nM nC) :
@@ -719,14 +719,31 @@ private theorem foldl_stage2_min (xs : List ((Nat × Nat) × Stage2Choice))
         | inr hc => rw [hc]; exact hlt
 
 /-- During Stage 2, ready internal finite-bandwidth pipes and open output channels advance in
-causal rank order over the graph's condensed strongly connected components (SCCs):
+deterministic causal rank order over the graph's condensed strongly connected components (SCCs):
 
 1. Across every positive-weight edge $(u \to v)$ linking two distinct SCCs, topological rank
    strictly increases ($r(u) < r(v)$). An output channel at $u$ (rank $2r(u)$) therefore precedes
    the outgoing pipe $u \to v$ (rank $2r(u) + 1$), which in turn precedes any output channel or
    outgoing pipe at $v$ (rank $\ge 2r(v)$).
-2. Each Stage 2 dispatch chooses the ready candidate with the smallest `(rank, priority)` key,
-   so ready upstream work runs before ready downstream work. -/
+2. A finite-bandwidth internal pipe is eligible for Stage 2 dispatch if and only if $\Delta\tau > 0$,
+   it has not previously been dispatched in the current tick, its buffer is positive ($q > 0$), and
+   its available duration is positive ($t_{\text{avail}} > 0$). Ready candidates are assembled from
+   eligible internal pipes (in pipe-list order, carrying key `(2r(u) + 1, 1)`) followed by ready
+   open `OUT(concept)` channels (in channel-list order, carrying key `(2r(u), 0)`). Each Stage 2
+   dispatch chooses the candidate with the lexicographically smallest `(rank, priority)` key,
+   breaking equal `(rank, priority)` keys deterministically in favor of the first candidate in
+   ready-list order.
+3. In `EXACT_SUBSTEP` mode, pending LIF events advance chronologically by earliest event time
+   (largest remaining tick duration). Equal-time ties break deterministically in favor of (a) nodes
+   with no pending tokens at proper upstream nodes, (b) direct events (impulses or threshold
+   crossings) over passive window-end boundaries, and (c) the first candidate in queue order; at a
+   single LIF node with equal earliest start time, discrete impulses precede continuous streams.
+4. For intra-step LIF threshold crossing under $\Delta\tau > 0$ and positive inflow $I > 0$: when
+   $\gamma = 0$ and $\Theta \in [a_0, a_0 + I\Delta\tau]$, the linear crossing time is exact; when
+   $\gamma > 0$ and the configured decay evaluator brackets $\Theta$ across the endpoints (strictly
+   below $\Theta$ at $0$ and at least $\Theta$ at $\Delta\tau$), the exact-rational reference
+   evaluator's 32-step rational bisection brackets $\tau_0 \in [0, \Delta\tau]$ within width
+   $\Delta\tau / 2^{32}$. -/
 @[ogmr_unit runtimeLifecycle 20 lifecycle_pipeline "Causal Wave Ordering, Queues, and Substep Precision"]
 theorem stage2_causal_rank_strict_order {nM nC nCV : Nat}
     (cg : CoreGraph nM nC nCV) :
@@ -802,9 +819,9 @@ theorem allocate_homogeneous {nCV : Nat} (es : List (CoreEdge nCV)) (lam amt : R
 /-- Rescaling all measures uniformly by any $\lambda > 0$ ($m \mapsto \lambda m$) commutes with
 the entire runtime engine under both `FIXED` and `EXACT_SUBSTEP` modes. Relative dust thresholds
 (using dimensionless `quantumEpsilon`), edge allocation, and control-volume splits all scale
-linearly by $\lambda$. Any scale-invariant Adapter pairs canonically with its $\lambda$-rescaled
-counterpart so that stepping, multi-tick schedules, and cancellation produce the same Target
-World state and the $\lambda$-rescaled Execution state. -/
+linearly by $\lambda$. Any Adapter with scale-invariant locus merging pairs canonically with its
+$\lambda$-rescaled counterpart so that stepping, multi-tick schedules, and cancellation produce the
+same Target World state and the $\lambda$-rescaled Execution state. -/
 @[ogmr_prop adapter_dimensional 20 "Whole-Engine Unit-Rescaling Homogeneity"]
 theorem relative_quantumEpsilon_scale_invariant (lam : Rat) (hlam : (0 : Rat) < lam) :
     (∀ (a refScale qEps : Rat), (lam * a < qEps * (lam * refScale)) ↔ (a < qEps * refScale)) ∧
@@ -854,7 +871,7 @@ theorem relative_quantumEpsilon_scale_invariant (lam : Rat) (hlam : (0 : Rat) < 
   · intro _ _ _ _ adp hmerge
     exact scaleAdapter_pair adp lam hlam hmerge
   · intro _ _ _ clex cg _ _ _ adp1 adp2 cfg hdim vr1 vr2 hw hr
-    exact ⟨engine_cancelRunCore_scale_homogeneous cg adp1 adp2 lam hdim vr1 vr2 hw hr,
+    exact ⟨engine_cancelRunCore_scale_homogeneous cg adp1 adp2 lam hlam hdim vr1 vr2 hw hr,
            fun dTau => engine_stepRunCore_scale_homogeneous clex cg adp1 adp2 cfg lam hlam hdim vr1 vr2 hw hr dTau,
            fun schedule => engine_runStepsCore_scale_homogeneous clex cg adp1 adp2 cfg lam hlam hdim schedule vr1 vr2 hw hr⟩
 
@@ -870,7 +887,7 @@ def dimensionlessUnboundAdapter {nM nC : Nat} {Locus : Type} (fallback : Locus) 
   outChannelClose := fun w _ => w
   mergeLoci := fun w xs => (w, maxWeightLocus fallback xs)
 
-/-- A linear passthrough Adapter using the default `maxWeightLocus` fallback simultaneously
+/-- A linear passthrough Adapter using the default first-maximum-weight selector simultaneously
 satisfies both scale-invariant locus merging and positive 1-homogeneity for arbitrary unbound
 concepts and rational consumption fractions $k$. -/
 @[ogmr_prop adapter_dimensional 10 "Satisfiability of Scale-Invariant Adapter Laws"]
@@ -934,18 +951,19 @@ private theorem nodup_filterMap_channelId {nM : Nat} {Locus : Type}
 
 /-- Continuous unhandled dissipation (LIF decay leakage, continuous conversion loss, or
 unconnected continuous `MATCH` and `REST` spills) shares a persistent terminal `OUT(NONE)`
-stream keyed by stream origin without calling `outChannelOpen` or `outChannelClose`. This includes unallocated
-`REST` spills from an immediately rejected continuous `OUT` delivery. Each feed reuses the live
-`OUT(NONE)` stream ID and contributes its incoming active duration clipped to the remaining tick
-window.
+stream keyed by stream origin without invoking `outChannelOpen` or `outChannelClose`. This
+includes unallocated `REST` spills from an immediately rejected continuous `OUT` delivery. Each
+feed reuses the live `OUT(NONE)` channel ID and contributes its incoming active duration clipped to
+the remaining tick window.
 
-For an immediately rejected discrete pulse, a positive `REST` spill instead emits a single
-`outChannelPulse` callback (`conceptId = none`) directly without calling `outChannelOpen` or `outChannelClose`.
+For an immediately rejected discrete pulse, a positive `REST` spill instead emits one logical
+discrete dissipation event (`outChannelPulse`) for the positive spill amount with a fresh logical
+`ChannelId`, directly and without invoking `outChannelOpen` or `outChannelClose`.
 
-At the end of Stage 2, the runtime flushes every open persistent `OUT(NONE)` stream with positive
-pending measure at most once per tick via `outChannelStream` (`conceptId = none`), keeps all pending
-balances non-negative across ticks, and drains each flushed stream to zero regardless of the
-Adapter's reply. -/
+At the end of Stage 2, the runtime emits one logical coalesced flush per stream origin per tick
+via `outChannelStream` for every open persistent `OUT(NONE)` stream with positive pending measure,
+keeps all pending balances non-negative across ticks, and drains each flushed stream to zero
+regardless of the Adapter's reply. -/
 @[ogmr_unit runtimeLifecycle 50 lifecycle_firewall "Terminal Dissipation Sink, Status Guards, and Clamping"]
 theorem persistent_unhandled_at_most_one_step_per_tick {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type} [DecidableEq Locus]
@@ -969,11 +987,10 @@ theorem persistent_unhandled_at_most_one_step_per_tick {nM nC nCV : Nat}
   · intro clex cfg dTau
     exact engine_stepRunCore_preserves_unhandledNonneg clex cg adp cfg vr dTau
 
-/-- A concrete Lexicon, graph, and Adapter jointly satisfy all static validation rules, lowered
-Core IR invariants, dynamic Execution and `ChannelId` invariants, and World-Adapter laws
-(permutation-symmetric and scale-invariant locus merging, plus dimensional soundness for unbound
-concepts). The specification therefore contains no contradictory requirements. -/
-@[ogmr_prop adapter_boundary 20 "Consistency of Core and World Contracts"]
+/-- Static graph validation, lowered Core IR well-typedness, initial Execution and `ChannelId`
+invariants, symmetric scale-invariant locus merging, and unbound-concept dimensional soundness are
+jointly satisfiable. -/
+@[ogmr_prop adapter_boundary 20 "Joint Satisfiability of Core and World Contracts"]
 theorem contract_joint_satisfiability_witnesses :
     ∃ (clex : CompiledLexicon 1 1) (g : FlowGraph 1 1 2) (adp : Adapter 1 1 Unit Unit),
       validateGraph clex g = true ∧
