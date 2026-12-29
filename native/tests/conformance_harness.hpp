@@ -102,6 +102,7 @@ struct AdapterCallbacks {
     OgmrOutChannelCloseFn   outChannelClose   = nullptr;
     OgmrMergeLociFn  mergeLoci  = nullptr;
     OgmrDiagnosticFn diagnostic = nullptr;
+    OgmrCancelResidualFn cancelResidual = nullptr;
 };
 
 inline OgmrAdapter makeAdapter(OgmrContext ctx, const AdapterCallbacks& cbs) {
@@ -120,6 +121,7 @@ inline OgmrAdapter makeAdapter(OgmrContext ctx, const AdapterCallbacks& cbs) {
     EXPECT_EQ(ogmrAdapterBuilderSetOutChannelClose(bg.b, cbs.outChannelClose), OGMR_STATUS_OK);
     if (cbs.mergeLoci) EXPECT_EQ(ogmrAdapterBuilderSetMergeLoci(bg.b, cbs.mergeLoci), OGMR_STATUS_OK);
     if (cbs.diagnostic) EXPECT_EQ(ogmrAdapterBuilderSetDiagnostic(bg.b, cbs.diagnostic), OGMR_STATUS_OK);
+    if (cbs.cancelResidual) EXPECT_EQ(ogmrAdapterBuilderSetCancelResidual(bg.b, cbs.cancelResidual), OGMR_STATUS_OK);
     OgmrAdapter adapter = nullptr;
     EXPECT_EQ(ogmrAdapterBuilderBuild(bg.b, &adapter), OGMR_STATUS_OK);
     return adapter;
@@ -430,7 +432,6 @@ struct ChannelEvent {
     OgmrFlowKind flowKind = OGMR_FLOW_KIND_CONTINUOUS;
     double dt = 0.0;
     double value = 0.0;       // topologyBandwidth on Open*, budget on Step*, 0.0 on Close*
-    double flowWeight = 0.0;  // on StepPulse / StepStream
     int reason = 0;           // OgmrCloseReason on CloseIn / CloseOut
     std::string inLocus;
     std::string outLocus;
@@ -460,7 +461,7 @@ inline void PrintTo(const ChannelEvent& e, std::ostream* os) {
     *os << eventKindTag(e.kind) << e.ordinal << " m=" << e.measure << " c=" << e.conceptId
         << " fk=" << static_cast<int>(e.flowKind)
         << " dt=" << std::hexfloat << e.dt << " val=" << e.value << std::defaultfloat
-        << " fw=" << e.flowWeight << " reason=" << e.reason
+        << " reason=" << e.reason
         << " in=" << ::testing::PrintToString(e.inLocus)
         << " out=" << ::testing::PrintToString(e.outLocus);
 }
@@ -471,7 +472,7 @@ struct ConformanceGraph {
     OgmrContext ctx = nullptr;
     OgmrLexiconBuilder lb = nullptr;
     OgmrLexicon lex = nullptr;
-    OgmrPatternBuilder pb = nullptr;
+    OgmrGraphBuilder gb = nullptr;
     OgmrGraph graph = nullptr;
     OgmrAdapter adapter = nullptr;
     OgmrExecution exec = nullptr;
@@ -486,8 +487,9 @@ struct ConformanceGraph {
     OgmrOutChannelPulseFn  stepPulseFn  = &ConformanceGraph::defaultStepPulse;
     OgmrOutChannelStreamFn stepStreamFn = &ConformanceGraph::defaultStepStream;
     OgmrOutChannelCloseFn   closeOutFn   = &ConformanceGraph::defaultCloseOut;
-    OgmrMergeLociFn  mergeFn      = nullptr;
-    OgmrDiagnosticFn diagFn       = &ConformanceGraph::defaultDiag;
+    OgmrMergeLociFn      mergeFn          = nullptr;
+    OgmrDiagnosticFn     diagFn           = &ConformanceGraph::defaultDiag;
+    OgmrCancelResidualFn cancelResidualFn = &ConformanceGraph::defaultCancelResidual;
 
     // Split bandwidth-sliced knobs:
     // - IN: openIn sets B_eff = inBw (when not +INF). stepIn supplies `inRate * dTau` if inRate is finite,
@@ -512,8 +514,16 @@ struct ConformanceGraph {
     int spillSteps = 0, diagnostics = 0, commitProbes = 0;
     OgmrFlowKind lastOutFlowKind = OGMR_FLOW_KIND_CONTINUOUS;
 
+    struct CancelResidualEvent {
+        OgmrMeasureId measureId = OGMR_MEASURE_ID_NONE;
+        double amount = 0.0;
+        std::string locus;
+        uint64_t sourceTag = 0ull;
+    };
+
     std::vector<std::pair<std::string, double>> matchPlan;
     std::vector<OgmrDiagnostic> diags;
+    std::vector<CancelResidualEvent> cancelResiduals;
     std::vector<OgmrChannelId> channelIds;
     std::vector<ChannelEvent> trace;
     std::vector<std::pair<size_t, uint32_t>> merges;
@@ -594,7 +604,7 @@ struct ConformanceGraph {
         checkLocusView(info.inLocus);
         const size_t ord = registerOpenOrdinal(info.channelId);
         trace.push_back({ChannelEventKind::OpenIn, ord, info.measureId, OGMR_CONCEPT_ID_NONE,
-                         OGMR_FLOW_KIND_CONTINUOUS, 0.0, info.topologyBandwidth, 0.0, 0,
+                         OGMR_FLOW_KIND_CONTINUOUS, 0.0, info.topologyBandwidth, 0,
                          strFromView(info.inLocus), {}});
     }
 
@@ -604,7 +614,7 @@ struct ConformanceGraph {
         const size_t ord = openInFn ? lookupExistingOrdinal(info.channelId)
                                     : lookupOrAssignOrdinal(info.channelId);
         trace.push_back({ChannelEventKind::StepIn, ord, info.measureId, OGMR_CONCEPT_ID_NONE,
-                         OGMR_FLOW_KIND_CONTINUOUS, info.dTau, info.budget, 0.0, 0,
+                         OGMR_FLOW_KIND_CONTINUOUS, info.dTau, info.budget, 0,
                          strFromView(info.inLocus), strFromView(info.outLocus)});
     }
 
@@ -614,7 +624,7 @@ struct ConformanceGraph {
         const size_t ord = openInFn ? lookupExistingOrdinal(info.channelId)
                                     : lookupOrAssignOrdinal(info.channelId);
         trace.push_back({ChannelEventKind::CloseIn, ord, info.measureId, OGMR_CONCEPT_ID_NONE,
-                         OGMR_FLOW_KIND_CONTINUOUS, 0.0, 0.0, 0.0, static_cast<int>(info.reason),
+                         OGMR_FLOW_KIND_CONTINUOUS, 0.0, 0.0, static_cast<int>(info.reason),
                          strFromView(info.inLocus), strFromView(info.outLocus)});
     }
 
@@ -623,7 +633,7 @@ struct ConformanceGraph {
         checkLocusView(info.inLocus);
         const size_t ord = registerOpenOrdinal(info.channelId);
         trace.push_back({ChannelEventKind::OpenOut, ord, info.measureId, info.conceptId,
-                         info.flowKind, 0.0, info.topologyBandwidth, 0.0, 0,
+                         info.flowKind, 0.0, info.topologyBandwidth, 0,
                          strFromView(info.inLocus), {}});
     }
 
@@ -634,7 +644,7 @@ struct ConformanceGraph {
             ? lookupOrAssignOrdinal(info.channelId)
             : lookupExistingOrdinal(info.channelId);
         trace.push_back({ChannelEventKind::StepPulse, ord, info.measureId, info.conceptId,
-                         OGMR_FLOW_KIND_PULSE, 0.0, info.budget, info.flowWeight, 0,
+                         OGMR_FLOW_KIND_PULSE, 0.0, info.budget, 0,
                          strFromView(info.inLocus), strFromView(info.outLocus)});
     }
 
@@ -645,7 +655,7 @@ struct ConformanceGraph {
             ? lookupOrAssignOrdinal(info.channelId)
             : lookupExistingOrdinal(info.channelId);
         trace.push_back({ChannelEventKind::StepStream, ord, info.measureId, info.conceptId,
-                         OGMR_FLOW_KIND_CONTINUOUS, info.dTau, info.budget, info.flowWeight, 0,
+                         OGMR_FLOW_KIND_CONTINUOUS, info.dTau, info.budget, 0,
                          strFromView(info.inLocus), strFromView(info.outLocus)});
     }
 
@@ -655,7 +665,7 @@ struct ConformanceGraph {
         checkLocusView(info.outLocus);
         const size_t ord = lookupExistingOrdinal(info.channelId);
         trace.push_back({ChannelEventKind::CloseOut, ord, info.measureId, info.conceptId,
-                         OGMR_FLOW_KIND_CONTINUOUS, 0.0, 0.0, 0.0, static_cast<int>(info.reason),
+                         OGMR_FLOW_KIND_CONTINUOUS, 0.0, 0.0, static_cast<int>(info.reason),
                          strFromView(info.inLocus), strFromView(info.outLocus)});
     }
 
@@ -764,6 +774,17 @@ struct ConformanceGraph {
         ++w.diagnostics;
     }
 
+    static void OGMR_CALL defaultCancelResidual(void* ud, const OgmrCancelResidualInfo* info) {
+        auto& w = *static_cast<ConformanceGraph*>(ud);
+        checkLocusView(info->locus);
+        if (info->locus.size > 0u) {
+            EXPECT_EQ(reinterpret_cast<uintptr_t>(info->locus.data) % 16u, 0u);
+        }
+        w.cancelResiduals.push_back(CancelResidualEvent{
+            info->measureId, info->amount, strFromView(info->locus), info->sourceTag
+        });
+    }
+
     explicit ConformanceGraph(size_t measureCount = 1, uint32_t fuel = 128u, double epsilon = 0.0)
         : m(measureCount), exactSupplied(measureCount), exactConsumed(measureCount), exactTerminal(measureCount) {
         OgmrAllocator vt = memory.vtable();
@@ -781,7 +802,7 @@ struct ConformanceGraph {
         ogmrExecutionRelease(exec);
         ogmrAdapterRelease(adapter);
         ogmrGraphRelease(graph);
-        ogmrPatternBuilderRelease(pb);
+        ogmrGraphBuilderRelease(gb);
         ogmrLexiconRelease(lex);
         ogmrLexiconBuilderRelease(lb);
         ogmrContextRelease(ctx);
@@ -803,13 +824,13 @@ struct ConformanceGraph {
     }
 
     OgmrNodeId node(size_t measure = 0, double theta = 0.0, double gamma = 0.0, OgmrConceptId cid = 0) {
-        if (!pb) {
+        if (!gb) {
             EXPECT_EQ(ogmrLexiconBuilderBuild(lb, &lex), OGMR_STATUS_OK);
-            EXPECT_EQ(ogmrPatternBuilderCreate(lex, &pb), OGMR_STATUS_OK);
+            EXPECT_EQ(ogmrGraphBuilderCreate(lex, &gb), OGMR_STATUS_OK);
         }
         OgmrNodeDesc nd{m[measure], cid, theta, gamma, 0u, nullptr};
         OgmrNodeId id = OGMR_NODE_ID_NONE;
-        EXPECT_EQ(ogmrPatternBuilderAddNode(pb, &nd, &id), OGMR_STATUS_OK);
+        EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &nd, &id), OGMR_STATUS_OK);
         return id;
     }
 
@@ -818,7 +839,7 @@ struct ConformanceGraph {
     void edge(OgmrNodeId from, OgmrNodeId to, double weight = 1.0, double bw = kInf,
               OgmrExitKind kind = OGMR_EXIT_KIND_NONE) {
         OgmrChannelDesc channel{from, to, kind, weight, bw};
-        ASSERT_EQ(ogmrPatternBuilderAddChannel(pb, &channel), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &channel), OGMR_STATUS_OK);
     }
 
     void observeMerges() {
@@ -835,11 +856,11 @@ struct ConformanceGraph {
     }
 
     void start(OgmrStepMode mode = OGMR_STEP_MODE_FIXED, OgmrBytesView initialLocus = {}) {
-        ASSERT_EQ(ogmrPatternBuilderBuildGraph(pb, &graph), OGMR_STATUS_OK);
+        ASSERT_EQ(ogmrGraphBuilderBuild(gb, &graph), OGMR_STATUS_OK);
         AdapterCallbacks cbs{
             openInFn, stepInFn, closeInFn,
             openOutFn, stepPulseFn, stepStreamFn, closeOutFn,
-            mergeFn, diagFn
+            mergeFn, diagFn, cancelResidualFn
         };
         adapter = makeAdapter(ctx, cbs);
         ASSERT_NE(adapter, nullptr);

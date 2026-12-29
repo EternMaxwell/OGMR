@@ -602,6 +602,22 @@ struct ScaledPos {
             if (len == 0u && droppedPosUp.isZero() && droppedNegUp.isZero()) initialized = false;
         }
 
+        // Exact 48-limb accumulator addition: adds `o` bit-for-bit within the
+        // 1,400-bit active window while preserving `o`'s dropped-term bounds.
+        void addAcc(const ShewchukPosAcc& o) noexcept {
+            if (o.isInf) { isInf = true; return; }
+            if (isInf) return;
+            for (size_t i = 0u; i < o.len; ++i) {
+                if (o.buf[i] != 0.0) pushRawWide(o.buf[i], o.baseE);
+            }
+            if (!o.droppedPosUp.isZero()) recordDroppedScaledPos(toSP(o.droppedPosUp), false);
+            if (!o.droppedNegUp.isZero()) recordDroppedScaledPos(toSP(o.droppedNegUp), true);
+        }
+
+        bool hasAnyState() const noexcept {
+            return isInf || len > 0u || !droppedPosUp.isZero() || !droppedNegUp.isZero();
+        }
+
         // Exact 48-limb accumulator subtraction: subtracts `o` bit-for-bit within the
         // 1,400-bit active window while conservatively inverting `o`'s dropped-term bounds.
         void subAcc(const ShewchukPosAcc& o) noexcept {
@@ -2255,13 +2271,7 @@ struct ScaledBal {
     }
 
     void addAcc(const ScaledPos::ShewchukPosAcc& o) noexcept {
-        if (o.isInf) { acc.isInf = true; pos = ScaledPos::inf(); return; }
-        if (acc.isInf) return;
-        for (size_t i = 0u; i < o.len; ++i) {
-            if (o.buf[i] != 0.0) acc.pushRawWide(o.buf[i], o.baseE);
-        }
-        if (!o.droppedPosUp.isZero()) acc.recordDroppedScaledPos(ScaledPos::ShewchukPosAcc::toSP(o.droppedPosUp), false);
-        if (!o.droppedNegUp.isZero()) acc.recordDroppedScaledPos(ScaledPos::ShewchukPosAcc::toSP(o.droppedNegUp), true);
+        acc.addAcc(o);
         pos = acc.finishDown();
     }
 

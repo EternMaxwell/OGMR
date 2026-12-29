@@ -20,7 +20,7 @@ _Static_assert(OGMR_VERSION_MINOR == OGMR_CMAKE_VERSION_MINOR, "CMake PROJECT_VE
 _Static_assert(OGMR_VERSION_PATCH == OGMR_CMAKE_VERSION_PATCH, "CMake PROJECT_VERSION_PATCH != OGMR_VERSION_PATCH");
 #endif
 
-/* Fundamental scalars, all 14 opaque handles, and all 5 value IDs */
+/* Fundamental scalars, all 12 opaque handles, and all 5 value IDs */
 _Static_assert(sizeof(OgmrBool) == 4u && OGMR_FALSE == 0u && OGMR_TRUE == 1u, "OgmrBool baseline");
 _Static_assert(OGMR_STRLEN == SIZE_MAX, "OGMR_STRLEN baseline");
 _Static_assert(sizeof(OgmrMeasureId) == 4u && OGMR_MEASURE_ID_NONE == 0u, "OgmrMeasureId baseline");
@@ -31,11 +31,9 @@ _Static_assert(sizeof(OgmrChannelId) == 8u && OGMR_CHANNEL_ID_NONE == 0ull, "Ogm
 
 _Static_assert(sizeof(OgmrContext) == sizeof(void*), "OgmrContext handle baseline");
 _Static_assert(sizeof(OgmrLexicon) == sizeof(void*), "OgmrLexicon handle baseline");
-_Static_assert(sizeof(OgmrPattern) == sizeof(void*), "OgmrPattern handle baseline");
 _Static_assert(sizeof(OgmrGraph) == sizeof(void*), "OgmrGraph handle baseline");
 _Static_assert(sizeof(OgmrAdapter) == sizeof(void*), "OgmrAdapter handle baseline");
 _Static_assert(sizeof(OgmrLexiconBuilder) == sizeof(void*), "OgmrLexiconBuilder handle baseline");
-_Static_assert(sizeof(OgmrPatternBuilder) == sizeof(void*), "OgmrPatternBuilder handle baseline");
 _Static_assert(sizeof(OgmrGraphBuilder) == sizeof(void*), "OgmrGraphBuilder handle baseline");
 _Static_assert(sizeof(OgmrAdapterBuilder) == sizeof(void*), "OgmrAdapterBuilder handle baseline");
 _Static_assert(sizeof(OgmrExecution) == sizeof(void*), "OgmrExecution handle baseline");
@@ -44,7 +42,7 @@ _Static_assert(sizeof(OgmrInChannelContext) == sizeof(void*), "OgmrInChannelCont
 _Static_assert(sizeof(OgmrOutChannelContext) == sizeof(void*), "OgmrOutChannelContext handle baseline");
 _Static_assert(sizeof(OgmrLocusSink) == sizeof(void*), "OgmrLocusSink handle baseline");
 
-/* All 8 enumerations: 32-bit width + every enumerator value + *_FORCE32 */
+/* All 9 enumerations: 32-bit width + every enumerator value + *_FORCE32 */
 _Static_assert(sizeof(OgmrStatus) == 4u, "OgmrStatus must be 32-bit");
 _Static_assert(OGMR_STATUS_OK == 0
             && OGMR_STATUS_INVALID_ARGUMENT == 1
@@ -106,7 +104,21 @@ _Static_assert(OGMR_JSON_ERROR_NONE == 0
             && OGMR_JSON_ERROR_VALIDATION_FAILED == 8
             && OGMR_JSON_ERROR_FORCE32 == 0x7FFFFFFF, "OgmrJsonErrorCode baseline");
 
-/* All 29 standard-layout structs on 64-bit targets */
+_Static_assert(sizeof(OgmrValidationErrorCode) == 4u, "OgmrValidationErrorCode must be 32-bit");
+_Static_assert(OGMR_VALIDATION_ERROR_NONE == 0
+            && OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE == 1
+            && OGMR_VALIDATION_ERROR_EMPTY_GRAPH == 2
+            && OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW == 3
+            && OGMR_VALIDATION_ERROR_ZERO_LATENCY_CYCLE == 4
+            && OGMR_VALIDATION_ERROR_UNREACHABLE_CONVERSION == 5
+            && OGMR_VALIDATION_ERROR_UNALLOWED_MEASURE == 6
+            && OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE == 7
+            && OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT == 8
+            && OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND == 9
+            && OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT == 10
+            && OGMR_VALIDATION_ERROR_FORCE32 == 0x7FFFFFFF, "OgmrValidationErrorCode baseline");
+
+/* All 31 standard-layout structs on 64-bit targets */
 #if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
 _Static_assert(sizeof(OgmrBytesView) == 16u && offsetof(OgmrBytesView, size) == 8u, "OgmrBytesView baseline");
 _Static_assert(sizeof(OgmrStringView) == 16u && offsetof(OgmrStringView, length) == 8u, "OgmrStringView baseline");
@@ -117,30 +129,32 @@ _Static_assert(sizeof(OgmrParamDesc) == 32u && offsetof(OgmrParamDesc, range) ==
 _Static_assert(sizeof(OgmrConceptDesc) == 40u && offsetof(OgmrConceptDesc, allowedMeasureCount) == 16u && offsetof(OgmrConceptDesc, paramCount) == 20u && offsetof(OgmrConceptDesc, allowedMeasures) == 24u && offsetof(OgmrConceptDesc, params) == 32u, "OgmrConceptDesc baseline");
 _Static_assert(sizeof(OgmrNodeDesc) == 40u && offsetof(OgmrNodeDesc, threshold) == 8u && offsetof(OgmrNodeDesc, paramCount) == 24u && offsetof(OgmrNodeDesc, params) == 32u, "OgmrNodeDesc baseline");
 _Static_assert(sizeof(OgmrChannelDesc) == 32u && offsetof(OgmrChannelDesc, exitKind) == 8u && offsetof(OgmrChannelDesc, bandwidth) == 24u, "OgmrChannelDesc baseline");
-_Static_assert(sizeof(OgmrGraphChannelDesc) == 40u && offsetof(OgmrGraphChannelDesc, exitKind) == 8u && offsetof(OgmrGraphChannelDesc, toInstanceId) == 12u && offsetof(OgmrGraphChannelDesc, toNodeId) == 16u && offsetof(OgmrGraphChannelDesc, bandwidth) == 32u, "OgmrGraphChannelDesc baseline");
-_Static_assert(sizeof(OgmrNamedPattern) == 24u && offsetof(OgmrNamedPattern, pattern) == 16u, "OgmrNamedPattern baseline");
+_Static_assert(sizeof(OgmrNamedGraph) == 24u && offsetof(OgmrNamedGraph, graph) == 16u, "OgmrNamedGraph baseline");
 _Static_assert(sizeof(OgmrJsonError) == 24u && offsetof(OgmrJsonError, line) == 8u && offsetof(OgmrJsonError, column) == 12u && offsetof(OgmrJsonError, code) == 16u, "OgmrJsonError baseline");
 _Static_assert(sizeof(OgmrExecutionDesc) == 32u && offsetof(OgmrExecutionDesc, sourceTag) == 16u && offsetof(OgmrExecutionDesc, stepMode) == 24u, "OgmrExecutionDesc baseline");
 _Static_assert(sizeof(OgmrMeasureInfo) == 24u && offsetof(OgmrMeasureInfo, name) == 8u, "OgmrMeasureInfo baseline");
 _Static_assert(sizeof(OgmrConceptInfo) == 48u && offsetof(OgmrConceptInfo, allowedMeasureCount) == 4u && offsetof(OgmrConceptInfo, name) == 8u && offsetof(OgmrConceptInfo, allowedMeasures) == 24u && offsetof(OgmrConceptInfo, paramCount) == 32u && offsetof(OgmrConceptInfo, params) == 40u, "OgmrConceptInfo baseline");
 _Static_assert(sizeof(OgmrConversionInfo) == 24u && offsetof(OgmrConversionInfo, rate) == 8u && offsetof(OgmrConversionInfo, loss) == 16u, "OgmrConversionInfo baseline");
 _Static_assert(sizeof(OgmrConversionRoute) == 24u && offsetof(OgmrConversionRoute, hops) == 4u && offsetof(OgmrConversionRoute, rate) == 8u && offsetof(OgmrConversionRoute, retention) == 16u, "OgmrConversionRoute baseline");
-_Static_assert(sizeof(OgmrNodeInfo) == 40u && offsetof(OgmrNodeInfo, conceptId) == 8u && offsetof(OgmrNodeInfo, threshold) == 16u && offsetof(OgmrNodeInfo, params) == 32u, "OgmrNodeInfo baseline");
-_Static_assert(sizeof(OgmrChannelInfo) == 32u && offsetof(OgmrChannelInfo, exitKind) == 8u && offsetof(OgmrChannelInfo, bandwidth) == 24u, "OgmrChannelInfo baseline");
+_Static_assert(sizeof(OgmrNodeInfo) == 48u && offsetof(OgmrNodeInfo, instanceId) == 4u && offsetof(OgmrNodeInfo, sourceNodeId) == 8u && offsetof(OgmrNodeInfo, measureId) == 12u && offsetof(OgmrNodeInfo, conceptId) == 16u && offsetof(OgmrNodeInfo, paramCount) == 20u && offsetof(OgmrNodeInfo, threshold) == 24u && offsetof(OgmrNodeInfo, leak) == 32u && offsetof(OgmrNodeInfo, params) == 40u, "OgmrNodeInfo baseline");
+_Static_assert(sizeof(OgmrChannelInfo) == 32u && offsetof(OgmrChannelInfo, exitKind) == 8u && offsetof(OgmrChannelInfo, instanceId) == 12u && offsetof(OgmrChannelInfo, weight) == 16u && offsetof(OgmrChannelInfo, bandwidth) == 24u, "OgmrChannelInfo baseline");
+_Static_assert(sizeof(OgmrInstanceInfo) == 24u && offsetof(OgmrInstanceInfo, id) == 0u && offsetof(OgmrInstanceInfo, firstNodeId) == 4u && offsetof(OgmrInstanceInfo, nodeCount) == 8u && offsetof(OgmrInstanceInfo, graph) == 16u, "OgmrInstanceInfo baseline");
 _Static_assert(sizeof(OgmrGraphEntryInfo) == 16u && offsetof(OgmrGraphEntryInfo, topologyBandwidth) == 8u, "OgmrGraphEntryInfo baseline");
-_Static_assert(sizeof(OgmrInChannelOpenInfo) == 48u && offsetof(OgmrInChannelOpenInfo, measureId) == 8u && offsetof(OgmrInChannelOpenInfo, topologyBandwidth) == 16u && offsetof(OgmrInChannelOpenInfo, inLocus) == 24u && offsetof(OgmrInChannelOpenInfo, sourceTag) == 40u, "OgmrInChannelOpenInfo baseline");
+_Static_assert(sizeof(OgmrInChannelOpenInfo) == 56u && offsetof(OgmrInChannelOpenInfo, measureId) == 8u && offsetof(OgmrInChannelOpenInfo, entryIndex) == 12u && offsetof(OgmrInChannelOpenInfo, entryCount) == 16u && offsetof(OgmrInChannelOpenInfo, topologyBandwidth) == 24u && offsetof(OgmrInChannelOpenInfo, inLocus) == 32u && offsetof(OgmrInChannelOpenInfo, sourceTag) == 48u, "OgmrInChannelOpenInfo baseline");
 _Static_assert(sizeof(OgmrInChannelStepInfo) == 72u && offsetof(OgmrInChannelStepInfo, dTau) == 16u && offsetof(OgmrInChannelStepInfo, budget) == 24u && offsetof(OgmrInChannelStepInfo, inLocus) == 32u && offsetof(OgmrInChannelStepInfo, outLocus) == 48u && offsetof(OgmrInChannelStepInfo, sourceTag) == 64u, "OgmrInChannelStepInfo baseline");
 _Static_assert(sizeof(OgmrInChannelCloseInfo) == 56u && offsetof(OgmrInChannelCloseInfo, reason) == 12u && offsetof(OgmrInChannelCloseInfo, inLocus) == 16u && offsetof(OgmrInChannelCloseInfo, outLocus) == 32u && offsetof(OgmrInChannelCloseInfo, sourceTag) == 48u, "OgmrInChannelCloseInfo baseline");
 _Static_assert(sizeof(OgmrOutChannelOpenInfo) == 64u && offsetof(OgmrOutChannelOpenInfo, flowKind) == 8u && offsetof(OgmrOutChannelOpenInfo, conceptId) == 16u && offsetof(OgmrOutChannelOpenInfo, params) == 24u && offsetof(OgmrOutChannelOpenInfo, topologyBandwidth) == 32u && offsetof(OgmrOutChannelOpenInfo, inLocus) == 40u && offsetof(OgmrOutChannelOpenInfo, sourceTag) == 56u, "OgmrOutChannelOpenInfo baseline");
-_Static_assert(sizeof(OgmrOutChannelPulseInfo) == 88u && offsetof(OgmrOutChannelPulseInfo, conceptId) == 12u && offsetof(OgmrOutChannelPulseInfo, budget) == 32u && offsetof(OgmrOutChannelPulseInfo, flowWeight) == 40u && offsetof(OgmrOutChannelPulseInfo, inLocus) == 48u && offsetof(OgmrOutChannelPulseInfo, outLocus) == 64u && offsetof(OgmrOutChannelPulseInfo, sourceTag) == 80u, "OgmrOutChannelPulseInfo baseline");
-_Static_assert(sizeof(OgmrOutChannelStreamInfo) == 96u && offsetof(OgmrOutChannelStreamInfo, conceptId) == 12u && offsetof(OgmrOutChannelStreamInfo, dTau) == 32u && offsetof(OgmrOutChannelStreamInfo, budget) == 40u && offsetof(OgmrOutChannelStreamInfo, flowWeight) == 48u && offsetof(OgmrOutChannelStreamInfo, inLocus) == 56u && offsetof(OgmrOutChannelStreamInfo, outLocus) == 72u && offsetof(OgmrOutChannelStreamInfo, sourceTag) == 88u, "OgmrOutChannelStreamInfo baseline");
+_Static_assert(sizeof(OgmrOutChannelPulseInfo) == 80u && offsetof(OgmrOutChannelPulseInfo, conceptId) == 12u && offsetof(OgmrOutChannelPulseInfo, budget) == 32u && offsetof(OgmrOutChannelPulseInfo, inLocus) == 40u && offsetof(OgmrOutChannelPulseInfo, outLocus) == 56u && offsetof(OgmrOutChannelPulseInfo, sourceTag) == 72u, "OgmrOutChannelPulseInfo baseline");
+_Static_assert(sizeof(OgmrOutChannelStreamInfo) == 88u && offsetof(OgmrOutChannelStreamInfo, conceptId) == 12u && offsetof(OgmrOutChannelStreamInfo, dTau) == 32u && offsetof(OgmrOutChannelStreamInfo, budget) == 40u && offsetof(OgmrOutChannelStreamInfo, inLocus) == 48u && offsetof(OgmrOutChannelStreamInfo, outLocus) == 64u && offsetof(OgmrOutChannelStreamInfo, sourceTag) == 80u, "OgmrOutChannelStreamInfo baseline");
 _Static_assert(sizeof(OgmrOutChannelCloseInfo) == 72u && offsetof(OgmrOutChannelCloseInfo, conceptId) == 12u && offsetof(OgmrOutChannelCloseInfo, reason) == 16u && offsetof(OgmrOutChannelCloseInfo, params) == 24u && offsetof(OgmrOutChannelCloseInfo, inLocus) == 32u && offsetof(OgmrOutChannelCloseInfo, outLocus) == 48u && offsetof(OgmrOutChannelCloseInfo, sourceTag) == 64u, "OgmrOutChannelCloseInfo baseline");
 _Static_assert(sizeof(OgmrLocusMergeEntry) == 24u && offsetof(OgmrLocusMergeEntry, weight) == 16u, "OgmrLocusMergeEntry baseline");
-_Static_assert(sizeof(OgmrDiagnostic) == 32u && offsetof(OgmrDiagnostic, channelId) == 8u && offsetof(OgmrDiagnostic, reported) == 16u && offsetof(OgmrDiagnostic, clamped) == 24u, "OgmrDiagnostic baseline");
+_Static_assert(sizeof(OgmrDiagnostic) == 40u && offsetof(OgmrDiagnostic, channelId) == 8u && offsetof(OgmrDiagnostic, reported) == 16u && offsetof(OgmrDiagnostic, clamped) == 24u && offsetof(OgmrDiagnostic, sourceTag) == 32u, "OgmrDiagnostic baseline");
+_Static_assert(sizeof(OgmrValidationError) == 40u && offsetof(OgmrValidationError, instanceId) == 4u && offsetof(OgmrValidationError, nodeId) == 8u && offsetof(OgmrValidationError, exitKind) == 12u && offsetof(OgmrValidationError, measureId) == 16u && offsetof(OgmrValidationError, toMeasureId) == 20u && offsetof(OgmrValidationError, conceptId) == 24u && offsetof(OgmrValidationError, value) == 32u, "OgmrValidationError baseline");
+_Static_assert(sizeof(OgmrCancelResidualInfo) == 40u && offsetof(OgmrCancelResidualInfo, measureId) == 0u && offsetof(OgmrCancelResidualInfo, amount) == 8u && offsetof(OgmrCancelResidualInfo, locus) == 16u && offsetof(OgmrCancelResidualInfo, sourceTag) == 32u, "OgmrCancelResidualInfo baseline");
 #endif
 
 /* ========================================================================= */
-/* Pure C11 End-to-End Smoke Test + Lean-Generated 84-Symbol ABI Link Check  */
+/* Pure C11 End-to-End Smoke Test + Lean-Generated 82-Symbol ABI Link Check  */
 /* ========================================================================= */
 
 extern size_t ogmr_abi_verify_signatures_and_link(void);
@@ -191,21 +205,56 @@ typedef struct C11SmokeState {
     uint32_t      isolationOk;
     uint32_t      ctxOk;
     uint32_t      flowKindOk;
+    uint32_t      entryIndexOk;
+    uint32_t      triggerBadBw;
+    uint32_t      triggerHold;
+    uint32_t      diagCount;
+    OgmrDiagnosticCode lastDiagCode;
+    uint64_t      lastDiagSourceTag;
+    uint32_t      cancelResidualCount;
+    double        cancelResidualTotal;
+    OgmrMeasureId cancelResidualMeasure;
+    uint32_t      cancelResidualLocus;
+    uint32_t      cancelResidualLocusOk;
+    uint64_t      cancelResidualSourceTag;
 } C11SmokeState;
 
 static void OGMR_CALL c11_open_in(void* ud, const OgmrInChannelOpenInfo* info, OgmrChannelOpenContext ctx) {
     C11SmokeState* st = (C11SmokeState*)ud;
     uint32_t inVal = 0u;
     st->inOpens++;
+    if (info->entryIndex == 0u && info->entryCount == 1u) {
+        st->entryIndexOk++;
+    }
     if (c11_read_u32_locus(info->inLocus, &inVal) && inVal == C11_TAG_INIT) {
         st->isolationOk++;
     }
     uint32_t tag = C11_TAG_IN_OPEN;
     OgmrBytesView v = { &tag, sizeof(tag) };
     if (ctx != NULL &&
-        ogmrChannelOpenContextSetBandwidth(ctx, INFINITY) == OGMR_STATUS_OK &&
+        ogmrChannelOpenContextSetBandwidth(ctx, st->triggerBadBw ? -1.0 : INFINITY) == OGMR_STATUS_OK &&
         ogmrChannelOpenContextSetOutLocus(ctx, v) == OGMR_STATUS_OK) {
         st->ctxOk++;
+    }
+}
+
+static void OGMR_CALL c11_on_diagnostic(void* ud, const OgmrDiagnostic* diag) {
+    C11SmokeState* st = (C11SmokeState*)ud;
+    st->diagCount++;
+    st->lastDiagCode = diag->code;
+    st->lastDiagSourceTag = diag->sourceTag;
+}
+
+static void OGMR_CALL c11_cancel_residual(void* ud, const OgmrCancelResidualInfo* info) {
+    C11SmokeState* st = (C11SmokeState*)ud;
+    uint32_t locVal = 0u;
+    st->cancelResidualCount++;
+    st->cancelResidualTotal += info->amount;
+    st->cancelResidualMeasure = info->measureId;
+    st->cancelResidualSourceTag = info->sourceTag;
+    if (c11_read_u32_locus(info->locus, &locVal)) {
+        st->cancelResidualLocus = locVal;
+        st->cancelResidualLocusOk++;
     }
 }
 
@@ -254,7 +303,7 @@ static void OGMR_CALL c11_open_out(void* ud, const OgmrOutChannelOpenInfo* info,
         uint32_t tag = C11_TAG_OUT_OPEN;
         OgmrBytesView v = { &tag, sizeof(tag) };
         if (ctx != NULL &&
-            ogmrChannelOpenContextSetBandwidth(ctx, INFINITY) == OGMR_STATUS_OK &&
+            ogmrChannelOpenContextSetBandwidth(ctx, st->triggerHold ? 10.0 : INFINITY) == OGMR_STATUS_OK &&
             ogmrChannelOpenContextSetOutLocus(ctx, v) == OGMR_STATUS_OK) {
             st->ctxOk++;
         }
@@ -316,8 +365,8 @@ static void OGMR_CALL c11_close_out(void* ud, const OgmrOutChannelCloseInfo* inf
 }
 
 int ogmr_c11_smoke_test(void) {
-    /* Force linkage and signature verification of all 84 public C11 exports */
-    if (ogmr_abi_verify_signatures_and_link() != 84u) return 100;
+    /* Force linkage and signature verification of all 82 public C11 exports */
+    if (ogmr_abi_verify_signatures_and_link() != 82u) return 100;
 
     OgmrContext ctx = NULL;
     if (ogmrContextCreate(NULL, &ctx) != OGMR_STATUS_OK || !ctx) return 1;
@@ -346,6 +395,27 @@ int ogmr_c11_smoke_test(void) {
 
     OgmrLexicon lex = NULL;
     if (ogmrLexiconBuilderBuild(lb, &lex) != OGMR_STATUS_OK || !lex) return 9;
+    OgmrValidationError vErr;
+    if (ogmrLexiconBuilderGetLastError(lb, &vErr) != OGMR_STATUS_OK ||
+        vErr.code != OGMR_VALIDATION_ERROR_NONE) return 62;
+    if (ogmrLexiconBuilderGetLastError(NULL, &vErr) != OGMR_STATUS_INVALID_ARGUMENT ||
+        ogmrLexiconBuilderGetLastError(lb, NULL) != OGMR_STATUS_INVALID_ARGUMENT) return 63;
+
+    /* Smoke-check LexiconBuilderGetLastError on arbitrage cycle */
+    {
+        OgmrLexiconBuilder lbErr = NULL;
+        if (ogmrLexiconBuilderCreate(ctx, &lbErr) != OGMR_STATUS_OK || !lbErr) return 64;
+        OgmrMeasureId eA = 0u, eB = 0u;
+        if (ogmrLexiconBuilderAddMeasure(lbErr, (OgmrStringView){ "a", OGMR_STRLEN }, &eA) != OGMR_STATUS_OK ||
+            ogmrLexiconBuilderAddMeasure(lbErr, (OgmrStringView){ "b", OGMR_STRLEN }, &eB) != OGMR_STATUS_OK ||
+            ogmrLexiconBuilderAddConversion(lbErr, eA, eB, 2.0, 0.0) != OGMR_STATUS_OK ||
+            ogmrLexiconBuilderAddConversion(lbErr, eB, eA, 1.0, 0.0) != OGMR_STATUS_OK) return 65;
+        OgmrLexicon badLex = NULL;
+        if (ogmrLexiconBuilderBuild(lbErr, &badLex) != OGMR_STATUS_VALIDATION_FAILED || badLex != NULL) return 66;
+        if (ogmrLexiconBuilderGetLastError(lbErr, &vErr) != OGMR_STATUS_OK ||
+            vErr.code != OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE) return 67;
+        ogmrLexiconBuilderRelease(lbErr);
+    }
 
     /* Read-only Lexicon queries */
     OgmrMeasureId foundM = OGMR_MEASURE_ID_NONE;
@@ -379,62 +449,106 @@ int ogmr_c11_smoke_test(void) {
     ogmrLexiconRelease(lexRt);
     ogmrLexiconBuilderRelease(lb);
 
-    /* PatternBuilder: Clear + rebuild + bandwidth 0.0 -> +INFINITY + queries + DumpJson -> LoadJson round-trip */
-    OgmrPatternBuilder pb = NULL;
-    if (ogmrPatternBuilderCreate(lex, &pb) != OGMR_STATUS_OK || !pb) return 23;
+    /* Unified GraphBuilder: empty check, 0-entry reusable subgraph, mixed direct node + AddInstance + GetInstanceNode + provenance + DumpJson/LoadJson */
+    OgmrGraphBuilder gb = NULL;
+    if (ogmrGraphBuilderCreate(lex, &gb) != OGMR_STATUS_OK || !gb) return 23;
+    /* Smoke-check GraphBuilderGetLastError on empty build + Clear reset */
+    {
+        OgmrGraph emptyGraph = NULL;
+        if (ogmrGraphBuilderBuild(gb, &emptyGraph) != OGMR_STATUS_VALIDATION_FAILED || emptyGraph != NULL) return 68;
+        if (ogmrGraphBuilderGetLastError(gb, &vErr) != OGMR_STATUS_OK ||
+            vErr.code != OGMR_VALIDATION_ERROR_EMPTY_GRAPH) return 69;
+        if (ogmrGraphBuilderClear(gb) != OGMR_STATUS_OK) return 70;
+        if (ogmrGraphBuilderGetLastError(gb, &vErr) != OGMR_STATUS_OK ||
+            vErr.code != OGMR_VALIDATION_ERROR_NONE) return 71;
+    }
 
+    /* Stage scratch node, Clear, then compile a 0-entry reusable subgraph */
     OgmrNodeDesc nIn = { mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0u, NULL };
     OgmrNodeId idScratch = OGMR_NODE_ID_NONE;
-    if (ogmrPatternBuilderAddNode(pb, &nIn, &idScratch) != OGMR_STATUS_OK || idScratch != 1u) return 24;
-    if (ogmrPatternBuilderClear(pb) != OGMR_STATUS_OK) return 25;
+    if (ogmrGraphBuilderAddNode(gb, &nIn, &idScratch) != OGMR_STATUS_OK || idScratch != 1u) return 24;
+    if (ogmrGraphBuilderClear(gb) != OGMR_STATUS_OK) return 25;
 
-    OgmrNodeId idIn = OGMR_NODE_ID_NONE;
-    if (ogmrPatternBuilderAddNode(pb, &nIn, &idIn) != OGMR_STATUS_OK || idIn != 1u) return 26;
     double pVal = 150.0; /* clamped to 100.0 on graph lowering */
     OgmrNodeDesc nOut = { mFire, cZap, 0.0, 0.0, 1u, &pVal };
-    OgmrNodeId idOut = OGMR_NODE_ID_NONE;
-    if (ogmrPatternBuilderAddNode(pb, &nOut, &idOut) != OGMR_STATUS_OK || idOut != 2u) return 27;
-    /* Authoring internal channel bandwidth 0.0 lowers to +INFINITY */
-    OgmrChannelDesc chDesc = { idIn, idOut, OGMR_EXIT_KIND_NONE, 1.0, 0.0 };
-    if (ogmrPatternBuilderAddChannel(pb, &chDesc) != OGMR_STATUS_OK) return 28;
+    OgmrNodeId sinkOutId = OGMR_NODE_ID_NONE;
+    if (ogmrGraphBuilderAddNode(gb, &nOut, &sinkOutId) != OGMR_STATUS_OK || sinkOutId != 1u) return 26;
 
-    OgmrPattern pat = NULL;
-    if (ogmrPatternBuilderBuild(pb, &pat) != OGMR_STATUS_OK || !pat) return 29;
-    if (ogmrPatternGetNodeCount(pat) != 2u || ogmrPatternGetChannelCount(pat) != 1u) return 30;
+    OgmrGraph sinkGraph = NULL;
+    if (ogmrGraphBuilderBuild(gb, &sinkGraph) != OGMR_STATUS_OK || !sinkGraph) return 27;
+    if (ogmrGraphGetNodeCount(sinkGraph) != 1u || ogmrGraphGetChannelCount(sinkGraph) != 0u ||
+        ogmrGraphGetInstanceCount(sinkGraph) != 0u || ogmrGraphGetEntryCount(sinkGraph) != 0u) return 28;
+
     OgmrNodeInfo nInfo;
     OgmrChannelInfo chInfo;
-    if (ogmrPatternGetNodeAt(pat, 0u, &nInfo) != OGMR_STATUS_OK || nInfo.id != 1u || nInfo.measureId != mMana) return 31;
-    if (ogmrPatternGetNodeInfo(pat, idOut, &nInfo) != OGMR_STATUS_OK || nInfo.conceptId != cZap || nInfo.paramCount != 1u) return 32;
-    if (ogmrPatternGetChannelAt(pat, 0u, &chInfo) != OGMR_STATUS_OK ||
-        chInfo.fromNodeId != 1u || chInfo.toNodeId != 2u ||
-        !isinf(chInfo.bandwidth) || !(chInfo.bandwidth > 0.0)) return 33;
+    OgmrInstanceInfo instInfo;
+    if (ogmrGraphGetNodeAt(sinkGraph, 0u, &nInfo) != OGMR_STATUS_OK ||
+        nInfo.id != 1u || nInfo.instanceId != OGMR_INSTANCE_ID_NONE || nInfo.sourceNodeId != OGMR_NODE_ID_NONE ||
+        nInfo.measureId != mFire || nInfo.conceptId != cZap || nInfo.paramCount != 1u) return 29;
+    if (ogmrGraphGetNodeInfo(sinkGraph, sinkOutId, &nInfo) != OGMR_STATUS_OK || nInfo.conceptId != cZap) return 30;
 
-    C11JsonBuf patJson;
-    memset(&patJson, 0, sizeof(patJson));
-    if (ogmrPatternDumpJson(pat, c11_json_sink, &patJson) != OGMR_STATUS_OK || patJson.overflow || patJson.len == 0u) return 34;
-    if (ogmrPatternBuilderLoadJson(pb, (OgmrStringView){ patJson.data, patJson.len }, &jErr) != OGMR_STATUS_OK ||
-        jErr.code != OGMR_JSON_ERROR_NONE) return 35;
-    OgmrPattern patRt = NULL;
-    if (ogmrPatternBuilderBuild(pb, &patRt) != OGMR_STATUS_OK || !patRt) return 36;
-    if (ogmrPatternGetNodeCount(patRt) != 2u || ogmrPatternGetChannelCount(patRt) != 1u) return 37;
-    ogmrPatternRelease(patRt);
-    ogmrPatternBuilderRelease(pb);
+    /* 0-entry reusable subgraph DumpJson -> LoadJson round-trip */
+    C11JsonBuf graphJson;
+    memset(&graphJson, 0, sizeof(graphJson));
+    if (ogmrGraphDumpJson(sinkGraph, c11_json_sink, &graphJson) != OGMR_STATUS_OK ||
+        graphJson.overflow || graphJson.len == 0u) return 31;
+    if (ogmrGraphBuilderLoadJson(gb, 0u, NULL, (OgmrStringView){ graphJson.data, graphJson.len }, &jErr) != OGMR_STATUS_OK ||
+        jErr.code != OGMR_JSON_ERROR_NONE) return 32;
+    OgmrGraph sinkGraphRt = NULL;
+    if (ogmrGraphBuilderBuild(gb, &sinkGraphRt) != OGMR_STATUS_OK || !sinkGraphRt) return 33;
+    if (ogmrGraphGetNodeCount(sinkGraphRt) != 1u || ogmrGraphGetEntryCount(sinkGraphRt) != 0u) return 34;
+    ogmrGraphRelease(sinkGraphRt);
 
-    /* GraphBuilder: Clear + AddInstance + Build + entry queries */
-    OgmrGraphBuilder gb = NULL;
-    if (ogmrGraphBuilderCreate(lex, &gb) != OGMR_STATUS_OK || !gb) return 38;
+    /* Clear and build composed executable graph: direct local IN node + AddInstance(sinkGraph) */
+    if (ogmrGraphBuilderClear(gb) != OGMR_STATUS_OK) return 35;
+    OgmrNodeId idIn = OGMR_NODE_ID_NONE;
+    if (ogmrGraphBuilderAddNode(gb, &nIn, &idIn) != OGMR_STATUS_OK || idIn != 1u) return 36;
     OgmrInstanceId inst = OGMR_INSTANCE_ID_NONE;
-    if (ogmrGraphBuilderAddInstance(gb, pat, &inst) != OGMR_STATUS_OK || inst != 1u) return 39;
-    if (ogmrGraphBuilderClear(gb) != OGMR_STATUS_OK) return 40;
-    if (ogmrGraphBuilderAddInstance(gb, pat, &inst) != OGMR_STATUS_OK || inst != 1u) return 41;
-    OgmrGraph graph = NULL;
-    if (ogmrGraphBuilderBuild(gb, &graph) != OGMR_STATUS_OK || !graph) return 42;
-    ogmrGraphBuilderRelease(gb);
+    if (ogmrGraphBuilderAddInstance(gb, sinkGraph, &inst) != OGMR_STATUS_OK || inst != 1u) return 37;
+    OgmrNodeId mappedOutId = OGMR_NODE_ID_NONE;
+    if (ogmrGraphBuilderGetInstanceNode(gb, inst, sinkOutId, &mappedOutId) != OGMR_STATUS_OK || mappedOutId != 2u) return 38;
+    /* Authoring internal channel bandwidth 0.0 lowers to +INFINITY */
+    OgmrChannelDesc chDesc = { idIn, mappedOutId, OGMR_EXIT_KIND_NONE, 1.0, 0.0 };
+    if (ogmrGraphBuilderAddChannel(gb, &chDesc) != OGMR_STATUS_OK) return 39;
 
-    if (ogmrGraphGetEntryCount(graph) != 1u) return 43;
+    OgmrGraph graph = NULL;
+    if (ogmrGraphBuilderBuild(gb, &graph) != OGMR_STATUS_OK || !graph) return 40;
+    if (ogmrGraphBuilderGetLastError(gb, &vErr) != OGMR_STATUS_OK ||
+        vErr.code != OGMR_VALIDATION_ERROR_NONE) return 72;
+
+    /* Bidirectional provenance and read-only queries on composed OgmrGraph */
+    if (ogmrGraphGetNodeCount(graph) != 2u || ogmrGraphGetChannelCount(graph) != 1u ||
+        ogmrGraphGetInstanceCount(graph) != 1u || ogmrGraphGetEntryCount(graph) != 1u) return 41;
+    if (ogmrGraphGetNodeAt(graph, 0u, &nInfo) != OGMR_STATUS_OK ||
+        nInfo.id != 1u || nInfo.instanceId != OGMR_INSTANCE_ID_NONE || nInfo.sourceNodeId != OGMR_NODE_ID_NONE ||
+        nInfo.measureId != mMana) return 42;
+    if (ogmrGraphGetNodeInfo(graph, mappedOutId, &nInfo) != OGMR_STATUS_OK ||
+        nInfo.id != 2u || nInfo.instanceId != inst || nInfo.sourceNodeId != sinkOutId ||
+        nInfo.conceptId != cZap || nInfo.paramCount != 1u) return 43;
+    if (ogmrGraphGetChannelAt(graph, 0u, &chInfo) != OGMR_STATUS_OK ||
+        chInfo.fromNodeId != 1u || chInfo.toNodeId != 2u || chInfo.instanceId != OGMR_INSTANCE_ID_NONE ||
+        !isinf(chInfo.bandwidth) || !(chInfo.bandwidth > 0.0)) return 73;
+    if (ogmrGraphGetInstanceAt(graph, 0u, &instInfo) != OGMR_STATUS_OK ||
+        instInfo.id != 1u || instInfo.firstNodeId != 2u || instInfo.nodeCount != 1u ||
+        instInfo.graph != sinkGraph) return 74;
+    if (ogmrGraphGetInstanceInfo(graph, inst, &instInfo) != OGMR_STATUS_OK ||
+        instInfo.graph != sinkGraph) return 84;
     OgmrGraphEntryInfo entryInfo;
     if (ogmrGraphGetEntryAt(graph, 0u, &entryInfo) != OGMR_STATUS_OK ||
         entryInfo.measureId != mMana || !isinf(entryInfo.topologyBandwidth) || !(entryInfo.topologyBandwidth > 0.0)) return 44;
+
+    /* Executable graph DumpJson -> LoadJson round-trip (Choice 2A flat JSON) */
+    memset(&graphJson, 0, sizeof(graphJson));
+    if (ogmrGraphDumpJson(graph, c11_json_sink, &graphJson) != OGMR_STATUS_OK ||
+        graphJson.overflow || graphJson.len == 0u) return 85;
+    if (ogmrGraphBuilderLoadJson(gb, 0u, NULL, (OgmrStringView){ graphJson.data, graphJson.len }, &jErr) != OGMR_STATUS_OK ||
+        jErr.code != OGMR_JSON_ERROR_NONE) return 86;
+    OgmrGraph graphRt = NULL;
+    if (ogmrGraphBuilderBuild(gb, &graphRt) != OGMR_STATUS_OK || !graphRt) return 87;
+    if (ogmrGraphGetNodeCount(graphRt) != 2u || ogmrGraphGetChannelCount(graphRt) != 1u ||
+        ogmrGraphGetEntryCount(graphRt) != 1u) return 88;
+    ogmrGraphRelease(graphRt);
+    ogmrGraphBuilderRelease(gb);
 
     /* AdapterBuilder: 5 required + optional openIn/closeIn + Clear + Build */
     OgmrAdapterBuilder ab = NULL;
@@ -458,21 +572,30 @@ int ogmr_c11_smoke_test(void) {
         ogmrAdapterBuilderSetOutChannelOpen(ab, c11_open_out) != OGMR_STATUS_OK ||
         ogmrAdapterBuilderSetOutChannelPulse(ab, c11_step_pulse) != OGMR_STATUS_OK ||
         ogmrAdapterBuilderSetOutChannelStream(ab, c11_step_stream) != OGMR_STATUS_OK ||
-        ogmrAdapterBuilderSetOutChannelClose(ab, c11_close_out) != OGMR_STATUS_OK) return 50;
+        ogmrAdapterBuilderSetOutChannelClose(ab, c11_close_out) != OGMR_STATUS_OK ||
+        ogmrAdapterBuilderSetDiagnostic(ab, c11_on_diagnostic) != OGMR_STATUS_OK ||
+        ogmrAdapterBuilderSetCancelResidual(ab, c11_cancel_residual) != OGMR_STATUS_OK) return 50;
     if (ogmrAdapterBuilderBuild(ab, &adp) != OGMR_STATUS_OK || !adp) return 51;
     ogmrAdapterBuilderRelease(ab);
+
+    /* 0-entry reusable graph rejected by ogmrExecutionCreate with VALIDATION_FAILED */
+    {
+        OgmrExecution zeroExec = (OgmrExecution)(uintptr_t)0x1;
+        if (ogmrExecutionCreate(sinkGraph, adp, NULL, &zeroExec) != OGMR_STATUS_VALIDATION_FAILED ||
+            zeroExec != NULL) return 89;
+    }
 
     /* Exercise AddRef on remaining shared handles, then release upstream assets BEFORE Execution */
     ogmrLexiconAddRef(lex);
     ogmrLexiconRelease(lex);
-    ogmrPatternAddRef(pat);
-    ogmrPatternRelease(pat);
+    ogmrGraphAddRef(sinkGraph);
+    ogmrGraphRelease(sinkGraph);
     ogmrGraphAddRef(graph);
     ogmrGraphRelease(graph);
     ogmrAdapterAddRef(adp);
     ogmrAdapterRelease(adp);
 
-    ogmrPatternRelease(pat);
+    ogmrGraphRelease(sinkGraph);
     ogmrLexiconRelease(lex);
     ogmrContextRelease(ctx);
 
@@ -485,6 +608,43 @@ int ogmr_c11_smoke_test(void) {
     OgmrExecution exec = NULL;
     if (ogmrExecutionCreate(graph, adp, &edesc, &exec) != OGMR_STATUS_OK || !exec) return 52;
 
+    /* Secondary Execution to smoke-check OgmrDiagnostic.sourceTag on BANDWIDTH_CLAMPED */
+    {
+        C11SmokeState diagSt;
+        memset(&diagSt, 0, sizeof(diagSt));
+        diagSt.actConcept = cZap;
+        diagSt.triggerBadBw = 1u;
+        OgmrExecutionDesc diagDesc = { { &initPayload, sizeof(initPayload) }, 0x123456789ABCDEF0ull, OGMR_STEP_MODE_FIXED };
+        OgmrExecution diagExec = NULL;
+        if (ogmrExecutionCreate(graph, adp, &diagDesc, &diagExec) != OGMR_STATUS_OK || !diagExec) return 75;
+        if (ogmrExecutionStep(diagExec, 1.0, &diagSt) != OGMR_STATUS_OK) return 76;
+        if (diagSt.diagCount < 1u || diagSt.lastDiagSourceTag != 0x123456789ABCDEF0ull ||
+            diagSt.entryIndexOk != 1u) return 77;
+        ogmrExecutionRelease(diagExec);
+    }
+
+    /* Tertiary Execution to smoke-check OgmrCancelResidualInfo and OgmrCancelResidualFn in pure C11 */
+    {
+        C11SmokeState cancelSt;
+        memset(&cancelSt, 0, sizeof(cancelSt));
+        cancelSt.actConcept = cZap;
+        cancelSt.triggerHold = 1u;
+        OgmrExecutionDesc cancelDesc = { { &initPayload, sizeof(initPayload) }, 0xFEDCBA9876543210ull, OGMR_STEP_MODE_FIXED };
+        OgmrExecution cancelExec = NULL;
+        if (ogmrExecutionCreate(graph, adp, &cancelDesc, &cancelExec) != OGMR_STATUS_OK || !cancelExec) return 78;
+        if (ogmrExecutionStep(cancelExec, 1.0, &cancelSt) != OGMR_STATUS_OK) return 79;
+        if (ogmrExecutionGetState(cancelExec) != OGMR_EXECUTION_STATE_ACTIVE) return 80;
+        if (ogmrExecutionCancel(cancelExec, &cancelSt) != OGMR_STATUS_OK) return 81;
+        if (ogmrExecutionGetState(cancelExec) != OGMR_EXECUTION_STATE_CANCELLED) return 82;
+        if (cancelSt.cancelResidualCount != 1u ||
+            fabs(cancelSt.cancelResidualTotal - 30.0) > 1e-12 ||
+            cancelSt.cancelResidualMeasure != mFire ||
+            cancelSt.cancelResidualLocusOk != 1u ||
+            cancelSt.cancelResidualLocus != C11_TAG_OUT_STEP ||
+            cancelSt.cancelResidualSourceTag != 0xFEDCBA9876543210ull) return 83;
+        ogmrExecutionRelease(cancelExec);
+    }
+
     /* Release Graph and Adapter BEFORE stepping Execution (order-independent lifetime) */
     ogmrGraphRelease(graph);
     ogmrAdapterRelease(adp);
@@ -494,8 +654,8 @@ int ogmr_c11_smoke_test(void) {
     if (ogmrExecutionGetState(exec) != OGMR_EXECUTION_STATE_FINISHED) return 55;
     if (fabs(st.absorbed - 40.0) > 1e-12 || fabs(st.unhandled - 5.0) > 1e-12 || fabs(st.seenParam - 100.0) > 1e-12) return 56;
     if (st.inOpens != 1u || st.inCloses != 1u || st.outOpens != 1u || st.outCloses != 1u) return 57;
-    if (st.outNonePulseSteps != 0u || st.outNoneStreamSteps != 1u || st.flowKindOk != 1u) return 58;
-    if (st.ctxOk != 3u || st.isolationOk != 6u) return 59;
+    if (st.outNonePulseSteps != 0u || st.outNoneStreamSteps != 1u || st.flowKindOk != 1u || st.entryIndexOk != 1u) return 58;
+    if (st.ctxOk != 3u || st.isolationOk != 6u || st.diagCount != 0u) return 59;
 
     /* Terminal Execution rejects further Step/Cancel with INVALID_STATE */
     if (ogmrExecutionStep(exec, 1.0, &st) != OGMR_STATUS_INVALID_STATE) return 60;
@@ -503,17 +663,14 @@ int ogmr_c11_smoke_test(void) {
 
     ogmrExecutionRelease(exec);
 
-    /* NULL-safe AddRef (all 5) & Release (all 10) */
+    /* NULL-safe AddRef (all 4) & Release (all 8) */
     ogmrContextAddRef(NULL);
     ogmrLexiconAddRef(NULL);
-    ogmrPatternAddRef(NULL);
     ogmrGraphAddRef(NULL);
     ogmrAdapterAddRef(NULL);
     ogmrContextRelease(NULL);
     ogmrLexiconBuilderRelease(NULL);
     ogmrLexiconRelease(NULL);
-    ogmrPatternBuilderRelease(NULL);
-    ogmrPatternRelease(NULL);
     ogmrGraphBuilderRelease(NULL);
     ogmrGraphRelease(NULL);
     ogmrAdapterBuilderRelease(NULL);

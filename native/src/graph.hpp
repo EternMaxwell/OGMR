@@ -6,35 +6,52 @@
 #include <cmath>
 #include <utility>
 
+struct OgmrGraphImpl;
+
 namespace ogmr::detail {
+
 inline constexpr bool canAppendEdge(size_t count, size_t limit = UINT32_MAX) noexcept {
     return count < limit;
 }
-} // namespace ogmr::detail
 
-struct OgmrPatternImpl : public ogmr::detail::RefCounted<OgmrPatternImpl> {
-    ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lexicon;
-    ogmr::detail::CoreVec<ogmr::detail::SurfaceNode> nodes;
-    ogmr::detail::CoreVec<ogmr::detail::SurfaceEdge> edges;
-    ogmr::detail::CoreVec<ogmr::detail::CoreString> localNodeNames;
-
-    OgmrPatternImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lex) noexcept
-        : RefCounted(a),
-          lexicon(std::move(lex)),
-          nodes(a),
-          edges(a),
-          localNodeNames(a) {}
-
-    uint32_t getNodeCount() const noexcept { return static_cast<uint32_t>(nodes.size()); }
-    OgmrStatus getNodeAt(uint32_t index, OgmrNodeInfo& outInfo) const noexcept;
-    OgmrStatus getNodeInfo(OgmrNodeId nodeId, OgmrNodeInfo& outInfo) const noexcept;
-    uint32_t getChannelCount() const noexcept { return static_cast<uint32_t>(edges.size()); }
-    OgmrStatus getChannelAt(uint32_t index, OgmrChannelInfo& outInfo) const noexcept;
+struct NodeOrigin {
+    OgmrInstanceId instanceId = OGMR_INSTANCE_ID_NONE;
+    OgmrNodeId sourceNodeId = OGMR_NODE_ID_NONE;
 };
+
+struct GraphInstanceRecord {
+    OgmrInstanceId id = OGMR_INSTANCE_ID_NONE;
+    OgmrNodeId firstNodeId = OGMR_NODE_ID_NONE;
+    uint32_t nodeCount = 0u;
+    IntrusivePtr<OgmrGraphImpl> graph;
+
+    GraphInstanceRecord() noexcept = default;
+    GraphInstanceRecord(OgmrInstanceId instId,
+                        OgmrNodeId firstNode,
+                        uint32_t count,
+                        IntrusivePtr<OgmrGraphImpl> childGraph) noexcept;
+    GraphInstanceRecord(const GraphInstanceRecord& o) noexcept;
+    GraphInstanceRecord& operator=(const GraphInstanceRecord& o) noexcept;
+    GraphInstanceRecord(GraphInstanceRecord&& o) noexcept;
+    GraphInstanceRecord& operator=(GraphInstanceRecord&& o) noexcept;
+    ~GraphInstanceRecord() noexcept;
+};
+
+} // namespace ogmr::detail
 
 struct OgmrGraphImpl : public ogmr::detail::RefCounted<OgmrGraphImpl> {
     ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lexicon;
-    uint32_t nCV = 0; // = 2 * nV
+
+    // Lossless authored surface, bidirectional provenance, JSON local names, and child instance DAG
+    ogmr::detail::CoreVec<ogmr::detail::SurfaceNode> authoredNodes;
+    ogmr::detail::CoreVec<ogmr::detail::NodeOrigin> authoredNodeOrigins;
+    ogmr::detail::CoreVec<ogmr::detail::SurfaceEdge> authoredEdges;
+    ogmr::detail::CoreVec<OgmrInstanceId> authoredEdgeOrigins;
+    ogmr::detail::CoreVec<ogmr::detail::CoreString> localNodeNames;
+    ogmr::detail::CoreVec<ogmr::detail::GraphInstanceRecord> instances;
+
+    // Compiled Core IR (populated iff entryCount >= 1; empty for 0-entry reusable subgraphs)
+    uint32_t nCV = 0; // = 2 * nV when executable, 0 when non-executable
     ogmr::detail::CoreVec<ogmr::detail::CoreNode> nodes;
     ogmr::detail::CoreVec<ogmr::detail::InEntryDef> inEntries;
     ogmr::detail::CoreVec<ogmr::detail::CoreEdge> edges;
@@ -48,27 +65,20 @@ struct OgmrGraphImpl : public ogmr::detail::RefCounted<OgmrGraphImpl> {
     // Exact compile-time full-split flags (sum(exactWeight) == 1) per node / action exit kind
     ogmr::detail::CoreVec<uint8_t> outFullSplit;
     ogmr::detail::CoreVec<std::array<uint8_t, 3>> exitFullSplit;
-    // Precomputed O(1) runtime weights: FLOW weight in [0, 1] and complement weights (1 - sum w_i)
-    ogmr::detail::CoreVec<double> exitFlowWeight;
+    // Precomputed O(1) runtime complement weights (1 - sum w_i)
     ogmr::detail::CoreVec<ogmr::detail::ScaledPos> outRemWeight;
     ogmr::detail::CoreVec<std::array<ogmr::detail::ScaledPos, 3>> exitRemWeight;
     uint32_t maxOutDegree = 0;
 
-    OgmrGraphImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lex) noexcept
-        : RefCounted(a),
-          lexicon(std::move(lex)),
-          nodes(a),
-          inEntries(a),
-          edges(a),
-          reachArr(a),
-          topoRankArr(a),
-          outEdgeIndices(a),
-          exitEdgeIndices(a),
-          outFullSplit(a),
-          exitFullSplit(a),
-          exitFlowWeight(a),
-          outRemWeight(a),
-          exitRemWeight(a) {}
+    // Intrusive teardown link for O(1)-stack iterative destruction of deep child graph chains
+    OgmrGraphImpl* destroyNext = nullptr;
+
+    OgmrGraphImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lex) noexcept;
+    ~OgmrGraphImpl() noexcept;
+
+    inline bool isExecutable() const noexcept {
+        return !inEntries.empty();
+    }
 
     inline bool reaches(uint32_t u, uint32_t v) const noexcept {
         if (u >= nCV || v >= nCV) return false;
@@ -85,70 +95,84 @@ struct OgmrGraphImpl : public ogmr::detail::RefCounted<OgmrGraphImpl> {
         return exitEdgeIndices[v][idx];
     }
 
+    uint32_t getNodeCount() const noexcept { return static_cast<uint32_t>(authoredNodes.size()); }
+    OgmrStatus getNodeAt(uint32_t index, OgmrNodeInfo& outInfo) const noexcept;
+    OgmrStatus getNodeInfo(OgmrNodeId nodeId, OgmrNodeInfo& outInfo) const noexcept;
+
+    uint32_t getChannelCount() const noexcept { return static_cast<uint32_t>(authoredEdges.size()); }
+    OgmrStatus getChannelAt(uint32_t index, OgmrChannelInfo& outInfo) const noexcept;
+
+    uint32_t getInstanceCount() const noexcept { return static_cast<uint32_t>(instances.size()); }
+    OgmrStatus getInstanceAt(uint32_t index, OgmrInstanceInfo& outInfo) const noexcept;
+    OgmrStatus getInstanceInfo(OgmrInstanceId instanceId, OgmrInstanceInfo& outInfo) const noexcept;
+
     uint32_t getEntryCount() const noexcept { return static_cast<uint32_t>(inEntries.size()); }
     OgmrStatus getEntryAt(uint32_t index, OgmrGraphEntryInfo& outInfo) const noexcept;
 };
 
-struct OgmrPatternBuilderImpl : public ogmr::detail::RefCounted<OgmrPatternBuilderImpl> {
-    uint32_t activeOpDepth = 0;
-    ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lexicon;
-    ogmr::detail::CoreVec<ogmr::detail::SurfaceNode> nodes;
-    ogmr::detail::CoreVec<ogmr::detail::SurfaceEdge> edges;
-    ogmr::detail::CoreVec<ogmr::detail::CoreString> localNodeNames;
-    size_t edgeLimit = UINT32_MAX;
+namespace ogmr::detail {
 
-    OgmrPatternBuilderImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lex) noexcept
-        : RefCounted(a),
-          lexicon(std::move(lex)),
-          nodes(a),
-          edges(a),
-          localNodeNames(a) {}
+inline GraphInstanceRecord::GraphInstanceRecord(OgmrInstanceId instId,
+                                                OgmrNodeId firstNode,
+                                                uint32_t count,
+                                                IntrusivePtr<OgmrGraphImpl> childGraph) noexcept
+    : id(instId),
+      firstNodeId(firstNode),
+      nodeCount(count),
+      graph(std::move(childGraph)) {}
 
-    void clear() noexcept {
-        nodes.clear();
-        edges.clear();
-        localNodeNames.clear();
-    }
+inline GraphInstanceRecord::GraphInstanceRecord(const GraphInstanceRecord& o) noexcept = default;
+inline GraphInstanceRecord& GraphInstanceRecord::operator=(const GraphInstanceRecord& o) noexcept = default;
+inline GraphInstanceRecord::GraphInstanceRecord(GraphInstanceRecord&& o) noexcept = default;
+inline GraphInstanceRecord& GraphInstanceRecord::operator=(GraphInstanceRecord&& o) noexcept = default;
+inline GraphInstanceRecord::~GraphInstanceRecord() noexcept = default;
 
-    void swapStaging(ogmr::detail::CoreVec<ogmr::detail::SurfaceNode>& n,
-                     ogmr::detail::CoreVec<ogmr::detail::SurfaceEdge>& e,
-                     ogmr::detail::CoreVec<ogmr::detail::CoreString>& names) noexcept {
-        nodes.swap(n);
-        edges.swap(e);
-        localNodeNames.swap(names);
-    }
-
-    OgmrStatus addNode(const OgmrNodeDesc& desc, OgmrNodeId& outNodeId);
-    OgmrStatus addChannel(const OgmrChannelDesc& desc);
-    OgmrStatus buildPattern(ogmr::detail::IntrusivePtr<OgmrPatternImpl>& outPattern) const;
-    OgmrStatus buildGraph(ogmr::detail::IntrusivePtr<OgmrGraphImpl>& outGraph) const;
-};
+} // namespace ogmr::detail
 
 struct OgmrGraphBuilderImpl : public ogmr::detail::RefCounted<OgmrGraphBuilderImpl> {
     uint32_t activeOpDepth = 0;
     ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lexicon;
-    ogmr::detail::CoreVec<ogmr::detail::IntrusivePtr<OgmrPatternImpl>> instances;
-    ogmr::detail::CoreVec<OgmrGraphChannelDesc> channels;
+    ogmr::detail::CoreVec<ogmr::detail::SurfaceNode> nodes;
+    ogmr::detail::CoreVec<ogmr::detail::NodeOrigin> nodeOrigins;
+    ogmr::detail::CoreVec<ogmr::detail::SurfaceEdge> edges;
+    ogmr::detail::CoreVec<OgmrInstanceId> edgeOrigins;
+    ogmr::detail::CoreVec<ogmr::detail::CoreString> localNodeNames;
+    ogmr::detail::CoreVec<ogmr::detail::GraphInstanceRecord> instances;
     size_t edgeLimit = UINT32_MAX;
+    mutable OgmrValidationError lastError{};
 
     OgmrGraphBuilderImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrLexiconImpl> lex) noexcept
         : RefCounted(a),
           lexicon(std::move(lex)),
-          instances(a),
-          channels(a) {}
+          nodes(a),
+          nodeOrigins(a),
+          edges(a),
+          edgeOrigins(a),
+          localNodeNames(a),
+          instances(a) {}
 
     void clear() noexcept {
+        nodes.clear();
+        nodeOrigins.clear();
+        edges.clear();
+        edgeOrigins.clear();
+        localNodeNames.clear();
         instances.clear();
-        channels.clear();
+        lastError = OgmrValidationError{};
     }
 
-    void swapStaging(ogmr::detail::CoreVec<ogmr::detail::IntrusivePtr<OgmrPatternImpl>>& insts,
-                     ogmr::detail::CoreVec<OgmrGraphChannelDesc>& chs) noexcept {
-        instances.swap(insts);
-        channels.swap(chs);
+    void swapStaging(OgmrGraphBuilderImpl& other) noexcept {
+        nodes.swap(other.nodes);
+        nodeOrigins.swap(other.nodeOrigins);
+        edges.swap(other.edges);
+        edgeOrigins.swap(other.edgeOrigins);
+        localNodeNames.swap(other.localNodeNames);
+        instances.swap(other.instances);
     }
 
-    OgmrStatus addInstance(const ogmr::detail::IntrusivePtr<OgmrPatternImpl>& pattern, OgmrInstanceId& outInstanceId);
-    OgmrStatus addChannel(const OgmrGraphChannelDesc& desc);
-    OgmrStatus buildGraph(ogmr::detail::IntrusivePtr<OgmrGraphImpl>& outGraph) const;
+    OgmrStatus addNode(const OgmrNodeDesc& desc, OgmrNodeId& outNodeId);
+    OgmrStatus addInstance(const ogmr::detail::IntrusivePtr<OgmrGraphImpl>& child, OgmrInstanceId& outInstanceId);
+    OgmrStatus getInstanceNode(OgmrInstanceId instId, OgmrNodeId graphNodeId, OgmrNodeId& outNodeId) const noexcept;
+    OgmrStatus addChannel(const OgmrChannelDesc& desc);
+    OgmrStatus build(ogmr::detail::IntrusivePtr<OgmrGraphImpl>& outGraph) const;
 };

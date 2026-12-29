@@ -13,7 +13,7 @@ import OGMR.Spec.Attr
      - Continuous output channels reuse their open `ChannelId` across ticks via a stable stream key;
        pulse deliveries always open an independent channel.
   2. **Split Pure-Callback VTable (`inChannelOpen` / `inChannelStep` / `inChannelClose` / `outChannelOpen` / `outChannelPulse` /
-     `outChannelStream` / `outChannelClose` / `mergeLoci` / `onDiagnostic`)**:
+     `outChannelStream` / `outChannelClose` / `mergeLoci` / `onDiagnostic` / optional `cancelResidual`)**:
      - Zero `(instanceId, nodeId)` graph topology leakage (100% Graph-Adapter orthogonality);
      - **Explicit `FlowKind` (`continuous` | `pulse`)**: derived purely from graph structure (`IN`
        is always continuous; `.lif` fires pulses; finite pipes smooth into continuous flow; closing
@@ -25,12 +25,14 @@ import OGMR.Spec.Attr
      - **Bandwidth-Sliced Boundary Interaction**: `inChannelOpen`/`outChannelOpen` receive read-only
        `topologyBandwidth` and optionally set `bandwidth` ($B_{\text{eff}} \in [0, +\infty]$,
        defaulting to $+\infty$; explicit $0$ holds buffer sealed), `newOutLocus`, or `shouldClose`.
-       On `IN`, `inChannelStep` receives `budget = 0` when $\Delta\tau = 0$, else $B_{\text{eff}}\Delta\tau$
+       On `IN`, `inChannelOpen` also carries 0-based `entryIndex` and total `entryCount`, and
+       `inChannelStep` receives `budget = 0` when $\Delta\tau = 0$, else $B_{\text{eff}}\Delta\tau$
        ($+\infty$ when unbounded). On `OUT(concept)`, Core slices $\Delta q$ up to $Q$ and remaining
        per-tick finite capacity $\max(0, B_{\text{eff}}\Delta\tau - \text{dischargedThisTick})$
-       (or all of $Q$ when $B_{\text{eff}} = +\infty$), pre-splits `FLOW`, and passes
-       `budget = (1 - W_flow) * \Delta q` to `outChannelPulse` (instantaneous `PULSE + B_eff = +∞`, no
-       `dTau`) or `outChannelStream` (time-stepped continuous or finite-bandwidth channels).
+       (or all of $Q$ when $B_{\text{eff}} = +\infty$), pre-splits `FLOW` internally, and passes
+       only the post-`FLOW` `budget = (1 - W_flow) * \Delta q` to `outChannelPulse` (instantaneous
+       `PULSE + B_eff = +∞`, no `dTau`) or `outChannelStream` (time-stepped continuous or
+       finite-bandwidth channels), exposing no downstream exit weights (`FLOW`, `MATCH`, or `REST`).
      - **Paired Lifecycle Teardown**: Natural termination and cancellation pair every opened `IN` /
        `OUT(concept)` channel 1:1 with `inChannelClose` / `outChannelClose`; releasing an active Execution
        intentionally discards remaining state without Adapter callbacks.
@@ -114,7 +116,7 @@ theorem channelId_allocSeq_valid_and_distinct (next count : Nat) (hpos : 1 ≤ n
 /-- Graph-derived delivery kind for an `OUT(concept)` channel:
     - `continuous`: continuous flow arriving from an `IN` entry, a finite-bandwidth internal pipe,
       or an ongoing `FLOW`/stream exit;
-    - `pulse`: discrete quantum arriving from a `.lif` threshold firing or an unsealing `OUT` close. -/
+    - `pulse`: discrete quantum arriving from a LIF threshold firing or an unsealing `OUT` close. -/
 inductive FlowKind where
   | continuous
   | pulse
@@ -129,6 +131,8 @@ inductive CloseReason where
 structure InChannelOpenInfo (nM : Nat) (Locus : Type) where
   channelId         : ChannelId
   measureId         : Fin nM
+  entryIndex        : Nat := 0        -- 0-based canonical automatic IN entry ordinal
+  entryCount        : Nat := 0        -- Total automatic IN entries in the compiled Graph
   topologyBandwidth : Bandwidth Rat   -- Core-derived transitive downstream drain cap in [0, +∞]
   inLocus           : Locus           -- Initial arrival fiber x_in
   sourceTag         : Nat := 0
@@ -165,29 +169,28 @@ structure OutChannelOpenInfo (nM nC : Nat) (Locus : Type) where
   deriving Repr
 
 /-- Instantaneous pulse settlement payload (`flowKind = pulse ∧ B_eff = +∞`, or discrete `OUT(NONE)`).
-    Carries NO `dTau`: the entire pre-split budget settles atomically in zero duration. -/
+    Carries NO `dTau` and NO downstream exit weights: `budget` already excludes the static `FLOW` share
+    and settles atomically in zero duration. -/
 structure OutChannelPulseInfo (nM nC : Nat) (Locus : Type) where
   channelId  : ChannelId
   measureId  : Fin nM
   conceptId  : Option (Fin nC)        -- none = discrete OUT(NONE) read-only dissipation
   params     : List Rat := []         -- Clamped concept params ([] for OUT(NONE))
-  budget     : Rat                    -- Post-FLOW budget (1 - flowWeight) * Q (or Q for OUT(NONE))
-  flowWeight : Rat := 0               -- Static pre-split FLOW fraction W_flow ∈ [0, 1]
+  budget     : Rat                    -- Post-FLOW budget (1 - W_flow) * Q (or Q for OUT(NONE))
   inLocus    : Locus                  -- Upstream arrival fiber x_in
   outLocus   : Locus                  -- Persistent world-owned fiber x_out
   sourceTag  : Nat := 0
   deriving Repr
 
 /-- Time-stepped output settlement payload (`CONTINUOUS`, `PULSE` with finite `B_eff`, or coalesced
-    continuous `OUT(NONE)`). -/
+    continuous `OUT(NONE)`). Exposes no downstream exit weights (`budget` already excludes `FLOW`). -/
 structure OutChannelStreamInfo (nM nC : Nat) (Locus : Type) where
   channelId  : ChannelId
   measureId  : Fin nM
   conceptId  : Option (Fin nC)        -- none = continuous OUT(NONE) read-only dissipation
   params     : List Rat := []         -- Clamped concept params ([] for OUT(NONE))
   dTau       : Rat
-  budget     : Rat                    -- Post-FLOW sliced budget (1 - flowWeight) * dq (capped by Q & remaining per-tick B_eff * dTau)
-  flowWeight : Rat := 0               -- Static pre-split FLOW fraction W_flow ∈ [0, 1]
+  budget     : Rat                    -- Post-FLOW sliced budget (1 - W_flow) * dq (capped by Q & remaining per-tick B_eff * dTau)
   inLocus    : Locus                  -- Upstream arrival fiber x_in
   outLocus   : Locus                  -- Persistent world-owned fiber x_out
   sourceTag  : Nat := 0
@@ -209,9 +212,9 @@ structure MatchReport (Locus : Type) where
   gain     : Rat
   deriving Repr
 
-/-- Reply from `inChannelOpen` / `outChannelOpen`: sets effective channel bandwidth (default `+∞`; explicit
-    `.finite 0` creates a sealed hold), optional initial `newOutLocus`, and optional immediate
-    `shouldClose` (skipping stepping and routing arriving `OUT` measure to `REST`). -/
+/-- Reply from `inChannelOpen` / `outChannelOpen`: sets effective channel bandwidth (default $+\infty$;
+    explicit $0$ creates a sealed hold), optional initial `newOutLocus`, and optional immediate
+    close request (skipping stepping and routing arriving `OUT` measure to `REST`). -/
 structure OpenReply (Locus : Type) where
   bandwidth   : Bandwidth Rat := .infinite
   newOutLocus : Option Locus := none
@@ -251,7 +254,18 @@ structure Diagnostic where
   channelId : ChannelId := 0 -- 0 = no channel (e.g. activationLimitHit)
   reported  : Rat := 0
   clamped   : Rat := 0
+  sourceTag : Nat := 0       -- Owning Execution sourceTag
   deriving DecidableEq, Repr
+
+/-- Topology-agnostic residual measure payload delivered to optional `cancelResidual` when an
+    active Execution is explicitly cancelled via `Cancel`. Exposes no graph node, pipe, or
+    channel identifiers. -/
+structure CancelResidualInfo (nM : Nat) (Locus : Type) where
+  measureId : Fin nM
+  amount    : Rat
+  locus     : Locus
+  sourceTag : Nat := 0
+  deriving Repr
 
 /-- Default `mergeLoci` fallback: selects the locus with maximum weight
     (ties broken deterministically in favor of the first maximum-weight entry). -/
@@ -261,8 +275,8 @@ def maxWeightLocus {Locus : Type} (fallback : Locus) : List (Locus × Rat) → L
     (rest.foldl (fun (best : Locus × Rat) cur =>
       if best.2 < cur.2 then cur else best) (loc0, w0)).1
 
-/-- On any non-empty weighted locus list, the default `maxWeightLocus` fallback selects an entry
-from the input list whose weight achieves the global maximum. -/
+/-- On any non-empty weighted locus list, the default first-maximum-weight selector returns an
+entry from the input list whose weight achieves the global maximum. -/
 @[ogmr_prop adapter_locus 10 "Default Maximum-Weight Locus Selection"]
 theorem maxWeightLocus_mem_and_max {Locus : Type} (fallback : Locus)
     (p0 : Locus × Rat) (ps : List (Locus × Rat)) :
@@ -309,8 +323,8 @@ theorem maxWeightLocus_mem_and_max {Locus : Type} (fallback : Locus)
   let final := ps.foldl (fun (b : Locus × Rat) cur => if b.2 < cur.2 then cur else b) p0
   exact ⟨final.2, by simpa [final] using hres.1, by simpa [final] using hres.2⟩
 
-/-- Whenever the first entry attains the maximum weight across all entries, `maxWeightLocus`
-breaks ties in favor of that first occurrence. -/
+/-- Whenever the first entry attains the maximum weight across all entries, the default
+first-maximum-weight selector breaks ties deterministically in favor of that first occurrence. -/
 @[ogmr_prop adapter_locus 20 "First-Occurrence Tie-Break"]
 theorem maxWeightLocus_first_tie_break {Locus : Type} (fallback : Locus)
     (loc0 : Locus) (w0 : Rat) (ps : List (Locus × Rat))
@@ -332,42 +346,61 @@ theorem maxWeightLocus_first_tie_break {Locus : Type} (fallback : Locus)
 
 /-- The `Adapter` defines the boundary between the pure OGMR Core and an arbitrary Target World $W$
 with context space `Locus` ($x$). Every callback receives only channel-local metadata
-(`channelId`, `flowKind`, `measureId`, `conceptId`, `params`, `topologyBandwidth`, `inLocus`,
-`outLocus`, and `sourceTag`), keeping the Target World decoupled from internal graph structure.
+(`channelId`, `entryIndex`/`entryCount` on `inChannelOpen`, `flowKind`, `measureId`, `conceptId`,
+`params`, `topologyBandwidth`, `inLocus`, `outLocus`, and `sourceTag`), keeping the Target World
+decoupled from internal graph structure. No Adapter callback exposes downstream exit weights
+(`FLOW`, `MATCH`, or `REST`); `budget` already excludes the static `FLOW` share. Boundary clamping
+and activation-limit notifications are delivered via the `diagnostic` callback.
 
-- Explicit flow kind (`CONTINUOUS` vs `PULSE`): `IN` channels are always continuous; `.lif`
+- Explicit flow kind (`CONTINUOUS` vs `PULSE`): `IN` channels are always continuous; LIF
   accumulators fire discrete pulses; finite internal pipes smooth flow into continuous streams;
   and closing an `OUT(concept)` channel with unsealed remainder or pulse origin emits a pulse.
-- Bandwidth-sliced boundary channels: `inChannelOpen` and `outChannelOpen` set an effective channel bandwidth
-  $B_{\text{eff}} \in [0, +\infty]$ (defaulting to $+\infty$; explicit $0$ holds buffer sealed),
-  optional `newOutLocus`, or immediate closure. On `IN`, `inChannelStep` receives `budget = 0` when
-  $\Delta\tau = 0$, else $B_{\text{eff}}\Delta\tau$ ($+\infty$ when unbounded). On `OUT(concept)`,
-  Core slices $\Delta q = \min(Q, \max(0, B_{\text{eff}}\Delta\tau - \text{dischargedThisTick}))$
-  (or $Q$ when $B_{\text{eff}} = +\infty$), pre-splits `FLOW`, and passes
-  `budget = (1 - W_{\text{flow}})\,\Delta q` to `outChannelPulse` (instantaneous `PULSE` with
+- Bandwidth-sliced boundary channels: `inChannelOpen` and `outChannelOpen` set an effective channel
+  bandwidth $B_{\text{eff}} \in [0, +\infty]$ (defaulting to $+\infty$; explicit $0$ holds the
+  buffer sealed), an optional output-locus update, or an immediate close request. On `IN`,
+  `inChannelOpen` receives 0-based `entryIndex` and `entryCount`, and `inChannelStep` receives
+  `budget = 0` when $\Delta\tau = 0$, else $B_{\text{eff}} \cdot \Delta\tau$ ($+\infty$ when
+  unbounded). On `OUT(concept)`, let $t_{\text{avail}} \in [0, \Delta\tau]$ be the channel's
+  available tick window (initialized to $\Delta\tau$ on tick reset for open channels carrying prior
+  positive buffer, or $0$ otherwise, and extended on open or refill by each arriving token's
+  clipped remaining tick duration $\max(t_{\text{avail}}, \min(t_{\text{rem}}, \Delta\tau))$) and
+  let $D \ge 0$ be the channel's prior cumulative discharge in the current tick. The Core slices
+
+  $$\Delta q = \begin{cases} Q & B_{\text{eff}} = +\infty, \\ \min(Q, \max(0, B_{\text{eff}} \cdot t_{\text{avail}} - D)) & B_{\text{eff}} < +\infty, \end{cases}$$
+
+  pre-splits `FLOW` internally, and passes only the post-`FLOW`
+  `budget` $= (1 - W_{\text{flow}})\,\Delta q$ to `outChannelPulse` (instantaneous `PULSE` with
   $B_{\text{eff}} = +\infty$, no $\Delta\tau$) or `outChannelStream` (continuous streams and
-  finite-bandwidth carriers).
-- Paired teardown on drain and cancellation: natural termination and cancellation pair every opened
-  `IN` and `OUT(concept)` channel 1:1 with `inChannelClose` and `outChannelClose`, whereas destroying an active
-  Execution via `Release` intentionally discards remaining state without Adapter callbacks.
+  finite-bandwidth carriers). At $\Delta\tau = 0$, finite-bandwidth transfer capacity is $0$, while
+  unbounded instantaneous work and explicit host closure can still run. Any match gains returned in
+  `matchList` are clamped to $[0, +\infty)$ and proportionally normalized if their sum exceeds $1$
+  within that single `outChannelPulse` or `outChannelStream` settlement, never across multiple
+  callbacks in a tick.
+- Paired teardown on drain and cancellation: natural termination and explicit cancellation pair
+  every opened `IN` and `OUT(concept)` channel 1:1 with `inChannelClose` and `outChannelClose`. On
+  explicit cancellation, all positive held residual measure drains into the `cancelled` ledger
+  column and notifies the optional topology-agnostic `cancelResidual` callback.
 - Locus fiber separation ($x_{\text{in}} \perp x_{\text{out}}$): `inLocus` records upstream
-  arrivals, while `outLocus` is a world-owned fiber writable during open and step callbacks.
-  Until explicitly set, `outLocus` defaults to `inLocus`; updates to `outLocus` stay on the
-  output fiber, and `outLocus` is read-only on `OUT(NONE)`.
-- Unrefusable terminal dissipation: `OUT(NONE)` deliveries bypass `outChannelOpen` and `outChannelClose` and
-  arrive directly at `outChannelPulse` (discrete) or `outChannelStream` (coalesced continuous) with
-  `conceptId = none` and read-only context. -/
+  arrivals, while `outLocus` is a world-owned fiber that open and step replies may update via
+  `newOutLocus`. Until explicitly set, `outLocus` defaults to `inLocus`; updates to `outLocus` stay
+  on the output fiber and never modify `inLocus`. Terminal `OUT(NONE)` deliveries observe both
+  fibers without modifying channel state.
+- Unrefusable terminal dissipation: `OUT(NONE)` deliveries bypass `outChannelOpen` and
+  `outChannelClose`, arriving directly at `outChannelPulse` (discrete spills) or `outChannelStream`
+  (one logical coalesced flush per stream origin per tick for persistent continuous sinks) with no
+  concept identifier; any reply fields returned by the Adapter are ignored. -/
 @[ogmr_def runtimeAdapter 20 adapter_boundary "World-Adapter Boundary and Graph Orthogonality"]
 structure Adapter (nM nC : Nat) (W Locus : Type) where
   inChannelOpen       : W → InChannelOpenInfo nM Locus → W × OpenReply Locus := fun w _ => (w, {})
   inChannelStep       : W → InChannelStepInfo nM Locus → W × InStepReply Locus
   inChannelClose      : W → InChannelCloseInfo nM Locus → W := fun w _ => w
   outChannelOpen      : W → OutChannelOpenInfo nM nC Locus → W × OpenReply Locus
-  outChannelPulse    : W → OutChannelPulseInfo nM nC Locus → W × OutStepReply Locus
-  outChannelStream   : W → OutChannelStreamInfo nM nC Locus → W × OutStepReply Locus
+  outChannelPulse     : W → OutChannelPulseInfo nM nC Locus → W × OutStepReply Locus
+  outChannelStream    : W → OutChannelStreamInfo nM nC Locus → W × OutStepReply Locus
   outChannelClose     : W → OutChannelCloseInfo nM nC Locus → W
-  mergeLoci    : W → List (Locus × Rat) → W × Locus
-  onDiagnostic : W → Diagnostic → W := fun w _ => w
+  mergeLoci           : W → List (Locus × Rat) → W × Locus
+  onDiagnostic        : W → Diagnostic → W := fun w _ => w
+  cancelResidual      : W → CancelResidualInfo nM Locus → W := fun w _ => w
 
 /-! ## Layer-2 Formal Adapter Contract Predicates -/
 
@@ -375,17 +408,23 @@ structure Adapter (nM nC : Nat) (W Locus : Type) where
 finite-bandwidth internal pipe, or the arrival fiber `inLocus` of a continuous `OUT` channel),
 the Core invokes `mergeLoci` with positive scalar weights $\{(x_i, w_i)\}_{i=1}^N$.
 
-Well-behaved Adapters satisfy two convex-space laws:
+Three distinct properties govern locus merging:
 
-1. Reordering the incoming weighted entries leaves the merged locus unchanged (permutation symmetry).
-2. Scaling all weights by any $\lambda > 0$ leaves the merged locus unchanged (positive 1-homogeneity).
-
-When no custom `mergeLoci` callback is supplied, the Core falls back to `maxWeightLocus`. -/
+1. **Weight scale invariance (0-homogeneity)**: scaling all weights by any $\lambda > 0$ leaves
+   the merged locus unchanged,
+   $M((x_1, \lambda w_1), \dots, (x_N, \lambda w_N)) = M((x_1, w_1), \dots, (x_N, w_N))$. This
+   property is required for whole-engine unit-rescaling homogeneity.
+2. **Optional permutation symmetry**: a custom `mergeLoci` implementation may additionally be
+   invariant under arbitrary reordering of its weighted inputs.
+3. **Default first-maximum-weight selector**: when no custom `mergeLoci` callback is supplied, the
+   Core uses the default first-maximum-weight selector, which chooses a maximum-weight entry and
+   breaks equal-weight ties deterministically in favor of the first occurrence (scale-invariant,
+   but dependent on input order when weights tie). -/
 @[ogmr_def runtimeAdapter 30 adapter_locus "Context Locus Space and N-ary Merge Laws"]
 def SymmetricMergeLoci {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Locus) : Prop :=
   ∀ (w : W) (xs ys : List (Locus × Rat)), List.Perm xs ys → adp.mergeLoci w xs = adp.mergeLoci w ys
 
-/-- Barycenter positive 1-homogeneity: scaling all weights by `λ > 0` leaves the merged `Locus` invariant. -/
+/-- Weight scale invariance (0-homogeneity): scaling all weights by $\lambda > 0$ leaves the merged `Locus` invariant. -/
 def ScaleInvariantMergeLoci {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC W Locus) : Prop :=
   ∀ (w : W) (lam : Rat), (0 : Rat) < lam → ∀ (xs : List (Locus × Rat)),
     adp.mergeLoci w (xs.map (fun p => (p.1, lam * p.2))) = adp.mergeLoci w xs
@@ -393,13 +432,14 @@ def ScaleInvariantMergeLoci {nM nC : Nat} {W Locus : Type} (adp : Adapter nM nC 
 /-- Concepts with an empty measure whitelist may be instantiated on nodes carrying any
 user-defined measure and unit. To preserve physical consistency under unit rescaling
 ($m \mapsto \lambda m$, $\lambda > 0$), an Adapter implementing an unbound concept obeys
-positive 1-homogeneity:
+positive 1-homogeneity on scalar outputs:
 
-- Scaling `topologyBandwidth` by $\lambda$ in `outChannelOpen` scales the chosen `bandwidth` by $\lambda$
-  while leaving world state, `newOutLocus`, and `shouldClose` unchanged.
-- Scaling `budget` by $\lambda$ in `outChannelPulse` or `outChannelStream` scales `consumed` linearly by
-  $\lambda$ while keeping world state, `newOutLocus`, `matchList` hits and gains, and
-  `shouldClose` unchanged. -/
+- Scaling `topologyBandwidth` by $\lambda$ in `outChannelOpen` scales the chosen effective
+  bandwidth by $\lambda$ while leaving world state, output-locus updates, and the close decision
+  unchanged.
+- Scaling `budget` by $\lambda$ in `outChannelPulse` or `outChannelStream` scales `consumed`
+  linearly by $\lambda$ while keeping world state, output-locus updates, `matchList` hits and
+  gains, and the close decision unchanged. -/
 @[ogmr_def runtimeAdapter 40 adapter_dimensional "Dimensional Soundness of Unbound Concepts"]
 def DimensionallySoundUnbound {nM nC : Nat} {W Locus : Type}
     (concepts : Fin nC → ConceptDef nM) (adp : Adapter nM nC W Locus) : Prop :=

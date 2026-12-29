@@ -2,18 +2,18 @@
 
 > Tier 3 — `native/include/ogmr/ogmr.h` Reference and 64-Bit Standard-Layout ABI
 
-This document specifies [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (spec baseline `v1.0`): 14 opaque handles, 5 value IDs, 8 4-byte enums, 29 64-bit standard-layout structs, and 84 exported functions.
+This document specifies [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (spec baseline `v1.0`): 12 opaque handles, 5 value IDs, 14 callback typedefs, 9 4-byte enums, 31 64-bit standard-layout structs, and 82 exported functions.
 
 See [theory.md](theory.md) for continuous theory, [runtime.md](runtime.md) for runtime semantics, [interface.md](interface.md) for the abstract interface, and [verification.md](verification.md) for ABI proofs and TCB obligations.
 
 ## Table of Contents
 
 - [1. Header Conventions, General Contracts, and Custom Allocator](#1-header-conventions-general-contracts-and-custom-allocator)
-- [2. Opaque Handles and Value Identifiers](#2-opaque-handles-and-value-identifiers)
-- [3. C11 Callback Permissions and Input Clamping](#3-c11-callback-permissions-and-input-clamping)
-- [4. Enumerations (8 `*_FORCE32` 4-Byte Enums)](#4-enumerations-8-_force32-4-byte-enums)
-- [5. Standard-Layout Structs and 64-Bit ABI (29 Structs)](#5-standard-layout-structs-and-64-bit-abi-29-structs)
-- [6. Exported C11 Functions (84 Functions)](#6-exported-c11-functions-84-functions)
+- [2. Opaque Handles, Value Identifiers, and Callback Typedefs](#2-opaque-handles-value-identifiers-and-callback-typedefs)
+- [3. Scoped Callback Contexts and C11 Clamping Delta](#3-scoped-callback-contexts-and-c11-clamping-delta)
+- [4. Enumerations (9 `*_FORCE32` 4-Byte Enums)](#4-enumerations-9-_force32-4-byte-enums)
+- [5. Standard-Layout Structs and 64-Bit ABI (31 Structs)](#5-standard-layout-structs-and-64-bit-abi-31-structs)
+- [6. Exported C11 Functions (82 Functions)](#6-exported-c11-functions-82-functions)
 - [7. Minimal C11 Usage Example](#7-minimal-c11-usage-example)
 - [8. Formal Verification and ABI TCB](#8-formal-verification-and-abi-tcb)
 
@@ -21,21 +21,59 @@ See [theory.md](theory.md) for continuous theory, [runtime.md](runtime.md) for r
 
 ## 1. Header Conventions, General Contracts, and Custom Allocator
 
-- **Version Macros**: `OGMR_VERSION_MAJOR = 1` and `OGMR_VERSION_MINOR = 0` are locked by C11 `_Static_assert` to spec baseline `v1.0`. `OGMR_VERSION_PATCH` is an independent 12-bit (`0..4095`) native patch counter starting at `0` (emitted from Tier 3 `AbiSpec.nativeVersionPatch` into `ogmr.h`). It advances for bug fixes and optimizations without modifying `formalRev`, Tiers 0-2 proofs, or `spec/*.md`.
-- **Linkage & Calling Convention**: Every exported function uses `OGMR_API <ret> OGMR_CALL <name>(...)`.
+- **Version Macros**: `OGMR_VERSION_MAJOR = 1` and `OGMR_VERSION_MINOR = 0` lock the C11 header to specification baseline `v1.0`. `OGMR_VERSION_PATCH` is an independent 12-bit (`0..4095`) native implementation patch counter starting at `0` for bug fixes and optimizations without changing protocol semantics or binary ABI. `OGMR_MAKE_VERSION(major, minor, patch)` packs `(major:10 | minor:10 | patch:12)` into a `uint32_t` (`OGMR_VERSION`). Freestanding C11 `_Static_assert` checks macro values, enum widths and values, and 64-bit struct `sizeof`/`alignof`/`offsetof`; typed function-pointer assignments check exported-function and callback signature compatibility.
+- **Linkage & Calling Convention**: Every exported function uses `OGMR_API <ret> OGMR_CALL <name>(...)`, and every callback function pointer uses `OGMR_CALL`. `OGMR_API` selects static linkage (`OGMR_STATIC`), Windows DLL import/export (`__declspec(dllimport)` / `__declspec(dllexport)` via `OGMR_EXPORTS`), or ELF/Mach-O default symbol visibility; `OGMR_CALL` selects `__cdecl` on Windows/Cygwin and the default C ABI elsewhere. Natural platform struct packing is required (do not include `ogmr.h` under `#pragma pack(1)`).
 - **Scalar Sentinels**: `OgmrBool` is a 4-byte `uint32_t` (`OGMR_FALSE = 0`, `OGMR_TRUE = 1`); `OGMR_STRLEN = SIZE_MAX` instructs `OgmrStringView` to measure a NUL-terminated C string via `strlen`; all five value ID types use `0` (`OGMR_*_ID_NONE`) as their absence sentinel (`OgmrChannelId` is 64-bit `uint64_t`).
+
+```c
+#define OGMR_VERSION_MAJOR 1u
+#define OGMR_VERSION_MINOR 0u
+#define OGMR_VERSION_PATCH 0u
+#define OGMR_MAKE_VERSION(major, minor, patch) \
+    ((((uint32_t)(major) & 0x3FFu) << 22) | (((uint32_t)(minor) & 0x3FFu) << 12) | ((uint32_t)(patch) & 0xFFFu))
+#define OGMR_VERSION OGMR_MAKE_VERSION(OGMR_VERSION_MAJOR, OGMR_VERSION_MINOR, OGMR_VERSION_PATCH)
+
+#ifndef OGMR_API
+#  if defined(OGMR_STATIC)
+#    define OGMR_API
+#  elif defined(_WIN32) || defined(__CYGWIN__)
+#    if defined(OGMR_EXPORTS)
+#      define OGMR_API __declspec(dllexport)
+#    else
+#      define OGMR_API __declspec(dllimport)
+#    endif
+#  elif (defined(__GNUC__) && __GNUC__ >= 4) || defined(__clang__)
+#    define OGMR_API __attribute__((visibility("default")))
+#  else
+#    define OGMR_API
+#  endif
+#endif
+
+#ifndef OGMR_CALL
+#  if defined(_WIN32) || defined(__CYGWIN__)
+#    define OGMR_CALL __cdecl
+#  else
+#    define OGMR_CALL
+#  endif
+#endif
+
+typedef uint32_t OgmrBool;
+#define OGMR_FALSE  ((OgmrBool)0u)
+#define OGMR_TRUE   ((OgmrBool)1u)
+#define OGMR_STRLEN SIZE_MAX
+```
 
 ### 1.1 General ABI Contracts
 
-- **Output-Pointer Entry Clearing**: Every function accepting a non-NULL output handle, value ID, or output struct pointer (`out*`, including `*Info`, `OgmrConversionRoute`, and `OgmrJsonError`) clears or zero-initializes it on entry (`NULL`, `0` / `OGMR_*_ID_NONE`, or all-zero fields) before validating other arguments.
-- **NULL-Safe AddRef/Release & Order Independence**: All `ogmr*AddRef` and `ogmr*Release` functions accept `NULL` as a safe no-op. Shared immutable handles (`OgmrContext`, `OgmrLexicon`, `OgmrPattern`, `OgmrGraph`, `OgmrAdapter`) use internal atomic reference counting, are retained internally by dependent objects, and may be released in any order.
+- **Output-Pointer Entry Clearing**: Every function accepting a non-NULL output handle, value ID, or output struct pointer (`out*`, including `*Info`, `OgmrConversionRoute`, `OgmrJsonError`, and `OgmrValidationError`) clears or zero-initializes it on entry (`NULL`, `0` / `OGMR_*_ID_NONE`, or all-zero fields) before validating other arguments.
+- **NULL-Safe AddRef/Release & Order Independence**: All `ogmr*AddRef` and `ogmr*Release` functions accept `NULL` as a safe no-op. Shared immutable handles (`OgmrContext`, `OgmrLexicon`, `OgmrGraph`, `OgmrAdapter`) use internal atomic reference counting, are retained internally by dependent objects, and may be released in any order. Once a handle's last reference is released (or a single-owner builder or `OgmrExecution` is passed to `ogmr*Release`), its usable lifetime ends and the pointer MUST NOT be passed to any API function (for example, `ogmrExecutionGetState` accepts `NULL` or a live `OgmrExecution`, never a released handle).
 - **16-Byte Locus Alignment**: Every non-empty `OgmrBytesView.data` passed by Core to an Adapter callback is aligned to at least `max(16, alignof(max_align_t))` bytes (16 bytes on 64-bit platforms; `data == NULL` when `size == 0`). This satisfies C11 alignment requirements for standard-layout structs; host code remains responsible for effective-type, representation, and lifetime rules.
 - **Count-Before-Pointer Spans**: All array spans follow the count-before-pointer convention (`count`, `ptr`), requiring `count == 0 || ptr != NULL`.
-- **Concurrency & Thread-Safety Model**: Shared immutable handles (`OgmrContext`, `OgmrLexicon`, `OgmrPattern`, `OgmrGraph`, `OgmrAdapter`) are thread-safe for concurrent reads without external locks (`OgmrAdapter` is stateless; world userdata is supplied per Step/Cancel call). Single-owner mutable builders (`OgmrLexiconBuilder`, `OgmrPatternBuilder`, `OgmrGraphBuilder`, `OgmrAdapterBuilder`) and each `OgmrExecution` require external synchronization if accessed across threads. World `void* userdata` passed to `ogmrExecutionStep` or `ogmrExecutionCancel` need only remain valid for the duration of that single call.
-- **Borrowed Query & Sink View Lifetimes**: Read-only query outputs (`*Info` structs containing `OgmrStringView`, `const OgmrMeasureId*`, `const OgmrParamDesc*`, or `const double*`) perform no heap allocation and remain valid and thread-safe while the queried `OgmrLexicon` or `OgmrPattern` handle stays alive. Callback payload pointers and their embedded views (`inLocus`, `outLocus`, `params`, `entries`) are borrowed only for the duration of the enclosing callback. UTF-8 slices passed to `OgmrStringSinkFn` by `ogmrLexiconDumpJson` or `ogmrPatternDumpJson` are valid only during that synchronous callback and are freed via the `OgmrContext` allocator before return.
-- **Compile-Time Exact Validation & Single-Rounding Materialization**: Build-time validation and compilation (`ogmrLexiconBuilderBuild`, `ogmrPatternBuilderBuild`, `ogmrPatternBuilderBuildGraph`, `ogmrGraphBuilderBuild`) run in exact rational arithmetic over the supplied IEEE-754 inputs. This covers sub-Markovian weight sums, no-arbitrage cycle checks, canonical APSP routes, parallel infinite-edge merging, zero-latency cycle contraction, and topology bandwidth solving. Finite positive `topologyBandwidth` values are materialized with a single round-to-nearest-even conversion clamped to `[DBL_TRUE_MIN, DBL_MAX]`.
-- **Runtime IEEE-754 Binary64 ABI Boundary & Non-Creation**: Each `ogmrExecutionStep` terminates in bounded work (capped by `maxActivationsPerStep` and finite graph size), never creates measure, and commits post-callback state with zero heap allocation. Downward-safe internal debits ensure total flows, consumptions, matches, residuals, and dissipations never exceed supplied measure. At the callback boundary, `budget` reports the downward-safe post-`FLOW` budget (capped at `DBL_MAX`) on `OUT(concept)`, coalesced or discrete dissipation on `OUT(NONE)`, and the `inChannelStep` cap (`0.0` at `dTau == 0.0`, else `B_eff * dTau`, or `+INFINITY` when unbounded and `dTau > 0.0`) on `IN`. Sink overflows above `DBL_MAX` drain in `DBL_MAX` chunks plus a residual callback, capped at `20` callbacks per sink per step and saturating above `16 * DBL_MAX`. Payouts with `budget <= DBL_MAX` may round downward by `< 1 ULP` without dropping overflow, and sub-`DBL_TRUE_MIN` boundary amounts round downward without altering internal routing. All `double` inputs are evaluated at their exact IEEE-754 binary64 values.
-- **Runtime Fixed-Width Precision & Analytical LIF Decay**: Runtime numerical arithmetic uses fixed-width, heap-free representations. Core reserves fallible staging storage before callback settlement and commits the resulting state without heap allocation (matching the `OUT_OF_MEMORY` contract). Within its representable domain, node accumulators, channel queues, and persistent buffers conserve remainders without creating measure or dropping positive balances as dust. For LIF nodes with `leak > 0.0`, native runtimes evaluate analytical exponential decay `exp(-leak * dTau)`, whereas the Lean 4 reference model uses rational Pade `[0/3]` decay. Near-threshold firing differences between these two decay formulas and out-of-domain precision edges (such as deep cancellation or non-dyadic reconvergence) are explicit host-runtime TCB boundaries kept downward-safe against measure creation. Fixed-width runtime arithmetic operates over a bounded relative exponent window; ultra-sparse sub-window remainders beyond that dynamic range remain conservatively buffered for subsequent-tick drain, preserving strict non-creation and causal capacity (with bounded downward-safe rounding on sub-window complements and remainders rather than unbounded exact-rational conservation).
+- **Concurrency & Thread-Safety Model**: Shared immutable handles (`OgmrContext`, `OgmrLexicon`, `OgmrGraph`, `OgmrAdapter`) are thread-safe for concurrent reads without external locks (`OgmrAdapter` is stateless; world userdata is supplied per Step/Cancel call). Single-owner mutable builders (`OgmrLexiconBuilder`, `OgmrGraphBuilder`, `OgmrAdapterBuilder`) and each `OgmrExecution` require external synchronization if accessed across threads. World `void* userdata` passed to `ogmrExecutionStep` or `ogmrExecutionCancel` need only remain valid for the duration of that single call.
+- **Borrowed Query & Sink View Lifetimes**: Read-only query outputs (`*Info` structs containing `OgmrStringView`, `const OgmrMeasureId*`, `const OgmrParamDesc*`, `const double*`, or the borrowed child `OgmrGraph` handle in `OgmrInstanceInfo.graph`) perform no heap allocation and remain valid and thread-safe while the queried `OgmrLexicon` or `OgmrGraph` handle stays alive (call `ogmrGraphAddRef` to retain a borrowed child `OgmrGraph` independently). Callback payload pointers and their embedded views (`inLocus`, `outLocus`, `locus`, `params`, `entries`) are borrowed only for the duration of the enclosing callback. UTF-8 slices passed to `OgmrStringSinkFn` by `ogmrLexiconDumpJson` or `ogmrGraphDumpJson` are valid only during that synchronous callback and are freed via the `OgmrContext` allocator before return.
+- **Compile-Time Exact Validation & Single-Rounding Materialization**: Build-time validation and compilation (`ogmrLexiconBuilderBuild`, `ogmrGraphBuilderBuild`) run in exact rational arithmetic over the supplied IEEE-754 inputs. This covers sub-Markovian weight sums, no-arbitrage cycle checks, canonical APSP routes, parallel infinite-edge merging, zero-latency cycle contraction, and topology bandwidth solving. Outgoing `(node, exit)` binary64 weight sums in `(1, 1 + n * 2^-52]` (for example, `0.1 + 0.9`, whose exact IEEE-754 binary64 sum is `1 + 2^-55`) are accepted and lowered into Core IR via a deterministic water-filling projection that repeatedly decrements the largest current positive weight by 1 representable binary64 ULP, breaking equal-weight ties by smallest edge index, until the exact rational sum is `<= 1`, preserving strictly positive weights and exact authored weights in `OgmrGraph`. Finite positive `topologyBandwidth` values are materialized with a single round-to-nearest-even conversion clamped to `[DBL_TRUE_MIN, DBL_MAX]`.
+- **Runtime IEEE-754 Binary64 ABI Boundary & Non-Creation**: Each `ogmrExecutionStep` terminates in bounded work (capped by `maxActivationsPerStep` and finite graph size), enforces non-creation, and commits post-callback state with zero heap allocation. All `double` inputs are evaluated at their exact IEEE-754 binary64 values, and downward-safe internal debits ensure total flows, consumptions, matches, residuals, and dissipations never exceed supplied measure. At the callback boundary, `budget` reports the downward-safe post-`FLOW` budget (capped at `DBL_MAX`) on `OUT(concept)`, coalesced or discrete dissipation on `OUT(NONE)`, and the `inChannelStep` ceiling on `IN` (`0.0` when `dTau == 0.0`, `+INFINITY` when unbounded `B_eff == +INFINITY` and `dTau > 0.0`, and for finite `B_eff` with `dTau > 0.0`, the downward-safe binary64 projection of the mathematical product `B_eff * dTau` saturated at `DBL_MAX` on finite overflow, e.g., `B_eff = DBL_MAX, dTau = 2.0` publishes `DBL_MAX`). For any `OUT(NONE)` output sink or `ogmrExecutionCancel` residual slot, values exceeding `DBL_MAX` drain in at most `16` finite `DBL_MAX` callbacks plus up to `4` representable residual parts (capped at `20` callbacks per sink per step or per cancelled slot, never emitting `INFINITY`); any excess above `16 * DBL_MAX` saturates in the authoritative internal ledger without further callback dispatch. Finite payouts (`<= DBL_MAX`) project downward (`<= exact`, within `<= 1 ULP`). Positive internal remainders below `DBL_TRUE_MIN` (`2^-1074`) are retained or omitted without emitting zero-valued callbacks on continuous `OUT(NONE)` flushes and `ogmrExecutionCancel` residual slots; on discrete `OUT(NONE)` spills, a positive sub-`DBL_TRUE_MIN` remainder projects downward to `0.0` at the C11 callback boundary.
+- **Runtime Fixed-Width Precision & Analytical LIF Decay**: Runtime numerical arithmetic uses fixed-width, heap-free representations. Core reserves fallible staging storage before callback settlement and commits the resulting state with zero heap allocation (matching the `OGMR_STATUS_OUT_OF_MEMORY` contract). For LIF nodes with `leak > 0.0`, the C11 runtime evaluates analytical exponential decay `exp(-leak * dTau)` (and analytical exponential threshold crossing under `OGMR_STEP_MODE_EXACT_SUBSTEP`). Within its bounded relative exponent window, node accumulators, channel queues, and persistent buffers conserve remainders without creating measure or dropping positive balances as dust. Ultra-sparse sub-window remainders beyond that dynamic range (as well as deep cancellation or non-dyadic reconvergence) remain conservatively buffered for subsequent-tick drain with downward-safe rounding, preserving non-creation and causal capacity. See [verification.md#tcb-tier3](verification.md#tcb-tier3) for formal reference-model and TCB comparisons.
 
 ### 1.2 Common Status Code Conventions
 
@@ -51,26 +89,24 @@ Unless noted otherwise in Section 6, `OgmrStatus`-returning functions share four
 - When `OgmrContextDesc.allocator` is non-NULL, all three callbacks (`allocate`, `reallocate`, `deallocate`) MUST be non-NULL; otherwise `ogmrContextCreate` returns `OGMR_STATUS_INVALID_ARGUMENT`.
 - Core always passes a non-zero power-of-2 `alignment`; `size` is NOT required to be a multiple of `alignment`.
 - `allocate` and `reallocate` are never called with `size == 0` or `newSize == 0`. `reallocate` receives a non-NULL `ptr` with its original `(oldSize, alignment)` and MUST leave `ptr` untouched if it returns `NULL`. `deallocate` is never called with `NULL`.
-- `allocator.userdata` MUST outlive `OgmrContext` and every Lexicon, Pattern, Graph, Adapter, Builder, and Execution derived from it (including temporary JSON parse/dump buffers).
+- `allocator.userdata` MUST outlive `OgmrContext` and every Lexicon, Graph, Adapter, Builder, and Execution derived from it (including temporary JSON parse/dump buffers).
 
 ---
 
-## 2. Opaque Handles and Value Identifiers
+## 2. Opaque Handles, Value Identifiers, and Callback Typedefs
 
-### 2.1 Opaque Pointer Handles (14)
+### 2.1 Opaque Pointer Handles (12)
 
 | Handle Type | Category | Role |
 |---|---|---|
 | `OgmrContext` | Shared Immutable & Root | Root handle owning allocator policy, activation and precision settings, and Context-global Measure/Concept ID allocation. |
 | `OgmrLexicon` | Shared Immutable & Root | Compiled immutable arbitrage-free lexicon with precomputed canonical optimal conversion routes, supporting read-only queries and canonical JSON export. |
-| `OgmrPattern` | Shared Immutable & Root | Compiled immutable reusable subgraph G = (V, E) for composition in OgmrGraphBuilder, supporting read-only queries and canonical JSON export. |
-| `OgmrGraph` | Shared Immutable & Root | Compiled immutable executable graph (requires >= 1 automatic IN entry), supporting read-only entry inspection. |
+| `OgmrGraph` | Shared Immutable & Root | Compiled immutable flow graph G = (V, E) retaining its lossless authored surface, direct child subgraph instance DAG, node/channel provenance, and compiled Core IR (when entryCount >= 1); reusable in OgmrGraphBuilder for any entryCount >= 0, executable in ogmrExecutionCreate when entryCount >= 1, supporting read-only introspection and canonical flat JSON export. |
 | `OgmrAdapter` | Shared Immutable & Root | Stateless immutable callback dispatch table reusable across Executions and worlds; world userdata is supplied per Step/Cancel call. |
 | `OgmrLexiconBuilder` | Single-Owner Mutable | Lexicon builder supporting atomic diamond import, atomic LoadJson, Clear reuse, and intact-across-Build editing. |
-| `OgmrPatternBuilder` | Single-Owner Mutable | Pattern builder supporting atomic LoadJson, Clear reuse, and compilation to OgmrPattern or directly to OgmrGraph. |
-| `OgmrGraphBuilder` | Single-Owner Mutable | Graph composition builder supporting multi-instance wiring, atomic LoadJson, Clear reuse, and compilation into OgmrGraph. |
+| `OgmrGraphBuilder` | Single-Owner Mutable | Unified graph authoring and nested subgraph composition builder supporting direct nodes, child OgmrGraph instances, unified channels, atomic LoadJson, Clear reuse, structured GetLastError diagnostics, and compilation into OgmrGraph. |
 | `OgmrAdapterBuilder` | Single-Owner Mutable | Stateless adapter builder supporting callback setters, Clear reuse, and intact-across-Build compilation into OgmrAdapter. |
-| `OgmrExecution` | Single-Owner Mutable | Execution instance receiving per-call world userdata on Step/Cancel, with callback-free Create/Release and per-Execution non-reentrancy. |
+| `OgmrExecution` | Single-Owner Mutable | Execution instance receiving per-call world userdata on Step/Cancel, with zero Adapter callbacks on Create/Release and per-Execution non-reentrancy. |
 | `OgmrChannelOpenContext` | Scoped Callback Tokens | Stack-frame-scoped non-owning token valid only during an active inChannelOpen or outChannelOpen callback. |
 | `OgmrInChannelContext` | Scoped Callback Tokens | Stack-frame-scoped non-owning token valid only during an active inChannelStep callback. |
 | `OgmrOutChannelContext` | Scoped Callback Tokens | Stack-frame-scoped non-owning token valid only during an active outChannelPulse or outChannelStream callback on OUT(concept) (NULL on read-only OUT(NONE)). |
@@ -82,45 +118,159 @@ Unless noted otherwise in Section 6, `OgmrStatus`-returning functions share four
 |---|---|---|
 | `OgmrMeasureId` | `uint32_t` | Context-global monotonic measure identifier (0 = OGMR_MEASURE_ID_NONE). |
 | `OgmrConceptId` | `uint32_t` | Context-global monotonic concept identifier (0 = OGMR_CONCEPT_ID_NONE). |
-| `OgmrNodeId` | `uint32_t` | 1-based local node identifier within an OgmrPattern (0 = OGMR_NODE_ID_NONE). |
-| `OgmrInstanceId` | `uint32_t` | 1-based local instance identifier within an OgmrGraphBuilder (0 = OGMR_INSTANCE_ID_NONE). |
+| `OgmrNodeId` | `uint32_t` | 1-based local node identifier within an OgmrGraph or OgmrGraphBuilder (0 = OGMR_NODE_ID_NONE). |
+| `OgmrInstanceId` | `uint32_t` | 1-based local child subgraph instance identifier within an OgmrGraph or OgmrGraphBuilder (0 = OGMR_INSTANCE_ID_NONE). |
 | `OgmrChannelId` | `uint64_t` | 1-based monotonic per-Execution channel correlation key (0 = OGMR_CHANNEL_ID_NONE). |
+
+### 2.3 Callback Typedefs (14)
+
+#### `OgmrAllocateFn`
+
+```c
+typedef void* (OGMR_CALL *OgmrAllocateFn)(void* userdata, size_t size, size_t alignment);
+```
+
+Custom allocator callback (required when OgmrContextDesc.allocator is non-NULL). Allocates at least size bytes (never 0) aligned to non-zero power-of-two alignment (size need not be a multiple of alignment), returning NULL on failure; userdata must outlive OgmrContext and all derived objects.
+
+#### `OgmrReallocateFn`
+
+```c
+typedef void* (OGMR_CALL *OgmrReallocateFn)(void* userdata, void* ptr, size_t oldSize, size_t newSize, size_t alignment);
+```
+
+Custom allocator callback (required when OgmrContextDesc.allocator is non-NULL). Resizes non-NULL ptr from oldSize to non-zero newSize with the original power-of-two alignment, returning the new pointer or NULL on failure while leaving ptr untouched; userdata must outlive OgmrContext and all derived objects.
+
+#### `OgmrDeallocateFn`
+
+```c
+typedef void (OGMR_CALL *OgmrDeallocateFn)(void* userdata, void* ptr, size_t size, size_t alignment);
+```
+
+Custom allocator callback (required when OgmrContextDesc.allocator is non-NULL). Frees non-NULL ptr previously allocated with (size, alignment); Core never passes NULL; userdata must outlive OgmrContext and all derived objects.
+
+#### `OgmrInChannelOpenFn`
+
+```c
+typedef void (OGMR_CALL *OgmrInChannelOpenFn)(void* userdata, const OgmrInChannelOpenInfo* info, OgmrChannelOpenContext context);
+```
+
+Optional Adapter callback (NULL defaults to +INFINITY bandwidth, outLocus = inLocus, and remaining open). Invoked once per automatic IN entry on the first step to configure B_eff, initial outLocus, or immediate close via context; info, its borrowed inLocus view, and context are valid only during the call, and userdata is the per-call ogmrExecutionStep pointer.
+
+#### `OgmrInChannelStepFn`
+
+```c
+typedef void (OGMR_CALL *OgmrInChannelStepFn)(void* userdata, const OgmrInChannelStepInfo* info, OgmrInChannelContext context);
+```
+
+Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Invoked once per active IN channel each step to submit supply via ogmrInChannelContextSupply, update outLocus, or close; info, its borrowed locus views, and context are valid only during the call, and userdata is the per-call ogmrExecutionStep pointer.
+
+#### `OgmrInChannelCloseFn`
+
+```c
+typedef void (OGMR_CALL *OgmrInChannelCloseFn)(void* userdata, const OgmrInChannelCloseInfo* info);
+```
+
+Optional Adapter callback (NULL ignores IN close notifications). Invoked once when an open IN channel closes (BY_WORLD or CANCELLED; skipped on ogmrExecutionRelease); info and its borrowed inLocus/outLocus views are valid only during the call.
+
+#### `OgmrOutChannelOpenFn`
+
+```c
+typedef void (OGMR_CALL *OgmrOutChannelOpenFn)(void* userdata, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext context);
+```
+
+Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Invoked when an OUT(concept) channel opens (never for OUT(NONE)) to configure B_eff, initial outLocus, or immediate close via context; info, borrowed params/inLocus views, and context are valid only during the call.
+
+#### `OgmrOutChannelPulseFn`
+
+```c
+typedef void (OGMR_CALL *OgmrOutChannelPulseFn)(void* userdata, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext context);
+```
+
+Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Delivers instantaneous OUT(concept) pulses (B_eff == +INFINITY, non-NULL context) and discrete read-only OUT(NONE) dissipations (conceptId == 0, context == NULL); info, borrowed params/locus views, and context are valid only during the call.
+
+#### `OgmrOutChannelStreamFn`
+
+```c
+typedef void (OGMR_CALL *OgmrOutChannelStreamFn)(void* userdata, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext context);
+```
+
+Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Delivers time-stepped OUT(concept) slices (non-NULL context) and coalesced continuous read-only OUT(NONE) dissipations (conceptId == 0, context == NULL); info, borrowed params/locus views, and context are valid only during the call.
+
+#### `OgmrOutChannelCloseFn`
+
+```c
+typedef void (OGMR_CALL *OgmrOutChannelCloseFn)(void* userdata, const OgmrOutChannelCloseInfo* info);
+```
+
+Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Paired 1:1 with outChannelOpen under natural termination (DEPLETED/BY_WORLD) and cancellation (CANCELLED), skipped on ogmrExecutionRelease, and never called for OUT(NONE); info and its borrowed params/locus views are valid only during the call.
+
+#### `OgmrMergeLociFn`
+
+```c
+typedef OgmrBool (OGMR_CALL *OgmrMergeLociFn)(void* userdata, uint32_t entryCount, const OgmrLocusMergeEntry* entries, OgmrLocusSink sink);
+```
+
+Optional Adapter callback (NULL selects deterministic first-maximum-weight fallback). Merges entryCount >= 2 loci whose internal logical weights are positive by writing via ogmrLocusSinkWrite and returning OGMR_TRUE; returning OGMR_FALSE or omitting a successful write triggers the deterministic first-maximum-weight fallback computed over internal logical positive weights. Core may commonly rescale entries[i].weight to fit binary64 so extremely small relative weights can project to 0.0; custom mergeLoci callbacks must tolerate 0.0 weight entries. Entries, nested locus views, and sink are valid only during the call.
+
+#### `OgmrDiagnosticFn`
+
+```c
+typedef void (OGMR_CALL *OgmrDiagnosticFn)(void* userdata, const OgmrDiagnostic* diagnostic);
+```
+
+Optional Adapter callback (NULL disables runtime diagnostics). Receives read-only clamping and activation-limit notifications during stepping; diagnostic is borrowed only for the duration of the call.
+
+#### `OgmrCancelResidualFn`
+
+```c
+typedef void (OGMR_CALL *OgmrCancelResidualFn)(void* userdata, const OgmrCancelResidualInfo* info);
+```
+
+Optional Adapter callback (NULL suppresses residual notifications only; open-channel close callbacks still run during ogmrExecutionCancel). Receives topology-agnostic positive held residuals drained during ogmrExecutionCancel; info and its borrowed locus view are valid only during the call.
+
+#### `OgmrStringSinkFn`
+
+```c
+typedef void (OGMR_CALL *OgmrStringSinkFn)(void* userdata, OgmrStringView text);
+```
+
+Required synchronous JSON output callback passed to ogmrLexiconDumpJson and ogmrGraphDumpJson (MUST be non-NULL). Receives a borrowed UTF-8 JSON slice text valid only during the call (allocated via the owning OgmrContext allocator and freed before the dump function returns); userdata is forwarded uninterpreted.
 
 ---
 
-## 3. C11 Callback Permissions and Input Clamping
+## 3. Scoped Callback Contexts and C11 Clamping Delta
 
-Projections of [interface.md](interface.md) §4 onto C11 functions and `OgmrDiagnosticCode` enumerators.
+C11 function and diagnostic-code projections of [interface.md](interface.md#42-scoped-callback-permissions) §4.2 and [runtime.md](runtime.md#input-clamping-and-diagnostics) §4. The eleven scoped callback operations listed below reject `NULL` or a live token from another `OgmrContext` with `OGMR_STATUS_INVALID_ARGUMENT`, and reject expired or wrong-scope tokens with `OGMR_STATUS_INVALID_STATE`.
 
-### 3.1 Scoped Callback Permissions
+### 3.1 Scoped Callback Context Mapping
 
 | Function | `IN` | `OUT(concept)` | `OUT(NONE)` | Out of Scope |
 |---|---|---|---|---|
-| `ogmrChannelOpenContextSetBandwidth` | Allowed (`inChannelOpen`; default $+\infty$; $0$ = hold) | Allowed (`outChannelOpen`; default $+\infty$; $0$ = hold) | Not called (no `outChannelOpen`) | `INVALID_STATE` |
-| `ogmrChannelOpenContextSetOutLocus` | Allowed (`inChannelOpen`) | Allowed (`outChannelOpen`) | Not called (no `outChannelOpen`) | `INVALID_STATE` |
-| `ogmrChannelOpenContextClose` | Allowed (`inChannelOpen`; closes `BY_WORLD`) | Allowed (`outChannelOpen`; routes to `REST`, closes `BY_WORLD`) | Not called (no `outChannelOpen`) | `INVALID_STATE` |
-| `ogmrInChannelContextSupply` | Allowed (`inChannelStep`; clamped to `[0, budget]`) | Not applicable (`inChannelStep` only) | Not applicable (`inChannelStep` only) | `INVALID_STATE` |
-| `ogmrInChannelContextSetOutLocus` | Allowed (`inChannelStep`) | Not applicable (`inChannelStep` only) | Not applicable (`inChannelStep` only) | `INVALID_STATE` |
-| `ogmrInChannelContextClose` | Allowed (`inChannelStep`; closes `BY_WORLD`) | Not applicable (`inChannelStep` only) | Not applicable (`inChannelStep` only) | `INVALID_STATE` |
-| `ogmrOutChannelContextConsume` | Not applicable (`outChannelPulse`/`outChannelStream` only) | Allowed (clamped to `[0, budget]`) | `NULL` context passed (`OGMR_STATUS_INVALID_ARGUMENT` on `NULL`; `OGMR_STATUS_INVALID_STATE` on expired handle) | `INVALID_STATE` |
-| `ogmrOutChannelContextAddMatch` | Not applicable (`outChannelPulse`/`outChannelStream` only) | Allowed (finite gain $\ge 0$) | `NULL` context passed (`OGMR_STATUS_INVALID_ARGUMENT` on `NULL`; `OGMR_STATUS_INVALID_STATE` on expired handle) | `INVALID_STATE` |
-| `ogmrOutChannelContextSetOutLocus` | Not applicable (`outChannelPulse`/`outChannelStream` only) | Allowed | `NULL` context passed (`OGMR_STATUS_INVALID_ARGUMENT` on `NULL`; `OGMR_STATUS_INVALID_STATE` on expired handle) | `INVALID_STATE` |
-| `ogmrOutChannelContextClose` | Not applicable (`outChannelPulse`/`outChannelStream` only) | Allowed (`outChannelStream`: unseals $q_{\text{after}}$, closes `BY_WORLD`; `outChannelPulse`: no-op returning `OK`) | `NULL` context passed (`OGMR_STATUS_INVALID_ARGUMENT` on `NULL`; `OGMR_STATUS_INVALID_STATE` on expired handle) | `INVALID_STATE` |
-| `ogmrLocusSinkWrite` | Allowed (`mergeLoci` only) | Allowed (`mergeLoci` only) | Allowed (`mergeLoci` only) | `INVALID_STATE` |
+| `ogmrChannelOpenContextSetBandwidth` | Allowed (`inChannelOpen`; default $+\infty$; $0$ = hold) | Allowed (`outChannelOpen`; default $+\infty$; $0$ = hold) | Not called (no `outChannelOpen`) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrChannelOpenContextSetOutLocus` | Allowed (`inChannelOpen`) | Allowed (`outChannelOpen`) | Not called (no `outChannelOpen`) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrChannelOpenContextClose` | Allowed (`inChannelOpen`; closes `BY_WORLD`) | Allowed (`outChannelOpen`; routes to `REST`, closes `BY_WORLD`) | Not called (no `outChannelOpen`) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrInChannelContextSupply` | Allowed (`inChannelStep`; clamped to `[0, budget]`) | Not applicable (`inChannelStep` only) | Not applicable (`inChannelStep` only) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrInChannelContextSetOutLocus` | Allowed (`inChannelStep`) | Not applicable (`inChannelStep` only) | Not applicable (`inChannelStep` only) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrInChannelContextClose` | Allowed (`inChannelStep`; closes `BY_WORLD`) | Not applicable (`inChannelStep` only) | Not applicable (`inChannelStep` only) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrOutChannelContextConsume` | Not applicable (`outChannelPulse`/`outChannelStream` only) | Allowed (clamped to `[0, budget]`) | `NULL` context passed (`OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token; `OGMR_STATUS_INVALID_STATE` on expired token) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrOutChannelContextAddMatch` | Not applicable (`outChannelPulse`/`outChannelStream` only) | Allowed (finite gain $\ge 0$) | `NULL` context passed (`OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token; `OGMR_STATUS_INVALID_STATE` on expired token) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrOutChannelContextSetOutLocus` | Not applicable (`outChannelPulse`/`outChannelStream` only) | Allowed | `NULL` context passed (`OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token; `OGMR_STATUS_INVALID_STATE` on expired token) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrOutChannelContextClose` | Not applicable (`outChannelPulse`/`outChannelStream` only) | Allowed (`outChannelStream`: unseals $q_{\text{after}}$, closes `BY_WORLD`; `outChannelPulse`: no-op returning `OK`) | `NULL` context passed (`OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token; `OGMR_STATUS_INVALID_STATE` on expired token) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
+| `ogmrLocusSinkWrite` | Allowed (`mergeLoci` only) | Allowed (`mergeLoci` only) | Allowed (`mergeLoci` only) | `OGMR_STATUS_INVALID_STATE` (expired/wrong scope; `OGMR_STATUS_INVALID_ARGUMENT` on `NULL` or live foreign-Context token) |
 
-### 3.2 IEEE-754 Input Clamping and Diagnostics
+### 3.2 IEEE-754 Input Clamping and C11 Diagnostic Codes
 
 | Input Source | Out-of-Range / Invalid Input | Mandatory Core Action | C11 Diagnostic Code |
 |---|---|---|---|
-| `IN` `inChannelOpen` or `OUT(concept)` `outChannelOpen` bandwidth $B_{\text{eff}}$ | `NaN`, $-\infty$, or $< 0$ | Clamped to $0$ (sealed hold); $+\infty$ and default remain unbounded | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` |
-| `IN` `inChannelStep` supplied amount | `NaN`, $\pm\infty$, $< 0$, or $> \text{budget}$ | Non-finite or $< 0 \to 0$; $> \text{budget} \to \text{budget}$ ($0$ when $\Delta\tau = 0$) | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` |
-| `OUT(concept)` `outChannelPulse` / `outChannelStream` consumed amount | `NaN`, $\pm\infty$, $< 0$, or $> \text{budget}$ | Non-finite or $< 0 \to 0$; $> \text{budget} \to \text{budget}$ | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` |
-| Cumulative per-step `ogmrOutChannelContextAddMatch` gains | $\sum g_k > 1$ within a step | Proportionally normalized to sum to $1$, preserving pairwise ratios | `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` |
-| Synchronous cascade and wave activations | Reaches `maxActivationsPerStep` with wave work remaining | Remaining ready tokens and LIF nodes preserved for the next step | `OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT` |
+| `ogmrChannelOpenContextSetBandwidth` (`bandwidth`) | `NaN`, `-INFINITY`, or `< 0.0` | Clamps to `0.0` (`+INFINITY` stays unbounded; cf. `ogmrGraphBuilderAddChannel`, which rejects `NaN`/`< 0.0` with `OGMR_STATUS_INVALID_ARGUMENT` and lowers `0.0` to `+INFINITY`); see [runtime.md](runtime.md#input-clamping-and-diagnostics) | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` |
+| `ogmrInChannelContextSupply` (`amount`) | `NaN`, `+-INFINITY`, `< 0.0`, or finite `> budget` | `NaN`/`+-INFINITY`/`< 0.0` -> `0.0`; finite `> budget` -> published `budget` (`0.0` at `dTau == 0.0`, `DBL_MAX`-saturated for finite `B_eff`); see [runtime.md](runtime.md#input-clamping-and-diagnostics) | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` |
+| `ogmrOutChannelContextConsume` (`amount`) | `NaN`, `+-INFINITY`, `< 0.0`, or finite `> budget` | `NaN`/`+-INFINITY`/`< 0.0` -> `0.0`; finite `> budget` -> published `budget` (capped at `DBL_MAX`); see [runtime.md](runtime.md#input-clamping-and-diagnostics) | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` |
+| `ogmrOutChannelContextAddMatch` (`gain`) | Per-callback sum `> 1.0` (`NaN`, `+-INFINITY`, or `< 0.0` rejected immediately with `OGMR_STATUS_INVALID_ARGUMENT`) | Rejects invalid `gain` before appending; normalizes per-callback sum `> 1.0` per [runtime.md](runtime.md#input-clamping-and-diagnostics) | `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` |
+| `ogmrExecutionStep` (`maxActivationsPerStep`) | Step activation cap reached with ready work remaining | Defers remaining ready work with `channelId == OGMR_CHANNEL_ID_NONE`; see [runtime.md](runtime.md#input-clamping-and-diagnostics) | `OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT` |
 
 ---
 
-## 4. Enumerations (8 `*_FORCE32` 4-Byte Enums)
+## 4. Enumerations (9 `*_FORCE32` 4-Byte Enums)
 
 Each enum includes a `0x7FFFFFFF` sentinel forcing a 4-byte (`sizeof == 4`) representation on 64-bit LP64/LLP64 C11/C++ targets.
 
@@ -131,9 +281,9 @@ Uniform C11 status codes across authoring, JSON interchange, read-only query, sc
 | Enumerator | Value | Semantics |
 |---|---|---|
 | `OGMR_STATUS_OK` | `0` | Operation succeeded. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `1` | NULL required pointer, empty name, NaN/invalid float, invalid range/whitelist/arity, out-of-bounds index, bandwidth < 0.0, negative/non-finite dTau, cross-Context asset or live foreign callback token, or 0 sentinel ID. |
-| `OGMR_STATUS_INVALID_STATE` | `2` | Expired callback token (regardless of former Context) or terminal Execution (FINISHED/CANCELLED). |
-| `OGMR_STATUS_VALIDATION_FAILED` | `3` | Lexicon arbitrage cycle, sub-Markov weight sum > 1, unreachable measure conversion, non-contractive zero-latency cycle, missing automatic IN entry, missing required Adapter callback, or malformed/invalid JSON payload. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `1` | NULL required pointer, empty name, invalid range/whitelist/arity, out-of-bounds index, cross-Context asset or live foreign callback token, 0 sentinel ID, or NaN/invalid float, negative/non-finite dTau, or bandwidth < 0.0 on non-clamping operations (authored internal channels, dTau, ogmrOutChannelContextAddMatch gains, and builder scalars; by contrast, ogmrChannelOpenContextSetBandwidth, ogmrInChannelContextSupply, and ogmrOutChannelContextConsume clamp out-of-range/non-finite values with diagnostics). |
+| `OGMR_STATUS_INVALID_STATE` | `2` | Expired callback token (regardless of former Context), wrong callback scope or disallowed action for the active channel role, or terminal Execution (FINISHED/CANCELLED). |
+| `OGMR_STATUS_VALIDATION_FAILED` | `3` | Lexicon arbitrage cycle, empty 0-node graph, sub-Markov weight sum > 1 + n * 2^-52, unreachable measure conversion, non-contractive zero-latency cycle, 0-entry graph passed to ogmrExecutionCreate, missing required Adapter callback, or malformed/invalid/cyclic JSON payload (builder build errors inspectable via ogmr*BuilderGetLastError). |
 | `OGMR_STATUS_ALREADY_EXISTS` | `4` | Duplicate measure/concept name within a Lexicon namespace or conflicting distinct-ID name collision during atomic Import. |
 | `OGMR_STATUS_REENTRANT_CALL` | `5` | Execution call targeting an Execution executing an Adapter callback, or same-thread allocator callback reentry into a mutable builder. |
 | `OGMR_STATUS_NOT_FOUND` | `6` | Unknown non-zero measure/concept/node/instance ID or absent symbol name in read-only lookup queries. |
@@ -142,12 +292,12 @@ Uniform C11 status codes across authoring, JSON interchange, read-only query, sc
 
 ### `OgmrExitKind`
 
-Outgoing edge exit discipline on pattern channels and graph composition channels.
+Outgoing edge exit discipline on internal graph channels.
 
 | Enumerator | Value | Semantics |
 |---|---|---|
 | `OGMR_EXIT_KIND_NONE` | `0` | Outgoing edge from an internal node without a concept (conceptId == 0). |
-| `OGMR_EXIT_KIND_FLOW` | `1` | Static pre-split FLOW edge from a world-action node (conceptId != 0), sliced from dq (capped by Q and remaining per-tick B_eff * dTau). |
+| `OGMR_EXIT_KIND_FLOW` | `1` | Static pre-split FLOW edge from a world-action node (conceptId != 0), sliced from dq (Q when B_eff == +INFINITY, else min(Q, max(0, B_eff * t_avail - D)) under Tier 1's piecewise available-window t_avail and earlier current-tick discharge D settlement rule). |
 | `OGMR_EXIT_KIND_MATCH` | `2` | Objective contact/target coupling MATCH edge from a world-action node. |
 | `OGMR_EXIT_KIND_REST` | `3` | Residual complement REST edge from a world-action node. |
 | `OGMR_EXIT_KIND_FORCE32` | `0x7FFFFFFF` | Forces 32-bit enumeration width. |
@@ -204,7 +354,7 @@ Runtime clamping and activation-budget diagnostic codes.
 | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` | `1` | inChannelOpen or outChannelOpen bandwidth was NaN, -INFINITY, or < 0.0; clamped to 0.0 (sealed hold). |
 | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` | `2` | inChannelStep supplied amount was NaN, +-INFINITY, < 0.0, or > budget; clamped to [0.0, budget]. |
 | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | `3` | outChannelPulse or outChannelStream consumed amount was NaN, +-INFINITY, < 0.0, or > budget; clamped to [0.0, budget]. |
-| `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` | `4` | Sum of step ogmrOutChannelContextAddMatch gains exceeded 1.0; normalized proportionally preserving pairwise ratios. |
+| `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` | `4` | Sum of ogmrOutChannelContextAddMatch gains appended during one outChannelPulse or outChannelStream callback exceeded 1.0; normalized proportionally preserving pairwise ratios. |
 | `OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT` | `5` | Reached maxActivationsPerStep with unfinished ready wave work remaining; deferred work preserved for next step. |
 | `OGMR_DIAGNOSTIC_CODE_FORCE32` | `0x7FFFFFFF` | Forces 32-bit enumeration width. |
 
@@ -219,17 +369,36 @@ Structured error codes reported in OgmrJsonError by builder LoadJson operations.
 | `OGMR_JSON_ERROR_SCHEMA_TYPE` | `2` | JSON value has an unexpected structural or primitive type. |
 | `OGMR_JSON_ERROR_MISSING_FIELD` | `3` | Required JSON object field or non-inheritable measure/parameter is missing. |
 | `OGMR_JSON_ERROR_UNKNOWN_FIELD` | `4` | Unrecognized JSON object field or unknown named concept parameter. |
-| `OGMR_JSON_ERROR_UNRESOLVED_REF` | `5` | Unknown measure, concept, pattern, instance, or node index/name reference. |
-| `OGMR_JSON_ERROR_DUPLICATE_NAME` | `6` | Duplicate measure, concept, whitelist entry, parameter, local node, or instance name. |
+| `OGMR_JSON_ERROR_UNRESOLVED_REF` | `5` | Unknown measure, concept, external graph, inline subgraph, instance, or node index/name reference. |
+| `OGMR_JSON_ERROR_DUPLICATE_NAME` | `6` | Duplicate measure, concept, whitelist entry, parameter, inline subgraph, local node, or instance name. |
 | `OGMR_JSON_ERROR_VALUE_OUT_OF_RANGE` | `7` | Empty name, invalid range, non-finite scalar, weight outside [0, 1], bandwidth < 0, or negative threshold/leak. |
-| `OGMR_JSON_ERROR_VALIDATION_FAILED` | `8` | Semantic graph/lexicon invariant violation (e.g., parameter count mismatch, incompatible exitKind, or static validation failure). |
+| `OGMR_JSON_ERROR_VALIDATION_FAILED` | `8` | Semantic graph/lexicon invariant violation (e.g., empty 0-node graph, cyclic or over-depth (> 64) inline subgraphs, parameter count mismatch, incompatible exitKind, or static validation failure). |
 | `OGMR_JSON_ERROR_FORCE32` | `0x7FFFFFFF` | Forces 32-bit enumeration width. |
+
+### `OgmrValidationErrorCode`
+
+Structured static validation error codes reported in OgmrValidationError by authoring builders.
+
+| Enumerator | Value | Semantics |
+|---|---|---|
+| `OGMR_VALIDATION_ERROR_NONE` | `0` | No validation error (zero-initialized sentinel). |
+| `OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE` | `1` | Conversion graph contains a conversion cycle whose compounded conversion gain (prod(rate / (1 - loss))) exceeds 1. |
+| `OGMR_VALIDATION_ERROR_EMPTY_GRAPH` | `2` | Graph has no nodes (empty graph cannot be compiled; non-empty graphs with zero automatic IN entries are valid reusable subgraphs rejected only at Execution creation). |
+| `OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW` | `3` | Outgoing (node, exit) weight sum exceeds the 1 + n * 2^-52 binary64 rounding tolerance. |
+| `OGMR_VALIDATION_ERROR_ZERO_LATENCY_CYCLE` | `4` | Infinite-bandwidth zero-latency cycle fails contraction (< 1). |
+| `OGMR_VALIDATION_ERROR_UNREACHABLE_CONVERSION` | `5` | Channel connects two measures with no valid conversion route in the bound Lexicon. |
+| `OGMR_VALIDATION_ERROR_UNALLOWED_MEASURE` | `6` | Node measure is excluded by its concept's allowedMeasures whitelist. |
+| `OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE` | `7` | Explicit measureId is not registered in the bound Lexicon, measureId is omitted (0) without a single-element concept whitelist for auto-inheritance, or a referenced child-graph measure is absent from the builder's target Lexicon. |
+| `OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT` | `8` | Node parameter count does not match its concept's parameter specification. |
+| `OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND` | `9` | Channel exitKind is incompatible with its source node's concept presence. |
+| `OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT` | `10` | Concept ID is not registered in the bound Lexicon (on direct node authoring or subgraph instantiation). |
+| `OGMR_VALIDATION_ERROR_FORCE32` | `0x7FFFFFFF` | Forces 32-bit enumeration width. |
 
 ---
 
-## 5. Standard-Layout Structs and 64-Bit ABI (29 Structs)
+## 5. Standard-Layout Structs and 64-Bit ABI (31 Structs)
 
-All 29 public structs are C11 standard-layout types using natural platform alignment (do not include `ogmr.h` under `#pragma pack(1)`). Every 64-bit `sizeof`, `alignof`, padding count, and field `offsetof` is checked by Lean 4 and C11 `_Static_assert`.
+All 31 public structs are C11 standard-layout types using natural platform alignment (do not include `ogmr.h` under `#pragma pack(1)`). C11 `_Static_assert` checks 64-bit `sizeof`, `alignof`, and field `offsetof` against the Lean 4 layout model, while the explicit padding byte counts below are derived from those verified layouts.
 
 ### 5.1 64-Bit Layout Summary
 
@@ -242,28 +411,30 @@ All 29 public structs are C11 standard-layout types using natural platform align
 | `OgmrContextDesc` | `24` | `8` | `4` | Engine-level step-activation budget and numerical precision configuration (zero-init uses safe defaults). |
 | `OgmrParamDesc` | `32` | `8` | `0` | Concept parameter descriptor with optional UTF-8 name and closed clamp interval. |
 | `OgmrConceptDesc` | `40` | `8` | `0` | Lexicon concept descriptor with static measure whitelist and parameter specs. |
-| `OgmrNodeDesc` | `40` | `8` | `4` | Pattern node descriptor. |
-| `OgmrChannelDesc` | `32` | `8` | `4` | Directed internal channel descriptor connecting two nodes in a Pattern. |
-| `OgmrGraphChannelDesc` | `40` | `8` | `4` | Inter-instance internal channel descriptor for OgmrGraphBuilder. |
-| `OgmrNamedPattern` | `24` | `8` | `0` | Named compiled Pattern entry supplied to ogmrGraphBuilderLoadJson. |
+| `OgmrNodeDesc` | `40` | `8` | `4` | Graph node descriptor for ogmrGraphBuilderAddNode. |
+| `OgmrChannelDesc` | `32` | `8` | `4` | Directed internal channel descriptor connecting any two unified nodes (local or instantiated) in OgmrGraphBuilder. |
+| `OgmrNamedGraph` | `24` | `8` | `0` | Named compiled OgmrGraph entry supplied to ogmrGraphBuilderLoadJson for external subgraph references. |
 | `OgmrJsonError` | `24` | `8` | `4` | Pure-value JSON parse/validation diagnostic output. |
 | `OgmrExecutionDesc` | `32` | `8` | `4` | Optional per-Execution configuration (Core copies *desc and any initialLocus bytes during ogmrExecutionCreate). |
 | `OgmrMeasureInfo` | `24` | `8` | `4` | Read-only measure metadata borrowed from an OgmrLexicon. |
 | `OgmrConceptInfo` | `48` | `8` | `4` | Read-only concept metadata borrowed from an OgmrLexicon. |
 | `OgmrConversionInfo` | `24` | `8` | `0` | Read-only raw directed conversion edge metadata from an OgmrLexicon. |
 | `OgmrConversionRoute` | `24` | `8` | `0` | Compiled canonical optimal all-pairs conversion route summary. |
-| `OgmrNodeInfo` | `40` | `8` | `0` | Read-only node metadata borrowed from an OgmrPattern. |
-| `OgmrChannelInfo` | `32` | `8` | `4` | Read-only internal channel metadata from an OgmrPattern. |
+| `OgmrNodeInfo` | `48` | `8` | `0` | Read-only node metadata and provenance borrowed from an OgmrGraph. |
+| `OgmrChannelInfo` | `32` | `8` | `0` | Read-only internal channel metadata and provenance from an OgmrGraph. |
+| `OgmrInstanceInfo` | `24` | `8` | `4` | Read-only direct child subgraph instance metadata borrowed from an OgmrGraph. |
 | `OgmrGraphEntryInfo` | `16` | `8` | `4` | Read-only canonical automatic IN entry preview from a compiled OgmrGraph. |
-| `OgmrInChannelOpenInfo` | `48` | `8` | `4` | Automatic IN boundary channel opening payload delivered to optional inChannelOpen. |
+| `OgmrInChannelOpenInfo` | `56` | `8` | `4` | Automatic IN boundary channel opening payload delivered to optional inChannelOpen. |
 | `OgmrInChannelStepInfo` | `72` | `8` | `4` | Continuous IN boundary supply step payload delivered to inChannelStep. |
 | `OgmrInChannelCloseInfo` | `56` | `8` | `0` | IN boundary channel teardown payload delivered to optional inChannelClose. |
 | `OgmrOutChannelOpenInfo` | `64` | `8` | `0` | OUT(concept) boundary channel creation payload delivered to outChannelOpen (never called for OUT(NONE)). |
-| `OgmrOutChannelPulseInfo` | `88` | `8` | `4` | Instantaneous pulse settlement payload delivered to outChannelPulse (no dTau; conceptId == 0 denotes discrete read-only OUT(NONE) dissipation). |
-| `OgmrOutChannelStreamInfo` | `96` | `8` | `4` | Time-stepped output payload delivered to outChannelStream (CONTINUOUS, PULSE with finite B_eff, or coalesced continuous OUT(NONE) when conceptId == 0). |
+| `OgmrOutChannelPulseInfo` | `80` | `8` | `4` | Instantaneous pulse settlement payload delivered to outChannelPulse (no dTau; conceptId == 0 denotes discrete read-only OUT(NONE) dissipation). Downstream exit weights are never exposed. |
+| `OgmrOutChannelStreamInfo` | `88` | `8` | `4` | Time-stepped output payload delivered to outChannelStream (CONTINUOUS, PULSE with finite B_eff, or coalesced continuous OUT(NONE) when conceptId == 0). Downstream exit weights are never exposed. |
 | `OgmrOutChannelCloseInfo` | `72` | `8` | `0` | OUT(concept) teardown payload delivered to outChannelClose (paired 1:1 with outChannelOpen under natural termination and cancellation; skipped on Release; never called for OUT(NONE)). |
 | `OgmrLocusMergeEntry` | `24` | `8` | `0` | Weighted locus entry passed to N-ary mergeLoci. |
-| `OgmrDiagnostic` | `32` | `8` | `4` | Runtime clamping and activation-budget diagnostic payload. |
+| `OgmrDiagnostic` | `40` | `8` | `4` | Runtime clamping and activation-budget diagnostic payload. |
+| `OgmrValidationError` | `40` | `8` | `4` | Zero-allocation structured static validation error reported via builder GetLastError. |
+| `OgmrCancelResidualInfo` | `40` | `8` | `4` | Topology-agnostic positive residual measure drained during ogmrExecutionCancel, delivered to optional cancelResidual. |
 
 ### 5.2 Field Layouts
 
@@ -352,7 +523,7 @@ Lexicon concept descriptor with static measure whitelist and parameter specs.
 
 #### `OgmrNodeDesc`
 
-Pattern node descriptor.
+Graph node descriptor for ogmrGraphBuilderAddNode.
 
 *64-bit ABI layout*: `sizeof = 40`, `alignof = 8`, padding = `4` bytes.
 
@@ -367,44 +538,28 @@ Pattern node descriptor.
 
 #### `OgmrChannelDesc`
 
-Directed internal channel descriptor connecting two nodes in a Pattern.
+Directed internal channel descriptor connecting any two unified nodes (local or instantiated) in OgmrGraphBuilder.
 
 *64-bit ABI layout*: `sizeof = 32`, `alignof = 8`, padding = `4` bytes.
 
 | `offsetof` | Field | C11 Type | Bytes | Description |
 |---|---|---|---|---|
-| `+0` | `fromNodeId` | `OgmrNodeId` | `4` | 1-based source node ID (must != 0). |
-| `+4` | `toNodeId` | `OgmrNodeId` | `4` | 1-based target node ID (must != 0). |
+| `+0` | `fromNodeId` | `OgmrNodeId` | `4` | 1-based unified source node ID in OgmrGraphBuilder (must != 0). |
+| `+4` | `toNodeId` | `OgmrNodeId` | `4` | 1-based unified target node ID in OgmrGraphBuilder (must != 0). |
 | `+8` | `exitKind` | `OgmrExitKind` | `4` | NONE for internal source; FLOW, MATCH, or REST for concept source. |
 | `+16` | `weight` | `double` | `8` | Finite sub-Markovian weight in [0.0, 1.0]. |
 | `+24` | `bandwidth` | `double` | `8` | Non-negative channel capacity in [0.0, +INFINITY] (0.0 and +INFINITY both denote infinite bandwidth). |
 
-#### `OgmrGraphChannelDesc`
+#### `OgmrNamedGraph`
 
-Inter-instance internal channel descriptor for OgmrGraphBuilder.
-
-*64-bit ABI layout*: `sizeof = 40`, `alignof = 8`, padding = `4` bytes.
-
-| `offsetof` | Field | C11 Type | Bytes | Description |
-|---|---|---|---|---|
-| `+0` | `fromInstanceId` | `OgmrInstanceId` | `4` | 1-based source instance ID (must != 0). |
-| `+4` | `fromNodeId` | `OgmrNodeId` | `4` | 1-based source node ID within source Pattern (must != 0). |
-| `+8` | `exitKind` | `OgmrExitKind` | `4` | Validated against source node conceptId. |
-| `+12` | `toInstanceId` | `OgmrInstanceId` | `4` | 1-based target instance ID (must != 0). |
-| `+16` | `toNodeId` | `OgmrNodeId` | `4` | 1-based target node ID within target Pattern (must != 0). |
-| `+24` | `weight` | `double` | `8` | Finite sub-Markovian weight in [0.0, 1.0]. |
-| `+32` | `bandwidth` | `double` | `8` | Non-negative channel capacity in [0.0, +INFINITY] (0.0 and +INFINITY both denote infinite bandwidth). |
-
-#### `OgmrNamedPattern`
-
-Named compiled Pattern entry supplied to ogmrGraphBuilderLoadJson.
+Named compiled OgmrGraph entry supplied to ogmrGraphBuilderLoadJson for external subgraph references.
 
 *64-bit ABI layout*: `sizeof = 24`, `alignof = 8`, padding = `0` bytes.
 
 | `offsetof` | Field | C11 Type | Bytes | Description |
 |---|---|---|---|---|
-| `+0` | `name` | `OgmrStringView` | `16` | Required non-empty unique UTF-8 pattern identifier referenced by graph JSON instances. |
-| `+16` | `pattern` | `OgmrPattern` | `8` | Required non-NULL compiled OgmrPattern handle from the same OgmrContext. |
+| `+0` | `name` | `OgmrStringView` | `16` | Required non-empty unique UTF-8 graph identifier referenced by graph JSON instances. |
+| `+16` | `graph` | `OgmrGraph` | `8` | Required non-NULL compiled OgmrGraph handle from the same OgmrContext. |
 
 #### `OgmrJsonError`
 
@@ -485,33 +640,49 @@ Compiled canonical optimal all-pairs conversion route summary.
 
 #### `OgmrNodeInfo`
 
-Read-only node metadata borrowed from an OgmrPattern.
+Read-only node metadata and provenance borrowed from an OgmrGraph.
 
-*64-bit ABI layout*: `sizeof = 40`, `alignof = 8`, padding = `0` bytes.
+*64-bit ABI layout*: `sizeof = 48`, `alignof = 8`, padding = `0` bytes.
 
 | `offsetof` | Field | C11 Type | Bytes | Description |
 |---|---|---|---|---|
-| `+0` | `id` | `OgmrNodeId` | `4` | 1-based local node identifier within the Pattern. |
-| `+4` | `measureId` | `OgmrMeasureId` | `4` | Resolved Context-unique measure identifier. |
-| `+8` | `conceptId` | `OgmrConceptId` | `4` | 0 for internal node, else Context-unique concept identifier. |
-| `+12` | `paramCount` | `uint32_t` | `4` | Parameter count (0 for internal node). |
-| `+16` | `threshold` | `double` | `8` | LIF threshold >= 0.0. |
-| `+24` | `leak` | `double` | `8` | LIF leak rate >= 0.0. |
-| `+32` | `params` | `const double*` | `8` | Borrowed parameter array valid while the owning OgmrPattern is alive (NULL when paramCount == 0). |
+| `+0` | `id` | `OgmrNodeId` | `4` | 1-based local node identifier within the OgmrGraph. |
+| `+4` | `instanceId` | `OgmrInstanceId` | `4` | 0 for a direct local node, or the owning 1-based child OgmrInstanceId. |
+| `+8` | `sourceNodeId` | `OgmrNodeId` | `4` | 0 for a direct local node, or the 1-based OgmrNodeId within the child OgmrGraph when instanceId != 0. |
+| `+12` | `measureId` | `OgmrMeasureId` | `4` | Resolved Context-unique measure identifier. |
+| `+16` | `conceptId` | `OgmrConceptId` | `4` | 0 for internal node, else Context-unique concept identifier. |
+| `+20` | `paramCount` | `uint32_t` | `4` | Parameter count (0 for internal node). |
+| `+24` | `threshold` | `double` | `8` | LIF threshold >= 0.0. |
+| `+32` | `leak` | `double` | `8` | LIF leak rate >= 0.0. |
+| `+40` | `params` | `const double*` | `8` | Borrowed parameter array valid while the owning OgmrGraph is alive (NULL when paramCount == 0). |
 
 #### `OgmrChannelInfo`
 
-Read-only internal channel metadata from an OgmrPattern.
+Read-only internal channel metadata and provenance from an OgmrGraph.
 
-*64-bit ABI layout*: `sizeof = 32`, `alignof = 8`, padding = `4` bytes.
+*64-bit ABI layout*: `sizeof = 32`, `alignof = 8`, padding = `0` bytes.
 
 | `offsetof` | Field | C11 Type | Bytes | Description |
 |---|---|---|---|---|
-| `+0` | `fromNodeId` | `OgmrNodeId` | `4` | 1-based source node identifier. |
-| `+4` | `toNodeId` | `OgmrNodeId` | `4` | 1-based target node identifier. |
+| `+0` | `fromNodeId` | `OgmrNodeId` | `4` | 1-based unified source node identifier within the OgmrGraph. |
+| `+4` | `toNodeId` | `OgmrNodeId` | `4` | 1-based unified target node identifier within the OgmrGraph. |
 | `+8` | `exitKind` | `OgmrExitKind` | `4` | Exit discipline (NONE, FLOW, MATCH, or REST). |
-| `+16` | `weight` | `double` | `8` | Sub-Markovian edge weight in [0.0, 1.0]. |
+| `+12` | `instanceId` | `OgmrInstanceId` | `4` | 0 for a direct channel added via ogmrGraphBuilderAddChannel, or the owning 1-based child OgmrInstanceId for an expanded child channel. |
+| `+16` | `weight` | `double` | `8` | Authored sub-Markovian edge weight in [0.0, 1.0]. |
 | `+24` | `bandwidth` | `double` | `8` | Positive internal channel capacity in (0.0, +INFINITY]. |
+
+#### `OgmrInstanceInfo`
+
+Read-only direct child subgraph instance metadata borrowed from an OgmrGraph.
+
+*64-bit ABI layout*: `sizeof = 24`, `alignof = 8`, padding = `4` bytes.
+
+| `offsetof` | Field | C11 Type | Bytes | Description |
+|---|---|---|---|---|
+| `+0` | `id` | `OgmrInstanceId` | `4` | 1-based local child subgraph instance identifier within the parent OgmrGraph. |
+| `+4` | `firstNodeId` | `OgmrNodeId` | `4` | 1-based starting OgmrNodeId in the parent OgmrGraph for this instance's contiguous node slice. |
+| `+8` | `nodeCount` | `uint32_t` | `4` | Number of nodes contributed by this child instance (matches ogmrGraphGetNodeCount(graph)). |
+| `+16` | `graph` | `OgmrGraph` | `8` | Borrowed non-NULL child OgmrGraph handle valid while the parent OgmrGraph is alive (call ogmrGraphAddRef to retain independently). |
 
 #### `OgmrGraphEntryInfo`
 
@@ -528,15 +699,17 @@ Read-only canonical automatic IN entry preview from a compiled OgmrGraph.
 
 Automatic IN boundary channel opening payload delivered to optional inChannelOpen.
 
-*64-bit ABI layout*: `sizeof = 48`, `alignof = 8`, padding = `4` bytes.
+*64-bit ABI layout*: `sizeof = 56`, `alignof = 8`, padding = `4` bytes.
 
 | `offsetof` | Field | C11 Type | Bytes | Description |
 |---|---|---|---|---|
 | `+0` | `channelId` | `OgmrChannelId` | `8` | 1-based monotonic per-Execution channel correlation key. |
 | `+8` | `measureId` | `OgmrMeasureId` | `4` | Context-unique measure ID. |
-| `+16` | `topologyBandwidth` | `double` | `8` | Core-derived transitive downstream drain capacity in (0.0, +INFINITY]. |
-| `+24` | `inLocus` | `OgmrBytesView` | `16` | 16-byte aligned initial Execution arrival locus (isolated from outLocus). |
-| `+40` | `sourceTag` | `uint64_t` | `8` | Execution sourceTag. |
+| `+12` | `entryIndex` | `uint32_t` | `4` | 0-based canonical automatic IN entry index in [0, entryCount). |
+| `+16` | `entryCount` | `uint32_t` | `4` | Total number of automatic IN entries in the Graph. |
+| `+24` | `topologyBandwidth` | `double` | `8` | Core-derived transitive downstream drain capacity in (0.0, +INFINITY]. |
+| `+32` | `inLocus` | `OgmrBytesView` | `16` | 16-byte aligned initial Execution arrival locus (isolated from outLocus). |
+| `+48` | `sourceTag` | `uint64_t` | `8` | Execution sourceTag. |
 
 #### `OgmrInChannelStepInfo`
 
@@ -549,7 +722,7 @@ Continuous IN boundary supply step payload delivered to inChannelStep.
 | `+0` | `channelId` | `OgmrChannelId` | `8` | 1-based monotonic per-Execution channel correlation key. |
 | `+8` | `measureId` | `OgmrMeasureId` | `4` | Context-unique measure ID. |
 | `+16` | `dTau` | `double` | `8` | Step duration in binary64 (>= 0.0). |
-| `+24` | `budget` | `double` | `8` | Supply ceiling for this step: 0.0 when dTau == 0.0, else B_eff * dTau (+INFINITY when B_eff == +INFINITY and dTau > 0.0). |
+| `+24` | `budget` | `double` | `8` | Published binary64 supply ceiling for this step: 0.0 when dTau == 0.0, +INFINITY when unbounded (B_eff == +INFINITY) and dTau > 0.0, and for finite B_eff with dTau > 0.0, the downward-safe binary64 projection of the mathematical product B_eff * dTau saturated at DBL_MAX on finite overflow (e.g., B_eff = DBL_MAX, dTau = 2.0 publishes DBL_MAX). |
 | `+32` | `inLocus` | `OgmrBytesView` | `16` | 16-byte aligned fixed initial arrival locus (never overwritten by outLocus). |
 | `+48` | `outLocus` | `OgmrBytesView` | `16` | 16-byte aligned persistent world-owned outLocus (tracks inLocus until set via ogmrChannelOpenContextSetOutLocus or ogmrInChannelContextSetOutLocus). |
 | `+64` | `sourceTag` | `uint64_t` | `8` | Execution sourceTag. |
@@ -589,9 +762,9 @@ OUT(concept) boundary channel creation payload delivered to outChannelOpen (neve
 
 #### `OgmrOutChannelPulseInfo`
 
-Instantaneous pulse settlement payload delivered to outChannelPulse (no dTau; conceptId == 0 denotes discrete read-only OUT(NONE) dissipation).
+Instantaneous pulse settlement payload delivered to outChannelPulse (no dTau; conceptId == 0 denotes discrete read-only OUT(NONE) dissipation). Downstream exit weights are never exposed.
 
-*64-bit ABI layout*: `sizeof = 88`, `alignof = 8`, padding = `4` bytes.
+*64-bit ABI layout*: `sizeof = 80`, `alignof = 8`, padding = `4` bytes.
 
 | `offsetof` | Field | C11 Type | Bytes | Description |
 |---|---|---|---|---|
@@ -600,17 +773,16 @@ Instantaneous pulse settlement payload delivered to outChannelPulse (no dTau; co
 | `+12` | `conceptId` | `OgmrConceptId` | `4` | Non-zero concept ID for OUT(concept), or OGMR_CONCEPT_ID_NONE (0) for discrete read-only OUT(NONE). |
 | `+16` | `paramCount` | `uint32_t` | `4` | Clamped parameter count (0 for OUT(NONE)). |
 | `+24` | `params` | `const double*` | `8` | Immutable clamped parameter array (NULL when paramCount == 0). |
-| `+32` | `budget` | `double` | `8` | Downward-safe post-FLOW budget (1 - flowWeight) * Q for OUT(concept), or Q for discrete OUT(NONE). |
-| `+40` | `flowWeight` | `double` | `8` | Static pre-split FLOW fraction in [0.0, 1.0] (0.0 on OUT(NONE)). |
-| `+48` | `inLocus` | `OgmrBytesView` | `16` | 16-byte aligned upstream arrival locus (never overwritten by outLocus). |
-| `+64` | `outLocus` | `OgmrBytesView` | `16` | 16-byte aligned persistent world-owned outLocus (equals inLocus on OUT(NONE)). |
-| `+80` | `sourceTag` | `uint64_t` | `8` | Execution sourceTag. |
+| `+32` | `budget` | `double` | `8` | Downward-safe post-FLOW budget (1 - W_flow) * Q (capped at DBL_MAX) for OUT(concept), or the downward-safe binary64 projection of the discrete OUT(NONE) spill (possibly overflow-chunked across up to 20 callbacks, or 0.0 for positive sub-DBL_TRUE_MIN remainders; see Section 1.1). |
+| `+40` | `inLocus` | `OgmrBytesView` | `16` | 16-byte aligned upstream arrival locus (never overwritten by outLocus). |
+| `+56` | `outLocus` | `OgmrBytesView` | `16` | 16-byte aligned persistent world-owned outLocus (equals inLocus on OUT(NONE)). |
+| `+72` | `sourceTag` | `uint64_t` | `8` | Execution sourceTag. |
 
 #### `OgmrOutChannelStreamInfo`
 
-Time-stepped output payload delivered to outChannelStream (CONTINUOUS, PULSE with finite B_eff, or coalesced continuous OUT(NONE) when conceptId == 0).
+Time-stepped output payload delivered to outChannelStream (CONTINUOUS, PULSE with finite B_eff, or coalesced continuous OUT(NONE) when conceptId == 0). Downstream exit weights are never exposed.
 
-*64-bit ABI layout*: `sizeof = 96`, `alignof = 8`, padding = `4` bytes.
+*64-bit ABI layout*: `sizeof = 88`, `alignof = 8`, padding = `4` bytes.
 
 | `offsetof` | Field | C11 Type | Bytes | Description |
 |---|---|---|---|---|
@@ -619,12 +791,11 @@ Time-stepped output payload delivered to outChannelStream (CONTINUOUS, PULSE wit
 | `+12` | `conceptId` | `OgmrConceptId` | `4` | Non-zero concept ID for OUT(concept), or OGMR_CONCEPT_ID_NONE (0) for continuous read-only OUT(NONE). |
 | `+16` | `paramCount` | `uint32_t` | `4` | Clamped parameter count (0 for OUT(NONE)). |
 | `+24` | `params` | `const double*` | `8` | Immutable clamped parameter array (NULL when paramCount == 0). |
-| `+32` | `dTau` | `double` | `8` | Effective step duration in binary64 (>= 0.0; remaining sub-step duration under EXACT_SUBSTEP). |
-| `+40` | `budget` | `double` | `8` | Downward-safe post-FLOW sliced budget (1 - flowWeight) * dq (capped by Q and remaining per-tick B_eff * dTau) for OUT(concept), or coalesced dissipation for OUT(NONE). |
-| `+48` | `flowWeight` | `double` | `8` | Static pre-split FLOW fraction in [0.0, 1.0] (0.0 on OUT(NONE)). |
-| `+56` | `inLocus` | `OgmrBytesView` | `16` | 16-byte aligned upstream arrival locus (never overwritten by outLocus). |
-| `+72` | `outLocus` | `OgmrBytesView` | `16` | 16-byte aligned persistent world-owned outLocus (tracks inLocus until set; equals inLocus on OUT(NONE)). |
-| `+88` | `sourceTag` | `uint64_t` | `8` | Execution sourceTag. |
+| `+32` | `dTau` | `double` | `8` | Downward-safe binary64 projection of the channel's available time window (t_avail >= 0.0) on OUT(concept), subject to Tier 1's piecewise t_avail and earlier current-tick discharge (D) settlement rule, or longest pending active window on coalesced continuous OUT(NONE). |
+| `+40` | `budget` | `double` | `8` | Downward-safe post-FLOW sliced budget (1 - W_flow) * dq (with dq = Q when B_eff == +INFINITY, else min(Q, max(0, B_eff * t_avail - D)) under Tier 1's piecewise t_avail and earlier current-tick discharge (D) settlement rule; capped at DBL_MAX) for OUT(concept), or coalesced dissipation for OUT(NONE). |
+| `+48` | `inLocus` | `OgmrBytesView` | `16` | 16-byte aligned upstream arrival locus (never overwritten by outLocus). |
+| `+64` | `outLocus` | `OgmrBytesView` | `16` | 16-byte aligned persistent world-owned outLocus (tracks inLocus until set; equals inLocus on OUT(NONE)). |
+| `+80` | `sourceTag` | `uint64_t` | `8` | Execution sourceTag. |
 
 #### `OgmrOutChannelCloseInfo`
 
@@ -653,13 +824,13 @@ Weighted locus entry passed to N-ary mergeLoci.
 | `offsetof` | Field | C11 Type | Bytes | Description |
 |---|---|---|---|---|
 | `+0` | `locus` | `OgmrBytesView` | `16` | 16-byte aligned incoming branch locus. |
-| `+16` | `weight` | `double` | `8` | Unnormalized positive scalar measure weight (need not sum to 1). |
+| `+16` | `weight` | `double` | `8` | Unnormalized non-negative binary64 measure weight (need not sum to 1). Core selects entries and evaluates the default first-maximum-weight fallback using internal logical positive weights, then may commonly rescale entries[i].weight to fit binary64; extremely small relative weights can project to 0.0, so custom mergeLoci callbacks must tolerate 0.0 weight entries. |
 
 #### `OgmrDiagnostic`
 
 Runtime clamping and activation-budget diagnostic payload.
 
-*64-bit ABI layout*: `sizeof = 32`, `alignof = 8`, padding = `4` bytes.
+*64-bit ABI layout*: `sizeof = 40`, `alignof = 8`, padding = `4` bytes.
 
 | `offsetof` | Field | C11 Type | Bytes | Description |
 |---|---|---|---|---|
@@ -667,14 +838,45 @@ Runtime clamping and activation-budget diagnostic payload.
 | `+8` | `channelId` | `OgmrChannelId` | `8` | Triggering channel correlation ID (OGMR_CHANNEL_ID_NONE for ACTIVATION_LIMIT_HIT). |
 | `+16` | `reported` | `double` | `8` | Raw Adapter submitted value, gain sum, or activation cap. |
 | `+24` | `clamped` | `double` | `8` | Clamped value applied by Core. |
+| `+32` | `sourceTag` | `uint64_t` | `8` | Execution sourceTag. |
+
+#### `OgmrValidationError`
+
+Zero-allocation structured static validation error reported via builder GetLastError.
+
+*64-bit ABI layout*: `sizeof = 40`, `alignof = 8`, padding = `4` bytes.
+
+| `offsetof` | Field | C11 Type | Bytes | Description |
+|---|---|---|---|---|
+| `+0` | `code` | `OgmrValidationErrorCode` | `4` | Structured validation error code (OGMR_VALIDATION_ERROR_NONE when none). |
+| `+4` | `instanceId` | `OgmrInstanceId` | `4` | 0 for a direct local node, a non-instance error, or a JSON validation error inside an inline nested subgraph; otherwise the owning 1-based child OgmrInstanceId. |
+| `+8` | `nodeId` | `OgmrNodeId` | `4` | Offending unified 1-based builder OgmrNodeId (0 when not applicable or when a JSON validation error occurred inside an inline nested subgraph rather than at a root-graph node). |
+| `+12` | `exitKind` | `OgmrExitKind` | `4` | Offending exit kind (OGMR_EXIT_KIND_NONE when not applicable). |
+| `+16` | `measureId` | `OgmrMeasureId` | `4` | Primary or source measure ID involved (0 when not applicable). |
+| `+20` | `toMeasureId` | `OgmrMeasureId` | `4` | Target measure ID for unreachable conversion or cycle (0 when not applicable). |
+| `+24` | `conceptId` | `OgmrConceptId` | `4` | Offending concept ID (0 when not applicable). |
+| `+32` | `value` | `double` | `8` | Offending numeric value such as overflowing weight sum or cycle gain (0.0 when not applicable). For OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE, while exact rational validation proves cycle gain > 1, this binary64 double diagnostic may round to 1.0 for sub-ULP arbitrage gains (e.g., rate 1, loss 2^-54), so callers MUST key on code == OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE rather than asserting value > 1.0. |
+
+#### `OgmrCancelResidualInfo`
+
+Topology-agnostic positive residual measure drained during ogmrExecutionCancel, delivered to optional cancelResidual.
+
+*64-bit ABI layout*: `sizeof = 40`, `alignof = 8`, padding = `4` bytes.
+
+| `offsetof` | Field | C11 Type | Bytes | Description |
+|---|---|---|---|---|
+| `+0` | `measureId` | `OgmrMeasureId` | `4` | Context-unique measure ID of the cancelled residual. |
+| `+8` | `amount` | `double` | `8` | Downward-safe finite positive residual amount in [DBL_TRUE_MIN, DBL_MAX], governed by the binary64 overflow chunking, downward projection, and sub-DBL_TRUE_MIN omission rules in Section 1.1. |
+| `+16` | `locus` | `OgmrBytesView` | `16` | 16-byte aligned locus where the residual was held (output channel outLocus, node locus or initLocus, internal buffer locus, or token locus). |
+| `+32` | `sourceTag` | `uint64_t` | `8` | Execution sourceTag. |
 
 ---
 
-## 6. Exported C11 Functions (84 Functions)
+## 6. Exported C11 Functions (82 Functions)
 
-Prototypes, preconditions, behavior, and `OgmrStatus` outcomes for all 84 exported functions in `ogmr.h`, grouped by subsystem. Per-function Lean 4 theorem and TCB traceability is listed in [verification.md#backing-capi](verification.md#backing-capi).
+Prototypes, preconditions, behavior, and `OgmrStatus` outcomes for all 82 exported functions in `ogmr.h`, grouped by subsystem. Per-function Lean 4 theorem and TCB traceability is listed in [verification.md#backing-capi](verification.md#backing-capi).
 
-**Subsystems**: [Context Management (3)](#context-management-3) · [Lexicon Authoring, Inspection & Lifecycle (23)](#lexicon-authoring-inspection--lifecycle-23) · [Pattern Authoring, Inspection & Lifecycle (16)](#pattern-authoring-inspection--lifecycle-16) · [Graph Composition, Inspection & Lifecycle (11)](#graph-composition-inspection--lifecycle-11) · [Stateless Adapter Building & Lifecycle (15)](#stateless-adapter-building--lifecycle-15) · [Scoped Callback Context Actions (11)](#scoped-callback-context-actions-11) · [Execution Lifecycle (5)](#execution-lifecycle-5)
+**Subsystems**: [Context Management (3)](#context-management-3) · [Lexicon Authoring, Inspection & Lifecycle (24)](#lexicon-authoring-inspection--lifecycle-24) · [Graph Authoring, Composition, Inspection & Lifecycle (23)](#graph-authoring-composition-inspection--lifecycle-23) · [Stateless Adapter Building & Lifecycle (16)](#stateless-adapter-building--lifecycle-16) · [Scoped Callback Context Actions (11)](#scoped-callback-context-actions-11) · [Execution Lifecycle (5)](#execution-lifecycle-5)
 
 ### Context Management (3)
 
@@ -713,8 +915,6 @@ Atomically increments the reference count of `context` (`NULL`-safe no-op).
 
 - `context` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
 #### `ogmrContextRelease`
 
 ```c
@@ -727,9 +927,7 @@ Atomically decrements the reference count of `context` and destroys it at zero (
 
 - `context` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
-### Lexicon Authoring, Inspection & Lifecycle (23)
+### Lexicon Authoring, Inspection & Lifecycle (24)
 
 #### `ogmrLexiconBuilderCreate`
 
@@ -757,7 +955,7 @@ Creates a single-owner mutable `OgmrLexiconBuilder` associated with `context`.
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderImport(OgmrLexiconBuilder builder, OgmrLexicon sourceLexicon);
 ```
 
-Atomically imports all measures, concepts, and conversions from `sourceLexicon`, preserving IDs. Repeated imports of the same ID are idempotent; distinct-ID name collisions fail atomically.
+Atomically imports all measures, concepts, and conversions from `sourceLexicon`, preserving IDs. Repeated imports of the same ID are idempotent; resets the previous `GetLastError` diagnostic on entry, and on failure leaves prior staged authored content and Context ID allocator state unchanged.
 
 **Preconditions**
 
@@ -769,9 +967,9 @@ Atomically imports all measures, concepts, and conversions from `sourceLexicon`,
 |---|---|
 | `OGMR_STATUS_OK` | All symbols and conversions merged. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`, `sourceLexicon == NULL`, or cross-Context mismatch. |
-| `OGMR_STATUS_ALREADY_EXISTS` | Distinct IDs share the same name within the Measure or Concept namespace (`builder` unmodified). |
+| `OGMR_STATUS_ALREADY_EXISTS` | Distinct IDs share the same name within the Measure or Concept namespace (leaves prior staged authored content and Context ID allocator state unchanged). |
 | `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed (`builder` unmodified). |
+| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed (leaves prior staged authored content and Context ID allocator state unchanged). |
 
 #### `ogmrLexiconBuilderAddMeasure`
 
@@ -779,7 +977,7 @@ Atomically imports all measures, concepts, and conversions from `sourceLexicon`,
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddMeasure(OgmrLexiconBuilder builder, OgmrStringView name, OgmrMeasureId* outMeasureId);
 ```
 
-Registers a new measure with a non-empty unique UTF-8 name in the Measure namespace and allocates a Context-unique `OgmrMeasureId`.
+Registers a new measure with a non-empty unique UTF-8 name in the Measure namespace and allocates a Context-unique `OgmrMeasureId`. Resets the previous `GetLastError` diagnostic on entry; failure leaves prior staged authored content and Context ID allocator state unchanged.
 
 **Preconditions**
 
@@ -802,7 +1000,7 @@ Registers a new measure with a non-empty unique UTF-8 name in the Measure namesp
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddConversion(OgmrLexiconBuilder builder, OgmrMeasureId fromId, OgmrMeasureId toId, double rate, double loss);
 ```
 
-Adds a directed conversion edge `(fromId -> toId)` with conversion `rate` and fractional `loss`. Parallel edges are permitted; compilation selects the canonical optimal route.
+Adds a directed conversion edge `(fromId -> toId)` with conversion `rate` and fractional `loss`. Parallel edges are permitted; compilation selects the canonical optimal route. Resets the previous `GetLastError` diagnostic on entry; failure leaves prior staged authored content and Context ID allocator state unchanged.
 
 **Preconditions**
 
@@ -825,7 +1023,7 @@ Adds a directed conversion edge `(fromId -> toId)` with conversion `rate` and fr
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddConcept(OgmrLexiconBuilder builder, const OgmrConceptDesc* desc, OgmrConceptId* outConceptId);
 ```
 
-Registers a named concept in `builder` with an optional measure whitelist and validated parameter range descriptors, writing its Context-unique `OgmrConceptId`.
+Registers a named concept in `builder` with an optional measure whitelist and validated parameter range descriptors, writing its Context-unique `OgmrConceptId`. Resets the previous `GetLastError` diagnostic on entry; failure leaves prior staged authored content and Context ID allocator state unchanged.
 
 **Preconditions**
 
@@ -851,7 +1049,7 @@ Registers a named concept in `builder` with an optional measure whitelist and va
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderLoadJson(OgmrLexiconBuilder builder, uint32_t importCount, const OgmrLexicon* imports, OgmrStringView json, OgmrJsonError* outError);
 ```
 
-Parses and validates a Lexicon JSON document (optionally importing `imports` first) and atomically replaces `builder` on success. Leaves `builder` untouched on failure and fills `*outError`.
+Parses and validates an `ogmr-lexicon/1.0.0` UTF-8 JSON document (`OGMR_STRLEN` permitted; see `spec/interface.md` Section 3 and `spec/schemas/`), optionally importing `imports` first, and atomically replaces staged content on success. Resets the previous `GetLastError` diagnostic on entry; temporary parse buffers use the `OgmrContext` allocator and are freed before return. On failure, leaves prior staged authored content and Context ID allocator state unchanged, populates `*outError` (`OgmrJsonError`, if non-NULL), and records any semantic validation failure in `ogmrLexiconBuilderGetLastError`.
 
 **Preconditions**
 
@@ -865,10 +1063,10 @@ Parses and validates a Lexicon JSON document (optionally importing `imports` fir
 |---|---|
 | `OGMR_STATUS_OK` | JSON parsed, validated, and atomically loaded into `builder`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`, invalid `imports` span or NULL/cross-Context import handle, or invalid `json` view (`length > 0 && data == NULL`). |
-| `OGMR_STATUS_VALIDATION_FAILED` | JSON syntax, schema, reference, duplicate-name, range, or semantic validation error (`*outError` populated if non-NULL; `builder` unmodified). |
-| `OGMR_STATUS_ALREADY_EXISTS` | Distinct-ID name collision across `imports` (`builder` unmodified). |
+| `OGMR_STATUS_VALIDATION_FAILED` | JSON syntax, schema, reference, duplicate-name, range, or semantic validation error (`*outError` populated if non-NULL; semantic failures also update `GetLastError`; leaves prior staged authored content and Context ID allocator state unchanged). |
+| `OGMR_STATUS_ALREADY_EXISTS` | Distinct-ID name collision across `imports` (leaves prior staged authored content and Context ID allocator state unchanged). |
 | `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed (`builder` unmodified). |
+| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed (leaves prior staged authored content and Context ID allocator state unchanged). |
 
 #### `ogmrLexiconBuilderClear`
 
@@ -896,7 +1094,7 @@ Clears all staged measures, concepts, and conversions while keeping capacity and
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderBuild(OgmrLexiconBuilder builder, OgmrLexicon* outLexicon);
 ```
 
-Validates global no-arbitrage (`prod(rate / (1 - loss)) <= 1` on every cycle) and compiles canonical optimal conversion routes into an immutable `OgmrLexicon`. Leaves `builder` intact.
+Validates global no-arbitrage in exact rational arithmetic (`prod(rate / (1 - loss)) <= 1` on every cycle) and compiles canonical optimal conversion routes into an immutable `OgmrLexicon`. Preserves prior staged authored content, resets `ogmrLexiconBuilderGetLastError` on entry (when accepted), and records a structured `OgmrValidationError` whenever validation fails (non-validation failures such as a `NULL` `outLexicon` returning `OGMR_STATUS_INVALID_ARGUMENT` or `OGMR_STATUS_OUT_OF_MEMORY` do not produce a validation error; always key on `code`, see `OgmrValidationError.value`).
 
 **Preconditions**
 
@@ -908,9 +1106,29 @@ Validates global no-arbitrage (`prod(rate / (1 - loss)) <= 1` on every cycle) an
 |---|---|
 | `OGMR_STATUS_OK` | Immutable `OgmrLexicon` built and written to `*outLexicon`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outLexicon == NULL`. |
-| `OGMR_STATUS_VALIDATION_FAILED` | An arbitrage cycle (`prod(rate / (1 - loss)) > 1`) exists in the conversion graph. |
+| `OGMR_STATUS_VALIDATION_FAILED` | A conversion cycle with exact rational `prod(rate / (1 - loss)) > 1` exists (recorded as `OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE` in `GetLastError`; key on `code` rather than `value > 1.0`). |
 | `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
+
+#### `ogmrLexiconBuilderGetLastError`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderGetLastError(OgmrLexiconBuilder builder, OgmrValidationError* outError);
+```
+
+Copies the most recent structured static validation error stored on `builder` into `*outError` without allocating or mutating builder state. Read-only queries preserve the stored diagnostic; an accepted mutable builder operation resets the previous diagnostic on entry and records a new structured validation error when validation fails (zeroed initially and after `Clear` or any non-failing mutable operation).
+
+**Preconditions**
+
+- `builder` and `outError` MUST be non-NULL (`*outError` zero-initialized on entry).
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Structured validation error copied into `*outError` (`code == OGMR_VALIDATION_ERROR_NONE` if none). |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outError == NULL` (`*outError` zeroed when non-NULL). |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 
 #### `ogmrLexiconBuilderRelease`
 
@@ -924,8 +1142,6 @@ Releases a single-owner mutable `OgmrLexiconBuilder` (`NULL`-safe no-op).
 
 - `builder` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
 #### `ogmrLexiconAddRef`
 
 ```c
@@ -938,21 +1154,17 @@ Atomically increments the reference count of an immutable `OgmrLexicon` (`NULL`-
 
 - `lexicon` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
 #### `ogmrLexiconRelease`
 
 ```c
 OGMR_API void OGMR_CALL ogmrLexiconRelease(OgmrLexicon lexicon);
 ```
 
-Atomically decrements the reference count of an immutable `OgmrLexicon` (`NULL`-safe no-op; retained internally by dependent Patterns, Graphs, and Builders).
+Atomically decrements the reference count of an immutable `OgmrLexicon` (`NULL`-safe no-op; retained internally by dependent Graphs and Builders).
 
 **Preconditions**
 
 - `lexicon` may be `NULL`.
-
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
 
 #### `ogmrLexiconFindMeasure`
 
@@ -1008,7 +1220,7 @@ Returns the number of measures in `lexicon`, or `0` if `lexicon == NULL`.
 
 - `lexicon` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
+**Return**: `uint32_t`
 
 #### `ogmrLexiconGetMeasureAt`
 
@@ -1063,7 +1275,7 @@ Returns the number of concepts in `lexicon`, or `0` if `lexicon == NULL`.
 
 - `lexicon` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
+**Return**: `uint32_t`
 
 #### `ogmrLexiconGetConceptAt`
 
@@ -1118,7 +1330,7 @@ Returns the number of raw directed conversion edges stored in `lexicon`, or `0` 
 
 - `lexicon` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
+**Return**: `uint32_t`
 
 #### `ogmrLexiconGetConversionAt`
 
@@ -1167,7 +1379,7 @@ Queries the compiled canonical optimal conversion route from `fromId` to `toId`.
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconDumpJson(OgmrLexicon lexicon, OgmrStringSinkFn sink, void* userdata);
 ```
 
-Serializes `lexicon` to canonical UTF-8 JSON using its `OgmrContext` allocator, delivers it synchronously to `sink(userdata, text)`, and frees temporary buffers before returning.
+Serializes `lexicon` to canonical `ogmr-lexicon/1.0.0` UTF-8 JSON (see `spec/interface.md` Section 3 and `spec/schemas/`) using its `OgmrContext` allocator, delivers the borrowed UTF-8 slice synchronously to `OgmrStringSinkFn` `sink(userdata, text)`, and frees all temporary buffers before returning.
 
 **Preconditions**
 
@@ -1181,15 +1393,15 @@ Serializes `lexicon` to canonical UTF-8 JSON using its `OgmrContext` allocator, 
 | `OGMR_STATUS_INVALID_ARGUMENT` | `lexicon == NULL` or `sink == NULL`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed while serializing JSON (`sink` not called). |
 
-### Pattern Authoring, Inspection & Lifecycle (16)
+### Graph Authoring, Composition, Inspection & Lifecycle (23)
 
-#### `ogmrPatternBuilderCreate`
+#### `ogmrGraphBuilderCreate`
 
 ```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderCreate(OgmrLexicon lexicon, OgmrPatternBuilder* outBuilder);
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderCreate(OgmrLexicon lexicon, OgmrGraphBuilder* outBuilder);
 ```
 
-Creates an `OgmrPatternBuilder` bound to `lexicon`.
+Creates a single-owner mutable `OgmrGraphBuilder` bound to compiled `lexicon`.
 
 **Preconditions**
 
@@ -1199,17 +1411,17 @@ Creates an `OgmrPatternBuilder` bound to `lexicon`.
 
 | Status | Condition |
 |---|---|
-| `OGMR_STATUS_OK` | Pattern builder created. |
+| `OGMR_STATUS_OK` | Graph builder created. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `lexicon == NULL` or `outBuilder == NULL`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
-#### `ogmrPatternBuilderAddNode`
+#### `ogmrGraphBuilderAddNode`
 
 ```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddNode(OgmrPatternBuilder builder, const OgmrNodeDesc* desc, OgmrNodeId* outNodeId);
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddNode(OgmrGraphBuilder builder, const OgmrNodeDesc* desc, OgmrNodeId* outNodeId);
 ```
 
-Adds a node to `builder`, validating its measure against the concept whitelist and checking parameter arity, and writes its 1-based local `OgmrNodeId`.
+Adds a direct local node (`instanceId == 0`) to `builder`, validating its measure against the concept whitelist and checking parameter arity, and writes its 1-based unified `OgmrNodeId`. Resets the previous `GetLastError` diagnostic on entry; failure leaves prior staged authored content unchanged and records any structured validation error in `GetLastError`.
 
 **Preconditions**
 
@@ -1221,19 +1433,63 @@ Adds a node to `builder`, validating its measure against the concept whitelist a
 
 | Status | Condition |
 |---|---|
-| `OGMR_STATUS_OK` | Node added and 1-based ID written to `*outNodeId`. |
+| `OGMR_STATUS_OK` | Node added and 1-based unified ID written to `*outNodeId`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | NULL pointer, missing measure when not uniquely auto-inheritable, measure excluded by concept whitelist, wrong `paramCount`, negative/non-finite `threshold` or `leak`, or non-finite concept `params[i]`. |
 | `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-| `OGMR_STATUS_NOT_FOUND` | Non-zero `measureId` or `conceptId` not found in the builder's `OgmrLexicon`. |
+| `OGMR_STATUS_NOT_FOUND` | Non-zero `measureId` or `conceptId` not found in the builder's `OgmrLexicon` (recording `OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE` or `OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT` in `GetLastError`). |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
-#### `ogmrPatternBuilderAddChannel`
+#### `ogmrGraphBuilderAddInstance`
 
 ```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderAddChannel(OgmrPatternBuilder builder, const OgmrChannelDesc* desc);
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddInstance(OgmrGraphBuilder builder, OgmrGraph graph, OgmrInstanceId* outInstanceId);
 ```
 
-Adds a directed internal channel `(fromNodeId -> toNodeId)` with `bandwidth >= 0.0` (`0.0` and `+INFINITY` both denote unbounded infinite capacity) and finite sub-Markovian `weight` in `[0.0, 1.0]`.
+Instantiates compiled child `graph` (with any `entryCount >= 0`, including nested child graphs) as a contiguous node slice in `builder`, copying its internal nodes and channels with provenance, and writes its 1-based `OgmrInstanceId`. All Measure and Concept IDs used by `graph` must share `builder`'s `OgmrContext` and exist in `builder`'s target `OgmrLexicon`. Resets the previous `GetLastError` diagnostic on entry; failure leaves prior staged authored content unchanged and records any unresolved Measure/Concept error in `GetLastError`.
+
+**Preconditions**
+
+- `builder`, `graph`, and `outInstanceId` MUST be non-NULL (`*outInstanceId` cleared to `0` on entry).
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Child graph instantiated and 1-based instance ID written to `*outInstanceId`. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | NULL pointer or cross-Context `graph`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
+| `OGMR_STATUS_NOT_FOUND` | A Measure or Concept ID used by `graph` is absent from `builder`'s target `OgmrLexicon` (recording `OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE` or `OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT` with the offending `instanceId` and `nodeId` in `GetLastError`). |
+| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
+
+#### `ogmrGraphBuilderGetInstanceNode`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderGetInstanceNode(OgmrGraphBuilder builder, OgmrInstanceId instanceId, OgmrNodeId graphNodeId, OgmrNodeId* outNodeId);
+```
+
+Maps a 1-based `graphNodeId` inside child instance `instanceId` to its unified 1-based `OgmrNodeId` in `builder` (`firstNodeId + (graphNodeId - 1)`) for use in `ogmrGraphBuilderAddChannel`.
+
+**Preconditions**
+
+- `builder` and `outNodeId` MUST be non-NULL (`*outNodeId` cleared to `0` on entry).
+- `instanceId != OGMR_INSTANCE_ID_NONE` and `graphNodeId != OGMR_NODE_ID_NONE`.
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Unified 1-based `OgmrNodeId` written to `*outNodeId`. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`, `outNodeId == NULL`, or sentinel `0` `instanceId` / `graphNodeId`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
+| `OGMR_STATUS_NOT_FOUND` | Non-zero `instanceId` does not exist in `builder`, or `graphNodeId` exceeds the instantiated child graph's node count. |
+
+#### `ogmrGraphBuilderAddChannel`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddChannel(OgmrGraphBuilder builder, const OgmrChannelDesc* desc);
+```
+
+Adds a direct directed internal channel (`instanceId == 0`) connecting any two unified nodes `(fromNodeId -> toNodeId)` in `builder` (local or instantiated) with `bandwidth >= 0.0` (`0.0` and `+INFINITY` both denote unbounded infinite capacity) and finite sub-Markovian `weight` in `[0.0, 1.0]`. Resets the previous `GetLastError` diagnostic on entry; failure leaves prior staged authored content unchanged and records any `OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND` error in `GetLastError`.
 
 **Preconditions**
 
@@ -1251,323 +1507,18 @@ Adds a directed internal channel `(fromNodeId -> toNodeId)` with `bandwidth >= 0
 | `OGMR_STATUS_NOT_FOUND` | `fromNodeId` or `toNodeId` does not exist in `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
-#### `ogmrPatternBuilderLoadJson`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderLoadJson(OgmrPatternBuilder builder, OgmrStringView json, OgmrJsonError* outError);
-```
-
-Parses and validates a Pattern JSON document against `builder`'s bound `OgmrLexicon` and atomically replaces `builder` on success. Leaves `builder` untouched on failure and fills `*outError`.
-
-**Preconditions**
-
-- `builder` MUST be non-NULL; `outError` is optional (if non-NULL, zero-initialized to `OGMR_JSON_ERROR_NONE` on entry).
-- `json.length == 0 || json.data != NULL` (`OGMR_STRLEN` allowed for NUL-terminated UTF-8).
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | JSON parsed, validated, and atomically loaded into `builder`. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or invalid `json` view (`length > 0 && data == NULL`). |
-| `OGMR_STATUS_VALIDATION_FAILED` | JSON syntax, schema, reference, duplicate-name, range, or semantic validation error (`*outError` populated if non-NULL; `builder` unmodified). |
-| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed (`builder` unmodified). |
-
-#### `ogmrPatternBuilderClear`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderClear(OgmrPatternBuilder builder);
-```
-
-Clears all staged nodes and channels while keeping capacity and `OgmrLexicon` binding, restarting `OgmrNodeId` numbering at `1`. Previously built patterns and graphs stay unaffected.
-
-**Preconditions**
-
-- `builder` MUST be non-NULL.
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Pattern builder cleared for reuse. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`. |
-| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-
-#### `ogmrPatternBuilderBuild`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderBuild(OgmrPatternBuilder builder, OgmrPattern* outPattern);
-```
-
-Validates and compiles a reusable immutable `OgmrPattern` fragment for graph composition. Leaves `builder` intact.
-
-**Preconditions**
-
-- `builder` and `outPattern` MUST be non-NULL (`*outPattern` cleared to `NULL` on entry).
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Immutable `OgmrPattern` compiled. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outPattern == NULL`. |
-| `OGMR_STATUS_VALIDATION_FAILED` | Empty pattern, outgoing weight sum `> 1.0`, unreachable measure conversion, or non-contractive infinite-bandwidth cycle. |
-| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
-
-#### `ogmrPatternBuilderBuildGraph`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternBuilderBuildGraph(OgmrPatternBuilder builder, OgmrGraph* outGraph);
-```
-
-Compiles a standalone pattern directly into an executable `OgmrGraph`, validating weights, conversion reachability, zero-latency cycles, and at least one automatic `IN` entry. Leaves `builder` intact.
-
-**Preconditions**
-
-- `builder` and `outGraph` MUST be non-NULL (`*outGraph` cleared to `NULL` on entry).
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Executable `OgmrGraph` compiled. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outGraph == NULL`. |
-| `OGMR_STATUS_VALIDATION_FAILED` | Missing automatic `IN` entry, outgoing weight sum `> 1.0`, unreachable conversion, or non-contractive infinite-bandwidth cycle. |
-| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
-
-#### `ogmrPatternBuilderRelease`
-
-```c
-OGMR_API void OGMR_CALL ogmrPatternBuilderRelease(OgmrPatternBuilder builder);
-```
-
-Releases a single-owner mutable `OgmrPatternBuilder` (`NULL`-safe no-op).
-
-**Preconditions**
-
-- `builder` may be `NULL`.
-
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
-#### `ogmrPatternAddRef`
-
-```c
-OGMR_API void OGMR_CALL ogmrPatternAddRef(OgmrPattern pattern);
-```
-
-Atomically increments the reference count of an immutable `OgmrPattern` (`NULL`-safe no-op).
-
-**Preconditions**
-
-- `pattern` may be `NULL`.
-
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
-#### `ogmrPatternRelease`
-
-```c
-OGMR_API void OGMR_CALL ogmrPatternRelease(OgmrPattern pattern);
-```
-
-Atomically decrements the reference count of an immutable `OgmrPattern` (`NULL`-safe no-op; retained internally by dependent GraphBuilders).
-
-**Preconditions**
-
-- `pattern` may be `NULL`.
-
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
-#### `ogmrPatternGetNodeCount`
-
-```c
-OGMR_API uint32_t OGMR_CALL ogmrPatternGetNodeCount(OgmrPattern pattern);
-```
-
-Returns the number of nodes in `pattern`, or `0` if `pattern == NULL`.
-
-**Preconditions**
-
-- `pattern` may be `NULL`.
-
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
-#### `ogmrPatternGetNodeAt`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternGetNodeAt(OgmrPattern pattern, uint32_t index, OgmrNodeInfo* outInfo);
-```
-
-Writes read-only metadata for the `index`-th node (0-based, `id = index + 1`) into `*outInfo`. Borrowed `outInfo->params` stays valid while `pattern` is alive.
-
-**Preconditions**
-
-- `pattern` and `outInfo` MUST be non-NULL (`*outInfo` zero-initialized on entry).
-- `index < ogmrPatternGetNodeCount(pattern)`.
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Node metadata written to `*outInfo`. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `pattern == NULL`, `outInfo == NULL`, or `index` out of bounds. |
-
-#### `ogmrPatternGetNodeInfo`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternGetNodeInfo(OgmrPattern pattern, OgmrNodeId nodeId, OgmrNodeInfo* outInfo);
-```
-
-Writes read-only metadata for 1-based `nodeId` into `*outInfo`. Borrowed `outInfo->params` stays valid while `pattern` is alive.
-
-**Preconditions**
-
-- `pattern` and `outInfo` MUST be non-NULL (`*outInfo` zero-initialized on entry).
-- `nodeId != OGMR_NODE_ID_NONE`.
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Node metadata written to `*outInfo`. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `pattern == NULL`, `outInfo == NULL`, or `nodeId == OGMR_NODE_ID_NONE`. |
-| `OGMR_STATUS_NOT_FOUND` | Non-zero `nodeId` exceeds `ogmrPatternGetNodeCount(pattern)`. |
-
-#### `ogmrPatternGetChannelCount`
-
-```c
-OGMR_API uint32_t OGMR_CALL ogmrPatternGetChannelCount(OgmrPattern pattern);
-```
-
-Returns the number of internal channels in `pattern`, or `0` if `pattern == NULL`.
-
-**Preconditions**
-
-- `pattern` may be `NULL`.
-
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
-#### `ogmrPatternGetChannelAt`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternGetChannelAt(OgmrPattern pattern, uint32_t index, OgmrChannelInfo* outInfo);
-```
-
-Writes read-only metadata for the `index`-th internal channel (0-based) into `*outInfo`.
-
-**Preconditions**
-
-- `pattern` and `outInfo` MUST be non-NULL (`*outInfo` zero-initialized on entry).
-- `index < ogmrPatternGetChannelCount(pattern)`.
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Channel metadata written to `*outInfo`. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `pattern == NULL`, `outInfo == NULL`, or `index` out of bounds. |
-
-#### `ogmrPatternDumpJson`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrPatternDumpJson(OgmrPattern pattern, OgmrStringSinkFn sink, void* userdata);
-```
-
-Serializes `pattern` to canonical UTF-8 JSON using its `OgmrContext` allocator, delivers it synchronously to `sink(userdata, text)`, and frees temporary buffers before returning.
-
-**Preconditions**
-
-- `pattern` and `sink` MUST be non-NULL (`userdata` is forwarded uninterpreted to `sink`).
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Canonical JSON delivered synchronously to `sink`. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `pattern == NULL` or `sink == NULL`. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed while serializing JSON (`sink` not called). |
-
-### Graph Composition, Inspection & Lifecycle (11)
-
-#### `ogmrGraphBuilderCreate`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderCreate(OgmrLexicon lexicon, OgmrGraphBuilder* outBuilder);
-```
-
-Creates a single-owner mutable `OgmrGraphBuilder` targeting unified compiled `lexicon`.
-
-**Preconditions**
-
-- `lexicon` and `outBuilder` MUST be non-NULL (`*outBuilder` cleared to `NULL` on entry).
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Graph builder created. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `lexicon == NULL` or `outBuilder == NULL`. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
-
-#### `ogmrGraphBuilderAddInstance`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddInstance(OgmrGraphBuilder builder, OgmrPattern pattern, OgmrInstanceId* outInstanceId);
-```
-
-Instantiates `pattern` in `builder` and writes its 1-based `OgmrInstanceId`. All Measure and Concept IDs in `pattern` must share `builder`'s `OgmrContext` and target `OgmrLexicon`.
-
-**Preconditions**
-
-- `builder`, `pattern`, and `outInstanceId` MUST be non-NULL (`*outInstanceId` cleared to `0` on entry).
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Pattern instantiated and ID written to `*outInstanceId`. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | NULL pointer or cross-Context `pattern`. |
-| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-| `OGMR_STATUS_NOT_FOUND` | A Measure or Concept ID used by `pattern` is absent from `builder`'s target `OgmrLexicon`. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
-
-#### `ogmrGraphBuilderAddChannel`
-
-```c
-OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddChannel(OgmrGraphBuilder builder, const OgmrGraphChannelDesc* desc);
-```
-
-Adds an inter-instance internal channel `(fromInstanceId, fromNodeId, exitKind) -> (toInstanceId, toNodeId)` with `bandwidth >= 0.0` (`0.0` and `+INFINITY` denote infinite capacity) and `weight` in `[0.0, 1.0]`.
-
-**Preconditions**
-
-- `builder` and `desc` MUST be non-NULL; all four instance/node IDs MUST be non-zero.
-- `exitKind`, `weight in [0, 1]`, and `bandwidth >= 0` (`0.0` == `+INFINITY`) follow the same rules as `ogmrPatternBuilderAddChannel`.
-
-**Status Codes**
-
-| Status | Condition |
-|---|---|
-| `OGMR_STATUS_OK` | Inter-instance channel added. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | NULL pointer, sentinel `0` ID, mismatched `exitKind`, invalid `weight`, or `bandwidth < 0` / `NaN`. |
-| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-| `OGMR_STATUS_NOT_FOUND` | Unknown instance ID or node ID within the referenced Pattern. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
-
 #### `ogmrGraphBuilderLoadJson`
 
 ```c
-OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderLoadJson(OgmrGraphBuilder builder, uint32_t patternCount, const OgmrNamedPattern* patterns, OgmrStringView json, OgmrJsonError* outError);
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderLoadJson(OgmrGraphBuilder builder, uint32_t graphCount, const OgmrNamedGraph* graphs, OgmrStringView json, OgmrJsonError* outError);
 ```
 
-Parses and validates a Graph JSON document referencing `patterns` and atomically replaces `builder` on success. Leaves `builder` untouched on failure and fills `*outError` if non-NULL.
+Parses and validates an `ogmr-graph/1.0.0` UTF-8 JSON document (`OGMR_STRLEN` permitted; see `spec/interface.md` Section 3 and `spec/schemas/`), resolving external subgraph references from `graphs` (`OgmrNamedGraph` entries must have unique non-empty names and may alias the same `OgmrGraph` handle), and atomically replaces staged content on success. Resets the previous `GetLastError` diagnostic on entry; temporary parse buffers use the `OgmrContext` allocator and are freed before return. On failure, leaves prior staged authored content unchanged, populates `*outError` (`OgmrJsonError`, if non-NULL), and records any semantic validation failure in `ogmrGraphBuilderGetLastError` (zeroing `instanceId` and `nodeId` when the error occurred inside an inline nested subgraph rather than at a root-graph node).
 
 **Preconditions**
 
 - `builder` MUST be non-NULL; `outError` is optional (if non-NULL, zero-initialized to `OGMR_JSON_ERROR_NONE` on entry).
-- `patternCount == 0 || patterns != NULL`; every `patterns[i]` MUST have a non-empty unique UTF-8 `name` and a non-NULL `pattern` from the same `OgmrContext`.
+- `graphCount == 0 || graphs != NULL`; every `graphs[i]` MUST have a non-empty unique UTF-8 `name` and a non-NULL `graph` from the same `OgmrContext` (distinct names may alias the same `OgmrGraph` handle).
 - `json.length == 0 || json.data != NULL` (`OGMR_STRLEN` allowed for NUL-terminated UTF-8).
 
 **Status Codes**
@@ -1575,11 +1526,11 @@ Parses and validates a Graph JSON document referencing `patterns` and atomically
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | JSON parsed, validated, and atomically loaded into `builder`. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`, invalid `patterns` span, empty/duplicate pattern name, NULL/cross-Context pattern handle, or invalid `json` view. |
-| `OGMR_STATUS_VALIDATION_FAILED` | JSON syntax, schema, reference, duplicate-name, range, or semantic validation error (`*outError` populated if non-NULL; `builder` unmodified). |
-| `OGMR_STATUS_NOT_FOUND` | A Measure or Concept ID used by a referenced pattern is absent from `builder`'s target `OgmrLexicon` (`builder` unmodified). |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`, invalid `graphs` span, empty/duplicate external graph name, NULL/cross-Context graph handle, or invalid `json` view. |
+| `OGMR_STATUS_VALIDATION_FAILED` | JSON syntax, schema, reference, duplicate-name, range, cyclic/over-depth inline subgraph, empty 0-node graph, or semantic validation error (`*outError` populated if non-NULL; semantic failures also populate `GetLastError`, zeroing `instanceId` and `nodeId` for inline nested subgraphs; leaves prior staged authored content unchanged). |
+| `OGMR_STATUS_NOT_FOUND` | A Measure or Concept ID used by a referenced external graph is absent from `builder`'s target `OgmrLexicon` (recording `OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE` or `OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT` in `GetLastError`, zeroing `instanceId` and `nodeId` if raised inside an inline nested subgraph; leaves prior staged authored content unchanged). |
 | `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
-| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed (`builder` unmodified). |
+| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed (leaves prior staged authored content unchanged). |
 
 #### `ogmrGraphBuilderClear`
 
@@ -1587,7 +1538,7 @@ Parses and validates a Graph JSON document referencing `patterns` and atomically
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderClear(OgmrGraphBuilder builder);
 ```
 
-Clears all staged instances and channels while keeping capacity and `OgmrLexicon` binding, restarting `OgmrInstanceId` numbering at `1`. Previously built graphs stay unaffected.
+Clears all staged nodes, child instances, and channels while keeping capacity and `OgmrLexicon` binding, restarting both `OgmrNodeId` and `OgmrInstanceId` numbering at `1`. Previously built graphs stay unaffected.
 
 **Preconditions**
 
@@ -1607,7 +1558,7 @@ Clears all staged instances and channels while keeping capacity and `OgmrLexicon
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderBuild(OgmrGraphBuilder builder, OgmrGraph* outGraph);
 ```
 
-Flattens instances and channels into an executable `OgmrGraph` with unified node topology, validating weights, reachability, at least one automatic `IN` entry, and zero-latency cycles. Leaves `builder` intact.
+Validates and compiles staged nodes, child subgraph instances, and channels into an immutable `OgmrGraph` retaining its lossless authored surface, child instance DAG, and bidirectional provenance. Tolerates outgoing `(node, exit)` binary64 weight sums in `(1, 1 + n * 2^-52]` via 1-ULP downward weight projection into Core IR (see Section 1.1) while preserving authored weights unchanged. Compiles Core IR whenever `entryCount >= 1`; non-empty 0-entry graphs succeed as reusable subgraphs (`entryCount == 0`, rejected only at `ogmrExecutionCreate`). Preserves prior staged authored content, resets `ogmrGraphBuilderGetLastError` on entry (when accepted), and records a structured `OgmrValidationError` whenever validation fails (non-validation failures such as a `NULL` `outGraph` returning `OGMR_STATUS_INVALID_ARGUMENT` or `OGMR_STATUS_OUT_OF_MEMORY` do not produce a validation error).
 
 **Preconditions**
 
@@ -1617,11 +1568,31 @@ Flattens instances and channels into an executable `OgmrGraph` with unified node
 
 | Status | Condition |
 |---|---|
-| `OGMR_STATUS_OK` | Executable `OgmrGraph` compiled. |
+| `OGMR_STATUS_OK` | Immutable `OgmrGraph` compiled (executable iff `ogmrGraphGetEntryCount(*outGraph) >= 1`). |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outGraph == NULL`. |
-| `OGMR_STATUS_VALIDATION_FAILED` | No instances, missing automatic `IN` entry, combined weight sum `> 1.0`, unreachable cross-instance conversion, or non-contractive infinite-bandwidth cycle. |
+| `OGMR_STATUS_VALIDATION_FAILED` | Empty 0-node graph (`OGMR_VALIDATION_ERROR_EMPTY_GRAPH`), combined weight sum `> 1 + n * 2^-52`, unreachable measure conversion, or non-contractive infinite-bandwidth cycle (inspectable via `ogmrGraphBuilderGetLastError`). |
 | `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
+
+#### `ogmrGraphBuilderGetLastError`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderGetLastError(OgmrGraphBuilder builder, OgmrValidationError* outError);
+```
+
+Copies the most recent structured static validation error stored on `builder` into `*outError` without allocating or mutating builder state. Read-only queries (including `ogmrGraphBuilderGetInstanceNode` and `ogmrGraphBuilderGetLastError`) preserve the stored diagnostic; an accepted mutable builder operation resets the previous diagnostic on entry and records a new structured validation error when validation fails (zeroed initially and after `Clear` or any non-failing mutable operation).
+
+**Preconditions**
+
+- `builder` and `outError` MUST be non-NULL (`*outError` zero-initialized on entry).
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Structured validation error copied into `*outError` (`code == OGMR_VALIDATION_ERROR_NONE` if none). |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` or `outError == NULL` (`*outError` zeroed when non-NULL). |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 
 #### `ogmrGraphBuilderRelease`
 
@@ -1635,8 +1606,6 @@ Releases a single-owner mutable `OgmrGraphBuilder` (`NULL`-safe no-op).
 
 - `builder` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
 #### `ogmrGraphAddRef`
 
 ```c
@@ -1649,21 +1618,161 @@ Atomically increments the reference count of an immutable `OgmrGraph` (`NULL`-sa
 
 - `graph` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
 #### `ogmrGraphRelease`
 
 ```c
 OGMR_API void OGMR_CALL ogmrGraphRelease(OgmrGraph graph);
 ```
 
-Atomically decrements the reference count of an immutable `OgmrGraph` (`NULL`-safe no-op; retained internally by active Executions).
+Atomically decrements the reference count of an immutable `OgmrGraph` (`NULL`-safe no-op; retained internally by dependent GraphBuilders, parent OgmrGraphs, and active Executions).
 
 **Preconditions**
 
 - `graph` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
+#### `ogmrGraphGetNodeCount`
+
+```c
+OGMR_API uint32_t OGMR_CALL ogmrGraphGetNodeCount(OgmrGraph graph);
+```
+
+Returns the total number of unified nodes in `graph`, or `0` if `graph == NULL`.
+
+**Preconditions**
+
+- `graph` may be `NULL`.
+
+**Return**: `uint32_t`
+
+#### `ogmrGraphGetNodeAt`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetNodeAt(OgmrGraph graph, uint32_t index, OgmrNodeInfo* outInfo);
+```
+
+Writes read-only metadata and provenance (`id = index + 1`, `instanceId`, `sourceNodeId`) for the `index`-th unified node (0-based) into `*outInfo`. Borrowed `outInfo->params` stays valid while `graph` is alive.
+
+**Preconditions**
+
+- `graph` and `outInfo` MUST be non-NULL (`*outInfo` zero-initialized on entry).
+- `index < ogmrGraphGetNodeCount(graph)`.
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Node metadata written to `*outInfo`. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `graph == NULL`, `outInfo == NULL`, or `index` out of bounds. |
+
+#### `ogmrGraphGetNodeInfo`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetNodeInfo(OgmrGraph graph, OgmrNodeId nodeId, OgmrNodeInfo* outInfo);
+```
+
+Writes read-only metadata and provenance for 1-based unified `nodeId` into `*outInfo`. Borrowed `outInfo->params` stays valid while `graph` is alive.
+
+**Preconditions**
+
+- `graph` and `outInfo` MUST be non-NULL (`*outInfo` zero-initialized on entry).
+- `nodeId != OGMR_NODE_ID_NONE`.
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Node metadata written to `*outInfo`. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `graph == NULL`, `outInfo == NULL`, or `nodeId == OGMR_NODE_ID_NONE`. |
+| `OGMR_STATUS_NOT_FOUND` | Non-zero `nodeId` exceeds `ogmrGraphGetNodeCount(graph)`. |
+
+#### `ogmrGraphGetChannelCount`
+
+```c
+OGMR_API uint32_t OGMR_CALL ogmrGraphGetChannelCount(OgmrGraph graph);
+```
+
+Returns the total number of internal channels in `graph`, or `0` if `graph == NULL`.
+
+**Preconditions**
+
+- `graph` may be `NULL`.
+
+**Return**: `uint32_t`
+
+#### `ogmrGraphGetChannelAt`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetChannelAt(OgmrGraph graph, uint32_t index, OgmrChannelInfo* outInfo);
+```
+
+Writes read-only metadata and provenance (`instanceId == 0` for direct channels or owning 1-based child `OgmrInstanceId`) for the `index`-th internal channel (0-based) into `*outInfo`.
+
+**Preconditions**
+
+- `graph` and `outInfo` MUST be non-NULL (`*outInfo` zero-initialized on entry).
+- `index < ogmrGraphGetChannelCount(graph)`.
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Channel metadata written to `*outInfo`. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `graph == NULL`, `outInfo == NULL`, or `index` out of bounds. |
+
+#### `ogmrGraphGetInstanceCount`
+
+```c
+OGMR_API uint32_t OGMR_CALL ogmrGraphGetInstanceCount(OgmrGraph graph);
+```
+
+Returns the number of direct child subgraph instances recorded in `graph`, or `0` if `graph == NULL`.
+
+**Preconditions**
+
+- `graph` may be `NULL`.
+
+**Return**: `uint32_t`
+
+#### `ogmrGraphGetInstanceAt`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetInstanceAt(OgmrGraph graph, uint32_t index, OgmrInstanceInfo* outInfo);
+```
+
+Writes read-only metadata for the `index`-th direct child subgraph instance (0-based, `id = index + 1`) into `*outInfo`. Borrowed `outInfo->graph` stays valid while `graph` is alive (call `ogmrGraphAddRef` to retain independently).
+
+**Preconditions**
+
+- `graph` and `outInfo` MUST be non-NULL (`*outInfo` zero-initialized on entry).
+- `index < ogmrGraphGetInstanceCount(graph)`.
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Child instance metadata written to `*outInfo`. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `graph == NULL`, `outInfo == NULL`, or `index` out of bounds. |
+
+#### `ogmrGraphGetInstanceInfo`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetInstanceInfo(OgmrGraph graph, OgmrInstanceId instanceId, OgmrInstanceInfo* outInfo);
+```
+
+Writes read-only metadata for 1-based direct child subgraph `instanceId` into `*outInfo`. Borrowed `outInfo->graph` stays valid while `graph` is alive (call `ogmrGraphAddRef` to retain independently).
+
+**Preconditions**
+
+- `graph` and `outInfo` MUST be non-NULL (`*outInfo` zero-initialized on entry).
+- `instanceId != OGMR_INSTANCE_ID_NONE`.
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Child instance metadata written to `*outInfo`. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `graph == NULL`, `outInfo == NULL`, or `instanceId == OGMR_INSTANCE_ID_NONE`. |
+| `OGMR_STATUS_NOT_FOUND` | Non-zero `instanceId` exceeds `ogmrGraphGetInstanceCount(graph)`. |
 
 #### `ogmrGraphGetEntryCount`
 
@@ -1671,13 +1780,13 @@ Atomically decrements the reference count of an immutable `OgmrGraph` (`NULL`-sa
 OGMR_API uint32_t OGMR_CALL ogmrGraphGetEntryCount(OgmrGraph graph);
 ```
 
-Returns the number of canonical automatic `IN` entries in `graph`, or `0` if `graph == NULL`.
+Returns the number of canonical automatic `IN` entries in `graph` (`0` for `graph == NULL` or a valid 0-entry reusable subgraph).
 
 **Preconditions**
 
 - `graph` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
+**Return**: `uint32_t`
 
 #### `ogmrGraphGetEntryAt`
 
@@ -1699,7 +1808,27 @@ Writes read-only metadata (`measureId` and Core-derived `topologyBandwidth`) for
 | `OGMR_STATUS_OK` | Automatic IN entry metadata written to `*outInfo`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `graph == NULL`, `outInfo == NULL`, or `index` out of bounds. |
 
-### Stateless Adapter Building & Lifecycle (15)
+#### `ogmrGraphDumpJson`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrGraphDumpJson(OgmrGraph graph, OgmrStringSinkFn sink, void* userdata);
+```
+
+Serializes `graph` to canonical flat `ogmr-graph/1.0.0` UTF-8 JSON (see `spec/interface.md` Section 3 and `spec/schemas/`) using its `OgmrContext` allocator, delivers the borrowed UTF-8 slice synchronously to `OgmrStringSinkFn` `sink(userdata, text)`, and frees all temporary buffers before returning.
+
+**Preconditions**
+
+- `graph` and `sink` MUST be non-NULL (`userdata` is forwarded uninterpreted to `sink`).
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Canonical flat JSON delivered synchronously to `sink`. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `graph == NULL` or `sink == NULL`. |
+| `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed while serializing JSON (`sink` not called). |
+
+### Stateless Adapter Building & Lifecycle (16)
 
 #### `ogmrAdapterBuilderCreate`
 
@@ -1867,11 +1996,11 @@ Configures or clears (`NULL`) the required `outChannelClose` callback on `builde
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetMergeLoci(OgmrAdapterBuilder builder, OgmrMergeLociFn fn);
 ```
 
-Configures or clears (`NULL` = maximum-weight fallback) the optional N-ary `mergeLoci` callback on `builder`.
+Configures or clears the optional N-ary `mergeLoci` callback on `builder`. Core uses the deterministic first-maximum-weight fallback whenever `mergeLoci` is `NULL`, returns `OGMR_FALSE`, or does not call `ogmrLocusSinkWrite` successfully.
 
 **Preconditions**
 
-- `builder` MUST be non-NULL (`fn` may be `NULL` for default max-weight fallback).
+- `builder` MUST be non-NULL (`fn` may be `NULL` to select the deterministic first-maximum-weight fallback).
 
 **Status Codes**
 
@@ -1901,13 +2030,33 @@ Configures or clears (`NULL`) the optional runtime clamping and activation-limit
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`. |
 | `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
 
+#### `ogmrAdapterBuilderSetCancelResidual`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetCancelResidual(OgmrAdapterBuilder builder, OgmrCancelResidualFn fn);
+```
+
+Configures or clears (`NULL` suppresses `cancelResidual` notifications only; open-channel `inChannelClose` / `outChannelClose` callbacks still run during `ogmrExecutionCancel`) the optional topology-agnostic `cancelResidual` callback on `builder`.
+
+**Preconditions**
+
+- `builder` MUST be non-NULL (`fn` may be `NULL` to suppress `cancelResidual` notifications while still running open-channel close callbacks during `ogmrExecutionCancel`).
+
+**Status Codes**
+
+| Status | Condition |
+|---|---|
+| `OGMR_STATUS_OK` | Callback updated. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`. |
+| `OGMR_STATUS_REENTRANT_CALL` | Same-thread allocator callback reentry into `builder`. |
+
 #### `ogmrAdapterBuilderClear`
 
 ```c
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderClear(OgmrAdapterBuilder builder);
 ```
 
-Clears all configured callbacks on `builder` back to `NULL` while retaining its `OgmrContext` binding. Previously built `OgmrAdapter` handles are unaffected.
+Clears all configured callbacks (including optional `cancelResidual`) on `builder` back to `NULL` while retaining its `OgmrContext` binding. Previously built `OgmrAdapter` handles are unaffected.
 
 **Preconditions**
 
@@ -1932,7 +2081,7 @@ Validates that `inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannel
 **Preconditions**
 
 - `builder` and `outAdapter` MUST be non-NULL (`*outAdapter` cleared to `NULL` on entry).
-- `inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, and `outChannelClose` MUST be configured (`inChannelOpen`, `inChannelClose`, `mergeLoci`, and `diagnostic` are optional).
+- `inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, and `outChannelClose` MUST be configured (`inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, and `cancelResidual` are optional).
 
 **Status Codes**
 
@@ -1956,8 +2105,6 @@ Releases a single-owner mutable `OgmrAdapterBuilder` (`NULL`-safe no-op).
 
 - `builder` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
 #### `ogmrAdapterAddRef`
 
 ```c
@@ -1970,8 +2117,6 @@ Atomically increments the reference count of a stateless immutable `OgmrAdapter`
 
 - `adapter` may be `NULL`.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
-
 #### `ogmrAdapterRelease`
 
 ```c
@@ -1983,8 +2128,6 @@ Atomically decrements the reference count of a stateless immutable `OgmrAdapter`
 **Preconditions**
 
 - `adapter` may be `NULL`.
-
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
 
 ### Scoped Callback Context Actions (11)
 
@@ -2005,8 +2148,8 @@ Sets the effective boundary bandwidth `B_eff` on an opening `IN` or `OUT(concept
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Effective bandwidth recorded (clamped to `0.0` if `< 0.0`, `-INFINITY`, or `NaN`). |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL`. |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `inChannelOpen` / `outChannelOpen` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` or `context` is a live callback token belonging to another `OgmrContext`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `inChannelOpen` / `outChannelOpen` scope. |
 
 #### `ogmrChannelOpenContextSetOutLocus`
 
@@ -2026,8 +2169,8 @@ Initializes the persistent world-owned `outLocus` inside `inChannelOpen` or `out
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Initial persistent `outLocus` recorded. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` or `outLocus.size > 0 && outLocus.data == NULL`. |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `inChannelOpen` / `outChannelOpen` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL`, `context` is a live callback token belonging to another `OgmrContext`, or `outLocus.size > 0 && outLocus.data == NULL`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `inChannelOpen` / `outChannelOpen` scope. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Failed to copy locus buffer. |
 
 #### `ogmrChannelOpenContextClose`
@@ -2047,8 +2190,8 @@ Requests immediate closure of the opening channel with `OGMR_CLOSE_REASON_BY_WOR
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Immediate close scheduled. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL`. |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `inChannelOpen` / `outChannelOpen` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` or `context` is a live callback token belonging to another `OgmrContext`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `inChannelOpen` / `outChannelOpen` scope. |
 
 #### `ogmrInChannelContextSupply`
 
@@ -2067,8 +2210,8 @@ Submits continuous external supply measure on an `IN` channel during `inChannelS
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Supply amount recorded (clamped to `[0.0, budget]` if out of range or non-finite). |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL`. |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `inChannelStep` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` or `context` is a live callback token belonging to another `OgmrContext`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `inChannelStep` scope. |
 
 #### `ogmrInChannelContextSetOutLocus`
 
@@ -2088,8 +2231,8 @@ Updates the persistent world-owned `outLocus` inside `inChannelStep` (copied imm
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Persistent `outLocus` updated. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` or `outLocus.size > 0 && outLocus.data == NULL`. |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `inChannelStep` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL`, `context` is a live callback token belonging to another `OgmrContext`, or `outLocus.size > 0 && outLocus.data == NULL`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `inChannelStep` scope. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Failed to copy locus buffer. |
 
 #### `ogmrInChannelContextClose`
@@ -2098,7 +2241,7 @@ Updates the persistent world-owned `outLocus` inside `inChannelStep` (copied imm
 OGMR_API OgmrStatus OGMR_CALL ogmrInChannelContextClose(OgmrInChannelContext context);
 ```
 
-Schedules `IN` channel closure at the end of `inChannelStep` and delivers optional `inChannelClose(OGMR_CLOSE_REASON_BY_WORLD)`.
+Schedules `IN` channel closure at the end of the current `inChannelStep` callback and delivers optional `inChannelClose(OGMR_CLOSE_REASON_BY_WORLD)`.
 
 **Preconditions**
 
@@ -2108,9 +2251,9 @@ Schedules `IN` channel closure at the end of `inChannelStep` and delivers option
 
 | Status | Condition |
 |---|---|
-| `OGMR_STATUS_OK` | Close scheduled for end of step. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL`. |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `inChannelStep` scope. |
+| `OGMR_STATUS_OK` | Schedules `inChannelClose(BY_WORLD)` at the end of the current `inChannelStep` callback. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` or `context` is a live callback token belonging to another `OgmrContext`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `inChannelStep` scope. |
 
 #### `ogmrOutChannelContextConsume`
 
@@ -2129,8 +2272,8 @@ Records external consumption drawn from `budget` on an `OUT(concept)` channel du
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Consumed amount recorded (clamped to `[0.0, budget]` if out of range or non-finite). |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` (including read-only `OUT(NONE)` invocations). |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `outChannelPulse` / `outChannelStream` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` (including read-only `OUT(NONE)` invocations) or `context` is a live callback token belonging to another `OgmrContext`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `outChannelPulse` / `outChannelStream` scope. |
 
 #### `ogmrOutChannelContextAddMatch`
 
@@ -2138,7 +2281,7 @@ Records external consumption drawn from `budget` on an `OUT(concept)` channel du
 OGMR_API OgmrStatus OGMR_CALL ogmrOutChannelContextAddMatch(OgmrOutChannelContext context, OgmrBytesView hitLocus, double gain);
 ```
 
-Appends a target coupling share (`gain >= 0.0`) on an `OUT(concept)` `outChannelPulse` or `outChannelStream` call, applied to the unconsumed residual pool (plus unsealed remainder on close); gains summing above `1.0` normalize proportionally with `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED`.
+Appends a target coupling share (`gain >= 0.0`) on an `OUT(concept)` `outChannelPulse` or `outChannelStream` call, applied to the unconsumed residual pool (plus unsealed remainder on close); if the gains appended during that single output callback sum above `1.0`, Core normalizes them proportionally with `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED`.
 
 **Preconditions**
 
@@ -2150,8 +2293,8 @@ Appends a target coupling share (`gain >= 0.0`) on an `OUT(concept)` `outChannel
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Match entry appended. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL`, invalid `hitLocus`, or `gain` is `NaN`, `+-INFINITY`, or `< 0.0`. |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `outChannelPulse` / `outChannelStream` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` (including read-only `OUT(NONE)` invocations), `context` is a live callback token belonging to another `OgmrContext`, invalid `hitLocus`, or `gain` is `NaN`, `+-INFINITY`, or `< 0.0`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `outChannelPulse` / `outChannelStream` scope. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Failed to append match entry. |
 
 #### `ogmrOutChannelContextSetOutLocus`
@@ -2172,8 +2315,8 @@ Updates the persistent world-owned `outLocus` inside `outChannelPulse` or `outCh
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Persistent `outLocus` updated. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` or `outLocus.size > 0 && outLocus.data == NULL`. |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `outChannelPulse` / `outChannelStream` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` (including read-only `OUT(NONE)` invocations), `context` is a live callback token belonging to another `OgmrContext`, or `outLocus.size > 0 && outLocus.data == NULL`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `outChannelPulse` / `outChannelStream` scope. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Failed to copy locus buffer. |
 
 #### `ogmrOutChannelContextClose`
@@ -2182,7 +2325,7 @@ Updates the persistent world-owned `outLocus` inside `outChannelPulse` or `outCh
 OGMR_API OgmrStatus OGMR_CALL ogmrOutChannelContextClose(OgmrOutChannelContext context);
 ```
 
-During `outChannelStream`, schedules channel closure at the end of the step, unsealing buffered remainder `q_after` into the `MATCH`/`REST` pool (`PULSE` origin) and delivering `outChannelClose(OGMR_CLOSE_REASON_BY_WORLD)`. During `outChannelPulse`, performs a pure no-op returning `OGMR_STATUS_OK` (pulse channels always close with `OGMR_CLOSE_REASON_DEPLETED`).
+On `outChannelStream`, schedules channel closure (`OGMR_CLOSE_REASON_BY_WORLD`) and `q_after` unsealing into the `MATCH`/`REST` pool (`PULSE` origin) at the end of the current output settlement, before subsequent cascade processing. During `outChannelPulse`, performs a pure no-op returning `OGMR_STATUS_OK` (pulse channels always close with `OGMR_CLOSE_REASON_DEPLETED`).
 
 **Preconditions**
 
@@ -2193,8 +2336,8 @@ During `outChannelStream`, schedules channel closure at the end of the step, uns
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Close scheduled (`outChannelStream`) or no-op accepted (`outChannelPulse`). |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` (including read-only `OUT(NONE)` invocations). |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `outChannelPulse` / `outChannelStream` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `context == NULL` (including read-only `OUT(NONE)` invocations) or `context` is a live callback token belonging to another `OgmrContext`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `outChannelPulse` / `outChannelStream` scope. |
 
 #### `ogmrLocusSinkWrite`
 
@@ -2202,7 +2345,7 @@ During `outChannelStream`, schedules channel closure at the end of the step, uns
 OGMR_API OgmrStatus OGMR_CALL ogmrLocusSinkWrite(OgmrLocusSink sink, OgmrBytesView locus);
 ```
 
-Copies a merged locus payload into an active `OgmrLocusSink` during `mergeLoci` (last write wins; ignored if `mergeLoci` returns `OGMR_FALSE`).
+Copies a merged locus payload into an active `OgmrLocusSink` during `mergeLoci` (last successful write wins). Core falls back to the deterministic first-maximum-weight input locus whenever `mergeLoci` is `NULL`, returns `OGMR_FALSE`, or does not call `ogmrLocusSinkWrite` successfully.
 
 **Preconditions**
 
@@ -2214,8 +2357,8 @@ Copies a merged locus payload into an active `OgmrLocusSink` during `mergeLoci` 
 | Status | Condition |
 |---|---|
 | `OGMR_STATUS_OK` | Locus written to sink. |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `sink == NULL` or `locus.size > 0 && locus.data == NULL`. |
-| `OGMR_STATUS_INVALID_STATE` | Called outside active `mergeLoci` scope. |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `sink == NULL`, `sink` is a live callback token belonging to another `OgmrContext`, or `locus.size > 0 && locus.data == NULL`. |
+| `OGMR_STATUS_INVALID_STATE` | Expired token or called outside active `mergeLoci` scope. |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Failed to copy locus buffer. |
 
 ### Execution Lifecycle (5)
@@ -2226,11 +2369,12 @@ Copies a merged locus payload into an active `OgmrLocusSink` during `mergeLoci` 
 OGMR_API OgmrStatus OGMR_CALL ogmrExecutionCreate(OgmrGraph graph, OgmrAdapter adapter, const OgmrExecutionDesc* desc, OgmrExecution* outExecution);
 ```
 
-Creates an `ACTIVE` `OgmrExecution` binding `graph` and `adapter` (copying `*desc` and `initialLocus` bytes). Invokes no Adapter callbacks; automatic `IN` channels open on the first step.
+Creates an `ACTIVE` `OgmrExecution` binding executable `graph` (`ogmrGraphGetEntryCount(graph) >= 1`) and `adapter` (copying `*desc` and `initialLocus` bytes). Invokes no Adapter callbacks; automatic `IN` channels open on the first step. Rejects valid 0-entry reusable graphs with `OGMR_STATUS_VALIDATION_FAILED`.
 
 **Preconditions**
 
 - `graph`, `adapter`, and `outExecution` MUST be non-NULL (`*outExecution` cleared to `NULL` on entry), and `graph` and `adapter` MUST belong to the same `OgmrContext`.
+- `graph` MUST have at least one automatic `IN` entry (`ogmrGraphGetEntryCount(graph) >= 1`); 0-entry reusable graphs fail with `OGMR_STATUS_VALIDATION_FAILED`.
 - `desc` may be `NULL` (empty `initialLocus`, `sourceTag = 0`, `OGMR_STEP_MODE_FIXED`); if non-NULL, `initialLocus` and `stepMode` MUST be valid.
 
 **Status Codes**
@@ -2239,6 +2383,7 @@ Creates an `ACTIVE` `OgmrExecution` binding `graph` and `adapter` (copying `*des
 |---|---|
 | `OGMR_STATUS_OK` | Active Execution created and written to `*outExecution`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | NULL required pointer, cross-Context `graph` / `adapter`, invalid `initialLocus`, or unknown `stepMode`. |
+| `OGMR_STATUS_VALIDATION_FAILED` | `graph` has zero automatic `IN` entries (`ogmrGraphGetEntryCount(graph) == 0`; valid reusable subgraph not directly executable). |
 | `OGMR_STATUS_OUT_OF_MEMORY` | Allocation failed. |
 
 #### `ogmrExecutionStep`
@@ -2247,7 +2392,7 @@ Creates an `ACTIVE` `OgmrExecution` binding `graph` and `adapter` (copying `*des
 OGMR_API OgmrStatus OGMR_CALL ogmrExecutionStep(OgmrExecution execution, double dTau, void* userdata);
 ```
 
-Advances an `ACTIVE` Execution by `dTau >= 0.0` (`0.0` runs an instantaneous pulse step without draining finite channels), forwarding `userdata` to every Adapter callback invoked during the call.
+Advances an `ACTIVE` Execution by `dTau >= 0.0`, forwarding `userdata` to every Adapter callback invoked during the call. A zero-duration step (`dTau == 0.0`) provides zero finite-bandwidth transfer capacity: open `IN` channels still receive zero-budget steps, instantaneous work and explicit closure/unsealing may run, and Stage 3 protects continuous concept channels from ordinary depletion closure (see Tier 1 Section 4).
 
 **Preconditions**
 
@@ -2271,19 +2416,19 @@ Advances an `ACTIVE` Execution by `dTau >= 0.0` (`0.0` runs an instantaneous pul
 OGMR_API OgmrStatus OGMR_CALL ogmrExecutionCancel(OgmrExecution execution, void* userdata);
 ```
 
-Cancels an `ACTIVE` Execution, delivering `inChannelClose` / `outChannelClose` with `OGMR_CLOSE_REASON_CANCELLED` and `userdata` to all open `IN` and `OUT(concept)` channels (without stepping or cascading) and transitioning to `CANCELLED`.
+Cancels an `ACTIVE` Execution, delivering `inChannelClose` / `outChannelClose` with `OGMR_CLOSE_REASON_CANCELLED` and `userdata` to all open `IN` and `OUT(concept)` channels, then draining all positive held residual measure in canonical four-pass order (`outChannels`, `nodeAcc`, `intBufs`, `pendingTokens`) into the `cancelled` ledger column while invoking optional `cancelResidual` (without stepping or cascading), zeroing physical held measure, and transitioning to `CANCELLED`. Binary64 overflow chunking, downward projection, and sub-`DBL_TRUE_MIN` omission for drained residual slots follow Section 1.1.
 
 **Preconditions**
 
 - `execution != NULL` and `execution` is `OGMR_EXECUTION_STATE_ACTIVE`.
-- `userdata` is forwarded uninterpreted to `inChannelClose` / `outChannelClose` callbacks for the duration of this call.
+- `userdata` is forwarded uninterpreted to `inChannelClose`, `outChannelClose`, and optional `cancelResidual` callbacks for the duration of this call.
 - MUST NOT be called reentrantly from inside an Adapter callback executing on `execution`.
 
 **Status Codes**
 
 | Status | Condition |
 |---|---|
-| `OGMR_STATUS_OK` | All open channels closed with `CANCELLED` and Execution transitioned to `CANCELLED`. |
+| `OGMR_STATUS_OK` | All open channels closed with `CANCELLED`, positive held residuals drained into `cancelled` (and delivered to optional `cancelResidual`), and Execution transitioned to `CANCELLED`. |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `execution == NULL`. |
 | `OGMR_STATUS_INVALID_STATE` | `execution` has already reached `FINISHED` or `CANCELLED`. |
 | `OGMR_STATUS_REENTRANT_CALL` | Invoked from inside an Adapter callback executing on `execution`. |
@@ -2294,13 +2439,13 @@ Cancels an `ACTIVE` Execution, delivering `inChannelClose` / `outChannelClose` w
 OGMR_API OgmrExecutionState OGMR_CALL ogmrExecutionGetState(OgmrExecution execution);
 ```
 
-Returns `OGMR_EXECUTION_STATE_FINISHED` (`0`) for `NULL` or naturally drained Executions, `OGMR_EXECUTION_STATE_ACTIVE` (`1`), or `OGMR_EXECUTION_STATE_CANCELLED` (`2`).
+Returns `OGMR_EXECUTION_STATE_FINISHED` (`0`) for `NULL` or naturally drained Executions, `OGMR_EXECUTION_STATE_ACTIVE` (`1`), or `OGMR_EXECUTION_STATE_CANCELLED` (`2`). Accepts `NULL` or a live handle only (never a released handle).
 
 **Preconditions**
 
-- `execution` may be `NULL`.
+- `execution` MUST be `NULL` or a live (unreleased) `OgmrExecution` handle.
 
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
+**Return**: `OgmrExecutionState`
 
 #### `ogmrExecutionRelease`
 
@@ -2308,13 +2453,11 @@ Returns `OGMR_EXECUTION_STATE_FINISHED` (`0`) for `NULL` or naturally drained Ex
 OGMR_API void OGMR_CALL ogmrExecutionRelease(OgmrExecution execution);
 ```
 
-Destroys `execution` (`NULL`-safe no-op) without invoking Adapter callbacks. Call `ogmrExecutionCancel` beforehand if open channels require close notifications.
+Destroys `execution` (`NULL`-safe no-op) without invoking Adapter callbacks, ending the handle's usable lifetime. Call `ogmrExecutionCancel` beforehand if open channels require close notifications.
 
 **Preconditions**
 
 - `execution` may be `NULL`; MUST NOT be called from inside an Adapter callback executing on `execution` (if violated, Core treats the call as a no-op leaving `execution` intact).
-
-**Return**: Non-`OgmrStatus` function (see prototype and description above).
 
 ---
 
@@ -2325,30 +2468,30 @@ Self-contained C11 example covering context creation, lexicon registration, two-
 ```c
 #include <ogmr/ogmr.h>
 
-static void on_in_channel_step(void* ud, const OgmrInChannelStepInfo* info, OgmrInChannelContext ctx) {
+static void OGMR_CALL on_in_channel_step(void* ud, const OgmrInChannelStepInfo* info, OgmrInChannelContext ctx) {
     (void)ud; (void)info;
     ogmrInChannelContextSupply(ctx, 100.0); /* supply 100 units into the continuous IN stream */
     ogmrInChannelContextClose(ctx);         /* and close IN */
 }
 
-static void on_out_channel_open(void* ud, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext ctx) {
+static void OGMR_CALL on_out_channel_open(void* ud, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext ctx) {
     (void)ud; (void)info; (void)ctx;
     /* Optional: inspect info->flowKind (CONTINUOUS vs PULSE) and configure B_eff or outLocus */
 }
 
-static void on_out_channel_pulse(void* ud, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext ctx) {
+static void OGMR_CALL on_out_channel_pulse(void* ud, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext ctx) {
     (void)ud;
     if (info->conceptId == OGMR_CONCEPT_ID_NONE) return; /* discrete read-only OUT(NONE); ctx == NULL */
     ogmrOutChannelContextConsume(ctx, info->budget);
 }
 
-static void on_out_channel_stream(void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext ctx) {
+static void OGMR_CALL on_out_channel_stream(void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext ctx) {
     (void)ud;
     if (info->conceptId == OGMR_CONCEPT_ID_NONE) return; /* continuous read-only OUT(NONE); ctx == NULL */
     ogmrOutChannelContextConsume(ctx, info->budget);
 }
 
-static void on_out_channel_close(void* ud, const OgmrOutChannelCloseInfo* info) {
+static void OGMR_CALL on_out_channel_close(void* ud, const OgmrOutChannelCloseInfo* info) {
     (void)ud; (void)info; /* revert reversible modulations using info->channelId / info->outLocus */
 }
 
@@ -2356,7 +2499,7 @@ void run_example(void) {
     OgmrContext ctx = NULL;
     OgmrLexiconBuilder lb = NULL;
     OgmrLexicon lex = NULL;
-    OgmrPatternBuilder pb = NULL;
+    OgmrGraphBuilder gb = NULL;
     OgmrGraph graph = NULL;
     OgmrAdapterBuilder ab = NULL;
     OgmrAdapter adapter = NULL;
@@ -2374,18 +2517,18 @@ void run_example(void) {
 
     if (ogmrLexiconBuilderBuild(lb, &lex) != OGMR_STATUS_OK) goto cleanup;
 
-    if (ogmrPatternBuilderCreate(lex, &pb) != OGMR_STATUS_OK) goto cleanup;
+    if (ogmrGraphBuilderCreate(lex, &gb) != OGMR_STATUS_OK) goto cleanup;
     OgmrNodeId nIn = 0, nBurn = 0;
     OgmrNodeDesc inDesc   = { mMana, OGMR_CONCEPT_ID_NONE, 0.0, 0.0, 0, NULL };
     OgmrNodeDesc burnDesc = { 0,     cBurn,                0.0, 0.0, 0, NULL };
-    if (ogmrPatternBuilderAddNode(pb, &inDesc, &nIn) != OGMR_STATUS_OK) goto cleanup;
-    if (ogmrPatternBuilderAddNode(pb, &burnDesc, &nBurn) != OGMR_STATUS_OK) goto cleanup;
+    if (ogmrGraphBuilderAddNode(gb, &inDesc, &nIn) != OGMR_STATUS_OK) goto cleanup;
+    if (ogmrGraphBuilderAddNode(gb, &burnDesc, &nBurn) != OGMR_STATUS_OK) goto cleanup;
 
     /* bandwidth = 0.0 lowers to infinite (+INFINITY) capacity */
     OgmrChannelDesc edge = { nIn, nBurn, OGMR_EXIT_KIND_NONE, 1.0, 0.0 };
-    if (ogmrPatternBuilderAddChannel(pb, &edge) != OGMR_STATUS_OK) goto cleanup;
+    if (ogmrGraphBuilderAddChannel(gb, &edge) != OGMR_STATUS_OK) goto cleanup;
 
-    if (ogmrPatternBuilderBuildGraph(pb, &graph) != OGMR_STATUS_OK) goto cleanup;
+    if (ogmrGraphBuilderBuild(gb, &graph) != OGMR_STATUS_OK) goto cleanup;
 
     if (ogmrAdapterBuilderCreate(ctx, &ab) != OGMR_STATUS_OK) goto cleanup;
     if (ogmrAdapterBuilderSetInChannelStep(ab, on_in_channel_step) != OGMR_STATUS_OK) goto cleanup;
@@ -2407,7 +2550,7 @@ cleanup:
     ogmrAdapterRelease(adapter);
     ogmrAdapterBuilderRelease(ab);
     ogmrGraphRelease(graph);
-    ogmrPatternBuilderRelease(pb);
+    ogmrGraphBuilderRelease(gb);
     ogmrLexiconRelease(lex);
     ogmrLexiconBuilderRelease(lb);
     ogmrContextRelease(ctx);
@@ -2418,7 +2561,7 @@ cleanup:
 
 ## 8. Formal Verification and ABI TCB
 
-All `84` exported C11 functions, 13 callback signatures, 8 enum widths, and 29 struct layouts are checked by Lean 4 and C11 `_Static_assert`, with `20` audited ABI and host boundary obligations.
+C11 enum widths, 64-bit struct layouts, macro values, and typed function/callback signatures are verified alongside Lean 4 backing theorems and audited ABI/host TCB obligations in the verification appendix.
 
 - [Tier 3 C11 ABI TCB Inventory → verification.md#tcb-tier3](verification.md#tcb-tier3)
 - [Per-Function Proof & TCB Matrix → verification.md#backing-capi](verification.md#backing-capi)

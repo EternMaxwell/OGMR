@@ -60,6 +60,7 @@ struct OgmrLexiconBuilderImpl : public ogmr::detail::RefCounted<OgmrLexiconBuild
     ogmr::detail::CoreVec<ogmr::detail::MeasureDef> measures;
     ogmr::detail::CoreVec<ogmr::detail::ConceptDef> concepts;
     ogmr::detail::CoreVec<ogmr::detail::RawConvEdge> conversions;
+    mutable OgmrValidationError lastError{};
 
     OgmrLexiconBuilderImpl(ogmr::detail::AllocState a, ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx) noexcept
         : RefCounted(a),
@@ -76,6 +77,7 @@ struct OgmrLexiconBuilderImpl : public ogmr::detail::RefCounted<OgmrLexiconBuild
         measures.clear();
         concepts.clear();
         conversions.clear();
+        lastError = OgmrValidationError{};
     }
 
     void swapStaging(ogmr::detail::CoreVec<ogmr::detail::MeasureDef>& m,

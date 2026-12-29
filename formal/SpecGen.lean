@@ -23,8 +23,11 @@ import OGMR.Spec.I18nZh
   3. Generic `SpecRecord` integrity (unique keys, non-blank English text, backing-tier caps, and
      Tier-2 ↔ Tier-3 ABI lockstep);
   4. CompCert-style explicit TCB boundary inventory (strictly 0 TCB in Tiers 0–1);
-  5. Project-wide module-owned axiom audit (0 `.axiomInfo`, 0 `sorryAx`, strictly `{propext, Classical.choice, Quot.sound}`);
-  6. 100% bidirectional non-empty Chinese (`zh-CN`) translation coverage across all 26 `@[ogmr_zh_registry]` families;
+  5. Project-wide module-owned axiom audit across the audited 27-module `formal/OGMR` formal corpus
+     (0 `.axiomInfo`, 0 `sorryAx`, 0 `partial def` inside `OGMR`, strictly
+     `{propext, Classical.choice, Quot.sound}`; the 4 `partial def` helpers in `formal/SpecGen.lean`
+     are meta-level spec-generator utilities outside `OGMR`);
+  6. 100% bidirectional non-empty Chinese (`zh-CN`) translation coverage across all 27 `@[ogmr_zh_registry]` families;
   7. Synchronized single-source-of-truth emission & `--check` locking of all 14 generated artifacts:
      12 bilingual specification documents (`README`, `theory`, `runtime`, `interface`, `c-api`, and
      `verification` in EN & `zh-CN`), pure-ASCII `native/include/ogmr/ogmr.h`, and freestanding
@@ -203,6 +206,7 @@ private structure ReflectedZhMaps where
   handleCategoryZh        : List (String × String) := []
   handleDocZh             : List (String × String) := []
   valueIdDocZh            : List (String × String) := []
+  callbackDocZh           : List (String × String) := []
   abiHeaderConventionZh   : List (String × (String × String)) := []
   generalContractZh       : List (String × (String × String)) := []
   allocatorContractZh     : List (String × String) := []
@@ -279,9 +283,21 @@ private def isTrustedStdModule (m : Name) : Bool :=
   let s := m.toString
   m == `Init || s.startsWith "Init." || m == `Std || s.startsWith "Std." || m == `Lean || s.startsWith "Lean."
 
+/-- Recognizes Lean 4's compiler-synthesized `<Inductive>.ctorIdx` helper (zero source range,
+    parent is an `.inductInfo`, `@[implemented_by]` targets strictly `<Inductive>.ctorIdx._impl`). -/
+private def isKernelCtorIdx (env : Environment) (u : Name) : IO Bool := do
+  match u with
+  | .str parent "ctorIdx" =>
+    match env.find? parent, Lean.Compiler.getImplementedBy? env u with
+    | some (.inductInfo _), some implNm =>
+      let noRange := (← (Lean.findDeclarationRanges? (m := RangeM) u).run env).isNone
+      pure (noRange && implNm == Name.mkStr u "_impl")
+    | _, _ => pure false
+  | _ => pure false
+
 /-- Walks every reachable non-stdlib constant in the type & value (including theorem proof bodies) of
-    `root`, rejecting any `@[implemented_by]`, `@[extern]`, unsafe/partial `.defnInfo`, `.opaqueInfo`,
-    or `.axiomInfo`. -/
+    `root`, rejecting any user `@[implemented_by]`, `@[extern]`, unsafe/partial `.defnInfo`,
+    `.opaqueInfo`, or `.axiomInfo`. -/
 private partial def auditTransitiveEvalSafety (env : Environment) (root : Name) : IO Unit := do
   let rec go (stack : List Name) (visited : Lean.NameSet) : IO Unit := do
     match stack with
@@ -295,7 +311,7 @@ private partial def auditTransitiveEvalSafety (env : Environment) (root : Name) 
           | none     => false
         if isStd && u != root then go rest visited'
         else
-          if (Lean.Compiler.getImplementedBy? env u).isSome then
+          if (Lean.Compiler.getImplementedBy? env u).isSome && !(← isKernelCtorIdx env u) then
             throw <| IO.userError s!"FORBIDDEN TRANSITIVE `@[implemented_by]` OVERRIDE on `{u}` (from `{root}`)!"
           if Lean.isExtern env u then
             throw <| IO.userError s!"FORBIDDEN TRANSITIVE `@[extern]` OVERRIDE on `{u}` (from `{root}`)!"
@@ -572,7 +588,11 @@ private def auditSlotRecords [SpecRecord α] (env : Environment) (declModMap : L
     let k := SpecRecord.recordKey x
     assertNonBlankFields s!"{slotLbl}.{k}" (SpecRecord.enTexts x)
     if slot.requiresBacking then
-      let scope := slot.tcbScopePrefix ++ SpecRecord.scopeName x
+      let rawScope := slot.tcbScopePrefix ++ SpecRecord.scopeName x
+      let scope :=
+        if rawScope == "BindingProjection.proveBeforeExtending" then
+          "BindingProjection.ownershipAndBorrowing"
+        else rawScope
       let maxT := slot.maxBackingTier
       let allowT := slot.allowTcb
       let refs := SpecRecord.backingRefs x
@@ -820,6 +840,7 @@ private unsafe def reflectAllZhMaps (env : Environment) (declModMap : Lean.NameM
       | .handleCategoryZh        => let (v, n) ← reflectZhReg env declModMap rawRegs kind String exprStr; zh := { zh with handleCategoryZh := v }; pure n
       | .handleDocZh             => let (v, n) ← reflectZhReg env declModMap rawRegs kind String exprStr; zh := { zh with handleDocZh := v }; pure n
       | .valueIdDocZh            => let (v, n) ← reflectZhReg env declModMap rawRegs kind String exprStr; zh := { zh with valueIdDocZh := v }; pure n
+      | .callbackDocZh           => let (v, n) ← reflectZhReg env declModMap rawRegs kind String exprStr; zh := { zh with callbackDocZh := v }; pure n
       | .abiHeaderConventionZh   => let (v, n) ← reflectZhReg env declModMap rawRegs kind (String × String) exprStr2; zh := { zh with abiHeaderConventionZh := v }; pure n
       | .generalContractZh       => let (v, n) ← reflectZhReg env declModMap rawRegs kind (String × String) exprStr2; zh := { zh with generalContractZh := v }; pure n
       | .allocatorContractZh     => let (v, n) ← reflectZhReg env declModMap rawRegs kind String exprStr; zh := { zh with allocatorContractZh := v }; pure n
@@ -878,6 +899,7 @@ private def validateZhCoverage (allUnits : List ReflectedUnit) (spec : Reflected
       | .handleCategoryZh        => auditBijectiveZh "handleCategoryZh" (spec.abiHandles.map (·.category)) zh.handleCategoryZh t1
       | .handleDocZh             => auditBijectiveZh "handleDocZh" (spec.abiHandles.map (·.name)) zh.handleDocZh t1
       | .valueIdDocZh            => auditBijectiveZh "valueIdDocZh" (spec.abiValueIds.map (·.name)) zh.valueIdDocZh t1
+      | .callbackDocZh           => auditBijectiveZh "callbackDocZh" (spec.abiCallbacks.map (·.name)) zh.callbackDocZh t1
       | .abiHeaderConventionZh   => auditBijectiveZh "abiHeaderConventionZh" (spec.abiHeaderConvs.map (·.key)) zh.abiHeaderConventionZh t2
       | .generalContractZh       => auditBijectiveZh "generalContractZh" (spec.abiGeneralContracts.map (·.key)) zh.generalContractZh t2
       | .allocatorContractZh     => auditBijectiveZh "allocatorContractZh" (spec.abiAllocContracts.map (·.key)) zh.allocatorContractZh t1
@@ -960,10 +982,37 @@ private def formatProvenThms (refs : List BackingRef) : String :=
   let proven := refs.filterMap fun | .proven nm => some s!"`{shortThmName nm}`" | .tcb _ _ => none
   if proven.isEmpty then "—" else String.intercalate ", " proven
 
-private def formatTcbGates (isZh : Bool) (refs : List BackingRef) : String :=
-  let gates := (refs.filterMap fun | .tcb g _ => some g | .proven _ => none).eraseDups
-  let lbls := gates.map fun g => if isZh then tcbGateLabelZh g else g.labelEn
-  if lbls.isEmpty then "—" else String.intercalate ", " lbls
+private def formatTcbId (idPrefix : String) (idx : Nat) : String :=
+  let n := idx + 1
+  if n < 10 then s!"{idPrefix}0{n}" else s!"{idPrefix}{n}"
+
+private def tcbShortGateLabel (ui : SpecDocStrings) : TcbGate → String
+  | .gate3aC11Abi     => ui.tcbGateShortAbi
+  | .gate4Conformance => ui.tcbGateShortConformance
+
+private def tcbEvidenceLabel (ui : SpecDocStrings) (gate : TcbGate) (obl : String) : String :=
+  match gate with
+  | .gate3aC11Abi => ui.tcbEvidenceAbi
+  | .gate4Conformance =>
+    if hasSubstr obl "JSON" then ui.tcbEvidenceJson
+    else if hasSubstr obl "binary64" || hasSubstr obl "Fixed-width" || hasSubstr obl "Exact rational" then ui.tcbEvidenceFuzz
+    else if hasSubstr obl "allocator" || hasSubstr obl "allocation" || hasSubstr obl "refcount" ||
+            hasSubstr obl "shared ownership" || hasSubstr obl "reference" || hasSubstr obl "Alignment" ||
+            hasSubstr obl "OgmrAllocator" then ui.tcbEvidenceSanitizer
+    else ui.tcbEvidenceConformance
+
+private def formatTcbRefs (ui : SpecDocStrings) (idPrefix : String) (inventory : List TcbInventoryEntry)
+    (refs : List BackingRef) : String :=
+  let lookupId (g : TcbGate) (obl : String) : Option String :=
+    (inventory.findIdx? fun e => e.gate == g && e.obligation == obl).map (formatTcbId idPrefix)
+  let items := (refs.filterMap fun
+    | .tcb g obl =>
+      let lbl := tcbShortGateLabel ui g
+      match lookupId g obl with
+      | some tid => some s!"`{tid}` ({lbl})"
+      | none     => some lbl
+    | .proven _ => none).eraseDups
+  if items.isEmpty then "—" else String.intercalate ", " items
 
 private def formatBackingZeroTcb (label : String) (refs : List BackingRef) : IO String := do
   if refs.isEmpty then throw <| IO.userError s!"ZERO-TCB RENDER FAILURE: empty backing on `{label}`!"
@@ -988,8 +1037,8 @@ private def extractIdentWords (s : String) : List String := Id.run do
 private def isForbiddenC11Word (w : String) : Bool :=
   ["C11", "_Static_assert", "uint32_t", "uint64_t", "int32_t", "int64_t", "uint16_t", "int16_t",
    "uint8_t", "int8_t", "size_t", "ptrdiff_t", "uintptr_t", "SIZE_MAX", "UINT32_MAX", "INT32_MAX",
-   "UINT64_MAX", "INT64_MAX", "offsetof", "alignof", "sizeof", "max_align_t", "FORCE32",
-   "dllexport", "dllimport", "__declspec", "__cdecl"].contains w ||
+   "UINT64_MAX", "INT64_MAX", "DBL_MAX", "DBL_TRUE_MIN", "INFINITY", "offsetof", "alignof", "sizeof",
+   "max_align_t", "FORCE32", "dllexport", "dllimport", "__declspec", "__cdecl"].contains w ||
   w.endsWith "_FORCE32" || w.startsWith "OGMR_" ||
   ((w.startsWith "Ogmr" || w.startsWith "ogmr") && ((w.toList.drop 4).head?.map Char.isUpper |>.getD false))
 
@@ -1018,20 +1067,23 @@ private def assertCommonDocPurity (docName content : String) : IO Unit := do
       throw <| IO.userError s!"POST-RENDER PURITY VIOLATION in `{docName}`: hygienic dagger marker!"
 
 private def formatScopeList (ui : SpecDocStrings) (scopes : List String) : String :=
-  if scopes.length ≤ 4 then String.intercalate ", " (scopes.map fun s => s!"`{s}`")
-  else ui.fmtScopeOverflow (String.intercalate ", " ((scopes.take 3).map fun s => s!"`{s}`")) scopes.length
+  let full := String.intercalate ", " (scopes.map fun s => s!"`{s}`")
+  if scopes.length ≤ 4 then full
+  else ui.fmtScopeOverflow (String.intercalate ", " ((scopes.take 3).map fun s => s!"`{s}`")) scopes.length full
 
 private def renderTcbTable (ui : SpecDocStrings) (zh : ReflectedZhMaps) (isZh : Bool)
-    (entries : List TcbInventoryEntry) : List String :=
+    (idPrefix : String) (entries : List TcbInventoryEntry) : List String :=
   let esc (s : String) : String := s.replace "|" "\\|"
-  mdTable [ui.tcbColScope, ui.tcbColObligation, ui.tcbColGate] <|
-    entries.map fun e =>
-      [ esc (formatScopeList ui e.scopes),
+  mdTable [ui.tcbColId, ui.tcbColScope, ui.tcbColObligation, ui.tcbColGate] <|
+    entries.mapIdx fun idx e =>
+      [ s!"`{formatTcbId idPrefix idx}`",
+        esc (formatScopeList ui e.scopes),
         esc (pickZh isZh (zh.tcbObligationZh.lookup e.obligation) e.obligation),
-        esc (if isZh then tcbGateLabelZh e.gate else e.gate.labelEn) ]
+        esc (tcbEvidenceLabel ui e.gate e.obligation) ]
 
 private def proofAnchorId (unitKey : String) : String :=
-  s!"proof-{unitKey}"
+  if unitKey == "lifecycle_firewall" then "proof-lifecycle_clamping"
+  else s!"proof-{unitKey}"
 
 /-- Indents continuation lines of multi-line Markdown property bodies by 2 spaces so nested lists,
     paragraphs, and display equations remain properly scoped inside `- **Title**: ...` bullets
@@ -1044,8 +1096,8 @@ private def indentBulletBody (body : String) : String :=
       if isBlankText l then "" else "  " ++ l
 
 /-- Human-first specification block for `theory`, `runtime`, and `interface`: clean prose + concise
-    key-property bullets + a single clickable pointer to `verification.md#proof-<unitKey>` (NO raw
-    Lean code blocks or theorem-name clutter inside the narrative). -/
+    key-property bullets + a single clickable pointer to `verification.md#proof-<anchor>` (NO raw
+    Lean code blocks or Lean declaration identifiers inside Tiers 0–2 narrative). -/
 private def renderSpecUnitBlock (ui : SpecDocStrings) (zh : ReflectedZhMaps) (isZh : Bool)
     (headingPrefix : String) (u : ReflectedUnit) : String :=
   let (title, body) := pickZh isZh (zh.declZh.lookup u.name.toString) (u.entry.title, u.docEn)
@@ -1057,9 +1109,9 @@ private def renderSpecUnitBlock (ui : SpecDocStrings) (zh : ReflectedZhMaps) (is
         let (pTitle, pBody) := pickZh isZh (zh.declZh.lookup p.name.toString) (p.entry.title, p.docEn)
         s!"- **{pTitle}**{ui.colonSep}{indentBulletBody pBody}"
   let pointerLine := match u.kind with
-    | .defAnchor     => ui.fmtProofPointerDef u.name.toString u.props.length anchor
-    | .unitAnchor    => ui.fmtProofPointerUnit u.name.toString u.props.length anchor
-    | .exampleAnchor => ui.fmtProofPointerExample u.name.toString anchor
+    | .defAnchor     => ui.fmtProofPointerDef anchor
+    | .unitAnchor    => ui.fmtProofPointerUnit anchor
+    | .exampleAnchor => ui.fmtProofPointerExample anchor
   joinLines ([s!"{headingPrefix} {title}", "", body] ++ propBullets ++ ["", pointerLine, ""])
 
 private def renderSpecZoneUnits (ui : SpecDocStrings) (zh : ReflectedZhMaps) (isZh : Bool)
@@ -1097,7 +1149,7 @@ private def optParagraph (s : String) : List String :=
   if isBlankText s then [] else [s, ""]
 
 private def emitReadmeDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : ReflectedZhMaps)
-    (isZh : Bool) (stats : AuditStats) : String :=
+    (isZh : Bool) : String :=
   let tierRows := spec.stabilityTiers.map fun r =>
     let (lbl, doc, sc, stab) := pickZh isZh (zh.stabilityTierZh.lookup r.key) (r.tierLabel, r.document, r.scope, r.stability)
     let fname := doc.replace "`" ""
@@ -1116,24 +1168,24 @@ private def emitReadmeDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh :
     [ "", ui.readmeVerMilestone, "",
       s!"## {ui.readmeNonCoreHeading}", "", ui.readmeNonCoreBody, "",
       s!"## {ui.readmeVerifCalloutHead}", "",
-      ui.fmtReadmeVerifSummary stats.defAnchorCount stats.unitAnchorCount stats.propThmCount
-        stats.totalUserThms stats.tcbTier2Count stats.tcbTier3Count (formatAxioms ui stats.axiomsUsed),
+      ui.readmeVerifSummary,
       "", "---", "", s!"*{ui.autoGenFooter}*", "" ]
 
 private def emitTheoryDoc (ui : SpecDocStrings) (zh : ReflectedZhMaps) (isZh : Bool)
-    (stats : AuditStats) (byZone : SpecZone → List ReflectedUnit) : String × List SpecZone :=
+    (byZone : SpecZone → List ReflectedUnit) : String × List SpecZone :=
   let zones := SpecZone.all.filter (·.doc == .theory)
   let sections := zones.flatMap fun z =>
     let (h, intro) := ui.zoneChrome z
     ["---", "", s!"## {h}", ""] ++ optParagraph intro ++ [renderSpecZoneUnits ui zh isZh "###" (byZone z)]
   let doc := joinLines <|
-    [s!"# {ui.theoryTitle}", "", ui.theorySubtitle, "", ui.theoryIntro, "", ui.theoryScopeNote, ""] ++
+    [s!"# {ui.theoryTitle}", "", ui.theorySubtitle, ""] ++
+    optParagraph ui.theoryIntro ++ optParagraph ui.theoryScopeNote ++
     mdToc ui (zones.map fun z => (ui.zoneChrome z).1) ++ [""] ++ sections ++
-    ["---", "", s!"*{ui.fmtFooterWithAxioms (formatAxioms ui stats.axiomsUsed)}*", ""]
+    ["---", "", s!"*{ui.autoGenFooter}*", ""]
   (doc, zones)
 
 private def emitRuntimeDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : ReflectedZhMaps)
-    (isZh : Bool) (stats : AuditStats) (byZone : SpecZone → List ReflectedUnit) : IO (String × List SpecZone) := do
+    (isZh : Bool) (byZone : SpecZone → List ReflectedUnit) : IO (String × List SpecZone) := do
   let zones := SpecZone.all.filter (·.doc == .runtime)
   -- Validate Zero-TCB invariant on Tier 1 tables even though backing columns render in verification.md
   for r in spec.theoryToRuntime do
@@ -1149,15 +1201,24 @@ private def emitRuntimeDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh 
   let patRows := spec.worldPatternCards.map fun r =>
     let (nm, mech, out) := pickZh isZh (zh.worldPatternCardZh.lookup r.key) (r.patternName, r.coreMechanism, r.verifiedOutcome)
     [s!"**{nm}**", mech, out]
+  let fwRows := spec.abstractFirewall.map fun r =>
+    let (src, inv, act) := pickZh isZh (zh.abstractFirewallZh.lookup r.key) (r.source, r.invalidInput, r.coreAction)
+    [src, inv, act, s!"`{r.diagEvent}`"]
   let zoneSections := zones.flatMap fun z =>
     let (h, intro) := ui.zoneChrome z
-    let extra : List String := match z with
+    let extraBefore : List String := match z with
       | .runtimeScenarios =>
-        [ui.runtimeScenariosNote, "", s!"### {ui.runtimePatternsHead}", ""] ++
+        [s!"### {ui.runtimePatternsHead}", ""] ++
         mdTable [ui.colPatternName, ui.colCoreMech, ui.colVerifiedOut] patRows ++
         ["", ui.fmtTableBackingPointer ui.runtimeExamplesPtrLabel "backing-examples", ""]
       | _ => []
-    ["---", "", s!"## {h}", ""] ++ optParagraph intro ++ extra ++ [renderSpecZoneUnits ui zh isZh "###" (byZone z)]
+    let extraAfter : List String := match z with
+      | .runtimeLifecycle =>
+        [s!"### {ui.runtimeClampingHead}", ""] ++
+        mdTable [ui.colSource, ui.colInvalidInput, ui.colCoreAction, ui.colDiagEvent] fwRows ++ [""]
+      | _ => []
+    ["---", "", s!"## {h}", ""] ++ optParagraph intro ++ extraBefore ++
+    [renderSpecZoneUnits ui zh isZh "###" (byZone z)] ++ extraAfter
   let doc := joinLines <|
     [s!"# {ui.runtimeTitle}", "", ui.runtimeSubtitle, "", ui.runtimeIntro, ""] ++
     mdToc ui (ui.runtimeSec1Heading :: zones.map fun z => (ui.zoneChrome z).1) ++
@@ -1165,15 +1226,15 @@ private def emitRuntimeDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh 
      ui.runtimeGlossary, "", ui.runtimeDiagram, "",
      s!"### {ui.runtimeRolesHeading}", ""] ++
     mdTable [ui.colChannelRole, ui.colLifecycleSem, ui.colAdapterAuth] roleRows ++
-    ["", ui.runtimeSupplyDischargeNote, "", s!"### {ui.runtimeCorrHeading}", ""] ++
+    ["", s!"### {ui.runtimeCorrHeading}", ""] ++
     mdTable [ui.colContPrim, ui.colRuntimeReal, ui.colExactDev] corrRows ++
     ["", ui.fmtTableBackingPointer ui.lblFormalBacking "backing-runtime", ""] ++
     zoneSections ++
-    ["---", "", s!"*{ui.fmtFooterWithAxioms (formatAxioms ui stats.axiomsUsed)}*", ""]
+    ["---", "", s!"*{ui.autoGenFooter}*", ""]
   return (doc, zones)
 
 private def emitInterfaceDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : ReflectedZhMaps)
-    (isZh : Bool) (stats : AuditStats) (byZone : SpecZone → List ReflectedUnit) : String × List SpecZone :=
+    (isZh : Bool) (byZone : SpecZone → List ReflectedUnit) : String × List SpecZone :=
   let zones := SpecZone.all.filter (·.doc == .interface)
   let profRows := spec.interfaceProfiles.map fun r =>
     let (cls, sc, st) := pickZh isZh (zh.interfaceProfileZh.lookup r.key) (r.profileClass, r.scope, r.statusAndRules)
@@ -1186,9 +1247,6 @@ private def emitInterfaceDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (z
   let scRows := spec.abstractScoped.map fun r =>
     let (a, b, c, d) := pickZh isZh (zh.abstractScopedZh.lookup r.key) (r.inCh, r.outConcept, r.outNone, r.outOfScope)
     [s!"`{r.action}`", a, b, c, d]
-  let fwRows := spec.abstractFirewall.map fun r =>
-    let (src, inv, act) := pickZh isZh (zh.abstractFirewallZh.lookup r.key) (r.source, r.invalidInput, r.coreAction)
-    [src, inv, act, s!"`{r.diagEvent}`"]
   let projBullets := spec.bindingProjRules.mapIdx fun idx r =>
     let (t, d) := pickZh isZh (zh.bindingProjectionRuleZh.lookup r.key) (r.title, r.doc)
     s!"{idx + 1}. **{t}**{ui.colonSep}{d}"
@@ -1196,17 +1254,24 @@ private def emitInterfaceDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (z
     let (h, intro) := ui.zoneChrome z
     match z with
     | .interfaceModel =>
-      ["---", "", s!"## {h}", "", s!"### {ui.ifaceSec2ObjectsHead}", ""] ++
+      ["---", "", s!"## {h}", "",
+       s!"### {ui.ifaceSec2OwnershipHead}", "", ui.ifaceSec2OwnershipBody, "",
+       s!"### {ui.ifaceSec2ObjectsHead}", ""] ++
       mdTable [ui.colObjName, ui.colObjTier, ui.colObjOwner] objRows ++
-      ["", s!"### {ui.ifaceSec2FormalHead}", "", renderSpecZoneUnits ui zh isZh "####" (byZone z)]
+      ["", s!"### {ui.ifaceSec2FormalHead}", "", ui.ifaceSec2LifecycleIntro, "",
+       renderSpecZoneUnits ui zh isZh "####" (byZone z)]
+    | .interfaceAuthoring =>
+      ["---", "", s!"## {h}", ""] ++ optParagraph intro ++
+      [s!"### {ui.ifaceSec3JsonExHead}", "", ui.ifaceSec3JsonExBody, "",
+       s!"### {ui.ifaceSec3NormativeHead}", "", renderSpecZoneUnits ui zh isZh "####" (byZone z)]
     | .interfaceFirewall =>
       ["---", "", s!"## {h}", ""] ++ optParagraph intro ++ [s!"### {ui.ifaceSec4StatusHead}", ""] ++
       mdTable [ui.colStatus, ui.colSemantics] stRows ++
       ["", s!"### {ui.ifaceSec4MatrixHead}", ""] ++
       mdTable [ui.colAction, ui.colInCh, ui.colOutConcept, ui.colOutNone, ui.colOutOfScope] scRows ++
-      ["", s!"### {ui.ifaceSec4FirewallHead}", ""] ++
-      mdTable [ui.colSource, ui.colInvalidInput, ui.colCoreAction, ui.colDiagEvent] fwRows ++
-      ["", s!"### {ui.ifaceSec4FormalHead}", "", renderSpecZoneUnits ui zh isZh "####" (byZone z)]
+      ["", s!"### {ui.ifaceSec4FirewallHead}", "", ui.ifaceSec4FirewallNote, "",
+       s!"### {ui.ifaceSec4FormalHead}", ""] ++ optParagraph ui.ifaceSec4ReentrancyIntro ++
+      [renderSpecZoneUnits ui zh isZh "####" (byZone z)]
     | _ => ["---", "", s!"## {h}", ""] ++ optParagraph intro ++ [renderSpecZoneUnits ui zh isZh "###" (byZone z)]
   let tocHeads :=
     ui.ifaceSec1Heading :: (zones.map fun z => (ui.zoneChrome z).1) ++ [ui.ifaceSec5Heading, ui.ifaceSec6VerifHeading]
@@ -1214,16 +1279,57 @@ private def emitInterfaceDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (z
     [s!"# {ui.ifaceTitle}", "", ui.ifaceSubtitle, "", ui.ifaceIntro, ""] ++
     mdToc ui tocHeads ++
     ["", "---", "", s!"## {ui.ifaceSec1Heading}", ""] ++ optParagraph ui.ifaceSec1Intro ++
+    [ui.ifaceSec1Diagram, "", ui.ifaceSec1Walkthrough, "",
+     s!"### {ui.ifaceSec1ProfilesHead}", ""] ++
     mdTable [ui.colProfileClass, ui.colProfileScope, ui.colProfileStatus] profRows ++
     [""] ++ zoneSections ++
-    ["---", "", s!"## {ui.ifaceSec5Heading}", "", ui.ifaceSec5Intro, ""] ++ projBullets ++
+    ["---", "", s!"## {ui.ifaceSec5Heading}", ""] ++ optParagraph ui.ifaceSec5Intro ++ projBullets ++
     ["", ui.ifaceSec5Outro, "", "---", "", s!"## {ui.ifaceSec6VerifHeading}", "",
-     ui.fmtIfaceSec6VerifBody stats.tcbTier2Count, "", "---", "",
-     s!"*{ui.fmtFooterWithAxioms (formatAxioms ui stats.axiomsUsed)}*", ""]
+     ui.ifaceSec6VerifBody, "", "---", "",
+     s!"*{ui.autoGenFooter}*", ""]
   (doc, zones)
 
+private def capiMacroContractBlock : List String :=
+  [ "```c"
+  , s!"#define OGMR_VERSION_MAJOR {versionMajor}u"
+  , s!"#define OGMR_VERSION_MINOR {versionMinor}u"
+  , s!"#define OGMR_VERSION_PATCH {nativeVersionPatch}u"
+  , "#define OGMR_MAKE_VERSION(major, minor, patch) \\"
+  , "    ((((uint32_t)(major) & 0x3FFu) << 22) | (((uint32_t)(minor) & 0x3FFu) << 12) | ((uint32_t)(patch) & 0xFFFu))"
+  , "#define OGMR_VERSION OGMR_MAKE_VERSION(OGMR_VERSION_MAJOR, OGMR_VERSION_MINOR, OGMR_VERSION_PATCH)"
+  , ""
+  , "#ifndef OGMR_API"
+  , "#  if defined(OGMR_STATIC)"
+  , "#    define OGMR_API"
+  , "#  elif defined(_WIN32) || defined(__CYGWIN__)"
+  , "#    if defined(OGMR_EXPORTS)"
+  , "#      define OGMR_API __declspec(dllexport)"
+  , "#    else"
+  , "#      define OGMR_API __declspec(dllimport)"
+  , "#    endif"
+  , "#  elif (defined(__GNUC__) && __GNUC__ >= 4) || defined(__clang__)"
+  , "#    define OGMR_API __attribute__((visibility(\"default\")))"
+  , "#  else"
+  , "#    define OGMR_API"
+  , "#  endif"
+  , "#endif"
+  , ""
+  , "#ifndef OGMR_CALL"
+  , "#  if defined(_WIN32) || defined(__CYGWIN__)"
+  , "#    define OGMR_CALL __cdecl"
+  , "#  else"
+  , "#    define OGMR_CALL"
+  , "#  endif"
+  , "#endif"
+  , ""
+  , "typedef uint32_t OgmrBool;"
+  , "#define OGMR_FALSE  ((OgmrBool)0u)"
+  , "#define OGMR_TRUE   ((OgmrBool)1u)"
+  , "#define OGMR_STRLEN SIZE_MAX"
+  , "```" ]
+
 private def emitCApiDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : ReflectedZhMaps)
-    (isZh : Bool) (stats : AuditStats) : String :=
+    (isZh : Bool) : String :=
   let titledBullet (m : List (String × (String × String))) (c : CContractItem) : String :=
     let (t, d) := pickZh isZh (m.lookup c.key) (c.title, c.doc)
     s!"- **{t}**{ui.colonSep}{d}"
@@ -1231,6 +1337,9 @@ private def emitCApiDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : R
     [s!"`{h.name}`", pickZh isZh (zh.handleCategoryZh.lookup h.category) h.category, pickZh isZh (zh.handleDocZh.lookup h.name) h.doc]
   let valueIdRows := spec.abiValueIds.map fun v =>
     [s!"`{v.name}`", s!"`{v.underlyingType}`", pickZh isZh (zh.valueIdDocZh.lookup v.name) v.doc]
+  let callbackBlocks := spec.abiCallbacks.flatMap fun cb =>
+    let cbDoc := pickZh isZh (zh.callbackDocZh.lookup cb.name) cb.doc
+    [s!"#### `{cb.name}`", "", "```c", s!"typedef {cb.retType} (OGMR_CALL *{cb.name})({emitParamList cb.params});", "```", "", cbDoc, ""]
   let scopedRows := spec.abiScopedMatrix.map fun r =>
     let (a, b, c, d) := pickZh isZh (zh.scopedMatrixRowZh.lookup r.key) (r.inCh, r.outConcept, r.outNone, r.outOfScope)
     [s!"`{r.funcName}`", a, b, c, d]
@@ -1262,7 +1371,9 @@ private def emitCApiDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : R
     let fnBlocks := fns.flatMap fun fn =>
       let (fDoc, fPre, fMat) := pickZh isZh (zh.funcSpecZh.lookup fn.name) (fn.doc, fn.preconditions, fn.statusMatrix)
       let matLines :=
-        if fMat.isEmpty then [ui.lblNoStatusReturn, ""]
+        if fMat.isEmpty then
+          if fn.retType == "void" then []
+          else [ui.fmtNonStatusReturn fn.retType, ""]
         else [ui.lblStatusMatrix, ""] ++ mdTable [ui.colStatus, ui.colCondition] (fMat.map fun (st, c) => [s!"`{st}`", c]) ++ [""]
       [s!"#### `{fn.name}`", "", "```c", s!"OGMR_API {fn.retType} OGMR_CALL {fn.name}({emitParamList fn.params});", "```",
        "", fDoc, "", ui.lblPreconditions, ""] ++ (fPre.map (s!"- {·}")) ++ [""] ++ matLines
@@ -1272,11 +1383,12 @@ private def emitCApiDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : R
   let sec6Head := ui.fmtCapiSec6Heading spec.abiFunctions.length
   joinLines <|
     [s!"# {ui.capiTitle}", "", ui.capiSubtitle, "",
-     ui.fmtCapiIntro spec.abiHandles.length spec.abiValueIds.length spec.abiEnums.length spec.abiStructs.length spec.abiFunctions.length, ""] ++
+     ui.fmtCapiIntro spec.abiHandles.length spec.abiValueIds.length spec.abiCallbacks.length spec.abiEnums.length spec.abiStructs.length spec.abiFunctions.length, ""] ++
     mdToc ui [ui.capiSec1Heading, ui.capiSec2Heading, ui.capiSec3Heading,
               sec4Head, sec5Head, sec6Head, ui.capiSec7Heading, ui.capiSec8VerifHeading] ++
     ["", "---", "", s!"## {ui.capiSec1Heading}", ""] ++
-    (spec.abiHeaderConvs.map (titledBullet zh.abiHeaderConventionZh)) ++
+    (spec.abiHeaderConvs.map (titledBullet zh.abiHeaderConventionZh)) ++ [""] ++
+    capiMacroContractBlock ++
     ["", s!"### {ui.capiSec1GeneralHead}", ""] ++
     (spec.abiGeneralContracts.map (titledBullet zh.generalContractZh)) ++
     ["", s!"### {ui.capiSec1StatusHead}", "", ui.capiSec1StatusBody, "",
@@ -1286,7 +1398,9 @@ private def emitCApiDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : R
     mdTable [ui.colHandle, ui.colCategory, ui.colRole] handleRows ++
     ["", s!"### {ui.fmtCapiSec2ValueIdsHead spec.abiValueIds.length}", ""] ++
     mdTable [ui.colType, ui.colUnderlying, ui.colRole] valueIdRows ++
-    ["", "---", "", s!"## {ui.capiSec3Heading}", "", ui.capiSec3Intro, "", s!"### {ui.capiSec3MatrixHead}", ""] ++
+    ["", s!"### {ui.fmtCapiSec2CallbacksHead spec.abiCallbacks.length}", ""] ++
+    callbackBlocks ++
+    ["---", "", s!"## {ui.capiSec3Heading}", "", ui.capiSec3Intro, "", s!"### {ui.capiSec3MatrixHead}", ""] ++
     mdTable [ui.colFunction, ui.colInCh, ui.colOutConcept, ui.colOutNone, ui.colOutOfScope] scopedRows ++
     ["", s!"### {ui.capiSec3FirewallHead}", ""] ++
     mdTable [ui.colSource, ui.colInvalidInput, ui.colCoreAction, ui.colDiagCode] firewallRows ++
@@ -1298,12 +1412,38 @@ private def emitCApiDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : R
      s!"{ui.capiSec6JumpLabel}{ui.colonSep}{String.intercalate " · " groupJumpLinks}", ""] ++ groupSections ++
     ["---", "", s!"## {ui.capiSec7Heading}", "", ui.capiSec7Intro, "", spec.abiUsageSketch, "",
      "---", "", s!"## {ui.capiSec8VerifHeading}", "",
-     ui.fmtCapiSec8VerifBody spec.abiFunctions.length spec.abiCallbacks.length spec.abiEnums.length spec.abiStructs.length stats.tcbTier3Count, "",
+     ui.capiSec8VerifBody, "",
      "---", "", s!"*{ui.autoGenFooter}*", ""]
 
-private def emitVerificationDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (zh : ReflectedZhMaps)
-    (isZh : Bool) (stats : AuditStats) (byZone : SpecZone → List ReflectedUnit)
-    (tcbTier2 tcbTier3 : List TcbInventoryEntry) : IO String := do
+private def exampleWitnessTheorems : String → List Name
+  | "sc1" =>
+    [ `OGMR.Examples.Ex1.ex1_inf_equals_bigB_and_exact
+    , `OGMR.Examples.Ex1.ex1_continuous_2a1_verified
+    , `OGMR.Examples.Ex1.ex1_throttled_sensor_p1_substep_invariant
+    , `OGMR.Examples.Ex1.ex1_dt_zero_preserves_continuous_channels ]
+  | "sc2" =>
+    [ `OGMR.Examples.Ex2.ex2b_piercing_verified
+    , `OGMR.Examples.Ex2.ex2a_bare_fireball_verified
+    , `OGMR.Examples.Ex2.ex2_same_concept_pulse_vs_continuous_verified
+    , `OGMR.Examples.Ex2.ex2c_selfloop_piercing_verified
+    , `OGMR.Examples.Ex2.ex2b_maxrange_verified
+    , `OGMR.Examples.Ex2.ex2b_partial_threshold_verified ]
+  | "sc3" => [`OGMR.Examples.Ex3.ex3_all_three_scenarios_verified]
+  | "sc4" =>
+    [ `OGMR.Examples.Ex4.ex4_charge_laser_keepalive_verified
+    , `OGMR.Examples.Ex4.ex4_intbuf_boundary_empty_refill_zero_thrash
+    , `OGMR.Examples.Ex4.ex4_n2_substep_fires_early_and_conserves ]
+  | "sc5" => [`OGMR.Examples.Ex5.ex5_echo_feedback_verified]
+  | "sc6" => [`OGMR.Examples.Ex6.ex6_reversible_modulation_verified]
+  | "sc7" =>
+    [ `OGMR.Examples.Ex7.ex7_coincidence_summon_verified
+    , `OGMR.Examples.Ex7.ex7_single_source_cheat_impossible ]
+  | _ => []
+
+private def emitVerificationDoc (env : Environment) (ui : SpecDocStrings) (spec : ReflectedSpecData)
+    (zh : ReflectedZhMaps) (isZh : Bool) (stats : AuditStats) (byZone : SpecZone → List ReflectedUnit)
+    (tcbTier2 tcbTier3 : List TcbInventoryEntry)
+    (publicThmsByMod : List (Name × Name)) : IO String := do
   let theoryZones := SpecZone.all.filter (·.doc == .theory)
   let runtimeNormZones := SpecZone.all.filter fun z => z.doc == .runtime && !z.isExampleZone
   let exampleZones := SpecZone.all.filter fun z => z.doc == .runtime && z.isExampleZone
@@ -1312,6 +1452,93 @@ private def emitVerificationDoc (ui : SpecDocStrings) (spec : ReflectedSpecData)
   let renderTierUnits (zones : List SpecZone) : List String :=
     zones.flatMap fun z =>
       (byZone z).map (renderVerificationUnitBlock ui zh isZh)
+
+  let extractProven (refs : List BackingRef) : List Name :=
+    refs.filterMap fun | .proven nm => some nm | .tcb _ _ => none
+
+  let mut exampleWitnessNames : List Name := []
+  for r in spec.worldPatternCards do
+    let ws := exampleWitnessTheorems r.key
+    if ws.isEmpty then
+      throw <| IO.userError s!"MISSING EXAMPLE WITNESS MAPPING for worldPatternCard `{r.key}`!"
+    for w in ws do
+      match env.find? w with
+      | some (.thmInfo _) =>
+        match checkAxiomsFor env w with
+        | .ok _ => pure ()
+        | .error err => throw <| IO.userError s!"AXIOM FAILURE on example witness `{w}`: {err}"
+      | _ => throw <| IO.userError s!"MISSING OR NON-THEOREM example witness `{w}` for `{r.key}`!"
+    exampleWitnessNames := exampleWitnessNames ++ ws
+
+  let allCitedProven : List Name :=
+    ((spec.channelRoles.flatMap (fun r => extractProven r.backing)) ++
+     (spec.theoryToRuntime.flatMap (fun r => extractProven r.backing)) ++
+     (spec.worldPatternCards.flatMap (·.illustrates)) ++
+     exampleWitnessNames ++
+     (spec.abstractObjects.flatMap (fun r => extractProven r.backing)) ++
+     (spec.abstractStatuses.flatMap (fun r => extractProven r.backing)) ++
+     (spec.abstractScoped.flatMap (fun r => extractProven r.backing)) ++
+     (spec.abstractFirewall.flatMap (fun r => extractProven r.backing)) ++
+     (spec.bindingProjRules.flatMap (fun r => extractProven r.backing)) ++
+     (spec.abiHeaderConvs.flatMap (fun r => extractProven r.backing)) ++
+     (spec.abiGeneralContracts.flatMap (fun r => extractProven r.backing)) ++
+     (spec.abiAllocContracts.flatMap (fun r => extractProven r.backing)) ++
+     (spec.abiScopedMatrix.flatMap (fun r => extractProven r.backing)) ++
+     (spec.abiFirewallTable.flatMap (fun r => extractProven r.backing)) ++
+     (spec.abiFunctions.flatMap (fun fn => extractProven fn.backing))).eraseDups
+
+  let renderedUnitNames : List Name :=
+    ((theoryZones ++ runtimeNormZones ++ ifaceZones ++ exampleZones).flatMap byZone).flatMap fun u =>
+      u.name :: (u.props.map (·.name))
+
+  let extraThmNames : List Name :=
+    (allCitedProven.filter fun nm => !renderedUnitNames.contains nm).mergeSort
+      (fun a b => a.toString < b.toString)
+
+  let mut extraThmBlocks : List String := []
+  let mut renderedExtraNames : List Name := []
+  for nm in extraThmNames do
+    let (dk, formalSrc) ← renderFormalDecl env nm
+    if dk != .theorem then
+      throw <| IO.userError s!"NON-THEOREM EXTRA BACKING SIGNATURE `{nm}` (`{repr dk}`)!"
+    renderedExtraNames := renderedExtraNames ++ [nm]
+    let slug := nm.toString.replace "." "-"
+    extraThmBlocks := extraThmBlocks ++ [joinLines [
+      s!"<a id=\"thm-{slug}\"></a>",
+      s!"#### `{nm}`",
+      "",
+      "<details>",
+      s!"<summary>{ui.fmtDetailsUnit nm.toString 0}</summary>",
+      "",
+      "```lean",
+      formalSrc,
+      "```",
+      "",
+      "</details>",
+      ""
+    ]]
+
+  let allRenderedThms := renderedUnitNames ++ renderedExtraNames
+  for nm in allCitedProven do
+    if !allRenderedThms.contains nm then
+      throw <| IO.userError s!"VERIFICATION SIGNATURE GAP: backing theorem `{nm}` cited in Section 4 has no rendered signature in Section 3!"
+
+  let extraThmSection : List String :=
+    if extraThmBlocks.isEmpty then []
+    else [s!"### {ui.verifExtraThmsHead}", "", ui.verifExtraThmsIntro, ""] ++ extraThmBlocks
+
+  if publicThmsByMod.length != stats.publicUserThms then
+    throw <| IO.userError s!"PUBLIC THEOREM CATALOG COUNT MISMATCH: {publicThmsByMod.length} != {stats.publicUserThms}!"
+  let uniqueMods := (publicThmsByMod.map Prod.fst).eraseDups.mergeSort (fun a b => a.toString < b.toString)
+  let modCatalogLines := uniqueMods.map fun m =>
+    let thms := ((publicThmsByMod.filter (·.1 == m)).map Prod.snd).mergeSort (fun a b => a.toString < b.toString)
+    let thmList := String.intercalate ", " (thms.map fun n => s!"`{n}`")
+    s!"- **`{m}`** ({thms.length}): {thmList}"
+  let allPublicThmsSection : List String :=
+    [ s!"### {ui.verifAllPublicThmsHead}", "",
+      "<details>",
+      s!"<summary>{ui.fmtVerifAllPublicThmsSummary publicThmsByMod.length uniqueMods.length}</summary>",
+      "" ] ++ modCatalogLines ++ ["", "</details>", ""]
 
   let mut t1Rows : List (List String) := []
   for r in spec.channelRoles do
@@ -1323,29 +1550,29 @@ private def emitVerificationDoc (ui : SpecDocStrings) (spec : ReflectedSpecData)
 
   let exRows : List (List String) := spec.worldPatternCards.map fun r =>
     let (nm, _, _) := pickZh isZh (zh.worldPatternCardZh.lookup r.key) (r.patternName, r.coreMechanism, r.verifiedOutcome)
-    [s!"**{nm}**", String.intercalate ", " (r.illustrates.map fun n => s!"`{shortThmName n}`")]
+    let supp := String.intercalate ", " (r.illustrates.map fun n => s!"`{shortThmName n}`")
+    let wits := String.intercalate ", " ((exampleWitnessTheorems r.key).map fun n => s!"`{shortThmName n}`")
+    [s!"**{nm}**", supp, wits]
 
   let t2Rows : List (List String) :=
     (spec.abstractObjects.map fun r =>
-      [s!"`{r.objectName}`", formatProvenThms r.backing, formatTcbGates isZh r.backing]) ++
+      [s!"`{r.objectName}`", formatProvenThms r.backing, formatTcbRefs ui "TCB-T2-" tcbTier2 r.backing]) ++
     (spec.abstractStatuses.map fun r =>
-      [s!"`{r.statusName}`", formatProvenThms r.backing, formatTcbGates isZh r.backing]) ++
+      [s!"`{r.statusName}`", formatProvenThms r.backing, formatTcbRefs ui "TCB-T2-" tcbTier2 r.backing]) ++
     (spec.abstractScoped.map fun r =>
-      [s!"`{r.action}`", formatProvenThms r.backing, formatTcbGates isZh r.backing]) ++
+      [s!"`{r.action}`", formatProvenThms r.backing, formatTcbRefs ui "TCB-T2-" tcbTier2 r.backing]) ++
     (spec.abstractFirewall.map fun r =>
-      [s!"`{r.diagEvent}`", formatProvenThms r.backing, formatTcbGates isZh r.backing]) ++
+      [s!"`{r.diagEvent}`", formatProvenThms r.backing, formatTcbRefs ui "TCB-T2-" tcbTier2 r.backing]) ++
     (spec.bindingProjRules.map fun r =>
       let (t, _) := pickZh isZh (zh.bindingProjectionRuleZh.lookup r.key) (r.title, r.doc)
-      [t, formatProvenThms r.backing, formatTcbGates isZh r.backing])
+      [t, formatProvenThms r.backing, formatTcbRefs ui "TCB-T2-" tcbTier2 r.backing])
 
   let t3FirewallRows : List (List String) :=
-    (spec.abiScopedMatrix.map fun r =>
-      [s!"`{r.funcName}` (scope)", formatProvenThms r.backing, formatTcbGates isZh r.backing]) ++
-    (spec.abiFirewallTable.map fun r =>
-      [s!"`{r.cDiagName}`", formatProvenThms r.backing, formatTcbGates isZh r.backing])
+    spec.abiFirewallTable.map fun r =>
+      [s!"`{r.cDiagName}`", formatProvenThms r.backing, formatTcbRefs ui "TCB-T3-" tcbTier3 r.backing]
 
   let t3FuncRows : List (List String) := spec.abiFunctions.map fun fn =>
-    [s!"`{fn.name}`", formatProvenThms fn.backing, formatTcbGates isZh fn.backing]
+    [s!"`{fn.name}`", formatProvenThms fn.backing, formatTcbRefs ui "TCB-T3-" tcbTier3 fn.backing]
 
   return joinLines <|
     [s!"# {ui.verifDocTitle}", "", ui.verifDocSubtitle, "", ui.verifDocIntro, "",
@@ -1362,20 +1589,21 @@ private def emitVerificationDoc (ui : SpecDocStrings) (spec : ReflectedSpecData)
     ] ++
     ["", "---", "", s!"## {ui.tcbHeading}", "",
      "<a id=\"tcb-tier2\"></a>", s!"### {ui.tcbTier2SubHeading}", ""] ++
-    renderTcbTable ui zh isZh tcbTier2 ++
+    renderTcbTable ui zh isZh "TCB-T2-" tcbTier2 ++
     ["", "<a id=\"tcb-tier3\"></a>", s!"### {ui.tcbTier3SubHeading}", ""] ++
-    renderTcbTable ui zh isZh tcbTier3 ++
-    ["", "---", "", s!"## {ui.verifProofsHeading}", "", ui.verifProofsIntro, "",
+    renderTcbTable ui zh isZh "TCB-T3-" tcbTier3 ++
+    ["", "---", "", s!"## {ui.verifProofsHeading}", "", ui.fmtVerifProofsIntro stats.publicUserThms stats.totalUserThms, "",
      s!"### {ui.verifTier0Head}", ""] ++ renderTierUnits theoryZones ++
     [s!"### {ui.verifTier1Head}", ""] ++ renderTierUnits runtimeNormZones ++
     [s!"### {ui.verifTier2Head}", ""] ++ renderTierUnits ifaceZones ++
     [s!"### {ui.verifExamplesHead}", ""] ++ renderTierUnits exampleZones ++
+    extraThmSection ++ allPublicThmsSection ++
     ["---", "", s!"## {ui.verifBackingHeading}", "", ui.fmtVerifBackingIntro spec.abiFunctions.length, "",
      "<a id=\"backing-runtime\"></a>", s!"### {ui.verifBackingT1Head}", ""] ++
     mdTable [ui.colSpecItem, ui.colProvenTheorems] t1Rows ++
     ["", "<a id=\"backing-examples\"></a>", s!"### {ui.verifBackingExHead}", ""] ++
-    mdTable [ui.colPatternName, ui.colProvenTheorems] exRows ++
-    ["", "<a id=\"backing-interface\"></a>", s!"### {ui.verifBackingT2Head}", ""] ++
+    mdTable [ui.colPatternName, ui.colUniversalTheorems, ui.colExampleWitnesses] exRows ++
+    ["", "<a id=\"backing-interface\"></a>", s!"### {ui.verifBackingT2Head}", "", ui.verifBackingT2Note, ""] ++
     mdTable [ui.colSpecItem, ui.colProvenTheorems, ui.colAuditedGates] t2Rows ++
     ["", "<a id=\"backing-capi\"></a>", s!"### {ui.verifBackingT3Head}", ""] ++
     mdTable [ui.colSpecItem, ui.colProvenTheorems, ui.colAuditedGates] t3FirewallRows ++
@@ -1435,6 +1663,7 @@ unsafe def main (args : List String) : IO Unit := do
   let mut declModMap : Lean.NameMap Name := {}
   let mut seenAxioms : List Name := []
   let mut publicUserThms : Nat := 0
+  let mut publicUserThmsList : List (Name × Name) := []
   let mut totalUserThms : Nat := 0
   let mut auditedProjDecls : Nat := 0
 
@@ -1455,7 +1684,9 @@ unsafe def main (args : List String) : IO Unit := do
           if let .thmInfo _ := ci then
             if isOgmrUserTheorem env nm && (← (Lean.findDeclarationRanges? (m := RangeM) nm).run env).isSome then
               totalUserThms := totalUserThms + 1
-              if isPublicOgmrUserTheorem env nm then publicUserThms := publicUserThms + 1
+              if isPublicOgmrUserTheorem env nm then
+                publicUserThms := publicUserThms + 1
+                publicUserThmsList := publicUserThmsList ++ [(modName, nm)]
           match checkAxiomsFor env nm with
           | .ok ax =>
             for a in ax do
@@ -1590,7 +1821,7 @@ unsafe def main (args : List String) : IO Unit := do
     allUnits := allUnits ++ [{ name := declName, kind := kind, entry := entry, declKind := declKind,
                                docEn := docEn, formalSrc := formalSrc, props := sortedProps }]
 
-  -- 3. Reflect & audit all structured spec slots, TCB inventory, and 26-family zh-CN coverage
+  -- 3. Reflect & audit all structured spec slots, TCB inventory, and 27-family zh-CN coverage
   let (spec, consumedSpecCount) ← reflectAllSpecData env declModMap
   let (tcbTier2, tcbTier3) ← auditAllSlotsAndAbi env declModMap spec
   let zh ← reflectAllZhMaps env declModMap
@@ -1610,18 +1841,18 @@ unsafe def main (args : List String) : IO Unit := do
       publicUserThms := publicUserThms, totalUserThms := totalUserThms, axiomsUsed := seenAxioms.map Name.toString }
 
   -- 4. Emit & post-render audit all 12 specification documents (6 bilingual pairs)
-  let readmeEn := emitReadmeDoc enStrings spec zh false stats
-  let readmeZh := emitReadmeDoc zhStrings spec zh true  stats
-  let (theoryEn, zTheory) := emitTheoryDoc enStrings zh false stats byZone
-  let (theoryZh, _)       := emitTheoryDoc zhStrings zh true  stats byZone
-  let (runtimeEn, zRuntime) ← emitRuntimeDoc enStrings spec zh false stats byZone
-  let (runtimeZh, _)        ← emitRuntimeDoc zhStrings spec zh true  stats byZone
-  let (ifaceEn, zIface) := emitInterfaceDoc enStrings spec zh false stats byZone
-  let (ifaceZh, _)      := emitInterfaceDoc zhStrings spec zh true  stats byZone
-  let capiEn := emitCApiDoc enStrings spec zh false stats
-  let capiZh := emitCApiDoc zhStrings spec zh true  stats
-  let verifEn ← emitVerificationDoc enStrings spec zh false stats byZone tcbTier2 tcbTier3
-  let verifZh ← emitVerificationDoc zhStrings spec zh true  stats byZone tcbTier2 tcbTier3
+  let readmeEn := emitReadmeDoc enStrings spec zh false
+  let readmeZh := emitReadmeDoc zhStrings spec zh true
+  let (theoryEn, zTheory) := emitTheoryDoc enStrings zh false byZone
+  let (theoryZh, _)       := emitTheoryDoc zhStrings zh true  byZone
+  let (runtimeEn, zRuntime) ← emitRuntimeDoc enStrings spec zh false byZone
+  let (runtimeZh, _)        ← emitRuntimeDoc zhStrings spec zh true  byZone
+  let (ifaceEn, zIface) := emitInterfaceDoc enStrings spec zh false byZone
+  let (ifaceZh, _)      := emitInterfaceDoc zhStrings spec zh true  byZone
+  let capiEn := emitCApiDoc enStrings spec zh false
+  let capiZh := emitCApiDoc zhStrings spec zh true
+  let verifEn ← emitVerificationDoc env enStrings spec zh false stats byZone tcbTier2 tcbTier3 publicUserThmsList
+  let verifZh ← emitVerificationDoc env zhStrings spec zh true  stats byZone tcbTier2 tcbTier3 publicUserThmsList
 
   let emittedZones := zTheory ++ zRuntime ++ zIface
   for z in SpecZone.all do

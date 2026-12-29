@@ -110,14 +110,17 @@ private theorem closeDrainedOutStep_timeFalse_noop {nM nC nCV : Nat} {W Locus : 
                hc, Bool.false_eq_true, ↓reduceIte]
     rw [ih (fun x hx => hno x (List.Mem.tail _ hx)) (acc ++ [c]), List.append_assoc]; rfl
 
-/-- When $\Delta\tau \le 0$ (such as a mid-frame zero-time step), Stage 3 closes only empty
-discrete `OUT(concept)` channels via `outChannelClose(DEPLETED)`, leaving every open continuous
-`OUT(concept)` channel open and unchanged. Persistent `OUT(NONE)` streams emit no callbacks during
-Stage 3 closure and remain preserved whenever any active source exists (open `IN` or `OUT`,
-non-empty internal pipe, fuel truncation/pending tokens/ready LIF, or leaking LIF). If no open
-discrete `OUT(concept)` channel is empty and an active source exists, drained-channel closure is a
-no-op emitting no callbacks. -/
-@[ogmr_prop lifecycle_tick 30 "Zero-Time-Step Continuous Channel Preservation"]
+/-- On a zero-duration step ($\Delta\tau = 0$), Stage 3 closes only empty discrete `OUT(concept)`
+channels via `outChannelClose(DEPLETED)`, protecting drained continuous `OUT(concept)` channels
+from ordinary depletion closure so every open continuous `OUT(concept)` channel remains open and
+unchanged. Empty persistent `OUT(NONE)` sinks emit no callbacks during Stage 3, remain preserved
+whenever any active source exists (an open `IN` channel, a remaining open `OUT(concept)` channel
+after discrete depletion closure, a non-empty internal pipe, activation fuel truncation, pending
+tokens, a ready LIF node, or a charged leaking LIF accumulator), and retire internally when no
+active source remains. If no open discrete
+`OUT(concept)` channel is empty and an active source exists, Stage 3 closure is a no-op emitting no
+callbacks. -/
+@[ogmr_prop lifecycle_tick 30 "Zero-Duration Continuous Channel Preservation"]
 theorem engine_dt_zero_preserves_channels {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
@@ -450,12 +453,14 @@ theorem engine_stepOneIntBuf_exact_law {nM nC nCV : Nat} {cg : CoreGraph nM nC n
 
 /-! ## 5. Stage-3 Keep-Alive (Fuel-Truncation Safe), Dead-State Flush & Trickle Protection -/
 
-/-- Whenever any keep-alive condition holds (including open channels, non-empty internal pipes,
-leaking charged accumulators, or pending tokens and ready LIF nodes left after
-`ACTIVATION_LIMIT_HIT` fuel truncation), Stage 3 keeps the Execution active with no changes. Once
-all keep-alive conditions clear on an active Execution, Stage 3 flushes any remaining non-leaking
-dead-state accumulators to `OUT(NONE)` and transitions to `FINISHED` with all channels closed,
-all accumulators at zero, and `held = 0`. -/
+/-- During the final Stage 3 liveness check (after drained channel closure and empty `OUT(NONE)`
+sink retirement), whenever any keep-alive condition holds (an already-cancelled status, any open
+channel, non-empty internal pipe, leaking charged accumulator, or pending tokens and ready LIF
+nodes left after `ACTIVATION_LIMIT_HIT` fuel truncation), the liveness check makes no further state
+changes (keeping an active Execution active). Once all keep-alive conditions clear on an active
+Execution, this final check flushes any remaining non-leaking dead-state accumulators to
+`OUT(NONE)` and transitions to `FINISHED` with all channels closed, all accumulators at zero, and
+`held = 0`. -/
 @[ogmr_prop lifecycle_termination 10 "Stage-3 Keep-Alive and Dead-State Flush"]
 theorem engine_stage3_keepAlive_and_flush {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
@@ -590,8 +595,8 @@ theorem engine_lif_trickle_protection_exact {nM nC nCV : Nat} {cg : CoreGraph nM
   · intro hdead hq hrem
     simp [hdead, hq, hrem]
 
-/-- A positive LIF firing strictly reduces the firing node's positive clean-charge balance,
-including when the clean balance is smaller than the fired pulse. -/
+/-- Every positive LIF firing strictly decreases a positive clean-charge balance at the firing node
+(clamping to zero when the pulse exceeds that balance). -/
 @[ogmr_prop lifecycle_termination 34 "Local Clean Charge at the Firing Node"]
 theorem engine_clean_firing_progress {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W L : Type} (adp : Adapter nM nC W L) (vr : VerifiedRun cg W L)
@@ -700,10 +705,9 @@ private theorem clean_debit {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
   · subst u; rw [Rat.add_comm, r_sub_add_cancel]
   · rfl
 
-/-- Firing a LIF accumulator never increases total clean charge (across all accumulators and
-pending tokens) on any measure, and a mixed pulse containing both fresh and rejected charge
-strictly reduces total clean charge on its measure. Whenever the firing node's clean balance is
-smaller than the pulse, every newly emitted token carries no clean credit. -/
+/-- LIF firing never increases total clean charge on any measure, strips clean credit from emitted
+tokens whenever the pulse exceeds the node's clean balance, and strictly decreases total clean
+charge on mixed fresh-and-rejected pulses. -/
 @[ogmr_prop lifecycle_termination 38 "Global Clean Charge Across LIF Firing"]
 theorem engine_fire_totalCleanCharge {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W L : Type} (adp : Adapter nM nC W L) (vr : VerifiedRun cg W L)
@@ -745,8 +749,8 @@ theorem engine_fire_totalCleanCharge {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV
   · intro h
     exact ⟨added, heq, fun t ht => by rw [hall t ht, short h]; rfl⟩
 
-/-- Routing a token through a stateless router never increases total clean charge on any measure,
-across arbitrary edge splits, finite-bandwidth pipe transfers, and cycle dust cutoffs. -/
+/-- Routing a token through a stateless router never increases total clean charge on any measure
+across edge splits, finite-bandwidth pipes, or cycle dust cutoffs. -/
 @[ogmr_prop lifecycle_termination 39 "Clean Charge Through Routers"]
 theorem engine_route_totalCleanCharge {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W L : Type} (adp : Adapter nM nC W L) (vr : VerifiedRun cg W L)
@@ -773,9 +777,8 @@ theorem engine_route_totalCleanCharge {nM nC nCV : Nat} {cg : CoreGraph nM nC nC
         ts (t.zeroHops + 1) t.refScale t.zeroRejected (some (fmin t.spanDt dt))
         (t.cleanCredit && t.zeroRejected.isEmpty) hn).2 m)
 
-/-- Integrating a token into a LIF accumulator never increases total clean charge on any measure.
-A token without clean credit leaves every node's clean balance unchanged even if its rejection
-history is empty. -/
+/-- Integrating a token into a LIF accumulator never increases total clean charge on any measure,
+and a token without clean credit leaves all clean balances unchanged. -/
 @[ogmr_prop lifecycle_termination 40 "Clean Charge Through LIF Integration"]
 theorem engine_accumulate_totalCleanCharge {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W L : Type} [DecidableEq L] (adp : Adapter nM nC W L) (decay : DecayModel)
@@ -809,16 +812,17 @@ theorem engine_accumulate_totalCleanCharge {nM nC nCV : Nat} {cg : CoreGraph nM 
       · simp [hc, Rat.add_zero]
     · intro hc; simp [hc]
 
-/-- Merging two positive contributions preserves the union of their zero-time rejection histories,
-even when the two histories are disjoint. -/
+/-- When combining two positive inflows into a LIF accumulator, the merged rejection history is the
+exact union of both inputs' histories (whereas continuous `OUT` channel refill clears rejection
+history whenever either contribution has an empty rejection history, permitting another attempt). -/
 @[ogmr_prop lifecycle_termination 36 "Union of Rejection Histories"]
 theorem engine_mergeRejections_mem_iff {α : Type} [DecidableEq α]
     (old incoming : List α) (a k : Rat) (ha : 0 < a) (hk : 0 < k) (x : α) :
     x ∈ mergeRejections a k old incoming ↔ x ∈ old ∨ x ∈ incoming := by
   cases incoming <;> simp [mergeRejections, ha, hk, List.mem_eraseDups]
 
-/-- Accumulating a token with a non-empty zero-time rejection history adds no fresh charge to a
-LIF accumulator whose clean balance is zero. -/
+/-- Integrating a previously rejected token into a LIF accumulator with zero clean charge keeps its
+clean balance at zero. -/
 @[ogmr_prop lifecycle_termination 37 "Rejected Inflow Preserves Zero Clean Charge"]
 theorem engine_accumulate_rejected_clean_zero {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W L : Type} [DecidableEq L] (adp : Adapter nM nC W L) (decay : DecayModel)
@@ -832,9 +836,9 @@ theorem engine_accumulate_rejected_clean_zero {nM nC nCV : Nat} {cg : CoreGraph 
   · rename_i t' ts' h; rw [ht] at h; cases h
     simp only [hr, Bool.and_false, Bool.false_eq_true, and_false, ↓reduceIte, hc]
 
-/-- Once a LIF accumulator's fresh clean charge is exhausted, any pulse fired across a unit-weight
-infinite-bandwidth bridge inherits the accumulator's zero-time rejection history. Emptying the
-accumulator clears that history. -/
+/-- Once a LIF accumulator has no clean charge left, any pulse fired across a unit-weight
+infinite-bandwidth bridge inherits its zero-time rejection history, and emptying the accumulator
+clears that history. -/
 @[ogmr_prop lifecycle_termination 35 "Rejection History Across a Threshold Bridge"]
 theorem engine_bridge_rejection_history {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W L : Type} (adp : Adapter nM nC W L) (vr : VerifiedRun cg W L)
@@ -976,9 +980,9 @@ theorem engine_final_decay_dust {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W 
 
 /-- On acyclic paths (fewer than $|V|$ zero-latency hops), the relative dust cutoff never
 triggers, preserving arbitrarily small slices on DAGs. Once a token reaches at least $|V|$
-zero-latency hops with a positive `quantumEpsilon` and amount strictly below
-$\varepsilon \cdot \text{refScale}$, the router flushes the entire token to `OUT(NONE)` and
-removes it from the queue. -/
+zero-latency hops with positive `quantumEpsilon` ($\varepsilon > 0$) and amount strictly below
+$\varepsilon \cdot S_{\text{ref}}$ (relative to its reference scale $S_{\text{ref}}$), the router
+flushes the entire token to `OUT(NONE)` and removes it from the queue. -/
 @[ogmr_prop lifecycle_termination 30 "Cycle Dust Cutoff vs DAG Preservation"]
 theorem engine_quantumEpsilon_cycle_vs_dag {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
@@ -1043,10 +1047,11 @@ theorem normalizeMatches_getElem_gain {Locus : Type} (ms : List (MatchReport Loc
       unfold normalizeMatches; dsimp only; rw [hmap_eq]; simp [hle]
     simp only [hnm, hle, ↓reduceIte, List.getElem_map]
 
-/-- Match-gain clamping and normalization preserve the match list length and leave non-negative
-gains unchanged whenever their sum is at most $1$. Whenever positive gains sum above $1$,
-proportional normalization preserves pairwise ratios ($g_i' \cdot g_j = g_j' \cdot g_i$) across
-all non-negative entries. -/
+/-- Within a single `outChannelPulse` or `outChannelStream` settlement, clamping negative match
+gains to $0$ and normalizing preserves entry count and leaves non-negative gains unchanged whenever
+their sum is at most $1$. Whenever the positive gains reported in that single settlement sum to
+$> 1$, proportional normalization preserves pairwise ratios ($g_i' \cdot g_j = g_j' \cdot g_i$)
+across all non-negative entries. -/
 @[ogmr_prop lifecycle_firewall 70 "Match-Gain Normalization and Ratio Preservation"]
 theorem engine_normalizeMatches_ratio_exact {Locus : Type} (ms : List (MatchReport Locus)) :
     (normalizeMatches ms).length = ms.length ∧
@@ -1109,14 +1114,14 @@ private theorem vrStepInChannels_foldl_mono {nM nC nCV : Nat} {cg : CoreGraph nM
     simp only [List.foldl_cons]
     exact Rat.le_trans (stepInChOne_inflow_mono adp dt cur cid m) (ih (stepInChOne adp dt cur cid))
 
-/-- Under any Adapter and at any duration $\Delta\tau$, stepping an open `IN` channel computes its
-bandwidth-sliced budget ($0$ when $\Delta\tau \le 0$, else $B_{\text{eff}} \cdot \Delta\tau$)
-and clamps `inChannelStep`'s reported `supply` to $[0, \text{budget}]$ (or $[0, \infty)$ when the budget
-is infinite). The measure's cumulative inflow increments by the clamped supply without altering
-other measures, and a positive clamped supply injects one continuous pending token
-(`isContinuous = true`) at the channel's effective output locus while zero clamped supply injects
-no token. Across all `IN` channels in an Execution, Stage 1 never decreases any measure's
-cumulative inflow. -/
+/-- Under any Adapter and at any non-negative duration $\Delta\tau \ge 0$, stepping an open `IN`
+channel computes its bandwidth-sliced budget ($0$ when $\Delta\tau = 0$, else
+$B_{\text{eff}} \cdot \Delta\tau$ or $+\infty$ when unbounded) and clamps `inChannelStep`'s
+reported `supply` to $[0, \text{budget}]$ (or $[0, +\infty)$ when unbounded). The measure's
+cumulative inflow increments by the clamped supply without altering other measures; a positive
+clamped supply injects one `CONTINUOUS` pending token at the channel's effective output locus,
+while zero clamped supply injects no token. Across all `IN` channels in an Execution, Stage 1 never
+decreases any measure's cumulative inflow. -/
 @[ogmr_prop lifecycle_firewall 80 "Stage-1 IN Supply Clamping and Accounting"]
 theorem engine_stepInChannel_supply_clamped {nM nC nCV : Nat}
     {cg : CoreGraph nM nC nCV} {W Locus : Type}
@@ -1182,14 +1187,14 @@ theorem engine_stepInChannel_supply_clamped {nM nC nCV : Nat}
          let s := clampNonneg r.supply
          let w' := if r.supply < 0 then
              adp.onDiagnostic wRaw
-               { code := .suppliedClamped, channelId := ch.channelId, reported := r.supply, clamped := 0 }
+               { code := .suppliedClamped, channelId := ch.channelId, reported := r.supply, clamped := 0, sourceTag := vr.run.sourceTag }
            else wRaw
          (s, w')
        | .finite cap =>
          let s := fclamp r.supply 0 cap
          let w' := if decide (r.supply < 0) || decide (r.supply > cap) then
              adp.onDiagnostic wRaw
-               { code := .suppliedClamped, channelId := ch.channelId, reported := r.supply, clamped := s }
+               { code := .suppliedClamped, channelId := ch.channelId, reported := r.supply, clamped := s, sourceTag := vr.run.sourceTag }
            else wRaw
          (s, w')).1 =
       (match bud with | .infinite => clampNonneg r.supply | .finite cap => fclamp r.supply 0 cap) := by
@@ -1282,46 +1287,53 @@ theorem engine_stepInChannel_supply_clamped {nM nC nCV : Nat}
     exact hdite _ _ _ _ _ hsupEq
 
 /-- Pointwise monotonicity predicate on `MeasureLedger`: every cumulative accounting counter is
-    monotonically non-decreasing (`inflow`, `absorbed`, `unhandled`, `convIn`, `convOut`). -/
+    monotonically non-decreasing (`inflow`, `absorbed`, `unhandled`, `cancelled`, `convIn`, `convOut`). -/
 def LedgerMono (l1 l2 : MeasureLedger Rat) : Prop :=
   l1.inflow ≤ l2.inflow ∧
   l1.absorbed ≤ l2.absorbed ∧
   l1.unhandled ≤ l2.unhandled ∧
+  l1.cancelled ≤ l2.cancelled ∧
   l1.convIn ≤ l2.convIn ∧
   l1.convOut ≤ l2.convOut
 
 theorem LedgerMono.refl (l : MeasureLedger Rat) : LedgerMono l l :=
-  ⟨Rat.le_refl, Rat.le_refl, Rat.le_refl, Rat.le_refl, Rat.le_refl⟩
+  ⟨Rat.le_refl, Rat.le_refl, Rat.le_refl, Rat.le_refl, Rat.le_refl, Rat.le_refl⟩
 
 theorem LedgerMono.trans {l1 l2 l3 : MeasureLedger Rat}
     (h12 : LedgerMono l1 l2) (h23 : LedgerMono l2 l3) : LedgerMono l1 l3 :=
   ⟨Rat.le_trans h12.1 h23.1, Rat.le_trans h12.2.1 h23.2.1, Rat.le_trans h12.2.2.1 h23.2.2.1,
-   Rat.le_trans h12.2.2.2.1 h23.2.2.2.1, Rat.le_trans h12.2.2.2.2 h23.2.2.2.2⟩
+   Rat.le_trans h12.2.2.2.1 h23.2.2.2.1, Rat.le_trans h12.2.2.2.2.1 h23.2.2.2.2.1,
+   Rat.le_trans h12.2.2.2.2.2 h23.2.2.2.2.2⟩
 
-/-- All four atomic ledger transitions (external inflow, terminal unhandled dissipation,
-world-action settlement, and measure conversion) are monotonically non-decreasing across every
-cumulative counter (`inflow`, `absorbed`, `unhandled`, `convIn`, and `convOut`). -/
+/-- All five atomic ledger transitions (external inflow, terminal unhandled dissipation,
+cancellation residual drain, world-action settlement, and measure conversion) are monotonically
+non-decreasing across every cumulative counter (`inflow`, `absorbed`, `unhandled`, `cancelled`,
+`convIn`, and `convOut`). -/
 @[ogmr_prop lifecycle_ledger 30 "Cumulative Ledger Counter Monotonicity"]
 theorem ledger_primitives_monotone {nM : Nat} (L : Fin nM → MeasureLedger Rat) (m u v : Fin nM)
     (a b rate loss mu : Rat) (ha : (0 : Rat) ≤ a) (hb : (0 : Rat) ≤ b)
     (hr : (0 : Rat) ≤ rate) (hl0 : (0 : Rat) ≤ loss) (hl1 : loss ≤ 1) (hmu : (0 : Rat) ≤ mu) :
     (∀ k, LedgerMono (L k) (ledgerInflow L m a k)) ∧
     (∀ k, LedgerMono (L k) (ledgerUnhandled L m a k)) ∧
+    (∀ k, LedgerMono (L k) (ledgerCancel L m a k)) ∧
     (∀ k, LedgerMono (L k) (ledgerWorldSettle L m a b k)) ∧
     (∀ k, LedgerMono (L k) (ledgerConvertHop L u v rate loss mu k)) := by
   have hle_add : ∀ x d : Rat, (0 : Rat) ≤ d → x ≤ x ⊞ d := fun x d hd => by
     change x ≤ x + d
     have h := (Rat.add_le_add_left (c := x)).mpr hd
     rwa [Rat.add_zero] at h
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro k; unfold ledgerInflow; by_cases hk : k = m
-    · subst hk; simp only [↓reduceIte]; exact ⟨hle_add _ a ha, Rat.le_refl, Rat.le_refl, Rat.le_refl, Rat.le_refl⟩
+    · subst hk; simp only [↓reduceIte]; exact ⟨hle_add _ a ha, Rat.le_refl, Rat.le_refl, Rat.le_refl, Rat.le_refl, Rat.le_refl⟩
     · simp only [hk, ↓reduceIte]; exact LedgerMono.refl _
   · intro k; unfold ledgerUnhandled; by_cases hk : k = m
-    · subst hk; simp only [↓reduceIte]; exact ⟨Rat.le_refl, Rat.le_refl, hle_add _ a ha, Rat.le_refl, Rat.le_refl⟩
+    · subst hk; simp only [↓reduceIte]; exact ⟨Rat.le_refl, Rat.le_refl, hle_add _ a ha, Rat.le_refl, Rat.le_refl, Rat.le_refl⟩
+    · simp only [hk, ↓reduceIte]; exact LedgerMono.refl _
+  · intro k; unfold ledgerCancel; by_cases hk : k = m
+    · subst hk; simp only [↓reduceIte]; exact ⟨Rat.le_refl, Rat.le_refl, Rat.le_refl, hle_add _ a ha, Rat.le_refl, Rat.le_refl⟩
     · simp only [hk, ↓reduceIte]; exact LedgerMono.refl _
   · intro k; unfold ledgerWorldSettle; by_cases hk : k = m
-    · subst hk; simp only [↓reduceIte]; exact ⟨Rat.le_refl, hle_add _ a ha, hle_add _ b hb, Rat.le_refl, Rat.le_refl⟩
+    · subst hk; simp only [↓reduceIte]; exact ⟨Rat.le_refl, hle_add _ a ha, hle_add _ b hb, Rat.le_refl, Rat.le_refl, Rat.le_refl⟩
     · simp only [hk, ↓reduceIte]; exact LedgerMono.refl _
   · intro k; unfold ledgerConvertHop
     have h1 : (0 : Rat) ≤ (𝟙 ⊟ loss) ⊠ mu := Rat.mul_nonneg (r_sub_nonneg hl1) hmu
@@ -1332,13 +1344,13 @@ theorem ledger_primitives_monotone {nM : Nat} (L : Fin nM → MeasureLedger Rat)
       by_cases huv : k = v
       · subst huv
         simp only [↓reduceIte]
-        exact ⟨Rat.le_refl, Rat.le_refl, hle_add (L k).unhandled _ h2, hle_add (L k).convIn _ h3, hle_add (L k).convOut _ h1⟩
+        exact ⟨Rat.le_refl, Rat.le_refl, hle_add (L k).unhandled _ h2, Rat.le_refl, hle_add (L k).convIn _ h3, hle_add (L k).convOut _ h1⟩
       · simp only [huv, ↓reduceIte]
-        exact ⟨Rat.le_refl, Rat.le_refl, hle_add (L k).unhandled _ h2, Rat.le_refl, hle_add (L k).convOut _ h1⟩
+        exact ⟨Rat.le_refl, Rat.le_refl, hle_add (L k).unhandled _ h2, Rat.le_refl, Rat.le_refl, hle_add (L k).convOut _ h1⟩
     · by_cases hkv : k = v
       · subst hkv
         simp only [hku, ↓reduceIte]
-        exact ⟨Rat.le_refl, Rat.le_refl, Rat.le_refl, hle_add (L k).convIn _ h3, Rat.le_refl⟩
+        exact ⟨Rat.le_refl, Rat.le_refl, Rat.le_refl, Rat.le_refl, hle_add (L k).convIn _ h3, Rat.le_refl⟩
       · simp only [hku, hkv, ↓reduceIte]
         exact LedgerMono.refl _
 

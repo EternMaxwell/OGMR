@@ -50,19 +50,22 @@ def RateBounded (Φ : CumulativeFlux α) : Bandwidth α → Prop
       ∀ {s t : α}, 𝟘 ≼ s → s ≼ t → (Φ.val t ⊟ Φ.val s) ≼ b ⊠ (t ⊟ s)
   | .infinite => True
 
-/-- Given an initial buffer $Q_0 \ge 0$, a non-negative non-decreasing cumulative inflow
-$A_{\text{in}}$ (continuous, piecewise, or impulsive), and a transport capacity
-$B \in [0, +\infty]$, the pair $(Q, \Phi)$ is a Continuous Skorokhod Solution if and only if
-it satisfies four axioms:
+/-- Over a linearly ordered field $\alpha$, let $Q_0 \in \alpha$ be an initial buffer, let
+$A_{\text{in}} : \alpha_{\ge 0} \to \alpha$ be a non-negative, non-decreasing cumulative inflow
+trajectory (unifying continuous streams, piecewise inflows, and instantaneous impulses), and let
+$B \in [0, +\infty]$ be a transport capacity. A pair $(Q, \Phi)$, where
+$Q : \alpha_{\ge 0} \to \alpha$ is the buffered measure trajectory and
+$\Phi : \alpha_{\ge 0} \to \alpha$ is a non-negative, non-decreasing cumulative outflow
+trajectory, is a Continuous Skorokhod Solution if and only if it satisfies four axioms:
 
 1. Exact conservation: $Q(t) + \Phi(t) = Q_0 + A_{\text{in}}(t)$ for all $t \ge 0$.
 2. Non-negativity: $Q(t) \ge 0$ for all $t \ge 0$.
-3. Capacity feasibility (`RateBounded Φ B`): for finite capacity $B = b$, $\Phi(0) = 0$ and
-   $\Phi(t) - \Phi(s) \le b(t - s)$ for all $0 \le s \le t$; for $B = +\infty$, instantaneous
-   transport is permitted.
-4. Maximality: for every capacity-feasible cumulative outflow $\Psi$ with
-   $\Psi(t) \le Q_0 + A_{\text{in}}(t)$ for all $t \ge 0$, we have $\Psi(t) \le \Phi(t)$
-   for all $t \ge 0$. -/
+3. Capacity feasibility: for finite capacity $B = b$, $\Phi(0) = 0$ and
+   $\Phi(t) - \Phi(s) \le b(t - s)$ for all $0 \le s \le t$; for $B = +\infty$, no rate
+   constraint is imposed (instantaneous transport is permitted).
+4. Maximality: for every non-negative, non-decreasing, capacity-feasible cumulative outflow
+   $\Psi$ satisfying $\Psi(t) \le Q_0 + A_{\text{in}}(t)$ for all $t \ge 0$, we have
+   $\Psi(t) \le \Phi(t)$ for all $t \ge 0$. -/
 @[ogmr_def theoryConduit 10 conduit_skorokhod "Continuous-Time Skorokhod Reflection Conduit"]
 structure IsSkorokhodSolution (Q0 : α) (Ain : CumulativeFlux α) (B : Bandwidth α)
     (Q : α → α) (Φ : CumulativeFlux α) : Prop where
@@ -132,11 +135,13 @@ theorem continuous_skorokhod_monotone_in_B {Q0 : α} {Ain : CumulativeFlux α} {
     exact sub_le_sub_left (Q0 ⊞ Ain.val t) hphi
   exact ⟨hphi, hq⟩
 
-/-- Over any linearly ordered field, suppose Continuous Skorokhod Solutions exist for an initial
-buffer $Q_0 \ge 0$ and cumulative inflow $A_{\text{in}}$. Any two solutions $(Q_1, \Phi_1)$ and
-$(Q_2, \Phi_2)$ for the same capacity $B \in [0, +\infty]$ agree at every $t \ge 0$:
-$\Phi_1(t) = \Phi_2(t)$ and $Q_1(t) = Q_2(t)$. Moreover, if $B_1 \le B_2$ in $[0, +\infty]$, then
-$\Phi_1(t) \le \Phi_2(t)$ and $Q_2(t) \le Q_1(t)$ for all $t \ge 0$. -/
+/-- Over any linearly ordered field $\alpha$, let $Q_0 \in \alpha$ and let $A_{\text{in}}$ be a
+non-negative, non-decreasing cumulative inflow. Any two Continuous Skorokhod Solutions
+$(Q_1, \Phi_1)$ and $(Q_2, \Phi_2)$ for the same capacity $B \in [0, +\infty]$ agree pointwise for
+all $t \ge 0$: $\Phi_1(t) = \Phi_2(t)$ and $Q_1(t) = Q_2(t)$. Moreover, if $B_1 \le B_2$ in the
+extended capacity order (with $+\infty$ as the top element), then any solutions $(Q_1, \Phi_1)$
+for $B_1$ and $(Q_2, \Phi_2)$ for $B_2$ satisfy $\Phi_1(t) \le \Phi_2(t)$ and
+$Q_2(t) \le Q_1(t)$ for all $t \ge 0$. -/
 @[ogmr_prop conduit_skorokhod 10 "Uniqueness and Capacity Monotonicity"]
 theorem continuous_skorokhod_unique_and_monotone (Q0 : α) (Ain : CumulativeFlux α) :
     (∀ (B : Bandwidth α) (Q1 Q2 : α → α) (Φ1 Φ2 : CumulativeFlux α),
@@ -174,8 +179,9 @@ def constSkorokhodOut (Q0 I b : α) (hQ0 : 𝟘 ≼ Q0) (hI : 𝟘 ≼ I) (hb : 
   nonneg := fun ht => le_fmin (by have := add_le_add hQ0 (F.mul_nonneg hI ht); rwa [F.zero_add] at this) (F.mul_nonneg hb ht)
   mono   := fun _ hst => fmin_le_fmin (F.add_le_add_left Q0 (mul_le_mul_of_nonneg_left hst hI)) (mul_le_mul_of_nonneg_left hst hb)
 
-/-- For any initial buffer $Q_0 \ge 0$, constant inflow rate $I \ge 0$, and finite capacity
-$b \ge 0$, the closed-form trajectory
+/-- Over any linearly ordered field $\alpha$, for any initial buffer $Q_0 \ge 0$, constant inflow
+rate $I \ge 0$ (giving $A_{\text{in}}(t) = I t$), and finite capacity $b \ge 0$, the closed-form
+trajectory
 
 $$\Phi^*(t) = \min(Q_0 + I t,\; b t), \qquad Q^*(t) = (Q_0 + I t) - \Phi^*(t)$$
 
@@ -249,15 +255,18 @@ $$L_{\text{LIF}}(t) = (A_0 + I t) - A_{\text{LIF}}(t)$$ -/
 def contLifLeak [E : ExpSemigroup α] (gamma I A0 t : α) : α :=
   (A0 ⊞ (I ⊠ t)) ⊟ contLifState gamma I A0 t
 
-/-- For every leak rate $\gamma > 0$, initial charge $A_0$, constant inflow rate $I$, and times
-$t, t_1, t_2 \ge 0$:
+/-- Over any linearly ordered field $\alpha$ equipped with an exponential decay semigroup, for every
+leak rate $\gamma > 0$, arbitrary scalars $A_0, I \in \alpha$, and times $t_1, t_2 \ge 0$, the
+continuous LIF state $A(t) = e^{-\gamma t} A_0 + \frac{I}{\gamma}\left(1 - e^{-\gamma t}\right)$
+and cumulative leakage $L(t) = A_0 + I t - A(t)$ satisfy:
 
-1. Exact conservation holds: $A_{\text{LIF}}(t) + L_{\text{LIF}}(t) = A_0 + I t$.
-2. Evolving over $[0, t_1]$ and then $[t_1, t_1 + t_2]$ yields the same state
-   $A_{\text{LIF}}(t_1 + t_2)$ and cumulative leak $L_{\text{LIF}}(t_1 + t_2)$ as a single
-   interval $[0, t_1 + t_2]$.
-3. If $A_0 \le I / \gamma$, then $A_{\text{LIF}}(t) \le I / \gamma$ for all $t \ge 0$. In
-   particular, when $I / \gamma < \Theta$, the charge stays strictly below threshold $\Theta$. -/
+1. Exact algebraic conservation: $A(t_1) + L(t_1) = A_0 + I t_1$.
+2. Exact semigroup composition: evolving over $[0, t_1]$ to state $A_1 = A(t_1)$ and then over
+   $[t_1, t_1 + t_2]$ from initial state $A_1$ yields the same final state $A(t_1 + t_2)$ and
+   the same cumulative leakage $L(t_1) + L_{\text{post}}(t_2) = L(t_1 + t_2)$ as a single
+   evolution over $[0, t_1 + t_2]$ (where $L_{\text{post}}(t_2) = A_1 + I t_2 - A(t_1 + t_2)$).
+3. Steady-state ceiling: if $A_0 \le I / \gamma$, then $A(t_1) \le I / \gamma$. In particular,
+   whenever $I / \gamma < \Theta$, the charge stays strictly below threshold $\Theta$. -/
 @[ogmr_prop lif_semigroup 10 "LIF Conservation, Semigroup Law, and Ceiling"]
 theorem continuous_lif_properties [E : ExpSemigroup α]
     (gamma I A0 t1 t2 : α) (hgamma : 𝟘 ≺ gamma) (ht1 : 𝟘 ≼ t1) (ht2 : 𝟘 ≼ t2) :
@@ -411,17 +420,22 @@ theorem contLifState_strictMono_of_lt_steady [E : ExpSemigroup α] (gamma I A0 t
   rw [hinv, hinv] at h1
   exact hmul.2 h1.symm
 
-/-- Suppose continuous LIF accumulation reaches threshold $\Theta$ at time $\tau_0 \ge 0$, with
-$\gamma > 0$, $I \ge 0$, and $A_0 \ge 0$:
+/-- Over any linearly ordered field $\alpha$ equipped with an exponential decay semigroup, suppose
+the continuous LIF state satisfies $A(\tau_0) = \Theta$ at time $\tau_0$, and let
+$A^{\text{post}}(\delta)$ and $L^{\text{post}}(\delta)$ denote the post-reset LIF state and
+leakage starting from reset charge $0$ over duration $\delta$:
 
-1. Splitting the evolution at $\tau_0$ and emitting quantum $\Theta$ conserves total measure
-   across $[0, \tau_0]$ and $[\tau_0, \tau_0 + \delta]$:
-   $$L_{\text{LIF}}(\tau_0) + \Theta + L_{\text{LIF}}^{\text{post}}(\delta) + A_{\text{LIF}}^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta)$$
-2. Cumulative leak satisfies $L_{\text{LIF}}(\tau_0) \ge 0$, and when $I > 0$ the crossing time
-   obeys $\frac{\Theta - A_0}{I} \le \tau_0$.
-3. Whenever $A_0 < I / \gamma$, $A_{\text{LIF}}(t)$ is strictly increasing for $t \ge 0$, so any
-   two crossing times $\tau_1, \tau_2 \ge 0$ with
-   $A_{\text{LIF}}(\tau_1) = \Theta = A_{\text{LIF}}(\tau_2)$ satisfy $\tau_1 = \tau_2$. -/
+1. Algebraic threshold-split conservation (for arbitrary $\gamma, I, A_0, \Theta, \tau_0, \delta \in \alpha$
+   with $A(\tau_0) = \Theta$): emitting quantum $\Theta$ at $\tau_0$ and resetting the state to
+   $0$ preserves total measure across $[0, \tau_0]$ and $[\tau_0, \tau_0 + \delta]$:
+   $$L(\tau_0) + \Theta + L^{\text{post}}(\delta) + A^{\text{post}}(\delta) = A_0 + I(\tau_0 + \delta).$$
+2. Non-negative leakage and crossing-time lower bound: under the physical non-negativity
+   hypotheses $\gamma > 0$, $I \ge 0$, $A_0 \ge 0$, and $\tau_0 \ge 0$, cumulative leakage obeys
+   $L(\tau_0) \ge 0$, and whenever $I > 0$ the crossing time satisfies
+   $\frac{\Theta - A_0}{I} \le \tau_0$.
+3. First-passage uniqueness: whenever $\gamma > 0$ and $A_0 < I / \gamma$, $A(t)$ is strictly
+   increasing on $t \ge 0$, so any two crossing times $\tau_1, \tau_2 \ge 0$ with
+   $A(\tau_1) = \Theta = A(\tau_2)$ satisfy $\tau_1 = \tau_2$. -/
 @[ogmr_prop lif_semigroup 20 "First-Passage Uniqueness and Threshold Split"]
 theorem continuous_lif_threshold_split [E : ExpSemigroup α]
     (gamma I A0 Theta tau0 delta : α)
@@ -505,16 +519,21 @@ structure ContinuousOpenBalance (nM : Nat) (α : Type) [LinearOrderedField α] w
   balanced  : ∀ (m : Fin nM) {t : α}, 𝟘 ≼ t →
     inflow m t ⊞ convIn m t = ((absorbed m t ⊞ held m t) ⊞ diss m t) ⊞ convOut m t
 
-/-- Suppose an open system satisfies the per-measure continuous conservation balance for every
-measure $m \in M$ at time $t \ge 0$:
+/-- Over any linearly ordered field $\alpha$, suppose an open system over a finite measure set $M$
+satisfies the per-measure continuous conservation balance for every $m \in M$ at time $t \ge 0$:
 
-$$\Phi_{\text{in}, m}(t) + \Phi_{\text{convIn}, m}(t) = \Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t) + \Phi_{\text{convOut}, m}(t)$$
+$$\Phi_{\text{in}, m}(t) + \Phi_{\text{convIn}, m}(t) = \Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t) + \Phi_{\text{convOut}, m}(t).$$
 
-For any valid no-arbitrage Lexicon valuation $V : M \to \alpha_{>0}$ under which valued conversion
-inflow never exceeds valued conversion outflow, summing across all measures yields the global
-Lyapunov inequality:
+For any valuation $V : M \to \alpha$ satisfying the valued conversion-dissipation inequality at
+time $t$,
 
-$$\sum_{m \in M} V(m)\,\Big(\Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t)\Big) \;\le\; \sum_{m \in M} V(m)\,\Phi_{\text{in}, m}(t)$$
+$$\sum_{m \in M} V(m)\,\Phi_{\text{convIn}, m}(t) \;\le\; \sum_{m \in M} V(m)\,\Phi_{\text{convOut}, m}(t)$$
+
+(which holds automatically whenever $V : M \to \alpha_{>0}$ is a no-arbitrage lexicon valuation
+and conversion fluxes arise from non-negative edge fluxes over $E_{\text{conv}}$), summing across
+all measures yields the global Lyapunov inequality:
+
+$$\sum_{m \in M} V(m)\,\Big(\Phi_{\text{abs}, m}(t) + H_m(t) + \Phi_{\text{diss}, m}(t)\Big) \;\le\; \sum_{m \in M} V(m)\,\Phi_{\text{in}, m}(t).$$
 
 No network topology, conversion cycle, or boundary interaction can create net valued measure at
 any continuous time $t \ge 0$. -/

@@ -75,6 +75,22 @@ export const JsonErrorCode = {
 } as const;
 export type JsonErrorCode = (typeof JsonErrorCode)[keyof typeof JsonErrorCode];
 
+export const ValidationErrorCode = {
+  NONE: 0,
+  ARBITRAGE_CYCLE: 1,
+  EMPTY_GRAPH: 2,
+  EXIT_WEIGHT_OVERFLOW: 3,
+  ZERO_LATENCY_CYCLE: 4,
+  UNREACHABLE_CONVERSION: 5,
+  UNALLOWED_MEASURE: 6,
+  UNRESOLVED_MEASURE: 7,
+  INVALID_PARAM_COUNT: 8,
+  INVALID_EXIT_KIND: 9,
+  UNRESOLVED_CONCEPT: 10,
+} as const;
+export type ValidationErrorCode =
+  (typeof ValidationErrorCode)[keyof typeof ValidationErrorCode];
+
 export type MeasureId = number;
 export type ConceptId = number;
 export type NodeId = number;
@@ -105,15 +121,33 @@ export interface JsonError {
   readonly code: JsonErrorCode;
 }
 
+export interface ValidationError {
+  readonly code: ValidationErrorCode;
+  readonly instanceId: InstanceId;
+  readonly nodeId: NodeId;
+  readonly exitKind: ExitKind;
+  readonly measureId: MeasureId;
+  readonly toMeasureId: MeasureId;
+  readonly conceptId: ConceptId;
+  readonly value: number;
+}
+
 export class OgmrError extends Error {
   readonly status: Status;
   readonly jsonError: JsonError | undefined;
+  readonly validationError: ValidationError | undefined;
 
-  constructor(status: Status, message: string, jsonError?: JsonError) {
+  constructor(
+    status: Status,
+    message: string,
+    jsonError?: JsonError,
+    validationError?: ValidationError,
+  ) {
     super(message);
     this.name = "OgmrError";
     this.status = status;
     this.jsonError = jsonError;
+    this.validationError = validationError;
   }
 }
 
@@ -184,6 +218,8 @@ export interface ChannelDesc {
 
 export interface NodeInfo {
   readonly id: NodeId;
+  readonly instanceId: InstanceId;
+  readonly sourceNodeId: NodeId;
   readonly measureId: MeasureId;
   readonly conceptId: ConceptId;
   readonly threshold: number;
@@ -195,23 +231,21 @@ export interface ChannelInfo {
   readonly fromNodeId: NodeId;
   readonly toNodeId: NodeId;
   readonly exitKind: ExitKind;
+  readonly instanceId: InstanceId;
   readonly weight: number;
   readonly bandwidth: number;
 }
 
-export interface GraphChannelDesc {
-  readonly fromInstanceId: InstanceId;
-  readonly fromNodeId: NodeId;
-  readonly exitKind?: ExitKind;
-  readonly toInstanceId: InstanceId;
-  readonly toNodeId: NodeId;
-  readonly weight?: number;
-  readonly bandwidth?: number;
+export interface NamedGraph {
+  readonly name: string;
+  readonly graph: Graph;
 }
 
-export interface NamedPattern {
-  readonly name: string;
-  readonly pattern: Pattern;
+export interface InstanceInfo {
+  readonly id: InstanceId;
+  readonly firstNodeId: NodeId;
+  readonly nodeCount: number;
+  readonly graph: Graph;
 }
 
 export interface GraphEntryInfo {
@@ -227,6 +261,8 @@ export interface ExecutionDesc {
 
 export interface InChannelOpenInfo {
   readonly channelId: ChannelId;
+  readonly entryIndex: number;
+  readonly entryCount: number;
   readonly measureId: MeasureId;
   readonly topologyBandwidth: number;
   readonly inLocus: Uint8Array;
@@ -269,7 +305,6 @@ export interface OutChannelPulseInfo {
   readonly conceptId: ConceptId;
   readonly params: readonly number[];
   readonly budget: number;
-  readonly flowWeight: number;
   readonly inLocus: Uint8Array;
   readonly outLocus: Uint8Array;
   readonly sourceTag: bigint;
@@ -282,7 +317,6 @@ export interface OutChannelStreamInfo {
   readonly params: readonly number[];
   readonly dTau: number;
   readonly budget: number;
-  readonly flowWeight: number;
   readonly inLocus: Uint8Array;
   readonly outLocus: Uint8Array;
   readonly sourceTag: bigint;
@@ -309,8 +343,16 @@ export interface DiagnosticInfo {
   readonly channelId: ChannelId;
   readonly reported: number;
   readonly clamped: number;
+  readonly sourceTag: bigint;
 }
 export type Diagnostic = DiagnosticInfo;
+
+export interface CancelResidualInfo {
+  readonly measureId: MeasureId;
+  readonly amount: number;
+  readonly locus: Uint8Array;
+  readonly sourceTag: bigint;
+}
 
 export interface ChannelOpenContext {
   setBandwidth(bandwidth: number): void;
@@ -386,21 +428,38 @@ export type DiagnosticFn<W = unknown> = (
   diagnostic: DiagnosticInfo,
 ) => void;
 
+export type CancelResidualFn<W = unknown> = (
+  world: W,
+  info: CancelResidualInfo,
+) => void;
+
 /* ========================================================================= */
 /* 3. Native Addon Loading & Internal Handle Registry                        */
 /* ========================================================================= */
 
 type NativeHandle = object;
 
-interface NativeNamedPattern {
+interface NativeNamedGraph {
   readonly name: string;
-  readonly pattern: NativeHandle;
+  readonly graph: NativeHandle;
+}
+
+interface NativeInstanceInfo {
+  readonly id: InstanceId;
+  readonly firstNodeId: NodeId;
+  readonly nodeCount: number;
+  readonly graph: NativeHandle;
 }
 
 interface OgmrNativeAddon {
   readonly version: VersionInfo;
   _setErrorFactory(
-    fn: (status: Status, message: string, jsonError?: JsonError) => OgmrError,
+    fn: (
+      status: Status,
+      message: string,
+      jsonError?: JsonError,
+      validationError?: ValidationError,
+    ) => OgmrError,
   ): void;
 
   contextCreate(desc?: ContextDesc): NativeHandle;
@@ -425,6 +484,7 @@ interface OgmrNativeAddon {
   ): void;
   lexiconBuilderClear(builder: NativeHandle): void;
   lexiconBuilderBuild(builder: NativeHandle): NativeHandle;
+  lexiconBuilderGetLastError(builder: NativeHandle): ValidationError;
   lexiconBuilderRelease(builder: NativeHandle): void;
 
   lexiconAddRef(lex: NativeHandle): void;
@@ -446,40 +506,44 @@ interface OgmrNativeAddon {
   ): ConversionRoute;
   lexiconDumpJson(lex: NativeHandle): string;
 
-  patternBuilderCreate(lex: NativeHandle): NativeHandle;
-  patternBuilderAddNode(builder: NativeHandle, desc: NodeDesc): NodeId;
-  patternBuilderAddChannel(builder: NativeHandle, desc: ChannelDesc): void;
-  patternBuilderLoadJson(builder: NativeHandle, json: string): void;
-  patternBuilderClear(builder: NativeHandle): void;
-  patternBuilderBuild(builder: NativeHandle): NativeHandle;
-  patternBuilderBuildGraph(builder: NativeHandle): NativeHandle;
-  patternBuilderRelease(builder: NativeHandle): void;
-
-  patternAddRef(pat: NativeHandle): void;
-  patternRelease(pat: NativeHandle): void;
-  patternGetNodeCount(pat: NativeHandle): number;
-  patternGetNodeAt(pat: NativeHandle, index: number): NodeInfo;
-  patternGetNodeInfo(pat: NativeHandle, nodeId: NodeId): NodeInfo;
-  patternGetChannelCount(pat: NativeHandle): number;
-  patternGetChannelAt(pat: NativeHandle, index: number): ChannelInfo;
-  patternDumpJson(pat: NativeHandle): string;
-
   graphBuilderCreate(lex: NativeHandle): NativeHandle;
-  graphBuilderAddInstance(builder: NativeHandle, pat: NativeHandle): InstanceId;
-  graphBuilderAddChannel(builder: NativeHandle, desc: GraphChannelDesc): void;
+  graphBuilderAddNode(builder: NativeHandle, desc: NodeDesc): NodeId;
+  graphBuilderAddInstance(
+    builder: NativeHandle,
+    graph: NativeHandle,
+  ): InstanceId;
+  graphBuilderGetInstanceNode(
+    builder: NativeHandle,
+    instanceId: InstanceId,
+    graphNodeId: NodeId,
+  ): NodeId;
+  graphBuilderAddChannel(builder: NativeHandle, desc: ChannelDesc): void;
   graphBuilderLoadJson(
     builder: NativeHandle,
     json: string,
-    patterns?: readonly NativeNamedPattern[],
+    graphs?: readonly NativeNamedGraph[],
   ): void;
   graphBuilderClear(builder: NativeHandle): void;
   graphBuilderBuild(builder: NativeHandle): NativeHandle;
+  graphBuilderGetLastError(builder: NativeHandle): ValidationError;
   graphBuilderRelease(builder: NativeHandle): void;
 
   graphAddRef(graph: NativeHandle): void;
   graphRelease(graph: NativeHandle): void;
+  graphGetNodeCount(graph: NativeHandle): number;
+  graphGetNodeAt(graph: NativeHandle, index: number): NodeInfo;
+  graphGetNodeInfo(graph: NativeHandle, nodeId: NodeId): NodeInfo;
+  graphGetChannelCount(graph: NativeHandle): number;
+  graphGetChannelAt(graph: NativeHandle, index: number): ChannelInfo;
+  graphGetInstanceCount(graph: NativeHandle): number;
+  graphGetInstanceAt(graph: NativeHandle, index: number): NativeInstanceInfo;
+  graphGetInstanceInfo(
+    graph: NativeHandle,
+    instanceId: InstanceId,
+  ): NativeInstanceInfo;
   graphGetEntryCount(graph: NativeHandle): number;
   graphGetEntryAt(graph: NativeHandle, index: number): GraphEntryInfo;
+  graphDumpJson(graph: NativeHandle): string;
 
   adapterBuilderCreate(ctx: NativeHandle): NativeHandle;
   adapterBuilderSetInChannelOpen(
@@ -518,6 +582,10 @@ interface OgmrNativeAddon {
     builder: NativeHandle,
     fn: DiagnosticFn<never> | null,
   ): void;
+  adapterBuilderSetCancelResidual(
+    builder: NativeHandle,
+    fn: CancelResidualFn<never> | null,
+  ): void;
   adapterBuilderClear(builder: NativeHandle): void;
   adapterBuilderBuild(builder: NativeHandle, keepAlive?: unknown): NativeHandle;
   adapterBuilderRelease(builder: NativeHandle): void;
@@ -553,8 +621,12 @@ const addonPath = path.resolve(
 const addon = require(addonPath) as OgmrNativeAddon;
 
 addon._setErrorFactory(
-  (status: Status, message: string, jsonError?: JsonError) =>
-    new OgmrError(status, message, jsonError),
+  (
+    status: Status,
+    message: string,
+    jsonError?: JsonError,
+    validationError?: ValidationError,
+  ) => new OgmrError(status, message, jsonError, validationError),
 );
 
 export const VERSION: VersionInfo = Object.freeze({ ...addon.version });
@@ -573,6 +645,7 @@ interface AdapterCallbackBag<W> {
   outChannelClose?: OutChannelCloseFn<W> | null;
   mergeLoci?: MergeLociFn<W> | null;
   diagnostic?: DiagnosticFn<W> | null;
+  cancelResidual?: CancelResidualFn<W> | null;
 }
 
 function requireHandle(instance: object, typeName: string): NativeHandle {
@@ -740,6 +813,10 @@ export class LexiconBuilder {
     return new Lexicon(INTERNAL_CTOR, handle);
   }
 
+  getLastError(): ValidationError {
+    return addon.lexiconBuilderGetLastError(requireHandle(this, "LexiconBuilder"));
+  }
+
   release(): void {
     addon.lexiconBuilderRelease(requireHandle(this, "LexiconBuilder"));
   }
@@ -749,59 +826,57 @@ export class LexiconBuilder {
   }
 }
 
-export class Pattern {
-  constructor(token: symbol, handle: NativeHandle) {
-    if (token !== INTERNAL_CTOR) {
-      throw new TypeError("Pattern must be constructed via PatternBuilder.build()");
-    }
-    nativeHandles.set(this, handle);
-  }
-
-  getNodeCount(): number {
-    return addon.patternGetNodeCount(requireHandle(this, "Pattern"));
-  }
-
-  getNodeAt(index: number): NodeInfo {
-    return addon.patternGetNodeAt(requireHandle(this, "Pattern"), index);
-  }
-
-  getNodeInfo(nodeId: NodeId): NodeInfo {
-    return addon.patternGetNodeInfo(requireHandle(this, "Pattern"), nodeId);
-  }
-
-  getChannelCount(): number {
-    return addon.patternGetChannelCount(requireHandle(this, "Pattern"));
-  }
-
-  getChannelAt(index: number): ChannelInfo {
-    return addon.patternGetChannelAt(requireHandle(this, "Pattern"), index);
-  }
-
-  dumpJson(): string {
-    return addon.patternDumpJson(requireHandle(this, "Pattern"));
-  }
-
-  addRef(): void {
-    addon.patternAddRef(requireHandle(this, "Pattern"));
-  }
-
-  release(): void {
-    addon.patternRelease(requireHandle(this, "Pattern"));
-  }
-
-  [Symbol.dispose](): void {
-    this.release();
-  }
+function wrapInstanceInfo(raw: NativeInstanceInfo): InstanceInfo {
+  return {
+    id: raw.id,
+    firstNodeId: raw.firstNodeId,
+    nodeCount: raw.nodeCount,
+    graph: new Graph(INTERNAL_CTOR, raw.graph),
+  };
 }
 
 export class Graph {
   constructor(token: symbol, handle: NativeHandle) {
     if (token !== INTERNAL_CTOR) {
-      throw new TypeError(
-        "Graph must be constructed via PatternBuilder.buildGraph() or GraphBuilder.build()",
-      );
+      throw new TypeError("Graph must be constructed via GraphBuilder.build()");
     }
     nativeHandles.set(this, handle);
+  }
+
+  getNodeCount(): number {
+    return addon.graphGetNodeCount(requireHandle(this, "Graph"));
+  }
+
+  getNodeAt(index: number): NodeInfo {
+    return addon.graphGetNodeAt(requireHandle(this, "Graph"), index);
+  }
+
+  getNodeInfo(nodeId: NodeId): NodeInfo {
+    return addon.graphGetNodeInfo(requireHandle(this, "Graph"), nodeId);
+  }
+
+  getChannelCount(): number {
+    return addon.graphGetChannelCount(requireHandle(this, "Graph"));
+  }
+
+  getChannelAt(index: number): ChannelInfo {
+    return addon.graphGetChannelAt(requireHandle(this, "Graph"), index);
+  }
+
+  getInstanceCount(): number {
+    return addon.graphGetInstanceCount(requireHandle(this, "Graph"));
+  }
+
+  getInstanceAt(index: number): InstanceInfo {
+    return wrapInstanceInfo(
+      addon.graphGetInstanceAt(requireHandle(this, "Graph"), index),
+    );
+  }
+
+  getInstanceInfo(instanceId: InstanceId): InstanceInfo {
+    return wrapInstanceInfo(
+      addon.graphGetInstanceInfo(requireHandle(this, "Graph"), instanceId),
+    );
   }
 
   getEntryCount(): number {
@@ -810,6 +885,10 @@ export class Graph {
 
   getEntryAt(index: number): GraphEntryInfo {
     return addon.graphGetEntryAt(requireHandle(this, "Graph"), index);
+  }
+
+  dumpJson(): string {
+    return addon.graphDumpJson(requireHandle(this, "Graph"));
   }
 
   addRef(): void {
@@ -825,57 +904,6 @@ export class Graph {
   }
 }
 
-export class PatternBuilder {
-  constructor(lexicon: Lexicon) {
-    nativeHandles.set(
-      this,
-      addon.patternBuilderCreate(requireHandle(lexicon, "Lexicon")),
-    );
-  }
-
-  addNode(desc: NodeDesc): NodeId {
-    return addon.patternBuilderAddNode(
-      requireHandle(this, "PatternBuilder"),
-      desc,
-    );
-  }
-
-  addChannel(desc: ChannelDesc): this {
-    addon.patternBuilderAddChannel(requireHandle(this, "PatternBuilder"), desc);
-    return this;
-  }
-
-  loadJson(json: string): this {
-    addon.patternBuilderLoadJson(requireHandle(this, "PatternBuilder"), json);
-    return this;
-  }
-
-  clear(): this {
-    addon.patternBuilderClear(requireHandle(this, "PatternBuilder"));
-    return this;
-  }
-
-  build(): Pattern {
-    const handle = addon.patternBuilderBuild(requireHandle(this, "PatternBuilder"));
-    return new Pattern(INTERNAL_CTOR, handle);
-  }
-
-  buildGraph(): Graph {
-    const handle = addon.patternBuilderBuildGraph(
-      requireHandle(this, "PatternBuilder"),
-    );
-    return new Graph(INTERNAL_CTOR, handle);
-  }
-
-  release(): void {
-    addon.patternBuilderRelease(requireHandle(this, "PatternBuilder"));
-  }
-
-  [Symbol.dispose](): void {
-    this.release();
-  }
-}
-
 export class GraphBuilder {
   constructor(lexicon: Lexicon) {
     nativeHandles.set(
@@ -884,27 +912,42 @@ export class GraphBuilder {
     );
   }
 
-  addInstance(pattern: Pattern): InstanceId {
-    return addon.graphBuilderAddInstance(
+  addNode(desc: NodeDesc): NodeId {
+    return addon.graphBuilderAddNode(
       requireHandle(this, "GraphBuilder"),
-      requireHandle(pattern, "Pattern"),
+      desc,
     );
   }
 
-  addChannel(desc: GraphChannelDesc): this {
+  addInstance(graph: Graph): InstanceId {
+    return addon.graphBuilderAddInstance(
+      requireHandle(this, "GraphBuilder"),
+      requireHandle(graph, "Graph"),
+    );
+  }
+
+  getInstanceNode(instanceId: InstanceId, graphNodeId: NodeId): NodeId {
+    return addon.graphBuilderGetInstanceNode(
+      requireHandle(this, "GraphBuilder"),
+      instanceId,
+      graphNodeId,
+    );
+  }
+
+  addChannel(desc: ChannelDesc): this {
     addon.graphBuilderAddChannel(requireHandle(this, "GraphBuilder"), desc);
     return this;
   }
 
-  loadJson(json: string, patterns?: readonly NamedPattern[]): this {
-    const rawPatterns = patterns?.map((entry) => ({
+  loadJson(json: string, graphs?: readonly NamedGraph[]): this {
+    const rawGraphs = graphs?.map((entry) => ({
       name: entry.name,
-      pattern: requireHandle(entry.pattern, "Pattern"),
+      graph: requireHandle(entry.graph, "Graph"),
     }));
     addon.graphBuilderLoadJson(
       requireHandle(this, "GraphBuilder"),
       json,
-      rawPatterns,
+      rawGraphs,
     );
     return this;
   }
@@ -917,6 +960,10 @@ export class GraphBuilder {
   build(): Graph {
     const handle = addon.graphBuilderBuild(requireHandle(this, "GraphBuilder"));
     return new Graph(INTERNAL_CTOR, handle);
+  }
+
+  getLastError(): ValidationError {
+    return addon.graphBuilderGetLastError(requireHandle(this, "GraphBuilder"));
   }
 
   release(): void {
@@ -1064,6 +1111,15 @@ export class AdapterBuilder<W = unknown> {
     return this;
   }
 
+  setCancelResidual(fn: CancelResidualFn<W> | null): this {
+    addon.adapterBuilderSetCancelResidual(
+      requireHandle(this, "AdapterBuilder"),
+      fn as CancelResidualFn<never> | null,
+    );
+    this._callbacks.cancelResidual = fn ?? undefined;
+    return this;
+  }
+
   clear(): this {
     addon.adapterBuilderClear(requireHandle(this, "AdapterBuilder"));
     this._callbacks = {};
@@ -1092,7 +1148,12 @@ export class AdapterBuilder<W = unknown> {
   }
 }
 
-export class Execution<W = unknown> {
+export interface ExecutionHandle extends Disposable {
+  getState(): ExecutionState;
+  release(): void;
+}
+
+export class Execution<W = unknown> implements ExecutionHandle {
   private _callbacks: Readonly<AdapterCallbackBag<W>> | null;
 
   constructor(graph: Graph, adapter: Adapter<W>, desc?: ExecutionDesc) {
@@ -1135,11 +1196,16 @@ export class Execution<W = unknown> {
   /**
    * Cancels an active execution, delivering `inChannelClose` /
    * `outChannelClose` with `CloseReason.CANCELLED` to every channel previously
-   * opened in JS.
+   * opened in JS, and then draining all positive held residual measure into
+   * the optional `cancelResidual` callback (if configured) before zeroing
+   * physical stores and transitioning to `ExecutionState.CANCELLED`.
    *
    * Exception policy: if a teardown callback throws, remaining already-opened
-   * channels still receive their teardown callbacks, and the first thrown JS
-   * value is preserved and rethrown once cancellation completes.
+   * channels still receive their `inChannelClose` / `outChannelClose`
+   * notifications while subsequent `cancelResidual` invocations are suppressed
+   * (Core still drains and zeroes all remaining physical stores); the first
+   * thrown JS value (including `undefined`) is preserved and rethrown once
+   * cancellation completes.
    */
   cancel(...args: undefined extends W ? [world?: W] : [world: W]): void {
     addon.executionCancel(

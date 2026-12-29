@@ -1,39 +1,82 @@
 # OGMR — Open Graph Measure Runtime (v1.0.0)
 
-OGMR is a domain-agnostic runtime for conserved scalar measures flowing across directed graphs into an external host world. Core makes no built-in spatial, physics, or domain assumptions: worlds interpret Concepts, supply and consume Measures, and own opaque Locus payloads.
+OGMR is a domain-agnostic runtime for conserved scalar measures flowing across directed graphs into an external host world. Core makes no built-in spatial, physics, or domain assumptions: host worlds interpret Concepts, supply and consume Measures, and own opaque Locus payloads. The acronym originally stood for *Open Game Magic Representation* before the design generalized into the domain-agnostic *Open Graph Measure Runtime*.
 
-## Highlights (v1.0.0)
+## Overview
 
-- **Four-Tier Lean 4 Formalization (`formal/` → `spec/`)**: Continuous laws, discrete runtime semantics, abstract interface rules, and the 64-bit C11 binary ABI are proved in Lean 4 (`0 sorry`, `0` custom axioms, checked with `leanchecker --fresh`) and compiled into 14 generated artifacts (12 bilingual spec documents including `verification.md`, pure 7-bit ASCII `ogmr.h`, and `ogmr_abi_check.c`).
-- **Split 9-Callback Boundary, `FlowKind` & Locus Isolation (`x_in ⊥ x_out`)**: Stateless `OgmrAdapter` splits boundary dispatch into `inChannelOpen`/`inChannelStep`/`inChannelClose`, `outChannelOpen`/`outChannelPulse`/`outChannelStream`/`outChannelClose`, `mergeLoci`, and `diagnostic`, guarded by 4 stack-frame-scoped contexts (`OgmrChannelOpenContext`, `OgmrInChannelContext`, `OgmrOutChannelContext`, `OgmrLocusSink`). `outChannelOpen` receives graph-derived `OgmrFlowKind` (`CONTINUOUS` vs `PULSE`) and configures effective bandwidth `B_eff` (`+INFINITY` default; `0` = sealed hold); Core slices `dq = min(Q, B_eff * dTau)`, dispatches instantaneous pulses to `outChannelPulse` (no `dTau`) and streaming/throttled channels to `outChannelStream`, unseals `q_after` on close (`P = r_slice + q_after`), passes `NULL` context to read-only `OUT(NONE)` sinks, and keeps upstream `inLocus` isolated from persistent world-owned `outLocus`.
-- **Static `allowedMeasures` and Stateless `OgmrAdapter`**: Concepts declare measure whitelists (`0` = any, `1` = single bound measure with auto-inherit, `>= 2` = explicit whitelist) and optional named parameter intervals. Stateless immutable `OgmrAdapter` handles receive per-call `void* userdata` on `ogmrExecutionStep` and `ogmrExecutionCancel`.
-- **Native C++23 Runtime and Cold-Path JSON (`native/`)**: Implements the full C11 ABI (`ogmr.h`: 14 opaque handles, 5 value IDs, 8 enums, 29 structs, 13 callback typedefs, and 84 exported C11 functions), routes all allocations (including vendored `yyjson` `LoadJson`/`DumpJson`) through `OgmrAllocator`, and keeps hot-path execution free of bignum and JSON parser headers.
-- **Zero-Dependency Node-API TypeScript Binding and Examples (`bindings/node/`, `examples/v1/`)**: Thin C++23 Node-API v8 addon linking `ogmr.dll` directly (covering all 84 exports), accompanied by 21 live TypeScript examples (8 gallery scenarios featuring same-concept Fireball vs Flamethrower `FlowKind` duality, 4 multi-instance compositions, and 9 Noita wand builds).
+- **Conserved Measure Kernel**: Continuous-to-discrete transport and boundary semantics for conserved scalar measures, leaving spatial, physical, and domain rules to the host world.
+- **Modular Authoring & JSON Interchange**: Composable lexicons and reusable nested graphs with Draft 2020-12 JSON schemas (`spec/schemas/`) and cross-language conformance vectors (`spec/vectors/`).
+- **Abstract Interface & C11 ABI**: Language-agnostic object and callback interface ([spec/interface.md](spec/interface.md)) projected onto a 64-bit C11 ABI ([spec/c-api.md](spec/c-api.md)), implemented in C++23 with custom allocator routing and a standalone zero-dependency Node-API TypeScript binding ([bindings/node/](bindings/node/)).
+- **Formal Model & Verification**: Pairs a Lean 4 formal model and generated bilingual specifications with C11 compile-time ABI checks and native/binding conformance suites (see [spec/verification.md](spec/verification.md)).
+- **Blueprint Studio & Multi-World Examples**: Self-contained TypeScript showcase under [examples/ts/](examples/ts/) featuring an interactive browser workbench ([examples/ts/viz/](examples/ts/viz/)) and multi-world preset catalog ([examples/ts/presets/](examples/ts/presets/)) across 2D, 3D, voxel, and non-spatial host worlds ([examples/ts/worlds/](examples/ts/worlds/)).
 
----
+## Specification
+
+Start from the specification index in English ([spec/README.md](spec/README.md)) or Simplified Chinese ([spec/README.zh-CN.md](spec/README.zh-CN.md)). Normative documents are generated from `formal/` in bilingual pairs:
+
+| Layer | Document | Scope |
+|---|---|---|
+| Tier 0 | [spec/theory.md](spec/theory.md) | Continuous measure-flow algebra, Skorokhod reflection, LIF dynamics, and discretization bounds |
+| Tier 1 | [spec/runtime.md](spec/runtime.md) | Flow graphs, Core IR, boundary channels, and four-stage stepping |
+| Tier 2 | [spec/interface.md](spec/interface.md) | Language-agnostic API, modular authoring, JSON interchange, and callback permissions |
+| Tier 3 | [spec/c-api.md](spec/c-api.md) | C11 header (`ogmr.h`) and 64-bit standard-layout ABI |
+| Appendix | [spec/verification.md](spec/verification.md) | Lean 4 proof index, verification summary, and TCB inventory |
 
 ## Repository Layout
 
 | Path | Description |
 |---|---|
-| `spec/` | Four-tier bilingual specification ([spec/README.md](spec/README.md), [spec/README.zh-CN.md](spec/README.zh-CN.md), `theory`, `runtime`, `interface`, `c-api`, and `verification`), Draft 2020-12 JSON Schemas (`spec/schemas/`), and 69 conformance vectors (`spec/vectors/`) |
-| `formal/` | Lean 4 formalization (`Theory`, `Runtime`, `Interface`, `Bindings`), executable reference oracle (`ogmr_verify`), and attribute-reflected spec/ABI generator (`ogmr_spec_gen`) |
-| `native/` | C++23 runtime (`src/`), generated pure-ASCII C11 header (`include/ogmr/ogmr.h`), vendored cold-path `yyjson` (`third_party/yyjson/`), and GTest + C11 ABI + Lean differential suites (`tests/`) |
-| `bindings/node/` | Zero-dependency Node-API v8 C++23 addon (`native/`) and TypeScript wrapper (`src/index.ts`, `test/binding.test.ts`) linking `ogmr.dll` |
-| `examples/v1/` | OGMR v1.0.0 TypeScript examples running on `ogmr.dll` (`gallery.ts`, `composed.ts`, `noita_wands.ts`, `world.ts`, `lexicon.ts`, `run_all.ts`) |
-| `scripts/verify_release_gates.ps1` | Six-gate release verifier (Lean + `3× leanchecker`, CMake Static/Shared/Debug/ASan, C11/C++23 header matrix, 84/84 DLL export parity, Node-API binding + 21 examples, Ajv2020 4 schemas / 69 vectors, and hygiene checks) |
+| [`spec/`](spec/) | Four-tier bilingual specification, Draft 2020-12 JSON schemas (`spec/schemas/`), and conformance vectors (`spec/vectors/`) |
+| [`formal/`](formal/) | Lean 4 formalization, executable reference oracle (`ogmr_verify`), and spec/header generator (`ogmr_spec_gen`) |
+| [`native/`](native/) | C++23 runtime (`src/`), generated C11 header (`include/ogmr/ogmr.h`), vendored cold-path `yyjson`, CMake presets, and GTest / C11 ABI / Lean differential test suites |
+| [`bindings/node/`](bindings/node/) | Standalone zero-dependency C++23 Node-API addon and TypeScript wrapper (`package.json`, `src/index.ts`, `test/binding.test.ts`) |
+| [`examples/ts/`](examples/ts/) | Self-contained TypeScript showcase project: world-authoring helpers (`kits/`), 8 host worlds (`worlds/`), multi-world preset catalog, Noita wand compiler & behavioral audit (`presets/`), and Blueprint Studio (`viz/`) |
+| [`scripts/verify_release_gates.ps1`](scripts/verify_release_gates.ps1) | Six-gate release verifier covering Lean, CMake workflows, C11/C++23 header matrix, shared-library export parity, Node/TypeScript suites, and JSON schema/hygiene checks |
 
-*(Pre-1.0 TypeScript prototype directories — `src/`, `lexicons/`, `kits/`, `harness/`, `worlds/`, `fixtures/`, `test/`, `viz/`, and root `examples/*.ts` — remain archived in the repository.)*
+## Prerequisites
 
----
+- **Native runtime (`native/`)**: CMake `>= 3.25` for workflow presets (`>= 3.20` for direct configuration), Ninja, and a C11/C++23 compiler (MSVC via Visual Studio Developer Shell on Windows; see `native/CMakePresets.json`).
+- **Node-API binding (`bindings/node/`)**: Node.js `>= 24` (zero npm dependencies required to run the standalone binding test suite).
+- **TypeScript examples, audits & Studio (`examples/ts/`)**: Node.js `>= 24` and `npm --prefix examples/ts install`.
+- **Formal suite & release verifier (`formal/`, `scripts/verify_release_gates.ps1`)**: Lean 4 toolchain matching `formal/lean-toolchain` (`leanprover/lean4:v4.36.0`) and PowerShell (`pwsh`).
 
-## Quick Verification
+## Build, Test & Verify
+
+### Native CMake Workflows
+
+Run from `native/` (presets in `native/CMakePresets.json`: `dev`, `release-static`, `release-shared`, `release-debug`, `release-asan`):
 
 ```powershell
-# Full fail-closed v1.0.0 release verification (all 6 gates, including Debug & ASan)
-pwsh -NoProfile -File scripts/verify_release_gates.ps1 -Full
+# Incremental static build and native tests
+cmake --workflow --preset dev
 
-# Run the TypeScript Node-API binding tests & 21 real-world v1.0.0 examples directly
+# Shared library build and native tests (outputs shared library under native/build/shared/)
+cmake --workflow --preset release-shared
+```
+
+### Node-API Binding, TypeScript Examples & Blueprint Studio
+
+```powershell
+# Build the native Node-API addon and run standalone zero-dependency binding tests
+cmake -S bindings/node -B bindings/node/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build bindings/node/build
 node --expose-gc --test bindings/node/test/binding.test.ts
-node examples/v1/run_all.ts
+
+# Install TypeScript showcase dependencies, run strict typecheck, and execute binding + Studio + 4-tier behavioral audits
+npm --prefix examples/ts install
+npm --prefix examples/ts run typecheck
+npm --prefix examples/ts test
+
+# Launch the interactive Blueprint Studio at http://localhost:5178 (and /overview)
+npm --prefix examples/ts run viz
+```
+
+### Release Verification
+
+```powershell
+# Six-gate verifier (release-static + release-shared; or `npm --prefix examples/ts run verify`)
+pwsh -NoProfile -File scripts/verify_release_gates.ps1
+
+# Extended verifier including release-debug and release-asan (or `npm --prefix examples/ts run verify:full`)
+pwsh -NoProfile -File scripts/verify_release_gates.ps1 -Full
 ```

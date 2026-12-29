@@ -42,6 +42,45 @@
     "closeReason": {
       "enum": ["DEPLETED", "BY_WORLD", "CANCELLED"]
     },
+    "jsonErrorCode": {
+      "enum": [
+        "SYNTAX",
+        "SCHEMA_TYPE",
+        "MISSING_FIELD",
+        "UNKNOWN_FIELD",
+        "UNRESOLVED_REF",
+        "DUPLICATE_NAME",
+        "VALUE_OUT_OF_RANGE",
+        "VALIDATION_FAILED"
+      ]
+    },
+    "validationErrorCode": {
+      "enum": [
+        "ARBITRAGE_CYCLE",
+        "EMPTY_GRAPH",
+        "EXIT_WEIGHT_OVERFLOW",
+        "ZERO_LATENCY_CYCLE",
+        "UNREACHABLE_CONVERSION",
+        "UNALLOWED_MEASURE",
+        "UNRESOLVED_MEASURE",
+        "INVALID_PARAM_COUNT",
+        "INVALID_EXIT_KIND",
+        "UNRESOLVED_CONCEPT"
+      ]
+    },
+    "namedLexicon": {
+      "description": "Lexicon payload that MUST carry a non-empty id for suite registry indexing and lexiconId / imports lookup.",
+      "allOf": [
+        { "$ref": "urn:ogmr:schema:lexicon:1.0.0" },
+        {
+          "type": "object",
+          "required": ["id"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
     "nullablePosBandwidth": {
       "description": "Finite positive topological bandwidth (> 0), or null for unbounded bandwidth (+INFINITY).",
       "oneOf": [
@@ -89,7 +128,7 @@
         "doc": { "type": "string" },
         "prereqLexicons": {
           "type": "array",
-          "items": { "$ref": "urn:ogmr:schema:lexicon:1.0.0" }
+          "items": { "$ref": "#/$defs/namedLexicon" }
         },
         "lexicon": { "$ref": "urn:ogmr:schema:lexicon:1.0.0" },
         "expectedMeasures": {
@@ -116,7 +155,7 @@
         "expectedStatus": { "$ref": "#/$defs/status" },
         "prereqLexicons": {
           "type": "array",
-          "items": { "$ref": "urn:ogmr:schema:lexicon:1.0.0" }
+          "items": { "$ref": "#/$defs/namedLexicon" }
         },
         "lexicon": { "type": "object" }
       }
@@ -164,16 +203,28 @@
         "topologyBandwidth": { "$ref": "#/$defs/nullableNonnegBandwidth" }
       }
     },
+    "graphValidExpect": {
+      "type": "object",
+      "required": ["nodeCount", "channelCount", "entryCount", "instanceCount", "executable"],
+      "additionalProperties": false,
+      "properties": {
+        "nodeCount": { "type": "integer", "minimum": 1 },
+        "channelCount": { "type": "integer", "minimum": 0 },
+        "entryCount": { "type": "integer", "minimum": 0 },
+        "instanceCount": { "type": "integer", "minimum": 0 },
+        "executable": { "type": "boolean" }
+      }
+    },
     "graphValidCase": {
       "type": "object",
-      "required": ["name", "target", "expectedInEntries", "expectedOutNodes"],
+      "required": ["name", "lexiconId", "graph", "expected"],
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string", "minLength": 1 },
         "doc": { "type": "string" },
-        "target": { "enum": ["PATTERN_ONLY", "DIRECT_GRAPH", "GRAPH"] },
-        "pattern": { "$ref": "urn:ogmr:schema:pattern:1.0.0" },
+        "lexiconId": { "type": "string", "minLength": 1 },
         "graph": { "$ref": "urn:ogmr:schema:graph:1.0.0" },
+        "expected": { "$ref": "#/$defs/graphValidExpect" },
         "expectedInEntries": {
           "type": "array",
           "items": { "$ref": "#/$defs/inEntryExpect" }
@@ -182,18 +233,44 @@
           "type": "array",
           "items": { "$ref": "#/$defs/outNodeExpect" }
         }
+      },
+      "if": {
+        "type": "object",
+        "required": ["expected"],
+        "properties": {
+          "expected": {
+            "type": "object",
+            "required": ["executable"],
+            "properties": {
+              "executable": { "const": true }
+            }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "required": ["expectedInEntries"],
+        "properties": {
+          "expectedInEntries": {
+            "type": "array",
+            "minItems": 1
+          }
+        }
       }
     },
     "graphInvalidCase": {
       "type": "object",
-      "required": ["name", "rule", "target", "expectedStatus"],
+      "required": ["name", "rule", "lexiconId", "expectStage", "expectStatus", "graph"],
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string", "minLength": 1 },
+        "doc": { "type": "string" },
         "rule": { "type": "string", "minLength": 1 },
-        "target": { "enum": ["PATTERN", "DIRECT_GRAPH", "GRAPH"] },
-        "expectedStatus": { "$ref": "#/$defs/status" },
-        "pattern": { "type": "object" },
+        "lexiconId": { "type": "string", "minLength": 1 },
+        "expectStage": { "enum": ["LOAD", "EXECUTION_CREATE"] },
+        "expectStatus": { "$ref": "#/$defs/status" },
+        "expectJsonError": { "$ref": "#/$defs/jsonErrorCode" },
+        "expectValidationError": { "$ref": "#/$defs/validationErrorCode" },
         "graph": { "type": "object" }
       }
     },
@@ -208,7 +285,7 @@
         "lexicons": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "urn:ogmr:schema:lexicon:1.0.0" }
+          "items": { "$ref": "#/$defs/namedLexicon" }
         },
         "valid": {
           "type": "array",
@@ -298,7 +375,8 @@
         "absorbed": { "type": "number", "minimum": 0 },
         "held": { "type": "number", "minimum": 0 },
         "unhandled": { "type": "number", "minimum": 0 },
-        "convOut": { "type": "number", "minimum": 0 }
+        "convOut": { "type": "number", "minimum": 0 },
+        "cancelled": { "type": "number", "minimum": 0 }
       }
     },
     "locusPairExpect": {
@@ -312,14 +390,13 @@
     },
     "runtimeCase": {
       "type": "object",
-      "required": ["name", "lexiconId", "adapterRules", "schedule", "expected"],
+      "required": ["name", "lexiconId", "graph", "adapterRules", "schedule", "expected"],
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string", "minLength": 1 },
         "doc": { "type": "string" },
         "equivalenceGroup": { "type": "string", "minLength": 1 },
         "lexiconId": { "type": "string", "minLength": 1 },
-        "pattern": { "$ref": "urn:ogmr:schema:pattern:1.0.0" },
         "graph": { "$ref": "urn:ogmr:schema:graph:1.0.0" },
         "executionConfig": {
           "type": "object",
@@ -434,7 +511,7 @@
         "lexicons": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "urn:ogmr:schema:lexicon:1.0.0" }
+          "items": { "$ref": "#/$defs/namedLexicon" }
         },
         "cases": {
           "type": "array",

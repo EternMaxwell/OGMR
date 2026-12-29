@@ -1,6 +1,7 @@
 import OGMR.Runtime.Adapter
 import OGMR.Runtime.Engine.Step
 import OGMR.Runtime.Engine.Theorems
+import OGMR.Interface.Authoring
 import OGMR.Spec.Attr
 
 /-!
@@ -17,7 +18,7 @@ import OGMR.Spec.Attr
      no external channel handle or external wake control surface.
   3. **Dynamic Callback-Scoped Per-Execution Non-Reentrancy (`withCallbackGuard`)**:
      Entering a callback frame (`inChannelOpen`, `inChannelStep`, `inChannelClose`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`,
-     `outChannelClose`, `mergeLoci`, or `onDiagnostic`) on Execution `A` pushes `A` onto
+     `outChannelClose`, `mergeLoci`, `diagnostic`, or `cancelResidual`) on Execution `A` pushes `A` onto
      `activeCallbackRuns` and restores the prior stack on exit; inside the frame, `Step` and
      `Cancel` targeting `A` return `.reentrantCall` (and `Release` on `A` is a no-op), while any
      distinct concurrent Execution `B ≠ A` remains unblocked and isolated.
@@ -55,12 +56,12 @@ structure RunEntry (W Locus : Type) where
   inv      : RunInv cg state
   released : Bool := false
 
-/-- A `Context` hosts concurrent `Execution` instances, each with its own Lexicon, Graph,
-stateless immutable `Adapter`, and configuration. Callers supply mutable host World state $W$ on
-each `Step` or `Cancel` call, and distinct contexts carry distinct context IDs. Each `Execution`
-maintains independent runtime state, a 1-based monotonic `ChannelId` sequence (`0` = none), and
-its runtime invariant (`RunInv`). The `Context` tracks the active callback stack and monotonic
-callback scope IDs across nested calls. -/
+/-- A `Context` can host multiple concurrent `Execution` instances at once, each with its own
+`Lexicon`, `Graph`, stateless immutable `Adapter`, and step configuration. Callers pass live host
+world state on every `Step` and `Cancel` call rather than storing world state inside the `Adapter`
+or `Execution`. Each `Execution` tracks independent runtime state and its own 1-based monotonic
+`ChannelId` sequence (`0` = none), while the `Context` tracks the active callback stack and
+monotonic callback scope IDs across nested calls. -/
 @[ogmr_def interfaceModel 10 iface_multirun "Multi-Execution Context and Concurrent Isolation"]
 structure MultiRunContext (W Locus : Type) where
   contextId          : Nat := 0
@@ -108,6 +109,22 @@ def ctxCreateRun {nM nC nCV : Nat} {W Locus : Type}
     , inv := vr0.inv
     , released := false }
   ({ ctx with nextRunId := rid + 1, runs := ctx.runs ++ [entry] }, rid)
+
+/-- `Execution.Create` formal mirror over a unified `GraphAsset`:
+    - When `asset.compiled = none` (0 automatic `IN` entries, reusable subgraph), rejects execution
+      creation with `.validationFailed` without invoking any `Adapter` callbacks or mutating
+      `MultiRunContext`;
+    - When `asset.compiled = some cg`, delegates identically to `ctxCreateRun` with zero `Adapter`
+      callbacks while preserving `ContextInv`. -/
+def ctxCreateRunAsset {nM nC : Nat} {W Locus : Type}
+    (ctx : MultiRunContext W Locus)
+    (asset : GraphAsset nM nC)
+    (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+    (initLocus : Locus) (sourceTag : Nat := 0) :
+    Except ApiStatus (MultiRunContext W Locus × Nat) :=
+  match asset.compiled with
+  | none => .error .validationFailed
+  | some cg => .ok (ctxCreateRun ctx asset.clex cg adp cfg initLocus sourceTag)
 
 /-- Internal helper: locate a non-released `RunEntry` by `runId`. -/
 def ctxFindLiveRun {W Locus : Type} (ctx : MultiRunContext W Locus) (runId : Nat) :
@@ -287,13 +304,15 @@ theorem api_releaseRun_preserves_contextInv {W Locus : Type}
     exact replaceRunEntry_other_unchanged runId (fun e => { e with released := true })
       (fun _ _ => rfl) ctx.runs otherId hne
 
-/-- `Execution.Create` and `Execution.Release` invoke no `Adapter` callbacks (`inChannelOpen`, `inChannelStep`,
-`inChannelClose`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`, `mergeLoci`, or `onDiagnostic`) and
-leave host World $W$ unchanged. Creation binds a stateless immutable `Adapter` to a fresh execution
-ID while preserving `ContextInv`. Release (including sentinel `0` no-ops) preserves `ContextInv` and
-leaves all other concurrent Executions untouched. Automatic `IN` channels open on the first
-`Execution.Step`; callers that need `CANCELLED` close callbacks must call `Execution.Cancel` before
-`Execution.Release`. -/
+/-- `Execution.Create` and `Execution.Release` invoke zero `Adapter` callbacks — neither the
+five required callbacks (`inChannelStep`, `outChannelOpen`, `outChannelPulse`,
+`outChannelStream`, `outChannelClose`) nor the five optional callbacks (`inChannelOpen`,
+`inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`) — and never modify host world
+state. Creation binds a validated stateless `Adapter` (building an `Adapter` without all five
+required callbacks returns `VALIDATION_FAILED`) to a fresh execution ID; release (including
+sentinel `0` no-ops) leaves all other concurrent Executions untouched. Automatic `IN` channels
+open on the first `Execution.Step`; if your host needs `CANCELLED` close callbacks or residual
+drains, call `Execution.Cancel` before `Execution.Release`. -/
 @[ogmr_prop iface_multirun 10 "Zero-Callback Execution Creation and Release"]
 theorem api_createRun_and_releaseRun_zero_callbacks {nM nC nCV : Nat} {W Locus : Type}
     (ctx : MultiRunContext W Locus)
@@ -309,9 +328,10 @@ theorem api_createRun_and_releaseRun_zero_callbacks {nM nC nCV : Nat} {W Locus :
   unfold ctxReleaseRun
   split <;> rfl
 
-/-- `Execution.GetState` returns `FINISHED` for sentinel `0` and for any absent or released
-`Execution`. For a live `Execution`, it returns its current lifecycle state (`ACTIVE`, `FINISHED`,
-or `CANCELLED`). -/
+/-- In the abstract multi-run model, `Execution.GetState` returns `FINISHED` for sentinel `0` or
+for any absent or released execution ID, and returns the current lifecycle state (`ACTIVE`,
+`FINISHED`, or `CANCELLED`) for a live `Execution`. Concrete bindings must invalidate released
+native handles rather than dereferencing destroyed objects. -/
 @[ogmr_prop iface_multirun 30 "Execution.GetState Semantics"]
 theorem api_runGetState_exact {W Locus : Type} (ctx : MultiRunContext W Locus) :
     ctxRunGetState ctx 0 = .finished ∧
@@ -326,6 +346,40 @@ theorem api_runGetState_exact {W Locus : Type} (ctx : MultiRunContext W Locus) :
   · intro rid e hnz hsome
     unfold ctxRunGetState
     simp [hnz, hsome]
+
+/-- `Execution.Create` requires an executable `Graph` with at least one automatic `IN` entry
+(`entryCount >= 1`). Passing a reusable 0-entry `Graph` fails immediately with `VALIDATION_FAILED`
+without invoking any `Adapter` callbacks or modifying `Context` state. For any `Graph` produced by
+`GraphBuilder.Build`, zero-entry rejection holds if and only if `entryCount == 0`. -/
+@[ogmr_prop iface_multirun 40 "Zero-Entry Graph Execution Guard"]
+theorem api_createRun_rejects_zero_entry_graph {nM nC : Nat} {W Locus : Type}
+    (ctx : MultiRunContext W Locus)
+    (asset : GraphAsset nM nC)
+    (adp : Adapter nM nC W Locus) (cfg : RunConfig)
+    (initLocus : Locus) (sourceTag : Nat) (hinv : ContextInv ctx) :
+    (asset.compiled = none →
+      ctxCreateRunAsset ctx asset adp cfg initLocus sourceTag = .error .validationFailed) ∧
+    (∀ cg : CoreGraph nM nC (2 * asset.nV), asset.compiled = some cg →
+      let res := ctxCreateRun ctx asset.clex cg adp cfg initLocus sourceTag
+      ctxCreateRunAsset ctx asset adp cfg initLocus sourceTag = .ok res ∧
+      res.1.world = ctx.world ∧
+      ContextInv res.1 ∧
+      res.2 = ctx.nextRunId) ∧
+    (∀ gb : GraphBuilderState nM nC, graphBuilderBuild gb = .ok asset →
+      (asset.entryCount = 0 ↔
+        ctxCreateRunAsset ctx asset adp cfg initLocus sourceTag = .error .validationFailed)) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hnone
+    unfold ctxCreateRunAsset; simp [hnone]
+  · intro cg hsome
+    unfold ctxCreateRunAsset; rw [hsome]
+    have hc := api_createRun_preserves_contextInv ctx asset.clex cg adp cfg initLocus sourceTag hinv
+    exact ⟨rfl, rfl, hc.1, hc.2⟩
+  · intro gb hbuild
+    have hiff := ((graphBuilderBuild_sound gb).2 asset hbuild).2.2.2.2.2.2.1
+    rw [← hiff]
+    unfold ctxCreateRunAsset
+    cases asset.compiled <;> simp
 
 private theorem checkRunControlGuard_ok_find {W Locus : Type}
     (ctx : MultiRunContext W Locus) (runId : Nat) (dTauNeg : Bool) (e : RunEntry W Locus)
@@ -447,11 +501,12 @@ theorem api_stepRun_and_cancelRun_terminal_rejected {W Locus : Type} [DecidableE
   · unfold ctxCancelRun checkRunControlGuard
     simp [hnz, hnre, hfind, hterm]
 
-/-- Stepping or cancelling an active `Execution` preserves `ContextInv` and every `Execution`'s
-`RunInv` while leaving other concurrent Executions untouched. `Cancel` transitions
-`Execution.GetState` to `CANCELLED`. For non-zero IDs, reentering an active callback returns
-`REENTRANT_CALL` before a negative `Step` duration returns `INVALID_ARGUMENT`. Calling `Step` or
-`Cancel` on a terminal `Execution` returns `INVALID_STATE`. -/
+/-- Stepping or cancelling an active `Execution` preserves all runtime conservation and structural
+invariants across the `Context` while leaving every other concurrent `Execution` untouched.
+`Cancel` transitions `Execution.GetState` to `CANCELLED`. For non-zero IDs, reentering an active
+callback returns `REENTRANT_CALL` before a negative `Step` duration returns `INVALID_ARGUMENT`.
+Calling `Step` or `Cancel` on a terminal `Execution` (`FINISHED` or `CANCELLED`) returns
+`INVALID_STATE`. -/
 @[ogmr_prop iface_multirun 20 "Cross-Execution State Isolation and Terminal-State Guards"]
 theorem api_stepRun_preserves_all_runInv_and_contextInv {W Locus : Type} [DecidableEq Locus] :
     (∀ (ctx ctx' : MultiRunContext W Locus) (runId : Nat) (dTau : Rat),
@@ -472,10 +527,11 @@ theorem api_stepRun_preserves_all_runInv_and_contextInv {W Locus : Type} [Decida
    api_cancelRun_isolates_other_runs,
    api_stepRun_and_cancelRun_terminal_rejected⟩
 
-/-- Sentinel `0` returns `INVALID_ARGUMENT`. For non-zero IDs, `Step` and `Cancel` evaluate
-guards in order: `REENTRANT_CALL` for active-callback reentry, `INVALID_ARGUMENT` for a negative
-`Step` duration, and `INVALID_STATE` for an absent or released `Execution`. By contrast, unknown
-non-zero asset IDs in builder lookups return `NOT_FOUND`. -/
+/-- Sentinel `0` returns `INVALID_ARGUMENT`. For non-zero execution IDs, `Step` and `Cancel`
+check guards in order: `REENTRANT_CALL` for active-callback reentry, `INVALID_ARGUMENT` for a
+negative `Step` duration, and `INVALID_STATE` for an absent, released, or terminal `Execution`.
+By contrast, unknown non-zero domain IDs in builder and inspection lookups return `NOT_FOUND`
+(while out-of-range positional indices return `INVALID_ARGUMENT`). -/
 @[ogmr_prop iface_multirun 50 "Control-Call Guard Precedence"]
 theorem api_stepRun_cancelRun_guards_complete {W Locus : Type} [DecidableEq Locus]
     (ctx : MultiRunContext W Locus) :
@@ -677,7 +733,7 @@ def locusSinkWrite {Locus : Type} (tok : LocusSinkToken Locus) (loc : Locus) :
 
 /-! ### 2.2 Unified Callback Frame Minting & Permission Matrix -/
 
-/-- All nine Adapter callback entry points, distinguishing `OUT(concept)` (`conceptId = some _`)
+/-- All ten Adapter callback entry points, distinguishing `OUT(concept)` (`conceptId = some _`)
     from read-only `OUT(NONE)` (`conceptId = none`). -/
 inductive AdapterCallbackFrame where
   | inChannelOpen
@@ -689,6 +745,7 @@ inductive AdapterCallbackFrame where
   | outChannelClose
   | mergeLoci
   | onDiagnostic
+  | cancelResidual
   deriving DecidableEq, Repr
 
 /-- The four non-owning stack-frame-scoped callback handles. -/
@@ -738,7 +795,7 @@ inductive ScopedActionCmd (Locus : Type) where
 
 /-- Mint the stack-frame-scoped handle (if any) for an `AdapterCallbackFrame`.
     Read-only `OUT(NONE)` deliveries (`conceptId = none`) and read-only callbacks
-    (`inChannelClose`, `outChannelClose`, `onDiagnostic`) receive `none`. -/
+    (`inChannelClose`, `outChannelClose`, `diagnostic`, `cancelResidual`) receive `none`. -/
 def mintFrameHandle {Locus : Type} (ctxId sid : Nat) :
     AdapterCallbackFrame → Option (ScopedHandle Locus)
   | .inChannelOpen              => some (.openScope { contextId := ctxId, active := true, kind := .inChannelOpen, scopeId := sid })
@@ -753,6 +810,7 @@ def mintFrameHandle {Locus : Type} (ctxId sid : Nat) :
   | .inChannelClose             => none
   | .outChannelClose            => none
   | .onDiagnostic        => none
+  | .cancelResidual      => none
 
 /-- Apply any of the eleven scoped actions to an optional `ScopedHandle`. Returns `.error .invalidState`
     when no handle was minted (`none`), when the handle does not match the action, or when the
@@ -872,28 +930,21 @@ def ctxApplyScopedAction {W Locus : Type} (ctx : MultiRunContext W Locus)
     else applyScopedAction (some h) cmd
 
 /-- The four scoped callback tokens (`OpenScope`, `InScope`, `OutScope`, and `LocusSink`) enforce
-the full eleven-action callback permission matrix across all nine `Adapter` callbacks:
+the 11-action permission matrix in §4.2 across all 10 `Adapter` callbacks (5 required:
+`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`; 5
+optional: `inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`):
 
-1. Inactive tokens (`active = false`) and absent tokens (`none`) reject all eleven actions with
-   `INVALID_STATE`.
-2. Read-only `OUT(NONE)` deliveries (`conceptId = none` on `outChannelPulse` and `outChannelStream`; `outChannelOpen`
-   is never invoked for `OUT(NONE)` and likewise mints no handle) and read-only callbacks
-   (`inChannelClose`, `outChannelClose`, `onDiagnostic`) mint no writable handle (`none`) and reject all eleven
-   actions with `INVALID_STATE`.
-3. Inside `inChannelOpen` and `outChannelOpen` (`conceptId ≠ none`), `OpenScope` permits `SetBandwidth`,
-   `SetOutLocus`, and `Close`, while all eight non-open actions return `INVALID_STATE`.
-4. Inside `inChannelStep`, `InScope` permits `Supply`, `SetOutLocus`, and `Close`, while all eight
-   non-input actions return `INVALID_STATE`.
-5. Inside `outChannelPulse` (`conceptId ≠ none`), `OutScope` permits `Consume`, `SetOutLocus`, and
-   `AddMatch` (for `gain ≥ 0`; `gain < 0` returns `INVALID_ARGUMENT`), treats `Close` as a pure
-   no-op returning `OK` without changing closing state (pulses always close with `DEPLETED`), and
-   rejects all seven non-output actions with `INVALID_STATE`.
-6. Inside `outChannelStream` (`conceptId ≠ none`), `OutScope` permits `Consume`, `SetOutLocus`,
-   `AddMatch` (for `gain ≥ 0`; `gain < 0` returns `INVALID_ARGUMENT`), and `Close` (setting
-   `shouldClose = true` to close `BY_WORLD`), while rejecting all seven non-output actions with
-   `INVALID_STATE`.
-7. Inside `mergeLoci`, `LocusSink` permits `Write` and rejects all ten other actions with
-   `INVALID_STATE`. -/
+1. **Role-scoped minting and rejection**: each active callback mints only its designated token and
+   rejects actions outside its permitted subset with `INVALID_STATE`. Read-only `OUT(NONE)`
+   deliveries (which never invoke `outChannelOpen`) and read-only notifications (`inChannelClose`,
+   `outChannelClose`, `diagnostic`, `cancelResidual`) mint no writable token; invoking any scoped
+   action with an absent token returns `INVALID_ARGUMENT`, whereas invoking with an expired token
+   returns `INVALID_STATE`.
+2. **Match-gain domain guard**: `OutScope.AddMatch` accepts finite `gain >= 0` and rejects
+   negative or non-finite gains with `INVALID_ARGUMENT`.
+3. **Pulse close semantics**: inside `outChannelPulse` for `OUT(concept)`, `OutScope.Close` is a
+   pure no-op returning `OK` (pulses always close as `DEPLETED`), whereas inside `outChannelStream`
+   it requests `BY_WORLD` closure and unseals held measure. -/
 @[ogmr_unit interfaceFirewall 20 iface_scoped_tokens "Scoped Callback Token Permissions"]
 theorem scoped_callback_firewall_exact {Locus : Type} :
     -- (1) Inactive tokens (`active = false`) and absent optional tokens (`none`) reject all 11 actions
@@ -928,12 +979,14 @@ theorem scoped_callback_firewall_exact {Locus : Type} :
       mintFrameHandle (Locus := Locus) ctxId sid .inChannelClose = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid .outChannelClose = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid .onDiagnostic = none ∧
+      mintFrameHandle (Locus := Locus) ctxId sid .cancelResidual = none ∧
       applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelOpen none)) cmd = .error .invalidState ∧
       applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelPulse none)) cmd = .error .invalidState ∧
       applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelStream none)) cmd = .error .invalidState ∧
       applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .inChannelClose) cmd = .error .invalidState ∧
       applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .outChannelClose) cmd = .error .invalidState ∧
-      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .onDiagnostic) cmd = .error .invalidState) ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .onDiagnostic) cmd = .error .invalidState ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .cancelResidual) cmd = .error .invalidState) ∧
     -- (3) Active `OpenScope` (`inChannelOpen` / `outChannelOpen (some c)`): permits 3 open actions, rejects all 8 others
     (∀ (ot : OpenScopeToken Locus) (ctxId sid c : Nat)
        (bw : Bandwidth Rat) (loc : Locus) (amt cons g : Rat),
@@ -1313,11 +1366,11 @@ def execCallbackProg {W Locus : Type} :
     (restoreScopeFrame ctx ctxOut (onExit ctxOut.world tokOut.written),
      { framesOut with locusSinkFrames := framesOut.locusSinkFrames.filter (fun p => p.1 != sid) })
 
-/-- Across contexts with distinct context IDs, all eleven scoped operations across `OpenScope`,
-`InScope`, `OutScope`, and `LocusSink` reject live foreign tokens (`active = true`,
-`tok.contextId ≠ ctx.contextId`) with `INVALID_ARGUMENT`, leaving any live frame in the target
-context with a matching local scope ID unchanged. Genuinely expired tokens (`active = false`)
-return `INVALID_STATE` across all eleven operations regardless of their former context. -/
+/-- Across distinct `Context` instances, passing a live callback token belonging to another
+`Context` returns `INVALID_ARGUMENT` on all eleven scoped operations (`OpenScope`, `InScope`,
+`OutScope`, and `LocusSink`), even if the target `Context` has a live callback frame with the same
+numeric scope ID. Expired tokens always return `INVALID_STATE` regardless of which `Context`
+originally issued them. -/
 @[ogmr_prop iface_scoped_tokens 60 "Cross-Context Callback Token Isolation"]
 theorem api_cross_context_token_isolation {W Locus : Type}
     (a b : MultiRunContext W Locus) (h : a.contextId ≠ b.contextId)
@@ -1535,7 +1588,7 @@ theorem execCallbackProg_preserves_inv_and_monotone {W Locus : Type}
            rfl, rfl, hBody.2.2.2.2.1, hBody.2.2.2.2.2.1, hBody.2.2.2.2.2.2⟩
 
 /-- Dynamic callback-scoped execution wrapper modeling Core's per-Execution reentrancy call stack
-    for read-only callbacks (`inChannelClose`, `outChannelClose`, `onDiagnostic`): pushes `activeRunId` onto
+    for read-only callbacks (`inChannelClose`, `outChannelClose`, `diagnostic`, `cancelResidual`): pushes `activeRunId` onto
     `activeCallbackRuns`, executes an arbitrarily nested structured `CallbackProg`, and restores
     `activeCallbackRuns` and `activeScopeIds` on exit while preserving every inner `nextScopeId`
     advancement. -/
@@ -1577,14 +1630,14 @@ theorem withCallbackGuard_preserves_inv_and_monotone {W Locus : Type}
 
 /-- Per-`Execution` non-reentrancy is enforced through the `Context`'s active callback stack:
 
-1. At any callback nesting depth (including `A → B → A`), calling `Step` (for any $\Delta\tau$,
-   checked before negative-duration validation) or `Cancel` on an `Execution` currently on the
-   active callback stack returns `REENTRANT_CALL` without modifying state. Calling `Release` on
-   that `Execution` is a no-op.
-2. Distinct Executions not on the active callback stack remain unblocked and can be stepped or
-   cancelled independently.
-3. Exiting a callback frame restores the prior active callback stack and active scope set while
-   keeping monotonic scope ID advancement across nested frames. -/
+1. At any nesting depth (including indirect cycles such as `A → B → A`), calling `Step` (for any
+   $\Delta\tau$, checked before negative-duration validation) or `Cancel` on an `Execution` already
+   on the active callback stack returns `REENTRANT_CALL` without mutating state. Calling `Release`
+   on that `Execution` is a no-op.
+2. Other Executions not on the active callback stack remain unblocked and can be stepped or
+   cancelled freely.
+3. Exiting a callback frame restores the previous active callback stack and live scope set while
+   advancing scope IDs monotonically. -/
 @[ogmr_unit interfaceFirewall 10 iface_reentrancy "Per-Execution Non-Reentrancy Guard"]
 theorem api_perRun_nonReentrancy_guard {W Locus : Type} [DecidableEq Locus] (ctx : MultiRunContext W Locus)
     (activeRunId : Nat) (body : CallbackProg W Locus) :
@@ -2094,19 +2147,17 @@ private theorem dispatchFrameCore_scope_lifetime {W Locus Tok Rep : Type}
          allRetiredScopeOpsRejected_of_not_mem _ sid h3,
          allRetiredScopeOpsRejected_of_not_mem _ sid h4⟩
 
-/-- Guarded dispatch for `inChannelOpen`, `outChannelOpen`, `inChannelStep`, `outChannelPulse`, `outChannelStream`, and `mergeLoci`
-preserves `ContextInv` and enforces three frame-lifecycle rules:
+/-- Guarded callback dispatch for `inChannelOpen`, `outChannelOpen`, `inChannelStep`,
+`outChannelPulse`, `outChannelStream`, and `mergeLoci` enforces three frame-lifetime rules:
 
-1. Exiting a callback frame restores the active callback stack and active scope set, preserves
-   `contextId`, advances the monotonic scope ID counter across nested calls, omits writable tokens
-   on `OUT(NONE)` (`conceptId = none`), leaves `shouldClose = false` on `outChannelPulse`, and marks
-   returned tokens inactive.
-2. Any outer or nested `OpenScope`, `InScope`, `OutScope`, or `LocusSink` token retained after its
-   frame exits returns `INVALID_STATE` on all eleven same-context scoped actions, both immediately
-   after return and inside later callback frames at arbitrary nesting depth.
-3. During nested callbacks (`A → B → A`), `Step` and `Cancel` are blocked on both `A` and `B` while
-   any distinct `Execution` `C` remains unblocked. Installing and popping the active callback stack
-   at runtime is an audited host obligation. -/
+1. On callback exit, the frame's scoped token expires immediately; read-only `OUT(NONE)`
+   deliveries mint no writable token (`INVALID_ARGUMENT` on absent token, `INVALID_STATE` on
+   expired token), and `OutScope.Close` inside `outChannelPulse` leaves closing state unchanged.
+2. Any saved `OpenScope`, `InScope`, `OutScope`, or `LocusSink` token used after its callback
+   frame returns `INVALID_STATE` on all eleven same-context scoped actions — both immediately
+   after return and inside any later callback frame.
+3. Implementations must push and pop the active callback stack on callback entry and exit so the
+   nested reentrancy guard above holds across arbitrary callback depth. -/
 @[ogmr_prop iface_reentrancy 10 "Nested Reentrancy and Scope Expiration"]
 theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type} [DecidableEq Locus]
     (ctx : MultiRunContext W Locus) (hinv : ContextInv ctx)

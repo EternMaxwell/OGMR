@@ -218,6 +218,8 @@ private def mkAdapter (nM nC : Nat) (inR : InRule) (outRs : List OutRule) :
     | .consumedClamped    => { w' with diag2 := w'.diag2 + 1 }
     | .matchGainClamped   => { w' with diag3 := w'.diag3 + 1 }
     | .activationLimitHit => { w' with diag4 := w'.diag4 + 1 }
+  cancelResidual := fun w info =>
+    { w with trace := w.trace ++ [s!"CR:{info.measureId.val}:{ratExactStr info.amount}"] }
 
 private def parseIntStrict (s : String) : Except String Int :=
   match s.toInt? with
@@ -459,27 +461,30 @@ private def parseAndRunCase (caseId : String) (lines : List String) : Except Str
               else none
             { fromNode := mkFinV u, toNode := mkFinV v, exit := exOpt, weight := w, bandwidth := bw }
         let g : FlowGraph nM nC nV := { nodes := nodesFn, edges := edgesList }
-        if !validateGraph clex g then
-          return s!"RES {caseId} ERR_GRAPH"
-        else
-          let cg := lowerGraph clex g
-          let adp := mkAdapter nM nC inRule outRules
-          let mut vr := createRunCore cg ({} : TraceWorld) (0 : Nat) 0 1
-          for act in actions do
-            match act with
-            | .step dt =>
-              vr := stepRunCore clex cg adp cfg vr dt
-            | .cancel =>
-              vr := cancelRunCore cg adp vr
-          let w := vr.world
-          let mut mParts : List String := []
-          for m in List.finRange nM do
-            let L := vr.run.ledger m
-            let h := physicalHeld cg vr.run m
-            mParts := mParts ++ [s!"m{m.val}:{ratExactStr L.inflow},{ratExactStr L.convIn},{ratExactStr L.convOut},{ratExactStr L.absorbed},{ratExactStr L.unhandled},{ratExactStr h}"]
-          let mStr := String.intercalate " " mParts
-          let trStr := if w.trace.isEmpty then "-" else String.intercalate ";" w.trace
-          return s!"RES {caseId} OK status={statusNum vr.run.status} opens={w.openCount} steps={w.stepCount} closes={w.closeCount} diags={w.diagCount} d0={w.diag0} d1={w.diag1} d2={w.diag2} d3={w.diag3} d4={w.diag4} asums={ratExactStr w.outBudgetSum} dtsum={ratExactStr w.dtSum} trace={trStr} | {mStr}"
+        match snapFlowGraphExitWeights g with
+        | .error _ => return s!"RES {caseId} ERR_GRAPH"
+        | .ok g' =>
+          if !validateGraph clex g' then
+            return s!"RES {caseId} ERR_GRAPH"
+          else
+            let cg := lowerGraph clex g'
+            let adp := mkAdapter nM nC inRule outRules
+            let mut vr := createRunCore cg ({} : TraceWorld) (0 : Nat) 0 1
+            for act in actions do
+              match act with
+              | .step dt =>
+                vr := stepRunCore clex cg adp cfg vr dt
+              | .cancel =>
+                vr := cancelRunCore cg adp vr
+            let w := vr.world
+            let mut mParts : List String := []
+            for m in List.finRange nM do
+              let L := vr.run.ledger m
+              let h := physicalHeld cg vr.run m
+              mParts := mParts ++ [s!"m{m.val}:{ratExactStr L.inflow},{ratExactStr L.convIn},{ratExactStr L.convOut},{ratExactStr L.absorbed},{ratExactStr L.unhandled},{ratExactStr h},{ratExactStr L.cancelled}"]
+            let mStr := String.intercalate " " mParts
+            let trStr := if w.trace.isEmpty then "-" else String.intercalate ";" w.trace
+            return s!"RES {caseId} OK status={statusNum vr.run.status} opens={w.openCount} steps={w.stepCount} closes={w.closeCount} diags={w.diagCount} d0={w.diag0} d1={w.diag1} d2={w.diag2} d3={w.diag3} d4={w.diag4} asums={ratExactStr w.outBudgetSum} dtsum={ratExactStr w.dtSum} trace={trStr} | {mStr}"
 
 private def runCase (caseId : String) (lines : List String) : String :=
   match parseAndRunCase caseId lines with

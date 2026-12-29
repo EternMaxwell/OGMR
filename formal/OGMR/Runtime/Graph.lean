@@ -701,10 +701,10 @@ def validChannelExit (srcHasConcept : Bool) (exit : Option ExitKind) : Bool :=
 def validChannelWeight (weight : Rat) : Bool :=
   decide (0 ≤ weight) && decide (weight ≤ 1)
 
-/-- Static pattern validator for reusable `FlowGraph` / `Pattern` modules:
+/-- Static structural validator for reusable `FlowGraph` modules (0 or more auto-`IN` entries):
     validates all node/concept/param/weight/edge/conversion invariants and the Perron–Frobenius
     contractive zero-latency cycle rule, WITHOUT requiring an auto-`IN` entry (`hasEntry` is
-    checked only when building a runnable `FlowGraph`). -/
+    checked only when compiling an executable `CoreGraph`). -/
 def validatePattern {nM nC nV : Nat} (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV) : Bool :=
   let nonEmpty := decide (0 < nV)
   let nodesOk := (List.finRange nV).all (fun v =>
@@ -1322,9 +1322,10 @@ routers and presents it to `inChannelOpen` and `outChannelOpen`. The Adapter set
 $B_{\text{eff}} \in [0, +\infty]$ at open (defaulting to $+\infty$; explicit $0$ creates a sealed
 hold) and reports supply or consumption during `inChannelStep`, `outChannelPulse`, and `outChannelStream`.
 
-- Entry `IN` node: the greatest fixed-point downstream drain capacity in $[0, +\infty]$. At each
-  node it takes the minimum of $B_e / w_e$ over active outgoing edges, traversing stateless
-  routers recursively and scaling across measure conversions by the optimal conversion rate $R^*$.
+- Entry `IN` node: the greatest fixed-point downstream drain capacity in $(0, +\infty]$. At each
+  node it takes the minimum of $\min(B_e, D_{\text{down}}) / w_e$ over active outgoing edges,
+  where $D_{\text{down}} = D(v) / R^*(m_u \to m_v)$ when target $v$ is a stateless router and
+  $+\infty$ otherwise.
 - Action `OUT` node: the minimum of its transitive upstream supply cap and its transitive `FLOW`
   drain cap in $[0, +\infty]$. Each incoming active edge from $u$ contributes at most
   $\min(B_e, w_e S(u)) \cdot R^*(m_u \to m_v)$, yielding $+\infty$ when unthrottled and $0$ on an
@@ -4396,10 +4397,9 @@ theorem lowerGraph_lifWorldOut_inCap_infinite {nM nC nV : Nat}
 
 /-! ## 10. Example-Independent Static Validation & Lowering Soundness Laws -/
 
-/-- Both pattern validation and full graph validation reject any flow graph containing an internal
-edge with non-positive finite bandwidth ($b \le 0$), preventing stalled zero-capacity internal pipes.
-Surface authoring lowers internal bandwidth `0` to $+\infty$ before Tier 1 Core graph validation,
-so every finite bandwidth remaining in the normalized Core graph must be strictly positive. -/
+/-- Both structural graph validation and executable graph validation reject any flow graph containing
+an internal edge with non-positive finite bandwidth ($b \le 0$), ensuring every internal edge carries
+bandwidth $B \in (0, +\infty]$ and preventing stalled zero-capacity internal pipes. -/
 @[ogmr_prop core_surface_graph 10 "Rejection of Non-Positive Internal Bandwidth"]
 theorem validatePattern_rejects_nonpos_bandwidth {nM nC nV : Nat}
     (clex : CompiledLexicon nM nC) (g : FlowGraph nM nC nV)

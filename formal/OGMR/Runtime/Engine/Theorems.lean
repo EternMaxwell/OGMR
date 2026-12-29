@@ -86,13 +86,15 @@ theorem engine_cancelRun_all_closed {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
         · simp only [Bool.not_false, ↓reduceIte]; exact ⟨_, _, rfl, rfl⟩
         · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl, hc⟩)
       vr.run.inChannels vr.world [] (fun _ h => by cases h) (fun _ _ => trivial)
-  · exact foldl_snoc_forall (fun _ => True) (fun (c : OutChState nM nC nCV Locus) => c.closed = true)
+  · intro c hc
+    rcases List.mem_map.mp hc with ⟨c0, hc0, rfl⟩
+    exact foldl_snoc_forall (fun _ => True) (fun (c : OutChState nM nC nCV Locus) => c.closed = true)
       (cancelOutStep adp vr.run.sourceTag)
       (fun acc c _ => by
         dsimp only [cancelOutStep]; cases hc : c.closed
         · simp only [Bool.not_false, ↓reduceIte]; exact ⟨_, _, rfl, rfl⟩
         · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl, hc⟩)
-      vr.run.outChannels _ [] (fun _ h => by cases h) (fun _ _ => trivial)
+      vr.run.outChannels _ [] (fun _ h => by cases h) (fun _ _ => trivial) c0 hc0
   · exact foldl_snoc_forall (fun _ => True) (fun (u : UnhandledChState nM Locus) => u.closed = true)
       (cancelUnhandledStep (nM := nM) (W := W) (Locus := Locus))
       (fun acc u _ => by
@@ -100,6 +102,39 @@ theorem engine_cancelRun_all_closed {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
         · simp only [Bool.not_false, ↓reduceIte]; exact ⟨_, _, rfl, rfl⟩
         · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]; exact ⟨_, _, rfl, hu⟩)
       vr.run.unhandledChs _ [] (fun _ h => by cases h) (fun _ _ => trivial)
+
+/-- Cancelling an active Execution drains all physical held measure to zero and transfers it
+atomically into the `cancelled` ledger column while preserving all other ledger columns and
+closing the six-column conservation balance with zero physical residue. -/
+@[ogmr_prop lifecycle_ledger 45 "Zero-Residual Cancellation Conservation"]
+theorem engine_cancelRun_zero_residual {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
+    {W Locus : Type} (adp : Adapter nM nC W Locus)
+    (vr : VerifiedRun cg W Locus) (hact : vr.run.status = .active) :
+    let res := cancelRunCore cg adp vr
+    res.run.status = .cancelled ∧
+    AllBoundaryClosed res.run ∧
+    ∀ m : Fin nM,
+      physicalHeld cg res.run m = 0 ∧
+      res.run.ledger m =
+        { vr.run.ledger m with cancelled := (vr.run.ledger m).cancelled + physicalHeld cg vr.run m } ∧
+      (res.run.ledger m).inflow + (res.run.ledger m).convIn =
+        (((res.run.ledger m).absorbed + (res.run.ledger m).unhandled) +
+         (res.run.ledger m).cancelled) + (res.run.ledger m).convOut := by
+  have hcl := engine_cancelRun_all_closed cg adp vr hact
+  refine ⟨hcl.1, hcl.2, fun m => ?_⟩
+  have h0 := cancelRunCore_physicalHeld_zero cg adp vr hact m
+  have hl := cancelRunCore_ledger_eq cg adp vr hact m
+  have hbal := (cancelRunCore cg adp vr).inv.1 m
+  unfold LedgerBalanced at hbal
+  change ((cancelRunCore cg adp vr).run.ledger m).inflow +
+         ((cancelRunCore cg adp vr).run.ledger m).convIn =
+         ((((cancelRunCore cg adp vr).run.ledger m).absorbed +
+           physicalHeld cg (cancelRunCore cg adp vr).run m) +
+          ((cancelRunCore cg adp vr).run.ledger m).unhandled +
+          ((cancelRunCore cg adp vr).run.ledger m).cancelled) +
+         ((cancelRunCore cg adp vr).run.ledger m).convOut at hbal
+  rw [h0, Rat.add_zero] at hbal
+  exact ⟨h0, hl, hbal⟩
 
 theorem engine_finished_all_closed {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {W Locus : Type}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
@@ -406,8 +441,9 @@ theorem engine_finished_zero_held {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {
       physicalHeld cg (vrCheckTerminationAndFlush adp vr).run m = 0 ∧
       ((vrCheckTerminationAndFlush adp vr).run.ledger m).inflow +
         ((vrCheckTerminationAndFlush adp vr).run.ledger m).convIn =
-      ((vrCheckTerminationAndFlush adp vr).run.ledger m).absorbed +
+      (((vrCheckTerminationAndFlush adp vr).run.ledger m).absorbed +
         ((vrCheckTerminationAndFlush adp vr).run.ledger m).unhandled +
+        ((vrCheckTerminationAndFlush adp vr).run.ledger m).cancelled) +
         ((vrCheckTerminationAndFlush adp vr).run.ledger m).convOut := by
   let res := vrCheckTerminationAndFlush adp vr
   have hInv := res.inv
@@ -430,12 +466,11 @@ theorem engine_finished_zero_held {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {
       · rfl
     have hpendNil : vr.run.pendingTokens = [] :=
       List.isEmpty_iff.mp (by cases h1 : vr.run.pendingTokens.isEmpty <;> simp_all)
-    have hnc : vr.run.status ≠ .cancelled := by rw [hwas]; decide
     have houtZero : ∀ c ∈ vr.run.outChannels, c.q = 0 := by
       intro c hc
       have hm := List.any_eq_false.mp hnoOut c hc
       have hcl : c.closed = true := by cases hcc : c.closed <;> simp_all
-      exact vr.inv.2.2.1 hnc c hc hcl
+      exact vr.inv.2.2.1 c hc hcl
     have hintZero : ∀ b ∈ vr.run.intBufs, b.q = 0 := by
       intro b hb
       have hm := List.any_eq_false.mp hnoInt b hb
@@ -538,7 +573,8 @@ theorem engine_finished_zero_held {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV} {
     have hbal := hInv.1 m
     unfold LedgerBalanced at hbal
     change (res.run.ledger m).inflow + (res.run.ledger m).convIn =
-           (((res.run.ledger m).absorbed + physicalHeld cg res.run m) + (res.run.ledger m).unhandled) +
+           ((((res.run.ledger m).absorbed + physicalHeld cg res.run m) + (res.run.ledger m).unhandled) +
+            (res.run.ledger m).cancelled) +
            (res.run.ledger m).convOut at hbal
     rw [hphys0, Rat.add_zero] at hbal
     exact ⟨hphys0, hbal⟩
@@ -989,9 +1025,9 @@ private theorem statusStageInv {nM nC nCV : Nat} (clex : CompiledLexicon nM nC)
 /-- Whenever an active Execution finishes naturally (`FINISHED`), every boundary channel (`IN`,
 `OUT(concept)`, and `OUT(NONE)`) is closed, all physical buffers and accumulators are empty
 (`held = 0`), and the open-system ledger closes with zero residual for every measure $m$ in the
-Lexicon:
+Lexicon (with $\text{cancelled}(m) = 0$ on uncancelled runs):
 
-$$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{unhandled}(m) + \text{convOut}(m)$$
+$$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{unhandled}(m) + \text{cancelled}(m) + \text{convOut}(m)$$
 
 To terminate on graphs with zero-time loops without losing threshold crossings, OGMR separates
 fresh (clean) charge from measure already rejected during a zero-time settlement. Routers and LIF
@@ -1009,7 +1045,8 @@ theorem engine_stepRunCore_finished_exact_conservation
     ∀ m : Fin nM,
       physicalHeld cg res.run m = 0 ∧
       (res.run.ledger m).inflow + (res.run.ledger m).convIn =
-        (res.run.ledger m).absorbed + (res.run.ledger m).unhandled + (res.run.ledger m).convOut := by
+        (((res.run.ledger m).absorbed + (res.run.ledger m).unhandled) +
+         (res.run.ledger m).cancelled) + (res.run.ledger m).convOut := by
   dsimp only
   unfold stepRunCore at hfin ⊢
   have hne : ¬ (vr.run.status ≠ .active) := fun h => h hact
@@ -1036,11 +1073,11 @@ theorem engine_terminal_state_rejects_invalid_state {nM nC nCV : Nat}
   · unfold stepRunCore; simp [hterm]
   · unfold cancelRunCore; simp [hterm]
 
-/-- Creating a fresh Execution invokes zero Adapter callbacks and leaves the Target World state
-untouched. The new Execution starts in the `ACTIVE` state with automatic `IN` entries not yet
-opened, `nextChannelId = 1`, its recorded `runId` and `sourceTag`, and all measure ledger columns
-initialized to zero. -/
-@[ogmr_prop lifecycle_ledger 40 "Zero-Callback Creation and Initial State"]
+/-- Prior to Tick 1, an initialized Execution is in the `ACTIVE` state with no Adapter callbacks
+emitted and Target World state unchanged: automatic `IN` entries are not yet opened, no channels
+are open or buffered, the `ChannelId` allocation counter starts at `1`, its recorded `runId` and
+`sourceTag` are stored, and every measure ledger column starts at zero. -/
+@[ogmr_prop lifecycle_ledger 40 "Initial Execution State Before Tick 1"]
 theorem engine_createRunCore_zero_callbacks {nM nC nCV : Nat} (cg : CoreGraph nM nC nCV)
     {W Locus : Type} (w0 : W) (initLocus : Locus) (tag : Nat := 0) (runId : Nat := 1) :
     let vr0 := createRunCore cg w0 initLocus tag runId
@@ -1067,9 +1104,10 @@ theorem engine_createRun_zero_callbacks {nM nC nV : Nat} (clex : CompiledLexicon
   engine_createRunCore_zero_callbacks (lowerGraph clex g) w0 initLocus tag runId
 
 /-- Terminal `OUT(NONE)` deliveries form an unrefusable dissipation sink. Regardless of what reply
-values (`consumed`, `newOutLocus`, `matchList`, or `shouldClose`) an Adapter returns during
-terminal `outChannelPulse` or `outChannelStream` dissipation, the Core's channel ID counter and persistent
-`OUT(NONE)` stream states remain invariant. -/
+values (reported consumption, `newOutLocus`, match entries, or closure request) an Adapter returns
+during terminal `outChannelPulse` or `outChannelStream` dissipation, the resulting `ChannelId`
+counter and persistent `OUT(NONE)` sink accounting metadata are independent of adapter reply values
+(a discrete spill allocates one fresh logical `ChannelId`). -/
 @[ogmr_prop lifecycle_firewall 10 "OUT(NONE) Reply Independence"]
 theorem engine_unhandled_unrefusable_firewall {nM nC : Nat} {W1 W2 Locus : Type}
     (adp1 : Adapter nM nC W1 Locus) (w1 : W1)
@@ -1122,9 +1160,9 @@ and preserves the channel's world-owned output fiber (`outLocus`). -/
 theorem engine_out_locus_fiber_isolation {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W Locus : Type} [DecidableEq Locus]
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus) (dt : Rat) (cid : ChannelId) :
-    (∀ (srcTag : Nat) (initLoc : Locus)
+    (∀ (srcTag : Nat) (initLoc : Locus) (entryCount : Nat)
        (acc : W × List (InChState nM nCV Locus) × ChannelId) (p : InEntryDef nM nCV),
-      ((openAutoInStep adp srcTag initLoc acc p).2.1).map InChState.inLocus =
+      ((openAutoInStep adp srcTag initLoc entryCount acc p).2.1).map InChState.inLocus =
         acc.2.1.map InChState.inLocus ++ [initLoc]) ∧
     (stepInChOne adp dt vr cid).run.inChannels.map InChState.inLocus =
       vr.run.inChannels.map InChState.inLocus ∧
@@ -1138,7 +1176,7 @@ theorem engine_out_locus_fiber_isolation {nM nC nCV : Nat} {cg : CoreGraph nM nC
       cs'.map (fun c => if c.hasCustomOutLocus then some c.effOutLocus else none) =
         cs.map (fun c => if c.hasCustomOutLocus then some c.effOutLocus else none)) := by
   refine ⟨?_, ?_, ?_, ?_⟩
-  · intro srcTag initLoc acc p
+  · intro srcTag initLoc entryCount acc p
     unfold openAutoInStep
     simp [List.map_append]
   · unfold stepInChOne
@@ -1171,10 +1209,10 @@ theorem engine_out_locus_fiber_isolation {nM nC nCV : Nat} {cg : CoreGraph nM nC
   · intro w w' t tickDt cs cs' hitId href
     exact refillOutCh_preserves_outLocus adp w w' t tickDt cs cs' hitId href
 
-/-- Runtime entry points validate inputs and Execution status before mutating state or invoking
-any Adapter callback. Passing a negative time increment ($\Delta\tau < 0$) to step returns
-`INVALID_ARGUMENT`, while stepping or cancelling a `FINISHED` or `CANCELLED` Execution returns
-`INVALID_STATE` with no side effects. -/
+/-- Runtime stepping and cancellation validate duration and Execution status before mutating state
+or invoking any Adapter callback. A negative duration ($\Delta\tau < 0$) is rejected before any
+state mutation or callback dispatch, and stepping or cancelling a `FINISHED` or `CANCELLED`
+Execution is rejected while leaving Execution and Target World state untouched. -/
 @[ogmr_prop lifecycle_firewall 50 "Status Validation and Terminal Rejection"]
 theorem engine_status_checks_exact {nM nC nCV : Nat}
     (clex : CompiledLexicon nM nC) (cg : CoreGraph nM nC nCV)
@@ -1228,9 +1266,9 @@ theorem vrRunStage2Wave_zero_edges {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
         | outCh cid => exact ih _ _
 
 /-- A zero-duration step ($\Delta\tau = 0$) from any active Execution (including one suspended at
-its activation limit) executes no internal finite-bandwidth pipe transfers, since every finite
-pipe has zero slice capacity at $\Delta\tau = 0$. Instantaneous zero-latency routing may still
-enqueue and process measure during the step. -/
+its activation limit) provides zero finite-bandwidth transfer capacity and executes no internal
+finite-bandwidth pipe transfers. Instantaneous zero-latency work and explicit channel closure may
+still run during the step. -/
 @[ogmr_prop lifecycle_pipeline 75 "Zero-Time Resumption After Activation Truncation"]
 theorem engine_zero_step_no_internal_transfer {nM nC nCV : Nat} {cg : CoreGraph nM nC nCV}
     {W Locus : Type} [DecidableEq Locus] (clex : CompiledLexicon nM nC) (adp : Adapter nM nC W Locus)
@@ -1265,9 +1303,10 @@ theorem vrEnsureInEntriesOpened_inChannels_forall {nM nC nCV : Nat}
     (adp : Adapter nM nC W Locus) (vr : VerifiedRun cg W Locus)
     (hnot : vr.run.inEntriesOpened = false)
     (Q : InChState nM nCV Locus → Prop)
-    (hstep : ∀ (w : W) (cid : ChannelId) (p : InEntryDef nM nCV),
+    (hstep : ∀ (w : W) (cid : ChannelId) (entryIdx : Nat) (p : InEntryDef nM nCV),
       let openInfo : InChannelOpenInfo nM Locus :=
         { channelId := cid, measureId := p.measure
+        , entryIndex := entryIdx, entryCount := cg.inEntries.length
         , topologyBandwidth := p.topoB, inLocus := vr.run.initLocus, sourceTag := vr.run.sourceTag }
       let rep := (adp.inChannelOpen w openInfo).2
       let (outLoc, hasCustom) := match rep.newOutLocus with
@@ -1282,7 +1321,7 @@ theorem vrEnsureInEntriesOpened_inChannels_forall {nM nC nCV : Nat}
   simp only [hnot, Bool.false_eq_true, ↓reduceIte]
   have hfold : ∀ (es : List (InEntryDef nM nCV)) (acc : W × List (InChState nM nCV Locus) × ChannelId),
       (∀ c ∈ acc.2.1, Q c) →
-      ∀ c ∈ (es.foldl (openAutoInStep adp vr.run.sourceTag vr.run.initLocus) acc).2.1, Q c := by
+      ∀ c ∈ (es.foldl (openAutoInStep adp vr.run.sourceTag vr.run.initLocus cg.inEntries.length) acc).2.1, Q c := by
     intro es; induction es with
     | nil => intro _ hacc; exact hacc
     | cons p ps ih =>
@@ -1292,7 +1331,7 @@ theorem vrEnsureInEntriesOpened_inChannels_forall {nM nC nCV : Nat}
       rw [List.mem_append, List.mem_singleton] at hc
       cases hc with
       | inl hm => exact hacc c hm
-      | inr heq => rw [heq]; exact hstep acc.1 acc.2.2 p
+      | inr heq => rw [heq]; exact hstep acc.1 acc.2.2 acc.2.1.length p
   exact hfold cg.inEntries (vr.world, [], vr.run.nextChannelId) (fun _ h => by cases h)
 
 end OGMR

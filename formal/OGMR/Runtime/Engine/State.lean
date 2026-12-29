@@ -266,7 +266,7 @@ def ChannelIdInv {nM nC nCV : Nat} {Locus : Type} (r : RunState nM nC nCV Locus)
 
 def LedgerNonneg (L : MeasureLedger Rat) : Prop :=
   (0 : Rat) ≤ L.inflow ∧ (0 : Rat) ≤ L.convIn ∧ (0 : Rat) ≤ L.convOut ∧
-  (0 : Rat) ≤ L.absorbed ∧ (0 : Rat) ≤ L.unhandled
+  (0 : Rat) ≤ L.absorbed ∧ (0 : Rat) ≤ L.unhandled ∧ (0 : Rat) ≤ L.cancelled
 
 /-- Every buffered persistent `OUT(NONE)` channel carries non-negative pending amount and duration. -/
 def UnhandledNonneg {nM nC nCV : Nat} {Locus : Type}
@@ -285,7 +285,7 @@ def RunNonneg {nM nC nCV : Nat} {Locus : Type}
 
 def ClosedOutZeroQ {nM nC nCV : Nat} {Locus : Type}
     (r : RunState nM nC nCV Locus) : Prop :=
-  r.status ≠ .cancelled → ∀ c ∈ r.outChannels, c.closed = true → c.q = 0
+  ∀ c ∈ r.outChannels, c.closed = true → c.q = 0
 
 /-- Every runtime step advances an active Run deterministically through a 4-stage pipeline:
 
@@ -693,7 +693,7 @@ theorem ledgerInflow_nonneg {n : Nat}
   intro m; unfold ledgerInflow
   by_cases hm : m = m0
   · subst hm; have hp := hprev m; simp only [↓reduceIte]
-    exact ⟨r_add_nonneg hp.1 hs, hp.2.1, hp.2.2.1, hp.2.2.2.1, hp.2.2.2.2⟩
+    exact ⟨r_add_nonneg hp.1 hs, hp.2.1, hp.2.2.1, hp.2.2.2.1, hp.2.2.2.2.1, hp.2.2.2.2.2⟩
   · simp only [hm, ↓reduceIte]; exact hprev m
 
 theorem ledgerUnhandled_nonneg {n : Nat}
@@ -703,7 +703,17 @@ theorem ledgerUnhandled_nonneg {n : Nat}
   intro m; unfold ledgerUnhandled
   by_cases hm : m = m0
   · subst hm; have hp := hprev m; simp only [↓reduceIte]
-    exact ⟨hp.1, hp.2.1, hp.2.2.1, hp.2.2.2.1, r_add_nonneg hp.2.2.2.2 hd⟩
+    exact ⟨hp.1, hp.2.1, hp.2.2.1, hp.2.2.2.1, r_add_nonneg hp.2.2.2.2.1 hd, hp.2.2.2.2.2⟩
+  · simp only [hm, ↓reduceIte]; exact hprev m
+
+theorem ledgerCancel_nonneg {n : Nat}
+    (ledgers : Fin n → MeasureLedger Rat) (hprev : ∀ m, LedgerNonneg (ledgers m))
+    (m0 : Fin n) {delta : Rat} (hd : (0 : Rat) ≤ delta) :
+    ∀ m, LedgerNonneg (ledgerCancel ledgers m0 delta m) := by
+  intro m; unfold ledgerCancel
+  by_cases hm : m = m0
+  · subst hm; have hp := hprev m; simp only [↓reduceIte]
+    exact ⟨hp.1, hp.2.1, hp.2.2.1, hp.2.2.2.1, hp.2.2.2.2.1, r_add_nonneg hp.2.2.2.2.2 hd⟩
   · simp only [hm, ↓reduceIte]; exact hprev m
 
 theorem ledgerConvertHop_nonneg {n : Nat}
@@ -722,15 +732,15 @@ theorem ledgerConvertHop_nonneg {n : Nat}
     by_cases hmv_eq : u = v
     · simp only [hmv_eq, ↓reduceIte]
       rw [← hmv_eq, ← hmu_eq]
-      exact ⟨hp.1, r_add_nonneg hp.2.1 hci, r_add_nonneg hp.2.2.1 hco, hp.2.2.2.1, r_add_nonneg hp.2.2.2.2 hun⟩
+      exact ⟨hp.1, r_add_nonneg hp.2.1 hci, r_add_nonneg hp.2.2.1 hco, hp.2.2.2.1, r_add_nonneg hp.2.2.2.2.1 hun, hp.2.2.2.2.2⟩
     · simp only [hmv_eq, ↓reduceIte]
       rw [← hmu_eq]
-      exact ⟨hp.1, hp.2.1, r_add_nonneg hp.2.2.1 hco, hp.2.2.2.1, r_add_nonneg hp.2.2.2.2 hun⟩
+      exact ⟨hp.1, hp.2.1, r_add_nonneg hp.2.2.1 hco, hp.2.2.2.1, r_add_nonneg hp.2.2.2.2.1 hun, hp.2.2.2.2.2⟩
   · simp only [hmu_eq, ↓reduceIte]
     by_cases hmv_eq : m = v
     · simp only [hmv_eq, ↓reduceIte]
       rw [← hmv_eq]
-      exact ⟨hp.1, r_add_nonneg hp.2.1 hci, hp.2.2.1, hp.2.2.2.1, hp.2.2.2.2⟩
+      exact ⟨hp.1, r_add_nonneg hp.2.1 hci, hp.2.2.1, hp.2.2.2.1, hp.2.2.2.2.1, hp.2.2.2.2.2⟩
     · simp only [hmv_eq, ↓reduceIte]
       exact hp
 
@@ -741,7 +751,7 @@ theorem ledgerWorldSettle_nonneg {n : Nat}
   intro m; unfold ledgerWorldSettle
   by_cases hm : m = m0
   · subst hm; have hp := hprev m; simp only [↓reduceIte]
-    exact ⟨hp.1, hp.2.1, hp.2.2.1, r_add_nonneg hp.2.2.2.1 hc, r_add_nonneg hp.2.2.2.2 hu⟩
+    exact ⟨hp.1, hp.2.1, hp.2.2.1, r_add_nonneg hp.2.2.2.1 hc, r_add_nonneg hp.2.2.2.2.1 hu, hp.2.2.2.2.2⟩
   · simp only [hm, ↓reduceIte]; exact hprev m
 
 /-! ## Per-Run Channel Slot Uniqueness Combinators -/

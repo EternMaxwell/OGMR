@@ -19,12 +19,12 @@ This appendix collects the machine-checked verification artifacts behind [theory
 
 | Metric | Kernel-Reflected Value |
 |---|---|
-| Spec Units & Proofs (`Def` / `Unit` / `Prop` / `Example`) | `15` defs + `15` theorem units + `101` property theorems (+ `7` non-normative examples) |
-| Entries by Tier (Theory / Runtime / Interface / Examples) | `31` / `79` / `21` / `7` |
-| Audited TCB Obligations (Tier 0–1 / Tier 2 / Tier 3) | Tier 0–1: `0` / Tier 2: `13` host obligations / Tier 3: `20` ABI & host obligations |
-| Verified User Theorems (Public / Total) | `601` / `991` |
+| Spec Units & Proofs (`Def` / `Unit` / `Prop` / `Example`) | `15` defs + `15` theorem units + `105` property theorems (+ `7` non-normative examples) |
+| Entries by Tier (Theory / Runtime / Interface / Examples) | `31` / `80` / `24` / `7` |
+| Audited TCB Obligations (Tier 0–1 / Tier 2 / Tier 3) | Tier 0–1: `0` / Tier 2: `13` host obligations / Tier 3: `21` ABI & host obligations |
+| Verified User Theorems (Public / Total) | `644` / `1134` |
 | Axioms Used | `propext`, `Classical.choice`, `Quot.sound` |
-| C11 Binary ABI Checks | C11 `_Static_assert` checks version macros, 8 enum widths/values, and 29 struct 64-bit layouts (`sizeof`, `alignof`, field `offsetof`); typed function-pointer checks verify all 84 exports and 13 callback signatures. |
+| C11 Binary ABI Checks | C11 `_Static_assert` checks version macros, 9 enum widths/values, and 31 struct 64-bit layouts (`sizeof`, `alignof`, field `offsetof`); typed function-pointer checks verify all 82 exports and 14 callback signatures. |
 
 ---
 
@@ -33,68 +33,69 @@ This appendix collects the machine-checked verification artifacts behind [theory
 <a id="tcb-tier2"></a>
 ### 2.1 Tier 2 — Abstract Host Interface Obligations
 
-| Object / API | Host / ABI Boundary Obligation | Verification Method |
-|---|---|---|
-| `Context` | Host memory allocator & thread-safe immutable handle sharing | Host Conformance Suite |
-| `Lexicon`, `Pattern`, `Adapter` | Atomic refcount & lock-free concurrent read sharing | Host Conformance Suite |
-| `Graph` | Internal reference retention across arbitrary release orders | Host Conformance Suite |
-| `Execution`, `REENTRANT_CALL` | Host runtime callback dispatch pushes/pops the owning Execution on the per-Execution active callback stack across every callback entry and exit | Host Conformance Suite |
-| `OpenScope / InScope / OutScope / LocusSink` | Stack-frame host reference lifetime enforcement for scoped callback tokens | Host Conformance Suite |
-| `Lexicon / Pattern / Graph / Adapter Builders`, `BindingProjection.jsonInterchange` | Host JSON syntax parsing & schema checking before typed AST lowering | Host Conformance Suite |
-| `INVALID_ARGUMENT` | Absent required input reference & IEEE-754 `NaN`/`±INFINITY` input rejection | Host Conformance Suite |
-| `OUT_OF_MEMORY` | Host allocator allocation failure returns `OUT_OF_MEMORY` cleanly | Host Conformance Suite |
-| `OutScope.AddMatch` | IEEE-754 non-finite `gain` rejected with `INVALID_ARGUMENT` | Host Conformance Suite |
-| `BANDWIDTH_CLAMPED` | IEEE-754 `NaN`/`-INFINITY` open bandwidth clamped to `0` | Host Conformance Suite |
-| `SUPPLIED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` supply clamped to `0` | Host Conformance Suite |
-| `CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` consumption clamped to `0` | Host Conformance Suite |
-| `BindingProjection.graphOrthogonality` | Concrete host-binding callback payloads omit Pattern instance IDs, node IDs, and internal graph topology | Host Conformance Suite |
+| ID | Object / API | Host / ABI Boundary Obligation | Verification Evidence |
+|---|---|---|---|
+| `TCB-T2-01` | `Context` | Host memory allocator & thread-safe immutable handle sharing | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T2-02` | `Lexicon`, `Graph`, `Adapter` | Thread-safe shared ownership & lock-free concurrent reads | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T2-03` | `Graph`, `BindingProjection.ownershipAndBorrowing` | Internal reference retention across arbitrary release orders | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T2-04` | `Execution`, `REENTRANT_CALL` | Host runtime callback dispatch pushes/pops the owning Execution on the per-Execution active callback stack across every callback entry and exit | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T2-05` | `OpenScope / InScope / OutScope / LocusSink`, `BindingProjection.ownershipAndBorrowing` | Stack-frame host reference lifetime enforcement for scoped callback tokens | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T2-06` | `LexiconBuilder / GraphBuilder / AdapterBuilder`, `BindingProjection.jsonInterchange` | Host JSON syntax parsing & schema checking before typed AST lowering | JSON Schema, Vectors & Host Conformance (`spec/schemas/*.json`, `spec/vectors/*.json`, `native/tests/test_c_api_gtest.cpp`) |
+| `TCB-T2-07` | `INVALID_ARGUMENT` | Absent required input reference & scalar-domain rejection (non-finite builder scalars, Δτ, and OutScope.AddMatch gains; negative threshold, leak, authored internal bandwidth, Δτ, or OutScope.AddMatch gains; channel weight outside [0, 1]; non-positive conversion rate; conversion loss outside [0, 1); invalid parameter-range ordering min > max; authored internal bandwidth permits +∞, parameter bounds permit -∞ lower / +∞ upper, and finite concept parameters outside [lo, hi] are accepted and clamped during compilation) | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T2-08` | `OUT_OF_MEMORY` | Host allocator allocation failure returns `OUT_OF_MEMORY` cleanly | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T2-09` | `OutScope.AddMatch` | IEEE-754 non-finite `gain` rejected with `INVALID_ARGUMENT` | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T2-10` | `BANDWIDTH_CLAMPED` | IEEE-754 `NaN`/`-∞` open bandwidth clamped to `0` | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T2-11` | `SUPPLIED_CLAMPED` | IEEE-754 `NaN`/`±∞` supply clamped to `0` | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T2-12` | `CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±∞` consumption clamped to `0` | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T2-13` | `BindingProjection.graphOrthogonality` | Concrete host-binding callback payloads omit subgraph instance IDs, node IDs, internal graph topology, and downstream exit weights | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
 
 <a id="tcb-tier3"></a>
 ### 2.2 Tier 3 — C11 Binary ABI & Runtime Obligations
 
-| Object / API | Host / ABI Boundary Obligation | Verification Method |
-|---|---|---|
-| `ABI.header.versionMacros`, `ABI.header.linkageAndCallConv`, `ABI.header.scalarSentinels`, ... (87 total) | C11 macro, enum and layout assertions plus typed export and callback signature checks | C11 ABI Static Checks |
-| `ABI.outputClearing` | Output-pointer clearing to NULL / 0 / zero-initialized struct on function entry | Host Conformance Suite |
-| `ABI.nullSafeRelease`, `ogmrContextAddRef`, `ogmrContextRelease`, ... (16 total) | NULL-safe AddRef/Release no-ops and order-independent atomic reference counting | Host Conformance Suite |
-| `ABI.locusAlignment` | Alignment >= max(16, alignof(max_align_t)) bytes for non-empty OgmrBytesView locus slices | Host Conformance Suite |
-| `ABI.countBeforePtr` | Count-before-pointer span validation (count == 0 \|\| ptr != NULL) | Host Conformance Suite |
-| `ABI.concurrency` | Host memory allocator & thread-safe immutable handle sharing | Host Conformance Suite |
-| `ABI.borrowedViews`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, ... (19 total) | Read-only query bounds checks and borrowed view lifetime tied to owning immutable handle | Host Conformance Suite |
-| `ABI.borrowedViews`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconDumpJson`, ... (6 total) | Host JSON syntax parsing, schema checking, and OgmrContext-allocated serialization via OgmrStringSinkFn | Host Conformance Suite |
-| `ABI.compileTimeExactness` | Exact rational build-time validation, APSP, topology bandwidth solver, and single-rounding binary64 materialization | Host Conformance Suite |
-| `ABI.runtimeBinary64Boundary` | Runtime binary64 ABI boundary: bounded termination, strict non-creation, downward-safe budget/dTau projection, zero-allocation post-callback commit, <=20-callback overflow saturation, and <1 ULP callback quantization | Host Conformance Suite |
-| `ABI.runtimePrecisionAndDecay` | Fixed-width heap-free runtime arithmetic with pre-reserved fallible staging and zero-allocation post-callback commit, conservative remainder conservation, analytical exponential LIF decay vs rational Pade [0/3] reference, and out-of-domain conservative non-creation | Host Conformance Suite |
-| `OgmrAllocator.allThreeRequired`, `OgmrAllocator.powerOfTwoAlign`, `OgmrAllocator.nonZeroAndFailure`, ... (5 total) | Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime | Host Conformance Suite |
-| `ogmrOutChannelContextAddMatch` | IEEE-754 non-finite `gain` rejected with `INVALID_ARGUMENT` | Host Conformance Suite |
-| `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` | IEEE-754 `NaN`/`-INFINITY` open bandwidth clamped to `0` | Host Conformance Suite |
-| `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` supply clamped to `0` | Host Conformance Suite |
-| `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±INFINITY` consumption clamped to `0` | Host Conformance Suite |
-| `ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, ... (56 total) | Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling | Host Conformance Suite |
-| `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, ... (7 total) | UTF-8 OgmrStringView length resolution (OGMR_STRLEN) and non-empty check | Host Conformance Suite |
-| `ogmrChannelOpenContextSetBandwidth`, `ogmrChannelOpenContextSetOutLocus`, `ogmrChannelOpenContextClose`, ... (11 total) | Stack-frame C pointer lifetime enforcement for scoped callback contexts | Host Conformance Suite |
-| `ogmrExecutionStep`, `ogmrExecutionCancel`, `ogmrExecutionRelease` | Host runtime callback dispatch pushes/pops the owning Execution on the per-Execution active callback stack across every callback entry and exit | Host Conformance Suite |
+| ID | Object / API | Host / ABI Boundary Obligation | Verification Evidence |
+|---|---|---|---|
+| `TCB-T3-01` | <details><summary>85 items: `ABI.header.versionMacros`, `ABI.header.linkageAndCallConv`, `ABI.header.scalarSentinels`, …</summary>`ABI.header.versionMacros`, `ABI.header.linkageAndCallConv`, `ABI.header.scalarSentinels`, `ogmrContextCreate`, `ogmrContextAddRef`, `ogmrContextRelease`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConversion`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconBuilderClear`, `ogmrLexiconBuilderBuild`, `ogmrLexiconBuilderGetLastError`, `ogmrLexiconBuilderRelease`, `ogmrLexiconAddRef`, `ogmrLexiconRelease`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrLexiconGetMeasureCount`, `ogmrLexiconGetMeasureAt`, `ogmrLexiconGetMeasureInfo`, `ogmrLexiconGetConceptCount`, `ogmrLexiconGetConceptAt`, `ogmrLexiconGetConceptInfo`, `ogmrLexiconGetConversionCount`, `ogmrLexiconGetConversionAt`, `ogmrLexiconGetConversionRoute`, `ogmrLexiconDumpJson`, `ogmrGraphBuilderCreate`, `ogmrGraphBuilderAddNode`, `ogmrGraphBuilderAddInstance`, `ogmrGraphBuilderGetInstanceNode`, `ogmrGraphBuilderAddChannel`, `ogmrGraphBuilderLoadJson`, `ogmrGraphBuilderClear`, `ogmrGraphBuilderBuild`, `ogmrGraphBuilderGetLastError`, `ogmrGraphBuilderRelease`, `ogmrGraphAddRef`, `ogmrGraphRelease`, `ogmrGraphGetNodeCount`, `ogmrGraphGetNodeAt`, `ogmrGraphGetNodeInfo`, `ogmrGraphGetChannelCount`, `ogmrGraphGetChannelAt`, `ogmrGraphGetInstanceCount`, `ogmrGraphGetInstanceAt`, `ogmrGraphGetInstanceInfo`, `ogmrGraphGetEntryCount`, `ogmrGraphGetEntryAt`, `ogmrGraphDumpJson`, `ogmrAdapterBuilderCreate`, `ogmrAdapterBuilderSetInChannelOpen`, `ogmrAdapterBuilderSetInChannelStep`, `ogmrAdapterBuilderSetInChannelClose`, `ogmrAdapterBuilderSetOutChannelOpen`, `ogmrAdapterBuilderSetOutChannelPulse`, `ogmrAdapterBuilderSetOutChannelStream`, `ogmrAdapterBuilderSetOutChannelClose`, `ogmrAdapterBuilderSetMergeLoci`, `ogmrAdapterBuilderSetDiagnostic`, `ogmrAdapterBuilderSetCancelResidual`, `ogmrAdapterBuilderClear`, `ogmrAdapterBuilderBuild`, `ogmrAdapterBuilderRelease`, `ogmrAdapterAddRef`, `ogmrAdapterRelease`, `ogmrChannelOpenContextSetBandwidth`, `ogmrChannelOpenContextSetOutLocus`, `ogmrChannelOpenContextClose`, `ogmrInChannelContextSupply`, `ogmrInChannelContextSetOutLocus`, `ogmrInChannelContextClose`, `ogmrOutChannelContextConsume`, `ogmrOutChannelContextAddMatch`, `ogmrOutChannelContextSetOutLocus`, `ogmrOutChannelContextClose`, `ogmrLocusSinkWrite`, `ogmrExecutionCreate`, `ogmrExecutionStep`, `ogmrExecutionCancel`, `ogmrExecutionGetState`, `ogmrExecutionRelease`</details> | C11 macro, enum and layout assertions plus typed export and callback signature checks | C11 ABI Static Checks (`native/tests/ogmr_abi_check.c`) |
+| `TCB-T3-02` | `ABI.outputClearing` | Output-pointer clearing to NULL / 0 / zero-initialized struct on function entry | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-03` | <details><summary>13 items: `ABI.nullSafeRelease`, `ogmrContextAddRef`, `ogmrContextRelease`, …</summary>`ABI.nullSafeRelease`, `ogmrContextAddRef`, `ogmrContextRelease`, `ogmrLexiconBuilderRelease`, `ogmrLexiconAddRef`, `ogmrLexiconRelease`, `ogmrGraphBuilderRelease`, `ogmrGraphAddRef`, `ogmrGraphRelease`, `ogmrAdapterBuilderRelease`, `ogmrAdapterAddRef`, `ogmrAdapterRelease`, `ogmrExecutionRelease`</details> | NULL-safe AddRef/Release no-ops and order-independent atomic reference counting | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T3-04` | `ABI.locusAlignment` | Alignment >= max(16, alignof(max_align_t)) bytes for non-empty OgmrBytesView locus slices | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T3-05` | `ABI.countBeforePtr` | Count-before-pointer span validation (count == 0 \|\| ptr != NULL) | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-06` | `ABI.concurrency` | Host memory allocator & thread-safe immutable handle sharing | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T3-07` | <details><summary>22 items: `ABI.borrowedViews`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, …</summary>`ABI.borrowedViews`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrLexiconGetMeasureCount`, `ogmrLexiconGetMeasureAt`, `ogmrLexiconGetMeasureInfo`, `ogmrLexiconGetConceptCount`, `ogmrLexiconGetConceptAt`, `ogmrLexiconGetConceptInfo`, `ogmrLexiconGetConversionCount`, `ogmrLexiconGetConversionAt`, `ogmrLexiconGetConversionRoute`, `ogmrGraphGetNodeCount`, `ogmrGraphGetNodeAt`, `ogmrGraphGetNodeInfo`, `ogmrGraphGetChannelCount`, `ogmrGraphGetChannelAt`, `ogmrGraphGetInstanceCount`, `ogmrGraphGetInstanceAt`, `ogmrGraphGetInstanceInfo`, `ogmrGraphGetEntryCount`, `ogmrGraphGetEntryAt`</details> | Read-only query bounds checks and borrowed view lifetime tied to owning immutable handle | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-08` | <details><summary>5 items: `ABI.borrowedViews`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconDumpJson`, …</summary>`ABI.borrowedViews`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconDumpJson`, `ogmrGraphBuilderLoadJson`, `ogmrGraphDumpJson`</details> | Host JSON syntax parsing, schema checking, and OgmrContext-allocated serialization via OgmrStringSinkFn | JSON Schema, Vectors & Host Conformance (`spec/schemas/*.json`, `spec/vectors/*.json`, `native/tests/test_c_api_gtest.cpp`) |
+| `TCB-T3-09` | `ABI.compileTimeExactness` | Exact rational build-time validation, APSP, topology bandwidth solver, and single-rounding binary64 materialization | Host Conformance & Differential Fuzz (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `native/tests/test_differential_fuzz.cpp`) |
+| `TCB-T3-10` | `ABI.runtimeBinary64Boundary`, `ogmrExecutionCancel` | Runtime binary64 ABI boundary: bounded termination, non-creation, downward-safe budget/dTau/cancelResidual projection, zero-allocation post-callback commit, <=16*DBL_MAX per-slot overflow saturation, <=1 ULP callback quantization, and sub-DBL_TRUE_MIN retained/omitted without zero-valued callbacks on continuous OUT(NONE) flushes and ogmrExecutionCancel slots (discrete spills project sub-DBL_TRUE_MIN downward to 0.0) | Host Conformance & Differential Fuzz (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `native/tests/test_differential_fuzz.cpp`) |
+| `TCB-T3-11` | `ABI.runtimePrecisionAndDecay` | Fixed-width heap-free runtime arithmetic with pre-reserved fallible staging and zero-allocation post-callback commit, conservative remainder conservation, analytical exponential LIF decay vs rational Pade [0/3] reference, and out-of-domain conservative non-creation | Host Conformance & Differential Fuzz (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `native/tests/test_differential_fuzz.cpp`) |
+| `TCB-T3-12` | <details><summary>5 items: `OgmrAllocator.allThreeRequired`, `OgmrAllocator.powerOfTwoAlign`, `OgmrAllocator.nonZeroAndFailure`, …</summary>`OgmrAllocator.allThreeRequired`, `OgmrAllocator.powerOfTwoAlign`, `OgmrAllocator.nonZeroAndFailure`, `OgmrAllocator.userdataLifetime`, `ogmrContextCreate`</details> | Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime | Host Conformance & Sanitizer Gates (`native/tests/test_c_api_gtest.cpp`, `bindings/node/test/binding.test.ts`, `scripts/verify_release_gates.ps1`) |
+| `TCB-T3-13` | `ogmrOutChannelContextAddMatch` | IEEE-754 non-finite `gain` rejected with `INVALID_ARGUMENT` | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-14` | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` | IEEE-754 `NaN`/`-∞` open bandwidth clamped to `0` | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-15` | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` | IEEE-754 `NaN`/`±∞` supply clamped to `0` | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-16` | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±∞` consumption clamped to `0` | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-17` | <details><summary>56 items: `ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, …</summary>`ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConversion`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconBuilderClear`, `ogmrLexiconBuilderBuild`, `ogmrLexiconBuilderGetLastError`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrLexiconGetMeasureAt`, `ogmrLexiconGetMeasureInfo`, `ogmrLexiconGetConceptAt`, `ogmrLexiconGetConceptInfo`, `ogmrLexiconGetConversionAt`, `ogmrLexiconGetConversionRoute`, `ogmrLexiconDumpJson`, `ogmrGraphBuilderCreate`, `ogmrGraphBuilderAddNode`, `ogmrGraphBuilderAddInstance`, `ogmrGraphBuilderGetInstanceNode`, `ogmrGraphBuilderAddChannel`, `ogmrGraphBuilderLoadJson`, `ogmrGraphBuilderClear`, `ogmrGraphBuilderBuild`, `ogmrGraphBuilderGetLastError`, `ogmrGraphGetNodeAt`, `ogmrGraphGetNodeInfo`, `ogmrGraphGetChannelAt`, `ogmrGraphGetInstanceAt`, `ogmrGraphGetInstanceInfo`, `ogmrGraphGetEntryAt`, `ogmrGraphDumpJson`, `ogmrAdapterBuilderCreate`, `ogmrAdapterBuilderSetInChannelOpen`, `ogmrAdapterBuilderSetInChannelStep`, `ogmrAdapterBuilderSetInChannelClose`, `ogmrAdapterBuilderSetOutChannelOpen`, `ogmrAdapterBuilderSetOutChannelPulse`, `ogmrAdapterBuilderSetOutChannelStream`, `ogmrAdapterBuilderSetOutChannelClose`, `ogmrAdapterBuilderSetMergeLoci`, `ogmrAdapterBuilderSetDiagnostic`, `ogmrAdapterBuilderSetCancelResidual`, `ogmrAdapterBuilderClear`, `ogmrAdapterBuilderBuild`, `ogmrChannelOpenContextSetOutLocus`, `ogmrInChannelContextSetOutLocus`, `ogmrOutChannelContextAddMatch`, `ogmrOutChannelContextSetOutLocus`, `ogmrLocusSinkWrite`, `ogmrExecutionCreate`, `ogmrExecutionStep`, `ogmrExecutionCancel`</details> | Host NULL-pointer validation, IEEE-754 NaN/Inf screening, and OOM handling | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-18` | <details><summary>6 items: `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, …</summary>`ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrGraphBuilderLoadJson`</details> | UTF-8 OgmrStringView length resolution (OGMR_STRLEN) and non-empty check | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-19` | `ogmrAdapterBuilderBuild` | ogmrAdapterBuilderBuild validation of all 5 required Adapter callbacks and stateless immutable OgmrAdapter compilation | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-20` | <details><summary>11 items: `ogmrChannelOpenContextSetBandwidth`, `ogmrChannelOpenContextSetOutLocus`, `ogmrChannelOpenContextClose`, …</summary>`ogmrChannelOpenContextSetBandwidth`, `ogmrChannelOpenContextSetOutLocus`, `ogmrChannelOpenContextClose`, `ogmrInChannelContextSupply`, `ogmrInChannelContextSetOutLocus`, `ogmrInChannelContextClose`, `ogmrOutChannelContextConsume`, `ogmrOutChannelContextAddMatch`, `ogmrOutChannelContextSetOutLocus`, `ogmrOutChannelContextClose`, `ogmrLocusSinkWrite`</details> | Stack-frame C pointer lifetime enforcement for scoped callback contexts | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
+| `TCB-T3-21` | `ogmrExecutionStep`, `ogmrExecutionCancel`, `ogmrExecutionRelease` | Host runtime callback dispatch pushes/pops the owning Execution on the per-Execution active callback stack across every callback entry and exit | Host Conformance (`native/tests/test_c_api_gtest.cpp`, `native/tests/test_conformance_scenarios.cpp`, `bindings/node/test/binding.test.ts`) |
 
 ---
 
 ## 3. Proof Index (Lean 4 Declarations & Theorems)
 
-Each `#proof-<unitKey>` anchor below corresponds to the proof links in [theory.md](theory.md), [runtime.md](runtime.md), and [interface.md](interface.md).
+Sections 3.1–3.5 present the specification-facing theorem selection backing the normative units and tables in [theory.md](theory.md), [runtime.md](runtime.md), [interface.md](interface.md), and [c-api.md](c-api.md) (each `#proof-<anchor>` matches a proof link in Tiers 0–2). Section 3.6 lists the complete catalog of all `644` public verified user theorems (out of `1134` total verified user theorems including private helpers) across `formal/OGMR/`.
 
 ### 3.1 Tier 0 — Continuous Core Theory (`theory.md`)
 
 <a id="proof-lexicon_vocab"></a>
-#### Measures, Concepts, Parameter Ranges, and Conversion Edges
+#### Measure Set, Conversion Multigraph, and Closed Scalar Intervals
 
 **Primary Lean 4 Declaration**: `OGMR.Lexicon` (structure)
 
 | Property | Lean 4 Theorem |
 |---|---|
-| Lexicon Validation Soundness | `OGMR.validateLexicon_sound` |
-| Parameter Clamping Range Inclusion | `OGMR.ParamRange.clamp_contains` |
-| In-Range Parameter Identity | `OGMR.ParamRange.clamp_eq_of_contains` |
-| Parameter Clamping Idempotence | `OGMR.ParamRange.clamp_idempotent` |
-| Conversion Edge Domain Equivalence | `OGMR.validConvEdgeParams_iff` |
+| Lexicon Well-Formedness Soundness | `OGMR.validateLexicon_sound` |
+| Closed Interval Projection Inclusion | `OGMR.ParamRange.clamp_contains` |
+| In-Range Projection Identity | `OGMR.ParamRange.clamp_eq_of_contains` |
+| Closed Interval Projection Idempotence | `OGMR.ParamRange.clamp_idempotent` |
+| Conversion Edge Parameter Domain Decidability | `OGMR.validConvEdgeParams_iff` |
 
 <details>
 <summary>Lean 4 Signatures (structure <code>OGMR.Lexicon</code> + 5 property theorems)</summary>
@@ -157,7 +158,7 @@ theorem OGMR.validConvEdgeParams_iff :
 
 | Property | Lean 4 Theorem |
 |---|---|
-| Bellman-Ford Decidability Equivalence | `OGMR.validateConversions_iff` |
+| Bellman-Ford No-Arbitrage Decidability | `OGMR.validateConversions_iff` |
 | Multi-Hop Lyapunov Monotonicity | `OGMR.theorem2_multihop_lyapunov_monotone` |
 
 <details>
@@ -198,14 +199,14 @@ theorem OGMR.theorem2_multihop_lyapunov_monotone :
 </details>
 
 <a id="proof-lexicon_apsp"></a>
-#### Canonical All-Pairs Conversion Routing
+#### Canonical Optimal All-Pairs Conversion Paths
 
 **Primary Lean 4 Declaration**: `OGMR.compileApsp_canonical_optimal_and_invariant` (theorem)
 
 | Property | Lean 4 Theorem |
 |---|---|
 | Zero-Hop Self-Conversion Identity | `OGMR.compileApsp_self_identity` |
-| Strict Positivity of Route Rates | `OGMR.CompiledLexicon.route_rateProd_pos` |
+| Positivity of Optimal Path Rates | `OGMR.CompiledLexicon.route_rateProd_pos` |
 
 <details>
 <summary>Lean 4 Signatures (theorem <code>OGMR.compileApsp_canonical_optimal_and_invariant</code> + 2 property theorems)</summary>
@@ -430,8 +431,8 @@ theorem OGMR.Theory.continuous_lif_threshold_split :
 | Control-Volume Conservation Identity | `OGMR.controlVolume_conservation` |
 | Zero-Discharge Hold Sealing | `OGMR.controlVolume_hold_sealing` |
 | Zero-Discharge Closure Unsealing | `OGMR.controlVolume_close_unsealing` |
-| Control-Volume Input Clamping Safety | `OGMR.controlVolume_adversarial_safety` |
-| Positive 1-Homogeneity Under Unit Rescaling | `OGMR.controlVolume_scale_homogeneous` |
+| Feasible-Domain Projection of the Boundary Operator | `OGMR.controlVolume_adversarial_safety` |
+| 1-Homogeneity Under Scalar Rescaling | `OGMR.controlVolume_scale_homogeneous` |
 | Capacity Continuity and Lipschitz Stability | `OGMR.theorem1_capacity_continuity_and_lipschitz` |
 
 <details>
@@ -1282,7 +1283,7 @@ theorem OGMR.engine_streamKey_reuse_and_matchSlot_isolation :
 | Property | Lean 4 Theorem |
 |---|---|
 | Coupled Continuous World Semigroup Invariance | `OGMR.theorem_coupled_continuous_system_invariance` |
-| Consistency of Core and World Contracts | `OGMR.MetaTheorems.contract_joint_satisfiability_witnesses` |
+| Joint Satisfiability of Core and World Contracts | `OGMR.MetaTheorems.contract_joint_satisfiability_witnesses` |
 
 <details>
 <summary>Lean 4 Signatures (structure <code>OGMR.Adapter</code> + 2 property theorems)</summary>
@@ -1298,6 +1299,7 @@ structure OGMR.Adapter (nM : Nat) (nC : Nat) (W : Type) (Locus : Type) where
   outChannelClose : W → OGMR.OutChannelCloseInfo nM nC Locus → W
   mergeLoci : W → List (Locus × Rat) → W × Locus
   onDiagnostic : W → OGMR.Diagnostic → W
+  cancelResidual : W → OGMR.CancelResidualInfo nM Locus → W
 ```
 
 ```lean
@@ -1563,13 +1565,14 @@ theorem OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant :
 | Single-Step Execution Invariant Preservation | `OGMR.engine_stepRun_preserves_inv` |
 | Global Thermodynamic Lyapunov Bound | `OGMR.engine_runStepsCore_global_lyapunov_bound` |
 | Cumulative Ledger Counter Monotonicity | `OGMR.ledger_primitives_monotone` |
-| Zero-Callback Creation and Initial State | `OGMR.engine_createRunCore_zero_callbacks` |
+| Initial Execution State Before Tick 1 | `OGMR.engine_createRunCore_zero_callbacks` |
+| Zero-Residual Cancellation Conservation | `OGMR.engine_cancelRun_zero_residual` |
 | Idempotent First-Tick Auto-IN Opening | `OGMR.engine_autoIn_reopen_zero_callbacks` |
 | Auto-IN Open Trace and Locus Isolation | `OGMR.engine_openAutoInStep_exact_trace` |
 | Stage-1 IN Step Trace and Clamping | `OGMR.engine_stepInChOne_exact_trace` |
 
 <details>
-<summary>Lean 4 Signatures (structure <code>OGMR.MeasureLedger</code> + 7 property theorems)</summary>
+<summary>Lean 4 Signatures (structure <code>OGMR.MeasureLedger</code> + 8 property theorems)</summary>
 
 ```lean
 structure OGMR.MeasureLedger (α : Type) where
@@ -1578,6 +1581,7 @@ structure OGMR.MeasureLedger (α : Type) where
   convOut : α
   absorbed : α
   unhandled : α
+  cancelled : α
 ```
 
 ```lean
@@ -1602,7 +1606,8 @@ theorem OGMR.engine_runStepsCore_global_lyapunov_bound :
     (∀ (m : Fin nM), 0 < V m) ∧
       (OGMR.Theory.sumFin fun m =>
           V m *
-            ((r.ledger m).absorbed + OGMR.physicalHeld cg r m + (r.ledger m).unhandled)) ≤
+            ((r.ledger m).absorbed + OGMR.physicalHeld cg r m +
+              ((r.ledger m).unhandled + (r.ledger m).cancelled))) ≤
         OGMR.Theory.sumFin fun m => V m * (r.ledger m).inflow
 ```
 
@@ -1618,10 +1623,12 @@ theorem OGMR.ledger_primitives_monotone :
               0 ≤ mu →
                 (∀ (k : Fin nM), OGMR.LedgerMono (L k) (OGMR.ledgerInflow L m a k)) ∧
                   (∀ (k : Fin nM), OGMR.LedgerMono (L k) (OGMR.ledgerUnhandled L m a k)) ∧
-                    (∀ (k : Fin nM),
-                        OGMR.LedgerMono (L k) (OGMR.ledgerWorldSettle L m a b k)) ∧
-                      ∀ (k : Fin nM),
-                        OGMR.LedgerMono (L k) (OGMR.ledgerConvertHop L u v rate loss mu k)
+                    (∀ (k : Fin nM), OGMR.LedgerMono (L k) (OGMR.ledgerCancel L m a k)) ∧
+                      (∀ (k : Fin nM),
+                          OGMR.LedgerMono (L k) (OGMR.ledgerWorldSettle L m a b k)) ∧
+                        ∀ (k : Fin nM),
+                          OGMR.LedgerMono (L k)
+                            (OGMR.ledgerConvertHop L u v rate loss mu k)
 ```
 
 ```lean
@@ -1638,6 +1645,29 @@ theorem OGMR.engine_createRunCore_zero_callbacks :
 ```
 
 ```lean
+theorem OGMR.engine_cancelRun_zero_residual :
+  ∀ {nM nC nCV : Nat} (cg : OGMR.CoreGraph nM nC nCV) {W Locus : Type}
+    (adp : OGMR.Adapter nM nC W Locus) (vr : OGMR.VerifiedRun cg W Locus),
+    vr.run.status = OGMR.RunStatus.active →
+      have res := OGMR.cancelRunCore cg adp vr;
+      res.run.status = OGMR.RunStatus.cancelled ∧
+        OGMR.AllBoundaryClosed res.run ∧
+          ∀ (m : Fin nM),
+            OGMR.physicalHeld cg res.run m = 0 ∧
+              (res.run.ledger m =
+                  have __src := vr.run.ledger m;
+                  { inflow := __src.inflow, convIn := __src.convIn,
+                    convOut := __src.convOut, absorbed := __src.absorbed,
+                    unhandled := __src.unhandled,
+                    cancelled :=
+                      (vr.run.ledger m).cancelled + OGMR.physicalHeld cg vr.run m }) ∧
+                (res.run.ledger m).inflow + (res.run.ledger m).convIn =
+                  (res.run.ledger m).absorbed + (res.run.ledger m).unhandled +
+                      (res.run.ledger m).cancelled +
+                    (res.run.ledger m).convOut
+```
+
+```lean
 theorem OGMR.engine_autoIn_reopen_zero_callbacks :
   ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
     (adp : OGMR.Adapter nM nC W Locus)
@@ -1650,12 +1680,14 @@ theorem OGMR.engine_autoIn_reopen_zero_callbacks :
 ```lean
 theorem OGMR.engine_openAutoInStep_exact_trace :
   ∀ {nM nC nCV : Nat} {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (srcTag : Nat)
-    (initLoc : Locus) (w : W) (tr : List (OGMR.CallbackEvent nM nC Locus))
+    (initLoc : Locus) (entryCount : Nat) (w : W)
+    (tr : List (OGMR.CallbackEvent nM nC Locus))
     (chs : List (OGMR.InChState nM nCV Locus)) (cid : OGMR.ChannelId)
     (p : OGMR.InEntryDef nM nCV),
     have openInfo :=
-      { channelId := cid, measureId := p.measure, topologyBandwidth := p.topoB,
-        inLocus := initLoc, sourceTag := srcTag };
+      { channelId := cid, measureId := p.measure, entryIndex := chs.length,
+        entryCount := entryCount, topologyBandwidth := p.topoB, inLocus := initLoc,
+        sourceTag := srcTag };
     have rep := (adp.inChannelOpen w openInfo).snd;
     have emitLoc := rep.newOutLocus.getD initLoc;
     have diagEvs :=
@@ -1665,7 +1697,7 @@ theorem OGMR.engine_openAutoInStep_exact_trace :
         if b < 0 then
           [OGMR.CallbackEvent.diag
               { code := OGMR.DiagnosticCode.bandwidthClamped, channelId := cid,
-                reported := b }]
+                reported := b, sourceTag := srcTag }]
         else [];
     have closeEvs :=
       if rep.shouldClose = true then
@@ -1675,7 +1707,8 @@ theorem OGMR.engine_openAutoInStep_exact_trace :
               sourceTag := srcTag }]
       else [];
     have res :=
-      OGMR.openAutoInStep (OGMR.traceAdapter adp) srcTag initLoc ((w, tr), chs, cid) p;
+      OGMR.openAutoInStep (OGMR.traceAdapter adp) srcTag initLoc entryCount
+        ((w, tr), chs, cid) p;
     res.fst.snd =
         tr ++ ([OGMR.CallbackEvent.inChannelOpen openInfo] ++ diagEvs ++ closeEvs) ∧
       (∃ ch,
@@ -1724,13 +1757,14 @@ theorem OGMR.engine_stepInChOne_exact_trace :
           if rep.supply < 0 then
             [OGMR.CallbackEvent.diag
                 { code := OGMR.DiagnosticCode.suppliedClamped, channelId := ch.channelId,
-                  reported := rep.supply }]
+                  reported := rep.supply, sourceTag := cur.run.sourceTag }]
           else []
         | OGMR.Bandwidth.finite cap =>
           if (decide (rep.supply < 0) || decide (rep.supply > cap)) = true then
             [OGMR.CallbackEvent.diag
                 { code := OGMR.DiagnosticCode.suppliedClamped, channelId := ch.channelId,
-                  reported := rep.supply, clamped := OGMR.fclamp rep.supply 0 cap }]
+                  reported := rep.supply, clamped := OGMR.fclamp rep.supply 0 cap,
+                  sourceTag := cur.run.sourceTag }]
           else [];
       have closeEvs :=
         if rep.shouldClose = true then
@@ -1760,7 +1794,7 @@ theorem OGMR.engine_stepInChOne_exact_trace :
 |---|---|
 | Multi-Step Execution Invariant Preservation | `OGMR.engine_runSteps_preserves_inv` |
 | ChannelId Invariant Across Step and Cancel | `OGMR.engine_lifecycle_preserves_channelIdInv` |
-| Zero-Time-Step Continuous Channel Preservation | `OGMR.engine_dt_zero_preserves_channels` |
+| Zero-Duration Continuous Channel Preservation | `OGMR.engine_dt_zero_preserves_channels` |
 | Aggregate Per-Tick Finite-Bandwidth Compliance | `OGMR.engine_stepRunCore_finite_bandwidth_compliance` |
 
 <details>
@@ -2157,6 +2191,7 @@ theorem OGMR.engine_stepRunCore_finished_exact_conservation :
             OGMR.physicalHeld cg res.run m = 0 ∧
               (res.run.ledger m).inflow + (res.run.ledger m).convIn =
                 (res.run.ledger m).absorbed + (res.run.ledger m).unhandled +
+                    (res.run.ledger m).cancelled +
                   (res.run.ledger m).convOut
 ```
 
@@ -2375,23 +2410,37 @@ theorem OGMR.engine_cancelRun_exact_trace :
       have expectedCloses :=
         OGMR.cancelInCloseEvents vr.run.sourceTag vr.run.inChannels ++
           OGMR.cancelOutCloseEvents vr.run.sourceTag vr.run.outChannels;
+      have expectedResiduals := OGMR.cancelResidualEvents cg vr.run;
       res.run.status = OGMR.RunStatus.cancelled ∧
         OGMR.AllBoundaryClosed res.run ∧
-          res.world.snd = vr.world.snd ++ expectedCloses ∧
+          res.world.snd = vr.world.snd ++ expectedCloses ++ expectedResiduals ∧
             (∀ (ev : OGMR.CallbackEvent nM nC Locus),
                 ev ∈ expectedCloses →
                   ev.isClose = true ∧
                     ev.isOpen = false ∧
                       ev.isStep = false ∧
-                        ev.isMergeLoci = false ∧ ev.isDiagnostic = false) ∧
-              res.run.ledger = vr.run.ledger ∧
-                res.run.nodeAcc = vr.run.nodeAcc ∧
-                  res.run.intBufs = vr.run.intBufs ∧
-                    res.run.pendingTokens = vr.run.pendingTokens ∧
-                      List.map (fun x => x.q) res.run.outChannels =
-                          List.map (fun x => x.q) vr.run.outChannels ∧
-                        ∀ (m : Fin nM),
-                          OGMR.physicalHeld cg res.run m = OGMR.physicalHeld cg vr.run m
+                        ev.isMergeLoci = false ∧
+                          ev.isDiagnostic = false ∧ ev.isCancelResidual = false) ∧
+              (∀ (ev : OGMR.CallbackEvent nM nC Locus),
+                  ev ∈ expectedResiduals →
+                    ev.isCancelResidual = true ∧
+                      ev.isOpen = false ∧
+                        ev.isStep = false ∧
+                          ev.isClose = false ∧
+                            ev.isMergeLoci = false ∧ ev.isDiagnostic = false) ∧
+                (∀ (m : Fin nM), OGMR.physicalHeld cg res.run m = 0) ∧
+                  (∀ (m : Fin nM),
+                      res.run.ledger m =
+                        have __src := vr.run.ledger m;
+                        { inflow := __src.inflow, convIn := __src.convIn,
+                          convOut := __src.convOut, absorbed := __src.absorbed,
+                          unhandled := __src.unhandled,
+                          cancelled :=
+                            (vr.run.ledger m).cancelled +
+                              OGMR.physicalHeld cg vr.run m }) ∧
+                    ∀ (m : Fin nM),
+                      OGMR.sumCancelResidualEvents expectedResiduals m =
+                        OGMR.physicalHeld cg vr.run m
 ```
 
 ```lean
@@ -2406,8 +2455,8 @@ theorem OGMR.engine_controlVolume_hold_and_close_unseal_exact :
       have streamInfo :=
         { channelId := ch.channelId, measureId := ch.measureId,
           conceptId := some ch.conceptId, params := ch.params, dTau := p.dt,
-          budget := p.budget, flowWeight := p.wFlow, inLocus := ch.inLocus,
-          outLocus := ch.effOutLocus, sourceTag := vr.run.sourceTag };
+          budget := p.budget, inLocus := ch.inLocus, outLocus := ch.effOutLocus,
+          sourceTag := vr.run.sourceTag };
       have rep := (adp.outChannelStream vr.world streamInfo).snd;
       have q := OGMR.mkSettleOutPost ch p rep;
       have res := OGMR.vrSettleOutChAt adp vr cid dTau;
@@ -2462,27 +2511,27 @@ theorem OGMR.engine_settleOutChAt_exact_trace :
           OGMR.CallbackEvent.outChannelPulse
             { channelId := ch.channelId, measureId := ch.measureId,
               conceptId := some ch.conceptId, params := ch.params, budget := p.budget,
-              flowWeight := p.wFlow, inLocus := ch.inLocus, outLocus := ch.effOutLocus,
+              inLocus := ch.inLocus, outLocus := ch.effOutLocus,
               sourceTag := vr.run.sourceTag }
         else
           OGMR.CallbackEvent.outChannelStream
             { channelId := ch.channelId, measureId := ch.measureId,
               conceptId := some ch.conceptId, params := ch.params, dTau := p.dt,
-              budget := p.budget, flowWeight := p.wFlow, inLocus := ch.inLocus,
-              outLocus := ch.effOutLocus, sourceTag := vr.run.sourceTag };
+              budget := p.budget, inLocus := ch.inLocus, outLocus := ch.effOutLocus,
+              sourceTag := vr.run.sourceTag };
       have rep :=
         if p.isPulse = true then
           (adp.outChannelPulse vr.world.fst
               { channelId := ch.channelId, measureId := ch.measureId,
                 conceptId := some ch.conceptId, params := ch.params, budget := p.budget,
-                flowWeight := p.wFlow, inLocus := ch.inLocus, outLocus := ch.effOutLocus,
+                inLocus := ch.inLocus, outLocus := ch.effOutLocus,
                 sourceTag := vr.run.sourceTag }).snd
         else
           (adp.outChannelStream vr.world.fst
               { channelId := ch.channelId, measureId := ch.measureId,
                 conceptId := some ch.conceptId, params := ch.params, dTau := p.dt,
-                budget := p.budget, flowWeight := p.wFlow, inLocus := ch.inLocus,
-                outLocus := ch.effOutLocus, sourceTag := vr.run.sourceTag }).snd;
+                budget := p.budget, inLocus := ch.inLocus, outLocus := ch.effOutLocus,
+                sourceTag := vr.run.sourceTag }).snd;
       have q := OGMR.mkSettleOutPost ch p rep;
       have emitLoc := rep.newOutLocus.getD ch.effOutLocus;
       have closeEvs :=
@@ -2500,11 +2549,11 @@ theorem OGMR.engine_settleOutChAt_exact_trace :
       (∃ sUnh,
           res.world.snd =
               vr.world.snd ++ [stepEv] ++
-                    OGMR.outStepDiagEvents ch.channelId p.budget rep ++
+                    OGMR.outStepDiagEvents ch.channelId p.budget vr.run.sourceTag rep ++
                   sUnh ++
                 closeEvs ∧
             (∀ (ev : OGMR.CallbackEvent nM nC Locus),
-                ev ∈ OGMR.outStepDiagEvents ch.channelId p.budget rep →
+                ev ∈ OGMR.outStepDiagEvents ch.channelId p.budget vr.run.sourceTag rep →
                   ev.isDiagnostic = true) ∧
               ∀ (ev : OGMR.CallbackEvent nM nC Locus),
                 ev ∈ sUnh → ev.isUnhEvent = true ∧ ev.isConceptStep = false) ∧
@@ -2518,7 +2567,7 @@ theorem OGMR.engine_settleOutChAt_exact_trace :
 
 </details>
 
-<a id="proof-lifecycle_firewall"></a>
+<a id="proof-lifecycle_clamping"></a>
 #### Terminal Dissipation Sink, Status Guards, and Clamping
 
 **Primary Lean 4 Declaration**: `OGMR.MetaTheorems.persistent_unhandled_at_most_one_step_per_tick` (theorem)
@@ -2740,11 +2789,11 @@ theorem OGMR.engine_out_locus_fiber_isolation :
   ∀ {nM nC nCV : Nat} {cg : OGMR.CoreGraph nM nC nCV} {W Locus : Type}
     [inst : DecidableEq Locus] (adp : OGMR.Adapter nM nC W Locus)
     (vr : OGMR.VerifiedRun cg W Locus) (dt : Rat) (cid : OGMR.ChannelId),
-    (∀ (srcTag : Nat) (initLoc : Locus)
+    (∀ (srcTag : Nat) (initLoc : Locus) (entryCount : Nat)
         (acc : W × List (OGMR.InChState nM nCV Locus) × OGMR.ChannelId)
         (p : OGMR.InEntryDef nM nCV),
         List.map OGMR.InChState.inLocus
-            (OGMR.openAutoInStep adp srcTag initLoc acc p).snd.fst =
+            (OGMR.openAutoInStep adp srcTag initLoc entryCount acc p).snd.fst =
           List.map OGMR.InChState.inLocus acc.snd.fst ++ [initLoc]) ∧
       List.map OGMR.InChState.inLocus (OGMR.stepInChOne adp dt vr cid).run.inChannels =
           List.map OGMR.InChState.inLocus vr.run.inChannels ∧
@@ -2834,14 +2883,16 @@ theorem OGMR.engine_stepInChannel_supply_clamped :
 theorem OGMR.engine_diag_bandwidthClamped_on_open :
   ∀ {nM nC nCV : Nat} {W Locus : Type} [inst : DecidableEq Locus]
     (adp : OGMR.Adapter nM nC W Locus) (w : W),
-    (∀ (srcTag : Nat) (initLoc : Locus) (chs : List (OGMR.InChState nM nCV Locus))
-        (cid : OGMR.ChannelId) (entry : OGMR.InEntryDef nM nCV),
+    (∀ (srcTag : Nat) (initLoc : Locus) (entryCount : Nat)
+        (chs : List (OGMR.InChState nM nCV Locus)) (cid : OGMR.ChannelId)
+        (entry : OGMR.InEntryDef nM nCV),
         have openInfo :=
-          { channelId := cid, measureId := entry.measure,
-            topologyBandwidth := entry.topoB, inLocus := initLoc, sourceTag := srcTag };
+          { channelId := cid, measureId := entry.measure, entryIndex := chs.length,
+            entryCount := entryCount, topologyBandwidth := entry.topoB,
+            inLocus := initLoc, sourceTag := srcTag };
         have rep := (adp.inChannelOpen w openInfo).snd;
         have res :=
-          OGMR.openAutoInStep (OGMR.diagRecorderAdapter adp) srcTag initLoc
+          OGMR.openAutoInStep (OGMR.diagRecorderAdapter adp) srcTag initLoc entryCount
             ((w, []), chs, cid) entry;
         (res.fst.snd =
             match rep.bandwidth with
@@ -2849,7 +2900,7 @@ theorem OGMR.engine_diag_bandwidthClamped_on_open :
             | OGMR.Bandwidth.finite b =>
               if b < 0 then
                 [{ code := OGMR.DiagnosticCode.bandwidthClamped, channelId := cid,
-                    reported := b }]
+                    reported := b, sourceTag := srcTag }]
               else []) ∧
           (∀ (d : OGMR.Diagnostic),
               d ∈ res.fst.snd ↔
@@ -2858,7 +2909,7 @@ theorem OGMR.engine_diag_bandwidthClamped_on_open :
                     b < 0 ∧
                       d =
                         { code := OGMR.DiagnosticCode.bandwidthClamped, channelId := cid,
-                          reported := b }) ∧
+                          reported := b, sourceTag := srcTag }) ∧
             ∃ ch,
               res.snd.fst = chs ++ [ch] ∧
                 ch.bandwidth = OGMR.clampBandwidth rep.bandwidth ∧
@@ -2892,7 +2943,7 @@ theorem OGMR.engine_diag_bandwidthClamped_on_open :
                 | OGMR.Bandwidth.finite b =>
                   if b < 0 then
                     [{ code := OGMR.DiagnosticCode.bandwidthClamped, channelId := cid,
-                        reported := b }]
+                        reported := b, sourceTag := vr.run.sourceTag }]
                   else []) ∧
               (∀ (d : OGMR.Diagnostic),
                   d ∈ res.fst.snd ↔
@@ -2901,7 +2952,8 @@ theorem OGMR.engine_diag_bandwidthClamped_on_open :
                         b < 0 ∧
                           d =
                             { code := OGMR.DiagnosticCode.bandwidthClamped,
-                              channelId := cid, reported := b }) ∧
+                              channelId := cid, reported := b,
+                              sourceTag := vr.run.sourceTag }) ∧
                 ∃ ch,
                   res.snd.outChannels = vr.run.outChannels ++ [ch] ∧
                     ch.bandwidth = OGMR.clampBandwidth rep.bandwidth ∧
@@ -2936,12 +2988,13 @@ theorem OGMR.engine_diag_suppliedClamped_on_inStep :
             | OGMR.Bandwidth.infinite =>
               if rep.supply < 0 then
                 [{ code := OGMR.DiagnosticCode.suppliedClamped, channelId := ch.channelId,
-                    reported := rep.supply }]
+                    reported := rep.supply, sourceTag := vr.run.sourceTag }]
               else []
             | OGMR.Bandwidth.finite cap =>
               if rep.supply < 0 ∨ rep.supply > cap then
                 [{ code := OGMR.DiagnosticCode.suppliedClamped, channelId := ch.channelId,
-                    reported := rep.supply, clamped := OGMR.fclamp rep.supply 0 cap }]
+                    reported := rep.supply, clamped := OGMR.fclamp rep.supply 0 cap,
+                    sourceTag := vr.run.sourceTag }]
               else []
 ```
 
@@ -2957,7 +3010,8 @@ theorem OGMR.engine_diag_activationLimitHit_iff :
       (res.fst.world.snd =
             vr.world.snd ++
               [{ code := OGMR.DiagnosticCode.activationLimitHit,
-                  channelId := OGMR.ChannelId.none, reported := lim, clamped := lim }] ↔
+                  channelId := OGMR.ChannelId.none, reported := lim, clamped := lim,
+                  sourceTag := vr.run.sourceTag }] ↔
           hit) ∧
         (res.snd = false → res.fst.world.snd = vr.world.snd)
 ```
@@ -2966,33 +3020,35 @@ theorem OGMR.engine_diag_activationLimitHit_iff :
 theorem OGMR.engine_diag_outStep_consumed_and_matchGain_exact :
   ∀ {nM nC : Nat} {W Locus : Type} (adp : OGMR.Adapter nM nC W Locus) (w : W)
     (isPulse : Bool) (cid : OGMR.ChannelId) (m0 : Fin nM) (cId : Fin nC)
-    (params : List Rat) (dt budget wFlow : Rat) (inLoc outLoc : Locus) (srcTag : Nat),
+    (params : List Rat) (dt budget : Rat) (inLoc outLoc : Locus) (srcTag : Nat),
     have rep :=
       if isPulse = true then
         (adp.outChannelPulse w
             { channelId := cid, measureId := m0, conceptId := some cId, params := params,
-              budget := budget, flowWeight := wFlow, inLocus := inLoc, outLocus := outLoc,
+              budget := budget, inLocus := inLoc, outLocus := outLoc,
               sourceTag := srcTag }).snd
       else
         (adp.outChannelStream w
             { channelId := cid, measureId := m0, conceptId := some cId, params := params,
-              dTau := dt, budget := budget, flowWeight := wFlow, inLocus := inLoc,
-              outLocus := outLoc, sourceTag := srcTag }).snd;
+              dTau := dt, budget := budget, inLocus := inLoc, outLocus := outLoc,
+              sourceTag := srcTag }).snd;
     have matchHasNeg := rep.matchList.any fun r => decide (r.gain < 0);
     have matchPosSum :=
       OGMR.sumList (List.map (fun r => OGMR.clampNonneg r.gain) rep.matchList);
     have dCons :=
       if (decide (rep.consumed < 0) || decide (rep.consumed > budget)) = true then
         [{ code := OGMR.DiagnosticCode.consumedClamped, channelId := cid,
-            reported := rep.consumed, clamped := OGMR.fclamp rep.consumed 0 budget }]
+            reported := rep.consumed, clamped := OGMR.fclamp rep.consumed 0 budget,
+            sourceTag := srcTag }]
       else [];
     have dMatch :=
       if (matchHasNeg || decide (matchPosSum > 1)) = true then
         [{ code := OGMR.DiagnosticCode.matchGainClamped, channelId := cid,
-            reported := matchPosSum, clamped := OGMR.fclamp matchPosSum 0 1 }]
+            reported := matchPosSum, clamped := OGMR.fclamp matchPosSum 0 1,
+            sourceTag := srcTag }]
       else [];
     (OGMR.vrCallOutStep (OGMR.diagRecorderAdapter adp) (w, []) isPulse cid m0 cId params
-            dt budget wFlow inLoc outLoc srcTag).fst.snd =
+            dt budget inLoc outLoc srcTag).fst.snd =
       dCons ++ dMatch
 ```
 
@@ -3010,10 +3066,11 @@ theorem OGMR.engine_diag_outStep_consumed_and_matchGain_exact :
 | Zero-Callback Execution Creation and Release | `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks` |
 | Cross-Execution State Isolation and Terminal-State Guards | `OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv` |
 | Execution.GetState Semantics | `OGMR.ApiContract.api_runGetState_exact` |
+| Zero-Entry Graph Execution Guard | `OGMR.ApiContract.api_createRun_rejects_zero_entry_graph` |
 | Control-Call Guard Precedence | `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete` |
 
 <details>
-<summary>Lean 4 Signatures (structure <code>OGMR.ApiContract.MultiRunContext</code> + 4 property theorems)</summary>
+<summary>Lean 4 Signatures (structure <code>OGMR.ApiContract.MultiRunContext</code> + 5 property theorems)</summary>
 
 ```lean
 structure OGMR.ApiContract.MultiRunContext (W : Type) (Locus : Type) where
@@ -3088,6 +3145,31 @@ theorem OGMR.ApiContract.api_runGetState_exact :
 ```
 
 ```lean
+theorem OGMR.ApiContract.api_createRun_rejects_zero_entry_graph :
+  ∀ {nM nC : Nat} {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus)
+    (asset : OGMR.GraphAsset nM nC) (adp : OGMR.Adapter nM nC W Locus)
+    (cfg : OGMR.RunConfig) (initLocus : Locus) (sourceTag : Nat),
+    OGMR.ApiContract.ContextInv ctx →
+      (asset.compiled = none →
+          OGMR.ApiContract.ctxCreateRunAsset ctx asset adp cfg initLocus sourceTag =
+            Except.error OGMR.ApiStatus.validationFailed) ∧
+        (∀ (cg : OGMR.CoreGraph nM nC (2 * asset.nV)),
+            asset.compiled = some cg →
+              have res :=
+                OGMR.ApiContract.ctxCreateRun ctx asset.clex cg adp cfg initLocus
+                  sourceTag;
+              OGMR.ApiContract.ctxCreateRunAsset ctx asset adp cfg initLocus sourceTag =
+                  Except.ok res ∧
+                res.fst.world = ctx.world ∧
+                  OGMR.ApiContract.ContextInv res.fst ∧ res.snd = ctx.nextRunId) ∧
+          ∀ (gb : OGMR.GraphBuilderState nM nC),
+            OGMR.graphBuilderBuild gb = Except.ok asset →
+              (asset.entryCount = 0 ↔
+                OGMR.ApiContract.ctxCreateRunAsset ctx asset adp cfg initLocus sourceTag =
+                  Except.error OGMR.ApiStatus.validationFailed)
+```
+
+```lean
 theorem OGMR.ApiContract.api_stepRun_cancelRun_guards_complete :
   ∀ {W Locus : Type} [inst : DecidableEq Locus]
     (ctx : OGMR.ApiContract.MultiRunContext W Locus),
@@ -3123,9 +3205,10 @@ theorem OGMR.ApiContract.api_stepRun_cancelRun_guards_complete :
 |---|---|
 | Builder Status Precedence and Validation | `OGMR.builders_status_matrix_sound` |
 | Builder Clear Semantics | `OGMR.builders_clear_preserves_inv` |
+| Structured Builder Validation Error Contract | `OGMR.builder_lastError_contract_sound` |
 
 <details>
-<summary>Lean 4 Signatures (theorem <code>OGMR.lexiconBuilder_import_and_build_sound</code> + 2 property theorems)</summary>
+<summary>Lean 4 Signatures (theorem <code>OGMR.lexiconBuilder_import_and_build_sound</code> + 3 property theorems)</summary>
 
 ```lean
 theorem OGMR.lexiconBuilder_import_and_build_sound :
@@ -3226,148 +3309,141 @@ theorem OGMR.builders_status_matrix_sound :
                           OGMR.lexiconBuilderAddConcept alloc b name allowedMeasureIds
                               params =
                             Except.error OGMR.ApiStatus.notFound) ∧
-          (∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC)
+          (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
               (desc : OGMR.RawNodeDesc nM nC),
               OGMR.validNodeBasic desc.threshold desc.leak = false →
-                OGMR.patternBuilderAddNode pb desc =
+                OGMR.graphBuilderAddNode gb desc =
                   Except.error OGMR.ApiStatus.invalidArgument) ∧
-            (∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC) (m : Fin nM)
+            (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC) (m : Fin nM)
                 (leak : Rat),
                 0 ≤ leak →
-                  OGMR.patternBuilderAddNode pb { measureId := some m, leak := leak } =
+                  OGMR.graphBuilderAddNode gb { measureId := some m, leak := leak } =
                     Except.ok
-                      ({ clex := pb.clex,
-                          nodes := pb.nodes ++ [{ measure := m, leak := leak }],
-                          edges := pb.edges },
-                        pb.nodes.length + 1)) ∧
-              (∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC) (c : Fin nC)
+                      ({ contextId := gb.contextId, clex := gb.clex,
+                          nodes :=
+                            gb.nodes ++ [{ def_ := { measure := m, leak := leak } }],
+                          edges := gb.edges, instances := gb.instances },
+                        gb.nodes.length + 1)) ∧
+              (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC) (c : Fin nC)
                   (cm : Fin nM) (ps : List Rat) (th lk : Rat),
                   OGMR.validNodeBasic th lk = true →
-                    ps.length = (pb.clex.lexicon.concepts c).params.length →
-                      (pb.clex.lexicon.concepts c).allowedMeasures = [cm] →
-                        OGMR.patternBuilderAddNode pb
+                    ps.length = (gb.clex.lexicon.concepts c).params.length →
+                      (gb.clex.lexicon.concepts c).allowedMeasures = [cm] →
+                        OGMR.graphBuilderAddNode gb
                             { conceptId := some c, params := ps, threshold := th,
                               leak := lk } =
                           Except.ok
-                            ({ clex := pb.clex,
+                            ({ contextId := gb.contextId, clex := gb.clex,
                                 nodes :=
-                                  pb.nodes ++
-                                    [{ measure := cm, threshold := th, leak := lk,
-                                        conceptId := some c, params := ps }],
-                                edges := pb.edges },
-                              pb.nodes.length + 1)) ∧
-                (∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC) (c : Fin nC)
+                                  gb.nodes ++
+                                    [{
+                                        def_ :=
+                                          { measure := cm, threshold := th, leak := lk,
+                                            conceptId := some c, params := ps } }],
+                                edges := gb.edges, instances := gb.instances },
+                              gb.nodes.length + 1)) ∧
+                (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC) (c : Fin nC)
                     (ps : List Rat) (th lk : Rat),
-                    (pb.clex.lexicon.concepts c).uniqueMeasure = none →
-                      OGMR.patternBuilderAddNode pb
+                    (gb.clex.lexicon.concepts c).uniqueMeasure = none →
+                      OGMR.graphBuilderAddNode gb
                           { conceptId := some c, params := ps, threshold := th,
                             leak := lk } =
                         Except.error OGMR.ApiStatus.invalidArgument) ∧
-                  (∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC) (c : Fin nC)
+                  (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC) (c : Fin nC)
                       (m : Fin nM) (ps : List Rat) (th lk : Rat),
-                      (pb.clex.lexicon.concepts c).acceptsMeasure m = false →
-                        OGMR.patternBuilderAddNode pb
+                      (gb.clex.lexicon.concepts c).acceptsMeasure m = false →
+                        OGMR.graphBuilderAddNode gb
                             { measureId := some m, conceptId := some c, params := ps,
                               threshold := th, leak := lk } =
                           Except.error OGMR.ApiStatus.invalidArgument) ∧
-                    (∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC) (c : Fin nC)
+                    (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC) (c : Fin nC)
                         (m : Fin nM) (ps : List Rat) (th lk : Rat),
                         OGMR.validNodeBasic th lk = true →
-                          ps.length = (pb.clex.lexicon.concepts c).params.length →
-                            (pb.clex.lexicon.concepts c).acceptsMeasure m = true →
-                              OGMR.patternBuilderAddNode pb
+                          ps.length = (gb.clex.lexicon.concepts c).params.length →
+                            (gb.clex.lexicon.concepts c).acceptsMeasure m = true →
+                              OGMR.graphBuilderAddNode gb
                                   { measureId := some m, conceptId := some c,
                                     params := ps, threshold := th, leak := lk } =
                                 Except.ok
-                                  ({ clex := pb.clex,
+                                  ({ contextId := gb.contextId, clex := gb.clex,
                                       nodes :=
-                                        pb.nodes ++
-                                          [{ measure := m, threshold := th, leak := lk,
-                                              conceptId := some c, params := ps }],
-                                      edges := pb.edges },
-                                    pb.nodes.length + 1)) ∧
-                      (∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC)
+                                        gb.nodes ++
+                                          [{
+                                              def_ :=
+                                                { measure := m, threshold := th,
+                                                  leak := lk, conceptId := some c,
+                                                  params := ps } }],
+                                      edges := gb.edges, instances := gb.instances },
+                                    gb.nodes.length + 1)) ∧
+                      (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
                           (ch : OGMR.RawChannelDesc),
                           ch.fromNodeId = 0 ∨
                               ch.toNodeId = 0 ∨
                                 OGMR.validChannelWeight ch.weight = false ∨
                                   OGMR.validAuthoringBandwidth ch.bandwidth = false →
-                            OGMR.patternBuilderAddChannel pb ch =
+                            OGMR.graphBuilderAddChannel gb ch =
                               Except.error OGMR.ApiStatus.invalidArgument) ∧
-                        (∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC)
+                        (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
                             (ch : OGMR.RawChannelDesc),
                             ch.fromNodeId ≠ 0 →
                               ch.toNodeId ≠ 0 →
                                 OGMR.validChannelWeight ch.weight = true →
                                   OGMR.validAuthoringBandwidth ch.bandwidth = true →
-                                    ch.fromNodeId > pb.nodes.length ∨
-                                        ch.toNodeId > pb.nodes.length →
-                                      OGMR.patternBuilderAddChannel pb ch =
+                                    ch.fromNodeId > gb.nodes.length ∨
+                                        ch.toNodeId > gb.nodes.length →
+                                      OGMR.graphBuilderAddChannel gb ch =
                                         Except.error OGMR.ApiStatus.notFound) ∧
-                          (∀ {nM nC : Nat} (pb pb' : OGMR.PatternBuilderState nM nC)
+                          (∀ {nM nC : Nat} (gb gb' : OGMR.GraphBuilderState nM nC)
                               (ch : OGMR.RawChannelDesc),
-                              OGMR.patternBuilderAddChannel pb ch = Except.ok pb' →
-                                pb'.edges =
-                                    pb.edges ++
-                                      [{ fromNodeId := ch.fromNodeId,
-                                          exitKind := ch.exitKind,
-                                          toNodeId := ch.toNodeId, weight := ch.weight,
-                                          bandwidth :=
-                                            OGMR.normalizeAuthoringBandwidth
-                                              ch.bandwidth }] ∧
+                              OGMR.graphBuilderAddChannel gb ch = Except.ok gb' →
+                                gb'.edges =
+                                    gb.edges ++
+                                      [{
+                                          desc :=
+                                            { fromNodeId := ch.fromNodeId,
+                                              exitKind := ch.exitKind,
+                                              toNodeId := ch.toNodeId,
+                                              weight := ch.weight,
+                                              bandwidth :=
+                                                OGMR.normalizeAuthoringBandwidth
+                                                  ch.bandwidth } }] ∧
                                   OGMR.validInternalBandwidth
                                         (OGMR.normalizeAuthoringBandwidth ch.bandwidth) =
                                       true ∧
                                     (ch.bandwidth = OGMR.Bandwidth.finite 0 →
                                       OGMR.normalizeAuthoringBandwidth ch.bandwidth =
                                         OGMR.Bandwidth.infinite)) ∧
-                            (∀ {nM1 nC1 nM2 nC2 nV : Nat}
-                                (cb : OGMR.GraphBuilderState nM2 nC2) (srcCtx : Nat)
-                                (pat : OGMR.Pattern nM1 nC1 nV)
+                            (∀ {nM1 nC1 nM2 nC2 : Nat}
+                                (gb : OGMR.GraphBuilderState nM2 nC2)
+                                (child : OGMR.GraphAsset nM1 nC1)
                                 (eM : Fin nM1 → Option (Fin nM2))
                                 (eC : Fin nC1 → Option (Fin nC2)),
-                                cb.contextId ≠ srcCtx →
-                                  OGMR.graphBuilderAddInstance cb srcCtx pat eM eC =
+                                gb.contextId ≠ child.contextId →
+                                  OGMR.graphBuilderAddInstance gb child eM eC =
                                     Except.error OGMR.ApiStatus.invalidArgument) ∧
-                              (∀ {nM nC : Nat} (cb : OGMR.GraphBuilderState nM nC)
-                                  (w : OGMR.GraphChannelDesc),
-                                  w.fromInstanceId = 0 ∨
-                                      w.fromNodeId = 0 ∨
-                                        w.toInstanceId = 0 ∨
-                                          w.toNodeId = 0 ∨
-                                            OGMR.validChannelWeight w.weight = false ∨
-                                              OGMR.validAuthoringBandwidth w.bandwidth =
-                                                false →
-                                    OGMR.graphBuilderAddChannel cb w =
+                              (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
+                                  (instId childNodeId : Nat),
+                                  instId = 0 ∨ childNodeId = 0 →
+                                    OGMR.graphBuilderGetInstanceNode gb instId
+                                        childNodeId =
                                       Except.error OGMR.ApiStatus.invalidArgument) ∧
-                                (∀ {nM nC : Nat} (cb cb' : OGMR.GraphBuilderState nM nC)
-                                    (w : OGMR.GraphChannelDesc),
-                                    OGMR.graphBuilderAddChannel cb w = Except.ok cb' →
-                                      cb'.wires =
-                                          cb.wires ++
-                                            [{ fromInstanceId := w.fromInstanceId,
-                                                fromNodeId := w.fromNodeId,
-                                                exitKind := w.exitKind,
-                                                toInstanceId := w.toInstanceId,
-                                                toNodeId := w.toNodeId,
-                                                weight := w.weight,
-                                                bandwidth :=
-                                                  OGMR.normalizeAuthoringBandwidth
-                                                    w.bandwidth }] ∧
-                                        OGMR.validInternalBandwidth
-                                              (OGMR.normalizeAuthoringBandwidth
-                                                w.bandwidth) =
-                                            true ∧
-                                          (w.bandwidth = OGMR.Bandwidth.finite 0 →
-                                            OGMR.normalizeAuthoringBandwidth w.bandwidth =
-                                              OGMR.Bandwidth.infinite)) ∧
-                                  ∀ {nM nC : Nat} (cb : OGMR.GraphBuilderState nM nC)
-                                    (cg :
-                                      OGMR.CoreGraph nM nC
-                                        (2 * OGMR.compTotalNodes cb.instances)),
-                                    OGMR.graphBuilderBuild cb = Except.ok cg →
-                                      OGMR.CoreGraphValid cg ∧
-                                        OGMR.CoreGraphWellTyped cb.clex cg
+                                (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
+                                    (instId childNodeId : Nat),
+                                    instId ≠ 0 →
+                                      childNodeId ≠ 0 →
+                                        instId > gb.instances.length →
+                                          OGMR.graphBuilderGetInstanceNode gb instId
+                                              childNodeId =
+                                            Except.error OGMR.ApiStatus.notFound) ∧
+                                  ∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
+                                    (asset : OGMR.GraphAsset nM nC),
+                                    OGMR.graphBuilderBuild gb = Except.ok asset →
+                                      OGMR.validateAuthoringGraph gb.clex asset.authored =
+                                          true ∧
+                                        ∀ (cg : OGMR.CoreGraph nM nC (2 * asset.nV)),
+                                          asset.compiled = some cg →
+                                            OGMR.CoreGraphValid cg ∧
+                                              OGMR.CoreGraphWellTyped gb.clex cg
 ```
 
 ```lean
@@ -3401,119 +3477,626 @@ theorem OGMR.builders_clear_preserves_inv :
                                   concepts :=
                                     [{ id := alloc.nextConceptId, name := name }] },
                                 alloc.nextConceptId))) ∧
-    (∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC),
-        have pb' := OGMR.patternBuilderClear pb;
-        pb'.clex = pb.clex ∧
-          pb'.nodes = [] ∧
-            pb'.edges = [] ∧
-              OGMR.patternBuilderClear pb' = pb' ∧
-                ∀ (m : Fin nM) (th lk : Rat),
-                  0 ≤ th →
-                    0 ≤ lk →
-                      OGMR.patternBuilderAddNode pb'
-                          { measureId := some m, threshold := th, leak := lk } =
-                        Except.ok
-                          ({ clex := pb.clex,
-                              nodes := [{ measure := m, threshold := th, leak := lk }] },
-                            1)) ∧
-      ∀ {nM nC : Nat} (cb : OGMR.GraphBuilderState nM nC),
-        have cb' := OGMR.graphBuilderClear cb;
-        cb'.contextId = cb.contextId ∧
-          cb'.clex = cb.clex ∧
-            cb'.instances = [] ∧
-              cb'.wires = [] ∧
-                OGMR.graphBuilderClear cb' = cb' ∧
-                  ∀ {nV : Nat} (pat : OGMR.Pattern nM nC nV),
-                    ∃ cb1,
-                      OGMR.graphBuilderAddInstance cb' cb.contextId pat some some =
-                          Except.ok (cb1, 1) ∧
-                        cb1.instances.length = 1
+    ∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC),
+      have gb' := OGMR.graphBuilderClear gb;
+      gb'.contextId = gb.contextId ∧
+        gb'.clex = gb.clex ∧
+          gb'.nodes = [] ∧
+            gb'.edges = [] ∧
+              gb'.instances = [] ∧
+                OGMR.GraphBuilderInv gb' ∧
+                  OGMR.graphBuilderClear gb' = gb' ∧
+                    (∀ (m : Fin nM) (th lk : Rat),
+                        0 ≤ th →
+                          0 ≤ lk →
+                            OGMR.graphBuilderAddNode gb'
+                                { measureId := some m, threshold := th, leak := lk } =
+                              Except.ok
+                                ({ contextId := gb.contextId, clex := gb.clex,
+                                    nodes :=
+                                      [{
+                                          def_ :=
+                                            { measure := m, threshold := th,
+                                              leak := lk } }] },
+                                  1)) ∧
+                      ∀ (child : OGMR.GraphAsset nM nC),
+                        child.contextId = gb.contextId →
+                          ∃ gb1,
+                            OGMR.graphBuilderAddInstance gb' child some some =
+                                Except.ok (gb1, 1) ∧
+                              gb1.instances.length = 1
+```
+
+```lean
+theorem OGMR.builder_lastError_contract_sound :
+  OGMR.builderGetLastError (some OGMR.builderErrorInit) true =
+      (OGMR.ApiStatus.ok, some { }) ∧
+    (∀ (s : OGMR.BuilderErrorSlot),
+        (OGMR.builderErrorClear s).lastError = { } ∧
+          (OGMR.builderErrorRecordSuccess s).lastError = { } ∧
+            ∀ (err : OGMR.ValidationError),
+              (OGMR.builderErrorRecordFailure s err).lastError = err) ∧
+      (∀ (slot : Option OGMR.BuilderErrorSlot),
+          OGMR.builderGetLastError slot false = (OGMR.ApiStatus.invalidArgument, none)) ∧
+        OGMR.builderGetLastError none true = (OGMR.ApiStatus.invalidArgument, some { }) ∧
+          (∀ (s : OGMR.BuilderErrorSlot),
+              s.inCall = true →
+                OGMR.builderGetLastError (some s) true =
+                  (OGMR.ApiStatus.reentrantCall, some { })) ∧
+            (∀ (s : OGMR.BuilderErrorSlot),
+                s.inCall = false →
+                  OGMR.builderGetLastError (some s) true =
+                    (OGMR.ApiStatus.ok, some s.lastError)) ∧
+              (∀ {α : Type} (s : OGMR.BuilderErrorSlot) (a : α),
+                  (OGMR.applyBuilderDiag s (Except.ok a)).snd.lastError = { }) ∧
+                (∀ {α : Type} (s : OGMR.BuilderErrorSlot) (st : OGMR.ApiStatus)
+                    (err : OGMR.ValidationError),
+                    (OGMR.applyBuilderDiag s (Except.error (st, err))).snd.lastError =
+                      err) ∧
+                  (∀ (b : OGMR.LexiconBuilderState) (err : OGMR.ValidationError),
+                      OGMR.lexiconBuilderBuildWithDiag b =
+                          Except.error (OGMR.ApiStatus.validationFailed, err) →
+                        err.code ≠ OGMR.ValidationErrorCode.none) ∧
+                    (∀ (b : OGMR.LexiconBuilderState),
+                        let sM := OGMR.sortById (fun x => x.id) b.measures;
+                        have sC := OGMR.sortById (fun x => x.id) b.concepts;
+                        (List.map (fun x => x.id) sM).Nodup →
+                          (List.map (fun x => x.id) sC).Nodup →
+                            ∀ (cList : List (OGMR.ConceptDef sM.length))
+                              (eList : List (OGMR.ConvEdge sM.length Rat))
+                              (hrc :
+                                OGMR.resolveRawConcepts
+                                    (fun mid =>
+                                      OGMR.findFinIdx (fun m => decide (m.id = mid)) sM)
+                                    sC =
+                                  some cList),
+                              OGMR.resolveRawConvs
+                                    (fun mid =>
+                                      OGMR.findFinIdx (fun m => decide (m.id = mid)) sM)
+                                    b.converts =
+                                  some eList →
+                                OGMR.allNonEmptyDistinct
+                                      (List.map (fun i => sM[↑i].name)
+                                        (List.finRange sM.length)) =
+                                    true →
+                                  OGMR.allNonEmptyDistinct
+                                        (List.map (fun j => cList[↑j].name)
+                                          (List.finRange sC.length)) =
+                                      true →
+                                    ((List.finRange sC.length).all fun j =>
+                                          cList[↑j].valid) =
+                                        true →
+                                      (eList.all fun e =>
+                                            OGMR.validConvEdgeParams e.rate e.loss) =
+                                          true →
+                                        OGMR.validateConversions eList = false →
+                                          ∀ (slot : OGMR.BuilderErrorSlot),
+                                            have out :=
+                                              OGMR.applyBuilderDiag slot
+                                                (OGMR.lexiconBuilderBuildWithDiag b);
+                                            out.fst =
+                                                Except.error
+                                                  OGMR.ApiStatus.validationFailed ∧
+                                              out.snd.lastError.code =
+                                                  OGMR.ValidationErrorCode.arbitrageCycle ∧
+                                                1 < out.snd.lastError.value) ∧
+                      (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
+                          (mIds : Fin nM → Nat) (cIds : Fin nC → Nat)
+                          (err : OGMR.ValidationError),
+                          OGMR.graphBuilderBuildWithDiag gb mIds cIds =
+                              Except.error (OGMR.ApiStatus.validationFailed, err) →
+                            err.code ≠ OGMR.ValidationErrorCode.none) ∧
+                        (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
+                            (slot : OGMR.BuilderErrorSlot),
+                            gb.nodes = [] →
+                              (OGMR.applyBuilderDiag slot
+                                      (OGMR.graphBuilderBuildWithDiag gb)).fst =
+                                  Except.error OGMR.ApiStatus.validationFailed ∧
+                                (OGMR.applyBuilderDiag slot
+                                        (OGMR.graphBuilderBuildWithDiag
+                                          gb)).snd.lastError =
+                                  { code := OGMR.ValidationErrorCode.emptyGraph }) ∧
+                          (∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC)
+                              (g : OGMR.FlowGraph nM nC nV)
+                              (origins : Fin nV → OGMR.NodeProvenance)
+                              (mIds : Fin nM → Nat) (cIds : Fin nC → Nat),
+                              0 < nV →
+                                OGMR.checkNodesWithDiag clex g origins mIds cIds
+                                      (List.finRange nV) =
+                                    Except.ok () →
+                                  OGMR.checkEdgesWithDiag clex g origins mIds g.edges =
+                                      Except.ok () →
+                                    ∀ (errSnap : OGMR.ValidationError),
+                                      OGMR.snapFlowGraphExitWeightsWithDiag g origins =
+                                          Except.error errSnap →
+                                        OGMR.validateFlowGraphWithDiag clex g origins mIds
+                                              cIds =
+                                            Except.error
+                                              (OGMR.ApiStatus.validationFailed, errSnap) ∧
+                                          errSnap.code =
+                                              OGMR.ValidationErrorCode.exitWeightOverflow ∧
+                                            ∃ v,
+                                              errSnap.nodeId = ↑v + 1 ∧
+                                                errSnap.instanceId =
+                                                  (origins v).instanceId) ∧
+                            (∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC)
+                                (g snapped : OGMR.FlowGraph nM nC nV)
+                                (origins : Fin nV → OGMR.NodeProvenance)
+                                (mIds : Fin nM → Nat) (cIds : Fin nC → Nat),
+                                0 < nV →
+                                  OGMR.checkNodesWithDiag clex g origins mIds cIds
+                                        (List.finRange nV) =
+                                      Except.ok () →
+                                    OGMR.checkEdgesWithDiag clex g origins mIds g.edges =
+                                        Except.ok () →
+                                      OGMR.snapFlowGraphExitWeightsWithDiag g origins =
+                                          Except.ok snapped →
+                                        OGMR.validateRule4ZeroLatencyCycles clex snapped =
+                                            false →
+                                          ∃ err,
+                                            OGMR.validateFlowGraphWithDiag clex g origins
+                                                  mIds cIds =
+                                                Except.error
+                                                  (OGMR.ApiStatus.validationFailed, err) ∧
+                                              err.code =
+                                                  OGMR.ValidationErrorCode.zeroLatencyCycle ∧
+                                                1 ≤ err.value ∧
+                                                  ∃ v,
+                                                    err.nodeId = ↑v + 1 ∧
+                                                      err.instanceId =
+                                                        (origins v).instanceId) ∧
+                              (∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC)
+                                  (g : OGMR.FlowGraph nM nC nV)
+                                  (origins : Fin nV → OGMR.NodeProvenance)
+                                  (mIds : Fin nM → Nat) (cIds : Fin nC → Nat)
+                                  (e : OGMR.EdgeDef nV) (esTail : List (OGMR.EdgeDef nV)),
+                                  0 < nV →
+                                    g.edges = e :: esTail →
+                                      OGMR.checkNodesWithDiag clex g origins mIds cIds
+                                            (List.finRange nV) =
+                                          Except.ok () →
+                                        OGMR.validInternalBandwidth e.bandwidth = true →
+                                          OGMR.validChannelWeight e.weight = true →
+                                            OGMR.validChannelExit
+                                                  (OGMR.isWorldActionNode g e.fromNode)
+                                                  e.exit =
+                                                true →
+                                              clex.routes (g.nodes e.fromNode).measure
+                                                    (g.nodes e.toNode).measure =
+                                                  none →
+                                                OGMR.validateFlowGraphWithDiag clex g
+                                                    origins mIds cIds =
+                                                  Except.error
+                                                    (OGMR.ApiStatus.validationFailed,
+                                                      {
+                                                        code :=
+                                                          OGMR.ValidationErrorCode.unreachableConversion,
+                                                        instanceId :=
+                                                          (origins e.fromNode).instanceId,
+                                                        nodeId := ↑e.fromNode + 1,
+                                                        exitKind := e.exit,
+                                                        measureId :=
+                                                          mIds
+                                                            (g.nodes e.fromNode).measure,
+                                                        toMeasureId :=
+                                                          mIds
+                                                            (g.nodes
+                                                                e.toNode).measure })) ∧
+                                (∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
+                                    (desc : OGMR.SparseNodeDesc)
+                                    (lookupM : Nat → Option (Fin nM))
+                                    (lookupC : Nat → Option (Fin nC)),
+                                    OGMR.validNodeBasic desc.threshold desc.leak = true →
+                                      (desc.conceptId ≠ 0 →
+                                          lookupC desc.conceptId = none →
+                                            OGMR.graphBuilderAddNodeWithDiag gb desc
+                                                lookupM lookupC =
+                                              Except.error
+                                                (OGMR.ApiStatus.notFound,
+                                                  {
+                                                    code :=
+                                                      OGMR.ValidationErrorCode.unresolvedConcept,
+                                                    nodeId := gb.nodes.length + 1,
+                                                    conceptId := desc.conceptId })) ∧
+                                        (desc.conceptId = 0 →
+                                            desc.params = [] →
+                                              desc.measureId = 0 →
+                                                OGMR.graphBuilderAddNodeWithDiag gb desc
+                                                    lookupM lookupC =
+                                                  Except.error
+                                                    (OGMR.ApiStatus.invalidArgument,
+                                                      {
+                                                        code :=
+                                                          OGMR.ValidationErrorCode.unresolvedMeasure,
+                                                        nodeId :=
+                                                          gb.nodes.length + 1 })) ∧
+                                          (desc.conceptId = 0 →
+                                              desc.params = [] →
+                                                desc.measureId ≠ 0 →
+                                                  lookupM desc.measureId = none →
+                                                    OGMR.graphBuilderAddNodeWithDiag gb
+                                                        desc lookupM lookupC =
+                                                      Except.error
+                                                        (OGMR.ApiStatus.notFound,
+                                                          {
+                                                            code :=
+                                                              OGMR.ValidationErrorCode.unresolvedMeasure,
+                                                            nodeId := gb.nodes.length + 1,
+                                                            measureId :=
+                                                              desc.measureId })) ∧
+                                            (desc.conceptId = 0 →
+                                                desc.params ≠ [] →
+                                                  OGMR.graphBuilderAddNodeWithDiag gb desc
+                                                      lookupM lookupC =
+                                                    Except.error
+                                                      (OGMR.ApiStatus.invalidArgument,
+                                                        {
+                                                          code :=
+                                                            OGMR.ValidationErrorCode.invalidParamCount,
+                                                          nodeId := gb.nodes.length + 1,
+                                                          value :=
+                                                            ↑desc.params.length })) ∧
+                                              (∀ (c : Fin nC),
+                                                  desc.conceptId ≠ 0 →
+                                                    lookupC desc.conceptId = some c →
+                                                      desc.params.length ≠
+                                                          (gb.clex.lexicon.concepts
+                                                                c).params.length →
+                                                        OGMR.graphBuilderAddNodeWithDiag
+                                                            gb desc lookupM lookupC =
+                                                          Except.error
+                                                            (OGMR.ApiStatus.invalidArgument,
+                                                              {
+                                                                code :=
+                                                                  OGMR.ValidationErrorCode.invalidParamCount,
+                                                                nodeId :=
+                                                                  gb.nodes.length + 1,
+                                                                conceptId :=
+                                                                  desc.conceptId,
+                                                                value :=
+                                                                  ↑desc.params.length })) ∧
+                                                ∀ (c : Fin nC) (m : Fin nM),
+                                                  desc.conceptId ≠ 0 →
+                                                    lookupC desc.conceptId = some c →
+                                                      desc.params.length =
+                                                          (gb.clex.lexicon.concepts
+                                                                c).params.length →
+                                                        desc.measureId ≠ 0 →
+                                                          lookupM desc.measureId =
+                                                              some m →
+                                                            (gb.clex.lexicon.concepts
+                                                                      c).acceptsMeasure
+                                                                  m =
+                                                                false →
+                                                              OGMR.graphBuilderAddNodeWithDiag
+                                                                  gb desc lookupM
+                                                                  lookupC =
+                                                                Except.error
+                                                                  (OGMR.ApiStatus.invalidArgument,
+                                                                    {
+                                                                      code :=
+                                                                        OGMR.ValidationErrorCode.unallowedMeasure,
+                                                                      nodeId :=
+                                                                        gb.nodes.length +
+                                                                          1,
+                                                                      measureId :=
+                                                                        desc.measureId,
+                                                                      conceptId :=
+                                                                        desc.conceptId })) ∧
+                                  (∀ {nM1 nC1 nM2 nC2 : Nat}
+                                      (gb : OGMR.GraphBuilderState nM2 nC2)
+                                      (child : OGMR.GraphAsset nM1 nC1)
+                                      (embedM : Fin nM1 → Option (Fin nM2))
+                                      (embedC : Fin nC1 → Option (Fin nC2))
+                                      (childMIds : Fin nM1 → Nat)
+                                      (childCIds : Fin nC1 → Nat) (hpos : 0 < child.nV),
+                                      gb.contextId = child.contextId →
+                                        have nd0 := child.authored.nodes ⟨0, hpos⟩;
+                                        (embedM nd0.measure = none →
+                                            OGMR.graphBuilderAddInstanceWithDiag gb child
+                                                embedM embedC childMIds childCIds =
+                                              Except.error
+                                                (OGMR.ApiStatus.notFound,
+                                                  {
+                                                    code :=
+                                                      OGMR.ValidationErrorCode.unresolvedMeasure,
+                                                    instanceId := gb.instances.length + 1,
+                                                    nodeId := gb.nodes.length + 1,
+                                                    measureId := childMIds nd0.measure,
+                                                    conceptId :=
+                                                      (Option.map childCIds
+                                                            nd0.conceptId).getD
+                                                        0 })) ∧
+                                          ∀ (m2 : Fin nM2) (c1 : Fin nC1),
+                                            embedM nd0.measure = some m2 →
+                                              nd0.conceptId = some c1 →
+                                                embedC c1 = none →
+                                                  OGMR.graphBuilderAddInstanceWithDiag gb
+                                                      child embedM embedC childMIds
+                                                      childCIds =
+                                                    Except.error
+                                                      (OGMR.ApiStatus.notFound,
+                                                        {
+                                                          code :=
+                                                            OGMR.ValidationErrorCode.unresolvedConcept,
+                                                          instanceId :=
+                                                            gb.instances.length + 1,
+                                                          nodeId := gb.nodes.length + 1,
+                                                          measureId :=
+                                                            childMIds nd0.measure,
+                                                          conceptId := childCIds c1 })) ∧
+                                    ∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC)
+                                      (ch : OGMR.RawChannelDesc)
+                                      (hf0 : ch.fromNodeId ≠ 0),
+                                      ch.toNodeId ≠ 0 →
+                                        OGMR.validChannelWeight ch.weight = true →
+                                          OGMR.validAuthoringBandwidth ch.bandwidth =
+                                              true →
+                                            ∀ (hf : ch.fromNodeId ≤ gb.nodes.length),
+                                              ch.toNodeId ≤ gb.nodes.length →
+                                                OGMR.validChannelExit
+                                                      gb.nodes[ch.fromNodeId -
+                                                                1].def_.conceptId.isSome
+                                                      ch.exitKind =
+                                                    false →
+                                                  OGMR.graphBuilderAddChannelWithDiag gb
+                                                      ch =
+                                                    Except.error
+                                                      (OGMR.ApiStatus.invalidArgument,
+                                                        {
+                                                          code :=
+                                                            OGMR.ValidationErrorCode.invalidExitKind,
+                                                          instanceId :=
+                                                            gb.nodes[ch.fromNodeId -
+                                                                    1].origin.instanceId,
+                                                          nodeId := ch.fromNodeId,
+                                                          exitKind := ch.exitKind })
 ```
 
 </details>
 
 <a id="proof-iface_composition"></a>
-#### Modular Pattern Composition and Permutation Invariance
+#### Unified Graph Authoring, Nested Composition, and Permutation Invariance
 
 **Primary Lean 4 Declaration**: `OGMR.authoring_builder_and_composition_sound` (theorem)
 
 | Property | Lean 4 Theorem |
 |---|---|
-| Pattern and Standalone Graph Builder Soundness | `OGMR.patternBuilderBuild_sound` |
+| Unified Graph Builder Soundness | `OGMR.graphBuilderBuild_sound` |
+| Authoring 1-ULP Downward Weight Projection | `OGMR.snapExitWeightsDown_sound` |
+| Bidirectional Node, Channel, and Instance Provenance Soundness | `OGMR.graphAsset_provenance_bidirectional_sound` |
 
 <details>
-<summary>Lean 4 Signatures (theorem <code>OGMR.authoring_builder_and_composition_sound</code> + 1 property theorem)</summary>
+<summary>Lean 4 Signatures (theorem <code>OGMR.authoring_builder_and_composition_sound</code> + 3 property theorems)</summary>
 
 ```lean
 theorem OGMR.authoring_builder_and_composition_sound :
-  ∀ {nM nC : Nat} (clex : OGMR.CompiledLexicon nM nC),
-    (∀ (pb : OGMR.PatternBuilderState nM nC),
-        (∀ (p : OGMR.Pattern nM nC pb.nodes.length),
-            OGMR.patternBuilderBuildPattern pb = Except.ok p →
-              0 < pb.nodes.length ∧ OGMR.validateModularPattern pb.clex p = true) ∧
-          ∀ (cg : OGMR.CoreGraph nM nC (2 * pb.nodes.length)),
-            OGMR.patternBuilderBuildGraph pb = Except.ok cg →
-              0 < pb.nodes.length ∧
-                OGMR.CoreGraphValid cg ∧ OGMR.CoreGraphWellTyped pb.clex cg) ∧
-      (∀ (comp : OGMR.Composition nM nC)
-          (fg : OGMR.FlowGraph nM nC (OGMR.compTotalNodes comp.instances)),
-          OGMR.flattenComposition comp = some fg →
-            ∀ (instId nodeId : Nat) (v : Fin (OGMR.compTotalNodes comp.instances)),
-              OGMR.compResolveEndpoint comp.instances instId nodeId = some v →
-                ∃ inst hk,
-                  comp.instances[instId - 1]? = some inst ∧
-                    (v ∈ OGMR.autoInNodes fg ↔
-                      ⟨nodeId - 1, hk⟩ ∈ OGMR.autoInNodes inst.pattern.toFlowGraph ∧
-                        ∀ (w : OGMR.WireDesc),
-                          w ∈ comp.wires →
-                            ¬(w.toInstanceId = instId ∧ w.toNodeId = nodeId))) ∧
-        (∀ (comp : OGMR.Composition nM nC)
-            (manualFg : OGMR.FlowGraph nM nC (OGMR.compTotalNodes comp.instances)),
-            OGMR.flattenComposition comp = some manualFg →
-              OGMR.validateGraph clex manualFg = true →
-                ∀ {W Locus : Type} [inst : DecidableEq Locus]
-                  (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig) (w0 : W)
-                  (initLocus : Locus) (sourceTag runId : Nat)
-                  (schedule : List ((W → W) × Rat)),
-                  OGMR.compileComposition clex comp =
-                      some (OGMR.lowerGraph clex manualFg) ∧
-                    ∀
-                      (cg :
-                        OGMR.CoreGraph nM nC (2 * OGMR.compTotalNodes comp.instances)),
-                      OGMR.compileComposition clex comp = some cg →
-                        have rComp :=
-                          OGMR.runStepsCore clex cg adp cfg
-                            (OGMR.createRunCore cg w0 initLocus sourceTag runId) schedule;
-                        have rMan :=
-                          OGMR.runStepsCore clex (OGMR.lowerGraph clex manualFg) adp cfg
-                            (OGMR.createRunCore (OGMR.lowerGraph clex manualFg) w0
-                              initLocus sourceTag runId)
-                            schedule;
-                        rComp.world = rMan.world ∧ rComp.run = rMan.run) ∧
-          ∀ (i1 i2 : OGMR.PatternInstance nM nC)
-            (rest : List (OGMR.PatternInstance nM nC)) (wires : List OGMR.WireDesc)
-            (fg1 : OGMR.FlowGraph nM nC (OGMR.compTotalNodes (i1 :: i2 :: rest))),
-            OGMR.flattenComposition { instances := i1 :: i2 :: rest, wires := wires } =
+  ∀ {nM nC : Nat},
+    (∀ (gb : OGMR.GraphBuilderState nM nC),
+        (gb.nodes = [] →
+            OGMR.graphBuilderBuildWithDiag gb =
+                Except.error
+                  (OGMR.ApiStatus.validationFailed,
+                    { code := OGMR.ValidationErrorCode.emptyGraph }) ∧
+              OGMR.graphBuilderBuild gb = Except.error OGMR.ApiStatus.validationFailed) ∧
+          ∀ (asset : OGMR.GraphAsset nM nC),
+            OGMR.graphBuilderBuild gb = Except.ok asset →
+              0 < asset.nV ∧
+                asset.nV = gb.nodes.length ∧
+                  asset.contextId = gb.contextId ∧
+                    asset.clex = gb.clex ∧
+                      OGMR.validateAuthoringGraph gb.clex asset.authored = true ∧
+                        asset.compiled =
+                            OGMR.compileCoreGraphOption gb.clex asset.authored ∧
+                          (asset.compiled = none ↔ asset.entryCount = 0) ∧
+                            ∀ (cg : OGMR.CoreGraph nM nC (2 * asset.nV)),
+                              asset.compiled = some cg →
+                                0 < asset.entryCount ∧
+                                  OGMR.CoreGraphValid cg ∧
+                                    OGMR.CoreGraphWellTyped gb.clex cg) ∧
+      (∀ (a : OGMR.GraphAssembly nM nC)
+          (fg : OGMR.FlowGraph nM nC (OGMR.assemblyTotalNodes a)),
+          OGMR.flattenGraphAssembly a = some fg →
+            (∀ (k : Nat) (hk : k < a.localNodes.length),
+                have v := ⟨k, ⋯⟩;
+                v ∈ OGMR.autoInNodes fg ↔
+                  a.localNodes[k].conceptId.isNone = true ∧
+                    ∀ (ch : OGMR.RawChannelDesc), ch ∈ a.channels → ch.toNodeId ≠ k + 1) ∧
+              ∀ (instId childNodeId : Nat) (v : Fin (OGMR.assemblyTotalNodes a)),
+                OGMR.assemblyResolveInstEndpoint a instId childNodeId = some v →
+                  ∃ inst hk,
+                    a.instances[instId - 1]? = some inst ∧
+                      (v ∈ OGMR.autoInNodes fg ↔
+                        ⟨childNodeId - 1, hk⟩ ∈ OGMR.autoInNodes inst.authored ∧
+                          ∀ (ch : OGMR.RawChannelDesc),
+                            ch ∈ a.channels → ch.toNodeId ≠ ↑v + 1)) ∧
+        (∀ (gb : OGMR.GraphBuilderState nM nC) (asset : OGMR.GraphAsset nM nC),
+            OGMR.graphBuilderBuild gb = Except.ok asset →
+              ∀ (manualFg : OGMR.FlowGraph nM nC asset.nV),
+                asset.authored = manualFg →
+                  ∀ {W Locus : Type} [inst : DecidableEq Locus]
+                    (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig) (w0 : W)
+                    (initLocus : Locus) (sourceTag runId : Nat)
+                    (schedule : List ((W → W) × Rat)),
+                    asset.compiled = OGMR.compileCoreGraphOption gb.clex manualFg ∧
+                      ∀ (cg : OGMR.CoreGraph nM nC (2 * asset.nV)),
+                        asset.compiled = some cg →
+                          ∀ (cgMan : OGMR.CoreGraph nM nC (2 * asset.nV)),
+                            OGMR.compileCoreGraphOption gb.clex manualFg = some cgMan →
+                              cg = cgMan ∧
+                                have rBuilt :=
+                                  OGMR.runStepsCore gb.clex cg adp cfg
+                                    (OGMR.createRunCore cg w0 initLocus sourceTag runId)
+                                    schedule;
+                                have rMan :=
+                                  OGMR.runStepsCore gb.clex cgMan adp cfg
+                                    (OGMR.createRunCore cgMan w0 initLocus sourceTag
+                                      runId)
+                                    schedule;
+                                rBuilt.world = rMan.world ∧ rBuilt.run = rMan.run) ∧
+          ∀ (localNodes : List (OGMR.NodeDef nM nC)) (pre : List (OGMR.GraphAsset nM nC))
+            (i1 i2 : OGMR.GraphAsset nM nC) (suf : List (OGMR.GraphAsset nM nC))
+            (channels : List OGMR.RawChannelDesc)
+            (fg1 :
+              OGMR.FlowGraph nM nC
+                (OGMR.assemblyTotalNodes
+                  { localNodes := localNodes, instances := pre ++ i1 :: i2 :: suf,
+                    channels := channels })),
+            OGMR.flattenGraphAssembly
+                  { localNodes := localNodes, instances := pre ++ i1 :: i2 :: suf,
+                    channels := channels } =
                 some fg1 →
+              let off := localNodes.length + OGMR.instListTotalNodes pre;
+              let a2 :=
+                { localNodes := localNodes, instances := pre ++ i2 :: i1 :: suf,
+                  channels :=
+                    OGMR.swapFirstTwoAssemblyChannels off i1.nV i2.nV channels };
               ∃ fg2,
-                OGMR.flattenComposition
-                      { instances := i2 :: i1 :: rest,
-                        wires := OGMR.swapFirstTwoWires wires } =
-                    some fg2 ∧
-                  OGMR.FlowGraphIso fg1 (cast ⋯ fg2) fun v =>
-                    cast ⋯ (OGMR.swapFirstTwoBlock v)
+                OGMR.flattenGraphAssembly a2 = some fg2 ∧
+                  OGMR.FlowGraphIso fg1 (cast ⋯ fg2)
+                    (OGMR.swapAdjFin off i1.nV i2.nV
+                      (OGMR.assemblyTotalNodes
+                        { localNodes := localNodes, instances := pre ++ i1 :: i2 :: suf,
+                          channels := channels })
+                      ⋯)
 ```
 
 ```lean
-theorem OGMR.patternBuilderBuild_sound :
-  ∀ {nM nC : Nat} (pb : OGMR.PatternBuilderState nM nC),
-    (∀ (p : OGMR.Pattern nM nC pb.nodes.length),
-        OGMR.patternBuilderBuildPattern pb = Except.ok p →
-          0 < pb.nodes.length ∧ OGMR.validateModularPattern pb.clex p = true) ∧
-      ∀ (cg : OGMR.CoreGraph nM nC (2 * pb.nodes.length)),
-        OGMR.patternBuilderBuildGraph pb = Except.ok cg →
-          0 < pb.nodes.length ∧
-            OGMR.CoreGraphValid cg ∧ OGMR.CoreGraphWellTyped pb.clex cg
+theorem OGMR.graphBuilderBuild_sound :
+  ∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC),
+    (gb.nodes = [] →
+        OGMR.graphBuilderBuildWithDiag gb =
+            Except.error
+              (OGMR.ApiStatus.validationFailed,
+                { code := OGMR.ValidationErrorCode.emptyGraph }) ∧
+          OGMR.graphBuilderBuild gb = Except.error OGMR.ApiStatus.validationFailed) ∧
+      ∀ (asset : OGMR.GraphAsset nM nC),
+        OGMR.graphBuilderBuild gb = Except.ok asset →
+          0 < asset.nV ∧
+            asset.nV = gb.nodes.length ∧
+              asset.contextId = gb.contextId ∧
+                asset.clex = gb.clex ∧
+                  OGMR.validateAuthoringGraph gb.clex asset.authored = true ∧
+                    asset.compiled = OGMR.compileCoreGraphOption gb.clex asset.authored ∧
+                      (asset.compiled = none ↔ asset.entryCount = 0) ∧
+                        ∀ (cg : OGMR.CoreGraph nM nC (2 * asset.nV)),
+                          asset.compiled = some cg →
+                            0 < asset.entryCount ∧
+                              OGMR.CoreGraphValid cg ∧ OGMR.CoreGraphWellTyped gb.clex cg
+```
+
+```lean
+theorem OGMR.snapExitWeightsDown_sound :
+  (∀ (ws : List Rat),
+      OGMR.sumRatList ws ≤ 1 → OGMR.snapExitWeightsDown ws = Except.ok ws) ∧
+    (∀ (ws : List Rat),
+        (∀ (w : Rat), w ∈ ws → 0 < w) →
+          1 < OGMR.sumRatList ws →
+            OGMR.sumRatList ws ≤ OGMR.exitWeightDustCap ws.length →
+              ∃ ws',
+                OGMR.snapExitWeightsDown ws = Except.ok ws' ∧
+                  ws'.length = ws.length ∧
+                    (∀ (i : Nat) (h1 : i < ws.length) (h2 : i < ws'.length),
+                        0 < ws'[i] ∧ ws'[i] ≤ ws[i]) ∧
+                      OGMR.sumRatList ws' ≤ 1) ∧
+      (∀ (ws : List Rat),
+          OGMR.exitWeightDustCap ws.length < OGMR.sumRatList ws →
+            OGMR.snapExitWeightsDown ws =
+              Except.error OGMR.ValidationErrorCode.exitWeightOverflow) ∧
+        (∀ {nM nC nV : Nat} (g g' : OGMR.FlowGraph nM nC nV),
+            OGMR.snapFlowGraphExitWeights g = Except.ok g' →
+              g'.nodes = g.nodes ∧
+                g'.edges.length = g.edges.length ∧
+                  (∀ (i : Nat) (h1 : i < g.edges.length) (h2 : i < g'.edges.length),
+                      g'.edges[i].fromNode = g.edges[i].fromNode ∧
+                        g'.edges[i].toNode = g.edges[i].toNode ∧
+                          g'.edges[i].exit = g.edges[i].exit ∧
+                            g'.edges[i].bandwidth = g.edges[i].bandwidth ∧
+                              (0 < g.edges[i].weight →
+                                  0 < g'.edges[i].weight ∧
+                                    g'.edges[i].weight ≤ g.edges[i].weight) ∧
+                                (0 ≤ g.edges[i].weight →
+                                  0 ≤ g'.edges[i].weight ∧
+                                    g'.edges[i].weight ≤ g.edges[i].weight)) ∧
+                    (∀ (v : Fin nV),
+                        OGMR.isWorldActionNode g v = true →
+                          ∀ (ex : OGMR.ExitKind),
+                            OGMR.sumEdgeWeights (OGMR.exitOutEdges g' v ex) ≤ 1) ∧
+                      ∀ (v : Fin nV),
+                        OGMR.isWorldActionNode g v = false →
+                          OGMR.sumEdgeWeights (OGMR.outEdges g' v) ≤ 1) ∧
+          (∀ {nM nC nV : Nat} (g : OGMR.FlowGraph nM nC nV) (v : Fin nV),
+              (OGMR.isWorldActionNode g v = true →
+                  ∀ (ex : OGMR.ExitKind),
+                    have grp := OGMR.exitOutEdges g v ex;
+                    have nPos :=
+                      (List.filter (fun e => decide (0 < e.weight)) grp).length;
+                    OGMR.exitWeightDustCap nPos < OGMR.sumEdgeWeights grp →
+                      OGMR.snapFlowGraphExitWeights g =
+                        Except.error OGMR.ValidationErrorCode.exitWeightOverflow) ∧
+                (OGMR.isWorldActionNode g v = false →
+                  have grp := OGMR.outEdges g v;
+                  have nPos := (List.filter (fun e => decide (0 < e.weight)) grp).length;
+                  OGMR.exitWeightDustCap nPos < OGMR.sumEdgeWeights grp →
+                    OGMR.snapFlowGraphExitWeights g =
+                      Except.error OGMR.ValidationErrorCode.exitWeightOverflow)) ∧
+            ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC)
+              (g : OGMR.FlowGraph nM nC nV) (cg : OGMR.CoreGraph nM nC (2 * nV)),
+              OGMR.compileFlowGraphWithSnap clex g = some cg →
+                OGMR.CoreGraphValid cg ∧ OGMR.CoreGraphWellTyped clex cg
+```
+
+```lean
+theorem OGMR.graphAsset_provenance_bidirectional_sound :
+  ∀ {nM nC : Nat} (gb : OGMR.GraphBuilderState nM nC) (asset : OGMR.GraphAsset nM nC),
+    OGMR.GraphBuilderInv gb →
+      OGMR.graphBuilderBuild gb = Except.ok asset →
+        OGMR.GraphAssetInv asset ∧
+          (∀ (instId childNodeId : Nat),
+              OGMR.graphBuilderGetInstanceNode gb instId childNodeId =
+                OGMR.graphAssetGetInstanceNode asset instId childNodeId) ∧
+            (∀ (instId childNodeId nodeId : Nat),
+                (OGMR.graphAssetGetInstanceNode asset instId childNodeId =
+                      Except.ok nodeId ↔
+                    ∃ rec_,
+                      OGMR.graphAssetGetInstanceInfo asset instId = Except.ok rec_ ∧
+                        1 ≤ childNodeId ∧
+                          childNodeId ≤ rec_.nodeCount ∧
+                            nodeId = rec_.firstNodeId + (childNodeId - 1)) ∧
+                  (OGMR.graphAssetGetInstanceNode asset instId childNodeId =
+                      Except.ok nodeId →
+                    OGMR.graphAssetGetNodeOrigin asset nodeId =
+                      Except.ok { instanceId := instId, sourceNodeId := childNodeId })) ∧
+              (∀ (nodeId : Nat) (h1 : 1 ≤ nodeId) (h2 : nodeId ≤ asset.nV),
+                  have orig := asset.nodeOrigins ⟨nodeId - 1, ⋯⟩;
+                  OGMR.graphAssetGetNodeOrigin asset nodeId = Except.ok orig ∧
+                    (orig.instanceId = 0 ↔
+                        orig.sourceNodeId = 0 ∧
+                          ∀ (instId childNodeId : Nat),
+                            OGMR.graphAssetGetInstanceNode asset instId childNodeId ≠
+                              Except.ok nodeId) ∧
+                      (orig.instanceId ≠ 0 →
+                        OGMR.graphAssetGetInstanceNode asset orig.instanceId
+                              orig.sourceNodeId =
+                            Except.ok nodeId ∧
+                          ∃ rec_,
+                            OGMR.graphAssetGetInstanceInfo asset orig.instanceId =
+                                Except.ok rec_ ∧
+                              1 ≤ orig.sourceNodeId ∧
+                                orig.sourceNodeId ≤ rec_.nodeCount ∧
+                                  nodeId = rec_.firstNodeId + (orig.sourceNodeId - 1))) ∧
+                asset.edgeOrigins.length = asset.authored.edges.length ∧
+                  ∀ (k : Nat) (hk : k < asset.authored.edges.length)
+                    (hko : k < asset.edgeOrigins.length),
+                    have chInst := asset.edgeOrigins[k];
+                    have e := asset.authored.edges[k];
+                    OGMR.graphAssetGetChannelOrigin asset k = some chInst ∧
+                      (chInst = 0 ∨
+                        (∃ rec_,
+                            OGMR.graphAssetGetInstanceInfo asset chInst =
+                              Except.ok rec_) ∧
+                          (asset.nodeOrigins e.fromNode).instanceId = chInst ∧
+                            (asset.nodeOrigins e.toNode).instanceId = chInst)
 ```
 
 </details>
@@ -3574,28 +4157,19 @@ theorem OGMR.extension_lowering_soundness :
 
 | Property | Lean 4 Theorem |
 |---|---|
-| Pattern JSON to CoreGraph Soundness | `OGMR.json_pattern_graph_lowering_sound` |
 | Lexicon JSON Exact Round-Trip | `OGMR.lexicon_json_roundtrip_complete` |
-| Pattern JSON Exact Round-Trip | `OGMR.pattern_json_roundtrip_complete` |
+| Graph JSON Exact Round-Trip | `OGMR.graph_json_roundtrip_complete` |
 | Graph JSON Lowering Soundness | `OGMR.json_graph_lowering_sound` |
 | Atomic Builder LoadJson Replacement | `OGMR.json_builder_load_atomic_sound` |
 
 <details>
-<summary>Lean 4 Signatures (structure <code>OGMR.JsonLexicon</code> + 5 property theorems)</summary>
+<summary>Lean 4 Signatures (structure <code>OGMR.JsonLexicon</code> + 4 property theorems)</summary>
 
 ```lean
 structure OGMR.JsonLexicon where
   measures : List String
   conversions : List OGMR.JsonConversion
   concepts : List OGMR.JsonConcept
-```
-
-```lean
-theorem OGMR.json_pattern_graph_lowering_sound :
-  ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC) (j : OGMR.JsonPattern)
-    (cg : OGMR.CoreGraph nM nC (2 * nV)),
-    OGMR.lowerJsonPatternGraph clex j = Except.ok ⟨nV, cg⟩ →
-      OGMR.CoreGraphValid cg ∧ OGMR.CoreGraphWellTyped clex cg
 ```
 
 ```lean
@@ -3609,19 +4183,74 @@ theorem OGMR.lexicon_json_roundtrip_complete :
 ```
 
 ```lean
-theorem OGMR.pattern_json_roundtrip_complete :
-  ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC) (g : OGMR.FlowGraph nM nC nV)
-    (hv : OGMR.validatePattern clex g = true),
-    OGMR.lowerJsonPattern clex (OGMR.exportJsonPattern clex g) = Except.ok ⟨nV, ⟨g, hv⟩⟩
+theorem OGMR.graph_json_roundtrip_complete :
+  ∀ {nM nC : Nat} (asset : OGMR.GraphAsset nM nC),
+    OGMR.validateAuthoringGraph asset.clex asset.authored = true →
+      ∃ asset',
+        OGMR.lowerJsonGraph asset.clex [] (OGMR.exportJsonGraph asset) =
+            Except.ok asset' ∧
+          ∃ hV,
+            hV ▸ asset'.authored = asset.authored ∧
+              asset'.entryCount = asset.entryCount ∧
+                (asset'.compiled.isSome = true ↔ 0 < asset.entryCount) ∧
+                  (asset.compiled =
+                      OGMR.compileCoreGraphOption asset.clex asset.authored →
+                    hV ▸ asset'.compiled = asset.compiled)
 ```
 
 ```lean
 theorem OGMR.json_graph_lowering_sound :
-  ∀ {nM nC nV : Nat} (clex : OGMR.CompiledLexicon nM nC)
-    (extPats : List (String × OGMR.NamedCompiledPattern nM nC)) (jg : OGMR.JsonGraph)
-    (cg : OGMR.CoreGraph nM nC (2 * nV)),
-    OGMR.lowerJsonGraph clex extPats jg = Except.ok ⟨nV, cg⟩ →
-      OGMR.CoreGraphValid cg ∧ OGMR.CoreGraphWellTyped clex cg
+  ∀ {nM nC : Nat} (clex : OGMR.CompiledLexicon nM nC)
+    (extGraphs : List (String × OGMR.NamedCompiledGraph)) (jg : OGMR.JsonGraph)
+    (asset : OGMR.GraphAsset nM nC) (ctxId : optParam Nat 0)
+    (mIds : optParam (Fin nM → Nat) fun i => ↑i + 1)
+    (cIds : optParam (Fin nC → Nat) fun j => ↑j + 1),
+    OGMR.lowerJsonGraph clex extGraphs jg ctxId mIds cIds = Except.ok asset →
+      (∀ (p : String × OGMR.NamedCompiledGraph),
+          p ∈ extGraphs →
+            p.snd.contextId = ctxId ∧
+              p.snd.asset.contextId = ctxId ∧
+                (∀ (i : Fin p.snd.srcNM),
+                    p.snd.srcLex.lexicon.measureNames i =
+                      p.snd.asset.clex.lexicon.measureNames i) ∧
+                  ∀ (j : Fin p.snd.srcNC),
+                    (p.snd.srcLex.lexicon.concepts j).name =
+                      (p.snd.asset.clex.lexicon.concepts j).name) ∧
+        asset.contextId = ctxId ∧
+          asset.clex = clex ∧
+            OGMR.GraphAssetInv asset ∧
+              0 < asset.nV ∧
+                OGMR.validateAuthoringGraph clex asset.authored = true ∧
+                  asset.compiled = OGMR.compileCoreGraphOption clex asset.authored ∧
+                    (asset.compiled = none ↔ asset.entryCount = 0) ∧
+                      (∀ (cg : OGMR.CoreGraph nM nC (2 * asset.nV)),
+                          asset.compiled = some cg →
+                            0 < asset.entryCount ∧
+                              OGMR.CoreGraphValid cg ∧ OGMR.CoreGraphWellTyped clex cg) ∧
+                        ∃ resolvedInsts hLen,
+                          ∀ (k : Fin asset.instances.length),
+                            have ng := resolvedInsts[↑k];
+                            have rec_ := asset.instances[↑k];
+                            ng.asset.contextId = ctxId ∧
+                              rec_.nodeCount = ng.asset.nV ∧
+                                ∀ (v : Fin ng.asset.nV),
+                                  ∃ hlt,
+                                    have nd := ng.asset.authored.nodes v;
+                                    have nd' :=
+                                      asset.authored.nodes
+                                        ⟨rec_.firstNodeId - 1 + ↑v, hlt⟩;
+                                    mIds nd'.measure = ng.srcMIds nd.measure ∧
+                                      clex.lexicon.measureNames nd'.measure =
+                                          ng.asset.clex.lexicon.measureNames nd.measure ∧
+                                        (nd.conceptId = none → nd'.conceptId = none) ∧
+                                          ∀ (c1 : Fin ng.srcNC),
+                                            nd.conceptId = some c1 →
+                                              ∃ c2,
+                                                nd'.conceptId = some c2 ∧
+                                                  cIds c2 = ng.srcCIds c1 ∧
+                                                    (clex.lexicon.concepts c2).name =
+                                                      (ng.asset.clex.lexicon.concepts
+                                                          c1).name
 ```
 
 ```lean
@@ -3632,48 +4261,59 @@ theorem OGMR.json_builder_load_atomic_sound :
         ∀ (e : OGMR.JsonErrorCode) (s' : S),
           OGMR.atomicLoadStage load cur = (Except.error e, s') → s' = cur) ∧
     (∀ (alloc : OGMR.ContextIdAlloc) (cur : OGMR.LexiconBuilderState)
-        (j : OGMR.JsonLexicon),
+        (j : OGMR.JsonLexicon) (imports : List OGMR.LexiconImportAsset),
         (∀ (alloc' : OGMR.ContextIdAlloc) (b' : OGMR.LexiconBuilderState),
-            OGMR.lexiconBuilderLoadJsonStage alloc cur j = (Except.ok (), alloc', b') →
+            OGMR.lexiconBuilderLoadJsonStage alloc cur j imports =
+                (Except.ok (), alloc', b') →
               b'.contextId = cur.contextId ∧
                 OGMR.WellFormedBuilder b' ∧
                   alloc'.contextId = alloc.contextId ∧
-                    alloc.nextMeasureId ≤ alloc'.nextMeasureId ∧
-                      alloc.nextConceptId ≤ alloc'.nextConceptId ∧
-                        ∃ nM nC lex clex,
-                          OGMR.compileLexicon lex = some clex ∧
-                            (alloc', b') =
-                              OGMR.buildStagedLexicon cur.contextId alloc lex) ∧
+                    alloc'.nextMeasureId = alloc.nextMeasureId + j.measures.length ∧
+                      alloc'.nextConceptId = alloc.nextConceptId + j.concepts.length ∧
+                        (∀ (imp : OGMR.LexiconImportAsset),
+                            imp ∈ imports →
+                              imp.contextId = cur.contextId ∧
+                                (∀ (i : Fin imp.nM),
+                                    { id := imp.mIds i,
+                                        name := imp.clex.lexicon.measureNames i } ∈
+                                      b'.measures) ∧
+                                  ∀ (k : Fin imp.nC),
+                                    have cd := imp.clex.lexicon.concepts k;
+                                    { id := imp.cIds k, name := cd.name,
+                                        allowedMeasures :=
+                                          List.map imp.mIds cd.allowedMeasures,
+                                        params := cd.params } ∈
+                                      b'.concepts) ∧
+                          ∃ bl, OGMR.lexiconBuilderBuild b' = Except.ok bl) ∧
           ∀ (e : OGMR.JsonErrorCode)
             (st' : OGMR.ContextIdAlloc × OGMR.LexiconBuilderState),
-            OGMR.lexiconBuilderLoadJsonStage alloc cur j = (Except.error e, st') →
+            OGMR.lexiconBuilderLoadJsonStage alloc cur j imports = (Except.error e, st') →
               st' = (alloc, cur)) ∧
-      (∀ {nM nC : Nat} (cur : OGMR.PatternBuilderState nM nC) (j : OGMR.JsonPattern),
-          (∀ (pb' : OGMR.PatternBuilderState nM nC),
-              OGMR.patternBuilderLoadJsonStage cur j = (Except.ok (), pb') →
-                pb'.clex = cur.clex ∧
-                  ∃ nV g,
-                    OGMR.validatePattern pb'.clex g = true ∧
-                      pb' = OGMR.buildStagedPattern cur.clex g) ∧
-            ∀ (e : OGMR.JsonErrorCode) (pb' : OGMR.PatternBuilderState nM nC),
-              OGMR.patternBuilderLoadJsonStage cur j = (Except.error e, pb') →
-                pb' = cur) ∧
-        ∀ {nM nC : Nat} (cur : OGMR.GraphBuilderState nM nC)
-          (extPats : List (String × OGMR.NamedCompiledPattern nM nC))
-          (jg : OGMR.JsonGraph),
-          (∀ (gb' : OGMR.GraphBuilderState nM nC),
-              OGMR.graphBuilderLoadJsonStage cur extPats jg = (Except.ok (), gb') →
-                gb'.contextId = cur.contextId ∧
-                  gb'.clex = cur.clex ∧
-                    ∃ cg,
-                      OGMR.compileComposition gb'.clex
-                            { instances := gb'.instances, wires := gb'.wires } =
-                          some cg ∧
-                        OGMR.graphBuilderBuild gb' = Except.ok cg ∧
-                          OGMR.CoreGraphValid cg ∧ OGMR.CoreGraphWellTyped gb'.clex cg) ∧
-            ∀ (e : OGMR.JsonErrorCode) (gb' : OGMR.GraphBuilderState nM nC),
-              OGMR.graphBuilderLoadJsonStage cur extPats jg = (Except.error e, gb') →
-                gb' = cur
+      ∀ {nM nC : Nat} (cur : OGMR.GraphBuilderState nM nC)
+        (extGraphs : List (String × OGMR.NamedCompiledGraph)) (jg : OGMR.JsonGraph)
+        (mIds : Fin nM → Nat) (cIds : Fin nC → Nat),
+        (∀ (gb' : OGMR.GraphBuilderState nM nC),
+            OGMR.graphBuilderLoadJsonStage cur extGraphs jg mIds cIds =
+                (Except.ok (), gb') →
+              gb'.contextId = cur.contextId ∧
+                gb'.clex = cur.clex ∧
+                  OGMR.GraphBuilderInv gb' ∧
+                    (∀ (p : String × OGMR.NamedCompiledGraph),
+                        p ∈ extGraphs →
+                          p.snd.contextId = cur.contextId ∧
+                            p.snd.asset.contextId = cur.contextId) ∧
+                      ∃ asset,
+                        OGMR.graphBuilderBuild gb' = Except.ok asset ∧
+                          OGMR.GraphAssetInv asset ∧
+                            OGMR.validateAuthoringGraph gb'.clex asset.authored = true ∧
+                              ∀ (cg : OGMR.CoreGraph nM nC (2 * asset.nV)),
+                                asset.compiled = some cg →
+                                  OGMR.CoreGraphValid cg ∧
+                                    OGMR.CoreGraphWellTyped gb'.clex cg) ∧
+          ∀ (e : OGMR.JsonErrorCode) (gb' : OGMR.GraphBuilderState nM nC),
+            OGMR.graphBuilderLoadJsonStage cur extGraphs jg mIds cIds =
+                (Except.error e, gb') →
+              gb' = cur
 ```
 
 </details>
@@ -4059,38 +4699,47 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                     OGMR.ApiContract.mintFrameHandle ctxId sid
                           OGMR.ApiContract.AdapterCallbackFrame.onDiagnostic =
                         none ∧
-                      OGMR.ApiContract.applyScopedAction
-                            (OGMR.ApiContract.mintFrameHandle ctxId sid
-                              (OGMR.ApiContract.AdapterCallbackFrame.outChannelOpen none))
-                            cmd =
-                          Except.error OGMR.ApiStatus.invalidState ∧
+                      OGMR.ApiContract.mintFrameHandle ctxId sid
+                            OGMR.ApiContract.AdapterCallbackFrame.cancelResidual =
+                          none ∧
                         OGMR.ApiContract.applyScopedAction
                               (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                (OGMR.ApiContract.AdapterCallbackFrame.outChannelPulse
+                                (OGMR.ApiContract.AdapterCallbackFrame.outChannelOpen
                                   none))
                               cmd =
                             Except.error OGMR.ApiStatus.invalidState ∧
                           OGMR.ApiContract.applyScopedAction
                                 (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                  (OGMR.ApiContract.AdapterCallbackFrame.outChannelStream
+                                  (OGMR.ApiContract.AdapterCallbackFrame.outChannelPulse
                                     none))
                                 cmd =
                               Except.error OGMR.ApiStatus.invalidState ∧
                             OGMR.ApiContract.applyScopedAction
                                   (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                    OGMR.ApiContract.AdapterCallbackFrame.inChannelClose)
+                                    (OGMR.ApiContract.AdapterCallbackFrame.outChannelStream
+                                      none))
                                   cmd =
                                 Except.error OGMR.ApiStatus.invalidState ∧
                               OGMR.ApiContract.applyScopedAction
                                     (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                      OGMR.ApiContract.AdapterCallbackFrame.outChannelClose)
+                                      OGMR.ApiContract.AdapterCallbackFrame.inChannelClose)
                                     cmd =
                                   Except.error OGMR.ApiStatus.invalidState ∧
                                 OGMR.ApiContract.applyScopedAction
-                                    (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                      OGMR.ApiContract.AdapterCallbackFrame.onDiagnostic)
-                                    cmd =
-                                  Except.error OGMR.ApiStatus.invalidState) ∧
+                                      (OGMR.ApiContract.mintFrameHandle ctxId sid
+                                        OGMR.ApiContract.AdapterCallbackFrame.outChannelClose)
+                                      cmd =
+                                    Except.error OGMR.ApiStatus.invalidState ∧
+                                  OGMR.ApiContract.applyScopedAction
+                                        (OGMR.ApiContract.mintFrameHandle ctxId sid
+                                          OGMR.ApiContract.AdapterCallbackFrame.onDiagnostic)
+                                        cmd =
+                                      Except.error OGMR.ApiStatus.invalidState ∧
+                                    OGMR.ApiContract.applyScopedAction
+                                        (OGMR.ApiContract.mintFrameHandle ctxId sid
+                                          OGMR.ApiContract.AdapterCallbackFrame.cancelResidual)
+                                        cmd =
+                                      Except.error OGMR.ApiStatus.invalidState) ∧
         (∀ (ot : OGMR.ApiContract.OpenScopeToken Locus) (ctxId sid c : Nat)
             (bw : OGMR.Bandwidth Rat) (loc : Locus) (amt cons g : Rat),
             ot.active = true →
@@ -4870,8 +5519,16 @@ theorem OGMR.Examples.Ex6.ex6_reversible_modulation_verified :
                                             20 ∧
                                           OGMR.Examples.Ex6.runEx6_cancelled.world.bossRecoilDmg =
                                               0 ∧
-                                            OGMR.Examples.Ex6.runEx6_cancelled.world.closeReasons =
-                                              [OGMR.CloseReason.cancelled]
+                                            OGMR.Examples.Ex6.runEx6_cancelled.world.cancelledRefund =
+                                                30 ∧
+                                              (OGMR.Examples.Ex6.runEx6_cancelled.run.ledger
+                                                      OGMR.Examples.Ex6.mMana).cancelled =
+                                                  30 ∧
+                                                OGMR.Examples.Ex6.runEx6_cancelled.held
+                                                      OGMR.Examples.Ex6.mMana =
+                                                    0 ∧
+                                                  OGMR.Examples.Ex6.runEx6_cancelled.world.closeReasons =
+                                                    [OGMR.CloseReason.cancelled]
 ```
 
 </details>
@@ -4894,20 +5551,434 @@ theorem OGMR.Examples.Ex7.ex7_coincidence_summon_verified :
 
 </details>
 
+### 3.5 Additional Referenced Backing Theorems
+
+Lean 4 type signatures for backing theorems and example witness theorems cited in Section 4 that are not primary unit anchors or properties in Sections 3.1–3.4.
+
+<a id="thm-OGMR-ApiContract-api_createRun_preserves_contextInv"></a>
+#### `OGMR.ApiContract.api_createRun_preserves_contextInv`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.ApiContract.api_createRun_preserves_contextInv</code>)</summary>
+
+```lean
+theorem OGMR.ApiContract.api_createRun_preserves_contextInv :
+  ∀ {nM nC nCV : Nat} {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus)
+    (clex : OGMR.CompiledLexicon nM nC) (cg : OGMR.CoreGraph nM nC nCV)
+    (adp : OGMR.Adapter nM nC W Locus) (cfg : OGMR.RunConfig) (initLocus : Locus)
+    (sourceTag : Nat),
+    OGMR.ApiContract.ContextInv ctx →
+      OGMR.ApiContract.ContextInv
+          (OGMR.ApiContract.ctxCreateRun ctx clex cg adp cfg initLocus sourceTag).fst ∧
+        (OGMR.ApiContract.ctxCreateRun ctx clex cg adp cfg initLocus sourceTag).snd =
+          ctx.nextRunId
+```
+
+</details>
+
+<a id="thm-OGMR-ApiContract-api_outChannelPulse_close_noop"></a>
+#### `OGMR.ApiContract.api_outChannelPulse_close_noop`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.ApiContract.api_outChannelPulse_close_noop</code>)</summary>
+
+```lean
+theorem OGMR.ApiContract.api_outChannelPulse_close_noop :
+  ∀ {W Locus : Type} (ctx : OGMR.ApiContract.MultiRunContext W Locus),
+    OGMR.ApiContract.ContextInv ctx →
+      (∀ (tok : OGMR.ApiContract.OutScopeToken Locus),
+          tok.active = true →
+            tok.kind = OGMR.ApiContract.OutScopeKind.outPulse →
+              OGMR.ApiContract.outScopeClose tok = Except.ok tok ∧
+                (tok.contextId = ctx.contextId →
+                  tok.scopeId ∈ ctx.activeScopeIds →
+                    OGMR.ApiContract.ctxOutScopeClose ctx tok = Except.ok tok)) ∧
+        (∀ (tok : OGMR.ApiContract.OutScopeToken Locus),
+            tok.active = true →
+              tok.kind = OGMR.ApiContract.OutScopeKind.outStream →
+                OGMR.ApiContract.outScopeClose tok =
+                    Except.ok
+                      { contextId := tok.contextId, active := tok.active,
+                        kind := tok.kind, scopeId := tok.scopeId,
+                        consumed := tok.consumed, outLocus := tok.outLocus,
+                        matchReports := tok.matchReports, shouldClose := true } ∧
+                  (tok.contextId = ctx.contextId →
+                    tok.scopeId ∈ ctx.activeScopeIds →
+                      OGMR.ApiContract.ctxOutScopeClose ctx tok =
+                        Except.ok
+                          { contextId := tok.contextId, active := tok.active,
+                            kind := tok.kind, scopeId := tok.scopeId,
+                            consumed := tok.consumed, outLocus := tok.outLocus,
+                            matchReports := tok.matchReports, shouldClose := true })) ∧
+          ∀ (runId : Nat) (conceptId : Option Nat)
+            (onEnter : W → Option (OGMR.ApiContract.OutScopeToken Locus) → W)
+            (body : OGMR.ApiContract.CallbackProg W Locus),
+            (OGMR.ApiContract.dispatchOutStepFrame ctx runId
+                      OGMR.ApiContract.OutScopeKind.outPulse conceptId onEnter
+                      body).snd.fst.shouldClose =
+              false
+```
+
+</details>
+
+<a id="thm-OGMR-ApiContract-api_stepRun_and_cancelRun_terminal_rejected"></a>
+#### `OGMR.ApiContract.api_stepRun_and_cancelRun_terminal_rejected`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.ApiContract.api_stepRun_and_cancelRun_terminal_rejected</code>)</summary>
+
+```lean
+theorem OGMR.ApiContract.api_stepRun_and_cancelRun_terminal_rejected :
+  ∀ {W Locus : Type} [inst : DecidableEq Locus]
+    (ctx : OGMR.ApiContract.MultiRunContext W Locus) (runId : Nat) (dTau : Rat)
+    (e : OGMR.ApiContract.RunEntry W Locus),
+    runId ≠ 0 →
+      ¬dTau < 0 →
+        ¬runId ∈ ctx.activeCallbackRuns →
+          OGMR.ApiContract.ctxFindLiveRun ctx runId = some e →
+            e.state.status ≠ OGMR.RunStatus.active →
+              OGMR.ApiContract.ctxStepRun ctx runId dTau =
+                  Except.error OGMR.ApiStatus.invalidState ∧
+                OGMR.ApiContract.ctxCancelRun ctx runId =
+                  Except.error OGMR.ApiStatus.invalidState
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex1-ex1_continuous_2a1_verified"></a>
+#### `OGMR.Examples.Ex1.ex1_continuous_2a1_verified`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex1.ex1_continuous_2a1_verified</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex1.ex1_continuous_2a1_verified :
+  have res := OGMR.Examples.Ex1.runContinuous;
+  res.run.status = OGMR.RunStatus.active ∧
+    res.world.sensorOpens = 1 ∧
+      res.world.shockOpens = 1 ∧
+        res.world.heatOpens = 1 ∧
+          res.world.shockDmg = 28 / 5 ∧
+            res.world.heatDmg = 12 / 5 ∧ res.world.unhandledMana = 1
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex1-ex1_dt_zero_preserves_continuous_channels"></a>
+#### `OGMR.Examples.Ex1.ex1_dt_zero_preserves_continuous_channels`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex1.ex1_dt_zero_preserves_continuous_channels</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex1.ex1_dt_zero_preserves_continuous_channels :
+  OGMR.Examples.Ex1.runThrottled_withZeroTick.world =
+      OGMR.Examples.Ex1.runThrottled_1x1.world ∧
+    OGMR.Examples.Ex1.runThrottled_withZeroTick.world.sensorOpens = 1 ∧
+      OGMR.Examples.Ex1.runThrottled_withZeroTick.world.shockOpens = 1 ∧
+        OGMR.Examples.Ex1.runThrottled_withZeroTick.world.heatOpens = 1 ∧
+          OGMR.Examples.Ex1.runThrottled_withZeroTick.world.unhandledChIds.length = 2 ∧
+            OGMR.Examples.Ex1.runThrottled_withZeroTick.held OGMR.Examples.Ex1.mMana = 6
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex1-ex1_throttled_sensor_p1_substep_invariant"></a>
+#### `OGMR.Examples.Ex1.ex1_throttled_sensor_p1_substep_invariant`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex1.ex1_throttled_sensor_p1_substep_invariant</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex1.ex1_throttled_sensor_p1_substep_invariant :
+  OGMR.Examples.Ex1.runThrottled_1x1.world = OGMR.Examples.Ex1.runThrottled_2x05.world ∧
+    OGMR.Examples.Ex1.runThrottled_2x05.world =
+        OGMR.Examples.Ex1.runThrottled_4x025.world ∧
+      OGMR.Examples.Ex1.runThrottled_1x1.world.sensorOpens = 1 ∧
+        OGMR.Examples.Ex1.runThrottled_1x1.world.shockOpens = 1 ∧
+          OGMR.Examples.Ex1.runThrottled_1x1.world.heatOpens = 1 ∧
+            OGMR.Examples.Ex1.runThrottled_4x025.world.unhandledChIds.length = 2 ∧
+              OGMR.Examples.Ex1.runThrottled_1x1.world.shockDmg = 56 / 25 ∧
+                OGMR.Examples.Ex1.runThrottled_1x1.world.heatDmg = 24 / 25 ∧
+                  OGMR.Examples.Ex1.runThrottled_1x1.world.unhandledMana = 2 / 5 ∧
+                    OGMR.Examples.Ex1.runThrottled_1x1.held OGMR.Examples.Ex1.mMana = 6 ∧
+                      OGMR.Examples.Ex1.runThrottled_2x05.held OGMR.Examples.Ex1.mMana =
+                          6 ∧
+                        OGMR.Examples.Ex1.runThrottled_4x025.held
+                            OGMR.Examples.Ex1.mMana =
+                          6
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex2-ex2_same_concept_pulse_vs_continuous_verified"></a>
+#### `OGMR.Examples.Ex2.ex2_same_concept_pulse_vs_continuous_verified`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex2.ex2_same_concept_pulse_vs_continuous_verified</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex2.ex2_same_concept_pulse_vs_continuous_verified :
+  OGMR.Examples.Ex2.run2A.world.ballisticKinds = [OGMR.FlowKind.pulse] ∧
+    OGMR.Examples.Ex2.run2A.world.wallExplosion = 87 ∧
+      OGMR.Examples.Ex2.run2A.world.flameJetDmg = 0 ∧
+        OGMR.Examples.Ex2.run2A_direct.run.status = OGMR.RunStatus.finished ∧
+          OGMR.Examples.Ex2.run2A_direct.world.ballisticKinds =
+              [OGMR.FlowKind.continuous] ∧
+            OGMR.Examples.Ex2.run2A_direct.world.flameJetDmg = 100 ∧
+              OGMR.Examples.Ex2.run2A_direct.world.propConsumed = 0 ∧
+                OGMR.Examples.Ex2.run2A_direct.world.wallExplosion = 0
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex2-ex2a_bare_fireball_verified"></a>
+#### `OGMR.Examples.Ex2.ex2a_bare_fireball_verified`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex2.ex2a_bare_fireball_verified</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex2.ex2a_bare_fireball_verified :
+  have res := OGMR.Examples.Ex2.run2A;
+  res.run.status = OGMR.RunStatus.finished ∧
+    res.world.ballClosed = 1 ∧
+      res.world.lastCloseDist = 30 ∧
+        res.world.sparksChIds.length = 1 ∧
+          res.world.propConsumed = 9 ∧
+            res.world.sparksTrail = 4 ∧
+              res.world.wallExplosion = 87 ∧
+                res.world.propConsumed + res.world.sparksTrail + res.world.wallExplosion =
+                  100
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex2-ex2b_maxrange_verified"></a>
+#### `OGMR.Examples.Ex2.ex2b_maxrange_verified`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex2.ex2b_maxrange_verified</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex2.ex2b_maxrange_verified :
+  have res := OGMR.Examples.Ex2.run2B_maxRange;
+  res.run.status = OGMR.RunStatus.finished ∧
+    res.world.healAuraOpens = 1 ∧
+      res.world.healTotal = 12 ∧
+        res.world.propConsumed = 18 ∧
+          res.world.selfDetDmg = 70 ∧
+            res.world.healTotal + res.world.propConsumed + res.world.selfDetDmg = 100
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex2-ex2b_partial_threshold_verified"></a>
+#### `OGMR.Examples.Ex2.ex2b_partial_threshold_verified`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex2.ex2b_partial_threshold_verified</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex2.ex2b_partial_threshold_verified :
+  have cg :=
+    OGMR.lowerGraph OGMR.Examples.Ex2.clex (OGMR.Examples.Ex2.graph2B 50 (1 / 2));
+  OGMR.Examples.Ex2.run2B_partial_mid.world.boomCount = 0 ∧
+    OGMR.Examples.Ex2.run2B_partial_end.world.boomCount = 1 ∧
+      OGMR.Examples.Ex2.run2B_partial_end.world.selfDetDmg = 50 ∧
+        OGMR.Examples.Ex2.run2B_partial_end.world.healTotal = 12 ∧
+          OGMR.Examples.Ex2.run2B_partial_end.world.propConsumed = 6 ∧
+            (OGMR.Examples.Ex2.run2B_partial_end.run.ledger
+                    OGMR.Examples.Ex2.mFire).inflow =
+                100 ∧
+              (OGMR.Examples.Ex2.run2B_partial_end.run.ledger
+                      OGMR.Examples.Ex2.mFire).absorbed =
+                  68 ∧
+                (OGMR.Examples.Ex2.run2B_partial_end.run.ledger
+                          OGMR.Examples.Ex2.mFire).absorbed +
+                      (OGMR.Examples.Ex2.run2B_partial_end.run.ledger
+                          OGMR.Examples.Ex2.mFire).unhandled +
+                    OGMR.physicalHeld cg OGMR.Examples.Ex2.run2B_partial_end.run
+                      OGMR.Examples.Ex2.mFire =
+                  100
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex2-ex2c_selfloop_piercing_verified"></a>
+#### `OGMR.Examples.Ex2.ex2c_selfloop_piercing_verified`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex2.ex2c_selfloop_piercing_verified</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex2.ex2c_selfloop_piercing_verified :
+  have res := OGMR.Examples.Ex2.run2C_selfLoop;
+  res.run.status = OGMR.RunStatus.finished ∧
+    res.world.ballClosed = 2 ∧
+      res.world.healTotal = 8 ∧
+        res.world.propConsumed = 12 ∧
+          res.world.enemy1Dmg = 36 ∧
+            res.world.enemy2Dmg = 44 ∧
+              res.world.healTotal + res.world.propConsumed + res.world.enemy1Dmg +
+                  res.world.enemy2Dmg =
+                100
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex4-ex4_intbuf_boundary_empty_refill_zero_thrash"></a>
+#### `OGMR.Examples.Ex4.ex4_intbuf_boundary_empty_refill_zero_thrash`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex4.ex4_intbuf_boundary_empty_refill_zero_thrash</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex4.ex4_intbuf_boundary_empty_refill_zero_thrash :
+  OGMR.validateGraph OGMR.Examples.Ex4.clex OGMR.Examples.Ex4.losslessLaserGraph = true ∧
+    OGMR.Examples.Ex4.runEx4_boundaryDrainRefill.world.laserOpens = 1 ∧
+      OGMR.Examples.Ex4.runEx4_boundaryDrainRefill.world.laserEmitted = 50 ∧
+        (OGMR.Examples.Ex4.runEx4_boundaryDrainRefill.run.ledger
+                OGMR.Examples.Ex4.mFire).inflow =
+            70 ∧
+          OGMR.Examples.Ex4.runEx4_boundaryDrainRefill.held OGMR.Examples.Ex4.mFire = 20
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex4-ex4_n2_substep_fires_early_and_conserves"></a>
+#### `OGMR.Examples.Ex4.ex4_n2_substep_fires_early_and_conserves`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex4.ex4_n2_substep_fires_early_and_conserves</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex4.ex4_n2_substep_fires_early_and_conserves :
+  (0 < OGMR.Examples.Ex4.runEx4_substep_t3.world.laserEmitted ∧
+      OGMR.Examples.Ex4.runEx4_substep_t3.world.laserEmitted < 10 ∧
+        OGMR.Examples.Ex4.runEx4_fixed_t3.world.laserEmitted = 10 ∧
+          (OGMR.Examples.Ex4.runEx4_substep_t3.run.ledger
+                OGMR.Examples.Ex4.mFire).inflow =
+            45) ∧
+    OGMR.LedgerBalanced
+      (OGMR.Examples.Ex4.runEx4_substep_t3.run.ledger OGMR.Examples.Ex4.mFire)
+      (OGMR.Examples.Ex4.runEx4_substep_t3.held OGMR.Examples.Ex4.mFire)
+```
+
+</details>
+
+<a id="thm-OGMR-Examples-Ex7-ex7_single_source_cheat_impossible"></a>
+#### `OGMR.Examples.Ex7.ex7_single_source_cheat_impossible`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.Examples.Ex7.ex7_single_source_cheat_impossible</code>)</summary>
+
+```lean
+theorem OGMR.Examples.Ex7.ex7_single_source_cheat_impossible :
+  (∀ (k : Nat),
+      OGMR.Examples.Ex7.pulseIterate (OGMR.defaultDecayModel.eval (1 / 2) 5).fst k < 90) ∧
+    OGMR.Examples.Ex7.runSingleSourceSpam.world.summonCount = 0
+```
+
+</details>
+
+<a id="thm-OGMR-lexiconBuilderBuild_sound"></a>
+#### `OGMR.lexiconBuilderBuild_sound`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.lexiconBuilderBuild_sound</code>)</summary>
+
+```lean
+theorem OGMR.lexiconBuilderBuild_sound :
+  ∀ (b : OGMR.LexiconBuilderState) (res : OGMR.BuiltLexicon),
+    OGMR.lexiconBuilderBuild b = Except.ok res →
+      (∀ (i j : Fin res.nM), ↑i < ↑j → res.mIds i < res.mIds j) ∧
+        (∀ (m : OGMR.RawMeasureDef),
+            m ∈ b.measures →
+              ∃ i, res.mIds i = m.id ∧ res.clex.lexicon.measureNames i = m.name) ∧
+          (∀ (c : OGMR.RawConceptDef),
+              c ∈ b.concepts →
+                ∃ j,
+                  res.cIds j = c.id ∧
+                    (res.clex.lexicon.concepts j).name = c.name ∧
+                      List.map res.mIds (res.clex.lexicon.concepts j).allowedMeasures =
+                          c.allowedMeasures ∧
+                        (res.clex.lexicon.concepts j).params = c.params ∧
+                          (res.clex.lexicon.concepts j).valid = true) ∧
+            (∀ (e : OGMR.ConvEdge res.nM Rat),
+                e ∈ res.clex.lexicon.converts → OGMR.ValidEdge e) ∧
+              OGMR.IsValidValuation res.clex.lexicon.converts
+                (OGMR.bf res.clex.lexicon.converts res.nM)
+```
+
+</details>
+
+<a id="thm-OGMR-lexiconBuilderImport_collision_iff"></a>
+#### `OGMR.lexiconBuilderImport_collision_iff`
+
+<details>
+<summary>Lean 4 Signature (theorem <code>OGMR.lexiconBuilderImport_collision_iff</code>)</summary>
+
+```lean
+theorem OGMR.lexiconBuilderImport_collision_iff :
+  ∀ (dst src : OGMR.LexiconBuilderState),
+    dst.contextId = src.contextId →
+      (OGMR.lexiconBuilderImport dst src = Except.error OGMR.ApiStatus.alreadyExists ↔
+        (∃ sm,
+            sm ∈ src.measures ∧
+              ∃ dm, dm ∈ dst.measures ∧ dm.name = sm.name ∧ dm.id ≠ sm.id) ∨
+          ∃ sc,
+            sc ∈ src.concepts ∧
+              ∃ dc, dc ∈ dst.concepts ∧ dc.name = sc.name ∧ dc.id ≠ sc.id)
+```
+
+</details>
+
+### 3.6 Full Public Verified Theorem Index
+
+<details>
+<summary>All 644 public verified user theorems across 23 audited modules (grouped by module)</summary>
+
+- **`OGMR.Bindings.AbiSpec`** (4): `OGMR.AbiSpec.CFuncGroup.all_complete`, `OGMR.AbiSpec.abi_all_enums_bijective_with_lean`, `OGMR.AbiSpec.abi_all_struct_layouts_verified`, `OGMR.AbiSpec.abi_tables_lockstep_with_interface_spec`
+- **`OGMR.Interface.ApiContract`** (20): `OGMR.ApiContract.api_cancelRun_isolates_other_runs`, `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks`, `OGMR.ApiContract.api_createRun_preserves_contextInv`, `OGMR.ApiContract.api_createRun_rejects_zero_entry_graph`, `OGMR.ApiContract.api_cross_context_token_isolation`, `OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime`, `OGMR.ApiContract.api_outChannelPulse_close_noop`, `OGMR.ApiContract.api_outNone_has_no_writable_token`, `OGMR.ApiContract.api_perRun_nonReentrancy_guard`, `OGMR.ApiContract.api_releaseRun_preserves_contextInv`, `OGMR.ApiContract.api_runGetState_exact`, `OGMR.ApiContract.api_stepRun_and_cancelRun_terminal_rejected`, `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete`, `OGMR.ApiContract.api_stepRun_isolates_other_runs`, `OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv`, `OGMR.ApiContract.dispatchOutStepFrame_pulse_never_sets_shouldClose`, `OGMR.ApiContract.execCallbackProg_preserves_inv_and_monotone`, `OGMR.ApiContract.r6_retained_context_token`, `OGMR.ApiContract.scoped_callback_firewall_exact`, `OGMR.ApiContract.withCallbackGuard_preserves_inv_and_monotone`
+- **`OGMR.Interface.Authoring`** (60): `OGMR.AuthoringOracle.modularity_composition_and_diamond_import_verified`, `OGMR.assemblyTotalNodes_prefix_bound`, `OGMR.assemblyTotalNodes_swap`, `OGMR.assembly_swap_instances_iso`, `OGMR.authoring_builder_and_composition_sound`, `OGMR.builder_lastError_contract_sound`, `OGMR.builders_clear_preserves_inv`, `OGMR.builders_status_matrix_sound`, `OGMR.compileCoreGraphOption_spec`, `OGMR.extension_lowering_soundness`, `OGMR.flattenGraphAssembly_autoIn_iff`, `OGMR.graphAsset_provenance_bidirectional_sound`, `OGMR.graphBuilderAddChannelWithDiag_ok_iff`, `OGMR.graphBuilderAddChannel_inv`, `OGMR.graphBuilderAddInstanceWithDiag_ok_iff`, `OGMR.graphBuilderAddInstance_inv`, `OGMR.graphBuilderAddInstance_sameLexicon_eq`, `OGMR.graphBuilderAddNode_inv`, `OGMR.graphBuilderBuildWithDiag_no_none_on_validationFailed`, `OGMR.graphBuilderBuild_inv`, `OGMR.graphBuilderBuild_sound`, `OGMR.graphBuilderClear_inv`, `OGMR.graphBuilderCreate_inv`, `OGMR.graph_flattening_runtime_equiv`, `OGMR.insertById_pairwise`, `OGMR.insertById_perm`, `OGMR.instListResolveEndpoint_injective`, `OGMR.instListTotalNodes_append`, `OGMR.lexiconBuilderBuildWithDiag_arbitrage`, `OGMR.lexiconBuilderBuildWithDiag_no_none_on_validationFailed`, `OGMR.lexiconBuilderBuildWithDiag_ok_iff`, `OGMR.lexiconBuilderBuild_perm_invariant`, `OGMR.lexiconBuilderBuild_sound`, `OGMR.lexiconBuilderImport_collision_iff`, `OGMR.lexiconBuilderImport_cross_context_err`, `OGMR.lexiconBuilderImport_diamond_idempotent`, `OGMR.lexiconBuilderImport_self_idempotent`, `OGMR.lexiconBuilder_import_and_build_sound`, `OGMR.remapFlowGraph_autoInNodes_eq`, `OGMR.resolveRawConcepts_length`, `OGMR.snapExitWeightsDown_sound`, `OGMR.snapFlowGraphExitWeightsWithDiag_err_spec`, `OGMR.snapFlowGraphExitWeightsWithDiag_ok_iff`, `OGMR.snapFlowGraphExitWeights_autoInNodes_eq`, `OGMR.snapFlowGraphExitWeights_id_of_valid`, `OGMR.snapFlowGraphExitWeights_preserves_shape`, `OGMR.sortById_perm`, `OGMR.sortById_perm_eq`, `OGMR.sortById_sorted`, `OGMR.sorted_distinct_perm_eq`, `OGMR.sorted_distinct_strict_lt`, `OGMR.stageSameLexiconInstance_inv`, `OGMR.swapAdjFin_inv`, `OGMR.validateAuthoringGraph_edges_validInternalBandwidth`, `OGMR.validateAuthoringGraph_nonempty`, `OGMR.validateAuthoringGraph_of_validatePattern`, `OGMR.validateFlowGraphWithDiag_no_none_on_validationFailed`, `OGMR.validateFlowGraphWithDiag_ok_iff`, `OGMR.validateRule4ZeroLatencyCyclesWithDiag_err_spec`, `OGMR.validateRule4ZeroLatencyCyclesWithDiag_ok_iff`
+- **`OGMR.Interface.InterfaceSpec`** (3): `OGMR.Interface.Spec.abstractSanitizationFirewall_bijective`, `OGMR.Interface.Spec.abstractScopedMatrix_bijective`, `OGMR.Interface.Spec.abstractStatuses_bijective`
+- **`OGMR.Interface.JsonCodec`** (10): `OGMR.JsonCodecOracle.recursive_dag_cycle_depth_and_zero_entry_verified`, `OGMR.graphBuilderAddInstance_embedById_symbol_preserving`, `OGMR.graph_json_roundtrip_complete`, `OGMR.json_bandwidth_lowering_sound`, `OGMR.json_builder_load_atomic_sound`, `OGMR.json_graph_lowering_sound`, `OGMR.lexicon_json_roundtrip_complete`, `OGMR.lowerJsonGraphForAsset_sound`, `OGMR.lowerJsonLexiconAsset_identity_preserving`, `OGMR.stageResolvedInstances_symbol_preserving`
+- **`OGMR.Runtime.Adapter`** (6): `OGMR.channelId_allocSeq_valid_and_distinct`, `OGMR.maxWeightLocus_first_tie_break`, `OGMR.maxWeightLocus_mem_and_max`, `OGMR.maxWeightLocus_scale_invariant`, `OGMR.theorem_continuous_adapter_substep_invariance`, `OGMR.theorem_coupled_continuous_system_invariance`
+- **`OGMR.Runtime.Engine.GlobalTheorems`** (14): `OGMR.bisectLifCrossing_bounds_and_zero_leak_exact`, `OGMR.engine_cancelRunCore_preserves_lyapunov`, `OGMR.engine_controlVolume_hold_and_close_unseal_exact`, `OGMR.engine_diag_activationLimitHit_iff`, `OGMR.engine_diag_bandwidthClamped_on_open`, `OGMR.engine_diag_outStep_consumed_and_matchGain_exact`, `OGMR.engine_diag_suppliedClamped_on_inStep`, `OGMR.engine_runStepsCore_global_lyapunov_bound`, `OGMR.engine_runStepsCore_preserves_lyapunov`, `OGMR.engine_stepRunCore_finite_bandwidth_compliance`, `OGMR.engine_stepRunCore_preserves_lyapunov`, `OGMR.engine_stepRunCore_preserves_unhandledNonneg`, `OGMR.ledgerConvertHop_preserves_lyapunov`, `OGMR.vrFlushPersistentUnhandled_exact_zero`
+- **`OGMR.Runtime.Engine.Homogeneity`** (42): `OGMR.adapterScalePair_self_of_dimensionallySoundUnbound`, `OGMR.bandwidth_scale_eq_inf_iff`, `OGMR.bandwidth_scale_eq_zero_iff`, `OGMR.channelStep_scale`, `OGMR.clampBandwidth_scale`, `OGMR.controlVolume_scale`, `OGMR.coreExitEdges_scale`, `OGMR.coreOutEdges_scale`, `OGMR.corePositiveEdgesOf_scale`, `OGMR.coreReach_scaleCoreGraph`, `OGMR.coreTopoRank_scaleCoreGraph`, `OGMR.engine_cancelRunCore_scale_homogeneous`, `OGMR.engine_createRunCore_scale_homogeneous`, `OGMR.engine_runStepsCore_scale_homogeneous`, `OGMR.engine_stepRunCore_scale_homogeneous`, `OGMR.physicalHeld_scale`, `OGMR.pipeSchedule_scale`, `OGMR.rat_clampNonneg_mul_left`, `OGMR.rat_fclamp_mul_left`, `OGMR.rat_fclamp_zero_mul_left`, `OGMR.rat_fmax_mul_left`, `OGMR.rat_fmin_mul_left`, `OGMR.rat_mul_div_mul_left`, `OGMR.rat_mul_eq_mul_iff_left`, `OGMR.rat_mul_eq_zero_iff`, `OGMR.rat_mul_ge_mul_iff_left`, `OGMR.rat_mul_gt_zero_iff`, `OGMR.rat_mul_le_mul_iff_left`, `OGMR.rat_mul_le_zero_iff`, `OGMR.rat_mul_lt_zero_iff`, `OGMR.rat_mul_pos_iff`, `OGMR.rat_mul_sub`, `OGMR.runInv_scale`, `OGMR.sanitizedControlVolumeStep_scale`, `OGMR.scaleAdapter_pair`, `OGMR.scaleCoreNode_measure`, `OGMR.sliceQtyRemaining_scale`, `OGMR.sliceQty_scale`, `OGMR.sumIntBufs_scale`, `OGMR.sumNodesAcc_scale`, `OGMR.sumOutBufs_scale`, `OGMR.sumTokens_scale`
+- **`OGMR.Runtime.Engine.State`** (53): `OGMR.VerifiedRun.ext`, `OGMR.allocateEdges_nonneg`, `OGMR.allocateEdges_sum`, `OGMR.channelIdInv_of_same_ids`, `OGMR.clampBandwidth_nonneg`, `OGMR.clampNonneg_nonneg`, `OGMR.clampNonneg_of_nonneg`, `OGMR.clampNonneg_of_nonpos`, `OGMR.foldl_add_shift`, `OGMR.foldl_ite_add_shift`, `OGMR.foldl_ite_nonneg`, `OGMR.foldl_map_mul_snd`, `OGMR.foldl_snoc_forall`, `OGMR.foldl_snoc_map_id`, `OGMR.foldl_snoc_sumByMeasure`, `OGMR.idsValid_bump`, `OGMR.idsValid_insert_mid`, `OGMR.idsValid_snoc_end`, `OGMR.idsValid_snoc_front`, `OGMR.idsValid_snoc_mid`, `OGMR.ledgerCancel_nonneg`, `OGMR.ledgerConvertHop_nonneg`, `OGMR.ledgerInflow_nonneg`, `OGMR.ledgerUnhandled_nonneg`, `OGMR.ledgerWorldSettle_nonneg`, `OGMR.nodup_drop_prefix`, `OGMR.nodup_insert_mid`, `OGMR.normalizeMatches_bounds`, `OGMR.pade03Den_rat`, `OGMR.pade03PolyP_rat`, `OGMR.physicalHeld_nonneg`, `OGMR.r_add_nonneg`, `OGMR.r_add_sub_cancel`, `OGMR.r_fclamp_bounds`, `OGMR.r_rearr4`, `OGMR.r_settle_lhs`, `OGMR.r_shift_d4`, `OGMR.r_shift_end4`, `OGMR.r_sub_add_cancel`, `OGMR.r_sub_eq_add_neg`, `OGMR.r_sub_nonneg`, `OGMR.sliceQty_bounds`, `OGMR.sumByMeasure_append`, `OGMR.sumByMeasure_cons`, `OGMR.sumByMeasure_map`, `OGMR.sumByMeasure_zero`, `OGMR.sumIntBufs_append`, `OGMR.sumIntBufs_cons`, `OGMR.sumNodesAcc_update`, `OGMR.sumOutBufs_append`, `OGMR.sumOutBufs_cons`, `OGMR.sumTokens_append`, `OGMR.sumTokens_cons`
+- **`OGMR.Runtime.Engine.Step`** (28): `OGMR.addToIntBuf_nonneg`, `OGMR.addToIntBuf_sum`, `OGMR.allocateFlow_nonneg`, `OGMR.allocateFlow_sum`, `OGMR.boundPipe_valid`, `OGMR.cancelDrainFold_ledger`, `OGMR.cancelDrainItem_ledger`, `OGMR.cancelRunCore_ledger_eq`, `OGMR.cancelRunCore_physicalHeld_zero`, `OGMR.coalesceHeadTokens_meta`, `OGMR.emitUnhandled_idsValid`, `OGMR.emitUnhandled_preserves_unhandledNonneg`, `OGMR.pipeSchedule_valid`, `OGMR.pipeTokens_sum`, `OGMR.pred_letIn_snd`, `OGMR.refillOutCh_preserves_outLocus`, `OGMR.refillOutCh_sum_nonneg`, `OGMR.routeAllocated_nonneg`, `OGMR.routeAllocated_sum`, `OGMR.routeMatchList_nonneg`, `OGMR.routeMatchList_sum`, `OGMR.sliceQtyRemaining_bounds`, `OGMR.splitActiveOutCh_eq`, `OGMR.stepOneIntBufList_nonneg`, `OGMR.stepOneIntBufList_sum`, `OGMR.vrCoalesceWithHead_pendingTokens`, `OGMR.vrDecaySingleLifNode_pendingTokens`, `OGMR.vrSplitHeadToken_pendingTokens`
+- **`OGMR.Runtime.Engine.Theorems`** (41): `OGMR.EngineStageInv.preserves_convertHeadAlong`, `OGMR.EngineStageInv.preserves_resolveCascade`, `OGMR.EngineStageInv.preserves_runStage2Wave`, `OGMR.EngineStageInv.preserves_stepRunBeforeTerm`, `OGMR.SameConv.refl`, `OGMR.SameConv.trans`, `OGMR.SameStatusConv.of_eq`, `OGMR.SameStatusConv.refl`, `OGMR.SameStatusConv.trans`, `OGMR.engine_cancelRun_all_closed`, `OGMR.engine_cancelRun_inv`, `OGMR.engine_cancelRun_zero_residual`, `OGMR.engine_createRunCore_channelIdInv`, `OGMR.engine_createRunCore_zero_callbacks`, `OGMR.engine_createRun_inv`, `OGMR.engine_createRun_zero_callbacks`, `OGMR.engine_dt_zero_no_decay_or_finite_drain`, `OGMR.engine_finished_all_closed`, `OGMR.engine_finished_zero_held`, `OGMR.engine_lifecycle_preserves_channelIdInv`, `OGMR.engine_out_locus_fiber_isolation`, `OGMR.engine_runSteps_preserves_inv`, `OGMR.engine_status_checks_exact`, `OGMR.engine_stepRunCore_finished_exact_conservation`, `OGMR.engine_stepRun_preserves_inv`, `OGMR.engine_terminal_state_rejects_invalid_state`, `OGMR.engine_unhandled_unrefusable_firewall`, `OGMR.engine_zero_step_no_internal_transfer`, `OGMR.mem_map_nodup_unique`, `OGMR.normalizeMatches_eq_self`, `OGMR.normalizeMatches_loci_eq`, `OGMR.normalizeMatches_sum_eq_one_of_gt_one`, `OGMR.pade03Alpha_strictAnti`, `OGMR.pade03Beta_eq_one_sub_alpha_div_x`, `OGMR.pade03Beta_eq_polyP_div_den`, `OGMR.pade03Beta_strictAnti`, `OGMR.pade03_bounds`, `OGMR.pade03_positive_real_bound`, `OGMR.vrCheckTerminationAndFlush_sameConv`, `OGMR.vrEnsureInEntriesOpened_inChannels_forall`, `OGMR.vrRunStage2Wave_zero_edges`
+- **`OGMR.Runtime.Engine.TraceTheorems`** (16): `OGMR.engine_autoIn_reopen_zero_callbacks`, `OGMR.engine_blocked_feed_trace`, `OGMR.engine_blocked_pending_trace`, `OGMR.engine_cancelRun_exact_trace`, `OGMR.engine_conversion_terminal_trace`, `OGMR.engine_emitUnhandled_discrete_exact_trace`, `OGMR.engine_flushPersistentUnhandled_firewall_and_trace`, `OGMR.engine_openAutoInStep_exact_trace`, `OGMR.engine_resolvePoolLocus_exact_trace`, `OGMR.engine_router_terminal_trace`, `OGMR.engine_settleOutChAt_exact_trace`, `OGMR.engine_stepInChOne_exact_trace`, `OGMR.engine_unhandled_entry_ledger_exact`, `OGMR.runSteps_of_lowerGraph_eq`, `OGMR.traceAdapter_emitUnhandled_no_conceptStep`, `OGMR.traceAdapter_routeAllocated_no_conceptStep`
+- **`OGMR.Runtime.Engine.UniversalLaws`** (24): `OGMR.LedgerMono.refl`, `OGMR.LedgerMono.trans`, `OGMR.engine_accumulate_rejected_clean_zero`, `OGMR.engine_accumulate_totalCleanCharge`, `OGMR.engine_bridge_rejection_history`, `OGMR.engine_clean_firing_progress`, `OGMR.engine_coalesceHeadTokens_exact`, `OGMR.engine_dt_zero_preserves_channels`, `OGMR.engine_final_decay_dust`, `OGMR.engine_fire_totalCleanCharge`, `OGMR.engine_lif_trickle_protection_exact`, `OGMR.engine_mergeRejections_mem_iff`, `OGMR.engine_normalizeMatches_ratio_exact`, `OGMR.engine_quantumEpsilon_cycle_vs_dag`, `OGMR.engine_route_totalCleanCharge`, `OGMR.engine_splitHeadToken_exact`, `OGMR.engine_stage3_keepAlive_and_flush`, `OGMR.engine_stepInChannel_supply_clamped`, `OGMR.engine_stepOneIntBuf_exact_law`, `OGMR.engine_streamKey_reuse_and_matchSlot_isolation`, `OGMR.engine_worldOut_coalesce_dust`, `OGMR.ledger_primitives_monotone`, `OGMR.normalizeMatches_getElem_gain`, `OGMR.normalizeMatches_length`
+- **`OGMR.Runtime.Examples`** (31): `OGMR.Examples.Ex1.apsp_fire_to_ice_exact`, `OGMR.Examples.Ex1.ex1_continuous_2a1_verified`, `OGMR.Examples.Ex1.ex1_dt_zero_preserves_continuous_channels`, `OGMR.Examples.Ex1.ex1_inf_equals_bigB_and_exact`, `OGMR.Examples.Ex1.ex1_throttled_sensor_p1_substep_invariant`, `OGMR.Examples.Ex1.graph_valid`, `OGMR.Examples.Ex1.lex_valid`, `OGMR.Examples.Ex2.ex2_same_concept_pulse_vs_continuous_verified`, `OGMR.Examples.Ex2.ex2a_bare_fireball_verified`, `OGMR.Examples.Ex2.ex2b_maxrange_verified`, `OGMR.Examples.Ex2.ex2b_partial_threshold_verified`, `OGMR.Examples.Ex2.ex2b_piercing_verified`, `OGMR.Examples.Ex2.ex2c_selfloop_piercing_verified`, `OGMR.Examples.Ex2.graphs2_valid`, `OGMR.Examples.Ex3.ex3_all_three_scenarios_verified`, `OGMR.Examples.Ex3.graph_valid`, `OGMR.Examples.Ex4.ex4_charge_laser_keepalive_verified`, `OGMR.Examples.Ex4.ex4_intbuf_boundary_empty_refill_zero_thrash`, `OGMR.Examples.Ex4.ex4_n2_substep_fires_early_and_conserves`, `OGMR.Examples.Ex4.graph_valid`, `OGMR.Examples.Ex5.ex5_echo_feedback_verified`, `OGMR.Examples.Ex5.graph_valid`, `OGMR.Examples.Ex6.ex6_reversible_modulation_verified`, `OGMR.Examples.Ex6.graph_valid`, `OGMR.Examples.Ex7.ex7_coincidence_join_verified`, `OGMR.Examples.Ex7.ex7_coincidence_summon_verified`, `OGMR.Examples.Ex7.ex7_single_source_cheat_impossible`, `OGMR.Examples.Ex7.graph_valid`, `OGMR.Examples.Ex7.theorem4_coincidence_anti_spam`, `OGMR.Examples.ExBwCycle.ex_contractive_finite_bw_cycle_verified`, `OGMR.Examples.ExBwCycle.graph_valid`
+- **`OGMR.Runtime.Graph`** (49): `OGMR.bwAdd_zero_left_rat`, `OGMR.bwDivPos_one_rat`, `OGMR.bwMin_comm_rat`, `OGMR.bwScalePos_one_rat`, `OGMR.canonicalAutoInNodes_iso_equivariant`, `OGMR.clampParams_spec`, `OGMR.coreDrainCapExact_eq_of_valid`, `OGMR.coreDrainCapExact_fixedPoint_of_valid`, `OGMR.coreDrainCap_stabilizes_of_valid`, `OGMR.coreDrainCap_succ_eq`, `OGMR.coreDrainCap_zero`, `OGMR.coreReach_eq_rule4Reach`, `OGMR.coreReach_of_edge`, `OGMR.coreReach_refl`, `OGMR.coreReach_trans`, `OGMR.coreRouter_splice_cap_exact`, `OGMR.coreSupplyCapExact_fixedPoint_of_active`, `OGMR.coreSupplyCap_succ_eq`, `OGMR.coreSupplyCap_zero`, `OGMR.coreTopoRank_eq_filter`, `OGMR.coreTopoRank_strict_lt_of_interScc_edge`, `OGMR.insertBySig_comm_of_ne`, `OGMR.lexLeRat_antisymm`, `OGMR.lexLeRat_total`, `OGMR.lexLeRat_trans`, `OGMR.lowerGraph_congr`, `OGMR.lowerGraph_lifWorldOut_inCap_infinite`, `OGMR.lowerGraph_parallel_inf_merge`, `OGMR.lowerGraph_preserves_valid`, `OGMR.lowerGraph_topoBandwidth_and_clamped_params`, `OGMR.lowerGraph_wellTyped`, `OGMR.lowerGraph_zero_threshold_is_router`, `OGMR.lowerIntEdges_parallel_inf`, `OGMR.normalizeAuthoringBandwidth_valid`, `OGMR.rule4Reach_iff_walk`, `OGMR.rule4Reach_of_mem`, `OGMR.rule4Reach_trans`, `OGMR.sortBySig_isEmpty`, `OGMR.sortBySig_map_eq`, `OGMR.sortBySig_perm_eq_of_nodup`, `OGMR.topoSig_iso_eq`, `OGMR.validateGraph_eq_validatePattern_and_hasEntry`, `OGMR.validateGraph_zeroLatencyCycles_contractive`, `OGMR.validateGraph_zeroLatencyCycles_contractive_walk`, `OGMR.validatePattern_node_contracts_sound`, `OGMR.validatePattern_rejects_nonpos_bandwidth`, `OGMR.validateRule4ZeroLatencyCycles_sound`, `OGMR.validateRule4_and_walk_bound_of_dag`, `OGMR.zeroWalkLen_append`
+- **`OGMR.Runtime.Ledger`** (12): `OGMR.add3_distribute`, `OGMR.add4_append_right`, `OGMR.add4_split_xy`, `OGMR.add5_append_right`, `OGMR.add5_split_xy`, `OGMR.ledgerCancel_balanced`, `OGMR.ledgerConvertHop_balanced`, `OGMR.ledgerInflow_balanced`, `OGMR.ledgerPureMove_balanced`, `OGMR.ledgerUnhandled_balanced`, `OGMR.ledgerWorldSettle_balanced`, `OGMR.zeroLedger_balanced`
+- **`OGMR.Runtime.MetaTheorems`** (17): `OGMR.MetaTheorems.allocate_homogeneous`, `OGMR.MetaTheorems.autoIn_canonical_order_iso_equivariant`, `OGMR.MetaTheorems.bwAdd_zero_left`, `OGMR.MetaTheorems.bwDivPos_one`, `OGMR.MetaTheorems.bwMin_comm`, `OGMR.MetaTheorems.bwMin_inf_left`, `OGMR.MetaTheorems.bwMin_inf_right`, `OGMR.MetaTheorems.bwScalePos_one`, `OGMR.MetaTheorems.compiledLexicon_self_route`, `OGMR.MetaTheorems.contract_joint_satisfiability_witnesses`, `OGMR.MetaTheorems.maxWeightLocus_and_unbound_scale_invariant`, `OGMR.MetaTheorems.parallel_edge_superposition_equiv`, `OGMR.MetaTheorems.persistent_unhandled_at_most_one_step_per_tick`, `OGMR.MetaTheorems.relative_quantumEpsilon_scale_invariant`, `OGMR.MetaTheorems.stage2_causal_rank_strict_order`, `OGMR.MetaTheorems.stateless_router_splice_topoB_invariant`, `OGMR.MetaTheorems.two_stage_skorokhod_semigroup`
+- **`OGMR.Spec.Attr`** (4): `OGMR.Spec.Attr.SpecItemSlot.all_complete`, `OGMR.Spec.Attr.SpecZone.all_complete`, `OGMR.Spec.Attr.TcbGate.all_complete`, `OGMR.Spec.Attr.ZhRegistryKind.all_complete`
+- **`OGMR.Theory.Boundary`** (21): `OGMR.channelStep_scale_homogeneous`, `OGMR.channelStep_zero_bandwidth_close`, `OGMR.channelStep_zero_bandwidth_open`, `OGMR.controlVolume_adversarial_safety`, `OGMR.controlVolume_close_unsealing`, `OGMR.controlVolume_conservation`, `OGMR.controlVolume_hold_sealing`, `OGMR.controlVolume_nonneg`, `OGMR.controlVolume_open_discharge_cap`, `OGMR.controlVolume_scale_homogeneous`, `OGMR.normalizeGains_bounds`, `OGMR.normalizeGains_eq_self`, `OGMR.normalizeGains_sum_eq_one_of_gt_one`, `OGMR.theorem1_adversarial_open_safety`, `OGMR.theorem1_adversarial_safety`, `OGMR.theorem1_capacity_continuity_and_lipschitz`, `OGMR.theorem1_conservation`, `OGMR.theorem1_exact_limit_at_large_B`, `OGMR.theorem1_lipschitz_in_B`, `OGMR.theorem1_nonneg`, `OGMR.theorem1_open_bandwidth_cap`
+- **`OGMR.Theory.Bridge`** (6): `OGMR.Theory.bridge_collision_close_discretization_bound`, `OGMR.Theory.bridge_lif_exact_semigroup`, `OGMR.Theory.bridge_pade03_local_error_and_damping`, `OGMR.Theory.bridge_skorokhod_nonconstant_inflow_bound`, `OGMR.Theory.bridge_skorokhod_refill_then_slice_exact`, `OGMR.Theory.pade03_pure_field_properties`
+- **`OGMR.Theory.ContinuousFlow`** (15): `OGMR.Theory.contLifLeak_nonneg`, `OGMR.Theory.contLifState_nonneg`, `OGMR.Theory.contLifState_strictMono_of_lt_steady`, `OGMR.Theory.continuous_global_lyapunov_bound`, `OGMR.Theory.continuous_lexicon_conv_dissipative`, `OGMR.Theory.continuous_lexicon_global_lyapunov_bound`, `OGMR.Theory.continuous_lif_properties`, `OGMR.Theory.continuous_lif_threshold_split`, `OGMR.Theory.continuous_skorokhod_const_inflow_closed_form`, `OGMR.Theory.continuous_skorokhod_infinite_exact`, `OGMR.Theory.continuous_skorokhod_monotone_in_B`, `OGMR.Theory.continuous_skorokhod_unique`, `OGMR.Theory.continuous_skorokhod_unique_and_monotone`, `OGMR.Theory.skorokhod_outflow_le_supply`, `OGMR.Theory.sumFin_add`
+- **`OGMR.Theory.Field`** (99): `OGMR.add_le_add`, `OGMR.add_le_add_right`, `OGMR.add_left_cancel`, `OGMR.add_mul`, `OGMR.add_pos_of_nonneg_of_pos`, `OGMR.add_pos_of_pos_of_nonneg`, `OGMR.add_right_cancel`, `OGMR.add_sub_add_left`, `OGMR.add_sub_cancel`, `OGMR.add_zero`, `OGMR.decay_antitone`, `OGMR.decay_le_one`, `OGMR.decay_lt_one`, `OGMR.decay_strictAnti`, `OGMR.div_add_div_same`, `OGMR.div_le_div_of_nonneg_right`, `OGMR.div_le_self_of_ge_one`, `OGMR.div_mul_cancel`, `OGMR.div_mul_comm`, `OGMR.div_nonneg`, `OGMR.div_pos`, `OGMR.div_sub_div_same`, `OGMR.expTaylor3_ge_one`, `OGMR.expTaylor3_ge_one_add`, `OGMR.expTaylor3_gt_one`, `OGMR.expTaylor3_pos`, `OGMR.fclampNonneg_nonneg`, `OGMR.fclamp_bounds`, `OGMR.fclamp_eq_self`, `OGMR.fmax_eq_left`, `OGMR.fmax_eq_right`, `OGMR.fmin_eq_left`, `OGMR.fmin_eq_right`, `OGMR.fmin_le_fmin`, `OGMR.fmin_le_left`, `OGMR.fmin_le_right`, `OGMR.fmin_mul_pos_left`, `OGMR.fmin_sub_fmin_le`, `OGMR.foldl_add_append_fn`, `OGMR.foldl_add_nonneg_fn`, `OGMR.foldl_add_shift_fn`, `OGMR.foldl_preserves`, `OGMR.inv_lt_inv_of_lt`, `OGMR.inv_mul_cancel`, `OGMR.inv_mul_rev`, `OGMR.inv_pos`, `OGMR.le_fmax_left`, `OGMR.le_fmax_right`, `OGMR.le_fmin`, `OGMR.le_of_mul_le_mul_right`, `OGMR.le_of_sub_nonneg`, `OGMR.lt_irrefl`, `OGMR.lt_of_le_of_lt`, `OGMR.lt_of_lt_of_le`, `OGMR.lt_trans`, `OGMR.mul_div_cancel`, `OGMR.mul_div_mul_right`, `OGMR.mul_le_mul_of_nonneg_left`, `OGMR.mul_le_mul_of_nonneg_right`, `OGMR.mul_lt_mul_of_pos_left`, `OGMR.mul_lt_mul_of_pos_right`, `OGMR.mul_neg`, `OGMR.mul_one`, `OGMR.mul_pos`, `OGMR.mul_sub`, `OGMR.mul_zero`, `OGMR.natCast_add`, `OGMR.natCast_mul`, `OGMR.natCast_nonneg`, `OGMR.natCast_succ_pos`, `OGMR.neg_add_cancel`, `OGMR.neg_mul`, `OGMR.neg_mul_neg`, `OGMR.neg_neg`, `OGMR.neg_nonneg_of_nonpos`, `OGMR.neg_zero`, `OGMR.one_sub_le_decay`, `OGMR.rat_div_pos`, `OGMR.rat_fpos_of_lt`, `OGMR.rat_lt_of_fpos`, `OGMR.rat_lt_of_le_ne`, `OGMR.rat_lt_trans`, `OGMR.rat_mul_lt_mul_iff_left`, `OGMR.rat_mul_pos`, `OGMR.sub_add_cancel`, `OGMR.sub_le_sub_left`, `OGMR.sub_le_sub_right`, `OGMR.sub_mul`, `OGMR.sub_nonneg_of_le`, `OGMR.sub_pos_of_lt`, `OGMR.sub_self`, `OGMR.sub_sub_cancel_left`, `OGMR.sub_sub_eq_sub_add`, `OGMR.sub_zero`, `OGMR.sumList_map_mul`, `OGMR.sumList_nonneg`, `OGMR.zero_le_one`, `OGMR.zero_lt_one`, `OGMR.zero_mul`
+- **`OGMR.Theory.Lexicon`** (69): `OGMR.CompiledLexicon.route_rateProd_pos`, `OGMR.CompiledLexicon.routes_eq`, `OGMR.ConceptDef.acceptsMeasure_iff`, `OGMR.ConceptDef.acceptsMeasure_of_uniqueMeasure`, `OGMR.ConceptDef.valid_sound`, `OGMR.ParamRange.clamp_contains`, `OGMR.ParamRange.clamp_eq_of_contains`, `OGMR.ParamRange.clamp_idempotent`, `OGMR.allNonEmptyDistinct_sound`, `OGMR.bfFast_eq_bf`, `OGMR.bf_attained_by_walk`, `OGMR.bf_le_edge`, `OGMR.bf_le_prev`, `OGMR.bf_le_walkCost`, `OGMR.bf_pos`, `OGMR.bf_stabilizes`, `OGMR.compileApsp_canonical_optimal_and_invariant`, `OGMR.compileApsp_complete_and_optimal`, `OGMR.compileApsp_perm_invariant`, `OGMR.compileApsp_rateProd_pos`, `OGMR.compileApsp_self_identity`, `OGMR.compileApsp_self_identity.rat_lt_of_lt_le_helper`, `OGMR.compileApsp_sound`, `OGMR.compileApsp_unique`, `OGMR.edgeCost_pos`, `OGMR.edgeGain_mul_edgeCost`, `OGMR.edgeGain_pos`, `OGMR.filter_ne_length_lt`, `OGMR.foldl_min_le_edge`, `OGMR.foldl_min_le_init`, `OGMR.foldl_min_witness`, `OGMR.lexLtNat_append_not_true`, `OGMR.lexLtNat_asymm`, `OGMR.lexLtNat_eq_of_both_false`, `OGMR.lexLtNat_irrefl`, `OGMR.lexLtNat_trans`, `OGMR.one_sub_loss_pos`, `OGMR.pigeonhole_dup`, `OGMR.routeBetter_asymm`, `OGMR.routeBetter_irrefl`, `OGMR.routeBetter_trans`, `OGMR.routeOfWalk_append`, `OGMR.shorten_long_walk`, `OGMR.theorem2_apsp_no_gain_cycle`, `OGMR.theorem2_multihop_lyapunov_monotone`, `OGMR.theorem2_necessity`, `OGMR.theorem2_no_arbitrage_iff`, `OGMR.theorem2_rate_le_retention_le_one`, `OGMR.theorem2_sufficiency`, `OGMR.uniqueNonEmptyParamNames_sound`, `OGMR.validConvEdgeParams_iff`, `OGMR.validateConversions_complete`, `OGMR.validateConversions_iff`, `OGMR.validateConversions_sound`, `OGMR.validateLexicon_sound`, `OGMR.valuation_edge_iff_cost`, `OGMR.valuation_edge_iff_gain`, `OGMR.walkCost_append`, `OGMR.walkCost_pos`, `OGMR.walkEdges_append`, `OGMR.walkEdges_length`, `OGMR.walkGain_le_one_iff_one_le_walkCost`, `OGMR.walkGain_mul_walkCost`, `OGMR.walkGain_pos`, `OGMR.walkLen_append`, `OGMR.walkRateProd_append`, `OGMR.walkRetentionProd_append`, `OGMR.walkVerts_length`, `OGMR.walk_telescoping`
+
+</details>
+
 ---
 
 ## 4. Table & C11 API Backing Matrix
 
-Theorem and TCB traceability for every structured table and all 84 exported C11 functions.
+Theorem and TCB traceability for backed structured tables and all 82 exported C11 functions.
 
 <a id="backing-runtime"></a>
 ### 4.1 Tier 1 Runtime Tables (Zero TCB)
 
 | Specification Item | Lean 4 Theorems |
 |---|---|
-| `IN` Supply Channel (`conceptId = none`, always `CONTINUOUS`) | `engine_openAutoInStep_exact_trace`, `engine_stepInChOne_exact_trace`, `engine_stepInChannel_supply_clamped` |
-| `OUT(concept)` Control-Volume Channel (`conceptId = some c`) | `engine_streamKey_reuse_and_matchSlot_isolation`, `engine_controlVolume_hold_and_close_unseal_exact`, `engine_out_locus_fiber_isolation`, `engine_normalizeMatches_ratio_exact` |
-| Terminal `OUT(NONE)` Dissipation Sink (`conceptId = none`) | `engine_unhandled_unrefusable_firewall`, `engine_emitUnhandled_discrete_exact_trace`, `engine_flushPersistentUnhandled_firewall_and_trace` |
+| `IN` Supply Channel (conceptless, always `CONTINUOUS`) | `engine_openAutoInStep_exact_trace`, `engine_stepInChOne_exact_trace`, `engine_stepInChannel_supply_clamped` |
+| `OUT(concept)` Control-Volume Channel (concept-bearing) | `engine_streamKey_reuse_and_matchSlot_isolation`, `engine_controlVolume_hold_and_close_unseal_exact`, `engine_out_locus_fiber_isolation`, `engine_normalizeMatches_ratio_exact` |
+| Terminal `OUT(NONE)` Dissipation Sink (conceptless) | `engine_unhandled_unrefusable_firewall`, `engine_emitUnhandled_discrete_exact_trace`, `engine_flushPersistentUnhandled_firewall_and_trace` |
 | Conservative Transport Conduit ($B \in (0, +\infty]$) | `bridge_skorokhod_refill_then_slice_exact`, `bridge_skorokhod_nonconstant_inflow_bound`, `validateGraph_zeroLatencyCycles_contractive`, `engine_stepOneIntBuf_exact_law` |
 | Open-System Boundary Inflow Flux $J_{\text{in}}(t)$ | `autoIn_canonical_order_iso_equivariant`, `engine_openAutoInStep_exact_trace`, `engine_stepInChOne_exact_trace`, `engine_stepInChannel_supply_clamped` |
 | Control-Volume 3-Exit Boundary Operator ($\mu_{\text{flow}}, c, \mu_{\text{match}}, \mu_{\text{rest}}$) | `controlVolume_conservation`, `bridge_collision_close_discretization_bound`, `engine_controlVolume_hold_and_close_unseal_exact`, `engine_stepRunCore_finite_bandwidth_compliance`, `engine_out_locus_fiber_isolation` |
@@ -4918,37 +5989,38 @@ Theorem and TCB traceability for every structured table and all 84 exported C11 
 <a id="backing-examples"></a>
 ### 4.2 Walkthrough Cross-References
 
-| Scenario | Lean 4 Theorems |
-|---|---|
-| **Conversion Diamond & Throttled Sensor** | `compileApsp_canonical_optimal_and_invariant`, `theorem1_capacity_continuity_and_lipschitz`, `engine_dt_zero_preserves_channels` |
-| **Ballistic Carrier, Pierce & Pulse/Stream Duality** | `controlVolume_conservation`, `engine_out_locus_fiber_isolation`, `engine_streamKey_reuse_and_matchSlot_isolation` |
-| **Sealed Control-Volume Escrow** | `controlVolume_hold_sealing`, `engine_controlVolume_hold_and_close_unseal_exact`, `engine_stage3_keepAlive_and_flush` |
-| **Charge-and-Beam LIF Laser** | `lowerGraph_topoBandwidth_and_clamped_params`, `bisectLifCrossing_bounds_and_zero_leak_exact`, `engine_stage3_keepAlive_and_flush` |
-| **Contractive Feedback Echo Loop** | `validateGraph_zeroLatencyCycles_contractive`, `engine_stepOneIntBuf_exact_law`, `engine_stepRunCore_finished_exact_conservation` |
-| **Reversible Upkeep Shield & Rollback** | `engine_cancelRun_exact_trace`, `controlVolume_close_unsealing`, `engine_controlVolume_hold_and_close_unseal_exact` |
-| **Dual-Stream Coincidence Gate** | `continuous_lif_properties`, `bridge_pade03_local_error_and_damping`, `engine_lif_trickle_protection_exact` |
+| Scenario | Universal Supporting Theorems | Example Witness Theorems |
+|---|---|---|
+| **Conversion Diamond & Throttled Sensor** | `compileApsp_canonical_optimal_and_invariant`, `theorem1_capacity_continuity_and_lipschitz`, `engine_streamKey_reuse_and_matchSlot_isolation`, `engine_stepRunCore_finite_bandwidth_compliance`, `engine_dt_zero_preserves_channels` | `ex1_inf_equals_bigB_and_exact`, `ex1_continuous_2a1_verified`, `ex1_throttled_sensor_p1_substep_invariant`, `ex1_dt_zero_preserves_continuous_channels` |
+| **Ballistic Carrier, Pierce & Pulse/Stream Duality** | `controlVolume_conservation`, `engine_out_locus_fiber_isolation`, `engine_streamKey_reuse_and_matchSlot_isolation` | `ex2b_piercing_verified`, `ex2a_bare_fireball_verified`, `ex2_same_concept_pulse_vs_continuous_verified`, `ex2c_selfloop_piercing_verified`, `ex2b_maxrange_verified`, `ex2b_partial_threshold_verified` |
+| **Sealed Control-Volume Escrow** | `controlVolume_hold_sealing`, `engine_controlVolume_hold_and_close_unseal_exact`, `engine_stage3_keepAlive_and_flush` | `ex3_all_three_scenarios_verified` |
+| **Charge-and-Beam LIF Laser** | `lowerGraph_topoBandwidth_and_clamped_params`, `bisectLifCrossing_bounds_and_zero_leak_exact`, `engine_stage3_keepAlive_and_flush` | `ex4_charge_laser_keepalive_verified`, `ex4_intbuf_boundary_empty_refill_zero_thrash`, `ex4_n2_substep_fires_early_and_conserves` |
+| **Contractive Feedback Echo Loop** | `validateGraph_zeroLatencyCycles_contractive`, `engine_stepOneIntBuf_exact_law`, `engine_stepRunCore_finished_exact_conservation` | `ex5_echo_feedback_verified` |
+| **Reversible Upkeep Shield & Rollback** | `engine_cancelRun_exact_trace`, `engine_cancelRun_zero_residual`, `controlVolume_close_unsealing`, `engine_controlVolume_hold_and_close_unseal_exact` | `ex6_reversible_modulation_verified` |
+| **Dual-Stream Coincidence Gate** | `continuous_lif_properties`, `bridge_pade03_local_error_and_damping`, `engine_lif_trickle_protection_exact` | `ex7_coincidence_summon_verified`, `ex7_single_source_cheat_impossible` |
 
 <a id="backing-interface"></a>
 ### 4.3 Tier 2 Interface Tables & Projection Rules
 
+[interface.md](interface.md#11-interface-profiles) §1.1 (Interface Profiles) is a conformance classification table; all five formally backed Tier 2 tables and projection rules appear below.
+
 | Specification Item | Lean 4 Theorems | Audited Verification |
 |---|---|---|
-| `Context` | `api_createRun_preserves_contextInv` | Host Conformance Suite |
-| `Lexicon` | `validateLexicon_sound`, `compileApsp_canonical_optimal_and_invariant`, `lexicon_json_roundtrip_complete` | Host Conformance Suite |
-| `Pattern` | `patternBuilderBuild_sound`, `pattern_json_roundtrip_complete` | Host Conformance Suite |
-| `Graph` | `lowerGraph_wellTyped` | Host Conformance Suite |
-| `Adapter` | `api_createRun_and_releaseRun_zero_callbacks`, `api_stepRun_preserves_all_runInv_and_contextInv` | Host Conformance Suite |
-| `Execution` | `channelId_allocSeq_valid_and_distinct`, `api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` | Host Conformance Suite |
-| `OpenScope / InScope / OutScope / LocusSink` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | Host Conformance Suite |
-| `Lexicon / Pattern / Graph / Adapter Builders` | `builders_status_matrix_sound`, `lexiconBuilder_import_and_build_sound`, `json_pattern_graph_lowering_sound`, `json_graph_lowering_sound`, `json_builder_load_atomic_sound` | Host Conformance Suite |
+| `Context` | `api_createRun_preserves_contextInv` | `TCB-T2-01` (Host Conformance) |
+| `Lexicon` | `validateLexicon_sound`, `compileApsp_canonical_optimal_and_invariant`, `lexicon_json_roundtrip_complete` | `TCB-T2-02` (Host Conformance) |
+| `Graph` | `graphBuilderBuild_sound`, `graphAsset_provenance_bidirectional_sound`, `lowerGraph_wellTyped`, `graph_json_roundtrip_complete`, `api_createRun_rejects_zero_entry_graph` | `TCB-T2-02` (Host Conformance), `TCB-T2-03` (Host Conformance) |
+| `Adapter` | `api_createRun_and_releaseRun_zero_callbacks`, `api_stepRun_preserves_all_runInv_and_contextInv` | `TCB-T2-02` (Host Conformance) |
+| `Execution` | `channelId_allocSeq_valid_and_distinct`, `api_createRun_and_releaseRun_zero_callbacks`, `api_createRun_rejects_zero_entry_graph`, `api_perRun_nonReentrancy_guard` | `TCB-T2-04` (Host Conformance) |
+| `OpenScope / InScope / OutScope / LocusSink` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | `TCB-T2-05` (Host Conformance) |
+| `LexiconBuilder / GraphBuilder / AdapterBuilder` | `builders_status_matrix_sound`, `builder_lastError_contract_sound`, `snapExitWeightsDown_sound`, `lexiconBuilder_import_and_build_sound`, `graphBuilderBuild_sound`, `graphAsset_provenance_bidirectional_sound`, `json_graph_lowering_sound`, `json_builder_load_atomic_sound` | `TCB-T2-06` (Host Conformance) |
 | `OK` | `engine_status_checks_exact` | — |
-| `INVALID_ARGUMENT` | `builders_status_matrix_sound`, `api_stepRun_cancelRun_guards_complete`, `api_cross_context_token_isolation` | Host Conformance Suite |
+| `INVALID_ARGUMENT` | `builders_status_matrix_sound`, `api_stepRun_cancelRun_guards_complete`, `api_cross_context_token_isolation` | `TCB-T2-07` (Host Conformance) |
 | `INVALID_STATE` | `scoped_callback_firewall_exact`, `api_stepRun_and_cancelRun_terminal_rejected` | — |
-| `VALIDATION_FAILED` | `lexiconBuilder_import_and_build_sound`, `patternBuilderBuild_sound`, `builders_status_matrix_sound`, `json_pattern_graph_lowering_sound`, `json_graph_lowering_sound` | — |
+| `VALIDATION_FAILED` | `lexiconBuilder_import_and_build_sound`, `graphBuilderBuild_sound`, `api_createRun_rejects_zero_entry_graph`, `snapExitWeightsDown_sound`, `builders_status_matrix_sound`, `json_graph_lowering_sound` | — |
 | `ALREADY_EXISTS` | `lexiconBuilderImport_collision_iff`, `lexiconBuilder_import_and_build_sound` | — |
-| `REENTRANT_CALL` | `api_perRun_nonReentrancy_guard`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | Host Conformance Suite |
+| `REENTRANT_CALL` | `api_perRun_nonReentrancy_guard`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | `TCB-T2-04` (Host Conformance) |
 | `NOT_FOUND` | `builders_status_matrix_sound` | — |
-| `OUT_OF_MEMORY` | — | Host Conformance Suite |
+| `OUT_OF_MEMORY` | — | `TCB-T2-08` (Host Conformance) |
 | `OpenScope.SetBandwidth` | `scoped_callback_firewall_exact`, `engine_diag_bandwidthClamped_on_open` | — |
 | `OpenScope.SetOutLocus` | `scoped_callback_firewall_exact`, `engine_out_locus_fiber_isolation` | — |
 | `OpenScope.Close` | `scoped_callback_firewall_exact`, `engine_openAutoInStep_exact_trace` | — |
@@ -4956,130 +6028,117 @@ Theorem and TCB traceability for every structured table and all 84 exported C11 
 | `InScope.SetOutLocus` | `scoped_callback_firewall_exact`, `engine_out_locus_fiber_isolation` | — |
 | `InScope.Close` | `scoped_callback_firewall_exact`, `engine_stepInChOne_exact_trace` | — |
 | `OutScope.Consume` | `scoped_callback_firewall_exact`, `controlVolume_conservation` | — |
-| `OutScope.AddMatch` | `scoped_callback_firewall_exact` | Host Conformance Suite |
+| `OutScope.AddMatch` | `scoped_callback_firewall_exact` | `TCB-T2-09` (Host Conformance) |
 | `OutScope.SetOutLocus` | `scoped_callback_firewall_exact`, `engine_out_locus_fiber_isolation` | — |
 | `OutScope.Close` | `scoped_callback_firewall_exact`, `api_outChannelPulse_close_noop`, `engine_controlVolume_hold_and_close_unseal_exact` | — |
 | `LocusSink.Write` | `scoped_callback_firewall_exact`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | — |
-| `BANDWIDTH_CLAMPED` | `engine_diag_bandwidthClamped_on_open` | Host Conformance Suite |
-| `SUPPLIED_CLAMPED` | `engine_diag_suppliedClamped_on_inStep`, `engine_stepInChannel_supply_clamped` | Host Conformance Suite |
-| `CONSUMED_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `controlVolume_adversarial_safety` | Host Conformance Suite |
+| `BANDWIDTH_CLAMPED` | `engine_diag_bandwidthClamped_on_open` | `TCB-T2-10` (Host Conformance) |
+| `SUPPLIED_CLAMPED` | `engine_diag_suppliedClamped_on_inStep`, `engine_stepInChannel_supply_clamped` | `TCB-T2-11` (Host Conformance) |
+| `CONSUMED_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `controlVolume_adversarial_safety` | `TCB-T2-12` (Host Conformance) |
 | `MATCH_GAIN_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `engine_normalizeMatches_ratio_exact` | — |
 | `ACTIVATION_LIMIT_HIT` | `engine_diag_activationLimitHit_iff`, `engine_stage3_keepAlive_and_flush` | — |
-| Faithful Core Projection | `channelId_allocSeq_valid_and_distinct`, `api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` | — |
-| Strict Graph Orthogonality | `authoring_builder_and_composition_sound`, `engine_out_locus_fiber_isolation` | Host Conformance Suite |
-| Exact Canonical JSON Interchange & Atomic Load | `json_pattern_graph_lowering_sound`, `json_graph_lowering_sound`, `json_builder_load_atomic_sound`, `lexicon_json_roundtrip_complete`, `pattern_json_roundtrip_complete` | Host Conformance Suite |
-| Prove Before Extending | `extension_lowering_soundness` | — |
+| Faithful Core Semantics and Callback Surface | `channelId_allocSeq_valid_and_distinct`, `api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` | — |
+| Graph Orthogonality and Locus Isolation | `authoring_builder_and_composition_sound`, `graphAsset_provenance_bidirectional_sound`, `engine_out_locus_fiber_isolation` | `TCB-T2-13` (Host Conformance) |
+| Canonical JSON Interchange and Atomic Loading | `json_graph_lowering_sound`, `json_builder_load_atomic_sound`, `lexicon_json_roundtrip_complete`, `graph_json_roundtrip_complete` | `TCB-T2-06` (Host Conformance) |
+| Observable Ownership, Borrowing, and Error Boundaries | `extension_lowering_soundness`, `api_guardedDispatch_reentrancy_and_scope_lifetime`, `builder_lastError_contract_sound` | `TCB-T2-03` (Host Conformance), `TCB-T2-05` (Host Conformance) |
 
 <a id="backing-capi"></a>
 ### 4.4 Tier 3 C11 Clamping Table & Exported Functions
 
 | Specification Item | Lean 4 Theorems | Audited Verification |
 |---|---|---|
-| `ogmrChannelOpenContextSetBandwidth` (scope) | `scoped_callback_firewall_exact`, `engine_diag_bandwidthClamped_on_open` | — |
-| `ogmrChannelOpenContextSetOutLocus` (scope) | `scoped_callback_firewall_exact`, `engine_out_locus_fiber_isolation` | — |
-| `ogmrChannelOpenContextClose` (scope) | `scoped_callback_firewall_exact`, `engine_openAutoInStep_exact_trace` | — |
-| `ogmrInChannelContextSupply` (scope) | `scoped_callback_firewall_exact`, `engine_stepInChannel_supply_clamped` | — |
-| `ogmrInChannelContextSetOutLocus` (scope) | `scoped_callback_firewall_exact`, `engine_out_locus_fiber_isolation` | — |
-| `ogmrInChannelContextClose` (scope) | `scoped_callback_firewall_exact`, `engine_stepInChOne_exact_trace` | — |
-| `ogmrOutChannelContextConsume` (scope) | `scoped_callback_firewall_exact`, `controlVolume_conservation` | — |
-| `ogmrOutChannelContextAddMatch` (scope) | `scoped_callback_firewall_exact` | Host Conformance Suite |
-| `ogmrOutChannelContextSetOutLocus` (scope) | `scoped_callback_firewall_exact`, `engine_out_locus_fiber_isolation` | — |
-| `ogmrOutChannelContextClose` (scope) | `scoped_callback_firewall_exact`, `api_outChannelPulse_close_noop`, `engine_controlVolume_hold_and_close_unseal_exact` | — |
-| `ogmrLocusSinkWrite` (scope) | `scoped_callback_firewall_exact`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | — |
-| `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` | `engine_diag_bandwidthClamped_on_open` | Host Conformance Suite |
-| `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` | `engine_diag_suppliedClamped_on_inStep`, `engine_stepInChannel_supply_clamped` | Host Conformance Suite |
-| `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `controlVolume_adversarial_safety` | Host Conformance Suite |
+| `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` | `engine_diag_bandwidthClamped_on_open` | `TCB-T3-14` (Host Conformance) |
+| `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` | `engine_diag_suppliedClamped_on_inStep`, `engine_stepInChannel_supply_clamped` | `TCB-T3-15` (Host Conformance) |
+| `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `controlVolume_adversarial_safety` | `TCB-T3-16` (Host Conformance) |
 | `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `engine_normalizeMatches_ratio_exact` | — |
 | `OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT` | `engine_diag_activationLimitHit_iff`, `engine_stage3_keepAlive_and_flush` | — |
 
-#### Exported C11 Functions (84)
+#### Exported C11 Functions (82)
 
 | Function | Lean 4 Theorems | Audited Verification |
 |---|---|---|
-| `ogmrContextCreate` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrContextAddRef` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrContextRelease` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconBuilderCreate` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconBuilderImport` | `lexiconBuilder_import_and_build_sound`, `lexiconBuilderImport_collision_iff` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconBuilderAddMeasure` | `validateLexicon_sound`, `lexiconBuilder_import_and_build_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconBuilderAddConversion` | `builders_status_matrix_sound`, `validConvEdgeParams_iff` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconBuilderAddConcept` | `builders_status_matrix_sound`, `validateLexicon_sound`, `clamp_contains` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconBuilderLoadJson` | `json_builder_load_atomic_sound`, `lexicon_json_roundtrip_complete`, `builders_clear_preserves_inv`, `lexiconBuilder_import_and_build_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconBuilderClear` | `builders_clear_preserves_inv` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconBuilderBuild` | `lexiconBuilder_import_and_build_sound`, `theorem2_no_arbitrage_iff`, `compileApsp_canonical_optimal_and_invariant` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconBuilderRelease` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconAddRef` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconRelease` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconFindMeasure` | `validateLexicon_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconFindConcept` | `validateLexicon_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconGetMeasureCount` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconGetMeasureAt` | `lexiconBuilderBuild_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconGetMeasureInfo` | `lexiconBuilderBuild_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconGetConceptCount` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconGetConceptAt` | `lexiconBuilderBuild_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconGetConceptInfo` | `lexiconBuilderBuild_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconGetConversionCount` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconGetConversionAt` | `lexiconBuilderBuild_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconGetConversionRoute` | `compileApsp_canonical_optimal_and_invariant`, `compileApsp_self_identity` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLexiconDumpJson` | `lexicon_json_roundtrip_complete` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternBuilderCreate` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternBuilderAddNode` | `builders_status_matrix_sound`, `validatePattern_node_contracts_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternBuilderAddChannel` | `builders_status_matrix_sound`, `validatePattern_rejects_nonpos_bandwidth` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternBuilderLoadJson` | `json_pattern_graph_lowering_sound`, `json_builder_load_atomic_sound`, `pattern_json_roundtrip_complete` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternBuilderClear` | `builders_clear_preserves_inv` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternBuilderBuild` | `patternBuilderBuild_sound`, `authoring_builder_and_composition_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternBuilderBuildGraph` | `patternBuilderBuild_sound`, `lowerGraph_wellTyped`, `validateGraph_zeroLatencyCycles_contractive` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternBuilderRelease` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternAddRef` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternRelease` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternGetNodeCount` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternGetNodeAt` | `patternBuilderBuild_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternGetNodeInfo` | `patternBuilderBuild_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternGetChannelCount` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternGetChannelAt` | `patternBuilderBuild_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrPatternDumpJson` | `pattern_json_roundtrip_complete` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphBuilderCreate` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphBuilderAddInstance` | `builders_status_matrix_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphBuilderAddChannel` | `builders_status_matrix_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphBuilderLoadJson` | `json_graph_lowering_sound`, `json_builder_load_atomic_sound`, `authoring_builder_and_composition_sound`, `builders_status_matrix_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphBuilderClear` | `builders_clear_preserves_inv` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphBuilderBuild` | `authoring_builder_and_composition_sound`, `builders_status_matrix_sound` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphBuilderRelease` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphAddRef` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphRelease` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphGetEntryCount` | `lowerGraph_wellTyped` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrGraphGetEntryAt` | `lowerGraph_topoBandwidth_and_clamped_params`, `autoIn_canonical_order_iso_equivariant` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderCreate` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderSetInChannelOpen` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderSetInChannelStep` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderSetInChannelClose` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderSetOutChannelOpen` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderSetOutChannelPulse` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderSetOutChannelStream` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderSetOutChannelClose` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderSetMergeLoci` | `maxWeightLocus_mem_and_max` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderSetDiagnostic` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderClear` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderBuild` | `api_createRun_and_releaseRun_zero_callbacks` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterBuilderRelease` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterAddRef` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrAdapterRelease` | — | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrChannelOpenContextSetBandwidth` | `scoped_callback_firewall_exact`, `engine_diag_bandwidthClamped_on_open` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrChannelOpenContextSetOutLocus` | `scoped_callback_firewall_exact`, `engine_out_locus_fiber_isolation` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrChannelOpenContextClose` | `scoped_callback_firewall_exact`, `engine_openAutoInStep_exact_trace` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrInChannelContextSupply` | `scoped_callback_firewall_exact`, `engine_stepInChannel_supply_clamped`, `engine_diag_suppliedClamped_on_inStep` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrInChannelContextSetOutLocus` | `scoped_callback_firewall_exact`, `engine_out_locus_fiber_isolation` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrInChannelContextClose` | `scoped_callback_firewall_exact`, `engine_stepInChOne_exact_trace` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrOutChannelContextConsume` | `scoped_callback_firewall_exact`, `controlVolume_conservation`, `controlVolume_adversarial_safety`, `engine_diag_outStep_consumed_and_matchGain_exact` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrOutChannelContextAddMatch` | `scoped_callback_firewall_exact`, `engine_normalizeMatches_ratio_exact`, `engine_diag_outStep_consumed_and_matchGain_exact` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrOutChannelContextSetOutLocus` | `scoped_callback_firewall_exact`, `engine_out_locus_fiber_isolation`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrOutChannelContextClose` | `scoped_callback_firewall_exact`, `api_outChannelPulse_close_noop`, `controlVolume_close_unsealing`, `engine_controlVolume_hold_and_close_unseal_exact` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrLocusSinkWrite` | `scoped_callback_firewall_exact`, `maxWeightLocus_mem_and_max`, `maxWeightLocus_first_tie_break` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrExecutionCreate` | `api_createRun_and_releaseRun_zero_callbacks`, `engine_createRunCore_zero_callbacks`, `channelId_allocSeq_valid_and_distinct` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrExecutionStep` | `engine_stepRun_preserves_inv`, `api_stepRun_preserves_all_runInv_and_contextInv`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrExecutionCancel` | `engine_cancelRun_exact_trace`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` | C11 ABI Static Checks, Host Conformance Suite |
-| `ogmrExecutionGetState` | `api_runGetState_exact` | C11 ABI Static Checks |
-| `ogmrExecutionRelease` | `api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` | C11 ABI Static Checks, Host Conformance Suite |
+| `ogmrContextCreate` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance), `TCB-T3-12` (Host Conformance) |
+| `ogmrContextAddRef` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrContextRelease` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrLexiconBuilderCreate` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconBuilderImport` | `lexiconBuilder_import_and_build_sound`, `lexiconBuilderImport_collision_iff` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconBuilderAddMeasure` | `validateLexicon_sound`, `lexiconBuilder_import_and_build_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-18` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconBuilderAddConversion` | `builders_status_matrix_sound`, `validConvEdgeParams_iff` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconBuilderAddConcept` | `builders_status_matrix_sound`, `validateLexicon_sound`, `clamp_contains` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-18` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconBuilderLoadJson` | `json_builder_load_atomic_sound`, `lexicon_json_roundtrip_complete`, `builders_clear_preserves_inv`, `lexiconBuilder_import_and_build_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-18` (Host Conformance), `TCB-T3-08` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconBuilderClear` | `builders_clear_preserves_inv` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconBuilderBuild` | `lexiconBuilder_import_and_build_sound`, `builder_lastError_contract_sound`, `theorem2_no_arbitrage_iff`, `compileApsp_canonical_optimal_and_invariant` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconBuilderGetLastError` | `builder_lastError_contract_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconBuilderRelease` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrLexiconAddRef` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrLexiconRelease` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrLexiconFindMeasure` | `validateLexicon_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-18` (Host Conformance), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconFindConcept` | `validateLexicon_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-18` (Host Conformance), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconGetMeasureCount` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance) |
+| `ogmrLexiconGetMeasureAt` | `lexiconBuilderBuild_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconGetMeasureInfo` | `lexiconBuilderBuild_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconGetConceptCount` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance) |
+| `ogmrLexiconGetConceptAt` | `lexiconBuilderBuild_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconGetConceptInfo` | `lexiconBuilderBuild_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconGetConversionCount` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance) |
+| `ogmrLexiconGetConversionAt` | `lexiconBuilderBuild_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconGetConversionRoute` | `compileApsp_canonical_optimal_and_invariant`, `compileApsp_self_identity` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrLexiconDumpJson` | `lexicon_json_roundtrip_complete` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-08` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderCreate` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderAddNode` | `builders_status_matrix_sound`, `builder_lastError_contract_sound`, `validatePattern_node_contracts_sound`, `graphAsset_provenance_bidirectional_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderAddInstance` | `builders_status_matrix_sound`, `builder_lastError_contract_sound`, `graphAsset_provenance_bidirectional_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderGetInstanceNode` | `builders_status_matrix_sound`, `graphAsset_provenance_bidirectional_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderAddChannel` | `builders_status_matrix_sound`, `validatePattern_rejects_nonpos_bandwidth`, `graphAsset_provenance_bidirectional_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderLoadJson` | `json_graph_lowering_sound`, `json_builder_load_atomic_sound`, `graph_json_roundtrip_complete`, `authoring_builder_and_composition_sound`, `builders_status_matrix_sound`, `builder_lastError_contract_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-18` (Host Conformance), `TCB-T3-08` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderClear` | `builders_clear_preserves_inv` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderBuild` | `graphBuilderBuild_sound`, `graphAsset_provenance_bidirectional_sound`, `authoring_builder_and_composition_sound`, `snapExitWeightsDown_sound`, `builder_lastError_contract_sound`, `builders_status_matrix_sound`, `lowerGraph_wellTyped`, `validateGraph_zeroLatencyCycles_contractive` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderGetLastError` | `builder_lastError_contract_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphBuilderRelease` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrGraphAddRef` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrGraphRelease` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrGraphGetNodeCount` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance) |
+| `ogmrGraphGetNodeAt` | `graphBuilderBuild_sound`, `graphAsset_provenance_bidirectional_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphGetNodeInfo` | `graphBuilderBuild_sound`, `graphAsset_provenance_bidirectional_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphGetChannelCount` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance) |
+| `ogmrGraphGetChannelAt` | `graphBuilderBuild_sound`, `graphAsset_provenance_bidirectional_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphGetInstanceCount` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance) |
+| `ogmrGraphGetInstanceAt` | `graphAsset_provenance_bidirectional_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphGetInstanceInfo` | `graphAsset_provenance_bidirectional_sound` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphGetEntryCount` | `graphBuilderBuild_sound`, `lowerGraph_wellTyped` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance) |
+| `ogmrGraphGetEntryAt` | `lowerGraph_topoBandwidth_and_clamped_params`, `autoIn_canonical_order_iso_equivariant` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-07` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrGraphDumpJson` | `graph_json_roundtrip_complete` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-08` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderCreate` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetInChannelOpen` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetInChannelStep` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetInChannelClose` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetOutChannelOpen` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetOutChannelPulse` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetOutChannelStream` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetOutChannelClose` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetMergeLoci` | `maxWeightLocus_mem_and_max`, `maxWeightLocus_first_tie_break` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetDiagnostic` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderSetCancelResidual` | `engine_cancelRun_exact_trace`, `engine_cancelRun_zero_residual` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderClear` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrAdapterBuilderBuild` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance), `TCB-T3-19` (Host Conformance) |
+| `ogmrAdapterBuilderRelease` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrAdapterAddRef` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrAdapterRelease` | — | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance) |
+| `ogmrChannelOpenContextSetBandwidth` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_diag_bandwidthClamped_on_open` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance) |
+| `ogmrChannelOpenContextSetOutLocus` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_out_locus_fiber_isolation` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrChannelOpenContextClose` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_openAutoInStep_exact_trace` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance) |
+| `ogmrInChannelContextSupply` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_stepInChannel_supply_clamped`, `engine_diag_suppliedClamped_on_inStep` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance) |
+| `ogmrInChannelContextSetOutLocus` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_out_locus_fiber_isolation` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrInChannelContextClose` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_stepInChOne_exact_trace` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance) |
+| `ogmrOutChannelContextConsume` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `controlVolume_conservation`, `controlVolume_adversarial_safety`, `engine_diag_outStep_consumed_and_matchGain_exact` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance) |
+| `ogmrOutChannelContextAddMatch` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_normalizeMatches_ratio_exact`, `engine_diag_outStep_consumed_and_matchGain_exact` | `TCB-T3-13` (Host Conformance), `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrOutChannelContextSetOutLocus` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_out_locus_fiber_isolation`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrOutChannelContextClose` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `api_outChannelPulse_close_noop`, `controlVolume_close_unsealing`, `engine_controlVolume_hold_and_close_unseal_exact` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance) |
+| `ogmrLocusSinkWrite` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `api_guardedDispatch_reentrancy_and_scope_lifetime`, `maxWeightLocus_mem_and_max`, `maxWeightLocus_first_tie_break` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-20` (Host Conformance), `TCB-T3-17` (Host Conformance) |
+| `ogmrExecutionCreate` | `api_createRun_and_releaseRun_zero_callbacks`, `api_createRun_rejects_zero_entry_graph`, `engine_createRunCore_zero_callbacks`, `channelId_allocSeq_valid_and_distinct` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance) |
+| `ogmrExecutionStep` | `engine_stepRun_preserves_inv`, `api_stepRun_preserves_all_runInv_and_contextInv`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance), `TCB-T3-21` (Host Conformance) |
+| `ogmrExecutionCancel` | `engine_cancelRun_exact_trace`, `engine_cancelRun_zero_residual`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-17` (Host Conformance), `TCB-T3-21` (Host Conformance), `TCB-T3-10` (Host Conformance) |
+| `ogmrExecutionGetState` | `api_runGetState_exact` | `TCB-T3-01` (C11 ABI Checks) |
+| `ogmrExecutionRelease` | `api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` | `TCB-T3-01` (C11 ABI Checks), `TCB-T3-03` (Host Conformance), `TCB-T3-21` (Host Conformance) |
 
 ---
 

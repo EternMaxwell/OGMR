@@ -15,18 +15,14 @@ OgmrStatus lexiconDumpJson(const OgmrLexiconImpl& lexicon,
                            OgmrStringSinkFn sink,
                            void* userdata);
 
-OgmrStatus patternBuilderLoadJson(OgmrPatternBuilderImpl& builder,
-                                  OgmrStringView json,
-                                  OgmrJsonError* outError);
-
-OgmrStatus patternDumpJson(const OgmrPatternImpl& pattern,
-                           OgmrStringSinkFn sink,
-                           void* userdata);
-
 OgmrStatus graphBuilderLoadJson(OgmrGraphBuilderImpl& builder,
-                                uint32_t patternCount,
-                                const OgmrNamedPattern* patterns,
+                                uint32_t graphCount,
+                                const OgmrNamedGraph* graphs,
                                 OgmrStringView json,
                                 OgmrJsonError* outError);
+
+OgmrStatus graphDumpJson(const OgmrGraphImpl& graph,
+                         OgmrStringSinkFn sink,
+                         void* userdata);
 
 } // namespace ogmr::detail

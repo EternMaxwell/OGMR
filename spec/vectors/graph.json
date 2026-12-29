@@ -1,7 +1,7 @@
 {
   "format": "ogmr-vectors-graph/1.0.0",
   "version": "1.0.0",
-  "description": "Cross-language conformance vectors for OGMR 1.0.0 pure G=(V,E) Pattern & modular Graph validation, automatic IN/OUT inference, flattening transparency, unit-consistent T2 topologyBandwidth, named params & local name refs, allowedMeasures whitelists, and Perron-Frobenius zero-latency contractive cycle checks.",
+  "description": "Cross-language conformance vectors for OGMR 1.0.0 unified Graph (ogmr-graph/1.0.0) validation, recursive nested subgraphs, mixed local nodes and child instances, optional lexicon metadata, 0-entry reusable graphs versus executable graphs, automatic IN/OUT inference, flattening transparency, unit-consistent T2 topologyBandwidth, named params and local name refs, allowedMeasures whitelists, and Perron-Frobenius zero-latency contractive cycle checks.",
   "lexicons": [
     {
       "format": "ogmr-lexicon/1.0.0",
@@ -222,9 +222,16 @@
   ],
   "valid": [
     {
-      "name": "reusable_actuator_pattern_zero_auto_in",
-      "doc": "Reusable Pattern with 0 auto-IN nodes is valid under PATTERN_ONLY and clamps param [99] -> [25].",
-      "target": "PATTERN_ONLY",
+      "name": "reusable_actuator_graph_zero_auto_in",
+      "doc": "Reusable OgmrGraph with 0 auto-IN nodes compiles cleanly (executable: false) and clamps param [99] -> [25].",
+      "lexiconId": "demo.laser",
+      "expected": {
+        "nodeCount": 1,
+        "channelCount": 0,
+        "entryCount": 0,
+        "instanceCount": 0,
+        "executable": false
+      },
       "expectedInEntries": [],
       "expectedOutNodes": [
         {
@@ -236,9 +243,9 @@
           "topologyBandwidth": null
         }
       ],
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.laser_sink",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.laser_sink",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -254,7 +261,14 @@
     {
       "name": "unit_converted_topology_bandwidth",
       "doc": "Auto-IN topoB = 20 (mana/s); chill_shock (ice) converts incoming 20 mana/s * 0.8 = 16 ice/s and takes min with FLOW 6 / 0.5 = 12 ice/s -> topoB = 12.",
-      "target": "DIRECT_GRAPH",
+      "lexiconId": "demo.frostfire",
+      "expected": {
+        "nodeCount": 3,
+        "channelCount": 2,
+        "entryCount": 1,
+        "instanceCount": 0,
+        "executable": true
+      },
       "expectedInEntries": [
         {
           "measure": "mana",
@@ -275,9 +289,9 @@
           "topologyBandwidth": 6
         }
       ],
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.unit_topob",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.unit_topob",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -313,7 +327,14 @@
     {
       "name": "generator_friendly_theta0_positive_leak",
       "doc": "Surface nodes with threshold == 0 and leak > 0 are permitted without error.",
-      "target": "DIRECT_GRAPH",
+      "lexiconId": "demo.laser",
+      "expected": {
+        "nodeCount": 2,
+        "channelCount": 1,
+        "entryCount": 1,
+        "instanceCount": 0,
+        "executable": true
+      },
       "expectedInEntries": [
         {
           "measure": "mana",
@@ -330,9 +351,9 @@
           "topologyBandwidth": null
         }
       ],
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.theta0_leak_allowed",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.theta0_leak_allowed",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -364,7 +385,14 @@
     {
       "name": "contractive_zero_latency_router_lif_loop",
       "doc": "Zero-latency B=+INFINITY router <-> lif cycle (including bandwidth: 0 lowering to +INFINITY) with effective loop gain 0.5 < 1 passes Rule 3.",
-      "target": "DIRECT_GRAPH",
+      "lexiconId": "demo.laser",
+      "expected": {
+        "nodeCount": 4,
+        "channelCount": 4,
+        "entryCount": 1,
+        "instanceCount": 0,
+        "executable": true
+      },
       "expectedInEntries": [
         {
           "measure": "mana",
@@ -381,9 +409,9 @@
           "topologyBandwidth": null
         }
       ],
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.contractive_zero_loop",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.contractive_zero_loop",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -434,8 +462,15 @@
     },
     {
       "name": "two_instance_modular_composition_flattening",
-      "doc": "Flattens two Pattern instances connected by B=10 wire with zero authoring origin leakage.",
-      "target": "GRAPH",
+      "doc": "Flattens two subgraph instances connected by B=10 wire with zero authoring origin leakage.",
+      "lexiconId": "demo.laser",
+      "expected": {
+        "nodeCount": 2,
+        "channelCount": 1,
+        "entryCount": 1,
+        "instanceCount": 2,
+        "executable": true
+      },
       "expectedInEntries": [
         {
           "measure": "mana",
@@ -456,10 +491,8 @@
         "format": "ogmr-graph/1.0.0",
         "id": "comp.source_to_sink",
         "lexicon": "demo.laser",
-        "patterns": {
-          "pat.mana_src": {
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "demo.laser",
+        "subgraphs": {
+          "sub.mana_src": {
             "nodes": [
               {
                 "name": "in_mana",
@@ -467,10 +500,8 @@
               }
             ]
           },
-          "pat.laser_sink": {
-            "format": "ogmr-pattern/1.0.0",
-            "id": "pat.laser_sink",
-            "lexicon": "demo.laser",
+          "sub.laser_sink": {
+            "id": "sub.laser_sink",
             "nodes": [
               {
                 "name": "beam_out",
@@ -484,20 +515,24 @@
         },
         "instances": [
           {
-            "pattern": "pat.mana_src",
+            "graph": "sub.mana_src",
             "name": "src"
           },
           {
-            "pattern": "pat.laser_sink",
+            "graph": "sub.laser_sink",
             "name": "act"
           }
         ],
         "channels": [
           {
-            "fromInstance": 1,
-            "fromNode": 1,
-            "toInstance": 2,
-            "toNode": 1,
+            "from": {
+              "instance": 1,
+              "node": 1
+            },
+            "to": {
+              "instance": 2,
+              "node": 1
+            },
             "weight": 1,
             "bandwidth": 10
           }
@@ -507,7 +542,14 @@
     {
       "name": "transitive_router_splice_topology_bandwidth",
       "doc": "v0.9.0 M1-c: Splicing a stateless .router between IN and fire_beam preserves transitive topoInBandwidth = 10 and topoOutBandwidth = 10.",
-      "target": "DIRECT_GRAPH",
+      "lexiconId": "demo.laser",
+      "expected": {
+        "nodeCount": 3,
+        "channelCount": 2,
+        "entryCount": 1,
+        "instanceCount": 0,
+        "executable": true
+      },
       "expectedInEntries": [
         {
           "measure": "mana",
@@ -524,9 +566,9 @@
           "topologyBandwidth": 10
         }
       ],
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.m1c_router_splice",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.m1c_router_splice",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -564,7 +606,14 @@
     {
       "name": "lif_worldout_sugar_transitive_topology_bandwidth",
       "doc": "v0.9.0 M1-e: Single-node Node(threshold=5, fire_beam) lowers to Lif ->(B=+inf) WorldOut with topoInBandwidth = 10 and impulsive topoOutBandwidth = null (+INFINITY).",
-      "target": "DIRECT_GRAPH",
+      "lexiconId": "demo.laser",
+      "expected": {
+        "nodeCount": 2,
+        "channelCount": 1,
+        "entryCount": 1,
+        "instanceCount": 0,
+        "executable": true
+      },
       "expectedInEntries": [
         {
           "measure": "mana",
@@ -581,9 +630,9 @@
           "topologyBandwidth": null
         }
       ],
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.m1e_lif_sugar",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.m1e_lif_sugar",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -612,7 +661,14 @@
     {
       "name": "named_refs_and_params_whitelist_graph",
       "doc": "v1.0.0: Uses local string node/instance name references, named params { radius: 3.0 }, and multi-measure whitelist elemental_burst on frost.",
-      "target": "GRAPH",
+      "lexiconId": "demo.whitelist",
+      "expected": {
+        "nodeCount": 3,
+        "channelCount": 2,
+        "entryCount": 1,
+        "instanceCount": 2,
+        "executable": true
+      },
       "expectedInEntries": [
         {
           "measure": "fire",
@@ -633,10 +689,8 @@
         "format": "ogmr-graph/1.0.0",
         "id": "graph.named_refs_burst",
         "lexicon": "demo.whitelist",
-        "patterns": {
-          "pat.source": {
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "demo.whitelist",
+        "subgraphs": {
+          "sub.source": {
             "nodes": [
               {
                 "name": "emitter",
@@ -644,9 +698,7 @@
               }
             ]
           },
-          "pat.burst": {
-            "format": "ogmr-pattern/1.0.0",
-            "lexicon": "demo.whitelist",
+          "sub.burst": {
             "nodes": [
               {
                 "name": "relay",
@@ -673,20 +725,300 @@
         },
         "instances": [
           {
-            "pattern": "pat.source",
+            "graph": "sub.source",
             "name": "src"
           },
           {
-            "pattern": "pat.burst",
+            "graph": "sub.burst",
             "name": "sink"
           }
         ],
         "channels": [
           {
-            "fromInstance": "src",
-            "fromNode": "emitter",
-            "toInstance": "sink",
-            "toNode": "relay",
+            "from": {
+              "instance": "src",
+              "node": "emitter"
+            },
+            "to": {
+              "instance": "sink",
+              "node": "relay"
+            },
+            "weight": 1,
+            "bandwidth": 15
+          }
+        ]
+      }
+    },
+    {
+      "name": "reusable_two_stage_subgraph_zero_entry",
+      "doc": "Multi-node reusable subgraph (wet_sensor -> chill_shock) with 0 automatic IN entries compiles cleanly as a non-executable OgmrGraph (executable: false, entryCount: 0).",
+      "lexiconId": "demo.frostfire",
+      "expected": {
+        "nodeCount": 2,
+        "channelCount": 1,
+        "entryCount": 0,
+        "instanceCount": 0,
+        "executable": false
+      },
+      "expectedInEntries": [],
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "sub.wet_to_shock",
+        "lexicon": "demo.frostfire",
+        "nodes": [
+          {
+            "name": "sensor",
+            "concept": "wet_sensor"
+          },
+          {
+            "name": "shock",
+            "concept": "chill_shock"
+          }
+        ],
+        "channels": [
+          {
+            "from": "sensor",
+            "to": "shock",
+            "exit": "match",
+            "weight": 1,
+            "bandwidth": 20
+          }
+        ]
+      }
+    },
+    {
+      "name": "mixed_local_nodes_and_instances_glue_graph",
+      "doc": "Mixed glue graph combining a direct local IN node with 2 subgraph instances wired symmetrically via localRef and { instance, node } endpoints.",
+      "lexiconId": "demo.frostfire",
+      "expected": {
+        "nodeCount": 3,
+        "channelCount": 2,
+        "entryCount": 1,
+        "instanceCount": 2,
+        "executable": true
+      },
+      "expectedInEntries": [
+        {
+          "measure": "mana",
+          "topologyBandwidth": 20
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "measure": "fire",
+          "concept": "heat_wave",
+          "clampedParams": [],
+          "topologyBandwidth": 8
+        },
+        {
+          "measure": "ice",
+          "concept": "frost_nova",
+          "clampedParams": [],
+          "topologyBandwidth": 8
+        }
+      ],
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.mixed_glue",
+        "lexicon": "demo.frostfire",
+        "subgraphs": {
+          "sub.heat_sink": {
+            "nodes": [
+              {
+                "name": "heat",
+                "concept": "heat_wave"
+              }
+            ]
+          },
+          "sub.nova_sink": {
+            "nodes": [
+              {
+                "name": "nova",
+                "concept": "frost_nova"
+              }
+            ]
+          }
+        },
+        "nodes": [
+          {
+            "name": "in_mana",
+            "measure": "mana"
+          }
+        ],
+        "instances": [
+          {
+            "graph": "sub.heat_sink",
+            "name": "fire_branch"
+          },
+          {
+            "graph": "sub.nova_sink",
+            "name": "ice_branch"
+          }
+        ],
+        "channels": [
+          {
+            "from": "in_mana",
+            "to": {
+              "instance": "fire_branch",
+              "node": "heat"
+            },
+            "weight": 0.5,
+            "bandwidth": 10
+          },
+          {
+            "from": "in_mana",
+            "to": {
+              "instance": "ice_branch",
+              "node": "nova"
+            },
+            "weight": 0.5,
+            "bandwidth": 10
+          }
+        ]
+      }
+    },
+    {
+      "name": "two_level_nested_subgraphs_omit_inner_meta",
+      "doc": "Two-level recursive nested subgraphs (root -> sub.mid -> sub.leaf_beam) omitting inner format and lexicon fields, flattening to a single executable OgmrGraph.",
+      "lexiconId": "demo.laser",
+      "expected": {
+        "nodeCount": 3,
+        "channelCount": 2,
+        "entryCount": 1,
+        "instanceCount": 1,
+        "executable": true
+      },
+      "expectedInEntries": [
+        {
+          "measure": "mana",
+          "topologyBandwidth": 12
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "measure": "fire",
+          "concept": "fire_beam",
+          "clampedParams": [
+            20
+          ],
+          "topologyBandwidth": 12
+        }
+      ],
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.nested_2level",
+        "lexicon": "demo.laser",
+        "subgraphs": {
+          "sub.mid": {
+            "subgraphs": {
+              "sub.leaf_beam": {
+                "nodes": [
+                  {
+                    "name": "beam",
+                    "concept": "fire_beam",
+                    "params": [
+                      20
+                    ]
+                  }
+                ]
+              }
+            },
+            "nodes": [
+              {
+                "name": "relay",
+                "measure": "mana"
+              }
+            ],
+            "instances": [
+              {
+                "graph": "sub.leaf_beam",
+                "name": "leaf"
+              }
+            ],
+            "channels": [
+              {
+                "from": "relay",
+                "to": {
+                  "instance": "leaf",
+                  "node": "beam"
+                },
+                "weight": 1,
+                "bandwidth": 12
+              }
+            ]
+          }
+        },
+        "nodes": [
+          {
+            "name": "root_in",
+            "measure": "mana"
+          }
+        ],
+        "instances": [
+          {
+            "graph": "sub.mid",
+            "name": "stage"
+          }
+        ],
+        "channels": [
+          {
+            "from": "root_in",
+            "to": {
+              "instance": "stage",
+              "node": "relay"
+            },
+            "weight": 1,
+            "bandwidth": 18
+          }
+        ]
+      }
+    },
+    {
+      "name": "root_graph_omits_lexicon_choice_2a",
+      "doc": "Choice 2A: root ogmr-graph/1.0.0 omits optional lexicon and id fields, binding directly to the caller-supplied OgmrLexicon.",
+      "lexiconId": "demo.laser",
+      "expected": {
+        "nodeCount": 2,
+        "channelCount": 1,
+        "entryCount": 1,
+        "instanceCount": 0,
+        "executable": true
+      },
+      "expectedInEntries": [
+        {
+          "measure": "mana",
+          "topologyBandwidth": 15
+        }
+      ],
+      "expectedOutNodes": [
+        {
+          "measure": "fire",
+          "concept": "fire_beam",
+          "clampedParams": [
+            18
+          ],
+          "topologyBandwidth": 15
+        }
+      ],
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "nodes": [
+          {
+            "name": "in_mana",
+            "measure": "mana"
+          },
+          {
+            "name": "beam",
+            "concept": "fire_beam",
+            "params": [
+              18
+            ]
+          }
+        ],
+        "channels": [
+          {
+            "from": "in_mana",
+            "to": "beam",
             "weight": 1,
             "bandwidth": 15
           }
@@ -696,13 +1028,14 @@
   ],
   "invalid": [
     {
-      "name": "direct_graph_zero_auto_in_rejected",
-      "rule": "Rule 1: runnable Graph must have >= 1 auto-IN node",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "VALIDATION_FAILED",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
-        "id": "pat.laser_sink",
+      "name": "zero_auto_in_rejected_at_execution_create",
+      "rule": "Rule 1: 0-entry reusable OgmrGraph compiles cleanly at Build but ogmrExecutionCreate rejects execution without >= 1 automatic IN entry",
+      "lexiconId": "demo.laser",
+      "expectStage": "EXECUTION_CREATE",
+      "expectStatus": "VALIDATION_FAILED",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "graph.laser_sink",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -718,10 +1051,13 @@
     {
       "name": "concept_none_with_nonempty_params",
       "rule": "Rule 3A: concept == null requires params length == 0",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_ARGUMENT",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.laser",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "INVALID_PARAM_COUNT",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.laser",
         "nodes": [
           {
@@ -736,10 +1072,13 @@
     {
       "name": "concept_wrong_param_arity",
       "rule": "Rule 3A: concept != null requires params length == paramRangeCount",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_ARGUMENT",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.ballistic",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "INVALID_PARAM_COUNT",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.ballistic",
         "nodes": [
           {
@@ -762,11 +1101,14 @@
     },
     {
       "name": "explicit_measure_disagrees_with_concept",
-      "rule": "AddNode rejects explicit measureId != concept.measureId",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_ARGUMENT",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "rule": "AddNode rejects explicit measureId outside concept allowedMeasures",
+      "lexiconId": "demo.frostfire",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "UNALLOWED_MEASURE",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -788,10 +1130,13 @@
     {
       "name": "internal_node_uses_world_exit_kind",
       "rule": "Rule 2: concept == null outgoing edges must use exit == \"none\"",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "VALIDATION_FAILED",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.frostfire",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "INVALID_EXIT_KIND",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -813,10 +1158,13 @@
     {
       "name": "concept_node_uses_none_exit_kind",
       "rule": "Rule 2: concept != null outgoing edges must use FLOW / MATCH / REST",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "VALIDATION_FAILED",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.frostfire",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "INVALID_EXIT_KIND",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -845,10 +1193,13 @@
     {
       "name": "same_exit_weight_sum_exceeds_one",
       "rule": "Rule 2: outgoing weights per exitKind must sum to <= 1",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "VALIDATION_FAILED",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.frostfire",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "EXIT_WEIGHT_OVERFLOW",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -887,10 +1238,13 @@
     {
       "name": "unreachable_cross_measure_edge",
       "rule": "Rule 1: edge requires reachable APSP route from source measure to target measure",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "VALIDATION_FAILED",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.ritual",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "UNREACHABLE_CONVERSION",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.ritual",
         "nodes": [
           {
@@ -911,10 +1265,13 @@
     {
       "name": "non_contractive_zero_latency_router_cycle",
       "rule": "Rule 3: B=+INFINITY router cycle with loop gain 1.0 is rejected",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "VALIDATION_FAILED",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.frostfire",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "ZERO_LATENCY_CYCLE",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -948,10 +1305,13 @@
     {
       "name": "non_contractive_zero_latency_lif_self_loop",
       "rule": "Rule 3: B=+INFINITY .lif(Theta>0) cycle with loop gain 1.0 is rejected",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "VALIDATION_FAILED",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.frostfire",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "ZERO_LATENCY_CYCLE",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -978,10 +1338,13 @@
     {
       "name": "non_contractive_zero_latency_worldout_flow_cycle",
       "rule": "Rule 3: B=+INFINITY pre-split FLOW cycle with loop gain 1.0 is rejected",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "VALIDATION_FAILED",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.frostfire",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "ZERO_LATENCY_CYCLE",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -1008,10 +1371,12 @@
     {
       "name": "non_positive_internal_bandwidth",
       "rule": "Internal channel bandwidth must be >= 0 (0, null, and omitted lower to +INFINITY; negative bandwidth is rejected as VALUE_OUT_OF_RANGE)",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_ARGUMENT",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.frostfire",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALUE_OUT_OF_RANGE",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.frostfire",
         "nodes": [
           {
@@ -1033,10 +1398,13 @@
     {
       "name": "measure_not_in_concept_allowed_measures_whitelist",
       "rule": "v1.0.0: Explicit node measure must belong to concept allowedMeasures whitelist",
-      "target": "DIRECT_GRAPH",
-      "expectedStatus": "INVALID_ARGUMENT",
-      "pattern": {
-        "format": "ogmr-pattern/1.0.0",
+      "lexiconId": "demo.whitelist",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "UNALLOWED_MEASURE",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
         "lexicon": "demo.whitelist",
         "nodes": [
           {
@@ -1056,6 +1424,70 @@
           {
             "from": "in_earth",
             "to": "bad_burst"
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty_graph_zero_nodes_rejected",
+      "rule": "Rule 1: empty graph with 0 nodes and 0 instances is rejected at LOAD with EMPTY_GRAPH",
+      "lexiconId": "demo.laser",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "expectValidationError": "EMPTY_GRAPH",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "bad.empty_graph",
+        "lexicon": "demo.laser",
+        "nodes": []
+      }
+    },
+    {
+      "name": "cyclic_subgraphs_reference_rejected",
+      "rule": "Subgraph definitions must form a lexical-scope acyclic DAG; mutual recursion sub.a -> sub.b -> sub.a is rejected at LOAD",
+      "lexiconId": "demo.laser",
+      "expectStage": "LOAD",
+      "expectStatus": "VALIDATION_FAILED",
+      "expectJsonError": "VALIDATION_FAILED",
+      "graph": {
+        "format": "ogmr-graph/1.0.0",
+        "id": "bad.cyclic_subgraphs",
+        "lexicon": "demo.laser",
+        "subgraphs": {
+          "sub.a": {
+            "nodes": [
+              {
+                "name": "a_in",
+                "measure": "mana"
+              }
+            ],
+            "instances": [
+              {
+                "graph": "sub.b",
+                "name": "to_b"
+              }
+            ]
+          },
+          "sub.b": {
+            "nodes": [
+              {
+                "name": "b_in",
+                "measure": "mana"
+              }
+            ],
+            "instances": [
+              {
+                "graph": "sub.a",
+                "name": "to_a"
+              }
+            ]
+          }
+        },
+        "instances": [
+          {
+            "graph": "sub.a",
+            "name": "entry"
           }
         ]
       }
