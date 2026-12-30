@@ -2,11 +2,13 @@
 #include "support/oracle_process.hpp"
 #include "support/test_paths.hpp"
 
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <random>
@@ -157,8 +159,11 @@ struct Ex1Rig {
         };
         cbs.outChannelClose = [](void* ud, const OgmrOutChannelCloseInfo* info) {
             auto& w = *static_cast<World*>(ud);
-            if (info->conceptId == OGMR_CONCEPT_ID_NONE) ++w.unhCloses;
-            else if (w.discretePulse) EXPECT_EQ(info->reason, OGMR_CLOSE_REASON_DEPLETED);
+            if (info->conceptId == OGMR_CONCEPT_ID_NONE) {
+                ++w.unhCloses;
+            } else if (w.discretePulse) {
+                EXPECT_EQ(info->reason, OGMR_CLOSE_REASON_DEPLETED);
+            }
         };
         adapter = makeAdapter(ctx, cbs);
     }
@@ -3901,7 +3906,7 @@ TEST(RuntimeConformance, V100_LongLivedExecutionReclaimsClosedChannelStorage) {
     cbs.inChannelStep = [](void* ud, const OgmrInChannelStepInfo*, OgmrInChannelContext ictx) {
         auto& rw = *static_cast<ReclaimWorld*>(ud);
         EXPECT_EQ(ogmrInChannelContextSupply(ictx, 1.0), OGMR_STATUS_OK);
-        if (rw.closeInput) EXPECT_EQ(ogmrInChannelContextClose(ictx), OGMR_STATUS_OK);
+        if (rw.closeInput) { EXPECT_EQ(ogmrInChannelContextClose(ictx), OGMR_STATUS_OK); }
     };
     cbs.outChannelOpen = [](void* ud, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext octx) {
         auto& rw = *static_cast<ReclaimWorld*>(ud);
@@ -4030,7 +4035,7 @@ TEST(RuntimeConformance, V100_LongLivedExecutionReclaimsClosedChannelStorage) {
         mCbs.inChannelStep = [](void* ud, const OgmrInChannelStepInfo*, OgmrInChannelContext ictx) {
             auto& cw = *static_cast<MatchChurnWorld*>(ud);
             EXPECT_EQ(ogmrInChannelContextSupply(ictx, 2.0), OGMR_STATUS_OK);
-            if (cw.closeInput) EXPECT_EQ(ogmrInChannelContextClose(ictx), OGMR_STATUS_OK);
+            if (cw.closeInput) { EXPECT_EQ(ogmrInChannelContextClose(ictx), OGMR_STATUS_OK); }
         };
         mCbs.outChannelOpen = [](void* ud, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext octx) {
             auto& cw = *static_cast<MatchChurnWorld*>(ud);
@@ -4121,27 +4126,49 @@ TEST(RuntimeConformance, V100_LongLivedExecutionReclaimsClosedChannelStorage) {
 /* ========================================================================= */
 
 struct VecJsonVal {
+    struct Field;
     enum class Kind { Null, Bool, Number, String, Array, Object } kind = Kind::Null;
     bool bVal = false;
     double nVal = 0.0;
     std::string sVal;
     std::vector<VecJsonVal> arr;
-    std::vector<std::pair<std::string, VecJsonVal>> obj;
+    std::vector<Field> obj;
     size_t rawBegin = 0u;
     size_t rawEnd = 0u;
 
-    const VecJsonVal* field(std::string_view k) const {
-        if (kind != Kind::Object) return nullptr;
-        for (const auto& [fk, fv] : obj) {
-            if (fk == k) return &fv;
-        }
-        return nullptr;
-    }
+    VecJsonVal();
+    ~VecJsonVal();
+    VecJsonVal(const VecJsonVal&);
+    VecJsonVal& operator=(const VecJsonVal&);
+    VecJsonVal(VecJsonVal&&) noexcept;
+    VecJsonVal& operator=(VecJsonVal&&) noexcept;
+
+    const VecJsonVal* field(std::string_view k) const;
 
     std::string_view rawSlice(std::string_view src) const {
         return src.substr(rawBegin, rawEnd - rawBegin);
     }
 };
+
+struct VecJsonVal::Field {
+    std::string first;
+    VecJsonVal second;
+};
+
+inline VecJsonVal::VecJsonVal() = default;
+inline VecJsonVal::~VecJsonVal() = default;
+inline VecJsonVal::VecJsonVal(const VecJsonVal&) = default;
+inline VecJsonVal& VecJsonVal::operator=(const VecJsonVal&) = default;
+inline VecJsonVal::VecJsonVal(VecJsonVal&&) noexcept = default;
+inline VecJsonVal& VecJsonVal::operator=(VecJsonVal&&) noexcept = default;
+
+inline const VecJsonVal* VecJsonVal::field(std::string_view k) const {
+    if (kind != Kind::Object) return nullptr;
+    for (const auto& [fk, fv] : obj) {
+        if (fk == k) return &fv;
+    }
+    return nullptr;
+}
 
 struct VecJsonParser {
     std::string_view src;
@@ -4276,7 +4303,7 @@ struct VecJsonParser {
                 ++pos;
                 VecJsonVal v;
                 if (!parseValue(v)) return false;
-                out.obj.emplace_back(std::move(k), std::move(v));
+                out.obj.push_back(VecJsonVal::Field{std::move(k), std::move(v)});
                 skipWs();
                 if (pos >= src.size()) return false;
                 if (src[pos] == '}') {
@@ -4564,7 +4591,7 @@ TEST(RuntimeConformance, ConformanceVectorsRuntimeAll31) {
             for (const auto& mSpec : spec->matches) {
                 EXPECT_EQ(ogmrOutChannelContextAddMatch(octx, bvStr(mSpec.hitLocus), mSpec.gain), OGMR_STATUS_OK);
             }
-            if (spec->close) EXPECT_EQ(ogmrOutChannelContextClose(octx), OGMR_STATUS_OK);
+            if (spec->close) { EXPECT_EQ(ogmrOutChannelContextClose(octx), OGMR_STATUS_OK); }
             EXPECT_EQ(ogmrOutChannelContextConsume(octx, cons), OGMR_STATUS_OK);
 
             const double effCons = (std::isfinite(cons) && cons > 0.0) ? std::min(cons, budget) : 0.0;
@@ -4763,7 +4790,7 @@ TEST(RuntimeConformance, ConformanceVectorsRuntimeAll31) {
                 case StepSpec::SupplyMode::None:  sup = 0.0; break;
             }
             EXPECT_EQ(ogmrInChannelContextSupply(ictx, sup), OGMR_STATUS_OK);
-            if (spec->close) EXPECT_EQ(ogmrInChannelContextClose(ictx), OGMR_STATUS_OK);
+            if (spec->close) { EXPECT_EQ(ogmrInChannelContextClose(ictx), OGMR_STATUS_OK); }
         };
         cbs.inChannelClose = [](void* ud, const OgmrInChannelCloseInfo* info) {
             auto& rw = *static_cast<ReplayWorld*>(ud);
@@ -6318,13 +6345,13 @@ TEST(RuntimeConformance, ExitWeightOneUlpProjectionMatchesLeanOracle) {
             auto& dw = *static_cast<DiffWorld*>(ud);
             ++dw.steps;
             dw.events.push_back({"SP", dw.ordOf(info->channelId), dw.conceptIdxOf(info->conceptId), info->budget, 0u});
-            if (oc) EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+            if (oc) { EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK); }
         };
         cbs.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
             auto& dw = *static_cast<DiffWorld*>(ud);
             ++dw.steps;
             dw.events.push_back({"SS", dw.ordOf(info->channelId), dw.conceptIdxOf(info->conceptId), info->budget, 0u});
-            if (oc) EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+            if (oc) { EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK); }
         };
         cbs.outChannelClose = [](void* ud, const OgmrOutChannelCloseInfo* info) {
             auto& dw = *static_cast<DiffWorld*>(ud);
@@ -6894,7 +6921,7 @@ TEST(RuntimeConformance, CancelResidualFourPassCanonicalDrainMatchesLeanOracle) 
             auto& dw = *static_cast<DrainWorld*>(ud);
             ++dw.steps;
             dw.events.push_back({"SP", dw.ordOf(info->channelId), dw.mIdxOf(info->measureId), info->budget, 0u, 0u});
-            if (oc) EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+            if (oc) { EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK); }
         };
         cbs.outChannelStream = [](void* ud, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
             auto& dw = *static_cast<DrainWorld*>(ud);
@@ -7367,7 +7394,7 @@ TEST(RuntimeConformance, CancelResidualOverflowChunkingAndSubnormalContract) {
             auto& w = *static_cast<ChunkWorld*>(ud);
             const double sup = (*w.supplies)[w.tick++];
             EXPECT_EQ(ogmrInChannelContextSupply(ic, sup), OGMR_STATUS_OK);
-            if (w.tick >= w.supplies->size()) EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+            if (w.tick >= w.supplies->size()) { EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK); }
         };
         cbs.outChannelOpen = [](void*, const OgmrOutChannelOpenInfo*, OgmrChannelOpenContext oc) {
             EXPECT_EQ(ogmrChannelOpenContextSetBandwidth(oc, 0.0), OGMR_STATUS_OK);

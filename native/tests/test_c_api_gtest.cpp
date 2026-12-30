@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -324,27 +325,49 @@ static void OGMR_CALL collectStringSink(void* ud, OgmrStringView text) {
 /* ========================================================================= */
 
 struct JsonVal {
+    struct Field;
     enum class Kind { Null, Bool, Number, String, Array, Object } kind = Kind::Null;
     bool bVal = false;
     double nVal = 0.0;
     std::string sVal;
     std::vector<JsonVal> arr;
-    std::vector<std::pair<std::string, JsonVal>> obj;
+    std::vector<Field> obj;
     size_t rawBegin = 0u;
     size_t rawEnd = 0u;
 
-    const JsonVal* field(std::string_view k) const {
-        if (kind != Kind::Object) return nullptr;
-        for (const auto& [fk, fv] : obj) {
-            if (fk == k) return &fv;
-        }
-        return nullptr;
-    }
+    JsonVal();
+    ~JsonVal();
+    JsonVal(const JsonVal&);
+    JsonVal& operator=(const JsonVal&);
+    JsonVal(JsonVal&&) noexcept;
+    JsonVal& operator=(JsonVal&&) noexcept;
+
+    const JsonVal* field(std::string_view k) const;
 
     std::string_view rawSlice(std::string_view src) const {
         return src.substr(rawBegin, rawEnd - rawBegin);
     }
 };
+
+struct JsonVal::Field {
+    std::string first;
+    JsonVal second;
+};
+
+inline JsonVal::JsonVal() = default;
+inline JsonVal::~JsonVal() = default;
+inline JsonVal::JsonVal(const JsonVal&) = default;
+inline JsonVal& JsonVal::operator=(const JsonVal&) = default;
+inline JsonVal::JsonVal(JsonVal&&) noexcept = default;
+inline JsonVal& JsonVal::operator=(JsonVal&&) noexcept = default;
+
+inline const JsonVal* JsonVal::field(std::string_view k) const {
+    if (kind != Kind::Object) return nullptr;
+    for (const auto& [fk, fv] : obj) {
+        if (fk == k) return &fv;
+    }
+    return nullptr;
+}
 
 struct JsonParser {
     std::string_view src;
@@ -479,7 +502,7 @@ struct JsonParser {
                 ++pos;
                 JsonVal v;
                 if (!parseValue(v)) return false;
-                out.obj.emplace_back(std::move(k), std::move(v));
+                out.obj.push_back(JsonVal::Field{std::move(k), std::move(v)});
                 skipWs();
                 if (pos >= src.size()) return false;
                 if (src[pos] == '}') {
@@ -2488,7 +2511,7 @@ TEST(CApiTcb, OomCallbackCommitBoundariesAndPersistentNotifications) {
                     if (mst == OGMR_STATUS_OK) s->matchAccepted = true;
                     else if (mst == OGMR_STATUS_OUT_OF_MEMORY) s->matchOom = true;
                     EXPECT_EQ(ogmrOutChannelContextConsume(octx, 2.0), OGMR_STATUS_OK);
-                    if (isStream) EXPECT_EQ(ogmrOutChannelContextClose(octx), OGMR_STATUS_OK);
+                    if (isStream) { EXPECT_EQ(ogmrOutChannelContextClose(octx), OGMR_STATUS_OK); }
                     return;
                 }
                 if (cid == s->cFlow) {
@@ -2664,7 +2687,7 @@ TEST(CApiTcb, OomCallbackCommitBoundariesAndPersistentNotifications) {
                     ASSERT_EQ(ogmrExecutionCancel(exec, &ps), OGMR_STATUS_OK);
                     ps.inCancel = false;
                     EXPECT_EQ(ps.stepCallsDuringCancel, 0);
-                    if (ps.inSteps > 0) EXPECT_TRUE(ps.inClosedCancelled);
+                    if (ps.inSteps > 0) { EXPECT_TRUE(ps.inClosedCancelled); }
                 } else {
                     ASSERT_EQ(ogmrExecutionStep(exec, 1.0, &ps), OGMR_STATUS_OK);
                 }
@@ -6063,11 +6086,11 @@ TEST(CApiV1, AdapterBuilderRequiredVsOptionalCallbacksAndClearReuse) {
     for (int omit = 0; omit < 5; ++omit) {
         OgmrAdapterBuilder ab = nullptr;
         ASSERT_EQ(ogmrAdapterBuilderCreate(ctx, &ab), OGMR_STATUS_OK);
-        if (omit != 0) ASSERT_EQ(ogmrAdapterBuilderSetInChannelStep(ab, noopStepIn), OGMR_STATUS_OK);
-        if (omit != 1) ASSERT_EQ(ogmrAdapterBuilderSetOutChannelOpen(ab, noopOpenOut), OGMR_STATUS_OK);
-        if (omit != 2) ASSERT_EQ(ogmrAdapterBuilderSetOutChannelPulse(ab, noopStepPulse), OGMR_STATUS_OK);
-        if (omit != 3) ASSERT_EQ(ogmrAdapterBuilderSetOutChannelStream(ab, noopStepStream), OGMR_STATUS_OK);
-        if (omit != 4) ASSERT_EQ(ogmrAdapterBuilderSetOutChannelClose(ab, noopCloseOut), OGMR_STATUS_OK);
+        if (omit != 0) { ASSERT_EQ(ogmrAdapterBuilderSetInChannelStep(ab, noopStepIn), OGMR_STATUS_OK); }
+        if (omit != 1) { ASSERT_EQ(ogmrAdapterBuilderSetOutChannelOpen(ab, noopOpenOut), OGMR_STATUS_OK); }
+        if (omit != 2) { ASSERT_EQ(ogmrAdapterBuilderSetOutChannelPulse(ab, noopStepPulse), OGMR_STATUS_OK); }
+        if (omit != 3) { ASSERT_EQ(ogmrAdapterBuilderSetOutChannelStream(ab, noopStepStream), OGMR_STATUS_OK); }
+        if (omit != 4) { ASSERT_EQ(ogmrAdapterBuilderSetOutChannelClose(ab, noopCloseOut), OGMR_STATUS_OK); }
         OgmrAdapter out = reinterpret_cast<OgmrAdapter>(0x1234);
         EXPECT_EQ(ogmrAdapterBuilderBuild(ab, &out), OGMR_STATUS_VALIDATION_FAILED) << "omit=" << omit;
         EXPECT_EQ(out, nullptr) << "omit=" << omit;
@@ -6194,7 +6217,7 @@ TEST(CApiV1, OpenContextBandwidthSealedHoldClampingAndCloseOnOpen) {
         OgmrNodeDesc dA{0u, cA, 0.0, 0.0, 0u, nullptr};
         OgmrNodeDesc dB{0u, cB, 0.0, 0.0, 0u, nullptr};
         EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dIn, &nIn), OGMR_STATUS_OK);
-        if (withLif) EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK);
+        if (withLif) { EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dLif, &nLif), OGMR_STATUS_OK); }
         EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dA, &nA), OGMR_STATUS_OK);
         EXPECT_EQ(ogmrGraphBuilderAddNode(gb, &dB, &nB), OGMR_STATUS_OK);
         if (withLif) {
@@ -6934,7 +6957,7 @@ TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
             ASSERT_EQ(ogmrGraphBuilderAddNode(gb, &dOut, &nOut), OGMR_STATUS_OK);
             OgmrChannelDesc ch{nIn, nOut, OGMR_EXIT_KIND_NONE, 1.0, 0.0};
             ASSERT_EQ(ogmrGraphBuilderAddChannel(gb, &ch), OGMR_STATUS_OK);
-            if (outGraph) ASSERT_EQ(ogmrGraphBuilderBuild(gb, outGraph), OGMR_STATUS_OK);
+            if (outGraph) { ASSERT_EQ(ogmrGraphBuilderBuild(gb, outGraph), OGMR_STATUS_OK); }
             ogmrGraphBuilderRelease(gb);
         };
 
@@ -8684,7 +8707,7 @@ TEST(CApiV1, CancelResidualCallbackFirewallsAlignmentAndSilentCancel) {
             }), OGMR_STATUS_OK);
             ASSERT_EQ(ogmrAdapterBuilderSetOutChannelPulse(ab, noopStepPulse), OGMR_STATUS_OK);
             ASSERT_EQ(ogmrAdapterBuilderSetOutChannelStream(ab, [](void*, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext oc) {
-                if (oc) EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK);
+                if (oc) { EXPECT_EQ(ogmrOutChannelContextConsume(oc, info->budget), OGMR_STATUS_OK); }
             }), OGMR_STATUS_OK);
             ASSERT_EQ(ogmrAdapterBuilderSetOutChannelClose(ab, noopCloseOut), OGMR_STATUS_OK);
         };
@@ -9503,7 +9526,7 @@ TEST(CApiV1, UnifiedGraphThreeLevelNestedCompositionAndBidirectionalProvenance) 
         EXPECT_EQ(rootInstAt.nodeCount, 3u);
         EXPECT_EQ(rootInstAt.graph, rootInstInfo.graph);
         ASSERT_NE(rootInstInfo.graph, nullptr);
-        if (expectedMid) EXPECT_EQ(rootInstInfo.graph, expectedMid);
+        if (expectedMid) { EXPECT_EQ(rootInstInfo.graph, expectedMid); }
 
         OgmrGraph mid = rootInstInfo.graph;
         EXPECT_EQ(ogmrGraphGetNodeCount(mid), 3u);
@@ -9517,7 +9540,7 @@ TEST(CApiV1, UnifiedGraphThreeLevelNestedCompositionAndBidirectionalProvenance) 
         EXPECT_EQ(midInstInfo.firstNodeId, 2u);
         EXPECT_EQ(midInstInfo.nodeCount, 2u);
         ASSERT_NE(midInstInfo.graph, nullptr);
-        if (expectedLeaf) EXPECT_EQ(midInstInfo.graph, expectedLeaf);
+        if (expectedLeaf) { EXPECT_EQ(midInstInfo.graph, expectedLeaf); }
 
         OgmrGraph leaf = midInstInfo.graph;
         EXPECT_EQ(ogmrGraphGetNodeCount(leaf), 2u);

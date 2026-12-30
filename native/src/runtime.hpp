@@ -2,11 +2,14 @@
 
 #include "graph.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
 struct OgmrExecutionImpl;
