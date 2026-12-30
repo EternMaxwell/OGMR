@@ -2,7 +2,7 @@
  * Stateful 30 Hz Live Interactive Sandbox Session (`viz/session.ts`).
  *
  * Powers the live playable 8-world sandbox & SSE telemetry stream over `worlds/scenes.ts`
- * and native `ogmr.dll`:
+ * and the native OGMR runtime:
  * - Supports multiple overlapping concurrent `Execution` runs on the active world.
  * - Handles WASD movement, mouse aim, click-to-cast, Shift+Click spawn, 0D actor
  *   selection, world actions, pause/step/speed/reset/switch-world, and cancel-all.
@@ -18,7 +18,7 @@ import {
   GraphBuilder,
   OgmrError,
   ValidationErrorCode,
-} from '../../../bindings/node/src/index.ts';
+} from '@ogmr/node';
 import {
   isLexiconId,
   LEXICON_IDS,
@@ -842,7 +842,7 @@ export class LiveSession {
           parsedDoc = parsed as V1GraphDoc;
         }
       } catch {
-        // Let ogmr.dll produce structured JsonError below
+        // Let the native OGMR runtime produce structured JsonError below
       }
     } else {
       jsonText = JSON.stringify(rawGraph);

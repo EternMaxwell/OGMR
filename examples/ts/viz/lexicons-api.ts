@@ -6,7 +6,7 @@
  * `ogmr.alchemy.v1`, `ogmr.social.v1`, `ogmr.occult.v1`) and validates arbitrary unified
  * `ogmr-graph/1.0.0` documents (direct root `nodes`, modular `subgraphs` + `instances`,
  * mixed glue nodes + instances, and recursively nested `subgraphs`) directly through
- * `GraphBuilder.loadJson()` + `build()` on `ogmr.dll`, returning structured JSON/Validation
+ * `GraphBuilder.loadJson()` + `build()` on the native OGMR runtime, returning structured JSON/Validation
  * error diagnostics, AUTO IN entry metadata, exact-rational APSP cross-measure conversion
  * routes, lexicon-world compatibility checks, and honest per-world native support & node
  * status badges keyed by a unified path-scoped addressing scheme shared with `viz/session.ts`
@@ -22,7 +22,7 @@ import {
   type JsonError,
   type MeasureId,
   type ValidationError,
-} from '../../../bindings/node/src/index.ts';
+} from '@ogmr/node';
 import {
   ALCHEMY_CONCEPTS,
   ALCHEMY_LEXICON_ID,
@@ -71,14 +71,10 @@ export const JSON_ERROR_NAMES: Readonly<Record<number, string>> = {
   [JsonErrorCode.VALIDATION_FAILED]: 'VALIDATION_FAILED',
 };
 
-/**
- * Code `2` is keyed numerically as `'EMPTY_GRAPH'` so this table stays compatible
- * both before and after `bindings/node/src/index.ts` renames code `2`.
- */
 export const VALIDATION_ERROR_NAMES: Readonly<Record<number, string>> = {
   [ValidationErrorCode.NONE]: 'NONE',
   [ValidationErrorCode.ARBITRAGE_CYCLE]: 'ARBITRAGE_CYCLE',
-  2: 'EMPTY_GRAPH',
+  [ValidationErrorCode.EMPTY_GRAPH]: 'EMPTY_GRAPH',
   [ValidationErrorCode.EXIT_WEIGHT_OVERFLOW]: 'EXIT_WEIGHT_OVERFLOW',
   [ValidationErrorCode.ZERO_LATENCY_CYCLE]: 'ZERO_LATENCY_CYCLE',
   [ValidationErrorCode.UNREACHABLE_CONVERSION]: 'UNREACHABLE_CONVERSION',
@@ -86,7 +82,7 @@ export const VALIDATION_ERROR_NAMES: Readonly<Record<number, string>> = {
   [ValidationErrorCode.UNRESOLVED_MEASURE]: 'UNRESOLVED_MEASURE',
   [ValidationErrorCode.INVALID_PARAM_COUNT]: 'INVALID_PARAM_COUNT',
   [ValidationErrorCode.INVALID_EXIT_KIND]: 'INVALID_EXIT_KIND',
-  10: 'UNRESOLVED_CONCEPT',
+  [ValidationErrorCode.UNRESOLVED_CONCEPT]: 'UNRESOLVED_CONCEPT',
 };
 
 export const EXIT_KIND_NAMES: Readonly<Record<number, string>> = {
@@ -1592,7 +1588,7 @@ function findFailingSubgraphProvenance(
     }
 
     // 4. Compile this subgraph AT ROOT LEVEL (`depth == 0`) with its minimal hoisted lexical
-    //    dependencies via native ogmr.dll so local `(instanceId, nodeId)` coordinates are preserved!
+    //    dependencies via the native OGMR runtime so local `(instanceId, nodeId)` coordinates are preserved!
     const { deps: allDeps, hasCycle: transCycle } = collectTransitiveExternalDeps(doc, subPath, scope);
     if (transCycle) {
       activeTesting.delete(key);
@@ -2433,7 +2429,7 @@ function resolveInspectionLexicon(
 
 /**
  * Compiles and validates `rawOrDoc` through real `GraphBuilder.loadJson()` + `build()`
- * on `ogmr.dll` against its resolved lexicon layer (`doc.lexicon`, defaulting to the
+ * on the native OGMR runtime against its resolved lexicon layer (`doc.lexicon`, defaulting to the
  * active world's lexicon when omitted), returning native AUTO IN entries, flattened
  * node/edge summaries, cross-measure APSP routes, lexicon-world compatibility status,
  * and honest per-world support diagnostics across direct root nodes, mixed glue+instance
@@ -2513,7 +2509,7 @@ export function inspectGraphForWorld(
 
   const gb = new GraphBuilder(resolvedLex.lexicon);
   try {
-    // Validate the raw JSON string directly on native `ogmr.dll` FIRST before any JS mutation
+    // Validate the raw JSON string directly on the native OGMR runtime FIRST before any JS mutation
     // so yyjson catches syntax errors, duplicate object keys, and numeric overflow verbatim.
     gb.loadJson(jsonText);
     const graph = gb.build();

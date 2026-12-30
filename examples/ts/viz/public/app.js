@@ -8,7 +8,7 @@
  *   running `ogmr.social.v1` and `ogmr.occult.v1`) via SSE stream + 60 fps canvas
  *   render loop, WASD movement, mouse aim, Left-Click cast, Shift+Click spawn,
  *   0D actor hover/cast, world interactive actions, Open-System Conservation Ledger,
- *   and live `ogmr.dll` Graph Diagnostics & lexicon compatibility checks.
+ *   and live OGMR runtime Graph Diagnostics & lexicon compatibility checks.
  * - Right pane: Native OGMR v1.0.0 unified recursive Blueprint Editor (`blueprint.js`)
  *   editing direct root graphs, mixed glue-node + instance graphs, and arbitrarily
  *   nested inline `subgraphs` across all 5 layered lexicons.
@@ -1069,7 +1069,7 @@ function renderGraphDiagnostics(info) {
   const rows = [];
   if (!info) {
     updateCompatibilityBanner(null);
-    $('plan-list').innerHTML = '<div style="color:var(--muted)">Waiting for ogmr.dll inspection…</div>';
+    $('plan-list').innerHTML = '<div style="color:var(--muted)">Waiting for native OGMR inspection…</div>';
     return;
   }
 
@@ -1092,11 +1092,11 @@ function renderGraphDiagnostics(info) {
   if (isValid) {
     const reuseNote = entries.length === 0 ? ' (reusable subgraph)' : '';
     rows.push(
-      `<div class="plan-row"><span class="badge ok">valid</span>${lexPillHtml(graphLex)}<span>ogmr.dll verified · <b>${entries.length}</b> AUTO IN${reuseNote} · <b>${routes.length}</b> APSP route(s) · world ${lexPillHtml(worldLex)}</span></div>`,
+      `<div class="plan-row"><span class="badge ok">valid</span>${lexPillHtml(graphLex)}<span>OGMR runtime verified · <b>${entries.length}</b> AUTO IN${reuseNote} · <b>${routes.length}</b> APSP route(s) · world ${lexPillHtml(worldLex)}</span></div>`,
     );
   } else {
     rows.push(
-      `<div class="plan-row"><span class="badge dissipate">invalid</span>${lexPillHtml(graphLex)}<span>Graph failed ogmr.dll validation</span></div>`,
+      `<div class="plan-row"><span class="badge dissipate">invalid</span>${lexPillHtml(graphLex)}<span>Graph failed native OGMR validation</span></div>`,
     );
     if (info.jsonError) {
       rows.push(`<div class="plan-row"><span class="badge dissipate">json</span><span>${esc(formatJsonError(info.jsonError))}</span></div>`);
@@ -1904,7 +1904,7 @@ function bindStudioControls() {
     const rawText = $('json-text').value;
     const seq = ++inspectSeq;
     try {
-      // Validate the RAW JSON text directly on native ogmr.dll BEFORE any JS JSON.parse
+      // Validate the RAW JSON text directly on the native OGMR runtime BEFORE any JS JSON.parse
       // or editor normalization so duplicate keys, numeric overflow (1e400), and syntax
       // errors are rejected verbatim.
       const info = await postJson('/api/graph/inspect', { world: currentWorld, graph: rawText });

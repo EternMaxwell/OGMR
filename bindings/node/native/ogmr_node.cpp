@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <limits>
@@ -3836,6 +3837,22 @@ extern "C" OGMR_NODE_EXPORT int32_t node_api_module_get_api_version_v1(void) {
 
 extern "C" OGMR_NODE_EXPORT napi_value napi_register_module_v1(napi_env env, napi_value exports) {
     if (!ogmr_napi_init()) {
+        const char* missing = ogmr_napi_missing_symbol();
+        if (ogmr_napi_has_throw_error()) {
+            std::string msg = "Failed to initialize OGMR Node-API host symbols";
+            if (missing != nullptr) {
+                msg += ": missing '";
+                msg += missing;
+                msg += "'";
+            }
+            napi_throw_error(env, "OGMR_NAPI_INIT", msg.c_str());
+        } else {
+            std::fprintf(
+                stderr,
+                "OGMR Node-API initialization failed: missing host symbol '%s'\n",
+                missing ? missing : "<unknown>"
+            );
+        }
         return nullptr;
     }
 

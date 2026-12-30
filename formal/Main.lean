@@ -4,7 +4,7 @@ import OGMR.Runtime.Examples
 /-!
   # Main — Executable OGMR v1.0.0 Formally Verified Reference Oracle & Differential CLI
 
-  Modes:
+  Modes (mutually exclusive):
   - `ogmr_verify` (no args): executes all 7 verified `@[ogmr_example]` scenario assertions.
   - `ogmr_verify --eval`: strict batch differential oracle reading Lexicon/Graph/Adapter/Tick
     cases from stdin, rejecting malformed fixtures with `ERR_PARSE`, executing the verified
@@ -12,6 +12,9 @@ import OGMR.Runtime.Examples
     per-measure ledgers plus full ordered per-event traces (including channel ordinal, dt,
     budget, topologyBandwidth, isolated `inLocus`/`outLocus` fibers, close reason,
     and interleaved diagnostics).
+  - `ogmr_verify --version`: prints formal suite and specification version strings.
+  - `ogmr_verify --protocol-version`: prints the differential oracle protocol identifier (`ogmr-oracle/1`).
+  - `ogmr_verify --help` / `-h`: prints CLI usage and batch framing summary.
 -/
 
 open OGMR
@@ -520,10 +523,22 @@ def runEvalStdin : IO Unit := do
 
 end DiffOracle
 
-def main (args : List String) : IO Unit := do
-  if args.contains "--eval" then
-    DiffOracle.runEvalStdin
-    return
+private def printUsage : IO Unit := do
+  IO.println "Usage: ogmr_verify [OPTION]"
+  IO.println ""
+  IO.println "Modes (mutually exclusive):"
+  IO.println "  (no arguments)      Run all 7 verified @[ogmr_example] scenario assertions."
+  IO.println "  --eval              Run batch differential oracle reading cases from stdin to EOF."
+  IO.println "  --version           Print formal suite and specification versions."
+  IO.println "  --protocol-version  Print differential oracle framing protocol version (ogmr-oracle/1)."
+  IO.println "  -h, --help          Show this help message and exit."
+  IO.println ""
+  IO.println "Batch framing (--eval, protocol ogmr-oracle/1):"
+  IO.println "  Input:  CASE <id> ... END blocks on stdin (LEX, CONCEPT, CONV, GRAPH, NODE, EDGE, CFG, IN_RULE, OUT_RULE, STEP, CANCEL)."
+  IO.println "  Output: RES <id> OK status=... opens=... steps=... closes=... diags=... d0=... d1=... d2=... d3=... d4=... asums=... dtsum=... trace=... | m0:..."
+  IO.println "          RES <id> ERR_LEX | ERR_GRAPH | ERR_PARSE <reason>"
+
+private def runVerifiedScenarios : IO Unit := do
   IO.println s!"=== OGMR v{OGMR.Interface.Spec.formalVersionString} Lean 4 Verified Reference Oracle ==="
   let ex1Full := Ex1.runDiscrete none
   let ex1Cap  := Ex1.runDiscrete (some 1000000)
@@ -547,3 +562,21 @@ def main (args : List String) : IO Unit := do
   assertTrue "Ex7 anti-spam & coincidence" (Ex7.runSingleSourceSpam.world.summonCount == 0 && Ex7.runDualCoincidence.world.summonCount == 1 && Ex7.runStaggerWithinWindow.world.summonCount == 1 && Ex7.runStaggerOutsideWindow.world.summonCount == 0)
   assertTrue "ExBwCycle contractive finite-BW compliance" (ExBwCycle.runTick1.run.status == .active && ExBwCycle.runTick1.world.aConsumed == 1 && ExBwCycle.runTick1.world.aSteps == 1 && ExBwCycle.runTick1.held ExBwCycle.mMana == (1 : Rat) / 2 && ExBwCycle.runTick2.run.status == .finished && ExBwCycle.runTick2.world.aConsumed == (3 : Rat) / 2 && ExBwCycle.runTick2.world.unhandledTotal == (1 : Rat) / 2 && ExBwCycle.runTick2.held ExBwCycle.mMana == 0)
   IO.println "ALL VERIFIED SCENARIOS & ENGINE ORACLE ASSERTIONS PASSED!"
+
+def main (args : List String) : IO Unit := do
+  match args with
+  | [] => runVerifiedScenarios
+  | ["--eval"] => DiffOracle.runEvalStdin
+  | ["--version"] =>
+    IO.println s!"ogmr_verify v{OGMR.Interface.Spec.formalVersionString} (Spec v{OGMR.Interface.Spec.specVersionString})"
+  | ["--protocol-version"] =>
+    IO.println "ogmr-oracle/1"
+  | ["--help"] | ["-h"] =>
+    printUsage
+  | [unknown] =>
+    IO.eprintln s!"ogmr_verify: unknown option '{unknown}' (run 'ogmr_verify --help' for usage)"
+    IO.Process.exit 1
+  | _ =>
+    let joined := String.intercalate " " args
+    IO.eprintln s!"ogmr_verify: invalid arguments '{joined}' (modes are mutually exclusive; run 'ogmr_verify --help' for usage)"
+    IO.Process.exit 1

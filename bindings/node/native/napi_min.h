@@ -78,7 +78,8 @@ typedef enum {
     napi_float32_array,
     napi_float64_array,
     napi_bigint64_array,
-    napi_biguint64_array
+    napi_biguint64_array,
+    napi_float16_array
 } napi_typedarray_type;
 
 typedef enum {
@@ -173,16 +174,37 @@ typedef struct {
 OGMR_NAPI_FUNCTIONS(OGMR_NAPI_DECL)
 #  undef OGMR_NAPI_DECL
 
+inline const char*& ogmr_napi_missing_symbol_storage() noexcept {
+    static const char* missing = nullptr;
+    return missing;
+}
+
+inline const char* ogmr_napi_missing_symbol() noexcept {
+    return ogmr_napi_missing_symbol_storage();
+}
+
+inline bool ogmr_napi_has_throw_error() noexcept {
+    return napi_throw_error != nullptr;
+}
+
 inline bool ogmr_napi_init() noexcept {
     static std::once_flag initOnce;
     static bool initialized = false;
     std::call_once(initOnce, []() noexcept {
         HMODULE host = GetModuleHandleW(nullptr);
-        if (!host) return;
+        if (!host) {
+            ogmr_napi_missing_symbol_storage() = "<GetModuleHandleW(nullptr) failed>";
+            return;
+        }
         bool ok = true;
 #  define OGMR_NAPI_LOAD(name, args)                                                                                  \
         name = reinterpret_cast<napi_status (*) args>(GetProcAddress(host, #name));                                   \
-        if (!name) ok = false;
+        if (!name) {                                                                                                  \
+            if (ogmr_napi_missing_symbol_storage() == nullptr) {                                                      \
+                ogmr_napi_missing_symbol_storage() = #name;                                                           \
+            }                                                                                                         \
+            ok = false;                                                                                               \
+        }
         OGMR_NAPI_FUNCTIONS(OGMR_NAPI_LOAD)
 #  undef OGMR_NAPI_LOAD
         initialized = ok;
@@ -194,6 +216,14 @@ extern "C" {
 #  define OGMR_NAPI_DECL(name, args) napi_status name args;
 OGMR_NAPI_FUNCTIONS(OGMR_NAPI_DECL)
 #  undef OGMR_NAPI_DECL
+}
+
+inline const char* ogmr_napi_missing_symbol() noexcept {
+    return nullptr;
+}
+
+inline bool ogmr_napi_has_throw_error() noexcept {
+    return true;
 }
 
 inline bool ogmr_napi_init() noexcept {

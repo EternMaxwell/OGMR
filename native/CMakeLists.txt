@@ -1,234 +1,125 @@
 cmake_minimum_required(VERSION 3.20)
+if(POLICY CMP0184)
+    cmake_policy(SET CMP0184 NEW) # Per-target MSVC runtime checks for ASan.
+endif()
 project(ogmr_native VERSION 1.0.0 LANGUAGES C CXX)
 
-option(OGMR_BUILD_SHARED "Build ogmr as a shared library (DLL/so/dylib)" OFF)
-option(OGMR_BUILD_TESTS  "Build ogmr native GTest conformance suites (C11 ABI, Gate 4 TCB, Runtime)" ON)
-option(OGMR_STRICT_RELEASE_GATES "Enforce full release gates (requires OGMR_BUILD_TESTS=ON, formal/, lake, and Gate 3A/B1)" OFF)
-option(OGMR_CHECK_SPECGEN_FRESHNESS "Verify generated specs, ogmr.h, and ogmr_abi_check.c against Lean 4 (auto-forced ON in strict release profile)" OFF)
-
-if(OGMR_STRICT_RELEASE_GATES AND NOT OGMR_BUILD_TESTS)
-    message(FATAL_ERROR "OGMR_STRICT_RELEASE_GATES=ON requires OGMR_BUILD_TESTS=ON!")
-endif()
-if(OGMR_STRICT_RELEASE_GATES)
-    set(OGMR_EFFECTIVE_SPECGEN_FRESHNESS ON)
-else()
-    set(OGMR_EFFECTIVE_SPECGEN_FRESHNESS ${OGMR_CHECK_SPECGEN_FRESHNESS})
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "OGMR requires a 64-bit target. Select a 64-bit toolchain or use -A x64 with Visual Studio.")
 endif()
 
-set(OGMR_CORE_SOURCES
+include(cmake/OGMROptions.cmake)
+find_package(Threads REQUIRED)
+
+function(ogmr_enable_asan target)
+    if(NOT OGMR_ENABLE_ASAN)
+        return()
+    endif()
+    if(MSVC)
+        set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_CHECKS "")
+        target_compile_options(${target} PRIVATE /fsanitize=address)
+        set(link_flag /INCREMENTAL:NO)
+    else()
+        target_compile_options(${target} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+        set(link_flag -fsanitize=address)
+    endif()
+    get_target_property(type ${target} TYPE)
+    if(type STREQUAL "STATIC_LIBRARY")
+        # The final executable links the runtime for an instrumented archive.
+        target_link_options(${target} INTERFACE "${link_flag}")
+    elseif(NOT type STREQUAL "OBJECT_LIBRARY")
+        target_link_options(${target} PRIVATE "${link_flag}")
+    endif()
+endfunction()
+
+# Each target uses one compiler language, including on Visual Studio generators.
+function(ogmr_configure_target target language)
+    if(language STREQUAL "C")
+        set(standard 11)
+    else()
+        set(standard 23)
+    endif()
+    set_target_properties(${target} PROPERTIES
+        ${language}_STANDARD ${standard}
+        ${language}_STANDARD_REQUIRED ON
+        ${language}_EXTENSIONS OFF
+    )
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /utf-8)
+        if(language STREQUAL "CXX")
+            target_compile_options(${target} PRIVATE /permissive- /EHsc)
+        endif()
+        if(OGMR_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE /WX)
+        endif()
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        if(OGMR_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE -Werror)
+        endif()
+    endif()
+
+    ogmr_enable_asan(${target})
+endfunction()
+
+add_library(ogmr_core_objects OBJECT
     src/lexicon.cpp
     src/graph.cpp
     src/runtime.cpp
     src/json.cpp
-    third_party/yyjson/yyjson.c
 )
+ogmr_configure_target(ogmr_core_objects CXX)
+target_include_directories(ogmr_core_objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_definitions(ogmr_core_objects PRIVATE OGMR_STATIC "yyjson_api=")
+target_link_libraries(ogmr_core_objects PRIVATE Threads::Threads)
 
-# Internal core static library (never exported publicly; linked into ogmr)
-add_library(ogmr_core STATIC ${OGMR_CORE_SOURCES})
-target_include_directories(ogmr_core
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/src"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)
-target_compile_definitions(ogmr_core PRIVATE OGMR_STATIC "yyjson_api=")
-set_target_properties(ogmr_core PROPERTIES
-    C_STANDARD 11
-    C_STANDARD_REQUIRED ON
-    C_EXTENSIONS OFF
-    CXX_STANDARD 23
-    CXX_STANDARD_REQUIRED ON
-    CXX_EXTENSIONS OFF
-    POSITION_INDEPENDENT_CODE ON
-    C_VISIBILITY_PRESET hidden
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON
-)
+add_library(ogmr_yyjson_objects OBJECT third_party/yyjson/yyjson.c)
+ogmr_configure_target(ogmr_yyjson_objects C)
+target_compile_definitions(ogmr_yyjson_objects PRIVATE "yyjson_api=")
 
-# Public library target: exports ONLY the 82 extern "C" symbols declared in include/ogmr/ogmr.h
 if(OGMR_BUILD_SHARED)
     add_library(ogmr SHARED src/api.cpp)
     target_compile_definitions(ogmr PRIVATE OGMR_EXPORTS)
+    set_target_properties(ogmr PROPERTIES
+        VERSION "${PROJECT_VERSION}"
+        SOVERSION "${PROJECT_VERSION_MAJOR}"
+        WINDOWS_EXPORT_ALL_SYMBOLS OFF
+    )
+    # Also hide weak symbols from C++ standard library template instantiations.
+    if(APPLE)
+        target_link_options(ogmr PRIVATE "LINKER:-exported_symbol,_ogmr*")
+    elseif(CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF")
+        set(export_map "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ogmr.map")
+        target_link_options(ogmr PRIVATE "LINKER:--version-script=${export_map}")
+        set_property(TARGET ogmr APPEND PROPERTY LINK_DEPENDS "${export_map}")
+    endif()
 else()
     add_library(ogmr STATIC src/api.cpp)
     target_compile_definitions(ogmr PUBLIC OGMR_STATIC)
 endif()
-
-target_include_directories(ogmr
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>
+add_library(OGMR::ogmr ALIAS ogmr)
+ogmr_configure_target(ogmr CXX)
+target_sources(ogmr PRIVATE
+    $<TARGET_OBJECTS:ogmr_core_objects>
+    $<TARGET_OBJECTS:ogmr_yyjson_objects>
 )
-target_link_libraries(ogmr PRIVATE ogmr_core)
-set_target_properties(ogmr PROPERTIES
-    CXX_STANDARD 23
-    CXX_STANDARD_REQUIRED ON
-    CXX_EXTENSIONS OFF
+set_target_properties(ogmr ogmr_core_objects ogmr_yyjson_objects PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     C_VISIBILITY_PRESET hidden
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
 )
+target_include_directories(ogmr PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+target_link_libraries(ogmr PRIVATE Threads::Threads)
 
-if(MSVC)
-    set(OGMR_CXX_WARN_FLAGS /W4 /utf-8 /permissive- /EHsc)
-    set(OGMR_C_WARN_FLAGS   /W4 /utf-8)
-    if(OGMR_STRICT_RELEASE_GATES)
-        list(APPEND OGMR_CXX_WARN_FLAGS /WX)
-        list(APPEND OGMR_C_WARN_FLAGS   /WX)
-    endif()
-    target_compile_options(ogmr_core PRIVATE
-        $<$<COMPILE_LANGUAGE:C>:${OGMR_C_WARN_FLAGS}>
-        $<$<COMPILE_LANGUAGE:CXX>:${OGMR_CXX_WARN_FLAGS}>
-    )
-    target_compile_options(ogmr      PRIVATE ${OGMR_CXX_WARN_FLAGS})
-else()
-    set(OGMR_CXX_WARN_FLAGS -Wall -Wextra -Wpedantic)
-    set(OGMR_C_WARN_FLAGS   -Wall -Wextra -Wpedantic)
-    if(OGMR_STRICT_RELEASE_GATES)
-        list(APPEND OGMR_CXX_WARN_FLAGS -Werror)
-        list(APPEND OGMR_C_WARN_FLAGS   -Werror)
-    endif()
-    target_compile_options(ogmr_core PRIVATE
-        $<$<COMPILE_LANGUAGE:C>:${OGMR_C_WARN_FLAGS}>
-        $<$<COMPILE_LANGUAGE:CXX>:${OGMR_CXX_WARN_FLAGS}>
-    )
-    target_compile_options(ogmr      PRIVATE ${OGMR_CXX_WARN_FLAGS})
+if(OGMR_INSTALL)
+    include(cmake/OGMRInstall.cmake)
 endif()
 
-if(OGMR_BUILD_TESTS)
+if(OGMR_BUILD_TESTS OR (OGMR_CHECK_EXPORTS AND OGMR_BUILD_SHARED))
     enable_testing()
-
-    find_package(GTest CONFIG QUIET)
-    if(NOT GTest_FOUND)
-        include(FetchContent)
-        set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-        set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
-        set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-        set(OGMR_FETCH_TIMESTAMP_ARG)
-        if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
-            set(OGMR_FETCH_TIMESTAMP_ARG DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-        endif()
-        FetchContent_Declare(
-            googletest
-            URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz
-            ${OGMR_FETCH_TIMESTAMP_ARG}
-        )
-        FetchContent_MakeAvailable(googletest)
-    endif()
-
-    include(GoogleTest)
-
-    function(ogmr_configure_test_target target_name)
-        set_target_properties(${target_name} PROPERTIES
-            C_STANDARD 11
-            C_STANDARD_REQUIRED ON
-            C_EXTENSIONS OFF
-            CXX_STANDARD 23
-            CXX_STANDARD_REQUIRED ON
-            CXX_EXTENSIONS OFF
-        )
-        if(MSVC)
-            target_compile_options(${target_name} PRIVATE
-                $<$<COMPILE_LANGUAGE:CXX>:${OGMR_CXX_WARN_FLAGS}>
-                $<$<COMPILE_LANGUAGE:C>:${OGMR_C_WARN_FLAGS}>
-            )
-        else()
-            target_compile_options(${target_name} PRIVATE
-                $<$<COMPILE_LANGUAGE:CXX>:${OGMR_CXX_WARN_FLAGS}>
-                $<$<COMPILE_LANGUAGE:C>:${OGMR_C_WARN_FLAGS}>
-            )
-        endif()
-        if(ARGC GREATER 1)
-            gtest_discover_tests(${target_name} DISCOVERY_MODE PRE_TEST PROPERTIES ${ARGN})
-        else()
-            gtest_discover_tests(${target_name} DISCOVERY_MODE PRE_TEST)
-        endif()
-    endfunction()
-
-    # 1. Pure C11 public ABI (including Gate 3A Lean-generated ogmr.h & ogmr_abi_check.c) + Gate 4 TCB host conformance tests
-    if(OGMR_EFFECTIVE_SPECGEN_FRESHNESS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../formal/lakefile.toml")
-        find_program(OGMR_LAKE_EXE lake)
-        if(OGMR_LAKE_EXE)
-            add_custom_target(ogmr_spec_gen_freshness
-                COMMAND "${OGMR_LAKE_EXE}" exe ogmr_spec_gen --check
-                    --spec-dir "${CMAKE_CURRENT_SOURCE_DIR}/../spec"
-                    --abi-c-out "${CMAKE_CURRENT_SOURCE_DIR}/tests/ogmr_abi_check.c"
-                    --ogmr-h "${CMAKE_CURRENT_SOURCE_DIR}/include/ogmr/ogmr.h"
-                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../formal"
-                COMMENT "Gate 3A: verifying Lean 4 generated specs, ogmr.h, and ogmr_abi_check.c freshness"
-            )
-            add_test(NAME ogmr_spec_gen_freshness
-                COMMAND "${OGMR_LAKE_EXE}" exe ogmr_spec_gen --check
-                    --spec-dir "${CMAKE_CURRENT_SOURCE_DIR}/../spec"
-                    --abi-c-out "${CMAKE_CURRENT_SOURCE_DIR}/tests/ogmr_abi_check.c"
-                    --ogmr-h "${CMAKE_CURRENT_SOURCE_DIR}/include/ogmr/ogmr.h"
-                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../formal"
-            )
-            # Gate B1 / M6: ensure ogmr_verify differential oracle is always freshly built when lake is present
-            add_custom_target(ogmr_verify_oracle
-                COMMAND "${OGMR_LAKE_EXE}" build ogmr_verify
-                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../formal"
-                COMMENT "Gate B1: building fresh Lean 4 differential oracle (ogmr_verify)"
-            )
-        elseif(OGMR_STRICT_RELEASE_GATES)
-            message(FATAL_ERROR "OGMR_STRICT_RELEASE_GATES=ON: `lake` not found in PATH!")
-        else()
-            message(WARNING "OGMR: `lake` not found in PATH; skipping Gate 3A ogmr_spec_gen_freshness and Gate B1 ogmr_verify_oracle targets.")
-        endif()
-    elseif(OGMR_STRICT_RELEASE_GATES)
-        message(FATAL_ERROR "OGMR_STRICT_RELEASE_GATES=ON: formal/lakefile.toml is missing!")
-    endif()
-
-    add_executable(ogmr_c_api_tests
-        tests/ogmr_abi_check.c
-        tests/c_api_fixture.c
-        tests/test_c_api_gtest.cpp
-    )
-    target_compile_definitions(ogmr_c_api_tests PRIVATE
-        OGMR_CMAKE_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}u
-        OGMR_CMAKE_VERSION_MINOR=${PROJECT_VERSION_MINOR}u
-        OGMR_CMAKE_VERSION_PATCH=${PROJECT_VERSION_PATCH}u
-    )
-    if(TARGET ogmr_spec_gen_freshness)
-        add_dependencies(ogmr_c_api_tests ogmr_spec_gen_freshness)
-    endif()
-    if(MSVC)
-        # Gate 3A: make pointer/signature/type/missing-prototype incompatibilities fatal errors on MSVC and clang-cl
-        set(OGMR_ABI_CHECK_MSVC_FLAGS "/WX;/we4047;/we4133;/we4028;/we4024;/we4113;/we4255")
-        if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-            list(APPEND OGMR_ABI_CHECK_MSVC_FLAGS "/clang:-Werror=strict-prototypes" "/clang:-Wnewline-eof")
-        endif()
-        set_source_files_properties(tests/ogmr_abi_check.c PROPERTIES
-            COMPILE_OPTIONS "${OGMR_ABI_CHECK_MSVC_FLAGS}"
-        )
-    else()
-        set(OGMR_ABI_CHECK_FLAGS "-Werror;-pedantic-errors;-Werror=incompatible-pointer-types;-Werror=int-conversion;-Werror=strict-prototypes")
-        if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-            list(APPEND OGMR_ABI_CHECK_FLAGS "-Wnewline-eof")
-        endif()
-        set_source_files_properties(tests/ogmr_abi_check.c PROPERTIES
-            COMPILE_OPTIONS "${OGMR_ABI_CHECK_FLAGS}"
-        )
-    endif()
-    target_link_libraries(ogmr_c_api_tests PRIVATE ogmr GTest::gtest_main)
-    ogmr_configure_test_target(ogmr_c_api_tests)
-
-    # 2. Lean-oracle differential runtime & authoring conformance tests
-    add_executable(ogmr_conformance_tests
-        tests/test_conformance_scenarios.cpp
-        tests/test_differential_fuzz.cpp
-    )
-    if(TARGET ogmr_verify_oracle)
-        add_dependencies(ogmr_conformance_tests ogmr_verify_oracle)
-    endif()
-    target_link_libraries(ogmr_conformance_tests PRIVATE ogmr GTest::gtest_main)
-    target_include_directories(ogmr_conformance_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_definitions(ogmr_conformance_tests PRIVATE
-        OGMR_VERIFY_EXE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../formal/.lake/build/bin/ogmr_verify${CMAKE_EXECUTABLE_SUFFIX}"
-    )
-    if(TARGET ogmr_verify_oracle)
-        ogmr_configure_test_target(ogmr_conformance_tests ENVIRONMENT "OGMR_REQUIRE_ORACLE=1")
-    else()
-        ogmr_configure_test_target(ogmr_conformance_tests)
-    endif()
+endif()
+include(cmake/OGMRVerification.cmake)
+if(OGMR_BUILD_TESTS)
+    include(cmake/OGMRTests.cmake)
 endif()

@@ -7,7 +7,7 @@
  * - 2 Pure 0D Graph Worlds (`ogmr.social.v1`, `ogmr.occult.v1`): `social`, `occult`
  *
  * Each `Scene` manages live world physics, overlapping `Execution` runs backed by
- * native `ogmr.dll`, interactive actions, spawning, scalar metrics, and unified
+ * the native OGMR runtime, interactive actions, spawning, scalar metrics, and unified
  * telemetry (`getView`, `getRipples`, `getEvents`, `getPulses`, `getWirePulses`, `getLedger`).
  */
 import {
@@ -18,7 +18,7 @@ import {
   Graph,
   StepMode,
   type ExecutionHandle,
-} from '../../../bindings/node/src/index.ts';
+} from '@ogmr/node';
 import {
   ALCHEMY_LEXICON_ID,
   OCCULT_LEXICON_ID,
@@ -1667,7 +1667,7 @@ function buildOccultScene(
 /**
  * Instantiates any of the 8 OGMR v1.0.0 simulation worlds (`rpg`, `rigid2d`,
  * `sand`, `kinematic3d`, `rapier3d`, `voxel3d`, `social`, `occult`) as a ready-to-play
- * `Scene` backed by `ogmr.dll`.
+ * `Scene` backed by the native OGMR runtime.
  *
  * Accepts either the canonical `(ctx, registry, worldName, opts?)` signature or the
  * `(worldName, ctx, registry, opts?)` ordering, and accepts either a full

@@ -1,7 +1,7 @@
 /**
  * Stateless OGMR v1.0.0 Spatial World Adapter (`worlds/spatial-adapter.ts`).
  *
- * Bridges the immutable native `ogmr.dll` v1.0.0 10-callback `Adapter<SpatialWorldSession>`
+ * Bridges the immutable native OGMR runtime v1.0.0 10-callback `Adapter<SpatialWorldSession>`
  * (9 core callbacks + `cancelResidual`) onto any 2D or 3D `SpatialWorldDriver` (`rpg`,
  * `rigid2d`, `sand`, `kinematic3d`, `rapier3d`, `voxel3d`).
  *
@@ -29,7 +29,7 @@ import {
   type LocusMergeEntry,
   type MeasureId,
   type OutChannelContext,
-} from '../../../bindings/node/src/index.ts';
+} from '@ogmr/node';
 import {
   ALCHEMY_CONCEPTS,
   type CompiledLexicon,

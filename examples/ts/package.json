@@ -10,14 +10,17 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "npm run test:node && npm run audit:studio && npm run audit:examples",
-    "test:node": "node --expose-gc --test ../../bindings/node/test/binding.test.ts",
+    "test": "npm run audit:schemas && npm run audit:studio && npm run audit:examples",
+    "audit:schemas": "node test/schemas.test.ts",
     "audit:studio": "node viz/studio-audit.ts",
     "audit:examples": "node presets/audit.ts",
     "viz": "node viz/server.ts"
   },
-  "devDependencies": {
+  "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",
+    "@ogmr/node": "file:../../bindings/node"
+  },
+  "devDependencies": {
     "@types/node": "^26.6.11",
     "ajv": "8.20.0",
     "typescript": "^7.0.2"

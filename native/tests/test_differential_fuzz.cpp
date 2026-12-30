@@ -1,14 +1,9 @@
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "conformance_harness.hpp"
+#include "support/oracle_process.hpp"
+#include "support/test_paths.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <bit>
-#include <chrono>
-#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -23,20 +18,6 @@
 #include <tuple>
 #include <unordered_map>
 #include <vector>
-
-#ifdef _WIN32
-#define NOMINMAX
-#include <windows.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <poll.h>
-#include <pthread.h>
-#include <signal.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
 
 namespace {
 
@@ -750,357 +731,24 @@ std::unordered_map<std::string, EvalResult> parseLeanResults(const std::string& 
     return res;
 }
 
-// Fail-closed Lean batch oracle subprocess runners (Windows and POSIX).
 constexpr size_t kMaxOracleOutputBytes = 64u * 1024u * 1024u;
 
-#ifdef _WIN32
-struct UniqueWinHandle {
-    HANDLE h = nullptr;
-    UniqueWinHandle() = default;
-    explicit UniqueWinHandle(HANDLE v) noexcept : h(v) {}
-    ~UniqueWinHandle() noexcept { reset(); }
-    UniqueWinHandle(const UniqueWinHandle&) = delete;
-    UniqueWinHandle& operator=(const UniqueWinHandle&) = delete;
-    void reset(HANDLE v = nullptr) noexcept { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); h = v; }
-    HANDLE release() noexcept { HANDLE tmp = h; h = nullptr; return tmp; }
-    HANDLE get() const noexcept { return h; }
-    explicit operator bool() const noexcept { return h != nullptr && h != INVALID_HANDLE_VALUE; }
-};
-
-struct ProcThreadAttrGuard {
-    std::vector<uint8_t> storage;
-    LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
-    ~ProcThreadAttrGuard() noexcept { if (list) DeleteProcThreadAttributeList(list); }
-    bool init(HANDLE* inheritHandles, DWORD count) {
-        SIZE_T sz = 0;
-        InitializeProcThreadAttributeList(nullptr, 1, 0, &sz);
-        if (sz == 0) return false;
-        storage.resize(sz);
-        list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-        if (!InitializeProcThreadAttributeList(list, 1, 0, &sz)) { list = nullptr; return false; }
-        return UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                         inheritHandles, static_cast<SIZE_T>(count) * sizeof(HANDLE), nullptr, nullptr) != FALSE;
-    }
-};
-
-bool runLeanBatchOracle(const std::string& exePath, const std::string& batchInput,
-                        std::string& batchOutput, uint32_t timeoutMs = 60000u) {
-    SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    HANDLE rIn = nullptr, wIn = nullptr, rOut = nullptr, wOut = nullptr;
-    if (!CreatePipe(&rIn, &wIn, &sa, 0)) return false;
-    UniqueWinHandle inRead(rIn), inWrite(wIn);
-    if (!CreatePipe(&rOut, &wOut, &sa, 0)) return false;
-    UniqueWinHandle outRead(rOut), outWrite(wOut);
-    if (!SetHandleInformation(inWrite.get(), HANDLE_FLAG_INHERIT, 0) ||
-        !SetHandleInformation(outRead.get(), HANDLE_FLAG_INHERIT, 0)) return false;
-
-    UniqueWinHandle job(CreateJobObjectA(nullptr, nullptr));
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
-    jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!job || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &jeli, sizeof(jeli))) return false;
-
-    HANDLE inheritList[2] = {inRead.get(), outWrite.get()};
-    ProcThreadAttrGuard attrGuard;
-    if (!attrGuard.init(inheritList, 2u)) return false;
-
-    STARTUPINFOEXA siEx{};
-    siEx.StartupInfo.cb = sizeof(siEx);
-    siEx.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    siEx.StartupInfo.hStdInput = inRead.get();
-    siEx.StartupInfo.hStdOutput = outWrite.get();
-    siEx.StartupInfo.hStdError = outWrite.get();
-    siEx.lpAttributeList = attrGuard.list;
-
-    PROCESS_INFORMATION pi{};
-    std::string cmd = "\"" + exePath + "\" --eval";
-    std::vector<char> cmdBuf(cmd.begin(), cmd.end());
-    cmdBuf.push_back('\0');
-    const BOOL ok = CreateProcessA(nullptr, cmdBuf.data(), nullptr, nullptr, TRUE,
-                                   CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
-                                   nullptr, nullptr, &siEx.StartupInfo, &pi);
-    inRead.reset(); outWrite.reset();
-    if (!ok) return false;
-
-    UniqueWinHandle childProc(pi.hProcess), childThread(pi.hThread);
-    auto killTree = [&]() -> bool {
-        if (job) (void)TerminateJobObject(job.get(), 1u);
-        (void)TerminateProcess(childProc.get(), 1u);
-        return WaitForSingleObject(childProc.get(), 5000u) == WAIT_OBJECT_0;
-    };
-    if (!AssignProcessToJobObject(job.get(), childProc.get()) ||
-        ResumeThread(childThread.get()) == static_cast<DWORD>(-1)) { (void)killTree(); return false; }
-
-    struct WriterState {
-        UniqueWinHandle h; std::string data;
-        std::atomic<bool> stop{false}, writeFailed{false};
-        std::atomic<size_t> bytesWritten{0u};
-    };
-    auto ws = std::make_shared<WriterState>();
-    ws->h.reset(inWrite.release()); ws->data = batchInput;
-    auto* threadArg = new std::shared_ptr<WriterState>(ws);
-    UniqueWinHandle wt(CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
-        std::unique_ptr<std::shared_ptr<WriterState>> holder(static_cast<std::shared_ptr<WriterState>*>(p));
-        auto& s = **holder;
-        for (size_t off = 0; off < s.data.size() && !s.stop.load(std::memory_order_acquire);) {
-            DWORD written = 0;
-            const DWORD chunk = static_cast<DWORD>(std::min<size_t>(s.data.size() - off, 32768u));
-            if (!WriteFile(s.h.get(), s.data.data() + off, chunk, &written, nullptr) || written == 0) {
-                s.writeFailed.store(true, std::memory_order_release);
-                break;
-            }
-            off += written; s.bytesWritten.store(off, std::memory_order_release);
-        }
-        s.h.reset(); return 0;
-    }, threadArg, 0, nullptr));
-    if (!wt) { delete threadArg; ws->h.reset(); (void)killTree(); return false; }
-
-    batchOutput.clear(); char buf[8192];
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-    bool timedOut = false, outputCapped = false, readFailed = false, cleanEof = false, childExited = false, killVerified = true;
-
-    for (;;) {
-        if (std::chrono::steady_clock::now() >= deadline) { timedOut = true; killVerified = killTree(); break; }
-        DWORD avail = 0;
-        if (!PeekNamedPipe(outRead.get(), nullptr, 0, nullptr, &avail, nullptr)) {
-            if (GetLastError() == ERROR_BROKEN_PIPE) cleanEof = true; else readFailed = true;
-            break;
-        }
-        if (avail > 0) {
-            DWORD nRead = 0;
-            if (!ReadFile(outRead.get(), buf, std::min<DWORD>(avail, sizeof(buf)), &nRead, nullptr)) {
-                if (GetLastError() == ERROR_BROKEN_PIPE) cleanEof = true; else readFailed = true;
-                break;
-            }
-            if (nRead == 0) { cleanEof = true; break; }
-            if (batchOutput.size() + nRead > kMaxOracleOutputBytes) { outputCapped = true; killVerified = killTree(); break; }
-            batchOutput.append(buf, nRead); continue;
-        }
-        if (childExited) { Sleep(5u); continue; }
-        if (WaitForSingleObject(childProc.get(), 5u) == WAIT_OBJECT_0) childExited = true;
-    }
-    outRead.reset();
-
-    if (!timedOut && !outputCapped && !childExited) {
-        const auto now = std::chrono::steady_clock::now();
-        const DWORD remMs = (now < deadline) ? static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count()) : 0u;
-        if (WaitForSingleObject(childProc.get(), remMs) == WAIT_OBJECT_0) childExited = true;
-        else { timedOut = true; killVerified = killTree(); }
-    }
-    job.reset();
-    ws->stop.store(true, std::memory_order_release);
-    bool writerJoined = (WaitForSingleObject(wt.get(), 2000u) == WAIT_OBJECT_0);
-    if (!writerJoined) { (void)CancelSynchronousIo(wt.get()); writerJoined = (WaitForSingleObject(wt.get(), 3000u) == WAIT_OBJECT_0); }
-    wt.reset();
-    DWORD exitCode = 1;
-    if (!timedOut && !outputCapped && childExited && !GetExitCodeProcess(childProc.get(), &exitCode)) exitCode = 1;
-    return !timedOut && !outputCapped && !readFailed && cleanEof && killVerified && childExited &&
-           writerJoined && !ws->writeFailed.load(std::memory_order_acquire) &&
-           ws->bytesWritten.load(std::memory_order_acquire) == batchInput.size() && exitCode == 0;
-}
-#else
-struct UniqueFd {
-    int fd = -1;
-    UniqueFd() = default;
-    explicit UniqueFd(int v) noexcept : fd(v) {}
-    ~UniqueFd() noexcept { reset(); }
-    UniqueFd(const UniqueFd&) = delete;
-    UniqueFd& operator=(const UniqueFd&) = delete;
-    void reset(int v = -1) noexcept { if (fd >= 0) close(fd); fd = v; }
-    int get() const noexcept { return fd; }
-    explicit operator bool() const noexcept { return fd >= 0; }
-};
-
-void consumePendingSigPipe(const sigset_t& pipeSet) noexcept {
-#if defined(__APPLE__)
-    sigset_t pend{};
-    if (sigpending(&pend) == 0 && sigismember(&pend, SIGPIPE) == 1) { int sig = 0; (void)sigwait(&pipeSet, &sig); }
-#else
-    struct timespec zeroTs{0, 0};
-    while (sigtimedwait(&pipeSet, nullptr, &zeroTs) < 0 && errno == EINTR) {}
-#endif
-}
-
-struct ThreadSigPipeGuard {
-    sigset_t oldMask{}, pipeSet{};
-    bool active = false, wasPendingBefore = false, sawEpipe = false;
-    bool init() noexcept {
-        sigemptyset(&pipeSet); sigaddset(&pipeSet, SIGPIPE);
-        if (pthread_sigmask(SIG_BLOCK, &pipeSet, &oldMask) != 0) return false;
-        sigset_t prePend{};
-        if (sigpending(&prePend) != 0 || sigismember(&prePend, SIGPIPE) != 0) wasPendingBefore = true;
-        active = true;
-        return true;
-    }
-    ~ThreadSigPipeGuard() noexcept {
-        if (!active) return;
-        if (sawEpipe && !wasPendingBefore) consumePendingSigPipe(pipeSet);
-        (void)pthread_sigmask(SIG_SETMASK, &oldMask, nullptr);
-    }
-    ThreadSigPipeGuard() = default;
-    ThreadSigPipeGuard(const ThreadSigPipeGuard&) = delete;
-    ThreadSigPipeGuard& operator=(const ThreadSigPipeGuard&) = delete;
-};
-
-bool runLeanBatchOracle(const std::string& exePath, const std::string& batchInput,
-                        std::string& batchOutput, uint32_t timeoutMs = 60000u) {
-    auto createPipe = [](UniqueFd& r, UniqueFd& w) noexcept -> bool {
-        int fds[2] = {-1, -1};
-#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
-        if (pipe2(fds, O_CLOEXEC) != 0) return false;
-#else
-        if (pipe(fds) != 0) return false;
-        auto setClo = [](int fd) noexcept { const int fl = fcntl(fd, F_GETFD); return fl >= 0 && fcntl(fd, F_SETFD, fl | FD_CLOEXEC) == 0; };
-        if (!setClo(fds[0]) || !setClo(fds[1])) { close(fds[0]); close(fds[1]); return false; }
-#endif
-        r.reset(fds[0]); w.reset(fds[1]); return true;
-    };
-
-    UniqueFd inReadFd, inWriteFd, outReadFd, outWriteFd;
-    if (!createPipe(inReadFd, inWriteFd) || !createPipe(outReadFd, outWriteFd)) return false;
-    ThreadSigPipeGuard sigPipeGuard;
-    if (!sigPipeGuard.init()) return false;
-
-    std::string arg0 = exePath;
-    char flag[] = "--eval";
-    char* argv[] = {arg0.data(), flag, nullptr};
-    sigset_t childRestoreMask = sigPipeGuard.oldMask;
-    struct sigaction dflPipe{};
-    dflPipe.sa_handler = SIG_DFL;
-    sigemptyset(&dflPipe.sa_mask);
-
-    const pid_t pid = fork();
-    if (pid < 0) return false;
-    if (pid == 0) {
-        if (setpgid(0, 0) != 0 || sigaction(SIGPIPE, &dflPipe, nullptr) != 0 ||
-            sigprocmask(SIG_SETMASK, &childRestoreMask, nullptr) != 0) _exit(126);
-        int inRead = inReadFd.get(), outWrite = outWriteFd.get();
-        if (inRead <= STDERR_FILENO && (inRead = fcntl(inRead, F_DUPFD_CLOEXEC, STDERR_FILENO + 1)) < 0) _exit(126);
-        if (outWrite <= STDERR_FILENO && (outWrite = fcntl(outWrite, F_DUPFD_CLOEXEC, STDERR_FILENO + 1)) < 0) _exit(126);
-        auto dup2Retry = [](int src, int dst) noexcept { for (;;) { if (dup2(src, dst) >= 0) return true; if (errno != EINTR) return false; } };
-        if (!dup2Retry(inRead, STDIN_FILENO) || !dup2Retry(outWrite, STDOUT_FILENO) || !dup2Retry(outWrite, STDERR_FILENO)) _exit(126);
-        if (inRead > STDERR_FILENO) close(inRead);
-        if (outWrite > STDERR_FILENO) close(outWrite);
-        execv(argv[0], argv);
-        _exit(127);
-    }
-
-    struct PosixChildGuard {
-        pid_t pid = -1; bool owned = false;
-        explicit PosixChildGuard(pid_t p) noexcept : pid(p), owned(p > 0) {}
-        bool killAndReap() noexcept {
-            if (!owned) return false;
-            (void)kill(-pid, SIGKILL); (void)kill(pid, SIGKILL);
-            const auto killDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(5000);
-            int st = 0;
-            for (;;) {
-                const pid_t r = waitpid(pid, &st, WNOHANG);
-                if (r == pid) { owned = false; return true; }
-                if (r < 0 && errno != EINTR) { if (errno == ECHILD) owned = false; return false; }
-                if (std::chrono::steady_clock::now() >= killDeadline) return false;
-                poll(nullptr, 0, 5);
-            }
-        }
-        ~PosixChildGuard() noexcept { if (owned) (void)killAndReap(); }
-        PosixChildGuard(const PosixChildGuard&) = delete;
-        PosixChildGuard& operator=(const PosixChildGuard&) = delete;
-    } childGuard(pid);
-
-    inReadFd.reset(); outWriteFd.reset();
-    (void)setpgid(pid, pid);
-    auto setNonBlock = [](int fd) noexcept { const int fl = fcntl(fd, F_GETFL); return fl >= 0 && fcntl(fd, F_SETFL, fl | O_NONBLOCK) == 0; };
-    if (!setNonBlock(inWriteFd.get()) || !setNonBlock(outReadFd.get())) { inWriteFd.reset(); outReadFd.reset(); (void)childGuard.killAndReap(); return false; }
-
-    batchOutput.clear();
-    size_t inOff = 0;
-    bool writeFailed = false, readFailed = false, cleanEof = false, outputCapped = false, timedOut = false, killVerified = true;
-    if (batchInput.empty()) inWriteFd.reset();
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-    char buf[8192];
-
-    while (inWriteFd || outReadFd) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= deadline) { timedOut = true; break; }
-        const int remMs = static_cast<int>(std::clamp<int64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count(), 1, static_cast<int64_t>(INT_MAX)));
-        struct pollfd fds[2]; nfds_t nfds = 0; int idxIn = -1, idxOut = -1;
-        if (inWriteFd) { idxIn  = static_cast<int>(nfds); fds[nfds++] = {inWriteFd.get(), POLLOUT, 0}; }
-        if (outReadFd) { idxOut = static_cast<int>(nfds); fds[nfds++] = {outReadFd.get(), POLLIN, 0}; }
-        const int pr = poll(fds, nfds, remMs);
-        if (pr < 0) { if (errno == EINTR) continue; timedOut = true; break; }
-        if (pr == 0) { timedOut = true; break; }
-
-        if (idxIn >= 0 && (fds[idxIn].revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL))) {
-            if (fds[idxIn].revents & POLLNVAL) { writeFailed = true; inWriteFd.reset(); }
-            else {
-                const ssize_t nw = write(inWriteFd.get(), batchInput.data() + inOff, std::min<size_t>(batchInput.size() - inOff, 32768u));
-                if (nw > 0) { inOff += static_cast<size_t>(nw); if (inOff >= batchInput.size()) inWriteFd.reset(); }
-                else if (!(nw < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))) {
-                    if (nw < 0 && errno == EPIPE) sigPipeGuard.sawEpipe = true;
-                    writeFailed = true; inWriteFd.reset();
-                }
-            }
-        }
-        if (idxOut >= 0 && (fds[idxOut].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) {
-            if (fds[idxOut].revents & POLLNVAL) { readFailed = true; outReadFd.reset(); }
-            else {
-                for (int drainIter = 0; drainIter < 16; ++drainIter) {
-                    if (std::chrono::steady_clock::now() >= deadline) { timedOut = true; break; }
-                    const ssize_t nr = read(outReadFd.get(), buf, sizeof(buf));
-                    if (nr > 0) {
-                        if (batchOutput.size() + static_cast<size_t>(nr) > kMaxOracleOutputBytes) { outputCapped = true; outReadFd.reset(); break; }
-                        batchOutput.append(buf, static_cast<size_t>(nr));
-                    } else if (nr == 0) { cleanEof = true; outReadFd.reset(); break; }
-                    else if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-                    else if (errno != EINTR) { readFailed = true; outReadFd.reset(); break; }
-                }
-                if (timedOut || outputCapped) break;
-            }
-        }
-    }
-    inWriteFd.reset(); outReadFd.reset();
-
-    int status = 0;
-    bool childExited = false, waitFailed = false;
-    if (!timedOut && !outputCapped) {
-        for (;;) {
-            const pid_t r = waitpid(pid, &status, WNOHANG);
-            if (r == pid) { childExited = true; childGuard.owned = false; break; }
-            if (r < 0 && errno != EINTR) { waitFailed = true; if (errno == ECHILD) childGuard.owned = false; break; }
-            if (std::chrono::steady_clock::now() >= deadline) { timedOut = true; break; }
-            poll(nullptr, 0, 5);
-        }
-    }
-    if (childGuard.owned && (timedOut || outputCapped || !childExited)) { killVerified = childGuard.killAndReap(); return false; }
-    return !waitFailed && !timedOut && !outputCapped && childExited && killVerified && cleanEof &&
-           !writeFailed && !readFailed && (inOff == batchInput.size()) && WIFEXITED(status) && WEXITSTATUS(status) == 0;
-}
-#endif
-
-bool isEnvFlagOne(const char* name) {
-#ifdef _WIN32
-    char* val = nullptr; size_t len = 0;
-    const bool isOne = (_dupenv_s(&val, &len, name) == 0) && (val != nullptr) && (val[0] == '1');
-    if (val) std::free(val);
-    return isOne;
-#else
-    const char* val = std::getenv(name);
-    return val != nullptr && val[0] == '1';
-#endif
-}
-
-bool requireOracleOrSkip(std::string& outPath) {
-#ifndef OGMR_VERIFY_EXE_PATH
-    (void)outPath;
-    if (isEnvFlagOne("OGMR_REQUIRE_ORACLE")) ADD_FAILURE() << "OGMR_REQUIRE_ORACLE=1 but OGMR_VERIFY_EXE_PATH is undefined";
-    return false;
-#else
-    outPath = OGMR_VERIFY_EXE_PATH;
-    if (!std::filesystem::exists(outPath)) {
-        if (isEnvFlagOne("OGMR_REQUIRE_ORACLE")) ADD_FAILURE() << "OGMR_REQUIRE_ORACLE=1 but oracle missing at " << outPath;
+bool requireOracleOrSkip(std::filesystem::path& outPath) {
+    const auto mode = ogmr_test::resolveOracleMode();
+    if (mode == ogmr_test::OracleMode::Off) {
         return false;
     }
+    const auto exe = ogmr_test::resolveOracleExe();
+    if (!exe) {
+        if (mode == ogmr_test::OracleMode::Required) {
+            ADD_FAILURE() << "Lean differential oracle is required (OGMR_ORACLE_MODE=REQUIRED / OGMR_REQUIRE_ORACLE=1) "
+                          << "but ogmr_verify executable was not found ("
+                          << ogmr_test::describeOracleSearch() << ")";
+        }
+        return false;
+    }
+    outPath = *exe;
     return true;
-#endif
 }
 
 // Native v1.0.0 Control-Volume runner (1:1 mirror of formal/Main.lean DiffOracle).
@@ -1621,10 +1269,13 @@ FuzzCase generateRandomCase(uint32_t seed) {
 
 // 1. Differential Oracle: 300 Randomized v1.0.0 Cases vs Lean Reference Evaluator
 TEST(DifferentialOracle, LeanVsNativeRandomized300) {
-    std::string exePath;
+    std::filesystem::path exePath;
     if (!requireOracleOrSkip(exePath)) {
-        if (!::testing::Test::HasFailure()) GTEST_SKIP() << "ogmr_verify not available";
-        return;
+        if (::testing::Test::HasFailure()) return;
+        if (ogmr_test::resolveOracleMode() == ogmr_test::OracleMode::Off) {
+            GTEST_SKIP() << "Oracle differential checks disabled (OGMR_ORACLE_MODE=OFF)";
+        }
+        GTEST_SKIP() << "ogmr_verify not available (" << ogmr_test::describeOracleSearch() << ")";
     }
 
     constexpr uint32_t kNumCases = 300;
@@ -1636,9 +1287,9 @@ TEST(DifferentialOracle, LeanVsNativeRandomized300) {
         batch << serializeCase(cases.back());
     }
 
-    std::string leanOut;
-    ASSERT_TRUE(runLeanBatchOracle(exePath, batch.str(), leanOut)) << "Lean oracle failed: " << exePath;
-    const auto leanMap = parseLeanResults(leanOut);
+    const auto oracleRun = ogmr_test::runOracleEval(exePath, batch.str(), 60000u, kMaxOracleOutputBytes);
+    ASSERT_TRUE(oracleRun.ok) << "Lean oracle failed (" << ogmr_test::pathToUtf8String(exePath) << "): " << oracleRun.error;
+    const auto leanMap = parseLeanResults(oracleRun.stdoutText);
     ASSERT_EQ(leanMap.size(), kNumCases);
 
     uint32_t okCount = 0, errLexCount = 0, errGraphCount = 0;
@@ -1783,10 +1434,13 @@ TEST(DifferentialOracle, LeanVsNativeRandomized300) {
 
 // 2. Differential Oracle: Targeted v1.0.0 Semantic Corner Matrix
 TEST(DifferentialOracle, SemanticCornerMatrix) {
-    std::string exePath;
+    std::filesystem::path exePath;
     if (!requireOracleOrSkip(exePath)) {
-        if (!::testing::Test::HasFailure()) GTEST_SKIP() << "ogmr_verify not available";
-        return;
+        if (::testing::Test::HasFailure()) return;
+        if (ogmr_test::resolveOracleMode() == ogmr_test::OracleMode::Off) {
+            GTEST_SKIP() << "Oracle differential checks disabled (OGMR_ORACLE_MODE=OFF)";
+        }
+        GTEST_SKIP() << "ogmr_verify not available (" << ogmr_test::describeOracleSearch() << ")";
     }
 
     std::vector<FuzzCase> cases;
@@ -2011,9 +1665,9 @@ TEST(DifferentialOracle, SemanticCornerMatrix) {
 
     std::ostringstream batch;
     for (const auto& c : cases) batch << serializeCase(c);
-    std::string leanOut;
-    ASSERT_TRUE(runLeanBatchOracle(exePath, batch.str(), leanOut));
-    const auto leanMap = parseLeanResults(leanOut);
+    const auto oracleRun = ogmr_test::runOracleEval(exePath, batch.str(), 60000u, kMaxOracleOutputBytes);
+    ASSERT_TRUE(oracleRun.ok) << "Lean oracle failed (" << ogmr_test::pathToUtf8String(exePath) << "): " << oracleRun.error;
+    const auto leanMap = parseLeanResults(oracleRun.stdoutText);
 
     for (const auto& c : cases) {
         ASSERT_EQ(leanMap.count(c.id), 1u) << c.id;
@@ -2486,7 +2140,7 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
 
 // 6. Runtime Invariants: Exact-Boundary Finite-Pipe Reconvergence (Verified Against Live Lean 4 Oracle)
 TEST(RuntimeInvariants, ExactBoundaryFinitePipeReconvergence) {
-    std::string exePath;
+    std::filesystem::path exePath;
     const bool haveOracle = requireOracleOrSkip(exePath);
     if (!haveOracle && ::testing::Test::HasFailure()) return;
 
@@ -2606,9 +2260,9 @@ TEST(RuntimeInvariants, ExactBoundaryFinitePipeReconvergence) {
     }
 
     if (haveOracle && !batchCases.empty()) {
-        std::string leanOut;
-        ASSERT_TRUE(runLeanBatchOracle(exePath, batchInput, leanOut));
-        const auto lm = parseLeanResults(leanOut);
+        const auto oracleRun = ogmr_test::runOracleEval(exePath, batchInput, 60000u, kMaxOracleOutputBytes);
+        ASSERT_TRUE(oracleRun.ok) << "Lean oracle failed (" << ogmr_test::pathToUtf8String(exePath) << "): " << oracleRun.error;
+        const auto lm = parseLeanResults(oracleRun.stdoutText);
         for (const auto& fc : batchCases) {
             ASSERT_EQ(lm.count(fc.id), 1u) << fc.id;
             const EvalResult& L = lm.at(fc.id);
@@ -3003,7 +2657,7 @@ TEST(RuntimeInvariants, SparseTailBoundedWindowCarryAndLeanParity) {
                 double outDt = -1.0;
                 double outBudget = 0.0;
                 double outConsumed = 0.0;
-                std::string outInLocus;
+                std::string outInLocus{};
             } w{cOut};
 
             AdapterCallbacks cbs{};
@@ -3107,7 +2761,7 @@ TEST(RuntimeInvariants, SparseTailBoundedWindowCarryAndLeanParity) {
 
     // Part B: Live Lean 4 differential oracle verification at the exact 1015-bit window boundary
     //         across all 4 R1 geometries (1-tick exact structural + numeric parity with Lean).
-    std::string exePath;
+    std::filesystem::path exePath;
     const bool haveOracle = requireOracleOrSkip(exePath);
     if (!haveOracle) return;
 
@@ -3179,9 +2833,9 @@ TEST(RuntimeInvariants, SparseTailBoundedWindowCarryAndLeanParity) {
         batchCases.emplace_back(std::move(fc), gs);
     }
 
-    std::string leanOut;
-    ASSERT_TRUE(runLeanBatchOracle(exePath, batchInput, leanOut)) << "Lean oracle failed: " << exePath;
-    const auto leanMap = parseLeanResults(leanOut);
+    const auto oracleRun = ogmr_test::runOracleEval(exePath, batchInput, 60000u, kMaxOracleOutputBytes);
+    ASSERT_TRUE(oracleRun.ok) << "Lean oracle failed (" << ogmr_test::pathToUtf8String(exePath) << "): " << oracleRun.error;
+    const auto leanMap = parseLeanResults(oracleRun.stdoutText);
 
     for (const auto& [fc, gs] : batchCases) {
         ASSERT_EQ(leanMap.count(fc.id), 1u) << fc.id;

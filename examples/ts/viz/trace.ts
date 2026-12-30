@@ -2,7 +2,7 @@
  * Deterministic OGMR v1.0.0 Trace Runner & Overview Matrix Summarizer (`viz/trace.ts`).
  *
  * Compiles any `ogmr-graph/1.0.0` document across the 5-lexicon `CompiledLexiconRegistry`
- * through `ogmr.dll` (enforcing strict layer validation against `doc.lexicon` before
+ * through the native OGMR runtime (enforcing strict layer validation against `doc.lexicon` before
  * building on the world's runtime lexicon), creates an isolated `Scene` via
  * `worlds/scenes.ts`, executes deterministically at `dt = 1/30`, collects world
  * drawables, carrier/beam trajectories, emitter/modifier/gate regions, events, and
@@ -15,7 +15,7 @@ import {
   ExecutionState,
   Graph,
   OgmrError,
-} from '../../../bindings/node/src/index.ts';
+} from '@ogmr/node';
 import {
   compileGraphDoc,
   isLexiconId,

@@ -23,7 +23,7 @@ import {
   type LocusMergeEntry,
   type MeasureId,
   type OutChannelContext,
-} from '../../../../bindings/node/src/index.ts';
+} from '@ogmr/node';
 import type { CompiledLexicon } from '../../presets/lexicon.ts';
 import {
   decodeLocus,

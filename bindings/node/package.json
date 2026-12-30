@@ -5,11 +5,31 @@
   "license": "MIT",
   "type": "module",
   "private": true,
-  "exports": "./src/index.ts",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/",
+    "prebuilds/",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES"
+  ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --expose-gc --test test/binding.test.ts"
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --expose-gc --test test/binding.test.ts",
+    "test:package": "node --test test/package.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "7.0.2"
   }
 }

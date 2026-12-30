@@ -1626,26 +1626,188 @@ private def emitVerificationDoc (env : Environment) (ui : SpecDocStrings) (spec 
 
 /-! ## 7. CLI Entrypoint (`ogmr_spec_gen`) -/
 
-private abbrev OptionsResult := System.FilePath × System.FilePath × Option System.FilePath × Option System.FilePath × Bool
+private structure CliOptions where
+  formalDir  : Option System.FilePath := none
+  specDir    : Option System.FilePath := none
+  nativeDir  : Option System.FilePath := none
+  outputRoot : Option System.FilePath := none
+  ogmrH      : Option System.FilePath := none
+  abiCOut    : Option System.FilePath := none
+  checkOnly  : Bool := false
+  printPaths : Bool := false
+  showHelp   : Bool := false
 
-private def parseArgs (args : List String) : Except String OptionsResult :=
-  let rec go (formalDir specDir : System.FilePath) (abiC ogmrH : Option System.FilePath) (checkOnly : Bool) :
-      List String → Except String OptionsResult
-    | [] => .ok (formalDir, specDir, abiC, ogmrH, checkOnly)
-    | "--check" :: rest => go formalDir specDir abiC ogmrH true rest
+private structure ResolvedPaths where
+  formalDir : System.FilePath
+  specDir   : System.FilePath
+  nativeDir : System.FilePath
+  ogmrH     : System.FilePath
+  abiCOut   : System.FilePath
+
+private def printSpecGenUsage : IO Unit := do
+  IO.println "Usage: ogmr_spec_gen [OPTIONS]"
+  IO.println ""
+  IO.println "Options:"
+  IO.println "  --check                Verify all 14 generated artifacts match Lean 4 output without writing."
+  IO.println "  --print-paths          Validate --formal-dir, print resolved output paths, and exit 0."
+  IO.println "  --formal-dir <dir>     Path to formal/ directory containing OGMR.lean and lakefile.toml."
+  IO.println "  --spec-dir <dir>       Output directory for the 12 bilingual spec documents."
+  IO.println "  --native-dir <dir>     Base native/ directory for default header and ABI check paths."
+  IO.println "  --output-root <dir>    Stage default spec/ and native/ outputs under <dir>/spec and <dir>/native."
+  IO.println "  --ogmr-h <file>        Output path for generated native/include/ogmr/ogmr.h."
+  IO.println "  --abi-c-out <file>     Output path for generated native/tests/ogmr_abi_check.c."
+  IO.println "  -h, --help             Show this help message and exit."
+  IO.println ""
+  IO.println "Environment variables (ignored if empty):"
+  IO.println "  OGMR_FORMAL_DIR        Default for --formal-dir"
+  IO.println "  OGMR_SPEC_DIR          Default for --spec-dir"
+  IO.println "  OGMR_NATIVE_DIR        Default for --native-dir"
+  IO.println "  OGMR_HEADER_OUT        Default for --ogmr-h"
+  IO.println "  OGMR_ABI_CHECK_OUT     Default for --abi-c-out"
+  IO.println ""
+  IO.println "Precedence: Explicit CLI > Environment variable > Defaults derived from formalDir."
+  IO.println "Defaults:"
+  IO.println "  formalDir = ."
+  IO.println "  specDir   = <output-root>/spec  (or <formalDir>/../spec)"
+  IO.println "  nativeDir = <output-root>/native (or <formalDir>/../native)"
+  IO.println "  ogmrH     = <nativeDir>/include/ogmr/ogmr.h"
+  IO.println "  abiCOut   = <nativeDir>/tests/ogmr_abi_check.c"
+
+private def parseArgs (args : List String) : Except String CliOptions :=
+  let rec go (opts : CliOptions) : List String → Except String CliOptions
+    | [] => .ok opts
+    | "--check" :: rest => go { opts with checkOnly := true } rest
+    | "--print-paths" :: rest => go { opts with printPaths := true } rest
+    | "--help" :: rest | "-h" :: rest => go { opts with showHelp := true } rest
     | flag :: tail =>
-      if ["--formal-dir", "--spec-dir", "--abi-c-out", "--ogmr-h"].contains flag then
+      if ["--formal-dir", "--spec-dir", "--native-dir", "--output-root", "--abi-c-out", "--ogmr-h"].contains flag then
         match tail with
         | [] => .error s!"Missing path for {flag}"
         | value :: rest =>
           if value.trimAscii.isEmpty || value.startsWith "-" then
             .error s!"Expected a path after {flag}, got '{value}'"
-          else if flag == "--formal-dir" then go ⟨value⟩ specDir abiC ogmrH checkOnly rest
-          else if flag == "--spec-dir" then go formalDir ⟨value⟩ abiC ogmrH checkOnly rest
-          else if flag == "--abi-c-out" then go formalDir specDir (some ⟨value⟩) ogmrH checkOnly rest
-          else go formalDir specDir abiC (some ⟨value⟩) checkOnly rest
-      else .error s!"Unknown option '{flag}'"
-  go ⟨"."⟩ ⟨"../spec"⟩ none none false args
+          else if flag == "--formal-dir" then go { opts with formalDir := some ⟨value⟩ } rest
+          else if flag == "--spec-dir" then go { opts with specDir := some ⟨value⟩ } rest
+          else if flag == "--native-dir" then go { opts with nativeDir := some ⟨value⟩ } rest
+          else if flag == "--output-root" then go { opts with outputRoot := some ⟨value⟩ } rest
+          else if flag == "--abi-c-out" then go { opts with abiCOut := some ⟨value⟩ } rest
+          else go { opts with ogmrH := some ⟨value⟩ } rest
+      else .error s!"Unknown option '{flag}' (run 'ogmr_spec_gen --help' for usage)"
+  go {} args
+
+private def getNonEmptyEnv (name : String) : IO (Option System.FilePath) := do
+  match ← IO.getEnv name with
+  | some v =>
+    let trimmed := v.trimAscii.toString
+    if trimmed.isEmpty then pure none else pure (some ⟨trimmed⟩)
+  | none => pure none
+
+private def splitPathSeps (s : String) : List String :=
+  ((s.splitOn "/").flatMap (·.splitOn "\\")).filter (!·.isEmpty)
+
+private def isUncRooted (s : String) : Bool :=
+  if s.startsWith "\\\\" || s.startsWith "//" then
+    match (s.drop 2).toString.toList with
+    | c :: _ => c != '\\' && c != '/'
+    | [] => false
+  else false
+
+private def collapsePathComponents (isAbs : Bool) (acc : List String) : List String → List String
+  | [] => acc.reverse
+  | "" :: rest => collapsePathComponents isAbs acc rest
+  | "." :: rest => collapsePathComponents isAbs acc rest
+  | ".." :: rest =>
+    match acc with
+    | [] => if isAbs then collapsePathComponents isAbs [] rest else collapsePathComponents isAbs [".."] rest
+    | ".." :: _ => collapsePathComponents isAbs (".." :: acc) rest
+    | _ :: prev => collapsePathComponents isAbs prev rest
+  | seg :: rest => collapsePathComponents isAbs (seg :: acc) rest
+
+private def normalizeWindowsUnc? (s : String) : Option System.FilePath :=
+  if !System.Platform.isWindows || !isUncRooted s then none
+  else
+    let segs := splitPathSeps (s.drop 2).toString
+    let build (uncRoot : String) (rest : List String) : System.FilePath :=
+      let collapsed := collapsePathComponents true [] rest
+      if collapsed.isEmpty then ⟨uncRoot⟩
+      else ⟨uncRoot ++ "\\" ++ String.intercalate "\\" collapsed⟩
+    match segs with
+    | "?" :: "UNC" :: server :: share :: rest =>
+      if server != "." && server != ".." && share != "." && share != ".." then
+        some (build s!"\\\\?\\UNC\\{server}\\{share}" rest)
+      else none
+    | "?" :: drive :: rest =>
+      if drive.endsWith ":" then
+        some (build s!"\\\\?\\{drive}" rest)
+      else none
+    | server :: share :: rest =>
+      if server != "." && server != ".." && share != "." && share != ".." then
+        some (build s!"\\\\{server}\\{share}" rest)
+      else none
+    | _ => none
+
+private def normalizeResolvedPath (p : System.FilePath) : IO System.FilePath := do
+  let cwd ← IO.currentDir
+  let combined : System.FilePath :=
+    if p.isAbsolute || (System.Platform.isWindows && isUncRooted p.toString) then p
+    else cwd / p
+  if let some unc := normalizeWindowsUnc? combined.toString then
+    return unc
+  let abs := combined.normalize
+  match abs.components with
+  | [] => pure abs
+  | root :: rest =>
+    let collapsed := collapsePathComponents abs.isAbsolute [] rest
+    pure <| collapsed.foldl (fun acc seg => acc / (⟨seg⟩ : System.FilePath)) ⟨root⟩
+
+private def resolvePaths (opts : CliOptions) : IO ResolvedPaths := do
+  let envFormal ← getNonEmptyEnv "OGMR_FORMAL_DIR"
+  let envSpec   ← getNonEmptyEnv "OGMR_SPEC_DIR"
+  let envNative ← getNonEmptyEnv "OGMR_NATIVE_DIR"
+  let envOgmrH  ← getNonEmptyEnv "OGMR_HEADER_OUT"
+  let envAbiC   ← getNonEmptyEnv "OGMR_ABI_CHECK_OUT"
+
+  let formalDir ← normalizeResolvedPath (opts.formalDir.orElse (fun _ => envFormal) |>.getD ⟨"."⟩)
+  let rootOpt ← match opts.outputRoot with
+    | some r => some <$> normalizeResolvedPath r
+    | none   => pure none
+
+  let specDirRaw : System.FilePath :=
+    match opts.specDir with
+    | some p => p
+    | none =>
+      match rootOpt with
+      | some r => r / "spec"
+      | none => envSpec.getD (formalDir / "../spec")
+  let specDir ← normalizeResolvedPath specDirRaw
+
+  let nativeDirRaw : System.FilePath :=
+    match opts.nativeDir with
+    | some p => p
+    | none =>
+      match rootOpt with
+      | some r => r / "native"
+      | none => envNative.getD (formalDir / "../native")
+  let nativeDir ← normalizeResolvedPath nativeDirRaw
+
+  let cliOverridesNativeBase := opts.nativeDir.isSome || opts.outputRoot.isSome
+  let ogmrHRaw : System.FilePath :=
+    match opts.ogmrH with
+    | some p => p
+    | none =>
+      if cliOverridesNativeBase then nativeDir / "include/ogmr/ogmr.h"
+      else envOgmrH.getD (nativeDir / "include/ogmr/ogmr.h")
+  let ogmrH ← normalizeResolvedPath ogmrHRaw
+
+  let abiCOutRaw : System.FilePath :=
+    match opts.abiCOut with
+    | some p => p
+    | none =>
+      if cliOverridesNativeBase then nativeDir / "tests/ogmr_abi_check.c"
+      else envAbiC.getD (nativeDir / "tests/ogmr_abi_check.c")
+  let abiCOut ← normalizeResolvedPath abiCOutRaw
+
+  pure { formalDir, specDir, nativeDir, ogmrH, abiCOut }
 
 private def normalizeNewlines (s : String) : String := s.replace "\r\n" "\n"
 
@@ -1661,11 +1823,35 @@ private def checkOrWriteFile (checkOnly : Bool) (path : System.FilePath) (expect
     IO.FS.writeFile path expected
 
 unsafe def main (args : List String) : IO Unit := do
-  Lean.enableInitializersExecution
-  let (formalDir, specDir, abiCOut, ogmrHOpt, checkOnly) ←
+  let opts ←
     match parseArgs args with
     | .ok opts => pure opts
-    | .error msg => throw (IO.userError s!"ogmr_spec_gen: {msg}")
+    | .error msg =>
+      IO.eprintln s!"ogmr_spec_gen: {msg}"
+      IO.Process.exit 1
+  if opts.showHelp then
+    printSpecGenUsage
+    return
+
+  let paths ← resolvePaths opts
+  let formalDir := paths.formalDir
+  let specDir := paths.specDir
+  let checkOnly := opts.checkOnly
+
+  let ogmrRootFile := formalDir / "OGMR.lean"
+  let ogmrSubDir := formalDir / "OGMR"
+  if !(← ogmrRootFile.pathExists) || !(← ogmrSubDir.isDir) then
+    throw <| IO.userError s!"INVALID `--formal-dir` `{formalDir}`!"
+
+  if opts.printPaths then
+    IO.println s!"formalDir: {paths.formalDir}"
+    IO.println s!"specDir: {paths.specDir}"
+    IO.println s!"nativeDir: {paths.nativeDir}"
+    IO.println s!"ogmrH: {paths.ogmrH}"
+    IO.println s!"abiCOut: {paths.abiCOut}"
+    return
+
+  Lean.enableInitializersExecution
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `OGMR }, { module := `OGMR.Runtime.Examples }, { module := `OGMR.Spec.I18nZh }] {} (loadExts := true)
 
@@ -1708,10 +1894,6 @@ unsafe def main (args : List String) : IO Unit := do
   if auditedModules.isEmpty then throw <| IO.userError "NO OGMR project modules discovered!"
 
   -- 1b. On-disk source completeness, .olean freshness, & lakefile version lock
-  let ogmrRootFile := formalDir / "OGMR.lean"
-  let ogmrSubDir := formalDir / "OGMR"
-  if !(← ogmrRootFile.pathExists) || !(← ogmrSubDir.isDir) then
-    throw <| IO.userError s!"INVALID `--formal-dir` `{formalDir}`!"
   let diskModules := (`OGMR, ogmrRootFile) :: (← collectOnDiskOgmrModules ogmrSubDir `OGMR)
   let diskModNames := diskModules.map Prod.fst
   for (dm, srcPath) in diskModules do
@@ -1907,8 +2089,8 @@ unsafe def main (args : List String) : IO Unit := do
     throw <| IO.userError "GENERATED `ogmr.h` CONTAINS NON-ASCII CHARACTERS (must be pure 7-bit ASCII)!"
   let abiC := emitAbiVerifyC spec.abiHandles spec.abiValueIds spec.abiEnums spec.abiStructs spec.abiCallbacks spec.abiFunctions
 
-  let effectiveOgmrH   : System.FilePath := ogmrHOpt.getD (formalDir / "../native/include/ogmr/ogmr.h")
-  let effectiveAbiCOut : System.FilePath := abiCOut.getD  (specDir / "../native/tests/ogmr_abi_check.c")
+  let effectiveOgmrH   : System.FilePath := paths.ogmrH
+  let effectiveAbiCOut : System.FilePath := paths.abiCOut
 
   IO.println s!"[ogmr_spec_gen] Kernel verification PASSED (Spec v{specVersionString}, Formal Suite v{formalVersionString}, Native Patch {nativeVersionPatch}): {stats.defAnchorCount} @[ogmr_def] + {stats.unitAnchorCount} @[ogmr_unit] + {stats.propThmCount} @[ogmr_prop] (+ {stats.exampleCount} @[ogmr_example]); {consumedSpecCount} reflected spec items/lists across {SpecItemSlot.all.length} slots; Theory={stats.theoryDeclCount}, Runtime={stats.runtimeDeclCount}, Interface={stats.interfaceDeclCount}; TCB(Tier0-1=0, Tier2={stats.tcbTier2Count}, Tier3={stats.tcbTier3Count}); {stats.publicUserThms} public / {stats.totalUserThms} total source-ranged theorems; {auditedProjDecls} declarations audited across {auditedModules.length}/{diskModules.length} on-disk modules (0 custom axioms, 0 sorryAx, {ZhRegistryKind.all.length}-family bijective zh-CN), axioms = {stats.axiomsUsed}."
 
