@@ -1,4 +1,4 @@
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
 #endif
 
@@ -25,6 +25,7 @@
 #else
 #include <cerrno>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
@@ -415,46 +416,6 @@ struct UniqueFd {
     explicit operator bool() const noexcept { return fd >= 0; }
 };
 
-void consumePendingSigPipe(const sigset_t& pipeSet) noexcept {
-#if defined(__APPLE__)
-    sigset_t pend{};
-    if (sigpending(&pend) == 0 && sigismember(&pend, SIGPIPE) == 1) {
-        int sig = 0;
-        (void)sigwait(&pipeSet, &sig);
-    }
-#else
-    struct timespec zeroTs{0, 0};
-    while (sigtimedwait(&pipeSet, nullptr, &zeroTs) < 0 && errno == EINTR) {}
-#endif
-}
-
-struct ThreadSigPipeGuard {
-    sigset_t oldMask{};
-    sigset_t pipeSet{};
-    bool active = false;
-    bool wasPendingBefore = false;
-    bool sawEpipe = false;
-    bool init() noexcept {
-        sigemptyset(&pipeSet);
-        sigaddset(&pipeSet, SIGPIPE);
-        if (pthread_sigmask(SIG_BLOCK, &pipeSet, &oldMask) != 0) return false;
-        sigset_t prePend{};
-        if (sigpending(&prePend) != 0 || sigismember(&prePend, SIGPIPE) != 0) {
-            wasPendingBefore = true;
-        }
-        active = true;
-        return true;
-    }
-    ~ThreadSigPipeGuard() noexcept {
-        if (!active) return;
-        if (sawEpipe && !wasPendingBefore) consumePendingSigPipe(pipeSet);
-        (void)pthread_sigmask(SIG_SETMASK, &oldMask, nullptr);
-    }
-    ThreadSigPipeGuard() = default;
-    ThreadSigPipeGuard(const ThreadSigPipeGuard&) = delete;
-    ThreadSigPipeGuard& operator=(const ThreadSigPipeGuard&) = delete;
-};
-
 OracleRunResult runOracleEvalPlatform(const std::filesystem::path& exePath,
                                       const std::string& stdinPayload,
                                       uint32_t timeoutMs,
@@ -782,6 +743,39 @@ OracleRunResult runOracleEvalPlatform(const std::filesystem::path& exePath,
 #endif
 
 } // namespace
+
+#if !defined(_WIN32)
+void consumePendingSigPipe(const sigset_t& pipeSet) noexcept {
+#if defined(__APPLE__)
+    sigset_t pend{};
+    if (sigpending(&pend) == 0 && sigismember(&pend, SIGPIPE) == 1) {
+        int sig = 0;
+        (void)sigwait(&pipeSet, &sig);
+    }
+#else
+    struct timespec zeroTs{};
+    while (sigtimedwait(&pipeSet, nullptr, &zeroTs) < 0 && errno == EINTR) {}
+#endif
+}
+
+bool ThreadSigPipeGuard::init() noexcept {
+    sigemptyset(&pipeSet);
+    sigaddset(&pipeSet, SIGPIPE);
+    if (pthread_sigmask(SIG_BLOCK, &pipeSet, &oldMask) != 0) return false;
+    sigset_t prePend{};
+    if (sigpending(&prePend) != 0 || sigismember(&prePend, SIGPIPE) != 0) {
+        wasPendingBefore = true;
+    }
+    active = true;
+    return true;
+}
+
+ThreadSigPipeGuard::~ThreadSigPipeGuard() noexcept {
+    if (!active) return;
+    if (sawEpipe && !wasPendingBefore) consumePendingSigPipe(pipeSet);
+    (void)pthread_sigmask(SIG_SETMASK, &oldMask, nullptr);
+}
+#endif
 
 OracleRunResult runOracleEval(const std::filesystem::path& exePath,
                               const std::string& stdinPayload,

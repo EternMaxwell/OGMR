@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "conformance_harness.hpp"
 #include "support/oracle_process.hpp"
 #include "support/test_paths.hpp"
@@ -18,6 +22,13 @@
 #include <tuple>
 #include <unordered_map>
 #include <vector>
+
+#if !defined(_WIN32)
+#include <cerrno>
+#include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -2883,13 +2894,40 @@ TEST(RuntimeInvariants, SparseTailBoundedWindowCarryAndLeanParity) {
 #if !defined(_WIN32)
 TEST(RuntimeInvariants, PosixSigPipeGuard) {
     sigset_t pipeSet{}, origMask{}, pend{};
-    sigemptyset(&pipeSet); sigaddset(&pipeSet, SIGPIPE);
+    sigemptyset(&pipeSet);
+    sigaddset(&pipeSet, SIGPIPE);
     ASSERT_EQ(pthread_sigmask(SIG_BLOCK, &pipeSet, &origMask), 0);
-    consumePendingSigPipe(pipeSet);
+
+    struct SigPipeTestScope {
+        sigset_t pipeSet{};
+        sigset_t origMask{};
+        struct sigaction origAction{};
+        bool restoreAction = false;
+        SigPipeTestScope(const sigset_t& pSet, const sigset_t& oMask) noexcept
+            : pipeSet(pSet), origMask(oMask) {}
+        ~SigPipeTestScope() noexcept {
+            ogmr_test::consumePendingSigPipe(pipeSet);
+            if (restoreAction) {
+                (void)sigaction(SIGPIPE, &origAction, nullptr);
+            }
+            (void)pthread_sigmask(SIG_SETMASK, &origMask, nullptr);
+        }
+        SigPipeTestScope(const SigPipeTestScope&) = delete;
+        SigPipeTestScope& operator=(const SigPipeTestScope&) = delete;
+    } scope(pipeSet, origMask);
+
+    // CI runners may inherit SIGPIPE = SIG_IGN; on macOS XNU drops ignored signals even when
+    // blocked, so install SIG_DFL while SIGPIPE is blocked and restore everything via RAII.
+    struct sigaction dflPipe{};
+    dflPipe.sa_handler = SIG_DFL;
+    sigemptyset(&dflPipe.sa_mask);
+    ASSERT_EQ(sigaction(SIGPIPE, &dflPipe, &scope.origAction), 0);
+    scope.restoreAction = true;
+    ogmr_test::consumePendingSigPipe(pipeSet);
 
     // 1. Unrelated SIGPIPE arriving during a clean scope (sawEpipe == false) remains pending.
     {
-        ThreadSigPipeGuard guard;
+        ogmr_test::ThreadSigPipeGuard guard;
         ASSERT_TRUE(guard.init());
         EXPECT_FALSE(guard.wasPendingBefore);
         ASSERT_EQ(pthread_kill(pthread_self(), SIGPIPE), 0);
@@ -2899,14 +2937,14 @@ TEST(RuntimeInvariants, PosixSigPipeGuard) {
 
     // 2. Pre-existing pending SIGPIPE before guard init is preserved even when sawEpipe == true.
     {
-        ThreadSigPipeGuard guard;
+        ogmr_test::ThreadSigPipeGuard guard;
         ASSERT_TRUE(guard.init());
         EXPECT_TRUE(guard.wasPendingBefore);
         guard.sawEpipe = true;
     }
     ASSERT_EQ(sigpending(&pend), 0);
     EXPECT_EQ(sigismember(&pend, SIGPIPE), 1);
-    consumePendingSigPipe(pipeSet);
+    ogmr_test::consumePendingSigPipe(pipeSet);
 
     // 3. Clean entry plus real write() EPIPE consumes the generated SIGPIPE on destruction.
     {
@@ -2914,19 +2952,18 @@ TEST(RuntimeInvariants, PosixSigPipeGuard) {
         ASSERT_EQ(pipe(fds), 0);
         close(fds[0]);
         {
-            ThreadSigPipeGuard guard;
+            ogmr_test::ThreadSigPipeGuard guard;
             ASSERT_TRUE(guard.init());
             EXPECT_FALSE(guard.wasPendingBefore);
             const char b = 'x';
-            const ssize_t nw = write(fds[1], &b, 1);
-            EXPECT_EQ(nw, -1); EXPECT_EQ(errno, EPIPE);
+            const ssize_t nw = write(fds[1], &b, 1u);
+            EXPECT_EQ(nw, static_cast<ssize_t>(-1));
+            EXPECT_EQ(errno, EPIPE);
             guard.sawEpipe = (nw < 0 && errno == EPIPE);
         }
         close(fds[1]);
         ASSERT_EQ(sigpending(&pend), 0);
         EXPECT_EQ(sigismember(&pend, SIGPIPE), 0);
     }
-    consumePendingSigPipe(pipeSet);
-    (void)pthread_sigmask(SIG_SETMASK, &origMask, nullptr);
 }
 #endif

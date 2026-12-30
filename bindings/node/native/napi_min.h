@@ -213,7 +213,7 @@ inline bool ogmr_napi_init() noexcept {
 }
 #else
 extern "C" {
-#  define OGMR_NAPI_DECL(name, args) napi_status name args;
+#  define OGMR_NAPI_DECL(name, args) OGMR_NODE_EXPORT napi_status name args;
 OGMR_NAPI_FUNCTIONS(OGMR_NAPI_DECL)
 #  undef OGMR_NAPI_DECL
 }
