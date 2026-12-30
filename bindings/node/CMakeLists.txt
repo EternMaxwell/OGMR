@@ -413,16 +413,17 @@ install(CODE "
     set(_ogmr_preflight_ok ON)
 
     file(MAKE_DIRECTORY \"\${_ogmr_dest}\")
+    file(REAL_PATH \"\${_ogmr_dest}\" _ogmr_dest_abs)
     file(REMOVE
-        \"\${_ogmr_dest}/ogmr_node.node\"
-        \"\${_ogmr_dest}/ogmr.dll\"
-        \"\${_ogmr_dest}/libogmr.dll\"
+        \"\${_ogmr_dest_abs}/ogmr_node.node\"
+        \"\${_ogmr_dest_abs}/ogmr.dll\"
+        \"\${_ogmr_dest_abs}/libogmr.dll\"
     )
-    string(REGEX REPLACE \"([][*?])\" \"[\\\\1]\" _ogmr_dest_glob \"\${_ogmr_dest}\")
-    file(GLOB _ogmr_dest_entries LIST_DIRECTORIES false RELATIVE \"\${_ogmr_dest}\" \"\${_ogmr_dest_glob}/*\")
+    string(REGEX REPLACE \"([][*?])\" \"[\\\\1]\" _ogmr_dest_abs_glob \"\${_ogmr_dest_abs}\")
+    file(GLOB _ogmr_dest_entries LIST_DIRECTORIES false RELATIVE \"\${_ogmr_dest_abs}\" \"\${_ogmr_dest_abs_glob}/*\")
     foreach(_ogmr_entry IN LISTS _ogmr_dest_entries)
         if(_ogmr_entry MATCHES \"^libogmr((\\\\.[0-9]+)*\\\\.dylib|\\\\.so(\\\\.[0-9]+)*)\$\")
-            file(REMOVE \"\${_ogmr_dest}/\${_ogmr_entry}\")
+            file(REMOVE \"\${_ogmr_dest_abs}/\${_ogmr_entry}\")
         endif()
     endforeach()
 ")

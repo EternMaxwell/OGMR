@@ -112,16 +112,16 @@ inline OgmrAdapter makeAdapter(OgmrContext ctx, const AdapterCallbacks& cbs) {
     } bg;
     EXPECT_EQ(ogmrAdapterBuilderCreate(ctx, &bg.b), OGMR_STATUS_OK);
     if (!bg.b) return nullptr;
-    if (cbs.inChannelOpen) EXPECT_EQ(ogmrAdapterBuilderSetInChannelOpen(bg.b, cbs.inChannelOpen), OGMR_STATUS_OK);
+    if (cbs.inChannelOpen) { EXPECT_EQ(ogmrAdapterBuilderSetInChannelOpen(bg.b, cbs.inChannelOpen), OGMR_STATUS_OK); }
     EXPECT_EQ(ogmrAdapterBuilderSetInChannelStep(bg.b, cbs.inChannelStep), OGMR_STATUS_OK);
-    if (cbs.inChannelClose) EXPECT_EQ(ogmrAdapterBuilderSetInChannelClose(bg.b, cbs.inChannelClose), OGMR_STATUS_OK);
+    if (cbs.inChannelClose) { EXPECT_EQ(ogmrAdapterBuilderSetInChannelClose(bg.b, cbs.inChannelClose), OGMR_STATUS_OK); }
     EXPECT_EQ(ogmrAdapterBuilderSetOutChannelOpen(bg.b, cbs.outChannelOpen), OGMR_STATUS_OK);
     EXPECT_EQ(ogmrAdapterBuilderSetOutChannelPulse(bg.b, cbs.outChannelPulse), OGMR_STATUS_OK);
     EXPECT_EQ(ogmrAdapterBuilderSetOutChannelStream(bg.b, cbs.outChannelStream), OGMR_STATUS_OK);
     EXPECT_EQ(ogmrAdapterBuilderSetOutChannelClose(bg.b, cbs.outChannelClose), OGMR_STATUS_OK);
-    if (cbs.mergeLoci) EXPECT_EQ(ogmrAdapterBuilderSetMergeLoci(bg.b, cbs.mergeLoci), OGMR_STATUS_OK);
-    if (cbs.diagnostic) EXPECT_EQ(ogmrAdapterBuilderSetDiagnostic(bg.b, cbs.diagnostic), OGMR_STATUS_OK);
-    if (cbs.cancelResidual) EXPECT_EQ(ogmrAdapterBuilderSetCancelResidual(bg.b, cbs.cancelResidual), OGMR_STATUS_OK);
+    if (cbs.mergeLoci) { EXPECT_EQ(ogmrAdapterBuilderSetMergeLoci(bg.b, cbs.mergeLoci), OGMR_STATUS_OK); }
+    if (cbs.diagnostic) { EXPECT_EQ(ogmrAdapterBuilderSetDiagnostic(bg.b, cbs.diagnostic), OGMR_STATUS_OK); }
+    if (cbs.cancelResidual) { EXPECT_EQ(ogmrAdapterBuilderSetCancelResidual(bg.b, cbs.cancelResidual), OGMR_STATUS_OK); }
     OgmrAdapter adapter = nullptr;
     EXPECT_EQ(ogmrAdapterBuilderBuild(bg.b, &adapter), OGMR_STATUS_OK);
     return adapter;
@@ -573,8 +573,11 @@ struct ConformanceGraph {
     }
 
     static void checkLocusView(OgmrBytesView v) {
-        if (v.size == 0u) EXPECT_EQ(v.data, nullptr);
-        else EXPECT_NE(v.data, nullptr);
+        if (v.size == 0u) {
+            EXPECT_EQ(v.data, nullptr);
+        } else {
+            EXPECT_NE(v.data, nullptr);
+        }
     }
 
     size_t registerOpenOrdinal(OgmrChannelId cid) {
@@ -686,7 +689,7 @@ struct ConformanceGraph {
         ++w.inSteps;
         const double sup = std::isfinite(w.inRate) ? (w.inRate * info->dTau) : w.amount;
         EXPECT_EQ(ogmrInChannelContextSupply(ic, sup), OGMR_STATUS_OK);
-        if (!w.keepInputs) EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK);
+        if (!w.keepInputs) { EXPECT_EQ(ogmrInChannelContextClose(ic), OGMR_STATUS_OK); }
         w.recordInTransfer(*info, sup);
     }
 

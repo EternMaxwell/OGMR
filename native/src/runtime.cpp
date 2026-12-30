@@ -4,8 +4,11 @@
 #include <atomic>
 #include <cmath>
 #include <exception>
+#include <iterator>
 #include <limits>
+#include <new>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 /* ========================================================================= */

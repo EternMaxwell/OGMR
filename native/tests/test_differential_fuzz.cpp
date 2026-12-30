@@ -738,7 +738,7 @@ bool tryParseLeanResults(const std::string& out, std::unordered_map<std::string,
 std::unordered_map<std::string, EvalResult> parseLeanResults(const std::string& out) {
     std::unordered_map<std::string, EvalResult> res;
     std::string err;
-    if (!tryParseLeanResults(out, res, err)) ADD_FAILURE() << "Lean oracle parse error: " << err;
+    if (!tryParseLeanResults(out, res, err)) { ADD_FAILURE() << "Lean oracle parse error: " << err; }
     return res;
 }
 
@@ -1415,8 +1415,8 @@ TEST(DifferentialOracle, LeanVsNativeRandomized300) {
                 const double tol = 1e-6 * std::max(1.0, std::max(lm.inflow + lm.convIn, nm.inflow + nm.convIn));
                 EXPECT_NEAR(nm.inflow, lm.inflow, tol) << fc.id;
                 EXPECT_NEAR(nm.inflow + nm.convIn, nm.absorbed + nm.unhandled + nm.held + nm.cancelled + nm.convOut, tol) << fc.id;
-                if (N.status == 2u) EXPECT_DOUBLE_EQ(nm.held, 0.0) << fc.id;
-                if (L.status == 2u) EXPECT_DOUBLE_EQ(lm.held, 0.0) << fc.id;
+                if (N.status == 2u) { EXPECT_DOUBLE_EQ(nm.held, 0.0) << fc.id; }
+                if (L.status == 2u) { EXPECT_DOUBLE_EQ(lm.held, 0.0) << fc.id; }
             }
             if (N.d[4] == 0u && L.d[4] == 0u) {
                 expectLifIndependentConceptsExact(fc, N, L, 1e-6, fc.id);
@@ -1996,7 +1996,7 @@ TEST(RuntimeInvariants, StrictNonCreationAndOverflowCarry) {
             }
             EXPECT_EQ(ogmrExecutionGetState(g.exec), OGMR_EXECUTION_STATE_FINISHED) << "rate=" << rate;
             EXPECT_LE(g.spillSteps, 20) << "rate=" << rate;
-            if (rate < 16.0) EXPECT_EQ(g.exactTerminal[1u], TestExactDyadic::fromDouble(dmax) * TestExactDyadic::fromDouble(rate));
+            if (rate < 16.0) { EXPECT_EQ(g.exactTerminal[1u], TestExactDyadic::fromDouble(dmax) * TestExactDyadic::fromDouble(rate)); }
         }
     }
     {
@@ -2287,7 +2287,7 @@ TEST(RuntimeInvariants, ExactBoundaryFinitePipeReconvergence) {
             for (size_t i = 0; i < N.events.size() && i < L.events.size(); ++i) {
                 if (N.events[i].dir == 'O' && N.events[i].kind == TraceKind::SS && !L.events[i].rawDt.empty()) {
                     EXPECT_TRUE(isDoubleLeExactRat(N.events[i].dt, L.events[i].rawDt)) << fc.id << " ev#" << i;
-                    if (L.events[i].dt == 0.0) EXPECT_EQ(N.events[i].dt, 0.0) << fc.id;
+                    if (L.events[i].dt == 0.0) { EXPECT_EQ(N.events[i].dt, 0.0) << fc.id; }
                 }
             }
         }
@@ -2870,15 +2870,18 @@ TEST(RuntimeInvariants, SparseTailBoundedWindowCarryAndLeanParity) {
         for (const auto& ev : N.events) {
             if (ev.kind == TraceKind::SS && ev.dir == 'O') {
                 ++outStreamCountN;
-                if (gs.exactDt) EXPECT_DOUBLE_EQ(ev.dt, gs.expectedDt) << fc.id;
-                else            EXPECT_NEAR(ev.dt, gs.expectedDt, 1e-12) << fc.id;
+                if (gs.exactDt) {
+                    EXPECT_DOUBLE_EQ(ev.dt, gs.expectedDt) << fc.id;
+                } else {
+                    EXPECT_NEAR(ev.dt, gs.expectedDt, 1e-12) << fc.id;
+                }
                 EXPECT_DOUBLE_EQ(ev.val, 3.0) << fc.id;
             }
         }
         for (const auto& ev : L.events) {
             if (ev.kind == TraceKind::SS && ev.dir == 'O') {
                 ++outStreamCountL;
-                if (gs.kind == R1Geom::PulseB4) EXPECT_EQ(ev.rawDt, "1/4") << fc.id;
+                if (gs.kind == R1Geom::PulseB4) { EXPECT_EQ(ev.rawDt, "1/4") << fc.id; }
                 EXPECT_DOUBLE_EQ(ev.val, 3.0) << fc.id;
             }
         }
