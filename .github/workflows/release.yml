@@ -278,9 +278,15 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: read
     env:
       VERSION: ${{ needs.verify-formal.outputs.version }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - uses: actions/download-artifact@v8
         with:
           pattern: release-sdk-*
@@ -311,6 +317,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/release-notes.py \
+            --tag "$VERSION" \
+            --target "$GITHUB_SHA" \
+            --output release-notes.md
+          test -s release-notes.md
+
       - name: Publish the verified tag and assets
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
@@ -322,4 +338,4 @@ jobs:
             flags+=(--prerelease)
           fi
           gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" \
-            --generate-notes --verify-tag "${flags[@]}" release-assets/*
+            --notes-file release-notes.md --verify-tag "${flags[@]}" release-assets/*
