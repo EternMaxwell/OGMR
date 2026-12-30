@@ -391,97 +391,97 @@ def interfaceProfileCoreMinimal : InterfaceProfileRow :=
   { key := "coreMinimal",
     profileClass := "Core Minimal Interface",
     scope := "`Context`, `Lexicon`, `Graph`, stateless 10-callback `Adapter` (5 required, 5 optional), `Execution` lifecycle (`Create`/`Step`/`Cancel`/`Release`/`GetState`), value `ChannelId`, 4 scoped callback tokens, and read-only queries.",
-    statusAndRules := "Conformance classification (not a theorem-backed table entry; object and callback proofs are tracked in §§2–4): required for Core v1.0 conformance and stable across 1.x." }
+    statusAndRules := "Required for Core v1.0 conformance; stable across 1.x." }
 
 @[ogmr_spec_item interfaceProfile 20]
 def interfaceProfileStdAuthoring : InterfaceProfileRow :=
   { key := "stdAuthoring",
     profileClass := "Modular Authoring",
     scope := "Multi-source `Lexicon` import (diamond-idempotent), unified `GraphBuilder` (`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`), acyclic subgraph instance DAGs, cold-path provenance queries, 1-ULP downward weight projection, `GetLastError`, and `Clear`.",
-    statusAndRules := "Conformance classification (not a theorem-backed table entry; authoring proofs are tracked in §3): required for Core v1.0 conformance; lowers into Core IR while preserving runtime callback orthogonality." }
+    statusAndRules := "Required for Core v1.0 conformance; lowers into Core IR while preserving runtime callback orthogonality." }
 
 @[ogmr_spec_item interfaceProfile 30]
 def interfaceProfileJsonInterchange : InterfaceProfileRow :=
   { key := "jsonInterchange",
     profileClass := "JSON Interchange",
-    scope := "`ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints, optional `id`/`lexicon` metadata), atomic `LoadJson`, and canonical `DumpJson` (lossless for lexicons, and lossless on graphs with respect to flattened topology, authored weights, node definitions, and executable behavior, omitting optional metadata and instance DAG provenance).",
-    statusAndRules := "Conformance classification (not a theorem-backed table entry; codec proofs and host TCB are tracked in §3 & §6): required for Core v1.0 conformance; lexical parsing and JSON Schema validation sit at the host interchange boundary." }
+    scope := "Canonical `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints, optional `id`/`lexicon` metadata), atomic `LoadJson`, and canonical `DumpJson`.",
+    statusAndRules := "Required for Core v1.0 conformance; lexical parsing and JSON Schema checks sit at the host interchange boundary." }
 
 @[ogmr_spec_item interfaceProfile 40]
 def interfaceProfileFutureSugar : InterfaceProfileRow :=
   { key := "futureSugar",
     profileClass := "Future Extensions & Sugar",
     scope := "Higher-level builders, batch helpers, typed wrappers, and domain-specific loaders.",
-    statusAndRules := "Conformance classification (not a theorem-backed table entry; lowering soundness is tracked in §3): optional outside Core conformance; must lower through validated Core flow graphs without breaking runtime invariants or callback orthogonality." }
+    statusAndRules := "Optional outside Core conformance; must lower through validated Core flow graphs without breaking runtime invariants or callback orthogonality." }
 
 @[ogmr_spec_item abstractObject 10]
 def abstractObjectContext : AbstractObjectRow :=
   { key := "Context", objectName := "Context", profileTier := "Core",
-    ownershipAndConcurrency := "Root shared handle owning memory allocation policy, step guard thresholds, and global Measure/Concept ID namespaces. Safe for concurrent shared use; remains valid as long as any dependent object holds a reference, and release order is arbitrary.",
+    ownershipAndConcurrency := "Root shared handle owning allocation policy, step guard thresholds, and global Measure/Concept ID namespaces. Safe for concurrent shared use; stays alive while any dependent object references it, under arbitrary release order.",
     backing := [.proven `OGMR.ApiContract.api_createRun_preserves_contextInv, .tcb .gate4Conformance "Host memory allocator & thread-safe immutable handle sharing"] }
 
 @[ogmr_spec_item abstractObject 20]
 def abstractObjectLexicon : AbstractObjectRow :=
   { key := "Lexicon", objectName := "Lexicon", profileTier := "Core",
-    ownershipAndConcurrency := "Immutable arbitrage-free vocabulary with precomputed optimal conversion routes. Lock-free concurrent reads; remains valid while any dependent builder, `Graph`, or `Execution` holds a reference, with arbitrary release order.",
+    ownershipAndConcurrency := "Immutable arbitrage-free vocabulary with precomputed optimal conversion routes. Supports lock-free concurrent reads; stays alive while any dependent builder, `Graph`, or `Execution` references it, under arbitrary release order.",
     backing := [.proven `OGMR.validateLexicon_sound, .proven `OGMR.compileApsp_canonical_optimal_and_invariant, .proven `OGMR.lexicon_json_roundtrip_complete, .tcb .gate4Conformance "Thread-safe shared ownership & lock-free concurrent reads"] }
 
 @[ogmr_spec_item abstractObject 30]
 def abstractObjectGraph : AbstractObjectRow :=
   { key := "Graph", objectName := "Graph", profileTier := "Core / Authoring",
-    ownershipAndConcurrency := "Immutable compiled `Graph` asset retaining authored topology, acyclic child instance dependency DAG, bidirectional provenance, and executable Core IR (compiled when `entryCount >= 1`). Reusable via `AddInstance` for any `entryCount >= 0`, executable when `entryCount >= 1`, lock-free concurrent reads, arbitrary release order. Borrowed child graphs from `InstanceInfo.graph` remain valid while the parent `Graph` is alive; retain independent ownership before storing beyond the parent's lifetime.",
+    ownershipAndConcurrency := "Immutable compiled `Graph` asset retaining authored topology, acyclic child instance DAG, bidirectional provenance, and executable Core IR (compiled when `entryCount >= 1`). Reusable via `AddInstance` for any `entryCount >= 0`, executable when `entryCount >= 1`, with lock-free concurrent reads and arbitrary release order. Borrowed child graphs from `InstanceInfo.graph` stay valid while the parent lives; retain independent ownership before storing past the parent's lifetime.",
     backing := [.proven `OGMR.graphBuilderBuild_sound, .proven `OGMR.graphAsset_provenance_bidirectional_sound, .proven `OGMR.lowerGraph_wellTyped, .proven `OGMR.graph_json_roundtrip_complete, .proven `OGMR.ApiContract.api_createRun_rejects_zero_entry_graph, .tcb .gate4Conformance "Thread-safe shared ownership & lock-free concurrent reads", .tcb .gate4Conformance "Internal reference retention across arbitrary release orders"] }
 
 @[ogmr_spec_item abstractObject 40]
 def abstractObjectAdapter : AbstractObjectRow :=
   { key := "Adapter", objectName := "Adapter", profileTier := "Core",
-    ownershipAndConcurrency := "Stateless immutable 10-callback dispatch table bound at `Execution.Create`: 5 required callbacks (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`) and 5 optional callbacks (`inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`). Building an `Adapter` missing a required callback returns `VALIDATION_FAILED`. Safe to share across worlds and concurrent Executions with arbitrary release order.",
+    ownershipAndConcurrency := "Stateless immutable 10-callback dispatch table (5 required, 5 optional; see §3.3) bound at `Execution.Create`. Building an `Adapter` missing a required callback returns `VALIDATION_FAILED`. Safe to share across worlds and concurrent Executions under arbitrary release order.",
     backing := [.proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv, .tcb .gate4Conformance "Thread-safe shared ownership & lock-free concurrent reads"] }
 
 @[ogmr_spec_item abstractObject 50]
 def abstractObjectExecution : AbstractObjectRow :=
   { key := "Execution", objectName := "Execution", profileTier := "Core",
-    ownershipAndConcurrency := "Single-owner mutable run created from an executable `Graph` (`entryCount >= 1`; 0-entry `Graph` assets return `VALIDATION_FAILED`). Receives live world state per `Step`/`Cancel`; zero-callback `Create`/`Release`; per-instance non-reentrant. In the abstract multi-run model, `GetState` returns `FINISHED` for sentinel `0` or absent/released IDs; concrete bindings must invalidate released native handles rather than dereferencing destroyed objects.",
+    ownershipAndConcurrency := "Single-owner mutable run created from an executable `Graph` (`entryCount >= 1`; 0-entry graphs return `VALIDATION_FAILED`). Receives live world state on `Step`/`Cancel`, invokes zero callbacks on `Create`/`Release`, and is per-instance non-reentrant. Abstract `GetState` returns `FINISHED` for sentinel `0` or absent/released IDs; concrete bindings must invalidate released handles instead of dereferencing destroyed objects.",
     backing := [.proven `OGMR.channelId_allocSeq_valid_and_distinct, .proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.ApiContract.api_createRun_rejects_zero_entry_graph, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, .tcb .gate4Conformance "Host runtime callback dispatch pushes/pops the owning Execution on the per-Execution active callback stack across every callback entry and exit"] }
 
 @[ogmr_spec_item abstractObject 60]
 def abstractObjectCallbackTokens : AbstractObjectRow :=
   { key := "CallbackTokens", objectName := "OpenScope / InScope / OutScope / LocusSink", profileTier := "Core",
-    ownershipAndConcurrency := "Non-owning stack-frame tokens valid only in their issuing `Context` during the active open, input-step, output-step (`OUT(NONE)` mints no writable token), or `mergeLoci` callback. Calling a scoped action with an absent token returns `INVALID_ARGUMENT`, while calling with an expired token returns `INVALID_STATE`.",
+    ownershipAndConcurrency := "Non-owning stack-frame tokens valid only in their issuing `Context` during the active open, input-step, output-step (`OUT(NONE)` mints no writable token), or `mergeLoci` callback. Absent tokens return `INVALID_ARGUMENT`; expired tokens return `INVALID_STATE`.",
     backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.ApiContract.api_cross_context_token_isolation, .proven `OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime, .tcb .gate4Conformance "Stack-frame host reference lifetime enforcement for scoped callback tokens"] }
 
 @[ogmr_spec_item abstractObject 70]
 def abstractObjectBuilders : AbstractObjectRow :=
   { key := "Builders", objectName := "LexiconBuilder / GraphBuilder / AdapterBuilder", profileTier := "Core / Authoring",
-    ownershipAndConcurrency := "Single-owner mutable builders paired 1:1 with `Lexicon`, `Graph`, and `Adapter`. Stay intact across `Build`, reset via `Clear`, and require external synchronization. Authoring builders (`LexiconBuilder`, `GraphBuilder`) also support atomic `LoadJson` replacement (preserving prior staged authored content, and ID allocator state on `LexiconBuilder`, on failure) and read-only `GetLastError` (preserved by read-only queries such as `GetLastError`/`GetInstanceNode`; reset on entry by accepted mutable operations and populated on validation failure).",
+    ownershipAndConcurrency := "Single-owner mutable builders paired 1:1 with `Lexicon`, `Graph`, and `Adapter`. Require external synchronization, stay intact across `Build`, and reset via `Clear`. Authoring builders (`LexiconBuilder`, `GraphBuilder`) also support atomic `LoadJson` replacement and structured `GetLastError` diagnostics (see §4).",
     backing := [.proven `OGMR.builders_status_matrix_sound, .proven `OGMR.builder_lastError_contract_sound, .proven `OGMR.snapExitWeightsDown_sound, .proven `OGMR.lexiconBuilder_import_and_build_sound, .proven `OGMR.graphBuilderBuild_sound, .proven `OGMR.graphAsset_provenance_bidirectional_sound, .proven `OGMR.json_graph_lowering_sound, .proven `OGMR.json_builder_load_atomic_sound, .tcb .gate4Conformance "Host JSON syntax parsing & schema checking before typed AST lowering"] }
 
 @[ogmr_spec_item bindingProjectionRule 10]
 def projRuleFaithfulCore : BindingProjectionRule :=
   { key := "faithfulCore",
     title := "Faithful Core Semantics and Callback Surface",
-    doc := "Preserve zero-callback `Execution.Create`/`Release`, stateless immutable `Adapter` handles with 5 required (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`) and 5 optional (`inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`) callbacks receiving per-call world state on `Step`/`Cancel`, monotonic value `ChannelId` correlation (`0` = none), logical dissipation accounting across physical callback projections, per-Execution non-reentrancy, and all 8 status outcomes.",
+    doc := "Preserve zero-callback `Execution.Create`/`Release`, per-call host world state on `Step`/`Cancel`, and stateless immutable `Adapter` handles exposing the 5 required (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`) and 5 optional (`inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`) callbacks. Maintain monotonic value `ChannelId` correlation (`0` = none), logical dissipation accounting across physical callback projections, per-Execution non-reentrancy, and all 8 status outcomes.",
     backing := [.proven `OGMR.channelId_allocSeq_valid_and_distinct, .proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard] }
 
 @[ogmr_spec_item bindingProjectionRule 20]
 def projRuleGraphOrthogonality : BindingProjectionRule :=
   { key := "graphOrthogonality",
     title := "Graph Orthogonality and Locus Isolation",
-    doc := "Keep runtime `Adapter` callbacks independent of subgraph instance IDs, node IDs, internal graph topology, and downstream exit weights (`FLOW`, `MATCH`, or `REST`; `budget` already excludes the `FLOW` share), and isolate upstream `inLocus` from world-owned `outLocus` ($x_{\\text{in}} \\perp x_{\\text{out}}$). Cold-path static introspection on `Graph` remains outside callbacks.",
+    doc := "Keep runtime `Adapter` callbacks independent of subgraph instance IDs, node IDs, internal topology, and downstream exit weights (`FLOW`, `MATCH`, or `REST`; `budget` already excludes the `FLOW` share). Enforce upstream `inLocus` / world-owned `outLocus` isolation ($x_{\\text{in}} \\perp x_{\\text{out}}$), and confine static graph introspection to cold-path `Graph` queries outside callbacks.",
     backing := [.proven `OGMR.authoring_builder_and_composition_sound, .proven `OGMR.graphAsset_provenance_bidirectional_sound, .proven `OGMR.engine_out_locus_fiber_isolation, .tcb .gate4Conformance "Concrete host-binding callback payloads omit subgraph instance IDs, node IDs, internal graph topology, and downstream exit weights"] }
 
 @[ogmr_spec_item bindingProjectionRule 30]
 def projRuleJsonInterchange : BindingProjectionRule :=
   { key := "jsonInterchange",
     title := "Canonical JSON Interchange and Atomic Loading",
-    doc := "Implement `LoadJson` as atomic replacement on `LexiconBuilder` (supporting pre-compiled `imports`) and `GraphBuilder` (supporting external pre-compiled `Graph` assets) for `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (optional `id`/`lexicon` metadata, acyclic inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints). Implement `DumpJson` as canonical export — lossless for lexicons, and lossless on graphs with respect to flattened topology, authored weights, node definitions, and executable behavior (omitting optional metadata and instance DAG provenance). Accepted `LoadJson` calls reset `lastError` on entry; syntax, schema, or semantic failures preserve prior staged authored content (and ID allocator state on `LexiconBuilder`) while recording a new structured validation error in `lastError` on semantic validation failures.",
+    doc := "Implement `LoadJson` for `ogmr-lexicon/1.0.0` (with pre-compiled `imports`) and recursive `ogmr-graph/1.0.0` (with external `Graph` assets, acyclic inline `subgraphs` up to depth 64, and symmetric `from`/`to` endpoints) as atomic builder replacement: roll back staged content and ID allocator state on any failure while recording semantic validation errors in `lastError` (see §4.2). Implement `DumpJson` as canonical export — lossless for lexicons, and behaviorally lossless for flattened graphs with exact authored weights and node definitions.",
     backing := [.proven `OGMR.json_graph_lowering_sound, .proven `OGMR.json_builder_load_atomic_sound, .proven `OGMR.lexicon_json_roundtrip_complete, .proven `OGMR.graph_json_roundtrip_complete, .tcb .gate4Conformance "Host JSON syntax parsing & schema checking before typed AST lowering"] }
 
 @[ogmr_spec_item bindingProjectionRule 40]
 def projRuleProveBeforeExtending : BindingProjectionRule :=
   { key := "proveBeforeExtending",
     title := "Observable Ownership, Borrowing, and Error Boundaries",
-    doc := "Preserve observable lifetime and error contracts across concrete APIs: shared immutable assets (`Context`, `Lexicon`, `Graph`, `Adapter`) remain valid under arbitrary release orders while any dependent references them; scoped callback tokens always expire on callback return (never retainable); borrowed callback payloads (`inLocus`, `outLocus`, `params`) must be copied if needed after the callback returns; a borrowed child graph (`InstanceInfo.graph`) remains valid while its parent lives and may outlive the parent only when independent ownership is retained beforehand; released `Execution` handles are invalidated rather than dereferenced; and higher-level extensions lower through validated Core flow graphs without breaking status precedence or callback isolation.",
+    doc := "Preserve observable ownership and error boundaries across concrete bindings: shared immutable handles (`Context`, `Lexicon`, `Graph`, `Adapter`) stay valid under arbitrary release orders while referenced; scoped callback tokens expire on callback return and cannot be retained; borrowed callback views (`inLocus`, `outLocus`, `locus`, `params`, `entries`) must be copied to outlive the call. Borrowed child graphs (`InstanceInfo.graph`) stay valid while their parent lives and require explicit ownership retention to outlive it; released `Execution` handles must be invalidated rather than dereferenced; and higher-level extensions must lower through validated Core flow graphs without breaking status precedence or callback isolation.",
     backing := [.proven `OGMR.extension_lowering_soundness, .proven `OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime, .proven `OGMR.builder_lastError_contract_sound, .tcb .gate4Conformance "Internal reference retention across arbitrary release orders", .tcb .gate4Conformance "Stack-frame host reference lifetime enforcement for scoped callback tokens"] }
 
 /-! ## 6. Tier 2 Closed-Inductive Bijective Tables (`@[ogmr_spec_list]` — Mechanically Projected to Tier 3) -/
@@ -493,13 +493,13 @@ def abstractStatuses : List AbstractStatusRow := [
     semantics := "Operation succeeded.",
     backing := [.proven `OGMR.engine_status_checks_exact] },
   { key := "invalidArgument", apiStatus := .invalidArgument, statusName := "INVALID_ARGUMENT",
-    semantics := "Missing required input or absent scoped callback token (including on read-only `OUT(NONE)`), empty name, out-of-domain or non-finite scalar on rejected scalar domains — specifically negative threshold or leak, negative authored internal-channel bandwidth $B < 0$ (authored $B = 0$ and $+\\infty$ lower to $+\\infty$), channel weight outside `[0, 1]`, non-positive conversion rate, conversion loss outside `[0, 1)`, invalid parameter bounds (`min > max`, `NaN`, $+\\infty$ lower, or $-\\infty$ upper; parameter bounds permit $-\\infty$ lower and $+\\infty$ upper), negative or non-finite $\\Delta\\tau$, negative or non-finite `OutScope.AddMatch` gains, or non-finite builder scalars (except $+\\infty$ on authored internal bandwidth and $-\\infty$ lower / $+\\infty$ upper on parameter bounds; finite concept parameter values outside `[lo, hi]` are accepted and clamped to `[lo, hi]` during compilation; by contrast, boundary `OpenScope.SetBandwidth` treats $0$ as sealed hold and clamps $< 0$ / `NaN` / $-\\infty$ to $0$ with `BANDWIDTH_CLAMPED`, while `InScope.Supply` and `OutScope.Consume` clamp out-of-range or non-finite values with `SUPPLIED_CLAMPED` / `CONSUMED_CLAMPED`) — out-of-range 0-based positional index (unlike unknown non-zero domain IDs, which return `NOT_FOUND`), cross-Context asset or live foreign callback token, or sentinel-zero ID.",
+    semantics := "Missing required input, absent scoped callback token (including on read-only `OUT(NONE)`), empty name, out-of-domain or non-finite scalar on a rejecting domain (see §5.2), out-of-range 0-based positional index (unknown non-zero domain IDs return `NOT_FOUND`), cross-Context asset or live foreign callback token, or sentinel `0` ID.",
     backing := [.proven `OGMR.builders_status_matrix_sound, .proven `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete, .proven `OGMR.ApiContract.api_cross_context_token_isolation, .tcb .gate4Conformance "Absent required input reference & scalar-domain rejection (non-finite builder scalars, Δτ, and OutScope.AddMatch gains; negative threshold, leak, authored internal bandwidth, Δτ, or OutScope.AddMatch gains; channel weight outside [0, 1]; non-positive conversion rate; conversion loss outside [0, 1); invalid parameter-range ordering min > max; authored internal bandwidth permits +∞, parameter bounds permit -∞ lower / +∞ upper, and finite concept parameters outside [lo, hi] are accepted and clamped during compilation)"] },
   { key := "invalidState", apiStatus := .invalidState, statusName := "INVALID_STATE",
     semantics := "Expired callback token (regardless of former Context), terminal `Execution` (`FINISHED`/`CANCELLED`), or action disallowed for the active callback role.",
     backing := [.proven `OGMR.ApiContract.scoped_callback_firewall_exact, .proven `OGMR.ApiContract.api_stepRun_and_cancelRun_terminal_rejected] },
   { key := "validationFailed", apiStatus := .validationFailed, statusName := "VALIDATION_FAILED",
-    semantics := "Lexicon arbitrage cycle, empty 0-node graph, sub-Markov weight sum exceeding $1 + n \\cdot 2^{-52}$, unreachable measure conversion, non-contractive zero-latency cycle, executing a 0-entry `Graph` asset in `Execution.Create`, building an `Adapter` missing a required callback (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, or `outChannelClose`), or invalid JSON payload / cyclic subgraph references.",
+    semantics := "Lexicon arbitrage cycle, empty 0-node graph, sub-Markov exit weight sum exceeding $1 + n \\cdot 2^{-52}$, unreachable measure conversion, non-contractive zero-latency cycle, 0-entry `Graph` passed to `Execution.Create`, `Adapter` missing any of the 5 required callbacks (see §3.3), or invalid JSON payload / cyclic subgraph reference.",
     backing := [.proven `OGMR.lexiconBuilder_import_and_build_sound, .proven `OGMR.graphBuilderBuild_sound, .proven `OGMR.ApiContract.api_createRun_rejects_zero_entry_graph, .proven `OGMR.snapExitWeightsDown_sound, .proven `OGMR.builders_status_matrix_sound, .proven `OGMR.json_graph_lowering_sound] },
   { key := "alreadyExists", apiStatus := .alreadyExists, statusName := "ALREADY_EXISTS",
     semantics := "Duplicate symbol name within a Lexicon namespace, or distinct-ID name collision during atomic `Import`.",

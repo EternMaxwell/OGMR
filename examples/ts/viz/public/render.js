@@ -1,64 +1,199 @@
-// Shared drawing for the OGMR 1.0.0 Interactive Game Sandbox & Overview Matrix:
-// supports all 6 spatial worlds (2D/3D) AND both native 0D graph worlds (`social` & `occult`).
+// Shared flat minimalist geometric canvas renderer for the OGMR v1.0.0
+// Interactive Sandbox & Overview Matrix:
+// supports flat-shaded 3D perspective worlds with exact ray picking,
+// crisp 2D physical/alchemy worlds, and native 0D graph worlds (`social` & `occult`).
 
 export const SURFACE = '#0d1117';
 export const INK = '#e6edf3';
 export const MUTED = '#8b98a5';
 
+const DEFAULT_CAM = { yaw: -0.62, pitch: 0.42, zoom: 1.0, pan: [0, 0, 0] };
+
+// Complete color table covering all 44 domain measures + all 85 v1.0.0 concepts + ledger buckets.
 const CONCEPT = {
-  // v1.0.0 core & elemental measures
+  // --- Physical measures (10) ---
   mana: '#60a5fa',
-  fire: '#ff5a1f',
+  kinetic: '#e5e7eb',
+  damage: '#ef4444',
+  cohesion: '#86efac',
+  heat: '#ff7a1a',
+  frost: '#7dd3fc',
+  electric: '#facc15',
+  radiance: '#fef08a',
+  stone: '#9ca3af',
+  water: '#3b82f6',
+
+  // --- Alchemy extra measures (10) ---
   ice: '#67e8f9',
-  lightning: '#facc15',
-  // physical / wand / frostfire / voxel
-  heat: '#ff7a1a', thermal: '#ff7a1a', burn: '#ff7a1a', scorching: '#ff7a1a', burning: '#ff7a1a',
-  frost: '#7dd3fc', frozen: '#7dd3fc',
-  kinetic: '#e5e7eb', force: '#e5e7eb',
-  cohesion: '#c2956b', breakage: '#c2956b',
-  liquid: '#3b82f6', water: '#3b82f6', solid: '#9ca3af', stone: '#6b7280', granular: '#d6b26b', sand: '#d6b26b', steam: '#cbd5e1',
-  gravity: '#a78bfa', lift: '#a78bfa', drag: '#94a3b8',
-  electricity: '#facc15', poison: '#4ade80', toxic: '#22c55e', healing: '#f472b6', vigor: '#f472b6', radiance: '#fef3c7',
-  freeze: '#67e8f9', slime: '#84cc16', glue: '#f5f5f4', lava: '#fb923c', gunpowder: '#a1a1aa', blood: '#dc2626',
-  oil: '#b45309', alcohol: '#fbbf24', acid: '#bef264', cement: '#cbd5e1', gold: '#eab308', smoke: '#94a3b8', swamp: '#65a30d',
-  curse: '#a855f7', charm: '#f472b6', polymorph: '#ec4899', teleport: '#38bdf8', shield: '#22d3ee', vision: '#fde047',
-  transmute: '#c084fc', 'convert-spell': '#818cf8',
-  fear: '#c084fc', afraid: '#c084fc', haste: '#22d3ee',
-  creature: '#84cc16', wave: '#f0abfc', orbit: '#f0abfc', 'true-orbit': '#e879f9', 'ping-pong': '#38bdf8', spiral: '#e879f9',
-  phase: '#67e8f9', 'float-arc': '#7dd3fc', 'arc-link': '#facc15', recoil: '#fb7185', 'motion-trigger': '#34d399',
-  projectile: '#38bdf8', emit: '#f59e0b', mine: '#fb7185', wet_sensor: '#22d3ee',
-  // conservation / ledger buckets
-  dissipated: '#64748b', unhandled: '#94a3b8', buffered: '#818cf8',
-  // social (0D)
-  rumor: '#f97316', attention: '#facc15', trust: '#34d399', reputation: '#38bdf8', influence: '#f472b6',
-  silence: '#94a3b8', amplify: '#fde047', viral: '#fb923c', stealth: '#818cf8', echo: '#2dd4bf',
-  // occult (0D)
-  spirit: '#38bdf8', corruption: '#f43f5e', resonance: '#c084fc', omen: '#facc15', vitality: '#4ade80',
-  'ward-seal': '#22d3ee', conceal: '#a78bfa', sympathy: '#f472b6', 'fate-tether': '#fb7185', 'hex-drift': '#e879f9',
+  wood: '#b7791f',
+  metal: '#cbd5e1',
+  oil: '#b45309',
+  lava: '#f97316',
+  acid: '#bef264',
+  poison: '#22c55e',
+  gunpowder: '#a1a1aa',
+  blood: '#dc2626',
+  slime: '#84cc16',
+
+  // --- Social measures (12) ---
+  attention: '#fde047',
+  trust: '#34d399',
+  distrust: '#fb7185',
+  rumor: '#f97316',
+  reputation: '#38bdf8',
+  scandal: '#f43f5e',
+  influence: '#f472b6',
+  fear: '#c084fc',
+  morale: '#22d3ee',
+  legitimacy: '#facc15',
+  solidarity: '#4ade80',
+  grievance: '#fb923c',
+
+  // --- Occult measures (12; `blood` shared above) ---
+  spirit: '#38bdf8',
+  vitality: '#4ade80',
+  resonance: '#c084fc',
+  omen: '#facc15',
+  corruption: '#f43f5e',
+  faith: '#fef08a',
+  aether: '#818cf8',
+  hex: '#ec4899',
+  dread: '#a855f7',
+  memory: '#67e8f9',
+  vow: '#60a5fa',
+
+  // --- Core concepts (3) ---
+  hold: '#94a3b8',
+  pulse_repeat: '#fbbf24',
+  split_echo: '#e879f9',
+
+  // --- Physical extra concepts (37) ---
+  manifest: '#f59e0b',
+  transmute: '#c084fc',
+  excavate: '#d97706',
+  dispel: '#67e8f9',
+  teleport: '#38bdf8',
+  swap: '#2dd4bf',
+  tether: '#22d3ee',
+  launch: '#f8fafc',
+  projectile: '#38bdf8',
+  boomerang: '#60a5fa',
+  orbit: '#f0abfc',
+  chain: '#facc15',
+  wave: '#e879f9',
+  barrier: '#22d3ee',
+  attract: '#818cf8',
+  repel: '#fb7185',
+  vortex: '#c084fc',
+  levitate: '#a78bfa',
+  accelerate: '#22d3ee',
+  damp: '#94a3b8',
+  weaken: '#f43f5e',
+  anchor: '#f59e0b',
+  cloak: '#6366f1',
+  area_polygon: '#a78bfa',
+  area_cone: '#fb923c',
+  area_wall: '#94a3b8',
+  area_ring: '#f0abfc',
+  scatter: '#fbbf24',
+  raycast: '#fde047',
+  bind_caster: '#38bdf8',
+  bind_surface: '#9ca3af',
+  sense_entity: '#34d399',
+  sense_hostile: '#ef4444',
+  sense_ally: '#84cc16',
+  sense_substance: '#22d3ee',
+  sense_vitality: '#f472b6',
+  sense_motion: '#facc15',
+
+  // --- Alchemy extra concepts (4) ---
+  imbue: '#a3e635',
+  catalyze: '#ff5a1f',
+  distill: '#2dd4bf',
+  alloy: '#cbd5e1',
+
+  // --- Social extra concepts (19) ---
+  express: '#f59e0b',
+  propagate: '#fb923c',
+  debate: '#38bdf8',
+  leak: '#f43f5e',
+  mobilize: '#4ade80',
+  censor: '#94a3b8',
+  amplify: '#fde047',
+  forge_pact: '#22c55e',
+  ostracize: '#f43f5e',
+  polarize: '#fb923c',
+  scope_neighbors: '#60a5fa',
+  scope_faction: '#f59e0b',
+  scope_rivals: '#ef4444',
+  scope_city: '#22d3ee',
+  scope_bridge: '#2dd4bf',
+  bind_speaker: '#f472b6',
+  sense_measure: '#a78bfa',
+  sense_leader: '#facc15',
+  sense_swing: '#c084fc',
+
+  // --- Occult extra concepts (22) ---
+  channel: '#38bdf8',
+  purge: '#fef08a',
+  mark_true_name: '#f472b6',
+  transfuse: '#dc2626',
+  sever_tie: '#fb7185',
+  walk_bloodline: '#dc2626',
+  walk_covenant: '#3b82f6',
+  walk_resonance: '#a855f7',
+  walk_curse: '#ec4899',
+  ward: '#22d3ee',
+  veil: '#818cf8',
+  summon: '#2dd4bf',
+  bind_vow: '#60a5fa',
+  consecrate: '#facc15',
+  scope_sanctum: '#a78bfa',
+  scope_bloodline: '#dc2626',
+  scope_covenant: '#3b82f6',
+  scope_relic: '#f472b6',
+  bind_ritualist: '#38bdf8',
+  divine_entity: '#67e8f9',
+  divine_measure: '#c084fc',
+  divine_tie: '#fbbf24',
+
+  // --- Ledger / display aliases ---
+  dissipated: '#64748b',
+  unhandled: '#94a3b8',
+  buffered: '#818cf8',
+  cancelled: '#f59e0b',
+  held: '#a78bfa',
+  fire: '#ff5a1f',
+  sand: '#d6b26b',
+  steam: '#cbd5e1',
+  dirt: '#8b5e34',
+  explosive: '#ef4444',
+  electricity: '#facc15',
 };
 
-export const shortName = (ref) => (ref ? String(ref).slice(String(ref).indexOf(':') + 1) : '');
-
-const NEGATIVE = {
-  heat: ['#7dd3fc', 'cooling'],
-  thermal: ['#7dd3fc', 'cooling'],
-  burn: ['#7dd3fc', 'cooling'],
-  breakage: ['#86efac', 'repair'],
-  gravity: ['#c4b5fd', 'lighter gravity'],
-  lift: ['#c4b5fd', 'sinking'],
-  corruption: ['#4ade80', 'purification'],
-  trust: ['#f43f5e', 'distrust'],
-  reputation: ['#fb7185', 'scandal'],
-  fear: ['#34d399', 'calm'],
-  vitality: ['#f43f5e', 'drain'],
+const VOX_PAL_NAME = {
+  '#6b7280': 'stone',
+  '#8b5e34': 'dirt',
+  '#b7791f': 'wood',
+  '#3b82f6': 'water',
+  '#67e8f9': 'ice',
+  '#f97316': 'lava',
+  '#94a3b8': 'metal',
+  '#78350f': 'oil',
+  '#bef264': 'acid',
+  '#52525b': 'gunpowder',
+  '#84cc16': 'slime',
 };
-const POSITIVE = { cohesion: ['#86efac', 'repair'] };
 
-export function conceptColor(ref, sign = 1) {
+export const shortName = (ref) => {
+  if (!ref) return '';
+  const s = String(ref);
+  const idx = s.indexOf(':');
+  return idx >= 0 ? s.slice(idx + 1) : s;
+};
+
+export function conceptColor(ref, _sign = 1) {
   const n = shortName(ref);
-  const over = (sign < 0 ? NEGATIVE : POSITIVE)[n];
-  if (over) return over[0];
-  if (n === 'cohesion') return '#c2956b';
   if (CONCEPT[n]) return CONCEPT[n];
   let h = 0;
   for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -67,29 +202,695 @@ export function conceptColor(ref, sign = 1) {
 
 export function signedName(ref, sign = 1) {
   const n = shortName(ref);
-  const over = (sign < 0 ? NEGATIVE : POSITIVE)[n];
-  if (over) return `${over[1]} (${sign < 0 ? '−' : '+'}${n})`;
-  if (n === 'cohesion' && sign < 0) return 'damage (−cohesion)';
-  return sign < 0 ? `−${n}` : n;
+  return sign < 0 ? `-${n}` : n;
 }
 
 export function alpha(hex, a) {
   if (!hex) return `rgba(230,237,243,${a})`;
   if (hex.startsWith('hsl')) return hex.replace(')', ` / ${a})`);
+  if (hex.startsWith('rgb')) return hex;
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-export function geom(panel, x, y, w, h) {
+function asHex(col, fallback = '#e6edf3') {
+  return col && col.startsWith('#') && col.length === 7 ? col : fallback;
+}
+
+function decodeMatIndex(str, idx) {
+  return str.charCodeAt(idx) - 48;
+}
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function shade(hex, k) {
+  const h = asHex(hex, '#94a3b8');
+  const n = parseInt(h.slice(1), 16);
+  const f = (c) => Math.round(clamp(c * k, 0, 255));
+  return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
+
+function mixHex(a, b, t) {
+  const ha = asHex(a, '#94a3b8');
+  const hb = asHex(b, '#ffffff');
+  const f = clamp(t, 0, 1);
+  const na = parseInt(ha.slice(1), 16);
+  const nb = parseInt(hb.slice(1), 16);
+  const r = Math.round(((na >> 16) & 255) + (((nb >> 16) & 255) - ((na >> 16) & 255)) * f);
+  const g = Math.round(((na >> 8) & 255) + (((nb >> 8) & 255) - ((na >> 8) & 255)) * f);
+  const bl = Math.round((na & 255) + ((nb & 255) - (na & 255)) * f);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
+}
+
+// ---- 3D Vector Math & Exact Ray Intersection ----
+function vSub(a, b) {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+function vDot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+function vCross(a, b) {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+function vNorm(v) {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+
+const LIGHT_DIR_3D = vNorm([0.45, -0.35, 0.82]);
+
+// Exact 6 quad faces with outward normals for Rapier 8-corner cubes
+// Corner indexing: idx = (dx>0 ? 4 : 0) | (dy>0 ? 2 : 0) | (dz>0 ? 1 : 0)
+const SOLID_FACES = [
+  [0, 1, 3, 2], // -X
+  [4, 6, 7, 5], // +X
+  [0, 4, 5, 1], // -Y
+  [2, 3, 7, 6], // +Y
+  [0, 2, 6, 4], // -Z
+  [1, 5, 7, 3], // +Z
+];
+
+function rayTriIntersect(origin, dir, v0, v1, v2) {
+  const e1x = v1[0] - v0[0];
+  const e1y = v1[1] - v0[1];
+  const e1z = v1[2] - v0[2];
+  const e2x = v2[0] - v0[0];
+  const e2y = v2[1] - v0[1];
+  const e2z = v2[2] - v0[2];
+  const hx = dir[1] * e2z - dir[2] * e2y;
+  const hy = dir[2] * e2x - dir[0] * e2z;
+  const hz = dir[0] * e2y - dir[1] * e2x;
+  const a = e1x * hx + e1y * hy + e1z * hz;
+  if (a > -1e-8 && a < 1e-8) return null;
+  const invA = 1 / a;
+  const sx = origin[0] - v0[0];
+  const sy = origin[1] - v0[1];
+  const sz = origin[2] - v0[2];
+  const u = invA * (sx * hx + sy * hy + sz * hz);
+  if (u < -1e-5 || u > 1 + 1e-5) return null;
+  const qx = sy * e1z - sz * e1y;
+  const qy = sz * e1x - sx * e1z;
+  const qz = sx * e1y - sy * e1x;
+  const v = invA * (dir[0] * qx + dir[1] * qy + dir[2] * qz);
+  if (v < -1e-5 || u + v > 1 + 1e-5) return null;
+  const t = invA * (e2x * qx + e2y * qy + e2z * qz);
+  return t >= 0.05 ? t : null;
+}
+
+function rayAabbIntersect(origin, dir, minB, maxB, tMinInit = 0.05, tMaxInit = Infinity) {
+  let tEnter = tMinInit;
+  let tExit = tMaxInit;
+  let enterAxis = -1;
+  let enterSign = 0;
+
+  for (let a = 0; a < 3; a++) {
+    const d = dir[a];
+    if (Math.abs(d) < 1e-9) {
+      if (origin[a] < minB[a] || origin[a] > maxB[a]) return null;
+    } else {
+      const invD = 1 / d;
+      let t1 = (minB[a] - origin[a]) * invD;
+      let t2 = (maxB[a] - origin[a]) * invD;
+      let sign = -1;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+        sign = 1;
+      }
+      if (t1 > tEnter) {
+        tEnter = t1;
+        enterAxis = a;
+        enterSign = sign;
+      }
+      if (t2 < tExit) tExit = t2;
+      if (tEnter > tExit) return null;
+    }
+  }
+  return { tEnter, tExit, enterAxis, enterSign };
+}
+
+function rayVoxelDda(origin, dir, vox, maxT) {
+  const [nx, ny, nz] = vox.n;
+  const cell = vox.cell || 1;
+  const [ox, oy, oz] = vox.o;
+  const minB = [ox, oy, oz];
+  const maxB = [ox + nx * cell, oy + ny * cell, oz + nz * cell];
+
+  const boxHit = rayAabbIntersect(origin, dir, minB, maxB, 0.05, maxT);
+  if (!boxHit) return null;
+
+  const eps = 1e-5 * cell;
+  const tStart = Math.max(0.05, boxHit.tEnter);
+  const startX = origin[0] + dir[0] * (tStart + eps);
+  const startY = origin[1] + dir[1] * (tStart + eps);
+  const startZ = origin[2] + dir[2] * (tStart + eps);
+
+  let ix = clamp(Math.floor((startX - ox) / cell), 0, nx - 1);
+  let iy = clamp(Math.floor((startY - oy) / cell), 0, ny - 1);
+  let iz = clamp(Math.floor((startZ - oz) / cell), 0, nz - 1);
+
+  const stepX = dir[0] > 1e-9 ? 1 : dir[0] < -1e-9 ? -1 : 0;
+  const stepY = dir[1] > 1e-9 ? 1 : dir[1] < -1e-9 ? -1 : 0;
+  const stepZ = dir[2] > 1e-9 ? 1 : dir[2] < -1e-9 ? -1 : 0;
+
+  const tDeltaX = stepX !== 0 ? Math.abs(cell / dir[0]) : Infinity;
+  const tDeltaY = stepY !== 0 ? Math.abs(cell / dir[1]) : Infinity;
+  const tDeltaZ = stepZ !== 0 ? Math.abs(cell / dir[2]) : Infinity;
+
+  let tMaxX = stepX !== 0 ? (ox + (ix + (stepX > 0 ? 1 : 0)) * cell - origin[0]) / dir[0] : Infinity;
+  let tMaxY = stepY !== 0 ? (oy + (iy + (stepY > 0 ? 1 : 0)) * cell - origin[1]) / dir[1] : Infinity;
+  let tMaxZ = stepZ !== 0 ? (oz + (iz + (stepZ > 0 ? 1 : 0)) * cell - origin[2]) / dir[2] : Infinity;
+
+  let tCur = tStart;
+  let lastNorm = boxHit.enterAxis >= 0
+    ? [
+      boxHit.enterAxis === 0 ? boxHit.enterSign : 0,
+      boxHit.enterAxis === 1 ? boxHit.enterSign : 0,
+      boxHit.enterAxis === 2 ? boxHit.enterSign : 0,
+    ]
+    : vNorm([-dir[0], -dir[1], -dir[2]]);
+
+  const data = vox.data;
+  const pal = vox.pal;
+  const maxSteps = nx + ny + nz + 4;
+
+  for (let s = 0; s < maxSteps; s++) {
+    const idx = ix + nx * (iy + ny * iz);
+    if (idx >= 0 && idx < data.length) {
+      const m = decodeMatIndex(data, idx);
+      if (m > 0 && m < pal.length && pal[m]) {
+        const tHit = Math.max(0.05, tCur);
+        if (tHit >= maxT) return null;
+        const pos = [
+          origin[0] + dir[0] * tHit,
+          origin[1] + dir[1] * tHit,
+          origin[2] + dir[2] * tHit,
+        ];
+        const palHex = String(pal[m]).toLowerCase();
+        const mat = VOX_PAL_NAME[palHex] ?? 'voxel';
+        return {
+          t: tHit,
+          pos,
+          voxel: [ix, iy, iz],
+          hitKind: 'vox',
+          label: `${mat} block`,
+          mat,
+          hp: undefined,
+          normal: lastNorm,
+        };
+      }
+    }
+
+    if (tMaxX <= tMaxY && tMaxX <= tMaxZ) {
+      tCur = tMaxX;
+      ix += stepX;
+      tMaxX += tDeltaX;
+      lastNorm = [-stepX, 0, 0];
+    } else if (tMaxY <= tMaxZ) {
+      tCur = tMaxY;
+      iy += stepY;
+      tMaxY += tDeltaY;
+      lastNorm = [0, -stepY, 0];
+    } else {
+      tCur = tMaxZ;
+      iz += stepZ;
+      tMaxZ += tDeltaZ;
+      lastNorm = [0, 0, -stepZ];
+    }
+
+    if (
+      tCur > boxHit.tExit + 1e-4
+      || tCur >= maxT
+      || ix < 0 || ix >= nx
+      || iy < 0 || iy >= ny
+      || iz < 0 || iz >= nz
+    ) {
+      break;
+    }
+  }
+  return null;
+}
+
+function parseBounds3d(panel) {
+  const b3 = panel.bounds3d;
+  if (Array.isArray(b3) && b3.length === 6) {
+    return [b3[0], b3[1], b3[2], b3[3], b3[4], b3[5]];
+  }
+  if (Array.isArray(b3) && b3.length === 3 && Array.isArray(b3[0])) {
+    return [b3[0][0], b3[0][1], b3[1][0], b3[1][1], b3[2][0], b3[2][1]];
+  }
+  const [u0, u1, v0, v1] = panel.bounds ?? [0, 16, 0, 10];
+  if (panel.v === 2) return [u0, u1, -6, 6, v0, v1];
+  return [u0, u1, v0, v1, 0, 8];
+}
+
+function inferBackdrop(panel, drawables) {
+  if (panel?.backdrop) return panel.backdrop;
+  const name = String(panel?.name ?? '').toLowerCase();
+  if (panel?.isGraph) {
+    if (name.includes('occult') || name.includes('sanctum')) return 'occult';
+    const gd = drawables?.find((d) => d.k === 'graph0d');
+    if (gd?.world === 'occult') return 'occult';
+    return 'social';
+  }
+  if (panel?.is3d) {
+    if (name.includes('voxel')) return 'voxel3d';
+    if (name.includes('tower') || name.includes('rapier')) return 'tower3d';
+    if (name.includes('orbital') || name.includes('kinematic')) return 'orbital3d';
+    if (drawables?.some((d) => d.k === 'vox')) return 'voxel3d';
+    if (drawables?.some((d) => d.k === 'solid')) return 'tower3d';
+    return 'orbital3d';
+  }
+  if (name.includes('top-down') || name.includes('rpg')) return 'rpg';
+  const g2 = drawables?.find((d) => d.k === 'grid2');
+  if (g2) {
+    return g2.cell >= 0.45 ? 'rpg' : 'sand';
+  }
+  if (name.includes('side')) return 'rigid2d';
+  return 'rpg';
+}
+
+function inferFieldKind(d) {
+  if (d?.fieldKind) return String(d.fieldKind).toLowerCase();
+  const lbl = String(d?.label ?? '').toLowerCase();
+  for (const kind of ['vortex', 'attract', 'repel', 'levitate', 'barrier', 'accelerate', 'damp', 'weaken', 'anchor', 'cloak', 'gravity']) {
+    if (lbl.startsWith(kind) || lbl.includes(kind)) return kind;
+  }
+  return null;
+}
+
+function inferLinkKind(d) {
+  if (d?.style) return String(d.style).toLowerCase();
+  if (d?.kind) return String(d.kind).toLowerCase();
+  const lbl = String(d?.label ?? '').toLowerCase();
+  if (lbl.includes('chain') || lbl.includes('lightning') || lbl.includes('arc')) return 'chain';
+  if (lbl.includes('beam') || lbl.includes('laser') || lbl.includes('ray')) return 'beam';
+  return 'tether';
+}
+
+function inferMaterialKind(d) {
+  if (d?.mat) return String(d.mat).toLowerCase();
+  const tags = d?.tags ?? [];
+  for (const t of tags) {
+    const tl = String(t).toLowerCase();
+    if (tl === 'explosive' || tl === 'keg' || tl === 'powder') return 'explosive';
+    if (tl === 'ice' || tl === 'frost' || tl === 'frozen') return 'ice';
+    if (tl === 'metal') return 'metal';
+  }
+  return null;
+}
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
+function camDiffers(a, b) {
+  if (!a || !b) return true;
+  if (a.yaw !== b.yaw || a.pitch !== b.pitch || a.zoom !== b.zoom) return true;
+  const ap = a.pan ?? [0, 0, 0];
+  const bp = b.pan ?? [0, 0, 0];
+  return ap[0] !== bp[0] || ap[1] !== bp[1] || ap[2] !== bp[2];
+}
+
+export function geom(panel, x, y, w, h, cam) {
+  if (panel.is3d) {
+    const b3 = parseBounds3d(panel);
+    const [x0, x1, y0, y1, z0, z1] = b3;
+    const rawPan = Array.isArray(cam?.pan) && cam.pan.length === 3 ? cam.pan : DEFAULT_CAM.pan;
+    const pan = [
+      Number.isFinite(rawPan[0]) ? rawPan[0] : 0,
+      Number.isFinite(rawPan[1]) ? rawPan[1] : 0,
+      Number.isFinite(rawPan[2]) ? rawPan[2] : 0,
+    ];
+    const cx = (x0 + x1) * 0.5 + pan[0];
+    const cy = (y0 + y1) * 0.5 + pan[1];
+    const cz = (z0 + z1) * 0.5 + pan[2];
+    const dx = Math.max(1, x1 - x0);
+    const dy = Math.max(1, y1 - y0);
+    const dz = Math.max(1, z1 - z0);
+    const radius = Math.max(2, Math.hypot(dx, dy, dz) * 0.5);
+
+    const yaw = Number.isFinite(cam?.yaw) ? cam.yaw : DEFAULT_CAM.yaw;
+    const pitch = clamp(Number.isFinite(cam?.pitch) ? cam.pitch : DEFAULT_CAM.pitch, -0.2, 1.45);
+    const zoom = clamp(Number.isFinite(cam?.zoom) ? cam.zoom : DEFAULT_CAM.zoom, 0.4, 3.5);
+
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const cosP = Math.cos(pitch);
+    const sinP = Math.sin(pitch);
+
+    // Right-handed Z-up orthonormal camera basis:
+    // At yaw = 0, camera sits along -Y looking toward +Y (+X right, +Z up).
+    const F = [-sinY * cosP, cosY * cosP, -sinP];
+    const R = [cosY, sinY, 0];
+    const U = [-sinY * sinP, cosY * sinP, cosP];
+
+    // Horizontal movement basis derived strictly from camera yaw
+    const camBasis = {
+      forwardXY: [-sinY, cosY],
+      rightXY: [cosY, sinY],
+    };
+
+    const dist = radius * 2.35;
+    const eye = [cx - F[0] * dist, cy - F[1] * dist, cz - F[2] * dist];
+
+    const maxHoriz = Math.hypot(dx, dy);
+    const maxVert = Math.hypot(dz, 0.5 * maxHoriz);
+    const fW = (w * 0.44 * dist) / Math.max(1, maxHoriz * 0.52);
+    const fH = (h * 0.40 * dist) / Math.max(1, maxVert * 0.52);
+    const f = Math.max(40, Math.min(fW, fH) * zoom);
+
+    const scx = x + w * 0.5;
+    const scy = y + h * 0.53;
+    const groundZ = z0;
+    const midZ = Number.isFinite(panel.castZ) ? panel.castZ : (z0 + z1) * 0.5;
+    const uAxis = panel.u ?? 0;
+    const vAxis = panel.v ?? 1;
+
+    const project = (p) => {
+      const rx = (p[0] - eye[0]) * R[0] + (p[1] - eye[1]) * R[1] + (p[2] - eye[2]) * R[2];
+      const ry = (p[0] - eye[0]) * U[0] + (p[1] - eye[1]) * U[1] + (p[2] - eye[2]) * U[2];
+      const rz = (p[0] - eye[0]) * F[0] + (p[1] - eye[1]) * F[1] + (p[2] - eye[2]) * F[2];
+      const safeZ = Math.max(0.35, rz);
+      return [scx + (rx / safeZ) * f, scy - (ry / safeZ) * f];
+    };
+
+    const depthOf = (p) =>
+      (p[0] - eye[0]) * F[0] + (p[1] - eye[1]) * F[1] + (p[2] - eye[2]) * F[2];
+
+    const scaleAt = (p) => {
+      const rz = Math.max(0.35, depthOf(p));
+      return f / rz;
+    };
+
+    const rayAt = (sx, sy) => {
+      const ndcX = (sx - scx) / f;
+      const ndcY = -(sy - scy) / f;
+      const dir = vNorm([
+        F[0] + ndcX * R[0] + ndcY * U[0],
+        F[1] + ndcX * R[1] + ndcY * U[1],
+        F[2] + ndcX * R[2] + ndcY * U[2],
+      ]);
+      return { origin: [eye[0], eye[1], eye[2]], dir };
+    };
+
+    const pick3d = (sx, sy, drawables = [], fallbackZ = midZ) => {
+      const { origin, dir } = rayAt(sx, sy);
+      let best = null;
+      let bestT = Infinity;
+
+      for (const d of drawables) {
+        if (!d) continue;
+
+        if (d.k === 'ball' && d.p) {
+          const rad = Math.max(0.15, (d.r ?? 0.35) + 0.15);
+          const ocx = origin[0] - d.p[0];
+          const ocy = origin[1] - d.p[1];
+          const ocz = origin[2] - d.p[2];
+          const b = ocx * dir[0] + ocy * dir[1] + ocz * dir[2];
+          const c = ocx * ocx + ocy * ocy + ocz * ocz - rad * rad;
+          const disc = b * b - c;
+          if (disc >= 0) {
+            const sq = Math.sqrt(disc);
+            let t = -b - sq;
+            if (t < 0.05) t = -b + sq;
+            if (t >= 0.05 && t < bestT) {
+              bestT = t;
+              const hitPt = [
+                origin[0] + dir[0] * t,
+                origin[1] + dir[1] * t,
+                origin[2] + dir[2] * t,
+              ];
+              const lbl = d.label
+                || (d.mat && d.kind ? `${d.mat} ${d.kind}` : (d.mat || d.kind || 'body'));
+              best = {
+                pos: hitPt,
+                hitKind: 'ball',
+                id: d.id,
+                label: lbl,
+                mat: d.mat,
+                hp: d.hp,
+                tags: d.tags,
+                normal: vNorm(vSub(hitPt, d.p)),
+              };
+            }
+          }
+        } else if (d.k === 'solid' && d.pts && d.pts.length >= 4) {
+          const pts = d.pts;
+          // Fast AABB reject before exact oriented face triangles
+          let minX = Infinity, minY = Infinity, minZ = Infinity;
+          let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+          for (const p of pts) {
+            if (p[0] < minX) minX = p[0];
+            if (p[1] < minY) minY = p[1];
+            if (p[2] < minZ) minZ = p[2];
+            if (p[0] > maxX) maxX = p[0];
+            if (p[1] > maxY) maxY = p[1];
+            if (p[2] > maxZ) maxZ = p[2];
+          }
+          const aabbHit = rayAabbIntersect(origin, dir, [minX, minY, minZ], [maxX, maxY, maxZ], 0.05, bestT);
+          if (!aabbHit) continue;
+
+          if (pts.length === 8) {
+            let localT = bestT;
+            let localNorm = null;
+            for (const face of SOLID_FACES) {
+              const v0 = pts[face[0]];
+              const v1 = pts[face[1]];
+              const v2 = pts[face[2]];
+              const v3 = pts[face[3]];
+              const tA = rayTriIntersect(origin, dir, v0, v1, v2);
+              const tB = rayTriIntersect(origin, dir, v0, v2, v3);
+              const tHit = tA !== null && tB !== null ? Math.min(tA, tB) : (tA ?? tB);
+              if (tHit !== null && tHit < localT) {
+                localT = tHit;
+                const n = vNorm(vCross(vSub(v1, v0), vSub(v2, v0)));
+                localNorm = vDot(n, dir) > 0 ? [-n[0], -n[1], -n[2]] : n;
+              }
+            }
+            if (localNorm !== null && localT < bestT) {
+              bestT = localT;
+              const hitPt = [
+                origin[0] + dir[0] * localT,
+                origin[1] + dir[1] * localT,
+                origin[2] + dir[2] * localT,
+              ];
+              const lbl = d.label
+                || (d.mat && d.kind ? `${d.mat} ${d.kind}` : (d.mat || d.kind || 'solid'));
+              best = {
+                pos: hitPt,
+                hitKind: 'solid',
+                id: d.id,
+                label: lbl,
+                mat: d.mat,
+                hp: d.hp,
+                tags: d.tags,
+                normal: localNorm,
+              };
+            }
+          } else if (aabbHit.tEnter < bestT) {
+            const tHit = Math.max(0.05, aabbHit.tEnter);
+            bestT = tHit;
+            const hitPt = [
+              origin[0] + dir[0] * tHit,
+              origin[1] + dir[1] * tHit,
+              origin[2] + dir[2] * tHit,
+            ];
+            const normal = aabbHit.enterAxis >= 0
+              ? [
+                aabbHit.enterAxis === 0 ? aabbHit.enterSign : 0,
+                aabbHit.enterAxis === 1 ? aabbHit.enterSign : 0,
+                aabbHit.enterAxis === 2 ? aabbHit.enterSign : 0,
+              ]
+              : vNorm([-dir[0], -dir[1], -dir[2]]);
+            const lbl = d.label
+              || (d.mat && d.kind ? `${d.mat} ${d.kind}` : (d.mat || d.kind || 'solid'));
+            best = {
+              pos: hitPt,
+              hitKind: 'solid',
+              id: d.id,
+              label: lbl,
+              mat: d.mat,
+              hp: d.hp,
+              tags: d.tags,
+              normal,
+            };
+          }
+        } else if (d.k === 'vox' && d.data && d.n) {
+          const vHit = rayVoxelDda(origin, dir, d, bestT);
+          if (vHit && vHit.t < bestT) {
+            bestT = vHit.t;
+            best = {
+              pos: vHit.pos,
+              voxel: vHit.voxel,
+              hitKind: 'vox',
+              label: vHit.label,
+              mat: vHit.mat,
+              hp: vHit.hp,
+              normal: vHit.normal,
+            };
+          }
+        }
+      }
+
+      if (best) return best;
+
+      // Open space fallback: intersect ray with horizontal plane z = fallbackZ
+      // (or floor z = z0 when looking steeply down and floor lies inside bounds3d).
+      const targetZ = clamp(Number.isFinite(fallbackZ) ? fallbackZ : midZ, z0, z1);
+      let planePt = null;
+      const inBoundsXY = (px, py) => px >= x0 && px <= x1 && py >= y0 && py <= y1;
+
+      if (Math.abs(dir[2]) > 1e-4) {
+        const tCaster = (targetZ - origin[2]) / dir[2];
+        const tFloor = (z0 - origin[2]) / dir[2];
+        const steepDown = pitch > 0.85 && dir[2] < -0.75;
+
+        if (steepDown && tFloor > 0.1 && tFloor < dist * 6) {
+          const fx = origin[0] + dir[0] * tFloor;
+          const fy = origin[1] + dir[1] * tFloor;
+          if (inBoundsXY(fx, fy)) {
+            planePt = [fx, fy, z0];
+          }
+        }
+
+        if (!planePt && tCaster > 0.1 && tCaster < dist * 6) {
+          const hx = origin[0] + dir[0] * tCaster;
+          const hy = origin[1] + dir[1] * tCaster;
+          if (inBoundsXY(hx, hy) || !(tFloor > 0.1 && tFloor < dist * 6)) {
+            planePt = [clamp(hx, x0, x1), clamp(hy, y0, y1), targetZ];
+          } else {
+            const fx = origin[0] + dir[0] * tFloor;
+            const fy = origin[1] + dir[1] * tFloor;
+            planePt = inBoundsXY(fx, fy)
+              ? [fx, fy, z0]
+              : [clamp(hx, x0, x1), clamp(hy, y0, y1), targetZ];
+          }
+        } else if (!planePt && tFloor > 0.1 && tFloor < dist * 6) {
+          const fx = origin[0] + dir[0] * tFloor;
+          const fy = origin[1] + dir[1] * tFloor;
+          planePt = [clamp(fx, x0, x1), clamp(fy, y0, y1), z0];
+        }
+      }
+
+      if (!planePt) {
+        const box = rayAabbIntersect(origin, dir, [x0, y0, z0], [x1, y1, z1], 0.05, dist * 6);
+        const tUse = box ? (box.tEnter + box.tExit) * 0.5 : dist;
+        planePt = [
+          clamp(origin[0] + dir[0] * tUse, x0, x1),
+          clamp(origin[1] + dir[1] * tUse, y0, y1),
+          clamp(origin[2] + dir[2] * tUse, z0, z1),
+        ];
+      }
+
+      return {
+        pos: planePt,
+        hitKind: 'plane',
+        label: null,
+        mat: null,
+        hp: undefined,
+        normal: [0, 0, 1],
+      };
+    };
+
+    const unpx3d = (sx, sy, planeZ = midZ) => {
+      const { origin, dir } = rayAt(sx, sy);
+      let hit;
+      if (Math.abs(dir[2]) > 1e-4) {
+        const tHit = (planeZ - origin[2]) / dir[2];
+        if (tHit > 0.1 && tHit < dist * 6) {
+          hit = [origin[0] + dir[0] * tHit, origin[1] + dir[1] * tHit, planeZ];
+        }
+      }
+      if (!hit) {
+        hit = [origin[0] + dir[0] * dist, origin[1] + dir[1] * dist, planeZ];
+      }
+      const padX = dx * 0.4;
+      const padY = dy * 0.4;
+      return [
+        clamp(hit[0], x0 - padX, x1 + padX),
+        clamp(hit[1], y0 - padY, y1 + padY),
+        planeZ,
+      ];
+    };
+
+    const [bu0, bu1, bv0, bv1] = panel.bounds ?? [x0, x1, y0, y1];
+    return {
+      s: f / dist,
+      f,
+      scx,
+      scy,
+      x,
+      y,
+      w,
+      h,
+      isGraph: false,
+      is3d: true,
+      bounds3d: b3,
+      groundZ,
+      midZ,
+      target: [cx, cy, cz],
+      eye,
+      F,
+      R,
+      U,
+      cam: { yaw, pitch, zoom, pan },
+      basis: { R, U, F },
+      camBasis,
+      px: project,
+      depth: depthOf,
+      scaleAt,
+      rayAt,
+      pick3d,
+      unpx3d,
+      pu: (u) => {
+        const pt = [cx, cy, midZ];
+        pt[uAxis] = u;
+        return project(pt)[0];
+      },
+      pv: (v) => {
+        const pt = [cx, cy, midZ];
+        pt[vAxis] = v;
+        return project(pt)[1];
+      },
+      unpx: (sx, sy) => {
+        const hit = unpx3d(sx, sy, midZ);
+        if (uAxis === 0 && vAxis === 1) return [hit[0], hit[1]];
+        const fallbackU = clamp(hit[uAxis], bu0 - 4, bu1 + 4);
+        const fallbackV = clamp(hit[vAxis], bv0 - 4, bv1 + 4);
+        return [fallbackU, fallbackV];
+      },
+      dir: (d) => [vDot(d, R), -vDot(d, U)],
+    };
+  }
+
   const [u0, u1, v0, v1] = panel.bounds;
   if (panel.isGraph) {
-    const padX = Math.min(52, Math.max(26, w * 0.08));
-    const padY = Math.min(46, Math.max(28, h * 0.1));
+    const padX = Math.min(54, Math.max(26, w * 0.085));
+    const padY = Math.min(48, Math.max(28, h * 0.105));
     const gw = Math.max(40, w - 2 * padX);
     const gh = Math.max(40, h - 2 * padY);
     return {
       s: Math.min(gw, gh),
-      x, y, w, h, isGraph: true,
+      x, y, w, h, isGraph: true, is3d: false,
       px: (p) => [x + padX + (p[0] - u0) * gw / (u1 - u0), y + padY + (v1 - p[1]) * gh / (v1 - v0)],
       pu: (u) => x + padX + (u - u0) * gw / (u1 - u0),
       pv: (v) => y + padY + (v1 - v) * gh / (v1 - v0),
@@ -101,7 +902,7 @@ export function geom(panel, x, y, w, h) {
   const ox = x + (w - s * (u1 - u0)) / 2;
   const oy = y + (h - s * (v1 - v0)) / 2;
   return {
-    s, x: ox, y: oy, w: s * (u1 - u0), h: s * (v1 - v0), isGraph: false,
+    s, x: ox, y: oy, w: s * (u1 - u0), h: s * (v1 - v0), isGraph: false, is3d: false,
     px: (p) => [ox + (p[panel.u] - u0) * s, oy + (v1 - p[panel.v]) * s],
     pu: (u) => ox + (u - u0) * s,
     pv: (v) => oy + (v1 - v) * s,
@@ -126,46 +927,967 @@ function hull(pts) {
   return lo.slice(0, -1).concat(up.slice(0, -1));
 }
 
-function shade(hex, k) {
-  const n = parseInt(hex.slice(1), 16);
-  const f = (c) => Math.round(Math.max(0, Math.min(255, c * k)));
-  return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
+// =========================================================================
+// Clean Flat Backdrops & 3D Perspective Ground Grid
+// =========================================================================
+
+function drawBackdrop2D(ctx, g, panel, backdrop, detail) {
+  const { x, y, w, h } = g;
+  const [u0, u1, v0, v1] = panel.bounds;
+
+  ctx.fillStyle = backdrop === 'sand' ? SURFACE : '#111722';
+  ctx.fillRect(x, y, w, h);
+
+  if (!detail) return;
+
+  const spanU = Math.max(1, u1 - u0);
+  const step = backdrop === 'rpg' ? (spanU > 18 ? 1 : 0.5) : spanU > 18 ? 2 : 1;
+  ctx.save();
+  ctx.lineWidth = 1;
+  const startU = Math.ceil(u0 / step) * step;
+  const startV = Math.ceil(v0 / step) * step;
+  for (let u = startU; u <= u1; u += step) {
+    const px = Math.round(g.pu(u)) + 0.5;
+    const isMajor = Math.abs(Math.round(u / (step * 4)) * step * 4 - u) < 1e-4;
+    ctx.strokeStyle = isMajor ? 'rgba(71, 85, 105, 0.24)' : 'rgba(51, 65, 85, 0.12)';
+    ctx.beginPath();
+    ctx.moveTo(px, y);
+    ctx.lineTo(px, y + h);
+    ctx.stroke();
+  }
+  for (let v = startV; v <= v1; v += step) {
+    const py = Math.round(g.pv(v)) + 0.5;
+    const isMajor = Math.abs(Math.round(v / (step * 4)) * step * 4 - v) < 1e-4;
+    ctx.strokeStyle = isMajor ? 'rgba(71, 85, 105, 0.24)' : 'rgba(51, 65, 85, 0.12)';
+    ctx.beginPath();
+    ctx.moveTo(x, py);
+    ctx.lineTo(x + w, py);
+    ctx.stroke();
+  }
+
+  // Flat solid ground floor slab for side-view worlds (`rigid2d`)
+  if (backdrop === 'rigid2d' && v0 < 0.05 && v1 > 0) {
+    const gy = g.pv(0);
+    ctx.fillStyle = '#18202e';
+    ctx.fillRect(x, gy, w, y + h - gy);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, gy + 0.5);
+    ctx.lineTo(x + w, gy + 0.5);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#243042';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  }
+  ctx.restore();
 }
 
+function drawBackdrop3D(ctx, g, backdrop, detail) {
+  const { x, y, w, h, bounds3d, groundZ } = g;
+  const [x0, x1, y0, y1, , z1] = bounds3d;
+
+  ctx.save();
+  ctx.fillStyle = SURFACE;
+  ctx.fillRect(x, y, w, h);
+
+  // Flat ground plane quad at z = groundZ
+  const c00 = g.px([x0, y0, groundZ]);
+  const c10 = g.px([x1, y0, groundZ]);
+  const c11 = g.px([x1, y1, groundZ]);
+  const c01 = g.px([x0, y1, groundZ]);
+
+  ctx.beginPath();
+  ctx.moveTo(c00[0], c00[1]);
+  ctx.lineTo(c10[0], c10[1]);
+  ctx.lineTo(c11[0], c11[1]);
+  ctx.lineTo(c01[0], c01[1]);
+  ctx.closePath();
+  ctx.fillStyle = backdrop === 'voxel3d' ? '#121b1a' : '#111722';
+  ctx.fill();
+
+  // Crisp 1px perspective gridlines on floor z = groundZ
+  const dx = x1 - x0;
+  const step = dx > 20 ? 2 : 1;
+  const gridCol = 'rgba(71, 85, 105, 0.22)';
+  const majorCol = 'rgba(100, 116, 139, 0.38)';
+
+  ctx.lineWidth = detail ? 1 : 0.7;
+  const sxStart = Math.ceil(x0 / step) * step;
+  for (let gx = sxStart; gx <= x1 + 1e-4; gx += step) {
+    const p1 = g.px([gx, y0, groundZ]);
+    const p2 = g.px([gx, y1, groundZ]);
+    const isMaj = Math.abs(Math.round(gx / (step * 4)) * step * 4 - gx) < 1e-3;
+    ctx.strokeStyle = isMaj ? majorCol : gridCol;
+    ctx.beginPath();
+    ctx.moveTo(p1[0], p1[1]);
+    ctx.lineTo(p2[0], p2[1]);
+    ctx.stroke();
+  }
+  const syStart = Math.ceil(y0 / step) * step;
+  for (let gy = syStart; gy <= y1 + 1e-4; gy += step) {
+    const p1 = g.px([x0, gy, groundZ]);
+    const p2 = g.px([x1, gy, groundZ]);
+    const isMaj = Math.abs(Math.round(gy / (step * 4)) * step * 4 - gy) < 1e-3;
+    ctx.strokeStyle = isMaj ? majorCol : gridCol;
+    ctx.beginPath();
+    ctx.moveTo(p1[0], p1[1]);
+    ctx.lineTo(p2[0], p2[1]);
+    ctx.stroke();
+  }
+
+  // Crisp 1px floor border
+  ctx.beginPath();
+  ctx.moveTo(c00[0], c00[1]);
+  ctx.lineTo(c10[0], c10[1]);
+  ctx.lineTo(c11[0], c11[1]);
+  ctx.lineTo(c01[0], c01[1]);
+  ctx.closePath();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Simple 3D axis indicator triad at (x0, y0, groundZ)
+  if (detail) {
+    const axisLen = Math.min(2.4, Math.max(1.2, (x1 - x0) * 0.11));
+    const po = g.px([x0, y0, groundZ]);
+    const axes = [
+      { to: [x0 + axisLen, y0, groundZ], col: '#f87171', lbl: 'X' },
+      { to: [x0, y0 + axisLen, groundZ], col: '#4ade80', lbl: 'Y' },
+      { to: [x0, y0, Math.min(z1, groundZ + axisLen)], col: '#38bdf8', lbl: 'Z' },
+    ];
+    ctx.font = '700 9px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const ax of axes) {
+      const pe = g.px(ax.to);
+      ctx.beginPath();
+      ctx.moveTo(po[0], po[1]);
+      ctx.lineTo(pe[0], pe[1]);
+      ctx.strokeStyle = ax.col;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.fillStyle = ax.col;
+      ctx.fillText(ax.lbl, pe[0] + (pe[0] - po[0]) * 0.22, pe[1] + (pe[1] - po[1]) * 0.22);
+    }
+    ctx.textBaseline = 'alphabetic';
+  }
+  ctx.restore();
+}
+
+// =========================================================================
+// Clean Flat OGMR Overlays (Links, Force Field Arrows, Pills, Callouts)
+// =========================================================================
+
+function drawStyledLink(ctx, g, a, b, color, opts = {}) {
+  const { dashed = false, width = 1.5, label = null, detail = true, kind = 'tether' } = opts;
+  const [x1, y1] = g.px(a);
+  const [x2, y2] = g.px(b);
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+  const hex = asHex(color, '#38bdf8');
+
+  ctx.save();
+  if (kind === 'chain') {
+    const segs = Math.max(4, Math.min(12, Math.round(len / 18)));
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    for (let i = 1; i < segs; i++) {
+      const t = i / segs;
+      const side = i % 2 === 0 ? 1 : -1;
+      const amp = Math.min(5, len * 0.06) * side;
+      ctx.lineTo(x1 + dx * t + nx * amp, y1 + dy * t + ny * amp);
+    }
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = hex;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  } else if (kind === 'beam') {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = hex;
+    ctx.lineWidth = width + 0.8;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  } else {
+    // Simple clean tether line
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    if (dashed || kind === 'tether') ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = hex;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Flat endpoint dots
+  ctx.fillStyle = hex;
+  ctx.beginPath();
+  ctx.arc(x1, y1, detail ? 2.5 : 1.8, 0, Math.PI * 2);
+  ctx.arc(x2, y2, detail ? 2.5 : 1.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (detail && label) {
+    ctx.font = '600 9px system-ui, sans-serif';
+    ctx.fillStyle = INK;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, (x1 + x2) * 0.5, (y1 + y2) * 0.5 - 5);
+  }
+  ctx.restore();
+}
+
+function drawFlatArrow(ctx, x1, y1, x2, y2, head = 4) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.lineTo(x2 - ux * head - uy * (head * 0.6), y2 - uy * head + ux * (head * 0.6));
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - ux * head + uy * (head * 0.6), y2 - uy * head - ux * (head * 0.6));
+  ctx.stroke();
+}
+
+function drawFieldMotif2D(ctx, cx, cy, r, hex, fieldKind, detail) {
+  if (!fieldKind || !detail || r < 10) return;
+  ctx.save();
+  ctx.strokeStyle = alpha(hex, 0.72);
+  ctx.lineWidth = 1.2;
+
+  if (fieldKind === 'vortex') {
+    // Clean tangential directional arcs
+    const arms = 4;
+    const rr = r * 0.58;
+    for (let k = 0; k < arms; k++) {
+      const a0 = (k * Math.PI * 2) / arms;
+      const a1 = a0 + 0.9;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr, a0, a1);
+      ctx.stroke();
+      const ex = cx + Math.cos(a1) * rr;
+      const ey = cy + Math.sin(a1) * rr;
+      const tx = -Math.sin(a1);
+      const ty = Math.cos(a1);
+      drawFlatArrow(ctx, ex - tx * 5, ey - ty * 5, ex, ey, 3.8);
+    }
+  } else if (fieldKind === 'attract') {
+    const spokes = 4;
+    for (let k = 0; k < spokes; k++) {
+      const a = (k * Math.PI * 2) / spokes + Math.PI / 4;
+      drawFlatArrow(
+        ctx,
+        cx + Math.cos(a) * r * 0.78,
+        cy + Math.sin(a) * r * 0.78,
+        cx + Math.cos(a) * r * 0.34,
+        cy + Math.sin(a) * r * 0.34,
+        4,
+      );
+    }
+  } else if (fieldKind === 'repel') {
+    const spokes = 4;
+    for (let k = 0; k < spokes; k++) {
+      const a = (k * Math.PI * 2) / spokes + Math.PI / 4;
+      drawFlatArrow(
+        ctx,
+        cx + Math.cos(a) * r * 0.32,
+        cy + Math.sin(a) * r * 0.32,
+        cx + Math.cos(a) * r * 0.78,
+        cy + Math.sin(a) * r * 0.78,
+        4,
+      );
+    }
+  } else if (fieldKind === 'levitate' || fieldKind === 'gravity') {
+    const cols = [-0.36, 0, 0.36];
+    for (const c of cols) {
+      const px = cx + c * r;
+      drawFlatArrow(ctx, px, cy + r * 0.34, px, cy - r * 0.34, 4);
+    }
+  } else if (fieldKind === 'barrier') {
+    // Crisp flat inner hexagon outline
+    ctx.beginPath();
+    for (let k = 0; k <= 6; k++) {
+      const a = (k * Math.PI * 2) / 6;
+      const px = cx + Math.cos(a) * (r * 0.88);
+      const py = cy + Math.sin(a) * (r * 0.88);
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPolygonDrawable(ctx, g, pts, strokeCol, fillCol, dash, labelText, detail, opts = {}) {
+  if (!pts || pts.length < 2) return;
+  const proj = pts.map((p) => g.px(p));
+  const hex = asHex(strokeCol, '#a78bfa');
+  ctx.save();
+  ctx.beginPath();
+  proj.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  if (proj.length >= 3) ctx.closePath();
+  ctx.fillStyle = fillCol ?? alpha(hex, 0.11);
+  if (proj.length >= 3) ctx.fill();
+  if (dash) ctx.setLineDash(dash);
+  ctx.strokeStyle = hex;
+  ctx.lineWidth = 1.35;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  let cx = 0;
+  let cy = 0;
+  let minY = Infinity;
+  let maxDist = 0;
+  for (const [x, y] of proj) {
+    cx += x;
+    cy += y;
+    if (y < minY) minY = y;
+  }
+  cx /= proj.length;
+  cy /= proj.length;
+  for (const [x, y] of proj) {
+    const dd = Math.hypot(x - cx, y - cy);
+    if (dd > maxDist) maxDist = dd;
+  }
+
+  if (opts.fieldKind && detail) {
+    drawFieldMotif2D(ctx, cx, cy, maxDist * 0.75, hex, opts.fieldKind, detail);
+  }
+
+  if (detail && labelText) {
+    ctx.font = '600 9.5px system-ui, sans-serif';
+    ctx.fillStyle = INK;
+    ctx.textAlign = 'center';
+    ctx.fillText(labelText, cx, minY - 4);
+  }
+  ctx.restore();
+}
+
+function formatStatusPill(rawTag) {
+  const s = String(rawTag).trim();
+  const l = s.toLowerCase();
+  if (l === 'burning' || l === 'burn') return { text: 'BURN', bg: '#431407', fg: '#fdba74', bd: '#f97316' };
+  if (l === 'wet') return { text: 'WET', bg: '#172554', fg: '#93c5fd', bd: '#3b82f6' };
+  if (l === 'oiled' || l === 'oil') return { text: 'OIL', bg: '#451a03', fg: '#fcd34d', bd: '#b45309' };
+  if (l === 'frozen' || l === 'frost' || l === 'ice') return { text: 'FRZ', bg: '#083344', fg: '#a5f3fc', bd: '#22d3ee' };
+  if (l.startsWith('vuln')) return { text: 'VULN', bg: '#4c0519', fg: '#fda4af', bd: '#f43f5e' };
+  if (l.startsWith('poison')) return { text: 'PSN', bg: '#052e16', fg: '#86efac', bd: '#22c55e' };
+  if (l === 'acid') return { text: 'ACID', bg: '#1a2e05', fg: '#d9f99d', bd: '#84cc16' };
+  if (l === 'charged') return { text: 'ZAP', bg: '#422006', fg: '#fef08a', bd: '#facc15' };
+  if (l.startsWith('shield')) return { text: s.replace(/^shield\s*/i, 'SHD '), bg: '#083344', fg: '#67e8f9', bd: '#22d3ee' };
+  if (l === 'anchored') return { text: 'ANCH', bg: '#451a03', fg: '#fde68a', bd: '#f59e0b' };
+  if (l === 'cloaked') return { text: 'CLK', bg: '#1e1b4b', fg: '#c7d2fe', bd: '#6366f1' };
+  if (l === 'levitate' || l.startsWith('lift')) return { text: 'LEV', bg: '#2e1065', fg: '#ddd6fe', bd: '#a78bfa' };
+  if (l.startsWith('haste')) return { text: 'HAST', bg: '#083344', fg: '#67e8f9', bd: '#06b6d4' };
+  if (l.startsWith('slow')) return { text: 'SLOW', bg: '#1e293b', fg: '#cbd5e1', bd: '#64748b' };
+  if (l === 'powder' || l === 'keg' || l === 'explosive') return { text: 'BOOM', bg: '#450a0a', fg: '#fca5a5', bd: '#ef4444' };
+  if (l === 'bleed') return { text: 'BLD', bg: '#450a0a', fg: '#fca5a5', bd: '#dc2626' };
+  if (l === 'slimed' || l === 'slime') return { text: 'SLM', bg: '#1a2e05', fg: '#bef264', bd: '#84cc16' };
+  if (l.startsWith('imbue:')) return { text: s.slice(6).toUpperCase().slice(0, 5), bg: '#1a2e05', fg: '#d9f99d', bd: '#a3e635' };
+  return { text: s.toUpperCase().slice(0, 6), bg: '#1e293b', fg: '#e2e8f0', bd: '#475569' };
+}
+
+function drawStatusPills(ctx, x, y, tags) {
+  if (!tags || !tags.length) return;
+  ctx.save();
+  ctx.font = '700 8px system-ui, sans-serif';
+  const maxShow = 3;
+  const shown = tags.slice(0, maxShow).map(formatStatusPill);
+  if (tags.length > maxShow) {
+    shown.push({ text: `+${tags.length - maxShow}`, bg: '#1e293b', fg: '#94a3b8', bd: '#475569' });
+  }
+  const gap = 2.5;
+  const padX = 3.5;
+  const h = 11;
+  const widths = shown.map((p) => ctx.measureText(p.text).width + padX * 2);
+  const totalW = widths.reduce((a, b) => a + b, 0) + gap * (shown.length - 1);
+  let curX = x - totalW * 0.5;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < shown.length; i++) {
+    const p = shown[i];
+    const pw = widths[i];
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(curX, y, pw, h);
+    ctx.strokeStyle = p.bd;
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(curX + 0.4, y + 0.4, pw - 0.8, h - 0.8);
+    ctx.fillStyle = p.fg;
+    ctx.fillText(p.text, curX + padX, y + h * 0.5 + 0.5);
+    curX += pw + gap;
+  }
+  ctx.restore();
+}
+
+function drawCalloutBadge(ctx, sx, sy, text, color, progress = 0) {
+  if (!text) return;
+  const p = clamp(progress, 0, 1);
+  const fade = p < 0.72 ? 1 : clamp((1 - p) / 0.28, 0, 1);
+  if (fade <= 0.02) return;
+  const hex = asHex(color, '#fde047');
+  const cy = sy - 12 - p * 18;
+
+  ctx.save();
+  ctx.globalAlpha *= fade;
+  ctx.font = '700 9.5px system-ui, sans-serif';
+  const tw = ctx.measureText(text).width;
+  const pw = tw + 10;
+  const ph = 15;
+  const bx = sx - pw * 0.5;
+  const by = cy - ph * 0.5;
+
+  drawRoundedRectPath(ctx, bx, by, pw, ph, 3);
+  ctx.fillStyle = 'rgba(13, 17, 23, 0.92)';
+  ctx.fill();
+  ctx.strokeStyle = hex;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = mixHex(hex, '#ffffff', 0.25);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, sx, cy + 0.5);
+  ctx.restore();
+}
+
+// =========================================================================
+// Flat-Shaded 3D Perspective Drawables (Ball, Solid, Voxel, Zone)
+// =========================================================================
+
+function draw3DDropShadow(ctx, g, p, radius) {
+  const h = Math.max(0, p[2] - g.groundZ);
+  const foot = [p[0], p[1], g.groundZ];
+  const [sx, sy] = g.px(foot);
+  const sr = Math.max(2, radius * g.scaleAt(foot) * clamp(1 - h * 0.04, 0.45, 1.0));
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, sr, sr * 0.44, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  ctx.fill();
+
+  if (h > 0.6) {
+    const [bx, by] = g.px(p);
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(sx, sy);
+    ctx.setLineDash([2, 3]);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+function drawBall3D(ctx, g, d, opts) {
+  const { ghost, detail } = opts;
+  if (g.depth(d.p) < 0.25) return;
+  const [x, y] = g.px(d.p);
+  const r = Math.max(2.4, d.r * g.scaleAt(d.p));
+  const hex = asHex(d.c, '#e5e7eb');
+  const mat = inferMaterialKind(d);
+
+  ctx.save();
+  if (d.alpha !== undefined) ctx.globalAlpha *= clamp(d.alpha, 0.18, 1);
+
+  if (d.ring && !ghost) {
+    const ringHex = asHex(d.ring, '#22d3ee');
+    ctx.beginPath();
+    ctx.arc(x, y, r + 3.2, 0, Math.PI * 2);
+    ctx.strokeStyle = ringHex;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  // Clean flat circle fill + crisp 1px dark border
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = mat === 'ice' ? alpha(hex, 0.85) : hex;
+  ctx.fill();
+  ctx.strokeStyle = mat === 'ice' ? '#a5f3fc' : 'rgba(11, 15, 22, 0.78)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  if (detail && !ghost) {
+    if (d.hp !== undefined && d.hp < 0.999) {
+      const bw = Math.max(16, 2.0 * r);
+      ctx.fillStyle = '#0d1117';
+      ctx.fillRect(x - bw * 0.5, y - r - 7, bw, 3);
+      ctx.fillStyle = d.hp > 0.5 ? '#4ade80' : d.hp > 0.2 ? '#facc15' : '#ef4444';
+      ctx.fillRect(x - bw * 0.5, y - r - 7, bw * clamp(d.hp, 0, 1), 3);
+    }
+    if (d.tags && d.tags.length) {
+      drawStatusPills(ctx, x, y + r + 4, d.tags);
+    }
+  }
+}
+
+function drawSolid3D(ctx, g, d, opts) {
+  const { ghost, detail } = opts;
+  if (!d.pts || d.pts.length === 0) return;
+
+  if (d.pts.length !== 8) {
+    const h = hull(d.pts.map((p) => g.px(p)));
+    ctx.beginPath();
+    h.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    ctx.fillStyle = d.c;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(11, 15, 22, 0.75)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    return;
+  }
+
+  const pts = d.pts;
+  const proj = pts.map((p) => g.px(p));
+  const hex = asHex(d.c, '#b7791f');
+  const mat = inferMaterialKind(d);
+  const dmg = d.hp !== undefined ? clamp(1 - d.hp, 0, 1) : 0;
+
+  // Back-face cull & sort visible faces back-to-front with crisp 3-tone flat shading
+  const visible = [];
+  for (const f of SOLID_FACES) {
+    const v0 = pts[f[0]];
+    const v1 = pts[f[1]];
+    const v2 = pts[f[2]];
+    const v3 = pts[f[3]];
+    const fc = [
+      (v0[0] + v1[0] + v2[0] + v3[0]) * 0.25,
+      (v0[1] + v1[1] + v2[1] + v3[1]) * 0.25,
+      (v0[2] + v1[2] + v2[2] + v3[2]) * 0.25,
+    ];
+    const n = vNorm(vCross(vSub(v1, v0), vSub(v2, v0)));
+    const toCam = vSub(g.eye, fc);
+    if (vDot(n, toCam) <= 0) continue;
+    const ndotl = Math.max(0, vDot(n, LIGHT_DIR_3D));
+    // Crisp 3-tone directional shade for clean technical depth readability
+    const lit = ndotl > 0.65 ? 1.08 : ndotl > 0.24 ? 0.85 : 0.64;
+    visible.push({ f, depth: g.depth(fc), lit });
+  }
+  visible.sort((a, b) => b.depth - a.depth);
+
+  ctx.save();
+  for (const vf of visible) {
+    const [i0, i1, i2, i3] = vf.f;
+    ctx.beginPath();
+    ctx.moveTo(proj[i0][0], proj[i0][1]);
+    ctx.lineTo(proj[i1][0], proj[i1][1]);
+    ctx.lineTo(proj[i2][0], proj[i2][1]);
+    ctx.lineTo(proj[i3][0], proj[i3][1]);
+    ctx.closePath();
+
+    const faceCol = dmg > 0.15 ? mixHex(hex, '#1f2937', dmg * 0.35) : hex;
+    ctx.fillStyle = mat === 'ice' ? alpha(shade(faceCol, vf.lit), 0.82) : shade(faceCol, vf.lit);
+    ctx.fill();
+
+    // Clean 1px crisp dark edge
+    ctx.strokeStyle = mat === 'ice' ? 'rgba(165, 243, 252, 0.55)' : 'rgba(11, 15, 22, 0.72)';
+    ctx.lineWidth = detail ? 1 : 0.6;
+    ctx.stroke();
+  }
+
+  const xs = proj.map((p) => p[0]);
+  const ys = proj.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+
+  if (d.ring && !ghost) {
+    const ringHex = asHex(d.ring, '#22d3ee');
+    const rr = Math.hypot(maxX - minX, maxY - minY) * 0.54 + 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+    ctx.strokeStyle = ringHex;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  if (detail && !ghost) {
+    if (d.hp !== undefined && d.hp < 0.999) {
+      const bw = Math.max(16, maxX - minX);
+      ctx.fillStyle = '#0d1117';
+      ctx.fillRect(cx - bw * 0.5, minY - 6, bw, 3);
+      ctx.fillStyle = d.hp > 0.5 ? '#4ade80' : d.hp > 0.2 ? '#facc15' : '#ef4444';
+      ctx.fillRect(cx - bw * 0.5, minY - 6, bw * clamp(d.hp, 0, 1), 3);
+    }
+    if (d.tags && d.tags.length) {
+      drawStatusPills(ctx, cx, maxY + 4, d.tags);
+    }
+  }
+}
+
+function drawZone3D(ctx, g, d, opts) {
+  const { ghost, detail } = opts;
+  if (g.depth(d.p) < 0.25) return;
+  const [px, py, pz] = d.p;
+  const r = Math.max(0.2, d.r);
+  const hex = asHex(d.c, '#a78bfa');
+  const fieldKind = inferFieldKind(d);
+  const segs = detail ? 28 : 16;
+
+  const traceRing = (fn) => {
+    ctx.beginPath();
+    for (let i = 0; i <= segs; i++) {
+      const a = (i * Math.PI * 2) / segs;
+      const [sx, sy] = g.px(fn(a));
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+  };
+
+  ctx.save();
+  traceRing((a) => [px + Math.cos(a) * r, py + Math.sin(a) * r, pz]);
+  ctx.fillStyle = alpha(hex, 0.08);
+  ctx.fill();
+  ctx.strokeStyle = alpha(hex, 0.85);
+  ctx.lineWidth = detail ? 1.3 : 1;
+  ctx.stroke();
+
+  // Two subtle meridian rings for 3D spherical volume legibility
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = alpha(hex, 0.42);
+  ctx.lineWidth = detail ? 1 : 0.7;
+  traceRing((a) => [px + Math.cos(a) * r, py, pz + Math.sin(a) * r]);
+  ctx.stroke();
+  traceRing((a) => [px, py + Math.cos(a) * r, pz + Math.sin(a) * r]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Clean flat directional arrows for 3D force fields
+  if (detail && !ghost && fieldKind) {
+    ctx.strokeStyle = alpha(hex, 0.78);
+    ctx.lineWidth = 1.2;
+    if (fieldKind === 'vortex') {
+      for (let k = 0; k < 4; k++) {
+        const a0 = (k * Math.PI * 2) / 4;
+        const a1 = a0 + 0.75;
+        const p1 = g.px([px + Math.cos(a0) * r * 0.6, py + Math.sin(a0) * r * 0.6, pz]);
+        const p2 = g.px([px + Math.cos(a1) * r * 0.6, py + Math.sin(a1) * r * 0.6, pz]);
+        drawFlatArrow(ctx, p1[0], p1[1], p2[0], p2[1], 4);
+      }
+    } else if (fieldKind === 'levitate' || fieldKind === 'gravity') {
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI * 2) / 4;
+        const rx = px + Math.cos(a) * r * 0.4;
+        const ry = py + Math.sin(a) * r * 0.4;
+        const pBot = g.px([rx, ry, pz - r * 0.35]);
+        const pTop = g.px([rx, ry, pz + r * 0.35]);
+        drawFlatArrow(ctx, pBot[0], pBot[1], pTop[0], pTop[1], 4);
+      }
+    } else if (fieldKind === 'attract' || fieldKind === 'repel') {
+      const rIn = r * 0.32;
+      const rOut = r * 0.78;
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI * 2) / 4 + Math.PI / 4;
+        const pIn = g.px([px + Math.cos(a) * rIn, py + Math.sin(a) * rIn, pz]);
+        const pOut = g.px([px + Math.cos(a) * rOut, py + Math.sin(a) * rOut, pz]);
+        if (fieldKind === 'attract') drawFlatArrow(ctx, pOut[0], pOut[1], pIn[0], pIn[1], 4);
+        else drawFlatArrow(ctx, pIn[0], pIn[1], pOut[0], pOut[1], 4);
+      }
+    }
+  }
+
+  if (detail && !ghost && d.label) {
+    const top = g.px([px, py, pz + r]);
+    ctx.font = '600 9.5px system-ui, sans-serif';
+    ctx.fillStyle = INK;
+    ctx.textAlign = 'center';
+    ctx.fillText(d.label, top[0], top[1] - 4);
+  }
+  ctx.restore();
+}
+
+function enqueueVoxels3D(queue, g, d, opts) {
+  const { ghost, detail } = opts;
+  const [nx, ny, nz] = d.n;
+  const total = nx * ny * nz;
+  const mats = new Uint8Array(total);
+  for (let i = 0; i < total && i < d.data.length; i++) {
+    const m = decodeMatIndex(d.data, i);
+    mats[i] = m > 0 ? m : 0;
+  }
+
+  const isTranslucent = new Uint8Array(d.pal.length);
+  for (let m = 1; m < d.pal.length; m++) {
+    const col = String(d.pal[m] ?? '').toLowerCase();
+    if (col === '#3b82f6' || col === '#67e8f9') isTranslucent[m] = 1;
+  }
+
+  const at = (vx, vy, vz) => {
+    if (vx < 0 || vy < 0 || vz < 0 || vx >= nx || vy >= ny || vz >= nz) return 0;
+    return mats[vx + nx * (vy + ny * vz)];
+  };
+
+  const isFaceExposed = (m, nb) => {
+    if (nb === 0) return true;
+    if (isTranslucent[m]) return nb !== m && isTranslucent[nb] === 1;
+    return isTranslucent[nb] === 1;
+  };
+
+  const ox = d.o[0];
+  const oy = d.o[1];
+  const oz = d.o[2];
+  const cell = d.cell;
+  const eye = g.eye;
+
+  const drawQuad = (ctx, q0, q1, q2, q3, fill, stroke) => {
+    const p0 = g.px(q0);
+    const p1 = g.px(q1);
+    const p2 = g.px(q2);
+    const p3 = g.px(q3);
+    ctx.beginPath();
+    ctx.moveTo(p0[0], p0[1]);
+    ctx.lineTo(p1[0], p1[1]);
+    ctx.lineTo(p2[0], p2[1]);
+    ctx.lineTo(p3[0], p3[1]);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+    }
+  };
+
+  for (let vz = 0; vz < nz; vz++) {
+    const z0 = oz + vz * cell;
+    const z1 = z0 + cell;
+    const wz = z0 + cell * 0.5;
+    const dzCam = eye[2] - wz;
+    for (let vy = 0; vy < ny; vy++) {
+      const y0 = oy + vy * cell;
+      const y1 = y0 + cell;
+      const wy = y0 + cell * 0.5;
+      const dyCam = eye[1] - wy;
+      const rowBase = nx * (vy + ny * vz);
+      for (let vx = 0; vx < nx; vx++) {
+        const idx = vx + rowBase;
+        const m = mats[idx];
+        if (m <= 0 || m >= d.pal.length || !d.pal[m]) continue;
+
+        const x0 = ox + vx * cell;
+        const x1 = x0 + cell;
+        const wx = x0 + cell * 0.5;
+        const dxCam = eye[0] - wx;
+
+        const showPX = dxCam > 0 && isFaceExposed(m, at(vx + 1, vy, vz));
+        const showNX = dxCam < 0 && isFaceExposed(m, at(vx - 1, vy, vz));
+        const showPY = dyCam > 0 && isFaceExposed(m, at(vx, vy + 1, vz));
+        const showNY = dyCam < 0 && isFaceExposed(m, at(vx, vy - 1, vz));
+        const showPZ = dzCam > 0 && isFaceExposed(m, at(vx, vy, vz + 1));
+        const showNZ = dzCam < 0 && isFaceExposed(m, at(vx, vy, vz - 1));
+
+        if (!showPX && !showNX && !showPY && !showNY && !showPZ && !showNZ) continue;
+
+        const depth = g.depth([wx, wy, wz]);
+        if (depth < 0.25) continue;
+
+        const baseHex = d.pal[m];
+        const mk = !ghost && d.marks ? decodeMatIndex(d.marks, idx) : 0;
+        const trans = isTranslucent[m] === 1;
+        const edgeStroke = detail
+          ? (mk === 2 ? 'rgba(103,232,249,0.85)'
+            : mk === 3 ? 'rgba(190,242,100,0.85)'
+            : mk === 1 ? 'rgba(249,115,22,0.85)'
+            : trans ? 'rgba(186,230,253,0.35)'
+            : 'rgba(11,15,22,0.48)')
+          : null;
+
+        queue.push({
+          depth,
+          draw: (ctx) => {
+            ctx.save();
+            if (trans) ctx.globalAlpha *= 0.78;
+
+            if (showNZ) {
+              drawQuad(ctx, [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0], shade(baseHex, 0.50), edgeStroke);
+            }
+            if (showNX) {
+              drawQuad(ctx, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], shade(baseHex, 0.64), edgeStroke);
+            }
+            if (showPY) {
+              drawQuad(ctx, [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], shade(baseHex, 0.64), edgeStroke);
+            }
+            if (showNY) {
+              drawQuad(ctx, [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], shade(baseHex, 0.84), edgeStroke);
+            }
+            if (showPX) {
+              drawQuad(ctx, [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], shade(baseHex, 0.86), edgeStroke);
+            }
+            if (showPZ) {
+              drawQuad(ctx, [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], shade(baseHex, 1.08), edgeStroke);
+            }
+            ctx.restore();
+          },
+        });
+      }
+    }
+  }
+}
+
+// =========================================================================
+// Main World Drawing (2D Spatial, 3D Perspective, 0D Graph)
+// =========================================================================
+
 export function drawWorld(ctx, g, panel, drawables, opts = {}) {
+  if (panel?.is3d && opts.cam && camDiffers(g.cam, opts.cam)) {
+    g = geom(panel, g.x, g.y, g.w, g.h, opts.cam);
+  }
   const ghost = !!opts.ghost;
   const detail = opts.detail !== false;
+  const now = opts.now ?? 0;
+  const nodeOffsets = opts.nodeOffsets ?? null;
+  const baseAlpha = ghost ? 0.28 : 1;
+  const backdrop = inferBackdrop(panel, drawables);
+
   ctx.save();
-  ctx.globalAlpha = ghost ? 0.28 : 1;
-  for (const d of drawables) {
-    if (d.k === 'graph0d') {
-      drawGraph0D(ctx, g, d, { ghost, detail, castActorId: opts.castActorId, hoverActorId: opts.hoverActorId, now: opts.now });
-    } else if (d.k === 'grid2') {
-      const c = d.cell * g.s;
-      for (let j = 0; j < d.h; j++)
-        for (let i = 0; i < d.w; i++) {
-          const m = d.data.charCodeAt(j * d.w + i) - 48;
-          const x = g.pu(d.o[0] + i * d.cell);
-          const y = g.pv(d.o[1] + (j + 1) * d.cell);
-          if (m > 0 && d.pal[m]) {
-            ctx.fillStyle = d.pal[m];
-            ctx.fillRect(x, y, c + 0.5, c + 0.5);
-          }
-          if (d.heat && !ghost) {
-            const hl = d.heat.charCodeAt(j * d.w + i) - 48;
-            if (hl > 0) {
-              ctx.fillStyle = `rgba(255,90,26,${0.12 + 0.07 * hl})`;
-              ctx.fillRect(x, y, c + 0.5, c + 0.5);
-            }
-          }
+  ctx.globalAlpha = baseAlpha;
+
+  // ---- 1. Flat-Shaded 3D Perspective Pipeline ----
+  if (g.is3d) {
+    if (!ghost) {
+      drawBackdrop3D(ctx, g, backdrop, detail);
+    }
+
+    if (!ghost) {
+      for (const d of drawables) {
+        if (d.k === 'ball') {
+          draw3DDropShadow(ctx, g, d.p, d.r);
+        } else if (d.k === 'solid' && d.pts && d.pts.length >= 4) {
+          let sx = 0, sy = 0, sz = 0;
+          for (const p of d.pts) { sx += p[0]; sy += p[1]; sz += p[2]; }
+          const n = d.pts.length;
+          const center = [sx / n, sy / n, sz / n];
+          const rad = Math.hypot(d.pts[0][0] - center[0], d.pts[0][1] - center[1]);
+          draw3DDropShadow(ctx, g, center, Math.max(0.25, rad * 0.85));
         }
+      }
+    }
+
+    const queue = [];
+    const callouts = [];
+
+    for (const d of drawables) {
+      if (d.k === 'callout') {
+        callouts.push(d);
+      } else if (d.k === 'vox') {
+        enqueueVoxels3D(queue, g, d, { ghost, detail });
+      } else if (d.k === 'ball') {
+        queue.push({
+          depth: g.depth(d.p),
+          draw: (c) => drawBall3D(c, g, d, { ghost, detail }),
+        });
+      } else if (d.k === 'solid') {
+        let sx = 0, sy = 0, sz = 0;
+        for (const p of d.pts) { sx += p[0]; sy += p[1]; sz += p[2]; }
+        const n = Math.max(1, d.pts.length);
+        queue.push({
+          depth: g.depth([sx / n, sy / n, sz / n]),
+          draw: (c) => drawSolid3D(c, g, d, { ghost, detail }),
+        });
+      } else if (d.k === 'zone') {
+        queue.push({
+          depth: g.depth(d.p) + 0.05,
+          draw: (c) => drawZone3D(c, g, d, { ghost, detail }),
+        });
+      } else if (d.k === 'poly' && d.pts?.length) {
+        let sx = 0, sy = 0, sz = 0;
+        for (const p of d.pts) { sx += p[0]; sy += p[1]; sz += p[2]; }
+        const n = d.pts.length;
+        queue.push({
+          depth: g.depth([sx / n, sy / n, sz / n]) + 0.04,
+          draw: (c) => drawPolygonDrawable(c, g, d.pts, d.c, d.fill, [5, 3], !ghost ? d.label : null, detail, {
+            fieldKind: inferFieldKind(d),
+          }),
+        });
+      } else if (d.k === 'link') {
+        const mid = [(d.a[0] + d.b[0]) * 0.5, (d.a[1] + d.b[1]) * 0.5, (d.a[2] + d.b[2]) * 0.5];
+        queue.push({
+          depth: g.depth(mid),
+          draw: (c) => drawStyledLink(c, g, d.a, d.b, d.c, {
+            dashed: !!d.dashed,
+            label: !ghost ? d.label : null,
+            detail,
+            kind: inferLinkKind(d),
+          }),
+        });
+      }
+    }
+
+    queue.sort((a, b) => b.depth - a.depth);
+    for (const item of queue) item.draw(ctx);
+
+    if (!ghost && detail) {
+      for (const co of callouts) {
+        const pt = co.p ?? co.pos;
+        if (!pt || g.depth(pt) < 0.25) continue;
+        const [sx, sy] = g.px(pt);
+        const prog = co.progress !== undefined
+          ? co.progress
+          : (co.age !== undefined && co.ttl ? co.age / Math.max(0.05, co.ttl) : 0);
+        drawCalloutBadge(ctx, sx, sy, co.text ?? co.label, co.c ?? co.color, prog);
+      }
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  // ---- 2. Flat 2D Spatial & 0D Graph Pipeline ----
+  if (!ghost && !g.isGraph) {
+    drawBackdrop2D(ctx, g, panel, backdrop, detail);
+  }
+
+  const callouts = [];
+  let graph0dRef = null;
+
+  for (const d of drawables) {
+    if (d.k === 'callout') {
+      callouts.push(d);
+    } else if (d.k === 'graph0d') {
+      graph0dRef = d;
+      drawGraph0D(ctx, g, d, {
+        ghost,
+        detail,
+        castActorId: opts.castActorId,
+        hoverActorId: opts.hoverActorId,
+        nodeOffsets,
+        now,
+      });
+    } else if (d.k === 'grid2') {
+      drawGrid2D(ctx, g, d, { ghost, detail });
     } else if (d.k === 'vox') {
       const [nx, ny, nz] = d.n;
-      const at = (x, y, z) => d.data.charCodeAt(x + nx * (y + ny * z)) - 48;
+      const at = (x, y, z) => decodeMatIndex(d.data, x + nx * (y + ny * z));
       const c = d.cell * g.s;
       const depthAxis = 3 - panel.u - panel.v;
       const [A, B, D] = [d.n[panel.u], d.n[panel.v], d.n[depthAxis]];
-      for (let a = 0; a < A; a++)
+      for (let a = 0; a < A; a++) {
         for (let b = 0; b < B; b++) {
           let hit = -1;
           let depth = 0;
@@ -175,27 +1897,46 @@ export function drawWorld(ctx, g, panel, drawables, opts = {}) {
             xyz[panel.u] = a;
             xyz[panel.v] = b;
             xyz[depthAxis] = kk;
-            const m = at(...xyz);
+            const m = at(xyz[0], xyz[1], xyz[2]);
             if (m > 0) {
               hit = m;
               depth = k / Math.max(1, D - 1);
               break;
             }
           }
-          if (hit <= 0) continue;
+          if (hit <= 0 || hit >= d.pal.length || !d.pal[hit]) continue;
           const x = g.pu(d.o[panel.u] + a * d.cell);
           const y = g.pv(d.o[panel.v] + (b + 1) * d.cell);
-          ctx.fillStyle = shade(d.pal[hit], 1.1 - 0.55 * depth);
+          ctx.fillStyle = shade(d.pal[hit], 1.08 - 0.45 * depth);
           ctx.fillRect(x, y, c - 0.6, c - 0.6);
         }
-      if (!ghost && d.marks)
+      }
+      if (!ghost && d.marks) {
         for (let i = 0; i < d.marks.length; i++) {
-          if (d.marks.charCodeAt(i) !== 49 || d.data.charCodeAt(i) === 48) continue;
+          const mk = decodeMatIndex(d.marks, i);
+          if (mk <= 0 || decodeMatIndex(d.data, i) <= 0) continue;
           const xyz = [i % nx, Math.floor(i / nx) % ny, Math.floor(i / (nx * ny))];
-          ctx.strokeStyle = 'rgba(249,115,22,0.9)';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(g.pu(xyz[panel.u]) + 1, g.pv(xyz[panel.v] + 1) + 1, c - 2.6, c - 2.6);
+          ctx.strokeStyle =
+            mk === 2
+              ? 'rgba(103,232,249,0.9)'
+              : mk === 3
+                ? 'rgba(190,242,100,0.9)'
+                : 'rgba(249,115,22,0.9)';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(g.pu(xyz[panel.u]) + 1, g.pv(xyz[panel.v] + 1) + 1, c - 2.4, c - 2.4);
         }
+      }
+    } else if (d.k === 'poly') {
+      drawPolygonDrawable(ctx, g, d.pts, d.c, d.fill, [5, 3], !ghost ? d.label : null, detail, {
+        fieldKind: inferFieldKind(d),
+      });
+    } else if (d.k === 'link') {
+      drawStyledLink(ctx, g, d.a, d.b, d.c, {
+        dashed: !!d.dashed,
+        label: !ghost ? d.label : null,
+        detail,
+        kind: inferLinkKind(d),
+      });
     } else if (d.k === 'solid') {
       const h = hull(d.pts.map((p) => g.px(p)));
       ctx.beginPath();
@@ -203,152 +1944,469 @@ export function drawWorld(ctx, g, panel, drawables, opts = {}) {
       ctx.closePath();
       ctx.fillStyle = d.c;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = d.ring && !ghost ? d.ring : 'rgba(11, 15, 22, 0.72)';
+      ctx.lineWidth = d.ring && !ghost ? 1.8 : 1;
       ctx.stroke();
       if (detail && !ghost && d.hp !== undefined && d.hp < 0.999) bar(ctx, h, d.hp);
     } else if (d.k === 'ball') {
-      const [x, y] = g.px(d.p);
-      const r = Math.max(2, d.r * g.s);
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = d.c;
-      ctx.fill();
-      if (detail && !ghost) {
-        if (d.hp !== undefined && d.hp < 0.999) {
-          ctx.fillStyle = '#111827';
-          ctx.fillRect(x - r, y - r - 6, 2 * r, 3);
-          ctx.fillStyle = d.hp > 0.5 ? '#4ade80' : d.hp > 0.2 ? '#facc15' : '#ef4444';
-          ctx.fillRect(x - r, y - r - 6, 2 * r * Math.max(0, d.hp), 3);
-        }
-        if (d.tags && d.tags.length) {
-          ctx.font = '10px system-ui, sans-serif';
-          ctx.fillStyle = INK;
-          ctx.textAlign = 'center';
-          ctx.fillText(d.tags.join(', '), x, y + r + 11);
-        }
-      }
+      drawBall2D(ctx, g, d, { ghost, detail });
     } else if (d.k === 'zone') {
       const [x, y] = g.px(d.p);
+      const r = Math.max(2, d.r * g.s);
+      const hex = asHex(d.c, '#a78bfa');
+      const fieldKind = inferFieldKind(d);
       ctx.beginPath();
-      ctx.arc(x, y, d.r * g.s, 0, Math.PI * 2);
-      ctx.fillStyle = alpha(d.c, 0.11);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = alpha(hex, 0.09);
       ctx.fill();
-      ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = d.c;
-      ctx.lineWidth = 1.5;
+      ctx.setLineDash(fieldKind === 'barrier' ? [] : [5, 3]);
+      ctx.strokeStyle = hex;
+      ctx.lineWidth = fieldKind === 'barrier' ? 1.6 : 1.25;
       ctx.stroke();
       ctx.setLineDash([]);
-      if (detail && !ghost) {
-        ctx.font = '10px system-ui, sans-serif';
+      if (!ghost && fieldKind) {
+        drawFieldMotif2D(ctx, x, y, r, hex, fieldKind, detail);
+      }
+      if (detail && !ghost && d.label) {
+        ctx.font = '600 9.5px system-ui, sans-serif';
         ctx.fillStyle = INK;
         ctx.textAlign = 'center';
-        ctx.fillText(d.label, x, y - d.r * g.s - 4);
+        ctx.fillText(d.label, x, y - r - 4);
       }
     }
   }
+
+  if (!ghost && detail && callouts.length > 0) {
+    const nodeById = graph0dRef ? new Map(graph0dRef.nodes.map((n) => [n.id, n])) : null;
+    for (const co of callouts) {
+      let pt = co.p ?? co.pos;
+      if (nodeById && (co.nodeId || co.actorId)) {
+        const nid = co.nodeId ?? co.actorId;
+        const ov = nodeOffsets?.get(nid);
+        if (ov) pt = [ov[0], ov[1], 0];
+        else if (!pt) {
+          const nd = nodeById.get(nid);
+          if (nd) pt = [nd.x, nd.y, 0];
+        }
+      }
+      if (!pt) continue;
+      const [sx, sy] = g.px(pt);
+      const prog = co.progress !== undefined
+        ? co.progress
+        : (co.age !== undefined && co.ttl ? co.age / Math.max(0.05, co.ttl) : 0);
+      drawCalloutBadge(ctx, sx, sy - (g.isGraph ? 22 : 4), co.text ?? co.label, co.c ?? co.color, prog);
+    }
+  }
+
   ctx.restore();
 }
 
-function drawGraph0D(ctx, g, d, opts = {}) {
-  const { ghost, detail, castActorId, hoverActorId, now = 0 } = opts;
-  const byId = new Map(d.nodes.map((n) => [n.id, n]));
-  const posOf = (n) => g.px([n.x, n.y, 0]);
+function drawGrid2D(ctx, g, d, { ghost, detail }) {
+  const c = d.cell * g.s;
+  const isTileGrid = c >= 10 && d.w * d.h <= 900;
 
-  // Subtle edges
+  const isWallMat = new Uint8Array(d.pal.length);
+  for (let m = 1; m < d.pal.length; m++) {
+    const col = String(d.pal[m] ?? '').toLowerCase();
+    if (col === '#6b7280' || col === '#92400e' || col === '#94a3b8' || col === '#67e8f9') {
+      isWallMat[m] = 1;
+    }
+  }
+
+  for (let j = 0; j < d.h; j++) {
+    const y = g.pv(d.o[1] + (j + 1) * d.cell);
+    const row = j * d.w;
+    for (let i = 0; i < d.w; i++) {
+      const idx = row + i;
+      const m = decodeMatIndex(d.data, idx);
+      const x = g.pu(d.o[0] + i * d.cell);
+
+      if (m > 0 && m < d.pal.length && d.pal[m]) {
+        ctx.fillStyle = d.pal[m];
+        ctx.fillRect(x, y, c + 0.5, c + 0.5);
+
+        if (detail && !ghost && isTileGrid && isWallMat[m]) {
+          ctx.strokeStyle = 'rgba(11, 15, 22, 0.55)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, y + 0.5, c - 1, c - 1);
+        }
+      }
+
+      if (!ghost) {
+        if (d.heat) {
+          const hl = decodeMatIndex(d.heat, idx);
+          if (hl > 0) {
+            ctx.fillStyle = `rgba(255,90,26,${0.10 + 0.06 * hl})`;
+            ctx.fillRect(x, y, c + 0.5, c + 0.5);
+          }
+        }
+        if (d.cold) {
+          const cl = decodeMatIndex(d.cold, idx);
+          if (cl > 0) {
+            ctx.fillStyle = `rgba(56,189,248,${0.10 + 0.06 * cl})`;
+            ctx.fillRect(x, y, c + 0.5, c + 0.5);
+          }
+        }
+      }
+    }
+  }
+}
+
+function drawBall2D(ctx, g, d, { ghost, detail }) {
+  const [x, y] = g.px(d.p);
+  const r = Math.max(2.2, d.r * g.s);
+  const hex = asHex(d.c, '#e5e7eb');
+  const isCaster = d.label === 'caster';
+  const prevAlpha = ctx.globalAlpha;
+
+  if (d.alpha !== undefined) ctx.globalAlpha *= clamp(d.alpha, 0.18, 1);
+
+  if (detail && !ghost && r >= 5) {
+    ctx.beginPath();
+    ctx.ellipse(x, y + r * 0.86, r * 0.82, r * 0.28, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.fill();
+  }
+
+  if (isCaster && detail && !ghost) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r + 4.5, 0, Math.PI * 2);
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  if (d.ring && !ghost) {
+    const ringHex = asHex(d.ring, '#22d3ee');
+    ctx.beginPath();
+    ctx.arc(x, y, r + 3, 0, Math.PI * 2);
+    ctx.strokeStyle = ringHex;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  // Clean solid flat circle fill + crisp 1px border
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = hex;
+  ctx.fill();
+  if (detail && r >= 3.5) {
+    ctx.strokeStyle = isCaster ? '#e0f2fe' : 'rgba(11, 15, 22, 0.78)';
+    ctx.lineWidth = isCaster ? 1.4 : 1;
+    ctx.stroke();
+  }
+
+  ctx.globalAlpha = prevAlpha;
+
+  if (detail && !ghost) {
+    if (d.hp !== undefined && d.hp < 0.999) {
+      const bw = Math.max(16, 2.1 * r);
+      ctx.fillStyle = '#0d1117';
+      ctx.fillRect(x - bw * 0.5, y - r - 7, bw, 3);
+      ctx.fillStyle = d.hp > 0.5 ? '#4ade80' : d.hp > 0.2 ? '#facc15' : '#ef4444';
+      ctx.fillRect(x - bw * 0.5, y - r - 7, bw * clamp(d.hp, 0, 1), 3);
+    }
+    if (d.tags && d.tags.length) {
+      drawStatusPills(ctx, x, y + r + 4, d.tags);
+    }
+  }
+}
+
+// =========================================================================
+// Clean Flat 0D Graph World Renderer (`social` & `occult`)
+// =========================================================================
+
+function graphEdgeControlPoint(x1, y1, x2, y2, e) {
+  const mx = (x1 + x2) * 0.5;
+  const my = (y1 + y2) * 0.5;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const hash = (e.from.charCodeAt(0) * 13 + e.to.charCodeAt(0) * 7 + (e.kind?.charCodeAt(0) ?? 0)) % 3;
+  const dir = hash === 0 ? 1 : hash === 1 ? -1 : 0.4;
+  const bend =
+    e.kind === 'trust' || e.kind === 'faction' ? Math.min(16, len * 0.08) * dir
+    : e.kind === 'resonance' ? Math.min(15, len * 0.07) * dir
+    : e.kind === 'bridge' ? Math.min(12, len * 0.05) * dir
+    : 0;
+  return [mx + nx * bend, my + ny * bend];
+}
+
+function evalQuadBezier(x1, y1, cx, cy, x2, y2, t) {
+  const u = 1 - t;
+  return [
+    u * u * x1 + 2 * u * t * cx + t * t * x2,
+    u * u * y1 + 2 * u * t * cy + t * t * y2,
+  ];
+}
+
+function drawGraph0D(ctx, g, d, opts = {}) {
+  const { ghost, detail, castActorId, hoverActorId, nodeOffsets = null } = opts;
+  const isOccult = d.world === 'occult';
+
+  // Clean flat muted surface
+  if (!ghost) {
+    ctx.fillStyle = isOccult ? '#0f0e17' : SURFACE;
+    ctx.fillRect(g.x, g.y, g.w, g.h);
+
+    if (detail) {
+      const cx = g.x + g.w * 0.5;
+      const cy = g.y + g.h * 0.5;
+      const ringR = Math.min(g.w, g.h) * 0.42;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  const byId = new Map(d.nodes.map((n) => [n.id, n]));
+  const posOf = (n) => {
+    const ov = nodeOffsets?.get(n.id);
+    return g.px([ov ? ov[0] : n.x, ov ? ov[1] : n.y, 0]);
+  };
+  const edgeLookup = new Map();
+
+  // Crisp flat edges
   for (const e of d.edges) {
     const a = byId.get(e.from);
     const b = byId.get(e.to);
     if (!a || !b) continue;
     const [x1, y1] = posOf(a);
     const [x2, y2] = posOf(b);
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    if (!e.active) ctx.setLineDash([4, 5]);
-    ctx.strokeStyle = e.active ? alpha(e.color, 0.28 + 0.55 * e.weight) : 'rgba(100,116,139,0.2)';
-    ctx.lineWidth = e.active ? 1 + 2.2 * e.weight : 1;
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const [cx, cy] = graphEdgeControlPoint(x1, y1, x2, y2, e);
+    edgeLookup.set(`${e.from}|${e.to}`, { x1, y1, cx, cy, x2, y2, e });
+    edgeLookup.set(`${e.to}|${e.from}`, { x1: x2, y1: y2, cx, cy, x2: x1, y2: y1, e });
+
+    const colHex = asHex(e.color, '#475569');
+    const w = Math.min(1, e.weight ?? 0.5);
+
+    ctx.save();
+    if (!e.active) {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.setLineDash([3, 5]);
+      ctx.strokeStyle = 'rgba(100,116,139,0.22)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+
+    if (e.kind === 'pact') {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = (-dy / len) * 1.8;
+      const ny = (dx / len) * 1.8;
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(x1 + nx, y1 + ny);
+      ctx.lineTo(x2 + nx, y2 + ny);
+      ctx.moveTo(x1 - nx, y1 - ny);
+      ctx.lineTo(x2 - nx, y2 - ny);
+      ctx.stroke();
+    } else if (e.kind === 'bridge') {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (e.kind === 'bloodline') {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.setLineDash([6, 3]);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1.3 + 1.1 * w;
+      ctx.stroke();
+    } else if (e.kind === 'covenant') {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 1.4 + 1.2 * w;
+      ctx.stroke();
+    } else if (e.kind === 'resonance') {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 1.3 + 1.1 * w;
+      ctx.stroke();
+    } else if (e.kind === 'curse') {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = '#f43f5e';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.strokeStyle = alpha(colHex, 0.35 + 0.45 * w);
+      ctx.lineWidth = 1 + 1.4 * w;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
-  // Animated propagating threads gliding along edges
+  // Simple crisp moving dots for hop packets along edges
   if (!ghost) {
     for (const th of d.threads ?? []) {
       const a = byId.get(th.from);
       const b = byId.get(th.to);
       if (!a || !b) continue;
+      const edgeInfo = edgeLookup.get(`${th.from}|${th.to}`);
       const [x1, y1] = posOf(a);
       const [x2, y2] = posOf(b);
-      const tx = x1 + (x2 - x1) * th.progress;
-      const ty = y1 + (y2 - y1) * th.progress;
+      const cx = edgeInfo ? edgeInfo.cx : (x1 + x2) * 0.5;
+      const cy = edgeInfo ? edgeInfo.cy : (y1 + y2) * 0.5;
+      const prog = clamp(th.progress ?? 0, 0, 1);
+
+      const thHex = th.color
+        ? asHex(th.color, '#fde047')
+        : th.stealth > 0.3
+          ? '#c084fc'
+          : th.kind
+            ? asHex(conceptColor(th.kind), '#fde047')
+            : '#fde047';
+
+      // Short clean tail line
+      const tTail = Math.max(0, prog - 0.14);
+      const pTail = evalQuadBezier(x1, y1, cx, cy, x2, y2, tTail);
+      const [tx, ty] = evalQuadBezier(x1, y1, cx, cy, x2, y2, prog);
+
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
+      ctx.moveTo(pTail[0], pTail[1]);
       ctx.lineTo(tx, ty);
-      ctx.strokeStyle = th.stealth > 0.3 ? 'rgba(167,139,250,0.85)' : 'rgba(250,204,21,0.9)';
-      ctx.lineWidth = detail ? 3.2 : 1.6;
+      ctx.strokeStyle = alpha(thHex, 0.65);
+      ctx.lineWidth = detail ? 2 : 1.2;
       ctx.stroke();
+
+      // Simple crisp dot
+      const headR = detail ? 4.5 : 2.6;
       ctx.beginPath();
-      ctx.arc(tx, ty, detail ? 6 : 3, 0, Math.PI * 2);
-      ctx.fillStyle = th.stealth > 0.3 ? '#c084fc' : '#fde047';
+      ctx.arc(tx, ty, headR, 0, Math.PI * 2);
+      ctx.fillStyle = thHex;
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1;
       ctx.stroke();
     }
   }
 
-  // Nodes
-  const R = detail ? 17 : 6.5;
-  const pulse = 0.5 + 0.5 * Math.sin(now * 0.005);
+  // Clean flat 0D nodes
+  const R = detail ? 16 : 6;
+
   for (const n of d.nodes) {
     const [x, y] = posOf(n);
     const isCast = !ghost && castActorId && castActorId === n.id;
     const isHover = !ghost && hoverActorId && hoverActorId === n.id;
+    const isSummon = !!n.isSummon || n.group === 'summon';
+    const nodeR = isSummon ? R * 0.9 : R;
+    const colHex = asHex(n.color, '#e5e7eb');
 
-    // Modulation halos
     if (!ghost) {
-      n.halos.forEach((h, i) => {
-        ctx.beginPath();
-        ctx.arc(x, y, R + 6 + i * 5, 0, Math.PI * 2);
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = alpha(h.color, 0.5 + 0.45 * h.strength);
-        ctx.lineWidth = detail ? 2.2 : 1.2;
-        ctx.stroke();
-        ctx.setLineDash([]);
+      (n.halos ?? []).forEach((h, i) => {
+        const hl = String(h.label ?? '').toLowerCase();
+        const hHex = asHex(h.color, '#22d3ee');
+        const hr = nodeR + 5.5 + i * 4;
+        const str = clamp(h.strength ?? 0.6, 0.25, 1);
+
+        ctx.save();
+        if (hl.includes('ward')) {
+          ctx.beginPath();
+          for (let k = 0; k <= 6; k++) {
+            const a = -Math.PI / 6 + (k * Math.PI * 2) / 6;
+            const px = x + Math.cos(a) * hr;
+            const py = y + Math.sin(a) * hr;
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.strokeStyle = alpha(hHex, 0.65 + 0.35 * str);
+          ctx.lineWidth = detail ? 1.6 : 1;
+          ctx.stroke();
+        } else if (hl.includes('veil')) {
+          ctx.beginPath();
+          ctx.arc(x, y, hr, 0, Math.PI * 2);
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = alpha('#818cf8', 0.8);
+          ctx.lineWidth = detail ? 1.5 : 1;
+          ctx.stroke();
+        } else if (hl.includes('censor')) {
+          ctx.beginPath();
+          ctx.arc(x, y, hr, 0, Math.PI * 2);
+          ctx.setLineDash([2, 3]);
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = detail ? 1.6 : 1;
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(x, y, hr, 0, Math.PI * 2);
+          ctx.strokeStyle = alpha(hHex, 0.65 + 0.3 * str);
+          ctx.lineWidth = detail ? 1.6 : 1;
+          ctx.stroke();
+        }
+        ctx.restore();
       });
     }
 
-    // Hover highlight
-    if (isHover) {
+    if (isSummon && !ghost) {
+      const dr = nodeR + 5;
       ctx.beginPath();
-      ctx.arc(x, y, R + 7, 0, Math.PI * 2);
-      ctx.fillStyle = alpha(n.color, 0.16);
-      ctx.fill();
-    }
-
-    // Active cast origin pulsing ring
-    if (isCast) {
-      ctx.beginPath();
-      ctx.arc(x, y, R + 4 + pulse * 3, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(56,189,248,${0.55 + 0.4 * pulse})`;
-      ctx.lineWidth = 2.2;
+      ctx.moveTo(x, y - dr);
+      ctx.lineTo(x + dr, y);
+      ctx.lineTo(x, y + dr);
+      ctx.lineTo(x - dr, y);
+      ctx.closePath();
+      ctx.strokeStyle = colHex;
+      ctx.lineWidth = 1.3;
       ctx.stroke();
     }
 
+    if (isHover) {
+      ctx.beginPath();
+      ctx.arc(x, y, nodeR + 5, 0, Math.PI * 2);
+      ctx.strokeStyle = alpha(colHex, 0.65);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+
+    if (isCast) {
+      ctx.beginPath();
+      ctx.arc(x, y, nodeR + 4, 0, Math.PI * 2);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+
+    // Flat solid node disc + crisp ring
     ctx.beginPath();
-    ctx.arc(x, y, R, 0, Math.PI * 2);
-    ctx.fillStyle = '#111824';
+    ctx.arc(x, y, nodeR, 0, Math.PI * 2);
+    ctx.fillStyle = isCast ? '#1b283a' : '#141b26';
     ctx.fill();
-    ctx.fillStyle = alpha(n.color, isCast ? 0.42 : 0.25);
-    ctx.fill();
-    ctx.strokeStyle = isCast ? '#ffffff' : n.color;
-    ctx.lineWidth = detail ? (isCast ? 2.6 : 2.1) : 1.3;
+    ctx.strokeStyle = isCast ? '#ffffff' : colHex;
+    ctx.lineWidth = detail ? (isCast ? 2.2 : 1.8) : 1.2;
     ctx.stroke();
 
     if (detail && !ghost) {
-      // Initial monogram inside node circle (never collides with border!)
-      ctx.font = '700 10.5px system-ui, sans-serif';
+      ctx.font = '700 10px system-ui, sans-serif';
       ctx.fillStyle = INK;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -356,89 +2414,320 @@ function drawGraph0D(ctx, g, d, opts = {}) {
       ctx.fillText(mono, x, y + 0.5);
       ctx.textBaseline = 'alphabetic';
 
-      // Crisp name pill above node
-      ctx.font = '600 11px system-ui, sans-serif';
-      const tw = ctx.measureText(n.name).width;
-      ctx.fillStyle = 'rgba(13,17,23,0.82)';
-      ctx.fillRect(x - tw / 2 - 4, y - R - 19, tw + 8, 14);
-      ctx.fillStyle = isCast ? '#7dd3fc' : INK;
-      ctx.fillText(n.name, x, y - R - 8);
+      const roleStr = n.role ? String(n.role) : '';
+      ctx.font = '700 10px system-ui, sans-serif';
+      const nameW = ctx.measureText(n.name).width;
+      ctx.font = '500 8.5px system-ui, sans-serif';
+      const roleW = roleStr ? ctx.measureText(roleStr).width : 0;
+      const cardW = Math.max(nameW, roleW) + 10;
+      const cardH = roleStr ? 21 : 13;
+      const cardY = y - nodeR - cardH - 4;
 
-      // 3 compact live signal bars below node
+      ctx.fillStyle = 'rgba(13, 17, 23, 0.92)';
+      ctx.fillRect(x - cardW * 0.5, cardY, cardW, cardH);
+      ctx.strokeStyle = isCast ? '#38bdf8' : '#263140';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x - cardW * 0.5 + 0.5, cardY + 0.5, cardW - 1, cardH - 1);
+
+      ctx.font = '700 10px system-ui, sans-serif';
+      ctx.fillStyle = isCast ? '#7dd3fc' : isSummon ? '#5eead4' : INK;
+      ctx.textAlign = 'center';
+      ctx.fillText(n.name, x, cardY + 10);
+
+      if (roleStr) {
+        ctx.font = '500 8.5px system-ui, sans-serif';
+        ctx.fillStyle = MUTED;
+        ctx.fillText(roleStr, x, cardY + 18.5);
+      }
+
       const bw = 44;
-      n.bars.forEach((b, k) => {
-        const by = y + R + 5 + k * 5;
+      const bars = n.bars ?? [];
+      const barH = bars.length > 3 ? 2.5 : 3;
+      const stride = bars.length > 3 ? 3.8 : 4.5;
+      bars.forEach((b, k) => {
+        const by = y + nodeR + 5 + k * stride;
         ctx.fillStyle = '#18212c';
-        ctx.fillRect(x - bw / 2, by, bw, 3.5);
-        const frac = Math.max(0, Math.min(1, b.value / b.max));
+        ctx.fillRect(x - bw / 2, by, bw, barH);
+        const frac = clamp(b.value / Math.max(1e-6, b.max), 0, 1);
         ctx.fillStyle = b.color;
-        ctx.fillRect(x - bw / 2, by, bw * frac, 3.5);
+        ctx.fillRect(x - bw / 2, by, bw * frac, barH);
       });
     }
   }
 }
 
-/** Live Game Sandbox overlays: caster reticle, aim line, carrier trails, ripples, active emitters/modifiers/gates. */
-export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
-  const { mouseWorld = null, now = 0 } = opts;
-  ctx.save();
+// =========================================================================
+// Live Sandbox Overlays (Ripples, Beams, Tethers, Waves, Fields, Carriers, Caster, 3D Aim)
+// =========================================================================
 
-  // 1. Expanding animated ripples (emit, contact, fire, join, spawn, modulate)
-  for (const r of frame.ripples ?? []) {
-    const [x, y] = g.px(r.pos);
-    const p = Math.max(0, Math.min(1, r.age / Math.max(0.05, r.ttl)));
-    const fade = 1 - p;
-    const baseR = g.isGraph ? 20 + p * 26 : Math.max(5, r.radius * g.s * (0.45 + 0.65 * p));
-    const col =
-      r.kind === 'emit' || r.kind === 'pulse' ? conceptColor(r.concept, r.sign ?? 1)
-      : r.kind === 'contact' || r.kind === 'match' ? '#22d3ee'
-      : r.kind === 'fire' || r.kind === 'lif' ? '#fde047'
-      : r.kind === 'join' || r.kind === 'rest' ? '#f472b6'
-      : r.kind === 'spawn' ? '#4ade80'
-      : '#a78bfa';
-    const hex = col.startsWith('#') ? col : '#e6edf3';
-    ctx.beginPath();
-    ctx.arc(x, y, baseR, 0, Math.PI * 2);
-    ctx.fillStyle = alpha(hex, 0.22 * fade);
-    ctx.fill();
-    ctx.strokeStyle = alpha(hex, 0.9 * fade);
-    ctx.lineWidth = r.kind === 'join' ? 3 : 2;
-    ctx.stroke();
-    if (r.label) {
-      ctx.font = '600 10px system-ui, sans-serif';
-      ctx.fillStyle = alpha(hex, fade);
-      ctx.textAlign = 'center';
-      ctx.fillText(r.label, x, y - baseR - 4);
+function drawShapedOverlay(ctx, g, item, fillCol, strokeCol, dash) {
+  if (item.pts && item.pts.length >= 2) {
+    drawPolygonDrawable(ctx, g, item.pts, strokeCol, fillCol, dash, null, false);
+    return;
+  }
+  const shape = item.shape;
+  if (!g.isGraph && !g.is3d && shape && item.pos) {
+    const [cx, cy] = g.px(item.pos);
+    const [fx, fy] = item.forward ? g.dir(item.forward) : [1, 0];
+    const fl = Math.hypot(fx, fy) || 1;
+    const ux = fx / fl;
+    const uy = fy / fl;
+    const sx = -uy;
+    const sy = ux;
+
+    if (shape.kind === 'wall') {
+      const ht = Math.max(0.1, (shape.thickness ?? 1) * 0.5) * g.s;
+      const hw = Math.max(0.2, (shape.width ?? 4) * 0.5) * g.s;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx - ux * ht - sx * hw, cy - uy * ht - sy * hw);
+      ctx.lineTo(cx + ux * ht - sx * hw, cy + uy * ht - sy * hw);
+      ctx.lineTo(cx + ux * ht + sx * hw, cy + uy * ht + sy * hw);
+      ctx.lineTo(cx - ux * ht + sx * hw, cy - uy * ht + sy * hw);
+      ctx.closePath();
+      if (fillCol) { ctx.fillStyle = fillCol; ctx.fill(); }
+      if (strokeCol) {
+        if (dash) ctx.setLineDash(dash);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (shape.kind === 'ring') {
+      const rOut = Math.max(2, (shape.outerRadius ?? item.radius ?? 2) * g.s);
+      const rIn = Math.max(0, Math.min(rOut - 1, (shape.innerRadius ?? 0.5) * g.s));
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOut, 0, Math.PI * 2);
+      if (rIn > 0.5) {
+        ctx.moveTo(cx + rIn, cy);
+        ctx.arc(cx, cy, rIn, 0, Math.PI * 2, true);
+      }
+      if (fillCol) { ctx.fillStyle = fillCol; ctx.fill('evenodd'); }
+      if (strokeCol) {
+        if (dash) ctx.setLineDash(dash);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (shape.kind === 'polygon') {
+      const sides = Math.floor(shape.sides ?? 0);
+      const rad = Math.max(2, (shape.radius ?? item.radius ?? 2) * g.s);
+      if (sides >= 3 && sides < 16) {
+        const baseA = Math.atan2(uy, ux);
+        ctx.save();
+        ctx.beginPath();
+        for (let k = 0; k < sides; k++) {
+          const a = baseA + (2 * Math.PI * k) / sides;
+          const px = cx + Math.cos(a) * rad;
+          const py = cy + Math.sin(a) * rad;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        if (fillCol) { ctx.fillStyle = fillCol; ctx.fill(); }
+        if (strokeCol) {
+          if (dash) ctx.setLineDash(dash);
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+        return;
+      }
+    }
+
+    if (shape.kind === 'cone') {
+      const coneRange = shape.range ?? item.radius ?? 4;
+      const halfAngle = Math.max(0.05, Math.min(Math.PI, (shape.angle ?? 1.0) * 0.5));
+      region(ctx, g, item.pos, item.forward, coneRange, Math.cos(halfAngle), fillCol, strokeCol, dash);
+      return;
     }
   }
 
-  // 2. Active continuous emitters, modifiers, gates, joins
+  region(ctx, g, item.pos, item.forward, item.radius ?? 1, item.coneCos ?? -1, fillCol, strokeCol, dash);
+}
+
+function drawRing3D(ctx, g, center, radius, segs = 28) {
+  ctx.beginPath();
+  for (let i = 0; i <= segs; i++) {
+    const a = (i * Math.PI * 2) / segs;
+    const [sx, sy] = g.px([center[0] + Math.cos(a) * radius, center[1] + Math.sin(a) * radius, center[2]]);
+    if (i === 0) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
+  }
+}
+
+/** Live Game Sandbox overlays: crisp flat ripples, beams, tethers, waves, fields, carriers, caster & 3D aim reticle. */
+export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
+  if (panel?.is3d && opts.cam && camDiffers(g.cam, opts.cam)) {
+    g = geom(panel, g.x, g.y, g.w, g.h, opts.cam);
+  }
+  const { mouseWorld = null, mouse3d = null, nodeOffsets = null } = opts;
+  ctx.save();
+
+  // 1. Clean crisp expanding ripples
+  for (const r of frame.ripples ?? []) {
+    let rPos = r.pos;
+    if (g.isGraph && nodeOffsets && r.actorId && nodeOffsets.has(r.actorId)) {
+      const ov = nodeOffsets.get(r.actorId);
+      rPos = [ov[0], ov[1], 0];
+    }
+    if (!rPos) continue;
+    if (g.is3d && g.depth(rPos) < 0.25) continue;
+    const [x, y] = g.px(rPos);
+    const p = clamp(r.age / Math.max(0.05, r.ttl), 0, 1);
+    const fade = 1 - p;
+    const kind = String(r.kind ?? '');
+    const worldRad = Math.max(0.2, (r.radius ?? 1) * (0.45 + 0.65 * p));
+    const localScale = g.is3d ? g.scaleAt(rPos) : g.s;
+    const baseR = g.isGraph ? 18 + p * 24 : Math.max(4, worldRad * localScale);
+
+    const col =
+      kind === 'teleport' ? '#38bdf8'
+      : kind === 'match' || kind === 'contact' ? '#34d399'
+      : kind === 'rest' || kind === 'join' ? '#f59e0b'
+      : kind === 'lif' || kind === 'fire' ? '#818cf8'
+      : kind === 'emit' || kind === 'pulse' ? conceptColor(r.concept, r.sign ?? 1)
+      : kind === 'spawn' ? '#4ade80'
+      : '#a78bfa';
+    const hex = asHex(col, '#e6edf3');
+
+    if (g.is3d) {
+      drawRing3D(ctx, g, rPos, worldRad, 24);
+      ctx.fillStyle = alpha(hex, 0.10 * fade);
+      ctx.fill();
+      ctx.strokeStyle = alpha(hex, 0.88 * fade);
+      ctx.lineWidth = kind === 'rest' || kind === 'join' ? 2 : 1.4;
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(x, y, baseR, 0, Math.PI * 2);
+      ctx.fillStyle = alpha(hex, 0.12 * fade);
+      ctx.fill();
+      ctx.strokeStyle = alpha(hex, 0.9 * fade);
+      ctx.lineWidth = kind === 'rest' || kind === 'join' ? 2 : 1.4;
+      ctx.stroke();
+      if (kind === 'teleport') {
+        ctx.beginPath();
+        ctx.arc(x, y, baseR * 0.6, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255,255,255,${0.7 * fade})`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    if (r.label) {
+      drawCalloutBadge(ctx, x, y - baseR * 0.4, r.label, hex, p);
+    }
+  }
+
   const v = frame.view ?? {};
+
+  // 2. Active raycast / chain beams & tethers & waves
+  if (!g.isGraph) {
+    for (const bm of v.beams ?? []) {
+      const from = bm.from ?? bm.a ?? bm.pos;
+      const to = bm.to ?? bm.b ?? bm.end;
+      if (!from || !to) continue;
+      if (g.is3d && (g.depth(from) < 0.2 || g.depth(to) < 0.2)) continue;
+      const hex = asHex(bm.color ?? conceptColor(bm.measure ?? bm.concept ?? 'electric'), '#fde047');
+      const a = bm.alpha !== undefined ? clamp(bm.alpha, 0.15, 1) : 0.9;
+      const isChain = String(bm.concept ?? '').includes('chain') || bm.kind === 'chain';
+      ctx.save();
+      ctx.globalAlpha *= a;
+      drawStyledLink(ctx, g, from, to, hex, {
+        width: bm.width ?? 1.8,
+        kind: isChain ? 'chain' : 'beam',
+        detail: true,
+      });
+      ctx.restore();
+    }
+
+    for (const th of v.tethers ?? []) {
+      const a = th.a ?? th.from;
+      const b = th.b ?? th.to;
+      if (!a || !b) continue;
+      const hex = asHex(th.color ?? conceptColor(th.measure ?? th.concept ?? 'tether'), '#22d3ee');
+      drawStyledLink(ctx, g, a, b, hex, {
+        dashed: true,
+        label: th.label ?? null,
+        detail: true,
+        kind: 'tether',
+      });
+    }
+
+    for (const wv of v.waves ?? []) {
+      const center = wv.pos ?? wv.center;
+      if (!center) continue;
+      if (g.is3d && g.depth(center) < 0.25) continue;
+      const worldRad = Math.max(0.15, wv.radius ?? 1);
+      const maxR = Math.max(wv.maxRadius ?? wv.radius ?? 1, 0.1);
+      const frac = clamp((wv.radius ?? 0) / maxR, 0, 1);
+      const fade = Math.max(0.25, 1 - 0.65 * frac);
+      const hex = asHex(wv.color ?? conceptColor(wv.measure ?? wv.concept ?? 'wave'), '#e879f9');
+
+      if (g.is3d) {
+        drawRing3D(ctx, g, center, worldRad, 32);
+        ctx.strokeStyle = alpha(hex, 0.92 * fade);
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      } else {
+        const [x, y] = g.px(center);
+        const rad = Math.max(3, worldRad * g.s);
+        ctx.beginPath();
+        ctx.arc(x, y, rad, 0, Math.PI * 2);
+        ctx.strokeStyle = alpha(hex, 0.92 * fade);
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+    }
+  }
+
+  // 3. Active emitters, modifiers, gates, joins
   for (const em of v.emitters ?? []) {
     if (!em.pos) continue;
-    const col = conceptColor(em.parts?.[0]?.concept, em.parts?.[0]?.sign ?? 1);
-    const c = col.startsWith('#') ? col : '#ffffff';
-    region(ctx, g, em.pos, em.forward, em.radius ?? 1, em.coneCos ?? -1, alpha(c, 0.22), alpha(c, 0.9), null);
+    const col = conceptColor(em.parts?.[0]?.concept ?? em.measure ?? em.concept, em.parts?.[0]?.sign ?? 1);
+    const c = asHex(col, '#ffffff');
+    drawShapedOverlay(ctx, g, em, alpha(c, 0.14), alpha(c, 0.88), null);
   }
   for (const m of v.modifiers ?? []) {
     if (!m.pos || g.isGraph) continue;
     const col = conceptColor(m.concept);
-    const c = col.startsWith('#') ? col : '#ffffff';
-    region(ctx, g, m.pos, m.forward, m.radius ?? 1, m.coneCos ?? -1, alpha(c, 0.12), c, [6, 4]);
-    // Skip duplicate label when world snapshot already drew a `zone` label at this position (e.g. gravity zones)
-    const hasWorldZone = (frame.draw ?? []).some((d) => d.k === 'zone' && d.p && Math.hypot(d.p[0] - m.pos[0], d.p[1] - m.pos[1]) < 0.25);
+    const c = asHex(col, '#ffffff');
+    drawShapedOverlay(ctx, g, m, alpha(c, 0.08), c, [5, 4]);
+    const hasWorldZone = (frame.draw ?? []).some(
+      (d) =>
+        (d.k === 'zone' && d.p && Math.hypot(d.p[0] - m.pos[0], d.p[1] - m.pos[1]) < 0.25) ||
+        (d.k === 'poly' && d.label && d.label.startsWith(shortName(m.concept))),
+    );
     if (!hasWorldZone) {
-      label(ctx, g, m.pos, m.radius ?? 1, `${shortName(m.concept)} ${m.strength > 0 ? '+' : ''}${m.strength.toFixed(2)}`);
+      const strText = Number.isFinite(m.strength)
+        ? ` ${m.strength > 0 ? '+' : ''}${m.strength.toFixed(2)}`
+        : '';
+      label(ctx, g, m.pos, m.radius ?? 1, `${shortName(m.concept)}${strText}`);
     }
   }
   for (const gt of v.gates ?? []) {
     if (!gt.pos) continue;
     const [x, y] = g.px(gt.pos);
-    if (!g.isGraph) region(ctx, g, gt.pos, gt.forward, gt.radius ?? 1, gt.coneCos ?? -1, alpha('#fde047', 0.05), alpha('#fde68a', 0.75), [2, 3]);
+    if (!g.isGraph) {
+      drawShapedOverlay(ctx, g, gt, alpha('#fde047', 0.04), alpha('#fde68a', 0.72), [2, 3]);
+    }
     ctx.beginPath();
-    ctx.arc(x, y, g.isGraph ? 24 : 10, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * gt.ready);
+    ctx.arc(x, y, g.isGraph ? 22 : 9, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * (gt.ready ?? 1));
     ctx.strokeStyle = '#fde68a';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2;
     ctx.stroke();
     if (!g.isGraph) label(ctx, g, gt.pos, gt.radius ?? 1, `gate:${gt.trigger}`);
   }
@@ -446,94 +2735,269 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
     if (!j.pos) continue;
     const [x, y] = g.px(j.pos);
     ctx.strokeStyle = '#f472b6';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(x, y - 9); ctx.lineTo(x + 9, y); ctx.lineTo(x, y + 9); ctx.lineTo(x - 9, y); ctx.closePath();
+    ctx.moveTo(x, y - 7);
+    ctx.lineTo(x + 7, y);
+    ctx.lineTo(x, y + 7);
+    ctx.lineTo(x - 7, y);
+    ctx.closePath();
     ctx.stroke();
   }
 
-  // 3. Spatial carriers with glowing fading trails
+  // 4. Spatial carriers with clean thin trails & crisp flat dots
   if (!g.isGraph) {
     for (const c of v.carriers ?? []) {
       const col = c.concept ? conceptColor(c.concept) : '#fde047';
-      const hex = col.startsWith('#') ? col : '#fde047';
+      const hex = asHex(col, '#fde047');
       if (c.trail && c.trail.length > 1) {
+        ctx.lineCap = 'round';
         for (let i = 1; i < c.trail.length; i++) {
-          const [x1, y1] = g.px(c.trail[i - 1]);
-          const [x2, y2] = g.px(c.trail[i]);
+          const p1 = c.trail[i - 1];
+          const p2 = c.trail[i];
+          if (g.is3d && (g.depth(p1) < 0.25 || g.depth(p2) < 0.25)) continue;
+          const [x1, y1] = g.px(p1);
+          const [x2, y2] = g.px(p2);
           const frac = i / c.trail.length;
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
-          ctx.strokeStyle = alpha(hex, 0.15 + 0.75 * frac);
-          ctx.lineWidth = 1.5 + 2.5 * frac;
+          ctx.strokeStyle = alpha(hex, 0.16 + 0.78 * frac);
+          ctx.lineWidth = 1 + 1.8 * frac;
           ctx.stroke();
         }
+        ctx.lineCap = 'butt';
       }
       if (!c.pos) continue;
+      if (g.is3d && g.depth(c.pos) < 0.25) continue;
+      if (g.is3d) {
+        draw3DDropShadow(ctx, g, c.pos, Math.max(0.16, c.radius ?? 0.16));
+      }
       const [x, y] = g.px(c.pos);
-      const r = Math.max(4, (c.radius ?? 0.14) * g.s);
-      ctx.beginPath();
-      ctx.arc(x, y, r + 4, 0, Math.PI * 2);
-      ctx.fillStyle = alpha(hex, 0.3);
-      ctx.fill();
+      const localS = g.is3d ? g.scaleAt(c.pos) : g.s;
+      const r = Math.max(3.6, Math.min(8, (c.radius ?? 0.15) * localS));
+
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fillStyle = hex;
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1;
       ctx.stroke();
     }
 
-    // 4. Playable Spatial Caster Avatar + Aim Sightline + Cursor Crosshair
+    // 5. Playable Spatial Caster + Immediate 60 FPS 2D / 3D Aim Indicator
     if (frame.caster?.pos) {
-      const [cx, cy] = g.px(frame.caster.pos);
-      const pulse = 0.5 + 0.5 * Math.sin(now * 0.006);
-      // Aim sightline
-      if (mouseWorld) {
+      const cPos = frame.caster.pos;
+      const casterVisible = !g.is3d || g.depth(cPos) > 0.25;
+      const [cx, cy] = casterVisible ? g.px(cPos) : [0, 0];
+
+      if (g.is3d && casterVisible) {
+        draw3DDropShadow(ctx, g, cPos, 0.36);
+      }
+
+      if (g.is3d && mouse3d?.pos && g.depth(mouse3d.pos) > 0.2) {
+        // ---- Immediate 60 FPS 3D Aim Reticle + Ground Drop-Line ----
+        const aimPos = mouse3d.pos;
+        const isLocked = Boolean(mouse3d.hitKind && mouse3d.hitKind !== 'plane');
+        const aimCol = isLocked ? '#34d399' : '#38bdf8';
+        const [mx, my] = g.px(aimPos);
+        const footPos = [aimPos[0], aimPos[1], g.groundZ];
+        const [fx, fy] = g.px(footPos);
+
+        // Vertical drop-line straight down to ground grid z = z0
+        if (Math.abs(aimPos[2] - g.groundZ) > 0.04) {
+          ctx.beginPath();
+          ctx.moveTo(mx, my);
+          ctx.lineTo(fx, fy);
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = alpha(aimCol, 0.7);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Small flat ground cross (`+`) on floor grid for instant 3D depth perception
+        const crossR = 0.35;
+        const gx1 = g.px([aimPos[0] - crossR, aimPos[1], g.groundZ]);
+        const gx2 = g.px([aimPos[0] + crossR, aimPos[1], g.groundZ]);
+        const gy1 = g.px([aimPos[0], aimPos[1] - crossR, g.groundZ]);
+        const gy2 = g.px([aimPos[0], aimPos[1] + crossR, g.groundZ]);
+        ctx.beginPath();
+        ctx.moveTo(gx1[0], gx1[1]); ctx.lineTo(gx2[0], gx2[1]);
+        ctx.moveTo(gy1[0], gy1[1]); ctx.lineTo(gy2[0], gy2[1]);
+        ctx.strokeStyle = alpha(aimCol, 0.85);
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        // Thin crisp dashed sightline from caster.pos directly to mouse3d.pos
+        if (casterVisible) {
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(mx, my);
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = alpha(aimCol, 0.72);
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const adx = mx - cx;
+          const ady = my - cy;
+          const al = Math.hypot(adx, ady);
+          if (al > 14) {
+            const ux = adx / al;
+            const uy = ady / al;
+            const tipX = cx + ux * 15;
+            const tipY = cy + uy * 15;
+            ctx.beginPath();
+            ctx.moveTo(tipX, tipY);
+            ctx.lineTo(tipX - ux * 5 - uy * 3.5, tipY - uy * 5 + ux * 3.5);
+            ctx.lineTo(tipX - ux * 5 + uy * 3.5, tipY - uy * 5 - ux * 3.5);
+            ctx.closePath();
+            ctx.fillStyle = aimCol;
+            ctx.fill();
+          }
+        }
+
+        // Crisp target lock reticle (`◇` diamond when locked on body/mob/voxel, crosshair on plane)
+        ctx.strokeStyle = aimCol;
+        ctx.lineWidth = 1.5;
+        if (isLocked) {
+          const dR = 8.5;
+          ctx.beginPath();
+          ctx.moveTo(mx, my - dR);
+          ctx.lineTo(mx + dR, my);
+          ctx.lineTo(mx, my + dR);
+          ctx.lineTo(mx - dR, my);
+          ctx.closePath();
+          ctx.stroke();
+
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(mx - 13, my); ctx.lineTo(mx - 6, my);
+          ctx.moveTo(mx + 6, my); ctx.lineTo(mx + 13, my);
+          ctx.moveTo(mx, my - 13); ctx.lineTo(mx, my - 6);
+          ctx.moveTo(mx, my + 6); ctx.lineTo(mx, my + 13);
+          ctx.stroke();
+        } else {
+          drawRing3D(ctx, g, aimPos, 0.42, 20);
+          ctx.strokeStyle = alpha(aimCol, 0.65);
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+
+          ctx.strokeStyle = aimCol;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(mx - 9, my); ctx.lineTo(mx - 3, my);
+          ctx.moveTo(mx + 3, my); ctx.lineTo(mx + 9, my);
+          ctx.moveTo(mx, my - 9); ctx.lineTo(mx, my - 3);
+          ctx.moveTo(mx, my + 3); ctx.lineTo(mx, my + 9);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(mx, my, 2, 0, Math.PI * 2);
+        ctx.fillStyle = aimCol;
+        ctx.fill();
+      } else if (!g.is3d && mouseWorld && casterVisible) {
+        // ---- Immediate 60 FPS 2D Aim Crosshair + Sightline ----
         const [mx, my] = [g.pu(mouseWorld[0]), g.pv(mouseWorld[1])];
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.lineTo(mx, my);
-        ctx.setLineDash([5, 5]);
-        ctx.strokeStyle = 'rgba(56,189,248,0.45)';
-        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = 'rgba(56,189,248,0.52)';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
         ctx.setLineDash([]);
-        // Crosshair reticle
-        ctx.strokeStyle = 'rgba(56,189,248,0.85)';
-        ctx.lineWidth = 1.4;
+
+        ctx.strokeStyle = 'rgba(56,189,248,0.9)';
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
-        ctx.arc(mx, my, 8, 0, Math.PI * 2);
-        ctx.moveTo(mx - 12, my); ctx.lineTo(mx - 4, my);
-        ctx.moveTo(mx + 4, my); ctx.lineTo(mx + 12, my);
-        ctx.moveTo(mx, my - 12); ctx.lineTo(mx, my - 4);
-        ctx.moveTo(mx, my + 4); ctx.lineTo(mx, my + 12);
+        ctx.arc(mx, my, 7, 0, Math.PI * 2);
+        ctx.moveTo(mx - 11, my); ctx.lineTo(mx - 4, my);
+        ctx.moveTo(mx + 4, my); ctx.lineTo(mx + 11, my);
+        ctx.moveTo(mx, my - 11); ctx.lineTo(mx, my - 4);
+        ctx.moveTo(mx, my + 4); ctx.lineTo(mx, my + 11);
         ctx.stroke();
-      } else if (frame.caster.forward) {
+
+        const adx = mx - cx;
+        const ady = my - cy;
+        const al = Math.hypot(adx, ady);
+        if (al > 14) {
+          const ux = adx / al;
+          const uy = ady / al;
+          const tipX = cx + ux * 15;
+          const tipY = cy + uy * 15;
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(tipX - ux * 5 - uy * 3.5, tipY - uy * 5 + ux * 3.5);
+          ctx.lineTo(tipX - ux * 5 + uy * 3.5, tipY - uy * 5 - ux * 3.5);
+          ctx.closePath();
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fill();
+        }
+      } else if (casterVisible && frame.caster.forward) {
         const [fx, fy] = g.dir(frame.caster.forward);
         const l = Math.hypot(fx, fy) || 1;
+        const ux = fx / l;
+        const uy = fy / l;
         ctx.beginPath();
         ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + (fx / l) * 34, cy + (fy / l) * 34);
+        ctx.lineTo(cx + ux * 28, cy + uy * 28);
         ctx.strokeStyle = 'rgba(56,189,248,0.75)';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        const tipX = cx + ux * 16;
+        const tipY = cy + uy * 16;
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(tipX - ux * 5 - uy * 3.5, tipY - uy * 5 + ux * 3.5);
+        ctx.lineTo(tipX - ux * 5 + uy * 3.5, tipY - uy * 5 - ux * 3.5);
+        ctx.closePath();
+        ctx.fillStyle = '#7dd3fc';
+        ctx.fill();
+      }
+
+      if (casterVisible) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(56,189,248,0.85)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       }
-      // Caster ring
-      ctx.beginPath();
-      ctx.arc(cx, cy, 8 + pulse * 2.5, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(56,189,248,${0.55 + 0.35 * pulse})`;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
+    }
+  }
+
+  // 6. Optional top-level `frame.callouts` or `frame.view.callouts`
+  const extraCallouts = [...(frame.callouts ?? []), ...(v.callouts ?? [])];
+  if (extraCallouts.length > 0) {
+    const gd = (frame.draw ?? []).find((d) => d.k === 'graph0d');
+    const nodeById = gd ? new Map(gd.nodes.map((n) => [n.id, n])) : null;
+    for (const co of extraCallouts) {
+      let pt = co.p ?? co.pos;
+      if (nodeById && (co.nodeId || co.actorId)) {
+        const nid = co.nodeId ?? co.actorId;
+        const ov = nodeOffsets?.get(nid);
+        if (ov) pt = [ov[0], ov[1], 0];
+        else if (!pt) {
+          const nd = nodeById.get(nid);
+          if (nd) pt = [nd.x, nd.y, 0];
+        }
+      }
+      if (!pt) continue;
+      if (g.is3d && g.depth(pt) < 0.25) continue;
+      const [sx, sy] = g.px(pt);
+      const prog = co.progress !== undefined
+        ? co.progress
+        : (co.age !== undefined && co.ttl ? co.age / Math.max(0.05, co.ttl) : 0);
+      drawCalloutBadge(ctx, sx, sy - (g.isGraph ? 22 : 4), co.text ?? co.label, co.c ?? co.color, prog);
     }
   }
 
@@ -546,7 +3010,7 @@ function bar(ctx, h, hp) {
   const x0 = Math.min(...xs);
   const w = Math.max(...xs) - x0;
   const y0 = Math.min(...ys) - 5;
-  ctx.fillStyle = '#111827';
+  ctx.fillStyle = '#0d1117';
   ctx.fillRect(x0, y0, w, 3);
   ctx.fillStyle = hp > 0.5 ? '#4ade80' : hp > 0.2 ? '#facc15' : '#ef4444';
   ctx.fillRect(x0, y0, w * Math.max(0, hp), 3);
@@ -554,17 +3018,50 @@ function bar(ctx, h, hp) {
 
 export function region(ctx, g, p, forward, radius, coneCos, fill, stroke, dash) {
   if (!p) return;
+  if (g.is3d) {
+    if (g.depth(p) < 0.25) return;
+    const rad = Math.max(0.15, radius ?? 1);
+    ctx.save();
+    if (coneCos > -0.999 && forward) {
+      const a0 = Math.atan2(forward[1], forward[0]);
+      const half = Math.acos(clamp(coneCos, -1, 1));
+      const [cx, cy] = g.px(p);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      for (let i = 0; i <= 16; i++) {
+        const a = a0 - half + (2 * half * i) / 16;
+        const [sx, sy] = g.px([p[0] + Math.cos(a) * rad, p[1] + Math.sin(a) * rad, p[2]]);
+        ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+    } else {
+      drawRing3D(ctx, g, p, rad, 24);
+    }
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) {
+      if (dash) ctx.setLineDash(dash);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+    return;
+  }
+
   const [x, y] = g.px(p);
-  const r = g.isGraph ? 24 : Math.max(1.5, radius * g.s);
+  const r = g.isGraph ? 22 : Math.max(1.5, radius * g.s);
   ctx.beginPath();
   if (!g.isGraph && coneCos > -0.999 && forward) {
     const [fx, fy] = g.dir(forward);
     const a = Math.atan2(fy, fx);
-    const half = Math.acos(Math.max(-1, Math.min(1, coneCos)));
+    const half = Math.acos(clamp(coneCos, -1, 1));
     ctx.moveTo(x, y);
     ctx.arc(x, y, r, a - half, a + half);
     ctx.closePath();
-  } else ctx.arc(x, y, r, 0, Math.PI * 2);
+  } else {
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+  }
   if (fill) {
     ctx.fillStyle = fill;
     ctx.fill();
@@ -572,7 +3069,7 @@ export function region(ctx, g, p, forward, radius, coneCos, fill, stroke, dash) 
   if (stroke) {
     if (dash) ctx.setLineDash(dash);
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.setLineDash([]);
   }
@@ -580,21 +3077,23 @@ export function region(ctx, g, p, forward, radius, coneCos, fill, stroke, dash) 
 
 function label(ctx, g, p, radius, text) {
   const [x, y] = g.px(p);
-  ctx.font = '10px system-ui, sans-serif';
+  const scale = g.is3d ? g.scaleAt(p) : g.s;
+  ctx.font = '600 9.5px system-ui, sans-serif';
   ctx.fillStyle = INK;
   ctx.textAlign = 'center';
-  ctx.fillText(text, x, y - Math.max(8, radius * g.s) - 4);
+  ctx.fillText(text, x, y - Math.max(8, radius * scale) - 4);
 }
 
 export function drawCaster(ctx, g, cast) {
-  if (g.isGraph || !cast.origin || !cast.forward) return;
+  if (g.isGraph || !cast?.origin || !cast?.forward) return;
+  if (g.is3d && g.depth(cast.origin) < 0.25) return;
   const [x, y] = g.px(cast.origin);
   const [fx, fy] = g.dir(cast.forward);
   const l = Math.hypot(fx, fy);
   ctx.save();
   ctx.strokeStyle = INK;
   ctx.fillStyle = INK;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
   ctx.arc(x, y, 4, 0, Math.PI * 2);
   ctx.stroke();
@@ -615,26 +3114,36 @@ export function drawCaster(ctx, g, cast) {
   ctx.restore();
 }
 
-export function drawFrame(ctx, g, panel) {
+export function drawFrame(ctx, g, panel, opts = {}) {
+  const cam = opts?.cam ?? g.cam ?? DEFAULT_CAM;
   ctx.save();
   ctx.strokeStyle = '#263140';
   ctx.lineWidth = 1;
   ctx.strokeRect(g.x + 0.5, g.y + 0.5, g.w - 1, g.h - 1);
-  if (!panel.isGraph && (panel.v === 2 || panel.name === 'side')) {
+
+  if (!panel.isGraph && !g.is3d && (panel.v === 2 || panel.name === 'side')) {
     ctx.strokeStyle = '#3b4756';
     ctx.beginPath();
     ctx.moveTo(g.x, g.pv(0));
     ctx.lineTo(g.x + g.w, g.pv(0));
     ctx.stroke();
   }
+
   ctx.fillStyle = MUTED;
-  ctx.font = '10px system-ui, sans-serif';
+  ctx.font = '600 10px system-ui, sans-serif';
   ctx.textAlign = 'left';
-  if (!panel.isGraph) {
+  if (!panel.isGraph && !g.is3d) {
     const m = g.s;
     ctx.fillRect(g.x + 8, g.y + g.h - 10, m, 2);
     ctx.fillText('1 m', g.x + 12 + m, g.y + g.h - 6);
+  } else if (g.is3d && g.w > 180) {
+    const degYaw = Math.round(((cam.yaw ?? DEFAULT_CAM.yaw) * 180) / Math.PI);
+    const degPitch = Math.round(((cam.pitch ?? DEFAULT_CAM.pitch) * 180) / Math.PI);
+    const zm = (cam.zoom ?? 1).toFixed(2);
+    ctx.fillStyle = MUTED;
+    ctx.fillText(`3D  yaw ${degYaw} deg · pitch ${degPitch} deg · ${zm}x`, g.x + 8, g.y + g.h - 7);
   }
+  ctx.fillStyle = MUTED;
   ctx.fillText(panel.name, g.x + 8, g.y + 13);
   ctx.restore();
 }

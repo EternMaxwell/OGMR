@@ -56,12 +56,11 @@ structure RunEntry (W Locus : Type) where
   inv      : RunInv cg state
   released : Bool := false
 
-/-- A `Context` can host multiple concurrent `Execution` instances at once, each with its own
-`Lexicon`, `Graph`, stateless immutable `Adapter`, and step configuration. Callers pass live host
-world state on every `Step` and `Cancel` call rather than storing world state inside the `Adapter`
-or `Execution`. Each `Execution` tracks independent runtime state and its own 1-based monotonic
-`ChannelId` sequence (`0` = none), while the `Context` tracks the active callback stack and
-monotonic callback scope IDs across nested calls. -/
+/-- A `Context` hosts multiple concurrent `Execution` instances, each binding its own `Lexicon`,
+`Graph`, stateless immutable `Adapter`, and step configuration. Callers pass live host world state
+on every `Step` and `Cancel` call rather than storing it inside the `Adapter` or `Execution`. Each
+`Execution` owns independent runtime state and a 1-based monotonic `ChannelId` sequence (`0` = none),
+while the `Context` tracks the active callback stack and monotonic scope IDs across nested calls. -/
 @[ogmr_def interfaceModel 10 iface_multirun "Multi-Execution Context and Concurrent Isolation"]
 structure MultiRunContext (W Locus : Type) where
   contextId          : Nat := 0
@@ -304,15 +303,12 @@ theorem api_releaseRun_preserves_contextInv {W Locus : Type}
     exact replaceRunEntry_other_unchanged runId (fun e => { e with released := true })
       (fun _ _ => rfl) ctx.runs otherId hne
 
-/-- `Execution.Create` and `Execution.Release` invoke zero `Adapter` callbacks — neither the
-five required callbacks (`inChannelStep`, `outChannelOpen`, `outChannelPulse`,
-`outChannelStream`, `outChannelClose`) nor the five optional callbacks (`inChannelOpen`,
-`inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`) — and never modify host world
-state. Creation binds a validated stateless `Adapter` (building an `Adapter` without all five
-required callbacks returns `VALIDATION_FAILED`) to a fresh execution ID; release (including
-sentinel `0` no-ops) leaves all other concurrent Executions untouched. Automatic `IN` channels
-open on the first `Execution.Step`; if your host needs `CANCELLED` close callbacks or residual
-drains, call `Execution.Cancel` before `Execution.Release`. -/
+/-- `Execution.Create` and `Execution.Release` invoke zero `Adapter` callbacks (required or
+optional; see §3.3) and never modify host world state. Creation binds a validated stateless
+`Adapter` (omitting any required callback fails `AdapterBuilder.Build` with `VALIDATION_FAILED`)
+to a fresh execution ID; release (including sentinel `0` no-ops) leaves all other concurrent
+Executions untouched. Automatic `IN` channels open on the first `Step`; hosts that need
+`CANCELLED` close notifications or residual drains must call `Cancel` before `Release`. -/
 @[ogmr_prop iface_multirun 10 "Zero-Callback Execution Creation and Release"]
 theorem api_createRun_and_releaseRun_zero_callbacks {nM nC nCV : Nat} {W Locus : Type}
     (ctx : MultiRunContext W Locus)
@@ -329,9 +325,9 @@ theorem api_createRun_and_releaseRun_zero_callbacks {nM nC nCV : Nat} {W Locus :
   split <;> rfl
 
 /-- In the abstract multi-run model, `Execution.GetState` returns `FINISHED` for sentinel `0` or
-for any absent or released execution ID, and returns the current lifecycle state (`ACTIVE`,
-`FINISHED`, or `CANCELLED`) for a live `Execution`. Concrete bindings must invalidate released
-native handles rather than dereferencing destroyed objects. -/
+any absent/released execution ID, and returns the current lifecycle state (`ACTIVE`, `FINISHED`,
+or `CANCELLED`) for a live `Execution`. Concrete bindings must invalidate released handles rather
+than dereferencing destroyed objects. -/
 @[ogmr_prop iface_multirun 30 "Execution.GetState Semantics"]
 theorem api_runGetState_exact {W Locus : Type} (ctx : MultiRunContext W Locus) :
     ctxRunGetState ctx 0 = .finished ∧
@@ -502,11 +498,10 @@ theorem api_stepRun_and_cancelRun_terminal_rejected {W Locus : Type} [DecidableE
     simp [hnz, hnre, hfind, hterm]
 
 /-- Stepping or cancelling an active `Execution` preserves all runtime conservation and structural
-invariants across the `Context` while leaving every other concurrent `Execution` untouched.
-`Cancel` transitions `Execution.GetState` to `CANCELLED`. For non-zero IDs, reentering an active
-callback returns `REENTRANT_CALL` before a negative `Step` duration returns `INVALID_ARGUMENT`.
-Calling `Step` or `Cancel` on a terminal `Execution` (`FINISHED` or `CANCELLED`) returns
-`INVALID_STATE`. -/
+invariants across the `Context` while leaving every other concurrent `Execution` untouched, and
+`Cancel` transitions `Execution.GetState` to `CANCELLED`. Calling `Step` or `Cancel` on a
+terminal `Execution` (`FINISHED` or `CANCELLED`) returns `INVALID_STATE` (checked after
+reentrancy and duration guards; see Control-Call Guard Precedence below). -/
 @[ogmr_prop iface_multirun 20 "Cross-Execution State Isolation and Terminal-State Guards"]
 theorem api_stepRun_preserves_all_runInv_and_contextInv {W Locus : Type} [DecidableEq Locus] :
     (∀ (ctx ctx' : MultiRunContext W Locus) (runId : Nat) (dTau : Rat),
@@ -528,10 +523,10 @@ theorem api_stepRun_preserves_all_runInv_and_contextInv {W Locus : Type} [Decida
    api_stepRun_and_cancelRun_terminal_rejected⟩
 
 /-- Sentinel `0` returns `INVALID_ARGUMENT`. For non-zero execution IDs, `Step` and `Cancel`
-check guards in order: `REENTRANT_CALL` for active-callback reentry, `INVALID_ARGUMENT` for a
-negative `Step` duration, and `INVALID_STATE` for an absent, released, or terminal `Execution`.
-By contrast, unknown non-zero domain IDs in builder and inspection lookups return `NOT_FOUND`
-(while out-of-range positional indices return `INVALID_ARGUMENT`). -/
+evaluate guards in order: `REENTRANT_CALL` for active-callback reentry, `INVALID_ARGUMENT` for
+a negative `Step` duration, and `INVALID_STATE` for an absent, released, or terminal `Execution`.
+By contrast, unknown non-zero domain IDs in builder and inspection lookups return `NOT_FOUND`,
+while out-of-range positional indices return `INVALID_ARGUMENT`. -/
 @[ogmr_prop iface_multirun 50 "Control-Call Guard Precedence"]
 theorem api_stepRun_cancelRun_guards_complete {W Locus : Type} [DecidableEq Locus]
     (ctx : MultiRunContext W Locus) :
@@ -930,21 +925,19 @@ def ctxApplyScopedAction {W Locus : Type} (ctx : MultiRunContext W Locus)
     else applyScopedAction (some h) cmd
 
 /-- The four scoped callback tokens (`OpenScope`, `InScope`, `OutScope`, and `LocusSink`) enforce
-the 11-action permission matrix in §4.2 across all 10 `Adapter` callbacks (5 required:
-`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`; 5
-optional: `inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`):
+the 11-action permission matrix in §5.3 across all 10 `Adapter` callbacks (see §3.3):
 
 1. **Role-scoped minting and rejection**: each active callback mints only its designated token and
    rejects actions outside its permitted subset with `INVALID_STATE`. Read-only `OUT(NONE)`
    deliveries (which never invoke `outChannelOpen`) and read-only notifications (`inChannelClose`,
    `outChannelClose`, `diagnostic`, `cancelResidual`) mint no writable token; invoking any scoped
-   action with an absent token returns `INVALID_ARGUMENT`, whereas invoking with an expired token
-   returns `INVALID_STATE`.
+   action with an absent token returns `INVALID_ARGUMENT`, whereas an expired token returns
+   `INVALID_STATE`.
 2. **Match-gain domain guard**: `OutScope.AddMatch` accepts finite `gain >= 0` and rejects
    negative or non-finite gains with `INVALID_ARGUMENT`.
 3. **Pulse close semantics**: inside `outChannelPulse` for `OUT(concept)`, `OutScope.Close` is a
-   pure no-op returning `OK` (pulses always close as `DEPLETED`), whereas inside `outChannelStream`
-   it requests `BY_WORLD` closure and unseals held measure. -/
+   no-op returning `OK` (pulses always close as `DEPLETED`), whereas inside `outChannelStream` it
+   requests `BY_WORLD` closure and unseals held measure. -/
 @[ogmr_unit interfaceFirewall 20 iface_scoped_tokens "Scoped Callback Token Permissions"]
 theorem scoped_callback_firewall_exact {Locus : Type} :
     -- (1) Inactive tokens (`active = false`) and absent optional tokens (`none`) reject all 11 actions
@@ -2147,17 +2140,18 @@ private theorem dispatchFrameCore_scope_lifetime {W Locus Tok Rep : Type}
          allRetiredScopeOpsRejected_of_not_mem _ sid h3,
          allRetiredScopeOpsRejected_of_not_mem _ sid h4⟩
 
-/-- Guarded callback dispatch for `inChannelOpen`, `outChannelOpen`, `inChannelStep`,
-`outChannelPulse`, `outChannelStream`, and `mergeLoci` enforces three frame-lifetime rules:
+/-- Guarded dispatch across the six token-minting callbacks (`inChannelOpen`, `outChannelOpen`,
+`inChannelStep`, `outChannelPulse`, `outChannelStream`, `mergeLoci`) enforces three
+frame-lifetime rules:
 
-1. On callback exit, the frame's scoped token expires immediately; read-only `OUT(NONE)`
-   deliveries mint no writable token (`INVALID_ARGUMENT` on absent token, `INVALID_STATE` on
-   expired token), and `OutScope.Close` inside `outChannelPulse` leaves closing state unchanged.
-2. Any saved `OpenScope`, `InScope`, `OutScope`, or `LocusSink` token used after its callback
-   frame returns `INVALID_STATE` on all eleven same-context scoped actions — both immediately
-   after return and inside any later callback frame.
-3. Implementations must push and pop the active callback stack on callback entry and exit so the
-   nested reentrancy guard above holds across arbitrary callback depth. -/
+1. Each frame's scoped token expires immediately on callback exit; read-only `OUT(NONE)`
+   deliveries mint no writable token, and `OutScope.Close` inside `outChannelPulse` leaves
+   closing state unchanged.
+2. Any saved token used after its callback frame returns `INVALID_STATE` on all eleven
+   same-context scoped actions, both immediately after return and inside any later callback
+   frame.
+3. Implementations must push and pop the active callback stack on every callback entry and exit
+   so the nested reentrancy guard holds across arbitrary callback depth. -/
 @[ogmr_prop iface_reentrancy 10 "Nested Reentrancy and Scope Expiration"]
 theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type} [DecidableEq Locus]
     (ctx : MultiRunContext W Locus) (hinv : ContextInv ctx)

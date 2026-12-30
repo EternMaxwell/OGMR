@@ -240,7 +240,7 @@ typedef void (OGMR_CALL *OgmrStringSinkFn)(void* userdata, OgmrStringView text);
 
 ## 3. 回调作用域上下文与 C11 钳制差异
 
-[interface.zh-CN.md](interface.zh-CN.md#42-回调作用域权限矩阵) 第 4.2 节与 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断) 第 4 节的 C11 投影。下列十一项作用域回调操作对 `NULL` 或来自其他 `OgmrContext` 的活跃令牌返回 `OGMR_STATUS_INVALID_ARGUMENT`，对过期或错位作用域令牌返回 `OGMR_STATUS_INVALID_STATE`。
+[interface.zh-CN.md](interface.zh-CN.md#53-回调作用域权限矩阵) 第 5.3 节与 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断) 第 4 节的 C11 投影。下列十一项作用域回调操作对 `NULL` 或来自其他 `OgmrContext` 的活跃令牌返回 `OGMR_STATUS_INVALID_ARGUMENT`，对过期或错位作用域令牌返回 `OGMR_STATUS_INVALID_STATE`。
 
 ### 3.1 回调作用域上下文映射
 
@@ -1049,7 +1049,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddConcept(OgmrLexiconBuilder bu
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderLoadJson(OgmrLexiconBuilder builder, uint32_t importCount, const OgmrLexicon* imports, OgmrStringView json, OgmrJsonError* outError);
 ```
 
-解析并校验 `ogmr-lexicon/1.0.0` UTF-8 JSON 文档（允许 `OGMR_STRLEN`；格式见 [interface.zh-CN.md](interface.zh-CN.md) 第 3 节与 `spec/schemas/`），可选先导入 `imports`，成功时原子替换暂存内容。入口处重置先前的 `GetLastError` 诊断；临时解析缓冲区通过 `OgmrContext` 分配器分配并在返回前释放。失败时保持先前暂存作者内容与上下文 ID 分配器状态不变，若 `outError` 非 `NULL` 则填充 `*outError`（`OgmrJsonError`），且语义校验失败同步记录于 `ogmrLexiconBuilderGetLastError`。
+解析并校验 `ogmr-lexicon/1.0.0` UTF-8 JSON 文档（允许 `OGMR_STRLEN`；格式见 [interface.zh-CN.md](interface.zh-CN.md) 第 4 节与 `spec/schemas/`），可选先导入 `imports`，成功时原子替换暂存内容。入口处重置先前的 `GetLastError` 诊断；临时解析缓冲区通过 `OgmrContext` 分配器分配并在返回前释放。失败时保持先前暂存作者内容与上下文 ID 分配器状态不变，若 `outError` 非 `NULL` 则填充 `*outError`（`OgmrJsonError`），且语义校验失败同步记录于 `ogmrLexiconBuilderGetLastError`。
 
 **前置条件**
 
@@ -1379,7 +1379,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconGetConversionRoute(OgmrLexicon lexicon,
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconDumpJson(OgmrLexicon lexicon, OgmrStringSinkFn sink, void* userdata);
 ```
 
-使用所属 `OgmrContext` 分配器将 `lexicon` 序列化为规范 `ogmr-lexicon/1.0.0` UTF-8 JSON（格式见 [interface.zh-CN.md](interface.zh-CN.md) 第 3 节与 `spec/schemas/`），将借用 UTF-8 切片同步交付给 `OgmrStringSinkFn` `sink(userdata, text)`，并在返回前释放全部临时缓冲区。
+使用所属 `OgmrContext` 分配器将 `lexicon` 序列化为规范 `ogmr-lexicon/1.0.0` UTF-8 JSON（格式见 [interface.zh-CN.md](interface.zh-CN.md) 第 4 节与 `spec/schemas/`），将借用 UTF-8 切片同步交付给 `OgmrStringSinkFn` `sink(userdata, text)`，并在返回前释放全部临时缓冲区。
 
 **前置条件**
 
@@ -1513,7 +1513,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddChannel(OgmrGraphBuilder builde
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderLoadJson(OgmrGraphBuilder builder, uint32_t graphCount, const OgmrNamedGraph* graphs, OgmrStringView json, OgmrJsonError* outError);
 ```
 
-解析并校验 `ogmr-graph/1.0.0` UTF-8 JSON 文档（允许 `OGMR_STRLEN`；格式见 [interface.zh-CN.md](interface.zh-CN.md) 第 3 节与 `spec/schemas/`），从 `graphs` 解析外部子图引用（`OgmrNamedGraph` 条目须具唯一非空名称且可指向同一 `OgmrGraph` 句柄），成功时原子替换暂存内容。入口处重置先前的 `GetLastError` 诊断；临时解析缓冲区通过 `OgmrContext` 分配器分配并在返回前释放。失败时保持先前暂存作者内容不变，若 `outError` 非 `NULL` 则填充 `*outError`（`OgmrJsonError`），且语义校验失败同步记录于 `ogmrGraphBuilderGetLastError`（若错误发生在内联嵌套子图而非根图节点，则将 `instanceId` 与 `nodeId` 清零）。
+解析并校验 `ogmr-graph/1.0.0` UTF-8 JSON 文档（允许 `OGMR_STRLEN`；格式见 [interface.zh-CN.md](interface.zh-CN.md) 第 4 节与 `spec/schemas/`），从 `graphs` 解析外部子图引用（`OgmrNamedGraph` 条目须具唯一非空名称且可指向同一 `OgmrGraph` 句柄），成功时原子替换暂存内容。入口处重置先前的 `GetLastError` 诊断；临时解析缓冲区通过 `OgmrContext` 分配器分配并在返回前释放。失败时保持先前暂存作者内容不变，若 `outError` 非 `NULL` 则填充 `*outError`（`OgmrJsonError`），且语义校验失败同步记录于 `ogmrGraphBuilderGetLastError`（若错误发生在内联嵌套子图而非根图节点，则将 `instanceId` 与 `nodeId` 清零）。
 
 **前置条件**
 
@@ -1814,7 +1814,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetEntryAt(OgmrGraph graph, uint32_t inde
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphDumpJson(OgmrGraph graph, OgmrStringSinkFn sink, void* userdata);
 ```
 
-使用所属 `OgmrContext` 分配器将 `graph` 序列化为规范扁平 `ogmr-graph/1.0.0` UTF-8 JSON（格式见 [interface.zh-CN.md](interface.zh-CN.md) 第 3 节与 `spec/schemas/`），将借用 UTF-8 切片同步交付给 `OgmrStringSinkFn` `sink(userdata, text)`，并在返回前释放全部临时缓冲区。
+使用所属 `OgmrContext` 分配器将 `graph` 序列化为规范扁平 `ogmr-graph/1.0.0` UTF-8 JSON（格式见 [interface.zh-CN.md](interface.zh-CN.md) 第 4 节与 `spec/schemas/`），将借用 UTF-8 切片同步交付给 `OgmrStringSinkFn` `sink(userdata, text)`，并在返回前释放全部临时缓冲区。
 
 **前置条件**
 

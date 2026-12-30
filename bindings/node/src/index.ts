@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -614,10 +615,27 @@ interface OgmrNativeAddon {
 }
 
 const require = createRequire(import.meta.url);
-const addonPath = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../build/ogmr_node.node",
-);
+function resolveAddonPath(): string {
+  const override = process.env.OGMR_NODE_ADDON;
+  if (override !== undefined && override.length > 0) {
+    return path.resolve(override);
+  }
+  const baseDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    "../build/ogmr_node.node",
+    "../build/Release/ogmr_node.node",
+    "../build/RelWithDebInfo/ogmr_node.node",
+    "../build/Debug/ogmr_node.node",
+  ];
+  for (const rel of candidates) {
+    const candidate = path.resolve(baseDir, rel);
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return path.resolve(baseDir, "../build/ogmr_node.node");
+}
+const addonPath = resolveAddonPath();
 const addon = require(addonPath) as OgmrNativeAddon;
 
 addon._setErrorFactory(

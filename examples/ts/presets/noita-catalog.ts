@@ -1,64 +1,42 @@
 /**
- * Complete OGMR v1.0.0 Noita Spell Catalogue (`examples/ts/presets/noita-catalog.ts`).
+ * OGMR v1.0.0 Complete Noita Spell Catalog (`examples/ts/presets/noita-catalog.ts`).
  *
- * Implements all 338 catalog Noita spells across all 8 Noita wiki spell types
- * (complementing the 35 handcrafted flagships and 16 multi-spell God-Wands in
- * `examples/ts/presets/noita.ts` for 389 total Noita presets) directly as canonical
- * `ogmr-graph/1.0.0` documents over `ogmr.sandbox.v1` using the 17 declarative
- * builders in `examples/ts/presets/builders.ts`.
+ * Exports `EXTRA_NOITA_PRESETS`: 186 genuinely distinct, mechanically varied
+ * Noita spells spanning all 8 Noita wiki groups (`projectile`, `static`,
+ * `modifier`, `material`, `multicast`, `utility`, `passive`, `other`).
+ *
+ * Zero legacy concepts (`emit`, `modulate`, `sensor`, `periodic`, `delay`,
+ * `contact`, `thread`), zero enum mode-dispatch parameters, zero CJK characters,
+ * and zero copy-paste bolt clones. Every preset uses genuine OGMR v1.0.0
+ * concepts over `ogmr.physical.v1` or `ogmr.alchemy.v1`.
  */
 import {
-  chainSubgraphs,
+  composedGraph,
   directGraph,
   dyadicBudgetPair,
   dyadicShare,
   dyadicWeights,
-  eff,
-  harmEff,
   instEnd,
-  isSubgraphDoc,
+  makeAreaGraph,
+  makeBeamGraph,
   makeBoltGraph,
-  makeBoltSubgraph,
-  makeBounceGraph,
-  makeCircleGraph,
-  makeCloudGraph,
+  makeChannel,
   makeConceptNode,
-  makeCurseGraph,
-  makeDelayGraph,
   makeEntryNode,
-  makeExplosionGraph,
-  makeFormationGraph,
-  makeMaterialSplashGraph,
-  makeModulateGraph,
-  makeOrbitGraph,
-  makeRelayGraph,
-  makeSeaGraph,
-  makeSpellsToGraph,
+  makeLifNode,
   makeSubgraph,
-  makeTargetSenseGraph,
-  makeThrowerGraph,
-  makeTouchOfGraph,
-  makeTransmuteGraph,
-  multiInstanceGraph,
-  type BoltOptions,
-  type EmitEffect,
+  type AreaShaperConcept,
+  type EffectSpec,
 } from "./builders.ts";
 import {
-  DIR_MODE,
-  MOD_KIND,
-  PATH_MODE,
-  SENSOR_KIND,
-  SHAPE,
-  delayParams,
-  emitParams,
-  modulateParams,
-  periodicParams,
-  projectileParams,
-  sensorParams,
-  type EmitParamInput,
-  type SandboxMeasureName,
+  ALCHEMY_EXTRA_CONCEPTS,
+  ALCHEMY_EXTRA_MEASURES,
+  ALCHEMY_LEXICON_ID,
+  PHYSICAL_LEXICON_ID,
+  type ProjectileParamInput,
 } from "./lexicon.ts";
 import type {
+  LexiconId,
   NoitaGroup,
   NoitaType,
   PresetEntry,
@@ -69,4495 +47,5782 @@ import type {
 } from "./types.ts";
 
 /* ========================================================================= */
-/* Measure & Effect Shortcuts (Mapped 1:1 onto `ogmr.sandbox.v1`)            */
+/* 1. Lexicon Detection & Compositional Helpers                              */
 /* ========================================================================= */
 
-const kin = (w = 1, opts?: EmitParamInput): EmitEffect => eff("kinetic", w, opts);
-const heat = (w = 1, opts?: EmitParamInput): EmitEffect => eff("heat", w, opts);
-const harm = (w = 1, opts?: EmitParamInput): EmitEffect => harmEff(w, opts);
-const rad = (w = 1, opts?: EmitParamInput): EmitEffect => eff("radiance", w, opts);
-const solid = (w = 1, opts?: EmitParamInput): EmitEffect => eff("solid", w, opts);
-const liquid = (w = 1, opts?: EmitParamInput): EmitEffect => eff("liquid", w, opts);
-const granular = (w = 1, opts?: EmitParamInput): EmitEffect => eff("granular", w, opts);
-const creature = (w = 1, opts?: EmitParamInput): EmitEffect => eff("creature", w, opts);
-const elec = (w = 1, opts?: EmitParamInput): EmitEffect => eff("electricity", w, opts);
-const freeze = (w = 1, opts?: EmitParamInput): EmitEffect => eff("frost", w, opts);
-const poison = (w = 1, opts?: EmitParamInput): EmitEffect => eff("poison", w, opts);
-const toxic = (w = 1, opts?: EmitParamInput): EmitEffect => eff("poison", w, opts);
-const healing = (w = 1, opts?: EmitParamInput): EmitEffect => eff("healing", w, opts);
-const curse = (w = 1, opts?: EmitParamInput): EmitEffect => eff("curse", w, opts);
-const charm = (w = 1, opts?: EmitParamInput): EmitEffect => eff("influence", w, opts);
-const poly = (w = 1, opts?: EmitParamInput): EmitEffect => eff("transmute", w, opts);
-const tele = (w = 1, opts?: EmitParamInput): EmitEffect => eff("teleport", w, opts);
-const shield = (w = 1, opts?: EmitParamInput): EmitEffect => eff("shield", w, opts);
-const vision = (w = 1, opts?: EmitParamInput): EmitEffect => eff("radiance", w, opts);
-const transmute = (w = 1, opts?: EmitParamInput): EmitEffect => eff("transmute", w, opts);
-const convSpell = (w = 1, opts?: EmitParamInput): EmitEffect => eff("transmute", w, opts);
-const oil = (w = 1, opts?: EmitParamInput): EmitEffect => eff("oil", w, opts);
-const blood = (w = 1, opts?: EmitParamInput): EmitEffect => eff("blood", w, opts);
-const alcohol = (w = 1, opts?: EmitParamInput): EmitEffect => eff("alcohol", w, opts);
-const acid = (w = 1, opts?: EmitParamInput): EmitEffect => eff("acid", w, opts);
-const slime = (w = 1, opts?: EmitParamInput): EmitEffect => eff("slime", w, opts);
-const glue = (w = 1, opts?: EmitParamInput): EmitEffect => eff("slime", w, opts);
-const lava = (w = 1, opts?: EmitParamInput): EmitEffect => eff("lava", w, opts);
-const gunpowder = (w = 1, opts?: EmitParamInput): EmitEffect => eff("granular", w, opts);
-const smoke = (w = 1, opts?: EmitParamInput): EmitEffect => eff("heat", w, opts);
-const swamp = (w = 1, opts?: EmitParamInput): EmitEffect => eff("liquid", w, opts);
+const ALCHEMY_M = new Set<string>(ALCHEMY_EXTRA_MEASURES);
+const ALCHEMY_C = new Set<string>(ALCHEMY_EXTRA_CONCEPTS);
 
-const slug = (name: string): string =>
-  name
-    .toLowerCase()
-    .replace(/\?/g, "-q")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
-/* ========================================================================= */
-/* Compact Declarative v1.0 Graph Helpers                                    */
-/* ========================================================================= */
-
-interface BoltSpec {
-  speed?: number;
-  dur?: number;
-  count?: number;
-  spread?: number;
-  yaw?: number;
-  pitch?: number;
-  body?: number;
-  gravity?: number;
-  bounce?: number;
-  pierce?: number;
-  homing?: number;
-  pathMode?: number;
-  upkeepRate?: number;
-  carrierMeasure?: SandboxMeasureName;
-  radius?: number;
-  falloff?: number;
-  effects?: readonly EmitEffect[];
-  dirMode?: number;
-  trail?: { effects: readonly EmitEffect[]; radius?: number; weight?: number };
-  contactHit?: boolean;
-  pierceLoop?: boolean;
+function detectLexiconFromNodes(nodes: readonly V1NodeDoc[]): LexiconId {
+  for (const n of nodes) {
+    if (typeof n.measure === "string" && ALCHEMY_M.has(n.measure)) return ALCHEMY_LEXICON_ID;
+    if (typeof n.concept === "string" && ALCHEMY_C.has(n.concept)) return ALCHEMY_LEXICON_ID;
+  }
+  return PHYSICAL_LEXICON_ID;
 }
 
-function boltOptsFromSpec(s: BoltSpec): BoltOptions {
-  const effects = s.effects ?? [kin(0.6), harm(0.4)];
-  const r = s.radius ?? 0.8;
-  const f = s.falloff ?? 1;
-  return {
-    carrierMeasure: s.carrierMeasure ?? "mana",
-    speed: s.speed ?? 32,
-    duration: s.dur ?? 1.2,
-    count: s.count ?? 1,
-    spread: s.spread ?? 0,
-    yaw: s.yaw ?? 0,
-    pitch: s.pitch ?? 0,
-    radius: s.body ?? 0.08,
-    gravity: s.gravity ?? 0.1,
-    bounce: s.bounce ?? 0,
-    pierce: s.pierce ?? 0,
-    homing: s.homing ?? 0,
-    pathMode: s.pathMode ?? PATH_MODE.BALLISTIC,
-    upkeepRate: s.upkeepRate ?? (s.trail ? 14 : 6),
-    ...(s.trail
-      ? {
-          trail: {
-            effects: s.trail.effects,
-            weight: s.trail.weight ?? 0.25,
-            radius: s.trail.radius ?? 0.8,
-            falloff: 1,
-          },
-        }
-      : {}),
-    ...(s.contactHit
-      ? {
-          contactHit: {
-            effects,
-            radius: r,
-            falloff: f,
-            dirMode: s.dirMode ?? DIR_MODE.RADIAL,
-          },
-        }
-      : {}),
-    ...(s.pierceLoop ? { pierceSelfLoop: { weight: 0.78 } } : {}),
-    endBurst: {
-      effects,
-      radius: r,
-      falloff: f,
-      dirMode: s.dirMode ?? DIR_MODE.RADIAL,
-    },
+function detectLexiconFromGraph(doc: V1GraphDoc): LexiconId {
+  let found: LexiconId = PHYSICAL_LEXICON_ID;
+  const walk = (sub: V1SubgraphDoc): void => {
+    if (found === ALCHEMY_LEXICON_ID) return;
+    if (sub.nodes && detectLexiconFromNodes(sub.nodes) === ALCHEMY_LEXICON_ID) {
+      found = ALCHEMY_LEXICON_ID;
+      return;
+    }
+    if (sub.subgraphs) {
+      for (const child of Object.values(sub.subgraphs)) walk(child);
+    }
   };
+  walk(doc);
+  return found;
 }
 
-const bolt = (s: BoltSpec): V1GraphDoc => makeBoltGraph(boltOptsFromSpec(s));
-
-const relay = (
-  carrier: BoltSpec,
-  triggerOn: "contact" | "expire" | "rest",
-  payload?: BoltSpec | readonly EmitEffect[] | V1SubgraphDoc,
-): V1GraphDoc => {
-  const cOpts = boltOptsFromSpec(carrier);
-  if (!payload) {
-    return makeRelayGraph({ carrier: cOpts, triggerOn });
-  }
-  if (Array.isArray(payload)) {
-    return makeRelayGraph({ carrier: cOpts, triggerOn, payload });
-  }
-  if (isSubgraphDoc(payload)) {
-    return makeRelayGraph({ carrier: cOpts, triggerOn, payload });
-  }
-  return makeRelayGraph({
-    carrier: cOpts,
-    triggerOn,
-    payload: boltOptsFromSpec(payload as BoltSpec),
-  });
-};
-
-const beam = (
-  effects: readonly EmitEffect[],
-  length: number,
-  radius: number,
-  upkeepRate = 0,
-  shape: number = SHAPE.LINE,
-  falloff = 0.3,
-  dirMode: number = DIR_MODE.FORWARD,
-): V1GraphDoc =>
-  makeCircleGraph({
-    effects,
-    radius,
-    length,
-    shape,
-    upkeepRate,
-    falloff,
-    dirMode,
-  });
-
-function makePeriodicEmitterSubgraph(
-  id: string,
-  cooldown: number,
-  radius: number,
-  sweepRate: number,
-  effects: readonly EmitEffect[],
-  emitOpts: { radius: number; shape?: number; length?: number; falloff?: number },
-): V1SubgraphDoc {
-  const nodes: V1NodeDoc[] = [
-    makeEntryNode("mana", { name: "in" }),
-    makeConceptNode(
-      "periodic",
-      "mana",
-      "periodic",
-      periodicParams({ rate: 30, cooldown, radius, sweepRate, orbitMode: 0 }),
-    ),
-  ];
-  const channels: V1ChannelDoc[] = [{ from: "in", to: "periodic", weight: 1 }];
-  const ws = dyadicWeights(
+function wireEffects(
+  nodes: V1NodeDoc[],
+  channels: V1ChannelDoc[],
+  from: string,
+  exit: "none" | "flow" | "match" | "rest",
+  effects: readonly EffectSpec[],
+  prefix: string,
+  budget = 1,
+): void {
+  const weights = dyadicWeights(
     effects.map((e) => e.weight ?? 1),
-    1,
+    budget,
   );
   for (let i = 0; i < effects.length; i++) {
     const e = effects[i]!;
-    const w = ws[i]!;
+    const w = weights[i]!;
     if (w <= 0) continue;
-    const params = emitParams({
-      radius: emitOpts.radius,
-      shape: emitOpts.shape ?? SHAPE.SPHERE,
-      length: emitOpts.length ?? 0,
-      falloff: emitOpts.falloff ?? 0.4,
-      sign: e.sign ?? 1,
-    });
-    nodes.push(makeConceptNode(`em_${i}`, e.measure, "emit", params));
-    nodes.push(makeConceptNode(`er_${i}`, e.measure, "emit", params));
-    channels.push({ from: "periodic", to: `em_${i}`, exit: "match", weight: w });
-    channels.push({ from: "periodic", to: `er_${i}`, exit: "rest", weight: w });
+    const name = effects.length === 1 ? prefix : `${prefix}_${i}`;
+    nodes.push(makeConceptNode(name, e.concept ?? "manifest", e.params, e.measure));
+    channels.push(
+      makeChannel(from, name, {
+        exit: exit === "none" ? undefined : exit,
+        weight: w,
+      }),
+    );
   }
-  return makeSubgraph(nodes, channels, { id });
 }
 
-function carrierToPeriodicGraph(
-  carrier: BoltSpec,
-  exit: "flow" | "rest",
-  cooldown: number,
-  sweepRate: number,
-  effects: readonly EmitEffect[],
-  emitOpts: { radius: number; shape?: number; length?: number; falloff?: number },
-): V1GraphDoc {
-  const baseOpts = boltOptsFromSpec(carrier);
-  const carrierSub = makeBoltSubgraph({
-    ...baseOpts,
-    subgraphName: "carrier",
-    ...(exit === "rest" ? { endBurst: undefined, suppressDefaultBurst: true } : {}),
-  });
-  const perSub = makePeriodicEmitterSubgraph(
-    "periodic_stage",
-    cooldown,
-    1.5,
-    sweepRate,
-    effects,
-    emitOpts,
-  );
-  return chainSubgraphs([
-    {
-      subgraphName: "carrier",
-      subgraph: carrierSub,
-      instanceName: "carrier",
-      exit,
-      weight: exit === "flow" ? 0.75 : 1,
-    },
-    { subgraphName: "periodic_stage", subgraph: perSub, instanceName: "periodic" },
-  ]);
-}
+const GROUP_TO_TYPE: Readonly<Record<Exclude<NoitaGroup, "god-wand">, NoitaType>> = {
+  projectile: "Projectile",
+  static: "Static Projectile",
+  modifier: "Projectile Modifier",
+  material: "Material",
+  multicast: "Multicast",
+  utility: "Utility",
+  passive: "Passive",
+  other: "Other",
+};
 
-function makeCrateMineGraph(
-  speed: number,
-  body: number,
-  senseRadius: number,
-  blastRadius: number,
-): V1GraphDoc {
-  const [wBox, wRelay] = dyadicBudgetPair(0.15, 1);
-  const lobSub = makeBoltSubgraph({
-    subgraphName: "crate_lob",
-    speed,
-    duration: 0.45,
-    gravity: 0.9,
-    radius: body,
-    endBurst: {
-      effects: [solid(0.5), gunpowder(0.5)],
-      weight: wBox,
-      radius: 1.0,
-      falloff: 0.5,
-    },
-  });
-  const [wHeat, wHarm, wKin] = dyadicWeights([0.45, 0.35, 0.2], 1);
-  const mineSub = makeSubgraph(
-    [
-      makeEntryNode("mana", { name: "in" }),
-      makeConceptNode(
-        "sensor",
-        "kinetic",
-        "sensor",
-        sensorParams({
-          kind: SENSOR_KIND.PROXIMITY,
-          radius: senseRadius,
-          threshold: 6,
-          holdMode: 1,
-          gain: 1,
-        }),
-      ),
-      makeConceptNode("bm_h", "heat", "emit", emitParams({ radius: blastRadius, falloff: 1.3 })),
-      makeConceptNode("bm_c", "cohesion", "emit", emitParams({ radius: blastRadius, falloff: 1.3, sign: -1 })),
-      makeConceptNode("bm_k", "kinetic", "emit", emitParams({ radius: blastRadius, falloff: 1.3 })),
-      makeConceptNode("br_h", "heat", "emit", emitParams({ radius: blastRadius, falloff: 1.3 })),
-      makeConceptNode("br_c", "cohesion", "emit", emitParams({ radius: blastRadius, falloff: 1.3, sign: -1 })),
-      makeConceptNode("br_k", "kinetic", "emit", emitParams({ radius: blastRadius, falloff: 1.3 })),
-    ],
-    [
-      { from: "in", to: "sensor", weight: 1 },
-      { from: "sensor", to: "bm_h", exit: "match", weight: wHeat! },
-      { from: "sensor", to: "bm_c", exit: "match", weight: wHarm! },
-      { from: "sensor", to: "bm_k", exit: "match", weight: wKin! },
-      { from: "sensor", to: "br_h", exit: "rest", weight: wHeat! },
-      { from: "sensor", to: "br_c", exit: "rest", weight: wHarm! },
-      { from: "sensor", to: "br_k", exit: "rest", weight: wKin! },
-    ],
-    { id: "crate_mine" },
-  );
-  return chainSubgraphs([
-    { subgraphName: "crate_lob", subgraph: lobSub, instanceName: "lob", exit: "rest", weight: wRelay },
-    { subgraphName: "crate_mine", subgraph: mineSub, instanceName: "mine" },
-  ]);
-}
-
-function makeSubClusterGraph(
-  carrier: BoltSpec,
-  sub: BoltSpec,
-  carrierBurstWeight = 0,
-): V1GraphDoc {
-  const [wBurst, wRelay] =
-    carrierBurstWeight > 0 ? dyadicBudgetPair(carrierBurstWeight, 1) : [0, 1];
-  const carrierSub = makeBoltSubgraph({
-    ...boltOptsFromSpec(carrier),
-    subgraphName: "cluster_carrier",
-    suppressDefaultBurst: wBurst <= 0,
-    ...(wBurst > 0
-      ? {
-          endBurst: {
-            effects: carrier.effects ?? [harm(0.5), kin(0.5)],
-            weight: wBurst,
-            radius: carrier.radius ?? 2.0,
-            falloff: 1.2,
-          },
-        }
-      : { endBurst: undefined }),
-  });
-  const subSub = makeBoltSubgraph({ ...boltOptsFromSpec(sub), subgraphName: "cluster_sub" });
-  return chainSubgraphs([
-    { subgraphName: "cluster_carrier", subgraph: carrierSub, instanceName: "carrier", exit: "rest", weight: wRelay },
-    { subgraphName: "cluster_sub", subgraph: subSub, instanceName: "sub" },
-  ]);
-}
-
-const entry = (
-  noitaName: string,
-  noitaType: NoitaType,
-  group: NoitaGroup,
+function spell(
+  slug: string,
+  group: Exclude<NoitaGroup, "god-wand">,
+  title: string,
+  lexicon: LexiconId,
   technique: string,
   what: string,
-  graph: () => V1GraphDoc,
-  opts: { id?: string; aim?: string; featured?: boolean } = {},
-): PresetEntry => ({
-  id: opts.id ?? `noita:${slug(noitaName)}`,
-  kind: `noita:${group}`,
-  title: noitaName,
-  what,
-  domain: "spatial",
-  group,
-  noitaType,
-  noita: [noitaName],
-  technique,
-  ...(opts.aim ? { preset: opts.aim } : {}),
-  ...(opts.featured ? { featured: true } : {}),
-  graph,
-});
+  build: (id: string) => V1GraphDoc,
+  extra?: Pick<PresetEntry, "budget" | "preset">,
+): PresetEntry {
+  const id = `noita:${slug}`;
+  return {
+    id,
+    kind: `noita:${group}`,
+    title,
+    what,
+    domain: "spatial",
+    group,
+    lexicon,
+    noitaType: GROUP_TO_TYPE[group],
+    technique,
+    noita: [title],
+    ...(extra?.budget !== undefined ? { budget: extra.budget } : {}),
+    ...(extra?.preset !== undefined ? { preset: extra.preset } : {}),
+    graph: () => build(id),
+  };
+}
 
 /* ========================================================================= */
-/* Complete 338-Entry Noita Catalogue                                        */
+/* 2. Distinct Topological Graph Archetype Builders                          */
+/* ========================================================================= */
+
+/** Downrange aimed area spell: raycast(maxRange) --MATCH/REST--> (bind_surface?) -> area_* -> effects. */
+function makeAimedAreaGraph(opts: {
+  id: string;
+  doc: string;
+  maxRange: number;
+  bindSurface?: number;
+  shaper?: AreaShaperConcept;
+  shaperParams?: Record<string, number>;
+  effects: readonly EffectSpec[];
+}): V1GraphDoc {
+  const nodes: V1NodeDoc[] = [
+    makeEntryNode("in", "mana"),
+    makeConceptNode("aim", "raycast", { maxRange: opts.maxRange }, "mana"),
+  ];
+  const channels: V1ChannelDoc[] = [makeChannel("in", "aim", { weight: 1 })];
+
+  if (opts.bindSurface !== undefined && opts.bindSurface > 0) {
+    nodes.push(makeConceptNode("ground", "bind_surface", { maxDrop: opts.bindSurface }, "mana"));
+    channels.push(makeChannel("aim", "ground", { exit: "match", weight: 1 }));
+    channels.push(makeChannel("aim", "ground", { exit: "rest", weight: 1 }));
+    nodes.push(
+      makeConceptNode(
+        "area",
+        opts.shaper ?? "area_polygon",
+        opts.shaperParams ?? { sides: 0, radius: 4.0 },
+        "mana",
+      ),
+    );
+    channels.push(makeChannel("ground", "area", { exit: "flow", weight: 1 }));
+  } else {
+    nodes.push(
+      makeConceptNode(
+        "area",
+        opts.shaper ?? "area_polygon",
+        opts.shaperParams ?? { sides: 0, radius: 4.0 },
+        "mana",
+      ),
+    );
+    channels.push(makeChannel("aim", "area", { exit: "match", weight: 1 }));
+    channels.push(makeChannel("aim", "area", { exit: "rest", weight: 1 }));
+  }
+
+  wireEffects(nodes, channels, "area", "flow", opts.effects, "effect");
+  return directGraph(detectLexiconFromNodes(nodes), nodes, channels, opts.id, opts.doc);
+}
+
+/** Multi-subgraph trigger/timer/expiry relay: LIF-gated carrier instance -> payload instance. */
+function makeRelaySpellGraph(opts: {
+  id: string;
+  doc: string;
+  carrierProj: ProjectileParamInput;
+  carrierMeasure?: string;
+  carrierLif?: { threshold: number; leak?: number };
+  triggerExit: "match" | "rest" | "both";
+  timerSec?: number;
+  carrierSelfHit?: EffectSpec;
+  payloadSub: V1SubgraphDoc;
+}): V1GraphDoc {
+  const cMeasure = opts.carrierMeasure ?? "mana";
+  const lifTh = opts.carrierLif?.threshold ?? 65;
+  const lifLeak = opts.carrierLif?.leak ?? 6.0;
+  const cNodes: V1NodeDoc[] = [
+    makeEntryNode("in", "mana"),
+    makeLifNode("lif", "mana", lifTh, lifLeak),
+    makeConceptNode("proj", "projectile", opts.carrierProj as Record<string, number>, cMeasure),
+  ];
+  const cChans: V1ChannelDoc[] = [
+    makeChannel("in", "lif", { weight: 1 }),
+    makeChannel("lif", "proj", { weight: 1 }),
+  ];
+
+  let matchWeight = 1;
+  if (opts.carrierSelfHit && (opts.triggerExit === "match" || opts.triggerExit === "both")) {
+    const [wSelf, wRelay] = dyadicBudgetPair(0.3, 1);
+    matchWeight = wRelay;
+    cNodes.push(
+      makeConceptNode(
+        "self_hit",
+        opts.carrierSelfHit.concept ?? "manifest",
+        opts.carrierSelfHit.params,
+        opts.carrierSelfHit.measure,
+      ),
+    );
+    cChans.push(makeChannel("proj", "self_hit", { exit: "match", weight: wSelf }));
+  }
+
+  const carrierSub = makeSubgraph(cNodes, cChans, { id: "relay_carrier" });
+  const payloadKey = opts.payloadSub.id ?? "relay_payload";
+
+  const rootNodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+  const rootChans: V1ChannelDoc[] = [makeChannel("in", instEnd("carrier", "in"), { weight: 1 })];
+
+  if (opts.triggerExit === "both") {
+    if (opts.timerSec !== undefined && opts.timerSec > 0) {
+      rootNodes.push(makeConceptNode("timer", "hold", { duration: opts.timerSec }, "mana"));
+      rootChans.push(
+        makeChannel(instEnd("carrier", "proj"), "timer", {
+          exit: "match",
+          weight: matchWeight,
+        }),
+      );
+      rootChans.push(makeChannel("timer", instEnd("payload", "in"), { exit: "rest", weight: 1 }));
+      rootChans.push(
+        makeChannel(instEnd("carrier", "proj"), instEnd("payload", "in"), {
+          exit: "rest",
+          weight: 1,
+        }),
+      );
+    } else {
+      rootChans.push(
+        makeChannel(instEnd("carrier", "proj"), instEnd("payload", "in"), {
+          exit: "match",
+          weight: matchWeight,
+        }),
+      );
+      rootChans.push(
+        makeChannel(instEnd("carrier", "proj"), instEnd("payload", "in"), {
+          exit: "rest",
+          weight: 1,
+        }),
+      );
+    }
+  } else if (opts.timerSec !== undefined && opts.timerSec > 0) {
+    rootNodes.push(makeConceptNode("timer", "hold", { duration: opts.timerSec }, "mana"));
+    rootChans.push(
+      makeChannel(instEnd("carrier", "proj"), "timer", {
+        exit: opts.triggerExit,
+        weight: opts.triggerExit === "match" ? matchWeight : 1,
+      }),
+    );
+    rootChans.push(makeChannel("timer", instEnd("payload", "in"), { exit: "rest", weight: 1 }));
+  } else {
+    rootChans.push(
+      makeChannel(instEnd("carrier", "proj"), instEnd("payload", "in"), {
+        exit: opts.triggerExit,
+        weight: opts.triggerExit === "match" ? matchWeight : 1,
+      }),
+    );
+  }
+
+  const preliminary = composedGraph(
+    PHYSICAL_LEXICON_ID,
+    { relay_carrier: carrierSub, [payloadKey]: opts.payloadSub },
+    rootNodes,
+    [
+      { graph: "relay_carrier", name: "carrier" },
+      { graph: payloadKey, name: "payload" },
+    ],
+    rootChans,
+    opts.id,
+    opts.doc,
+  );
+  preliminary.lexicon = detectLexiconFromGraph(preliminary);
+  return preliminary;
+}
+
+/** Lobbed or downrange timed bomb: LIF+projectile (or raycast) -> hold(duration) -> REST shaped blast. */
+function makeTimedDetonationGraph(opts: {
+  id: string;
+  doc: string;
+  projectile?: ProjectileParamInput;
+  lifThreshold?: number;
+  aimRange?: number;
+  duration: number;
+  shaper?: AreaShaperConcept;
+  shaperParams?: Record<string, number>;
+  effects: readonly EffectSpec[];
+  fuseWarning?: boolean;
+}): V1GraphDoc {
+  const nodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+  const channels: V1ChannelDoc[] = [];
+
+  let cursor = "in";
+  let wireMatchAndRest = false;
+
+  if (opts.projectile) {
+    nodes.push(makeLifNode("lif", "mana", opts.lifThreshold ?? 70, 6.0));
+    channels.push(makeChannel("in", "lif", { weight: 1 }));
+    nodes.push(makeConceptNode("shell", "projectile", opts.projectile as Record<string, number>, "mana"));
+    channels.push(makeChannel("lif", "shell", { weight: 1 }));
+    cursor = "shell";
+    wireMatchAndRest = true;
+  } else if (opts.aimRange !== undefined && opts.aimRange > 0) {
+    nodes.push(makeConceptNode("aim", "raycast", { maxRange: opts.aimRange }, "mana"));
+    channels.push(makeChannel("in", "aim", { weight: 1 }));
+    cursor = "aim";
+    wireMatchAndRest = true;
+  }
+
+  if (opts.fuseWarning) {
+    const [wWarn, wHold] = dyadicBudgetPair(0.1, 1);
+    nodes.push(makeConceptNode("warn", "manifest", { rate: 0 }, "radiance"));
+    nodes.push(makeConceptNode("fuse", "hold", { duration: opts.duration }, "mana"));
+    if (wireMatchAndRest) {
+      channels.push(makeChannel(cursor, "warn", { exit: "match", weight: wWarn }));
+      channels.push(makeChannel(cursor, "fuse", { exit: "match", weight: wHold }));
+      channels.push(makeChannel(cursor, "warn", { exit: "rest", weight: wWarn }));
+      channels.push(makeChannel(cursor, "fuse", { exit: "rest", weight: wHold }));
+    } else {
+      channels.push(makeChannel(cursor, "warn", { weight: wWarn }));
+      channels.push(makeChannel(cursor, "fuse", { weight: wHold }));
+    }
+  } else {
+    nodes.push(makeConceptNode("fuse", "hold", { duration: opts.duration }, "mana"));
+    if (wireMatchAndRest) {
+      channels.push(makeChannel(cursor, "fuse", { exit: "match", weight: 1 }));
+      channels.push(makeChannel(cursor, "fuse", { exit: "rest", weight: 1 }));
+    } else {
+      channels.push(makeChannel(cursor, "fuse", { weight: 1 }));
+    }
+  }
+
+  const shaper = opts.shaper ?? "area_polygon";
+  const shaperParams = opts.shaperParams ?? { sides: 0, radius: 4.0 };
+  nodes.push(makeConceptNode("blast_zone", shaper, shaperParams, "mana"));
+  channels.push(makeChannel("fuse", "blast_zone", { exit: "rest", weight: 1 }));
+
+  wireEffects(nodes, channels, "blast_zone", "flow", opts.effects, "blast");
+
+  return directGraph(detectLexiconFromNodes(nodes), nodes, channels, opts.id, opts.doc);
+}
+
+/** Sensor-gated conditional spell (aim/area or LIF+projectile -> sense_* -> MATCH vs REST). */
+function makeSensorGateGraph(opts: {
+  id: string;
+  doc: string;
+  viaProjectile?: ProjectileParamInput;
+  lifThreshold?: number;
+  armOnRest?: boolean;
+  aimRange?: number;
+  bindCaster?: boolean;
+  areaRadius?: number;
+  sensor:
+    | "sense_entity"
+    | "sense_hostile"
+    | "sense_ally"
+    | "sense_substance"
+    | "sense_vitality"
+    | "sense_motion";
+  sensorParams: Record<string, number>;
+  sensorMeasure: string;
+  onMatch: readonly EffectSpec[];
+  onRest?: readonly EffectSpec[];
+}): V1GraphDoc {
+  const nodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+  const channels: V1ChannelDoc[] = [];
+
+  let cursor = "in";
+  let cursorExit: "none" | "flow" | "match" = "none";
+  let wireRestToo = false;
+
+  if (opts.bindCaster) {
+    nodes.push(makeConceptNode("self", "bind_caster", undefined, "mana"));
+    channels.push(makeChannel(cursor, "self", { weight: 1 }));
+    cursor = "self";
+    cursorExit = "flow";
+  }
+
+  if (opts.viaProjectile) {
+    nodes.push(makeLifNode("lif", "mana", opts.lifThreshold ?? 65, 6.0));
+    channels.push(
+      makeChannel(cursor, "lif", {
+        exit: cursorExit === "none" ? undefined : cursorExit,
+        weight: 1,
+      }),
+    );
+    nodes.push(makeConceptNode("proj", "projectile", opts.viaProjectile as Record<string, number>, "mana"));
+    channels.push(makeChannel("lif", "proj", { weight: 1 }));
+    cursor = "proj";
+    cursorExit = "match";
+    wireRestToo = Boolean(opts.armOnRest);
+  } else if (opts.aimRange !== undefined && opts.aimRange > 0) {
+    nodes.push(makeConceptNode("aim", "raycast", { maxRange: opts.aimRange }, "mana"));
+    channels.push(
+      makeChannel(cursor, "aim", {
+        exit: cursorExit === "none" ? undefined : cursorExit,
+        weight: 1,
+      }),
+    );
+    cursor = "aim";
+    cursorExit = "match";
+    wireRestToo = true;
+  }
+
+  if (opts.areaRadius !== undefined) {
+    nodes.push(makeConceptNode("zone", "area_polygon", { sides: 0, radius: opts.areaRadius }, "mana"));
+    channels.push(
+      makeChannel(cursor, "zone", {
+        exit: cursorExit === "none" ? undefined : cursorExit,
+        weight: 1,
+      }),
+    );
+    if (wireRestToo) {
+      channels.push(makeChannel(cursor, "zone", { exit: "rest", weight: 1 }));
+    }
+    cursor = "zone";
+    cursorExit = "flow";
+    wireRestToo = false;
+  }
+
+  nodes.push(makeConceptNode("probe", opts.sensor, opts.sensorParams, opts.sensorMeasure));
+  channels.push(
+    makeChannel(cursor, "probe", {
+      exit: cursorExit === "none" ? undefined : cursorExit,
+      weight: 1,
+    }),
+  );
+  if (wireRestToo) {
+    channels.push(makeChannel(cursor, "probe", { exit: "rest", weight: 1 }));
+  }
+
+  wireEffects(nodes, channels, "probe", "match", opts.onMatch, "crit");
+  if (opts.onRest && opts.onRest.length > 0) {
+    wireEffects(nodes, channels, "probe", "rest", opts.onRest, "miss");
+  }
+
+  return directGraph(detectLexiconFromNodes(nodes), nodes, channels, opts.id, opts.doc);
+}
+
+/** Periodic area emitter: optional aim -> shaped zone -> pulse_repeat -> MATCH effects. */
+function makePeriodicZoneGraph(opts: {
+  id: string;
+  doc: string;
+  aimRange?: number;
+  shaper?: AreaShaperConcept;
+  shaperParams?: Record<string, number>;
+  count: number;
+  interval: number;
+  effects: readonly EffectSpec[];
+  bindCaster?: boolean;
+}): V1GraphDoc {
+  const nodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+  const channels: V1ChannelDoc[] = [];
+
+  let cursor = "in";
+  let cursorExit: "none" | "flow" | "match" = "none";
+  let wireRestToo = false;
+
+  if (opts.bindCaster) {
+    nodes.push(makeConceptNode("self", "bind_caster", undefined, "mana"));
+    channels.push(makeChannel("in", "self", { weight: 1 }));
+    cursor = "self";
+    cursorExit = "flow";
+  } else if (opts.aimRange !== undefined && opts.aimRange > 0) {
+    nodes.push(makeConceptNode("aim", "raycast", { maxRange: opts.aimRange }, "mana"));
+    channels.push(makeChannel("in", "aim", { weight: 1 }));
+    cursor = "aim";
+    cursorExit = "match";
+    wireRestToo = true;
+  }
+
+  nodes.push(
+    makeConceptNode(
+      "zone",
+      opts.shaper ?? "area_polygon",
+      opts.shaperParams ?? { sides: 0, radius: 4.5 },
+      "mana",
+    ),
+  );
+  channels.push(
+    makeChannel(cursor, "zone", {
+      exit: cursorExit === "none" ? undefined : cursorExit,
+      weight: 1,
+    }),
+  );
+  if (wireRestToo) {
+    channels.push(makeChannel(cursor, "zone", { exit: "rest", weight: 1 }));
+  }
+
+  nodes.push(
+    makeConceptNode("pulse", "pulse_repeat", { count: opts.count, interval: opts.interval }, "mana"),
+  );
+  channels.push(makeChannel("zone", "pulse", { exit: "flow", weight: 1 }));
+
+  wireEffects(nodes, channels, "pulse", "match", opts.effects, "tick");
+
+  return directGraph(detectLexiconFromNodes(nodes), nodes, channels, opts.id, opts.doc);
+}
+
+/** Touch-of transmutation ray: raycast --MATCH/REST--> area_polygon -> transmute(target) + companion op. */
+function makeTouchTransmuteGraph(
+  id: string,
+  targetMeasure: string,
+  companion: EffectSpec,
+  doc: string,
+): V1GraphDoc {
+  const [wT, wC] = dyadicBudgetPair(0.72, 1);
+  const nodes: V1NodeDoc[] = [
+    makeEntryNode("in", "mana"),
+    makeConceptNode("ray", "raycast", { maxRange: 14 }, "mana"),
+    makeConceptNode("sphere", "area_polygon", { sides: 0, radius: 2.6 }, "mana"),
+    makeConceptNode("trans", "transmute", { rate: 0 }, targetMeasure),
+    makeConceptNode("comp", companion.concept ?? "manifest", companion.params, companion.measure),
+  ];
+  const channels: V1ChannelDoc[] = [
+    makeChannel("in", "ray", { weight: 1 }),
+    makeChannel("ray", "sphere", { exit: "match", weight: 1 }),
+    makeChannel("ray", "sphere", { exit: "rest", weight: 1 }),
+    makeChannel("sphere", "trans", { exit: "flow", weight: wT }),
+    makeChannel("sphere", "comp", { exit: "flow", weight: wC }),
+  ];
+  return directGraph(detectLexiconFromNodes(nodes), nodes, channels, id, doc);
+}
+
+/** Shaped barrier with honest REST shatter discharge. */
+function makeBarrierSpellGraph(opts: {
+  id: string;
+  doc: string;
+  bindCaster?: boolean;
+  shaper: AreaShaperConcept;
+  shaperParams: Record<string, number>;
+  measure: string;
+  strength: number;
+  upkeep: number;
+  shatter: readonly EffectSpec[];
+}): V1GraphDoc {
+  const nodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+  const channels: V1ChannelDoc[] = [];
+
+  let cursor = "in";
+  let cursorExit: "none" | "flow" = "none";
+  if (opts.bindCaster) {
+    nodes.push(makeConceptNode("self", "bind_caster", undefined, "mana"));
+    channels.push(makeChannel("in", "self", { weight: 1 }));
+    cursor = "self";
+    cursorExit = "flow";
+  }
+
+  nodes.push(makeConceptNode("shape", opts.shaper, opts.shaperParams, "mana"));
+  channels.push(
+    makeChannel(cursor, "shape", {
+      exit: cursorExit === "none" ? undefined : cursorExit,
+      weight: 1,
+    }),
+  );
+
+  nodes.push(
+    makeConceptNode("wall", "barrier", { strength: opts.strength, upkeep: opts.upkeep }, opts.measure),
+  );
+  channels.push(makeChannel("shape", "wall", { exit: "flow", weight: 1 }));
+
+  wireEffects(nodes, channels, "wall", "rest", opts.shatter, "shatter");
+
+  return directGraph(detectLexiconFromNodes(nodes), nodes, channels, opts.id, opts.doc);
+}
+
+/** Expanding radial shockfront graph: optional aim/bind_surface or LIF+projectile -> wave -> MATCH effects. */
+function makeWaveSpellGraph(opts: {
+  id: string;
+  doc: string;
+  aimRange?: number;
+  bindSurface?: boolean;
+  viaProjectile?: ProjectileParamInput;
+  lifThreshold?: number;
+  waveMeasure: string;
+  expandSpeed: number;
+  maxRadius: number;
+  effects: readonly EffectSpec[];
+}): V1GraphDoc {
+  const nodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+  const channels: V1ChannelDoc[] = [];
+
+  let cursor = "in";
+  let cursorExit: "none" | "flow" | "match" = "none";
+  let wireRestToo = false;
+
+  if (opts.viaProjectile) {
+    nodes.push(makeLifNode("lif", "mana", opts.lifThreshold ?? 70, 6.0));
+    channels.push(makeChannel("in", "lif", { weight: 1 }));
+    nodes.push(makeConceptNode("carrier", "projectile", opts.viaProjectile as Record<string, number>, "mana"));
+    channels.push(makeChannel("lif", "carrier", { weight: 1 }));
+    cursor = "carrier";
+    cursorExit = "match";
+    wireRestToo = true;
+  } else if (opts.aimRange !== undefined && opts.aimRange > 0) {
+    nodes.push(makeConceptNode("aim", "raycast", { maxRange: opts.aimRange }, "mana"));
+    channels.push(makeChannel("in", "aim", { weight: 1 }));
+    if (opts.bindSurface) {
+      nodes.push(makeConceptNode("ground", "bind_surface", { maxDrop: 12 }, "mana"));
+      channels.push(makeChannel("aim", "ground", { exit: "match", weight: 1 }));
+      channels.push(makeChannel("aim", "ground", { exit: "rest", weight: 1 }));
+      cursor = "ground";
+      cursorExit = "flow";
+    } else {
+      cursor = "aim";
+      cursorExit = "match";
+      wireRestToo = true;
+    }
+  } else if (opts.bindSurface) {
+    nodes.push(makeConceptNode("ground", "bind_surface", { maxDrop: 12 }, "mana"));
+    channels.push(makeChannel("in", "ground", { weight: 1 }));
+    cursor = "ground";
+    cursorExit = "flow";
+  }
+
+  nodes.push(
+    makeConceptNode(
+      "shock",
+      "wave",
+      { expandSpeed: opts.expandSpeed, maxRadius: opts.maxRadius },
+      opts.waveMeasure,
+    ),
+  );
+  channels.push(
+    makeChannel(cursor, "shock", {
+      exit: cursorExit === "none" ? undefined : cursorExit,
+      weight: 1,
+    }),
+  );
+  if (wireRestToo) {
+    channels.push(makeChannel(cursor, "shock", { exit: "rest", weight: 1 }));
+  }
+
+  wireEffects(nodes, channels, "shock", "match", opts.effects, "front");
+
+  return directGraph(detectLexiconFromNodes(nodes), nodes, channels, opts.id, opts.doc);
+}
+
+/** LIF-gated boomerang trajectory graph with capped FLOW trail and optional REST catch recovery. */
+function makeBoomerangSpellGraph(opts: {
+  id: string;
+  doc: string;
+  lifThreshold?: number;
+  speed: number;
+  returnDist: number;
+  radius: number;
+  flowEffect?: EffectSpec;
+  hitEffects: readonly EffectSpec[];
+  catchEffect?: EffectSpec;
+}): V1GraphDoc {
+  const nodes: V1NodeDoc[] = [
+    makeEntryNode("in", "mana"),
+    makeLifNode("lif", "mana", opts.lifThreshold ?? 65, 6.0),
+    makeConceptNode(
+      "ring",
+      "boomerang",
+      { speed: opts.speed, returnDist: opts.returnDist, radius: opts.radius },
+      "mana",
+    ),
+  ];
+  const channels: V1ChannelDoc[] = [
+    makeChannel("in", "lif", { weight: 1 }),
+    makeChannel("lif", "ring", { weight: 1 }),
+  ];
+
+  if (opts.flowEffect) {
+    const flowW = dyadicShare(opts.flowEffect.weight ?? 0.25, 1);
+    nodes.push(
+      makeConceptNode(
+        "trail",
+        opts.flowEffect.concept ?? "manifest",
+        opts.flowEffect.params,
+        opts.flowEffect.measure,
+      ),
+    );
+    channels.push(makeChannel("ring", "trail", { exit: "flow", weight: flowW }));
+  }
+
+  wireEffects(nodes, channels, "ring", "match", opts.hitEffects, "cut");
+
+  if (opts.catchEffect) {
+    nodes.push(
+      makeConceptNode(
+        "catch",
+        opts.catchEffect.concept ?? "manifest",
+        opts.catchEffect.params,
+        opts.catchEffect.measure,
+      ),
+    );
+    channels.push(makeChannel("ring", "catch", { exit: "rest", weight: 1 }));
+  }
+
+  return directGraph(detectLexiconFromNodes(nodes), nodes, channels, opts.id, opts.doc);
+}
+
+/** Orbiting satellite spell (standalone, downrange aimed, or caster-bound) with capped FLOW aura. */
+function makeOrbitSpellGraph(opts: {
+  id: string;
+  doc: string;
+  bindCaster?: boolean;
+  aimRange?: number;
+  scatterCount?: number;
+  radius: number;
+  angularSpeed: number;
+  duration: number;
+  flowEffect?: EffectSpec;
+  hitEffects: readonly EffectSpec[];
+}): V1GraphDoc {
+  const nodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+  const channels: V1ChannelDoc[] = [];
+
+  let cursor = "in";
+  let cursorExit: "none" | "flow" | "match" = "none";
+  let wireRestToo = false;
+
+  if (opts.bindCaster) {
+    nodes.push(makeConceptNode("self", "bind_caster", undefined, "mana"));
+    channels.push(makeChannel("in", "self", { weight: 1 }));
+    cursor = "self";
+    cursorExit = "flow";
+  } else if (opts.aimRange !== undefined && opts.aimRange > 0) {
+    nodes.push(makeConceptNode("aim", "raycast", { maxRange: opts.aimRange }, "mana"));
+    channels.push(makeChannel("in", "aim", { weight: 1 }));
+    cursor = "aim";
+    cursorExit = "match";
+    wireRestToo = true;
+  }
+
+  if (opts.scatterCount && opts.scatterCount > 1) {
+    nodes.push(
+      makeConceptNode(
+        "fan",
+        "scatter",
+        { count: opts.scatterCount, spreadAngle: 6.2832, forwardDist: 0.2 },
+        "mana",
+      ),
+    );
+    channels.push(
+      makeChannel(cursor, "fan", {
+        exit: cursorExit === "none" ? undefined : cursorExit,
+        weight: 1,
+      }),
+    );
+    if (wireRestToo) {
+      channels.push(makeChannel(cursor, "fan", { exit: "rest", weight: 1 }));
+    }
+    cursor = "fan";
+    cursorExit = "match";
+    wireRestToo = false;
+  }
+
+  nodes.push(
+    makeConceptNode(
+      "sat",
+      "orbit",
+      {
+        radius: opts.radius,
+        angularSpeed: opts.angularSpeed,
+        phaseOffset: 0,
+        duration: opts.duration,
+      },
+      "mana",
+    ),
+  );
+  channels.push(
+    makeChannel(cursor, "sat", {
+      exit: cursorExit === "none" ? undefined : cursorExit,
+      weight: 1,
+    }),
+  );
+  if (wireRestToo) {
+    channels.push(makeChannel(cursor, "sat", { exit: "rest", weight: 1 }));
+  }
+
+  if (opts.flowEffect) {
+    const flowW = dyadicShare(opts.flowEffect.weight ?? 0.2, 1);
+    nodes.push(
+      makeConceptNode(
+        "aura",
+        opts.flowEffect.concept ?? "manifest",
+        opts.flowEffect.params,
+        opts.flowEffect.measure,
+      ),
+    );
+    channels.push(makeChannel("sat", "aura", { exit: "flow", weight: flowW }));
+  }
+
+  wireEffects(nodes, channels, "sat", "match", opts.hitEffects, "strike");
+
+  return directGraph(detectLexiconFromNodes(nodes), nodes, channels, opts.id, opts.doc);
+}
+
+/* ========================================================================= */
+/* 3. 186 Mechanically Distinct Catalog Noita Spells (All 8 Groups)          */
 /* ========================================================================= */
 
 export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
-  // =========================================================================
-  // 1. PROJECTILES (100 entries)
-  // =========================================================================
-  entry(
+  /* ======================================================================= */
+  /* A. PROJECTILE (53 Spells)                                               */
+  /* ======================================================================= */
+  spell(
+    "spark-bolt-with-trigger",
+    "projectile",
     "Spark Bolt With Trigger",
-    "Projectile",
-    "projectile",
-    "2-instance MATCH contact relay -> blast payload",
-    "Fast Spark Bolt that casts its linked payload spell at the exact point of impact.",
-    () => relay({ speed: 40, dur: 1.2, gravity: 0.05, effects: [kin(0.7), harm(0.3)] }, "contact"),
-    { featured: true },
+    PHYSICAL_LEXICON_ID,
+    "composed relay: fast bolt --MATCH--> nested kinetic blast subgraph",
+    "Fires a crisp Spark Bolt that relays a nested impact payload subgraph on contact.",
+    (id) =>
+      makeRelaySpellGraph({
+        id,
+        doc: "Spark Bolt carrying an on-contact trigger payload subgraph.",
+        carrierProj: { speed: 44, gravity: 1.5, radius: 0.12 },
+        triggerExit: "match",
+        carrierSelfHit: { concept: "manifest", measure: "damage" },
+        payloadSub: makeSubgraph(
+          [
+            makeEntryNode("in", "mana"),
+            makeConceptNode("burst", "area_polygon", { sides: 0, radius: 2.2 }, "mana"),
+            makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
+            makeConceptNode("kick", "launch", { impulseScale: 12 }, "kinetic"),
+          ],
+          [
+            makeChannel("in", "burst", { weight: 1 }),
+            makeChannel("burst", "hit", { exit: "flow", weight: 0.6 }),
+            makeChannel("burst", "kick", { exit: "flow", weight: 0.4 }),
+          ],
+          { id: "trigger_pop" },
+        ),
+      }),
   ),
-  entry(
+  spell(
+    "spark-bolt-with-double-trigger",
+    "projectile",
     "Spark Bolt With Double Trigger",
-    "Projectile",
-    "projectile",
-    "2-way MATCH fan-out -> 2 simultaneous payloads",
-    "Spark Bolt delivering two simultaneous payload spells on contact.",
-    () =>
-      makeRelayGraph({
-        carrier: boltOptsFromSpec({ speed: 40, dur: 1.2, gravity: 0.05, body: 0.06, effects: [kin(0.7), harm(0.3)] }),
-        triggerOn: "contact",
-        carrierHitWeight: 0.2,
-        payloads: [
-          [heat(0.6), kin(0.4)],
-          [elec(0.6), harm(0.4)],
-        ],
-      }),
+    PHYSICAL_LEXICON_ID,
+    "composed relay: LIF bolt --MATCH--> scatter(2) dual impact sub-volley",
+    "Fast starter trigger bolt deploying a bifurcated twin sub-volley on contact.",
+    (id) => {
+      const [wDmg, wRad] = dyadicBudgetPair(0.6, 1);
+      return makeRelaySpellGraph({
+        id,
+        doc: "Spark Bolt firing a two-way scattered payload on MATCH.",
+        carrierProj: { speed: 42, gravity: 1.5, radius: 0.12 },
+        triggerExit: "match",
+        payloadSub: makeSubgraph(
+          [
+            makeEntryNode("in", "mana"),
+            makeConceptNode("fan", "scatter", { count: 2, spreadAngle: 0.65 }, "mana"),
+            makeConceptNode("proj", "projectile", { speed: 30, gravity: 1, radius: 0.1 }, "mana"),
+            makeConceptNode("hit_dmg", "manifest", { rate: 0 }, "damage"),
+            makeConceptNode("hit_rad", "manifest", { rate: 0 }, "radiance"),
+          ],
+          [
+            makeChannel("in", "fan", { weight: 1 }),
+            makeChannel("fan", "proj", { exit: "match", weight: 1 }),
+            makeChannel("proj", "hit_dmg", { exit: "match", weight: wDmg }),
+            makeChannel("proj", "hit_rad", { exit: "match", weight: wRad }),
+          ],
+          { id: "double_payload" },
+        ),
+      });
+    },
   ),
-  entry(
+  spell(
+    "spark-bolt-with-timer",
+    "projectile",
     "Spark Bolt With Timer",
-    "Projectile",
-    "projectile",
-    "REST timer relay (0.45s) -> payload",
-    "Spark Bolt that casts a linked payload after a short flight timer expires.",
-    () => relay({ speed: 38, dur: 0.45, gravity: 0.05 }, "rest"),
+    PHYSICAL_LEXICON_ID,
+    "composed relay: LIF bolt --MATCH--> hold(0.35s) --REST--> burst, and --REST--> burst",
+    "Spark Bolt firing a timed hold-sealed secondary payload on contact or open-air expiry.",
+    (id) =>
+      makeRelaySpellGraph({
+        id,
+        doc: "Spark Bolt with 0.35s hold timer on impact and instant burst on expiry.",
+        carrierProj: { speed: 40, gravity: 1.5, radius: 0.12 },
+        triggerExit: "both",
+        timerSec: 0.35,
+        payloadSub: makeSubgraph(
+          [
+            makeEntryNode("in", "mana"),
+            makeConceptNode("ring", "area_ring", { innerRadius: 0.5, outerRadius: 2.6 }, "mana"),
+            makeConceptNode("flash", "manifest", { rate: 0 }, "electric"),
+          ],
+          [
+            makeChannel("in", "ring", { weight: 1 }),
+            makeChannel("ring", "flash", { exit: "flow", weight: 1 }),
+          ],
+          { id: "timer_flash" },
+        ),
+      }),
   ),
-  entry(
-    "Spitter Bolt With Timer",
-    "Projectile",
+  spell(
+    "bubble-spark",
     "projectile",
-    "short-fuse Spitter -> REST timer -> burst",
-    "Rapid short-lived Spitter Bolt that releases a follow-up spell on expiry.",
-    () => relay({ speed: 34, dur: 0.32, gravity: 0.15 }, "rest"),
-  ),
-  entry(
-    "Large Spitter Bolt",
-    "Projectile",
-    "projectile",
-    "medium-fuse punchy spitter bolt",
-    "Heavier, wider Spitter Bolt with stronger kinetic punch and radius.",
-    () => bolt({ speed: 30, dur: 0.48, body: 0.1, radius: 1.25, gravity: 0.18, effects: [kin(0.55), harm(0.45)] }),
-  ),
-  entry(
-    "Large Spitter Bolt With Timer",
-    "Projectile",
-    "projectile",
-    "Large Spitter -> REST timer -> radial burst",
-    "Heavy Spitter Bolt triggering a secondary burst when its short fuse expires.",
-    () => relay({ speed: 30, dur: 0.42, body: 0.1, radius: 1.1 }, "rest"),
-  ),
-  entry(
-    "Giant Spitter Bolt",
-    "Projectile",
-    "projectile",
-    "heavy high-impulse giant spitter",
-    "Massive, slow-burning spitter bolt bursting with wide concussive shock.",
-    () => bolt({ speed: 24, dur: 0.58, body: 0.16, radius: 2.0, gravity: 0.22, effects: [kin(0.5), harm(0.5)] }),
-  ),
-  entry(
-    "Giant Spitter Bolt With Timer",
-    "Projectile",
-    "projectile",
-    "Giant Spitter -> REST timer -> shockwave",
-    "Giant Spitter Bolt releasing an explosive payload on timer expiry.",
-    () => relay({ speed: 24, dur: 0.5, body: 0.16, radius: 1.6 }, "rest"),
-  ),
-  entry(
     "Bubble Spark",
-    "Projectile",
-    "projectile",
-    "count=3 buoyant bouncy chaotic bubbles",
-    "Cluster of buoyant, unpredictable bouncing sparks that pop on touch.",
-    () =>
-      bolt({
-        speed: 20,
-        dur: 2.2,
-        count: 3,
-        spread: 0.35,
-        body: 0.08,
-        radius: 0.75,
-        contactHit: true,
-        gravity: -0.12,
-        bounce: 5,
-        pathMode: PATH_MODE.CHAOTIC,
-        effects: [kin(0.5), harm(0.35), rad(0.15)],
-      }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Bubble Spark With Trigger",
-    "Projectile",
-    "projectile",
-    "bouncy Bubble Spark -> MATCH contact payload",
-    "Bouncy Bubble Spark carrying a trigger payload into tight corners.",
-    () =>
-      relay(
-        { speed: 22, dur: 2.0, gravity: -0.1, bounce: 3, pathMode: PATH_MODE.CHAOTIC },
-        "contact",
-      ),
-    { aim: "floor" },
-  ),
-  entry(
-    "Energy Sphere",
-    "Projectile",
-    "projectile",
-    "bouncy radiant orb (bounce=3)",
-    "Luminous bouncing energy sphere dealing clean kinetic and radiant damage.",
-    () =>
-      bolt({
-        speed: 26,
-        dur: 2.4,
-        body: 0.12,
-        radius: 1.1,
-        contactHit: true,
-        gravity: 0.15,
-        bounce: 3,
-        effects: [harm(0.45), kin(0.35), rad(0.2)],
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> buoyant projectile(gravity=-2, bounce=4) --FLOW(0.20)--> damp + MATCH pop",
+    "Drifting upward-buoyant energy bubble that bounces gently off ceilings before popping.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Buoyant multi-bounce Bubble Spark with viscous air drag.",
+        lif: { threshold: 55, leak: 6.0 },
+        projectile: { speed: 16, gravity: -2, bounce: 4, radius: 0.22 },
+        trail: { concept: "damp", measure: "mana", params: { factor: 0.55, upkeep: 16 }, weight: 0.2 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+          { concept: "manifest", measure: "radiance", weight: 0.45 },
+        ],
+        onExpire: { concept: "manifest", measure: "kinetic" },
       }),
   ),
-  entry(
-    "Energy Sphere With Timer",
-    "Projectile",
+  spell(
+    "energy-orb",
     "projectile",
-    "bouncy Energy Sphere -> REST timer nova",
-    "Bouncing Energy Sphere that releases a linked payload on timer expiry.",
-    () => relay({ speed: 26, dur: 0.85, body: 0.12, gravity: 0.15, bounce: 3 }, "rest"),
-  ),
-  entry(
     "Energy Orb",
-    "Projectile",
-    "projectile",
-    "slow heavy terrain-digging orb",
-    "Slow, dense arcane orb that chips through stone and knocks foes back.",
-    () => bolt({ speed: 15, dur: 2.0, body: 0.16, radius: 1.6, gravity: 0.05, effects: [harm(0.6), kin(0.25), rad(0.15)] }),
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> slow piercing orb --MATCH--> excavate(hardness=6) + kinetic launch",
+    "Heavy slow-moving arcane sphere that chips through soft stone and pushes enemies back.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Slow excavating Energy Orb with kinetic knockback.",
+        lif: { threshold: 70, leak: 6.0 },
+        projectile: { speed: 15, gravity: 0, pierce: 1, radius: 0.34 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 2.4 } },
+        payloads: [
+          { concept: "excavate", measure: "kinetic", params: { hardness: 6 }, weight: 0.5 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 16 }, weight: 0.3 },
+          { concept: "manifest", measure: "damage", weight: 0.2 },
+        ],
+      }),
   ),
-  entry(
-    "Energy Orb With A Trigger",
-    "Projectile",
+  spell(
+    "energy-orb-with-trigger",
     "projectile",
-    "Energy Orb -> MATCH contact payload",
-    "Slow digging Energy Orb casting a payload at the struck rock or enemy.",
-    () => relay({ speed: 15, dur: 2.0, body: 0.16, radius: 1.4, gravity: 0.05 }, "contact"),
+    "Energy Orb With Trigger",
+    PHYSICAL_LEXICON_ID,
+    "composed relay: excavating orb --MATCH--> expanding kinetic shockwave",
+    "Slow drilling Energy Orb that detonates a radial shockfront upon striking bedrock or foes.",
+    (id) =>
+      makeRelaySpellGraph({
+        id,
+        doc: "Energy Orb relaying an expanding kinetic wave on impact.",
+        carrierProj: { speed: 16, gravity: 0, radius: 0.32 },
+        triggerExit: "match",
+        carrierSelfHit: { concept: "excavate", measure: "mana", params: { hardness: 5 } },
+        payloadSub: makeSubgraph(
+          [
+            makeEntryNode("in", "mana"),
+            makeConceptNode("front", "wave", { expandSpeed: 14, maxRadius: 5.5 }, "kinetic"),
+            makeConceptNode("push", "launch", { impulseScale: 18 }, "kinetic"),
+          ],
+          [
+            makeChannel("in", "front", { weight: 1 }),
+            makeChannel("front", "push", { exit: "match", weight: 1 }),
+          ],
+          { id: "orb_wave" },
+        ),
+      }),
   ),
-  entry(
-    "Energy Orb With A Timer",
-    "Projectile",
+  spell(
+    "magic-arrow",
     "projectile",
-    "Energy Orb -> REST timer payload",
-    "Slow Energy Orb discharging a linked spell once its timer runs down.",
-    () => relay({ speed: 15, dur: 0.85, body: 0.16, radius: 1.4, gravity: 0.05 }, "rest"),
-  ),
-  entry(
     "Magic Arrow",
-    "Projectile",
-    "projectile",
-    "fast accurate precision arrow",
-    "Crisp high-velocity enchanted arrow with minimal drop and strong pierce-feel.",
-    () => bolt({ speed: 46, dur: 1.4, body: 0.06, radius: 0.75, gravity: 0.08, effects: [harm(0.55), kin(0.35), rad(0.1)] }),
-  ),
-  entry(
-    "Magic Arrow With Trigger",
-    "Projectile",
-    "projectile",
-    "Magic Arrow -> MATCH contact payload",
-    "Fast accurate Magic Arrow delivering a payload on direct hit.",
-    () => relay({ speed: 46, dur: 1.4, body: 0.06, gravity: 0.08 }, "contact"),
-  ),
-  entry(
-    "Magic Arrow With Timer",
-    "Projectile",
-    "projectile",
-    "Magic Arrow -> REST timer payload",
-    "Fast Magic Arrow firing a linked payload after mid-air timer expiry.",
-    () => relay({ speed: 46, dur: 0.55, body: 0.06, gravity: 0.08 }, "rest"),
-  ),
-  entry(
-    "Magic Bolt",
-    "Projectile",
-    "projectile",
-    "sturdy arcane bolt with knockback",
-    "Reliable glowing arcane bolt with moderate speed and solid knockback.",
-    () =>
-      bolt({
-        speed: 32,
-        dur: 1.5,
-        body: 0.09,
-        radius: 1.0,
-        gravity: 0.12,
-        dirMode: DIR_MODE.FORWARD,
-        effects: [harm(0.45), kin(0.4), rad(0.15)],
-      }),
-  ),
-  entry(
-    "Magic Bolt With Trigger",
-    "Projectile",
-    "projectile",
-    "Magic Bolt -> MATCH contact payload",
-    "Magic Bolt delivering a linked spell upon impact.",
-    () => relay({ speed: 32, dur: 1.5, body: 0.09, gravity: 0.12 }, "contact"),
-  ),
-  entry(
-    "Magic Bolt With Timer",
-    "Projectile",
-    "projectile",
-    "Magic Bolt -> REST timer payload",
-    "Magic Bolt triggering its payload when the flight fuse runs out.",
-    () => relay({ speed: 32, dur: 0.6, body: 0.09, gravity: 0.12 }, "rest"),
-  ),
-  entry(
-    "Arrow",
-    "Projectile",
-    "projectile",
-    "parabolic gravity physical arrow",
-    "Sharp wooden-and-steel physical arrow following a classic gravity arc.",
-    () => bolt({ speed: 34, dur: 2.0, body: 0.06, radius: 0.65, gravity: 0.85, effects: [harm(0.7), kin(0.3)] }),
-  ),
-  entry(
-    "Firebolt",
-    "Projectile",
-    "projectile",
-    "arcing bouncy firebolt + FLOW heat trail",
-    "Classic explosive Firebolt arching through the air with a fiery tail.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 22,
-        dur: 2.0,
-        body: 0.12,
-        radius: 2.2,
-        gravity: 0.55,
-        bounce: 1,
-        effects: [heat(0.55), harm(0.25), kin(0.2)],
-        trail: { effects: [heat(1)], radius: 0.7 },
-      }),
-    { featured: true },
-  ),
-  entry(
-    "Firebolt With Trigger",
-    "Projectile",
-    "projectile",
-    "Firebolt -> MATCH secondary fireburst",
-    "Arcing Firebolt delivering a linked spell right inside its explosion.",
-    () => relay({ carrierMeasure: "heat", speed: 22, dur: 2.0, body: 0.12, gravity: 0.55, effects: [heat(0.6), kin(0.4)] }, "contact"),
-  ),
-  entry(
-    "Large Firebolt",
-    "Projectile",
-    "projectile",
-    "heavy firebolt -> 3.2m fiery shockwave",
-    "Bigger, heavier Firebolt exploding into a scorching 3.2m blast.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 19,
-        dur: 2.2,
-        body: 0.16,
-        radius: 3.2,
-        gravity: 0.65,
-        bounce: 1,
-        effects: [heat(0.55), harm(0.25), kin(0.2)],
-        trail: { effects: [heat(1)], radius: 0.9 },
-      }),
-  ),
-  entry(
-    "Giant Firebolt",
-    "Projectile",
-    "projectile",
-    "massive arcing firebolt -> 4.4m blast",
-    "Colossal Firebolt that leaves a blazing trail and erupts in a 4.4m shockwave.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 16,
-        dur: 2.4,
-        body: 0.22,
-        radius: 4.4,
-        gravity: 0.75,
-        effects: [heat(0.5), harm(0.3), kin(0.2)],
-        trail: { effects: [heat(0.7), lava(0.3)], radius: 1.1 },
-      }),
-  ),
-  entry(
-    "Odd Firebolt",
-    "Projectile",
-    "projectile",
-    "erratic chaotic bouncy firebolt",
-    "Unpredictably wobbling, triple-bouncing firebolt with wild flight.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 24,
-        dur: 2.6,
-        body: 0.12,
-        radius: 2.4,
-        gravity: 0.35,
-        bounce: 3,
-        pathMode: PATH_MODE.CHAOTIC,
-        effects: [heat(0.55), harm(0.25), kin(0.2)],
-        trail: { effects: [heat(1)], radius: 0.7 },
-      }),
-  ),
-  entry(
-    "Fireball",
-    "Projectile",
-    "projectile",
-    "straight blazing orb + FLOW trail + 2.8m burst",
-    "Straight-flying fiery sphere leaving flames and detonating cleanly.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 20,
-        dur: 1.8,
-        body: 0.14,
-        radius: 2.8,
-        gravity: 0.15,
-        effects: [heat(0.6), harm(0.2), kin(0.2)],
-        trail: { effects: [heat(1)], radius: 0.85 },
-      }),
-  ),
-  entry(
-    "Firebomb",
-    "Projectile",
-    "projectile",
-    "lobbed incendiary bomb -> heat + oil splash",
-    "Lobbed incendiary flask that splashes flammable oil and ignites it.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 13,
-        dur: 2.0,
-        body: 0.14,
-        radius: 2.6,
-        gravity: 0.85,
-        bounce: 2,
-        effects: [heat(0.5), oil(0.3), kin(0.2)],
-      }),
-  ),
-  entry(
-    "Flamethrower",
-    "Projectile",
-    "projectile",
-    "count=5 buoyant flame gout",
-    "Short-range gout of five billowing, rising fire wisps.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 18,
-        dur: 0.65,
-        count: 5,
-        spread: 0.32,
-        body: 0.1,
-        radius: 1.1,
-        gravity: -0.25,
-        upkeepRate: 0,
-        effects: [heat(0.85), rad(0.15)],
-      }),
-  ),
-  entry(
-    "Magic Missile",
-    "Projectile",
-    "projectile",
-    "high-speed rocket + 3.0m shockwave",
-    "Self-propelled arcane rocket that accelerates in flight and explodes violently.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 20,
-        dur: 2.2,
-        body: 0.14,
-        radius: 3.0,
-        gravity: 0.05,
-        effects: [heat(0.45), harm(0.35), kin(0.2)],
-        trail: { effects: [heat(0.6), smoke(0.4)], radius: 0.65 },
-      }),
-    { featured: true },
-  ),
-  entry(
-    "Large Magic Missile",
-    "Projectile",
-    "projectile",
-    "heavy accelerating rocket -> 4.4m shockwave",
-    "Heavy magic rocket punching craters with a wide 4.4m blast.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 18,
-        dur: 2.4,
-        body: 0.18,
-        radius: 4.4,
-        gravity: 0.08,
-        effects: [heat(0.45), harm(0.35), kin(0.2)],
-        trail: { effects: [heat(0.6), smoke(0.4)], radius: 0.85 },
-      }),
-  ),
-  entry(
-    "Giant Magic Missile",
-    "Projectile",
-    "projectile",
-    "colossal rocket -> 6.2m shockwave + rubble",
-    "Massive demolition rocket showering debris across 6.2m.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 15,
-        dur: 2.6,
-        body: 0.24,
-        radius: 6.2,
-        gravity: 0.1,
-        effects: [heat(0.45), harm(0.35), kin(0.2)],
-        trail: { effects: [heat(0.6), smoke(0.4)], radius: 1.0 },
-      }),
-  ),
-  entry(
-    "Bomb",
-    "Projectile",
-    "projectile",
-    "heavy rolling timed bomb -> 4.0m blast",
-    "Classic iron Noita bomb: lobbed, bounces to rest, then blasts a huge crater.",
-    () =>
-      bolt({
-        speed: 8,
-        dur: 2.4,
-        body: 0.22,
-        radius: 4.0,
-        gravity: 0.95,
-        bounce: 3,
-        effects: [harm(0.5), kin(0.3), heat(0.2)],
-      }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Dynamite",
-    "Projectile",
-    "projectile",
-    "quick-fuse thrown explosive stick",
-    "Fast-thrown mining stick with crisp 1.4s fuse and clean rock-blasting punch.",
-    () =>
-      bolt({
-        speed: 15,
-        dur: 1.4,
-        body: 0.14,
-        radius: 3.2,
-        gravity: 0.85,
-        bounce: 2,
-        effects: [harm(0.5), kin(0.3), heat(0.2)],
-      }),
-  ),
-  entry(
-    "Glitter Bomb",
-    "Projectile",
-    "projectile",
-    "2-stage REST cluster: lobbed bomb -> 8 bouncing explosive sparks",
-    "Explosive canister that erupts into 8 bouncing mini-bomblets scattering across the floor.",
-    () =>
-      makeSubClusterGraph(
-        { speed: 12, dur: 1.4, body: 0.18, gravity: 0.85, bounce: 2, radius: 2.4, effects: [harm(0.4), rad(0.3), kin(0.3)] },
-        { speed: 11, dur: 1.1, count: 8, spread: Math.PI, body: 0.06, gravity: 0.6, bounce: 3, radius: 1.2, effects: [heat(0.45), rad(0.35), kin(0.2)] },
-        0.35,
-      ),
-  ),
-  entry(
-    "Bomb Cart",
-    "Projectile",
-    "projectile",
-    "self-propelled rolling explosive minecart",
-    "Motorized rolling bomb cart that hugs floors before exploding violently.",
-    () =>
-      bolt({
-        speed: 12,
-        dur: 2.6,
-        body: 0.24,
-        radius: 4.2,
-        gravity: 1.1,
-        bounce: 6,
-        effects: [harm(0.45), heat(0.35), kin(0.2)],
-      }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Fireworks!",
-    "Projectile",
-    "projectile",
-    "2-stage REST: rising rocket -> 10-way starry radial burst",
-    "Skyward thrust rocket that blooms into 10 dazzling incandescent firework stars.",
-    () =>
-      makeSubClusterGraph(
-        { speed: 16, pitch: 0.35, dur: 0.9, body: 0.1, gravity: 0.15 },
-        { speed: 12, dur: 0.55, count: 10, spread: Math.PI, body: 0.06, gravity: 0.25, radius: 1.5, effects: [heat(0.45), rad(0.4), kin(0.15)] },
-      ),
-  ),
-  entry(
-    "Giga Holy Bomb",
-    "Projectile",
-    "projectile",
-    "colossal bouncing sacred bomb -> 9.2m golden blast",
-    "Enormous bouncing holy warhead obliterating everything in a 9.2m radiant wave.",
-    () =>
-      bolt({
-        carrierMeasure: "radiance",
-        speed: 8,
-        dur: 2.6,
-        body: 0.34,
-        radius: 9.2,
-        falloff: 1.3,
-        gravity: 0.9,
-        bounce: 4,
-        trail: { effects: [rad(1)], radius: 1.8, weight: 0.12 },
-        effects: [harm(0.45), kin(0.35), rad(0.2)],
-      }),
-  ),
-  entry(
-    "Giga Nuke",
-    "Projectile",
-    "projectile",
-    "apocalyptic warhead: growing fireball + 14m wave + delayed rubble",
-    "Maximum-yield thermonuclear warhead flattening terrain and burying the arena in rubble.",
-    () =>
-      makeExplosionGraph({
-        carrier: { speed: 10, duration: 2.4, gravity: 0.95, radius: 0.36, carrierMeasure: "heat" },
-        effects: [harm(0.45), kin(0.35), heat(0.12), rad(0.08)],
-        radius: 14.0,
-        growth: 4.5,
-        falloff: 1.3,
-        aftershock: {
-          delay: 1.0,
-          effects: [granular(0.65), heat(0.35)],
-          weight: 0.22,
-          radius: 12.0,
-          upkeepRate: 25,
-        },
-      }),
-  ),
-  entry(
-    "Earthquake",
-    "Projectile",
-    "projectile",
-    "seismic shock + delayed crumbling ceiling rubble",
-    "Triggers a violent tectonic tremor followed by crushing falling stone debris.",
-    () =>
-      makeExplosionGraph({
-        effects: [kin(0.6), harm(0.4)],
-        radius: 7.5,
-        falloff: 0.8,
-        aftershock: {
-          delay: 0.65,
-          effects: [granular(0.55), harm(0.3), kin(0.15)],
-          weight: 0.6,
-          radius: 7.5,
-          upkeepRate: 28,
-        },
-      }),
-  ),
-  entry(
-    "Dormant Crystal",
-    "Projectile",
-    "projectile",
-    "stationary glowing crystal awaiting remote detonation",
-    "Lobbed crystal that embeds quietly on terrain until detonated by an explosion.",
-    () =>
-      makeCircleGraph({
-        lob: { speed: 11, duration: 0.55, gravity: 0.75, radius: 0.14 },
-        effects: [rad(0.6), solid(0.4)],
-        radius: 1.2,
-        upkeepRate: 15,
-        falloff: 0.8,
-      }),
-  ),
-  entry(
-    "Dormant Crystal With Trigger",
-    "Projectile",
-    "projectile",
-    "Dormant Crystal -> REST relay -> payload",
-    "Lobbed crystal that releases its linked spell when shattered or triggered.",
-    () => relay({ speed: 11, dur: 0.6, body: 0.14, gravity: 0.75, effects: [rad(0.7), harm(0.3)] }, "rest"),
-  ),
-  entry(
-    "Unstable Crystal With Trigger",
-    "Projectile",
-    "projectile",
-    "3-stage Graph: lobbed crystal -> proximity sensor -> blast + payload",
-    "Proximity-sensing crystal mine that fires a linked spell when an enemy approaches.",
-    () => {
-      const lobSub = makeBoltSubgraph({
-        subgraphName: "cryst_lob",
-        speed: 11,
-        duration: 0.55,
-        gravity: 0.7,
-        radius: 0.15,
-        suppressDefaultBurst: true,
-      });
-      const [wBoom, wPay] = dyadicBudgetPair(0.4, 1);
-      const [wH, wK] = dyadicWeights([0.55, 0.45], wBoom);
-      const mineSub = makeSubgraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode(
-            "sensor",
-            "kinetic",
-            "sensor",
-            sensorParams({ kind: SENSOR_KIND.PROXIMITY, radius: 3.4, threshold: 8, holdMode: 1, gain: 1 }),
-          ),
-          makeConceptNode("boom_h", "cohesion", "emit", emitParams({ radius: 3.2, falloff: 1.2, sign: -1 })),
-          makeConceptNode("boom_k", "kinetic", "emit", emitParams({ radius: 3.2, falloff: 1.2 })),
-        ],
-        [
-          { from: "in", to: "sensor", weight: 1 },
-          { from: "sensor", to: "boom_h", exit: "match", weight: wH! },
-          { from: "sensor", to: "boom_k", exit: "match", weight: wK! },
-        ],
-        { id: "cryst_sensor" },
-      );
-      const [wHeat, wElec] = dyadicWeights([0.6, 0.4], 1);
-      const paySub = makeSubgraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode("p_heat", "heat", "emit", emitParams({ radius: 2.8, falloff: 1.1 })),
-          makeConceptNode("p_elec", "electricity", "emit", emitParams({ radius: 2.8, falloff: 1.1 })),
-        ],
-        [
-          { from: "in", to: "p_heat", weight: wHeat! },
-          { from: "in", to: "p_elec", weight: wElec! },
-        ],
-        { id: "cryst_pay" },
-      );
-      return multiInstanceGraph({
-        subgraphs: { cryst_lob: lobSub, cryst_sensor: mineSub, cryst_pay: paySub },
-        instances: [
-          { graph: "cryst_lob", name: "lob" },
-          { graph: "cryst_sensor", name: "mine" },
-          { graph: "cryst_pay", name: "pay" },
-        ],
-        channels: [
-          { from: instEnd("lob", "proj"), to: instEnd("mine", "in"), exit: "rest", weight: 1 },
-          { from: instEnd("mine", "sensor"), to: instEnd("pay", "in"), exit: "match", weight: wPay },
-          { from: instEnd("mine", "sensor"), to: instEnd("pay", "in"), exit: "rest", weight: 1 },
-        ],
-      });
-    },
-  ),
-  entry(
-    "Dropper Bolt",
-    "Projectile",
-    "projectile",
-    "heavy plummeting gravity(1.8) crater bolt",
-    "Dense bolt that plummets sharply downward and explodes on impact.",
-    () => bolt({ speed: 14, dur: 1.8, body: 0.12, radius: 2.2, gravity: 1.8, effects: [harm(0.55), kin(0.45)] }),
-  ),
-  entry(
-    "Burst Of Air",
-    "Projectile",
-    "projectile",
-    "pure forward kinetic gust cone",
-    "Harmless high-impulse blast of compressed air pushing creatures and debris away.",
-    () => beam([kin(1)], 4.8, 4.8, 0, SHAPE.CONE, 0.4, DIR_MODE.FORWARD),
-  ),
-  entry(
-    "Digging Bolt",
-    "Projectile",
-    "projectile",
-    "short-range stone-chipping mining bolt",
-    "Very short-range excavation spark tailored for carving soft soil and rock.",
-    () => bolt({ speed: 18, dur: 0.16, body: 0.1, radius: 0.9, gravity: 0, effects: [harm(0.85), kin(0.15)] }),
-  ),
-  entry(
-    "Digging Blast",
-    "Projectile",
-    "projectile",
-    "wider short-range excavation cone",
-    "Wider, stronger mining pulse that clears soft terrain swiftly.",
-    () => beam([harm(0.8), kin(0.2)], 2.6, 2.6, 0, SHAPE.CONE, 0.4, DIR_MODE.FORWARD),
-  ),
-  entry(
-    "Luminous Drill With Timer",
-    "Projectile",
-    "projectile",
-    "line drill beam + REST timer continuation",
-    "Luminous Drill that casts a linked spell at the tip of its beam.",
-    () =>
-      relay(
-        {
-          speed: 30,
-          dur: 0.12,
-          body: 0.08,
-          gravity: 0,
-          pierce: 8,
-          trail: { effects: [harm(0.65), rad(0.2), kin(0.15)], radius: 0.4, weight: 0.4 },
-          effects: [harm(0.65), rad(0.2), kin(0.15)],
-        },
-        "rest",
-        [harm(0.6), elec(0.4)],
-      ),
-  ),
-  entry(
-    "Concentrated Light",
-    "Projectile",
-    "projectile",
-    "pinpoint 9.5m emerald laser beam",
-    "Tight, instant beam of concentrated light slicing straight along the aim line.",
-    () => beam([harm(0.5), rad(0.35), heat(0.15)], 9.5, 0.18, 0, SHAPE.LINE, 0.25),
-  ),
-  entry(
-    "Intense Concentrated Light",
-    "Projectile",
-    "projectile",
-    "telegraph + heavy sustained 12m beam",
-    "High-powered sustained emerald laser searing enemies and stone alike.",
-    () =>
-      makeDelayGraph({
-        duration: 0.2,
-        warningEffects: [rad(1)],
-        warningWeight: 0.1,
-        warningRadius: 0.4,
-        effects: [harm(0.5), heat(0.3), rad(0.2)],
-        burstRadius: 0.3,
-        burstShape: SHAPE.LINE,
-        burstDirMode: DIR_MODE.FORWARD,
-        burstUpkeepRate: 45,
-      }),
-  ),
-  entry(
-    "Pinpoint Of Light",
-    "Projectile",
-    "projectile",
-    "delayed focus telegraph -> razor 14m flash-beam",
-    "Charges briefly as a pinpoint spark, then discharges a razor-thin long-range beam.",
-    () =>
-      makeDelayGraph({
-        duration: 0.38,
-        warningEffects: [rad(1)],
-        warningWeight: 0.1,
-        warningRadius: 0.6,
-        effects: [harm(0.65), rad(0.25), kin(0.1)],
-        burstRadius: 0.18,
-        burstShape: SHAPE.LINE,
-        burstDirMode: DIR_MODE.FORWARD,
-      }),
-  ),
-  entry(
-    "Plasma Cutter",
-    "Projectile",
-    "projectile",
-    "short high-intensity rock-cutting plasma torch",
-    "Focused 5.5m plasma torch engineered to slice through dense brickwork and steel.",
-    () => beam([harm(0.65), heat(0.35)], 5.5, 0.32, 42, SHAPE.LINE, 0.2),
-  ),
-  entry(
-    "Death Cross",
-    "Projectile",
-    "projectile",
-    "delayed telegraph -> 4.5m orthogonal cross blast",
-    "Glowing stationary cross telegraph that erupts into orthogonal cutting beams.",
-    () => {
-      const [wWarn, wDelay] = dyadicBudgetPair(0.1, 1);
-      const [wL, wW] = dyadicBudgetPair(0.5, 1);
-      const [lh, lk, lq] = dyadicWeights([0.55, 0.3, 0.15], wL);
-      const [wh, wk, wq] = dyadicWeights([0.55, 0.3, 0.15], wW);
-      return directGraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode("warn", "radiance", "emit", emitParams({ radius: 0.8, upkeepRate: 14 })),
-          makeConceptNode("delay", "mana", "delay", delayParams({ duration: 0.6, radius: 1.0 })),
-          makeConceptNode("l_harm", "cohesion", "emit", emitParams({ radius: 0.35, shape: SHAPE.LINE, length: 4.5, sign: -1 })),
-          makeConceptNode("l_kin", "kinetic", "emit", emitParams({ radius: 0.35, shape: SHAPE.LINE, length: 4.5 })),
-          makeConceptNode("l_heat", "heat", "emit", emitParams({ radius: 0.35, shape: SHAPE.LINE, length: 4.5 })),
-          makeConceptNode("w_harm", "cohesion", "emit", emitParams({ radius: 0.38, shape: SHAPE.WALL, length: 4.5, sign: -1 })),
-          makeConceptNode("w_kin", "kinetic", "emit", emitParams({ radius: 0.38, shape: SHAPE.WALL, length: 4.5 })),
-          makeConceptNode("w_heat", "heat", "emit", emitParams({ radius: 0.38, shape: SHAPE.WALL, length: 4.5 })),
-        ],
-        [
-          { from: "in", to: "warn", weight: wWarn },
-          { from: "in", to: "delay", weight: wDelay },
-          { from: "delay", to: "l_harm", exit: "rest", weight: lh! },
-          { from: "delay", to: "l_kin", exit: "rest", weight: lk! },
-          { from: "delay", to: "l_heat", exit: "rest", weight: lq! },
-          { from: "delay", to: "w_harm", exit: "rest", weight: wh! },
-          { from: "delay", to: "w_kin", exit: "rest", weight: wk! },
-          { from: "delay", to: "w_heat", exit: "rest", weight: wq! },
-        ],
-      );
-    },
-  ),
-  entry(
-    "Holy Lance",
-    "Projectile",
-    "projectile",
-    "ultra-fast pierce(8) radiant lance",
-    "Blazing white lance moving at 68 m/s and skewering up to eight targets.",
-    () =>
-      bolt({
-        carrierMeasure: "radiance",
-        speed: 68,
-        dur: 1.1,
-        body: 0.07,
-        radius: 0.85,
-        contactHit: true,
-        pierceLoop: true,
-        gravity: 0,
-        pierce: 8,
-        effects: [harm(0.55), rad(0.35), kin(0.1)],
-      }),
-  ),
-  entry(
-    "Thunder Charge",
-    "Projectile",
-    "projectile",
-    "crackling bouncy orb -> 4.6m electric blast",
-    "Heavy glowing thunder orb leaving sparks before erupting in a massive shockwave.",
-    () =>
-      bolt({
-        carrierMeasure: "electricity",
-        speed: 12,
-        dur: 2.0,
-        body: 0.18,
-        radius: 4.6,
-        gravity: 0.45,
-        bounce: 2,
-        effects: [elec(0.65), kin(0.25), rad(0.1)],
-        trail: { effects: [elec(1)], radius: 1.1 },
-      }),
-  ),
-  entry(
-    "Ball Lightning",
-    "Projectile",
-    "projectile",
-    "count=3 drifting crackling electric spheres",
-    "Three slow, hovering balls of lightning zapping anything that wanders close.",
-    () =>
-      bolt({
-        carrierMeasure: "electricity",
-        speed: 8,
-        dur: 2.6,
-        count: 3,
-        spread: 0.45,
-        body: 0.14,
-        radius: 1.8,
-        gravity: 0,
-        pathMode: PATH_MODE.FLOATING,
-        effects: [elec(0.8), rad(0.2)],
-        trail: { effects: [elec(0.8), rad(0.2)], radius: 1.4, weight: 0.6 },
-      }),
-  ),
-  entry(
-    "Chain Bolt",
-    "Projectile",
-    "projectile",
-    "strong homing(5.2) + pierce(4) arcing shock",
-    "Arcing bolt of electricity that leaps automatically from enemy to enemy.",
-    () =>
-      bolt({
-        carrierMeasure: "electricity",
-        speed: 34,
-        dur: 2.0,
-        body: 0.09,
-        radius: 1.3,
-        contactHit: true,
-        pierceLoop: true,
-        gravity: 0,
-        homing: 5.2,
-        pierce: 4,
-        effects: [elec(0.7), kin(0.3)],
-      }),
-    { aim: "off-target", featured: true },
-  ),
-  entry(
-    "Iceball",
-    "Projectile",
-    "projectile",
-    "chilling icy orb + FLOW freeze trail -> 3.0m burst",
-    "Frosty globe trailing rime that bursts into a flash-freezing cold blast.",
-    () =>
-      bolt({
-        carrierMeasure: "frost",
-        speed: 18,
-        dur: 1.9,
-        body: 0.14,
-        radius: 3.0,
-        gravity: 0.35,
-        effects: [freeze(0.65), harm(0.2), kin(0.15)],
-        trail: { effects: [freeze(1)], radius: 0.9 },
-      }),
-  ),
-  entry(
-    "Acid Ball",
-    "Projectile",
-    "projectile",
-    "lobbed corrosive orb + FLOW acid trail -> 2.4m pool",
-    "Volatile sphere of green acid dripping puddles and splashing violently on hit.",
-    () =>
-      bolt({
-        carrierMeasure: "acid",
-        speed: 17,
-        dur: 1.9,
-        body: 0.14,
-        radius: 2.4,
-        gravity: 0.55,
-        effects: [acid(0.85), harm(0.15)],
-        trail: { effects: [acid(1)], radius: 0.85 },
-      }),
-  ),
-  entry(
-    "Slimeball",
-    "Projectile",
-    "projectile",
-    "bouncy viscous glob + sticky friction field",
-    "Bouncing blob of slime that bursts and slows targets in sticky goo.",
-    () =>
-      makeModulateGraph({
-        carrier: { carrierMeasure: "slime", speed: 15, duration: 2.0, gravity: 0.65, bounce: 2, radius: 0.14 },
-        kind: MOD_KIND.FRICTION,
-        measure: "slime",
-        radius: 2.2,
-        strength: 0.7,
-        upkeepRate: 22,
-        companionEffects: [slime(0.8), kin(0.2)],
-        companionWeight: 0.7,
-      }),
-  ),
-  entry(
-    "Glue Ball",
-    "Projectile",
-    "projectile",
-    "sticky binding glob -> heavy friction immobilizer",
-    "Fires a wad of super-glue that binds creatures and objects nearly motionless.",
-    () =>
-      makeModulateGraph({
-        carrier: { carrierMeasure: "slime", speed: 17, duration: 1.8, gravity: 0.6, radius: 0.14 },
-        kind: MOD_KIND.FRICTION,
-        measure: "slime",
-        radius: 2.0,
-        strength: 0.95,
-        upkeepRate: 18,
-        companionEffects: [glue(1)],
-        companionWeight: 0.55,
-      }),
-  ),
-  entry(
-    "Cursed Sphere",
-    "Projectile",
-    "projectile",
-    "slow homing orb + FLOW curse drain aura",
-    "Ominous purple sphere that tracks foes and drains them with a venomous hex.",
-    () =>
-      bolt({
-        carrierMeasure: "curse",
-        speed: 14,
-        dur: 2.8,
-        body: 0.14,
-        radius: 2.0,
-        gravity: 0,
-        homing: 2.2,
-        effects: [curse(0.65), harm(0.35)],
-        trail: { effects: [curse(1)], radius: 1.1, weight: 0.35 },
-      }),
-  ),
-  entry(
-    "Deadly Heal",
-    "Projectile",
-    "projectile",
-    "brief harm sting -> delayed sustained heal on target",
-    "Perilous healing shot that stings sharply on contact before restoring heavy vitality.",
-    () =>
-      makeDelayGraph({
-        carrier: { carrierMeasure: "healing", speed: 28, duration: 1.5, gravity: 0.05, radius: 0.08 },
-        warningEffects: [harm(1)],
-        warningWeight: 0.1,
-        warningRadius: 1.0,
-        duration: 0.15,
-        effects: [healing(1)],
-        burstRadius: 2.2,
-        burstUpkeepRate: 25,
-      }),
-  ),
-  entry(
-    "Healing Bolt",
-    "Projectile",
-    "projectile",
-    "fast gentle healing bolt",
-    "Beneficial bolt restoring health (or repairing structure) on whatever it strikes.",
-    () => bolt({ carrierMeasure: "healing", speed: 32, dur: 1.4, body: 0.08, radius: 1.0, gravity: 0.05, effects: [healing(1)] }),
-  ),
-  entry(
-    "Disc Projectile",
-    "Projectile",
-    "projectile",
-    "ricocheting razor disc (bounce=4)",
-    "Spinning serrated steel disc bouncing fiercely off cave walls.",
-    () =>
-      bolt({
-        speed: 26,
-        dur: 2.6,
-        body: 0.14,
-        radius: 0.85,
-        contactHit: true,
-        gravity: 0.15,
-        bounce: 4,
-        effects: [harm(0.75), kin(0.25)],
-      }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Summon Omega Sawblade",
-    "Projectile",
-    "projectile",
-    "gigantic boomerang terrain-carving sawblade",
-    "Terrifying giant sawblade carving straight through rock and racing back to its caster.",
-    () =>
-      bolt({
-        speed: 18,
-        dur: 4.0,
-        body: 0.36,
-        radius: 1.5,
-        contactHit: true,
-        pierceLoop: true,
-        gravity: 0,
-        pierce: 8,
-        bounce: 4,
-        pathMode: PATH_MODE.BOOMERANG,
-        effects: [harm(0.85), kin(0.15)],
-        trail: { effects: [harm(1)], radius: 1.2, weight: 0.45 },
-      }),
-    { featured: true },
-  ),
-  entry(
-    "Black Hole with Death Trigger",
-    "Projectile",
-    "projectile",
-    "2-stage Graph: terrain-carving Black Hole -> REST implosion blast",
-    "Tunnel-carving Black Hole that fires a linked spell when the singularity collapses.",
-    () =>
-      relay(
-        {
-          speed: 3.6,
-          dur: 3.5,
-          body: 0.45,
-          gravity: 0,
-          pierce: 12,
-          trail: { effects: [harm(0.65), kin(0.35)], radius: 2.2, weight: 0.6 },
-        },
-        "rest",
-        [harm(0.5), heat(0.3), kin(0.2)],
-      ),
-  ),
-  entry(
-    "White Hole",
-    "Projectile",
-    "projectile",
-    "slow piercing repulsive singularity + anti-gravity aura",
-    "Luminous inverse singularity pushing creatures and projectiles violently outward.",
-    () => {
-      const [wEmit, wMod] = dyadicBudgetPair(0.8, 1);
-      const [wR, wK] = dyadicWeights([0.55, 0.45], wEmit);
-      return directGraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode(
-            "proj",
-            "radiance",
-            "projectile",
-            projectileParams({ speed: 3.6, duration: 4.0, gravity: 0, radius: 0.45, pierce: 12, upkeepRate: 24 }),
-          ),
-          makeConceptNode("rep_r", "radiance", "emit", emitParams({ radius: 2.8, falloff: 0.4 })),
-          makeConceptNode("rep_k", "kinetic", "emit", emitParams({ radius: 2.8, falloff: 0.4 })),
-          makeConceptNode(
-            "rep_mod",
-            "mana",
-            "modulate",
-            modulateParams({ kind: MOD_KIND.GRAVITY, radius: 3.5, strength: -0.5, upkeepRate: 18 }),
-          ),
-        ],
-        [
-          { from: "in", to: "proj", weight: 1 },
-          { from: "proj", to: "rep_r", exit: "flow", weight: wR! },
-          { from: "proj", to: "rep_k", exit: "flow", weight: wK! },
-          { from: "proj", to: "rep_mod", exit: "flow", weight: wMod },
-        ],
-      );
-    },
-  ),
-  entry(
-    "Expanding Sphere",
-    "Projectile",
-    "projectile",
-    "slow carrier + growth(4.5) continuous FLOW aura",
-    "Hovering orb whose damaging energy radius swells steadily over its lifetime.",
-    () =>
-      bolt({
-        speed: 4.0,
-        dur: 3.0,
-        body: 0.16,
-        gravity: 0,
-        pathMode: PATH_MODE.FLOATING,
-        trail: { effects: [harm(0.5), kin(0.3), rad(0.2)], radius: 2.2, weight: 0.7 },
-        effects: [harm(0.5), kin(0.3), rad(0.2)],
-        radius: 3.8,
-      }),
-  ),
-  entry(
-    "Path Of Dark Flame",
-    "Projectile",
-    "projectile",
-    "slow carrier leaving persistent cursed dark flames",
-    "Slow orb laying down a lingering trail of scorching, cursed violet fire.",
-    () =>
-      bolt({
-        carrierMeasure: "curse",
-        speed: 6.5,
-        dur: 3.6,
-        body: 0.16,
-        radius: 1.6,
-        gravity: 0,
-        pierce: 6,
-        effects: [heat(0.5), curse(0.3), harm(0.2)],
-        trail: { effects: [heat(0.5), curse(0.3), harm(0.2)], radius: 1.3, weight: 0.75 },
-      }),
-  ),
-  entry(
-    "Spiral Shot",
-    "Projectile",
-    "projectile",
-    "count=4 spiral-path arcane bolts",
-    "Four magical bolts spiraling rapidly outward around the aim axis.",
-    () =>
-      bolt({
-        speed: 20,
-        dur: 2.2,
-        count: 4,
-        spread: 0.75,
-        body: 0.08,
-        radius: 1.0,
-        gravity: 0,
-        pathMode: PATH_MODE.SPIRAL,
-        effects: [harm(0.5), rad(0.3), kin(0.2)],
-      }),
-  ),
-  entry(
-    "Magic Guard",
-    "Projectile",
-    "projectile",
-    "count=3 orbiting protective caster orbs",
-    "Three glowing orbs orbiting the caster to deflect and bruise nearby foes.",
-    () =>
-      bolt({
-        carrierMeasure: "shield",
-        speed: 10,
-        dur: 5.5,
-        count: 3,
-        spread: Math.PI,
-        body: 0.1,
-        radius: 1.1,
-        contactHit: true,
-        gravity: 0,
-        pierce: 4,
-        pathMode: PATH_MODE.ORBIT,
-        effects: [shield(0.55), harm(0.25), rad(0.2)],
-      }),
-  ),
-  entry(
-    "Big Magic Guard",
-    "Projectile",
-    "projectile",
-    "count=6 wider orbiting protective ring",
-    "Six luminous defensive orbs spinning in a wider protective orbit around the caster.",
-    () =>
-      bolt({
-        carrierMeasure: "shield",
-        speed: 12,
-        dur: 6.5,
-        count: 6,
-        spread: Math.PI,
-        body: 0.12,
-        radius: 1.3,
-        contactHit: true,
-        gravity: 0,
-        pierce: 6,
-        pathMode: PATH_MODE.ORBIT,
-        effects: [shield(0.5), harm(0.3), rad(0.2)],
-      }),
-  ),
-  entry(
-    "Prickly Spore Pod",
-    "Projectile",
-    "projectile",
-    "2-stage REST: bouncy pod -> 10-way piercing thorn burst",
-    "Lobbed botanical pod that settles and explodes into 10 sharp piercing spikes.",
-    () =>
-      makeSubClusterGraph(
-        { speed: 12, dur: 1.3, body: 0.16, gravity: 0.8, bounce: 2 },
-        { speed: 18, dur: 0.7, count: 10, spread: Math.PI, body: 0.05, gravity: 0.2, pierce: 2, radius: 0.75, effects: [harm(0.7), poison(0.3)] },
-      ),
-  ),
-  entry(
-    "Infestation",
-    "Projectile",
-    "projectile",
-    "count=12 bouncing chaotic scatter swarm",
-    "Sprays 12 fast, erratic bouncing bolts flooding tight rooms with ricochets.",
-    () =>
-      bolt({
-        speed: 24,
-        dur: 1.8,
-        count: 12,
-        spread: 1.4,
-        body: 0.06,
-        radius: 0.65,
-        contactHit: true,
-        gravity: 0.25,
-        bounce: 3,
-        pathMode: PATH_MODE.CHAOTIC,
-        effects: [harm(0.6), kin(0.4)],
-      }),
-  ),
-  entry(
-    "Rock",
-    "Projectile",
-    "projectile",
-    "heavy rolling solid boulder",
-    "Conjures and hurls a heavy physical boulder that crushes enemies on momentum.",
-    () =>
-      bolt({
-        carrierMeasure: "solid",
-        speed: 12,
-        dur: 2.8,
-        body: 0.34,
-        radius: 1.2,
-        contactHit: true,
-        gravity: 1.0,
-        bounce: 4,
-        effects: [solid(0.55), kin(0.45)],
-      }),
-  ),
-  entry(
-    "Blood Mist",
-    "Projectile",
-    "projectile",
-    "slow floating crimson blood mist",
-    "Slow drifting cloud of blood that coats creatures and pools on floors.",
-    () =>
-      bolt({
-        carrierMeasure: "blood",
-        speed: 4.0,
-        dur: 4.5,
-        body: 0.24,
-        radius: 2.2,
-        gravity: 0,
-        pierce: 8,
-        pathMode: PATH_MODE.FLOATING,
-        effects: [blood(1)],
-        trail: { effects: [blood(1)], radius: 2.0, weight: 0.8 },
-      }),
-  ),
-  entry(
-    "Mist Of Spirits",
-    "Projectile",
-    "projectile",
-    "slow floating intoxicating whiskey mist",
-    "Drifting vapor of volatile spirits that drenches enemies (priming Drunk explosions).",
-    () =>
-      bolt({
-        carrierMeasure: "alcohol",
-        speed: 4.0,
-        dur: 4.5,
-        body: 0.24,
-        radius: 2.2,
-        gravity: 0,
-        pierce: 8,
-        pathMode: PATH_MODE.FLOATING,
-        effects: [alcohol(1)],
-        trail: { effects: [alcohol(1)], radius: 2.0, weight: 0.8 },
-      }),
-  ),
-  entry(
-    "Slime Mist",
-    "Projectile",
-    "projectile",
-    "slow viscous mist + friction slow field",
-    "Thick cloud of sticky slime slowing everything caught inside it.",
-    () =>
-      makeModulateGraph({
-        carrier: { carrierMeasure: "slime", speed: 3.6, duration: 4.5, gravity: 0, pierce: 8, radius: 0.24, pathMode: PATH_MODE.FLOATING },
-        kind: MOD_KIND.FRICTION,
-        measure: "slime",
-        radius: 2.2,
-        strength: 0.65,
-        upkeepRate: 20,
-        companionEffects: [slime(1)],
-        companionWeight: 0.7,
-      }),
-  ),
-  entry(
-    "Toxic Mist",
-    "Projectile",
-    "projectile",
-    "slow lingering toxic sludge vapor",
-    "Lingering green cloud of corrosive toxic mist.",
-    () =>
-      bolt({
-        carrierMeasure: "poison",
-        speed: 3.8,
-        dur: 4.5,
-        body: 0.24,
-        radius: 2.2,
-        gravity: 0,
-        pierce: 8,
-        pathMode: PATH_MODE.FLOATING,
-        effects: [toxic(1)],
-        trail: { effects: [toxic(1)], radius: 2.0, weight: 0.8 },
-      }),
-  ),
-  entry(
-    "Flock Of Ducks",
-    "Projectile",
-    "projectile",
-    "count=7 homing chaotic summoned ducks",
-    "Unleashes a chaotic quacking flock of seven homing summoned ducks.",
-    () =>
-      bolt({
-        carrierMeasure: "creature",
-        speed: 14,
-        dur: 3.0,
-        count: 7,
-        spread: 0.8,
-        body: 0.14,
-        radius: 1.0,
-        gravity: 0.1,
-        homing: 2.4,
-        pathMode: PATH_MODE.CHAOTIC,
-        effects: [creature(0.55), kin(0.45)],
-      }),
-  ),
-  entry(
-    "Hookbolt",
-    "Projectile",
-    "projectile",
-    "fast bolt -> inward radial yank",
-    "Launches a grappling bolt that yanks struck targets sharply inward.",
-    () =>
-      bolt({
-        speed: 46,
-        dur: 1.0,
-        body: 0.08,
-        radius: 1.6,
-        gravity: 0.05,
-        effects: [eff("kinetic", 0.75, { sign: -1 }), harm(0.25)],
-      }),
-  ),
-  entry(
-    "Eldritch Portal",
-    "Projectile",
-    "projectile",
-    "2-stage Graph: lobbed rift -> periodic sweeping tentacle portal",
-    "Opens an otherworldly void rift that periodically lashes nearby enemies.",
-    () =>
-      carrierToPeriodicGraph(
-        { speed: 12, dur: 0.65, body: 0.18, gravity: 0.35 },
-        "rest",
-        0.55,
-        2.1,
-        [harm(0.6), curse(0.4)],
-        { radius: 0.4, shape: SHAPE.LINE, length: 4.5, falloff: 0.35 },
-      ),
-  ),
-  entry(
-    "Summon Deercoy",
-    "Projectile",
-    "projectile",
-    "summons an alluring decoy creature",
-    "Conjures an alluring decoy creature that draws enemies toward it.",
-    () =>
-      makeCircleGraph({
-        lob: { speed: 9, duration: 0.5, gravity: 0.8, radius: 0.2 },
-        effects: [creature(0.5), charm(0.5)],
-        radius: 3.0,
-        upkeepRate: 20,
-        falloff: 0.5,
-      }),
-  ),
-  entry(
-    "Summon Egg",
-    "Projectile",
-    "projectile",
-    "lobbed egg hatching a friendly creature",
-    "Throws a fragile egg that hatches an allied creature where it breaks.",
-    () => bolt({ carrierMeasure: "creature", speed: 13, dur: 1.6, body: 0.14, radius: 1.2, gravity: 0.85, effects: [creature(1)] }),
-  ),
-  entry(
-    "Summon Hollow Egg",
-    "Projectile",
-    "projectile",
-    "REST relay: lobbed egg -> stored spell",
-    "Lobbed hollow egg shell that releases a stored payload spell when cracked open.",
-    () => relay({ speed: 13, dur: 1.5, body: 0.14, gravity: 0.85, effects: [solid(0.5), kin(0.5)] }, "rest"),
-  ),
-  entry(
-    "Summon Explosive Box",
-    "Projectile",
-    "projectile",
-    "2-stage Graph: gunpowder crate -> proximity sensor blast",
-    "Drops a volatile explosive crate that detonates violently when struck.",
-    () => makeCrateMineGraph(8, 0.22, 2.2, 3.6),
-  ),
-  entry(
-    "Summon Large Explosive Box",
-    "Projectile",
-    "projectile",
-    "2-stage Graph: large gunpowder crate -> 5.4m shockwave",
-    "Drops a massive unstable munitions crate primed for a 5.4m blast.",
-    () => makeCrateMineGraph(7, 0.3, 2.6, 5.4),
-  ),
-  entry(
-    "Summon Fish",
-    "Projectile",
-    "projectile",
-    "flopping bouncy summoned fish",
-    "Conjures a slippery, flopping fish that bounces cheerfully across the floor.",
-    () =>
-      bolt({
-        carrierMeasure: "creature",
-        speed: 11,
-        dur: 2.2,
-        body: 0.14,
-        radius: 1.0,
-        gravity: 0.85,
-        bounce: 4,
-        effects: [creature(0.6), liquid(0.4)],
-      }),
-  ),
-  entry(
-    "Summon Missile",
-    "Projectile",
-    "projectile",
-    "homing guided summoned rocket",
-    "Deploys a seeking guided missile that locks onto foes and detonates.",
-    () =>
-      bolt({
-        carrierMeasure: "heat",
-        speed: 16,
-        dur: 2.8,
-        body: 0.16,
-        radius: 3.2,
-        gravity: 0.05,
-        homing: 3.2,
-        effects: [heat(0.45), harm(0.35), kin(0.2)],
-      }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Summon Rock Spirit",
-    "Projectile",
-    "projectile",
-    "summons a sturdy earth spirit ally",
-    "Summons a rocky elemental spirit that tumbles forward and batters enemies.",
-    () =>
-      bolt({
-        carrierMeasure: "creature",
-        speed: 10,
-        dur: 2.6,
-        body: 0.24,
-        radius: 1.6,
-        gravity: 0.8,
-        homing: 1.5,
-        effects: [creature(0.55), solid(0.25), kin(0.2)],
-      }),
-  ),
-  entry(
-    "Summon Tentacle",
-    "Projectile",
-    "projectile",
-    "whipping 6.2m line lash",
-    "Lashes out instantly with a shadowy eldritch tentacle that slashes and pulls.",
-    () => beam([harm(0.65), kin(0.35)], 6.2, 0.45, 0, SHAPE.LINE, 0.35),
-  ),
-  entry(
-    "Summon Tentacle With Timer",
-    "Projectile",
-    "projectile",
-    "Tentacle lash + REST timer follow-up spell",
-    "Eldritch tentacle that discharges a linked spell at the end of its lash.",
-    () =>
-      relay(
-        {
-          speed: 26,
-          dur: 0.22,
-          body: 0.14,
-          gravity: 0,
-          pierce: 4,
-          trail: { effects: [harm(0.65), kin(0.35)], radius: 0.5, weight: 0.4 },
-          effects: [harm(0.65), kin(0.35)],
-        },
-        "rest",
-        [freeze(0.6), harm(0.4)],
-      ),
-  ),
-  entry(
-    "Worm Launcher",
-    "Projectile",
-    "projectile",
-    "giant burrowing pierce(14) terrain-eating worm",
-    "Unleashes a massive tunnelling worm that chews clean through solid rock.",
-    () =>
-      bolt({
-        carrierMeasure: "creature",
-        speed: 13,
-        dur: 3.4,
-        body: 0.32,
-        radius: 1.8,
-        gravity: 0.15,
-        pierce: 14,
-        homing: 1.6,
-        effects: [creature(0.4), harm(0.6)],
-        trail: { effects: [harm(1)], radius: 1.5, weight: 0.65 },
-      }),
-  ),
-  entry(
-    "Teleport Bolt",
-    "Projectile",
-    "projectile",
-    "fast displacement bolt (teleport)",
-    "Warps the caster directly to wherever the bolt strikes or expires.",
-    () => bolt({ carrierMeasure: "teleport", speed: 46, dur: 0.9, body: 0.06, radius: 1.0, gravity: 0.05, effects: [tele(0.8), rad(0.2)] }),
-    { featured: true },
-  ),
-  entry(
-    "Small Teleport Bolt",
-    "Projectile",
-    "projectile",
-    "snappy short-fuse rapid teleport bolt",
-    "Noita's beloved high-speed movement bolt: brief fuse, instant crisp blinks.",
-    () => bolt({ carrierMeasure: "teleport", speed: 52, dur: 0.24, body: 0.05, radius: 0.85, gravity: 0, effects: [tele(0.85), rad(0.15)] }),
-    { featured: true },
-  ),
-  entry(
-    "Homebringer Teleport Bolt",
-    "Projectile",
-    "projectile",
-    "inward teleport pull",
-    "Warps any struck creature right back toward the caster.",
-    () =>
-      bolt({
-        carrierMeasure: "teleport",
-        speed: 42,
-        dur: 1.0,
-        body: 0.07,
-        radius: 1.2,
-        gravity: 0.05,
-        effects: [tele(0.7), eff("kinetic", 0.3, { sign: -1 })],
-      }),
-  ),
-  entry(
-    "Return",
-    "Projectile",
-    "projectile",
-    "delayed spatial recall anchor (2.2s)",
-    "Marks a glowing temporal beacon and teleports the caster back to it when the fuse finishes.",
-    () =>
-      makeDelayGraph({
-        duration: 2.2,
-        warningEffects: [rad(1)],
-        warningWeight: 0.15,
-        warningRadius: 1.2,
-        effects: [tele(0.8), rad(0.2)],
-        burstRadius: 2.2,
-      }),
-  ),
-  entry(
-    "Swapper",
-    "Projectile",
-    "projectile",
-    "high-speed position-swapping bolt",
-    "Exchanges the positions of the caster and whatever creature it hits.",
-    () => bolt({ carrierMeasure: "teleport", speed: 48, dur: 1.1, body: 0.07, radius: 1.0, gravity: 0.02, effects: [tele(0.75), kin(0.25)] }),
-  ),
-
-  // =========================================================================
-  // 2. STATIC PROJECTILES (38 entries)
-  // =========================================================================
-  entry(
-    "Horizontal Barrier",
-    "Static Projectile",
-    "static",
-    "wall(6.5 x 0.35) sustained energy barrier",
-    "Suspends a lethal horizontal beam wall of crackling energy across the battlefield.",
-    () => beam([harm(0.55), elec(0.25), rad(0.2)], 6.5, 0.35, 25, SHAPE.WALL, 0.2),
-  ),
-  entry(
-    "Vertical Barrier",
-    "Static Projectile",
-    "static",
-    "line(6.5 x 0.35) sustained energy beam",
-    "Projects a tall cutting vertical energy barrier.",
-    () => beam([harm(0.55), elec(0.25), rad(0.2)], 6.5, 0.35, 25, SHAPE.LINE, 0.2),
-  ),
-  entry(
-    "Square Barrier",
-    "Static Projectile",
-    "static",
-    "shell(3.6) perimeter energy cage",
-    "Surrounds the cast point with a closed cutting perimeter barrier.",
-    () => makeCircleGraph({ effects: [harm(0.55), elec(0.25), rad(0.2)], radius: 3.6, shape: SHAPE.SHELL, upkeepRate: 25, falloff: 0.2 }),
-  ),
-  entry(
-    "Circle of Displacement",
-    "Static Projectile",
-    "static",
-    "sustained teleportation scatter ring",
-    "Mystic circle that randomly teleports creatures caught inside it.",
-    () => makeCircleGraph({ effects: [tele(0.75), rad(0.25)], radius: 4.2, upkeepRate: 28 }),
-  ),
-  entry(
-    "Circle of Fervour",
-    "Static Projectile",
-    "static",
-    "sustained berserk frenzy circle",
-    "Infuses creatures inside the circle with berserk ferocity.",
-    () => makeCircleGraph({ effects: [charm(0.7), heat(0.3)], radius: 4.4, upkeepRate: 24 }),
-  ),
-  entry(
-    "Circle of Shielding",
-    "Static Projectile",
-    "static",
-    "shell(3.2) protective deflection dome",
-    "Raises a shimmering protective dome that shields against incoming projectiles.",
-    () => makeCircleGraph({ effects: [shield(0.75), kin(0.25)], radius: 3.2, shape: SHAPE.SHELL, upkeepRate: 20, falloff: 0.2 }),
-    { featured: true },
-  ),
-  entry(
-    "Circle of Thunder",
-    "Static Projectile",
-    "static",
-    "crackling storm ring (electricity + kinetic)",
-    "Electrifies a wide ring with continuous lightning arcs.",
-    () => makeCircleGraph({ effects: [elec(0.7), kin(0.2), rad(0.1)], radius: 4.4, upkeepRate: 26 }),
-  ),
-  entry(
-    "Circle of Transmogrification",
-    "Static Projectile",
-    "static",
-    "sheep polymorph transformation ring",
-    "Transforms creatures entering the circle into harmless sheep.",
-    () => makeCircleGraph({ effects: [poly(0.8), rad(0.2)], radius: 4.0, upkeepRate: 24 }),
-  ),
-  entry(
-    "Circle of Unstable Metamorphosis",
-    "Static Projectile",
-    "static",
-    "chaotic unstable polymorph ring",
-    "Chaotically polymorphs creatures inside into random monsters.",
-    () => makeCircleGraph({ effects: [poly(0.6), charm(0.25), rad(0.15)], radius: 4.2, upkeepRate: 24 }),
-  ),
-  entry(
-    "Oil Cloud",
-    "Static Projectile",
-    "static",
-    "periodic cloud pouring flammable oil",
-    "Conjures a dark cloud that rains slippery flammable oil.",
-    () => makeCloudGraph({ effects: [oil(1)] }),
-  ),
-  entry(
-    "Blood Cloud",
-    "Static Projectile",
-    "static",
-    "periodic cloud pouring crimson blood",
-    "Conjures an eerie cloud raining thick blood (priming Crit-on-Bloody).",
-    () => makeCloudGraph({ effects: [blood(1)] }),
-  ),
-  entry(
-    "Acid Cloud",
-    "Static Projectile",
-    "static",
-    "periodic cloud pouring corrosive acid",
-    "Conjures a sizzling cloud raining rock-melting acid.",
-    () => makeCloudGraph({ effects: [acid(1)] }),
-  ),
-  entry(
-    "Destruction",
-    "Static Projectile",
-    "static",
-    "wide 14m entity-annihilating radiant wave",
-    "Unleashes an immense screen-clearing purge wave obliterating nearby enemies.",
-    () => makeExplosionGraph({ effects: [harm(0.6), curse(0.25), rad(0.15)], radius: 14.0, falloff: 0.3 }),
-  ),
-  entry(
-    "Explosive Detonator",
-    "Static Projectile",
-    "static",
-    "9m projectile/explosive detonation pulse",
-    "Emits a shockwave that detonates all nearby explosives and volatile projectiles.",
-    () => makeExplosionGraph({ effects: [convSpell(0.5), heat(0.25), kin(0.25)], radius: 9.0, falloff: 0.4 }),
-  ),
-  entry(
-    "Glittering Field",
-    "Static Projectile",
-    "static",
-    "periodic sparkling explosive field",
-    "Creates a glittering zone that pops with rapid mini-explosions over time.",
-    () => makeCloudGraph({ effects: [heat(0.45), rad(0.35), kin(0.2)], radius: 3.8, cooldown: 0.25, falloff: 1.0 }),
-  ),
-  entry(
-    "Meteorisade",
-    "Static Projectile",
-    "static",
-    "2-stage Graph: periodic sky driver -> falling blazing meteors",
-    "Calls down a cataclysmic storm of flaming meteors raining across the arena.",
-    () => {
-      const skySub = makeSubgraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode(
-            "sky",
-            "mana",
-            "periodic",
-            periodicParams({ rate: 28, cooldown: 0.65, radius: 6.0 }),
-          ),
-        ],
-        [{ from: "in", to: "sky", weight: 1 }],
-        { id: "meteorisade_sky" },
-      );
-      const meteorSub = makeBoltSubgraph({
-        subgraphName: "meteorisade_rock",
-        carrierMeasure: "heat",
-        speed: 18,
-        pitch: -1.1,
-        count: 2,
-        spread: 0.4,
-        duration: 1.0,
-        gravity: 0.8,
-        radius: 0.24,
-        endBurst: { effects: [heat(0.45), harm(0.35), lava(0.2)], radius: 3.6, falloff: 1.3 },
-      });
-      return multiInstanceGraph({
-        subgraphs: { meteorisade_sky: skySub, meteorisade_rock: meteorSub },
-        instances: [
-          { graph: "meteorisade_sky", name: "sky" },
-          { graph: "meteorisade_rock", name: "meteors" },
-        ],
-        channels: [
-          { from: instEnd("sky", "sky"), to: instEnd("meteors", "in"), exit: "match", weight: 1 },
-          { from: instEnd("sky", "sky"), to: instEnd("meteors", "in"), exit: "rest", weight: 1 },
-        ],
-      });
-    },
-    { featured: true },
-  ),
-  entry(
-    "Summon Fly Swarm",
-    "Static Projectile",
-    "static",
-    "count=6 homing buzzing fly swarm",
-    "Summons a swarm of six angry flies that pursue nearby enemies.",
-    () =>
-      bolt({
-        carrierMeasure: "creature",
-        speed: 8,
-        dur: 4.5,
-        count: 6,
-        spread: 1.2,
-        body: 0.08,
-        radius: 0.9,
-        gravity: 0,
-        homing: 2.8,
-        pathMode: PATH_MODE.CHAOTIC,
-        effects: [creature(0.5), harm(0.5)],
-      }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Summon Firebug Swarm",
-    "Static Projectile",
-    "static",
-    "count=5 homing fiery firebug swarm",
-    "Summons five blazing firebugs that dive-bomb and ignite foes.",
-    () =>
-      bolt({
-        carrierMeasure: "creature",
-        speed: 8,
-        dur: 4.5,
-        count: 5,
-        spread: 1.1,
-        body: 0.09,
-        radius: 1.1,
-        gravity: 0,
-        homing: 2.6,
-        pathMode: PATH_MODE.CHAOTIC,
-        effects: [creature(0.4), heat(0.6)],
-      }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Summon Wasp Swarm",
-    "Static Projectile",
-    "static",
-    "count=6 venomous homing wasp swarm",
-    "Summons six fast venomous wasps that sting and poison targets.",
-    () =>
-      bolt({
-        carrierMeasure: "creature",
-        speed: 11,
-        dur: 4.5,
-        count: 6,
-        spread: 1.0,
-        body: 0.07,
-        radius: 0.9,
-        gravity: 0,
-        homing: 3.4,
-        pathMode: PATH_MODE.CHAOTIC,
-        effects: [creature(0.4), poison(0.6)],
-      }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Summon Friendly Fly",
-    "Static Projectile",
-    "static",
-    "persistent loyal homing fly ally",
-    "Conjures a hardy friendly fly companion that patrols and wards off threats.",
-    () => bolt({ carrierMeasure: "creature", speed: 9, dur: 6.0, body: 0.1, radius: 1.1, gravity: 0, homing: 3.0, effects: [creature(0.6), shield(0.4)] }),
-  ),
-  entry(
-    "Delayed Spellcast",
-    "Static Projectile",
-    "static",
-    "2-stage Graph: stationary 1.2s delay -> triple burst",
-    "Suspends a glowing node in mid-air that casts a triple volley after 1.2 seconds.",
-    () =>
-      makeDelayGraph({
-        duration: 1.2,
-        warningEffects: [rad(1)],
-        warningWeight: 0.12,
-        warningRadius: 0.9,
-        payloadSubgraph: makeBoltSubgraph({
-          subgraphName: "delayed_triple",
-          speed: 28,
-          duration: 1.0,
-          count: 3,
-          spread: 0.55,
-          endBurst: { effects: [harm(0.55), kin(0.45)], radius: 0.9 },
-        }),
-      }),
-  ),
-  entry(
-    "Muodonmuutos",
-    "Static Projectile",
-    "static",
-    "wide polymorph + transmutation field",
-    "Ancient Finnish metamorphosis field warping both creatures and matter.",
-    () => makeCircleGraph({ effects: [poly(0.6), transmute(0.4)], radius: 4.6, upkeepRate: 26 }),
-  ),
-  entry(
-    "Projectile Gravity Field",
-    "Static Projectile",
-    "static",
-    "inward vortex pulling & slowing projectiles",
-    "Creates a dense gravity well that captures passing projectiles and drags them inward.",
-    () =>
-      makeModulateGraph({
-        kind: MOD_KIND.FRICTION,
-        radius: 4.8,
-        strength: 0.75,
-        upkeepRate: 20,
-        companionEffects: [eff("kinetic", 0.6, { sign: -1 }), convSpell(0.4)],
-        companionWeight: 0.7,
-      }),
-  ),
-  entry(
-    "Projectile Thunder Field",
-    "Static Projectile",
-    "static",
-    "electrifying projectile-conversion aura",
-    "Electrifies projectiles crossing the field, turning them into arcing thunderbolts.",
-    () => makeCircleGraph({ effects: [elec(0.65), convSpell(0.35)], radius: 4.6, upkeepRate: 24 }),
-  ),
-  entry(
-    "Projectile Transmutation Field",
-    "Static Projectile",
-    "static",
-    "turns incoming projectiles into harmless critters",
-    "Protective mystic zone transmuting hostile projectiles into harmless creatures.",
-    () => makeCircleGraph({ effects: [poly(0.5), convSpell(0.5)], radius: 4.6, upkeepRate: 24 }),
-  ),
-  entry(
-    "Giga Black Hole",
-    "Static Projectile",
-    "static",
-    "expanding growth(3.8) stationary singularity",
-    "Stationary super-massive black hole expanding outward while devouring rock and bodies.",
-    () =>
-      makeModulateGraph({
-        kind: MOD_KIND.GRAVITY,
-        radius: 6.5,
-        strength: -0.8,
-        upkeepRate: 20,
-        companionEffects: [harm(0.65, { growth: 3.8 }), eff("kinetic", 0.35, { sign: -1, growth: 3.8 })],
-        companionWeight: 0.8,
-        companionRadius: 2.2,
-      }),
-  ),
-  entry(
-    "Omega Black Hole",
-    "Static Projectile",
-    "static",
-    "moving growth(4.5) super-singularity",
-    "Slowly drifting apocalyptic void consuming everything across an expanding 9m swath.",
-    () =>
-      bolt({
-        speed: 2.2,
-        dur: 6.0,
-        body: 0.55,
-        gravity: 0,
-        pierce: 16,
-        upkeepRate: 24,
-        trail: { effects: [harm(0.65, { growth: 4.5 }), eff("kinetic", 0.25, { sign: -1, growth: 4.5 }), rad(0.1)], radius: 2.4, weight: 0.8 },
-        effects: [harm(0.65), kin(0.25), rad(0.1)],
-        radius: 5.5,
-      }),
-  ),
-  entry(
-    "Giga White Hole",
-    "Static Projectile",
-    "static",
-    "expanding growth(3.8) repulsive radiant star",
-    "Stationary expanding white singularity blasting debris and foes forcefully outward.",
-    () =>
-      makeModulateGraph({
-        kind: MOD_KIND.GRAVITY,
-        radius: 6.5,
-        strength: -0.6,
-        upkeepRate: 20,
-        companionEffects: [rad(0.5, { growth: 3.8 }), kin(0.35, { growth: 3.8 }), harm(0.15, { growth: 3.8 })],
-        companionWeight: 0.8,
-        companionRadius: 2.2,
-      }),
-    { featured: true },
-  ),
-  entry(
-    "Omega White Hole",
-    "Static Projectile",
-    "static",
-    "moving growth(4.5) repulsive super-star",
-    "Drifting incandescent white hole hurling everything outward in a radiant tempest.",
-    () =>
-      bolt({
-        carrierMeasure: "radiance",
-        speed: 2.2,
-        dur: 6.0,
-        body: 0.55,
-        gravity: 0,
-        pierce: 16,
-        upkeepRate: 24,
-        trail: { effects: [rad(0.45, { growth: 4.5 }), kin(0.35, { growth: 4.5 }), heat(0.2, { growth: 4.5 })], radius: 2.4, weight: 0.8 },
-        effects: [rad(0.45), kin(0.35), heat(0.2)],
-        radius: 5.5,
-      }),
-  ),
-  entry(
-    "Explosion",
-    "Static Projectile",
-    "static",
-    "instant 3.4m concussive shockwave",
-    "Clean, instant omnidirectional concussive detonation.",
-    () => makeExplosionGraph({ effects: [harm(0.5), kin(0.35), heat(0.15)], radius: 3.4 }),
-  ),
-  entry(
-    "Explosion of Brimstone",
-    "Static Projectile",
-    "static",
-    "fiery sulfur detonation (3.8m)",
-    "Scorching sulfurous explosion bathing the area in intense flames.",
-    () => makeExplosionGraph({ effects: [heat(0.6), harm(0.25), kin(0.15)], radius: 3.8 }),
-  ),
-  entry(
-    "Explosion of Poison",
-    "Static Projectile",
-    "static",
-    "venomous toxin blast (3.8m)",
-    "Erupts into a choking green cloud of lethal poison.",
-    () => makeExplosionGraph({ effects: [poison(0.65), harm(0.2), kin(0.15)], radius: 3.8 }),
-  ),
-  entry(
-    "Explosion of Spirits",
-    "Static Projectile",
-    "static",
-    "drenching whiskey shockwave (4.0m)",
-    "Shatters a spectral cask of spirits, soaking everything nearby in alcohol.",
-    () => makeExplosionGraph({ effects: [alcohol(0.65), kin(0.2), heat(0.15)], radius: 4.0 }),
-  ),
-  entry(
-    "Explosion of Thunder",
-    "Static Projectile",
-    "static",
-    "blinding electric shockwave (4.2m)",
-    "Violent thunderclap discharging intense electrical shock across 4.2m.",
-    () => makeExplosionGraph({ effects: [elec(0.65), kin(0.25), rad(0.1)], radius: 4.2 }),
-  ),
-  entry(
-    "Magical Explosion",
-    "Static Projectile",
-    "static",
-    "arcane radiant blast (3.6m)",
-    "Pure magical shockwave bursting with radiance and force.",
-    () => makeExplosionGraph({ effects: [harm(0.45), rad(0.3), kin(0.25)], radius: 3.6 }),
-  ),
-  entry(
-    "Liquid Vacuum Field",
-    "Static Projectile",
-    "static",
-    "inward vortex drawing nearby liquids",
-    "Swirling suction field pulling all nearby liquids toward the center.",
-    () => makeCircleGraph({ effects: [liquid(0.5), eff("kinetic", 0.5, { sign: -1 })], radius: 5.0, upkeepRate: 24, falloff: 0.4 }),
-  ),
-  entry(
-    "Powder Vacuum Field",
-    "Static Projectile",
-    "static",
-    "inward vortex gathering powders & rubble",
-    "Swirling suction field drawing loose powders and granular debris inward.",
-    () => makeCircleGraph({ effects: [granular(0.5), eff("kinetic", 0.5, { sign: -1 })], radius: 5.0, upkeepRate: 24, falloff: 0.4 }),
-  ),
-  entry(
-    "Vacuum Field",
-    "Static Projectile",
-    "static",
-    "total suction vortex for bodies & projectiles",
-    "Powerful vacuum vortex dragging creatures, items, and projectiles into its core.",
-    () => makeCircleGraph({ effects: [eff("kinetic", 0.7, { sign: -1 }), convSpell(0.3)], radius: 5.6, upkeepRate: 24, falloff: 0.35 }),
-  ),
-
-  // =========================================================================
-  // 3. PASSIVE (4 entries)
-  // =========================================================================
-  entry(
-    "Energy Shield",
-    "Passive",
-    "passive",
-    "sustained 360 deg deflection shell around caster",
-    "Continuous energy dome around the caster deflecting incoming shots.",
-    () => makeCircleGraph({ effects: [shield(0.7), kin(0.3)], radius: 1.9, shape: SHAPE.SHELL, upkeepRate: 14, falloff: 0.2 }),
-    { featured: true },
-  ),
-  entry(
-    "Energy Shield Sector",
-    "Passive",
-    "passive",
-    "directional forward shield cone",
-    "Focused forward shield arc blocking projectiles in the aim direction.",
-    () => beam([shield(0.75), kin(0.25)], 2.4, 2.4, 14, SHAPE.CONE, 0.2, DIR_MODE.FORWARD),
-  ),
-  entry(
-    "Summon Tiny Ghost",
-    "Passive",
-    "passive",
-    "orbiting hovering spirit companion",
-    "Conjures a tiny friendly ghost orbiting the caster and firing spectral sparks.",
-    () =>
-      bolt({
-        carrierMeasure: "creature",
-        speed: 8,
-        dur: 7.0,
-        body: 0.1,
-        radius: 1.0,
-        contactHit: true,
-        gravity: 0,
-        pierce: 4,
-        pathMode: PATH_MODE.ORBIT,
-        effects: [creature(0.5), rad(0.3), harm(0.2)],
-      }),
-  ),
-  entry(
-    "Electric Torch",
-    "Passive",
-    "passive",
-    "sustained short-range electrical wand aura",
-    "Charges the wand tip with crackling electricity that zaps nearby water and foes.",
-    () => makeCircleGraph({ effects: [elec(0.7), rad(0.3)], radius: 1.8, upkeepRate: 16, falloff: 0.5 }),
-  ),
-
-  // =========================================================================
-  // 4. UTILITY (20 entries)
-  // =========================================================================
-  entry(
-    "All-Seeing Eye",
-    "Utility",
-    "utility",
-    "wide 14m revelation vision pulse",
-    "Illuminates dark caverns and reveals hidden creatures across a 14m radius.",
-    () => makeCircleGraph({ effects: [vision(0.8), rad(0.2)], radius: 14.0, upkeepRate: 28, falloff: 0.2 }),
-    { featured: true },
-  ),
-  entry(
-    "Inner Spell",
-    "Utility",
-    "utility",
-    "zero-offset self-centered cast",
-    "Casts a concentrated pulse directly centered on the caster's own locus.",
-    () => makeCircleGraph({ effects: [rad(0.5), kin(0.5)], radius: 1.3, upkeepRate: 0, falloff: 0.4 }),
-  ),
-  entry(
-    "Iplicate Spell",
-    "Utility",
-    "utility",
-    "tight 2-shot precision volley",
-    "Tight dual-projectile precision spread.",
-    () => bolt({ speed: 34, dur: 1.1, count: 2, spread: 0.08, effects: [kin(0.6), harm(0.4)] }),
-  ),
-  entry(
-    "Yplicate Spell",
-    "Utility",
-    "utility",
-    "3-shot Y-formation spread",
-    "Three projectiles launched in a crisp Y-shaped spread.",
-    () => bolt({ speed: 34, dur: 1.1, count: 3, spread: 0.28, effects: [kin(0.6), harm(0.4)] }),
-  ),
-  entry(
-    "Tiplicate Spell",
-    "Utility",
-    "utility",
-    "4-shot T-formation spread",
-    "Four projectiles launched in a crisp T-shaped fan.",
-    () => bolt({ speed: 34, dur: 1.1, count: 4, spread: 0.42, effects: [kin(0.6), harm(0.4)] }),
-  ),
-  entry(
-    "Wuplicate Spell",
-    "Utility",
-    "utility",
-    "5-shot W-formation spread",
-    "Five projectiles launched across a symmetric W-fan.",
-    () => bolt({ speed: 34, dur: 1.1, count: 5, spread: 0.55, effects: [kin(0.6), harm(0.4)] }),
-  ),
-  entry(
-    "Quplicate Spell",
-    "Utility",
-    "utility",
-    "6-shot concentrated fan",
-    "Six-projectile fan volley.",
-    () => bolt({ speed: 34, dur: 1.1, count: 6, spread: 0.68, effects: [kin(0.6), harm(0.4)] }),
-  ),
-  entry(
-    "Peplicate Spell",
-    "Utility",
-    "utility",
-    "7-shot sweeping fan",
-    "Seven-projectile sweeping volley.",
-    () => bolt({ speed: 34, dur: 1.1, count: 7, spread: 0.8, effects: [kin(0.6), harm(0.4)] }),
-  ),
-  entry(
-    "Heplicate Spell",
-    "Utility",
-    "utility",
-    "8-shot wide arc volley",
-    "Eight-projectile wide arc barrage.",
-    () => bolt({ speed: 34, dur: 1.1, count: 8, spread: 0.92, effects: [kin(0.6), harm(0.4)] }),
-  ),
-  entry(
-    "Long-Distance Cast",
-    "Utility",
-    "utility",
-    "piercing ghost relay -> casts payload through walls",
-    "Projects an invisible wall-piercing relay and casts a payload on the far side.",
-    () => relay({ speed: 32, dur: 0.28, body: 0.05, gravity: 0, pierce: 10, effects: [rad(1)] }, "rest"),
-    { featured: true },
-  ),
-  entry(
-    "Teleporting Cast",
-    "Utility",
-    "utility",
-    "homing phantom relay -> casts on nearest foe",
-    "Warps the cast origin directly onto the nearest enemy before firing the payload.",
-    () => relay({ carrierMeasure: "teleport", speed: 55, dur: 0.32, body: 0.05, gravity: 0, homing: 6, pierce: 8, effects: [tele(1)] }, "rest"),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Warp Cast",
-    "Utility",
-    "utility",
-    "instant 95 m/s long-range warp relay",
-    "Instantaneously leaps forward along the aim line to cast from far ahead.",
-    () => relay({ carrierMeasure: "teleport", speed: 95, dur: 0.14, body: 0.05, gravity: 0, pierce: 12, effects: [tele(0.7), rad(0.3)] }, "rest"),
-  ),
-  entry(
-    "Spells To Acid",
-    "Utility",
-    "utility",
-    "6.5m field converting projectiles into acid",
-    "Transmutes all nearby in-flight projectiles into corrosive splashes of acid.",
-    () => makeSpellsToGraph({ effects: [acid(1)] }),
-  ),
-  entry(
-    "Spells To Black Holes",
-    "Utility",
-    "utility",
-    "6.5m field converting projectiles into black holes",
-    "Turns every nearby projectile into a rock-eating mini black hole.",
-    () => makeSpellsToGraph({ effects: [harm(0.7), eff("kinetic", 0.3, { sign: -1 })] }),
-  ),
-  entry(
-    "Spells To Death Crosses",
-    "Utility",
-    "utility",
-    "6.5m field converting projectiles into death crosses",
-    "Turns nearby projectiles into delayed explosive Death Crosses.",
-    () => makeSpellsToGraph({ effects: [harm(0.7), rad(0.3)] }),
-  ),
-  entry(
-    "Spells To Magic Missiles",
-    "Utility",
-    "utility",
-    "6.5m field converting projectiles into missiles",
-    "Transforms nearby projectiles into explosive Magic Missiles.",
-    () => makeSpellsToGraph({ effects: [heat(0.62), kin(0.38)] }),
-  ),
-  entry(
-    "Spells To Nukes",
-    "Utility",
-    "utility",
-    "7.5m apocalyptic field converting projectiles to nukes",
-    "Catastrophically transforms every projectile in flight into a full Nuke.",
-    () => makeSpellsToGraph({ effects: [heat(0.5), harm(0.5)], radius: 7.5, transmuteWeight: 0.3 }),
-  ),
-  entry(
-    "Spells To Giga Sawblades",
-    "Utility",
-    "utility",
-    "6.5m field turning projectiles into giga sawblades",
-    "Converts all nearby projectiles into lethal returning Giga Sawblades.",
-    () => makeSpellsToGraph({ effects: [harm(0.77), kin(0.23)] }),
-  ),
-  entry(
-    "Summon Taikasauva",
-    "Utility",
-    "utility",
-    "conjures an autonomous animated wand spirit",
-    "Summons a floating animated magic wand spirit that attacks nearby foes.",
-    () => bolt({ carrierMeasure: "creature", speed: 8, dur: 5.0, body: 0.14, radius: 1.4, gravity: 0, homing: 2.5, effects: [creature(0.55), rad(0.25), elec(0.2)] }),
-  ),
-  entry(
-    "Summon Platform",
-    "Utility",
-    "utility",
-    "wall(4.2 x 0.45) flat solid stone platform",
-    "Conjures a sturdy temporary stone ledge in mid-air.",
-    () => beam([solid(1)], 4.2, 0.45, 0, SHAPE.WALL, 0),
-  ),
-
-  // =========================================================================
-  // 5. MATERIAL (24 entries)
-  // =========================================================================
-  entry(
-    "Water",
-    "Material",
-    "material",
-    "lobbed liquid splash",
-    "Conjures a cooling splash of clean water.",
-    () => makeMaterialSplashGraph({ material: "liquid" }),
-  ),
-  entry(
-    "Oil",
-    "Material",
-    "material",
-    "lobbed flammable oil splash",
-    "Conjures a slick splash of flammable oil.",
-    () => makeMaterialSplashGraph({ material: "oil" }),
-  ),
-  entry(
-    "Acid",
-    "Material",
-    "material",
-    "lobbed corrosive acid dollop",
-    "Conjures a sizzling dollop of rock-dissolving acid.",
-    () => makeMaterialSplashGraph({ material: "acid" }),
-  ),
-  entry(
-    "Blood",
-    "Material",
-    "material",
-    "lobbed blood splash",
-    "Conjures a splash of fresh blood.",
-    () => makeMaterialSplashGraph({ material: "blood" }),
-  ),
-  entry(
-    "Cement",
-    "Material",
-    "material",
-    "lobbed hardening cement glob",
-    "Conjures wet cement that solidifies into durable stone.",
-    () => makeMaterialSplashGraph({ material: "solid" }),
-  ),
-  entry(
-    "Chunk of Soil",
-    "Material",
-    "material",
-    "lobbed granular soil mound",
-    "Conjures a heavy clod of earth and gravel.",
-    () => makeMaterialSplashGraph({ material: "granular", splashRadius: 2.1 }),
-  ),
-  entry(
-    "Circle of water",
-    "Material",
-    "material",
-    "expanding water pool (growth=2.6)",
-    "Generates a rapidly expanding sphere of clean water.",
-    () => makeCircleGraph({ effects: [liquid(1)], radius: 1.6, growth: 2.6, upkeepRate: 30 }),
-  ),
-  entry(
-    "Circle of Fire",
-    "Material",
-    "material",
-    "expanding fiery shell ring (growth=2.2)",
-    "Ignites an expanding ring of roaring fire.",
-    () => makeCircleGraph({ effects: [heat(0.8), rad(0.2)], radius: 2.2, shape: SHAPE.SHELL, growth: 2.2, upkeepRate: 30 }),
-  ),
-  entry(
-    "Circle of Oil",
-    "Material",
-    "material",
-    "expanding flammable oil pool (growth=2.6)",
-    "Floods an expanding circle with flammable oil.",
-    () => makeCircleGraph({ effects: [oil(1)], radius: 1.6, growth: 2.6, upkeepRate: 30 }),
-  ),
-  entry(
-    "Sea Of Water",
-    "Material",
-    "material",
-    "ring + sphere flooding water deluge",
-    "Drowns a wide basin in a torrential sea of water.",
-    () => makeSeaGraph({ effects: [liquid(1)] }),
-  ),
-  entry(
-    "Sea Of Oil",
-    "Material",
-    "material",
-    "ring + sphere flammable oil deluge",
-    "Floods the room with a vast slick of flammable oil.",
-    () => makeSeaGraph({ effects: [oil(1)] }),
-  ),
-  entry(
-    "Sea Of Acid",
-    "Material",
-    "material",
-    "ring + sphere corrosive acid deluge",
-    "Unleashes an arena-melting sea of acid.",
-    () => makeSeaGraph({ effects: [acid(0.85), harm(0.15)] }),
-    { featured: true },
-  ),
-  entry(
-    "Sea Of Alcohol",
-    "Material",
-    "material",
-    "ring + sphere volatile whiskey deluge",
-    "Floods the arena with intoxicating flammable alcohol.",
-    () => makeSeaGraph({ effects: [alcohol(1)] }),
-  ),
-  entry(
-    "Sea Of Flammable Gas",
-    "Material",
-    "material",
-    "ring + sphere explosive gas cloud",
-    "Fills the air with a vast, volatile cloud of flammable gas.",
-    () => makeSeaGraph({ effects: [smoke(0.75), heat(0.25)] }),
-  ),
-  entry(
-    "Sea of Mimicium",
-    "Material",
-    "material",
-    "alchemical mimic liquid deluge",
-    "Pours reactive mimicium that copies whatever liquid it touches.",
-    () => makeSeaGraph({ effects: [liquid(0.5), transmute(0.5)] }),
-  ),
-  entry(
-    "Summon Swamp",
-    "Material",
-    "material",
-    "wide basin of peat & swamp slurry",
-    "Conjures a murky bog of peat and swamp water.",
-    () => makeSeaGraph({ effects: [swamp(0.7), slime(0.3)] }),
-  ),
-  entry(
-    "Touch Of Water",
-    "Material",
-    "material",
-    "alchemical transmute -> water",
-    "Instantly transmutes rock, foes, and everything in reach into pure water.",
-    () => makeTouchOfGraph({ material: "liquid" }),
-  ),
-  entry(
-    "Touch Of Oil",
-    "Material",
-    "material",
-    "alchemical transmute -> oil",
-    "Instantly transmutes everything in a 2.8m sphere into flammable oil.",
-    () => makeTouchOfGraph({ material: "oil" }),
-  ),
-  entry(
-    "Touch Of Blood",
-    "Material",
-    "material",
-    "alchemical transmute -> blood",
-    "Instantly transmutes matter and creatures in reach into blood.",
-    () => makeTouchOfGraph({ material: "blood" }),
-  ),
-  entry(
-    "Touch Of Smoke",
-    "Material",
-    "material",
-    "alchemical transmute -> smoke",
-    "Vaporizes solid matter and targets into harmless billowing smoke.",
-    () => makeTouchOfGraph({ material: "heat" }),
-  ),
-  entry(
-    "Touch Of Spirits",
-    "Material",
-    "material",
-    "alchemical transmute -> alcohol",
-    "Transmutes everything in reach into pure whiskey.",
-    () => makeTouchOfGraph({ material: "alcohol" }),
-  ),
-  entry(
-    "Touch Of Gold",
-    "Material",
-    "material",
-    "Midas transmute -> gold dust",
-    "Legendary Midas spell: turns stone and enemies alike into glittering gold.",
-    () => makeTouchOfGraph({ material: "granular", extraEffects: [rad(0.2)] }),
-    { featured: true },
-  ),
-  entry(
-    "Touch of Gold?",
-    "Material",
-    "material",
-    "suspicious Midas transmute -> gold + unstable twist",
-    "Suspicious alchemy: mostly gold, with a dubious unstable twist.",
-    () => makeTouchOfGraph({ material: "granular", extraEffects: [poly(0.2)] }),
-  ),
-  entry(
-    "Touch of Grass",
-    "Material",
-    "material",
-    "verdant transmute -> fertile soil + healing",
-    "Turns everything in reach into peaceful fertile soil and grass.",
-    () => makeTouchOfGraph({ material: "granular", extraEffects: [healing(0.2)] }),
-  ),
-
-  // =========================================================================
-  // 6. MULTICAST (14 entries)
-  // =========================================================================
-  entry(
-    "Double Spell",
-    "Multicast",
-    "multicast",
-    "2 parallel instances sharing root dyadic fan-out",
-    "Casts two spells simultaneously side-by-side.",
-    () => makeFormationGraph({ angles: [{ yaw: -0.04 }, { yaw: 0.04 }] }),
-  ),
-  entry(
-    "Triple Spell",
-    "Multicast",
-    "multicast",
-    "3 parallel instances with exact 1/3 dyadic weights",
-    "Casts three spells simultaneously in a crisp cluster.",
-    () => makeFormationGraph({ angles: [{ yaw: -0.08 }, { yaw: 0 }, { yaw: 0.08 }] }),
-  ),
-  entry(
-    "Quadruple Spell",
-    "Multicast",
-    "multicast",
-    "4 parallel instances with exact 1/4 dyadic weights",
-    "Casts four spells simultaneously in one cast.",
-    () => makeFormationGraph({ angles: [{ yaw: -0.12 }, { yaw: -0.04 }, { yaw: 0.04 }, { yaw: 0.12 }] }),
-  ),
-  entry(
-    "Octuple Spell",
-    "Multicast",
-    "multicast",
-    "8 parallel instances in a sweeping fan",
-    "Unleashes eight spells simultaneously in a sweeping fan.",
-    () => makeFormationGraph({ angles: [-0.28, -0.2, -0.12, -0.04, 0.04, 0.12, 0.2, 0.28].map((yaw) => ({ yaw })) }),
-    { featured: true },
-  ),
-  entry(
-    "Myriad Spell",
-    "Multicast",
-    "multicast",
-    "12 radial instances with exact 1/12 dyadic fan-out",
-    "Casts 12 simultaneous spells in a full radiant ring.",
-    () =>
-      makeFormationGraph({
-        angles: Array.from({ length: 12 }, (_, k) => ({
-          yaw: Math.max(-3.14, Math.min(3.14, (2 * Math.PI * k) / 12 - Math.PI)),
-        })),
-      }),
-    { featured: true },
-  ),
-  entry(
-    "Double Scatter Spell",
-    "Multicast",
-    "multicast",
-    "2-bolt wide deterministic scatter (spread=0.45)",
-    "Fires two spells together with wide scatter spread.",
-    () => bolt({ speed: 34, dur: 1.1, count: 2, spread: 0.45 }),
-  ),
-  entry(
-    "Triple Scatter Spell",
-    "Multicast",
-    "multicast",
-    "3-bolt wide deterministic scatter (spread=0.65)",
-    "Fires three spells together across a wide scatter cone.",
-    () => bolt({ speed: 34, dur: 1.1, count: 3, spread: 0.65 }),
-  ),
-  entry(
-    "Quadruple Scatter Spell",
-    "Multicast",
-    "multicast",
-    "4-bolt wide deterministic scatter (spread=0.85)",
-    "Fires four spells together across a broad scatter arc.",
-    () => bolt({ speed: 34, dur: 1.1, count: 4, spread: 0.85 }),
-  ),
-  entry(
-    "Formation - Behind Your Back",
-    "Multicast",
-    "multicast",
-    "2 instances at yaw 0 and pi",
-    "Casts simultaneously straight ahead and directly behind your back.",
-    () => makeFormationGraph({ angles: [{ yaw: 0 }, { yaw: 3.1415 }] }),
-  ),
-  entry(
-    "Formation - Above And Below",
-    "Multicast",
-    "multicast",
-    "2 instances at pitch +0.9 and -0.9",
-    "Casts simultaneously straight upward and straight downward.",
-    () => makeFormationGraph({ angles: [{ pitch: 0.9 }, { pitch: -0.9 }] }),
-  ),
-  entry(
-    "Formation - Pentagon",
-    "Multicast",
-    "multicast",
-    "5-way symmetric radial formation (1/5 dyadic shares)",
-    "Fires five projectiles symmetrically in a 72 deg pentagon.",
-    () =>
-      makeFormationGraph({
-        angles: Array.from({ length: 5 }, (_, k) => ({
-          yaw: Math.max(-3.14, Math.min(3.14, (2 * Math.PI * k) / 5 - Math.PI)),
-        })),
-      }),
-  ),
-  entry(
-    "Formation - Hexagon",
-    "Multicast",
-    "multicast",
-    "6-way symmetric radial formation (1/6 dyadic shares)",
-    "Fires six projectiles symmetrically in a 60 deg hexagon.",
-    () =>
-      makeFormationGraph({
-        angles: Array.from({ length: 6 }, (_, k) => ({
-          yaw: Math.max(-3.14, Math.min(3.14, (2 * Math.PI * k) / 6 - Math.PI)),
-        })),
-      }),
-  ),
-  entry(
-    "Formation - Bifurcated",
-    "Multicast",
-    "multicast",
-    "2-way V-split (yaw +/- 0.35)",
-    "Splits cast into a twin V-formation at +/- 20 deg.",
-    () => makeFormationGraph({ angles: [{ yaw: -0.35 }, { yaw: 0.35 }] }),
-  ),
-  entry(
-    "Formation - Trifurcated",
-    "Multicast",
-    "multicast",
-    "3-way trident (yaw -0.42, 0, +0.42)",
-    "Splits cast into a classic 3-prong trident formation.",
-    () => makeFormationGraph({ angles: [{ yaw: -0.42 }, { yaw: 0 }, { yaw: 0.42 }] }),
-  ),
-
-  // =========================================================================
-  // 7. PROJECTILE MODIFIERS (119 entries)
-  // =========================================================================
-  // -- Projectile Arcs (4)
-  entry(
-    "Fire Arc",
-    "Projectile Modifier",
-    "modifier",
-    "count=2 twin projectiles + blazing FLOW heat tether",
-    "Links twin projectiles with a scorching bridge of fire.",
-    () => bolt({ carrierMeasure: "heat", speed: 24, dur: 2.0, count: 2, spread: 0.35, gravity: 0.05, effects: [heat(0.7), kin(0.3)], trail: { effects: [heat(1)], radius: 1.2, weight: 0.4 } }),
-  ),
-  entry(
-    "Gunpowder Arc",
-    "Projectile Modifier",
-    "modifier",
-    "count=2 twin projectiles + volatile gunpowder FLOW curtain",
-    "Stretches a curtain of explosive gunpowder between sibling projectiles.",
-    () => bolt({ speed: 22, dur: 2.0, count: 2, spread: 0.35, gravity: 0.1, effects: [gunpowder(0.65), heat(0.35)], trail: { effects: [gunpowder(1)], radius: 1.2, weight: 0.4 } }),
-  ),
-  entry(
-    "Poison Arc",
-    "Projectile Modifier",
-    "modifier",
-    "count=2 twin projectiles + venomous FLOW poison beam",
-    "Connects sibling projectiles with a lethal strand of poison.",
-    () => bolt({ carrierMeasure: "poison", speed: 24, dur: 2.0, count: 2, spread: 0.35, gravity: 0.05, effects: [poison(0.75), kin(0.25)], trail: { effects: [poison(1)], radius: 1.2, weight: 0.4 } }),
-  ),
-  entry(
-    "Electric Arc",
-    "Projectile Modifier",
-    "modifier",
-    "count=2 twin projectiles + high-voltage FLOW lightning tether",
-    "Crackles with lethal high-voltage lightning between paired projectiles.",
-    () => bolt({ carrierMeasure: "electricity", speed: 26, dur: 2.0, count: 2, spread: 0.38, gravity: 0, effects: [elec(0.75), kin(0.25)], trail: { effects: [elec(1)], radius: 1.3, weight: 0.45 } }),
-    { featured: true },
-  ),
-
-  // -- Bounce Variants (10)
-  entry(
-    "Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "bounce(6) + MATCH contact impacts",
-    "Makes projectiles ricochet crisply off walls and floors.",
-    () => makeBounceGraph({ bounces: 6, contactEffects: [kin(0.65), harm(0.35)], contactRadius: 0.8 }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Remove Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "bounce(0) dead-stop on first impact",
-    "Strips bounce so even elastic shots stop dead and explode on first touch.",
-    () => bolt({ speed: 28, dur: 1.5, radius: 1.1, gravity: 0.15, bounce: 0, effects: [harm(0.6), kin(0.4)] }),
-  ),
-  entry(
-    "Bubbly Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "2-instance bounce MATCH -> spawns 3 bubbly sparks",
-    "Each bounce releases a cluster of popping bubble sparks.",
-    () =>
-      makeBounceGraph({
-        bounces: 6,
-        subBolt: { speed: 12, duration: 0.7, count: 3, spread: 1.2, gravity: -0.1, bounce: 2, radius: 0.06, effects: [kin(0.55), rad(0.45)], burstRadius: 0.8 },
-      }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Concentrated Light Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "bounce MATCH -> pinpoint laser line",
-    "Each wall ricochet fires a slicing beam of concentrated light.",
-    () =>
-      makeBounceGraph({
-        bounces: 6,
-        contactEffects: [harm(0.55, { shape: SHAPE.LINE, length: 6.5 }), rad(0.45, { shape: SHAPE.LINE, length: 6.5 })],
-        contactRadius: 0.2,
-      }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Sparkly Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "bounce MATCH -> radiant spark volley",
-    "Scatters bright kinetic sparks every time the projectile bounces.",
-    () => makeBounceGraph({ bounces: 6, contactEffects: [rad(0.5), kin(0.3), harm(0.2)], contactRadius: 1.4 }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Vacuum Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "bounce MATCH -> inward suction pull",
-    "Every bounce triggers a sudden vacuum implosion yanking objects inward.",
-    () => makeBounceGraph({ bounces: 6, contactEffects: [eff("kinetic", 0.8, { sign: -1 }), harm(0.2)], contactRadius: 2.8 }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Explosive Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "bounce MATCH -> 2.4m fiery blast",
-    "Triggers a fiery concussive explosion on every single wall bounce.",
-    () => makeBounceGraph({ bounces: 6, contactEffects: [heat(0.45), harm(0.35), kin(0.2)], contactRadius: 2.4 }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Larpa Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "2-instance bounce MATCH -> spawns twin carrier clones",
-    "Clones the projectile outward each time it bounces off terrain.",
-    () =>
-      makeBounceGraph({
-        bounces: 6,
-        subBolt: { speed: 18, duration: 0.9, count: 2, spread: 0.8, gravity: 0.2, radius: 0.07, effects: [harm(0.55), kin(0.45)], burstRadius: 1.0 },
-      }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Lightning Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "bounce MATCH -> crackling electric blast",
-    "Unleashes an arcing lightning blast on every bounce.",
-    () => makeBounceGraph({ bounces: 6, carrierMeasure: "electricity", contactEffects: [elec(0.7), kin(0.3)], contactRadius: 2.6 }),
-    { aim: "floor" },
-  ),
-  entry(
-    "Plasma Beam Bounce",
-    "Projectile Modifier",
-    "modifier",
-    "bounce MATCH -> searing plasma line",
-    "Erupts a searing plasma beam outward from every ricochet point.",
-    () =>
-      makeBounceGraph({
-        bounces: 6,
-        contactEffects: [
-          heat(0.5, { shape: SHAPE.LINE, length: 7.0 }),
-          harm(0.35, { shape: SHAPE.LINE, length: 7.0 }),
-          rad(0.15, { shape: SHAPE.LINE, length: 7.0 }),
-        ],
-        contactRadius: 0.26,
-      }),
-    { aim: "floor" },
-  ),
-
-  // -- Damage, Speed, Lifetime & Ballistics (21)
-  entry(
-    "Damage Plus",
-    "Projectile Modifier",
-    "modifier",
-    "boosted cohesion-damage channel mix",
-    "Adds heavy flat structural/health damage to the carried projectile.",
-    () => bolt({ speed: 34, dur: 1.2, radius: 1.1, effects: [harm(0.85), kin(0.15)] }),
-  ),
-  entry(
-    "Heavy Shot",
-    "Projectile Modifier",
-    "modifier",
-    "slow massive high-damage knockback shot",
-    "Dramatically slows the projectile while amplifying impact damage and force.",
-    () => bolt({ speed: 12, dur: 2.0, body: 0.16, radius: 1.6, gravity: 0.35, dirMode: DIR_MODE.FORWARD, effects: [harm(0.75), kin(0.25)] }),
-  ),
-  entry(
-    "Light Shot",
-    "Projectile Modifier",
-    "modifier",
-    "ultra-fast 78 m/s zero-gravity bolt",
-    "Accelerates a projectile to blisteringly fast sniping speed with lighter punch.",
-    () => bolt({ speed: 78, dur: 0.9, body: 0.05, radius: 0.55, gravity: 0, effects: [kin(0.7), rad(0.3)] }),
-  ),
-  entry(
-    "Null Shot",
-    "Projectile Modifier",
-    "modifier",
-    "zero-harm pure utility/radiance carrier",
-    "Strips lethal damage so a carrier delivers triggers or fields safely.",
-    () => bolt({ carrierMeasure: "radiance", speed: 28, dur: 1.6, body: 0.08, radius: 0.8, gravity: 0.05, effects: [rad(1)] }),
-  ),
-  entry(
-    "Bloodlust",
-    "Projectile Modifier",
-    "modifier",
-    "high-lethality wide-radius damage boost",
-    "Supercharges projectile damage with perilous indiscriminate impact.",
-    () => bolt({ speed: 32, dur: 1.4, body: 0.12, radius: 1.5, effects: [harm(0.85), blood(0.15)] }),
-  ),
-  entry(
-    "Critical Plus",
-    "Projectile Modifier",
-    "modifier",
-    "sharp precision critical damage focus",
-    "Sharpens projectile lethality with heightened critical impact.",
-    () => bolt({ speed: 38, dur: 1.2, body: 0.07, radius: 1.0, effects: [harm(0.75), kin(0.15), rad(0.1)] }),
-  ),
-  entry(
-    "Random Damage",
-    "Projectile Modifier",
-    "modifier",
-    "chaotic erratic high-variance impact bolt",
-    "Unpredictable surging arcane bolt swinging between gentle and devastating hits.",
-    () => bolt({ speed: 30, dur: 1.3, radius: 1.3, gravity: 0.1, pathMode: PATH_MODE.CHAOTIC, effects: [harm(0.65), elec(0.2), kin(0.15)] }),
-  ),
-  entry(
-    "Fizzle",
-    "Projectile Modifier",
-    "modifier",
-    "short-fuse sputtering premature pop",
-    "Causes shots to sputter quickly into brief harmless sparks.",
-    () => bolt({ speed: 16, dur: 0.3, radius: 0.7, gravity: 0.2, pathMode: PATH_MODE.FLOATING, effects: [rad(0.7), smoke(0.3)] }),
-  ),
-  entry(
-    "Speed Up",
-    "Projectile Modifier",
-    "modifier",
-    "high-velocity 66 m/s speed multiplier",
-    "Doubles projectile flight velocity for flat, snappy long-range arcs.",
-    () => bolt({ speed: 66, dur: 1.0, body: 0.06, radius: 0.8, gravity: 0.04, effects: [kin(0.65), harm(0.35)] }),
-  ),
-  entry(
-    "Accelerating Shot",
-    "Projectile Modifier",
-    "modifier",
-    "high-momentum accelerating hunter shot",
-    "Starts slow, then rockets forward rapidly -- classic Noita speed-damage combo.",
-    () => bolt({ speed: 46, dur: 2.2, body: 0.09, radius: 1.2, gravity: 0.02, effects: [kin(0.55), harm(0.45)] }),
-    { featured: true },
-  ),
-  entry(
-    "Decelerating Shot",
-    "Projectile Modifier",
-    "modifier",
-    "floating airbrake shot slowing to a crawl",
-    "Blasts out fast and brakes rapidly to a hovering crawl.",
-    () => bolt({ speed: 16, dur: 2.4, body: 0.1, radius: 1.1, gravity: 0.02, pathMode: PATH_MODE.FLOATING, effects: [harm(0.55), kin(0.45)] }),
-  ),
-  entry(
-    "Increase Lifetime",
-    "Projectile Modifier",
-    "modifier",
-    "extended 5.0s flight duration + bounce(4)",
-    "Dramatically prolongs projectile lifespan for long-range or bouncing builds.",
-    () => bolt({ speed: 20, dur: 5.0, body: 0.09, radius: 0.9, gravity: 0.04, bounce: 4, effects: [harm(0.5), kin(0.5)] }),
-  ),
-  entry(
-    "Reduce Lifetime",
-    "Projectile Modifier",
-    "modifier",
-    "tight 0.25s short-fuse detonation",
-    "Shortens projectile flight to a crisp close-range pop.",
-    () => bolt({ speed: 32, dur: 0.25, body: 0.08, radius: 1.2, gravity: 0.05, effects: [harm(0.55), kin(0.45)] }),
-  ),
-  entry(
-    "Nolla",
-    "Projectile Modifier",
-    "modifier",
-    "instant zero-lifetime trigger pop",
-    "Reduces projectile lifetime to near-zero so explosions and teleports fire instantaneously.",
-    () => makeExplosionGraph({ effects: [harm(0.5), kin(0.3), rad(0.2)], radius: 2.2, falloff: 1.1 }),
-  ),
-  entry(
-    "Gravity",
-    "Projectile Modifier",
-    "modifier",
-    "heavy downward gravity(2.2) arc",
-    "Pulls projectiles sharply downward to lob over cover.",
-    () => bolt({ speed: 24, dur: 1.8, body: 0.09, radius: 1.0, gravity: 2.2, effects: [kin(0.6), harm(0.4)] }),
-  ),
-  entry(
-    "Anti-Gravity",
-    "Projectile Modifier",
-    "modifier",
-    "inverted negative gravity(-0.9) climb",
-    "Makes projectiles curve gracefully upward toward ceilings.",
-    () => bolt({ speed: 24, dur: 2.0, body: 0.09, radius: 1.0, gravity: -0.9, effects: [kin(0.5), rad(0.3), harm(0.2)] }),
-  ),
-  entry(
-    "Knockback",
-    "Projectile Modifier",
-    "modifier",
-    "forward-directed high-impulse kinetic shove",
-    "Imparts massive forward knockback force sending enemies flying.",
-    () => bolt({ speed: 34, dur: 1.2, body: 0.1, radius: 1.8, gravity: 0.05, dirMode: DIR_MODE.FORWARD, effects: [kin(0.9), harm(0.1)] }),
-  ),
-  entry(
-    "Recoil",
-    "Projectile Modifier",
-    "modifier",
-    "high-kick propulsion impulse bolt",
-    "Adds heavy kickback impulse to the cast for flight-wand propulsion.",
-    () => bolt({ speed: 42, dur: 1.1, body: 0.1, radius: 1.2, gravity: 0.05, dirMode: DIR_MODE.FORWARD, effects: [kin(0.7), harm(0.3)] }),
-  ),
-  entry(
-    "Recoil Damper",
-    "Projectile Modifier",
-    "modifier",
-    "stabilized zero-kick precision shot",
-    "Neutralizes wand kickback for laser-steady rapid firing.",
-    () => bolt({ speed: 40, dur: 1.2, body: 0.07, radius: 0.8, gravity: 0.03, effects: [kin(0.6), harm(0.4)] }),
-  ),
-  entry(
-    "Reduce Spread",
-    "Projectile Modifier",
-    "modifier",
-    "pinpoint zero-spread concentrated volley",
-    "Tightens multi-pellet dispersion into a surgical pinpoint line.",
-    () => bolt({ speed: 42, dur: 1.2, count: 3, spread: 0.02, body: 0.06, radius: 0.7, gravity: 0.04, effects: [harm(0.55), kin(0.45)] }),
-  ),
-  entry(
-    "Remove Explosion",
-    "Projectile Modifier",
-    "modifier",
-    "strips blast wave -> tight kinetic impact",
-    "Neutralizes blast radius so explosive projectiles strike as safe pinpoint hits.",
-    () => bolt({ speed: 26, dur: 1.5, body: 0.1, radius: 0.45, gravity: 0.15, effects: [kin(0.65), harm(0.35)] }),
-  ),
-
-  // -- Explosives, Piercing & Terrain (5)
-  entry(
-    "Explosive Projectile",
-    "Projectile Modifier",
-    "modifier",
-    "converts standard bolt into 3.2m blast",
-    "Turns any ordinary projectile into an explosive shell.",
-    () => bolt({ speed: 28, dur: 1.4, body: 0.1, radius: 3.2, gravity: 0.15, effects: [heat(0.45), harm(0.35), kin(0.2)] }),
-  ),
-  entry(
-    "Concentrated Explosion",
-    "Projectile Modifier",
-    "modifier",
-    "tight high-density 2.0m shock blast",
-    "Compresses explosive energy into a denser, more lethal core.",
-    () => bolt({ speed: 28, dur: 1.4, body: 0.1, radius: 2.0, falloff: 0.5, gravity: 0.1, effects: [harm(0.6), heat(0.25), kin(0.15)] }),
-  ),
-  entry(
-    "Earthquake Shot",
-    "Projectile Modifier",
-    "modifier",
-    "impact -> seismic tremor + delayed falling rubble",
-    "Triggers a miniature cave-in wherever the projectile strikes.",
-    () =>
-      makeExplosionGraph({
-        carrier: { speed: 24, duration: 1.6, gravity: 0.25, radius: 0.12 },
-        effects: [kin(0.5), harm(0.5)],
-        radius: 4.5,
-        falloff: 0.9,
-        aftershock: { delay: 0.4, effects: [granular(0.6), harm(0.4)], weight: 0.55, radius: 4.5, upkeepRate: 25 },
-      }),
-  ),
-  entry(
-    "Drilling Shot",
-    "Projectile Modifier",
-    "modifier",
-    "pierce(12) wall-phasing ghost shot",
-    "Allows projectiles to bore smoothly through rock walls without stopping.",
-    () => bolt({ speed: 26, dur: 2.2, body: 0.09, radius: 0.9, contactHit: true, pierceLoop: true, gravity: 0, pierce: 12, effects: [harm(0.65), kin(0.35)] }),
-  ),
-  entry(
-    "Piercing Shot",
-    "Projectile Modifier",
-    "modifier",
-    "pierce(14) continuous multi-hit through bodies",
-    "Causes a projectile to slice right through enemies, hitting every contact.",
-    () => bolt({ speed: 20, dur: 2.4, body: 0.1, radius: 0.9, contactHit: true, pierceLoop: true, gravity: 0.05, pierce: 14, effects: [harm(0.75), kin(0.25)] }),
-    { featured: true },
-  ),
-
-  // -- Elemental Charges & Auras (6)
-  entry(
-    "Freeze Charge",
-    "Projectile Modifier",
-    "modifier",
-    "adds cryogenic freeze payload + FLOW trail",
-    "Imbues a projectile with freezing energy that turns targets brittle.",
-    () => bolt({ carrierMeasure: "frost", speed: 30, dur: 1.4, body: 0.09, radius: 1.6, gravity: 0.08, effects: [freeze(0.75), kin(0.25)], trail: { effects: [freeze(1)], radius: 0.7 } }),
-  ),
-  entry(
-    "Electric Charge",
-    "Projectile Modifier",
-    "modifier",
-    "adds crackling electricity shock payload + FLOW trail",
-    "Electrifies a projectile to stun foes and energize liquids on hit.",
-    () => bolt({ carrierMeasure: "electricity", speed: 32, dur: 1.4, body: 0.09, radius: 1.8, gravity: 0.08, effects: [elec(0.75), kin(0.25)], trail: { effects: [elec(1)], radius: 0.7 } }),
-  ),
-  entry(
-    "Damage Field",
-    "Projectile Modifier",
-    "modifier",
-    "continuous 2.2m FLOW damaging aura on carrier",
-    "Surrounds the flying projectile with a lethal continuous damage field.",
-    () => bolt({ speed: 8, dur: 3.4, body: 0.14, gravity: 0, pierce: 8, upkeepRate: 20, trail: { effects: [harm(0.85), rad(0.15)], radius: 2.2, weight: 0.75 }, effects: [harm(0.85), rad(0.15)], radius: 2.2 }),
-  ),
-  entry(
-    "Plasma Beam Enhancer",
-    "Projectile Modifier",
-    "modifier",
-    "widened 13.5m amplified plasma beam",
-    "Boosts plasma beam length, width, and searing intensity.",
-    () => beam([heat(0.5), harm(0.4), rad(0.1)], 13.5, 0.55, 40, SHAPE.LINE, 0.2),
-  ),
-  entry(
-    "Projectile Energy Shield",
-    "Projectile Modifier",
-    "modifier",
-    "carrier wrapped in moving FLOW deflection shell",
-    "Wraps a slow projectile in a mobile energy shield that deflects enemy shots.",
-    () =>
-      bolt({
-        carrierMeasure: "shield",
-        speed: 9,
-        dur: 3.6,
-        body: 0.16,
-        gravity: 0,
-        upkeepRate: 18,
-        trail: { effects: [shield(0.75, { shape: SHAPE.SHELL }), kin(0.25, { shape: SHAPE.SHELL })], radius: 1.7, weight: 0.75 },
-        effects: [shield(0.75), kin(0.25)],
-        radius: 1.7,
-      }),
-  ),
-  entry(
-    "Petrify",
-    "Projectile Modifier",
-    "modifier",
-    "turns struck foes into brittle solid stone",
-    "Imbues a bolt with petrifying magic that turns targets to solid rock.",
-    () => bolt({ speed: 30, dur: 1.5, body: 0.09, radius: 1.5, gravity: 0.08, effects: [solid(0.5), transmute(0.3), harm(0.2)] }),
-  ),
-
-  // -- Target-State Crits & Detonations (8)
-  entry(
-    "Critical On Bloody Enemies",
-    "Projectile Modifier",
-    "modifier",
-    "MATCH sensor(BLOODY) -> critical strike",
-    "Deals a devastating critical strike against blood-stained enemies.",
-    () => makeTargetSenseGraph({ sensorKind: SENSOR_KIND.BLOODY, carrier: { speed: 28, duration: 1.8 }, critEffects: [harm(0.85), kin(0.15)], critRadius: 1.8 }),
-  ),
-  entry(
-    "Critical On Oiled Enemies",
-    "Projectile Modifier",
-    "modifier",
-    "MATCH sensor(OILED) -> critical strike",
-    "Deals a massive critical strike against oil-coated enemies.",
-    () => makeTargetSenseGraph({ sensorKind: SENSOR_KIND.OILED, carrier: { speed: 28, duration: 1.8 }, critEffects: [harm(0.75), heat(0.25)], critRadius: 1.8 }),
-  ),
-  entry(
-    "Critical On Wet (Water) Enemies",
-    "Projectile Modifier",
-    "modifier",
-    "MATCH sensor(WET) -> guaranteed critical strike",
-    "Famous Noita crit-stacker: guaranteed critical strike on drenched enemies.",
-    () => makeTargetSenseGraph({ sensorKind: SENSOR_KIND.WET, carrier: { speed: 28, duration: 1.8 }, critEffects: [harm(0.8), elec(0.2)], critRadius: 1.8 }),
-    { featured: true },
-  ),
-  entry(
-    "Explosion On Drunk Enemies",
-    "Projectile Modifier",
-    "modifier",
-    "MATCH sensor(OILED/DRUNK) -> 3.0m fiery blast",
-    "Detonates alcohol-soaked foes in a fiery explosion.",
-    () => makeTargetSenseGraph({ sensorKind: SENSOR_KIND.OILED, carrier: { speed: 28, duration: 1.8 }, critEffects: [heat(0.55), harm(0.3), kin(0.15)], critRadius: 3.0 }),
-  ),
-  entry(
-    "Giant Explosion On Drunk Enemies",
-    "Projectile Modifier",
-    "modifier",
-    "MATCH sensor(OILED/DRUNK) -> 5.2m mega-blast",
-    "Triggers a gigantic fiery detonation on intoxicated targets.",
-    () => makeTargetSenseGraph({ sensorKind: SENSOR_KIND.OILED, carrier: { speed: 28, duration: 1.8 }, critEffects: [heat(0.5), harm(0.35), kin(0.15)], critRadius: 5.2 }),
-  ),
-  entry(
-    "Explosion On Slimy Enemies",
-    "Projectile Modifier",
-    "modifier",
-    "MATCH sensor(SLIMED) -> 3.0m blast",
-    "Violently explodes enemies coated in slime.",
-    () => makeTargetSenseGraph({ sensorKind: SENSOR_KIND.SLIMED, carrier: { speed: 28, duration: 1.8 }, critEffects: [harm(0.5), kin(0.3), slime(0.2)], critRadius: 3.0 }),
-  ),
-  entry(
-    "Giant Explosion On Slimy Enemies",
-    "Projectile Modifier",
-    "modifier",
-    "MATCH sensor(SLIMED) -> 5.2m mega-blast",
-    "Unleashes a massive concussive blast on slimy foes.",
-    () => makeTargetSenseGraph({ sensorKind: SENSOR_KIND.SLIMED, carrier: { speed: 28, duration: 1.8 }, critEffects: [harm(0.5), kin(0.35), slime(0.15)], critRadius: 5.2 }),
-  ),
-  entry(
-    "Charm On Toxic Sludge",
-    "Projectile Modifier",
-    "modifier",
-    "MATCH sensor(POISONED) -> charm aura",
-    "Charms enemies stained with toxic sludge into temporary allies.",
-    () => makeTargetSenseGraph({ sensorKind: SENSOR_KIND.POISONED, carrier: { speed: 28, duration: 1.8 }, critEffects: [charm(0.85), rad(0.15)], critRadius: 2.2 }),
-  ),
-
-  // -- Trails (7)
-  entry(
-    "Acid Trail",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW continuous corrosive acid trail",
-    "Leaves a dripping trail of rock-dissolving acid along the flight path.",
-    () => bolt({ carrierMeasure: "acid", speed: 24, dur: 2.0, gravity: 0.1, effects: [acid(0.6), kin(0.4)], trail: { effects: [acid(1)], radius: 0.9, weight: 0.55 } }),
-  ),
-  entry(
-    "Burning Trail",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW continuous ember & heat trail",
-    "Sheds glowing burning embers along the projectile's path.",
-    () => bolt({ carrierMeasure: "heat", speed: 26, dur: 2.0, gravity: 0.1, effects: [heat(0.6), kin(0.4)], trail: { effects: [heat(0.8), smoke(0.2)], radius: 0.85, weight: 0.5 } }),
-  ),
-  entry(
-    "Fire Trail",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW continuous roaring flame trail",
-    "Streams roaring fire across everything the projectile flies over.",
-    () => bolt({ carrierMeasure: "heat", speed: 24, dur: 2.0, gravity: 0.1, effects: [heat(0.7), kin(0.3)], trail: { effects: [heat(1)], radius: 1.0, weight: 0.55 } }),
-  ),
-  entry(
-    "Gunpowder Trail",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW continuous explosive powder fuse",
-    "Lays down a volatile powder trail ready to chain-ignite.",
-    () => bolt({ speed: 22, dur: 2.0, gravity: 0.15, effects: [gunpowder(0.6), heat(0.4)], trail: { effects: [gunpowder(1)], radius: 0.9, weight: 0.55 } }),
-  ),
-  entry(
-    "Oil Trail",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW continuous flammable oil trail",
-    "Coats the path behind the bolt in slippery flammable oil.",
-    () => bolt({ carrierMeasure: "oil", speed: 24, dur: 2.0, gravity: 0.15, effects: [oil(0.6), kin(0.4)], trail: { effects: [oil(1)], radius: 0.9, weight: 0.55 } }),
-  ),
-  entry(
-    "Poison Trail",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW continuous venom trail",
-    "Rains venomous poison droplets along the trajectory.",
-    () => bolt({ carrierMeasure: "poison", speed: 24, dur: 2.0, gravity: 0.1, effects: [poison(0.65), kin(0.35)], trail: { effects: [poison(1)], radius: 0.9, weight: 0.55 } }),
-  ),
-  entry(
-    "Water Trail",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW continuous drenching liquid trail",
-    "Streams cooling water behind the projectile (extinguishing fire & priming Crit-on-Wet).",
-    () => bolt({ carrierMeasure: "liquid", speed: 24, dur: 2.0, gravity: 0.1, effects: [liquid(0.6), kin(0.4)], trail: { effects: [liquid(1)], radius: 0.95, weight: 0.55 } }),
-  ),
-
-  // -- Flight Paths (12)
-  entry(
-    "Horizontal Path",
-    "Projectile Modifier",
-    "modifier",
-    "zero-gravity flat horizontal trajectory",
-    "Forces a projectile to fly perfectly level with zero gravity drop.",
-    () => bolt({ speed: 34, dur: 1.8, gravity: 0, effects: [harm(0.55), kin(0.45)] }),
-  ),
-  entry(
-    "Linear Arc",
-    "Projectile Modifier",
-    "modifier",
-    "rigid locked-axis zero-gravity line",
-    "Locks trajectory strictly to cardinal/linear flight with enhanced punch.",
-    () => bolt({ speed: 38, dur: 1.6, gravity: 0, effects: [harm(0.6), kin(0.4)] }),
-  ),
-  entry(
-    "Fly Downwards",
-    "Projectile Modifier",
-    "modifier",
-    "pitched steep downward dive (pitch=-0.85)",
-    "Steers the projectile sharply downward toward floors and pits.",
-    () => bolt({ speed: 26, dur: 1.5, pitch: -0.85, gravity: 0.5, effects: [harm(0.55), kin(0.45)] }),
-  ),
-  entry(
-    "Fly Upwards",
-    "Projectile Modifier",
-    "modifier",
-    "pitched steep upward climb (pitch=+0.85)",
-    "Sends the projectile soaring sharply upward.",
-    () => bolt({ speed: 26, dur: 1.5, pitch: 0.85, gravity: -0.4, effects: [harm(0.55), kin(0.45)] }),
-  ),
-  entry(
-    "Chaotic Path",
-    "Projectile Modifier",
-    "modifier",
-    "PATH_MODE.CHAOTIC unpredictable zig-zag",
-    "Sends the projectile careening wildly across erratic angles.",
-    () => bolt({ speed: 24, dur: 2.2, gravity: 0, pathMode: PATH_MODE.CHAOTIC, effects: [harm(0.55), kin(0.45)] }),
-  ),
-  entry(
-    "Slithering Path",
-    "Projectile Modifier",
-    "modifier",
-    "PATH_MODE.SPIRAL sine-wave undulation",
-    "Makes the projectile weave smoothly side-to-side like a serpent.",
-    () => bolt({ speed: 24, dur: 2.4, gravity: 0, pathMode: PATH_MODE.SPIRAL, effects: [harm(0.55), kin(0.45)] }),
-  ),
-  entry(
-    "Orbiting Arc",
-    "Projectile Modifier",
-    "modifier",
-    "PATH_MODE.ORBIT circular launch-point orbit",
-    "Causes the projectile to sweep in wide looping orbits around its trajectory.",
-    () => bolt({ speed: 18, dur: 3.2, gravity: 0, pathMode: PATH_MODE.ORBIT, effects: [harm(0.5), rad(0.3), kin(0.2)] }),
-  ),
-  entry(
-    "Phasing Arc",
-    "Projectile Modifier",
-    "modifier",
-    "pierce(6) teleporting phase leaps",
-    "Projectile blinks forward in discrete wall-skipping phase leaps.",
-    () => bolt({ carrierMeasure: "teleport", speed: 28, dur: 2.0, contactHit: true, pierceLoop: true, gravity: 0, pierce: 6, effects: [tele(0.45), harm(0.35), rad(0.2)] }),
-  ),
-  entry(
-    "Ping-Pong Path",
-    "Projectile Modifier",
-    "modifier",
-    "PATH_MODE.PING_PONG forward-back oscillation",
-    "Beloved Luminous-Drill combo: oscillates back and forth along the aim line.",
-    () => bolt({ speed: 22, dur: 2.8, contactHit: true, pierceLoop: true, gravity: 0, pierce: 4, pathMode: PATH_MODE.PING_PONG, effects: [harm(0.6), rad(0.25), kin(0.15)] }),
-    { featured: true },
-  ),
-  entry(
-    "Spiral Arc",
-    "Projectile Modifier",
-    "modifier",
-    "PATH_MODE.SPIRAL expanding helical flight",
-    "Twists the projectile into a sweeping outward spiral.",
-    () => bolt({ speed: 20, dur: 2.6, gravity: 0, pathMode: PATH_MODE.SPIRAL, effects: [harm(0.55), rad(0.25), kin(0.2)] }),
-  ),
-  entry(
-    "True Orbit",
-    "Projectile Modifier",
-    "modifier",
-    "PATH_MODE.ORBIT caster-locked protective spin",
-    "Binds the projectile to orbit directly around the moving caster.",
-    () => bolt({ carrierMeasure: "shield", speed: 12, dur: 5.0, count: 3, spread: Math.PI, gravity: 0, pierce: 4, pathMode: PATH_MODE.ORBIT, effects: [shield(0.45), harm(0.35), rad(0.2)] }),
-  ),
-  entry(
-    "Floating Arc",
-    "Projectile Modifier",
-    "modifier",
-    "PATH_MODE.FLOATING terrain-skimming hover",
-    "Keeps the projectile hovering gently at steady elevation above floors.",
-    () => bolt({ speed: 18, dur: 3.2, gravity: 0, pathMode: PATH_MODE.FLOATING, effects: [harm(0.5), kin(0.5)] }),
-  ),
-
-  // -- Steering & Homing (11)
-  entry(
-    "Homing",
-    "Projectile Modifier",
-    "modifier",
-    "homing(3.8) creature-seeking steering",
-    "Steers the projectile smoothly toward the nearest enemy.",
-    () => bolt({ speed: 22, dur: 2.8, gravity: 0, homing: 3.8, effects: [harm(0.6), kin(0.4)] }),
-    { aim: "off-target", featured: true },
-  ),
-  entry(
-    "Short-range Homing",
-    "Projectile Modifier",
-    "modifier",
-    "snappy close-quarters homing(5.5)",
-    "Snaps sharply onto targets once the bolt closes in.",
-    () => bolt({ speed: 28, dur: 1.8, gravity: 0, homing: 5.5, effects: [harm(0.6), kin(0.4)] }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Accelerative Homing",
-    "Projectile Modifier",
-    "modifier",
-    "homing(4.4) escalating hunter",
-    "Relentlessly locks on and accelerates toward its prey.",
-    () => bolt({ speed: 26, dur: 2.8, gravity: 0, homing: 4.4, effects: [harm(0.6), kin(0.4)] }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Anti Homing",
-    "Projectile Modifier",
-    "modifier",
-    "evasive chaotic trajectory curving away",
-    "Actively curves away from nearby creatures.",
-    () => bolt({ speed: 22, dur: 2.5, gravity: 0, pathMode: PATH_MODE.CHAOTIC, effects: [kin(0.6), rad(0.4)] }),
-  ),
-  entry(
-    "Auto-Aim",
-    "Projectile Modifier",
-    "modifier",
-    "instant initial target-lock steering",
-    "Corrects initial launch aim smoothly toward the nearest enemy.",
-    () => bolt({ speed: 34, dur: 1.4, gravity: 0.05, homing: 4.8, effects: [harm(0.55), kin(0.45)] }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Aiming Arc",
-    "Projectile Modifier",
-    "modifier",
-    "responsive mid-flight aim tracking",
-    "Guides the projectile smoothly along changing aim direction.",
-    () => bolt({ speed: 24, dur: 2.4, gravity: 0, homing: 2.8, effects: [harm(0.55), rad(0.25), kin(0.2)] }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Avoiding Arc",
-    "Projectile Modifier",
-    "modifier",
-    "floating obstacle/foe avoidance arc",
-    "Curves around nearby bodies instead of colliding head-on.",
-    () => bolt({ speed: 20, dur: 2.8, gravity: 0, pathMode: PATH_MODE.FLOATING, effects: [rad(0.6), kin(0.4)] }),
-  ),
-  entry(
-    "Boomerang",
-    "Projectile Modifier",
-    "modifier",
-    "PATH_MODE.BOOMERANG curving return to caster",
-    "Curves gracefully back toward the caster -- iconic healing-bolt combo.",
-    () => bolt({ speed: 22, dur: 2.8, gravity: 0, pathMode: PATH_MODE.BOOMERANG, effects: [harm(0.6), kin(0.4)] }),
-  ),
-  entry(
-    "Rotate Towards Foes",
-    "Projectile Modifier",
-    "modifier",
-    "gentle homing(3.2) continuous nose-turn",
-    "Continuously rotates the projectile's velocity vector to face enemies.",
-    () => bolt({ speed: 20, dur: 2.8, gravity: 0, homing: 3.2, effects: [harm(0.6), kin(0.4)] }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Wand Homing",
-    "Projectile Modifier",
-    "modifier",
-    "homing(2.5) wand-guided tracking",
-    "Steers projectile toward foes near the wand's line of sight.",
-    () => bolt({ speed: 24, dur: 2.6, gravity: 0, homing: 2.5, effects: [harm(0.55), kin(0.45)] }),
-    { aim: "off-target" },
-  ),
-  entry(
-    "Projectile Area Teleport",
-    "Projectile Modifier",
-    "modifier",
-    "fast homing(6) + pierce(6) blinking hunter",
-    "Blinks projectiles straight onto nearby enemies.",
-    () => bolt({ carrierMeasure: "teleport", speed: 44, dur: 1.6, gravity: 0, homing: 6, pierce: 6, effects: [tele(0.45), harm(0.55)] }),
-    { aim: "off-target" },
-  ),
-
-  // -- Larpa, Bundles & Chains (8)
-  entry(
-    "Copy Trail",
-    "Projectile Modifier",
-    "modifier",
-    "3-instance FLOW periodic thrower dropping clones behind",
-    "Leaves a trail of cloned projectiles in the wake of the primary shot.",
-    () =>
-      makeThrowerGraph({
-        carrier: { speed: 16, duration: 3.0 },
-        cooldown: 0.25,
-        subBolt: { speed: 2, duration: 0.7, gravity: 0.1, effects: [harm(0.55), kin(0.45)], burstRadius: 1.2 },
-      }),
-  ),
-  entry(
-    "Downwards Larpa",
-    "Projectile Modifier",
-    "modifier",
-    "3-instance FLOW periodic thrower raining clones straight down",
-    "Continuously drops downward-firing clones beneath the flying projectile.",
-    () =>
-      makeThrowerGraph({
-        carrier: { speed: 14, duration: 3.0 },
-        cooldown: 0.24,
-        subBolt: { speed: 18, pitch: -1.35, duration: 0.8, gravity: 0.4, effects: [harm(0.55), kin(0.45)], burstRadius: 1.3 },
-      }),
-  ),
-  entry(
-    "Upwards Larpa",
-    "Projectile Modifier",
-    "modifier",
-    "3-instance FLOW periodic thrower firing clones straight upward",
-    "Continuously fires upward-soaring clones above the flying projectile.",
-    () =>
-      makeThrowerGraph({
-        carrier: { speed: 14, duration: 3.0 },
-        cooldown: 0.24,
-        subBolt: { speed: 18, pitch: 1.35, duration: 0.8, gravity: -0.3, effects: [harm(0.55), kin(0.45)], burstRadius: 1.3 },
-      }),
-  ),
-  entry(
-    "Larpa Explosion",
-    "Projectile Modifier",
-    "modifier",
-    "2-stage REST: carrier end -> 8-way radial clone ring",
-    "Burst-clones the projectile in an 8-way radial ring upon impact or expiry.",
-    () =>
-      makeSubClusterGraph(
-        { speed: 20, dur: 1.2, body: 0.12, gravity: 0.1 },
-        { speed: 16, dur: 0.8, count: 8, spread: Math.PI, body: 0.07, gravity: 0.1, radius: 1.4, effects: [heat(0.45), harm(0.35), kin(0.2)] },
-      ),
-  ),
-  entry(
-    "Clusterbolt",
-    "Projectile Modifier",
-    "modifier",
-    "2-stage REST: impact -> 6 bouncing cluster bomblets",
-    "Splits on impact into six bouncing secondary cluster bomblets.",
-    () =>
-      makeSubClusterGraph(
-        { speed: 22, dur: 1.1, body: 0.12, gravity: 0.25 },
-        { speed: 13, dur: 0.9, count: 6, spread: Math.PI, body: 0.07, gravity: 0.55, bounce: 2, radius: 1.5, effects: [heat(0.5), harm(0.3), kin(0.2)] },
-      ),
-  ),
-  entry(
-    "Firecrackers",
-    "Projectile Modifier",
-    "modifier",
-    "3-instance FLOW periodic thrower -> mini-crackers",
-    "Sputters rapid crackling miniature blasts along its flight and on impact.",
-    () =>
-      makeThrowerGraph({
-        carrier: { speed: 16, duration: 3.0 },
-        cooldown: 0.2,
-        subBolt: { speed: 10, duration: 0.35, count: 2, spread: Math.PI, gravity: 0.3, radius: 0.05, effects: [heat(0.55), rad(0.3), kin(0.15)], burstRadius: 1.2 },
-      }),
-  ),
-  entry(
-    "Octagonal Bolt Bundle",
-    "Projectile Modifier",
-    "modifier",
-    "2-stage REST: carrier -> 8-way octagonal split",
-    "Splits in mid-flight into an exact 8-point octagonal ring of bolts.",
-    () =>
-      makeSubClusterGraph(
-        { speed: 18, dur: 0.65, body: 0.12, gravity: 0.25 },
-        { speed: 22, dur: 1.1, count: 8, spread: Math.PI, body: 0.07, gravity: 0.1, radius: 1.1, effects: [harm(0.55), kin(0.45)] },
-      ),
-  ),
-  entry(
-    "Chain Spell",
-    "Projectile Modifier",
-    "modifier",
-    "3-stage Graph chain sharing 1 hop subgraph: REST -> re-cast ahead",
-    "Re-casts the projectile automatically 3 consecutive times along its trajectory.",
-    () => {
-      const [wBurst, wRelay] = dyadicBudgetPair(0.3, 1);
-      const hopSub = makeBoltSubgraph({
-        subgraphName: "chain_hop",
-        carrierMeasure: "electricity",
-        speed: 24,
-        duration: 0.35,
-        gravity: 0,
-        radius: 0.08,
-        endBurst: { effects: [elec(0.5), harm(0.5)], weight: wBurst, radius: 1.2 },
-      });
-      const finSub = makeBoltSubgraph({
-        subgraphName: "chain_fin",
-        carrierMeasure: "electricity",
-        speed: 24,
-        duration: 0.4,
-        gravity: 0,
-        radius: 0.08,
-        endBurst: { effects: [elec(0.5), harm(0.5)], radius: 1.4 },
-      });
-      return chainSubgraphs([
-        { subgraphName: "chain_hop", subgraph: hopSub, instanceName: "hop_0", exit: "rest", weight: wRelay },
-        { subgraphName: "chain_hop", subgraph: hopSub, instanceName: "hop_1", exit: "rest", weight: wRelay },
-        { subgraphName: "chain_fin", subgraph: finSub, instanceName: "hop_2" },
-      ]);
-    },
-  ),
-
-  // -- Orbits (4)
-  entry(
-    "Fireball Orbit",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW orbiting fireballs (periodic orbitMode=1)",
-    "Surrounds the flying projectile with four whirling explosive fireballs.",
-    () =>
-      makeOrbitGraph({
-        carrierMeasure: "heat",
-        orbitMeasure: "heat",
-        carrier: { speed: 11, duration: 3.0 },
-        orbitRadius: 2.0,
-        satelliteEffects: [heat(0.55), harm(0.25), kin(0.2)],
-        satelliteRadius: 1.8,
-        endEffects: [heat(0.55), harm(0.25), kin(0.2)],
-        endRadius: 2.0,
-      }),
-  ),
-  entry(
-    "Nuke Orbit",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW orbiting mini-nukes (periodic orbitMode=1)",
-    "Notoriously absurd Noita modifier: four thermonuclear warheads orbiting every shot.",
-    () =>
-      makeOrbitGraph({
-        carrierMeasure: "heat",
-        orbitMeasure: "heat",
-        carrier: { speed: 9, duration: 3.0 },
-        orbitRadius: 2.6,
-        satelliteEffects: [heat(0.45), harm(0.4), kin(0.15)],
-        satelliteRadius: 4.2,
-        endEffects: [heat(0.45), harm(0.4), kin(0.15)],
-        endRadius: 4.5,
-      }),
-    { featured: true },
-  ),
-  entry(
-    "Sawblade Orbit",
-    "Projectile Modifier",
-    "modifier",
-    "FLOW orbiting razor sawblades (periodic orbitMode=1)",
-    "Encircles the projectile with four lethal slicing sawblades.",
-    () =>
-      makeOrbitGraph({
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> fast kinetic piercing sniper arrow(speed=68, pierce=2) -> damage + launch(kinetic)",
+    "Flat-trajectory high-speed kinetic sniper arrow piercing two targets with crisp knockback.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "High-speed flat kinetic piercing Magic Arrow.",
+        lif: { threshold: 65, leak: 6.0 },
         carrierMeasure: "kinetic",
-        orbitMeasure: "cohesion",
-        carrier: { speed: 12, duration: 3.0 },
-        orbitRadius: 1.8,
-        satelliteEffects: [harm(0.8), kin(0.2)],
-        satelliteRadius: 1.2,
-        endEffects: [harm(0.8), kin(0.2)],
-        endRadius: 1.4,
-      }),
-  ),
-  entry(
-    "Plasma Beam Orbit",
-    "Projectile Modifier",
-    "modifier",
-    "2-stage Graph: carrier --FLOW--> rotating cutting plasma beams",
-    "Attaches four searing plasma beams spinning around the flying bolt.",
-    () =>
-      carrierToPeriodicGraph(
-        { speed: 10, dur: 3.0, body: 0.14, gravity: 0, upkeepRate: 22 },
-        "flow",
-        0.18,
-        3.2,
-        [heat(0.5), harm(0.35), rad(0.15)],
-        { radius: 0.24, shape: SHAPE.LINE, length: 4.5, falloff: 0.3 },
-      ),
-  ),
-
-  // -- Throwers & Personal Casters (8)
-  entry(
-    "Two-Way Fireball Thrower",
-    "Projectile Modifier",
-    "modifier",
-    "3-instance FLOW periodic thrower -> paired fireballs",
-    "Shoots twin opposed fireballs outward throughout the carrier's flight.",
-    () =>
-      makeThrowerGraph({
-        carrier: { speed: 10, duration: 3.2 },
-        cooldown: 0.28,
-        subBolt: { carrierMeasure: "heat", speed: 14, duration: 0.8, count: 2, spread: Math.PI, gravity: 0.15, effects: [heat(0.55), harm(0.25), kin(0.2)], burstRadius: 2.0 },
-      }),
-  ),
-  entry(
-    "Lightning Thrower",
-    "Projectile Modifier",
-    "modifier",
-    "3-instance FLOW periodic thrower -> lightning bolts",
-    "Periodically fires crackling lightning bolts outward as it flies.",
-    () =>
-      makeThrowerGraph({
-        carrier: { carrierMeasure: "electricity", speed: 10, duration: 3.2 },
-        cooldown: 0.32,
-        subBolt: { carrierMeasure: "electricity", speed: 42, duration: 0.45, count: 2, spread: Math.PI, gravity: 0, pierce: 2, effects: [elec(0.7), kin(0.3)], burstRadius: 2.0 },
-      }),
-  ),
-  entry(
-    "Tentacler",
-    "Projectile Modifier",
-    "modifier",
-    "2-stage Graph: carrier --FLOW--> periodic lashing tentacles",
-    "Lashes whipping eldritch tentacles outward along its flight.",
-    () =>
-      carrierToPeriodicGraph(
-        { speed: 9, dur: 3.2, body: 0.14, gravity: 0.05, upkeepRate: 22 },
-        "flow",
-        0.35,
-        2.4,
-        [harm(0.7), kin(0.3)],
-        { radius: 0.36, shape: SHAPE.LINE, length: 4.8, falloff: 0.35 },
-      ),
-  ),
-  entry(
-    "Plasma Beam Thrower",
-    "Projectile Modifier",
-    "modifier",
-    "2-stage Graph: carrier --FLOW--> periodic sweeping plasma beams",
-    "Emits blazing plasma beams in rotating directions all along its flight.",
-    () =>
-      carrierToPeriodicGraph(
-        { speed: 8, dur: 3.2, body: 0.14, gravity: 0, upkeepRate: 22 },
-        "flow",
-        0.28,
-        2.6,
-        [heat(0.5), harm(0.35), rad(0.15)],
-        { radius: 0.26, shape: SHAPE.LINE, length: 6.5, falloff: 0.3 },
-      ),
-  ),
-  entry(
-    "Personal Fireball Thrower",
-    "Projectile Modifier",
-    "modifier",
-    "3-stage Graph: curse bolt --REST--> periodic emitter -> radial fireballs",
-    "Attaches a lingering fireball-spewing hex directly onto the struck enemy.",
-    () => {
-      const curseSub = makeBoltSubgraph({
-        subgraphName: "pft_carrier",
-        carrierMeasure: "curse",
-        speed: 28,
-        duration: 1.5,
-        gravity: 0.08,
-        radius: 0.09,
-        suppressDefaultBurst: true,
-      });
-      const perSub = makeSubgraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode("periodic", "mana", "periodic", periodicParams({ rate: 28, cooldown: 0.45, radius: 1.5 })),
+        projectile: { speed: 68, gravity: 0, pierce: 2, radius: 0.1 },
+        trail: { concept: "manifest", measure: "kinetic", weight: 0.15 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.65 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 16 }, weight: 0.35 },
         ],
-        [{ from: "in", to: "periodic", weight: 1 }],
-        { id: "pft_periodic" },
+      }),
+  ),
+  spell(
+    "magic-arrow-with-trigger",
+    "projectile",
+    "Magic Arrow With Trigger",
+    PHYSICAL_LEXICON_ID,
+    "composed relay: LIF piercing sniper arrow(self-hit) --MATCH--> 4-hop electric chain",
+    "Precision piercing sniper arrow dealing impact damage while sparking a 4-hop voltaic chain.",
+    (id) => {
+      const [wElec, wDmg] = dyadicBudgetPair(0.65, 1);
+      return makeRelaySpellGraph({
+        id,
+        doc: "Piercing Magic Arrow with direct damage self-hit relaying a 4-hop electric chain.",
+        carrierProj: { speed: 64, gravity: 0, pierce: 1, radius: 0.1 },
+        triggerExit: "match",
+        carrierSelfHit: { concept: "manifest", measure: "damage" },
+        payloadSub: makeSubgraph(
+          [
+            makeEntryNode("in", "mana"),
+            makeConceptNode("arc", "chain", { maxHops: 4, jumpRange: 6.5 }, "electric"),
+            makeConceptNode("zap", "manifest", { rate: 0 }, "electric"),
+            makeConceptNode("burn", "manifest", { rate: 0 }, "damage"),
+          ],
+          [
+            makeChannel("in", "arc", { weight: 1 }),
+            makeChannel("arc", "zap", { exit: "match", weight: wElec }),
+            makeChannel("arc", "burn", { exit: "match", weight: wDmg }),
+          ],
+          { id: "arrow_chain" },
+        ),
+      });
+    },
+  ),
+  spell(
+    "spitter-bolt",
+    "projectile",
+    "Spitter Bolt",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> pulse_repeat(3x0.05s) -> short-range rapid ballistic burst",
+    "Rapid-stuttering short-lived arcane bolts fired in quick three-round bursts.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 60, 6.0),
+        makeConceptNode("burst", "pulse_repeat", { count: 3, interval: 0.05 }, "mana"),
+        makeConceptNode("spit", "projectile", { speed: 36, gravity: 2.5, radius: 0.11 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "burst", { weight: 1 }),
+        makeChannel("burst", "spit", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "spit",
+        "match",
+        [
+          { concept: "manifest", measure: "damage", weight: 0.65 },
+          { concept: "manifest", measure: "kinetic", weight: 0.35 },
+        ],
+        "hit",
       );
-      const subSub = makeBoltSubgraph({
-        subgraphName: "pft_sub",
-        carrierMeasure: "heat",
-        speed: 12,
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Rapid three-round Spitter Bolt pulse volley.",
+      );
+    },
+  ),
+  spell(
+    "arrow",
+    "projectile",
+    "Arrow",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> heavy gravity ballistic arrow(gravity=14) -> damage + imbue(blood) + launch",
+    "Physical steel-tipped arrow arcing steeply under gravity and inflicting bleeding knockback wounds.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Gravity-arcing physical Arrow inflicting blood stain and knockback.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 34, gravity: 14, pierce: 1, radius: 0.08 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+          { concept: "imbue", measure: "blood", params: { duration: 8 }, weight: 0.3 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 10 }, weight: 0.15 },
+        ],
+      }),
+  ),
+  spell(
+    "firebolt",
+    "projectile",
+    "Firebolt",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> gravity fire arc --FLOW(0.20)--> heat --MATCH--> area_polygon(3.0m) blast",
+    "Arcing incendiary bolt exploding in a bright thermal concussion crater.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Ballistic incendiary Firebolt with crater blast.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 26, gravity: 9, radius: 0.18 },
+        trail: { concept: "manifest", measure: "heat", weight: 0.2 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.0 } },
+        payloads: [
+          { concept: "manifest", measure: "heat", weight: 0.5 },
+          { concept: "launch", measure: "heat", params: { impulseScale: 16 }, weight: 0.3 },
+          { concept: "excavate", measure: "heat", params: { hardness: 5 }, weight: 0.2 },
+        ],
+      }),
+  ),
+  spell(
+    "fireball",
+    "projectile",
+    "Fireball",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> flame sphere --FLOW(0.20)--> imbue(lava) --MATCH--> area_polygon(4.2m) catalyze + heat + excavate",
+    "Rolling sphere of wildfire shedding molten droplets before detonating a wide incendiary blast.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Classic explosive Fireball with molten trail and catalyzed detonation.",
+        lif: { threshold: 75, leak: 6.0 },
+        projectile: { speed: 22, gravity: 5, radius: 0.3 },
+        trail: { concept: "imbue", measure: "lava", params: { duration: 4 }, weight: 0.2 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 4.2 } },
+        payloads: [
+          { concept: "manifest", measure: "heat", weight: 0.4 },
+          { concept: "catalyze", measure: "heat", params: { boost: 5.5 }, weight: 0.3 },
+          { concept: "excavate", measure: "heat", params: { hardness: 8 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "flamethrower",
+    "projectile",
+    "Flamethrower",
+    ALCHEMY_LEXICON_ID,
+    "FlowKind.CONTINUOUS area_cone(0.65 rad, 8.5m) -> manifest(heat, rate=80) + imbue(oil) + catalyze(heat)",
+    "Zero-LIF continuous forward stream of burning fuel roasting an 8.5-meter cone.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Continuous forward cone Flamethrower streaming thermal flux at rate=80 with zero LIF gating.",
+        shaper: "area_cone",
+        shaperParams: { angle: 0.65, range: 8.5 },
+        effects: [
+          { concept: "manifest", measure: "heat", params: { rate: 80 }, weight: 0.5 },
+          { concept: "imbue", measure: "oil", params: { duration: 4 }, weight: 0.25 },
+          { concept: "catalyze", measure: "heat", params: { boost: 3.5 }, weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "magic-missile",
+    "projectile",
+    "Magic Missile",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> homing rocket(homing=9) --FLOW(0.20)--> accelerate --MATCH/REST--> wave(kinetic) + heat + excavate",
+    "Self-steering propelled warhead accelerating mid-flight into a concussive shockfront.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 75, 6.0),
+        makeConceptNode(
+          "rocket",
+          "projectile",
+          { speed: 20, gravity: 0, homing: 9, radius: 0.22 },
+          "mana",
+        ),
+        makeConceptNode("thrust", "accelerate", { factor: 2.2, upkeep: 18 }, "kinetic"),
+        makeConceptNode("shock", "wave", { expandSpeed: 16, maxRadius: 5.2 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "rocket", { weight: 1 }),
+        makeChannel("rocket", "thrust", { exit: "flow", weight: 0.2 }),
+        makeChannel("rocket", "shock", { exit: "match", weight: 1 }),
+        makeChannel("rocket", "shock", { exit: "rest", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "shock",
+        "match",
+        [
+          { concept: "manifest", measure: "heat", weight: 0.4 },
+          { concept: "excavate", measure: "kinetic", params: { hardness: 9 }, weight: 0.35 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 20 }, weight: 0.25 },
+        ],
+        "boom",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Homing accelerated Magic Missile terminating in an expanding blast wave.",
+      );
+    },
+  ),
+  spell(
+    "bomb",
+    "projectile",
+    "Bomb",
+    ALCHEMY_LEXICON_ID,
+    "rolling projectile(gravity=18, bounce=2) -> hold(1.6s) --REST--> area_polygon(5.8m) excavate + gunpowder",
+    "Classic black-powder iron bomb rolling along tunnels for 1.6s before blasting open a cavern.",
+    (id) =>
+      makeTimedDetonationGraph({
+        id,
+        doc: "Classic rolling timed Bomb blasting stone with gunpowder catalysis.",
+        projectile: { speed: 12, gravity: 18, bounce: 2, radius: 0.32 },
+        duration: 1.6,
+        fuseWarning: true,
+        shaperParams: { sides: 0, radius: 5.8 },
+        effects: [
+          { concept: "excavate", measure: "mana", params: { hardness: 14 }, weight: 0.4 },
+          { concept: "manifest", measure: "gunpowder", weight: 0.25 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 24 }, weight: 0.35 },
+        ],
+      }),
+  ),
+  spell(
+    "dynamite",
+    "projectile",
+    "Dynamite",
+    ALCHEMY_LEXICON_ID,
+    "lobbed stick(gravity=16) -> hold(1.1s) --REST--> area_polygon(3.6m) catalyze(gunpowder) + excavate",
+    "Quick-fuse demolition charge fracturing rock walls with focused high-explosive brisance.",
+    (id) =>
+      makeTimedDetonationGraph({
+        id,
+        doc: "Short-fuse Dynamite stick catalyzing focused gunpowder excavation.",
+        projectile: { speed: 22, gravity: 8, bounce: 1, radius: 0.16 },
+        duration: 1.1,
+        fuseWarning: true,
+        shaperParams: { sides: 0, radius: 3.6 },
+        effects: [
+          { concept: "excavate", measure: "mana", params: { hardness: 11 }, weight: 0.45 },
+          { concept: "catalyze", measure: "gunpowder", params: { boost: 6 }, weight: 0.3 },
+          { concept: "manifest", measure: "heat", weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "glitter-bomb",
+    "projectile",
+    "Glitter Bomb",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> lobbed shell --MATCH--> hold(0.35s) --REST--> scatter(8) and --REST--> scatter(8)",
+    "Explodes on timed contact or apex expiry into eight ricocheting luminous sparklers.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("shell", "projectile", { speed: 16, gravity: 14, bounce: 1, radius: 0.22 }, "mana"),
+        makeConceptNode("fuse", "hold", { duration: 0.35 }, "mana"),
+        makeConceptNode("burst", "scatter", { count: 8, spreadAngle: 3.14159 }, "mana"),
+        makeConceptNode("sparkler", "projectile", { speed: 18, gravity: 10, bounce: 4, radius: 0.1 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "shell", { weight: 1 }),
+        makeChannel("shell", "fuse", { exit: "match", weight: 1 }),
+        makeChannel("fuse", "burst", { exit: "rest", weight: 1 }),
+        makeChannel("shell", "burst", { exit: "rest", weight: 1 }),
+        makeChannel("burst", "sparkler", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "sparkler",
+        "match",
+        [
+          { concept: "manifest", measure: "radiance", weight: 0.5 },
+          { concept: "manifest", measure: "damage", weight: 0.5 },
+        ],
+        "pop",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Cluster Glitter Bomb scattering 8 bouncing sparklers on contact fuse or expiry.",
+      );
+    },
+  ),
+  spell(
+    "fireworks",
+    "projectile",
+    "Fireworks!",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> skyward rocket(gravity=-4) --MATCH/REST--> scatter(12, 2*pi) starburst of radiance + heat",
+    "Soaring celebratory skyrocket bursting on impact or apex into a twelve-ray incandescent starburst.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("rocket", "projectile", { speed: 24, gravity: -4, radius: 0.18 }, "mana"),
+        makeConceptNode("star", "scatter", { count: 12, spreadAngle: 6.2832 }, "mana"),
+        makeConceptNode("ray", "projectile", { speed: 20, gravity: 6, radius: 0.1 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "rocket", { weight: 1 }),
+        makeChannel("rocket", "star", { exit: "match", weight: 1 }),
+        makeChannel("rocket", "star", { exit: "rest", weight: 1 }),
+        makeChannel("star", "ray", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "ray",
+        "match",
+        [
+          { concept: "manifest", measure: "radiance", weight: 0.55 },
+          { concept: "manifest", measure: "heat", weight: 0.45 },
+        ],
+        "burst",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Rising Firework skyrocket detonating in a 12-way radial bloom.",
+      );
+    },
+  ),
+  spell(
+    "holy-bomb",
+    "projectile",
+    "Holy Bomb",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> heavy relic(gravity=16) -> hold(1.8s) --REST--> 8.5m excavate + radiance + dispel + wave",
+    "Sanctified demolition orb purging all active enchantments and blasting an enormous crater.",
+    (id) => {
+      const [wExc, wRad, wDisp, wWave] = dyadicWeights([0.3, 0.25, 0.2, 0.25], 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 78, 6.0),
+        makeConceptNode("orb", "projectile", { speed: 14, gravity: 16, bounce: 1, radius: 0.34 }, "mana"),
+        makeConceptNode("fuse", "hold", { duration: 1.8 }, "mana"),
+        makeConceptNode("sanctum", "area_polygon", { sides: 0, radius: 8.5 }, "mana"),
+        makeConceptNode("carve", "excavate", { hardness: 18 }, "radiance"),
+        makeConceptNode("blaze", "manifest", { rate: 0 }, "radiance"),
+        makeConceptNode("purge", "dispel", { strength: 90 }, "radiance"),
+        makeConceptNode("shock", "wave", { expandSpeed: 20, maxRadius: 11 }, "kinetic"),
+        makeConceptNode("push", "launch", { impulseScale: 32 }, "kinetic"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "orb", { weight: 1 }),
+        makeChannel("orb", "fuse", { exit: "match", weight: 1 }),
+        makeChannel("orb", "fuse", { exit: "rest", weight: 1 }),
+        makeChannel("fuse", "sanctum", { exit: "rest", weight: 1 }),
+        makeChannel("sanctum", "carve", { exit: "flow", weight: wExc! }),
+        makeChannel("sanctum", "blaze", { exit: "flow", weight: wRad! }),
+        makeChannel("sanctum", "purge", { exit: "flow", weight: wDisp! }),
+        makeChannel("sanctum", "shock", { exit: "flow", weight: wWave! }),
+        makeChannel("shock", "push", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Delayed Holy Bomb combining massive radiant dispel, crater excavation, and shockwave.",
+      );
+    },
+  ),
+  spell(
+    "giga-nuke",
+    "projectile",
+    "Giga Nuke",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> warhead -> area_polygon(12m) -> excavate(20) + lava + catalyze(gunpowder, 10) + wave(heat)",
+    "World-shattering megaton warhead turning entire biomes into slag and shockwaves.",
+    (id) => {
+      const [wExc, wLava, wCat, wWave] = dyadicWeights([0.3, 0.25, 0.25, 0.2], 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 78, 6.0),
+        makeConceptNode("bomb", "projectile", { speed: 16, gravity: 15, radius: 0.45 }, "mana"),
+        makeConceptNode("epicenter", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
+        makeConceptNode("vaporize", "excavate", { hardness: 20 }, "mana"),
+        makeConceptNode("slag", "manifest", { rate: 0 }, "lava"),
+        makeConceptNode("detonate", "catalyze", { boost: 10 }, "gunpowder"),
+        makeConceptNode("firefront", "wave", { expandSpeed: 24, maxRadius: 6.0 }, "heat"),
+        makeConceptNode("incinerate", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "bomb", { weight: 1 }),
+        makeChannel("bomb", "epicenter", { exit: "match", weight: 1 }),
+        makeChannel("bomb", "epicenter", { exit: "rest", weight: 1 }),
+        makeChannel("epicenter", "vaporize", { exit: "flow", weight: wExc! }),
+        makeChannel("epicenter", "slag", { exit: "flow", weight: wLava! }),
+        makeChannel("epicenter", "detonate", { exit: "flow", weight: wCat! }),
+        makeChannel("epicenter", "firefront", { exit: "flow", weight: wWave! }),
+        makeChannel("firefront", "incinerate", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Colossal Giga Nuke vaporizing bedrock and unleashing a superheated thermal wave.",
+      );
+    },
+  ),
+  spell(
+    "earthquake",
+    "projectile",
+    "Earthquake",
+    PHYSICAL_LEXICON_ID,
+    "raycast(10m) -> bind_surface -> wave(kinetic, 11m) -> excavate(16) + launch(kinetic) + manifest(stone)",
+    "Shatters ceilings and floors downrange beneath a seismic radial tremor that collapses rock into rubble.",
+    (id) =>
+      makeWaveSpellGraph({
+        id,
+        doc: "Downrange surface-bound seismic Earthquake wave shattering rock and launching debris.",
+        aimRange: 10,
+        bindSurface: true,
+        waveMeasure: "mana",
+        expandSpeed: 14,
+        maxRadius: 11,
+        effects: [
+          { concept: "excavate", measure: "kinetic", params: { hardness: 16 }, weight: 0.45 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 22 }, weight: 0.3 },
+          { concept: "manifest", measure: "stone", weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "unstable-crystal",
+    "projectile",
+    "Unstable Crystal",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> lobbed crystal -> area_polygon(3.2m) -> sense_hostile(timeout=6s) -> MATCH blast / REST fizzle",
+    "Proximity-armed crystalline landmine sealing flux until a hostile enters its 3.2m perimeter.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Proximity-armed Unstable Crystal mine waiting up to 6s for a hostile.",
+        viaProjectile: { speed: 15, gravity: 10, bounce: 1, radius: 0.2 },
+        armOnRest: true,
+        areaRadius: 3.2,
+        sensor: "sense_hostile",
+        sensorParams: { minCount: 1, timeout: 6 },
+        sensorMeasure: "mana",
+        onMatch: [
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 20 }, weight: 0.45 },
+        ],
+        onRest: [{ concept: "manifest", measure: "radiance" }],
+      }),
+  ),
+  spell(
+    "dormant-crystal",
+    "projectile",
+    "Dormant Crystal",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> lobbed crystal -> hold(4.0s) --REST--> 4.5m radiance + excavate detonation",
+    "Long-fuse inert resonance crystal waiting 4 seconds before fracturing in a violent burst.",
+    (id) =>
+      makeTimedDetonationGraph({
+        id,
+        doc: "Dormant Crystal resting for 4s before radiant excavation blast.",
+        projectile: { speed: 15, gravity: 10, bounce: 1, radius: 0.22 },
+        duration: 4.0,
+        shaperParams: { sides: 0, radius: 4.5 },
+        effects: [
+          { concept: "manifest", measure: "radiance", weight: 0.45 },
+          { concept: "excavate", measure: "mana", params: { hardness: 10 }, weight: 0.35 },
+          { concept: "manifest", measure: "damage", weight: 0.2 },
+        ],
+      }),
+  ),
+  spell(
+    "burst-of-air",
+    "projectile",
+    "Burst Of Air",
+    PHYSICAL_LEXICON_ID,
+    "area_cone(0.8 rad, 9m) -> launch(kinetic, 28) + repel(kinetic, 65)",
+    "Violent forward pneumatic blast flinging loose props, projectiles, and enemies downrange.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Directional pneumatic cone launching and repelling bodies.",
+        shaper: "area_cone",
+        shaperParams: { angle: 0.8, range: 9.0 },
+        effects: [
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 28 }, weight: 0.55 },
+          { concept: "repel", measure: "kinetic", params: { strength: 65, upkeep: 20 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "digging-bolt",
+    "projectile",
+    "Digging Bolt",
+    PHYSICAL_LEXICON_ID,
+    "hitscan raycast(12m) -> excavate(hardness=6) + kinetic chip + damage fallback",
+    "Mechanical jackhammer ray chipping cleanly through dirt, stone walls, and forward targets.",
+    (id) =>
+      makeBeamGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Continuous excavating ray reaching masonry walls and targets with damage fallback.",
+        mode: "raycast",
+        maxRange: 12,
+        payloads: [
+          { concept: "excavate", measure: "kinetic", params: { hardness: 6 }, weight: 0.55 },
+          { concept: "manifest", measure: "kinetic", weight: 0.25 },
+          { concept: "manifest", measure: "damage", weight: 0.2 },
+        ],
+      }),
+  ),
+  spell(
+    "digging-blast",
+    "projectile",
+    "Digging Blast",
+    PHYSICAL_LEXICON_ID,
+    "raycast(12m) -> area_polygon(3.2m) -> excavate(hardness=9) + repel(kinetic) + damage",
+    "Downrange radial mining pulse clearing soil, brickwork, and foes around the impact locus.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange radial mining sphere clearing rubble and stone.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 3.2 },
+        effects: [
+          { concept: "excavate", measure: "kinetic", params: { hardness: 9 }, weight: 0.55 },
+          { concept: "repel", measure: "kinetic", params: { strength: 35, upkeep: 18 }, weight: 0.25 },
+          { concept: "manifest", measure: "damage", weight: 0.2 },
+        ],
+      }),
+  ),
+  spell(
+    "concentrated-light",
+    "projectile",
+    "Concentrated Light",
+    PHYSICAL_LEXICON_ID,
+    "FlowKind.CONTINUOUS projectile beam(25m) -> FLOW(0.20) radiance + MATCH radiance + heat",
+    "Focused continuous beam of coherent photons scorching distant targets instantaneously.",
+    (id) =>
+      makeBeamGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Long-range continuous coherent laser beam streaming without LIF.",
+        mode: "projectile",
+        projectile: { speed: 32, gravity: 0, radius: 0.2 },
+        trail: { concept: "manifest", measure: "radiance", weight: 0.2 },
+        payloads: [
+          { concept: "manifest", measure: "radiance", weight: 0.55 },
+          { concept: "manifest", measure: "heat", weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "pinpoint-of-light",
+    "projectile",
+    "Pinpoint Of Light",
+    PHYSICAL_LEXICON_ID,
+    "raycast(34m) --MATCH/REST--> hold(0.35s) --REST--> focused 2.2m radiant pop",
+    "Marks a distant target with a hitscan laser dot that detonates cleanly 0.35s later.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("sight", "raycast", { maxRange: 34 }, "mana"),
+        makeConceptNode("wait", "hold", { duration: 0.35 }, "mana"),
+        makeConceptNode("dot", "area_polygon", { sides: 0, radius: 2.2 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "sight", { weight: 1 }),
+        makeChannel("sight", "wait", { exit: "match", weight: 1 }),
+        makeChannel("sight", "wait", { exit: "rest", weight: 1 }),
+        makeChannel("wait", "dot", { exit: "rest", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "dot",
+        "flow",
+        [
+          { concept: "manifest", measure: "radiance", weight: 0.5 },
+          { concept: "manifest", measure: "damage", weight: 0.5 },
+        ],
+        "pop",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Delayed-detonation Pinpoint Of Light laser sight.",
+      );
+    },
+  ),
+  spell(
+    "plasma-beam",
+    "projectile",
+    "Plasma Beam",
+    PHYSICAL_LEXICON_ID,
+    "FlowKind.CONTINUOUS projectile beam(20m) --FLOW(0.20)--> heat --MATCH--> radiance + excavate(14)",
+    "Sustained high-energy plasma lance chewing straight through solid walls and armor.",
+    (id) =>
+      makeBeamGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Sustained 20m continuous Plasma Beam carving walls with radiant heat.",
+        mode: "projectile",
+        projectile: { speed: 25, gravity: 0, radius: 0.24 },
+        trail: { concept: "manifest", measure: "heat", weight: 0.2 },
+        payloads: [
+          { concept: "manifest", measure: "radiance", weight: 0.4 },
+          { concept: "excavate", measure: "heat", params: { hardness: 14 }, weight: 0.35 },
+          { concept: "manifest", measure: "damage", weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "plasma-beam-cross",
+    "projectile",
+    "Plasma Beam Cross",
+    PHYSICAL_LEXICON_ID,
+    "raycast(10m) -> pulse_repeat(5) -> area_wall(7.5m) + area_cone -> radiance + heat + excavate(12)",
+    "Projects intersecting stationary plasma blades downrange slicing across four directions simultaneously.",
+    (id) => {
+      const [wBar, wCone] = dyadicBudgetPair(0.55, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("aim", "raycast", { maxRange: 10 }, "mana"),
+        makeConceptNode("ticks", "pulse_repeat", { count: 5, interval: 0.12 }, "mana"),
+        makeConceptNode("bar", "area_wall", { width: 7.5, thickness: 0.6 }, "mana"),
+        makeConceptNode("spur", "area_cone", { angle: 0.35, range: 5.5 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "aim", { weight: 1 }),
+        makeChannel("aim", "ticks", { exit: "match", weight: 1 }),
+        makeChannel("aim", "ticks", { exit: "rest", weight: 1 }),
+        makeChannel("ticks", "bar", { exit: "match", weight: wBar }),
+        makeChannel("ticks", "spur", { exit: "match", weight: wCone }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "bar",
+        "flow",
+        [
+          { concept: "manifest", measure: "radiance", weight: 0.4 },
+          { concept: "manifest", measure: "heat", weight: 0.35 },
+          { concept: "excavate", measure: "heat", params: { hardness: 12 }, weight: 0.25 },
+        ],
+        "bar_cut",
+      );
+      wireEffects(
+        nodes,
+        channels,
+        "spur",
+        "flow",
+        [
+          { concept: "manifest", measure: "radiance", weight: 0.5 },
+          { concept: "manifest", measure: "damage", weight: 0.5 },
+        ],
+        "spur_cut",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Downrange four-way pulsing Plasma Beam Cross carving intersecting trenches.",
+      );
+    },
+  ),
+  spell(
+    "death-cross",
+    "projectile",
+    "Death Cross",
+    PHYSICAL_LEXICON_ID,
+    "raycast(12m) -> hold(0.65s) --REST--> area_wall(5.5m) cross flash of damage + radiance",
+    "Downrange floating crimson X that holds for 0.65s before erupting in a sharp cruciform slash.",
+    (id) =>
+      makeTimedDetonationGraph({
+        id,
+        doc: "Downrange delayed Death Cross wall flash.",
+        aimRange: 12,
         duration: 0.65,
+        fuseWarning: true,
+        shaper: "area_wall",
+        shaperParams: { width: 5.5, thickness: 0.65 },
+        effects: [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "manifest", measure: "radiance", weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "glowing-lance",
+    "projectile",
+    "Glowing Lance",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> wall-piercing radiance spear(speed=58, pierce=5) --FLOW(0.25)--> excavate --MATCH--> radiance + excavate + damage",
+    "Blinding radiant javelin boring straight through masonry walls and five consecutive targets.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Wall-piercing radiant Glowing Lance with continuous excavation wake.",
+        lif: { threshold: 75, leak: 6.0 },
+        carrierMeasure: "radiance",
+        projectile: { speed: 58, gravity: 0.2, pierce: 5, radius: 0.16 },
+        trail: { concept: "excavate", measure: "radiance", params: { hardness: 10 }, weight: 0.25 },
+        payloads: [
+          { concept: "manifest", measure: "radiance", weight: 0.45 },
+          { concept: "excavate", measure: "radiance", params: { hardness: 12 }, weight: 0.35 },
+          { concept: "manifest", measure: "damage", weight: 0.2 },
+        ],
+      }),
+  ),
+  spell(
+    "thunder-charge",
+    "projectile",
+    "Thunder Charge",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> lobbed storm grenade -> MATCH/REST area_polygon(5m) -> chain(electric, 4 hops) + launch",
+    "Heavy arcing electrical canister detonating into four jumping lightning bolts.",
+    (id) => {
+      const [wChain, wLaunch, wZap] = dyadicWeights([0.45, 0.3, 0.25], 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 75, 6.0),
+        makeConceptNode("canister", "projectile", { speed: 20, gravity: 12, radius: 0.24 }, "electric"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 5.0 }, "electric"),
+        makeConceptNode("arcs", "chain", { maxHops: 4, jumpRange: 7.0 }, "electric"),
+        makeConceptNode("arc_hit", "manifest", { rate: 0 }, "electric"),
+        makeConceptNode("kick", "launch", { impulseScale: 20 }, "electric"),
+        makeConceptNode("flash", "manifest", { rate: 0 }, "radiance"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "canister", { weight: 1 }),
+        makeChannel("canister", "zone", { exit: "match", weight: 1 }),
+        makeChannel("canister", "zone", { exit: "rest", weight: 1 }),
+        makeChannel("zone", "arcs", { exit: "flow", weight: wChain! }),
+        makeChannel("arcs", "arc_hit", { exit: "match", weight: 1 }),
+        makeChannel("zone", "kick", { exit: "flow", weight: wLaunch! }),
+        makeChannel("zone", "flash", { exit: "flow", weight: wZap! }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Lobbed Thunder Charge bursting into multi-hop lightning arcs.",
+      );
+    },
+  ),
+  spell(
+    "ball-lightning",
+    "projectile",
+    "Ball Lightning",
+    PHYSICAL_LEXICON_ID,
+    "raycast(9m) -> scatter(3) -> orbiting voltaic spheres -> FLOW(0.20) electric + MATCH shock",
+    "Three drifting spheres of crackling plasma orbiting downrange and shocking nearby conductors.",
+    (id) =>
+      makeOrbitSpellGraph({
+        id,
+        doc: "Downrange triple orbiting Ball Lightning cluster discharging voltaic arcs.",
+        aimRange: 9,
+        scatterCount: 3,
+        radius: 1.8,
+        angularSpeed: 5.0,
+        duration: 3.5,
+        flowEffect: { concept: "manifest", measure: "electric", weight: 0.2 },
+        hitEffects: [
+          { concept: "manifest", measure: "electric", weight: 0.55 },
+          { concept: "manifest", measure: "damage", weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "freezing-gaze",
+    "projectile",
+    "Freezing Gaze",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> scatter(8, 0.45 rad) -> frost projectiles -> MATCH frost + imbue(ice) + damp(frost)",
+    "Sprays eight tightly clustered cryogenic darts freezing and stiffening anything in front of you.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Eight-dart cryogenic cone chilling and glazing targets in ice.",
+        lif: { threshold: 70, leak: 6.0 },
+        scatter: { count: 8, spreadAngle: 0.45, forwardDist: 0.2 },
+        projectile: { speed: 28, gravity: 0.5, radius: 0.12 },
+        payloads: [
+          { concept: "manifest", measure: "frost", weight: 0.45 },
+          { concept: "imbue", measure: "ice", params: { duration: 7 }, weight: 0.3 },
+          { concept: "damp", measure: "frost", params: { factor: 0.2, upkeep: 16 }, weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "iceball",
+    "projectile",
+    "Iceball",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> arcing ice sphere -> MATCH area_polygon(3.5m) -> ice + frost + imbue(ice)",
+    "Solidifies a freezing mass of glacial ice and rime coating wherever the projectile shatters.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Glacial Iceball freezing and coating an impact zone in ice and frost.",
+        lif: { threshold: 70, leak: 6.0 },
+        projectile: { speed: 22, gravity: 8, radius: 0.26 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.5 } },
+        payloads: [
+          { concept: "manifest", measure: "ice", weight: 0.35 },
+          { concept: "manifest", measure: "frost", weight: 0.35 },
+          { concept: "imbue", measure: "ice", params: { duration: 8 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "acid-ball",
+    "projectile",
+    "Acid Ball",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> acid glob --FLOW(0.25)--> imbue(acid) --MATCH--> area_polygon(2.8m) acid + excavate(11)",
+    "Dripping orb of pressurized acid melting deep pits through brick and steel on contact.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Corrosive Acid Ball dripping reagent and dissolving impact craters.",
+        lif: { threshold: 70, leak: 6.0 },
+        projectile: { speed: 22, gravity: 9, radius: 0.24 },
+        trail: { concept: "imbue", measure: "acid", params: { duration: 5 }, weight: 0.25 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 2.8 } },
+        payloads: [
+          { concept: "manifest", measure: "acid", weight: 0.55 },
+          { concept: "excavate", measure: "acid", params: { hardness: 11 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "slimeball",
+    "projectile",
+    "Slimeball",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> bouncing glob(bounce=2) -> area_polygon(2.6m) -> slime + imbue(slime) + damp(0.2)",
+    "Elastic wad of viscous slime coating enemies and heavily dragging down their speed.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Sticky Slimeball coating and slowing everything in its splash zone.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 20, gravity: 10, bounce: 2, radius: 0.24 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 2.6 } },
+        payloads: [
+          { concept: "manifest", measure: "slime", weight: 0.35 },
+          { concept: "imbue", measure: "slime", params: { duration: 8 }, weight: 0.35 },
+          { concept: "damp", measure: "slime", params: { factor: 0.2, upkeep: 16 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "healing-bolt",
+    "projectile",
+    "Healing Bolt",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> area_polygon(6m) -> sense_ally -> sense_vitality(0.95) -> manifest(cohesion) / REST cohesion bolt",
+    "Gentle emerald bolt sensing wounded allies within 6m to restore vital cohesion, or flying forward on miss.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
+        makeConceptNode("find_ally", "sense_ally", { minCount: 1, timeout: 0 }, "mana"),
+        makeConceptNode("scan_hp", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
+        makeConceptNode("wounded", "sense_vitality", { hpRatio: 0.95, timeout: 0 }, "mana"),
+        makeConceptNode("mend", "manifest", { rate: 0 }, "cohesion"),
+        makeConceptNode("bolt", "projectile", { speed: 30, gravity: 1, bounce: 1, radius: 0.2 }, "cohesion"),
+        makeConceptNode("bolt_mend", "manifest", { rate: 0 }, "cohesion"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "zone", { weight: 1 }),
+        makeChannel("zone", "find_ally", { exit: "flow", weight: 1 }),
+        makeChannel("find_ally", "scan_hp", { exit: "match", weight: 1 }),
+        makeChannel("scan_hp", "wounded", { exit: "flow", weight: 1 }),
+        makeChannel("wounded", "mend", { exit: "match", weight: 1 }),
+        makeChannel("find_ally", "bolt", { exit: "rest", weight: 1 }),
+        makeChannel("wounded", "bolt", { exit: "rest", weight: 1 }),
+        makeChannel("bolt", "bolt_mend", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Ally-sensing Healing Bolt restoring cohesion to wounded allies with a fallback cohesion projectile.",
+      );
+    },
+  ),
+  spell(
+    "deadly-heal",
+    "projectile",
+    "Deadly Heal",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --MATCH--> immediate damage + hold(0.4s) --REST--> restorative cohesion",
+    "Piercing syringe bolt inflicting sharp initial trauma followed 0.4s later by strong cohesion recovery.",
+    (id) => {
+      const [wHurt, wHold] = dyadicBudgetPair(0.35, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("needle", "projectile", { speed: 32, gravity: 1, radius: 0.16 }, "mana"),
+        makeConceptNode("sting", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("pause", "hold", { duration: 0.4 }, "mana"),
+        makeConceptNode("mend", "manifest", { rate: 0 }, "cohesion"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "needle", { weight: 1 }),
+        makeChannel("needle", "sting", { exit: "match", weight: wHurt }),
+        makeChannel("needle", "pause", { exit: "match", weight: wHold }),
+        makeChannel("pause", "mend", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Two-phase Deadly Heal inflicting initial damage before restoring cohesion.",
+      );
+    },
+  ),
+  spell(
+    "disc-projectile",
+    "projectile",
+    "Disc Projectile",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> boomerang(returnDist=8) -> MATCH damage + kinetic slice",
+    "Spinning buzzsaw disc zipping out 8 meters and whipping cleanly back along a curved arc.",
+    (id) =>
+      makeBoomerangSpellGraph({
+        id,
+        doc: "Spinning Disc Projectile on an 8m boomerang return path.",
+        lifThreshold: 65,
+        speed: 24,
+        returnDist: 8,
+        radius: 0.28,
+        hitEffects: [
+          { concept: "manifest", measure: "damage", weight: 0.7 },
+          { concept: "manifest", measure: "kinetic", weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "summon-omega-sawblade",
+    "projectile",
+    "Summon Omega Sawblade",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> boomerang(returnDist=14, r=0.6) --FLOW(0.25)--> excavate(16) --MATCH--> damage + imbue(blood)",
+    "Monstrous terrain-carving sawblade relentlessly curving back through solid walls toward its caster.",
+    (id) =>
+      makeBoomerangSpellGraph({
+        id,
+        doc: "Terrain-boring Omega Sawblade on a wide returning boomerang loop.",
+        lifThreshold: 75,
+        speed: 28,
+        returnDist: 14,
+        radius: 0.6,
+        flowEffect: { concept: "excavate", measure: "metal", params: { hardness: 16 }, weight: 0.25 },
+        hitEffects: [
+          { concept: "manifest", measure: "damage", weight: 0.7 },
+          { concept: "imbue", measure: "blood", params: { duration: 8 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "white-hole",
+    "projectile",
+    "White Hole",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> slow piercing orb --FLOW--> area_polygon(3.4m) -> repel(radiance, 75) + excavate(16)",
+    "Luminous anti-gravity singularity blasting debris outward while tunneling straight through rock.",
+    (id) => {
+      const [wPush, wDig] = dyadicBudgetPair(0.55, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 75, 6.0),
+        makeConceptNode("orb", "projectile", { speed: 8.5, gravity: 0, pierce: 16, radius: 0.85 }, "mana"),
+        makeConceptNode("shell", "area_polygon", { sides: 0, radius: 3.4 }, "mana"),
+        makeConceptNode("push", "repel", { strength: 75, upkeep: 18 }, "radiance"),
+        makeConceptNode("bore", "excavate", { hardness: 16 }, "radiance"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "orb", { weight: 1 }),
+        makeChannel("orb", "shell", { exit: "flow", weight: 0.25 }),
+        makeChannel("orb", "shell", { exit: "match", weight: 1 }),
+        makeChannel("orb", "shell", { exit: "rest", weight: 1 }),
+        makeChannel("shell", "push", { exit: "flow", weight: wPush }),
+        makeChannel("shell", "bore", { exit: "flow", weight: wDig }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Anti-gravity White Hole repelling bodies while excavating a clean tunnel.",
+      );
+    },
+  ),
+  spell(
+    "meteor",
+    "projectile",
+    "Meteor",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> lava-trailing projectile --FLOW(0.20)--> lava --MATCH/REST--> 6.8m excavate + lava + catalyze + wave",
+    "Blazing falling asteroid trailing molten magma and smashing a fiery shockwave crater.",
+    (id) => {
+      const [wExc, wLava, wCat, wWave] = dyadicWeights([0.3, 0.25, 0.25, 0.2], 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 78, 6.0),
+        makeConceptNode("rock", "projectile", { speed: 26, gravity: 16, radius: 0.42 }, "mana"),
+        makeConceptNode("tail", "manifest", { rate: 0 }, "lava"),
+        makeConceptNode("crater", "area_polygon", { sides: 0, radius: 6.8 }, "mana"),
+        makeConceptNode("dig", "excavate", { hardness: 18 }, "heat"),
+        makeConceptNode("magma", "manifest", { rate: 0 }, "lava"),
+        makeConceptNode("flare", "catalyze", { boost: 7 }, "heat"),
+        makeConceptNode("shock", "wave", { expandSpeed: 18, maxRadius: 9.5 }, "kinetic"),
+        makeConceptNode("knock", "launch", { impulseScale: 28 }, "kinetic"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "rock", { weight: 1 }),
+        makeChannel("rock", "tail", { exit: "flow", weight: 0.2 }),
+        makeChannel("rock", "crater", { exit: "match", weight: 1 }),
+        makeChannel("rock", "crater", { exit: "rest", weight: 1 }),
+        makeChannel("crater", "dig", { exit: "flow", weight: wExc! }),
+        makeChannel("crater", "magma", { exit: "flow", weight: wLava! }),
+        makeChannel("crater", "flare", { exit: "flow", weight: wCat! }),
+        makeChannel("crater", "shock", { exit: "flow", weight: wWave! }),
+        makeChannel("shock", "knock", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Incandescent Meteor leaving lava wake and detonating a kinetic-thermal crater.",
+      );
+    },
+  ),
+  spell(
+    "propane-tank",
+    "projectile",
+    "Propane Tank",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> erratic homing canister --FLOW(0.20)--> frost leak --MATCH--> 5.2m frost + gunpowder + launch",
+    "Hissing pressurized cryo-fuel cylinder veering wildly before rupturing in freezing shrapnel.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Pressurized Propane Tank leaking frost before explosive rupture.",
+        lif: { threshold: 75, leak: 6.0 },
+        projectile: { speed: 18, gravity: -1, homing: 3.5, bounce: 1, radius: 0.34 },
+        trail: { concept: "manifest", measure: "frost", weight: 0.2 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 5.2 } },
+        payloads: [
+          { concept: "manifest", measure: "frost", weight: 0.4 },
+          { concept: "manifest", measure: "gunpowder", weight: 0.3 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 26 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "hookbolt",
+    "projectile",
+    "Hookbolt",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> fast bolt --MATCH--> tether(stiffness=90, 14m) + attract(kinetic, 55)",
+    "Fires a barbed grappling bolt that latches an elastic spring tether pulling targets violently inward.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Grappling Hookbolt anchoring a spring tether and inward pull.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 42, gravity: 1, radius: 0.16 },
+        payloads: [
+          {
+            concept: "tether",
+            measure: "kinetic",
+            params: { stiffness: 90, maxLength: 14, upkeep: 22 },
+            weight: 0.55,
+          },
+          { concept: "attract", measure: "kinetic", params: { strength: 55, upkeep: 20 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "magic-guard",
+    "projectile",
+    "Magic Guard",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> orbit(r=1.8, w=5.5, 3.8s) -> FLOW(0.20) radiance + MATCH damage + kinetic deflection",
+    "Conjures a radiant protective satellite orbiting steadily around the caster.",
+    (id) =>
+      makeOrbitSpellGraph({
+        id,
+        doc: "Caster-bound orbiting Magic Guard satellite.",
+        bindCaster: true,
+        radius: 1.8,
+        angularSpeed: 5.5,
+        duration: 3.8,
+        flowEffect: { concept: "manifest", measure: "radiance", weight: 0.2 },
+        hitEffects: [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 12 }, weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "expanding-sphere",
+    "projectile",
+    "Expanding Sphere",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile -> MATCH/REST wave(mana, 8m) -> damage + damp + radiance",
+    "Slow glowing orb blossoming into an ever-widening arcane wavefront upon contact.",
+    (id) =>
+      makeWaveSpellGraph({
+        id,
+        doc: "Expanding Sphere blossoming into an 8m dampening shockfront.",
+        viaProjectile: { speed: 16, gravity: 0, radius: 0.28 },
+        waveMeasure: "mana",
+        expandSpeed: 9,
+        maxRadius: 8.0,
+        effects: [
+          { concept: "manifest", measure: "damage", weight: 0.45 },
+          { concept: "damp", measure: "mana", params: { factor: 0.35, upkeep: 16 }, weight: 0.3 },
+          { concept: "manifest", measure: "radiance", weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "blood-mist",
+    "projectile",
+    "Blood Mist",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> slow drifting bolt --FLOW(0.25)--> imbue(blood) --MATCH--> area_polygon(3.4m) blood",
+    "Slow vaporous crimson cloud staining every enemy in its path with fresh blood.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Drifting Blood Mist cloud saturating entities in blood.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 6, gravity: 0, pierce: 12, radius: 0.6 },
+        trail: { concept: "imbue", measure: "blood", params: { duration: 10 }, weight: 0.25 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.4 } },
+        payloads: [
+          { concept: "manifest", measure: "blood", weight: 0.5 },
+          { concept: "imbue", measure: "blood", params: { duration: 10 }, weight: 0.5 },
+        ],
+      }),
+  ),
+  spell(
+    "toxic-mist",
+    "projectile",
+    "Toxic Mist",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> drifting cloud --FLOW(0.25)--> imbue(poison) --MATCH--> area_polygon poison + weaken(poison)",
+    "Billowing venomous haze clinging to foes and eroding their resistance over time.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Venomous Toxic Mist coating and weakening targets in a 3.6m cloud.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 6, gravity: 0, pierce: 12, radius: 0.65 },
+        trail: { concept: "imbue", measure: "poison", params: { duration: 8 }, weight: 0.25 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.6 } },
+        payloads: [
+          { concept: "manifest", measure: "poison", weight: 0.45 },
+          { concept: "weaken", measure: "poison", params: { factor: 1.8, upkeep: 18 }, weight: 0.55 },
+        ],
+      }),
+  ),
+  spell(
+    "cursed-sphere",
+    "projectile",
+    "Cursed Sphere",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> homing dark orb --MATCH--> weaken(poison, 2.2x) + chain(poison, 3 hops)",
+    "Homing sphere of dark malice chaining a weakening poison hex across adjacent targets.",
+    (id) => {
+      const [wWeak, wChain] = dyadicBudgetPair(0.45, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("orb", "projectile", { speed: 18, gravity: 0, homing: 8, radius: 0.26 }, "mana"),
+        makeConceptNode("curse", "weaken", { factor: 2.2, upkeep: 18 }, "poison"),
+        makeConceptNode("spread", "chain", { maxHops: 3, jumpRange: 5.5 }, "poison"),
+        makeConceptNode("rot", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "orb", { weight: 1 }),
+        makeChannel("orb", "curse", { exit: "match", weight: wWeak }),
+        makeChannel("orb", "spread", { exit: "match", weight: wChain }),
+        makeChannel("spread", "rot", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Homing Cursed Sphere chaining vulnerability and necrotic poison.",
+      );
+    },
+  ),
+  spell(
+    "path-of-dark-flame",
+    "projectile",
+    "Path Of Dark Flame",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> piercing bolt --FLOW--> pulse_repeat(5) -> area_wall(heat+poison) curtain",
+    "Leaves behind a rising curtain of dark venomous flame along its trajectory.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("runner", "projectile", { speed: 20, gravity: 0, pierce: 8, radius: 0.2 }, "mana"),
+        makeConceptNode("sparks", "pulse_repeat", { count: 5, interval: 0.16 }, "mana"),
+        makeConceptNode("curtain", "area_wall", { width: 3.5, thickness: 0.8 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "runner", { weight: 1 }),
+        makeChannel("runner", "sparks", { exit: "match", weight: 1 }),
+        makeChannel("runner", "sparks", { exit: "rest", weight: 1 }),
+        makeChannel("sparks", "curtain", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "curtain",
+        "flow",
+        [
+          { concept: "manifest", measure: "heat", weight: 0.55 },
+          { concept: "imbue", measure: "poison", params: { duration: 6 }, weight: 0.45 },
+        ],
+        "flame",
+      );
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Piercing carrier raising a wall of venomous dark flame along FLOW.",
+      );
+    },
+  ),
+  spell(
+    "prickly-spore-pod",
+    "projectile",
+    "Prickly Spore Pod",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> lobbed pod --MATCH/REST--> hold(0.9s) --REST--> scatter(10, 2*pi) needle burst",
+    "Rooting seed pod that swells for 0.9s before spraying ten piercing wooden thorns in all directions.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("pod", "projectile", { speed: 18, gravity: 12, radius: 0.22 }, "mana"),
+        makeConceptNode("swell", "hold", { duration: 0.9 }, "mana"),
+        makeConceptNode("bloom", "scatter", { count: 10, spreadAngle: 6.2832 }, "mana"),
+        makeConceptNode("thorn", "projectile", { speed: 32, gravity: 4, pierce: 1, radius: 0.08 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "pod", { weight: 1 }),
+        makeChannel("pod", "swell", { exit: "match", weight: 1 }),
+        makeChannel("pod", "swell", { exit: "rest", weight: 1 }),
+        makeChannel("swell", "bloom", { exit: "rest", weight: 1 }),
+        makeChannel("bloom", "thorn", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "thorn",
+        "match",
+        [
+          { concept: "manifest", measure: "damage", weight: 0.65 },
+          { concept: "manifest", measure: "wood", weight: 0.35 },
+        ],
+        "spike",
+      );
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Delayed Prickly Spore Pod exploding into ten piercing wooden thorns.",
+      );
+    },
+  ),
+
+  /* ======================================================================= */
+  /* B. STATIC PROJECTILE (27 Spells)                                        */
+  /* ======================================================================= */
+  spell(
+    "horizontal-barrier",
+    "static",
+    "Horizontal Barrier",
+    PHYSICAL_LEXICON_ID,
+    "area_wall(7.5x0.7m) -> barrier(110) --REST--> shatter radiance",
+    "Raises a wide transverse energy screen intercepting incoming fire and flashing on breach.",
+    (id) =>
+      makeBarrierSpellGraph({
+        id,
+        doc: "Transverse horizontal energy barrier wall with REST shatter.",
+        shaper: "area_wall",
+        shaperParams: { width: 7.5, thickness: 0.7 },
+        measure: "mana",
+        strength: 110,
+        upkeep: 20,
+        shatter: [
+          { concept: "manifest", measure: "radiance", weight: 0.55 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 14 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "vertical-barrier",
+    "static",
+    "Vertical Barrier",
+    PHYSICAL_LEXICON_ID,
+    "area_wall(2.2x5.5m) -> barrier(115) --REST--> shatter kinetic repel",
+    "Projects a deep lengthwise corridor barrier blocking flanking projectiles.",
+    (id) =>
+      makeBarrierSpellGraph({
+        id,
+        doc: "Deep lengthwise barrier slab with kinetic shatter repel.",
+        shaper: "area_wall",
+        shaperParams: { width: 2.2, thickness: 5.5 },
+        measure: "mana",
+        strength: 115,
+        upkeep: 20,
+        shatter: [
+          { concept: "repel", measure: "kinetic", params: { strength: 55, upkeep: 16 }, weight: 0.6 },
+          { concept: "manifest", measure: "radiance", weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "circle-of-displacement",
+    "static",
+    "Circle of Displacement",
+    PHYSICAL_LEXICON_ID,
+    "raycast(10m) -> area_polygon(3.8m) -> sense_hostile(timeout=5s) --MATCH--> teleport(16m)",
+    "Enchanted downrange sigil that warps hostiles stepping inside its radius to a displaced point.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Downrange hostile-sensing displacement circle teleporting intruders.",
+        aimRange: 10,
+        areaRadius: 3.8,
+        sensor: "sense_hostile",
+        sensorParams: { minCount: 1, timeout: 5 },
+        sensorMeasure: "mana",
+        onMatch: [{ concept: "teleport", measure: "mana", params: { maxRange: 16 } }],
+        onRest: [{ concept: "manifest", measure: "radiance" }],
+      }),
+  ),
+  spell(
+    "circle-of-fervour",
+    "static",
+    "Circle of Fervour",
+    ALCHEMY_LEXICON_ID,
+    "raycast(12m) -> area_polygon(4.5m) -> manifest(heat) + catalyze(heat, 5) + accelerate(kinetic, 1.4x)",
+    "Downrange frenzied battle ring igniting thermal flux, catalyzing heat reactions, and boosting speed.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange frenzied thermal ignition, catalysis, and haste zone.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.5 },
+        effects: [
+          { concept: "manifest", measure: "heat", weight: 0.5 },
+          { concept: "catalyze", measure: "heat", params: { boost: 5 }, weight: 0.35 },
+          { concept: "accelerate", measure: "kinetic", params: { factor: 1.4, upkeep: 18 }, weight: 0.15 },
+        ],
+      }),
+  ),
+  spell(
+    "circle-of-stillness",
+    "static",
+    "Circle of Stillness",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_polygon(5.0m) -> anchor(frost, 95) + manifest(frost) + imbue(ice)",
+    "Downrange absolute-zero freeze field locking bodies immobile and glazing the ground in solid rime.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange immobilizing cryo-anchor zone glazing everything in ice.",
+        maxRange: 10,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 5.0 },
+        effects: [
+          { concept: "anchor", measure: "frost", params: { strength: 95, upkeep: 18 }, weight: 0.4 },
+          { concept: "manifest", measure: "frost", weight: 0.35 },
+          { concept: "imbue", measure: "ice", params: { duration: 10 }, weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "circle-of-buoyancy",
+    "static",
+    "Circle of Buoyancy",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(4.6m) -> levitate(mana, lift=32) + damp(mana, 0.7)",
+    "Antigravity suspension bubble lifting bodies, gold, and debris smoothly into the air.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Buoyant levitation bubble suspending bodies against gravity.",
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.6 },
+        effects: [
+          { concept: "levitate", measure: "mana", params: { lift: 32, upkeep: 18 }, weight: 0.7 },
+          { concept: "damp", measure: "mana", params: { factor: 0.7, upkeep: 16 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "circle-of-acid",
+    "static",
+    "Circle of Acid",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_polygon(4.4m) -> pulse_repeat(4) -> manifest(acid) + excavate(10)",
+    "Spawns a downrange bubbling circle repeatedly flooding the space beneath it in rock-melting acid.",
+    (id) =>
+      makePeriodicZoneGraph({
+        id,
+        doc: "Downrange periodic Circle of Acid flooding and etching rock.",
+        aimRange: 10,
+        shaperParams: { sides: 0, radius: 4.4 },
         count: 4,
-        spread: Math.PI,
-        gravity: 0.2,
-        radius: 0.09,
-        endBurst: { effects: [heat(0.55), harm(0.25), kin(0.2)], radius: 2.0 },
-      });
-      return multiInstanceGraph({
-        subgraphs: { pft_carrier: curseSub, pft_periodic: perSub, pft_sub: subSub },
-        instances: [
-          { graph: "pft_carrier", name: "carrier" },
-          { graph: "pft_periodic", name: "emitter" },
-          { graph: "pft_sub", name: "sub" },
+        interval: 0.35,
+        effects: [
+          { concept: "manifest", measure: "acid", weight: 0.55 },
+          { concept: "excavate", measure: "acid", params: { hardness: 10 }, weight: 0.45 },
         ],
-        channels: [
-          { from: instEnd("carrier", "proj"), to: instEnd("emitter", "in"), exit: "rest", weight: 1 },
-          { from: instEnd("emitter", "periodic"), to: instEnd("sub", "in"), exit: "match", weight: 1 },
-          { from: instEnd("emitter", "periodic"), to: instEnd("sub", "in"), exit: "rest", weight: 1 },
+      }),
+  ),
+  spell(
+    "circle-of-thunder",
+    "static",
+    "Circle of Thunder",
+    PHYSICAL_LEXICON_ID,
+    "raycast(10m) -> area_polygon(4.8m) -> pulse_repeat(4) -> chain(electric, 4 hops) + electric",
+    "Downrange crackling storm circle discharging periodic multi-hop arcs across enemies inside.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("aim", "raycast", { maxRange: 10 }, "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 4.8 }, "mana"),
+        makeConceptNode("beats", "pulse_repeat", { count: 4, interval: 0.35 }, "mana"),
+        makeConceptNode("bolts", "chain", { maxHops: 4, jumpRange: 6.5 }, "electric"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "aim", { weight: 1 }),
+        makeChannel("aim", "zone", { exit: "match", weight: 1 }),
+        makeChannel("aim", "zone", { exit: "rest", weight: 1 }),
+        makeChannel("zone", "beats", { exit: "flow", weight: 1 }),
+        makeChannel("beats", "bolts", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "bolts",
+        "match",
+        [
+          { concept: "manifest", measure: "electric", weight: 0.6 },
+          { concept: "launch", measure: "electric", params: { impulseScale: 14 }, weight: 0.4 },
         ],
-      });
+        "shock",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Downrange periodic Circle of Thunder discharging chaining bolts.",
+      );
     },
   ),
-  entry(
+  spell(
+    "circle-of-transmogrification",
+    "static",
+    "Circle of Transmogrification",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_polygon(4.0m) -> transmute(slime) + damp(slime, 0.25) + weaken(slime)",
+    "Downrange polymorphic field transmuting nearby matter into sluggish slime and crippling victims.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange transmutative slime field softening matter and slowing entities.",
+        maxRange: 10,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.0 },
+        effects: [
+          { concept: "transmute", measure: "slime", weight: 0.45 },
+          { concept: "damp", measure: "slime", params: { factor: 0.25, upkeep: 16 }, weight: 0.3 },
+          { concept: "weaken", measure: "slime", params: { factor: 1.9, upkeep: 16 }, weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "circle-of-unstable-metamorphosis",
+    "static",
+    "Circle of Unstable Metamorphosis",
+    ALCHEMY_LEXICON_ID,
+    "raycast(12m) -> area_polygon(4.2m) -> transmute(oil) + manifest(oil) + catalyze(mana, 3.5)",
+    "Downrange volatile alchemical ring destabilizing local surfaces into catalyzed reactive oil.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange volatile transmutation ring shifting matter into catalyzed oil.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.2 },
+        effects: [
+          { concept: "transmute", measure: "oil", weight: 0.45 },
+          { concept: "manifest", measure: "oil", weight: 0.25 },
+          { concept: "catalyze", measure: "mana", params: { boost: 3.5 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "oil-cloud",
+    "static",
+    "Oil Cloud",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_polygon(4.8m) -> pulse_repeat(5) -> manifest(oil) + imbue(oil)",
+    "Greasy black storm cloud downrange raining slick flammable oil over the cavern below.",
+    (id) =>
+      makePeriodicZoneGraph({
+        id,
+        doc: "Downrange periodic Oil Cloud pouring and staining targets in oil.",
+        aimRange: 10,
+        shaperParams: { sides: 0, radius: 4.8 },
+        count: 5,
+        interval: 0.35,
+        effects: [
+          { concept: "manifest", measure: "oil", weight: 0.55 },
+          { concept: "imbue", measure: "oil", params: { duration: 10 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "blood-cloud",
+    "static",
+    "Blood Cloud",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_polygon(4.8m) -> pulse_repeat(5) -> manifest(blood) + imbue(blood)",
+    "Crimson vapor cloud downrange showering a wide area in blood droplets.",
+    (id) =>
+      makePeriodicZoneGraph({
+        id,
+        doc: "Downrange periodic Blood Cloud showering blood over the zone.",
+        aimRange: 10,
+        shaperParams: { sides: 0, radius: 4.8 },
+        count: 5,
+        interval: 0.35,
+        effects: [
+          { concept: "manifest", measure: "blood", weight: 0.55 },
+          { concept: "imbue", measure: "blood", params: { duration: 10 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "acid-cloud",
+    "static",
+    "Acid Cloud",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_polygon(4.6m) -> pulse_repeat(5) -> manifest(acid) + imbue(acid)",
+    "Noxious green thunderhead downrange raining corrosive acid across floors and foes.",
+    (id) =>
+      makePeriodicZoneGraph({
+        id,
+        doc: "Downrange periodic Acid Cloud raining corrosive droplets.",
+        aimRange: 10,
+        shaperParams: { sides: 0, radius: 4.2 },
+        count: 5,
+        interval: 0.35,
+        effects: [
+          { concept: "manifest", measure: "acid", weight: 0.55 },
+          { concept: "imbue", measure: "acid", params: { duration: 8 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "destruction",
+    "static",
+    "Destruction",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(12m) -> sense_hostile --MATCH--> chain(4, 5m) -> damage + dispel(radiance)",
+    "Obliterates hostiles detected in a 12-meter sweep via selective hostile chaining with zero friendly fire.",
+    (id) => {
+      const [wChain, wDisp] = dyadicBudgetPair(0.75, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 12 }, "mana"),
+        makeConceptNode("probe", "sense_hostile", { minCount: 1, timeout: 0 }, "mana"),
+        makeConceptNode("arcs", "chain", { maxHops: 4, jumpRange: 5 }, "mana"),
+        makeConceptNode("smite", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("purge", "dispel", { strength: 85 }, "radiance"),
+        makeConceptNode("miss", "manifest", { rate: 0 }, "radiance"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "zone", { weight: 1 }),
+        makeChannel("zone", "probe", { exit: "flow", weight: 1 }),
+        makeChannel("probe", "arcs", { exit: "match", weight: wChain }),
+        makeChannel("arcs", "smite", { exit: "match", weight: 1 }),
+        makeChannel("probe", "purge", { exit: "match", weight: wDisp }),
+        makeChannel("probe", "miss", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Selective hostile-chaining Destruction dealing severe damage with zero friendly fire.",
+      );
+    },
+  ),
+  spell(
+    "explosive-detonator",
+    "static",
+    "Explosive Detonator",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_polygon(8.5m) -> sense_substance(gunpowder) --MATCH--> catalyze(gunpowder, 9) + heat + launch",
+    "Senses nearby gunpowder or explosives downrange and ignites them all simultaneously.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Downrange gunpowder-sensing remote detonator catalyzing stored explosives.",
+        aimRange: 10,
+        areaRadius: 8.5,
+        sensor: "sense_substance",
+        sensorParams: { threshold: 0.3, timeout: 0 },
+        sensorMeasure: "gunpowder",
+        onMatch: [
+          { concept: "catalyze", measure: "gunpowder", params: { boost: 9 }, weight: 0.4 },
+          { concept: "manifest", measure: "heat", weight: 0.35 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 24 }, weight: 0.25 },
+        ],
+        onRest: [{ concept: "imbue", measure: "gunpowder", params: { duration: 6 } }],
+      }),
+  ),
+  spell(
+    "glittering-field",
+    "static",
+    "Glittering Field",
+    PHYSICAL_LEXICON_ID,
+    "raycast(10m) -> area_polygon(5.2m) -> pulse_repeat(6) -> scatter(3) -> radiance + launch(kinetic)",
+    "Downrange enchanted sparkling zone repeatedly popping dazzling shrapnel flares across the room.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("aim", "raycast", { maxRange: 10 }, "mana"),
+        makeConceptNode("field", "area_polygon", { sides: 0, radius: 5.2 }, "mana"),
+        makeConceptNode("ticks", "pulse_repeat", { count: 6, interval: 0.25 }, "mana"),
+        makeConceptNode("pops", "scatter", { count: 3, spreadAngle: 6.2832 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "aim", { weight: 1 }),
+        makeChannel("aim", "field", { exit: "match", weight: 1 }),
+        makeChannel("aim", "field", { exit: "rest", weight: 1 }),
+        makeChannel("field", "ticks", { exit: "flow", weight: 1 }),
+        makeChannel("ticks", "pops", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "pops",
+        "match",
+        [
+          { concept: "manifest", measure: "radiance", weight: 0.55 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 16 }, weight: 0.45 },
+        ],
+        "flare",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Downrange periodic Glittering Field popping scattered radiant bursts.",
+      );
+    },
+  ),
+  spell(
+    "meteorisade",
+    "static",
+    "Meteorisade",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_polygon(8m) -> pulse_repeat(5) -> scatter(3) -> heavy lava meteors",
+    "Summons a downrange apocalyptic barrage of raining lava meteors hammering an 8-meter kill zone.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("aim", "raycast", { maxRange: 10 }, "mana"),
+        makeConceptNode("sky", "area_polygon", { sides: 0, radius: 8.0 }, "mana"),
+        makeConceptNode("waves", "pulse_repeat", { count: 5, interval: 0.3 }, "mana"),
+        makeConceptNode("fan", "scatter", { count: 3, spreadAngle: 1.4 }, "mana"),
+        makeConceptNode("meteor", "projectile", { speed: 24, gravity: 18, radius: 0.3 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "aim", { weight: 1 }),
+        makeChannel("aim", "sky", { exit: "match", weight: 1 }),
+        makeChannel("aim", "sky", { exit: "rest", weight: 1 }),
+        makeChannel("sky", "waves", { exit: "flow", weight: 1 }),
+        makeChannel("waves", "fan", { exit: "match", weight: 1 }),
+        makeChannel("fan", "meteor", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "meteor",
+        "match",
+        [
+          { concept: "manifest", measure: "lava", weight: 0.45 },
+          { concept: "excavate", measure: "heat", params: { hardness: 12 }, weight: 0.35 },
+          { concept: "manifest", measure: "heat", weight: 0.2 },
+        ],
+        "impact",
+      );
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Downrange periodic sky-barrage of falling magma meteors.",
+      );
+    },
+  ),
+  spell(
+    "delayed-spellcast",
+    "static",
+    "Delayed Spellcast",
+    PHYSICAL_LEXICON_ID,
+    "hold(1.5s) --REST--> scatter(3) -> tri-directional projectile burst",
+    "Suspends a glowing sigil in midair for 1.5s before loosing three fanned bolts.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("wait", "hold", { duration: 1.5 }, "mana"),
+        makeConceptNode("fan", "scatter", { count: 3, spreadAngle: 0.45 }, "mana"),
+        makeConceptNode("bolt", "projectile", { speed: 34, gravity: 1, radius: 0.14 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "wait", { weight: 1 }),
+        makeChannel("wait", "fan", { exit: "rest", weight: 1 }),
+        makeChannel("fan", "bolt", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "bolt",
+        "match",
+        [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "manifest", measure: "radiance", weight: 0.4 },
+        ],
+        "hit",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "1.5-second held sigil unleashing a three-way projectile scatter.",
+      );
+    },
+  ),
+  spell(
+    "projectile-gravity-field",
+    "static",
+    "Projectile Gravity Field",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(5.5m) -> sense_motion(3.6, timeout=5s) --MATCH--> attract(85) + anchor(65)",
+    "Captures fast-moving projectiles flying through its 5.5m halo and pins them in a gravity trap.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Motion-triggered gravity well arming for 5s to capture fast incoming projectiles.",
+        areaRadius: 5.5,
+        sensor: "sense_motion",
+        sensorParams: { minSpeed: 3.6, timeout: 5 },
+        sensorMeasure: "mana",
+        onMatch: [
+          { concept: "attract", measure: "mana", params: { strength: 85, upkeep: 18 }, weight: 0.55 },
+          { concept: "anchor", measure: "mana", params: { strength: 65, upkeep: 16 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "projectile-thunder-field",
+    "static",
+    "Projectile Thunder Field",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(5.5m) -> sense_motion(3.6, timeout=5s) --MATCH--> chain(electric, 3 hops) + electric",
+    "Electrifies incoming fast moving hazards by zapping them with a 3-hop voltaic discharge.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 5.5 }, "mana"),
+        makeConceptNode("watch", "sense_motion", { minSpeed: 3.6, timeout: 5 }, "mana"),
+        makeConceptNode("arc", "chain", { maxHops: 3, jumpRange: 6.5 }, "electric"),
+        makeConceptNode("zap", "manifest", { rate: 0 }, "electric"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "zone", { weight: 1 }),
+        makeChannel("zone", "watch", { exit: "flow", weight: 1 }),
+        makeChannel("watch", "arc", { exit: "match", weight: 1 }),
+        makeChannel("arc", "zap", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Motion-triggered electric field arming for 5s to chain lightning off fast incoming shots.",
+      );
+    },
+  ),
+  spell(
+    "projectile-transmutation-field",
+    "static",
+    "Projectile Transmutation Field",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(5.5m) -> sense_motion(3.6, timeout=5s) --MATCH--> transmute(water) + dispel(water)",
+    "Converts hostile fast projectiles crossing its perimeter harmlessly into droplets of water.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Motion-triggered transmutation field arming for 5s to turn fast projectiles into water.",
+        areaRadius: 5.5,
+        sensor: "sense_motion",
+        sensorParams: { minSpeed: 3.6, timeout: 5 },
+        sensorMeasure: "mana",
+        onMatch: [
+          { concept: "transmute", measure: "water", weight: 0.55 },
+          { concept: "dispel", measure: "water", params: { strength: 45 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "giga-white-hole",
+    "static",
+    "Giga White Hole",
+    PHYSICAL_LEXICON_ID,
+    "raycast(12m) -> area_polygon(6.5m) -> repel(radiance, 125) + vortex(65) + excavate(18)",
+    "Massive downrange radiant repulsion fountain flinging enemies violently away while carving rock.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange stationary Giga White Hole repelling and swirling everything outward.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 6.5 },
+        effects: [
+          { concept: "repel", measure: "radiance", params: { strength: 125, upkeep: 22 }, weight: 0.45 },
+          { concept: "vortex", measure: "radiance", params: { strength: 65, upkeep: 18 }, weight: 0.3 },
+          { concept: "excavate", measure: "radiance", params: { hardness: 18 }, weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "explosion",
+    "static",
+    "Explosion",
+    PHYSICAL_LEXICON_ID,
+    "raycast(12m) -> area_polygon(3.5m) -> heat + launch(kinetic, 24) + excavate(hardness=8)",
+    "Downrange concussive blast excavating stone and hurling enemies outward.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange radial Explosion cratering and launching.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 3.5 },
+        effects: [
+          { concept: "manifest", measure: "heat", weight: 0.35 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 24 }, weight: 0.35 },
+          { concept: "excavate", measure: "kinetic", params: { hardness: 8 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "explosion-of-brimstone",
+    "static",
+    "Explosion of Brimstone",
+    ALCHEMY_LEXICON_ID,
+    "raycast(12m) -> area_polygon(4.2m) -> manifest(lava) + heat + imbue(lava)",
+    "Downrange sulfurous volcanic eruption coating surroundings in molten lava and searing heat.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange volcanic brimstone burst coating surfaces in lava.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.2 },
+        effects: [
+          { concept: "manifest", measure: "lava", weight: 0.4 },
+          { concept: "manifest", measure: "heat", weight: 0.35 },
+          { concept: "imbue", measure: "lava", params: { duration: 8 }, weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "explosion-of-poison",
+    "static",
+    "Explosion of Poison",
+    ALCHEMY_LEXICON_ID,
+    "raycast(12m) -> area_polygon(4.2m) -> manifest(poison) + imbue(poison) + weaken(poison)",
+    "Downrange blighted gas detonation saturating the zone in lethal toxin and eroding defenses.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange toxic blast blanketing a 4.2m circle in weakening poison.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.2 },
+        effects: [
+          { concept: "manifest", measure: "poison", weight: 0.4 },
+          { concept: "imbue", measure: "poison", params: { duration: 9 }, weight: 0.35 },
+          { concept: "weaken", measure: "poison", params: { factor: 2.0, upkeep: 16 }, weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "vacuum-field",
+    "static",
+    "Vacuum Field",
+    ALCHEMY_LEXICON_ID,
+    "raycast(12m) -> area_polygon(6.0m) -> attract(kinetic, 95) + distill(water, purity=3.5)",
+    "Downrange intense suction field drawing loose liquids, powders, and bodies straight into its center.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange Vacuum Field pulling bodies and distilling ambient fluids inward.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.8 },
+        effects: [
+          { concept: "attract", measure: "kinetic", params: { strength: 95, upkeep: 18 }, weight: 0.65 },
+          { concept: "distill", measure: "water", params: { purity: 3.5 }, weight: 0.35 },
+        ],
+      }),
+  ),
+  spell(
+    "summon-friendly-fly",
+    "static",
+    "Summon Friendly Fly",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> orbit(2.2m, 4.0s) -> area_polygon(4.5m) -> sense_ally --MATCH--> cohesion + barrier / REST radiance",
+    "Conjures a buzzing allied sentinel orbiting the caster and scanning 4.5m to mend or shield nearby allies.",
+    (id) => {
+      const [wMend, wGuard] = dyadicBudgetPair(0.55, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("self", "bind_caster", undefined, "mana"),
+        makeConceptNode(
+          "companion",
+          "orbit",
+          { radius: 2.2, angularSpeed: 4.8, phaseOffset: 0, duration: 4.0 },
+          "mana",
+        ),
+        makeConceptNode("scan", "area_polygon", { sides: 0, radius: 4.5 }, "mana"),
+        makeConceptNode("check_ally", "sense_ally", { minCount: 1, timeout: 0 }, "mana"),
+        makeConceptNode("mend", "manifest", { rate: 0 }, "cohesion"),
+        makeConceptNode("guard", "barrier", { strength: 55, upkeep: 16 }, "cohesion"),
+        makeConceptNode("signal", "manifest", { rate: 0 }, "radiance"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "self", { weight: 1 }),
+        makeChannel("self", "companion", { exit: "flow", weight: 1 }),
+        makeChannel("companion", "scan", { exit: "flow", weight: 1 }),
+        makeChannel("scan", "check_ally", { exit: "flow", weight: 1 }),
+        makeChannel("check_ally", "mend", { exit: "match", weight: wMend }),
+        makeChannel("check_ally", "guard", { exit: "match", weight: wGuard }),
+        makeChannel("check_ally", "signal", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Orbiting friendly sentinel scanning 4.5m around its orbit to mend cohesion and raise barriers for allies.",
+      );
+    },
+  ),
+
+  /* ======================================================================= */
+  /* C. PROJECTILE MODIFIER (42 Spells)                                      */
+  /* ======================================================================= */
+  spell(
+    "damage-plus",
+    "modifier",
+    "Damage Plus",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --MATCH--> weaken(mana, 1.8x) + amplified damage strike",
+    "Imbues a bolt with vulnerability-piercing force that magnifies delivered trauma.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Damage Plus modifier weakening defenses before striking.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 38, gravity: 1, radius: 0.14 },
+        payloads: [
+          { concept: "weaken", measure: "mana", params: { factor: 1.8, upkeep: 16 }, weight: 0.3 },
+          { concept: "manifest", measure: "damage", weight: 0.7 },
+        ],
+      }),
+  ),
+  spell(
+    "heavy-shot",
+    "modifier",
+    "Heavy Shot",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> slow heavy projectile(speed=14, gravity=8) -> launch(kinetic, 28) + heavy damage",
+    "Trades muzzle speed for crushing mass, delivering massive kinetic knockback and damage.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Slow high-mass Heavy Shot packing huge kinetic launch impulse.",
+        lif: { threshold: 75, leak: 6.0 },
+        projectile: { speed: 14, gravity: 8, radius: 0.24 },
+        payloads: [
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 28 }, weight: 0.45 },
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+        ],
+      }),
+  ),
+  spell(
+    "light-shot",
+    "modifier",
+    "Light Shot",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> ultra-fast zero-g projectile(speed=74) --FLOW(0.20)--> accelerate(1.9x) -> kinetic hit",
+    "Strips mass for blazing flat velocity and long-range accuracy.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Weightless high-velocity Light Shot with haste wake.",
+        lif: { threshold: 55, leak: 6.0 },
+        projectile: { speed: 74, gravity: 0, radius: 0.08 },
+        trail: { concept: "accelerate", measure: "kinetic", params: { factor: 1.9, upkeep: 18 }, weight: 0.2 },
+        payloads: [
+          { concept: "manifest", measure: "kinetic", weight: 0.6 },
+          { concept: "manifest", measure: "damage", weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "speed-up",
+    "modifier",
+    "Speed Up",
+    PHYSICAL_LEXICON_ID,
+    "area_cone(0.5 rad, 8m) -> accelerate(kinetic, factor=2.6)",
+    "Projects a forward velocity-boosting wind tunnel accelerating everything moving downrange.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Directional haste cone amplifying projectile and entity speeds.",
+        shaper: "area_cone",
+        shaperParams: { angle: 0.5, range: 8.0 },
+        effectConcept: "accelerate",
+        effectMeasure: "kinetic",
+        effectParams: { factor: 2.6, upkeep: 24 },
+      }),
+  ),
+  spell(
+    "decelerating-shot",
+    "modifier",
+    "Decelerating Shot",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> fast bolt --FLOW(0.20)--> damp(0.25) braking wake --MATCH--> area_polygon(3.2m) damage",
+    "Launches fast then brakes hard mid-flight via an active damping field before bursting.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Decelerating Shot carrying an active viscous damping wake.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 40, gravity: 0, radius: 0.16 },
+        trail: { concept: "damp", measure: "mana", params: { factor: 0.25, upkeep: 18 }, weight: 0.2 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.2 } },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.65 },
+          { concept: "manifest", measure: "kinetic", weight: 0.35 },
+        ],
+      }),
+  ),
+  spell(
+    "explosive-projectile",
+    "modifier",
+    "Explosive Projectile",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> projectile --MATCH--> area_polygon(3.8m) -> catalyze(gunpowder) + launch + excavate",
+    "Upgrades any projectile impact into a catalyzed high-explosive crater blast.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Explosive Projectile modifier adding a catalyzed blast radius.",
+        lif: { threshold: 70, leak: 6.0 },
+        projectile: { speed: 30, gravity: 3, radius: 0.18 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.8 } },
+        payloads: [
+          { concept: "catalyze", measure: "gunpowder", params: { boost: 5 }, weight: 0.35 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 22 }, weight: 0.35 },
+          { concept: "excavate", measure: "heat", params: { hardness: 9 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "concentrated-explosion",
+    "modifier",
+    "Concentrated Explosion",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --MATCH--> tight hexagon(sides=6, r=1.8) -> high-hardness excavate + damage",
+    "Compresses blast energy into a dense 1.8m hexagonal focus with deep armor-piercing excavation.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Tightly focused hexagonal blast maximizing local excavation and damage.",
+        lif: { threshold: 70, leak: 6.0 },
+        projectile: { speed: 32, gravity: 2, radius: 0.16 },
+        impactArea: { concept: "area_polygon", params: { sides: 6, radius: 1.8 } },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+          { concept: "excavate", measure: "kinetic", params: { hardness: 13 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "earthquake-shot",
+    "modifier",
+    "Earthquake Shot",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --MATCH/REST--> seismic wave(kinetic, 7m) -> excavate(14) + stone rubble",
+    "Turns impact points into epicenters of localized cavern-crumbling earthquakes.",
+    (id) =>
+      makeWaveSpellGraph({
+        id,
+        doc: "Projectile-delivered seismic wave shattering rock around impact.",
+        viaProjectile: { speed: 28, gravity: 4, radius: 0.18 },
+        waveMeasure: "mana",
+        expandSpeed: 13,
+        maxRadius: 7.0,
+        effects: [
+          { concept: "excavate", measure: "kinetic", params: { hardness: 14 }, weight: 0.6 },
+          { concept: "manifest", measure: "stone", weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "drilling-shot",
+    "modifier",
+    "Drilling Shot",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> piercing projectile(pierce=6) --FLOW(0.25)--> excavate(14) --MATCH--> damage + kinetic",
+    "Allows a bolt to chew effortlessly straight through stone walls while piercing enemies.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Terrain-drilling projectile excavating along FLOW and striking targets on MATCH.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 34, gravity: 0, pierce: 6, radius: 0.16 },
+        trail: { concept: "excavate", measure: "kinetic", params: { hardness: 14 }, weight: 0.25 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.7 },
+          { concept: "manifest", measure: "kinetic", weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "piercing-shot",
+    "modifier",
+    "Piercing Shot",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> flat high-speed rail skewer(speed=58, pierce=12) --MATCH--> damage + weaken",
+    "Enchants a flat supersonic rail bolt to skewer up to 12 targets while applying vulnerability.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Flat high-speed 12-pierce rail skewer triggering damage and weaken on each target.",
+        lif: { threshold: 70, leak: 6.0 },
+        projectile: { speed: 58, gravity: 0, pierce: 12, radius: 0.12 },
+        trail: { concept: "manifest", measure: "radiance", weight: 0.15 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "weaken", measure: "mana", params: { factor: 2.0, upkeep: 18 }, weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "freeze-charge",
+    "modifier",
+    "Freeze Charge",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> cryo bolt --MATCH--> imbue(ice) + anchor(frost, 75) + manifest(frost)",
+    "Adds a cryogenic payload that locks hit targets frozen in solid ice.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Freeze Charge projectile coating targets in ice and anchoring movement.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 36, gravity: 0.5, radius: 0.15 },
+        payloads: [
+          { concept: "imbue", measure: "ice", params: { duration: 8 }, weight: 0.35 },
+          { concept: "anchor", measure: "frost", params: { strength: 75, upkeep: 18 }, weight: 0.35 },
+          { concept: "manifest", measure: "frost", weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "electric-charge",
+    "modifier",
+    "Electric Charge",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> electric bolt --MATCH--> area_polygon(3.4m) electric burst + anchor stun + launch",
+    "Charges a projectile with a concussive voltaic burst that jolts and stuns everyone in its impact radius.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Electric Charge projectile detonating in a radial electric stun burst on impact.",
+        lif: { threshold: 65, leak: 6.0 },
+        carrierMeasure: "electric",
+        projectile: { speed: 38, gravity: 0.8, radius: 0.18 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.4 }, measure: "electric" },
+        payloads: [
+          { concept: "manifest", measure: "electric", weight: 0.45 },
+          { concept: "anchor", measure: "electric", params: { strength: 65, upkeep: 20 }, weight: 0.35 },
+          { concept: "launch", measure: "electric", params: { impulseScale: 14 }, weight: 0.2 },
+        ],
+      }),
+  ),
+  spell(
+    "damage-field",
+    "modifier",
+    "Damage Field",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> slow piercing bolt --FLOW--> area_polygon(2.8m) -> continuous damage aura",
+    "Wraps a slow drifting projectile in a lethal 2.8m aura damaging everything it drifts past.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("carrier", "projectile", { speed: 12, gravity: 0, pierce: 8, radius: 0.2 }, "mana"),
+        makeConceptNode("aura", "area_polygon", { sides: 0, radius: 2.8 }, "mana"),
+        makeConceptNode("burn", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "carrier", { weight: 1 }),
+        makeChannel("carrier", "aura", { exit: "match", weight: 1 }),
+        makeChannel("carrier", "aura", { exit: "rest", weight: 1 }),
+        makeChannel("aura", "burn", { exit: "flow", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Moving Damage Field aura pulsing lethal area damage at every pierced contact.",
+      );
+    },
+  ),
+  spell(
+    "projectile-energy-shield",
+    "modifier",
+    "Projectile Energy Shield",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> bolt --FLOW(0.30)--> area_ring(0.6..1.8m) -> moving barrier(85) + MATCH damage",
+    "Surrounds a flying projectile with a genuine moving protective barrier ring.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("carrier", "projectile", { speed: 20, gravity: 0, radius: 0.2 }, "mana"),
+        makeConceptNode("ring", "area_ring", { innerRadius: 0.6, outerRadius: 1.8 }, "mana"),
+        makeConceptNode("shield", "barrier", { strength: 85, upkeep: 16 }, "mana"),
+        makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "carrier", { weight: 1 }),
+        makeChannel("carrier", "ring", { exit: "flow", weight: 0.3 }),
+        makeChannel("ring", "shield", { exit: "flow", weight: 1 }),
+        makeChannel("carrier", "hit", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Projectile carrying a live moving annular barrier shield.",
+      );
+    },
+  ),
+  spell(
+    "matter-eater",
+    "modifier",
+    "Matter Eater",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> piercing carrier --FLOW--> area_polygon(2.0m) -> excavate(hardness=20)",
+    "Dissolves all solid terrain along a projectile's corridor with maximum hardness-20 excavation.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("eater", "projectile", { speed: 28, gravity: 0, pierce: 10, radius: 0.3 }, "mana"),
+        makeConceptNode("maw", "area_polygon", { sides: 0, radius: 2.2 }, "mana"),
+        makeConceptNode("devour", "excavate", { hardness: 20 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "eater", { weight: 1 }),
+        makeChannel("eater", "maw", { exit: "match", weight: 1 }),
+        makeChannel("eater", "maw", { exit: "rest", weight: 1 }),
+        makeChannel("maw", "devour", { exit: "flow", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Matter Eater boring a 2m-radius tunnel through hardness-20 bedrock.",
+      );
+    },
+  ),
+  spell(
+    "critical-on-burning",
+    "modifier",
+    "Critical On Burning",
+    ALCHEMY_LEXICON_ID,
+    "projectile --MATCH--> sense_substance(heat) -> MATCH catalyze(heat) + damage / REST ignite",
+    "Senses active heat on impact to trigger a catalyzed critical burn, or ignites cold targets.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Heat-sensing critical modifier catalyzing burning targets.",
+        viaProjectile: { speed: 38, gravity: 1, radius: 0.14 },
+        sensor: "sense_substance",
+        sensorParams: { threshold: 0.4, timeout: 0 },
+        sensorMeasure: "heat",
+        onMatch: [
+          { concept: "catalyze", measure: "heat", params: { boost: 5.5 }, weight: 0.45 },
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+        ],
+        onRest: [{ concept: "manifest", measure: "heat" }],
+      }),
+  ),
+  spell(
+    "critical-on-wet-enemies",
+    "modifier",
+    "Critical On Wet Enemies",
+    PHYSICAL_LEXICON_ID,
+    "projectile --MATCH--> sense_substance(water) -> MATCH frost + damage / REST splash water",
+    "Senses water coating on struck foes to snap-freeze them for heavy damage.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Water-sensing critical modifier converting wet hits into cryo-damage.",
+        viaProjectile: { speed: 38, gravity: 1, radius: 0.14 },
+        sensor: "sense_substance",
+        sensorParams: { threshold: 0.4, timeout: 0 },
+        sensorMeasure: "water",
+        onMatch: [
+          { concept: "manifest", measure: "frost", weight: 0.4 },
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+        ],
+        onRest: [{ concept: "manifest", measure: "water" }],
+      }),
+  ),
+  spell(
+    "critical-on-oiled-enemies",
+    "modifier",
+    "Critical On Oiled Enemies",
+    ALCHEMY_LEXICON_ID,
+    "projectile --MATCH--> sense_substance(oil) -> MATCH oil->heat catalyze + burn / REST imbue(oil)",
+    "Senses oil on impact to ignite a violent oil-to-heat critical flash, or coats dry targets.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Oil-sensing critical modifier converting oil directly into catalyzed heat.",
+        viaProjectile: { speed: 38, gravity: 1, radius: 0.14 },
+        sensor: "sense_substance",
+        sensorParams: { threshold: 0.4, timeout: 0 },
+        sensorMeasure: "oil",
+        onMatch: [
+          { concept: "catalyze", measure: "heat", params: { boost: 6 }, weight: 0.45 },
+          { concept: "manifest", measure: "heat", weight: 0.55 },
+        ],
+        onRest: [{ concept: "imbue", measure: "oil", params: { duration: 8 } }],
+      }),
+  ),
+  spell(
+    "critical-on-bloody-enemies",
+    "modifier",
+    "Critical On Bloody Enemies",
+    ALCHEMY_LEXICON_ID,
+    "projectile --MATCH--> sense_vitality(0.65) -> MATCH heavy damage + blood / REST kinetic hit",
+    "Detects injured targets below 65% vitality to deliver a punishing arterial finisher.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Vitality-sensing finisher dealing amplified trauma to wounded foes.",
+        viaProjectile: { speed: 40, gravity: 1, radius: 0.14 },
+        sensor: "sense_vitality",
+        sensorParams: { hpRatio: 0.65, timeout: 0 },
+        sensorMeasure: "mana",
+        onMatch: [
+          { concept: "manifest", measure: "damage", weight: 0.75 },
+          { concept: "imbue", measure: "blood", params: { duration: 8 }, weight: 0.25 },
+        ],
+        onRest: [{ concept: "manifest", measure: "kinetic" }],
+      }),
+  ),
+  spell(
+    "explosion-on-slimy-enemies",
+    "modifier",
+    "Explosion On Slimy Enemies",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> projectile --MATCH--> sense_substance(slime) -> MATCH slime wave + weaken / REST imbue(slime)",
+    "Detects slime-coated targets and detonates a viscous weakening shockfront around them.",
+    (id) => {
+      const [wProbe, wHit] = dyadicBudgetPair(0.75, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("bolt", "projectile", { speed: 34, gravity: 2, radius: 0.16 }, "mana"),
+        makeConceptNode("probe", "sense_substance", { threshold: 0.3, timeout: 0 }, "slime"),
+        makeConceptNode("surge", "wave", { expandSpeed: 14, maxRadius: 4.5 }, "slime"),
+        makeConceptNode("fragile", "weaken", { factor: 2.6, upkeep: 16 }, "slime"),
+        makeConceptNode("slow", "damp", { factor: 0.15, upkeep: 16 }, "slime"),
+        makeConceptNode("coat", "imbue", { duration: 8 }, "slime"),
+        makeConceptNode("base_dmg", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "bolt", { weight: 1 }),
+        makeChannel("bolt", "probe", { exit: "match", weight: wProbe }),
+        makeChannel("bolt", "base_dmg", { exit: "match", weight: wHit }),
+        makeChannel("probe", "surge", { exit: "match", weight: 1 }),
+        makeChannel("surge", "fragile", { exit: "match", weight: 0.55 }),
+        makeChannel("surge", "slow", { exit: "match", weight: 0.45 }),
+        makeChannel("probe", "coat", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Slime-sensing modifier triggering a radial slime-weakening shockwave.",
+      );
+    },
+  ),
+  spell(
+    "oil-trail",
+    "modifier",
+    "Oil Trail",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> projectile --FLOW(0.25)--> oil + imbue(oil) --MATCH--> heat ignition",
+    "Drips a continuous slick of oil along the flight path before sparking it at impact.",
+    (id) => {
+      const [wPour, wCoat] = dyadicWeights([0.6, 0.4], 0.25);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("bolt", "projectile", { speed: 24, gravity: 3, radius: 0.16 }, "mana"),
+        makeConceptNode("pour", "manifest", { rate: 0 }, "oil"),
+        makeConceptNode("coat", "imbue", { duration: 8 }, "oil"),
+        makeConceptNode("spark", "manifest", { rate: 0 }, "heat"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "bolt", { weight: 1 }),
+        makeChannel("bolt", "pour", { exit: "flow", weight: wPour! }),
+        makeChannel("bolt", "coat", { exit: "flow", weight: wCoat! }),
+        makeChannel("bolt", "spark", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Oil Trail streaming flammable oil along FLOW and sparking on MATCH.",
+      );
+    },
+  ),
+  spell(
+    "gunpowder-trail",
+    "modifier",
+    "Gunpowder Trail",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> projectile --FLOW(0.25)--> gunpowder --MATCH--> catalyze(gunpowder, 5) fuse line",
+    "Lays down a granular line of black powder in flight and detonates the trail on impact.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Gunpowder Trail laying black powder along FLOW and catalyzing it on MATCH.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 24, gravity: 3, radius: 0.16 },
+        trail: { concept: "manifest", measure: "gunpowder", weight: 0.25 },
+        payloads: [
+          { concept: "catalyze", measure: "gunpowder", params: { boost: 5 }, weight: 0.55 },
+          { concept: "manifest", measure: "heat", weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "poison-trail",
+    "modifier",
+    "Poison Trail",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> projectile --FLOW(0.25)--> imbue(poison) --MATCH--> poison + weaken(poison)",
+    "Sheds an airborne trail of toxic droplets poisoning everything beneath the trajectory.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Poison Trail spraying venom along flight and weakening targets on contact.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 24, gravity: 2.5, radius: 0.16 },
+        trail: { concept: "imbue", measure: "poison", params: { duration: 7 }, weight: 0.25 },
+        payloads: [
+          { concept: "manifest", measure: "poison", weight: 0.55 },
+          { concept: "weaken", measure: "poison", params: { factor: 1.9, upkeep: 18 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "water-trail",
+    "modifier",
+    "Water Trail",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> projectile --FLOW(0.25)--> water + dispel(water) --MATCH--> imbue(water)",
+    "Streams cool quenching water behind a flying bolt, extinguishing flames along its wake.",
+    (id) => {
+      const [wWater, wDouse] = dyadicWeights([0.65, 0.35], 0.25);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("bolt", "projectile", { speed: 24, gravity: 2, radius: 0.16 }, "mana"),
+        makeConceptNode("spray", "manifest", { rate: 0 }, "water"),
+        makeConceptNode("douse", "dispel", { strength: 20 }, "water"),
+        makeConceptNode("soak", "imbue", { duration: 8 }, "water"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "bolt", { weight: 1 }),
+        makeChannel("bolt", "spray", { exit: "flow", weight: wWater! }),
+        makeChannel("bolt", "douse", { exit: "flow", weight: wDouse! }),
+        makeChannel("bolt", "soak", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Water Trail pouring water and dousing fire along flight.",
+      );
+    },
+  ),
+  spell(
+    "homing",
+    "modifier",
+    "Homing",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile(homing=14, speed=24) -> relentless target-seeking strike",
+    "Curves projectile flight smoothly onto the nearest hostile target at 14 rad/s steering.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Target-tracking Homing projectile steering steadily toward foes.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 24, gravity: 0, homing: 14, radius: 0.16 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.65 },
+          { concept: "manifest", measure: "kinetic", weight: 0.35 },
+        ],
+      }),
+  ),
+  spell(
+    "accelerative-homing",
+    "modifier",
+    "Accelerative Homing",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> off-target homing seeker(homing=16) --FLOW(0.20)--> accelerate(2.6x) -> kinetic strike",
+    "Launches off-axis while locking on hard at 16 rad/s and accelerating into a curving kinetic strike.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Off-target curving Accelerative Homing combining steep steering with live haste boost.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 12, gravity: 0, homing: 16, radius: 0.18 },
+        trail: { concept: "accelerate", measure: "kinetic", params: { factor: 2.6, upkeep: 18 }, weight: 0.2 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "manifest", measure: "kinetic", weight: 0.4 },
+        ],
+      }),
+    { preset: "off-target" },
+  ),
+  spell(
+    "anti-homing",
+    "modifier",
+    "Anti-Homing",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --FLOW(0.25)--> repel(mana, 45) evasive steering arc",
+    "Pushes bodies away from the flight axis so shots weave around obstacles and scatter crowds.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Repulsive Anti-Homing wake deflecting surrounding bodies.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 26, gravity: 0, bounce: 3, radius: 0.16 },
+        trail: { concept: "repel", measure: "mana", params: { strength: 45, upkeep: 18 }, weight: 0.25 },
+        payloads: [
+          { concept: "manifest", measure: "kinetic", weight: 0.55 },
+          { concept: "manifest", measure: "radiance", weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "spiral-arc",
+    "modifier",
+    "Spiral Arc",
+    PHYSICAL_LEXICON_ID,
+    "orbit(r=1.6, w=11, 3.4s) --FLOW(0.20)--> radiance + MATCH heat + damage",
+    "Twists a projectile into tight corkscrew spirals slicing through dense enemy packs.",
+    (id) =>
+      makeOrbitSpellGraph({
+        id,
+        doc: "Downrange tight rapid corkscrew Spiral Arc trajectory.",
+        aimRange: 9,
+        radius: 1.8,
+        angularSpeed: 11,
+        duration: 3.4,
+        flowEffect: { concept: "manifest", measure: "radiance", weight: 0.2 },
+        hitEffects: [
+          { concept: "manifest", measure: "heat", weight: 0.45 },
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+        ],
+      }),
+  ),
+  spell(
+    "true-orbit",
+    "modifier",
+    "True Orbit",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> orbit(r=3.2, w=5.5, 3.8s) -> FLOW(0.20) radiance + continuous orbiting sentry",
+    "Locks a spell into an exact circular ring orbiting around the caster's live position.",
+    (id) =>
+      makeOrbitSpellGraph({
+        id,
+        doc: "Caster-locked circular True Orbit satellite.",
+        bindCaster: true,
+        radius: 3.2,
+        angularSpeed: 5.5,
+        duration: 3.8,
+        flowEffect: { concept: "manifest", measure: "radiance", weight: 0.2 },
+        hitEffects: [
+          { concept: "manifest", measure: "damage", weight: 0.65 },
+          { concept: "manifest", measure: "kinetic", weight: 0.35 },
+        ],
+      }),
+  ),
+  spell(
+    "floating-arc",
+    "modifier",
+    "Floating Arc",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> zero-g projectile --FLOW(0.20)--> levitate(mana, lift=20) gliding wake",
+    "Suspends a bolt at constant altitude while floating nearby debris smoothly upward.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Buoyant Floating Arc gliding level with an active levitation wake.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 18, gravity: 0, radius: 0.16 },
+        trail: { concept: "levitate", measure: "mana", params: { lift: 20, upkeep: 18 }, weight: 0.2 },
+        payloads: [
+          { concept: "manifest", measure: "radiance", weight: 0.5 },
+          { concept: "manifest", measure: "damage", weight: 0.5 },
+        ],
+      }),
+  ),
+  spell(
+    "orbit-larpa",
+    "modifier",
+    "Orbit Larpa",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --FLOW(0.30)--> orbit(r=1.5, w=8) satellite copies -> MATCH heat + damage",
+    "Spawns orbiting copies that whirl around a flying host projectile as it crosses the room.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("host", "projectile", { speed: 16, gravity: 0.5, radius: 0.2 }, "mana"),
+        makeConceptNode(
+          "sat",
+          "orbit",
+          { radius: 1.5, angularSpeed: 8, phaseOffset: 0, duration: 2.6 },
+          "mana",
+        ),
+        makeConceptNode("sat_hit", "manifest", { rate: 0 }, "heat"),
+        makeConceptNode("host_hit", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "host", { weight: 1 }),
+        makeChannel("host", "sat", { exit: "flow", weight: 0.3 }),
+        makeChannel("sat", "sat_hit", { exit: "match", weight: 1 }),
+        makeChannel("host", "host_hit", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Orbit Larpa driving orbiting satellite bursts along a flying carrier.",
+      );
+    },
+  ),
+  spell(
+    "chaos-larpa",
+    "modifier",
+    "Chaos Larpa",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --FLOW--> pulse_repeat(4) -> scatter(4, 2*pi) -> omni-directional copies",
+    "Continuously sprays erratic 360-degree projectile copies in every direction during flight.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("host", "projectile", { speed: 18, gravity: 1, pierce: 4, radius: 0.2 }, "mana"),
+        makeConceptNode("ticks", "pulse_repeat", { count: 4, interval: 0.18 }, "mana"),
+        makeConceptNode("spray", "scatter", { count: 4, spreadAngle: 6.2832 }, "mana"),
+        makeConceptNode("copy", "projectile", { speed: 22, gravity: 4, radius: 0.12 }, "mana"),
+        makeConceptNode("hit", "manifest", { rate: 0 }, "heat"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "host", { weight: 1 }),
+        makeChannel("host", "ticks", { exit: "match", weight: 1 }),
+        makeChannel("host", "ticks", { exit: "rest", weight: 1 }),
+        makeChannel("ticks", "spray", { exit: "match", weight: 1 }),
+        makeChannel("spray", "copy", { exit: "match", weight: 1 }),
+        makeChannel("copy", "hit", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Chaos Larpa pulsing 4-way scattered sub-projectiles in mid-flight.",
+      );
+    },
+  ),
+  spell(
+    "downwards-bolt-bundle",
+    "modifier",
+    "Downwards Bolt Bundle",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> carrier --MATCH/REST--> scatter(5) -> steep gravity rain of sub-bolts",
+    "Splits on contact or expiry into a five-bolt cluster plunging downward onto entrenched enemies.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("carrier", "projectile", { speed: 22, gravity: 1, radius: 0.18 }, "mana"),
+        makeConceptNode("bundle", "scatter", { count: 5, spreadAngle: 1.1 }, "mana"),
+        makeConceptNode("rain", "projectile", { speed: 18, gravity: 18, radius: 0.12 }, "mana"),
+        makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "carrier", { weight: 1 }),
+        makeChannel("carrier", "bundle", { exit: "match", weight: 1 }),
+        makeChannel("carrier", "bundle", { exit: "rest", weight: 1 }),
+        makeChannel("bundle", "rain", { exit: "match", weight: 1 }),
+        makeChannel("rain", "hit", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Downwards Bolt Bundle showering five steep projectiles on impact or expiry.",
+      );
+    },
+  ),
+  spell(
+    "fireball-thrower",
+    "modifier",
+    "Fireball Thrower",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --FLOW--> pulse_repeat(5) -> scatter(2) -> heat lobbed fireballs",
+    "Turns a host projectile into a flying turret flinging twin fireballs sideways as it travels.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("host", "projectile", { speed: 16, gravity: 0.5, pierce: 4, radius: 0.22 }, "mana"),
+        makeConceptNode("salvo", "pulse_repeat", { count: 5, interval: 0.22 }, "mana"),
+        makeConceptNode("sides", "scatter", { count: 2, spreadAngle: 1.8 }, "mana"),
+        makeConceptNode("fb", "projectile", { speed: 18, gravity: 8, radius: 0.2 }, "heat"),
+        makeConceptNode("burn", "manifest", { rate: 0 }, "heat"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "host", { weight: 1 }),
+        makeChannel("host", "salvo", { exit: "match", weight: 1 }),
+        makeChannel("host", "salvo", { exit: "rest", weight: 1 }),
+        makeChannel("salvo", "sides", { exit: "match", weight: 1 }),
+        makeChannel("sides", "fb", { exit: "match", weight: 1 }),
+        makeChannel("fb", "burn", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Moving Fireball Thrower pulsing twin lateral fireballs along contact points.",
+      );
+    },
+  ),
+  spell(
+    "lightning-thrower",
+    "modifier",
+    "Lightning Thrower",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> piercing projectile --MATCH/REST--> pulse_repeat(4) -> chain(electric, 3 hops) arcs",
+    "Host projectile discharging periodic chaining lightning arcs in every direction during flight.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("host", "projectile", { speed: 16, gravity: 0, pierce: 4, radius: 0.2 }, "mana"),
+        makeConceptNode("ticks", "pulse_repeat", { count: 4, interval: 0.24 }, "mana"),
+        makeConceptNode("arcs", "chain", { maxHops: 3, jumpRange: 6.5 }, "electric"),
+        makeConceptNode("zap", "manifest", { rate: 0 }, "electric"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "host", { weight: 1 }),
+        makeChannel("host", "ticks", { exit: "match", weight: 1 }),
+        makeChannel("host", "ticks", { exit: "rest", weight: 1 }),
+        makeChannel("ticks", "arcs", { exit: "match", weight: 1 }),
+        makeChannel("arcs", "zap", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Flying Lightning Thrower pulsing 3-hop electric chains along FLOW.",
+      );
+    },
+  ),
+  spell(
+    "personal-gravity-field",
+    "modifier",
     "Personal Gravity Field",
-    "Projectile Modifier",
-    "modifier",
-    "curses target with an inward projectile magnet",
-    "Turns the struck enemy into a walking gravity well pulling shots straight into them.",
-    () =>
-      makeCircleGraph({
-        lob: { carrierMeasure: "curse", speed: 28, duration: 1.5, gravity: 0.08, radius: 0.09 },
-        effects: [eff("kinetic", 0.65, { sign: -1 }), convSpell(0.35)],
-        radius: 4.2,
-        upkeepRate: 20,
-        falloff: 0.4,
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --MATCH--> area_polygon(4.5m) -> attract(90) + anchor(70) gravity lock",
+    "Afflicts a struck enemy with a personal gravity well dragging nearby hazards straight into them.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Personal Gravity Field attaching a strong attract + anchor zone on hit.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 32, gravity: 1, radius: 0.16 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 4.5 } },
+        payloads: [
+          { concept: "attract", measure: "mana", params: { strength: 90, upkeep: 20 }, weight: 0.6 },
+          { concept: "anchor", measure: "mana", params: { strength: 70, upkeep: 18 }, weight: 0.4 },
+        ],
       }),
   ),
-  entry(
-    "Personal Tentacler",
-    "Projectile Modifier",
+  spell(
+    "quantum-split",
     "modifier",
-    "2-stage Graph: curse bolt --REST--> periodic tentacle lashes",
-    "Afflicts the struck foe with wild radial tentacle lashes.",
-    () =>
-      carrierToPeriodicGraph(
-        { carrierMeasure: "curse", speed: 28, dur: 1.5, body: 0.09, gravity: 0.08 },
-        "rest",
-        0.4,
-        2.8,
-        [harm(0.65), curse(0.35)],
-        { radius: 0.35, shape: SHAPE.LINE, length: 4.5, falloff: 0.35 },
-      ),
+    "Quantum Split",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> projectile --MATCH--> split_echo(3, decay=0.75) -> parallel phantom echoes",
+    "Splits a projectile into three attenuated quantum echoes striking in synchronized succession.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("bolt", "projectile", { speed: 30, gravity: 0, radius: 0.15 }, "mana"),
+        makeConceptNode("echo", "split_echo", { count: 3, decay: 0.75 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "bolt", { weight: 1 }),
+        makeChannel("bolt", "echo", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "echo",
+        "match",
+        [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "manifest", measure: "radiance", weight: 0.4 },
+        ],
+        "ghost",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Quantum Split echoing projectile impacts across 3 decaying copies.",
+      );
+    },
   ),
-  entry(
-    "Personal Lightning Caster",
-    "Projectile Modifier",
+  spell(
+    "blood-to-acid",
     "modifier",
-    "2-stage Graph: curse bolt --REST--> periodic lightning discharges",
-    "Turns the struck creature into a walking lightning rod discharging bolts.",
-    () =>
-      carrierToPeriodicGraph(
-        { carrierMeasure: "curse", speed: 28, dur: 1.5, body: 0.09, gravity: 0.08 },
-        "rest",
-        0.55,
-        0,
-        [elec(0.75), kin(0.25)],
-        { radius: 3.0, falloff: 1.1 },
-      ),
-  ),
-
-  // -- Material Transmutations (7)
-  entry(
     "Blood To Acid",
-    "Projectile Modifier",
-    "modifier",
-    "transmutes nearby blood into corrosive acid",
-    "Converts nearby pools of blood into deadly sizzling acid.",
-    () => makeTransmuteGraph({ resultMeasure: "acid" }),
-  ),
-  entry(
-    "Chaotic Transmutation",
-    "Projectile Modifier",
-    "modifier",
-    "chaotic alchemical matter conversion",
-    "Unpredictably transmutes nearby liquids and powders into exotic substances.",
-    () => makeTransmuteGraph({ resultMeasure: "transmute", extraEffects: [rad(0.2)] }),
-  ),
-  entry(
-    "Ground To Sand",
-    "Projectile Modifier",
-    "modifier",
-    "crumbles solid stone into loose granular sand",
-    "Disintegrates solid rock around the projectile into pouring sand.",
-    () => makeTransmuteGraph({ resultMeasure: "granular", radius: 3.0 }),
-  ),
-  entry(
-    "Lava To Blood",
-    "Projectile Modifier",
-    "modifier",
-    "quenches molten lava into cool blood",
-    "Safely converts deadly molten lava along the flight path into blood.",
-    () => makeTransmuteGraph({ resultMeasure: "blood", radius: 3.0 }),
-  ),
-  entry(
-    "Liquid Detonation",
-    "Projectile Modifier",
-    "modifier",
-    "2-stage Graph: carrier --FLOW--> sensor(WET) explosive detonator",
-    "Causes liquids near the projectile to detonate explosively.",
-    () => {
-      const carrierSub = makeBoltSubgraph({
-        subgraphName: "ld_carrier",
-        speed: 22,
-        duration: 1.8,
-        gravity: 0.1,
-        radius: 0.1,
-        upkeepRate: 20,
-      });
-      const [wh, wc, wk] = dyadicWeights([0.5, 0.3, 0.2], 1);
-      const detSub = makeSubgraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode(
-            "wet",
-            "mana",
-            "sensor",
-            sensorParams({ kind: SENSOR_KIND.WET, radius: 2.6, threshold: 1, holdMode: 0, gain: 0.85 }),
-          ),
-          makeConceptNode("b_h", "heat", "emit", emitParams({ radius: 3.0, falloff: 1.2 })),
-          makeConceptNode("b_c", "cohesion", "emit", emitParams({ radius: 3.0, falloff: 1.2, sign: -1 })),
-          makeConceptNode("b_k", "kinetic", "emit", emitParams({ radius: 3.0, falloff: 1.2 })),
+    ALCHEMY_LEXICON_ID,
+    "raycast(12m) -> area_polygon(4.5m) -> transmute(acid) + catalyze(acid) + imbue(acid)",
+    "Alchemically turns splashed organic fluids downrange into bubbling corrosive acid.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange alchemical transmutation converting local liquids into catalyzed acid.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.5 },
+        effects: [
+          { concept: "transmute", measure: "acid", weight: 0.45 },
+          { concept: "catalyze", measure: "acid", params: { boost: 4 }, weight: 0.3 },
+          { concept: "imbue", measure: "acid", params: { duration: 7 }, weight: 0.25 },
         ],
-        [
-          { from: "in", to: "wet", weight: 1 },
-          { from: "wet", to: "b_h", exit: "match", weight: wh! },
-          { from: "wet", to: "b_c", exit: "match", weight: wc! },
-          { from: "wet", to: "b_k", exit: "match", weight: wk! },
-        ],
-        { id: "ld_sensor" },
-      );
-      return chainSubgraphs([
-        { subgraphName: "ld_carrier", subgraph: carrierSub, instanceName: "carrier", exit: "flow", weight: 0.75 },
-        { subgraphName: "ld_sensor", subgraph: detSub, instanceName: "detonator" },
-      ]);
-    },
-  ),
-  entry(
-    "Toxic Sludge To Acid",
-    "Projectile Modifier",
-    "modifier",
-    "upgrades toxic sludge into pure acid",
-    "Transmutes nearby toxic sludge into far more corrosive acid.",
-    () => makeTransmuteGraph({ resultMeasure: "acid" }),
-  ),
-  entry(
-    "Water To Poison",
-    "Projectile Modifier",
-    "modifier",
-    "corrupts nearby water into lethal poison",
-    "Turns nearby water pools into deadly poison along the bolt's path.",
-    () => makeTransmuteGraph({ resultMeasure: "poison" }),
-  ),
-
-  // -- Weakening Curses, Necromancy & Power Scaling (8)
-  entry(
-    "Weakening Curse - Electricity",
-    "Projectile Modifier",
-    "modifier",
-    "applies electrical vulnerability curse",
-    "Hexes struck enemies so electrical attacks deal amplified shock.",
-    () => makeCurseGraph({ extraEffects: [elec(0.35)] }),
-  ),
-  entry(
-    "Weakening Curse - Explosives",
-    "Projectile Modifier",
-    "modifier",
-    "applies explosive vulnerability curse",
-    "Hexes struck enemies to shatter under explosions.",
-    () => makeCurseGraph({ extraEffects: [heat(0.35)] }),
-  ),
-  entry(
-    "Weakening Curse - Melee",
-    "Projectile Modifier",
-    "modifier",
-    "applies close-quarters melee vulnerability curse",
-    "Weakens the target's physical guard against slicing/melee strikes.",
-    () => makeCurseGraph({ extraEffects: [harm(0.35)] }),
-  ),
-  entry(
-    "Weakening Curse - Projectiles",
-    "Projectile Modifier",
-    "modifier",
-    "applies projectile vulnerability curse",
-    "Renders struck enemies vulnerable to all projectile fire.",
-    () => makeCurseGraph({ extraEffects: [kin(0.35)] }),
-  ),
-  entry(
-    "Venomous Curse",
-    "Projectile Modifier",
-    "modifier",
-    "sustained venomous poison + curse damage-over-time",
-    "Inflicts a lingering venomous hex that eats away vitality over 3.5s.",
-    () => makeCurseGraph({ extraEffects: [poison(0.35)] }),
-  ),
-  entry(
-    "Necromancy",
-    "Projectile Modifier",
-    "modifier",
-    "slays target -> delayed raise of undead minion",
-    "Reanimates slain foes into fighting spectral allies.",
-    () =>
-      makeExplosionGraph({
-        carrier: { carrierMeasure: "curse", speed: 30, duration: 1.5, gravity: 0.08, radius: 0.08 },
-        effects: [harm(0.6), curse(0.4)],
-        radius: 1.2,
-        aftershock: { delay: 0.35, effects: [creature(0.75), curse(0.25)], weight: 0.45, radius: 1.8, upkeepRate: 0 },
       }),
   ),
-  entry(
-    "Essence to Power",
-    "Projectile Modifier",
+  spell(
+    "lava-to-blood",
     "modifier",
-    "drains nearby foe essence -> supercharged mega-bolt",
-    "Draws power from nearby creatures to supercharge a devastating bolt.",
-    () => {
-      const [wDrain, wBolt] = dyadicBudgetPair(0.2, 1);
-      const [wC, wR] = dyadicWeights([0.5, 0.5], wDrain);
-      const [wH, wK, wRad] = dyadicWeights([0.6, 0.25, 0.15], 1);
-      return directGraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode("drain_c", "curse", "emit", emitParams({ radius: 5.5, falloff: 0.5, sign: -1 })),
-          makeConceptNode("drain_r", "radiance", "emit", emitParams({ radius: 5.5, falloff: 0.5, sign: -1 })),
-          makeConceptNode("delay", "mana", "delay", delayParams({ duration: 0.15, radius: 1.0 })),
-          makeConceptNode("proj", "mana", "projectile", projectileParams({ speed: 36, duration: 1.4, gravity: 0.05, radius: 0.14 })),
-          makeConceptNode("b_h", "cohesion", "emit", emitParams({ radius: 3.0, falloff: 1.1, sign: -1 })),
-          makeConceptNode("b_k", "kinetic", "emit", emitParams({ radius: 3.0, falloff: 1.1 })),
-          makeConceptNode("b_r", "radiance", "emit", emitParams({ radius: 3.0, falloff: 1.1 })),
+    "Lava To Blood",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_polygon(4.5m) -> sense_substance(mana) --MATCH--> transmute(blood) + imbue(blood) / REST blood",
+    "Senses active arcane thermal pockets downrange and converts them directly into harmless crimson blood.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Downrange transmutation cooling target pockets directly into blood on a single mana->blood hop.",
+        aimRange: 10,
+        areaRadius: 4.5,
+        sensor: "sense_substance",
+        sensorParams: { threshold: 0.4, timeout: 0 },
+        sensorMeasure: "mana",
+        onMatch: [
+          { concept: "transmute", measure: "blood", weight: 0.65 },
+          { concept: "imbue", measure: "blood", params: { duration: 8 }, weight: 0.35 },
         ],
-        [
-          { from: "in", to: "drain_c", weight: wC! },
-          { from: "in", to: "drain_r", weight: wR! },
-          { from: "in", to: "delay", weight: wBolt },
-          { from: "delay", to: "proj", exit: "rest", weight: 1 },
-          { from: "proj", to: "b_h", exit: "rest", weight: wH! },
-          { from: "proj", to: "b_k", exit: "rest", weight: wK! },
-          { from: "proj", to: "b_r", exit: "rest", weight: wRad! },
-        ],
-      );
-    },
+        onRest: [{ concept: "manifest", measure: "blood" }],
+      }),
   ),
-  entry(
-    "Spells To Power",
-    "Projectile Modifier",
+  spell(
+    "ground-to-sand",
     "modifier",
-    "consumes nearby projectiles -> supercharged bolt",
-    "Absorbs every other friendly projectile in flight to unleash an apocalyptic beam-bolt.",
-    () => {
-      const [wAbsorb, wBolt] = dyadicBudgetPair(0.2, 1);
-      const [wT, wR] = dyadicWeights([0.65, 0.35], wAbsorb);
-      const [wH, wHeat, wK] = dyadicWeights([0.55, 0.25, 0.2], 1);
-      return directGraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode("abs_t", "transmute", "emit", emitParams({ radius: 6.5, falloff: 0.4, sign: -1 })),
-          makeConceptNode("abs_r", "radiance", "emit", emitParams({ radius: 6.5, falloff: 0.4, sign: -1 })),
-          makeConceptNode("delay", "mana", "delay", delayParams({ duration: 0.12, radius: 1.0 })),
-          makeConceptNode("proj", "heat", "projectile", projectileParams({ speed: 42, duration: 1.5, gravity: 0, radius: 0.18 })),
-          makeConceptNode("b_h", "cohesion", "emit", emitParams({ radius: 4.4, falloff: 1.2, sign: -1 })),
-          makeConceptNode("b_heat", "heat", "emit", emitParams({ radius: 4.4, falloff: 1.2 })),
-          makeConceptNode("b_k", "kinetic", "emit", emitParams({ radius: 4.4, falloff: 1.2 })),
+    "Ground To Sand",
+    PHYSICAL_LEXICON_ID,
+    "raycast(12m) -> area_polygon(5.0m) -> excavate(14) + transmute(stone) + repel(kinetic)",
+    "Pulverizes hard masonry and bedrock downrange into loose crumbling gravel scattered outward.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange pulverizing Ground To Sand area breaking dense stone loose.",
+        maxRange: 12,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 5.0 },
+        effects: [
+          { concept: "excavate", measure: "kinetic", params: { hardness: 14 }, weight: 0.45 },
+          { concept: "transmute", measure: "stone", weight: 0.3 },
+          { concept: "repel", measure: "kinetic", params: { strength: 40, upkeep: 16 }, weight: 0.25 },
         ],
-        [
-          { from: "in", to: "abs_t", weight: wT! },
-          { from: "in", to: "abs_r", weight: wR! },
-          { from: "in", to: "delay", weight: wBolt },
-          { from: "delay", to: "proj", exit: "rest", weight: 1 },
-          { from: "proj", to: "b_h", exit: "rest", weight: wH! },
-          { from: "proj", to: "b_heat", exit: "rest", weight: wHeat! },
-          { from: "proj", to: "b_k", exit: "rest", weight: wK! },
+      }),
+  ),
+  spell(
+    "weakening-curse-electricity",
+    "modifier",
+    "Weakening Curse - Electricity",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> electric bolt --MATCH--> weaken(electric, 2.5x) + manifest(electric)",
+    "Strips lightning immunity by branding struck targets with an active electric vulnerability field.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Electric Weakening Curse applying 2.5x vulnerability on impact.",
+        lif: { threshold: 65, leak: 6.0 },
+        carrierMeasure: "electric",
+        projectile: { speed: 40, gravity: 0, radius: 0.15 },
+        payloads: [
+          { concept: "weaken", measure: "electric", params: { factor: 2.5, upkeep: 20 }, weight: 0.6 },
+          { concept: "manifest", measure: "electric", weight: 0.4 },
         ],
-      );
-    },
-    { featured: true },
+      }),
+  ),
+  spell(
+    "weakening-curse-explosives",
+    "modifier",
+    "Weakening Curse - Explosives",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> bolt --MATCH--> weaken(heat, 2.5x) + imbue(gunpowder)",
+    "Primes struck foes with clinging gunpowder and severe blast-vulnerability fragility.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Explosive Weakening Curse combining vulnerability hex with gunpowder coating.",
+        lif: { threshold: 65, leak: 6.0 },
+        projectile: { speed: 36, gravity: 1, radius: 0.15 },
+        payloads: [
+          { concept: "weaken", measure: "heat", params: { factor: 2.5, upkeep: 20 }, weight: 0.55 },
+          { concept: "imbue", measure: "gunpowder", params: { duration: 9 }, weight: 0.45 },
+        ],
+      }),
   ),
 
-  // =========================================================================
-  // 8. OTHER + HOST-COMPILED GREEK LETTERS & SPELL DUPLICATION (19 entries)
-  // =========================================================================
-  entry(
-    "Add Trigger",
-    "Other",
-    "other",
-    "2-instance MATCH link: adds contact trigger to any spell",
-    "Attaches a contact trigger relay to the next projectile spell.",
-    () => relay({ speed: 32, dur: 1.3, body: 0.09, effects: [heat(0.5), harm(0.5)] }, "contact"),
-  ),
-  entry(
-    "Add Timer",
-    "Other",
-    "other",
-    "2-instance REST link: adds timer relay to any spell",
-    "Attaches a flight-timer trigger relay to the next projectile spell.",
-    () => relay({ speed: 32, dur: 0.55, body: 0.09, effects: [elec(0.5), harm(0.5)] }, "rest"),
-  ),
-  entry(
-    "Add Expiration Trigger",
-    "Other",
-    "other",
-    "2-instance contact(EXPIRE) link: expire-only trigger",
-    "Fires the linked payload only when the carrier expires.",
-    () => relay({ speed: 24, dur: 0.8, body: 0.09, effects: [rad(0.5), harm(0.5)] }, "expire"),
-    { aim: "open" },
-  ),
-  entry(
-    "Divide By 2",
-    "Other",
-    "other",
-    "2 instances sharing 1 subgraph (exact 1/2 dyadic split)",
-    "Splits the next spell into 2 simultaneous copies.",
-    () => makeFormationGraph({ copies: 2, bolt: { speed: 30, duration: 1.3, spread: 0.14, effects: [harm(0.55), kin(0.45)] } }),
-  ),
-  entry(
-    "Divide By 3",
-    "Other",
-    "other",
-    "3 instances sharing 1 subgraph (exact 1/3 dyadic split)",
-    "Splits the next spell into 3 simultaneous copies.",
-    () => makeFormationGraph({ copies: 3, bolt: { speed: 30, duration: 1.3, spread: 0.22, effects: [harm(0.55), kin(0.45)] } }),
-  ),
-  entry(
-    "Divide By 4",
-    "Other",
-    "other",
-    "4 instances sharing 1 subgraph (exact 1/4 dyadic split)",
-    "Splits the next spell into 4 simultaneous copies.",
-    () => makeFormationGraph({ copies: 4, bolt: { speed: 30, duration: 1.3, spread: 0.3, effects: [harm(0.55), kin(0.45)] } }),
-  ),
-  entry(
-    "Divide By 10",
-    "Other",
-    "other",
-    "10 instances sharing 1 subgraph (exact 1/10 dyadic split)",
-    "Iconic late-game Noita multiplier: fires 10 simultaneous copies in one burst.",
-    () => makeFormationGraph({ copies: 10, bolt: { speed: 28, duration: 1.4, spread: 0.55, effects: [harm(0.55), kin(0.3), rad(0.15)] } }),
-    { featured: true },
-  ),
-  entry(
-    "Requirement - Projectile Spells",
-    "Other",
-    "other",
-    "sensor(PROXIMITY) conditional kinetic burst",
-    "Conditional sensor that fires only when projectile/motion energy crosses threshold.",
-    () => makeTargetSenseGraph({ sensorKind: SENSOR_KIND.PROXIMITY, radius: 6.5, threshold: 2, holdMode: 1, critEffects: [harm(0.6), rad(0.4)], critRadius: 3.2 }),
-  ),
-  entry(
-    "Requirement - Enemies",
-    "Other",
-    "other",
-    "2-stage Graph: creature proximity sensor -> triple volley",
-    "Conditional sensor that fires only when an enemy creature is detected nearby.",
-    () => {
-      const senseSub = makeSubgraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode(
-            "sensor",
-            "creature",
-            "sensor",
-            sensorParams({ kind: SENSOR_KIND.PROXIMITY, radius: 5.5, threshold: 1, holdMode: 1, gain: 1 }),
-          ),
+  /* ======================================================================= */
+  /* D. MATERIAL (18 Spells)                                                 */
+  /* ======================================================================= */
+  spell(
+    "water",
+    "material",
+    "Water",
+    PHYSICAL_LEXICON_ID,
+    "area_cone(0.5 rad, 6m) -> manifest(water) + dispel(water)",
+    "Pours a clean jet of water dousing fire and washing toxic stains away.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Forward cone pouring clean water and extinguishing thermal fields.",
+        shaper: "area_cone",
+        shaperParams: { angle: 0.5, range: 6.0 },
+        effects: [
+          { concept: "manifest", measure: "water", weight: 0.7 },
+          { concept: "dispel", measure: "water", params: { strength: 20 }, weight: 0.3 },
         ],
-        [{ from: "in", to: "sensor", weight: 1 }],
-        { id: "req_enemy_sense" },
-      );
-      const volleySub = makeBoltSubgraph({
-        subgraphName: "req_enemy_volley",
-        speed: 36,
-        duration: 1.0,
-        count: 3,
-        spread: 0.35,
-        gravity: 0.1,
-        endBurst: { effects: [harm(0.65), kin(0.35)], radius: 1.4 },
-      });
-      return multiInstanceGraph({
-        subgraphs: { req_enemy_sense: senseSub, req_enemy_volley: volleySub },
-        instances: [
-          { graph: "req_enemy_sense", name: "sensor" },
-          { graph: "req_enemy_volley", name: "volley" },
-        ],
-        channels: [
-          { from: instEnd("sensor", "sensor"), to: instEnd("volley", "in"), exit: "match", weight: 1 },
-          { from: instEnd("sensor", "sensor"), to: instEnd("volley", "in"), exit: "rest", weight: 1 },
-        ],
-      });
-    },
+      }),
   ),
-  entry(
-    "Summon Portal",
-    "Other",
-    "other",
-    "stationary sustained dimensional warp portal",
-    "Opens a shimmering stationary dimensional portal at the cast point.",
-    () => makeCircleGraph({ effects: [tele(0.6), rad(0.4)], radius: 2.4, upkeepRate: 16 }),
+  spell(
+    "oil",
+    "material",
+    "Oil",
+    ALCHEMY_LEXICON_ID,
+    "area_cone(0.5 rad, 6m) -> manifest(oil) + imbue(oil)",
+    "Sprays slick combustible hydrocarbon fluid over floors and enemies ahead.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Forward cone spraying and staining targets in oil.",
+        shaper: "area_cone",
+        shaperParams: { angle: 0.5, range: 6.0 },
+        effects: [
+          { concept: "manifest", measure: "oil", weight: 0.6 },
+          { concept: "imbue", measure: "oil", params: { duration: 10 }, weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "acid",
+    "material",
+    "Acid",
+    ALCHEMY_LEXICON_ID,
+    "area_cone(0.45 rad, 5.5m) -> manifest(acid) + excavate(hardness=8)",
+    "Sprays a tight fuming jet of acid etching through metal grates and rock.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Forward acid jet melting stone and saturating surfaces.",
+        shaper: "area_cone",
+        shaperParams: { angle: 0.45, range: 5.5 },
+        effects: [
+          { concept: "manifest", measure: "acid", weight: 0.6 },
+          { concept: "excavate", measure: "acid", params: { hardness: 8 }, weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "blood",
+    "material",
+    "Blood",
+    ALCHEMY_LEXICON_ID,
+    "area_cone(0.55 rad, 5.5m) -> manifest(blood) + imbue(blood)",
+    "Sprays a generous fountain of fresh blood coating surfaces and creatures.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Forward cone spraying blood and applying blood stain.",
+        shaper: "area_cone",
+        shaperParams: { angle: 0.55, range: 5.5 },
+        effects: [
+          { concept: "manifest", measure: "blood", weight: 0.6 },
+          { concept: "imbue", measure: "blood", params: { duration: 10 }, weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "cement",
+    "material",
+    "Cement",
+    ALCHEMY_LEXICON_ID,
+    "close-range area_wall(4.0x1.6m) -> manifest(stone) + alloy(stone, temper=6)",
+    "Extrudes close-range fast-setting mortar that hardens cleanly into dense stone fortification.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Close-range fast-curing stone masonry fortification hardened with stone alloying.",
+        shaper: "area_wall",
+        shaperParams: { width: 4.0, thickness: 1.6 },
+        effects: [
+          { concept: "manifest", measure: "stone", weight: 0.6 },
+          { concept: "alloy", measure: "stone", params: { temper: 6 }, weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "chunk-of-soil",
+    "material",
+    "Chunk of Soil",
+    ALCHEMY_LEXICON_ID,
+    "bind_surface -> area_polygon(3.0m) -> manifest(stone) + manifest(wood)",
+    "Drops a dense earthen mound of packed dirt and organic loam onto the surface below.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Surface-projected mound of stone and organic matter.",
+        aim: { concept: "bind_surface", params: { maxDrop: 10 } },
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 3.0 },
+        effects: [
+          { concept: "manifest", measure: "stone", weight: 0.65 },
+          { concept: "manifest", measure: "wood", weight: 0.35 },
+        ],
+      }),
+  ),
+  spell(
+    "summon-wall",
+    "material",
+    "Summon Wall",
+    ALCHEMY_LEXICON_ID,
+    "area_wall(6.0x1.4m) -> manifest(stone) + alloy(stone, 7) + barrier(stone, 120)",
+    "Conjures a tempered solid masonry bulkhead blocking corridors and absorbing heavy fire.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Tempered fortified Summon Wall combining stone deposition, alloying, and barrier.",
+        shaper: "area_wall",
+        shaperParams: { width: 6.0, thickness: 1.4 },
+        effects: [
+          { concept: "manifest", measure: "stone", weight: 0.4 },
+          { concept: "alloy", measure: "stone", params: { temper: 7 }, weight: 0.25 },
+          { concept: "barrier", measure: "stone", params: { strength: 120, upkeep: 18 }, weight: 0.35 },
+        ],
+      }),
+  ),
+  spell(
+    "circle-of-water",
+    "material",
+    "Circle of Water",
+    ALCHEMY_LEXICON_ID,
+    "raycast(9m) -> area_polygon(4.8m) -> manifest(water) + imbue(water)",
+    "Floods a wide circular pocket downrange with clean water and soaks every occupant.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange circular deluge depositing water and wetting entities.",
+        maxRange: 9,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.8 },
+        effects: [
+          { concept: "manifest", measure: "water", weight: 0.65 },
+          { concept: "imbue", measure: "water", params: { duration: 9 }, weight: 0.35 },
+        ],
+      }),
+  ),
+  spell(
+    "circle-of-fire",
+    "material",
+    "Circle of Fire",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> area_ring(1.2..5.6m) -> manifest(heat, 0.70) + catalyze(heat, 5)",
+    "Ignites a wide roaring ring of catalyzed flames downrange around the target locus.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange wide annular ring of catalyzed wildfire.",
+        maxRange: 10,
+        shaper: "area_ring",
+        shaperParams: { innerRadius: 1.2, outerRadius: 5.6 },
+        effects: [
+          { concept: "manifest", measure: "heat", weight: 0.7 },
+          { concept: "catalyze", measure: "heat", params: { boost: 5 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "circle-of-oil",
+    "material",
+    "Circle of Oil",
+    ALCHEMY_LEXICON_ID,
+    "raycast(9m) -> area_polygon(4.6m) -> manifest(oil) + imbue(oil)",
+    "Submerges a circular area downrange in slippery flammable oil ready for ignition.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange circular oil pool soaking everything inside.",
+        maxRange: 9,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.6 },
+        effects: [
+          { concept: "manifest", measure: "oil", weight: 0.6 },
+          { concept: "imbue", measure: "oil", params: { duration: 10 }, weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "sea-of-water",
+    "material",
+    "Sea of Water",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> bind_surface -> area_polygon(7.5m) -> water + distill(water, 2.5)",
+    "Unleashes a subterranean tidal reservoir flooding entire caverns in distilled water.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Massive downrange surface-projected Sea of Water with purifying distillation.",
+        maxRange: 10,
+        bindSurface: 14,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 7.5 },
+        effects: [
+          { concept: "manifest", measure: "water", weight: 0.7 },
+          { concept: "distill", measure: "water", params: { purity: 2.5 }, weight: 0.3 },
+        ],
+      }),
+    { budget: 300 },
+  ),
+  spell(
+    "sea-of-oil",
+    "material",
+    "Sea of Oil",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> bind_surface -> area_polygon(7.2m) -> manifest(oil) + imbue(oil)",
+    "Fills a cavernous downrange basin with a vast combustible lake of crude oil.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange surface-projected Sea of Oil flooding an expansive basin.",
+        maxRange: 10,
+        bindSurface: 14,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 7.2 },
+        effects: [
+          { concept: "manifest", measure: "oil", weight: 0.65 },
+          { concept: "imbue", measure: "oil", params: { duration: 12 }, weight: 0.35 },
+        ],
+      }),
+    { budget: 300 },
+  ),
+  spell(
+    "sea-of-slime",
+    "material",
+    "Sea of Slime",
+    ALCHEMY_LEXICON_ID,
+    "raycast(10m) -> bind_surface -> area_polygon(6.8m) -> manifest(slime) + damp(slime, 0.15)",
+    "Deluges the cavern floor downrange in deep gelatinous mire that brings movement to a crawl.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange surface-projected Sea of Slime immobilizing movement.",
+        maxRange: 10,
+        bindSurface: 14,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 6.8 },
+        effects: [
+          { concept: "manifest", measure: "slime", weight: 0.65 },
+          { concept: "damp", measure: "slime", params: { factor: 0.15, upkeep: 24 }, weight: 0.35 },
+        ],
+      }),
+    { budget: 300 },
+  ),
+  spell(
+    "touch-of-water",
+    "material",
+    "Touch of Water",
+    PHYSICAL_LEXICON_ID,
+    "raycast -> area_polygon -> transmute(water) + dispel(water) (zero enum!)",
+    "Instantly transmutes all matter inside the aimed sphere into clear quenching water.",
+    (id) =>
+      makeTouchTransmuteGraph(
+        id,
+        "water",
+        { concept: "dispel", measure: "water", params: { strength: 30 } },
+        "Genuine Touch of Water using incoming water Measure on transmute.",
+      ),
+  ),
+  spell(
+    "touch-of-lava",
+    "material",
+    "Touch of Lava",
+    ALCHEMY_LEXICON_ID,
+    "raycast -> area_polygon -> transmute(lava) + manifest(heat)",
+    "Turns solids and foes inside the aimed sphere directly into incandescent magma.",
+    (id) =>
+      makeTouchTransmuteGraph(
+        id,
+        "lava",
+        { concept: "manifest", measure: "heat" },
+        "Genuine Touch of Lava using incoming lava Measure on transmute.",
+      ),
+  ),
+  spell(
+    "touch-of-blood",
+    "material",
+    "Touch of Blood",
+    ALCHEMY_LEXICON_ID,
+    "raycast -> area_polygon -> transmute(blood) + imbue(blood)",
+    "Transmutes matter inside the aimed volume instantaneously into fresh blood.",
+    (id) =>
+      makeTouchTransmuteGraph(
+        id,
+        "blood",
+        { concept: "imbue", measure: "blood", params: { duration: 10 } },
+        "Genuine Touch of Blood using incoming blood Measure on transmute.",
+      ),
+  ),
+  spell(
+    "touch-of-ice",
+    "material",
+    "Touch of Ice",
+    ALCHEMY_LEXICON_ID,
+    "raycast -> area_polygon -> transmute(ice) + alloy(ice, temper=4)",
+    "Crystallizes everything in the aimed sphere straight into tempered glacial ice.",
+    (id) =>
+      makeTouchTransmuteGraph(
+        id,
+        "ice",
+        { concept: "alloy", measure: "ice", params: { temper: 4 } },
+        "Genuine Touch of Ice using incoming ice Measure on transmute.",
+      ),
+  ),
+  spell(
+    "touch-of-wood",
+    "material",
+    "Touch of Wood",
+    ALCHEMY_LEXICON_ID,
+    "raycast -> area_polygon -> transmute(wood) + alloy(wood, temper=3)",
+    "Petrifies liquids and loose rock inside the aimed sphere into seasoned timber.",
+    (id) =>
+      makeTouchTransmuteGraph(
+        id,
+        "wood",
+        { concept: "alloy", measure: "wood", params: { temper: 3 } },
+        "Genuine Touch of Wood using incoming wood Measure on transmute.",
+      ),
   ),
 
-  // -- Host-Compiled Greek Letters & Spell Duplication (9)
-  entry(
-    "Alpha",
-    "Other",
-    "other",
-    "Host->Graph: copies 1st deck spell (shared subgraph)",
-    "Greek letter Alpha: duplicates the first spell on the wand, sharing 1 canonical subgraph.",
-    () => makeFormationGraph({ angles: [{ yaw: 0 }, { yaw: 0.06 }], bolt: { speed: 34, effects: [harm(0.55), rad(0.25), kin(0.2)] } }),
+  /* ======================================================================= */
+  /* E. MULTICAST (11 Spells)                                                */
+  /* ======================================================================= */
+  spell(
+    "double-spell",
+    "multicast",
+    "Double Spell",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(2, 0.12 rad) -> tight piercing twin electric bolts",
+    "Simultaneously casts two tightly paired piercing voltaic bolts down a twin bore.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Tight two-bolt Double Spell piercing electric multicast.",
+        lif: { threshold: 60, leak: 6.0 },
+        scatter: { count: 2, spreadAngle: 0.12, forwardDist: 0.1 },
+        projectile: { speed: 44, gravity: 0.5, pierce: 1, radius: 0.13 },
+        payloads: [
+          { concept: "manifest", measure: "electric", weight: 0.55 },
+          { concept: "manifest", measure: "damage", weight: 0.45 },
+        ],
+      }),
   ),
-  entry(
+  spell(
+    "triple-spell",
+    "multicast",
+    "Triple Spell",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(3, 0.42 rad) -> 3-bolt incendiary radiant fan",
+    "Fires three simultaneous incendiary radiant bolts sweeping a medium forward fan.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Three-bolt Triple Spell incendiary multicast fan.",
+        lif: { threshold: 70, leak: 6.0 },
+        scatter: { count: 3, spreadAngle: 0.42, forwardDist: 0.2 },
+        projectile: { speed: 36, gravity: 2.0, radius: 0.15 },
+        payloads: [
+          { concept: "manifest", measure: "heat", weight: 0.5 },
+          { concept: "manifest", measure: "damage", weight: 0.3 },
+          { concept: "manifest", measure: "radiance", weight: 0.2 },
+        ],
+      }),
+  ),
+  spell(
+    "quadruple-spell",
+    "multicast",
+    "Quadruple Spell",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(4, 0.32 rad) -> 4-bolt fan barrage",
+    "Releases four simultaneous arcane bolts sweeping a clean forward fan.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Four-bolt Quadruple Spell scatter multicast.",
+        lif: { threshold: 70, leak: 6.0 },
+        scatter: { count: 4, spreadAngle: 0.32 },
+        projectile: { speed: 36, gravity: 1, radius: 0.12 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "manifest", measure: "radiance", weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "octuple-spell",
+    "multicast",
+    "Octuple Spell",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(8, 0.58 rad) -> 8-bolt shotgun wall",
+    "Unleashes eight synchronized bolts forming a dense sweeping wall of fire.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Eight-bolt Octuple Spell shotgun volley.",
+        lif: { threshold: 75, leak: 6.0 },
+        scatter: { count: 8, spreadAngle: 0.58 },
+        projectile: { speed: 34, gravity: 1.5, radius: 0.11 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "manifest", measure: "kinetic", weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "myriad-spell",
+    "multicast",
+    "Myriad Spell",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(16, 1.25 rad) -> 16-bolt full-chamber deluge",
+    "Discharges sixteen simultaneous fanned bolts saturating an entire chamber.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Sixteen-bolt Myriad Spell deluge.",
+        lif: { threshold: 78, leak: 6.0 },
+        scatter: { count: 16, spreadAngle: 1.25 },
+        projectile: { speed: 34, gravity: 1.2, bounce: 1, radius: 0.1 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+          { concept: "manifest", measure: "radiance", weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "double-scatter-spell",
+    "multicast",
+    "Double Scatter Spell",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(2, 0.78 rad) -> wide bouncing twin spread",
+    "Wide-aperture two-bolt multicast rebounding off corridor walls.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Wide Double Scatter Spell with wall ricochets.",
+        lif: { threshold: 60, leak: 6.0 },
+        scatter: { count: 2, spreadAngle: 0.78 },
+        projectile: { speed: 32, gravity: 2, bounce: 2, radius: 0.12 },
+        payloads: [
+          { concept: "manifest", measure: "kinetic", weight: 0.5 },
+          { concept: "manifest", measure: "damage", weight: 0.5 },
+        ],
+      }),
+  ),
+  spell(
+    "triple-scatter-spell",
+    "multicast",
+    "Triple Scatter Spell",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(3, 1.08 rad) -> broad ricochet fan",
+    "Broad-angle three-bolt scatter bouncing across rocky alcoves.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Broad Triple Scatter Spell with ricocheting bolts.",
+        lif: { threshold: 65, leak: 6.0 },
+        scatter: { count: 3, spreadAngle: 1.08 },
+        projectile: { speed: 30, gravity: 2.5, bounce: 2, radius: 0.12 },
+        payloads: [
+          { concept: "manifest", measure: "kinetic", weight: 0.5 },
+          { concept: "manifest", measure: "damage", weight: 0.5 },
+        ],
+      }),
+  ),
+  spell(
+    "quadruple-scatter-spell",
+    "multicast",
+    "Quadruple Scatter Spell",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(4, 1.38 rad) -> wide 4-bolt room clearer",
+    "Wide 80-degree four-bolt scatter sweeping rooms and bouncing round corners.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Wide Quadruple Scatter Spell sweeping entire chambers.",
+        lif: { threshold: 70, leak: 6.0 },
+        scatter: { count: 4, spreadAngle: 1.38 },
+        projectile: { speed: 30, gravity: 2, bounce: 3, radius: 0.12 },
+        payloads: [
+          { concept: "manifest", measure: "kinetic", weight: 0.45 },
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+        ],
+      }),
+  ),
+  spell(
+    "formation-behind-your-back",
+    "multicast",
+    "Formation - Behind Your Back",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(2, 2*pi rad) -> opposing 0-deg forward and 180-deg rear discharge",
+    "Fires one bolt straight ahead and an identical counter-bolt directly behind your back.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Opposing 0-degree forward and 180-degree rear Formation scatter.",
+        lif: { threshold: 65, leak: 6.0 },
+        scatter: { count: 2, spreadAngle: 6.2832 },
+        projectile: { speed: 36, gravity: 0, radius: 0.14 },
+        payloads: [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 14 }, weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "formation-above-and-below",
+    "multicast",
+    "Formation - Above And Below",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> area_wall(5.2x0.8m) -> scatter(3, 2.1 rad) -> vertical flank spread",
+    "Splits casts outward across an orthogonal slab to clear ledges above and below.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("slab", "area_wall", { width: 5.2, thickness: 0.8 }, "mana"),
+        makeConceptNode("fan", "scatter", { count: 3, spreadAngle: 2.1 }, "mana"),
+        makeConceptNode("bolt", "projectile", { speed: 32, gravity: 0, radius: 0.14 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "slab", { weight: 1 }),
+        makeChannel("slab", "fan", { exit: "flow", weight: 1 }),
+        makeChannel("fan", "bolt", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "bolt",
+        "match",
+        [
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 14 }, weight: 0.45 },
+        ],
+        "hit",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Orthogonal slab three-way Formation - Above And Below.",
+      );
+    },
+  ),
+  spell(
+    "formation-trifurcated",
+    "multicast",
+    "Formation - Trifurcated",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> area_polygon(sides=3, r=2.6) -> scatter(3, 0.95 rad) -> triangular 3-prong lance",
+    "Projects three evenly separated thermal bolts from an exact triangular locus.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("tri", "area_polygon", { sides: 3, radius: 2.6 }, "mana"),
+        makeConceptNode("fan", "scatter", { count: 3, spreadAngle: 0.95 }, "mana"),
+        makeConceptNode("bolt", "projectile", { speed: 34, gravity: 0.5, radius: 0.14 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "tri", { weight: 1 }),
+        makeChannel("tri", "fan", { exit: "flow", weight: 1 }),
+        makeChannel("fan", "bolt", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "bolt",
+        "match",
+        [
+          { concept: "manifest", measure: "heat", weight: 0.5 },
+          { concept: "manifest", measure: "damage", weight: 0.5 },
+        ],
+        "hit",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Exact 3-gon Formation - Trifurcated three-prong cast.",
+      );
+    },
+  ),
+
+  /* ======================================================================= */
+  /* F. UTILITY (14 Spells)                                                  */
+  /* ======================================================================= */
+  spell(
+    "small-teleport-bolt",
+    "utility",
+    "Small Teleport Bolt",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> fast short-range blink dart(speed=62) --MATCH/REST--> teleport(maxRange=8)",
+    "Rapid snappy blink dart teleporting the caster instantaneously across short 8m gaps.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 55, 6.0),
+        makeConceptNode("zip", "projectile", { speed: 62, gravity: 0, radius: 0.1 }, "mana"),
+        makeConceptNode("blink_hit", "teleport", { maxRange: 8 }, "mana"),
+        makeConceptNode("blink_end", "teleport", { maxRange: 8 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "zip", { weight: 1 }),
+        makeChannel("zip", "blink_hit", { exit: "match", weight: 1 }),
+        makeChannel("zip", "blink_end", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "High-speed short-range 8m instant blink dart Small Teleport Bolt.",
+      );
+    },
+  ),
+  spell(
+    "homebringer-teleport-bolt",
+    "utility",
+    "Homebringer Teleport Bolt",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> electric bolt --MATCH--> tether(electric) + teleport(electric, 26m)",
+    "Hooks a distant enemy and warps them directly toward the caster's waiting kill zone.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Homebringer bolt tethering and relocating struck entities.",
+        lif: { threshold: 65, leak: 6.0 },
+        carrierMeasure: "electric",
+        projectile: { speed: 38, gravity: 0, radius: 0.16 },
+        payloads: [
+          {
+            concept: "tether",
+            measure: "electric",
+            params: { stiffness: 75, maxLength: 16, upkeep: 18 },
+            weight: 0.4,
+          },
+          { concept: "teleport", measure: "electric", params: { maxRange: 26 }, weight: 0.6 },
+        ],
+      }),
+  ),
+  spell(
+    "teleporting-cast",
+    "utility",
+    "Teleporting Cast",
+    PHYSICAL_LEXICON_ID,
+    "raycast(18m) --MATCH--> area_polygon(2.5m) -> sense_hostile -> area_polygon(2.5m) -> damage",
+    "Teleports a spell's manifest point instantaneously onto the nearest detected hostile downrange.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("seek", "raycast", { maxRange: 18 }, "mana"),
+        makeConceptNode("scan", "area_polygon", { sides: 0, radius: 2.5 }, "mana"),
+        makeConceptNode("lock", "sense_hostile", { minCount: 1, timeout: 0 }, "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 2.5 }, "mana"),
+        makeConceptNode("strike", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("ping", "manifest", { rate: 0 }, "radiance"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "seek", { weight: 1 }),
+        makeChannel("seek", "scan", { exit: "match", weight: 1 }),
+        makeChannel("seek", "ping", { exit: "rest", weight: 1 }),
+        makeChannel("scan", "lock", { exit: "flow", weight: 1 }),
+        makeChannel("lock", "zone", { exit: "match", weight: 1 }),
+        makeChannel("zone", "strike", { exit: "flow", weight: 1 }),
+        makeChannel("lock", "ping", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Hostile-seeking Teleporting Cast wrapping raycast impact in a 2.5m hostile probe before striking.",
+      );
+    },
+  ),
+  spell(
+    "warp-cast",
+    "utility",
+    "Warp Cast",
+    PHYSICAL_LEXICON_ID,
+    "raycast(26m) --MATCH/REST--> remote area_polygon(3.0m) -> radiance + launch",
+    "Projects a spell's origin instantaneously downrange up to 26 meters before manifesting its burst.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("warp", "raycast", { maxRange: 26 }, "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.0 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "warp", { weight: 1 }),
+        makeChannel("warp", "zone", { exit: "match", weight: 1 }),
+        makeChannel("warp", "zone", { exit: "rest", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "zone",
+        "flow",
+        [
+          { concept: "manifest", measure: "radiance", weight: 0.45 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 20 }, weight: 0.55 },
+        ],
+        "out",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Long-range Warp Cast manifesting downrange on contact or at maxRange.",
+      );
+    },
+  ),
+  spell(
+    "inner-spell",
+    "utility",
+    "Inner Spell",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> area_polygon(1.8m) -> manifest(cohesion) + cloak(0.3)",
+    "Turns a spell's locus inward onto the caster's own body for self-healing and concealment.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Self-targeted Inner Spell binding cohesion and cloak directly to the caster.",
+        aim: { concept: "bind_caster" },
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 1.8 },
+        effects: [
+          { concept: "manifest", measure: "cohesion", weight: 0.6 },
+          { concept: "cloak", measure: "mana", params: { opacity: 0.3, upkeep: 18 }, weight: 0.4 },
+        ],
+      }),
+  ),
+  spell(
+    "summon-platform",
+    "utility",
+    "Summon Platform",
+    ALCHEMY_LEXICON_ID,
+    "raycast(8m) -> area_wall(5.5x0.8m) -> manifest(stone) + levitate lift + alloy(stone, 5)",
+    "Materializes a suspended horizontal stone bridge 8m downrange buoyed by an upward levitation field.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Remote 8m horizontal stone bridge buoyed with upward levitation lift.",
+        maxRange: 8,
+        shaper: "area_wall",
+        shaperParams: { width: 5.5, thickness: 0.8 },
+        effects: [
+          { concept: "manifest", measure: "stone", weight: 0.45 },
+          { concept: "levitate", measure: "mana", params: { lift: 24, upkeep: 18 }, weight: 0.35 },
+          { concept: "alloy", measure: "stone", params: { temper: 5 }, weight: 0.2 },
+        ],
+      }),
+  ),
+  spell(
+    "summon-rock",
+    "utility",
+    "Summon Rock",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> heavy rolling boulder(gravity=18, bounce=3) -> manifest(stone) + launch + alloy(stone)",
+    "Conjures a massive rolling stone boulder that crushes enemies down slopes.",
+    (id) =>
+      makeBoltGraph({
+        id,
+        lexicon: ALCHEMY_LEXICON_ID,
+        doc: "Heavy rolling stone boulder crushing targets along slopes.",
+        lif: { threshold: 75, leak: 6.0 },
+        projectile: { speed: 12, gravity: 18, bounce: 3, radius: 0.48 },
+        payloads: [
+          { concept: "manifest", measure: "stone", weight: 0.4 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 24 }, weight: 0.35 },
+          { concept: "alloy", measure: "stone", params: { temper: 5 }, weight: 0.25 },
+        ],
+      }),
+  ),
+  spell(
+    "spells-to-acid",
+    "utility",
+    "Spells To Acid",
+    ALCHEMY_LEXICON_ID,
+    "area_polygon(6m) -> sense_motion(3.8, 5s) --MATCH--> transmute(acid) + manifest(acid) + catalyze(acid)",
+    "Arms a 5s ward detecting fast projectiles in a 6m radius and turning them into catalyzed acid.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Motion-triggered Spells To Acid arming for 5s to turn fast projectiles into catalyzed acid.",
+        areaRadius: 6.0,
+        sensor: "sense_motion",
+        sensorParams: { minSpeed: 3.8, timeout: 5.0 },
+        sensorMeasure: "mana",
+        onMatch: [
+          { concept: "transmute", measure: "acid", weight: 0.35 },
+          { concept: "manifest", measure: "acid", weight: 0.35 },
+          { concept: "catalyze", measure: "acid", params: { boost: 4 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "spells-to-black-holes",
+    "utility",
+    "Spells To Black Holes",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(6m) -> sense_motion(3.8, 5s) --MATCH--> attract(80) + excavate(18)",
+    "Arms a 5s ward collapsing fast incoming projectiles into miniature terrain-eating gravitational voids.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Motion-triggered Spells To Black Holes arming for 5s to turn fast shots into voids.",
+        areaRadius: 6.0,
+        sensor: "sense_motion",
+        sensorParams: { minSpeed: 3.8, timeout: 5.0 },
+        sensorMeasure: "mana",
+        onMatch: [
+          { concept: "attract", measure: "mana", params: { strength: 80, upkeep: 18 }, weight: 0.5 },
+          { concept: "excavate", measure: "mana", params: { hardness: 18 }, weight: 0.5 },
+        ],
+      }),
+  ),
+  spell(
+    "spells-to-death-crosses",
+    "utility",
+    "Spells To Death Crosses",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(6m) -> sense_motion(3.8, 5s) --MATCH--> area_wall(5m) damage + radiance",
+    "Arms a 5s ward turning fast active projectiles in flight into glowing Death Cross slashes.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("scan_zone", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
+        makeConceptNode("motion", "sense_motion", { minSpeed: 3.8, timeout: 5.0 }, "mana"),
+        makeConceptNode("cross", "area_wall", { width: 5.0, thickness: 0.6 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "scan_zone", { weight: 1 }),
+        makeChannel("scan_zone", "motion", { exit: "flow", weight: 1 }),
+        makeChannel("motion", "cross", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "cross",
+        "flow",
+        [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "manifest", measure: "radiance", weight: 0.4 },
+        ],
+        "slash",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Motion-sensed 5s ward converting fast projectiles into cruciform Death Cross slashes.",
+      );
+    },
+  ),
+  spell(
+    "spells-to-magic-missiles",
+    "utility",
+    "Spells To Magic Missiles",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(6m) -> sense_motion(3.8, 5s) --MATCH--> homing rocket + heat + launch",
+    "Arms a 5s ward replacing fast incoming spells with self-guiding explosive homing rockets.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
+        makeConceptNode("motion", "sense_motion", { minSpeed: 3.8, timeout: 5.0 }, "mana"),
+        makeConceptNode("rocket", "projectile", { speed: 24, gravity: 0, homing: 12, radius: 0.2 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "zone", { weight: 1 }),
+        makeChannel("zone", "motion", { exit: "flow", weight: 1 }),
+        makeChannel("motion", "rocket", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "rocket",
+        "match",
+        [
+          { concept: "manifest", measure: "heat", weight: 0.5 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 20 }, weight: 0.5 },
+        ],
+        "boom",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Motion-sensed 5s ward converting fast spells into homing Magic Missiles.",
+      );
+    },
+  ),
+  spell(
+    "spells-to-nukes",
+    "utility",
+    "Spells To Nukes",
+    ALCHEMY_LEXICON_ID,
+    "area_polygon(6.5m) -> sense_motion(4.0, 5s) --MATCH--> gunpowder + catalyze(heat, 7) + excavate(18)",
+    "Arms a 5s ward transforming fast projectiles within range into thermobaric detonations.",
+    (id) =>
+      makeSensorGateGraph({
+        id,
+        doc: "Motion-sensed 5s Spells To Nukes catalyzing catastrophic blasts on fast projectiles.",
+        areaRadius: 6.5,
+        sensor: "sense_motion",
+        sensorParams: { minSpeed: 4.0, timeout: 5.0 },
+        sensorMeasure: "mana",
+        onMatch: [
+          { concept: "manifest", measure: "gunpowder", weight: 0.3 },
+          { concept: "catalyze", measure: "heat", params: { boost: 7 }, weight: 0.35 },
+          { concept: "excavate", measure: "heat", params: { hardness: 18 }, weight: 0.35 },
+        ],
+      }),
+  ),
+  spell(
+    "spells-to-giga-sawblades",
+    "utility",
+    "Spells To Giga Sawblades",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(6m) -> sense_motion(3.8, 5s) --MATCH--> boomerang(returnDist=9) -> damage + excavate",
+    "Arms a 5s ward replacing fast airborne projectiles with spinning returning giant sawblades.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
+        makeConceptNode("motion", "sense_motion", { minSpeed: 3.8, timeout: 5.0 }, "mana"),
+        makeConceptNode("saw", "boomerang", { speed: 24, returnDist: 9, radius: 0.42 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "zone", { weight: 1 }),
+        makeChannel("zone", "motion", { exit: "flow", weight: 1 }),
+        makeChannel("motion", "saw", { exit: "match", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "saw",
+        "match",
+        [
+          { concept: "manifest", measure: "damage", weight: 0.6 },
+          { concept: "excavate", measure: "kinetic", params: { hardness: 10 }, weight: 0.4 },
+        ],
+        "rip",
+      );
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Motion-sensed 5s ward converting fast projectiles into returning Giga Sawblades.",
+      );
+    },
+  ),
+  spell(
+    "phantom-cloak",
+    "utility",
+    "Phantom Cloak",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> area_polygon(2.6m) -> cloak(opacity=0.12) + damp(0.6)",
+    "Wraps the caster in a shimmering optical veil masking them from hostile world sensors.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Caster-bound optical concealment cloak.",
+        aim: { concept: "bind_caster" },
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 2.6 },
+        effects: [
+          { concept: "cloak", measure: "mana", params: { opacity: 0.12, upkeep: 20 }, weight: 0.7 },
+          { concept: "damp", measure: "mana", params: { factor: 0.6, upkeep: 16 }, weight: 0.3 },
+        ],
+      }),
+  ),
+
+  /* ======================================================================= */
+  /* G. PASSIVE (7 Spells)                                                   */
+  /* ======================================================================= */
+  spell(
+    "electric-torch",
+    "passive",
+    "Electric Torch",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> radiance lantern + pulse_repeat(3, 0.4s) -> sense_hostile -> electric spark + wet sensor",
+    "Illuminates dark caverns while selectively shocking nearby hostiles without harming allies.",
+    (id) => {
+      const [wLight, wShock, wWet] = dyadicWeights([0.4, 0.45, 0.15], 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("self", "bind_caster", undefined, "mana"),
+        makeConceptNode("lantern", "area_polygon", { sides: 0, radius: 5.5 }, "mana"),
+        makeConceptNode("glow", "manifest", { rate: 0 }, "radiance"),
+        makeConceptNode("shock_zone", "area_polygon", { sides: 0, radius: 4.5 }, "mana"),
+        makeConceptNode("ticks", "pulse_repeat", { count: 3, interval: 0.4 }, "mana"),
+        makeConceptNode("hostile_check", "sense_hostile", { minCount: 1, timeout: 0 }, "mana"),
+        makeConceptNode("spark", "manifest", { rate: 0 }, "electric"),
+        makeConceptNode("wet_zone", "area_polygon", { sides: 0, radius: 3.5 }, "mana"),
+        makeConceptNode("wet_sense", "sense_substance", { threshold: 0.3, timeout: 0 }, "water"),
+        makeConceptNode("chill", "manifest", { rate: 0 }, "frost"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "self", { weight: 1 }),
+        makeChannel("self", "lantern", { exit: "flow", weight: wLight! }),
+        makeChannel("lantern", "glow", { exit: "flow", weight: 1 }),
+        makeChannel("self", "shock_zone", { exit: "flow", weight: wShock! }),
+        makeChannel("shock_zone", "ticks", { exit: "flow", weight: 1 }),
+        makeChannel("ticks", "hostile_check", { exit: "match", weight: 1 }),
+        makeChannel("hostile_check", "spark", { exit: "match", weight: 1 }),
+        makeChannel("self", "wet_zone", { exit: "flow", weight: wWet! }),
+        makeChannel("wet_zone", "wet_sense", { exit: "flow", weight: 1 }),
+        makeChannel("wet_sense", "chill", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Passive caster-bound Electric Torch illuminating surroundings and selectively shocking nearby hostiles.",
+      );
+    },
+  ),
+  spell(
+    "summon-tiny-ghost",
+    "passive",
+    "Summon Tiny Ghost",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> orbit(1.8m, 4.0s) --FLOW--> area_polygon(4.5m) -> sense_hostile -> homing dart",
+    "Conjures a loyal spectral familiar orbiting your shoulder and firing darts at hostiles within 4.5m.",
+    (id) => {
+      const [wDmg, wRad] = dyadicBudgetPair(0.6, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("self", "bind_caster", undefined, "mana"),
+        makeConceptNode(
+          "familiar",
+          "orbit",
+          { radius: 1.8, angularSpeed: 4.2, phaseOffset: 0, duration: 4.0 },
+          "mana",
+        ),
+        makeConceptNode("scan", "area_polygon", { sides: 0, radius: 4.5 }, "mana"),
+        makeConceptNode("watch", "sense_hostile", { minCount: 1, timeout: 0 }, "mana"),
+        makeConceptNode("dart", "projectile", { speed: 32, gravity: 0, homing: 10, radius: 0.1 }, "mana"),
+        makeConceptNode("hit_dmg", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("hit_rad", "manifest", { rate: 0 }, "radiance"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "self", { weight: 1 }),
+        makeChannel("self", "familiar", { exit: "flow", weight: 1 }),
+        makeChannel("familiar", "scan", { exit: "flow", weight: 1 }),
+        makeChannel("scan", "watch", { exit: "flow", weight: 1 }),
+        makeChannel("watch", "dart", { exit: "match", weight: 1 }),
+        makeChannel("dart", "hit_dmg", { exit: "match", weight: wDmg }),
+        makeChannel("dart", "hit_rad", { exit: "match", weight: wRad }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Orbiting passive Tiny Ghost familiar scanning 4.5m around its orbit for hostiles.",
+      );
+    },
+  ),
+  spell(
+    "personal-plasma-halo",
+    "passive",
+    "Personal Plasma Halo",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> orbit(2.4m, w=5.2, 4.0s) -> FLOW(0.20) heat + MATCH radiance + damage",
+    "Maintains a blazing superheated plasma ember orbiting steadily around the caster.",
+    (id) =>
+      makeOrbitSpellGraph({
+        id,
+        doc: "Passive caster-bound orbiting plasma halo.",
+        bindCaster: true,
+        radius: 2.4,
+        angularSpeed: 5.2,
+        duration: 4.0,
+        flowEffect: { concept: "manifest", measure: "heat", weight: 0.2 },
+        hitEffects: [
+          { concept: "manifest", measure: "radiance", weight: 0.45 },
+          { concept: "manifest", measure: "damage", weight: 0.55 },
+        ],
+      }),
+  ),
+  spell(
+    "aegis-levitation-mantle",
+    "passive",
+    "Aegis Levitation Mantle",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> area_ring(0.8..2.5m) -> levitate(22) + barrier(80)",
+    "Passive buoyant cloak counteracting gravity while buffering light glancing projectiles.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Caster-bound levitation and micro-barrier mantle.",
+        aim: { concept: "bind_caster" },
+        shaper: "area_ring",
+        shaperParams: { innerRadius: 0.8, outerRadius: 2.5 },
+        effects: [
+          { concept: "levitate", measure: "mana", params: { lift: 22, upkeep: 12 }, weight: 0.5 },
+          { concept: "barrier", measure: "mana", params: { strength: 80, upkeep: 12 }, weight: 0.5 },
+        ],
+      }),
+  ),
+  spell(
+    "stasis-anchor-aura",
+    "passive",
+    "Stasis Anchor Aura",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> area_ring(1.6..4.2m) -> damp(frost, 0.25) + anchor(frost, 50)",
+    "Projects a chilling perimeter ring that slows and pins pursuing monsters just out of reach.",
+    (id) =>
+      makeAreaGraph({
+        id,
+        lexicon: PHYSICAL_LEXICON_ID,
+        doc: "Passive outer cryo-stasis ring slowing and anchoring close pursuers.",
+        aim: { concept: "bind_caster" },
+        shaper: "area_ring",
+        shaperParams: { innerRadius: 1.6, outerRadius: 4.2 },
+        effects: [
+          { concept: "damp", measure: "frost", params: { factor: 0.25, upkeep: 12 }, weight: 0.55 },
+          { concept: "anchor", measure: "frost", params: { strength: 50, upkeep: 12 }, weight: 0.45 },
+        ],
+      }),
+  ),
+  spell(
+    "alchemist-distillation-aura",
+    "passive",
+    "Alchemist's Distillation Aura",
+    ALCHEMY_LEXICON_ID,
+    "raycast(7m) -> area_polygon(4.0m) -> distill(water, 3.5) + manifest(water) + dispel(water, 25)",
+    "Projects a purifying alchemical zone downrange that distills water puddles and neutralizes hostile fields.",
+    (id) =>
+      makeAimedAreaGraph({
+        id,
+        doc: "Downrange purifying distillation, water deposition, and dispel aura.",
+        maxRange: 7,
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 4.0 },
+        effects: [
+          { concept: "distill", measure: "water", params: { purity: 3.5 }, weight: 0.4 },
+          { concept: "manifest", measure: "water", weight: 0.3 },
+          { concept: "dispel", measure: "water", params: { strength: 25 }, weight: 0.3 },
+        ],
+      }),
+  ),
+  spell(
+    "repulsion-ward",
+    "passive",
+    "Repulsion Ward",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> area_ring(1.0..3.4m) -> sense_motion(4.0, 5s) --MATCH--> repel(kinetic, 95)",
+    "Passive 5s projectile-deflection ward firing an outward kinetic push whenever fast shots approach.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("self", "bind_caster", undefined, "mana"),
+        makeConceptNode("ring", "area_ring", { innerRadius: 1.0, outerRadius: 3.4 }, "mana"),
+        makeConceptNode("watch", "sense_motion", { minSpeed: 4.0, timeout: 5.0 }, "mana"),
+        makeConceptNode("shove", "repel", { strength: 95, upkeep: 16 }, "kinetic"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "self", { weight: 1 }),
+        makeChannel("self", "ring", { exit: "flow", weight: 1 }),
+        makeChannel("ring", "watch", { exit: "flow", weight: 1 }),
+        makeChannel("watch", "shove", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Motion-triggered passive 5s Repulsion Ward deflecting fast incoming hazards.",
+      );
+    },
+  ),
+
+  /* ======================================================================= */
+  /* H. OTHER (14 Spells)                                                    */
+  /* ======================================================================= */
+  spell(
+    "gamma",
+    "other",
     "Gamma",
-    "Other",
-    "other",
-    "Host->Graph: copies last deck spell (shared subgraph)",
-    "Greek letter Gamma: duplicates the final spell on the wand (infinite limited-charge trick).",
-    () => makeFormationGraph({ angles: [{ yaw: -0.05 }, { yaw: 0.05 }], bolt: { carrierMeasure: "heat", speed: 22, burstRadius: 2.4, effects: [heat(0.55), harm(0.3), kin(0.15)] } }),
-  ),
-  entry(
-    "Mu",
-    "Other",
-    "other",
-    "Host->Graph: applies all wand modifiers to payload",
-    "Greek letter Mu: stacks every modifier on the wand onto a single supercharged bolt.",
-    () => bolt({ speed: 34, dur: 2.2, body: 0.12, radius: 2.2, gravity: 0, homing: 3.2, pierce: 4, effects: [harm(0.5), heat(0.25), elec(0.25)], trail: { effects: [heat(0.5), elec(0.5)], radius: 0.9 } }),
-  ),
-  entry(
-    "Omega",
-    "Other",
-    "other",
-    "Host->Graph: casts every spell on wand together via exact 1/3 split",
-    "Greek letter Omega: fires every spell in the wand simultaneously as one multi-instance Graph.",
-    () => {
-      const share = dyadicShare(1, 3);
-      return multiInstanceGraph({
-        subgraphs: {
-          s_kin: makeBoltSubgraph({ subgraphName: "s_kin", speed: 36, effects: [harm(0.6), kin(0.4)] }),
-          s_heat: makeBoltSubgraph({ subgraphName: "s_heat", carrierMeasure: "heat", speed: 24, burstRadius: 2.4, effects: [heat(0.6), kin(0.4)] }),
-          s_elec: makeBoltSubgraph({ subgraphName: "s_elec", carrierMeasure: "electricity", speed: 44, effects: [elec(0.7), rad(0.3)] }),
-        },
-        nodes: [makeEntryNode("mana", { name: "in" })],
-        instances: [
-          { graph: "s_kin", name: "s_0" },
-          { graph: "s_heat", name: "s_1" },
-          { graph: "s_elec", name: "s_2" },
-        ],
-        channels: [
-          { from: "in", to: instEnd("s_0", "in"), weight: share },
-          { from: "in", to: instEnd("s_1", "in"), weight: share },
-          { from: "in", to: instEnd("s_2", "in"), weight: share },
-        ],
-      });
-    },
-    { featured: true },
-  ),
-  entry(
-    "Phi",
-    "Other",
-    "other",
-    "Host->Graph: echoes all projectiles on wand",
-    "Greek letter Phi: copies every projectile spell in the wand into a parallel salvo.",
-    () => makeFormationGraph({ angles: [{ yaw: -0.18 }, { yaw: 0 }, { yaw: 0.18 }], bolt: { speed: 32, effects: [harm(0.55), kin(0.45)] } }),
-  ),
-  entry(
-    "Sigma",
-    "Other",
-    "other",
-    "Host->Graph: echoes all static projectiles on wand",
-    "Greek letter Sigma: copies every static AoE spell on the wand (free Circle of Vigour).",
-    () => {
-      const [wHeal, wShell] = dyadicBudgetPair(0.65, 1);
-      const [wSh, wRad] = dyadicWeights([0.7, 0.3], wShell);
-      return directGraph(
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> split_echo(2, decay=0.84) -> nested tail-spell electric bolt subgraph",
+    "Greek-letter closer echoing the wand's final spell subgraph with high energy retention.",
+    (id) => {
+      const [wElec, wDmg] = dyadicBudgetPair(0.55, 1);
+      const tailSub = makeSubgraph(
         [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode("heal", "healing", "emit", emitParams({ radius: 3.6, upkeepRate: 20, falloff: 0.2 })),
-          makeConceptNode("sh", "shield", "emit", emitParams({ radius: 3.6, shape: SHAPE.SHELL, upkeepRate: 20, falloff: 0.2 })),
-          makeConceptNode("rad", "radiance", "emit", emitParams({ radius: 3.6, shape: SHAPE.SHELL, upkeepRate: 20, falloff: 0.2 })),
+          makeEntryNode("in", "mana"),
+          makeConceptNode("proj", "projectile", { speed: 46, gravity: 0, radius: 0.16 }, "electric"),
+          makeConceptNode("hit_elec", "manifest", { rate: 0 }, "electric"),
+          makeConceptNode("hit_dmg", "manifest", { rate: 0 }, "damage"),
         ],
         [
-          { from: "in", to: "heal", weight: wHeal },
-          { from: "in", to: "sh", weight: wSh! },
-          { from: "in", to: "rad", weight: wRad! },
+          makeChannel("in", "proj", { weight: 1 }),
+          makeChannel("proj", "hit_elec", { exit: "match", weight: wElec }),
+          makeChannel("proj", "hit_dmg", { exit: "match", weight: wDmg }),
         ],
+        { id: "gamma_tail" },
+      );
+      return composedGraph(
+        PHYSICAL_LEXICON_ID,
+        { gamma_tail: tailSub },
+        [
+          makeEntryNode("in", "mana"),
+          makeLifNode("lif", "mana", 65, 6.0),
+          makeConceptNode("echo", "split_echo", { count: 2, decay: 0.84 }, "mana"),
+        ],
+        [{ graph: "gamma_tail", name: "last_spell" }],
+        [
+          makeChannel("in", "lif", { weight: 1 }),
+          makeChannel("lif", "echo", { weight: 1 }),
+          makeChannel("echo", instEnd("last_spell", "in"), { exit: "match", weight: 1 }),
+        ],
+        id,
+        "Greek-letter Gamma replicating the wand's tail subgraph via LIF-gated split_echo.",
       );
     },
   ),
-  entry(
-    "Tau",
-    "Other",
+  spell(
+    "mu",
     "other",
-    "Host->Graph: copies the next 2 spells together",
-    "Greek letter Tau: duplicates the next two spells on the wand in a twin cast.",
-    () => makeFormationGraph({ angles: [{ yaw: -0.1 }, { yaw: 0.1 }], bolt: { speed: 28, burstRadius: 1.6, effects: [elec(0.5), heat(0.5)] } }),
+    "Mu",
+    PHYSICAL_LEXICON_ID,
+    "pulse_repeat(3) -> nested modifier-amplified subgraph (FLOW 0.20 accelerate + weaken + damage)",
+    "Greek-letter modifier amplifier repeating a bundled stack of haste and weaken modifiers.",
+    (id) => {
+      const modStack = makeSubgraph(
+        [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("bolt", "projectile", { speed: 24, gravity: 0, radius: 0.15 }, "mana"),
+          makeConceptNode("haste", "accelerate", { factor: 2.2, upkeep: 18 }, "kinetic"),
+          makeConceptNode("hex", "weaken", { factor: 1.9, upkeep: 16 }, "mana"),
+          makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
+        ],
+        [
+          makeChannel("in", "bolt", { weight: 1 }),
+          makeChannel("bolt", "haste", { exit: "flow", weight: 0.2 }),
+          makeChannel("bolt", "hex", { exit: "match", weight: 0.35 }),
+          makeChannel("bolt", "hit", { exit: "match", weight: 0.65 }),
+        ],
+        { id: "mu_mod_stack" },
+      );
+      return composedGraph(
+        PHYSICAL_LEXICON_ID,
+        { mu_mod_stack: modStack },
+        [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("rep", "pulse_repeat", { count: 3, interval: 0.1 }, "mana"),
+        ],
+        [{ graph: "mu_mod_stack", name: "stack" }],
+        [
+          makeChannel("in", "rep", { weight: 1 }),
+          makeChannel("rep", instEnd("stack", "in"), { exit: "match", weight: 1 }),
+        ],
+        id,
+        "Greek-letter Mu applying bundled haste and weaken modifiers across repeated casts.",
+      );
+    },
   ),
-  entry(
+  spell(
+    "phi",
+    "other",
+    "Phi",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(4, 0.65 rad) -> shared nested projectile subgraph",
+    "Greek-letter projectile duplicator fanning four clean copies of a projectile subgraph.",
+    (id) => {
+      const [wDmg, wRad] = dyadicBudgetPair(0.6, 1);
+      const pSub = makeSubgraph(
+        [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("proj", "projectile", { speed: 36, gravity: 0.8, bounce: 1, radius: 0.13 }, "mana"),
+          makeConceptNode("hit_dmg", "manifest", { rate: 0 }, "damage"),
+          makeConceptNode("hit_rad", "manifest", { rate: 0 }, "radiance"),
+        ],
+        [
+          makeChannel("in", "proj", { weight: 1 }),
+          makeChannel("proj", "hit_dmg", { exit: "match", weight: wDmg }),
+          makeChannel("proj", "hit_rad", { exit: "match", weight: wRad }),
+        ],
+        { id: "phi_proj" },
+      );
+      return composedGraph(
+        PHYSICAL_LEXICON_ID,
+        { phi_proj: pSub },
+        [
+          makeEntryNode("in", "mana"),
+          makeLifNode("lif", "mana", 65, 6.0),
+          makeConceptNode("fan", "scatter", { count: 4, spreadAngle: 0.65 }, "mana"),
+        ],
+        [{ graph: "phi_proj", name: "arm" }],
+        [
+          makeChannel("in", "lif", { weight: 1 }),
+          makeChannel("lif", "fan", { weight: 1 }),
+          makeChannel("fan", instEnd("arm", "in"), { exit: "match", weight: 1 }),
+        ],
+        id,
+        "Greek-letter Phi duplicating a projectile subgraph cleanly across a 4-way fan.",
+      );
+    },
+  ),
+  spell(
+    "sigma",
+    "other",
+    "Sigma",
+    PHYSICAL_LEXICON_ID,
+    "pulse_repeat(3) -> nested static sanctuary subgraph (area_polygon -> barrier + cohesion)",
+    "Greek-letter static duplicator projecting repeated protective and healing field circles.",
+    (id) => {
+      const [wBar, wHeal] = dyadicBudgetPair(0.55, 1);
+      const staticSub = makeSubgraph(
+        [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("ring", "area_polygon", { sides: 0, radius: 3.4 }, "mana"),
+          makeConceptNode("aegis", "barrier", { strength: 90, upkeep: 16 }, "mana"),
+          makeConceptNode("mend", "manifest", { rate: 0 }, "cohesion"),
+        ],
+        [
+          makeChannel("in", "ring", { weight: 1 }),
+          makeChannel("ring", "aegis", { exit: "flow", weight: wBar }),
+          makeChannel("ring", "mend", { exit: "flow", weight: wHeal }),
+        ],
+        { id: "sigma_static" },
+      );
+      return composedGraph(
+        PHYSICAL_LEXICON_ID,
+        { sigma_static: staticSub },
+        [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("rep", "pulse_repeat", { count: 3, interval: 0.2 }, "mana"),
+        ],
+        [{ graph: "sigma_static", name: "sanctuary" }],
+        [
+          makeChannel("in", "rep", { weight: 1 }),
+          makeChannel("rep", instEnd("sanctuary", "in"), { exit: "match", weight: 1 }),
+        ],
+        id,
+        "Greek-letter Sigma duplicating a static barrier + cohesion subgraph.",
+      );
+    },
+  ),
+  spell(
+    "zeta",
+    "other",
     "Zeta",
-    "Other",
-    "other",
-    "Host->Graph: copies a spell from another wand",
-    "Greek letter Zeta: echoes a cross-wand spell seamlessly as a sibling instance.",
-    () => makeFormationGraph({ angles: [{ yaw: 0 }, { yaw: 0.12 }], bolt: { carrierMeasure: "frost", speed: 30, effects: [freeze(0.6), harm(0.4)] } }),
+    PHYSICAL_LEXICON_ID,
+    "hold(0.25s) --REST--> split_echo(2, 0.88) -> remote nested chain-lightning subgraph",
+    "Greek-letter siphon drawing a delayed echoed copy of an off-hand wand's storm arc.",
+    (id) => {
+      const offhandSub = makeSubgraph(
+        [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("arc", "chain", { maxHops: 4, jumpRange: 7.0 }, "electric"),
+          makeConceptNode("zap", "manifest", { rate: 0 }, "electric"),
+        ],
+        [
+          makeChannel("in", "arc", { weight: 1 }),
+          makeChannel("arc", "zap", { exit: "match", weight: 1 }),
+        ],
+        { id: "zeta_remote" },
+      );
+      return composedGraph(
+        PHYSICAL_LEXICON_ID,
+        { zeta_remote: offhandSub },
+        [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("sync", "hold", { duration: 0.25 }, "mana"),
+          makeConceptNode("echo", "split_echo", { count: 2, decay: 0.88 }, "mana"),
+        ],
+        [{ graph: "zeta_remote", name: "remote" }],
+        [
+          makeChannel("in", "sync", { weight: 1 }),
+          makeChannel("sync", "echo", { exit: "rest", weight: 1 }),
+          makeChannel("echo", instEnd("remote", "in"), { exit: "match", weight: 1 }),
+        ],
+        id,
+        "Greek-letter Zeta syncing and echoing a remote chain subgraph.",
+      );
+    },
   ),
-  entry(
-    "Spell Duplication",
-    "Other",
+  spell(
+    "divide-by-2",
     "other",
-    "Host->Graph: duplicates prior cast (shared subgraph)",
-    "Duplicates the preceding spell cleanly via Graph multi-instance subgraph sharing.",
-    () => makeFormationGraph({ angles: [{ yaw: -0.07 }, { yaw: 0.07 }], bolt: { speed: 34, effects: [harm(0.55), kin(0.45)] } }),
+    "Divide By 2",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(2, 0.35 rad) -> split_echo(2, 0.82) -> 2x attenuated twin projectiles",
+    "Splits incoming spell flux evenly into two echoed projectile instances.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("div2", "scatter", { count: 2, spreadAngle: 0.35 }, "mana"),
+        makeConceptNode("echo", "split_echo", { count: 2, decay: 0.82 }, "mana"),
+        makeConceptNode("bolt", "projectile", { speed: 36, gravity: 1, radius: 0.13 }, "mana"),
+        makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "div2", { weight: 1 }),
+        makeChannel("div2", "echo", { exit: "match", weight: 1 }),
+        makeChannel("echo", "bolt", { exit: "match", weight: 1 }),
+        makeChannel("bolt", "hit", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Two-way LIF-gated scatter + split_echo spell divider.",
+      );
+    },
+  ),
+  spell(
+    "divide-by-3",
+    "other",
+    "Divide By 3",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(3, 0.55 rad) -> split_echo(2, 0.78) -> 3x attenuated fanned bolts",
+    "Fractions incoming spell energy across three echoed projectile copies.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("div3", "scatter", { count: 3, spreadAngle: 0.55 }, "mana"),
+        makeConceptNode("echo", "split_echo", { count: 2, decay: 0.78 }, "mana"),
+        makeConceptNode("bolt", "projectile", { speed: 36, gravity: 1, radius: 0.12 }, "mana"),
+        makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "div3", { weight: 1 }),
+        makeChannel("div3", "echo", { exit: "match", weight: 1 }),
+        makeChannel("echo", "bolt", { exit: "match", weight: 1 }),
+        makeChannel("bolt", "hit", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Three-way LIF-gated scatter + split_echo spell divider.",
+      );
+    },
+  ),
+  spell(
+    "divide-by-4",
+    "other",
+    "Divide By 4",
+    PHYSICAL_LEXICON_ID,
+    "LIF pulse -> scatter(4, 0.75 rad) -> split_echo(2, 0.74) -> 4x attenuated fanned bolts",
+    "Divides spell energy across four simultaneous echoed projectile bursts.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("div4", "scatter", { count: 4, spreadAngle: 0.75 }, "mana"),
+        makeConceptNode("echo", "split_echo", { count: 2, decay: 0.74 }, "mana"),
+        makeConceptNode("bolt", "projectile", { speed: 35, gravity: 1, radius: 0.12 }, "mana"),
+        makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "div4", { weight: 1 }),
+        makeChannel("div4", "echo", { exit: "match", weight: 1 }),
+        makeChannel("echo", "bolt", { exit: "match", weight: 1 }),
+        makeChannel("bolt", "hit", { exit: "match", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Four-way LIF-gated scatter + split_echo spell divider.",
+      );
+    },
+  ),
+  spell(
+    "add-trigger",
+    "other",
+    "Add Trigger",
+    PHYSICAL_LEXICON_ID,
+    "composed relay: LIF carrier projectile --MATCH--> impact heat + launch blast",
+    "Attaches an on-contact MATCH trigger relay to any carrier projectile.",
+    (id) =>
+      makeRelaySpellGraph({
+        id,
+        doc: "Generic Add Trigger wiring LIF-gated carrier MATCH into a nested payload subgraph.",
+        carrierProj: { speed: 38, gravity: 1, radius: 0.14 },
+        triggerExit: "match",
+        payloadSub: makeSubgraph(
+          [
+            makeEntryNode("in", "mana"),
+            makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.0 }, "mana"),
+            makeConceptNode("burn", "manifest", { rate: 0 }, "heat"),
+            makeConceptNode("kick", "launch", { impulseScale: 18 }, "kinetic"),
+          ],
+          [
+            makeChannel("in", "zone", { weight: 1 }),
+            makeChannel("zone", "burn", { exit: "flow", weight: 0.55 }),
+            makeChannel("zone", "kick", { exit: "flow", weight: 0.45 }),
+          ],
+          { id: "add_trigger_payload" },
+        ),
+      }),
+  ),
+  spell(
+    "add-timer",
+    "other",
+    "Add Timer",
+    PHYSICAL_LEXICON_ID,
+    "composed relay: LIF carrier --MATCH--> hold(0.45s) --REST--> electric wavefront, and --REST--> wave",
+    "Attaches a timed hold seal that triggers the downstream payload subgraph after 0.45s or on expiry.",
+    (id) =>
+      makeRelaySpellGraph({
+        id,
+        doc: "Generic Add Timer wiring LIF-gated carrier through a 0.45s hold into an electric wave.",
+        carrierProj: { speed: 34, gravity: 1, radius: 0.14 },
+        triggerExit: "both",
+        timerSec: 0.45,
+        payloadSub: makeSubgraph(
+          [
+            makeEntryNode("in", "mana"),
+            makeConceptNode("front", "wave", { expandSpeed: 15, maxRadius: 5.5 }, "electric"),
+            makeConceptNode("zap", "manifest", { rate: 0 }, "electric"),
+          ],
+          [
+            makeChannel("in", "front", { weight: 1 }),
+            makeChannel("front", "zap", { exit: "match", weight: 1 }),
+          ],
+          { id: "add_timer_payload" },
+        ),
+      }),
+  ),
+  spell(
+    "add-expiration-trigger",
+    "other",
+    "Add Expiration Trigger",
+    PHYSICAL_LEXICON_ID,
+    "composed relay: LIF carrier --MATCH--> hold(0.25s) --REST--> 6-way radiant burst, and --REST--> burst",
+    "Wires a projectile's expiration and post-contact fuse into a six-way radiant nova.",
+    (id) => {
+      const [wRad, wDmg] = dyadicBudgetPair(0.5, 1);
+      return makeRelaySpellGraph({
+        id,
+        doc: "Add Expiration Trigger firing a 6-way scatter on carrier expiry or post-hit fuse.",
+        carrierProj: { speed: 30, gravity: 1, radius: 0.14 },
+        triggerExit: "both",
+        timerSec: 0.25,
+        payloadSub: makeSubgraph(
+          [
+            makeEntryNode("in", "mana"),
+            makeConceptNode("fan", "scatter", { count: 6, spreadAngle: 6.2832 }, "mana"),
+            makeConceptNode("proj", "projectile", { speed: 22, gravity: 2, radius: 0.1 }, "mana"),
+            makeConceptNode("hit_rad", "manifest", { rate: 0 }, "radiance"),
+            makeConceptNode("hit_dmg", "manifest", { rate: 0 }, "damage"),
+          ],
+          [
+            makeChannel("in", "fan", { weight: 1 }),
+            makeChannel("fan", "proj", { exit: "match", weight: 1 }),
+            makeChannel("proj", "hit_rad", { exit: "match", weight: wRad }),
+            makeChannel("proj", "hit_dmg", { exit: "match", weight: wDmg }),
+          ],
+          { id: "expiry_star" },
+        ),
+      });
+    },
+  ),
+  spell(
+    "requirement-enemies",
+    "other",
+    "Requirement - Enemies",
+    PHYSICAL_LEXICON_ID,
+    "area_polygon(7.5m) -> sense_hostile(minCount=2) --MATCH--> chain(electric, 4) / REST cohesion",
+    "Conditional cast firing chaining lightning only when at least 2 hostiles stand nearby.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("scan", "area_polygon", { sides: 0, radius: 7.5 }, "mana"),
+        makeConceptNode("req", "sense_hostile", { minCount: 2, timeout: 0 }, "mana"),
+        makeConceptNode("arc", "chain", { maxHops: 4, jumpRange: 7.5 }, "electric"),
+        makeConceptNode("zap", "manifest", { rate: 0 }, "electric"),
+        makeConceptNode("pause", "hold", { duration: 0.4 }, "mana"),
+        makeConceptNode("recover", "manifest", { rate: 0 }, "cohesion"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "scan", { weight: 1 }),
+        makeChannel("scan", "req", { exit: "flow", weight: 1 }),
+        makeChannel("req", "arc", { exit: "match", weight: 1 }),
+        makeChannel("arc", "zap", { exit: "match", weight: 1 }),
+        makeChannel("req", "pause", { exit: "rest", weight: 1 }),
+        makeChannel("pause", "recover", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Conditional Requirement - Enemies gating chain lightning on minCount=2 hostiles.",
+      );
+    },
+  ),
+  spell(
+    "requirement-low-health",
+    "other",
+    "Requirement - Low Health",
+    PHYSICAL_LEXICON_ID,
+    "bind_caster -> sense_vitality(0.35) --MATCH--> emergency barrier(200) + cohesion / REST accelerate",
+    "Emergency failsafe raising a thick protective dome and healing when caster vitality falls below 35%.",
+    (id) => {
+      const [wBar, wHeal] = dyadicBudgetPair(0.55, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("self", "bind_caster", undefined, "mana"),
+        makeConceptNode("vital", "sense_vitality", { hpRatio: 0.35, timeout: 0 }, "mana"),
+        makeConceptNode("dome", "area_polygon", { sides: 0, radius: 3.2 }, "mana"),
+        makeConceptNode("aegis", "barrier", { strength: 200, upkeep: 18 }, "cohesion"),
+        makeConceptNode("mend", "manifest", { rate: 0 }, "cohesion"),
+        makeConceptNode("haste", "accelerate", { factor: 1.7, upkeep: 24 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "self", { weight: 1 }),
+        makeChannel("self", "vital", { exit: "flow", weight: 1 }),
+        makeChannel("vital", "dome", { exit: "match", weight: 1 }),
+        makeChannel("dome", "aegis", { exit: "flow", weight: wBar }),
+        makeChannel("dome", "mend", { exit: "flow", weight: wHeal }),
+        makeChannel("vital", "haste", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Conditional low-health failsafe deploying emergency barrier + cohesion or passive haste.",
+      );
+    },
+  ),
+  spell(
+    "spell-duplication",
+    "other",
+    "Spell Duplication",
+    PHYSICAL_LEXICON_ID,
+    "split_echo(4, 0.82) -> pulse_repeat(2) -> LIF(th=25, leak=6.0) nested bolt echo",
+    "Duplicates an entire nested spell subgraph across four decaying echoes and paired pulses.",
+    (id) => {
+      const dupSub = makeSubgraph(
+        [
+          makeLifNode("gate", "mana", 25, 6.0),
+          makeConceptNode("bolt", "projectile", { speed: 40, gravity: 0.5, radius: 0.13 }, "mana"),
+          makeConceptNode("dmg", "manifest", { rate: 0 }, "damage"),
+          makeConceptNode("glow", "manifest", { rate: 0 }, "radiance"),
+        ],
+        [
+          makeChannel("gate", "bolt", { weight: 1 }),
+          makeChannel("bolt", "dmg", { exit: "match", weight: 0.65 }),
+          makeChannel("bolt", "glow", { exit: "match", weight: 0.35 }),
+        ],
+        { id: "dup_bolt" },
+      );
+      return composedGraph(
+        PHYSICAL_LEXICON_ID,
+        { dup_bolt: dupSub },
+        [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("echo", "split_echo", { count: 4, decay: 0.82 }, "mana"),
+          makeConceptNode("rep", "pulse_repeat", { count: 2, interval: 0.1 }, "mana"),
+        ],
+        [{ graph: "dup_bolt", name: "copy" }],
+        [
+          makeChannel("in", "echo", { weight: 1 }),
+          makeChannel("echo", "rep", { exit: "match", weight: 1 }),
+          makeChannel("rep", instEnd("copy", "gate"), { exit: "match", weight: 1 }),
+        ],
+        id,
+        "Recursive Spell Duplication chaining split_echo and pulse_repeat into a crisp LIF-gated bolt.",
+      );
+    },
   ),
 ];

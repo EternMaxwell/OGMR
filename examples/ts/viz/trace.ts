@@ -1,9 +1,11 @@
 /**
  * Deterministic OGMR v1.0.0 Trace Runner & Overview Matrix Summarizer (`viz/trace.ts`).
  *
- * Compiles any `ogmr-graph/1.0.0` document through `ogmr.dll`, creates an isolated
- * `Scene` via `worlds/scenes.ts`, executes deterministically at `dt = 1/30`, collects
- * world drawables, carrier trajectories, emission/modulation/gate areas, events, and
+ * Compiles any `ogmr-graph/1.0.0` document across the 5-lexicon `CompiledLexiconRegistry`
+ * through `ogmr.dll` (enforcing strict layer validation against `doc.lexicon` before
+ * building on the world's runtime lexicon), creates an isolated `Scene` via
+ * `worlds/scenes.ts`, executes deterministically at `dt = 1/30`, collects world
+ * drawables, carrier/beam trajectories, emitter/modifier/gate regions, events, and
  * exact open-system conservation ledgers, and guarantees full disposal of both native
  * handles and Rapier3D WASM worlds.
  */
@@ -11,15 +13,16 @@ import {
   Adapter,
   Context,
   ExecutionState,
+  Graph,
   OgmrError,
 } from '../../../bindings/node/src/index.ts';
 import {
   compileGraphDoc,
-  EMIT_PARAM,
-  PROJECTILE_PARAM,
-  type SandboxLexicon,
+  isLexiconId,
+  type CompiledLexicon,
+  type CompiledLexiconRegistry,
 } from '../presets/lexicon.ts';
-import type { V1GraphDoc } from '../presets/types.ts';
+import type { LexiconId, V1GraphDoc } from '../presets/types.ts';
 import { isSpatialLocus } from '../kits/locus.ts';
 import type { Vec3 } from '../kits/vec.ts';
 import type { OccultSession } from '../worlds/occult/adapter.ts';
@@ -28,11 +31,19 @@ import {
   type DomainKind,
   type LiveWorldView,
   type LocusOverride,
+  type WorldRipple,
 } from '../worlds/scenes.ts';
 import type { SocialSession } from '../worlds/social/adapter.ts';
 import type { SpatialWorldSession } from '../worlds/spatial-adapter.ts';
+import { CATALOGUE_BY_ID } from './catalogue.ts';
 import { lookOf, type Drawable, type Panel } from './draw.ts';
-import { flattenGraphDoc } from './lexicons-api.ts';
+import {
+  describeLexiconWorldIncompatibility,
+  flattenGraphDoc,
+  isAutoInNode,
+  isCompiledLexiconRegistry,
+  isLexiconCompatibleWithWorld,
+} from './lexicons-api.ts';
 
 /* ========================================================================= */
 /* 1. Public Trace & Summary Contracts                                       */
@@ -120,6 +131,9 @@ export interface TraceRunStats {
 export interface TraceResult {
   world: string;
   domain: DomainKind;
+  lexiconId: LexiconId;
+  graphLexicon: LexiconId;
+  compatible: boolean;
   panels: Panel[];
   key: Array<[string, string]>;
   cast: TraceCastInfo;
@@ -151,6 +165,9 @@ export interface TraceResult {
 export interface TraceSummary {
   world: string;
   domain: DomainKind;
+  lexiconId: LexiconId;
+  graphLexicon: LexiconId;
+  compatible: boolean;
   panels: Panel[];
   cast: TraceCastInfo;
   result: TraceRunStats;
@@ -173,50 +190,177 @@ export interface TraceSummary {
 }
 
 /* ========================================================================= */
-/* 2. Reachable-Only Graph Inspection Helpers (Signs & Continuous Jets)      */
+/* 2. Reachable-Only Graph Inspection Helpers (Measures & Continuous Flows)  */
 /* ========================================================================= */
 
+function resolveHelperLexicon(
+  doc: V1GraphDoc,
+  bundleOrRegistry?: CompiledLexicon | CompiledLexiconRegistry,
+): CompiledLexicon | undefined {
+  if (!bundleOrRegistry) return undefined;
+  return isCompiledLexiconRegistry(bundleOrRegistry)
+    ? bundleOrRegistry.forGraph(doc)
+    : bundleOrRegistry;
+}
+
+/**
+ * Maps every measure referenced in `doc` to `+1` (OGMR v1.0.0 uses distinct positive
+ * domain measures with zero synthetic negative-sign parameters).
+ */
 export function extractMeasureSigns(
   doc: V1GraphDoc,
-  bundle?: SandboxLexicon,
+  bundle?: CompiledLexicon | CompiledLexiconRegistry,
 ): Map<string, number> {
   const signs = new Map<string, number>();
-  const flat = flattenGraphDoc(doc, bundle);
+  const flat = flattenGraphDoc(doc, resolveHelperLexicon(doc, bundle));
   for (let i = 0; i < flat.nodes.length; i++) {
     const n = flat.nodes[i]!.node;
     const measure =
       typeof n.measure === 'string' && n.measure.length > 0
         ? n.measure
         : (flat.inferredMeasures[i] ?? null);
-    if (n.concept !== 'emit' || !measure) continue;
-    let signVal = 1;
-    if (Array.isArray(n.params)) {
-      const raw = n.params[EMIT_PARAM.sign];
-      if (typeof raw === 'number' && Number.isFinite(raw) && raw < 0) signVal = -1;
-    } else if (n.params && typeof n.params === 'object') {
-      const raw = n.params.sign;
-      if (typeof raw === 'number' && Number.isFinite(raw) && raw < 0) signVal = -1;
-    }
-    if (!signs.has(measure) || signVal < 0) {
-      signs.set(measure, signVal);
+    if (measure) {
+      signs.set(measure, 1);
     }
   }
   return signs;
 }
 
-export function hasContinuousJet(doc: V1GraphDoc): boolean {
-  const flat = flattenGraphDoc(doc);
-  for (const fn of flat.nodes) {
-    const n = fn.node;
-    if (n.concept !== 'projectile') continue;
-    if (Array.isArray(n.params)) {
-      const upkeep = n.params[PROJECTILE_PARAM.upkeepRate];
-      if (typeof upkeep === 'number' && upkeep <= 0) return true;
-    } else if (n.params && typeof n.params === 'object') {
-      const upkeep = n.params.upkeepRate;
-      if (typeof upkeep === 'number' && upkeep <= 0) return true;
+const PULSE_ONLY_CONCEPTS: ReadonlySet<string> = new Set([
+  'hold',
+  'pulse_repeat',
+  'chain',
+  'propagate',
+  'walk_bloodline',
+  'walk_covenant',
+  'walk_resonance',
+  'walk_curse',
+]);
+
+const SENSOR_TIMEOUT_INDEX: Readonly<Record<string, number>> = {
+  sense_entity: 1,
+  sense_hostile: 1,
+  sense_ally: 1,
+  sense_substance: 1,
+  sense_vitality: 1,
+  sense_motion: 1,
+  sense_measure: 1,
+  sense_leader: 0,
+  sense_swing: 0,
+  divine_entity: 1,
+  divine_measure: 1,
+  divine_tie: 0,
+};
+
+const STREAMING_MATCH_CONCEPTS: ReadonlySet<string> = new Set([
+  'scatter',
+  'split_echo',
+  'raycast',
+  ...Object.keys(SENSOR_TIMEOUT_INDEX),
+]);
+
+function readSensorTimeout(concept: string, params: unknown): number {
+  const idx = SENSOR_TIMEOUT_INDEX[concept];
+  if (idx === undefined) return 0;
+  if (Array.isArray(params)) {
+    const raw = params[idx];
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+  }
+  if (params && typeof params === 'object') {
+    const raw = (params as Record<string, unknown>).timeout;
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+  }
+  return 0;
+}
+
+function readManifestRate(params: unknown): number {
+  if (Array.isArray(params)) {
+    const raw = params[0];
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+  }
+  if (params && typeof params === 'object') {
+    const raw = (params as Record<string, unknown>).rate;
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+  }
+  return 0;
+}
+
+/**
+ * Returns `true` when `doc` drives a continuous `projectile` beam (fed from an AUTO IN
+ * node without crossing any LIF `threshold > 0`, true pulse-emitting concept, or timed
+ * sealed sensor) or a continuous rate-controlled `manifest` / `transmute` emitter (`rate > 0`).
+ */
+export function hasContinuousJet(
+  doc: V1GraphDoc,
+  bundle?: CompiledLexicon | CompiledLexiconRegistry,
+): boolean {
+  const flat = flattenGraphDoc(doc, resolveHelperLexicon(doc, bundle));
+  const nodeCount = flat.nodes.length;
+  if (nodeCount === 0) return false;
+
+  const inDegree = new Array<number>(nodeCount).fill(0);
+  const outEdges: Array<Array<{ to: number; exit: string }>> = Array.from(
+    { length: nodeCount },
+    () => [],
+  );
+
+  for (const edge of flat.edges) {
+    inDegree[edge.toFlatIdx] = (inDegree[edge.toFlatIdx] ?? 0) + 1;
+    outEdges[edge.fromFlatIdx]!.push({ to: edge.toFlatIdx, exit: edge.exit });
+  }
+
+  const visited = new Uint8Array(nodeCount);
+  const queue: number[] = [];
+
+  for (let i = 0; i < nodeCount; i++) {
+    const fn = flat.nodes[i]!;
+    if (isAutoInNode(fn.node, inDegree[i] ?? 0)) {
+      visited[i] = 1;
+      queue.push(i);
     }
   }
+
+  while (queue.length > 0) {
+    const u = queue.shift()!;
+    const n = flat.nodes[u]!.node;
+    const threshold =
+      typeof n.threshold === 'number' && Number.isFinite(n.threshold) ? n.threshold : 0;
+    if (threshold > 0) {
+      // LIF gate converts continuous inflow into discrete pulses.
+      continue;
+    }
+
+    const concept = typeof n.concept === 'string' ? n.concept : null;
+    if (concept === 'projectile') {
+      return true;
+    }
+    if (concept === 'manifest' || concept === 'transmute') {
+      if (readManifestRate(n.params) > 0) {
+        return true;
+      }
+    }
+    if (concept && PULSE_ONLY_CONCEPTS.has(concept)) {
+      continue;
+    }
+    if (concept && concept in SENSOR_TIMEOUT_INDEX && readSensorTimeout(concept, n.params) > 0) {
+      // Timed sensors seal (B_eff = 0) and convert continuous inflow into discrete pulses.
+      continue;
+    }
+
+    const allowMatchRest = concept !== null && STREAMING_MATCH_CONCEPTS.has(concept);
+    for (const edge of outEdges[u]!) {
+      const propagatesContinuous =
+        edge.exit === 'none' ||
+        edge.exit === 'flow' ||
+        (allowMatchRest && (edge.exit === 'match' || edge.exit === 'rest'));
+      if (!propagatesContinuous) continue;
+      if (!visited[edge.to]) {
+        visited[edge.to] = 1;
+        queue.push(edge.to);
+      }
+    }
+  }
+
   return false;
 }
 
@@ -281,17 +425,39 @@ function appendUniquePoint(pts: Vec3[], p: Vec3): void {
   }
 }
 
+export type TraceGraphInput = V1GraphDoc | { graph: () => V1GraphDoc } | string;
+
+function resolveTraceGraphDoc(presetOrGraph: TraceGraphInput): V1GraphDoc {
+  if (typeof presetOrGraph === 'string') {
+    const entry = CATALOGUE_BY_ID.get(presetOrGraph);
+    if (!entry) {
+      throw new RangeError(`recordTrace: unknown preset id '${presetOrGraph}'`);
+    }
+    return entry.graph();
+  }
+  if (
+    presetOrGraph &&
+    typeof presetOrGraph === 'object' &&
+    'graph' in presetOrGraph &&
+    typeof presetOrGraph.graph === 'function'
+  ) {
+    return presetOrGraph.graph();
+  }
+  return presetOrGraph as V1GraphDoc;
+}
+
 /* ========================================================================= */
 /* 3. Deterministic Trace Execution (`recordTrace`)                          */
 /* ========================================================================= */
 
 export function recordTrace(
   ctx: Context,
-  bundle: SandboxLexicon,
+  registryOrLex: CompiledLexiconRegistry | CompiledLexicon,
   worldName: string,
-  graphDoc: V1GraphDoc,
+  presetOrGraph: TraceGraphInput,
   opts: RecordTraceOptions = {},
 ): TraceResult {
+  const graphDoc = resolveTraceGraphDoc(presetOrGraph);
   const dt = opts.dt ?? 1 / 30;
   if (!Number.isFinite(dt) || dt <= 0) {
     throw new RangeError('recordTrace: dt must be a finite positive number');
@@ -308,7 +474,7 @@ export function recordTrace(
   const budget = Math.max(1, Number.isFinite(opts.budget) ? opts.budget! : 300);
   const maxSteps = Math.min(20_000, Math.ceil((maxSeconds + settle) / dt) + 64);
 
-  const scene = createScene(worldName, ctx, bundle, {
+  const scene = createScene(worldName, ctx, registryOrLex, {
     stage: true,
     ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
     ...(opts.spatialAdapter ? { spatialAdapter: opts.spatialAdapter } : {}),
@@ -320,6 +486,19 @@ export function recordTrace(
     for (const actId of opts.actions ?? []) {
       scene.act(actId);
     }
+
+    const worldLex: CompiledLexicon = scene.session.lexicon;
+    const declaredLex = typeof graphDoc.lexicon === 'string' && graphDoc.lexicon.trim().length > 0
+      ? graphDoc.lexicon.trim()
+      : null;
+    const unknownDeclaredLex = declaredLex !== null && !isLexiconId(declaredLex) ? declaredLex : null;
+    const validationLex: CompiledLexicon = isCompiledLexiconRegistry(registryOrLex)
+      ? declaredLex && isLexiconId(declaredLex)
+        ? registryOrLex.byId[declaredLex]
+        : worldLex
+      : registryOrLex;
+    const compatible =
+      unknownDeclaredLex === null && isLexiconCompatibleWithWorld(validationLex.id, scene.name);
 
     const look = lookOf(scene);
     const metricsBefore = scene.metrics();
@@ -352,7 +531,7 @@ export function recordTrace(
       if (pt) castInfo.origin = [pt[0], pt[1], pt[2]];
     }
 
-    const signs = extractMeasureSigns(graphDoc, bundle);
+    const signs = extractMeasureSigns(graphDoc, validationLex);
     const first = look.draw();
     const frames: TraceFrame[] = [];
     const carrierPaths = new Map<number, TracePath>();
@@ -374,7 +553,7 @@ export function recordTrace(
       for (const c of view.carriers) {
         let entry = carrierPaths.get(c.id);
         if (!entry) {
-          entry = { payload: c.concept ?? null, pts: [] };
+          entry = { payload: c.measure ?? c.concept ?? null, pts: [] };
           carrierPaths.set(c.id, entry);
         }
         if (c.trail && c.trail.length > 0) {
@@ -384,6 +563,17 @@ export function recordTrace(
         }
         const pt = resolveCoord(c.pos, c.actorId, coords);
         if (pt) appendUniquePoint(entry.pts, pt);
+      }
+
+      for (const bm of view.beams ?? []) {
+        const beamKey = -100_000 - bm.id;
+        let entry = carrierPaths.get(beamKey);
+        if (!entry) {
+          entry = { payload: bm.measure ?? null, pts: [] };
+          carrierPaths.set(beamKey, entry);
+        }
+        appendUniquePoint(entry.pts, [bm.from[0], bm.from[1], bm.from[2]]);
+        appendUniquePoint(entry.pts, [bm.to[0], bm.to[1], bm.to[2]]);
       }
 
       for (const em of view.emitters) {
@@ -400,7 +590,7 @@ export function recordTrace(
             radius: em.radius,
             coneCos: em.coneCos,
             ...(firstPart?.concept ? { concept: firstPart.concept } : {}),
-            sign: firstPart?.sign ?? 1,
+            sign: 1,
             path: [pt],
           });
         } else {
@@ -421,7 +611,7 @@ export function recordTrace(
             ...(m.forward ? { forward: [m.forward[0], m.forward[1], m.forward[2]] } : {}),
             radius: m.radius,
             coneCos: m.coneCos,
-            concept: m.concept,
+            concept: m.measure ?? m.concept,
             strength: m.strength,
           });
         }
@@ -445,11 +635,9 @@ export function recordTrace(
 
       // Capture transient pulse bursts & impact markers emitted within a single tick
       for (const r of scene.getRipples()) {
-        const pt = resolveCoord(r.pos, r.actorId, coords);
+        const rActorId = (r as WorldRipple & { actorId?: string }).actorId;
+        const pt = resolveCoord(r.pos, rActorId, coords);
         if (!pt) continue;
-        if (r.concept && r.sign !== undefined) {
-          signs.set(r.concept, r.sign < 0 ? -1 : 1);
-        }
         const rKey = `${r.kind}:${r.t.toFixed(4)}:${pt[0].toFixed(2)},${pt[1].toFixed(2)}:${r.concept ?? ''}`;
         if (seenRipples.has(rKey)) continue;
         seenRipples.add(rKey);
@@ -462,7 +650,7 @@ export function recordTrace(
             radius: r.radius,
             coneCos: -1,
             ...(r.concept ? { concept: r.concept } : {}),
-            sign: r.sign ?? 1,
+            sign: 1,
           });
         } else if (r.kind === 'contact' || r.kind === 'match') {
           summaryEvents.push({
@@ -470,7 +658,7 @@ export function recordTrace(
             type: 'carrier-contact',
             detail: r.label ?? 'body',
             pos: pt,
-            ...(r.actorId ? { actorId: r.actorId } : {}),
+            ...(rActorId ? { actorId: rActorId } : {}),
           });
         } else if (r.kind === 'rest' || r.kind === 'fire' || r.kind === 'lif') {
           summaryEvents.push({
@@ -478,7 +666,7 @@ export function recordTrace(
             type: 'carrier-end',
             detail: r.label ?? r.kind,
             pos: pt,
-            ...(r.actorId ? { actorId: r.actorId } : {}),
+            ...(rActorId ? { actorId: rActorId } : {}),
           });
         }
       }
@@ -494,11 +682,11 @@ export function recordTrace(
       const rawHeld = (ledger as { held?: unknown }).held;
       const active = scene.activeRunCount();
       const held =
-        rawHeld !== undefined
-          ? ledgerScalar(rawHeld)
-          : active > 0
-            ? Math.max(0, totalIn - totalAbs - totalUnh - totalCan)
-            : 0;
+        active === 0
+          ? 0
+          : rawHeld !== undefined
+            ? ledgerScalar(rawHeld)
+            : Math.max(0, totalIn - totalAbs - totalUnh - totalCan);
       const delivered = { ...ledger.absorbed };
       frames.push({
         t: time,
@@ -517,70 +705,87 @@ export function recordTrace(
 
     pushFrame(0, first);
 
-    const graph = compileGraphDoc(bundle.lexicon, graphDoc);
-    try {
-      const streamTicks = hasContinuousJet(graphDoc) ? 24 : 1;
-      const { execution } = scene.cast(graph, budget, { locus, streamTicks });
-
-      let stepCount = 0;
-      let quiet = 0;
-      while (stepCount < maxSteps) {
-        if (stepCount > 0) {
-          const activeNow = scene.activeRunCount() > 0;
-          if (activeNow) {
-            if (t >= maxSeconds) break;
-          } else {
-            if (quiet >= settle || t >= maxSeconds + settle) break;
-          }
-        }
-
-        scene.step(dt);
-        stepCount++;
-        t += dt;
-
-        const coords = look.nodeCoords?.();
-        const view = scene.getView();
-        recordViewSnapshot(view, coords);
-
-        const ledger = scene.getLedger();
-        const totalIn = sumValues(ledger.inflow);
-        const totalAbs = sumValues(ledger.absorbed);
-        const totalUnh = sumValues(ledger.unhandled);
-        const totalCan = ledgerScalar((ledger as { cancelled?: unknown }).cancelled);
-        const sceneMaxImb =
-          typeof (ledger as { maxImbalance?: unknown }).maxImbalance === 'number'
-            ? (ledger as { maxImbalance: number }).maxImbalance
-            : 0;
-        const rawImb = Math.max(0, totalAbs + totalUnh + totalCan - totalIn, sceneMaxImb);
-        if (rawImb > 1e-9 && rawImb > maxImbalance) {
-          maxImbalance = rawImb;
-        }
-
-        if (scene.activeRunCount() === 0) {
-          if (settle > 0) {
-            quiet += dt;
-          }
-        } else {
-          quiet = 0;
-        }
-
-        if (stepCount % every === 0) {
-          pushFrame(t);
-        }
-      }
-
-      const finalState = execution.getState();
-      if (finalState === ExecutionState.ACTIVE || scene.activeRunCount() > 0) {
-        cancelled = true;
-        scene.cancelAll();
-      }
-      done = true;
-    } catch (err) {
-      error = err instanceof OgmrError ? err.message : err instanceof Error ? err.message : String(err);
-      adapterErrors++;
+    if (!compatible) {
+      error =
+        unknownDeclaredLex !== null
+          ? `Unknown graph lexicon '${unknownDeclaredLex}' for world '${scene.name}'`
+          : (describeLexiconWorldIncompatibility(validationLex.id, scene.name) ??
+            `Graph lexicon '${validationLex.id}' is incompatible with world '${scene.name}'`);
       done = false;
-    } finally {
-      graph.release();
+    } else {
+      let graph: Graph | null = null;
+      try {
+        // 1. Strict layer validation against the graph's exact declared `doc.lexicon`
+        if (validationLex.id !== worldLex.id) {
+          const strictGraph = compileGraphDoc(validationLex.lexicon, graphDoc);
+          strictGraph.release();
+        }
+        // 2. Compile execution Graph on the world's runtime lexicon for 1:1 Adapter ID parity
+        graph = compileGraphDoc(worldLex.lexicon, graphDoc);
+
+        const streamTicks = hasContinuousJet(graphDoc, validationLex) ? 24 : 1;
+        const { execution } = scene.cast(graph, budget, { locus, streamTicks });
+
+        let stepCount = 0;
+        let quiet = 0;
+        while (stepCount < maxSteps) {
+          if (stepCount > 0) {
+            const activeNow = scene.activeRunCount() > 0;
+            if (activeNow) {
+              if (t >= maxSeconds) break;
+            } else {
+              if (quiet >= settle || t >= maxSeconds + settle) break;
+            }
+          }
+
+          scene.step(dt);
+          stepCount++;
+          t += dt;
+
+          const coords = look.nodeCoords?.();
+          const view = scene.getView();
+          recordViewSnapshot(view, coords);
+
+          const ledger = scene.getLedger();
+          const totalIn = sumValues(ledger.inflow);
+          const totalAbs = sumValues(ledger.absorbed);
+          const totalUnh = sumValues(ledger.unhandled);
+          const totalCan = ledgerScalar((ledger as { cancelled?: unknown }).cancelled);
+          const sceneMaxImb =
+            typeof (ledger as { maxImbalance?: unknown }).maxImbalance === 'number'
+              ? (ledger as { maxImbalance: number }).maxImbalance
+              : 0;
+          const rawImb = Math.max(0, totalAbs + totalUnh + totalCan - totalIn, sceneMaxImb);
+          if (rawImb > 1e-9 && rawImb > maxImbalance) {
+            maxImbalance = rawImb;
+          }
+
+          if (scene.activeRunCount() === 0) {
+            if (settle > 0) {
+              quiet += dt;
+            }
+          } else {
+            quiet = 0;
+          }
+
+          if (stepCount % every === 0) {
+            pushFrame(t);
+          }
+        }
+
+        const finalState = execution.getState();
+        if (finalState === ExecutionState.ACTIVE || scene.activeRunCount() > 0) {
+          cancelled = true;
+          scene.cancelAll();
+        }
+        done = true;
+      } catch (err) {
+        error = err instanceof OgmrError ? err.message : err instanceof Error ? err.message : String(err);
+        adapterErrors++;
+        done = false;
+      } finally {
+        graph?.release();
+      }
     }
 
     const last = look.draw();
@@ -593,7 +798,12 @@ export function recordTrace(
     const totalCancelled = ledgerScalar((finalLedger as { cancelled?: unknown }).cancelled);
     const finalCancelledByMeasure = copyCancelledByMeasure(finalLedger);
     const rawFinalHeld = (finalLedger as { held?: unknown }).held;
-    const held = rawFinalHeld !== undefined ? ledgerScalar(rawFinalHeld) : 0;
+    const held =
+      scene.activeRunCount() === 0
+        ? 0
+        : rawFinalHeld !== undefined
+          ? ledgerScalar(rawFinalHeld)
+          : 0;
     const finalSceneMaxImb =
       typeof (finalLedger as { maxImbalance?: unknown }).maxImbalance === 'number'
         ? (finalLedger as { maxImbalance: number }).maxImbalance
@@ -607,10 +817,14 @@ export function recordTrace(
       maxImbalance = rawFinalImb;
     }
 
-    const conversionLoss = Math.max(
-      0,
-      totalInflow - totalAbsorbed - totalUnhandled - held - totalCancelled,
-    );
+    const rawDissipated = (finalLedger as { dissipated?: unknown }).dissipated;
+    const conversionLoss =
+      typeof rawDissipated === 'number' && Number.isFinite(rawDissipated)
+        ? Math.max(0, rawDissipated)
+        : Math.max(
+            0,
+            totalInflow - totalAbsorbed - totalUnhandled - held - totalCancelled,
+          );
     const dissipated: Record<string, number> =
       conversionLoss > 0.05 ? { conversion: conversionLoss } : {};
 
@@ -632,6 +846,9 @@ export function recordTrace(
     return {
       world: scene.name,
       domain: scene.domain,
+      lexiconId: scene.lexiconId,
+      graphLexicon: validationLex.id,
+      compatible,
       panels: look.panels,
       key: look.key,
       cast: castInfo,
@@ -684,6 +901,9 @@ export function toTraceSummary(trace: TraceResult): TraceSummary {
   return {
     world: trace.world,
     domain: trace.domain,
+    lexiconId: trace.lexiconId,
+    graphLexicon: trace.graphLexicon,
+    compatible: trace.compatible,
     panels: trace.panels,
     cast: trace.cast,
     result: trace.result,

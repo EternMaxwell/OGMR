@@ -825,18 +825,15 @@ theorem lexiconBuilderBuild_perm_invariant (b1 b2 : LexiconBuilderState) (res1 :
 compiles them into an immutable `Lexicon` via `Build`:
 
 1. Importing a `Lexicon` from another `Context` returns `INVALID_ARGUMENT`.
-2. If two distinct Context IDs share the same UTF-8 name within the Measure or Concept namespace,
-   `Import` fails atomically with `ALREADY_EXISTS` and preserves prior staged authored content
-   (and ID allocator state on `LexiconBuilder`), while resetting `lastError` on entry per the
-   builder error contract.
+2. If two distinct Context IDs share the same UTF-8 name within a namespace, `Import` fails
+   atomically with `ALREADY_EXISTS` without mutating staged content or ID allocator state.
 3. Re-importing the same `Lexicon` (including across diamond dependency graphs) is idempotent.
-4. `Build` orders sparse Context measure IDs in ascending order into compact internal indices so
-   tie-breaking stays deterministic, preserves every concept's `allowedMeasures` whitelist and
-   parameter bounds (with optional non-empty names), validates conversion parameters, and verifies
+4. `Build` sorts sparse Context measure IDs in ascending order into compact internal indices for
+   deterministic tie-breaking, preserves every concept's `allowedMeasures` whitelist and
+   parameter bounds (with optional non-empty names), validates conversion edges, and verifies
    global no-arbitrage (Tier 0 §1).
-5. For a fixed set of symbols with previously assigned context-global IDs, permuting stored
-   measure, concept, and conversion records yields the same compiled symbol indices and canonical
-   routing table; initial symbol registration assigns context-global IDs. -/
+5. For fixed context-global IDs, permuting staged measure, concept, and conversion records yields
+   the same compiled symbol indices and canonical routing table. -/
 @[ogmr_unit interfaceAuthoring 10 iface_lexicon_builder "Lexicon Import and Build Soundness"]
 theorem lexiconBuilder_import_and_build_sound :
     (∀ dst src : LexiconBuilderState, dst.contextId ≠ src.contextId →
@@ -3743,19 +3740,16 @@ def graphBuilderBuild {nM nC : Nat} (gb : GraphBuilderState nM nC) :
   | .ok asset => .ok asset
   | .error (st, _) => .error st
 
-/-- `GraphBuilder.Build` validates both 0-entry reusable fragments and executable graphs into one
-immutable `Graph` asset handle:
+/-- `GraphBuilder.Build` compiles both 0-entry reusable subgraphs and executable graphs into one
+immutable `Graph` asset:
 
-1. Empty graphs (0 nodes) fail with `VALIDATION_FAILED` and structured error `EMPTY_GRAPH`.
-2. Every successful `Build` produces a non-empty `Graph` asset retaining its lossless authored
-   topology, acyclic child instance dependency DAG, and node/channel provenance, while tolerating
-   binary64 rounding excess in $(1, 1 + n \cdot 2^{-52}]$ via downward weight projection during
-   compilation.
-3. Executable Core IR is compiled only when `entryCount >= 1`; a non-empty `Graph` asset with
-   `entryCount == 0` omits executable Core IR (reusable via `AddInstance`, rejected by
-   `Execution.Create` with `VALIDATION_FAILED`).
-4. Whenever `entryCount >= 1`, `Build` compiles valid, well-typed executable Core IR ready for
-   `Execution.Create`. -/
+1. Empty 0-node graphs fail with `VALIDATION_FAILED` (`EMPTY_GRAPH`).
+2. Any successful `Build` yields a non-empty `Graph` retaining exact authored topology, acyclic
+   child instance DAG, and provenance, while absorbing binary64 exit-weight excess in
+   $(1, 1 + n \cdot 2^{-52}]$ via downward projection during compilation.
+3. Executable Core IR is compiled iff `entryCount >= 1`: 0-entry assets omit Core IR (reusable
+   via `AddInstance`, rejected by `Execution.Create` with `VALIDATION_FAILED`), while
+   `entryCount >= 1` produces valid, well-typed Core IR ready for execution. -/
 @[ogmr_prop iface_composition 10 "Unified Graph Builder Soundness"]
 theorem graphBuilderBuild_sound {nM nC : Nat} (gb : GraphBuilderState nM nC) :
     (gb.nodes = [] →
@@ -4233,23 +4227,20 @@ theorem graphBuilderBuild_inv {nM nC : Nat}
             · have htv : es[k].toNode.val = gb.edges[k].desc.toNodeId - 1 := by omega
               simp only [htv]; exact hto
 
-/-- Cold-path inspection preserves a bidirectional provenance map between a parent `Graph` (or
+/-- Cold-path inspection maintains a bidirectional provenance map between a parent `Graph` (or
 `GraphBuilder`) and its direct child instances:
 
-1. **Forward correspondence**: `GraphBuilder.GetInstanceNode(instanceId, childNodeId)` agrees with
-   `Graph.GetInstanceInfo(instanceId)` on the built `Graph`: the builder lookup succeeds with
-   parent `nodeId` if and only if `Graph.GetInstanceInfo(instanceId)` reports a contiguous parent
-   node slice `[firstNodeId, firstNodeId + nodeCount)` with `1 <= childNodeId <= nodeCount` and
+1. **Forward lookup**: `GraphBuilder.GetInstanceNode(instanceId, childNodeId)` succeeds with
+   parent `nodeId` iff `Graph.GetInstanceInfo(instanceId)` reports a contiguous slice
+   `[firstNodeId, firstNodeId + nodeCount)` with `1 <= childNodeId <= nodeCount` and
    `nodeId = firstNodeId + (childNodeId - 1)`, in which case `Graph.GetNodeInfo(nodeId)` reports
    `(instanceId, sourceNodeId = childNodeId)`.
-2. **Reverse lookup**: for every 1-based `nodeId` in the built `Graph`, `Graph.GetNodeInfo(nodeId)`
-   identifies either a direct local node (`instanceId == 0` and `sourceNodeId == 0`, outside every
-   child instance slice) or an instantiated child node (`instanceId != 0`, where
-   `Graph.GetInstanceInfo(instanceId)` covers `nodeId = firstNodeId + (sourceNodeId - 1)` and
-   matches `GraphBuilder.GetInstanceNode(instanceId, sourceNodeId)`).
-3. **Channel provenance**: every channel reported by `Graph.GetChannelAt` carries either
-   `instanceId == 0` (added directly on the parent) or a valid direct child `instanceId` matching
-   the owning instance reported by `Graph.GetNodeInfo` for both endpoints. -/
+2. **Reverse lookup**: for every 1-based `nodeId`, `Graph.GetNodeInfo(nodeId)` reports either a
+   direct local node (`instanceId == 0`, `sourceNodeId == 0`, outside every instance slice) or an
+   instantiated child node (`instanceId != 0`) matching `GetInstanceInfo` and `GetInstanceNode`.
+3. **Channel provenance**: every channel from `Graph.GetChannelAt` carries either
+   `instanceId == 0` (direct parent channel) or a direct child `instanceId` matching both
+   endpoints' `Graph.GetNodeInfo`. -/
 @[ogmr_prop iface_composition 30 "Bidirectional Node, Channel, and Instance Provenance Soundness"]
 theorem graphAsset_provenance_bidirectional_sound {nM nC : Nat}
     (gb : GraphBuilderState nM nC) (asset : GraphAsset nM nC)
@@ -5255,21 +5246,21 @@ theorem assembly_swap_instances_iso {nM nC : Nat}
 
 /-- Unified `GraphBuilder` authoring and acyclic subgraph instance DAG composition separate the
 authored `Graph` asset (topology, child instance DAG, and provenance) from executable Core IR
-without exposing composition structure to runtime callbacks:
+while keeping composition invisible to runtime callbacks:
 
-1. `GraphBuilder.Build` rejects empty 0-node graphs with `EMPTY_GRAPH` (`VALIDATION_FAILED`),
-   accepts non-empty 0-entry `Graph` assets as reusable subgraphs without executable Core IR, and
-   compiles executable Core IR whenever `entryCount >= 1`.
-2. In a composed `Graph` asset mixing local nodes, child `Graph` instances, and channels, a local
-   node becomes an automatic `IN` entry iff it has no concept and no incoming channel; a child
-   instance node becomes an automatic `IN` entry iff it was already an entry in the child graph and
-   receives no incoming channel from the parent.
-3. **Flattening transparency**: a composed `Graph` asset whose flattened flow topology matches a
-   directly authored graph compiles to the same Core IR (with no provenance exposed to callbacks)
-   and produces identical runtime traces across all worlds, adapters, configurations, and schedules.
-4. **Instance-order invariance**: swapping the registration order of two adjacent child instances
-   and updating channel endpoints yields an isomorphic flow graph; whenever automatic `IN` entries
-   have distinct topological signatures, their canonical opening order is unchanged. -/
+1. **Unified build gate**: `GraphBuilder.Build` rejects empty 0-node graphs (`EMPTY_GRAPH`),
+   builds non-empty 0-entry graphs as reusable subgraphs without executable Core IR, and compiles
+   executable Core IR whenever `entryCount >= 1`.
+2. **Automatic entry propagation**: a local node is an automatic `IN` entry iff it has no concept
+   and no incoming channel; an instantiated child node is an automatic `IN` entry iff it was an
+   entry in the child graph and receives no incoming channel from the parent.
+3. **Flattening transparency**: a composed `Graph` whose flattened flow topology matches a
+   directly authored graph compiles to identical Core IR (exposing no provenance to callbacks)
+   and produces identical runtime traces across all worlds, adapters, configurations, and
+   schedules.
+4. **Instance-order invariance**: swapping two adjacent child instances and updating channel
+   endpoints yields an isomorphic flow graph; when automatic `IN` entries have distinct
+   topological signatures, their canonical opening order is unchanged. -/
 @[ogmr_unit interfaceAuthoring 20 iface_composition "Unified Graph Authoring, Nested Composition, and Permutation Invariance"]
 theorem authoring_builder_and_composition_sound {nM nC : Nat} :
     (∀ (gb : GraphBuilderState nM nC),
@@ -5416,27 +5407,21 @@ theorem extension_lowering_soundness {nM nC nV : Nat} {Ext : Type}
 /-- `LexiconBuilder` and `GraphBuilder` share uniform error precedence and delegate static checks
 to Tier 0–1 validators:
 
-1. Sentinel `0` IDs, duplicate whitelist entries, invalid parameter bounds (`min > max`, `NaN`,
-   $+\infty$ lower, or $-\infty$ upper; $-\infty$ lower and $+\infty$ upper are permitted),
-   duplicate non-empty parameter names (unnamed positional parameters are permitted), and invalid
-   builder scalars (negative threshold or leak, negative authored internal bandwidth, channel
-   weight outside `[0, 1]`, non-positive conversion rate, conversion loss outside `[0, 1)`, or
-   non-finite builder scalars except $+\infty$ on authored internal bandwidth; finite concept
-   parameter values outside `[lo, hi]` are accepted and clamped during compilation) return
-   `INVALID_ARGUMENT` before unknown non-zero domain ID lookups return `NOT_FOUND` (whereas
-   out-of-range 0-based positional indices in inspection queries return `INVALID_ARGUMENT`).
+1. Sentinel `0` IDs, duplicate whitelist entries, duplicate non-empty parameter names (unnamed
+   positional parameters are permitted), and out-of-domain builder scalars (see §5.2 for full
+   scalar domains) return `INVALID_ARGUMENT` before unknown non-zero domain ID lookups return
+   `NOT_FOUND`. Out-of-range 0-based positional indices in inspection queries return
+   `INVALID_ARGUMENT`.
 2. Concept measure resolution follows `allowedMeasures`: an empty whitelist requires an explicit
    measure, a single-element whitelist `[m]` allows omitting the measure (inheriting `m`) or
    passing `m`, and whitelists of two or more require an explicit listed member.
-3. Node threshold and leak checks follow Tier 1 node rules ($\Theta = 0$ accepts any $\gamma \ge 0$),
-   channel exit checks follow Tier 1 exit rules, and authored internal-channel bandwidth rejects
-   negative values with `INVALID_ARGUMENT` while lowering `0` to unbounded ($+\infty$) (distinct
-   from boundary `OpenScope.SetBandwidth`, where `0` seals a channel in hold mode and negative
-   values clamp to `0` with `BANDWIDTH_CLAMPED`).
-4. `GraphBuilder.AddInstance` rejects child graphs from another `Context` with `INVALID_ARGUMENT`;
+3. Node threshold and leak rules follow Tier 1 ($\Theta = 0$ accepts any $\gamma \ge 0$), channel
+   exit rules follow Tier 1, and authored internal-channel bandwidth rejects `< 0` with
+   `INVALID_ARGUMENT` while lowering `0` to $+\infty$ (unlike boundary `OpenScope.SetBandwidth`,
+   where `0` seals a channel in hold mode and `< 0` clamps to `0` with `BANDWIDTH_CLAMPED`).
+4. `GraphBuilder.AddInstance` rejects cross-`Context` child graphs with `INVALID_ARGUMENT`;
    `GraphBuilder.GetInstanceNode` rejects sentinel `0` IDs with `INVALID_ARGUMENT` before unknown
-   non-zero instance or child-node IDs return `NOT_FOUND`; `GraphBuilder.Build` produces a
-   validated `Graph` asset ready for reuse or execution. -/
+   non-zero instance or child-node IDs return `NOT_FOUND`. -/
 @[ogmr_prop iface_lexicon_builder 10 "Builder Status Precedence and Validation"]
 theorem builders_status_matrix_sound :
     -- (1) `lexiconBuilderAddConversion` error precedence (sentinel `0` / domain → `.invalidArgument` before `.notFound`)
@@ -5669,22 +5654,21 @@ def compileFlowGraphWithSnap {nM nC nV : Nat} (clex : CompiledLexicon nM nC)
     (g : FlowGraph nM nC nV) : Option (CoreGraph nM nC (2 * nV)) :=
   compileExtension clex (fun fg => (snapFlowGraphExitWeights fg).toOption) g
 
-/-- Because binary64 weights such as `0.1 + 0.9` (exact rational sum $1 + 2^{-55} > 1$) can
-slightly exceed `1` due to representation rounding, `GraphBuilder.Build` applies deterministic
-downward weight projection when compiling Core IR while leaving authored weights untouched:
+/-- Binary64 weights such as `0.1 + 0.9` (exact rational sum $1 + 2^{-55}$) can slightly exceed
+`1` from representation rounding. During Core IR compilation, `GraphBuilder.Build` applies
+deterministic downward weight projection while keeping authored weights untouched:
 
 1. For an outgoing `(node, exit)` group of $n$ positive weights with exact rational sum
    $S = \sum w_i$:
    - If $S \le 1$, weights pass through unchanged.
-   - If $1 < S \le 1 + n \cdot 2^{-52}$, compilation projects the group downward into weights
-     $w'_i$ satisfying $0 < w'_i \le w_i$ and $\sum w'_i \le 1$: on binary64 inputs, downward
-     projection repeatedly decrements the largest current positive weight by 1 binary64 ULP,
-     breaking equal-weight ties by smallest edge index, until $\sum w'_i \le 1$ (with exact
-     proportional rational scaling $w_i / S$ as fallback for non-binary64 rationals). The authored
-     `Graph` asset and `DumpJson` output retain the original authored weights losslessly.
+   - If $1 < S \le 1 + n \cdot 2^{-52}$, compilation projects the group downward to $w'_i$ with
+     $0 < w'_i \le w_i$ and $\sum w'_i \le 1$: on binary64 inputs, it repeatedly decrements the
+     largest positive weight by 1 binary64 ULP (breaking ties by smallest edge index) until
+     $\sum w'_i \le 1$, falling back to exact proportional scaling $w_i / S$ on non-binary64
+     rationals. The authored `Graph` and `DumpJson` keep the original weights intact.
    - If $S > 1 + n \cdot 2^{-52}$, compilation fails with `EXIT_WEIGHT_OVERFLOW`.
-2. Across the whole graph, projection preserves all endpoints, exit kinds, bandwidths, and
-   positive weight signs, ensuring sub-Markov conservation ($\sum w'_i \le 1$) inside Core IR. -/
+2. Projection preserves all endpoints, exit kinds, bandwidths, and positive signs, guaranteeing
+   sub-Markov conservation ($\sum w'_i \le 1$) in Core IR. -/
 @[ogmr_prop iface_composition 20 "Authoring 1-ULP Downward Weight Projection"]
 theorem snapExitWeightsDown_sound :
     -- (1) List-level weight projection trichotomy
@@ -5878,26 +5862,25 @@ def applyBuilderDiag {α : Type} (slot : BuilderErrorSlot)
   | .ok a            => (.ok a, builderErrorRecordSuccess slot)
   | .error (st, err) => (.error st, builderErrorRecordFailure slot err)
 
-/-- `LexiconBuilder` and `GraphBuilder` each maintain a structured `ValidationError` diagnostic
-slot queryable via `GetLastError`, distinct from the builder's staged authored content:
+/-- `LexiconBuilder` and `GraphBuilder` each hold a structured `ValidationError` slot queryable
+via `GetLastError`, separate from staged authored content:
 
-1. Newly created builders start with an empty error (`NONE`, all IDs and `value` zeroed). Accepted
-   mutable builder operations (including `Clear`, `Build`, and `LoadJson`) reset `lastError` to
-   empty on entry and record a new structured `ValidationError` in `lastError` when validation
-   fails, while preserving prior staged authored content (and ID allocator state on
-   `LexiconBuilder`).
-2. Read-only queries (`GetLastError` and `GetInstanceNode`) preserve `lastError` without modifying
-   staged content: `GetLastError` returns `INVALID_ARGUMENT` if a required argument is absent, and
-   otherwise returns a copy of `lastError`. (Native output-slot initialization and custom-allocator
-   callback reentry belong to Tier 3.)
-3. When `LexiconBuilder.Build` returns `VALIDATION_FAILED`, `lastError` is populated — reporting
-   `ARBITRAGE_CYCLE` (with the offending measure IDs) whenever an arbitrage cycle has exact
-   rational gain exceeding $1$; because a binary64 diagnostic `value` may round to `1.0` for
-   sub-ULP gains, callers must check the error code rather than `value > 1.0`.
-4. When `GraphBuilder.Build` returns `VALIDATION_FAILED`, `lastError` is populated: `EMPTY_GRAPH`
-   for 0-node graphs, `EXIT_WEIGHT_OVERFLOW` with the offending 1-based `nodeId` and owning
-   `instanceId`, `ZERO_LATENCY_CYCLE` with `nodeId`, `instanceId`, and cycle gain `value >= 1`,
-   and `UNREACHABLE_CONVERSION` with `nodeId`, `instanceId`, `measureId`, and `toMeasureId`.
+1. New builders start with an empty error (`NONE`, all IDs and `value` zeroed). Accepted mutable
+   operations (including `Clear`, `Build`, and `LoadJson`) reset `lastError` on entry; on
+   validation failure they record a structured `ValidationError` while preserving prior staged
+   content (and ID allocator state on `LexiconBuilder`).
+2. Read-only queries (`GetLastError`, `GetInstanceNode`) preserve `lastError` and staged content:
+   `GetLastError` returns `INVALID_ARGUMENT` if a required argument is absent, and otherwise
+   returns a copy of `lastError`. (Native output-slot initialization and custom-allocator
+   reentry belong to Tier 3.)
+3. On `VALIDATION_FAILED`, `LexiconBuilder.Build` populates `lastError` — reporting
+   `ARBITRAGE_CYCLE` (with offending measure IDs) whenever exact rational cycle gain exceeds $1$.
+   Because a binary64 diagnostic `value` may round to `1.0` for sub-ULP gains, check the error
+   code rather than `value > 1.0`.
+4. On `VALIDATION_FAILED`, `GraphBuilder.Build` populates `EMPTY_GRAPH` (0-node graphs),
+   `EXIT_WEIGHT_OVERFLOW` (`nodeId`, `instanceId`), `ZERO_LATENCY_CYCLE` (`nodeId`, `instanceId`,
+   cycle gain `value >= 1`), or `UNREACHABLE_CONVERSION` (`nodeId`, `instanceId`, `measureId`,
+   `toMeasureId`).
 5. `AddNode`, `AddInstance`, and `AddChannel` populate `UNRESOLVED_MEASURE`, `UNALLOWED_MEASURE`,
    `UNRESOLVED_CONCEPT`, `INVALID_PARAM_COUNT`, and `INVALID_EXIT_KIND` with the offending symbol
    or node provenance. -/

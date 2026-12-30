@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>OGMR 1.0.0 — Interactive Sandbox &amp; Blueprint Studio</title>
+  <title>OGMR 1.0.0 — 5-Lexicon / 8-World Sandbox &amp; Blueprint Studio</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -53,6 +53,8 @@
 
         <div class="world-key" id="world-key"></div>
 
+        <div class="compat-banner" id="compat-banner" style="display:none"></div>
+
         <div class="world-actions" id="world-actions">
           <span class="label">Actions:</span>
         </div>
@@ -85,7 +87,7 @@
         <div class="bp-toolbar">
           <div class="layer-switch" id="scope-nav" title="Active Graph / Subgraph scope breadcrumb"></div>
           <div class="def-pills" id="def-pills"></div>
-          <select id="def-lexicon" title="Active Lexicon" class="btn-sm"></select>
+          <select id="def-lexicon" title="Active Graph Lexicon (core / physical / alchemy / social / occult)" class="btn-sm"></select>
           <div style="margin-left:auto;display:flex;gap:3px">
             <button id="btn-undo" class="btn-sm" title="Undo (Ctrl+Z)">↶</button>
             <button id="btn-autolayout" class="btn-sm" title="Auto-arrange nodes and instances">Layout</button>
@@ -132,21 +134,21 @@
   <div class="modal-backdrop" id="preset-modal">
     <div class="modal modal-compact">
       <div class="modal-head">
-        <h3>Preset Library &amp; Noita Arsenal</h3>
+        <h3>Multi-Lexicon Preset Library &amp; Noita Arsenal</h3>
         <div class="modal-mode-switch" id="modal-mode-switch" title="Choose whether clicking a preset opens a new Graph, inserts into your active scope, or replaces the active Graph / Subgraph">
           <button class="mm-btn active" data-mm="replace">Open Graph</button>
           <button class="mm-btn mm-add" data-mm="append">+ Add to Graph</button>
           <button class="mm-btn mm-def" data-mm="replace-def" id="mm-replace-def">⇄ Into Scope</button>
         </div>
         <span class="cov-badge" id="noita-cov-badge"></span>
-        <button id="btn-blank-phys" class="btn-sm" title="Direct root nodes + channels starter">+ Direct Bolt</button>
-        <button id="btn-blank-social" class="btn-sm" title="Mixed glue nodes + inline subgraph starter">+ Mixed 0D</button>
-        <button id="btn-blank-occult" class="btn-sm" title="Modular multi-subgraph starter">+ Modular 0D</button>
+        <button id="btn-blank-phys" class="btn-sm" title="Direct ogmr.physical.v1 bolt starter">+ Physical Bolt</button>
+        <button id="btn-blank-social" class="btn-sm" title="Mixed ogmr.social.v1 glue + subgraph starter">+ Social 0D</button>
+        <button id="btn-blank-occult" class="btn-sm" title="Modular ogmr.occult.v1 multi-subgraph starter">+ Occult 0D</button>
         <button id="btn-modal-close" class="btn-sm" style="margin-left:auto">✕</button>
       </div>
       <div class="modal-tools">
         <div class="search-row">
-          <input id="preset-search" placeholder="Filter presets by name, Noita spell, mechanic, measure, or lexicon (spark, fireball, lif, cross, nuke, larpa, homing...)" autocomplete="off">
+          <input id="preset-search" placeholder="Filter presets by name, lexicon (physical, alchemy, social, occult), concept, measure, or Noita spell..." autocomplete="off">
           <span class="mode-hint" id="modal-mode-hint"></span>
           <span class="match-count" id="preset-match-count"></span>
         </div>

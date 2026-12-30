@@ -1250,6 +1250,11 @@ private def emitInterfaceDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (z
   let projBullets := spec.bindingProjRules.mapIdx fun idx r =>
     let (t, d) := pickZh isZh (zh.bindingProjectionRuleZh.lookup r.key) (r.title, r.doc)
     s!"{idx + 1}. **{t}**{ui.colonSep}{d}"
+  let sec3ApiSection : List String :=
+    ["---", "", s!"## {ui.ifaceSec3ApiHeading}", ""] ++ optParagraph ui.ifaceSec3ApiIntro ++
+    [s!"### {ui.ifaceSec3ApiTypesHead}", "", ui.ifaceSec3ApiTypesBody, "",
+     s!"### {ui.ifaceSec3ApiOpsHead}", "", ui.ifaceSec3ApiOpsBody, "",
+     s!"### {ui.ifaceSec3ApiCbsHead}", "", ui.ifaceSec3ApiCbsBody, ""]
   let zoneSections := zones.flatMap fun z =>
     let (h, intro) := ui.zoneChrome z
     match z with
@@ -1259,22 +1264,30 @@ private def emitInterfaceDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (z
        s!"### {ui.ifaceSec2ObjectsHead}", ""] ++
       mdTable [ui.colObjName, ui.colObjTier, ui.colObjOwner] objRows ++
       ["", s!"### {ui.ifaceSec2FormalHead}", "", ui.ifaceSec2LifecycleIntro, "",
-       renderSpecZoneUnits ui zh isZh "####" (byZone z)]
+       renderSpecZoneUnits ui zh isZh "####" (byZone z)] ++
+      sec3ApiSection
     | .interfaceAuthoring =>
       ["---", "", s!"## {h}", ""] ++ optParagraph intro ++
-      [s!"### {ui.ifaceSec3JsonExHead}", "", ui.ifaceSec3JsonExBody, "",
-       s!"### {ui.ifaceSec3NormativeHead}", "", renderSpecZoneUnits ui zh isZh "####" (byZone z)]
+      [s!"### {ui.ifaceSec4JsonExHead}", "", ui.ifaceSec4JsonExBody, "",
+       s!"### {ui.ifaceSec4NormativeHead}", "", renderSpecZoneUnits ui zh isZh "####" (byZone z)]
     | .interfaceFirewall =>
-      ["---", "", s!"## {h}", ""] ++ optParagraph intro ++ [s!"### {ui.ifaceSec4StatusHead}", ""] ++
+      ["---", "", s!"## {h}", ""] ++ optParagraph intro ++ [s!"### {ui.ifaceSec5StatusHead}", ""] ++
       mdTable [ui.colStatus, ui.colSemantics] stRows ++
-      ["", s!"### {ui.ifaceSec4MatrixHead}", ""] ++
+      ["", s!"### {ui.ifaceSec5ScalarsHead}", "", ui.ifaceSec5ScalarsBody, "",
+       s!"### {ui.ifaceSec5MatrixHead}", ""] ++
       mdTable [ui.colAction, ui.colInCh, ui.colOutConcept, ui.colOutNone, ui.colOutOfScope] scRows ++
-      ["", s!"### {ui.ifaceSec4FirewallHead}", "", ui.ifaceSec4FirewallNote, "",
-       s!"### {ui.ifaceSec4FormalHead}", ""] ++ optParagraph ui.ifaceSec4ReentrancyIntro ++
+      ["", s!"### {ui.ifaceSec5FirewallHead}", "", ui.ifaceSec5FirewallNote, "",
+       s!"### {ui.ifaceSec5FormalHead}", ""] ++ optParagraph ui.ifaceSec5ReentrancyIntro ++
       [renderSpecZoneUnits ui zh isZh "####" (byZone z)]
     | _ => ["---", "", s!"## {h}", ""] ++ optParagraph intro ++ [renderSpecZoneUnits ui zh isZh "###" (byZone z)]
   let tocHeads :=
-    ui.ifaceSec1Heading :: (zones.map fun z => (ui.zoneChrome z).1) ++ [ui.ifaceSec5Heading, ui.ifaceSec6VerifHeading]
+    [ ui.ifaceSec1Heading
+    , (ui.zoneChrome .interfaceModel).1
+    , ui.ifaceSec3ApiHeading
+    , (ui.zoneChrome .interfaceAuthoring).1
+    , (ui.zoneChrome .interfaceFirewall).1
+    , ui.ifaceSec6Heading
+    , ui.ifaceSec7VerifHeading ]
   let doc := joinLines <|
     [s!"# {ui.ifaceTitle}", "", ui.ifaceSubtitle, "", ui.ifaceIntro, ""] ++
     mdToc ui tocHeads ++
@@ -1283,9 +1296,9 @@ private def emitInterfaceDoc (ui : SpecDocStrings) (spec : ReflectedSpecData) (z
      s!"### {ui.ifaceSec1ProfilesHead}", ""] ++
     mdTable [ui.colProfileClass, ui.colProfileScope, ui.colProfileStatus] profRows ++
     [""] ++ zoneSections ++
-    ["---", "", s!"## {ui.ifaceSec5Heading}", ""] ++ optParagraph ui.ifaceSec5Intro ++ projBullets ++
-    ["", ui.ifaceSec5Outro, "", "---", "", s!"## {ui.ifaceSec6VerifHeading}", "",
-     ui.ifaceSec6VerifBody, "", "---", "",
+    ["---", "", s!"## {ui.ifaceSec6Heading}", ""] ++ optParagraph ui.ifaceSec6Intro ++ projBullets ++
+    ["", ui.ifaceSec6Outro, "", "---", "", s!"## {ui.ifaceSec7VerifHeading}", "",
+     ui.ifaceSec7VerifBody, "", "---", "",
      s!"*{ui.autoGenFooter}*", ""]
   (doc, zones)
 

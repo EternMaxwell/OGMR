@@ -48,34 +48,30 @@ structure JsonConversion where
 recursive `ogmr-graph/1.0.0` for graphs — with deterministic lowering, atomic builder loading,
 and canonical export:
 
-1. **Parsing, metadata, and parameter naming**: lexical JSON parsing and JSON Schema validation run
-   before semantic lowering and report structured error diagnostics. Lexicons remain unnamed in
-   Core: `id` and `lexicon` metadata fields are optional on input and omitted on export. In JSON
-   encoding, an unnamed positional concept parameter omits `"name"`, whereas an explicitly supplied
-   `"name"` must be non-empty (and unique within the concept).
+1. **Parsing, metadata, and parameter naming**: lexical parsing and JSON Schema checks run before
+   semantic lowering and report structured diagnostics. Lexicons are unnamed in Core: `id` and
+   `lexicon` metadata are optional on input and omitted on export. Unnamed positional concept
+   parameters omit `"name"`, while any explicit `"name"` must be non-empty and unique within the
+   concept.
 2. **Recursive graph loading**: `ogmr-graph/1.0.0` resolves external pre-compiled `Graph` assets
-   (multiple distinct aliases may reference the same `Graph` handle), lexically scoped inline
-   `subgraphs` (an acyclic instance dependency DAG capped at depth 64; optional
-   `format`/`lexicon`/`id` may be omitted to inherit outer context), direct local `nodes`
-   (1-based `1..L`), named or anonymous `instances` (1-based `1..K`, whose flattened parent-node
-   IDs begin after local nodes at `L+1..`), and symmetric `channels` connecting any local or
-   instance endpoints. Omitted `measure` inherits a concept's unique bound measure; parameters
-   accept positional arrays or named objects; omitted, `null`, or `0` internal-channel bandwidth
-   lowers to unbounded ($+\infty$), while negative bandwidth is rejected. Empty 0-node graphs and
-   cyclic subgraph references fail validation (flow-graph feedback cycles are valid when
-   contractive or buffered); 0-entry reusable `Graph` assets load cleanly without executable
-   Core IR.
-3. **Atomic builder replacement**: accepted `LoadJson` calls on `LexiconBuilder` and `GraphBuilder`
-   reset `lastError` on entry and commit staged authored content only when every check succeeds;
-   any error preserves prior staged authored content (and ID allocator state on `LexiconBuilder`),
-   while semantic validation failures record a new structured validation error in `lastError`
-   (read-only queries such as `GetLastError` and `GetInstanceNode` preserve `lastError`).
+   (multiple aliases may reference the same handle), lexically scoped inline `subgraphs` (an
+   acyclic DAG capped at depth 64; omitted `format`/`lexicon`/`id` inherit outer context), local
+   `nodes` (1-based `1..L`), named or anonymous `instances` (1-based `1..K`, flattened to parent
+   node IDs `L+1..`), and symmetric `channels` between any local or instance endpoints. Omitted
+   `measure` inherits a concept's unique bound measure; parameters accept positional arrays or
+   named objects; omitted, `null`, or `0` internal bandwidth lowers to $+\infty$, while negative
+   bandwidth is rejected. Empty 0-node graphs and cyclic subgraph references fail validation
+   (contractive or buffered flow feedback cycles are valid); 0-entry graphs load cleanly without
+   executable Core IR.
+3. **Atomic replacement**: accepted `LoadJson` calls reset `lastError` on entry and commit only
+   after full validation succeeds; any failure rolls back staged content (and ID allocator state
+   on `LexiconBuilder`), recording semantic validation errors in `lastError`.
 4. **Canonical export**: `DumpJson` emits measures, conversions, concept whitelists, parameter
-   bounds (omitting `"name"` on unnamed positional parameters), 1-based node order, and flat
-   local-endpoint channels so every compiled `Lexicon` round-trips losslessly and every valid
-   `Graph` asset (including accepted rounding excess in $(1, 1 + n \cdot 2^{-52}]$ and 0-entry
-   fragments) exports losslessly with respect to flattened topology, authored weights, node
-   definitions, and executable behavior (omitting optional metadata and instance DAG provenance). -/
+   bounds (omitting `"name"` on unnamed parameters), 1-based node order, and flat local-endpoint
+   channels. Compiled lexicons round-trip losslessly; valid graphs (including accepted weight
+   excess in $(1, 1 + n \cdot 2^{-52}]$ and 0-entry fragments) round-trip losslessly in flattened
+   topology, authored weights, node definitions, and executable behavior (omitting optional
+   metadata and instance DAG provenance). -/
 @[ogmr_def interfaceAuthoring 40 iface_json_codec "Typed JSON Interchange Codec and Exact Round-Trip"]
 structure JsonLexicon where
   measures    : List String
@@ -1223,10 +1219,10 @@ private theorem resolveRawConcepts_map_eq {nM : Nat} (lookupM : Nat → Option (
     rcases h x with ⟨hn, ha, hp⟩
     simp only [List.map_cons, resolveRawConcepts, hn, ha, hp, resolveRawConcepts_map_eq lookupM f g h xs]
 
-/-- Exporting any compiled `Lexicon` with `DumpJson` and loading it back with `LoadJson` always
-succeeds as an exact round-trip, preserving all measure and concept names, `allowedMeasures`
-whitelists, parameter bounds (with optional non-empty names), conversion edges, and optimal
-conversion routes. -/
+/-- Exporting any compiled `Lexicon` via `DumpJson` and reloading via `LoadJson` always succeeds
+as an exact round-trip, preserving all measure and concept names, `allowedMeasures` whitelists,
+parameter bounds (including optional non-empty names), conversion edges, and optimal conversion
+routes. -/
 @[ogmr_prop iface_json_codec 20 "Lexicon JSON Exact Round-Trip"]
 theorem lexicon_json_roundtrip_complete {nM nC : Nat} (clex : CompiledLexicon nM nC) :
     ∃ clex' : CompiledLexicon nM nC,
@@ -1868,16 +1864,15 @@ private theorem lowerJsonGraphAux_sound {nM nC : Nat}
                               exact hvSym
                             · cases hok
 
-/-- Whenever loading an `ogmr-graph/1.0.0` payload succeeds:
+/-- Whenever lowering an `ogmr-graph/1.0.0` payload succeeds:
 
-1. Every external pre-compiled `Graph` asset supplied to the loader belongs to the same `Context`
-   and matches its source `Lexicon` symbols consistently.
-2. Every instantiated child graph (whether an inline subgraph or an external cross-Lexicon `Graph`
-   asset) embeds into the parent's `Context`-global measure and concept IDs while preserving symbol
-   identity on every vertex.
-3. The resulting `Graph` asset is non-empty, records its acyclic child instance DAG and
-   bidirectional provenance, passes authoring validation, and compiles valid, well-typed executable
-   Core IR if and only if `entryCount >= 1`. -/
+1. Every supplied external `Graph` belongs to the same `Context` and matches its source `Lexicon`
+   symbols.
+2. Every child instance (inline subgraph or cross-Lexicon external `Graph`) embeds into the
+   parent's context-global measure and concept IDs while preserving symbol identity on every node.
+3. The resulting `Graph` is non-empty, retains its acyclic child instance DAG and bidirectional
+   provenance, passes authoring validation, and compiles valid, well-typed Core IR iff
+   `entryCount >= 1`. -/
 @[ogmr_prop iface_json_codec 40 "Graph JSON Lowering Soundness"]
 theorem json_graph_lowering_sound {nM nC : Nat}
     (clex : CompiledLexicon nM nC)
@@ -2039,13 +2034,12 @@ private theorem graphAsset_cast_fields {nM nC nV' nV : Nat}
     (hV ▸ compileCoreGraphOption clex g') = compileCoreGraphOption clex g := by
   subst hV; subst hg; exact ⟨rfl, rfl, rfl, rfl⟩
 
-/-- Exporting any valid `Graph` asset with `DumpJson` and loading it back with `LoadJson` is
-lossless with respect to flattened topology, authored weights, node definitions, and executable
-behavior (omitting optional metadata and instance DAG provenance) — including graphs with binary64
-rounding excess in $(1, 1 + n \cdot 2^{-52}]$, 0-entry reusable fragments, and composed graphs.
-Vertex count, 1-based node order, node definitions, authored weights, `entryCount`, and (when
-`entryCount >= 1`) compiled executable Core IR all round-trip identically, while `subgraphs`,
-`instances`, optional metadata, and child instance DAG provenance are flattened on export. -/
+/-- Exporting any valid `Graph` via `DumpJson` and reloading via `LoadJson` preserves vertex
+count, 1-based node order, node definitions, exact authored weights (including accepted binary64
+excess in $(1, 1 + n \cdot 2^{-52}]$), `entryCount`, and compiled Core IR (when
+`entryCount >= 1`), covering both 0-entry reusable fragments and composed graphs. Export flattens
+`subgraphs`, `instances`, optional metadata, and child instance DAG provenance into canonical
+flat form. -/
 @[ogmr_prop iface_json_codec 30 "Graph JSON Exact Round-Trip"]
 theorem graph_json_roundtrip_complete {nM nC : Nat}
     (asset : GraphAsset nM nC)
@@ -2867,23 +2861,20 @@ theorem lowerJsonLexiconAsset_identity_preserving
                         rw [hid']
                         omega
 
-/-- `LoadJson` on both `LexiconBuilder` and `GraphBuilder` replaces staged authored content
-atomically and rolls back on failure:
+/-- `LoadJson` replaces staged builder content atomically and rolls back completely on failure:
 
-1. Accepted `LoadJson` calls reset `lastError` on entry and commit candidate staged content only
-   after full validation succeeds; any syntax, schema, or semantic failure preserves prior staged
-   authored content (and ID allocator state on `LexiconBuilder`) while recording a new structured
-   validation error in `lastError` when validation fails. Read-only queries (`GetLastError` and
-   `GetInstanceNode`) preserve `lastError`.
-2. `LexiconBuilder.LoadJson` (with optional pre-compiled `imports`) enforces same-`Context`
-   ownership, merges imports while preserving Context-global symbol IDs (idempotent on diamond
-   re-imports, rejecting distinct-ID name collisions), accepts unnamed positional parameters that
-   omit `"name"` (requiring any explicitly supplied `"name"` to be non-empty), allocates fresh
-   monotonic IDs only for newly declared JSON symbols, and preserves both the ID allocator state
-   and prior staged lexicon content on any error.
-3. `GraphBuilder.LoadJson` preserves the owning `Context` and target `Lexicon`, enforces `Context`
-   ownership on all external `Graph` assets, and stages a buildable graph on success while
-   preserving prior staged graph content on any error. -/
+1. **Commit-or-rollback staging**: candidate content commits only after full syntax, schema, and
+   semantic validation succeed; any failure leaves prior staged state unchanged (and semantic
+   validation failures update `lastError` per the builder error contract).
+2. **`LexiconBuilder.LoadJson`**: enforces same-`Context` ownership on pre-compiled `imports`,
+   merges imported symbols under their context-global IDs (idempotent on diamond re-imports,
+   rejecting distinct-ID name collisions), permits unnamed positional parameters while requiring
+   explicit `"name"` values to be non-empty, allocates fresh monotonic IDs only for newly
+   declared JSON symbols, and rolls back both staged lexicon state and ID allocator counters on
+   error.
+3. **`GraphBuilder.LoadJson`**: preserves the builder's `Context` and target `Lexicon`, verifies
+   same-`Context` ownership on all external `Graph` assets, and stages a buildable graph on
+   success while leaving prior staged content untouched on error. -/
 @[ogmr_prop iface_json_codec 50 "Atomic Builder LoadJson Replacement"]
 theorem json_builder_load_atomic_sound :
     (∀ {S R : Type} (load : Except JsonErrorCode (S × R)) (cur : S),

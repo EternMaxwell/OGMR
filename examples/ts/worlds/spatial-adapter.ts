@@ -2,20 +2,18 @@
  * Stateless OGMR v1.0.0 Spatial World Adapter (`worlds/spatial-adapter.ts`).
  *
  * Bridges the immutable native `ogmr.dll` v1.0.0 10-callback `Adapter<SpatialWorldSession>`
- * (9 core callbacks + optional `cancelResidual`) onto any 2D or 3D `SpatialWorldDriver` (`rpg`, `rigid2d`, `sand`, `kinematic3d`,
- * `rapier3d`, `voxel3d`), handling:
- * - Polymorphic binary `SpatialLocusData` encoding/decoding and weighted merging (`kits/locus.ts`).
- * - All 8 `ogmr.sandbox.v1` concepts (`projectile`, `emit`, `modulate`, `sensor`, `periodic`,
- *   `delay`, graceful spatial `thread` fallback, and decoupled `contact` trigger gates) plus
- *   read-only `OUT(NONE)` dissipation.
- * - Pure decoupled `projectile` carriers (NEVER calling `addMatch`; 100% of remaining payload
- *   unseals cleanly down `REST`) paired with standalone `contact` gates (`IMPACT`, `PIERCE`,
- *   `BOUNCE`, `EXPIRE`).
- * - `FlowKind.PULSE` vs `FlowKind.CONTINUOUS` duality, `B_eff = 0` sealed holds (`sensor`
- *   mines, `delay` timers, `contact(PIERCE|BOUNCE)` gates), finite-bandwidth carriers/modulators,
- *   native Rapier 3D projectiles, and `PhysicalCarriers` + curved path modes.
- * - Core v1.0.0 ABI refinements: `inChannelOpen` `entryIndex`/`entryCount` multi-entry splitting
- *   and `DiagnosticInfo.sourceTag` exact per-run attribution.
+ * (9 core callbacks + `cancelResidual`) onto any 2D or 3D `SpatialWorldDriver` (`rpg`,
+ * `rigid2d`, `sand`, `kinematic3d`, `rapier3d`, `voxel3d`).
+ *
+ * Implements all 44 `ogmr.alchemy.v1` concepts (`ogmr.core.v1` + `ogmr.physical.v1` +
+ * `ogmr.alchemy.v1`) with:
+ * - Zero arbitrary enum mode-dispatch parameters: behavior is governed strictly by
+ *   Concept + Typed `SpatialLocusData` + incoming Measure + `FlowKind` (`PULSE` /
+ *   `CONTINUOUS`) + Graph topology (`LIF`, `B`, `FLOW` / `MATCH` / `REST`).
+ * - Honest world physics and exact conservation (`0.0e+0` imbalance, zero diagnostics):
+ *   every `consume(x)` is clamped to `[0, info.budget]`, every `setBandwidth(b)` respects
+ *   `topologyBandwidth`, every multi-hit `addMatch` batch sums to `<= 1.0`, `OUT(NONE)`
+ *   records unhandled dissipation, and `cancelResidual` records exact Core cancel drains.
  */
 import {
   Adapter,
@@ -25,65 +23,61 @@ import {
   FlowKind,
   type CancelResidualInfo,
   type ChannelId,
+  type ChannelOpenContext,
+  type ConceptId,
   type DiagnosticInfo,
   type LocusMergeEntry,
   type MeasureId,
   type OutChannelContext,
 } from '../../../bindings/node/src/index.ts';
 import {
-  CONTACT_MODE,
-  CONTACT_PARAM,
-  DELAY_PARAM,
-  DIR_MODE,
-  EMIT_PARAM,
-  MOD_KIND,
-  MODULATE_PARAM,
-  PATH_MODE,
-  PERIODIC_PARAM,
-  PROJECTILE_PARAM,
-  SENSOR_KIND,
-  SENSOR_PARAM,
-  SHAPE,
-  THREAD_PARAM,
-  type SandboxLexicon,
+  ALCHEMY_CONCEPTS,
+  type CompiledLexicon,
 } from '../presets/lexicon.ts';
 import {
   decodeLocus,
   encodeLocus,
   isSpatialLocus,
+  locusEffectiveRadius,
+  makeSpatialLocusData,
   mergeSpatialLociWeighted,
+  withSpatialShape,
   type SpatialLocusData,
+  type SpatialShape,
 } from '../kits/locus.ts';
+import { pointInSpatialLocus } from '../kits/physical-shapes.ts';
 import {
-  MOTION,
-  PhysicalCarriers,
-  turnToward,
-  type CarrierHandle,
-  type LocateQuery,
+  boomerangStateToLocus,
+  createBoomerangState,
+  createOrbitState,
+  createProjectileState,
+  createWaveState,
+  orbitStateToLocus,
+  projectileStateToLocus,
+  stepBoomerangCarrier,
+  stepOrbitCarrier,
+  stepProjectileCarrier,
+  stepWaveCarrier,
+  type BoomerangCarrierState,
+  type OrbitCarrierState,
+  type ProjectileCarrierState,
+  type WaveCarrierState,
 } from '../kits/physical-carriers.ts';
 import {
-  directionAt,
-  launchSpatialInstance,
-  SPATIAL_SCOPES,
+  flattenPos,
+  flattenVec,
+  scatterDirections,
   type Hit,
-  type ResolvedAspect,
-  type ScopeUse,
-  type SpatialLocus,
-  type SpatialRegion,
 } from '../kits/spatial.ts';
-import { clamp, Rng } from '../kits/util.ts';
+import { clamp } from '../kits/util.ts';
 import {
-  add,
   addScaled,
-  cross,
   dist,
   dot,
   isFiniteVec,
   len,
   norm,
-  perpendicular,
   rejectFrom,
-  rotate,
   scale,
   sub,
   type Vec3,
@@ -94,8 +88,7 @@ import {
 /* 1. Shared Visualization, Telemetry & Driver Contracts                     */
 /* ========================================================================= */
 
-/** Alias preserved for downstream callers expecting `SandboxLexiconBundle`. */
-export type SandboxLexiconBundle = SandboxLexicon;
+export type SandboxLexiconBundle = CompiledLexicon;
 
 export interface ViewCarrier {
   id: number;
@@ -103,10 +96,12 @@ export interface ViewCarrier {
   instance: number;
   node: number;
   pos?: Vec3;
+  vel?: Vec3;
   actorId?: string;
   radius: number;
   trail?: Vec3[];
   concept?: string;
+  measure?: string;
 }
 
 export interface ViewEmitter {
@@ -121,6 +116,7 @@ export interface ViewEmitter {
   coneCos: number;
   parts: Array<{ concept: string; sign: number }>;
   progress: number;
+  shape?: SpatialShape;
 }
 
 export interface ViewModifier {
@@ -134,7 +130,9 @@ export interface ViewModifier {
   radius: number;
   coneCos: number;
   concept: string;
+  measure?: string;
   strength: number;
+  shape?: SpatialShape;
 }
 
 export interface ViewGate {
@@ -151,6 +149,31 @@ export interface ViewGate {
   ready: number;
 }
 
+export interface ViewBeam {
+  id: number;
+  run: number;
+  from: Vec3;
+  to: Vec3;
+  measure: string;
+  width: number;
+}
+
+export interface ViewTether {
+  id: number;
+  run: number;
+  from: Vec3;
+  to: Vec3;
+  measure: string;
+}
+
+export interface ViewWave {
+  id: number;
+  run: number;
+  pos: Vec3;
+  radius: number;
+  measure: string;
+}
+
 export interface ViewJoin {
   id: number;
   run: number;
@@ -163,6 +186,9 @@ export interface LiveWorldView {
   modifiers: ViewModifier[];
   gates: ViewGate[];
   joins?: ViewJoin[];
+  beams?: ViewBeam[];
+  tethers?: ViewTether[];
+  waves?: ViewWave[];
 }
 
 export interface WorldRipple {
@@ -211,560 +237,244 @@ export interface LedgerTotals {
   diagnostics: number;
 }
 
-export interface NativeProjectileOptions {
-  pos: Vec3;
-  vel: Vec3;
-  forward: Vec3;
-  normal: Vec3;
-  radius: number;
-  gravityScale: number;
-  restitution: number;
-  damping: number;
-  pierce: number;
-  bounce: number;
-  homing: number;
-  pathMode: number;
-  sourceId?: string;
-  ignore?: readonly string[];
-  home: Vec3;
+export interface SpatialEntitySnapshot {
+  readonly id: string;
+  readonly pos: Vec3;
+  readonly vel: Vec3;
+  readonly radius: number;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly team: 'player' | 'enemy' | 'ally' | 'neutral';
+  readonly cloaked?: boolean;
+  readonly anchored?: boolean;
 }
 
-export interface NativeProjectileContact {
-  point: Vec3;
-  normal: Vec3;
-  kind: 'surface' | 'body';
-  entityId?: string;
+export interface SpatialRaycastResult {
+  readonly hit: boolean;
+  readonly pos: Vec3;
+  readonly normal: Vec3;
+  readonly dist: number;
+  readonly entityId?: string;
+  readonly surfaceTag?: string;
 }
 
-export interface NativeProjectileState {
-  pos: Vec3;
-  vel: Vec3;
-  forward: Vec3;
-  normal: Vec3;
-  contacts: readonly NativeProjectileContact[];
-  stopped: boolean;
-}
+export type SpatialFieldKind =
+  | 'attract'
+  | 'repel'
+  | 'vortex'
+  | 'levitate'
+  | 'accelerate'
+  | 'damp'
+  | 'weaken'
+  | 'anchor'
+  | 'cloak';
 
 export interface SpatialWorldDriver {
   readonly name: string;
   readonly dims: 2 | 3;
   readonly gravity: Vec3;
   readonly up: Vec3;
+  readonly defaultNormal: Vec3;
   readonly nativeMeasures: ReadonlySet<string>;
   readonly nativeConcepts: ReadonlySet<string>;
   step(dt: number): void;
-  probe(
-    from: Vec3,
-    to: Vec3,
-    radius: number,
-    sourceId?: string,
-    ignore?: readonly string[],
-  ): Hit | null;
-  locate(center: Vec3, radius: number, ignore?: readonly string[]): Vec3 | null;
-  deliverMeasure(
+
+  getEntities(): SpatialEntitySnapshot[];
+  getEntity(id: string): SpatialEntitySnapshot | null;
+  getCasterEntity(): SpatialEntitySnapshot | null;
+  getBounds(): { min: Vec3; max: Vec3 };
+  raycast(origin: Vec3, dir: Vec3, maxRange: number, ignoreEntityId?: string): SpatialRaycastResult;
+  projectToSurface(pos: Vec3, maxDrop: number): { pos: Vec3; normal: Vec3; tag?: string };
+  querySubstance(
+    locus: SpatialLocusData,
+    measure: string,
+  ): { concentration: number; hitPos: Vec3; entityId?: string };
+
+  applyManifest(
+    locus: SpatialLocusData,
     measure: string,
     amount: number,
-    sign: number,
-    region: SpatialRegion,
+    isStream: boolean,
+    dt: number,
+  ): {
+    absorbed: number;
+    hitPos: Vec3;
+    hitEntityId?: string;
+    reactions?: number;
+  };
+  applyTransmute(
     locus: SpatialLocusData,
-    dirMode: number,
-  ): { absorbed: number; hits?: SpatialLocusData[] };
-  applyModulate(
-    kind: number,
+    targetMeasure: string,
+    amount: number,
+  ): {
+    absorbed: number;
+    converted: number;
+    hitPos: Vec3;
+  };
+  applyExcavate(
+    locus: SpatialLocusData,
     measure: string,
+    amount: number,
+    hardness: number,
+  ): {
+    absorbed: number;
+    carved: number;
+    hitPos: Vec3;
+  };
+  applyDispel(
+    locus: SpatialLocusData,
+    measure: string,
+    amount: number,
     strength: number,
-    region: SpatialRegion,
+  ): {
+    absorbed: number;
+    dispelled: number;
+    hitPos: Vec3;
+  };
+  applyImbue(
     locus: SpatialLocusData,
-  ): { handle: number; costScale: number } | null;
-  moveModulate?(handle: number, locus: SpatialLocusData): void;
-  revokeModulate(handle: number): void;
-  senseCondition(
-    kind: number,
-    radius: number,
-    threshold: number,
+    reagent: string,
+    amount: number,
+    duration: number,
+  ): {
+    absorbed: number;
+    count: number;
+    hitPos: Vec3;
+    hitEntityId?: string;
+  };
+  applyCatalyze(
     locus: SpatialLocusData,
-  ): { triggered: boolean; intensity: number; hits?: SpatialLocusData[] };
-  spawnNativeProjectile?(opts: NativeProjectileOptions): number;
-  stepNativeProjectiles?(dt: number): void;
-  getNativeProjectileState?(handle: number): NativeProjectileState | null;
-  removeNativeProjectile?(handle: number): void;
+    measure: string,
+    amount: number,
+    boost: number,
+  ): {
+    absorbed: number;
+    reactions: number;
+    hitPos: Vec3;
+  };
+  applyDistill(
+    locus: SpatialLocusData,
+    measure: string,
+    amount: number,
+    purity: number,
+  ): {
+    absorbed: number;
+    refined: number;
+    hitPos: Vec3;
+  };
+  applyAlloy(
+    locus: SpatialLocusData,
+    measure: string,
+    amount: number,
+    temper: number,
+  ): {
+    absorbed: number;
+    hardened: number;
+    hitPos: Vec3;
+  };
+
+  applyTeleport(
+    entityId: string | undefined,
+    origin: Vec3,
+    targetPos: Vec3,
+    maxRange: number,
+    amount: number,
+  ): {
+    absorbed: number;
+    moved: boolean;
+    newPos: Vec3;
+  };
+  applySwap(
+    sourceEntityId: string | undefined,
+    targetEntityId: string | undefined,
+    maxRange: number,
+    amount: number,
+  ): {
+    absorbed: number;
+    swapped: boolean;
+    posA: Vec3;
+    posB: Vec3;
+  };
+  applyLaunch(
+    locus: SpatialLocusData,
+    measure: string,
+    amount: number,
+    impulseScale: number,
+  ): {
+    absorbed: number;
+    launched: boolean;
+    hitPos: Vec3;
+    hitEntityId?: string;
+  };
+
+  setBarrier(channelId: number, locus: SpatialLocusData, measure: string, strength: number): void;
+  updateBarrier(channelId: number, locus: SpatialLocusData, strength: number): void;
+  removeBarrier(channelId: number): void;
+  drainBrokenBarriers(): number[];
+
+  setField(
+    channelId: number,
+    kind: SpatialFieldKind,
+    locus: SpatialLocusData,
+    measure: string,
+    value: number,
+  ): void;
+  updateField(channelId: number, locus: SpatialLocusData, value: number): void;
+  removeField(channelId: number): void;
+
+  setTether(
+    channelId: number,
+    fromPos: Vec3,
+    toPos: Vec3,
+    fromEntityId: string | undefined,
+    toEntityId: string | undefined,
+    measure: string,
+    stiffness: number,
+    maxLength: number,
+  ): void;
+  removeTether(channelId: number): void;
+  isTetherSnapped?(channelId: number): boolean;
 }
 
-export const ALL_SPATIAL_CONCEPTS: ReadonlySet<string> = new Set([
-  'projectile',
-  'emit',
-  'modulate',
-  'sensor',
-  'periodic',
-  'delay',
-  'contact',
+export const ALL_SPATIAL_CONCEPTS: ReadonlySet<string> = new Set<string>(ALCHEMY_CONCEPTS);
+
+const SPATIAL_FIELD_KINDS: ReadonlySet<string> = new Set<SpatialFieldKind>([
+  'attract',
+  'repel',
+  'vortex',
+  'levitate',
+  'accelerate',
+  'damp',
+  'weaken',
+  'anchor',
+  'cloak',
 ]);
 
+function isSpatialFieldKind(name: string): name is SpatialFieldKind {
+  return SPATIAL_FIELD_KINDS.has(name);
+}
+
 /* ========================================================================= */
-/* 2. Shared Spatial Helpers                                                 */
+/* 2. Compensated Arithmetic & Spatial Helpers                               */
 /* ========================================================================= */
 
-const MAX_TRAIL_POINTS = 18;
+const MAX_TRAIL_POINTS = 20;
 const MAX_RIPPLES = 240;
 const MAX_EVENTS = 400;
 const MAX_PULSES = 512;
-const MAX_PROJECTILE_RECORDS = 512;
-
-function paramAt(params: readonly number[], idx: number, fallback: number): number {
-  const v = params[idx];
-  return v !== undefined && Number.isFinite(v) ? v : fallback;
-}
-
-function channelKey(runId: number, channelId: ChannelId): string {
-  return `${runId}:${channelId.toString()}`;
-}
-
-function projectileEntityId(runId: number, channelId: ChannelId): string {
-  return `proj:${runId}:${channelId.toString()}`;
-}
-
-function runIdOf(world: SpatialWorldSession, sourceTag: bigint): number {
-  return sourceTag !== 0n ? Number(sourceTag) : world.activeRunId;
-}
-
-function makeParamSig(params: readonly number[]): string {
-  return params.map((p) => (Number.isFinite(p) ? p.toFixed(3) : '0')).join(',');
-}
-
-export function defaultSpatialLocus(driver: SpatialWorldDriver): SpatialLocusData {
-  const normal: Vec3 = driver.dims === 2 ? [0, 0, 1] : norm(driver.up, [0, 0, 1]);
-  return {
-    kind: 'spatial',
-    pos: [0, 0, 0],
-    forward: [1, 0, 0],
-    normal,
-  };
-}
-
-export function decodeSpatialLocus(
-  bytes: Uint8Array,
-  driver: SpatialWorldDriver,
-): SpatialLocusData {
-  const decoded = decodeLocus(bytes);
-  if (isSpatialLocus(decoded)) {
-    const pos: Vec3 = isFiniteVec(decoded.pos) ? [...decoded.pos] : [0, 0, 0];
-    const normal: Vec3 =
-      driver.dims === 2
-        ? [0, 0, 1]
-        : norm(isFiniteVec(decoded.normal) ? decoded.normal : driver.up, [0, 0, 1]);
-    let forward = norm(
-      isFiniteVec(decoded.forward) ? decoded.forward : [1, 0, 0],
-      [1, 0, 0],
-    );
-    if (driver.dims === 2) {
-      forward = norm(rejectFrom(forward, normal), [1, 0, 0]);
-    }
-    return {
-      kind: 'spatial',
-      pos,
-      forward,
-      normal,
-      ...(decoded.entityId !== undefined ? { entityId: decoded.entityId } : {}),
-      ...(decoded.sourceId !== undefined ? { sourceId: decoded.sourceId } : {}),
-      ...(decoded.tag !== undefined ? { tag: decoded.tag } : {}),
-    };
-  }
-  return defaultSpatialLocus(driver);
-}
-
-/**
- * Computes unit impulse direction at `point` given `SpatialRegion`, `DIR_MODE`, and world `up`.
- */
-export function resolveImpulseDir(
-  region: SpatialRegion,
-  point: Vec3,
-  dirMode: number,
-  up: Vec3,
-): Vec3 {
-  const mode = Math.round(dirMode);
-  if (mode === DIR_MODE.UPWARD) {
-    return norm(up, [0, 0, 1]);
-  }
-  if (mode === DIR_MODE.FORWARD) {
-    return norm(region.forward, [1, 0, 0]);
-  }
-  return directionAt(region, point);
-}
-
-function buildEmitRegion(
-  locus: SpatialLocusData,
-  params: readonly number[],
-  elapsed: number,
-  dims: 2 | 3,
-): { region: SpatialRegion; coneCos: number; visualRadius: number; dirMode: number } {
-  const baseRadius = Math.max(0.1, paramAt(params, EMIT_PARAM.radius, 1.5));
-  const shapeCode = Math.round(paramAt(params, EMIT_PARAM.shape, SHAPE.SPHERE));
-  const falloff = Math.max(0, paramAt(params, EMIT_PARAM.falloff, 1));
-  const lengthParam = Math.max(0, paramAt(params, EMIT_PARAM.length, 0));
-  const growth = Math.max(0, paramAt(params, EMIT_PARAM.growth, 0));
-  const dirMode = Math.round(paramAt(params, EMIT_PARAM.dirMode, DIR_MODE.RADIAL));
-
-  const grownR =
-    growth > 0 && elapsed > 0
-      ? Math.min(24, baseRadius * (1 + growth * Math.min(elapsed, 2.5)))
-      : baseRadius;
-
-  let radius = grownR;
-  let coneCos = -1;
-  let visualConeCos = -1;
-  let shape: ScopeUse | undefined;
-
-  switch (shapeCode) {
-    case SHAPE.CONE: {
-      coneCos = 0.5;
-      visualConeCos = 0.5;
-      break;
-    }
-    case SHAPE.LINE: {
-      const lineLen = lengthParam > 0 ? lengthParam : Math.max(grownR * 4, 8);
-      const width = Math.max(0.6, grownR * 2.2);
-      radius = lineLen;
-      coneCos = -1;
-      visualConeCos = 0.94;
-      shape = { concept: SPATIAL_SCOPES.line, args: { radius: lineLen, width, falloff } };
-      break;
-    }
-    case SHAPE.WALL: {
-      const thickness = Math.max(0.5, lengthParam > 0 ? lengthParam : 0.7);
-      shape = { concept: SPATIAL_SCOPES.wall, args: { radius: grownR, thickness, falloff } };
-      break;
-    }
-    case SHAPE.SHELL: {
-      const width = Math.max(0.8, lengthParam > 0 ? lengthParam : grownR * 0.45);
-      shape = { concept: SPATIAL_SCOPES.shell, args: { radius: grownR, width, falloff } };
-      break;
-    }
-    case SHAPE.POINT: {
-      radius = Math.max(0.45, grownR);
-      break;
-    }
-    default:
-      break;
-  }
-
-  const dir: [number, number, number] =
-    dirMode === DIR_MODE.FORWARD ? [0, 1, 0] : [1, 0, 0];
-  const normal = dims === 2 ? ([0, 0, 1] as Vec3) : norm(locus.normal, [0, 0, 1]);
-  const forward =
-    dims === 2 ? norm(rejectFrom(locus.forward, normal), [1, 0, 0]) : norm(locus.forward, [1, 0, 0]);
-
-  const region: SpatialRegion = {
-    center: [...locus.pos],
-    radius,
-    coneCos,
-    falloff,
-    forward,
-    normal,
-    dir,
-    ...(shape ? { shape } : {}),
-  };
-
-  return {
-    region,
-    coneCos: visualConeCos,
-    visualRadius: shapeCode === SHAPE.LINE ? radius : grownR,
-    dirMode,
-  };
-}
-
-function modKindLabel(kind: number): string {
-  switch (Math.round(kind)) {
-    case MOD_KIND.GRAVITY: return 'gravity';
-    case MOD_KIND.HASTE: return 'haste';
-    case MOD_KIND.FRICTION: return 'drag';
-    case MOD_KIND.SHIELD: return 'shield';
-    case MOD_KIND.SILENCE: return 'silence';
-    case MOD_KIND.AMPLIFY: return 'amplify';
-    case MOD_KIND.WARD_SEAL: return 'ward-seal';
-    case MOD_KIND.CONCEAL: return 'conceal';
-    case MOD_KIND.SYMPATHY: return 'sympathy';
-    default: return 'modulate';
-  }
-}
-
-function sensorKindLabel(kind: number): string {
-  switch (Math.round(kind)) {
-    case SENSOR_KIND.PROXIMITY: return 'proximity';
-    case SENSOR_KIND.WET: return 'wet';
-    case SENSOR_KIND.BURNING: return 'burning';
-    case SENSOR_KIND.FROZEN: return 'frozen';
-    case SENSOR_KIND.BLOODY: return 'bloody';
-    case SENSOR_KIND.OILED: return 'oiled';
-    case SENSOR_KIND.POISONED: return 'poisoned';
-    case SENSOR_KIND.SLIMED: return 'slimed';
-    case SENSOR_KIND.LOW_HP: return 'low-hp';
-    case SENSOR_KIND.RUMOR: return 'rumor';
-    case SENSOR_KIND.OMEN: return 'omen';
-    default: return 'sensor';
-  }
-}
-
-function contactModeLabel(mode: number): string {
-  switch (Math.round(mode)) {
-    case CONTACT_MODE.IMPACT: return 'impact';
-    case CONTACT_MODE.PIERCE: return 'pierce';
-    case CONTACT_MODE.BOUNCE: return 'bounce';
-    case CONTACT_MODE.EXPIRE: return 'expire';
-    default: return 'contact';
-  }
-}
-
-function toKitLocus(loc: SpatialLocusData, home?: Vec3): SpatialLocus {
-  return {
-    pos: [...loc.pos],
-    vel: ZERO,
-    forward: [...loc.forward],
-    normal: [...loc.normal],
-    ...(loc.entityId !== undefined ? { subject: loc.entityId } : {}),
-    home: home ? [...home] : [...loc.pos],
-  };
-}
-
-function pushTrail(trail: Vec3[], p: Vec3): void {
-  const prev = trail[trail.length - 1];
-  if (!prev || dist(prev, p) > 0.04) {
-    trail.push([p[0], p[1], p[2]]);
-    if (trail.length > MAX_TRAIL_POINTS) {
-      trail.shift();
-    }
-  }
-}
-
-function makeAimedForward(
-  forward: Vec3,
-  normal: Vec3,
-  yaw: number,
-  pitch: number,
-  dims: 2 | 3,
-  up: Vec3,
-): Vec3 {
-  const n = norm(normal, [0, 0, 1]);
-  const flatV = (v: Vec3): Vec3 => (dims === 2 ? rejectFrom(v, n) : v);
-  let f = yaw !== 0 ? rotate(norm(forward, [1, 0, 0]), n, yaw) : norm(forward, [1, 0, 0]);
-  if (pitch !== 0) {
-    let upAxis: Vec3 | null = null;
-    if (dims === 3) {
-      upAxis = norm(rejectFrom(n, f), perpendicular(f));
-    } else if (isFiniteVec(up)) {
-      const u = flatV(up);
-      if (len(u) > 1e-9) {
-        const side = cross(n, f);
-        upAxis = norm(rejectFrom(u, f), dot(side, u) >= 0 ? side : scale(side, -1));
-      }
-    }
-    if (upAxis) {
-      f = norm(add(scale(f, Math.cos(pitch)), scale(upAxis, Math.sin(pitch))), f);
-    }
-  }
-  return norm(flatV(f), norm(forward, [1, 0, 0]));
-}
-
-/* ========================================================================= */
-/* 3. Per-Channel Runtime State & Decoupled ProjectileRecord                 */
-/* ========================================================================= */
-
-export interface InChannelState {
-  readonly key: string;
-  readonly runId: number;
-  readonly channelId: ChannelId;
-  readonly entryIndex: number;
-  readonly entryCount: number;
-  readonly measure: string;
-  remaining: number;
-  rate: number;
-  castDuration: number;
-}
-
-/**
- * Live projectile status record stored on `SpatialWorldSession.projectileRecords`,
- * enabling standalone `contact` gates (`IMPACT`, `PIERCE`, `BOUNCE`, `EXPIRE`) to observe
- * a projectile's physical contacts while keeping `projectile` 100% decoupled from `MATCH`.
- */
-export interface ProjectileRecord {
-  readonly entityId: string;
-  readonly runId: number;
-  readonly channelId: ChannelId;
-  alive: boolean;
-  hit: boolean;
-  expired: boolean;
-  stoppedOnBody: boolean;
-  stoppedOnSurface: boolean;
-  lastHitLocus?: SpatialLocusData;
-  lastBodyHitLocus?: SpatialLocusData;
-  lastSurfaceHitLocus?: SpatialLocusData;
-  pierceHitsThisTick: SpatialLocusData[];
-  bounceHitsThisTick: SpatialLocusData[];
-  hitCount: number;
-  bounceCount: number;
-  createdAt: number;
-  paramSig: string;
-}
-
-export interface CarrierInstance {
-  readonly viewId: number;
-  readonly kind: 'kit' | 'native' | 'path';
-  readonly handle: number;
-  pos: Vec3;
-  vel: Vec3;
-  forward: Vec3;
-  normal: Vec3;
-  origin: Vec3;
-  baseDir: Vec3;
-  home: Vec3;
-  radius: number;
-  speed: number;
-  gravityScale: number;
-  pierceLeft: number;
-  bounceLeft: number;
-  homing: number;
-  pathMode: number;
-  age: number;
-  sourceId?: string;
-  ignore: string[];
-  trail: Vec3[];
-  contacts: NativeProjectileContact[];
-  stopped: boolean;
-}
-
-export interface ProjectileChannelState {
-  readonly key: string;
-  readonly entityId: string;
-  readonly runId: number;
-  readonly channelId: ChannelId;
-  readonly viewId: number;
-  readonly mode: 'carrier' | 'jet' | 'thread';
-  readonly measure: string;
-  readonly speed: number;
-  readonly duration: number;
-  readonly radius: number;
-  readonly upkeepRate: number;
-  readonly yaw: number;
-  readonly pitch: number;
-  elapsed: number;
-  carriers: CarrierInstance[];
-  // Jet fields
-  jetPos?: Vec3;
-  jetDir?: Vec3;
-  jetTip?: Vec3;
-  jetRange?: number;
-  // Spatial thread fallback fields
-  threadPos?: Vec3;
-  threadForward?: Vec3;
-  threadNormal?: Vec3;
-  threadHopsLeft?: number;
-  threadHopDelay?: number;
-  threadHopTimer?: number;
-  threadTrail?: Vec3[];
-  threadVisited?: string[];
-  threadSourceId?: string;
-}
-
-export interface ContactChannelState {
-  readonly key: string;
-  readonly runId: number;
-  readonly channelId: ChannelId;
-  readonly viewId: number;
-  readonly mode: number;
-  readonly gain: number;
-  readonly measure: string;
-  readonly parentEntityId?: string;
-  pos: Vec3;
-  forward: Vec3;
-}
-
-export interface EmitterChannelState {
-  readonly key: string;
-  readonly runId: number;
-  readonly channelId: ChannelId;
-  readonly viewId: number;
-  readonly measure: string;
-  readonly sign: number;
-  readonly upkeepRate: number;
-  radius: number;
-  coneCos: number;
-  pos: Vec3;
-  forward: Vec3;
-  elapsed: number;
-  progress: number;
-}
-
-export interface ModulatorChannelState {
-  readonly key: string;
-  readonly runId: number;
-  readonly channelId: ChannelId;
-  readonly viewId: number;
-  readonly kind: number;
-  readonly measure: string;
-  readonly strength: number;
-  readonly radius: number;
-  readonly shatterRatio: number;
-  readonly handle: number;
-  readonly costScale: number;
-  readonly conceptLabel: string;
-  pos: Vec3;
-  forward: Vec3;
-  elapsed: number;
-  spent: number;
-}
-
-export interface SensorChannelState {
-  readonly key: string;
-  readonly runId: number;
-  readonly channelId: ChannelId;
-  readonly viewId: number;
-  readonly kind: number;
-  readonly measure: string;
-  readonly radius: number;
-  readonly threshold: number;
-  readonly holdMode: number;
-  readonly gain: number;
-  readonly triggerLabel: string;
-  pos: Vec3;
-  forward: Vec3;
-  ready: number;
-}
-
-export interface PeriodicChannelState {
-  readonly key: string;
-  readonly runId: number;
-  readonly channelId: ChannelId;
-  readonly viewId: number;
-  readonly measure: string;
-  readonly rate: number;
-  readonly cooldown: number;
-  readonly radius: number;
-  readonly sweepRate: number;
-  readonly orbitMode: number;
-  angle: number;
-  accumDt: number;
-  elapsed: number;
-  pos: Vec3;
-  forward: Vec3;
-  rng: Rng;
-}
-
-export interface DelayChannelState {
-  readonly key: string;
-  readonly runId: number;
-  readonly channelId: ChannelId;
-  readonly viewId: number;
-  readonly measure: string;
-  readonly duration: number;
-  readonly radius: number;
-  elapsed: number;
-  ready: number;
-  pos: Vec3;
-  forward: Vec3;
-}
-
-/* ========================================================================= */
-/* 4. Per-Call Mutable SpatialWorldSession                                   */
-/* ========================================================================= */
+const MAX_TRANSIENT_BEAMS = 96;
+const MAX_TRANSIENT_EMITTERS = 64;
+const PULSE_TTL = 0.35;
+const PROJECTILE_MAX_LIFETIME = 2.2;
+const CHAIN_HOP_CADENCE = 0.06;
+const WAVE_TERRAIN_MEASURES: ReadonlySet<string> = new Set<string>([
+  'mana',
+  'stone',
+  'kinetic',
+  'damage',
+  'heat',
+  'electric',
+]);
 
 export interface CompSum {
   sum: number;
@@ -776,12 +486,12 @@ export function makeCompSum(): CompSum {
 }
 
 export function compAdd(acc: CompSum, x: number): void {
-  if (x === 0) return;
+  if (x === 0 || !Number.isFinite(x)) return;
   const t = acc.sum + x;
   if (Math.abs(acc.sum) >= Math.abs(x)) {
-    acc.comp += (acc.sum - t) + x;
+    acc.comp += acc.sum - t + x;
   } else {
-    acc.comp += (x - t) + acc.sum;
+    acc.comp += x - t + acc.sum;
   }
   acc.sum = t;
 }
@@ -816,6 +526,737 @@ export function compDiff4(
   return compSumExact([a.sum, a.comp, -b.sum, -b.comp, -c.sum, -c.comp, -d.sum, -d.comp]);
 }
 
+function paramAt(params: readonly number[], idx: number, fallback: number): number {
+  const v = params[idx];
+  return v !== undefined && Number.isFinite(v) ? v : fallback;
+}
+
+function clampFinite(value: number, lo: number, hi: number): number {
+  if (!Number.isFinite(value)) return lo;
+  if (value < lo) return lo;
+  if (value > hi) return hi;
+  return value === 0 ? 0 : value;
+}
+
+function channelKey(runId: number, channelId: ChannelId): string {
+  return `${runId}:${channelId.toString()}`;
+}
+
+function runIdOf(world: SpatialWorldSession, sourceTag: bigint): number {
+  return sourceTag !== 0n ? Number(sourceTag) : world.activeRunId;
+}
+
+function setEffectiveBandwidth(
+  openCtx: ChannelOpenContext,
+  topologyBandwidth: number,
+  desired: number,
+): number {
+  const clean = Number.isFinite(desired) && desired >= 0 ? desired : 0;
+  if (Number.isFinite(topologyBandwidth) && topologyBandwidth >= 0) {
+    const eff = Math.min(clean, topologyBandwidth);
+    openCtx.setBandwidth(eff);
+    return eff;
+  }
+  openCtx.setBandwidth(clean);
+  return clean;
+}
+
+const DYADIC_UNIT = 1125899906842624; // 2^50 exact in IEEE-754 binary64
+
+/**
+ * Returns `n` equal positive match gains quantized on the exact binary64 dyadic
+ * grid `u / 2^50` (`0 <= u <= 2^50`), guaranteeing zero IEEE-754 rounding error
+ * per gain and exact rational sum `sum(u_i) / 2^50 === capUnits / 2^50 <= 1.0`.
+ */
+function makeExactEqualGains(n: number, totalFraction = 1): number[] {
+  const count = Math.floor(n);
+  if (
+    !Number.isFinite(count) ||
+    count <= 0 ||
+    !Number.isFinite(totalFraction) ||
+    totalFraction <= 0
+  ) {
+    return [];
+  }
+  const capUnits = Math.min(DYADIC_UNIT, Math.floor(Math.min(1, totalFraction) * DYADIC_UNIT));
+  if (capUnits <= 0) return [];
+  const base = Math.floor(capUnits / count);
+  const rem = capUnits - base * count;
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const u = base + (i < rem ? 1 : 0);
+    out.push(u / DYADIC_UNIT);
+  }
+  return out;
+}
+
+/**
+ * Quantizes nonnegative raw match weights onto the exact binary64 dyadic grid
+ * `u / 2^50` so every returned gain is exact in IEEE-754 binary64 and the exact
+ * rational sum is guaranteed `<= min(1, maxTotalFraction) <= 1.0`.
+ */
+function makeExactWeightedGains(weights: readonly number[], maxTotalFraction = 1): number[] {
+  if (weights.length === 0 || !Number.isFinite(maxTotalFraction) || maxTotalFraction <= 0) {
+    return [];
+  }
+  const capUnits = Math.min(DYADIC_UNIT, Math.floor(Math.min(1, maxTotalFraction) * DYADIC_UNIT));
+  if (capUnits <= 0) return [];
+  let usedUnits = 0;
+  const out: number[] = [];
+  for (let i = 0; i < weights.length; i++) {
+    const w = weights[i]!;
+    if (!Number.isFinite(w) || w <= 0) continue;
+    const remUnits = capUnits - usedUnits;
+    if (remUnits <= 0) break;
+    const u = Math.min(remUnits, Math.floor(Math.min(1, w) * DYADIC_UNIT));
+    if (u <= 0) continue;
+    usedUnits += u;
+    out.push(u / DYADIC_UNIT);
+  }
+  return out;
+}
+
+export function defaultSpatialLocus(driver: SpatialWorldDriver): SpatialLocusData {
+  const normal = norm(isFiniteVec(driver.defaultNormal) ? driver.defaultNormal : driver.up, [0, 0, 1]);
+  const rawFwd: Vec3 = [1, 0, 0];
+  const forward =
+    driver.dims === 2 ? norm(rejectFrom(rawFwd, normal), [1, 0, 0]) : rawFwd;
+  return makeSpatialLocusData([0, 0, 0], forward, normal);
+}
+
+export function decodeSpatialLocus(
+  bytes: Uint8Array,
+  driver: SpatialWorldDriver,
+): SpatialLocusData {
+  const decoded = decodeLocus(bytes);
+  if (isSpatialLocus(decoded)) {
+    const pos: Vec3 = isFiniteVec(decoded.pos) ? [decoded.pos[0], decoded.pos[1], decoded.pos[2]] : [0, 0, 0];
+    const fallbackNormal = norm(
+      isFiniteVec(driver.defaultNormal) ? driver.defaultNormal : driver.up,
+      [0, 0, 1],
+    );
+    const normal: Vec3 =
+      driver.dims === 2
+        ? fallbackNormal
+        : norm(isFiniteVec(decoded.normal) ? decoded.normal : fallbackNormal, fallbackNormal);
+    let forward = norm(isFiniteVec(decoded.forward) ? decoded.forward : [1, 0, 0], [1, 0, 0]);
+    if (driver.dims === 2) {
+      forward = norm(rejectFrom(forward, normal), [1, 0, 0]);
+    }
+    return makeSpatialLocusData(pos, forward, normal, {
+      ...(decoded.shape !== undefined ? { shape: decoded.shape } : {}),
+      ...(decoded.entityId !== undefined ? { entityId: decoded.entityId } : {}),
+      ...(decoded.sourceId !== undefined ? { sourceId: decoded.sourceId } : {}),
+      ...(decoded.pairPos !== undefined ? { pairPos: decoded.pairPos } : {}),
+      ...(decoded.pairEntityId !== undefined ? { pairEntityId: decoded.pairEntityId } : {}),
+      ...(decoded.tag !== undefined ? { tag: decoded.tag } : {}),
+    });
+  }
+  return defaultSpatialLocus(driver);
+}
+
+function coneCosOfShape(shape?: SpatialShape): number {
+  if (!shape || shape.kind !== 'cone') return -1;
+  return Math.cos(clamp(shape.angle * 0.5, 0, Math.PI));
+}
+
+function distInDims(a: Vec3, b: Vec3, normal: Vec3, dims: 2 | 3): number {
+  if (dims === 3) return dist(a, b);
+  return len(rejectFrom(sub(a, b), norm(normal, [0, 0, 1])));
+}
+
+function pushTrail(trail: Vec3[], p: Vec3): void {
+  const prev = trail[trail.length - 1];
+  if (!prev || dist(prev, p) > 0.04) {
+    trail.push([p[0], p[1], p[2]]);
+    if (trail.length > MAX_TRAIL_POINTS) {
+      trail.shift();
+    }
+  }
+}
+
+function isOutOfBounds(pos: Vec3, bounds: { min: Vec3; max: Vec3 }, dims: 2 | 3, margin = 2.5): boolean {
+  if (pos[0] < bounds.min[0] - margin || pos[0] > bounds.max[0] + margin) return true;
+  if (pos[1] < bounds.min[1] - margin || pos[1] > bounds.max[1] + margin) return true;
+  if (dims === 3 && (pos[2] < bounds.min[2] - margin || pos[2] > bounds.max[2] + margin)) return true;
+  return false;
+}
+
+function gravityVectorForParam(driver: SpatialWorldDriver, gravityParam: number): Vec3 {
+  if (!Number.isFinite(gravityParam) || gravityParam === 0) return ZERO;
+  if (len(driver.gravity) > 1e-6) {
+    return scale(norm(driver.gravity), gravityParam);
+  }
+  const upDir = norm(isFiniteVec(driver.up) ? driver.up : [0, 1, 0], [0, 1, 0]);
+  return flattenVec(scale(upDir, -gravityParam), driver.defaultNormal, driver.dims);
+}
+
+interface SweptHit {
+  hit: boolean;
+  t: number;
+  pos: Vec3;
+  normal: Vec3;
+  dist: number;
+  kind: 'surface' | 'body';
+  entityId?: string;
+  surfaceTag?: string;
+}
+
+/**
+ * Sweeps a capsule/ray from `from` to `to` against both `driver.raycast` and
+ * `driver.getEntities()`, supporting multi-entity ignore lists (for `pierce`) and
+ * non-zero swept collision radii.
+ */
+function sweepSpatialSegment(
+  driver: SpatialWorldDriver,
+  from: Vec3,
+  to: Vec3,
+  radius: number,
+  ignore?: readonly (string | number)[],
+): SweptHit | null {
+  const nrm = norm(driver.defaultNormal, [0, 0, 1]);
+  const seg = flattenVec(sub(to, from), nrm, driver.dims);
+  const segLen = len(seg);
+  if (!(segLen > 1e-9)) return null;
+  const dir = scale(seg, 1 / segLen);
+  const ignoreSet = new Set<string>();
+  if (ignore) {
+    for (const id of ignore) ignoreSet.add(String(id));
+  }
+
+  let best: SweptHit | null = null;
+
+  // 1. Driver raycast (skipping ignored entity IDs if encountered)
+  let rayOrigin: Vec3 = [from[0], from[1], from[2]];
+  let remaining = segLen;
+  let traveled = 0;
+  let primaryIgnore: string | undefined =
+    ignoreSet.size === 1 ? ignoreSet.values().next().value : undefined;
+
+  const maxRayIters = Math.max(8, ignoreSet.size + 4);
+  for (let iter = 0; iter < maxRayIters && remaining > 1e-6; iter++) {
+    const res = driver.raycast(rayOrigin, dir, remaining, primaryIgnore);
+    if (!res.hit || !isFiniteVec(res.pos) || !isFiniteVec(res.normal)) break;
+    const hitDist = clampFinite(res.dist, 0, remaining);
+    const totalDist = traveled + hitDist;
+    if (res.entityId !== undefined && ignoreSet.has(res.entityId)) {
+      const advance = Math.min(remaining, hitDist + 0.05);
+      traveled += advance;
+      remaining = segLen - traveled;
+      rayOrigin = addScaled(from, dir, traveled);
+      primaryIgnore = res.entityId;
+      continue;
+    }
+    const t = clamp(totalDist / segLen, 0, 1);
+    best = {
+      hit: true,
+      t,
+      pos: [res.pos[0], res.pos[1], res.pos[2]],
+      normal: norm(res.normal, scale(dir, -1)),
+      dist: totalDist,
+      kind: res.entityId !== undefined ? 'body' : 'surface',
+      ...(res.entityId !== undefined ? { entityId: res.entityId } : {}),
+      ...(res.surfaceTag !== undefined ? { surfaceTag: res.surfaceTag } : {}),
+    };
+    break;
+  }
+
+  // 2. Swept sphere-vs-entity check for accurate finite-radius projectile/beam contact
+  const entities = driver.getEntities();
+  const safeRadius = Math.max(0, Number.isFinite(radius) ? radius : 0);
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i]!;
+    if (ignoreSet.has(e.id)) continue;
+    const rel = flattenVec(sub(e.pos, from), nrm, driver.dims);
+    const proj = dot(rel, dir);
+    const combinedR = Math.max(0.05, e.radius + safeRadius);
+    if (proj < -combinedR || proj > segLen + combinedR) continue;
+    const clampedProj = clamp(proj, 0, segLen);
+    const closest = addScaled(from, dir, clampedProj);
+    const perp = flattenVec(sub(closest, e.pos), nrm, driver.dims);
+    const perpSq = dot(perp, perp);
+    const radSq = combinedR * combinedR;
+    if (perpSq > radSq) continue;
+
+    const halfChord = Math.sqrt(Math.max(0, radSq - perpSq));
+    const entryDist = clamp(proj - halfChord, 0, segLen);
+    const t = clamp(entryDist / segLen, 0, 1);
+    if (best !== null && t >= best.t) continue;
+
+    const hitPos = flattenPos(addScaled(from, dir, entryDist), from, nrm, driver.dims);
+    const outNormal = norm(
+      flattenVec(sub(hitPos, e.pos), nrm, driver.dims),
+      scale(dir, -1),
+    );
+    best = {
+      hit: true,
+      t,
+      pos: hitPos,
+      normal: outNormal,
+      dist: entryDist,
+      kind: 'body',
+      entityId: e.id,
+    };
+  }
+
+  return best;
+}
+
+function makeDriverProbe(
+  driver: SpatialWorldDriver,
+): (from: Vec3, to: Vec3, radius: number, ignore?: readonly (string | number)[]) => Hit | null {
+  return (from, to, radius, ignore) => {
+    const res = sweepSpatialSegment(driver, from, to, radius, ignore);
+    if (!res) return null;
+    return {
+      point: res.pos,
+      normal: res.normal,
+      t: res.t,
+      kind: res.kind,
+      ...(res.entityId !== undefined ? { id: res.entityId } : {}),
+    };
+  };
+}
+
+function sweepBeamRay(
+  driver: SpatialWorldDriver,
+  origin: Vec3,
+  forward: Vec3,
+  radius: number,
+  speed: number,
+  pierce: number,
+  sourceId?: string,
+): { tip: Vec3; hits: SweptHit[] } {
+  const beamRange = Math.max(14, Math.min(40, speed * 0.9));
+  const endMiss = addScaled(origin, forward, beamRange);
+  const maxHits = clamp(Math.floor(pierce) + 1, 1, 16);
+  const ignore: string[] = sourceId !== undefined ? [sourceId] : [];
+  const hits: SweptHit[] = [];
+
+  for (let i = 0; i < maxHits; i++) {
+    const swept = sweepSpatialSegment(driver, origin, endMiss, radius, ignore);
+    if (!swept || !swept.hit) break;
+    hits.push(swept);
+    if (swept.kind === 'body' && swept.entityId !== undefined) {
+      ignore.push(swept.entityId);
+      continue;
+    }
+    break;
+  }
+
+  const tip = hits.length > 0 ? hits[hits.length - 1]!.pos : endMiss;
+  return { tip, hits };
+}
+
+function scanWaveSurfaceHits(
+  driver: SpatialWorldDriver,
+  origin: Vec3,
+  forward: Vec3,
+  normal: Vec3,
+  maxRadius: number,
+  sourceId?: string,
+): WaveSurfaceHit[] {
+  const dirs = scatterDirections(forward, normal, 16, Math.PI * 2, driver.dims);
+  if (driver.dims === 3) {
+    const down = norm(scale(isFiniteVec(driver.up) ? driver.up : [0, 1, 0], -1), [0, -1, 0]);
+    dirs.push(down);
+  }
+
+  const bounds = driver.getBounds();
+  const isBorderEdge = (p: Vec3): boolean => {
+    const eps = 0.08;
+    if (p[0] <= bounds.min[0] + eps || p[0] >= bounds.max[0] - eps) return true;
+    if (p[1] <= bounds.min[1] + eps || p[1] >= bounds.max[1] - eps) return true;
+    if (driver.dims === 3 && (p[2] <= bounds.min[2] + eps || p[2] >= bounds.max[2] - eps)) {
+      return true;
+    }
+    return false;
+  };
+
+  const candidates: Array<{
+    dist: number;
+    pos: Vec3;
+    normal: Vec3;
+    dir: Vec3;
+    tag: string;
+    namedMaterial: boolean;
+  }> = [];
+
+  for (let i = 0; i < dirs.length; i++) {
+    const dir = dirs[i]!;
+    // March past intervening entities so seismic waves reach walls/terrain behind mobs
+    let rayOrigin: Vec3 = [origin[0], origin[1], origin[2]];
+    let remaining = maxRadius;
+    let traveled = 0;
+    let ignoreId: string | undefined = sourceId;
+
+    for (let step = 0; step < 8 && remaining > 1e-4; step++) {
+      const res = driver.raycast(rayOrigin, dir, remaining, ignoreId);
+      if (!res.hit || !isFiniteVec(res.pos)) break;
+      const hitDist = clampFinite(res.dist, 0, remaining);
+      const totalDist = traveled + hitDist;
+      if (res.entityId !== undefined) {
+        const advance = Math.min(remaining, hitDist + 0.08);
+        traveled += advance;
+        remaining = maxRadius - traveled;
+        rayOrigin = addScaled(origin, dir, traveled);
+        ignoreId = res.entityId;
+        continue;
+      }
+      const tag = res.surfaceTag ?? 'surface';
+      const skipBorder =
+        tag === 'boundary' || (tag === 'wall' && isBorderEdge(res.pos));
+      if (!skipBorder) {
+        candidates.push({
+          dist: totalDist,
+          pos: [res.pos[0], res.pos[1], res.pos[2]],
+          normal: norm(res.normal, scale(dir, -1)),
+          dir,
+          tag,
+          namedMaterial: tag !== 'ground' && tag !== 'surface' && tag !== 'wall',
+        });
+      }
+      break;
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (a.namedMaterial !== b.namedMaterial) return a.namedMaterial ? -1 : 1;
+    return a.dist - b.dist;
+  });
+
+  const minSep = Math.max(2.0, maxRadius * 0.35);
+  const nrm = norm(driver.defaultNormal, [0, 0, 1]);
+  const chosen: WaveSurfaceHit[] = [];
+  for (let i = 0; i < candidates.length && chosen.length < 2; i++) {
+    const c = candidates[i]!;
+    let tooClose = false;
+    for (let j = 0; j < chosen.length; j++) {
+      if (distInDims(c.pos, chosen[j]!.locus.pos, nrm, driver.dims) < minSep) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+    chosen.push({
+      dist: c.dist,
+      locus: makeSpatialLocusData(c.pos, c.dir, c.normal, {
+        shape: { kind: 'point' },
+        ...(sourceId !== undefined ? { sourceId } : {}),
+        tag: c.tag,
+      }),
+      fired: false,
+    });
+  }
+  return chosen;
+}
+
+function findHomingTarget(
+  driver: SpatialWorldDriver,
+  pos: Vec3,
+  ignore: ReadonlyArray<string | number>,
+  maxDist = 22,
+): Vec3 | null {
+  const ignoreSet = new Set<string>(ignore.map((x) => String(x)));
+  const caster = driver.getCasterEntity();
+  const entities = driver.getEntities();
+  const nrm = norm(driver.defaultNormal, [0, 0, 1]);
+
+  let bestHostile: SpatialEntitySnapshot | null = null;
+  let bestHostileDist = maxDist;
+  let bestAny: SpatialEntitySnapshot | null = null;
+  let bestAnyDist = maxDist;
+
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i]!;
+    if (e.cloaked) continue;
+    if (ignoreSet.has(e.id)) continue;
+    if (caster && e.id === caster.id) continue;
+    const d = distInDims(pos, e.pos, nrm, driver.dims);
+    if (d > maxDist) continue;
+    if (e.team === 'enemy' && d < bestHostileDist) {
+      bestHostileDist = d;
+      bestHostile = e;
+    }
+    if (d < bestAnyDist) {
+      bestAnyDist = d;
+      bestAny = e;
+    }
+  }
+
+  const chosen = bestHostile ?? bestAny;
+  return chosen ? [chosen.pos[0], chosen.pos[1], chosen.pos[2]] : null;
+}
+
+function findNearestEntity(
+  driver: SpatialWorldDriver,
+  pos: Vec3,
+  maxDist: number,
+  excludeIds: ReadonlySet<string>,
+  opts?: { allowCloaked?: boolean; preferHostile?: boolean },
+): SpatialEntitySnapshot | null {
+  const entities = driver.getEntities();
+  const nrm = norm(driver.defaultNormal, [0, 0, 1]);
+  const allowCloaked = opts?.allowCloaked ?? false;
+  const preferHostile = opts?.preferHostile ?? false;
+
+  let bestHostile: SpatialEntitySnapshot | null = null;
+  let bestHostileDist = maxDist + 1e-9;
+  let bestAny: SpatialEntitySnapshot | null = null;
+  let bestAnyDist = maxDist + 1e-9;
+
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i]!;
+    if (excludeIds.has(e.id)) continue;
+    if (!allowCloaked && e.cloaked) continue;
+    const d = distInDims(pos, e.pos, nrm, driver.dims);
+    if (d > maxDist + 1e-9) continue;
+    if (preferHostile && e.team === 'enemy' && d < bestHostileDist) {
+      bestHostileDist = d;
+      bestHostile = e;
+    }
+    if (d < bestAnyDist) {
+      bestAnyDist = d;
+      bestAny = e;
+    }
+  }
+  return bestHostile ?? bestAny;
+}
+
+/* ========================================================================= */
+/* 3. Per-Channel Runtime State Types                                        */
+/* ========================================================================= */
+
+interface RunRegistration {
+  readonly runId: number;
+  readonly totalBudget: number;
+  readonly locus?: SpatialLocusData;
+  readonly streamTicks: number;
+  readonly castDuration: number;
+  remainingForEntries: number;
+}
+
+interface InChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly measure: string;
+  remaining: number;
+  ticksLeft: number;
+  perTick: number;
+  castDuration: number;
+  initialShare: number;
+  readonly isStream: boolean;
+}
+
+interface HoldChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly duration: number;
+  elapsed: number;
+  locus: SpatialLocusData;
+}
+
+interface PulseRepeatChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly count: number;
+  readonly interval: number;
+  elapsed: number;
+  firedLoci: SpatialLocusData[];
+  locus: SpatialLocusData;
+}
+
+interface ProjectileChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly speed: number;
+  readonly gravityParam: number;
+  readonly homing: number;
+  readonly radius: number;
+  readonly multiHit: boolean;
+  readonly sourceId?: string;
+  state: ProjectileCarrierState;
+  trail: Vec3[];
+  hitLoci: SpatialLocusData[];
+}
+
+interface BeamChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly speed: number;
+  readonly pierce: number;
+  readonly radius: number;
+  from: Vec3;
+  to: Vec3;
+}
+
+interface BoomerangChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly maxRange: number;
+  readonly duration: number;
+  readonly radius: number;
+  readonly sourceId?: string;
+  wasReturning: boolean;
+  ignore: string[];
+  state: BoomerangCarrierState;
+  trail: Vec3[];
+  hitLoci: SpatialLocusData[];
+  lastSurfaceHitPos: Vec3 | null;
+}
+
+interface OrbitChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly radius: number;
+  readonly angularSpeed: number;
+  readonly duration: number;
+  readonly followCaster: boolean;
+  readonly sourceId?: string;
+  state: OrbitCarrierState;
+  trail: Vec3[];
+  hitCooldowns: Map<string, number>;
+}
+
+interface ChainChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly maxHops: number;
+  readonly jumpRange: number;
+  readonly sourceId?: string;
+  hopsLeft: number;
+  hopTimer: number;
+  curPos: Vec3;
+  curForward: Vec3;
+  curNormal: Vec3;
+  initialEntityId?: string;
+  visited: Set<string>;
+  hitLoci: SpatialLocusData[];
+}
+
+interface WaveSurfaceHit {
+  readonly dist: number;
+  readonly locus: SpatialLocusData;
+  fired: boolean;
+}
+
+interface WaveChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly expandSpeed: number;
+  readonly maxRadius: number;
+  readonly sourceId?: string;
+  state: WaveCarrierState;
+  hitEntityIds: Set<string>;
+  hitLoci: SpatialLocusData[];
+  surfaceHits: WaveSurfaceHit[];
+}
+
+interface BarrierChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly driverChannelId: number;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly strength: number;
+  readonly upkeep: number;
+  locus: SpatialLocusData;
+}
+
+interface FieldChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly driverChannelId: number;
+  readonly viewId: number;
+  readonly kind: SpatialFieldKind;
+  readonly measure: string;
+  readonly value: number;
+  readonly upkeep: number;
+  locus: SpatialLocusData;
+}
+
+interface TetherChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly driverChannelId: number;
+  readonly viewId: number;
+  readonly measure: string;
+  readonly stiffness: number;
+  readonly maxLength: number;
+  readonly upkeep: number;
+  fromPos: Vec3;
+  toPos: Vec3;
+  fromEntityId?: string;
+  toEntityId?: string;
+}
+
+interface SensorChannelState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly concept: string;
+  readonly measure: string;
+  readonly param0: number;
+  readonly timeout: number;
+  elapsed: number;
+  locus: SpatialLocusData;
+}
+
+interface ActiveEmitterState {
+  readonly key: string;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly viewId: number;
+  readonly concept: string;
+  readonly measure: string;
+  locus: SpatialLocusData;
+  progress: number;
+}
+
+interface TransientBeam {
+  readonly beam: ViewBeam;
+  readonly expiresAt: number;
+}
+
+interface TransientEmitter {
+  readonly emitter: ViewEmitter;
+  readonly expiresAt: number;
+}
+
+interface TimedPulse {
+  readonly pulse: ChannelPulse;
+  readonly expiresAt: number;
+}
+
 interface RunCompLedger {
   inflow: CompSum;
   absorbed: CompSum;
@@ -823,30 +1264,34 @@ interface RunCompLedger {
   cancelled: CompSum;
 }
 
+/* ========================================================================= */
+/* 4. Per-Call Mutable SpatialWorldSession                                   */
+/* ========================================================================= */
+
 export class SpatialWorldSession {
   readonly driver: SpatialWorldDriver;
-  readonly carriers: PhysicalCarriers;
+  readonly lexicon: CompiledLexicon;
 
   time = 0;
   activeRunId = 1;
-  shatterRequested = false;
 
-  /** Remaining inflow budget per runId. Single-shot if no `runCastDurations` entry is set. */
-  readonly pendingInflow = new Map<number, number>();
-  /** Optional continuous cast duration (seconds) per runId for streams / flamethrowers. */
-  readonly runCastDurations = new Map<number, number>();
-  /** Initial run inflow snapshot captured at `entryIndex === 0` for clean multi-entry splitting. */
-  readonly runInitialBudgets = new Map<number, number>();
-
+  readonly runs = new Map<number, RunRegistration>();
   readonly inChannels = new Map<string, InChannelState>();
+  readonly openOutChannels = new Map<string, number>();
+  readonly holds = new Map<string, HoldChannelState>();
+  readonly pulseRepeats = new Map<string, PulseRepeatChannelState>();
   readonly projectiles = new Map<string, ProjectileChannelState>();
-  readonly projectileRecords = new Map<string, ProjectileRecord>();
-  readonly contacts = new Map<string, ContactChannelState>();
-  readonly emitters = new Map<string, EmitterChannelState>();
-  readonly modulators = new Map<string, ModulatorChannelState>();
+  readonly beams = new Map<string, BeamChannelState>();
+  readonly boomerangs = new Map<string, BoomerangChannelState>();
+  readonly orbits = new Map<string, OrbitChannelState>();
+  readonly chains = new Map<string, ChainChannelState>();
+  readonly waves = new Map<string, WaveChannelState>();
+  readonly barriers = new Map<string, BarrierChannelState>();
+  readonly fields = new Map<string, FieldChannelState>();
+  readonly tethers = new Map<string, TetherChannelState>();
   readonly sensors = new Map<string, SensorChannelState>();
-  readonly periodics = new Map<string, PeriodicChannelState>();
-  readonly delays = new Map<string, DelayChannelState>();
+  readonly activeEmitters = new Map<string, ActiveEmitterState>();
+  readonly brokenBarrierIds = new Set<number>();
 
   readonly view: LiveWorldView = {
     carriers: [],
@@ -854,6 +1299,9 @@ export class SpatialWorldSession {
     modifiers: [],
     gates: [],
     joins: [],
+    beams: [],
+    tethers: [],
+    waves: [],
   };
   readonly ripples: WorldRipple[] = [];
   readonly events: WorldEvent[] = [];
@@ -866,6 +1314,9 @@ export class SpatialWorldSession {
   };
   readonly cancelledByMeasure: Record<string, number> = {};
 
+  private readonly pulseEntries: TimedPulse[] = [];
+  private readonly transientBeams: TransientBeam[] = [];
+  private readonly transientEmitters: TransientEmitter[] = [];
   private readonly runLedgers = new Map<number, RunCompLedger>();
   private readonly compCancelledByMeasure = new Map<string, CompSum>();
   private readonly compTotalInflow: CompSum = makeCompSum();
@@ -873,67 +1324,113 @@ export class SpatialWorldSession {
   private readonly compTotalUnhandled: CompSum = makeCompSum();
   private readonly compTotalCancelled: CompSum = makeCompSum();
 
+  private maxImbalance = 0;
   private nextViewId = 1;
-  private nextPathHandle = 1;
+  private nextDriverChannelId = 1;
 
-  constructor(driver: SpatialWorldDriver, seed = 1) {
+  constructor(driver: SpatialWorldDriver, lexicon: CompiledLexicon) {
     this.driver = driver;
-    this.carriers = new PhysicalCarriers(
-      {
-        dims: driver.dims,
-        gravity: driver.gravity,
-        ...(driver.dims === 2 ? { up: driver.up } : {}),
-        probe: (from, to, radius, source, ignore) => {
-          const srcStr = source !== undefined ? String(source) : undefined;
-          const igStr = ignore ? ignore.map((x) => String(x)) : undefined;
-          return driver.probe(from, to, radius, srcStr, igStr);
-        },
-        locate: (q: LocateQuery) => {
-          const igStr = q.ignore ? q.ignore.map((x) => String(x)) : undefined;
-          return driver.locate(q.region.center, q.region.radius, igStr);
-        },
-      },
-      { seed },
-    );
+    this.lexicon = lexicon;
   }
 
   allocViewId(): number {
     return this.nextViewId++;
   }
 
-  allocPathHandle(): number {
-    return this.nextPathHandle++;
+  allocDriverChannelId(): number {
+    return this.nextDriverChannelId++;
   }
 
   /**
-   * Registers inflow budget for a run before stepping its `Execution`.
-   * Pass `castDuration > 0` for continuous beams/flamethrowers, or omit for single-shot cast.
+   * Registers inflow budget, initial locus, and optional stream duration in ticks for `runId`.
    */
+  registerRun(
+    runId: number,
+    budget: number,
+    locus: SpatialLocusData,
+    streamTicks = 1,
+  ): void {
+    const cleanBudget = Number.isFinite(budget) && budget > 0 ? budget : 0;
+    const cleanTicks = Number.isFinite(streamTicks) ? Math.max(1, Math.floor(streamTicks)) : 1;
+    this.runs.set(runId, {
+      runId,
+      totalBudget: cleanBudget,
+      locus,
+      streamTicks: cleanTicks,
+      castDuration: 0,
+      remainingForEntries: cleanBudget,
+    });
+    this.runLedgers.delete(runId);
+  }
+
+  /** Alias for `registerRun`. */
+  beginRun(
+    runId: number,
+    budget: number,
+    locus: SpatialLocusData,
+    streamTicks = 1,
+  ): void {
+    this.registerRun(runId, budget, locus, streamTicks);
+  }
+
+  /** Compatibility helper supporting `{ castDuration, streamTicks, locus }` options. */
   registerRunInflow(
     runId: number,
     totalBudget: number,
-    opts?: { castDuration?: number },
+    opts?: { castDuration?: number; streamTicks?: number; locus?: SpatialLocusData },
   ): void {
     const cleanBudget = Number.isFinite(totalBudget) && totalBudget > 0 ? totalBudget : 0;
-    this.pendingInflow.set(runId, cleanBudget);
-    this.runInitialBudgets.delete(runId);
+    const cleanTicks =
+      opts?.streamTicks !== undefined && Number.isFinite(opts.streamTicks)
+        ? Math.max(1, Math.floor(opts.streamTicks))
+        : 1;
+    const castDuration =
+      opts?.castDuration !== undefined && Number.isFinite(opts.castDuration) && opts.castDuration > 0
+        ? opts.castDuration
+        : 0;
+    this.runs.set(runId, {
+      runId,
+      totalBudget: cleanBudget,
+      ...(opts?.locus !== undefined ? { locus: opts.locus } : {}),
+      streamTicks: cleanTicks,
+      castDuration,
+      remainingForEntries: cleanBudget,
+    });
     this.runLedgers.delete(runId);
-    if (opts?.castDuration !== undefined && opts.castDuration > 0) {
-      this.runCastDurations.set(runId, opts.castDuration);
-    } else {
-      this.runCastDurations.delete(runId);
+  }
+
+  /** Clears per-run registration and compensated run ledger once finished or cancelled. */
+  unregisterRun(runId: number): void {
+    const excess = this.getRunExcess(runId);
+    if (excess > this.maxImbalance) this.maxImbalance = excess;
+    this.runs.delete(runId);
+    this.runLedgers.delete(runId);
+    for (const [k, ch] of this.inChannels) {
+      if (ch.runId === runId) this.inChannels.delete(k);
+    }
+    for (const [k, rId] of this.openOutChannels) {
+      if (rId === runId) this.openOutChannels.delete(k);
     }
   }
 
-  /**
-   * Clears all per-run inflow, scheduling, and compensated ledger state for `runTag` once
-   * the run has finished, been cancelled, or failed construction.
-   */
-  unregisterRun(runTag: number): void {
-    this.pendingInflow.delete(runTag);
-    this.runCastDurations.delete(runTag);
-    this.runInitialBudgets.delete(runTag);
-    this.runLedgers.delete(runTag);
+  /** Counts currently open IN and OUT channels (optionally filtered by `runId`). */
+  getOpenChannelCount(runId?: number): number {
+    if (runId === undefined) {
+      return this.inChannels.size + this.openOutChannels.size;
+    }
+    let count = 0;
+    for (const ch of this.inChannels.values()) {
+      if (ch.runId === runId) count++;
+    }
+    for (const rId of this.openOutChannels.values()) {
+      if (rId === runId) count++;
+    }
+    return count;
+  }
+
+  /** Alias for `unregisterRun`. */
+  endRun(runId: number): void {
+    this.unregisterRun(runId);
   }
 
   private ensureRunLedger(runId: number): RunCompLedger {
@@ -950,6 +1447,23 @@ export class SpatialWorldSession {
     return entry;
   }
 
+  private updateImbalance(runId?: number): void {
+    if (runId !== undefined) {
+      const rExc = this.getRunExcess(runId);
+      if (rExc > this.maxImbalance) this.maxImbalance = rExc;
+    }
+    const gExc = Math.max(
+      0,
+      -compDiff4(
+        this.compTotalInflow,
+        this.compTotalAbsorbed,
+        this.compTotalUnhandled,
+        this.compTotalCancelled,
+      ),
+    );
+    if (gExc > this.maxImbalance) this.maxImbalance = gExc;
+  }
+
   recordInflow(measure: string, amount: number, runId?: number): void {
     if (!(amount > 0) || !Number.isFinite(amount)) return;
     this.ledger.inflow[measure] = (this.ledger.inflow[measure] ?? 0) + amount;
@@ -957,6 +1471,7 @@ export class SpatialWorldSession {
     if (runId !== undefined) {
       compAdd(this.ensureRunLedger(runId).inflow, amount);
     }
+    this.updateImbalance(runId);
   }
 
   recordAbsorbed(measure: string, amount: number, runId?: number): void {
@@ -966,6 +1481,7 @@ export class SpatialWorldSession {
     if (runId !== undefined) {
       compAdd(this.ensureRunLedger(runId).absorbed, amount);
     }
+    this.updateImbalance(runId);
   }
 
   recordUnhandled(measure: string, amount: number, runId?: number): void {
@@ -975,6 +1491,7 @@ export class SpatialWorldSession {
     if (runId !== undefined) {
       compAdd(this.ensureRunLedger(runId).unhandled, amount);
     }
+    this.updateImbalance(runId);
   }
 
   recordCancelResidual(measure: string, amount: number, runId?: number): void {
@@ -990,31 +1507,18 @@ export class SpatialWorldSession {
     if (runId !== undefined) {
       compAdd(this.ensureRunLedger(runId).cancelled, amount);
     }
+    this.updateImbalance(runId);
   }
 
-  /** Returns a shallow copy of Core-authoritative cancelled residuals grouped by measure name. */
   getCancelledByMeasure(): Record<string, number> {
     return { ...this.cancelledByMeasure };
   }
 
-  /** Exact Neumaier-compensated cancelled residual total for `runId`. */
   getRunCancelled(runId: number): number {
     const b = this.runLedgers.get(runId);
     return b ? compValue(b.cancelled) : 0;
   }
 
-  /** Returns the 106-bit compensated scene-level cancelled residual total. */
-  getCompCancelledTotal(): CompSum {
-    return { sum: this.compTotalCancelled.sum, comp: this.compTotalCancelled.comp };
-  }
-
-  /**
-   * Exact Neumaier-compensated held/residual balance for `runId`
-   * (`max(0, in - abs - unh - cancelled)`).
-   * Before cancel `cancelled === 0`; after normal Core cancel `cancelled` drains the
-   * exact residual so this drops to `0`; after a throwing teardown where `cancelResidual`
-   * was suppressed, `cancelled === 0` so this preserves the exact pre-cancel residual.
-   */
   getRunResidual(runId: number): number {
     const b = this.runLedgers.get(runId);
     if (!b) return 0;
@@ -1022,10 +1526,6 @@ export class SpatialWorldSession {
     return diff > 0 ? diff : 0;
   }
 
-  /**
-   * Exact Neumaier-compensated excess outflow for `runId`
-   * (`max(0, abs + unh + cancelled - in)`).
-   */
   getRunExcess(runId: number): number {
     const b = this.runLedgers.get(runId);
     if (!b) return 0;
@@ -1033,7 +1533,10 @@ export class SpatialWorldSession {
     return diff < 0 ? -diff : 0;
   }
 
-  /** Returns 106-bit compensated scene-level totals for exact global conservation checks. */
+  getCompCancelledTotal(): CompSum {
+    return { sum: this.compTotalCancelled.sum, comp: this.compTotalCancelled.comp };
+  }
+
   getCompTotals(): {
     inflow: CompSum;
     absorbed: CompSum;
@@ -1062,6 +1565,55 @@ export class SpatialWorldSession {
 
   totalCancelled(): number {
     return compValue(this.compTotalCancelled);
+  }
+
+  getLedger(): LedgerTotals & {
+    held: number;
+    dissipated: number;
+    cancelled: number;
+    cancelledByMeasure: Record<string, number>;
+    maxImbalance: number;
+  } {
+    const globalDiff = compDiff4(
+      this.compTotalInflow,
+      this.compTotalAbsorbed,
+      this.compTotalUnhandled,
+      this.compTotalCancelled,
+    );
+    const excess = globalDiff < 0 ? -globalDiff : 0;
+    if (excess > this.maxImbalance) this.maxImbalance = excess;
+
+    const liveRunIds = new Set<number>(this.runs.keys());
+    for (const ch of this.inChannels.values()) liveRunIds.add(ch.runId);
+    for (const runId of this.openOutChannels.values()) liveRunIds.add(runId);
+
+    const heldAcc = makeCompSum();
+    for (const runId of liveRunIds) {
+      const rHeld = this.getRunResidual(runId);
+      if (rHeld > 0) compAdd(heldAcc, rHeld);
+    }
+    const rawHeld = Math.max(0, compValue(heldAcc));
+    const held = globalDiff > 0 ? Math.min(rawHeld, globalDiff) : 0;
+    const dissipated = globalDiff > held ? globalDiff - held : 0;
+
+    return {
+      inflow: { ...this.ledger.inflow },
+      absorbed: { ...this.ledger.absorbed },
+      unhandled: { ...this.ledger.unhandled },
+      diagnostics: this.ledger.diagnostics,
+      held,
+      dissipated,
+      cancelled: compValue(this.compTotalCancelled),
+      cancelledByMeasure: { ...this.cancelledByMeasure },
+      maxImbalance: this.maxImbalance,
+    };
+  }
+
+  syncBrokenBarriers(): void {
+    const broken = this.driver.drainBrokenBarriers();
+    for (let i = 0; i < broken.length; i++) {
+      this.brokenBarrierIds.add(broken[i]!);
+    }
   }
 
   pushRipple(ripple: Omit<WorldRipple, 't'> & { t?: number }): void {
@@ -1099,280 +1651,358 @@ export class SpatialWorldSession {
     if (this.pulses.length > MAX_PULSES) {
       this.pulses.splice(0, this.pulses.length - MAX_PULSES);
     }
+    this.pulseEntries.push({ pulse, expiresAt: this.time + PULSE_TTL });
+    if (this.pulseEntries.length > MAX_PULSES) {
+      this.pulseEntries.splice(0, this.pulseEntries.length - MAX_PULSES);
+    }
+  }
+
+  pushTransientBeam(
+    runId: number,
+    from: Vec3,
+    to: Vec3,
+    measure: string,
+    width: number,
+    ttl = 0.22,
+  ): void {
+    this.transientBeams.push({
+      beam: {
+        id: this.allocViewId(),
+        run: runId,
+        from: [from[0], from[1], from[2]],
+        to: [to[0], to[1], to[2]],
+        measure,
+        width,
+      },
+      expiresAt: this.time + ttl,
+    });
+    if (this.transientBeams.length > MAX_TRANSIENT_BEAMS) {
+      this.transientBeams.splice(0, this.transientBeams.length - MAX_TRANSIENT_BEAMS);
+    }
+  }
+
+  pushTransientEmitter(
+    runId: number,
+    channelId: ChannelId,
+    measure: string,
+    locus: SpatialLocusData,
+    ttl = 0.25,
+  ): void {
+    this.transientEmitters.push({
+      emitter: {
+        id: this.allocViewId(),
+        run: runId,
+        instance: 1,
+        node: Number(channelId),
+        pos: [locus.pos[0], locus.pos[1], locus.pos[2]],
+        forward: [locus.forward[0], locus.forward[1], locus.forward[2]],
+        ...(locus.entityId !== undefined ? { actorId: locus.entityId } : {}),
+        radius: locusEffectiveRadius(locus),
+        coneCos: coneCosOfShape(locus.shape),
+        parts: [{ concept: measure, sign: 1 }],
+        progress: 1,
+        ...(locus.shape !== undefined ? { shape: locus.shape } : {}),
+      },
+      expiresAt: this.time + ttl,
+    });
+    if (this.transientEmitters.length > MAX_TRANSIENT_EMITTERS) {
+      this.transientEmitters.splice(0, this.transientEmitters.length - MAX_TRANSIENT_EMITTERS);
+    }
   }
 
   clearPulses(): void {
     this.pulses.length = 0;
+    this.pulseEntries.length = 0;
   }
 
-  /** Releases any carrier handle cleanly according to its kind. */
-  releaseCarrierInstance(inst: CarrierInstance): void {
-    if (inst.kind === 'kit') {
-      this.carriers.release(inst.handle as CarrierHandle);
-    } else if (inst.kind === 'native') {
-      this.driver.removeNativeProjectile?.(inst.handle);
-    }
+  getPulses(): ChannelPulse[] {
+    return this.pulseEntries.map((e) => e.pulse);
   }
 
-  /** Retained as a safe no-op for callers from earlier scene versions (piercing is handled by `contact`). */
-  flushOrphanedPierceRelays(): void {}
-
-  /** Advances active physical carriers, custom curved paths, and native physics projectiles. */
-  stepCarriers(dt: number): void {
-    if (!(dt > 0)) return;
-    this.carriers.step(dt);
-    this.driver.stepNativeProjectiles?.(dt);
-    for (const proj of this.projectiles.values()) {
-      if (proj.mode !== 'carrier') continue;
-      for (const inst of proj.carriers) {
-        if (inst.kind === 'path' && !inst.stopped) {
-          this.stepPathCarrier(inst, dt);
-        }
-      }
-    }
+  drainPulses(): ChannelPulse[] {
+    const out = this.pulseEntries.map((e) => e.pulse);
+    this.pulseEntries.length = 0;
+    this.pulses.length = 0;
+    return out;
   }
 
-  private stepPathCarrier(c: CarrierInstance, dt: number): void {
-    c.age += dt;
-    const dims = this.driver.dims;
-    const flatV = (v: Vec3): Vec3 => (dims === 2 ? rejectFrom(v, c.normal) : v);
-    const flatP = (p: Vec3): Vec3 =>
-      dims === 2 ? sub(p, scale(c.normal, dot(sub(p, c.origin), c.normal))) : p;
+  getRipples(): WorldRipple[] {
+    return this.ripples.slice();
+  }
 
-    let vel = c.vel;
-    if (c.homing > 0) {
-      const target = this.driver.locate(c.pos, 15, c.ignore);
-      if (target) {
-        const cur = norm(vel, c.forward);
-        const level =
-          dims === 2 ? c.normal : norm(rejectFrom(c.normal, cur), perpendicular(cur));
-        vel = turnToward(vel, c.pos, target, c.homing, dt, level, flatV);
-      }
-    }
-
-    if (c.pathMode === PATH_MODE.SPIRAL) {
-      const side =
-        dims === 2
-          ? norm(cross(c.normal, c.baseDir), [0, 1, 0])
-          : norm(cross(c.baseDir, c.normal), perpendicular(c.baseDir));
-      const up = dims === 2 ? side : norm(cross(side, c.baseDir), c.normal);
-      const w = 2 * Math.PI * 2.2;
-      const amp = Math.max(2.0, c.speed * 0.35);
-      const swirl =
-        dims === 2
-          ? scale(side, Math.cos(w * c.age) * amp)
-          : addScaled(scale(side, Math.cos(w * c.age) * amp), up, Math.sin(w * c.age) * amp);
-      vel = flatV(add(scale(c.baseDir, c.speed), swirl));
-    } else if (c.pathMode === PATH_MODE.ORBIT) {
-      const orbitR = Math.max(1.6, Math.min(4.0, c.speed * 0.14));
-      const off = flatV(sub(c.pos, c.origin));
-      const rLen = len(off);
-      const radial = rLen > 1e-6 ? scale(off, 1 / rLen) : c.baseDir;
-      const tangent = norm(cross(c.normal, radial), perpendicular(radial));
-      const pull = (orbitR - rLen) * 5.0;
-      vel = flatV(addScaled(scale(tangent, Math.max(4, c.speed * 0.65)), radial, pull));
-    } else if (c.pathMode === PATH_MODE.PING_PONG) {
-      const w = 2 * Math.PI * 1.15;
-      vel = flatV(scale(c.baseDir, c.speed * Math.cos(w * c.age)));
-    }
-
-    const p1 = flatP(addScaled(c.pos, vel, dt));
-    c.vel = vel;
-    if (len(vel) > 1e-9) c.forward = norm(vel, c.forward);
-
-    let curPos = c.pos;
-    for (let iter = 0; iter < 6; iter++) {
-      if (len(sub(p1, curPos)) <= 1e-12) {
-        c.pos = p1;
-        return;
-      }
-      const hit = this.driver.probe(curPos, p1, c.radius, c.sourceId, c.ignore);
-      if (!hit || !isFiniteVec(hit.point) || !isFiniteVec(hit.normal)) {
-        c.pos = p1;
-        return;
-      }
-      const back = norm(hit.normal, scale(c.forward, -1));
-      const at = flatP(addScaled(hit.point, back, c.radius + 1e-3));
-      const entityId = hit.id !== undefined ? String(hit.id) : undefined;
-      c.contacts.push({
-        point: at,
-        normal: back,
-        kind: hit.kind === 'body' ? 'body' : 'surface',
-        ...(entityId !== undefined ? { entityId } : {}),
-      });
-      if (hit.kind === 'body' && c.pierceLeft >= 1) {
-        c.pierceLeft--;
-        if (entityId !== undefined) c.ignore.push(entityId);
-        curPos = at;
-        continue;
-      }
-      if (hit.kind !== 'body' && c.bounceLeft >= 1) {
-        c.bounceLeft--;
-        c.vel = flatV(scale(addScaled(c.vel, back, -2 * dot(c.vel, back)), 0.85));
-        c.baseDir = norm(c.vel, c.baseDir);
-        c.forward = c.baseDir;
-        c.pos = at;
-        return;
-      }
-      c.pos = at;
-      c.stopped = true;
-      return;
-    }
-    c.pos = p1;
+  getEvents(): WorldEvent[] {
+    return this.events.slice();
   }
 
   /**
-   * Advances world physics, carriers, ripples, prunes stale dead projectile records,
-   * and refreshes `this.view` by `dt` seconds.
+   * Decays ripples, transient pulses, transient beams/emitters, advances `this.time += dt`,
+   * drains broken barriers into `brokenBarrierIds`, and refreshes `this.view`.
    */
-  step(dt: number): void {
-    if (dt > 0) {
-      this.driver.step(dt);
-      this.stepCarriers(dt);
+  stepVisuals(dt: number): void {
+    if (dt > 0 && Number.isFinite(dt)) {
       this.time += dt;
     }
+    this.syncBrokenBarriers();
+
     // Prune expired ripples
-    let write = 0;
+    let w = 0;
     for (let i = 0; i < this.ripples.length; i++) {
       const r = this.ripples[i]!;
       if (this.time - r.t <= r.ttl) {
-        this.ripples[write++] = r;
+        this.ripples[w++] = r;
       }
     }
-    this.ripples.length = write;
+    this.ripples.length = w;
 
-    // Bound dead projectileRecords history while keeping recently closed records intact
-    if (this.projectileRecords.size > MAX_PROJECTILE_RECORDS) {
-      for (const [id, rec] of this.projectileRecords) {
-        if (!rec.alive && this.time - rec.createdAt > 5.0) {
-          this.projectileRecords.delete(id);
-          if (this.projectileRecords.size <= MAX_PROJECTILE_RECORDS) break;
-        }
+    // Prune decayed pulses
+    w = 0;
+    for (let i = 0; i < this.pulseEntries.length; i++) {
+      const e = this.pulseEntries[i]!;
+      if (this.time <= e.expiresAt) {
+        this.pulseEntries[w++] = e;
       }
     }
+    this.pulseEntries.length = w;
+    this.pulses.length = 0;
+    for (let i = 0; i < this.pulseEntries.length; i++) {
+      this.pulses.push(this.pulseEntries[i]!.pulse);
+    }
+
+    // Prune expired transient beams
+    w = 0;
+    for (let i = 0; i < this.transientBeams.length; i++) {
+      const b = this.transientBeams[i]!;
+      if (this.time <= b.expiresAt) {
+        this.transientBeams[w++] = b;
+      }
+    }
+    this.transientBeams.length = w;
+
+    // Prune expired transient emitters
+    w = 0;
+    for (let i = 0; i < this.transientEmitters.length; i++) {
+      const e = this.transientEmitters[i]!;
+      if (this.time <= e.expiresAt) {
+        this.transientEmitters[w++] = e;
+      }
+    }
+    this.transientEmitters.length = w;
 
     this.refreshView();
   }
 
-  /** Rebuilds `this.view` arrays from active channels for `viz/public/render.js`. */
+  /** Convenience method stepping driver physics and visuals together. */
+  step(dt: number): void {
+    if (dt > 0 && Number.isFinite(dt)) {
+      this.driver.step(dt);
+    }
+    this.stepVisuals(dt);
+  }
+
+  /** Rebuilds `this.view` snapshot from all live channels and transient visuals. */
   refreshView(): void {
     const carriers: ViewCarrier[] = [];
     const emitters: ViewEmitter[] = [];
     const modifiers: ViewModifier[] = [];
     const gates: ViewGate[] = [];
+    const beams: ViewBeam[] = [];
+    const tethers: ViewTether[] = [];
+    const waves: ViewWave[] = [];
 
-    for (const proj of this.projectiles.values()) {
-      if (proj.mode === 'carrier') {
-        for (const c of proj.carriers) {
-          carriers.push({
-            id: c.viewId,
-            run: proj.runId,
-            instance: 1,
-            node: Number(proj.channelId),
-            pos: [c.pos[0], c.pos[1], c.pos[2]],
-            radius: Math.max(0.08, c.radius),
-            trail: c.trail.map((p) => [p[0], p[1], p[2]] as Vec3),
-            concept: proj.measure,
-          });
-        }
-      } else if (proj.mode === 'jet' && proj.jetPos && proj.jetDir) {
-        emitters.push({
-          id: proj.viewId,
-          run: proj.runId,
-          instance: 1,
-          node: Number(proj.channelId),
-          pos: [proj.jetPos[0], proj.jetPos[1], proj.jetPos[2]],
-          forward: [proj.jetDir[0], proj.jetDir[1], proj.jetDir[2]],
-          radius: proj.jetRange ?? 8,
-          coneCos: 0.94,
-          parts: [{ concept: proj.measure, sign: 1 }],
-          progress: clamp(proj.elapsed / Math.max(0.1, proj.duration), 0, 1),
-        });
-      } else if (proj.mode === 'thread' && proj.threadPos) {
-        carriers.push({
-          id: proj.viewId,
-          run: proj.runId,
-          instance: 1,
-          node: Number(proj.channelId),
-          pos: [proj.threadPos[0], proj.threadPos[1], proj.threadPos[2]],
-          radius: 0.16,
-          trail: (proj.threadTrail ?? []).map((p) => [p[0], p[1], p[2]] as Vec3),
-          concept: proj.measure,
-        });
-      }
-    }
-
-    for (const em of this.emitters.values()) {
-      emitters.push({
-        id: em.viewId,
-        run: em.runId,
-        instance: 1,
-        node: Number(em.channelId),
-        pos: [em.pos[0], em.pos[1], em.pos[2]],
-        forward: [em.forward[0], em.forward[1], em.forward[2]],
-        radius: em.radius,
-        coneCos: em.coneCos,
-        parts: [{ concept: em.measure, sign: em.sign }],
-        progress: em.progress,
-      });
-    }
-
-    for (const mod of this.modulators.values()) {
-      modifiers.push({
-        id: mod.viewId,
-        run: mod.runId,
-        instance: 1,
-        node: Number(mod.channelId),
-        pos: [mod.pos[0], mod.pos[1], mod.pos[2]],
-        forward: [mod.forward[0], mod.forward[1], mod.forward[2]],
-        radius: mod.radius,
-        coneCos: -1,
-        concept: mod.conceptLabel,
-        strength: mod.strength,
-      });
-    }
-
-    for (const s of this.sensors.values()) {
-      if (s.holdMode >= 0.5) {
-        gates.push({
-          id: s.viewId,
-          run: s.runId,
-          instance: 1,
-          node: Number(s.channelId),
-          pos: [s.pos[0], s.pos[1], s.pos[2]],
-          forward: [s.forward[0], s.forward[1], s.forward[2]],
-          radius: s.radius,
-          coneCos: -1,
-          trigger: s.triggerLabel,
-          ready: s.ready,
-        });
-      }
-    }
-
-    for (const d of this.delays.values()) {
-      gates.push({
-        id: d.viewId,
-        run: d.runId,
-        instance: 1,
-        node: Number(d.channelId),
-        pos: [d.pos[0], d.pos[1], d.pos[2]],
-        forward: [d.forward[0], d.forward[1], d.forward[2]],
-        radius: Math.max(0.6, d.radius),
-        coneCos: -1,
-        trigger: 'delay',
-        ready: d.ready,
-      });
-    }
-
-    for (const p of this.periodics.values()) {
+    for (const p of this.projectiles.values()) {
       carriers.push({
         id: p.viewId,
         run: p.runId,
         instance: 1,
         node: Number(p.channelId),
-        pos: [p.pos[0], p.pos[1], p.pos[2]],
-        radius: 0.14,
-        concept: p.measure,
+        pos: [p.state.pos[0], p.state.pos[1], p.state.pos[2]],
+        vel: [p.state.vel[0], p.state.vel[1], p.state.vel[2]],
+        radius: Math.max(0.08, p.radius),
+        trail: p.trail.map((pt) => [pt[0], pt[1], pt[2]] as Vec3),
+        concept: 'projectile',
+        measure: p.measure,
+      });
+    }
+
+    for (const b of this.boomerangs.values()) {
+      carriers.push({
+        id: b.viewId,
+        run: b.runId,
+        instance: 1,
+        node: Number(b.channelId),
+        pos: [b.state.pos[0], b.state.pos[1], b.state.pos[2]],
+        vel: [b.state.vel[0], b.state.vel[1], b.state.vel[2]],
+        radius: Math.max(0.1, b.radius),
+        trail: b.trail.map((pt) => [pt[0], pt[1], pt[2]] as Vec3),
+        concept: 'boomerang',
+        measure: b.measure,
+      });
+    }
+
+    for (const o of this.orbits.values()) {
+      carriers.push({
+        id: o.viewId,
+        run: o.runId,
+        instance: 1,
+        node: Number(o.channelId),
+        pos: [o.state.pos[0], o.state.pos[1], o.state.pos[2]],
+        vel: [o.state.vel[0], o.state.vel[1], o.state.vel[2]],
+        radius: 0.18,
+        trail: o.trail.map((pt) => [pt[0], pt[1], pt[2]] as Vec3),
+        concept: 'orbit',
+        measure: o.measure,
+      });
+    }
+
+    for (const em of this.activeEmitters.values()) {
+      emitters.push({
+        id: em.viewId,
+        run: em.runId,
+        instance: 1,
+        node: Number(em.channelId),
+        pos: [em.locus.pos[0], em.locus.pos[1], em.locus.pos[2]],
+        forward: [em.locus.forward[0], em.locus.forward[1], em.locus.forward[2]],
+        ...(em.locus.entityId !== undefined ? { actorId: em.locus.entityId } : {}),
+        radius: locusEffectiveRadius(em.locus),
+        coneCos: coneCosOfShape(em.locus.shape),
+        parts: [{ concept: em.measure, sign: 1 }],
+        progress: em.progress,
+        ...(em.locus.shape !== undefined ? { shape: em.locus.shape } : {}),
+      });
+    }
+    for (let i = 0; i < this.transientEmitters.length; i++) {
+      emitters.push(this.transientEmitters[i]!.emitter);
+    }
+
+    for (const bar of this.barriers.values()) {
+      modifiers.push({
+        id: bar.viewId,
+        run: bar.runId,
+        instance: 1,
+        node: Number(bar.channelId),
+        pos: [bar.locus.pos[0], bar.locus.pos[1], bar.locus.pos[2]],
+        forward: [bar.locus.forward[0], bar.locus.forward[1], bar.locus.forward[2]],
+        radius: locusEffectiveRadius(bar.locus, 1.5),
+        coneCos: coneCosOfShape(bar.locus.shape),
+        concept: 'barrier',
+        measure: bar.measure,
+        strength: bar.strength,
+        ...(bar.locus.shape !== undefined ? { shape: bar.locus.shape } : {}),
+      });
+    }
+
+    for (const fld of this.fields.values()) {
+      modifiers.push({
+        id: fld.viewId,
+        run: fld.runId,
+        instance: 1,
+        node: Number(fld.channelId),
+        pos: [fld.locus.pos[0], fld.locus.pos[1], fld.locus.pos[2]],
+        forward: [fld.locus.forward[0], fld.locus.forward[1], fld.locus.forward[2]],
+        radius: locusEffectiveRadius(fld.locus, 2.0),
+        coneCos: coneCosOfShape(fld.locus.shape),
+        concept: fld.kind,
+        measure: fld.measure,
+        strength: fld.value,
+        ...(fld.locus.shape !== undefined ? { shape: fld.locus.shape } : {}),
+      });
+    }
+
+    for (const h of this.holds.values()) {
+      gates.push({
+        id: h.viewId,
+        run: h.runId,
+        instance: 1,
+        node: Number(h.channelId),
+        pos: [h.locus.pos[0], h.locus.pos[1], h.locus.pos[2]],
+        forward: [h.locus.forward[0], h.locus.forward[1], h.locus.forward[2]],
+        radius: Math.max(0.6, locusEffectiveRadius(h.locus, 0.7)),
+        coneCos: coneCosOfShape(h.locus.shape),
+        trigger: 'hold',
+        ready: clamp(h.elapsed / Math.max(1e-6, h.duration), 0, 1),
+      });
+    }
+
+    for (const pr of this.pulseRepeats.values()) {
+      gates.push({
+        id: pr.viewId,
+        run: pr.runId,
+        instance: 1,
+        node: Number(pr.channelId),
+        pos: [pr.locus.pos[0], pr.locus.pos[1], pr.locus.pos[2]],
+        forward: [pr.locus.forward[0], pr.locus.forward[1], pr.locus.forward[2]],
+        radius: Math.max(0.6, locusEffectiveRadius(pr.locus, 0.7)),
+        coneCos: coneCosOfShape(pr.locus.shape),
+        trigger: 'pulse_repeat',
+        ready: clamp(pr.firedLoci.length / Math.max(1, pr.count), 0, 1),
+      });
+    }
+
+    for (const ch of this.chains.values()) {
+      gates.push({
+        id: ch.viewId,
+        run: ch.runId,
+        instance: 1,
+        node: Number(ch.channelId),
+        pos: [ch.curPos[0], ch.curPos[1], ch.curPos[2]],
+        forward: [ch.curForward[0], ch.curForward[1], ch.curForward[2]],
+        radius: ch.jumpRange,
+        coneCos: -1,
+        trigger: 'chain',
+        ready: clamp(ch.hitLoci.length / Math.max(1, ch.maxHops), 0, 1),
+      });
+    }
+
+    for (const s of this.sensors.values()) {
+      gates.push({
+        id: s.viewId,
+        run: s.runId,
+        instance: 1,
+        node: Number(s.channelId),
+        pos: [s.locus.pos[0], s.locus.pos[1], s.locus.pos[2]],
+        forward: [s.locus.forward[0], s.locus.forward[1], s.locus.forward[2]],
+        radius: locusEffectiveRadius(s.locus, 1.0),
+        coneCos: coneCosOfShape(s.locus.shape),
+        trigger: s.concept,
+        ready: s.timeout > 0 ? clamp(s.elapsed / s.timeout, 0, 1) : 1,
+      });
+    }
+
+    for (const bm of this.beams.values()) {
+      beams.push({
+        id: bm.viewId,
+        run: bm.runId,
+        from: [bm.from[0], bm.from[1], bm.from[2]],
+        to: [bm.to[0], bm.to[1], bm.to[2]],
+        measure: bm.measure,
+        width: Math.max(0.08, bm.radius * 2),
+      });
+    }
+    for (let i = 0; i < this.transientBeams.length; i++) {
+      beams.push(this.transientBeams[i]!.beam);
+    }
+
+    for (const t of this.tethers.values()) {
+      const fromEnt = t.fromEntityId ? this.driver.getEntity(t.fromEntityId) : null;
+      const toEnt = t.toEntityId ? this.driver.getEntity(t.toEntityId) : null;
+      const from = fromEnt ? fromEnt.pos : t.fromPos;
+      const to = toEnt ? toEnt.pos : t.toPos;
+      tethers.push({
+        id: t.viewId,
+        run: t.runId,
+        from: [from[0], from[1], from[2]],
+        to: [to[0], to[1], to[2]],
+        measure: t.measure,
+      });
+    }
+
+    for (const wv of this.waves.values()) {
+      waves.push({
+        id: wv.viewId,
+        run: wv.runId,
+        pos: [wv.state.origin[0], wv.state.origin[1], wv.state.origin[2]],
+        radius: wv.state.radius,
+        measure: wv.measure,
       });
     }
 
@@ -1380,558 +2010,1201 @@ export class SpatialWorldSession {
     this.view.emitters = emitters;
     this.view.modifiers = modifiers;
     this.view.gates = gates;
+    this.view.joins = [];
+    this.view.beams = beams;
+    this.view.tethers = tethers;
+    this.view.waves = waves;
+  }
+
+  getView(): LiveWorldView {
+    this.refreshView();
+    return this.view;
+  }
+
+  /** Resets all session channels, ledgers, driver registrations, and telemetry cleanly. */
+  reset(): void {
+    for (const bar of this.barriers.values()) {
+      this.driver.removeBarrier(bar.driverChannelId);
+    }
+    for (const fld of this.fields.values()) {
+      this.driver.removeField(fld.driverChannelId);
+    }
+    for (const t of this.tethers.values()) {
+      this.driver.removeTether(t.driverChannelId);
+    }
+    this.driver.drainBrokenBarriers();
+
+    this.runs.clear();
+    this.inChannels.clear();
+    this.openOutChannels.clear();
+    this.holds.clear();
+    this.pulseRepeats.clear();
+    this.projectiles.clear();
+    this.beams.clear();
+    this.boomerangs.clear();
+    this.orbits.clear();
+    this.chains.clear();
+    this.waves.clear();
+    this.barriers.clear();
+    this.fields.clear();
+    this.tethers.clear();
+    this.sensors.clear();
+    this.activeEmitters.clear();
+    this.brokenBarrierIds.clear();
+
+    this.ripples.length = 0;
+    this.events.length = 0;
+    this.pulses.length = 0;
+    this.pulseEntries.length = 0;
+    this.transientBeams.length = 0;
+    this.transientEmitters.length = 0;
+
+    this.ledger.inflow = {};
+    this.ledger.absorbed = {};
+    this.ledger.unhandled = {};
+    this.ledger.diagnostics = 0;
+    for (const k of Object.keys(this.cancelledByMeasure)) {
+      delete this.cancelledByMeasure[k];
+    }
+    this.runLedgers.clear();
+    this.compCancelledByMeasure.clear();
+    this.compTotalInflow.sum = 0;
+    this.compTotalInflow.comp = 0;
+    this.compTotalAbsorbed.sum = 0;
+    this.compTotalAbsorbed.comp = 0;
+    this.compTotalUnhandled.sum = 0;
+    this.compTotalUnhandled.comp = 0;
+    this.compTotalCancelled.sum = 0;
+    this.compTotalCancelled.comp = 0;
+
+    this.maxImbalance = 0;
+    this.time = 0;
+    this.activeRunId = 1;
+    this.refreshView();
   }
 }
 
+export function createSpatialSession(
+  driver: SpatialWorldDriver,
+  lexicon: CompiledLexicon,
+): SpatialWorldSession {
+  return new SpatialWorldSession(driver, lexicon);
+}
+
 /* ========================================================================= */
-/* 5. Carrier Launch & Tracking Helpers                                      */
+/* 5. Pure Concept Execution Helpers (All 44 ogmr.alchemy.v1 Concepts)       */
 /* ========================================================================= */
 
-function spawnCarriersForProjectile(
-  world: SpatialWorldSession,
+function buildShapedLocus(
+  concept: string,
   inLoc: SpatialLocusData,
   params: readonly number[],
-  extraIgnore?: string,
-): CarrierInstance[] {
-  const driver = world.driver;
-  const speed = paramAt(params, PROJECTILE_PARAM.speed, 28);
-  const gravity = paramAt(params, PROJECTILE_PARAM.gravity, 0.1);
-  const radius = Math.max(0.02, paramAt(params, PROJECTILE_PARAM.radius, 0.08));
-  const pierce = Math.max(0, Math.round(paramAt(params, PROJECTILE_PARAM.pierce, 0)));
-  const bounce = Math.max(0, Math.round(paramAt(params, PROJECTILE_PARAM.bounce, 0)));
-  const homing = Math.max(0, paramAt(params, PROJECTILE_PARAM.homing, 0));
-  const yaw = paramAt(params, PROJECTILE_PARAM.yaw, 0);
-  const pitch = paramAt(params, PROJECTILE_PARAM.pitch, 0);
-  const pathMode = Math.round(paramAt(params, PROJECTILE_PARAM.pathMode, PATH_MODE.BALLISTIC));
-  const count = Math.max(1, Math.min(16, Math.round(paramAt(params, PROJECTILE_PARAM.count, 1))));
-  const spread = Math.max(0, paramAt(params, PROJECTILE_PARAM.spread, 0));
-
-  const scope: ScopeUse = {
-    concept: SPATIAL_SCOPES.ballistic,
-    args: { speed, yaw, pitch, spread, fan: 0, bodyRadius: radius },
-  };
-  const baseIgnore: string[] = [];
-  if (inLoc.entityId !== undefined && !inLoc.entityId.startsWith('proj:')) {
-    baseIgnore.push(inLoc.entityId);
-  }
-  if (extraIgnore !== undefined && !baseIgnore.includes(extraIgnore)) {
-    baseIgnore.push(extraIgnore);
-  }
-  const kitLocus = toKitLocus({
-    ...inLoc,
-    ...(baseIgnore[0] !== undefined ? { entityId: baseIgnore[0] } : { entityId: undefined }),
-  });
-
-  const out: CarrierInstance[] = [];
-
-  for (let i = 0; i < count; i++) {
-    const viewId = world.allocViewId();
-    const launched = launchSpatialInstance(kitLocus, i, count, scope, driver.dims, driver.up);
-    const ignore = [...baseIgnore];
-
-    // Path 1: Native physics projectiles (Rapier 3D)
-    if (driver.spawnNativeProjectile) {
-      const effGravity =
-        pathMode === PATH_MODE.FLOATING
-          ? 0
-          : pathMode === PATH_MODE.BOOMERANG
-            ? gravity * 0.25
-            : gravity;
-      const effDamping = pathMode === PATH_MODE.FLOATING ? 0.35 : 0;
-      const effPierce = pathMode === PATH_MODE.BOOMERANG ? Math.max(pierce, 2) : pierce;
-      const handle = driver.spawnNativeProjectile({
-        pos: launched.pos,
-        vel: launched.vel,
-        forward: launched.forward,
-        normal: launched.normal,
-        radius: launched.bodyRadius,
-        gravityScale: effGravity,
-        restitution: bounce > 0 ? 0.85 : 0.2,
-        damping: effDamping,
-        pierce: effPierce,
-        bounce,
-        homing,
-        pathMode,
-        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
-        ignore,
-        home: launched.home,
-      });
-      out.push({
-        viewId,
-        kind: 'native',
-        handle,
-        pos: [...launched.pos],
-        vel: [...launched.vel],
-        forward: [...launched.forward],
-        normal: [...launched.normal],
-        origin: [...launched.pos],
-        baseDir: [...launched.forward],
-        home: [...launched.home],
-        radius: launched.bodyRadius,
-        speed: len(launched.vel),
-        gravityScale: effGravity,
-        pierceLeft: effPierce,
-        bounceLeft: bounce,
-        homing,
-        pathMode,
-        age: 0,
-        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
-        ignore,
-        trail: [[launched.pos[0], launched.pos[1], launched.pos[2]]],
-        contacts: [],
-        stopped: false,
-      });
-      continue;
-    }
-
-    // Path 2: Curved analytic/kinematic paths (SPIRAL, ORBIT, PING_PONG)
-    if (
-      pathMode === PATH_MODE.SPIRAL ||
-      pathMode === PATH_MODE.ORBIT ||
-      pathMode === PATH_MODE.PING_PONG
-    ) {
-      out.push({
-        viewId,
-        kind: 'path',
-        handle: world.allocPathHandle(),
-        pos: [...launched.pos],
-        vel: [...launched.vel],
-        forward: [...launched.forward],
-        normal: [...launched.normal],
-        origin: [...launched.pos],
-        baseDir: [...launched.forward],
-        home: [...launched.home],
-        radius: launched.bodyRadius,
-        speed: Math.max(1, len(launched.vel)),
-        gravityScale: gravity,
-        pierceLeft: pierce,
-        bounceLeft: bounce,
-        homing,
-        pathMode,
-        age: 0,
-        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
-        ignore,
-        trail: [[launched.pos[0], launched.pos[1], launched.pos[2]]],
-        contacts: [],
-        stopped: false,
-      });
-      continue;
-    }
-
-    // Path 3: PhysicalCarriers kit (BALLISTIC, BOOMERANG, CHAOTIC, FLOATING)
-    const modifiers: ResolvedAspect[] = [];
-    const effGravity =
-      pathMode === PATH_MODE.FLOATING
-        ? 0
-        : pathMode === PATH_MODE.BOOMERANG
-          ? gravity * 0.25
-          : gravity;
-    modifiers.push({ concept: MOTION.gravity, value: effGravity - 1, strength: 1 });
-    if (pathMode === PATH_MODE.FLOATING) {
-      modifiers.push({ concept: MOTION.drag, value: 0.35, strength: 0.35 });
-    }
-    if (pathMode === PATH_MODE.CHAOTIC) {
-      modifiers.push({ concept: MOTION.jitter, value: 8.0, strength: 1 });
-    }
-    if (pathMode === PATH_MODE.BOOMERANG) {
-      modifiers.push({ concept: MOTION.recall, value: 4.0, strength: 1 });
-    }
-    const effPierce = pathMode === PATH_MODE.BOOMERANG ? Math.max(pierce, 2) : pierce;
-    if (effPierce > 0) {
-      modifiers.push({ concept: MOTION.pierce, value: effPierce, strength: 1 });
-    }
-    if (bounce > 0) {
-      modifiers.push({ concept: MOTION.bounce, value: bounce, strength: 1 });
-      modifiers.push({ concept: MOTION.restitution, value: 0.85, strength: 0.85 });
-    }
-    if (homing > 0) {
-      modifiers.push({ concept: MOTION.homing, value: homing, strength: 1 });
-    }
-
-    const handle = world.carriers.launch({
-      locus: kitLocus,
-      index: i,
-      count,
-      scope,
-      modifiers,
-      ...(inLoc.sourceId !== undefined ? { source: inLoc.sourceId } : {}),
-    });
-
-    out.push({
-      viewId,
-      kind: 'kit',
-      handle,
-      pos: [...launched.pos],
-      vel: [...launched.vel],
-      forward: [...launched.forward],
-      normal: [...launched.normal],
-      origin: [...launched.pos],
-      baseDir: [...launched.forward],
-      home: [...launched.home],
-      radius: launched.bodyRadius,
-      speed: len(launched.vel),
-      gravityScale: effGravity,
-      pierceLeft: effPierce,
-      bounceLeft: bounce,
-      homing,
-      pathMode,
-      age: 0,
-      ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
-      ignore,
-      trail: [[launched.pos[0], launched.pos[1], launched.pos[2]]],
-      contacts: [],
-      stopped: false,
-    });
-  }
-
-  return out;
-}
-
-function pollCarrierInstance(
-  world: SpatialWorldSession,
-  inst: CarrierInstance,
-): NativeProjectileContact[] {
-  if (inst.kind === 'native') {
-    const st = world.driver.getNativeProjectileState?.(inst.handle);
-    if (!st) {
-      inst.stopped = true;
-      return [];
-    }
-    inst.pos = [...st.pos];
-    inst.vel = [...st.vel];
-    inst.forward = [...st.forward];
-    inst.normal = [...st.normal];
-    inst.stopped = st.stopped;
-    pushTrail(inst.trail, inst.pos);
-    const out: NativeProjectileContact[] = [];
-    for (const c of st.contacts) {
-      if (c.kind === 'body' && !st.stopped) {
-        inst.pierceLeft = Math.max(0, inst.pierceLeft - 1);
-      } else if (c.kind === 'surface' && !st.stopped) {
-        inst.bounceLeft = Math.max(0, inst.bounceLeft - 1);
-      }
-      out.push(c);
-    }
-    return out;
-  }
-
-  if (inst.kind === 'path') {
-    pushTrail(inst.trail, inst.pos);
-    return inst.contacts.splice(0);
-  }
-
-  const st = world.carriers.track(inst.handle as CarrierHandle);
-  if (!st) {
-    inst.stopped = true;
-    return [];
-  }
-  inst.pos = [...st.locus.pos];
-  inst.vel = [...st.locus.vel];
-  inst.forward = [...st.locus.forward];
-  inst.normal = [...st.locus.normal];
-  inst.stopped = st.stopped;
-  pushTrail(inst.trail, inst.pos);
-
-  const contacts: NativeProjectileContact[] = [];
-  for (const c of st.contacts) {
-    const kind = c.detail === 'body' ? 'body' : 'surface';
-    const entityId = c.locus.subject !== undefined ? String(c.locus.subject) : undefined;
-    if (kind === 'body' && !st.stopped) {
-      inst.pierceLeft = Math.max(0, inst.pierceLeft - 1);
-    } else if (kind === 'surface' && !st.stopped) {
-      inst.bounceLeft = Math.max(0, inst.bounceLeft - 1);
-    }
-    contacts.push({
-      point: [...c.locus.pos],
-      normal: scale(c.locus.forward, -1),
-      kind,
-      ...(entityId !== undefined ? { entityId } : {}),
-    });
-  }
-  return contacts;
-}
-
-function centroidOfCarriers(
-  carriers: readonly CarrierInstance[],
-  entityId: string,
-  tag?: string,
+  driver: SpatialWorldDriver,
 ): SpatialLocusData | null {
-  if (carriers.length === 0) return null;
-  let active = carriers.filter((c) => !c.stopped);
-  if (active.length === 0) active = [...carriers];
-  let px = 0;
-  let py = 0;
-  let pz = 0;
-  let fx = 0;
-  let fy = 0;
-  let fz = 0;
-  for (const c of active) {
-    px += c.pos[0];
-    py += c.pos[1];
-    pz += c.pos[2];
-    fx += c.forward[0];
-    fy += c.forward[1];
-    fz += c.forward[2];
+  switch (concept) {
+    case 'area_polygon': {
+      const sides = Math.floor(paramAt(params, 0, 0));
+      const radius = Math.max(0.2, paramAt(params, 1, 3.0));
+      return withSpatialShape(inLoc, { kind: 'polygon', sides, radius });
+    }
+    case 'area_cone': {
+      const halfAngle = clamp(paramAt(params, 0, 0.9), 0.05, Math.PI);
+      const fullAngle = clamp(halfAngle * 2, 0.1, Math.PI * 2);
+      const range = Math.max(0.5, paramAt(params, 1, 7.0));
+      return withSpatialShape(inLoc, { kind: 'cone', angle: fullAngle, range });
+    }
+    case 'area_wall': {
+      const width = Math.max(0.2, paramAt(params, 0, 5.0));
+      const thickness = Math.max(0.1, paramAt(params, 1, 1.0));
+      return withSpatialShape(inLoc, { kind: 'wall', width, thickness });
+    }
+    case 'area_ring': {
+      const innerRadius = Math.max(0, paramAt(params, 0, 1.5));
+      const outerRadius = Math.max(innerRadius + 0.05, paramAt(params, 1, 4.0));
+      return withSpatialShape(inLoc, { kind: 'ring', innerRadius, outerRadius });
+    }
+    case 'bind_caster': {
+      const caster =
+        (inLoc.sourceId !== undefined ? driver.getEntity(inLoc.sourceId) : null) ??
+        driver.getCasterEntity();
+      if (!caster) return inLoc;
+      const savedPairPos: Vec3 | undefined =
+        distInDims(inLoc.pos, caster.pos, driver.defaultNormal, driver.dims) > 0.5
+          ? [inLoc.pos[0], inLoc.pos[1], inLoc.pos[2]]
+          : inLoc.pairPos;
+      return makeSpatialLocusData(caster.pos, inLoc.forward, inLoc.normal, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        entityId: caster.id,
+        sourceId: caster.id,
+        ...(savedPairPos !== undefined ? { pairPos: savedPairPos } : {}),
+        ...(inLoc.pairEntityId !== undefined ? { pairEntityId: inLoc.pairEntityId } : {}),
+        tag: 'caster',
+      });
+    }
+    case 'bind_surface': {
+      const maxDrop = Math.max(0.5, paramAt(params, 0, 12));
+      const projected = driver.projectToSurface(inLoc.pos, maxDrop);
+      return makeSpatialLocusData(projected.pos, inLoc.forward, projected.normal, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        ...(projected.tag !== undefined ? { tag: projected.tag } : { tag: 'surface' }),
+      });
+    }
+    default:
+      return null;
   }
-  const n = active.length;
-  const first = active[0]!;
+}
+
+interface SensorEvalResult {
+  matched: boolean;
+  targetLocus: SpatialLocusData;
+  detail: string;
+}
+
+function evaluateSpatialSensor(
+  world: SpatialWorldSession,
+  concept: string,
+  inLoc: SpatialLocusData,
+  measure: string,
+  param0: number,
+): SensorEvalResult {
+  const driver = world.driver;
+  const entities = driver.getEntities();
+  const includeSource = inLoc.entityId !== undefined && inLoc.entityId === inLoc.sourceId;
+
+  if (concept === 'sense_substance') {
+    const threshold = Math.max(0.01, param0);
+    const res = driver.querySubstance(inLoc, measure);
+    const matched = Number.isFinite(res.concentration) && res.concentration >= threshold;
+    const targetLocus = makeSpatialLocusData(res.hitPos, inLoc.forward, inLoc.normal, {
+      ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+      ...(res.entityId !== undefined ? { entityId: res.entityId } : {}),
+      ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+      tag: `sense:${measure}`,
+    });
+    return {
+      matched,
+      targetLocus,
+      detail: `sense_substance(${measure})=${res.concentration.toFixed(2)}/${threshold.toFixed(2)}`,
+    };
+  }
+
+  if (concept === 'sense_entity' || concept === 'sense_hostile' || concept === 'sense_ally') {
+    const minCount = Math.max(1, Math.floor(param0));
+    const caster =
+      (inLoc.sourceId !== undefined ? driver.getEntity(inLoc.sourceId) : null) ??
+      driver.getCasterEntity();
+    const casterTeam = caster?.team ?? 'player';
+
+    const matchesPredicate = (e: SpatialEntitySnapshot): boolean => {
+      if (concept === 'sense_hostile') {
+        if (e.cloaked) return false;
+        return e.team !== 'neutral' && e.team !== casterTeam && e.team !== 'ally';
+      }
+      if (concept === 'sense_ally') {
+        return e.team === 'ally' || e.team === casterTeam;
+      }
+      if (e.cloaked) return false;
+      if (!includeSource && inLoc.sourceId !== undefined && e.id === inLoc.sourceId) return false;
+      return true;
+    };
+
+    const boundEntity =
+      inLoc.entityId !== undefined ? driver.getEntity(inLoc.entityId) : null;
+    if (boundEntity && matchesPredicate(boundEntity) && minCount <= 1) {
+      return {
+        matched: true,
+        targetLocus: makeSpatialLocusData(boundEntity.pos, inLoc.forward, inLoc.normal, {
+          shape: { kind: 'point' },
+          entityId: boundEntity.id,
+          ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+          tag: concept,
+        }),
+        detail: `${concept} bound=${boundEntity.id}`,
+      };
+    }
+
+    let count = 0;
+    let bestEntity: SpatialEntitySnapshot | null = null;
+    let bestDist = Infinity;
+
+    if (boundEntity && matchesPredicate(boundEntity)) {
+      count = 1;
+      bestEntity = boundEntity;
+      bestDist = 0;
+    }
+
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i]!;
+      if (boundEntity && e.id === boundEntity.id) continue;
+      if (!matchesPredicate(e)) continue;
+
+      const test = pointInSpatialLocus(e.pos, inLoc, driver.dims, e.radius);
+      if (!test.inside) continue;
+      count++;
+      if (test.dist < bestDist) {
+        bestDist = test.dist;
+        bestEntity = e;
+      }
+    }
+
+    const matched = count >= minCount;
+    const targetLocus = bestEntity
+      ? makeSpatialLocusData(bestEntity.pos, inLoc.forward, inLoc.normal, {
+          shape: { kind: 'point' },
+          entityId: bestEntity.id,
+          ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+          tag: concept,
+        })
+      : inLoc;
+    return {
+      matched,
+      targetLocus,
+      detail: `${concept} count=${count}/${minCount}`,
+    };
+  }
+
+  if (concept === 'sense_vitality') {
+    const hpRatio = clamp(param0, 0.01, 1);
+    let bestEntity: SpatialEntitySnapshot | null = null;
+    let lowestRatio = Infinity;
+
+    // Prioritize explicitly bound entity if present
+    if (inLoc.entityId !== undefined) {
+      const bound = driver.getEntity(inLoc.entityId);
+      if (bound && bound.maxHp > 0 && bound.hp / bound.maxHp <= hpRatio) {
+        bestEntity = bound;
+        lowestRatio = bound.hp / bound.maxHp;
+      }
+    }
+
+    if (!bestEntity) {
+      for (let i = 0; i < entities.length; i++) {
+        const e = entities[i]!;
+        if (e.cloaked && e.id !== inLoc.sourceId) continue;
+        if (!(e.maxHp > 0)) continue;
+        const ratio = e.hp / e.maxHp;
+        if (ratio > hpRatio) continue;
+        const test = pointInSpatialLocus(e.pos, inLoc, driver.dims, e.radius);
+        if (!test.inside) continue;
+        if (ratio < lowestRatio) {
+          lowestRatio = ratio;
+          bestEntity = e;
+        }
+      }
+    }
+
+    const matched = bestEntity !== null;
+    const targetLocus = bestEntity
+      ? makeSpatialLocusData(bestEntity.pos, inLoc.forward, inLoc.normal, {
+          shape: { kind: 'point' },
+          entityId: bestEntity.id,
+          ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+          tag: 'sense_vitality',
+        })
+      : inLoc;
+    return {
+      matched,
+      targetLocus,
+      detail: `sense_vitality ratio=${matched ? lowestRatio.toFixed(2) : 'none'}/${hpRatio.toFixed(2)}`,
+    };
+  }
+
+  // sense_motion(minSpeed, timeout)
+  const minSpeed = Math.max(0.1, param0);
+  let fastestPos: Vec3 | null = null;
+  let fastestEntityId: string | undefined;
+  let fastestSpeed = 0;
+
+  if (inLoc.entityId !== undefined) {
+    const bound = driver.getEntity(inLoc.entityId);
+    if (bound && (!bound.cloaked || bound.id === inLoc.sourceId)) {
+      const spd = len(bound.vel);
+      if (spd >= minSpeed) {
+        fastestSpeed = spd;
+        fastestPos = bound.pos;
+        fastestEntityId = bound.id;
+      }
+    }
+  }
+
+  if (fastestPos === null) {
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i]!;
+      if (e.cloaked) continue;
+      if (!includeSource && inLoc.sourceId !== undefined && e.id === inLoc.sourceId) continue;
+      const spd = len(e.vel);
+      if (spd < minSpeed) continue;
+      const test = pointInSpatialLocus(e.pos, inLoc, driver.dims, e.radius);
+      if (!test.inside) continue;
+      if (spd > fastestSpeed) {
+        fastestSpeed = spd;
+        fastestPos = e.pos;
+        fastestEntityId = e.id;
+      }
+    }
+
+    // Also detect live projectiles / boomerangs moving through inLoc
+    for (const proj of world.projectiles.values()) {
+      const spd = len(proj.state.vel);
+      if (spd < minSpeed) continue;
+      const test = pointInSpatialLocus(proj.state.pos, inLoc, driver.dims, proj.radius);
+      if (test.inside && spd > fastestSpeed) {
+        fastestSpeed = spd;
+        fastestPos = proj.state.pos;
+        fastestEntityId = undefined;
+      }
+    }
+    for (const boom of world.boomerangs.values()) {
+      const spd = len(boom.state.vel);
+      if (spd < minSpeed) continue;
+      const test = pointInSpatialLocus(boom.state.pos, inLoc, driver.dims, boom.radius);
+      if (test.inside && spd > fastestSpeed) {
+        fastestSpeed = spd;
+        fastestPos = boom.state.pos;
+        fastestEntityId = undefined;
+      }
+    }
+  }
+
+  const matched = fastestPos !== null;
+  const targetLocus = fastestPos
+    ? makeSpatialLocusData(fastestPos, inLoc.forward, inLoc.normal, {
+        shape: { kind: 'point' },
+        ...(fastestEntityId !== undefined ? { entityId: fastestEntityId } : {}),
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        tag: 'sense_motion',
+      })
+    : inLoc;
   return {
-    kind: 'spatial',
-    pos: [px / n, py / n, pz / n],
-    forward: norm([fx, fy, fz], first.forward),
-    normal: norm(first.normal, [0, 0, 1]),
-    entityId,
-    ...(first.sourceId !== undefined ? { sourceId: first.sourceId } : {}),
-    ...(tag !== undefined ? { tag } : {}),
+    matched,
+    targetLocus,
+    detail: `sense_motion speed=${fastestSpeed.toFixed(2)}/${minSpeed.toFixed(2)}`,
   };
 }
 
-/* ========================================================================= */
-/* 6. Shared Concept Execution Helpers                                       */
-/* ========================================================================= */
-
-function executeEmit(
+function executeDirectOrOperatorConcept(
   world: SpatialWorldSession,
   runId: number,
   channelId: ChannelId,
-  measureName: string,
+  concept: string,
+  measure: string,
   params: readonly number[],
   budget: number,
   inLocusBytes: Uint8Array,
-  ctx: OutChannelContext,
-  dTau: number,
-  isPulse: boolean,
-): void {
-  const key = channelKey(runId, channelId);
-  const em = world.emitters.get(key);
-  const inLoc = decodeSpatialLocus(inLocusBytes, world.driver);
-  const signVal = paramAt(params, EMIT_PARAM.sign, 1) < 0 ? -1 : 1;
+  outCtx: OutChannelContext,
+  isStream: boolean,
+  dt: number,
+): boolean {
+  const driver = world.driver;
+  const inLoc = decodeSpatialLocus(inLocusBytes, driver);
 
-  if (em) {
-    em.elapsed += dTau;
-    em.pos = [...inLoc.pos];
-    em.forward = [...inLoc.forward];
-  }
-
-  const elapsed = em ? em.elapsed : 0;
-  const { region, coneCos, visualRadius, dirMode } = buildEmitRegion(
-    inLoc,
-    params,
-    elapsed,
-    world.driver.dims,
-  );
-
-  if (em) {
-    em.radius = visualRadius;
-    em.coneCos = coneCos;
-    em.progress = isPulse ? 1 : clamp(em.elapsed / 1.5, 0, 1);
-  }
-
-  if (!(budget > 0)) return;
-
-  const res = world.driver.deliverMeasure(
-    measureName,
-    budget,
-    signVal,
-    region,
-    inLoc,
-    dirMode,
-  );
-  const consumed = Math.min(budget, Math.max(0, Number.isFinite(res.absorbed) ? res.absorbed : 0));
-
-  ctx.consume(consumed);
-  world.recordAbsorbed(measureName, consumed, runId);
-  world.pushPulse({
-    channelId: Number(channelId),
-    runId,
-    kind: isPulse ? 'pulse' : 'stream',
-    measure: measureName,
-    concept: 'emit',
-    amount: consumed,
-  });
-
-  if (consumed > 1e-6 || isPulse) {
-    world.pushRipple({
-      pos: inLoc.pos,
-      radius: Math.min(10, visualRadius),
-      ttl: isPulse ? 0.55 : 0.25,
-      kind: isPulse ? 'pulse' : 'emit',
-      concept: measureName,
-      sign: signVal,
-      ...(isPulse ? { label: signVal < 0 ? `-${measureName}` : measureName } : {}),
+  // 1. Pure locus shapers & binding operators
+  const shaped = buildShapedLocus(concept, inLoc, params, driver);
+  if (shaped !== null) {
+    outCtx.setOutLocus(encodeLocus(shaped));
+    outCtx.consume(0);
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: budget,
     });
-  }
-}
-
-function executeInstantSensor(
-  world: SpatialWorldSession,
-  runId: number,
-  channelId: ChannelId,
-  measureName: string,
-  params: readonly number[],
-  budget: number,
-  inLocusBytes: Uint8Array,
-  ctx: OutChannelContext,
-  isPulse: boolean,
-): void {
-  if (!(budget > 0)) return;
-  const inLoc = decodeSpatialLocus(inLocusBytes, world.driver);
-  const kind = Math.round(paramAt(params, SENSOR_PARAM.kind, SENSOR_KIND.PROXIMITY));
-  const radius = Math.max(0.2, paramAt(params, SENSOR_PARAM.radius, 3.0));
-  const threshold = Math.max(0, paramAt(params, SENSOR_PARAM.threshold, 1));
-  const gain = clamp(paramAt(params, SENSOR_PARAM.gain, 1), 0, 1);
-
-  const res = world.driver.senseCondition(kind, radius, threshold, inLoc);
-  ctx.consume(0);
-  world.pushPulse({
-    channelId: Number(channelId),
-    runId,
-    kind: isPulse ? 'pulse' : 'stream',
-    measure: measureName,
-    concept: 'sensor',
-    amount: 0,
-  });
-
-  if (res.triggered && gain > 0) {
-    const hitLoc = res.hits?.[0] ?? inLoc;
-    ctx.addMatch(encodeLocus(hitLoc), gain);
-    world.pushRipple({
-      pos: hitLoc.pos,
-      radius: Math.min(6, radius * 0.75),
-      ttl: 0.45,
-      kind: 'match',
-      concept: measureName,
-      label: sensorKindLabel(kind),
-    });
-    world.pushEvent({
-      run: runId,
-      type: 'sensor',
-      detail: `sensor(${sensorKindLabel(kind)}) matched intensity=${res.intensity.toFixed(1)}`,
-    });
-  }
-}
-
-function executePassThroughContact(
-  world: SpatialWorldSession,
-  runId: number,
-  channelId: ChannelId,
-  measureName: string,
-  params: readonly number[],
-  budget: number,
-  inLocusBytes: Uint8Array,
-  ctx: OutChannelContext,
-  isPulse: boolean,
-): void {
-  ctx.consume(0);
-  if (!(budget > 0)) return;
-
-  const mode = Math.round(paramAt(params, CONTACT_PARAM.mode, CONTACT_MODE.IMPACT));
-  const gain = clamp(paramAt(params, CONTACT_PARAM.gain, 1), 0, 1);
-  const inLoc = decodeSpatialLocus(inLocusBytes, world.driver);
-  const rec =
-    inLoc.entityId !== undefined ? world.projectileRecords.get(inLoc.entityId) : undefined;
-
-  world.pushPulse({
-    channelId: Number(channelId),
-    runId,
-    kind: isPulse ? 'pulse' : 'stream',
-    measure: measureName,
-    concept: 'contact',
-    amount: 0,
-  });
-
-  if (mode === CONTACT_MODE.IMPACT) {
-    const didImpact =
-      Boolean(rec?.hit) ||
-      (rec === undefined &&
-        (inLoc.tag === 'contact-body' ||
-          inLoc.tag === 'contact-surface' ||
-          inLoc.tag === 'impact' ||
-          inLoc.entityId !== undefined));
-    if (didImpact && gain > 0) {
-      const targetLocus = rec?.lastHitLocus ?? inLoc;
-      const encoded = encodeLocus(targetLocus);
-      ctx.setOutLocus(encoded);
-      ctx.addMatch(encoded, gain);
-      world.pushRipple({
-        pos: targetLocus.pos,
-        radius: 0.9,
-        ttl: 0.4,
-        kind: 'match',
-        concept: measureName,
-        label: 'impact',
-      });
-    }
-    return;
+    return true;
   }
 
-  if (mode === CONTACT_MODE.EXPIRE) {
-    if (rec !== undefined && rec.expired && !rec.hit && gain > 0) {
+  // 2. split_echo(count, decay): normalized geometric MATCH echoes + 0.10 REST residual
+  if (concept === 'split_echo') {
+    const count = Math.max(1, Math.floor(paramAt(params, 0, 3)));
+    const decay = clamp(paramAt(params, 1, 0.65), 0.1, 0.95);
+    outCtx.consume(0);
+    if (budget > 0) {
       const encoded = encodeLocus(inLoc);
-      ctx.setOutLocus(encoded);
-      ctx.addMatch(encoded, gain);
+      const totalFraction = 0.9;
+      const denom = 1 - Math.pow(decay, count);
+      const rawWeights: number[] = [];
+      for (let k = 0; k < count; k++) {
+        const normalized = denom > 1e-12 ? ((1 - decay) * Math.pow(decay, k)) / denom : 1 / count;
+        rawWeights.push(normalized * totalFraction);
+      }
+      const gains = makeExactWeightedGains(rawWeights, totalFraction);
+      for (let i = 0; i < gains.length; i++) {
+        outCtx.addMatch(encoded, gains[i]!);
+      }
       world.pushRipple({
         pos: inLoc.pos,
-        radius: 0.9,
-        ttl: 0.4,
-        kind: 'fire',
-        concept: measureName,
-        label: 'expire',
+        radius: Math.max(0.8, locusEffectiveRadius(inLoc, 0.8)),
+        ttl: 0.35,
+        kind: 'pulse',
+        concept: measure,
+        label: `echo x${count}`,
       });
     }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: budget,
+    });
+    return true;
   }
+
+  // 3. scatter(count, spreadAngle, forwardDist)
+  if (concept === 'scatter') {
+    const count = Math.max(1, Math.floor(paramAt(params, 0, 3)));
+    const spreadAngle = paramAt(params, 1, 0.6);
+    const forwardDist = Math.max(0, paramAt(params, 2, 0));
+    const origin =
+      forwardDist > 0 ? addScaled(inLoc.pos, inLoc.forward, forwardDist) : inLoc.pos;
+    const dirs = scatterDirections(
+      inLoc.forward,
+      inLoc.normal,
+      count,
+      Math.abs(spreadAngle),
+      driver.dims,
+    );
+    if (spreadAngle < 0) dirs.reverse();
+
+    outCtx.consume(0);
+    if (dirs.length > 0) {
+      const gains = makeExactEqualGains(dirs.length);
+      for (let i = 0; i < dirs.length; i++) {
+        const fanned = makeSpatialLocusData(origin, dirs[i]!, inLoc.normal, {
+          shape: { kind: 'point' },
+          ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+          tag: 'scatter',
+        });
+        outCtx.addMatch(encodeLocus(fanned), gains[i]!);
+      }
+      world.pushRipple({
+        pos: origin,
+        radius: 0.9,
+        ttl: 0.3,
+        kind: 'spawn',
+        concept: measure,
+        label: `scatter x${dirs.length}`,
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: budget,
+    });
+    return true;
+  }
+
+  // 4. raycast(maxRange)
+  if (concept === 'raycast') {
+    const maxRange = Math.max(0.5, paramAt(params, 0, 18));
+    const endMiss = addScaled(inLoc.pos, inLoc.forward, maxRange);
+    const ignore = inLoc.sourceId !== undefined ? [inLoc.sourceId] : undefined;
+    const swept = sweepSpatialSegment(driver, inLoc.pos, endMiss, 0.05, ignore);
+
+    outCtx.consume(0);
+    if (swept && swept.hit) {
+      const hitLoc = makeSpatialLocusData(swept.pos, inLoc.forward, swept.normal, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(swept.entityId !== undefined ? { entityId: swept.entityId } : {}),
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        ...(swept.surfaceTag !== undefined ? { tag: swept.surfaceTag } : { tag: 'raycast' }),
+      });
+      const enc = encodeLocus(hitLoc);
+      outCtx.setOutLocus(enc);
+      outCtx.addMatch(enc, 1.0);
+      world.pushTransientBeam(runId, inLoc.pos, swept.pos, measure, 0.12, 0.22);
+      world.pushRipple({
+        pos: swept.pos,
+        radius: 0.75,
+        ttl: 0.3,
+        kind: 'contact',
+        concept: measure,
+        label: 'raycast',
+      });
+    } else {
+      const missLoc = makeSpatialLocusData(endMiss, inLoc.forward, inLoc.normal, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        tag: 'raycast-miss',
+      });
+      outCtx.setOutLocus(encodeLocus(missLoc));
+      world.pushTransientBeam(runId, inLoc.pos, endMiss, measure, 0.08, 0.18);
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: budget,
+    });
+    return true;
+  }
+
+  // 5. Immediate sensors (timeout <= 0)
+  if (
+    concept === 'sense_entity' ||
+    concept === 'sense_hostile' ||
+    concept === 'sense_ally' ||
+    concept === 'sense_substance' ||
+    concept === 'sense_vitality' ||
+    concept === 'sense_motion'
+  ) {
+    const param0 = paramAt(params, 0, 1);
+    const res = evaluateSpatialSensor(world, concept, inLoc, measure, param0);
+    outCtx.consume(0);
+    if (res.matched) {
+      const enc = encodeLocus(res.targetLocus);
+      outCtx.setOutLocus(enc);
+      outCtx.addMatch(enc, 1.0);
+      world.pushRipple({
+        pos: res.targetLocus.pos,
+        radius: Math.max(0.7, locusEffectiveRadius(inLoc, 0.9)),
+        ttl: 0.35,
+        kind: 'match',
+        concept: measure,
+        label: concept,
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: budget,
+    });
+    return true;
+  }
+
+  // 6. manifest(rate)
+  if (concept === 'manifest') {
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const res = driver.applyManifest(inLoc, measure, budget, isStream, dt);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+
+    const hitPos = isFiniteVec(res.hitPos) ? res.hitPos : inLoc.pos;
+    const outLoc = makeSpatialLocusData(hitPos, inLoc.forward, inLoc.normal, {
+      ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+      ...(res.hitEntityId !== undefined
+        ? { entityId: res.hitEntityId }
+        : inLoc.entityId !== undefined
+          ? { entityId: inLoc.entityId }
+          : {}),
+      ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+      tag: 'manifest',
+    });
+    outCtx.setOutLocus(encodeLocus(outLoc));
+
+    if (absorbed > 1e-6) {
+      world.pushRipple({
+        pos: hitPos,
+        radius: Math.max(0.6, locusEffectiveRadius(inLoc, 0.9)),
+        ttl: isStream ? 0.25 : 0.45,
+        kind: 'emit',
+        concept: measure,
+        sign: 1,
+      });
+      if (!isStream) {
+        world.pushTransientEmitter(runId, channelId, measure, inLoc, 0.28);
+      }
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 7. transmute(rate)
+  if (concept === 'transmute') {
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const res = driver.applyTransmute(inLoc, measure, budget);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+    const hitPos = isFiniteVec(res.hitPos) ? res.hitPos : inLoc.pos;
+    if (res.converted > 0 || absorbed > 1e-6) {
+      world.pushRipple({
+        pos: hitPos,
+        radius: Math.max(0.7, locusEffectiveRadius(inLoc, 1.0)),
+        ttl: 0.45,
+        kind: 'modulate',
+        concept: measure,
+        label: `transmute:${measure}`,
+      });
+      world.pushEvent({
+        run: runId,
+        type: 'transmute',
+        detail: `transmute(${measure}) converted=${res.converted.toFixed(1)} absorbed=${absorbed.toFixed(2)}`,
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 8. excavate(hardness)
+  if (concept === 'excavate') {
+    const hardness = Math.max(0.1, paramAt(params, 0, 2.0));
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const res = driver.applyExcavate(inLoc, measure, budget, hardness);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+    const hitPos = isFiniteVec(res.hitPos) ? res.hitPos : inLoc.pos;
+    if (res.carved > 0) {
+      const hitLoc = makeSpatialLocusData(hitPos, inLoc.forward, inLoc.normal, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        tag: 'excavate',
+      });
+      const enc = encodeLocus(hitLoc);
+      outCtx.setOutLocus(enc);
+      outCtx.addMatch(enc, 1.0);
+      world.pushRipple({
+        pos: hitPos,
+        radius: Math.max(0.8, locusEffectiveRadius(inLoc, 1.0)),
+        ttl: 0.45,
+        kind: 'contact',
+        concept: measure,
+        label: 'excavate',
+      });
+      world.pushEvent({
+        run: runId,
+        type: 'excavate',
+        detail: `excavate(${measure}) carved=${res.carved.toFixed(1)}`,
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 9. dispel(strength)
+  if (concept === 'dispel') {
+    const strength = Math.max(0.1, paramAt(params, 0, 10));
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const res = driver.applyDispel(inLoc, measure, budget, strength);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+    const hitPos = isFiniteVec(res.hitPos) ? res.hitPos : inLoc.pos;
+    if (res.dispelled > 0) {
+      const hitLoc = makeSpatialLocusData(hitPos, inLoc.forward, inLoc.normal, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        tag: 'dispel',
+      });
+      const enc = encodeLocus(hitLoc);
+      outCtx.setOutLocus(enc);
+      outCtx.addMatch(enc, 1.0);
+      world.pushRipple({
+        pos: hitPos,
+        radius: Math.max(1.0, locusEffectiveRadius(inLoc, 1.4)),
+        ttl: 0.45,
+        kind: 'fire',
+        concept: measure,
+        label: 'dispel',
+      });
+      world.pushEvent({
+        run: runId,
+        type: 'dispel',
+        detail: `dispel(${measure}) cleared=${res.dispelled}`,
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 10. imbue(duration)
+  if (concept === 'imbue') {
+    const duration = Math.max(0.5, paramAt(params, 0, 6));
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const res = driver.applyImbue(inLoc, measure, budget, duration);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+    const hitPos = isFiniteVec(res.hitPos) ? res.hitPos : inLoc.pos;
+    if (res.count > 0) {
+      const hitLoc = makeSpatialLocusData(hitPos, inLoc.forward, inLoc.normal, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(res.hitEntityId !== undefined ? { entityId: res.hitEntityId } : {}),
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        tag: `imbue:${measure}`,
+      });
+      const enc = encodeLocus(hitLoc);
+      outCtx.setOutLocus(enc);
+      outCtx.addMatch(enc, 1.0);
+      world.pushRipple({
+        pos: hitPos,
+        radius: Math.max(0.75, locusEffectiveRadius(inLoc, 1.0)),
+        ttl: 0.45,
+        kind: 'modulate',
+        concept: measure,
+        label: `imbue:${measure}`,
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 11. catalyze(boost)
+  if (concept === 'catalyze') {
+    const boost = Math.max(0.5, paramAt(params, 0, 2));
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const res = driver.applyCatalyze(inLoc, measure, budget, boost);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+    const hitPos = isFiniteVec(res.hitPos) ? res.hitPos : inLoc.pos;
+    if (res.reactions > 0) {
+      const hitLoc = makeSpatialLocusData(hitPos, inLoc.forward, inLoc.normal, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        tag: 'catalyze',
+      });
+      const enc = encodeLocus(hitLoc);
+      outCtx.setOutLocus(enc);
+      outCtx.addMatch(enc, 1.0);
+      world.pushRipple({
+        pos: hitPos,
+        radius: Math.max(1.0, locusEffectiveRadius(inLoc, 1.4)),
+        ttl: 0.5,
+        kind: 'fire',
+        concept: measure,
+        label: `catalyze x${res.reactions}`,
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 12. distill(purity)
+  if (concept === 'distill') {
+    const purity = Math.max(0.1, paramAt(params, 0, 1.5));
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const res = driver.applyDistill(inLoc, measure, budget, purity);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+    const hitPos = isFiniteVec(res.hitPos) ? res.hitPos : inLoc.pos;
+    if (res.refined > 0 || absorbed > 1e-6) {
+      world.pushRipple({
+        pos: hitPos,
+        radius: Math.max(0.75, locusEffectiveRadius(inLoc, 1.0)),
+        ttl: 0.4,
+        kind: 'modulate',
+        concept: measure,
+        label: 'distill',
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 13. alloy(temper)
+  if (concept === 'alloy') {
+    const temper = Math.max(0.5, paramAt(params, 0, 2));
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const res = driver.applyAlloy(inLoc, measure, budget, temper);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+    const hitPos = isFiniteVec(res.hitPos) ? res.hitPos : inLoc.pos;
+    if (res.hardened > 0 || absorbed > 1e-6) {
+      world.pushRipple({
+        pos: hitPos,
+        radius: Math.max(0.75, locusEffectiveRadius(inLoc, 1.0)),
+        ttl: 0.4,
+        kind: 'modulate',
+        concept: measure,
+        label: 'alloy',
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 14. teleport(maxRange)
+  if (concept === 'teleport') {
+    const maxRange = Math.max(0.5, paramAt(params, 0, 12));
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const entityId = inLoc.sourceId ?? driver.getCasterEntity()?.id ?? inLoc.entityId;
+    const ent = entityId !== undefined ? driver.getEntity(entityId) : null;
+    const origin: Vec3 = ent ? ent.pos : inLoc.pos;
+
+    const isTargetTag =
+      inLoc.tag === 'raycast' ||
+      inLoc.tag === 'impact' ||
+      inLoc.tag === 'bounce' ||
+      inLoc.tag === 'pierce' ||
+      inLoc.tag === 'match' ||
+      inLoc.tag === 'projectile' ||
+      inLoc.tag === 'boomerang-hit' ||
+      inLoc.tag === 'wave-hit' ||
+      inLoc.tag === 'chain';
+
+    let targetPos: Vec3;
+    if (inLoc.pairPos !== undefined) {
+      targetPos = [inLoc.pairPos[0], inLoc.pairPos[1], inLoc.pairPos[2]];
+    } else if (isTargetTag || (inLoc.entityId !== undefined && inLoc.entityId !== entityId)) {
+      const flatNormal =
+        driver.dims === 2
+          ? flattenVec(inLoc.normal, driver.defaultNormal, 2)
+          : inLoc.entityId !== undefined
+            ? flattenVec(sub(origin, inLoc.pos), driver.up, 3)
+            : inLoc.normal;
+      const backDir =
+        len(flatNormal) > 1e-4
+          ? norm(flatNormal)
+          : norm(scale(inLoc.forward, -1), [-1, 0, 0]);
+      targetPos = addScaled(inLoc.pos, backDir, 0.85);
+    } else if (distInDims(inLoc.pos, origin, driver.defaultNormal, driver.dims) > 1.2) {
+      targetPos = [inLoc.pos[0], inLoc.pos[1], inLoc.pos[2]];
+    } else {
+      const ray = driver.raycast(origin, inLoc.forward, maxRange, entityId);
+      if (ray.hit && isFiniteVec(ray.pos)) {
+        const clearance = Math.max(0.85, (ent?.radius ?? 0.35) + 0.35);
+        const flatRayNormal =
+          driver.dims === 2 ? flattenVec(ray.normal, driver.defaultNormal, 2) : ray.normal;
+        const backDir =
+          len(flatRayNormal) > 1e-4
+            ? norm(flatRayNormal)
+            : norm(scale(inLoc.forward, -1), [-1, 0, 0]);
+        targetPos = addScaled(ray.pos, backDir, clearance);
+      } else {
+        targetPos = addScaled(origin, inLoc.forward, Math.max(0.1, maxRange - 0.1));
+      }
+    }
+
+    const travelDist = distInDims(origin, targetPos, driver.defaultNormal, driver.dims);
+    if (travelDist > maxRange - 0.05 && travelDist > 1e-6) {
+      const stepDir = norm(
+        flattenVec(sub(targetPos, origin), driver.defaultNormal, driver.dims),
+        inLoc.forward,
+      );
+      targetPos = addScaled(origin, stepDir, Math.max(0.1, maxRange - 0.1));
+    }
+
+    const res = driver.applyTeleport(entityId, origin, targetPos, maxRange, budget);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+
+    const newPos = isFiniteVec(res.newPos) ? res.newPos : origin;
+    const newLoc = makeSpatialLocusData(newPos, inLoc.forward, inLoc.normal, {
+      ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+      ...(entityId !== undefined ? { entityId } : {}),
+      ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+      tag: 'teleport',
+    });
+    const enc = encodeLocus(newLoc);
+    outCtx.setOutLocus(enc);
+    if (res.moved) {
+      outCtx.addMatch(enc, 1.0);
+      world.pushTransientBeam(runId, origin, newPos, measure, 0.16, 0.35);
+      world.pushRipple({
+        pos: origin,
+        radius: 0.9,
+        ttl: 0.4,
+        kind: 'spawn',
+        concept: measure,
+        label: 'teleport',
+      });
+      world.pushRipple({
+        pos: newPos,
+        radius: 1.25,
+        ttl: 0.5,
+        kind: 'spawn',
+        concept: measure,
+        label: 'teleport',
+      });
+      world.pushEvent({
+        run: runId,
+        type: 'teleport',
+        detail: `teleport(${entityId ?? 'locus'}) dist=${dist(origin, newPos).toFixed(2)}`,
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 15. swap(maxRange)
+  if (concept === 'swap') {
+    const maxRange = Math.max(0.5, paramAt(params, 0, 12));
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const sourceEnt =
+      (inLoc.sourceId !== undefined ? driver.getEntity(inLoc.sourceId) : null) ??
+      driver.getCasterEntity();
+    let targetId: string | undefined;
+    if (inLoc.pairEntityId !== undefined && inLoc.pairEntityId !== sourceEnt?.id) {
+      targetId = inLoc.pairEntityId;
+    } else if (inLoc.entityId !== undefined && inLoc.entityId !== sourceEnt?.id) {
+      targetId = inLoc.entityId;
+    } else {
+      const excl = new Set<string>();
+      if (sourceEnt) excl.add(sourceEnt.id);
+      const nearest = findNearestEntity(driver, inLoc.pos, maxRange, excl, { allowCloaked: true });
+      targetId = nearest?.id;
+    }
+
+    const res = driver.applySwap(sourceEnt?.id, targetId, maxRange, budget);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+
+    if (res.swapped) {
+      const outLoc = makeSpatialLocusData(res.posA, inLoc.forward, inLoc.normal, {
+        ...(sourceEnt ? { entityId: sourceEnt.id, sourceId: sourceEnt.id } : {}),
+        ...(targetId !== undefined ? { pairEntityId: targetId } : {}),
+        pairPos: res.posB,
+        tag: 'swap',
+      });
+      const enc = encodeLocus(outLoc);
+      outCtx.setOutLocus(enc);
+      outCtx.addMatch(enc, 1.0);
+      world.pushTransientBeam(runId, res.posA, res.posB, measure, 0.14, 0.3);
+      world.pushRipple({
+        pos: res.posA,
+        radius: 0.9,
+        ttl: 0.4,
+        kind: 'spawn',
+        concept: measure,
+        label: 'swap',
+      });
+      world.pushRipple({
+        pos: res.posB,
+        radius: 0.9,
+        ttl: 0.4,
+        kind: 'spawn',
+        concept: measure,
+        label: 'swap',
+      });
+      world.pushEvent({
+        run: runId,
+        type: 'swap',
+        detail: `swap(${sourceEnt?.id ?? '?'} <-> ${targetId ?? '?'})`,
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  // 16. launch(impulseScale)
+  if (concept === 'launch') {
+    const impulseScale = Math.max(0.1, paramAt(params, 0, 6));
+    if (!(budget > 0)) {
+      outCtx.consume(0);
+      return true;
+    }
+    const res = driver.applyLaunch(inLoc, measure, budget, impulseScale);
+    const absorbed = clampFinite(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    world.recordAbsorbed(measure, absorbed, runId);
+    const hitPos = isFiniteVec(res.hitPos) ? res.hitPos : inLoc.pos;
+    if (res.launched) {
+      const hitLoc = makeSpatialLocusData(hitPos, inLoc.forward, inLoc.normal, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(res.hitEntityId !== undefined ? { entityId: res.hitEntityId } : {}),
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        tag: 'launch',
+      });
+      outCtx.setOutLocus(encodeLocus(hitLoc));
+      world.pushRipple({
+        pos: hitPos,
+        radius: Math.max(0.8, locusEffectiveRadius(inLoc, 1.0)),
+        ttl: 0.4,
+        kind: 'contact',
+        concept: measure,
+        label: 'launch',
+      });
+    }
+    world.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: isStream ? 'stream' : 'pulse',
+      measure,
+      concept,
+      amount: absorbed,
+    });
+    return true;
+  }
+
+  return false;
 }
 
 /* ========================================================================= */
-/* 7. Stateless Immutable 10-Callback OGMR v1.0.0 Adapter Factory            */
+/* 6. Native 10-Callback OGMR v1.0.0 Spatial Adapter Factory                 */
 /* ========================================================================= */
 
-/**
- * Builds ONE stateless immutable `Adapter<SpatialWorldSession>` usable across all 6 spatial
- * worlds and arbitrary concurrent `Execution<SpatialWorldSession>` runs.
- * Zero mutable state is captured in closures; all runtime state lives on `world`.
- */
 export function createSpatialAdapter(
   ctx: Context,
-  bundle: SandboxLexiconBundle,
+  lexicon: CompiledLexicon,
 ): Adapter<SpatialWorldSession> {
-  const { conceptIds, measureNames, conceptNames } = bundle;
-  const mName = (id: MeasureId): string => measureNames.get(id) ?? `m#${id}`;
-  const cName = (id: number): string | null =>
-    id === CONCEPT_ID_NONE ? null : (conceptNames.get(id) ?? `c#${id}`);
+  const measureNames = lexicon.measureNames;
+  const conceptNames = lexicon.conceptNames;
 
-  using ab = new AdapterBuilder<SpatialWorldSession>(ctx);
+  const mName = (id: MeasureId): string => measureNames.get(id) ?? `measure#${id}`;
+  const cName = (id: ConceptId): string | null =>
+    id === CONCEPT_ID_NONE ? null : (conceptNames.get(id) ?? `concept#${id}`);
 
-  // ---- 1. inChannelOpen (uses Core ABI entryIndex & entryCount directly) ----
+  const ab = new AdapterBuilder<SpatialWorldSession>(ctx);
+
+  // ---- 1. inChannelOpen ----
   ab.setInChannelOpen((world, info, openCtx) => {
     const runId = runIdOf(world, info.sourceTag);
     const key = channelKey(runId, info.channelId);
     const measure = mName(info.measureId);
     const entryCount = Math.max(1, info.entryCount);
 
-    let runTotal = world.runInitialBudgets.get(runId);
-    if (info.entryIndex === 0 || runTotal === undefined) {
-      runTotal = world.pendingInflow.get(runId) ?? 0;
-      world.runInitialBudgets.set(runId, runTotal);
-    }
-    const share = runTotal / entryCount;
-    const castDur = world.runCastDurations.get(runId) ?? 0;
+    const run = world.runs.get(runId);
+    let share = 0;
+    let ticksLeft = 1;
+    let castDuration = 0;
+    if (run) {
+      if (info.entryIndex === 0) {
+        run.remainingForEntries = run.totalBudget;
+      }
+      if (info.entryIndex >= entryCount - 1) {
+        share = Math.max(0, run.remainingForEntries);
+        run.remainingForEntries = 0;
+      } else {
+        share = run.totalBudget / entryCount;
+        run.remainingForEntries = Math.max(0, run.remainingForEntries - share);
+      }
+      ticksLeft = run.streamTicks;
+      castDuration = run.castDuration;
 
-    const st: InChannelState = {
+      if (run.locus !== undefined) {
+        const decoded = decodeLocus(info.inLocus);
+        if (!isSpatialLocus(decoded)) {
+          openCtx.setOutLocus(encodeLocus(run.locus));
+        }
+      }
+    }
+
+    if (!(share > 0)) {
+      openCtx.close();
+      return;
+    }
+
+    const isStream = ticksLeft > 1 || castDuration > 0;
+    world.inChannels.set(key, {
       key,
       runId,
       channelId: info.channelId,
-      entryIndex: info.entryIndex,
-      entryCount,
       measure,
       remaining: share,
-      rate: castDur > 0 ? share / castDur : Infinity,
-      castDuration: castDur,
-    };
-    world.inChannels.set(key, st);
-
-    const inLoc = decodeSpatialLocus(info.inLocus, world.driver);
-    openCtx.setOutLocus(encodeLocus(inLoc));
+      ticksLeft,
+      perTick: ticksLeft > 1 ? share / ticksLeft : share,
+      castDuration,
+      initialShare: share,
+      isStream,
+    });
   });
 
   // ---- 2. inChannelStep ----
@@ -1939,44 +3212,44 @@ export function createSpatialAdapter(
     const runId = runIdOf(world, info.sourceTag);
     const key = channelKey(runId, info.channelId);
     const st = world.inChannels.get(key);
-    if (!st) {
+    if (!st || !(st.remaining > 1e-12)) {
       inCtx.close();
       return;
     }
 
-    // Guard zero-duration steps: never supply or close prematurely at dTau == 0.
-    if (!(info.dTau > 0) || !(info.budget > 0)) {
-      return;
+    const budgetCap =
+      Number.isFinite(info.budget) && info.budget >= 0 ? info.budget : Number.POSITIVE_INFINITY;
+    let want: number;
+    if (st.isStream) {
+      if (st.ticksLeft > 1) {
+        want = Math.min(st.remaining, st.perTick);
+        st.ticksLeft--;
+      } else if (st.castDuration > 0) {
+        want = info.dTau > 0 ? Math.min(st.remaining, (st.initialShare / st.castDuration) * info.dTau) : 0;
+      } else {
+        want = st.remaining;
+        st.ticksLeft = 0;
+      }
+    } else {
+      want = st.remaining;
     }
 
-    if (st.remaining <= 1e-12) {
-      inCtx.close();
-      return;
-    }
-
-    const desired =
-      st.castDuration > 0 && Number.isFinite(st.rate)
-        ? Math.min(st.remaining, st.rate * info.dTau)
-        : st.remaining;
-    const supplyAmt = Math.min(desired, info.budget);
-
-    if (supplyAmt > 0 && Number.isFinite(supplyAmt)) {
-      inCtx.supply(supplyAmt);
-      st.remaining = Math.max(0, st.remaining - supplyAmt);
-      const prevPending = world.pendingInflow.get(runId) ?? 0;
-      world.pendingInflow.set(runId, Math.max(0, prevPending - supplyAmt));
-      world.recordInflow(st.measure, supplyAmt, runId);
+    const supply = clampFinite(Math.min(want, budgetCap), 0, budgetCap);
+    if (supply > 0) {
+      inCtx.supply(supply);
+      st.remaining = Math.max(0, st.remaining - supply);
+      world.recordInflow(st.measure, supply, runId);
       world.pushPulse({
         channelId: Number(info.channelId),
         runId,
         kind: 'in',
         measure: st.measure,
         concept: null,
-        amount: supplyAmt,
+        amount: supply,
       });
     }
 
-    if (st.remaining <= 1e-9) {
+    if (st.remaining <= 1e-12) {
       st.remaining = 0;
       inCtx.close();
     }
@@ -1985,474 +3258,506 @@ export function createSpatialAdapter(
   // ---- 3. inChannelClose ----
   ab.setInChannelClose((world, info) => {
     const runId = runIdOf(world, info.sourceTag);
-    const key = channelKey(runId, info.channelId);
-    world.inChannels.delete(key);
-    let anyOpenForRun = false;
-    for (const st of world.inChannels.values()) {
-      if (st.runId === runId) {
-        anyOpenForRun = true;
-        break;
-      }
-    }
-    if (!anyOpenForRun) {
-      // Release IN-channel scheduling state; keep `runLedgers` alive until `unregisterRun(runId)`
-      // because OUT channels (delay/projectile/etc.) continue settling after IN closes.
-      world.pendingInflow.delete(runId);
-      world.runCastDurations.delete(runId);
-      world.runInitialBudgets.delete(runId);
-    }
+    world.inChannels.delete(channelKey(runId, info.channelId));
   });
 
-  // ---- 4. outChannelOpen (conceptId !== 0 only) ----
+  // ---- 4. outChannelOpen ----
   ab.setOutChannelOpen((world, info, openCtx) => {
     const runId = runIdOf(world, info.sourceTag);
     const key = channelKey(runId, info.channelId);
     const measure = mName(info.measureId);
-    const inLoc = decodeSpatialLocus(info.inLocus, world.driver);
+    const concept = cName(info.conceptId);
+    const driver = world.driver;
+    const inLoc = decodeSpatialLocus(info.inLocus, driver);
 
     world.pushPulse({
       channelId: Number(info.channelId),
       runId,
       kind: 'out-open',
       measure,
-      concept: cName(info.conceptId),
+      concept,
       amount: 0,
     });
 
-    // ---- Concept 1: projectile (100% pure flight carrier; NEVER calls addMatch) ----
-    if (info.conceptId === conceptIds.projectile) {
-      const speed = paramAt(info.params, PROJECTILE_PARAM.speed, 28);
-      const upkeepRate = paramAt(info.params, PROJECTILE_PARAM.upkeepRate, 6);
-      const duration = Math.max(0.05, paramAt(info.params, PROJECTILE_PARAM.duration, 1.2));
-      const radius = Math.max(0.02, paramAt(info.params, PROJECTILE_PARAM.radius, 0.08));
-      const yaw = paramAt(info.params, PROJECTILE_PARAM.yaw, 0);
-      const pitch = paramAt(info.params, PROJECTILE_PARAM.pitch, 0);
-      const entityId = projectileEntityId(runId, info.channelId);
-      const paramSig = makeParamSig(info.params);
+    if (!concept) return;
+    world.openOutChannels.set(key, runId);
 
-      // Continuous beam / flamethrower jet when FlowKind.CONTINUOUS and upkeepRate == 0
-      if (info.flowKind === FlowKind.CONTINUOUS && upkeepRate <= 0) {
-        const dir = makeAimedForward(
-          inLoc.forward,
-          inLoc.normal,
-          yaw,
-          pitch,
-          world.driver.dims,
-          world.driver.up,
-        );
-        const jetRange = clamp(speed * Math.min(duration, 1.0), 4, 22);
-        world.projectileRecords.set(entityId, {
-          entityId,
-          runId,
-          channelId: info.channelId,
-          alive: true,
-          hit: false,
-          expired: false,
-          stoppedOnBody: false,
-          stoppedOnSurface: false,
-          pierceHitsThisTick: [],
-          bounceHitsThisTick: [],
-          hitCount: 0,
-          bounceCount: 0,
-          createdAt: world.time,
-          paramSig,
-        });
-        const st: ProjectileChannelState = {
+    // 4.1 Pure locus shapers & binding operators (must set outLocus on open for FLOW pre-split!)
+    const shaped = buildShapedLocus(concept, inLoc, info.params, driver);
+    if (shaped !== null) {
+      openCtx.setOutLocus(encodeLocus(shaped));
+      return;
+    }
+
+    // 4.2 hold(duration): sealed B_eff = 0 timer
+    if (concept === 'hold') {
+      const duration = Math.max(0.02, paramAt(info.params, 0, 1.0));
+      setEffectiveBandwidth(openCtx, info.topologyBandwidth, 0);
+      openCtx.setOutLocus(encodeLocus(inLoc));
+      world.holds.set(key, {
+        key,
+        runId,
+        channelId: info.channelId,
+        viewId: world.allocViewId(),
+        measure,
+        duration,
+        elapsed: 0,
+        locus: inLoc,
+      });
+      return;
+    }
+
+    // 4.3 pulse_repeat(count, interval): sealed B_eff = 0 timed multi-burst
+    if (concept === 'pulse_repeat') {
+      const count = Math.max(1, Math.floor(paramAt(info.params, 0, 3)));
+      const interval = Math.max(0.02, paramAt(info.params, 1, 0.25));
+      setEffectiveBandwidth(openCtx, info.topologyBandwidth, 0);
+      openCtx.setOutLocus(encodeLocus(inLoc));
+      world.pulseRepeats.set(key, {
+        key,
+        runId,
+        channelId: info.channelId,
+        viewId: world.allocViewId(),
+        measure,
+        count,
+        interval,
+        elapsed: 0,
+        firedLoci: [],
+        locus: inLoc,
+      });
+      return;
+    }
+
+    // 4.4 manifest / transmute rate-limiting on CONTINUOUS streams
+    if (concept === 'manifest' || concept === 'transmute') {
+      const rate = Math.max(0, paramAt(info.params, 0, 0));
+      if (info.flowKind === FlowKind.CONTINUOUS && rate > 0) {
+        setEffectiveBandwidth(openCtx, info.topologyBandwidth, rate);
+      }
+      if (info.flowKind === FlowKind.CONTINUOUS) {
+        world.activeEmitters.set(key, {
           key,
-          entityId,
           runId,
           channelId: info.channelId,
           viewId: world.allocViewId(),
-          mode: 'jet',
+          concept,
+          measure,
+          locus: inLoc,
+          progress: 0,
+        });
+      }
+      return;
+    }
+
+    // 4.5 raycast: preview outLocus on open for FLOW consumers
+    if (concept === 'raycast') {
+      const maxRange = Math.max(0.5, paramAt(info.params, 0, 18));
+      const endMiss = addScaled(inLoc.pos, inLoc.forward, maxRange);
+      const ignore = inLoc.sourceId !== undefined ? [inLoc.sourceId] : undefined;
+      const swept = sweepSpatialSegment(driver, inLoc.pos, endMiss, 0.05, ignore);
+      const outLoc =
+        swept && swept.hit
+          ? makeSpatialLocusData(swept.pos, inLoc.forward, swept.normal, {
+              ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+              ...(swept.entityId !== undefined ? { entityId: swept.entityId } : {}),
+              ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+              ...(swept.surfaceTag !== undefined ? { tag: swept.surfaceTag } : { tag: 'raycast' }),
+            })
+          : makeSpatialLocusData(endMiss, inLoc.forward, inLoc.normal, {
+              ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+              ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+              tag: 'raycast-miss',
+            });
+      openCtx.setOutLocus(encodeLocus(outLoc));
+      return;
+    }
+
+    // 4.6 projectile(speed, gravity, bounce, pierce, homing, radius)
+    if (concept === 'projectile') {
+      const speed = Math.max(0.5, paramAt(info.params, 0, 24));
+      const gravityParam = paramAt(info.params, 1, 0);
+      const bounce = Math.max(0, Math.floor(paramAt(info.params, 2, 0)));
+      const pierce = Math.max(0, Math.floor(paramAt(info.params, 3, 0)));
+      const homing = Math.max(0, paramAt(info.params, 4, 0));
+      const radius = Math.max(0.04, paramAt(info.params, 5, 0.16));
+
+      if (info.flowKind === FlowKind.CONTINUOUS) {
+        const { tip, hits } = sweepBeamRay(
+          driver,
+          inLoc.pos,
+          inLoc.forward,
+          radius,
+          speed,
+          pierce,
+          inLoc.sourceId,
+        );
+        const lastHit = hits.length > 0 ? hits[hits.length - 1]! : null;
+        openCtx.setOutLocus(
+          encodeLocus(
+            makeSpatialLocusData(tip, inLoc.forward, lastHit?.normal ?? inLoc.normal, {
+              ...(lastHit?.entityId !== undefined ? { entityId: lastHit.entityId } : {}),
+              ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+              ...(lastHit?.surfaceTag !== undefined ? { tag: lastHit.surfaceTag } : { tag: 'beam' }),
+            }),
+          ),
+        );
+        world.beams.set(key, {
+          key,
+          runId,
+          channelId: info.channelId,
+          viewId: world.allocViewId(),
           measure,
           speed,
-          duration,
+          pierce,
           radius,
-          upkeepRate: 0,
-          yaw,
-          pitch,
-          elapsed: 0,
-          carriers: [],
-          jetPos: [...inLoc.pos],
-          jetDir: dir,
-          jetTip: addScaled(inLoc.pos, dir, jetRange),
-          jetRange,
-        };
-        world.projectiles.set(key, st);
-        openCtx.setOutLocus(
-          encodeLocus({
-            kind: 'spatial',
-            pos: [...inLoc.pos],
-            forward: dir,
-            normal: inLoc.normal,
-            entityId,
-            ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
-            tag: 'jet-nozzle',
-          }),
-        );
-        world.pushEvent({
-          run: runId,
-          type: 'open',
-          detail: `jet(${measure}) range=${jetRange.toFixed(1)}m`,
+          from: [inLoc.pos[0], inLoc.pos[1], inLoc.pos[2]],
+          to: [tip[0], tip[1], tip[2]],
         });
         return;
       }
 
-      // Guard contractive `proj --REST--> proj` self-loop re-entering after surface/expiry stop
-      const prevRec =
-        inLoc.entityId !== undefined ? world.projectileRecords.get(inLoc.entityId) : undefined;
-      if (
-        prevRec !== undefined &&
-        !prevRec.alive &&
-        prevRec.paramSig === paramSig &&
-        (prevRec.stoppedOnSurface || prevRec.expired)
-      ) {
-        openCtx.close();
-        return;
-      }
-
-      const carriers = spawnCarriersForProjectile(
-        world,
-        inLoc,
-        info.params,
-        prevRec?.lastHitLocus?.entityId,
-      );
-      const effBandwidth = upkeepRate > 0 ? upkeepRate : 1;
-      openCtx.setBandwidth(effBandwidth);
-
-      world.projectileRecords.set(entityId, {
-        entityId,
-        runId,
-        channelId: info.channelId,
-        alive: true,
-        hit: false,
-        expired: false,
-        stoppedOnBody: false,
-        stoppedOnSurface: false,
-        pierceHitsThisTick: [],
-        bounceHitsThisTick: [],
-        hitCount: 0,
-        bounceCount: 0,
-        createdAt: world.time,
-        paramSig,
+      // Sealed B_eff = 0 during ballistic flight: zero mid-air fake absorption or leakage.
+      setEffectiveBandwidth(openCtx, info.topologyBandwidth, 0);
+      const state = createProjectileState(inLoc, speed, {
+        dims: driver.dims,
+        bounces: bounce,
+        pierces: pierce,
       });
-
-      const outLoc = centroidOfCarriers(carriers, entityId) ?? { ...inLoc, entityId };
-      openCtx.setOutLocus(encodeLocus(outLoc));
-
-      const st: ProjectileChannelState = {
-        key,
-        entityId,
-        runId,
-        channelId: info.channelId,
-        viewId: carriers[0]?.viewId ?? world.allocViewId(),
-        mode: 'carrier',
-        measure,
-        speed,
-        duration,
-        radius,
-        upkeepRate: effBandwidth,
-        yaw,
-        pitch,
-        elapsed: 0,
-        carriers,
-      };
-      world.projectiles.set(key, st);
-
-      world.pushRipple({
-        pos: inLoc.pos,
-        radius: Math.max(0.35, radius * 3),
-        ttl: 0.3,
-        kind: 'spawn',
-        concept: measure,
-      });
-      world.pushEvent({
-        run: runId,
-        type: 'spawn',
-        detail: `projectile(${measure}) x${carriers.length} speed=${speed.toFixed(1)} B=${effBandwidth.toFixed(1)}`,
-      });
-      return;
-    }
-
-    // ---- Concept 8: contact (standalone IMPACT / PIERCE / BOUNCE / EXPIRE gate) ----
-    if (info.conceptId === conceptIds.contact) {
-      const mode = Math.round(paramAt(info.params, CONTACT_PARAM.mode, CONTACT_MODE.IMPACT));
-      const gain = clamp(paramAt(info.params, CONTACT_PARAM.gain, 1), 0, 1);
-
-      if (mode === CONTACT_MODE.PIERCE || mode === CONTACT_MODE.BOUNCE) {
-        // Sealed hold: accumulates parent FLOW until pierce/bounce hit unseals crisp PULSE!
-        openCtx.setBandwidth(0);
-      }
-      openCtx.setOutLocus(encodeLocus(inLoc));
-      world.contacts.set(key, {
-        key,
-        runId,
-        channelId: info.channelId,
-        viewId: world.allocViewId(),
-        mode,
-        gain,
-        measure,
-        ...(inLoc.entityId !== undefined ? { parentEntityId: inLoc.entityId } : {}),
-        pos: [...inLoc.pos],
-        forward: [...inLoc.forward],
-      });
-      return;
-    }
-
-    // ---- Concept 2: emit ----
-    if (info.conceptId === conceptIds.emit) {
-      const upkeepRate = paramAt(info.params, EMIT_PARAM.upkeepRate, 0);
-      const signVal = paramAt(info.params, EMIT_PARAM.sign, 1) < 0 ? -1 : 1;
-      if (upkeepRate > 0) {
-        openCtx.setBandwidth(upkeepRate);
-      }
-      const { coneCos, visualRadius } = buildEmitRegion(
-        inLoc,
-        info.params,
-        0,
-        world.driver.dims,
-      );
-      world.emitters.set(key, {
-        key,
-        runId,
-        channelId: info.channelId,
-        viewId: world.allocViewId(),
-        measure,
-        sign: signVal,
-        upkeepRate,
-        radius: visualRadius,
-        coneCos,
-        pos: [...inLoc.pos],
-        forward: [...inLoc.forward],
-        elapsed: 0,
-        progress: 0,
-      });
-      openCtx.setOutLocus(encodeLocus(inLoc));
-      return;
-    }
-
-    // ---- Concept 3: modulate ----
-    if (info.conceptId === conceptIds.modulate) {
-      const kind = Math.round(paramAt(info.params, MODULATE_PARAM.kind, MOD_KIND.GRAVITY));
-      const radius = Math.max(0.2, paramAt(info.params, MODULATE_PARAM.radius, 3.5));
-      const strength = paramAt(info.params, MODULATE_PARAM.strength, 1);
-      const upkeepRate = Math.max(0.1, paramAt(info.params, MODULATE_PARAM.upkeepRate, 20));
-      const shatterRatio = clamp(paramAt(info.params, MODULATE_PARAM.shatterRatio, 0), 0, 1);
-
-      const region: SpatialRegion = {
-        center: [...inLoc.pos],
-        radius,
-        coneCos: -1,
-        falloff: 0,
-        forward: [...inLoc.forward],
-        normal: [...inLoc.normal],
-        dir: [1, 0, 0],
-      };
-      const applied = world.driver.applyModulate(kind, measure, strength, region, inLoc);
-      if (!applied) {
-        openCtx.close();
-        return;
-      }
-
-      openCtx.setBandwidth(upkeepRate);
-      openCtx.setOutLocus(encodeLocus(inLoc));
-      const label = modKindLabel(kind);
-      world.modulators.set(key, {
-        key,
-        runId,
-        channelId: info.channelId,
-        viewId: world.allocViewId(),
-        kind,
-        measure,
-        strength,
-        radius,
-        shatterRatio,
-        handle: applied.handle,
-        costScale: applied.costScale,
-        conceptLabel: label,
-        pos: [...inLoc.pos],
-        forward: [...inLoc.forward],
-        elapsed: 0,
-        spent: 0,
-      });
-      world.pushRipple({
-        pos: inLoc.pos,
-        radius: Math.min(8, radius),
-        ttl: 0.5,
-        kind: 'modulate',
-        concept: label,
-        label,
-      });
-      world.pushEvent({
-        run: runId,
-        type: 'modulate',
-        detail: `open ${label}(${measure}) str=${strength.toFixed(2)} r=${radius.toFixed(1)}`,
-      });
-      return;
-    }
-
-    // ---- Concept 4: sensor ----
-    if (info.conceptId === conceptIds.sensor) {
-      const kind = Math.round(paramAt(info.params, SENSOR_PARAM.kind, SENSOR_KIND.PROXIMITY));
-      const radius = Math.max(0.2, paramAt(info.params, SENSOR_PARAM.radius, 3.0));
-      const threshold = Math.max(0, paramAt(info.params, SENSOR_PARAM.threshold, 1));
-      const holdMode = paramAt(info.params, SENSOR_PARAM.holdMode, 0);
-      const gain = clamp(paramAt(info.params, SENSOR_PARAM.gain, 1), 0, 1);
-
-      if (holdMode >= 0.5) {
-        openCtx.setBandwidth(0);
-      }
-      openCtx.setOutLocus(encodeLocus(inLoc));
-      const triggerLabel = sensorKindLabel(kind);
-      world.sensors.set(key, {
-        key,
-        runId,
-        channelId: info.channelId,
-        viewId: world.allocViewId(),
-        kind,
-        measure,
-        radius,
-        threshold,
-        holdMode,
-        gain,
-        triggerLabel,
-        pos: [...inLoc.pos],
-        forward: [...inLoc.forward],
-        ready: 0,
-      });
-      if (holdMode >= 0.5) {
-        world.pushEvent({
-          run: runId,
-          type: 'sensor',
-          detail: `armed gate(${triggerLabel}) r=${radius.toFixed(1)}`,
-        });
-      }
-      return;
-    }
-
-    // ---- Concept 5: periodic ----
-    if (info.conceptId === conceptIds.periodic) {
-      const rate = Math.max(0.5, paramAt(info.params, PERIODIC_PARAM.rate, 30));
-      const cooldown = Math.max(0.04, paramAt(info.params, PERIODIC_PARAM.cooldown, 0.35));
-      const radius = Math.max(0, paramAt(info.params, PERIODIC_PARAM.radius, 2.5));
-      const sweepRate = paramAt(info.params, PERIODIC_PARAM.sweepRate, 0);
-      const orbitMode = paramAt(info.params, PERIODIC_PARAM.orbitMode, 0);
-
-      openCtx.setBandwidth(rate);
-
-      let outPos: Vec3 = [...inLoc.pos];
-      let outFwd: Vec3 = [...inLoc.forward];
-      if (orbitMode >= 0.5 && radius > 0) {
-        const radial =
-          world.driver.dims === 2
-            ? norm(cross(inLoc.normal, inLoc.forward), [1, 0, 0])
-            : norm(rejectFrom([1, 0, 0], inLoc.normal), perpendicular(inLoc.normal));
-        outPos = addScaled(inLoc.pos, radial, radius);
-        outFwd = norm(cross(inLoc.normal, radial), inLoc.forward);
-      }
-
       openCtx.setOutLocus(
-        encodeLocus({
-          kind: 'spatial',
-          pos: outPos,
-          forward: outFwd,
-          normal: inLoc.normal,
-          ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
-          tag: orbitMode >= 0.5 ? 'orbit-satellite' : 'periodic-emitter',
-        }),
+        encodeLocus(
+          projectileStateToLocus(state, {
+            ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+            ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+            tag: 'projectile',
+          }),
+        ),
       );
-
-      world.periodics.set(key, {
-        key,
-        runId,
-        channelId: info.channelId,
-        viewId: world.allocViewId(),
-        measure,
-        rate,
-        cooldown,
-        radius,
-        sweepRate,
-        orbitMode,
-        angle: 0,
-        accumDt: cooldown,
-        elapsed: 0,
-        pos: outPos,
-        forward: outFwd,
-        rng: new Rng(((runId * 0x9e3779b1) ^ Number(info.channelId)) >>> 0),
-      });
-      return;
-    }
-
-    // ---- Concept 6: delay ----
-    if (info.conceptId === conceptIds.delay) {
-      const duration = Math.max(0.02, paramAt(info.params, DELAY_PARAM.duration, 1.0));
-      const radius = Math.max(0, paramAt(info.params, DELAY_PARAM.radius, 1.0));
-      openCtx.setBandwidth(0);
-      openCtx.setOutLocus(encodeLocus(inLoc));
-      world.delays.set(key, {
-        key,
-        runId,
-        channelId: info.channelId,
-        viewId: world.allocViewId(),
-        measure,
-        duration,
-        radius,
-        elapsed: 0,
-        ready: 0,
-        pos: [...inLoc.pos],
-        forward: [...inLoc.forward],
-      });
-      world.pushEvent({
-        run: runId,
-        type: 'delay',
-        detail: `delay(${measure}) armed for ${duration.toFixed(2)}s`,
-      });
-      return;
-    }
-
-    // ---- Concept 7: thread (graceful spatial hopping fallback) ----
-    if (info.conceptId === conceptIds.thread) {
-      const hops = Math.max(1, Math.round(paramAt(info.params, THREAD_PARAM.hops, 4)));
-      const hopDelay = Math.max(0.05, paramAt(info.params, THREAD_PARAM.hopDelay, 0.4));
-      const rate = Math.max(12, 40 / Math.max(0.2, hops * hopDelay));
-      const entityId = projectileEntityId(runId, info.channelId);
-      openCtx.setBandwidth(rate);
-      openCtx.setOutLocus(encodeLocus(inLoc));
-
-      const visited: string[] = [];
-      if (inLoc.sourceId !== undefined) visited.push(inLoc.sourceId);
-      if (inLoc.entityId !== undefined) visited.push(inLoc.entityId);
-
       world.projectiles.set(key, {
         key,
-        entityId,
         runId,
         channelId: info.channelId,
         viewId: world.allocViewId(),
-        mode: 'thread',
         measure,
-        speed: 8,
-        duration: hops * hopDelay + 0.5,
-        radius: 0.16,
-        upkeepRate: rate,
-        yaw: 0,
-        pitch: 0,
-        elapsed: 0,
-        carriers: [],
-        threadPos: [...inLoc.pos],
-        threadForward: [...inLoc.forward],
-        threadNormal: [...inLoc.normal],
-        threadHopsLeft: hops,
-        threadHopDelay: hopDelay,
-        threadHopTimer: hopDelay * 0.5,
-        threadTrail: [[inLoc.pos[0], inLoc.pos[1], inLoc.pos[2]]],
-        threadVisited: visited,
-        ...(inLoc.sourceId !== undefined ? { threadSourceId: inLoc.sourceId } : {}),
+        speed,
+        gravityParam,
+        homing,
+        radius,
+        multiHit: bounce > 0 || pierce > 0,
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        state,
+        trail: [[state.pos[0], state.pos[1], state.pos[2]]],
+        hitLoci: [],
       });
+      return;
+    }
+
+    // 4.7 boomerang(speed, returnDist, radius)
+    if (concept === 'boomerang') {
+      const speed = Math.max(1, paramAt(info.params, 0, 18));
+      const returnDist = Math.max(1, paramAt(info.params, 1, 8));
+      const radius = Math.max(0.05, paramAt(info.params, 2, 0.25));
+      const duration = Math.max(0.35, (2.2 * returnDist) / speed);
+      setEffectiveBandwidth(openCtx, info.topologyBandwidth, 0);
+      const state = createBoomerangState(inLoc, driver.dims);
+      openCtx.setOutLocus(
+        encodeLocus(
+          boomerangStateToLocus(state, {
+            ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+            tag: 'boomerang',
+          }),
+        ),
+      );
+      world.boomerangs.set(key, {
+        key,
+        runId,
+        channelId: info.channelId,
+        viewId: world.allocViewId(),
+        measure,
+        maxRange: returnDist,
+        duration,
+        radius,
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        wasReturning: false,
+        ignore: inLoc.sourceId !== undefined ? [inLoc.sourceId] : [],
+        state,
+        trail: [[state.pos[0], state.pos[1], state.pos[2]]],
+        hitLoci: [],
+        lastSurfaceHitPos: null,
+      });
+      return;
+    }
+
+    // 4.8 orbit(radius, angularSpeed, phaseOffset, duration)
+    if (concept === 'orbit') {
+      const radius = Math.max(0.3, paramAt(info.params, 0, 2.5));
+      const angularSpeed = paramAt(info.params, 1, 4);
+      const phaseOffset = paramAt(info.params, 2, 0);
+      const duration = Math.max(0.1, paramAt(info.params, 3, 4));
+      setEffectiveBandwidth(
+        openCtx,
+        info.topologyBandwidth,
+        Math.max(30, 120 / Math.max(0.5, duration)),
+      );
+      const followCaster =
+        inLoc.tag !== 'projectile' &&
+        inLoc.tag !== 'impact' &&
+        inLoc.tag !== 'bounce' &&
+        inLoc.tag !== 'pierce' &&
+        inLoc.tag !== 'raycast' &&
+        inLoc.tag !== 'beam' &&
+        inLoc.tag !== 'boomerang' &&
+        inLoc.tag !== 'boomerang-hit' &&
+        inLoc.tag !== 'wave-hit' &&
+        inLoc.tag !== 'chain' &&
+        inLoc.tag !== 'surface' &&
+        (inLoc.tag === 'caster' ||
+          inLoc.entityId === inLoc.sourceId ||
+          (inLoc.entityId === undefined && inLoc.tag === undefined));
+      const anchorEnt = followCaster
+        ? (inLoc.sourceId !== undefined ? driver.getEntity(inLoc.sourceId) : null) ??
+          driver.getCasterEntity()
+        : null;
+      const baseLoc = anchorEnt
+        ? makeSpatialLocusData(anchorEnt.pos, inLoc.forward, inLoc.normal, {
+            ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+          })
+        : inLoc;
+      const state = createOrbitState(baseLoc, radius, phaseOffset, driver.dims);
+      openCtx.setOutLocus(
+        encodeLocus(
+          orbitStateToLocus(state, {
+            ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+            ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+            tag: 'orbit',
+          }),
+        ),
+      );
+      world.orbits.set(key, {
+        key,
+        runId,
+        channelId: info.channelId,
+        viewId: world.allocViewId(),
+        measure,
+        radius,
+        angularSpeed,
+        duration,
+        followCaster,
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        state,
+        trail: [[state.pos[0], state.pos[1], state.pos[2]]],
+        hitCooldowns: new Map<string, number>(),
+      });
+      return;
+    }
+
+    // 4.9 chain(maxHops, jumpRange)
+    if (concept === 'chain') {
+      const maxHops = Math.max(1, Math.floor(paramAt(info.params, 0, 4)));
+      const jumpRange = Math.max(0.5, paramAt(info.params, 1, 6));
+      setEffectiveBandwidth(openCtx, info.topologyBandwidth, 0);
+      openCtx.setOutLocus(encodeLocus(inLoc));
+      const visited = new Set<string>();
+      if (inLoc.sourceId !== undefined) visited.add(inLoc.sourceId);
+      world.chains.set(key, {
+        key,
+        runId,
+        channelId: info.channelId,
+        viewId: world.allocViewId(),
+        measure,
+        maxHops,
+        jumpRange,
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        hopsLeft: maxHops,
+        hopTimer: CHAIN_HOP_CADENCE,
+        curPos: [inLoc.pos[0], inLoc.pos[1], inLoc.pos[2]],
+        curForward: [inLoc.forward[0], inLoc.forward[1], inLoc.forward[2]],
+        curNormal: [inLoc.normal[0], inLoc.normal[1], inLoc.normal[2]],
+        ...(inLoc.entityId !== undefined ? { initialEntityId: inLoc.entityId } : {}),
+        visited,
+        hitLoci: [],
+      });
+      return;
+    }
+
+    // 4.10 wave(expandSpeed, maxRadius)
+    if (concept === 'wave') {
+      const expandSpeed = Math.max(0.5, paramAt(info.params, 0, 10));
+      const maxRadius = Math.max(0.5, paramAt(info.params, 1, 8));
+      setEffectiveBandwidth(openCtx, info.topologyBandwidth, 0);
+      const state = createWaveState(inLoc, Math.max(0.6, expandSpeed * 0.08), 0);
+      const initRing = makeSpatialLocusData(state.origin, state.forward, state.normal, {
+        shape: { kind: 'ring', innerRadius: 0, outerRadius: 0.25 },
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        tag: 'wave',
+      });
+      openCtx.setOutLocus(encodeLocus(initRing));
+      const hitEntityIds = new Set<string>();
+      if (inLoc.sourceId !== undefined) hitEntityIds.add(inLoc.sourceId);
+      const surfaceHits = WAVE_TERRAIN_MEASURES.has(measure)
+        ? scanWaveSurfaceHits(
+            driver,
+            state.origin,
+            state.forward,
+            state.normal,
+            maxRadius,
+            inLoc.sourceId,
+          )
+        : [];
+      world.waves.set(key, {
+        key,
+        runId,
+        channelId: info.channelId,
+        viewId: world.allocViewId(),
+        measure,
+        expandSpeed,
+        maxRadius,
+        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+        state,
+        hitEntityIds,
+        hitLoci: [],
+        surfaceHits,
+      });
+      return;
+    }
+
+    // 4.11 barrier(strength, upkeep)
+    if (concept === 'barrier') {
+      const strength = Math.max(1, paramAt(info.params, 0, 40));
+      const upkeep = Math.max(0.5, paramAt(info.params, 1, 10));
+      setEffectiveBandwidth(openCtx, info.topologyBandwidth, upkeep);
+      openCtx.setOutLocus(encodeLocus(inLoc));
+      const driverChId = world.allocDriverChannelId();
+      driver.setBarrier(driverChId, inLoc, measure, strength);
+      world.barriers.set(key, {
+        key,
+        runId,
+        channelId: info.channelId,
+        driverChannelId: driverChId,
+        viewId: world.allocViewId(),
+        measure,
+        strength,
+        upkeep,
+        locus: inLoc,
+      });
+      return;
+    }
+
+    // 4.12 9 reversible fields (attract..cloak)
+    if (isSpatialFieldKind(concept)) {
+      const value = paramAt(info.params, 0, 10);
+      const upkeep = Math.max(0.5, paramAt(info.params, 1, 10));
+      setEffectiveBandwidth(openCtx, info.topologyBandwidth, upkeep);
+      openCtx.setOutLocus(encodeLocus(inLoc));
+      const driverChId = world.allocDriverChannelId();
+      driver.setField(driverChId, concept, inLoc, measure, value);
+      world.fields.set(key, {
+        key,
+        runId,
+        channelId: info.channelId,
+        driverChannelId: driverChId,
+        viewId: world.allocViewId(),
+        kind: concept,
+        measure,
+        value,
+        upkeep,
+        locus: inLoc,
+      });
+      return;
+    }
+
+    // 4.13 tether(stiffness, maxLength, upkeep)
+    if (concept === 'tether') {
+      const stiffness = Math.max(0.5, paramAt(info.params, 0, 18));
+      const maxLength = Math.max(0.5, paramAt(info.params, 1, 8));
+      const upkeep = Math.max(0.5, paramAt(info.params, 2, 8));
+      setEffectiveBandwidth(openCtx, info.topologyBandwidth, upkeep);
+
+      const fromEnt =
+        (inLoc.sourceId !== undefined ? driver.getEntity(inLoc.sourceId) : null) ??
+        driver.getCasterEntity();
+      let toEnt: SpatialEntitySnapshot | null = null;
+      if (inLoc.pairEntityId !== undefined && inLoc.pairEntityId !== fromEnt?.id) {
+        toEnt = driver.getEntity(inLoc.pairEntityId);
+      } else if (inLoc.entityId !== undefined && inLoc.entityId !== fromEnt?.id) {
+        toEnt = driver.getEntity(inLoc.entityId);
+      } else {
+        const excl = new Set<string>();
+        if (fromEnt) excl.add(fromEnt.id);
+        toEnt = findNearestEntity(driver, inLoc.pos, maxLength, excl, { allowCloaked: true });
+      }
+
+      const fromPos: Vec3 = fromEnt ? fromEnt.pos : inLoc.pos;
+      const toPos: Vec3 = toEnt ? toEnt.pos : (inLoc.pairPos ?? inLoc.pos);
+      const driverChId = world.allocDriverChannelId();
+      driver.setTether(
+        driverChId,
+        fromPos,
+        toPos,
+        fromEnt?.id,
+        toEnt?.id,
+        measure,
+        stiffness,
+        maxLength,
+      );
+      openCtx.setOutLocus(
+        encodeLocus(
+          makeSpatialLocusData(toPos, inLoc.forward, inLoc.normal, {
+            ...(toEnt ? { entityId: toEnt.id } : {}),
+            ...(fromEnt ? { sourceId: fromEnt.id, pairEntityId: fromEnt.id } : {}),
+            pairPos: fromPos,
+            tag: 'tether',
+          }),
+        ),
+      );
+      world.tethers.set(key, {
+        key,
+        runId,
+        channelId: info.channelId,
+        driverChannelId: driverChId,
+        viewId: world.allocViewId(),
+        measure,
+        stiffness,
+        maxLength,
+        upkeep,
+        fromPos: [fromPos[0], fromPos[1], fromPos[2]],
+        toPos: [toPos[0], toPos[1], toPos[2]],
+        ...(fromEnt ? { fromEntityId: fromEnt.id } : {}),
+        ...(toEnt ? { toEntityId: toEnt.id } : {}),
+      });
+      return;
+    }
+
+    // 4.14 Timed spatial sensors (timeout > 0 -> sealed B_eff = 0 trap)
+    if (
+      concept === 'sense_entity' ||
+      concept === 'sense_hostile' ||
+      concept === 'sense_ally' ||
+      concept === 'sense_substance' ||
+      concept === 'sense_vitality' ||
+      concept === 'sense_motion'
+    ) {
+      const param0 = paramAt(info.params, 0, 1);
+      const timeout = Math.max(0, paramAt(info.params, 1, 0));
+      if (timeout > 0) {
+        setEffectiveBandwidth(openCtx, info.topologyBandwidth, 0);
+        openCtx.setOutLocus(encodeLocus(inLoc));
+        world.sensors.set(key, {
+          key,
+          runId,
+          channelId: info.channelId,
+          viewId: world.allocViewId(),
+          concept,
+          measure,
+          param0,
+          timeout,
+          elapsed: 0,
+          locus: inLoc,
+        });
+      }
     }
   });
 
-  // ---- 5. outChannelPulse (instantaneous PULSE with B_eff=+Inf & discrete OUT(NONE)) ----
+  // ---- 5. outChannelPulse ----
   ab.setOutChannelPulse((world, info, outCtx) => {
     const runId = runIdOf(world, info.sourceTag);
     const measure = mName(info.measureId);
@@ -2475,7 +3780,7 @@ export function createSpatialAdapter(
         world.pushRipple({
           pos: loc.pos,
           radius: 0.45,
-          ttl: 0.35,
+          ttl: 0.3,
           kind: 'rest',
           concept: 'unhandled',
         });
@@ -2483,69 +3788,31 @@ export function createSpatialAdapter(
       return;
     }
 
-    if (info.conceptId === conceptIds.emit) {
-      executeEmit(
-        world,
-        runId,
-        info.channelId,
-        measure,
-        info.params,
-        info.budget,
-        info.inLocus,
-        outCtx,
-        0,
-        true,
-      );
+    const concept = cName(info.conceptId);
+    if (!concept) {
+      outCtx.consume(0);
       return;
     }
 
-    if (info.conceptId === conceptIds.contact) {
-      executePassThroughContact(
-        world,
-        runId,
-        info.channelId,
-        measure,
-        info.params,
-        info.budget,
-        info.inLocus,
-        outCtx,
-        true,
-      );
-      return;
+    const handled = executeDirectOrOperatorConcept(
+      world,
+      runId,
+      info.channelId,
+      concept,
+      measure,
+      info.params,
+      info.budget,
+      info.inLocus,
+      outCtx,
+      false,
+      0,
+    );
+    if (!handled) {
+      outCtx.consume(0);
     }
-
-    if (info.conceptId === conceptIds.sensor) {
-      executeInstantSensor(
-        world,
-        runId,
-        info.channelId,
-        measure,
-        info.params,
-        info.budget,
-        info.inLocus,
-        outCtx,
-        true,
-      );
-      return;
-    }
-
-    const loc = decodeSpatialLocus(info.inLocus, world.driver);
-    const region: SpatialRegion = {
-      center: [...loc.pos],
-      radius: 1.5,
-      coneCos: -1,
-      falloff: 1,
-      forward: [...loc.forward],
-      normal: [...loc.normal],
-      dir: [1, 0, 0],
-    };
-    const res = world.driver.deliverMeasure(measure, info.budget, 1, region, loc, DIR_MODE.RADIAL);
-    const consumed = Math.min(info.budget, Math.max(0, Number.isFinite(res.absorbed) ? res.absorbed : 0));
-    outCtx.consume(consumed);
-    world.recordAbsorbed(measure, consumed, runId);
   });
 
-  // ---- 6. outChannelStream (CONTINUOUS, PULSE with finite B_eff, & continuous OUT(NONE)) ----
+  // ---- 6. outChannelStream ----
   ab.setOutChannelStream((world, info, outCtx) => {
     const runId = runIdOf(world, info.sourceTag);
     const key = channelKey(runId, info.channelId);
@@ -2569,7 +3836,7 @@ export function createSpatialAdapter(
         world.pushRipple({
           pos: loc.pos,
           radius: 0.4,
-          ttl: 0.28,
+          ttl: 0.25,
           kind: 'rest',
           concept: 'unhandled',
         });
@@ -2577,616 +3844,760 @@ export function createSpatialAdapter(
       return;
     }
 
-    // ---- Concept 1: projectile (NEVER calls addMatch!) & Concept 7: spatial thread ----
-    if (info.conceptId === conceptIds.projectile || info.conceptId === conceptIds.thread) {
-      const proj = world.projectiles.get(key);
-      if (!proj) {
-        outCtx.consume(0);
-        outCtx.close();
-        return;
-      }
-
-      // Submode A: Continuous flame-jet / beam (`FlowKind.CONTINUOUS` + `upkeepRate == 0`)
-      if (proj.mode === 'jet') {
-        proj.elapsed += info.dTau;
-        const rec = world.projectileRecords.get(proj.entityId);
-        if (rec) {
-          rec.pierceHitsThisTick.length = 0;
-          rec.bounceHitsThisTick.length = 0;
-        }
-        if (!(info.budget > 0)) return;
-        const inLoc = decodeSpatialLocus(info.inLocus, world.driver);
-        const dir = makeAimedForward(
-          inLoc.forward,
-          inLoc.normal,
-          proj.yaw,
-          proj.pitch,
-          world.driver.dims,
-          world.driver.up,
-        );
-        const maxRange = proj.jetRange ?? clamp(proj.speed, 4, 22);
-        const end = addScaled(inLoc.pos, dir, maxRange);
-        const ignore =
-          inLoc.entityId !== undefined && !inLoc.entityId.startsWith('proj:')
-            ? [inLoc.entityId]
-            : undefined;
-        const hit = world.driver.probe(
-          inLoc.pos,
-          end,
-          Math.max(0.16, proj.radius),
-          inLoc.sourceId,
-          ignore,
-        );
-        const tipPos: Vec3 = hit ? [...hit.point] : end;
-        const reach = Math.max(0.5, dist(inLoc.pos, tipPos));
-        proj.jetPos = [...inLoc.pos];
-        proj.jetDir = dir;
-        proj.jetTip = tipPos;
-        proj.jetRange = reach;
-
-        const width = Math.max(1.0, proj.radius * 3.0);
-        const jetLen = reach + Math.max(1.0, proj.radius * 2.5);
-        const jetRegion: SpatialRegion = {
-          center: [...inLoc.pos],
-          radius: jetLen,
-          coneCos: -1,
-          falloff: 0.35,
-          forward: dir,
-          normal: inLoc.normal,
-          dir: [0, 1, 0],
-          shape: {
-            concept: SPATIAL_SCOPES.line,
-            args: { radius: jetLen, width, falloff: 0.35 },
-          },
-        };
-        const hitEntityId = hit?.id !== undefined ? String(hit.id) : undefined;
-        const hitLocus: SpatialLocusData = {
-          kind: 'spatial',
-          pos: tipPos,
-          forward: dir,
-          normal: hit ? norm(hit.normal, inLoc.normal) : inLoc.normal,
-          ...(hitEntityId !== undefined ? { entityId: hitEntityId } : {}),
-          ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
-          tag: 'jet-tip',
-        };
-        if (rec && hit) {
-          rec.hit = true;
-          rec.hitCount++;
-          rec.lastHitLocus = hitLocus;
-          if (hit.kind === 'body') {
-            rec.lastBodyHitLocus = hitLocus;
-          } else {
-            rec.lastSurfaceHitLocus = hitLocus;
-          }
-        }
-
-        outCtx.setOutLocus(
-          encodeLocus({
-            ...hitLocus,
-            entityId: proj.entityId,
-          }),
-        );
-
-        const res = world.driver.deliverMeasure(
-          measure,
-          info.budget,
-          1,
-          jetRegion,
-          hitLocus,
-          DIR_MODE.FORWARD,
-        );
-        const consumed = Math.min(
-          info.budget,
-          Math.max(0, Number.isFinite(res.absorbed) ? res.absorbed : 0),
-        );
-        outCtx.consume(consumed);
-        world.recordAbsorbed(measure, consumed, runId);
-        world.pushPulse({
-          channelId: Number(info.channelId),
-          runId,
-          kind: 'stream',
-          measure,
-          concept: 'projectile',
-          amount: consumed,
-        });
-        world.pushRipple({
-          pos: tipPos,
-          radius: Math.max(0.5, proj.radius * 2.5),
-          ttl: 0.22,
-          kind: hit ? 'contact' : 'emit',
-          concept: measure,
-        });
-        return;
-      }
-
-      // Submode B: Graceful spatial `thread` hop fallback
-      if (proj.mode === 'thread') {
-        if (!(info.dTau > 0)) return;
-        proj.elapsed += info.dTau;
-        proj.threadHopTimer = (proj.threadHopTimer ?? 0) + info.dTau;
-        const hopDelay = proj.threadHopDelay ?? 0.4;
-        let hopsLeft = proj.threadHopsLeft ?? 0;
-        let pos = proj.threadPos ?? [0, 0, 0];
-        let fwd = proj.threadForward ?? [1, 0, 0];
-        const nrm = proj.threadNormal ?? [0, 0, 1];
-        const visited = proj.threadVisited ?? [];
-        const trail = proj.threadTrail ?? [];
-
-        let hopped = false;
-        while (proj.threadHopTimer >= hopDelay && hopsLeft > 0) {
-          proj.threadHopTimer -= hopDelay;
-          hopsLeft--;
-          const target = world.driver.locate(pos, 12, visited);
-          if (target) {
-            const dVec = sub(target, pos);
-            fwd = norm(dVec, fwd);
-            pos = [...target];
-          } else {
-            pos = addScaled(pos, fwd, 2.5);
-          }
-          pushTrail(trail, pos);
-          hopped = true;
-        }
-        proj.threadHopsLeft = hopsLeft;
-        proj.threadPos = pos;
-        proj.threadForward = fwd;
-
-        const curLoc: SpatialLocusData = {
-          kind: 'spatial',
-          pos: [...pos],
-          forward: fwd,
-          normal: nrm,
-          ...(proj.threadSourceId !== undefined ? { sourceId: proj.threadSourceId } : {}),
-          tag: 'spatial-thread',
-        };
-        outCtx.setOutLocus(encodeLocus(curLoc));
-
-        if (hopped) {
-          outCtx.consume(0);
-          outCtx.addMatch(encodeLocus(curLoc), 0.7);
-          world.pushRipple({
-            pos,
-            radius: 0.9,
-            ttl: 0.4,
-            kind: 'match',
-            concept: measure,
-          });
-        } else {
-          const upkeep = Math.min(info.budget, info.budget * 0.1);
-          outCtx.consume(upkeep);
-          world.recordAbsorbed(measure, upkeep, runId);
-        }
-
-        if (hopsLeft <= 0) {
-          outCtx.close();
-        }
-        return;
-      }
-
-      // Submode C: Pure Ballistic / Curved Flying Carrier(s) — NEVER calls addMatch!
-      if (!(info.dTau > 0)) {
-        return;
-      }
-
-      proj.elapsed += info.dTau;
-
-      const rec = world.projectileRecords.get(proj.entityId);
-      if (rec) {
-        rec.pierceHitsThisTick.length = 0;
-        rec.bounceHitsThisTick.length = 0;
-      }
-
-      const tickContacts: Array<{
-        contact: NativeProjectileContact;
-        inst: CarrierInstance;
-        hitLoc: SpatialLocusData;
-      }> = [];
-      let allStopped = proj.carriers.length > 0;
-      for (const inst of proj.carriers) {
-        const contacts = pollCarrierInstance(world, inst);
-        for (const contact of contacts) {
-          const hitLoc: SpatialLocusData = {
-            kind: 'spatial',
-            pos: [...contact.point],
-            forward: [...inst.forward],
-            normal: [...contact.normal],
-            ...(contact.entityId !== undefined ? { entityId: contact.entityId } : {}),
-            ...(inst.sourceId !== undefined ? { sourceId: inst.sourceId } : {}),
-            tag: contact.kind === 'body' ? 'contact-body' : 'contact-surface',
-          };
-          tickContacts.push({ contact, inst, hitLoc });
-          if (rec) {
-            if (contact.kind === 'body') {
-              rec.hitCount++;
-              rec.pierceHitsThisTick.push(hitLoc);
-              rec.lastBodyHitLocus = hitLoc;
-            } else {
-              rec.bounceCount++;
-              rec.bounceHitsThisTick.push(hitLoc);
-              rec.lastSurfaceHitLocus = hitLoc;
-            }
-            rec.lastHitLocus = hitLoc;
-          }
-          world.pushRipple({
-            pos: contact.point,
-            radius: inst.stopped ? 0.85 : 0.65,
-            ttl: inst.stopped ? 0.42 : 0.32,
-            kind: 'contact',
-            concept: measure,
-          });
-        }
-        if (!inst.stopped) {
-          allStopped = false;
-        }
-      }
-
-      const expired = proj.elapsed >= proj.duration;
-
-      if (allStopped || expired) {
-        if (tickContacts.length > 0) {
-          const first = tickContacts[0]!;
-          if (rec) {
-            rec.hit = true;
-            rec.stoppedOnBody = tickContacts.some((tc) => tc.contact.kind === 'body');
-            rec.stoppedOnSurface = tickContacts.every((tc) => tc.contact.kind === 'surface');
-            rec.lastHitLocus = first.hitLoc;
-          }
-          // OutLocus carries the exact impact position AND `proj.entityId` so BOTH:
-          // - plain `proj --REST--> burst` explodes right at impact (0% MatchSpill!)
-          // - `proj --REST--> contact(IMPACT)` finds `rec` and forwards `rec.lastHitLocus`!
-          outCtx.setOutLocus(
-            encodeLocus({
-              kind: 'spatial',
-              pos: [...first.hitLoc.pos],
-              forward: [...first.hitLoc.forward],
-              normal: [...first.hitLoc.normal],
-              entityId: proj.entityId,
-              ...(first.hitLoc.sourceId !== undefined ? { sourceId: first.hitLoc.sourceId } : {}),
-              tag: first.hitLoc.tag ?? 'impact',
-            }),
-          );
-        } else {
-          if (rec) {
-            rec.expired = true;
-          }
-          const endLoc = centroidOfCarriers(proj.carriers, proj.entityId, 'expire');
-          if (endLoc) {
-            outCtx.setOutLocus(encodeLocus(endLoc));
-          }
-        }
-        // Unseal 100% of remaining payload cleanly down REST — NEVER call addMatch!
-        outCtx.consume(0);
-        outCtx.close();
-        return;
-      }
-
-      // Open flight (including mid-flight pierces & bounces): update live outLocus & pay upkeep.
-      const centerLoc = centroidOfCarriers(proj.carriers, proj.entityId);
-      if (centerLoc) {
-        outCtx.setOutLocus(encodeLocus(centerLoc));
-      }
-      const upkeep = Math.min(info.budget, Math.max(0, info.budget));
-      outCtx.consume(upkeep);
-      world.recordAbsorbed(measure, upkeep, runId);
-      world.pushPulse({
-        channelId: Number(info.channelId),
-        runId,
-        kind: 'stream',
-        measure,
-        concept: 'projectile',
-        amount: upkeep,
-      });
+    const concept = cName(info.conceptId);
+    if (!concept) {
+      outCtx.consume(0);
       return;
     }
 
-    // ---- Concept 8: contact ----
-    if (info.conceptId === conceptIds.contact) {
-      const c = world.contacts.get(key);
-      const mode = c ? c.mode : Math.round(paramAt(info.params, CONTACT_PARAM.mode, CONTACT_MODE.IMPACT));
-      const gain = c ? c.gain : clamp(paramAt(info.params, CONTACT_PARAM.gain, 1), 0, 1);
+    const driver = world.driver;
 
-      if (mode === CONTACT_MODE.IMPACT || mode === CONTACT_MODE.EXPIRE) {
-        executePassThroughContact(
-          world,
-          runId,
-          info.channelId,
-          measure,
-          info.params,
-          info.budget,
-          info.inLocus,
-          outCtx,
-          false,
-        );
+    // 6.1 hold(duration)
+    if (concept === 'hold') {
+      const h = world.holds.get(key);
+      if (!h) {
+        outCtx.close();
         return;
       }
-
-      // Sealed hold (`PIERCE` / `BOUNCE`, `B_eff == 0`): observe parent ProjectileRecord!
-      const inLoc = decodeSpatialLocus(info.inLocus, world.driver);
-      const parentId = c?.parentEntityId ?? inLoc.entityId;
-      const rec = parentId !== undefined ? world.projectileRecords.get(parentId) : undefined;
-
-      let hits: readonly SpatialLocusData[] = [];
-      if (rec) {
-        if (mode === CONTACT_MODE.PIERCE) {
-          hits = rec.pierceHitsThisTick;
-          if (hits.length === 0 && !rec.alive && rec.stoppedOnBody && rec.lastBodyHitLocus) {
-            hits = [rec.lastBodyHitLocus];
-          }
-        } else {
-          hits = rec.bounceHitsThisTick;
-          if (hits.length === 0 && !rec.alive && rec.stoppedOnSurface && rec.lastSurfaceHitLocus) {
-            hits = [rec.lastSurfaceHitLocus];
-          }
-        }
-      }
-
-      if (hits.length > 0) {
-        outCtx.consume(0);
-        outCtx.setOutLocus(encodeLocus(hits[0]!));
-        if (gain > 0) {
-          const perHit = gain / hits.length;
-          for (const h of hits) {
-            outCtx.addMatch(encodeLocus(h), perHit);
-          }
-        }
+      h.elapsed += info.dTau;
+      if (h.elapsed >= h.duration - 1e-9) {
         outCtx.close();
         world.pushRipple({
-          pos: hits[0]!.pos,
-          radius: 0.85,
-          ttl: 0.38,
-          kind: 'match',
-          concept: measure,
-          label: contactModeLabel(mode),
-        });
-        world.pushPulse({
-          channelId: Number(info.channelId),
-          runId,
-          kind: 'stream',
-          measure,
-          concept: 'contact',
-          amount: 0,
-        });
-        return;
-      }
-
-      // Parent projectile ended with no pending pierce/bounce: close cleanly so sealed energy drains!
-      if (!rec || !rec.alive) {
-        outCtx.consume(0);
-        outCtx.close();
-      }
-      return;
-    }
-
-    // ---- Concept 2: emit (sustained or continuous stream) ----
-    if (info.conceptId === conceptIds.emit) {
-      executeEmit(
-        world,
-        runId,
-        info.channelId,
-        measure,
-        info.params,
-        info.budget,
-        info.inLocus,
-        outCtx,
-        info.dTau,
-        false,
-      );
-      return;
-    }
-
-    // ---- Concept 3: modulate ----
-    if (info.conceptId === conceptIds.modulate) {
-      const mod = world.modulators.get(key);
-      if (!mod) {
-        outCtx.consume(0);
-        outCtx.close();
-        return;
-      }
-      mod.elapsed += info.dTau;
-      const inLoc = decodeSpatialLocus(info.inLocus, world.driver);
-      if (dist(inLoc.pos, mod.pos) > 0.02) {
-        mod.pos = [...inLoc.pos];
-        mod.forward = [...inLoc.forward];
-        world.driver.moveModulate?.(mod.handle, inLoc);
-        outCtx.setOutLocus(encodeLocus(inLoc));
-      }
-
-      if (
-        world.shatterRequested ||
-        (mod.kind === MOD_KIND.SHIELD &&
-          mod.shatterRatio > 0 &&
-          mod.elapsed > 0.25 &&
-          world.driver.senseCondition(SENSOR_KIND.PROXIMITY, mod.radius, 1, inLoc).triggered)
-      ) {
-        world.shatterRequested = false;
-        outCtx.consume(0);
-        outCtx.close();
-        world.pushRipple({
-          pos: mod.pos,
-          radius: mod.radius * 1.15,
-          ttl: 0.5,
+          pos: h.locus.pos,
+          radius: Math.max(0.8, locusEffectiveRadius(h.locus, 0.9)),
+          ttl: 0.4,
           kind: 'fire',
-          concept: 'shield',
-          label: 'shatter',
+          concept: measure,
+          label: 'hold',
         });
         world.pushEvent({
           run: runId,
-          type: 'modulate',
-          detail: `${mod.conceptLabel} shattered -> unsealed recoil`,
+          type: 'hold',
+          detail: `hold(${measure}) released after ${h.elapsed.toFixed(2)}s`,
+        });
+      }
+      return;
+    }
+
+    // 6.2 pulse_repeat(count, interval)
+    if (concept === 'pulse_repeat') {
+      const pr = world.pulseRepeats.get(key);
+      if (!pr) {
+        outCtx.close();
+        return;
+      }
+      const inLoc = decodeSpatialLocus(info.inLocus, driver);
+      pr.locus = inLoc;
+      pr.elapsed += info.dTau;
+
+      const targetBursts = Math.min(pr.count, Math.floor((pr.elapsed + 1e-9) / pr.interval));
+      while (pr.firedLoci.length < targetBursts) {
+        pr.firedLoci.push(inLoc);
+        world.pushRipple({
+          pos: inLoc.pos,
+          radius: 0.75,
+          ttl: 0.3,
+          kind: 'pulse',
+          concept: measure,
+          label: `burst ${pr.firedLoci.length}/${pr.count}`,
+        });
+      }
+
+      if (pr.firedLoci.length >= pr.count) {
+        const gains = makeExactEqualGains(pr.firedLoci.length, 0.85);
+        for (let i = 0; i < pr.firedLoci.length; i++) {
+          outCtx.addMatch(encodeLocus(pr.firedLoci[i]!), gains[i]!);
+        }
+        outCtx.close();
+        world.pushPulse({
+          channelId: Number(info.channelId),
+          runId,
+          kind: 'stream',
+          measure,
+          concept,
+          amount: info.budget,
+        });
+      }
+      return;
+    }
+
+    // 6.3 projectile: continuous beam OR ballistic PULSE carrier
+    if (concept === 'projectile') {
+      const beam = world.beams.get(key);
+      if (beam) {
+        const inLoc = decodeSpatialLocus(info.inLocus, driver);
+        const { tip, hits } = sweepBeamRay(
+          driver,
+          inLoc.pos,
+          inLoc.forward,
+          beam.radius,
+          beam.speed,
+          beam.pierce,
+          inLoc.sourceId,
+        );
+        beam.from = [inLoc.pos[0], inLoc.pos[1], inLoc.pos[2]];
+        beam.to = [tip[0], tip[1], tip[2]];
+
+        const lastHit = hits.length > 0 ? hits[hits.length - 1]! : null;
+        const tipLoc = makeSpatialLocusData(tip, inLoc.forward, lastHit?.normal ?? inLoc.normal, {
+          ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+          ...(lastHit?.entityId !== undefined ? { entityId: lastHit.entityId } : {}),
+          ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+          ...(lastHit?.surfaceTag !== undefined ? { tag: lastHit.surfaceTag } : { tag: 'beam' }),
+        });
+        outCtx.setOutLocus(encodeLocus(tipLoc));
+        outCtx.consume(0);
+        if (hits.length > 0 && info.budget > 0) {
+          const gains = makeExactEqualGains(hits.length, 1.0);
+          for (let i = 0; i < hits.length; i++) {
+            const h = hits[i]!;
+            const hitLoc = makeSpatialLocusData(h.pos, inLoc.forward, h.normal, {
+              ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+              ...(h.entityId !== undefined ? { entityId: h.entityId } : {}),
+              ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
+              ...(h.surfaceTag !== undefined ? { tag: h.surfaceTag } : { tag: 'beam' }),
+            });
+            outCtx.addMatch(encodeLocus(hitLoc), gains[i]!);
+          }
+        }
+        world.pushPulse({
+          channelId: Number(info.channelId),
+          runId,
+          kind: 'stream',
+          measure,
+          concept,
+          amount: info.budget,
         });
         return;
       }
 
-      const upkeep = Math.min(info.budget, Math.max(0, info.budget));
-      outCtx.consume(upkeep);
-      mod.spent += upkeep;
-      world.recordAbsorbed(measure, upkeep, runId);
+      const proj = world.projectiles.get(key);
+      if (!proj) {
+        outCtx.close();
+        return;
+      }
+
+      const homingTarget =
+        proj.homing > 0 ? findHomingTarget(driver, proj.state.pos, proj.state.ignoredIds) : null;
+      const stepRes = stepProjectileCarrier(proj.state, info.dTau, {
+        dims: driver.dims,
+        radius: proj.radius,
+        gravity: gravityVectorForParam(driver, proj.gravityParam),
+        gravityScale: 1,
+        restitution: 0.85,
+        homingTarget,
+        homingRate: proj.homing,
+        maxTime: PROJECTILE_MAX_LIFETIME,
+        probe: makeDriverProbe(driver),
+      });
+      proj.state = stepRes.state;
+      pushTrail(proj.trail, proj.state.pos);
+
+      const inLoc = decodeSpatialLocus(info.inLocus, driver);
+      const curLoc = projectileStateToLocus(proj.state, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(proj.sourceId !== undefined ? { sourceId: proj.sourceId } : {}),
+        tag: 'projectile',
+      });
+      outCtx.setOutLocus(encodeLocus(curLoc));
+
+      const outOfBounds = isOutOfBounds(proj.state.pos, driver.getBounds(), driver.dims);
+      const contacts = stepRes.contacts;
+
+      for (let i = 0; i < contacts.length; i++) {
+        const c = contacts[i]!;
+        const entityId =
+          c.hit.kind === 'body' && c.hit.id !== undefined ? String(c.hit.id) : undefined;
+        const hitLoc = makeSpatialLocusData(c.pos, c.forward, c.normal, {
+          ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+          ...(entityId !== undefined ? { entityId } : {}),
+          ...(proj.sourceId !== undefined ? { sourceId: proj.sourceId } : {}),
+          tag: c.kind,
+        });
+        proj.hitLoci.push(hitLoc);
+        outCtx.setOutLocus(encodeLocus(hitLoc));
+        world.pushRipple({
+          pos: c.pos,
+          radius: c.kind === 'impact' ? 1.0 : 0.65,
+          ttl: 0.35,
+          kind: 'contact',
+          concept: measure,
+          label: c.kind,
+        });
+      }
+
+      if (proj.state.stopped || stepRes.expired || outOfBounds) {
+        if (proj.hitLoci.length > 0) {
+          const lastHit = proj.hitLoci[proj.hitLoci.length - 1]!;
+          outCtx.setOutLocus(encodeLocus(lastHit));
+          const totalFraction = proj.multiHit && stepRes.expired ? 0.85 : 1.0;
+          const gains = makeExactEqualGains(proj.hitLoci.length, totalFraction);
+          for (let i = 0; i < proj.hitLoci.length; i++) {
+            outCtx.addMatch(encodeLocus(proj.hitLoci[i]!), gains[i]!);
+          }
+        }
+        outCtx.close();
+        world.pushPulse({
+          channelId: Number(info.channelId),
+          runId,
+          kind: 'stream',
+          measure,
+          concept,
+          amount: info.budget,
+        });
+      }
+      return;
+    }
+
+    // 6.4 boomerang(speed, returnDist, radius)
+    if (concept === 'boomerang') {
+      const boom = world.boomerangs.get(key);
+      if (!boom) {
+        outCtx.close();
+        return;
+      }
+
+      const anchorEnt =
+        boom.sourceId !== undefined ? driver.getEntity(boom.sourceId) : driver.getCasterEntity();
+      const stepRes = stepBoomerangCarrier(boom.state, info.dTau, {
+        dims: driver.dims,
+        maxRange: boom.maxRange,
+        duration: boom.duration,
+        radius: boom.radius,
+        ...(anchorEnt ? { anchor: anchorEnt.pos } : {}),
+        ignore: boom.ignore,
+        probe: makeDriverProbe(driver),
+      });
+      boom.state = stepRes.state;
+      pushTrail(boom.trail, boom.state.pos);
+
+      // Reset hit ignore list on return leg so boomerang can strike targets on both passes
+      if (stepRes.returning && !boom.wasReturning) {
+        boom.wasReturning = true;
+        boom.ignore = boom.sourceId !== undefined ? [boom.sourceId] : [];
+        boom.lastSurfaceHitPos = null;
+      }
+
+      const inLoc = decodeSpatialLocus(info.inLocus, driver);
+      const curLoc = boomerangStateToLocus(boom.state, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(boom.sourceId !== undefined ? { sourceId: boom.sourceId } : {}),
+        tag: 'boomerang',
+      });
+      outCtx.setOutLocus(encodeLocus(curLoc));
+
+      if (stepRes.hit) {
+        if (stepRes.hit.kind === 'body') {
+          const entityId = stepRes.hit.id !== undefined ? String(stepRes.hit.id) : undefined;
+          if (entityId !== undefined) boom.ignore.push(entityId);
+          const hitLoc = makeSpatialLocusData(
+            stepRes.hit.point,
+            boom.state.forward,
+            stepRes.hit.normal,
+            {
+              ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+              ...(entityId !== undefined ? { entityId } : {}),
+              ...(boom.sourceId !== undefined ? { sourceId: boom.sourceId } : {}),
+              tag: 'boomerang-hit',
+            },
+          );
+          boom.hitLoci.push(hitLoc);
+          world.pushRipple({
+            pos: stepRes.hit.point,
+            radius: 0.75,
+            ttl: 0.35,
+            kind: 'contact',
+            concept: measure,
+            label: 'boomerang',
+          });
+        } else if (
+          !boom.lastSurfaceHitPos ||
+          distInDims(
+            stepRes.hit.point,
+            boom.lastSurfaceHitPos,
+            driver.defaultNormal,
+            driver.dims,
+          ) > 1.2
+        ) {
+          boom.lastSurfaceHitPos = [
+            stepRes.hit.point[0],
+            stepRes.hit.point[1],
+            stepRes.hit.point[2],
+          ];
+          const hitLoc = makeSpatialLocusData(
+            stepRes.hit.point,
+            boom.state.forward,
+            stepRes.hit.normal,
+            {
+              ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+              ...(boom.sourceId !== undefined ? { sourceId: boom.sourceId } : {}),
+              tag: 'boomerang-hit',
+            },
+          );
+          boom.hitLoci.push(hitLoc);
+          world.pushRipple({
+            pos: stepRes.hit.point,
+            radius: 0.65,
+            ttl: 0.35,
+            kind: 'contact',
+            concept: measure,
+            label: 'boomerang',
+          });
+        }
+      }
+
+      if (boom.state.returned) {
+        if (boom.hitLoci.length > 0) {
+          const gains = makeExactEqualGains(boom.hitLoci.length, 0.85);
+          for (let i = 0; i < boom.hitLoci.length; i++) {
+            outCtx.addMatch(encodeLocus(boom.hitLoci[i]!), gains[i]!);
+          }
+        }
+        outCtx.close();
+        world.pushPulse({
+          channelId: Number(info.channelId),
+          runId,
+          kind: 'stream',
+          measure,
+          concept,
+          amount: info.budget,
+        });
+      }
+      return;
+    }
+
+    // 6.5 orbit(radius, angularSpeed, phaseOffset, duration)
+    if (concept === 'orbit') {
+      const orb = world.orbits.get(key);
+      if (!orb) {
+        outCtx.consume(0);
+        outCtx.close();
+        return;
+      }
+
+      // Decay per-entity contact cooldowns
+      for (const [eid, rem] of orb.hitCooldowns) {
+        const next = rem - info.dTau;
+        if (next <= 0) orb.hitCooldowns.delete(eid);
+        else orb.hitCooldowns.set(eid, next);
+      }
+
+      const inLoc = decodeSpatialLocus(info.inLocus, driver);
+      const anchorEnt = orb.followCaster
+        ? (orb.sourceId !== undefined ? driver.getEntity(orb.sourceId) : null) ??
+          driver.getCasterEntity()
+        : null;
+      const anchorPos = anchorEnt ? anchorEnt.pos : inLoc.pos;
+
+      const ignore: string[] = [];
+      if (orb.sourceId !== undefined) ignore.push(orb.sourceId);
+      for (const eid of orb.hitCooldowns.keys()) ignore.push(eid);
+
+      const stepRes = stepOrbitCarrier(orb.state, info.dTau, {
+        dims: driver.dims,
+        radius: orb.radius,
+        angularSpeed: orb.angularSpeed,
+        anchor: anchorPos,
+        probeRadius: 0.45,
+        ignore,
+        probe: makeDriverProbe(driver),
+      });
+      orb.state = stepRes.state;
+      pushTrail(orb.trail, orb.state.pos);
+
+      const curLoc = orbitStateToLocus(orb.state, {
+        ...(inLoc.shape !== undefined ? { shape: inLoc.shape } : {}),
+        ...(orb.sourceId !== undefined ? { sourceId: orb.sourceId } : {}),
+        tag: 'orbit',
+      });
+      outCtx.setOutLocus(encodeLocus(curLoc));
+      outCtx.consume(0);
+
+      const expired = orb.state.elapsed >= orb.duration - 1e-9;
+      if (stepRes.hit && stepRes.hit.kind === 'body') {
+        const entityId = stepRes.hit.id !== undefined ? String(stepRes.hit.id) : undefined;
+        if (entityId !== undefined) orb.hitCooldowns.set(entityId, 0.25);
+        const hitLoc = makeSpatialLocusData(
+          stepRes.hit.point,
+          orb.state.forward,
+          stepRes.hit.normal,
+          {
+            shape: { kind: 'point' },
+            ...(entityId !== undefined ? { entityId } : {}),
+            ...(orb.sourceId !== undefined ? { sourceId: orb.sourceId } : {}),
+            tag: 'orbit-hit',
+          },
+        );
+        outCtx.addMatch(encodeLocus(hitLoc), 0.5);
+        world.pushRipple({
+          pos: stepRes.hit.point,
+          radius: 0.65,
+          ttl: 0.3,
+          kind: 'contact',
+          concept: measure,
+          label: 'orbit',
+        });
+      }
+      if (expired) {
+        outCtx.close();
+      }
+      return;
+    }
+
+    // 6.6 chain(maxHops, jumpRange)
+    if (concept === 'chain') {
+      const ch = world.chains.get(key);
+      if (!ch) {
+        outCtx.close();
+        return;
+      }
+
+      ch.hopTimer += info.dTau;
+      while (ch.hopTimer >= CHAIN_HOP_CADENCE - 1e-9 && ch.hopsLeft > 0) {
+        ch.hopTimer = Math.max(0, ch.hopTimer - CHAIN_HOP_CADENCE);
+
+        let nextTarget: SpatialEntitySnapshot | null = null;
+        if (
+          ch.hitLoci.length === 0 &&
+          ch.initialEntityId !== undefined &&
+          !ch.visited.has(ch.initialEntityId)
+        ) {
+          const initial = driver.getEntity(ch.initialEntityId);
+          if (initial && !initial.cloaked) {
+            nextTarget = initial;
+          }
+        }
+        if (!nextTarget) {
+          nextTarget = findNearestEntity(driver, ch.curPos, ch.jumpRange, ch.visited, {
+            allowCloaked: false,
+            preferHostile: true,
+          });
+        }
+
+        if (!nextTarget) {
+          ch.hopsLeft = 0;
+          break;
+        }
+
+        const dir = norm(sub(nextTarget.pos, ch.curPos), ch.curForward);
+        const hopLoc = makeSpatialLocusData(nextTarget.pos, dir, ch.curNormal, {
+          entityId: nextTarget.id,
+          ...(ch.sourceId !== undefined ? { sourceId: ch.sourceId } : {}),
+          tag: 'chain',
+        });
+        world.pushTransientBeam(runId, ch.curPos, nextTarget.pos, measure, 0.14, 0.32);
+        world.pushRipple({
+          pos: nextTarget.pos,
+          radius: 0.75,
+          ttl: 0.35,
+          kind: 'contact',
+          concept: measure,
+          label: `chain #${ch.hitLoci.length + 1}`,
+        });
+
+        ch.hitLoci.push(hopLoc);
+        ch.visited.add(nextTarget.id);
+        ch.curPos = [nextTarget.pos[0], nextTarget.pos[1], nextTarget.pos[2]];
+        ch.curForward = dir;
+        ch.hopsLeft--;
+        outCtx.setOutLocus(encodeLocus(hopLoc));
+      }
+
+      if (ch.hopsLeft <= 0) {
+        if (ch.hitLoci.length > 0) {
+          const gains = makeExactEqualGains(ch.hitLoci.length);
+          for (let i = 0; i < ch.hitLoci.length; i++) {
+            outCtx.addMatch(encodeLocus(ch.hitLoci[i]!), gains[i]!);
+          }
+        }
+        outCtx.close();
+        world.pushPulse({
+          channelId: Number(info.channelId),
+          runId,
+          kind: 'stream',
+          measure,
+          concept,
+          amount: info.budget,
+        });
+      }
+      return;
+    }
+
+    // 6.7 wave(expandSpeed, maxRadius)
+    if (concept === 'wave') {
+      const wv = world.waves.get(key);
+      if (!wv) {
+        outCtx.close();
+        return;
+      }
+
+      const stepRes = stepWaveCarrier(wv.state, info.dTau, {
+        speed: wv.expandSpeed,
+        maxRadius: wv.maxRadius,
+      });
+      wv.state = stepRes.state;
+      const ringLoc = makeSpatialLocusData(
+        stepRes.locus.pos,
+        stepRes.locus.forward,
+        stepRes.locus.normal,
+        {
+          shape: {
+            kind: 'ring',
+            innerRadius: stepRes.innerRadius,
+            outerRadius: stepRes.outerRadius,
+          },
+          ...(wv.sourceId !== undefined ? { sourceId: wv.sourceId } : {}),
+          tag: 'wave',
+        },
+      );
+      outCtx.setOutLocus(encodeLocus(ringLoc));
+
+      const entities = driver.getEntities();
+      const nrm = norm(driver.defaultNormal, [0, 0, 1]);
+      for (let i = 0; i < entities.length; i++) {
+        const e = entities[i]!;
+        if (wv.hitEntityIds.has(e.id)) continue;
+        const d = distInDims(wv.state.origin, e.pos, nrm, driver.dims);
+        if (
+          d >= Math.max(0, stepRes.innerRadius - e.radius) &&
+          d <= stepRes.outerRadius + e.radius
+        ) {
+          wv.hitEntityIds.add(e.id);
+          const outDir = norm(sub(e.pos, wv.state.origin), wv.state.forward);
+          const hitLoc = makeSpatialLocusData(e.pos, outDir, wv.state.normal, {
+            shape: { kind: 'point' },
+            entityId: e.id,
+            ...(wv.sourceId !== undefined ? { sourceId: wv.sourceId } : {}),
+            tag: 'wave-hit',
+          });
+          wv.hitLoci.push(hitLoc);
+          world.pushRipple({
+            pos: e.pos,
+            radius: 0.75,
+            ttl: 0.35,
+            kind: 'contact',
+            concept: measure,
+            label: 'wave',
+          });
+        }
+      }
+
+      for (let i = 0; i < wv.surfaceHits.length; i++) {
+        const sh = wv.surfaceHits[i]!;
+        if (!sh.fired && wv.state.radius >= sh.dist - 1e-6) {
+          sh.fired = true;
+          wv.hitLoci.push(sh.locus);
+          world.pushRipple({
+            pos: sh.locus.pos,
+            radius: 0.85,
+            ttl: 0.35,
+            kind: 'contact',
+            concept: measure,
+            label: 'wave-surface',
+          });
+        }
+      }
+
+      if (wv.state.finished) {
+        if (wv.hitLoci.length > 0) {
+          const gains = makeExactEqualGains(wv.hitLoci.length, 0.9);
+          for (let i = 0; i < wv.hitLoci.length; i++) {
+            outCtx.addMatch(encodeLocus(wv.hitLoci[i]!), gains[i]!);
+          }
+        }
+        outCtx.close();
+        world.pushPulse({
+          channelId: Number(info.channelId),
+          runId,
+          kind: 'stream',
+          measure,
+          concept,
+          amount: info.budget,
+        });
+      }
+      return;
+    }
+
+    // 6.8 barrier(strength, upkeep)
+    if (concept === 'barrier') {
+      const bar = world.barriers.get(key);
+      if (!bar) {
+        outCtx.consume(0);
+        outCtx.close();
+        return;
+      }
+      world.syncBrokenBarriers();
+      if (world.brokenBarrierIds.delete(bar.driverChannelId)) {
+        outCtx.consume(0);
+        outCtx.close();
+        world.pushRipple({
+          pos: bar.locus.pos,
+          radius: Math.max(1.0, locusEffectiveRadius(bar.locus, 1.5)),
+          ttl: 0.5,
+          kind: 'contact',
+          concept: measure,
+          label: 'barrier-broken',
+        });
+        world.pushEvent({
+          run: runId,
+          type: 'barrier',
+          detail: `barrier(${measure}) shattered by world impact`,
+        });
+        return;
+      }
+
+      const inLoc = decodeSpatialLocus(info.inLocus, driver);
+      bar.locus = inLoc;
+      driver.updateBarrier(bar.driverChannelId, inLoc, bar.strength);
+      outCtx.setOutLocus(encodeLocus(inLoc));
+      const upkeepCost = clampFinite(bar.upkeep * info.dTau, 0, info.budget);
+      outCtx.consume(upkeepCost);
+      world.recordAbsorbed(measure, upkeepCost, runId);
       world.pushPulse({
         channelId: Number(info.channelId),
         runId,
         kind: 'stream',
         measure,
-        concept: 'modulate',
-        amount: upkeep,
+        concept,
+        amount: upkeepCost,
       });
       return;
     }
 
-    // ---- Concept 4: sensor ----
-    if (info.conceptId === conceptIds.sensor) {
-      const s = world.sensors.get(key);
-      if (!s) {
+    // 6.9 9 reversible fields (attract..cloak)
+    if (isSpatialFieldKind(concept)) {
+      const fld = world.fields.get(key);
+      if (!fld) {
         outCtx.consume(0);
         outCtx.close();
         return;
       }
-      if (s.holdMode < 0.5) {
-        executeInstantSensor(
-          world,
-          runId,
-          info.channelId,
-          measure,
-          info.params,
-          info.budget,
-          info.inLocus,
-          outCtx,
-          false,
-        );
+      const inLoc = decodeSpatialLocus(info.inLocus, driver);
+      fld.locus = inLoc;
+      driver.updateField(fld.driverChannelId, inLoc, fld.value);
+      outCtx.setOutLocus(encodeLocus(inLoc));
+      const upkeepCost = clampFinite(fld.upkeep * info.dTau, 0, info.budget);
+      outCtx.consume(upkeepCost);
+      world.recordAbsorbed(measure, upkeepCost, runId);
+      world.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'stream',
+        measure,
+        concept,
+        amount: upkeepCost,
+      });
+      return;
+    }
+
+    // 6.10 tether(stiffness, maxLength, upkeep)
+    if (concept === 'tether') {
+      const t = world.tethers.get(key);
+      if (!t) {
+        outCtx.consume(0);
+        outCtx.close();
         return;
       }
-
-      const outLoc = decodeSpatialLocus(
-        info.outLocus.byteLength > 0 ? info.outLocus : info.inLocus,
-        world.driver,
-      );
-      s.pos = [...outLoc.pos];
-      s.forward = [...outLoc.forward];
-      const res = world.driver.senseCondition(s.kind, s.radius, s.threshold, outLoc);
-      s.ready = clamp(res.intensity / Math.max(1e-6, s.threshold), 0, 1);
-
-      if (res.triggered) {
-        const hitLoc = res.hits?.[0] ?? outLoc;
-        outCtx.setOutLocus(encodeLocus(hitLoc));
+      if (driver.isTetherSnapped?.(t.driverChannelId)) {
         outCtx.consume(0);
-        if (s.gain > 0) {
-          outCtx.addMatch(encodeLocus(hitLoc), s.gain);
-        }
         outCtx.close();
         world.pushRipple({
-          pos: hitLoc.pos,
-          radius: Math.min(7, s.radius),
-          ttl: 0.55,
+          pos: t.toPos,
+          radius: 0.9,
+          ttl: 0.4,
+          kind: 'contact',
+          concept: measure,
+          label: 'tether-snapped',
+        });
+        world.pushEvent({
+          run: runId,
+          type: 'tether',
+          detail: `tether(${measure}) snapped`,
+        });
+        return;
+      }
+      const fromEnt = t.fromEntityId ? driver.getEntity(t.fromEntityId) : null;
+      const toEnt = t.toEntityId ? driver.getEntity(t.toEntityId) : null;
+      if (fromEnt) t.fromPos = [fromEnt.pos[0], fromEnt.pos[1], fromEnt.pos[2]];
+      if (toEnt) t.toPos = [toEnt.pos[0], toEnt.pos[1], toEnt.pos[2]];
+
+      const upkeepCost = clampFinite(t.upkeep * info.dTau, 0, info.budget);
+      outCtx.consume(upkeepCost);
+      world.recordAbsorbed(measure, upkeepCost, runId);
+      world.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'stream',
+        measure,
+        concept,
+        amount: upkeepCost,
+      });
+      return;
+    }
+
+    // 6.11 Timed sensors (timeout > 0)
+    const sensor = world.sensors.get(key);
+    if (sensor) {
+      const inLoc = decodeSpatialLocus(info.inLocus, driver);
+      sensor.locus = inLoc;
+      sensor.elapsed += info.dTau;
+
+      const evalRes = evaluateSpatialSensor(world, sensor.concept, inLoc, measure, sensor.param0);
+      if (evalRes.matched) {
+        const enc = encodeLocus(evalRes.targetLocus);
+        outCtx.setOutLocus(enc);
+        outCtx.addMatch(enc, 1.0);
+        outCtx.close();
+        world.pushRipple({
+          pos: evalRes.targetLocus.pos,
+          radius: Math.max(0.9, locusEffectiveRadius(inLoc, 1.1)),
+          ttl: 0.45,
           kind: 'fire',
           concept: measure,
-          label: `${s.triggerLabel}!`,
+          label: sensor.concept,
         });
         world.pushEvent({
           run: runId,
           type: 'sensor',
-          detail: `armed gate(${s.triggerLabel}) triggered`,
+          detail: `${evalRes.detail} triggered`,
         });
-      }
-      return;
-    }
-
-    // ---- Concept 5: periodic ----
-    if (info.conceptId === conceptIds.periodic) {
-      const p = world.periodics.get(key);
-      if (!p) {
-        outCtx.consume(0);
+      } else if (sensor.elapsed >= sensor.timeout - 1e-9) {
         outCtx.close();
-        return;
-      }
-      const inLoc = decodeSpatialLocus(info.inLocus, world.driver);
-      p.elapsed += info.dTau;
-      p.angle += p.sweepRate * info.dTau;
-      p.accumDt += info.dTau;
-
-      let outPos: Vec3 = [...inLoc.pos];
-      let outFwd: Vec3 = [...inLoc.forward];
-      if (p.orbitMode >= 0.5 && p.radius > 0) {
-        const nrm = norm(inLoc.normal, [0, 0, 1]);
-        const baseRadial = norm(rejectFrom([1, 0, 0], nrm), perpendicular(nrm));
-        const radial = norm(rotate(baseRadial, nrm, p.angle), baseRadial);
-        outPos = addScaled(inLoc.pos, radial, p.radius);
-        outFwd = norm(cross(nrm, radial), inLoc.forward);
-      } else if (p.sweepRate !== 0) {
-        outFwd = norm(rotate(inLoc.forward, inLoc.normal, p.angle), inLoc.forward);
-      } else if (p.radius > 0) {
-        const a = p.rng.next() * Math.PI * 2;
-        const rOff = p.radius * 0.3 * Math.sqrt(p.rng.next());
-        const nrm = norm(inLoc.normal, [0, 0, 1]);
-        const uAxis = norm(rejectFrom([1, 0, 0], nrm), perpendicular(nrm));
-        const vAxis = norm(cross(nrm, uAxis), perpendicular(uAxis));
-        outPos = addScaled(addScaled(inLoc.pos, uAxis, Math.cos(a) * rOff), vAxis, Math.sin(a) * rOff);
-      }
-
-      p.pos = outPos;
-      p.forward = outFwd;
-      const outLoc: SpatialLocusData = {
-        kind: 'spatial',
-        pos: outPos,
-        forward: outFwd,
-        normal: inLoc.normal,
-        ...(inLoc.sourceId !== undefined ? { sourceId: inLoc.sourceId } : {}),
-        tag: p.orbitMode >= 0.5 ? 'orbit-satellite' : 'periodic-pulse',
-      };
-      outCtx.setOutLocus(encodeLocus(outLoc));
-
-      if (!(info.budget > 0)) return;
-
-      if (p.accumDt >= p.cooldown) {
-        p.accumDt = p.accumDt % p.cooldown;
-        outCtx.consume(0);
-        outCtx.addMatch(encodeLocus(outLoc), 1.0);
         world.pushRipple({
-          pos: outPos,
-          radius: 0.7,
+          pos: inLoc.pos,
+          radius: Math.max(0.7, locusEffectiveRadius(inLoc, 0.9)),
           ttl: 0.35,
-          kind: 'pulse',
+          kind: 'rest',
           concept: measure,
+          label: `${sensor.concept}-timeout`,
         });
-        world.pushPulse({
-          channelId: Number(info.channelId),
-          runId,
-          kind: 'stream',
-          measure,
-          concept: 'periodic',
-          amount: info.budget,
-        });
-      } else {
-        const upkeep = Math.min(info.budget, info.budget * 0.05);
-        outCtx.consume(upkeep);
-        world.recordAbsorbed(measure, upkeep, runId);
       }
       return;
     }
 
-    // ---- Concept 6: delay ----
-    if (info.conceptId === conceptIds.delay) {
-      const d = world.delays.get(key);
-      if (!d) {
-        outCtx.close();
-        return;
-      }
-      d.elapsed += info.dTau;
-      d.ready = clamp(d.elapsed / d.duration, 0, 1);
-      if (d.elapsed >= d.duration) {
-        outCtx.close();
-        world.pushRipple({
-          pos: d.pos,
-          radius: Math.max(0.8, d.radius),
-          ttl: 0.45,
-          kind: 'fire',
-          concept: measure,
-          label: 'delay',
-        });
-        world.pushEvent({
-          run: runId,
-          type: 'delay',
-          detail: `delay(${measure}) fired after ${d.elapsed.toFixed(2)}s`,
-        });
-      }
+    // 6.12 Streaming emitter tracking for manifest / transmute
+    const em = world.activeEmitters.get(key);
+    if (em) {
+      em.locus = decodeSpatialLocus(info.inLocus, driver);
+      em.progress = clamp(em.progress + info.dTau, 0, 1);
+    }
+
+    // 6.13 Direct actions, shapers, scatter, raycast, split_echo, immediate sensors on stream
+    const handled = executeDirectOrOperatorConcept(
+      world,
+      runId,
+      info.channelId,
+      concept,
+      measure,
+      info.params,
+      info.budget,
+      info.inLocus,
+      outCtx,
+      true,
+      info.dTau,
+    );
+    if (!handled) {
+      outCtx.consume(0);
     }
   });
 
@@ -3195,74 +4606,54 @@ export function createSpatialAdapter(
     const runId = runIdOf(world, info.sourceTag);
     const key = channelKey(runId, info.channelId);
     const measure = mName(info.measureId);
+    const concept = cName(info.conceptId);
 
     world.pushPulse({
       channelId: Number(info.channelId),
       runId,
       kind: 'close',
       measure,
-      concept: cName(info.conceptId),
+      concept,
       amount: 0,
     });
 
-    if (info.conceptId === conceptIds.projectile || info.conceptId === conceptIds.thread) {
-      const proj = world.projectiles.get(key);
-      if (proj) {
-        const rec = world.projectileRecords.get(proj.entityId);
-        if (rec) {
-          rec.alive = false;
-        }
-        for (const inst of proj.carriers) {
-          world.releaseCarrierInstance(inst);
-        }
-        world.projectiles.delete(key);
-      }
-      return;
+    world.openOutChannels.delete(key);
+    world.holds.delete(key);
+    world.pulseRepeats.delete(key);
+    world.projectiles.delete(key);
+    world.beams.delete(key);
+    world.boomerangs.delete(key);
+    world.orbits.delete(key);
+    world.chains.delete(key);
+    world.waves.delete(key);
+    world.sensors.delete(key);
+    world.activeEmitters.delete(key);
+
+    const bar = world.barriers.get(key);
+    if (bar) {
+      world.driver.removeBarrier(bar.driverChannelId);
+      world.brokenBarrierIds.delete(bar.driverChannelId);
+      world.barriers.delete(key);
     }
 
-    if (info.conceptId === conceptIds.contact) {
-      world.contacts.delete(key);
-      return;
+    const fld = world.fields.get(key);
+    if (fld) {
+      world.driver.removeField(fld.driverChannelId);
+      world.fields.delete(key);
     }
 
-    if (info.conceptId === conceptIds.emit) {
-      world.emitters.delete(key);
-      return;
-    }
-
-    if (info.conceptId === conceptIds.modulate) {
-      const mod = world.modulators.get(key);
-      if (mod) {
-        world.driver.revokeModulate(mod.handle);
-        world.modulators.delete(key);
-        world.pushEvent({
-          run: runId,
-          type: 'modulate',
-          detail: `revoked ${mod.conceptLabel} (reason=${info.reason})`,
-        });
-      }
-      return;
-    }
-
-    if (info.conceptId === conceptIds.sensor) {
-      world.sensors.delete(key);
-      return;
-    }
-
-    if (info.conceptId === conceptIds.periodic) {
-      world.periodics.delete(key);
-      return;
-    }
-
-    if (info.conceptId === conceptIds.delay) {
-      world.delays.delete(key);
+    const t = world.tethers.get(key);
+    if (t) {
+      world.driver.removeTether(t.driverChannelId);
+      world.tethers.delete(key);
     }
   });
 
   // ---- 8. mergeLoci ----
   ab.setMergeLoci((_world, entries: readonly LocusMergeEntry[], sink) => {
     const decoded: Array<{ locus: SpatialLocusData; weight: number }> = [];
-    for (const entry of entries) {
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
       if (!(entry.weight > 0) || !Number.isFinite(entry.weight)) continue;
       const loc = decodeLocus(entry.locus);
       if (isSpatialLocus(loc)) {
@@ -3275,7 +4666,7 @@ export function createSpatialAdapter(
     return true;
   });
 
-  // ---- 9. diagnostic (uses Core ABI diag.sourceTag for exact per-run attribution) ----
+  // ---- 9. diagnostic ----
   ab.setDiagnostic((world, diag: DiagnosticInfo) => {
     world.ledger.diagnostics++;
     const runId = diag.sourceTag !== 0n ? Number(diag.sourceTag) : world.activeRunId;
@@ -3286,7 +4677,7 @@ export function createSpatialAdapter(
     });
   });
 
-  // ---- 10. cancelResidual (Core-authoritative exact per-measure cancel drain) ----
+  // ---- 10. cancelResidual ----
   ab.setCancelResidual((world, info: CancelResidualInfo) => {
     if (!(info.amount > 0) || !Number.isFinite(info.amount)) return;
     const measureName = mName(info.measureId);
